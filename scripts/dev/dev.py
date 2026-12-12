@@ -1,0 +1,280 @@
+"""电力云平台本机开发服务。仅使用 Python 3.9+ 标准库。"""
+import argparse
+import fcntl
+import http.client
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import ExitStack
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+STATE = ROOT / "local" / "dev"
+API_COMMAND = [sys.executable, "-B", "services/api/server.py"]
+HOST = "127.0.0.1"
+PORTS = {"api": 8100, "admin": 3100, "screen": 5173, "pad": 5180}
+DEFAULT = ("api", "admin", "screen")
+START_TIMEOUT = 60
+STOP_TIMEOUT = 5
+
+
+def options():
+    parser = argparse.ArgumentParser(description="电力云平台本机开发服务（虚构演示数据）")
+    parser.add_argument("action", choices=("start", "check", "stop"), nargs="?", default="start",
+                        help="前台启动（默认）、只检查或请求停止")
+    parser.add_argument("modules", metavar="模块", nargs="*",
+                        help="按需指定 api admin screen pad，默认启动前三项，stop 默认全部")
+    parser.add_argument("--with-pad", action="store_true", help="同时启动或检查 pad")
+    parser.add_argument("--temp-db", action="store_true", help="使用退出即清理的独立演示库")
+    parser.add_argument("--api-port", type=int, default=PORTS["api"], help="指定 API 端口")
+    args = parser.parse_intermixed_args()
+    names = args.modules or list(PORTS if args.action == "stop" else DEFAULT)
+    if args.with_pad:
+        names.append("pad")
+    unknown = set(names) - PORTS.keys()
+    if unknown:
+        parser.error("未知模块 " + ", ".join(sorted(unknown)))
+    if args.temp_db and ("api" not in names or args.action == "stop"):
+        parser.error("--temp-db 需与 api 一起启动或检查")
+    if not 1 <= args.api_port <= 65535:
+        parser.error("API 端口应在 1 到 65535 之间")
+    if args.api_port != PORTS["api"] and (args.action == "stop" or {"screen", "pad"} & set(names)):
+        parser.error("--api-port 仅适用于启动或检查 api、admin。大屏与 PAD 使用默认 API 端口")
+    args.ports = {name: args.api_port if name == "api" else port
+                  for name, port in PORTS.items() if name in names}
+    if "admin" in names and args.api_port == PORTS["admin"]:
+        parser.error("后台和 API 不能使用相同端口")
+    return args
+
+
+def check_dependencies(names):
+    parent = next(path for path in (STATE, STATE.parent, ROOT) if path.exists())
+    if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+        raise RuntimeError("无法写入 local/dev 运行目录")
+    if "api" in names:
+        # 校验 SQLite、业务模块等实际导入链，--help 会在开库和监听之前退出。
+        subprocess.run(API_COMMAND + ["--help"], cwd=ROOT, stdout=subprocess.DEVNULL,
+                       check=True, timeout=10)
+    frontends = [name for name in names if name != "api"]
+    if not frontends:
+        return
+    minimum = (22, 12) if "pad" in names else (22, 0)
+    if not shutil.which("node"):
+        raise RuntimeError("请先安装 Node.js")
+    version = subprocess.check_output(["node", "--version"], text=True, timeout=5).strip()
+    match = re.match(r"^v(\d+)\.(\d+)\.", version)
+    if not match or tuple(map(int, match.groups())) < minimum:
+        raise RuntimeError(f"当前 Node.js {version}，所选前端需要 >= {minimum[0]}.{minimum[1]}")
+    for name in frontends:
+        app = ROOT / "apps" / name
+        package = json.loads((app / "package.json").read_text(encoding="utf-8"))
+        deps = set(package.get("dependencies", {})) | set(package.get("devDependencies", {}))
+        missing = [dep for dep in sorted(deps)
+                   if not (app / "node_modules" / dep / "package.json").is_file()]
+        cli = "next" if name == "admin" else "vite"
+        if not (app / "node_modules" / ".bin" / cli).is_file():
+            missing.append(f".bin/{cli}")
+        if missing:
+            raise RuntimeError(f"{name} 缺少 {', '.join(missing)}，请执行 npm --prefix apps/{name} ci")
+
+
+def check_ports(ports):
+    conflicts = []
+    for name, port in ports.items():
+        try:
+            with socket.socket() as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                probe.bind((HOST, port))
+        except OSError as exc:
+            conflicts.append(f"{name} {HOST}:{port} 不可用（{exc}）")
+    if conflicts:
+        raise RuntimeError("\n".join(conflicts) + "\n请留出所选端口或只选择尚未启动的模块。")
+
+
+def try_lock(handle):
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def reserve(stack, name):
+    # 启动器持锁至回收完成。锁内空文件表示运行，stop 写入请求，无需保存或信任 PID。
+    handle = stack.enter_context((STATE / f"{name}.lock").open("ab", buffering=0))
+    if not try_lock(handle):
+        raise RuntimeError(f"{name} 已由本仓库的启动器管理")
+    handle.truncate(0)
+    return handle
+
+
+def request_stop(names):
+    with ExitStack() as stack:
+        pending = {}
+        for name in names:
+            try:
+                handle = stack.enter_context((STATE / f"{name}.lock").open("r+b", buffering=0))
+            except FileNotFoundError:
+                continue
+            if try_lock(handle):
+                handle.close()
+                continue
+            handle.write(b"stop\n")
+            pending[name] = handle
+        if not pending:
+            print("所选模块中没有由本启动器管理的服务。")
+            return
+        deadline = time.monotonic() + STOP_TIMEOUT + 5
+        while pending:
+            for name, handle in list(pending.items()):
+                if try_lock(handle):
+                    handle.close()
+                    print(f"{name} 已停止")
+                    del pending[name]
+            if pending and time.monotonic() >= deadline:
+                raise RuntimeError("等待停止超时 " + ", ".join(pending))
+            if pending:
+                time.sleep(0.1)
+
+
+def launch(name, port, api_port, db):
+    cwd = ROOT
+    env = os.environ.copy()
+    if name == "api":
+        cmd = API_COMMAND + ["--port", str(port), "--db", str(db)]
+    else:
+        cwd = ROOT / "apps" / name
+        if name == "admin":
+            env["NEXT_PUBLIC_API_BASE"] = f"http://{HOST}:{api_port}/api"
+            cmd = ["node", "node_modules/.bin/next", "dev", "--hostname", HOST, "--port", str(port)]
+        else:
+            cmd = ["node", "node_modules/.bin/vite", "--host", HOST, "--port", str(port), "--strictPort"]
+    return subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True, stdin=subprocess.PIPE)
+
+
+def signal_group(child, sig):
+    try:
+        os.killpg(child.pid, sig)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # macOS 回收最后一个进程时 killpg(pgid, 0) 会短暂返回 EPERM。
+        # 探测时留到下一轮再查，真正发信号时仍报告权限错误。
+        if sig == 0:
+            return True
+        raise
+
+
+def terminate(children):
+    # 组长先退出时仍可能留有 Next.js 工作进程。
+    alive = [child for child in children if signal_group(child, signal.SIGTERM)]
+    deadline = time.monotonic() + STOP_TIMEOUT
+    while alive and time.monotonic() < deadline:
+        for child in alive:
+            child.poll()
+        alive = [child for child in alive if signal_group(child, 0)]
+        if alive:
+            time.sleep(0.05)
+    for child in alive:
+        signal_group(child, signal.SIGKILL)
+    for child in children:
+        child.stdin.close()
+        child.wait(timeout=2)
+
+
+def ready(path, port):
+    conn = http.client.HTTPConnection(HOST, port, timeout=0.5)
+    try:
+        conn.request("GET", path)
+        response = conn.getresponse()
+        if path == "/api/stations":
+            return response.status == 200 and isinstance(json.load(response), list)
+        return 200 <= response.status < 400
+    except (OSError, http.client.HTTPException, ValueError):
+        return False
+    finally:
+        conn.close()
+
+
+def supervise(args):
+    stopping = False
+
+    def on_signal(signum, frame):
+        nonlocal stopping
+        stopping = True
+
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, on_signal)
+
+    STATE.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        locks = {name: reserve(stack, name) for name in args.ports}
+        db = ROOT / "local" / "demo.sqlite"
+        if args.temp_db:
+            temporary = tempfile.TemporaryDirectory(prefix="demo-", dir=STATE)
+            stack.callback(temporary.cleanup)
+            db = Path(temporary.name) / "demo.sqlite"
+        children = {}
+        stack.callback(terminate, children.values())
+        for name, port in args.ports.items():
+            if stopping:
+                return
+            children[name] = launch(name, port, args.api_port, db)
+        deadline = time.monotonic() + START_TIMEOUT
+        waiting = set(children)
+        while children and not stopping:
+            requested = [name for name in children if os.fstat(locks[name].fileno()).st_size]
+            if requested:
+                terminate([children[name] for name in requested])
+                for name in requested:
+                    del children[name]
+                    waiting.discard(name)
+                    if name == "api" and args.temp_db:
+                        temporary.cleanup()
+                    locks[name].close()
+            for name, child in children.items():
+                if child.poll() is not None:
+                    raise RuntimeError(f"{name} 意外退出（{child.returncode}），正在清理本次启动的服务")
+                path = "/api/stations" if name == "api" else "/"
+                if name in waiting and ready(path, args.ports[name]):
+                    waiting.remove(name)
+                    print(f"{name} 就绪 http://{HOST}:{args.ports[name]}{path}", flush=True)
+            if waiting and time.monotonic() >= deadline:
+                raise RuntimeError("启动超时 " + ", ".join(sorted(waiting)))
+            time.sleep(0.2)
+
+
+def main():
+    args = options()
+    try:
+        if sys.version_info < (3, 9):
+            raise RuntimeError("需要 Python 3.9 或更高版本")
+        if args.action == "stop":
+            request_stop(args.ports)
+        else:
+            check_dependencies(args.ports)
+            check_ports(args.ports)
+            print("检查通过 " + " ".join(f"{key}={port}" for key, port in args.ports.items()), flush=True)
+            if args.action == "start":
+                if "api" in args.ports:
+                    print("虚构演示数据，使用" + ("临时库，停止后清理" if args.temp_db else " local/demo.sqlite"))
+                print("按 Ctrl+C 停止本次启动的服务。", flush=True)
+                supervise(args)
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"电力云平台 · {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
