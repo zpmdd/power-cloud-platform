@@ -1,0 +1,176 @@
+import { ChevronRight, Factory, Folder, LayoutGrid, RotateCcw, Search } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+import { type Area, type AssetType, emptyFilters, type Filters, flattenAreas } from "./assets";
+
+type AreaProps = { root: Area; selected: string; choose: (id: string) => void };
+
+function Branch({ root, selected, choose, top = false }: AreaProps & { top?: boolean }) {
+  const Icon = top ? Factory : Folder;
+  const active = root.id === selected;
+  return (
+    <li>
+      <button
+        type="button"
+        aria-pressed={active}
+        onClick={() => choose(root.id)}
+        className="hover:bg-muted flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[0.8125rem] aria-pressed:bg-(--series-primary)/10 aria-pressed:font-medium aria-pressed:text-(--series-primary)"
+      >
+        {root.children.length || top ? (
+          <Icon className="size-4 shrink-0" />
+        ) : (
+          <ChevronRight className="size-3.5 shrink-0" />
+        )}
+        <span className="flex-1">{top ? "全站" : root.name}</span>
+        <span className="text-xs tabular-nums">{root.deviceCount}</span>
+      </button>
+      {root.children.length > 0 && (
+        <ul className="ml-4 space-y-0.5 border-l pl-1.5">
+          {root.children.map((child) => (
+            <Branch key={child.id} root={child} selected={selected} choose={choose} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+export function AreaTree(props: AreaProps) {
+  return (
+    <aside className="panel hidden self-start p-3 @5xl:block">
+      <h2 className="panel-title flex items-center gap-2 px-2 pt-1 pb-3">
+        <LayoutGrid className="size-4" />
+        站内区域
+      </h2>
+      <ul>
+        <Branch {...props} top />
+      </ul>
+      <p className="text-muted-foreground mt-3 border-t px-2 pt-3 text-xs">设备数包含下级区域</p>
+    </aside>
+  );
+}
+
+export function AreaPicker({ root, selected, choose }: AreaProps) {
+  return (
+    <Select value={selected} onValueChange={choose}>
+      <SelectTrigger className="max-w-full @5xl:hidden" aria-label="站内区域">
+        <LayoutGrid />
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper">
+        {flattenAreas(root).map((area) => (
+          <SelectItem key={area.id} value={area.id}>
+            {area === root ? "全站" : area.name} · {area.deviceCount} 台
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+export function Choice({
+  label,
+  value,
+  options,
+  change,
+}: {
+  label: string;
+  value: string;
+  options: [string, string][];
+  change: (next: string) => void;
+}) {
+  return (
+    <Select value={value || "*"} onValueChange={(next) => change(next === "*" ? "" : next)}>
+      <SelectTrigger aria-label={label} className="max-w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper" collisionPadding={8}>
+        <SelectItem value="*">全部{label}</SelectItem>
+        {options.map(([id, name]) => (
+          <SelectItem key={id} value={id}>
+            {name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+export function Keyword({ label, value, change }: { label: string; value: string; change: (text: string) => void }) {
+  return (
+    <InputGroup className="min-w-[min(100%,14rem)] flex-1">
+      <InputGroupAddon>
+        <Search />
+      </InputGroupAddon>
+      <InputGroupInput
+        type="search"
+        aria-label={label}
+        placeholder={label}
+        maxLength={100}
+        value={value}
+        onChange={(event) => change(event.target.value)}
+      />
+    </InputGroup>
+  );
+}
+
+export function AssetFilters({
+  filters,
+  types,
+  change,
+}: {
+  filters: Filters;
+  types: AssetType[];
+  change: (filters: Filters) => void;
+}) {
+  const models = types.filter((group) => !filters.type || group.type === filters.type).flatMap((group) => group.models);
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+      <Keyword label="编号、名称、型号或厂家" value={filters.q} change={(q) => change({ ...filters, q })} />
+      <Choice
+        label="类型"
+        value={filters.type}
+        options={types.map((group) => [group.type, group.type])}
+        change={(type) => change({ ...filters, type, model: "" })}
+      />
+      <Choice
+        label="型号"
+        value={filters.model}
+        options={models.map((model) => [model, model])}
+        change={(model) => change({ ...filters, model })}
+      />
+      <Choice
+        label="状态"
+        value={filters.status}
+        options={[
+          ["normal", "正常"],
+          ["warning", "告警"],
+        ]}
+        change={(status) => change({ ...filters, status })}
+      />
+      <Choice
+        label="标注"
+        value={filters.marking}
+        options={[
+          ["marked", "已标注"],
+          ["unmarked", "未标注"],
+          ["locked", "已锁定"],
+          ["unlocked", "未锁定"],
+        ]}
+        change={(marking) => change({ ...filters, marking })}
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={!Object.values(filters).some(Boolean)}
+        onClick={() => change(emptyFilters)}
+      >
+        <RotateCcw />
+        重置
+      </Button>
+    </div>
+  );
+}

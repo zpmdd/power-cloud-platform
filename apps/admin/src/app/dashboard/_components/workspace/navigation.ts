@@ -1,9 +1,23 @@
-import { BookOpenCheck, ChartNoAxesCombined, ClipboardList, Cpu, Factory, TableProperties } from "lucide-react";
+import {
+  BookOpenCheck,
+  CalendarRange,
+  ChartColumnIncreasing,
+  ChartNoAxesCombined,
+  ChartPie,
+  ClipboardList,
+  ClipboardPenLine,
+  Cpu,
+  Factory,
+  Network,
+  ShieldCheck,
+  TableProperties,
+  Wrench,
+} from "lucide-react";
 
 export const sidebarItems = [
   {
-    id: "production",
-    label: "生产管理",
+    id: "power",
+    label: "电量管理",
     items: [
       {
         id: "energy",
@@ -13,22 +27,89 @@ export const sidebarItems = [
         keywords: "发电计划 月报 电量 导出",
       },
       { id: "daily", title: "生产日报", short: "日报", icon: TableProperties, keywords: "修订 版本 历史 电量 填报" },
+      {
+        id: "reports",
+        title: "电量报表",
+        short: "报表",
+        icon: ChartColumnIncreasing,
+        keywords: "生产电量月度统计 生产电量年度统计 月度电量分析统计 偏差",
+      },
     ],
   },
   {
     id: "inspection",
-    label: "巡检管理",
+    label: "生产与巡检",
     items: [
-      { id: "plans", title: "巡检方案", short: "方案", icon: BookOpenCheck, keywords: "创建 派单 生成" },
-      { id: "tasks", title: "巡检任务", short: "任务", icon: ClipboardList, keywords: "填报 审核 退回 归档 历史" },
+      {
+        id: "production",
+        title: "生产任务",
+        short: "生产",
+        icon: ClipboardPenLine,
+        keywords: "生产计划方案 生产方案 工作任务下达 生产任务新建 生产任务审核 生产任务执行 生产任务维护",
+      },
+      {
+        id: "plans",
+        title: "巡检方案",
+        short: "方案",
+        icon: BookOpenCheck,
+        keywords: "创建 下达 派单 生成 巡检任务新建",
+      },
+      {
+        id: "tasks",
+        title: "巡检任务",
+        short: "巡检",
+        icon: ClipboardList,
+        keywords: "填报 巡检任务审核 巡检任务维护 退回 归档 历史",
+      },
+      {
+        id: "inspections",
+        title: "巡检统计",
+        short: "统计",
+        icon: ChartPie,
+        keywords: "巡检统计与追溯 任务执行情况统计 退回 历史",
+      },
     ],
   },
   {
     id: "assets",
-    label: "资产管理",
+    label: "电站与设备",
     items: [
-      { id: "stations", title: "站点档案", short: "站点", icon: Factory, keywords: "电站 授权 容量 导出" },
-      { id: "devices", title: "设备台账", short: "设备", icon: Cpu, keywords: "附件 下载 型号 状态" },
+      { id: "stations", title: "站点档案", short: "站点", icon: Factory, keywords: "电站管理 电站 授权 容量 导出" },
+      {
+        id: "assets",
+        title: "设备运维中心",
+        short: "运维",
+        icon: Network,
+        keywords: "设备型号 设备模型分类 设备位置标注 设备台账统计 区域树 地理位置 基础数据",
+      },
+      { id: "devices", title: "设备台账", short: "设备", icon: Cpu, keywords: "设备台账详情 台账 明细 附件 下载 型号" },
+      {
+        id: "records",
+        title: "站内记录",
+        short: "记录",
+        icon: CalendarRange,
+        keywords: "年度生产任务 年度巡检任务 缺陷记录",
+      },
+    ],
+  },
+  {
+    id: "quality",
+    label: "缺陷管理",
+    items: [
+      { id: "defects", title: "缺陷与消缺", short: "消缺", icon: Wrench, keywords: "缺陷故障管理 消缺审核 缺陷统计" },
+    ],
+  },
+  {
+    id: "safety",
+    label: "安全管理",
+    items: [
+      {
+        id: "safety",
+        title: "检查与隐患",
+        short: "隐患",
+        icon: ShieldCheck,
+        keywords: "安全生产检查 隐患排查治理 安全管理周报 安全管理月报",
+      },
     ],
   },
 ];

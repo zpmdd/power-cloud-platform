@@ -1,0 +1,196 @@
+import { useState } from "react";
+
+import { cn } from "cn";
+import { RotateCcw } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { useResource } from "@/hooks/use-resource";
+import { allowedActions, statusNames, timestamp } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Empty, Pending } from "../_components/state";
+import { Filter, SearchField } from "./filters";
+import { type Criteria, type Production, type ProductionTask, taskPath, taskQuery } from "./production";
+import { TaskDialog } from "./task-dialog";
+
+const titles = { execute: "待执行任务", review: "待审核任务", history: "生产任务维护" };
+const tones = {
+  assigned: "bg-blue-500/10 text-(--series-primary)",
+  submitted: "bg-amber-500/10 text-amber-800 dark:text-amber-300",
+  returned: "bg-red-500/10 text-red-700 dark:text-red-300",
+  archived: "bg-teal-500/10 text-(--series-secondary)",
+};
+const clear: Criteria = { q: "", category: "", year: "", month: "", planId: "", status: "" };
+const months: [string, string][] = Array.from({ length: 12 }, (_, index) => [
+  String(index + 1).padStart(2, "0"),
+  `${index + 1} 月`,
+]);
+
+type Props = {
+  mode: keyof typeof titles;
+  data: Production;
+  rows: ProductionTask[];
+  refresh: () => void;
+  saved: (task: ProductionTask) => void;
+};
+
+export function TaskList({ mode, data, rows, refresh, saved }: Props) {
+  const { role, station, month } = useStation();
+  const [filters, setFilters] = useState(clear);
+  const [selected, setSelected] = useState<ProductionTask | undefined>(undefined);
+  const maintenance = mode === "history";
+  const query = taskQuery(filters);
+  const remote = useResource<ProductionTask[]>(role, maintenance && query ? `${taskPath(station.id)}?${query}` : null);
+  const years = [month.slice(0, 4), ...data.tasks.map((task) => task.startDate.slice(0, 4))];
+  const plans = Object.fromEntries([
+    ...data.plans.map((plan) => [plan.id, plan.name]),
+    ...data.tasks.map((task) => [task.planId, task.planName]),
+  ]);
+  const shown =
+    maintenance && query
+      ? remote.data
+      : rows.filter(
+          (task) =>
+            (!filters.category || task.category === filters.category) &&
+            (!filters.planId || task.planId === filters.planId) &&
+            (!filters.status || task.status === filters.status) &&
+            task.startDate.startsWith(filters.year + (filters.month ? `-${filters.month}` : "")) &&
+            (task.title.includes(filters.q.trim()) || task.planName.includes(filters.q.trim())),
+        );
+
+  function change(patch: Partial<Criteria>) {
+    setFilters((current) => ({ ...current, ...patch }));
+  }
+
+  return (
+    <section className="panel overflow-hidden">
+      <div className="space-y-3 p-4 @xl:px-5">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 className="panel-title">{titles[mode]}</h2>
+          <span role="status" className="text-muted-foreground text-xs tabular-nums">
+            {shown && `共 ${shown.length} 条 · `}按计划开始日期筛选{maintenance && " · 仅供查询"}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <SearchField value={filters.q} change={(q) => change({ q })} />
+          <Filter label="方案" options={plans} value={filters.planId} change={(planId) => change({ planId })} />
+          <Filter
+            label="类别"
+            options={Object.fromEntries([...data.plans, ...data.tasks].map((row) => [row.category, row.category]))}
+            value={filters.category}
+            change={(category) => change({ category })}
+          />
+          <Filter
+            label="年度"
+            options={Object.fromEntries(years.map((year) => [year, `${year} 年`]))}
+            value={filters.year}
+            change={(year) => change({ year, month: "" })}
+          />
+          <Filter
+            label="月份"
+            options={months}
+            disabled={!filters.year}
+            value={filters.month}
+            change={(value) => change({ month: value })}
+          />
+          {mode !== "review" && (
+            <Filter
+              label="状态"
+              options={maintenance ? statusNames : { assigned: statusNames.assigned, returned: statusNames.returned }}
+              value={filters.status}
+              change={(status) => change({ status })}
+            />
+          )}
+          {query && (
+            <Button variant="outline" onClick={() => setFilters(clear)}>
+              <RotateCcw />
+              重置
+            </Button>
+          )}
+        </div>
+      </div>
+      {!shown && <Pending {...remote} />}
+      {shown && !shown.length && (
+        <Empty>{query ? "没有符合筛选条件的生产任务" : `暂无${maintenance ? "生产任务" : titles[mode]}`}</Empty>
+      )}
+      {shown && shown.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="data-table @max-lg:**:is-[td,th]:px-2">
+            <thead>
+              <tr>
+                <th>工作任务</th>
+                <th className="hidden @3xl:table-cell">工作计划</th>
+                <th className="hidden @lg:table-cell">计划起止日期</th>
+                <th>状态</th>
+                <th className="hidden @5xl:table-cell">最近操作</th>
+                <th className="text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((task) => {
+                const actions = maintenance ? [] : allowedActions(role, task.status);
+                const latest = task.history[task.history.length - 1];
+                let action = "详情";
+                if (actions.includes("submit")) action = task.status === "returned" ? "重新填报" : "执行填报";
+                if (actions.includes("archive")) action = "审核";
+                return (
+                  <tr key={task.id}>
+                    <td>
+                      <p className="font-medium whitespace-normal">{task.title}</p>
+                      <p title={task.id} className="text-muted-foreground mt-1 text-xs">
+                        #{task.id.slice(-8)} · {task.category}
+                      </p>
+                      <p className="text-muted-foreground mt-1 text-xs @lg:hidden">
+                        {task.startDate} 至 {task.endDate}
+                      </p>
+                    </td>
+                    <td className="hidden @3xl:table-cell">
+                      {task.planName}
+                      <p className="text-muted-foreground mt-1 text-xs">{task.cycle}</p>
+                    </td>
+                    <td className="hidden @lg:table-cell">
+                      {task.startDate}
+                      <span className="text-muted-foreground mx-1.5">至</span>
+                      {task.endDate}
+                    </td>
+                    <td>
+                      <span className={cn("rounded-md px-1.5 py-0.5 text-xs font-medium", tones[task.status])}>
+                        {statusNames[task.status]}
+                      </span>
+                    </td>
+                    <td className="text-muted-foreground hidden text-xs @5xl:table-cell">
+                      <time dateTime={latest.at}>{timestamp(latest.at)}</time>
+                    </td>
+                    <td className="text-right">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-(--series-primary)"
+                        onClick={() => setSelected(task)}
+                        aria-label={`${action} ${task.title} ${task.id.slice(-8)}`}
+                      >
+                        {action}
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {selected && (
+        <TaskDialog
+          task={selected}
+          readOnly={maintenance}
+          refresh={refresh}
+          close={() => setSelected(undefined)}
+          saved={(task) => {
+            setSelected(undefined);
+            saved(task);
+          }}
+        />
+      )}
+    </section>
+  );
+}

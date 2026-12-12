@@ -1,0 +1,50 @@
+import { Search } from "lucide-react";
+
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+export function SearchField({ value, change }: { value: string; change: (value: string) => void }) {
+  return (
+    <div className="relative min-w-0 flex-1 basis-44">
+      <Search aria-hidden className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
+      <Input
+        type="search"
+        value={value}
+        className="pl-8"
+        placeholder="搜索方案名称或任务内容"
+        aria-label="搜索方案名称或任务内容"
+        onChange={(event) => change(event.target.value)}
+      />
+    </div>
+  );
+}
+
+export function Filter({
+  label,
+  value,
+  change,
+  options,
+  disabled,
+}: {
+  label: string;
+  value: string;
+  change: (value: string) => void;
+  options: Record<string, string> | [string, string][];
+  disabled?: boolean;
+}) {
+  return (
+    <Select disabled={disabled} value={value || "all"} onValueChange={(next) => change(next === "all" ? "" : next)}>
+      <SelectTrigger aria-label={label} className="max-w-full min-w-0">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper">
+        <SelectItem value="all">全部{label}</SelectItem>
+        {(Array.isArray(options) ? options : Object.entries(options)).map(([key, title]) => (
+          <SelectItem key={key} value={key}>
+            {title}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}

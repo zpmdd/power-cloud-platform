@@ -1,0 +1,347 @@
+import { useState } from "react";
+
+import { Archive, CornerUpLeft, History, LoaderCircle, Send } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { useOperation, useResource } from "@/hooks/use-resource";
+import { allowedActions, roles, statusNames, timestamp } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Failure, Pending } from "../_components/state";
+import {
+  changeTask,
+  collectResults,
+  type Decision,
+  type Item,
+  type ProductionTask,
+  type Results,
+  readItem,
+  taskPath,
+} from "./production";
+
+const actionNames = { assign: "下达任务", submit: "提交审核", return: "退回补充", archive: "审核归档" };
+
+function ItemField({
+  item,
+  value,
+  change,
+  disabled,
+}: {
+  item: Item;
+  value: string;
+  change: (value: string) => void;
+  disabled: boolean;
+}) {
+  const id = `production-item-${item.id}`;
+  const invalid = Boolean(value) && readItem(item, value) === undefined;
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{item.label}</Label>
+      {item.type === "text" && (
+        <Textarea
+          id={id}
+          value={value}
+          disabled={disabled}
+          aria-invalid={invalid}
+          required
+          maxLength={1000}
+          placeholder="填写执行结果"
+          onChange={(event) => change(event.target.value)}
+        />
+      )}
+      {item.type === "integer" && (
+        <>
+          <Input
+            id={id}
+            inputMode="numeric"
+            value={value}
+            disabled={disabled}
+            required
+            aria-invalid={invalid}
+            placeholder={`${item.min} 至 ${item.max} 的整数`}
+            onChange={(event) => change(event.target.value)}
+          />
+          {invalid && (
+            <p role="alert" className="text-destructive text-xs">
+              请输入 {item.min} 至 {item.max} 的整数。
+            </p>
+          )}
+        </>
+      )}
+      {item.type === "choice" && (
+        <Select value={value} onValueChange={change} disabled={disabled} required>
+          <SelectTrigger id={id} className="w-full">
+            <SelectValue placeholder="请选择" />
+          </SelectTrigger>
+          <SelectContent position="popper">
+            {item.options.map((option) => (
+              <SelectItem key={option} value={option}>
+                {option}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </div>
+  );
+}
+
+function Report({ items, values, note }: { items: Item[]; values: Results; note: string }) {
+  const duplicate = items.length === 1 && items[0].type === "text" && values[items[0].id] === note;
+  return (
+    <dl className="space-y-1.5 leading-relaxed [overflow-wrap:anywhere]">
+      {items.map((item) => (
+        <div key={item.id} className="flex flex-wrap gap-x-3">
+          <dt className="text-muted-foreground">{item.label}</dt>
+          <dd className="min-w-0 whitespace-pre-wrap">{values[item.id] ?? "未填报"}</dd>
+        </div>
+      ))}
+      {note && !duplicate && (
+        <div className="space-y-1">
+          <dt className="text-muted-foreground">结果说明</dt>
+          <dd className="whitespace-pre-wrap">{note}</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+function HistoryList({ task, expanded }: { task: ProductionTask; expanded: boolean }) {
+  return (
+    <details open={expanded} className="border-t pt-3">
+      <summary className="cursor-pointer text-[0.8125rem] font-medium">
+        <History className="mr-1 inline size-3.5" />
+        流转记录（{task.history.length}）<span className="text-muted-foreground text-xs font-normal">东八区</span>
+      </summary>
+      <ol className="mt-3 space-y-3">
+        {task.history.map((entry, index) => {
+          const version = task.version - (task.history.length - index - 1);
+          const resubmitted = entry.action === "submit" && task.history[index - 1]?.action === "return";
+          return (
+            <li key={version} className="space-y-1 border-l-2 pl-3 text-[0.8125rem]">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span className="font-medium">{resubmitted ? "重新提交" : actionNames[entry.action]}</span>
+                <span className="text-muted-foreground text-xs">
+                  V{version} · {roles[entry.role].name}
+                </span>
+                <time dateTime={entry.at} className="text-muted-foreground text-xs tabular-nums sm:ml-auto">
+                  {timestamp(entry.at)}
+                </time>
+              </div>
+              {entry.itemResults ? (
+                <Report items={task.items} values={entry.itemResults} note={entry.note} />
+              ) : (
+                entry.note && <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{entry.note}</p>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
+
+type Props = {
+  task: ProductionTask;
+  readOnly: boolean;
+  close: () => void;
+  refresh: () => void;
+  saved: (task: ProductionTask) => void;
+};
+
+export function TaskDialog({ task, readOnly, close, refresh, saved }: Props) {
+  const { role, station } = useStation();
+  const detail = useResource<ProductionTask>(role, `${taskPath(station.id)}/${encodeURIComponent(task.id)}`);
+  if (!detail.data)
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>生产任务详情</DialogTitle>
+            <DialogDescription>{task.title}</DialogDescription>
+          </DialogHeader>
+          <Pending {...detail} />
+        </DialogContent>
+      </Dialog>
+    );
+  const changed = detail.data.version !== task.version;
+  return (
+    <TaskContent
+      task={detail.data}
+      readOnly={readOnly || changed}
+      close={changed ? refresh : close}
+      refresh={detail.reload}
+      saved={saved}
+      changed={changed}
+    />
+  );
+}
+
+function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props & { changed: boolean }) {
+  const { role, station } = useStation();
+  const actions = readOnly ? [] : allowedActions(role, task.status);
+  const editing = actions.includes("submit");
+  const reviewing = actions.includes("archive");
+  const latest = task.history[task.history.length - 1];
+  const { busy, failure, execute } = useOperation();
+  const blocked = busy || Boolean(failure?.conflict);
+  const [confirm, setConfirm] = useState(false);
+  const [input, setInput] = useState<Record<string, string>>(() =>
+    Object.fromEntries(task.items.map((item) => [item.id, String(task.itemResults[item.id] ?? "")])),
+  );
+  const [note, setNote] = useState(editing ? task.result : "");
+  const singleText =
+    task.items.length === 1 &&
+    task.items[0].type === "text" &&
+    (!task.result || task.result === task.itemResults[task.items[0].id]);
+  const results = collectResults(task.items, input);
+  const description = editing && singleText ? input[task.items[0].id] : note;
+
+  function send(decision: Decision) {
+    if (blocked || !actions.includes(decision.action)) return;
+    if (decision.action !== "archive" && !decision.note.trim()) return;
+    setConfirm(false);
+    void execute((signal) => changeTask(signal, role, task, decision), saved);
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader className="pr-6">
+          <DialogTitle>{task.title}</DialogTitle>
+          <DialogDescription>
+            {station.name} · {statusNames[task.status]} · V{task.version}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-[0.8125rem]">
+          <p className="font-medium">
+            {task.planName} · {task.category} · {task.cycle}
+          </p>
+          <p className="tabular-nums">
+            计划日期　{task.startDate} 至 {task.endDate}
+          </p>
+          <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">任务编号　{task.id}</p>
+        </div>
+        {changed && (
+          <p role="status" className="text-sm text-(--series-primary)">
+            任务已更新。当前显示最新记录，关闭后将刷新列表。
+          </p>
+        )}
+        {latest.action === "return" && (
+          <div className="space-y-1 rounded-lg bg-red-500/5 p-3 text-red-700 dark:text-red-300">
+            <h3 className="flex items-center gap-1.5 font-medium">
+              <CornerUpLeft className="size-4" />
+              退回原因
+            </h3>
+            <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{latest.note}</p>
+          </div>
+        )}
+        {editing ? (
+          task.items.map((item) => (
+            <ItemField
+              key={item.id}
+              item={item}
+              disabled={blocked}
+              value={input[item.id]}
+              change={(value) => setInput((old) => ({ ...old, [item.id]: value }))}
+            />
+          ))
+        ) : (
+          <Report items={task.items} values={task.itemResults} note={task.result} />
+        )}
+        {(reviewing || (editing && !singleText)) && (
+          <div className="space-y-2">
+            <Label htmlFor="production-note">{editing ? "结果说明" : "审核意见"}</Label>
+            <Textarea
+              id="production-note"
+              required={editing}
+              value={note}
+              maxLength={1000}
+              disabled={blocked || confirm}
+              placeholder={editing ? "简述本次执行结果" : "退回时必填，请说明需补充的内容。归档时可选填。"}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </div>
+        )}
+        <HistoryList task={task} expanded={!editing && !reviewing} />
+        {confirm && (
+          <p role="alert" className="font-medium">
+            归档后不能再退回。确认归档这条生产任务？
+          </p>
+        )}
+        {busy && (
+          <p role="status" className="text-muted-foreground flex items-center gap-2 text-xs">
+            <LoaderCircle className="size-4 motion-safe:animate-spin" />
+            {editing ? "正在提交填报…" : "正在保存审核结果…"}
+          </p>
+        )}
+        <Failure failure={failure} onRefresh={refresh} />
+        <DialogFooter>
+          {confirm ? (
+            <>
+              <Button variant="outline" onClick={() => setConfirm(false)}>
+                取消归档
+              </Button>
+              <Button onClick={() => send({ action: "archive", note })}>确认归档</Button>
+            </>
+          ) : (
+            <>
+              <Button disabled={busy} variant="outline" onClick={close}>
+                关闭
+              </Button>
+              {editing && (
+                <Button
+                  disabled={blocked || !results || !description.trim()}
+                  onClick={() => {
+                    if (results) send({ action: "submit", note: description, itemResults: results });
+                  }}
+                >
+                  <Send />
+                  {task.status === "returned" ? "重新提交" : "提交审核"}
+                </Button>
+              )}
+              {reviewing && (
+                <>
+                  <Button
+                    disabled={blocked || !note.trim()}
+                    variant="outline"
+                    onClick={() => send({ action: "return", note })}
+                  >
+                    <CornerUpLeft />
+                    退回补充
+                  </Button>
+                  <Button disabled={blocked} onClick={() => setConfirm(true)}>
+                    <Archive />
+                    审核归档
+                  </Button>
+                </>
+              )}
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

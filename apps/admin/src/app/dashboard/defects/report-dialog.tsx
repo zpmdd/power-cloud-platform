@@ -1,0 +1,199 @@
+import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useOperation, useResource } from "@/hooks/use-resource";
+import { stationPath } from "@/lib/api";
+import { type Device, validReading } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Failure, Pending } from "../_components/state";
+import { type Category, type Detail, levels, queryFor, reportDefect } from "./defects";
+import { Choice, optionsFor } from "./fields";
+
+export function ReportDialog({
+  devices,
+  initialDevice,
+  close,
+  saved,
+}: {
+  devices: Device[];
+  initialDevice: string;
+  close: () => void;
+  saved: (item: Detail) => void;
+}) {
+  const { station, role } = useStation();
+  const [deviceId, setDevice] = useState(initialDevice);
+  const [categoryId, setCategory] = useState("");
+  const [level, setLevel] = useState<keyof typeof levels>("general");
+  const [description, setDescription] = useState("");
+  const [location, setLocation] = useState("");
+  const [shutdown, setShutdown] = useState(false);
+  const [loss, setLoss] = useState("");
+  const { busy, failure, execute } = useOperation();
+  const categories = useResource<Category[]>(
+    role,
+    deviceId ? stationPath(station.id, `defects/categories${queryFor({ deviceId })}`) : null,
+  );
+  const category = categories.data?.find((entry) => entry.id === categoryId);
+  const validLoss = loss === "" || validReading(loss);
+  const canSave = role === "operator" && !busy && !failure?.conflict && category && description.trim() && validLoss;
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
+        <DialogHeader>
+          <DialogTitle>设备报缺</DialogTitle>
+          <DialogDescription>{station.name} · 仅填写虚构样例，报缺时间由系统记录。</DialogDescription>
+        </DialogHeader>
+        <form
+          id="defect-report"
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!canSave) return;
+            void execute(
+              (signal) =>
+                reportDefect(role, station.id, signal, {
+                  deviceId,
+                  categoryId,
+                  level,
+                  shutdown,
+                  description: description.trim(),
+                  location: location.trim(),
+                  ...(loss === "" ? {} : { lostKwh: Number(loss) }),
+                }),
+              saved,
+            );
+          }}
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="min-w-0 space-y-2">
+              <Label htmlFor="report-device">所属设备</Label>
+              <Choice
+                id="report-device"
+                label="设备"
+                value={deviceId}
+                required
+                disabled={busy}
+                options={devices.map((device) => ({
+                  id: device.id,
+                  name: device.name + (device.status === "warning" ? " · 告警" : ""),
+                }))}
+                onChange={(value) => {
+                  setDevice(value);
+                  setCategory("");
+                }}
+              />
+            </div>
+            <div className="min-w-0 space-y-2">
+              <Label htmlFor="report-category">缺陷类别</Label>
+              <Choice
+                id="report-category"
+                label="缺陷类别"
+                value={categoryId}
+                required
+                disabled={busy || !categories.data?.length}
+                options={categories.data ?? []}
+                onChange={setCategory}
+              />
+              {category && <p className="text-muted-foreground text-xs">示例消缺时限 {category.limitHours} 小时</p>}
+              {deviceId && !categories.data && <Pending {...categories} />}
+              {categories.data?.length === 0 && (
+                <p className="text-muted-foreground text-xs">暂无适用类别，请选择其他设备。</p>
+              )}
+            </div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="report-description">缺陷描述</Label>
+            <Textarea
+              id="report-description"
+              value={description}
+              required
+              disabled={busy}
+              maxLength={1000}
+              placeholder="描述故障现象、发生条件及影响"
+              onChange={(event) => setDescription(event.target.value)}
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="min-w-0 space-y-2">
+              <Label htmlFor="report-level">缺陷等级</Label>
+              <Choice
+                id="report-level"
+                label="缺陷等级"
+                value={level}
+                required
+                disabled={busy}
+                options={optionsFor(levels)}
+                onChange={(value) => setLevel(value as keyof typeof levels)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="report-location">缺陷位置（选填）</Label>
+              <Input
+                id="report-location"
+                value={location}
+                disabled={busy}
+                maxLength={1000}
+                placeholder="设备区域或部件"
+                onChange={(event) => setLocation(event.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="report-loss">损失电量（kWh）</Label>
+              <Input
+                id="report-loss"
+                inputMode="numeric"
+                value={loss}
+                disabled={busy}
+                aria-invalid={!validLoss}
+                placeholder="未知请留空，无损失填 0"
+                onChange={(event) => setLoss(event.target.value)}
+              />
+              {!validLoss && (
+                <p role="alert" className="text-destructive text-xs">
+                  请输入 0 至 1,000,000,000 的整数。
+                </p>
+              )}
+            </div>
+            <Label className="self-center sm:mt-5">
+              <input
+                type="checkbox"
+                className="accent-primary size-4"
+                checked={shutdown}
+                disabled={busy}
+                onChange={(event) => setShutdown(event.target.checked)}
+              />
+              设备已停机
+            </Label>
+          </div>
+          <Failure failure={failure} />
+        </form>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={close}>
+            取消
+          </Button>
+          <Button type="submit" form="defect-report" disabled={!canSave}>
+            {busy ? "正在报缺…" : "提交报缺"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

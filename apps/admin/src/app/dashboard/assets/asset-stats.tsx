@@ -1,0 +1,92 @@
+import { Box, CircleAlert, Cpu, MapPin } from "lucide-react";
+
+import { number } from "@/lib/power";
+
+import { Empty } from "../_components/state";
+import { type Area, flattenAreas, type Stats } from "./assets";
+
+function Distribution({
+  label,
+  counts,
+  total,
+  areas,
+}: {
+  label: string;
+  counts: Record<string, number>;
+  total: number;
+  areas?: Area[];
+}) {
+  return (
+    <section className="min-w-0 space-y-3 p-4">
+      <h3 className="panel-title">{label}</h3>
+      <dl className="space-y-3 text-[0.8125rem] tabular-nums">
+        {Object.entries(counts)
+          .sort((a, b) => b[1] - a[1])
+          .map(([key, count]) => {
+            const share = `${number((count * 100) / total)}%`;
+            return (
+              <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-1">
+                <dt className="[overflow-wrap:anywhere]">{areas?.find((area) => area.id === key)?.name ?? key}</dt>
+                <dd>
+                  {count} 台 <span className="text-muted-foreground ml-1 text-xs">{share}</span>
+                </dd>
+                <dd aria-hidden className="bg-muted col-span-full h-1.5 overflow-hidden rounded-full">
+                  <div className="h-full rounded-full bg-(--series-primary)" style={{ width: share }} />
+                </dd>
+              </div>
+            );
+          })}
+      </dl>
+    </section>
+  );
+}
+
+export function AssetStats({ stats, root }: { stats: Stats; root: Area }) {
+  const metrics = [
+    { label: "设备总数", count: stats.total, detail: `${Object.keys(stats.byType).length} 类设备`, icon: Cpu },
+    { label: "告警设备", count: stats.byStatus.warning, detail: `${stats.byStatus.normal} 台正常`, icon: CircleAlert },
+    {
+      label: "部件总数",
+      count: stats.componentCount,
+      detail: `${Object.keys(stats.byModel).length} 种设备型号`,
+      icon: Box,
+    },
+    {
+      label: "已标注",
+      count: stats.marked,
+      detail: `${stats.unmarked} 台未标注 · ${stats.locked} 台已锁定`,
+      icon: MapPin,
+    },
+  ];
+  return (
+    <>
+      <dl className="grid grid-cols-2 border-y @3xl:grid-cols-4">
+        {metrics.map(({ label, count, detail, icon: Icon }) => (
+          <div
+            key={label}
+            className="space-y-1 p-4 not-last:border-r @max-3xl:nth-[-n+2]:border-b @max-3xl:nth-[2]:border-r-0"
+          >
+            <dt className="text-muted-foreground flex items-center gap-2 text-xs">
+              <Icon className="size-4" />
+              {label}
+            </dt>
+            <dd className="text-2xl font-semibold tracking-tight tabular-nums">{count}</dd>
+            <dd className="text-muted-foreground text-xs">{detail}</dd>
+          </div>
+        ))}
+      </dl>
+      {stats.total > 0 ? (
+        <div className="grid divide-y @3xl:grid-cols-3 @3xl:divide-x @3xl:divide-y-0">
+          <Distribution label="设备类型" counts={stats.byType} total={stats.total} />
+          <Distribution label="直属区域" counts={stats.byArea} total={stats.total} areas={flattenAreas(root)} />
+          <Distribution label="设备型号" counts={stats.byModel} total={stats.total} />
+        </div>
+      ) : (
+        <Empty>没有符合条件的设备</Empty>
+      )}
+      <p className="text-muted-foreground border-t px-4 py-3 text-xs">
+        全站装机 {number(stats.capacityMW)} MW · 各项数量按当前筛选统计，每台设备仅计入直属区域。
+      </p>
+    </>
+  );
+}

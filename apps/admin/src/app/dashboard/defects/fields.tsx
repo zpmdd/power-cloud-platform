@@ -1,0 +1,61 @@
+import { cn } from "cn";
+
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+import { type Status, statuses } from "./defects";
+
+export function Choice({
+  label,
+  value,
+  onChange,
+  options,
+  required,
+  disabled,
+  id,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: { id: string; name: string }[];
+  required?: boolean;
+  disabled?: boolean;
+  id?: string;
+}) {
+  return (
+    <Select
+      value={value || (required ? "" : "all")}
+      onValueChange={(next) => onChange(next === "all" ? "" : next)}
+      disabled={disabled}
+      required={required}
+    >
+      <SelectTrigger className="w-full min-w-0" aria-label={label} id={id}>
+        <SelectValue placeholder={`请选择${label}`} />
+      </SelectTrigger>
+      <SelectContent position="popper">
+        {!required && <SelectItem value="all">全部{label}</SelectItem>}
+        {options.map((option) => (
+          <SelectItem key={option.id} value={option.id}>
+            {option.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+export const optionsFor = (names: Record<string, string>) => Object.entries(names).map(([id, name]) => ({ id, name }));
+
+const tones = {
+  reported: "bg-blue-500/10 text-(--series-primary)",
+  submitted: "bg-amber-500/10 text-amber-800 dark:text-amber-300",
+  returned: "bg-red-500/10 text-red-700 dark:text-red-300",
+  archived: "bg-teal-500/10 text-(--series-secondary)",
+};
+
+export function StatusLabel({ status }: { status: Status }) {
+  return (
+    <span className={cn("shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium", tones[status])}>
+      {statuses[status]}
+    </span>
+  );
+}

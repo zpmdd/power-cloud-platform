@@ -1,0 +1,248 @@
+import { useState } from "react";
+
+import { CircleAlert, CircleCheck, LockKeyhole, MapPin, MapPinPlus, RotateCcw } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { useResource } from "@/hooks/use-resource";
+import { stationPath } from "@/lib/api";
+
+import { useStation } from "../_components/scope";
+import { Empty, Pending } from "../_components/state";
+import { Choice, Keyword } from "./asset-filters";
+import type { Asset, Model, Part } from "./assets";
+
+type OpenDevice = (id: string) => void;
+
+export function RunState({ status }: { status: Asset["status"] }) {
+  const warning = status === "warning";
+  const Icon = warning ? CircleAlert : CircleCheck;
+  return (
+    <span
+      className={
+        warning
+          ? "inline-flex items-center gap-1 font-medium text-amber-800 dark:text-amber-300"
+          : "inline-flex items-center gap-1 text-(--series-secondary)"
+      }
+    >
+      <Icon className="size-3.5" />
+      {warning ? "告警" : "正常"}
+    </span>
+  );
+}
+
+export function DeviceTable({ devices, open, locate }: { devices: Asset[]; open: OpenDevice; locate: OpenDevice }) {
+  if (!devices.length) return <Empty>该区域没有符合筛选条件的设备</Empty>;
+  return (
+    <div className="overflow-x-auto">
+      <table aria-label="设备清单" className="data-table @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2">
+        <thead>
+          <tr>
+            <th>设备 / 编号</th>
+            <th className="hidden @lg:table-cell">类型 / 区域</th>
+            <th className="hidden @2xl:table-cell">型号 / 厂家</th>
+            <th>运行状态</th>
+            <th className="hidden text-right @4xl:table-cell">部件数</th>
+            <th>位置标注</th>
+            <th className="hidden text-right @md:table-cell">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {devices.map((device) => {
+            const Pin = device.marked ? MapPin : MapPinPlus;
+            const label = device.marked ? "已标注" : "未标注";
+            return (
+              <tr key={device.id}>
+                <td>
+                  <button
+                    type="button"
+                    className="font-medium text-(--series-primary) hover:underline"
+                    onClick={() => open(device.id)}
+                  >
+                    {device.name}
+                  </button>
+                  <div className="text-muted-foreground mt-0.5 text-xs">
+                    {device.id}
+                    <span className="@lg:hidden"> · {device.areaName}</span>
+                  </div>
+                </td>
+                <td className="hidden @lg:table-cell">
+                  {device.type}
+                  <div className="text-muted-foreground mt-0.5 text-xs">{device.areaName}</div>
+                </td>
+                <td className="hidden @2xl:table-cell">
+                  {device.model}
+                  <div className="text-muted-foreground mt-0.5 text-xs">{device.manufacturer}</div>
+                </td>
+                <td>
+                  <RunState status={device.status} />
+                </td>
+                <td className="hidden text-right @4xl:table-cell">{device.componentCount}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1 hover:underline"
+                    aria-label={`${device.name} ${label}${device.locked ? "，已锁定" : ""}，查看位置`}
+                    onClick={() => locate(device.id)}
+                  >
+                    {device.locked ? <LockKeyhole className="size-3.5" /> : <Pin className="size-3.5" />}
+                    {device.locked ? "已锁定" : label}
+                  </button>
+                </td>
+                <td className="hidden text-right @md:table-cell">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={`${device.name} 台账详情`}
+                    onClick={() => open(device.id)}
+                  >
+                    详情
+                  </Button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function Models({
+  path,
+  open,
+  showDevices,
+}: {
+  path: string;
+  open: (code: string) => void;
+  showDevices: (code: string) => void;
+}) {
+  const { role } = useStation();
+  const models = useResource<Model[]>(role, path);
+  if (!models.data) return <Pending {...models} />;
+  if (!models.data.length) return <Empty>该区域没有符合筛选条件的型号</Empty>;
+  return (
+    <div className="overflow-x-auto">
+      <table aria-label="设备型号" className="data-table @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2">
+        <thead>
+          <tr>
+            <th>设备型号</th>
+            <th className="hidden @lg:table-cell">设备类型</th>
+            <th className="hidden @md:table-cell">厂家</th>
+            <th className="text-right">设备数</th>
+            <th className="text-right">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {models.data.map((model) => (
+            <tr key={model.model}>
+              <td>
+                <button
+                  type="button"
+                  className="font-medium text-(--series-primary) hover:underline"
+                  onClick={() => open(model.model)}
+                >
+                  {model.model}
+                </button>
+                <div className="text-muted-foreground text-xs @lg:hidden">{model.type}</div>
+              </td>
+              <td className="hidden @lg:table-cell">{model.type}</td>
+              <td className="hidden @md:table-cell">{model.manufacturer}</td>
+              <td className="text-right">{model.deviceCount}</td>
+              <td className="text-right">
+                <Button variant="outline" size="sm" onClick={() => showDevices(model.model)}>
+                  查看设备
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function PartTable({ parts, open }: { parts: Part[]; open?: OpenDevice }) {
+  if (!parts.length) return <Empty>没有符合条件的部件</Empty>;
+  return (
+    <div className="overflow-x-auto">
+      <table aria-label="设备部件" className="data-table">
+        <thead>
+          <tr>
+            <th>部件 / 编号</th>
+            {open && <th>所属设备</th>}
+            <th>部件型号</th>
+            <th>序列号</th>
+          </tr>
+        </thead>
+        <tbody>
+          {parts.map((part) => (
+            <tr key={part.id}>
+              <td>
+                {part.name}
+                <div className="text-muted-foreground text-xs">{part.id}</div>
+              </td>
+              {open && (
+                <td>
+                  <button
+                    type="button"
+                    className="text-(--series-primary) hover:underline"
+                    onClick={() => open(part.deviceId)}
+                  >
+                    {part.deviceId}
+                  </button>
+                </td>
+              )}
+              <td>{part.model}</td>
+              <td>{part.serialNumber}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function Parts({ areaId, devices, open }: { areaId: string; devices: Asset[]; open: OpenDevice }) {
+  const { role, station } = useStation();
+  const [deviceId, setDeviceId] = useState("");
+  const [q, setQuery] = useState("");
+  const params = new URLSearchParams({ areaId });
+  if (deviceId) params.set("deviceId", deviceId);
+  if (q.trim()) params.set("q", q.trim());
+  const parts = useResource<Part[]>(role, stationPath(station.id, `assets/components?${params}`));
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+        <Keyword label="部件名称、编号、型号或序列号" value={q} change={setQuery} />
+        <Choice
+          label="设备"
+          value={deviceId}
+          change={setDeviceId}
+          options={devices.map((dev) => [dev.id, `${dev.name} · ${dev.id}`])}
+        />
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={!q && !deviceId}
+          onClick={() => {
+            setQuery("");
+            setDeviceId("");
+          }}
+        >
+          <RotateCcw />
+          重置
+        </Button>
+      </div>
+      {parts.data ? (
+        <>
+          <PartTable parts={parts.data} open={open} />
+          <p className="text-muted-foreground border-t px-4 py-2.5 text-xs">
+            共 {parts.data.length} 件 · 选择设备编号查看台账
+          </p>
+        </>
+      ) : (
+        <Pending {...parts} />
+      )}
+    </>
+  );
+}

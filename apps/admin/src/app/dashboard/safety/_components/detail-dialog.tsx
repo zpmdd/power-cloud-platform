@@ -1,0 +1,353 @@
+import { useState } from "react";
+
+import { Archive, ChevronRight, CornerUpLeft, History, Plus, Send } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useOperation, useResource } from "@/hooks/use-resource";
+import { roles, timestamp } from "@/lib/power";
+
+import { useStation } from "../../_components/scope";
+import { Failure, Pending } from "../../_components/state";
+import { Status } from "./records";
+import {
+  type Action,
+  actionsFor,
+  type DialogProps,
+  type DialogState,
+  type Hazard,
+  isInspection,
+  type RecordKey,
+  type SafetyRecord,
+  safetyPath,
+  today,
+  updateRecord,
+} from "./safety";
+
+type Props = DialogProps & RecordKey & { open: (next: DialogState) => void };
+
+export function DetailDialog({ kind, id, refresh, ...props }: Props) {
+  const { station, role } = useStation();
+  const request = useResource<SafetyRecord>(role, safetyPath(station.id, `${kind}/${encodeURIComponent(id)}`));
+  if (!request.data)
+    return (
+      <Dialog
+        open
+        onOpenChange={(value) => {
+          if (!value) props.close();
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{kind === "inspections" ? "检查详情" : "隐患详情"}</DialogTitle>
+            <DialogDescription>{station.name}</DialogDescription>
+          </DialogHeader>
+          <Pending {...request} />
+        </DialogContent>
+      </Dialog>
+    );
+  return (
+    <DetailContent
+      row={request.data}
+      {...props}
+      refresh={() => {
+        refresh();
+        request.reload();
+      }}
+    />
+  );
+}
+
+const actions = {
+  plan: "创建计划",
+  execute: "执行检查",
+  register: "登记隐患",
+  submit: "提交整改",
+  return: "退回整改",
+  archive: "归档检查",
+};
+
+function Timeline({ row }: { row: SafetyRecord }) {
+  return (
+    <details className="border-t pt-3">
+      <summary className="cursor-pointer text-[0.8125rem] font-medium">
+        <History className="mx-1.5 inline size-4" />
+        处理记录（{row.history.length}）· 北京时间
+      </summary>
+      <ol className="mt-2 divide-y">
+        {row.history.map((entry, index) => {
+          let name = actions[entry.action];
+          if (entry.action === "archive" && !isInspection(row)) name = "复查销号";
+          if (entry.action === "submit" && row.history[index - 1]?.action === "return") name = "重新提交整改";
+          const version = index + 1;
+          return (
+            <li key={version} className="space-y-1 py-2">
+              <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                <span className="text-(--series-primary)">V{version}</span>
+                <span className="text-foreground">{name}</span>
+                {roles[entry.role].name}
+                <time dateTime={entry.at} className="tabular-nums sm:ml-auto">
+                  {timestamp(entry.at)}
+                </time>
+              </div>
+              {entry.note && (
+                <p className="text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">
+                  {entry.note}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
+
+function Summary({ row }: { row: SafetyRecord }) {
+  const check = isInspection(row);
+  const facts = check
+    ? [
+        ["检查单位", row.unit],
+        ["计划日期", row.plannedDate],
+        ["实际检查日", row.checkedDate ?? "尚未执行"],
+      ]
+    : [
+        ["整改责任人", row.owner],
+        ["发现日期", row.foundDate],
+        ["整改期限", row.dueDate],
+        ["隐患位置", row.location],
+      ];
+  const last = row.history.at(-1);
+  const result = check ? row.result : row.rectification;
+  return (
+    <div className="min-w-0 space-y-3 text-[0.8125rem] [overflow-wrap:anywhere]">
+      <p className="text-sm font-medium whitespace-pre-wrap">{check ? row.content : row.description}</p>
+      <dl className="bg-muted/50 grid gap-2 rounded-lg p-3 sm:grid-cols-2">
+        {[["项目部", row.project || "未指定"], ...facts].map(([label, value]) => (
+          <div key={label} className="flex gap-2">
+            <dt className="text-muted-foreground shrink-0">{label}</dt>
+            <dd className="tabular-nums">{value}</dd>
+          </div>
+        ))}
+        {row.archivedAt && (
+          <div className="flex gap-2 sm:col-span-2">
+            <dt className="text-muted-foreground">{check ? "归档时间" : "销号时间"}</dt>
+            <dd>{timestamp(row.archivedAt)}</dd>
+          </div>
+        )}
+      </dl>
+      {result && (
+        <div className="space-y-1">
+          <h3 className="font-medium">{check ? "检查结果" : "最近一次整改说明"}</h3>
+          <p className="whitespace-pre-wrap">{result}</p>
+        </div>
+      )}
+      {last?.action === "return" && (
+        <div className="bg-destructive/5 text-destructive space-y-1 rounded-lg p-3">
+          <h3 className="flex items-center gap-2 font-medium">
+            <CornerUpLeft className="size-4" />
+            退回原因
+          </h3>
+          <p className="whitespace-pre-wrap">{last.note}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type DetailProps = DialogProps & { row: SafetyRecord; open: Props["open"] };
+
+function DetailContent({ row, open, saved, refresh, close }: DetailProps) {
+  const { station, role } = useStation();
+  const check = isInspection(row);
+  const { busy, failure, execute } = useOperation();
+  const [note, setNote] = useState("");
+  const [checkedDate, setCheckedDate] = useState(today);
+  const [confirm, setConfirm] = useState(false);
+  const linked = useResource<Hazard[]>(
+    role,
+    check && row.status !== "planned"
+      ? safetyPath(station.id, `hazards?inspectionId=${encodeURIComponent(row.id)}`)
+      : null,
+  );
+  const outstanding = linked.data?.filter((item) => item.status !== "archived").length;
+  const allowed = actionsFor(role, row);
+  const blocked = busy || Boolean(failure?.conflict);
+  const canArchive = allowed.includes("archive") && (!check || outstanding === 0);
+  const executeCheck = allowed.includes("execute");
+  const submitFix = allowed.includes("submit");
+  const dateValid = /^[1-9]\d{3}-\d{2}-\d{2}$/.test(checkedDate) && checkedDate <= today();
+  const archiveText = check ? "归档检查" : "复查销号";
+  const notesLabel = check ? "检查结果" : "整改说明";
+  const reviewHint = check ? "可选填归档意见" : "退回时请说明原因，通过时可选填";
+  const messages = {
+    execute: "检查结果已保存",
+    submit: "整改已提交，等待复查",
+    return: "已退回整改",
+    archive: check ? "检查已归档" : "隐患已销号",
+  };
+
+  function perform(action: Action) {
+    if (blocked || !allowed.includes(action)) return;
+    if (action !== "archive" && !note.trim()) return;
+    if (action === "execute" && !dateValid) return;
+    if (action === "archive" && (!canArchive || !confirm)) return;
+    void execute(
+      (signal) => updateRecord(role, row, action, note, checkedDate, signal),
+      (next) => saved(next, messages[action]),
+    );
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(value) => {
+        if (!value && !busy) close();
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
+        <DialogHeader className="min-w-0 pr-6">
+          <DialogTitle className="flex flex-wrap items-center gap-2">
+            {check ? "检查详情" : "隐患详情"}
+            <Status row={row} />
+          </DialogTitle>
+          <DialogDescription className="text-xs [overflow-wrap:anywhere]">
+            {station.name} · #{row.id} · V{row.version}
+          </DialogDescription>
+        </DialogHeader>
+        <Summary row={row} />
+        {check && row.status !== "planned" && (
+          <section className="min-w-0 space-y-2 border-t pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[0.8125rem] font-medium">关联隐患{linked.data && `（${linked.data.length}）`}</h3>
+              {role === "operator" && row.status === "executed" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => open({ type: "create", kind: "hazards", inspectionId: row.id })}
+                >
+                  <Plus />
+                  登记关联隐患
+                </Button>
+              )}
+            </div>
+            {linked.data ? (
+              <div className="max-h-40 divide-y overflow-y-auto">
+                {linked.data.map((item) => (
+                  <button
+                    type="button"
+                    key={item.id}
+                    disabled={busy}
+                    className="hover:bg-muted/50 flex w-full items-center gap-2 py-2 text-left text-[0.8125rem]"
+                    onClick={() => open({ type: "detail", kind: "hazards", id: item.id })}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{item.description}</span>
+                    <Status row={item} />
+                    <ChevronRight className="size-4" />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <Pending {...linked} />
+            )}
+            {Boolean(outstanding) && (
+              <p className="text-destructive text-xs">尚有 {outstanding} 项隐患未销号，全部销号后才可归档检查。</p>
+            )}
+          </section>
+        )}
+        {!check &&
+          (row.inspectionId ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              className="justify-self-start"
+              onClick={() => open({ type: "detail", kind: "inspections", id: row.inspectionId ?? "" })}
+            >
+              查看关联检查 #{row.inspectionId.slice(0, 8)}
+              <ChevronRight />
+            </Button>
+          ) : (
+            <p className="text-muted-foreground text-xs">独立登记，未关联检查</p>
+          ))}
+        <Timeline row={row} />
+        {executeCheck && (
+          <div className="min-w-0 space-y-2">
+            <Label htmlFor="safety-checked">实际检查日期</Label>
+            <Input
+              id="safety-checked"
+              type="date"
+              min="1000-01-01"
+              max={today()}
+              value={checkedDate}
+              onChange={(event) => setCheckedDate(event.target.value)}
+              disabled={blocked}
+              required
+              aria-invalid={!dateValid}
+            />
+            {!dateValid && <p className="text-destructive text-xs">请填写不晚于今天的检查日期。</p>}
+          </div>
+        )}
+        {(executeCheck || submitFix || canArchive) && (
+          <div className="min-w-0 space-y-2">
+            <Label htmlFor="safety-note">{canArchive ? "审核意见" : notesLabel}</Label>
+            <Textarea
+              id="safety-note"
+              required={!canArchive}
+              maxLength={1000}
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              disabled={blocked || confirm}
+              placeholder={canArchive ? reviewHint : `请填写${notesLabel}`}
+            />
+          </div>
+        )}
+        {confirm && (
+          <p className="bg-muted rounded-lg p-3 text-[0.8125rem]">
+            {check ? "确认归档本次检查？归档后无法再关联新隐患。" : "确认复查通过并销号？销号后无法继续提交整改。"}
+          </p>
+        )}
+        <Failure failure={failure} onRefresh={refresh} />
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={() => (confirm ? setConfirm(false) : close())}>
+            {confirm ? "返回核对" : "关闭"}
+          </Button>
+          {executeCheck && (
+            <Button disabled={blocked || !dateValid || !note.trim()} onClick={() => perform("execute")}>
+              提交检查结果
+            </Button>
+          )}
+          {submitFix && (
+            <Button disabled={blocked || !note.trim()} onClick={() => perform("submit")}>
+              <Send />
+              {row.status === "returned" ? "重新提交整改" : "提交整改"}
+            </Button>
+          )}
+          {allowed.includes("return") && !confirm && (
+            <Button variant="destructive" disabled={blocked || !note.trim()} onClick={() => perform("return")}>
+              <CornerUpLeft />
+              退回整改
+            </Button>
+          )}
+          {canArchive && (
+            <Button disabled={blocked} onClick={() => (confirm ? perform("archive") : setConfirm(true))}>
+              <Archive />
+              {confirm ? `确认${archiveText}` : archiveText}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

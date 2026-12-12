@@ -1,0 +1,184 @@
+"use client";
+
+import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useResource } from "@/hooks/use-resource";
+import { stationPath } from "@/lib/api";
+import { number } from "@/lib/power";
+
+import { PageHeading } from "../_components/controls";
+import { useStation } from "../_components/scope";
+import { Empty, Pending } from "../_components/state";
+import { AssetDetails, type Selection } from "./asset-details";
+import { AreaPicker, AreaTree, AssetFilters } from "./asset-filters";
+import { AssetStats } from "./asset-stats";
+import { DeviceTable, Models, Parts } from "./asset-tables";
+import { type Area, type Asset, type AssetType, assetQuery, emptyFilters, type Filters, type Stats } from "./assets";
+import { PositionEditor } from "./position-editor";
+
+const views = [
+  ["devices", "设备清单"],
+  ["models", "设备型号"],
+  ["parts", "部件台账"],
+  ["positions", "位置标注"],
+  ["stats", "台账统计"],
+];
+
+export default function AssetsPage() {
+  const { role, station } = useStation();
+  const base = stationPath(station.id, "assets");
+  const [areaId, setAreaId] = useState(station.id);
+  const [view, setView] = useState("devices");
+  const [filters, setFilters] = useState(emptyFilters);
+  const [selected, setSelected] = useState("");
+  const [dialog, setDialog] = useState<Selection>();
+
+  const areas = useResource<Area>(role, `${base}/areas`);
+  const types = useResource<AssetType[]>(role, `${base}/types`);
+  const query = assetQuery(areaId, view === "parts" ? emptyFilters : filters);
+  const list = useResource<Asset[]>(role, view === "models" || view === "stats" ? null : base + query);
+  const stats = useResource<Stats>(role, view === "stats" ? `${base}/stats${query}` : null);
+  const devices = list.data;
+  const current = selected ? devices?.find((item) => item.id === selected) : devices?.[0];
+
+  function refresh() {
+    setDialog(undefined);
+    areas.reload();
+    types.reload();
+    list.reload();
+    stats.reload();
+  }
+
+  function filter(next: Filters) {
+    setSelected("");
+    setFilters(next);
+  }
+
+  function choose(id: string) {
+    setSelected("");
+    setAreaId(id);
+  }
+
+  function open(id: string) {
+    setDialog({ kind: "device", id });
+  }
+
+  function locate(id: string) {
+    setDialog(undefined);
+    setSelected(id);
+    setView("positions");
+  }
+
+  const root = areas.data;
+  const groups = types.data;
+  if ((root && root.id !== station.id) || devices?.some((item) => item.stationId !== station.id)) {
+    return <Pending error="台账数据与当前站点不匹配" reload={refresh} />;
+  }
+  return (
+    <div className="space-y-5">
+      <PageHeading
+        title="设备台账"
+        detail={`${station.name} · 装机 ${number(station.capacityMW)} MW · 设备与点位均为虚构样例${role !== "operator" ? " · 只读" : ""}`}
+        reload={refresh}
+      >
+        {root && <AreaPicker root={root} selected={areaId} choose={choose} />}
+      </PageHeading>
+      {(!root || !groups) && <Pending error={areas.error ?? types.error} reload={refresh} />}
+      {root && groups && (
+        <div className="grid items-start gap-4 @5xl:grid-cols-[13rem_minmax(0,1fr)]">
+          <AreaTree root={root} selected={areaId} choose={choose} />
+          <Tabs value={view} onValueChange={setView} className="panel @container gap-0 overflow-hidden">
+            <div className="overflow-x-auto border-b px-3 pt-2 pb-1">
+              <TabsList variant="line" aria-label="设备台账视图">
+                {views.map(([key, label]) => (
+                  <TabsTrigger key={key} value={key} className="@xl:px-3">
+                    {label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
+            {view !== "parts" && <AssetFilters filters={filters} change={filter} types={groups} />}
+            <TabsContent value="devices">
+              {devices ? (
+                <>
+                  <DeviceTable devices={devices} open={open} locate={locate} />
+                  <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs tabular-nums">
+                    <span>共 {devices.length} 台设备</span>
+                    <span>告警 {devices.filter((item) => item.status === "warning").length} 台</span>
+                    <span>未标注 {devices.filter((item) => !item.marked).length} 台</span>
+                  </div>
+                </>
+              ) : (
+                <Pending {...list} />
+              )}
+            </TabsContent>
+            <TabsContent value="models">
+              <Models
+                path={`${base}/models${query}`}
+                open={(id) => setDialog({ kind: "model", id })}
+                showDevices={(model) => {
+                  filter({ ...filters, model });
+                  setView("devices");
+                }}
+              />
+            </TabsContent>
+            <TabsContent value="parts">
+              {devices ? <Parts key={areaId} devices={devices} areaId={areaId} open={open} /> : <Pending {...list} />}
+            </TabsContent>
+            <TabsContent value="positions">
+              {!devices && <Pending {...list} />}
+              {devices && !current && !selected && <Empty>该区域没有符合筛选条件的设备</Empty>}
+              {devices && !current && selected && (
+                <Empty>
+                  {selected} 已不在当前筛选结果中。
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {devices[0] && (
+                      <Button size="sm" variant="outline" onClick={() => setSelected(devices[0].id)}>
+                        继续处理 {devices[0].name}
+                      </Button>
+                    )}
+                    <Button size="sm" variant="outline" onClick={() => setFilters(emptyFilters)}>
+                      清除筛选
+                    </Button>
+                  </div>
+                </Empty>
+              )}
+              {devices && current && (
+                <PositionEditor
+                  key={`${current.id}:${current.version}`}
+                  asset={current}
+                  devices={devices}
+                  select={setSelected}
+                  open={open}
+                  refresh={() => {
+                    setSelected(current.id);
+                    list.reload();
+                    stats.reload();
+                  }}
+                />
+              )}
+            </TabsContent>
+            <TabsContent value="stats">
+              {stats.data ? <AssetStats stats={stats.data} root={root} /> : <Pending {...stats} />}
+            </TabsContent>
+          </Tabs>
+          {dialog && (
+            <AssetDetails
+              selection={dialog}
+              root={root}
+              open={open}
+              close={() => setDialog(undefined)}
+              locate={(device) => {
+                if (!device.areaPath.includes(areaId)) choose(device.areaId);
+                if (view === "parts" || !devices?.some((d) => d.id === device.id)) filter(emptyFilters);
+                locate(device.id);
+              }}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

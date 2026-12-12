@@ -1,0 +1,169 @@
+"use client";
+
+import { useState } from "react";
+
+import { ClipboardPlus, Plus } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useResource } from "@/hooks/use-resource";
+
+import { PageHeading } from "../_components/controls";
+import { useStation } from "../_components/scope";
+import { Pending } from "../_components/state";
+import { CreateDialog } from "./_components/create-dialog";
+import { DetailDialog } from "./_components/detail-dialog";
+import { Records } from "./_components/records";
+import { SafetyReport } from "./_components/report";
+import {
+  type DialogState,
+  type Hazard,
+  type Inspection,
+  kindOf,
+  type Report,
+  reportQuery,
+  type SafetyRecord,
+  safetyPath,
+  weeksInMonth,
+} from "./_components/safety";
+
+const scopeHints = {
+  operator: "计划与执行检查、登记隐患和提交整改",
+  reviewer: "复查整改、退回补充和归档检查",
+  manager: "跨站查阅 · 只读",
+};
+
+export default function SafetyPage() {
+  const { station, role, month } = useStation();
+  const [tab, setTab] = useState(role === "reviewer" ? "hazards" : "inspections");
+  const [project, setProject] = useState("");
+  const [selectedWeek, setSelectedWeek] = useState("");
+  const [dialog, setDialog] = useState<DialogState | undefined>(undefined);
+  const weeks = weeksInMonth(month);
+  const week =
+    selectedWeek &&
+    (
+      weeks.find((item) => item.value === selectedWeek) ??
+      weeks.find((item) => item.start.startsWith(month)) ??
+      weeks[0]
+    ).value;
+  const inspections = useResource<Inspection[]>(role, safetyPath(station.id, "inspections"));
+  const hazards = useResource<Hazard[]>(role, safetyPath(station.id, "hazards"));
+  const report = useResource<Report>(role, safetyPath(station.id, `stats?${reportQuery(month, week, project)}`));
+  const projects = [
+    ...new Set(
+      [
+        project,
+        ...(inspections.data ?? []).map((row) => row.project),
+        ...(hazards.data ?? []).map((row) => row.project),
+      ].filter(Boolean),
+    ),
+  ];
+
+  function refresh() {
+    inspections.reload();
+    hazards.reload();
+    report.reload();
+  }
+
+  function saved(row: SafetyRecord, message: string) {
+    if (project && row.project !== project) setProject("");
+    setTab(kindOf(row));
+    setDialog(undefined);
+    refresh();
+    toast.success(message, { description: `${station.name} · #${row.id.slice(0, 8)}` });
+  }
+
+  const dialogProps = { saved, refresh, close: () => setDialog(undefined) };
+
+  return (
+    <div className="space-y-5">
+      <PageHeading
+        title="安全隐患管理"
+        detail={
+          <>
+            {station.name} · 虚构演示 · {scopeHints[role]}
+          </>
+        }
+        reload={refresh}
+      >
+        <Select
+          value={project ? `#${project}` : "*"}
+          onValueChange={(value) => setProject(value === "*" ? "" : value.slice(1))}
+        >
+          <SelectTrigger className="max-w-48" aria-label="按项目部筛选台账和统计">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper">
+            <SelectItem value="*">全部项目部</SelectItem>
+            {projects.map((name) => (
+              <SelectItem key={name} value={`#${name}`}>
+                <span className="block max-w-56 truncate">{name}</span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {role === "operator" && (
+          <>
+            <Button variant="outline" onClick={() => setDialog({ type: "create", kind: "inspections" })}>
+              <ClipboardPlus />
+              新建检查
+            </Button>
+            <Button onClick={() => setDialog({ type: "create", kind: "hazards" })}>
+              <Plus />
+              登记隐患
+            </Button>
+          </>
+        )}
+      </PageHeading>
+
+      <SafetyReport report={report} week={week} changeWeek={setSelectedWeek} />
+      <Tabs value={tab} onValueChange={setTab} className="panel gap-0 overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1 @xl:px-4">
+          <TabsList variant="line" aria-label="安全管理台账">
+            <TabsTrigger value="inspections">安全生产检查</TabsTrigger>
+            <TabsTrigger value="hazards">隐患排查治理</TabsTrigger>
+          </TabsList>
+          <span className="text-muted-foreground px-1.5 text-xs">台账按当前状态展示</span>
+        </div>
+        {(["inspections", "hazards"] as const).map((kind) => {
+          const resource = kind === "inspections" ? inspections : hazards;
+          return (
+            <TabsContent key={kind} value={kind} className="min-w-0">
+              {resource.data ? (
+                <Records kind={kind} items={resource.data} project={project} period={report.data} open={setDialog} />
+              ) : (
+                <Pending {...resource} />
+              )}
+            </TabsContent>
+          );
+        })}
+      </Tabs>
+
+      {dialog?.type === "create" && role === "operator" && (
+        <CreateDialog
+          {...dialogProps}
+          refresh={() => {
+            setDialog(undefined);
+            refresh();
+          }}
+          kind={dialog.kind}
+          inspections={inspections}
+          inspectionId={dialog.inspectionId}
+          project={project}
+        />
+      )}
+      {dialog?.type === "detail" && (
+        <DetailDialog
+          {...dialogProps}
+          key={dialog.kind + dialog.id}
+          kind={dialog.kind}
+          id={dialog.id}
+          open={setDialog}
+        />
+      )}
+    </div>
+  );
+}
