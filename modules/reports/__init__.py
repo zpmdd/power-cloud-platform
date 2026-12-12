@@ -6,6 +6,7 @@ from domain import Problem, STATIONS, station_allowed, trial_sites, check, check
 from modules.sites import station_attributes
 
 from .grid import grid_report
+from .reconciliation import reconcile
 
 
 def initialize(db):
@@ -103,6 +104,8 @@ def handle(db, method, sid, tail, query, role, body):
     if tail == ["annual"]:
         year = _period(query, "year", "2026", r"[1-9][0-9]{3}")
         return _annual(db, sid, year)
+    if tail == ["grid", "reconciliation"]:
+        return reconcile(db, sid, query, role)
     if tail in (["grid"], ["grid", "export"]):
         return grid_report(db, sid, query, role, export=tail[-1] == "export")
     raise Problem(404, "报表不存在")
