@@ -172,6 +172,7 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
   const { role, stations } = useStation();
   const [sites] = useState(() => distinctStations(stations));
   const [filters, setFilters] = useState({ ...initial, modelClassId: "" });
+  const [stationId, setStationId] = useState("");
   const [owner, setOwner] = useState("");
   const [energy, setEnergy] = useState("");
   const [revision, setRevision] = useState(0);
@@ -189,7 +190,12 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
     revision,
   );
   const all = !blocked && types?.data ? stats?.data : undefined;
-  const rows = all?.filter((item) => (!owner || item.owner === owner) && (!energy || item.energyType === energy));
+  const rows = all?.filter(
+    (item) =>
+      (!stationId || item.stationId === stationId) &&
+      (!owner || item.owner === owner) &&
+      (!energy || item.energyType === energy),
+  );
   const columns =
     types?.data && all
       ? Array.from(
@@ -198,6 +204,7 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
       : undefined;
   const error = blocked || (types?.error ?? stats?.error);
   function clearStations() {
+    setStationId("");
     setOwner("");
     setEnergy("");
   }
@@ -219,6 +226,12 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
               {all && (
                 <>
                   <Choice
+                    label="电站"
+                    value={stationId}
+                    change={setStationId}
+                    options={all.map((site) => [site.stationId, `${site.stationName} · ${site.stationId}`])}
+                  />
+                  <Choice
                     label="业主"
                     value={owner}
                     change={setOwner}
@@ -230,14 +243,15 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
                     change={setEnergy}
                     options={choices(all.map((site) => site.energyType))}
                   />
-                  <Button size="sm" variant="ghost" disabled={!owner && !energy} onClick={clearStations}>
+                  <Button size="sm" variant="ghost" disabled={!stationId && !owner && !energy} onClick={clearStations}>
                     清除站点筛选
                   </Button>
                 </>
               )}
             </div>
             <p className="text-muted-foreground text-xs leading-relaxed">
-              业主和能源类型决定纳入哪些站点。全站装机按站点计一次，设备筛选只影响数量。站内区域和模型分类仅用于单站视图。
+              表格和 CSV
+              仅包含同时符合电站、业主和能源类型筛选的站点。全站装机按站点计一次，设备筛选只影响数量。站内区域和模型分类仅用于单站视图。
             </p>
           </div>
           {!blocked && types?.data && (
@@ -255,7 +269,7 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
           )}
           {rows && columns && rows.length > 0 && (
             <Report
-              key={JSON.stringify([owner, energy])}
+              key={JSON.stringify([stationId, owner, energy])}
               rows={rows}
               types={columns}
               filters={filters}
