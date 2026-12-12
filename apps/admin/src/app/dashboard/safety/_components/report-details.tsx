@@ -9,7 +9,16 @@ import { useResource } from "@/hooks/use-resource";
 
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
-import { type Breakdown, measures, type SafetyItem, type StationItem, statusText } from "./report-metrics";
+import {
+  type Breakdown,
+  measures,
+  missingTicketFields,
+  type SafetyItem,
+  type StationItem,
+  searchFields,
+  statusText,
+} from "./report-metrics";
+import { TicketTable } from "./report-tickets";
 import { type Kind, type Report, safetyPath } from "./safety";
 import { SourceRecord } from "./source-record";
 
@@ -36,11 +45,7 @@ export function ReportDetails({ target, report, project, query, close, openRecor
   const count = "count" in target ? target.count : target.rows.length;
   const search = keyword.trim().toLowerCase();
   const results = rows?.filter(
-    (row) =>
-      !search ||
-      [row.title, row.id, row.date, statusText(row), "project" in row ? row.project || "未填项目部" : ""].some(
-        (value) => value.toLowerCase().includes(search),
-      ),
+    (row) => !search || searchFields(row).some((value) => value.toLowerCase().includes(search)),
   );
   const ticket = target.metric === "work" || target.metric === "operation";
   const action = ["submissionCount", "returnCount", "closedCount"].includes(target.metric);
@@ -53,7 +58,9 @@ export function ReportDetails({ target, report, project, query, close, openRecor
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl">
+      <DialogContent
+        className={`max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto ${ticket ? "sm:max-w-5xl" : "sm:max-w-3xl"}`}
+      >
         <DialogHeader className="pr-6">
           <DialogTitle>
             {title} · {count} {unit}
@@ -83,7 +90,7 @@ export function ReportDetails({ target, report, project, query, close, openRecor
                   value={keyword}
                   onChange={(event) => setKeyword(event.target.value)}
                   aria-label={`搜索${title}明细`}
-                  placeholder="搜索标题、编号或日期"
+                  placeholder={ticket ? "搜索标题、编号、项目部、状态或日期" : "搜索标题、编号或日期"}
                 />
               </div>
               {results && (
@@ -104,7 +111,11 @@ export function ReportDetails({ target, report, project, query, close, openRecor
             )}
             {"rows" in target && (
               <p className="text-muted-foreground text-xs">
-                本站全范围，含无项目归属记录。{ticket ? "按票种和归档日列示。" : "按业务日期列示，状态取当前记录。"}
+                本站全范围，含无项目归属记录。
+                {ticket ? "按归档日列示，含作废留档。完成时间可能在其他周期。" : "按业务日期列示，状态取当前记录。"}
+                {ticket &&
+                  target.rows.some((row) => row.kind === "tickets" && missingTicketFields(row)) &&
+                  " 当前接口未完整提供项目部、状态或完成时间。"}
               </p>
             )}
             {rows && rows.length !== count && (
@@ -123,7 +134,10 @@ export function ReportDetails({ target, report, project, query, close, openRecor
                 )}
               </Empty>
             )}
-            {results && results.length > 0 && (
+            {ticket && results && results.length > 0 && (
+              <TicketTable title={title} rows={results.filter((row) => row.kind === "tickets")} select={select} />
+            )}
+            {!ticket && results && results.length > 0 && (
               <div className="max-h-[58dvh] overflow-auto rounded-lg border">
                 <table className="data-table" aria-label={`${title}明细`}>
                   <thead className="bg-card sticky top-0 z-10">
@@ -131,7 +145,7 @@ export function ReportDetails({ target, report, project, query, close, openRecor
                       <th>{date}</th>
                       <th>标题 / 编号</th>
                       {"count" in target && <th>项目部</th>}
-                      <th>{ticket ? "票种" : "当前状态"}</th>
+                      <th>当前状态</th>
                       <th className="text-right">操作</th>
                     </tr>
                   </thead>
@@ -162,7 +176,7 @@ export function ReportDetails({ target, report, project, query, close, openRecor
                               aria-label={`查看${title}详情 ${row.id}${version ? ` V${version}` : ""}`}
                               onClick={() => ("version" in row ? openRecord(row.kind, row.id) : select(row))}
                             >
-                              {ticket ? "查看档案" : "详情"}
+                              详情
                             </Button>
                           </td>
                         </tr>

@@ -5,16 +5,11 @@ import { roles, statusNames, type Task, timestamp } from "@/lib/power";
 import { useStation } from "../../_components/scope";
 import { Pending } from "../../_components/state";
 import { actionLabels, eventStatuses, eventTypes, type IncidentDetail } from "../../equipment/records";
+import { types } from "../../tickets/archive-filters";
 import { AttachmentPreview, type TicketAttachment } from "../../tickets/attachment-preview";
-import type { StationItem } from "./report-metrics";
+import { completionTime, type StationItem, type TicketArchive, ticketProject, ticketStatus } from "./report-metrics";
 
-type Archive = {
-  id: string;
-  stationId: string;
-  status?: "archived" | "voided";
-  archivedOn: string;
-  attachment: TicketAttachment;
-};
+type Archive = TicketArchive & { attachment: TicketAttachment };
 
 const taskActions = { assign: "派发", submit: "提交", return: "退回", archive: "归档" };
 
@@ -33,6 +28,18 @@ export function SourceRecord({ row }: { row: StationItem }) {
   if (item.stationId !== station.id || item.id !== row.id) {
     return <Pending error="来源记录与当前站点或编号不符，请重试。" reload={resource.reload} />;
   }
+  if (
+    row.kind === "tickets" &&
+    (!("attachment" in item) ||
+      item.type !== row.type ||
+      item.title !== row.title ||
+      item.archivedOn !== row.date ||
+      (row.completedAt !== undefined && item.completedAt !== row.completedAt) ||
+      (row.project !== undefined && item.project !== row.project) ||
+      (row.status && item.status !== row.status))
+  ) {
+    return <Pending error="票据详情与清单不符，请返回并刷新报表核对。" reload={resource.reload} />;
+  }
   return (
     <section className="min-w-0 space-y-3 text-sm [overflow-wrap:anywhere]">
       <div className="space-y-1">
@@ -41,17 +48,23 @@ export function SourceRecord({ row }: { row: StationItem }) {
       </div>
       {"attachment" in item ? (
         <>
-          <p>
-            {row.label} · {item.archivedOn} 归档{item.status === "voided" && " · 已作废留档"}
-          </p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            <span>
+              {types[item.type]} · {ticketStatus(item)}
+              {item.status === "voided" && "（留档）"}
+            </span>
+            <span>项目部 {ticketProject(item)}</span>
+            <span>归档日 {item.archivedOn}</span>
+            <span>完成时间（东八区） {completionTime(item)}</span>
+          </div>
           <AttachmentPreview ticketPath={path} attachment={item.attachment} />
         </>
       ) : (
         <>
           {"occurredAt" in item ? (
             <p>
-              {eventTypes[item.type]} · {item.project || "未填项目部"} · {timestamp(item.occurredAt)} 发生 ·{" "}
-              {eventStatuses[item.status]}
+              {eventTypes[item.type]} · {item.project ? item.project : "未填项目部"} · {timestamp(item.occurredAt)} 发生
+              · {eventStatuses[item.status]}
             </p>
           ) : (
             <p>

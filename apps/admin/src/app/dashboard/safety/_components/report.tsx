@@ -11,7 +11,16 @@ import { FileButton, MonthSelect } from "../../_components/controls";
 import { useStation } from "../../_components/scope";
 import { Pending } from "../../_components/state";
 import { ReportDetails } from "./report-details";
-import { type Breakdown, type Metric, measures, type Overview, type SafetyMetric, stationRows } from "./report-metrics";
+import {
+  type Breakdown,
+  type Metric,
+  measures,
+  missingTicketFields,
+  type Overview,
+  type SafetyMetric,
+  stationRows,
+} from "./report-metrics";
+import { CompletionList } from "./report-tickets";
 import { type Kind, type Report, safetyPath, weeksInMonth } from "./safety";
 
 type ReportScope = {
@@ -20,6 +29,37 @@ type ReportScope = {
   showStation: () => void;
   openRecord: (kind: Kind, id: string) => void;
 };
+
+function useOverview(report?: Report) {
+  const { station, role } = useStation();
+  const path = report ? safetyPath(station.id, `overview?from=${report.startDate}&to=${report.endDate}`) : null;
+  const enhanced = useResource<Overview>(role, path ? `${path}&includeTicketDetails=1` : null);
+  // 旧版只接受 from 和 to。权限、网络等其他错误直接显示。
+  const unsupported = enhanced.error === "查询条件无效";
+  const original = useResource<Overview>(role, unsupported ? path : null);
+  const resource = unsupported ? original : enhanced;
+  const result = resource.data;
+  const mismatch =
+    result &&
+    (result.stationId !== station.id ||
+      result.from !== report?.startDate ||
+      result.to !== report.endDate ||
+      !Array.isArray(result.events) ||
+      !Array.isArray(result.inspections) ||
+      !Array.isArray(result.tickets) ||
+      result.tickets.some(
+        (row) => row.date < result.from || row.date > result.to || (row.type !== "work" && row.type !== "operation"),
+      ));
+  const legacy = unsupported || (!mismatch && result?.tickets.some(missingTicketFields));
+  return {
+    data: mismatch ? undefined : result,
+    legacy,
+    error: mismatch ? "返回的站点、日期或明细与查询不符，请重试。" : resource.error,
+    reload: enhanced.reload,
+  };
+}
+
+type ReportOverview = ReturnType<typeof useOverview>;
 
 export function SafetyReport({
   report,
@@ -37,6 +77,8 @@ export function SafetyReport({
   const data = report.data;
   const title = week ? "安全管理周报" : "安全管理月报";
   const mismatch = data && (data.stationId !== station.id || data.period !== (week || month));
+  const overview = useOverview(scope.project || mismatch ? undefined : data);
+  const exportQuery = scope.project || overview.legacy ? scope.query : `${scope.query}&includeTicketDetails=1`;
   return (
     <section className="panel">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 @xl:px-5">
@@ -79,15 +121,15 @@ export function SafetyReport({
             </Select>
           )}
           <FileButton
-            key={scope.query}
-            path={safetyPath(station.id, `export?${scope.query}`)}
+            key={exportQuery}
+            path={safetyPath(station.id, `export?${exportQuery}`)}
             filename={`电力云平台-${station.id}-${title}-${week || month}-${scope.project ? "选定项目部" : "全站"}-虚构.csv`}
-            disabled={!data || mismatch}
+            disabled={!data || mismatch || (!scope.project && !overview.data)}
           />
         </div>
       </div>
       {data && !mismatch ? (
-        <ReportSummary key={scope.query} data={data} {...scope} />
+        <ReportSummary key={scope.query} data={data} overview={overview} {...scope} />
       ) : (
         <Pending error={mismatch ? "报表的站点或周期与查询不符，请重试。" : report.error} reload={report.reload} />
       )}
@@ -119,16 +161,10 @@ function MetricButton({ metric, count, onClick }: { metric: Metric; count: numbe
   );
 }
 
-function StationOverview({ data, view }: { data: Report; view: (target: Breakdown) => void }) {
-  const { station, role } = useStation();
-  const dates = new URLSearchParams({ from: data.startDate, to: data.endDate });
-  const overview = useResource<Overview>(role, safetyPath(station.id, `overview?${dates}`));
+function StationOverview({ overview, view }: { overview: ReportOverview; view: (target: Breakdown) => void }) {
   const result = overview.data;
   if (!result)
     return <Pending error={overview.error && `本站概览暂不可用，${overview.error}`} reload={overview.reload} />;
-  if (result.stationId !== station.id || result.from !== data.startDate || result.to !== data.endDate) {
-    return <Pending error="本站概览的站点或周期与查询不符，请重试。" reload={overview.reload} />;
-  }
   const groups = stationRows(result);
   return (
     <div className="grid grid-cols-2 @4xl:grid-cols-4">
@@ -140,6 +176,11 @@ function StationOverview({ data, view }: { data: Report; view: (target: Breakdow
           onClick={() => view({ metric, rows: groups[metric] })}
         />
       ))}
+      {overview.legacy && (
+        <p role="status" className="text-muted-foreground col-span-full border-t px-4 py-2 text-xs @xl:px-5">
+          当前概览接口未完整提供票据项目部、状态和完成时间，报表导出沿用原有列。
+        </p>
+      )}
       {!result.events.length && !result.tickets.length && !result.inspections.length && (
         <p role="status" className="text-muted-foreground col-span-full border-t px-4 py-2 text-xs @xl:px-5">
           本站本期没有可统计的事件、两票档案和巡检派发记录。
@@ -149,7 +190,14 @@ function StationOverview({ data, view }: { data: Report; view: (target: Breakdow
   );
 }
 
-function ReportSummary({ data, project, showStation, openRecord, query }: ReportScope & { data: Report }) {
+function ReportSummary({
+  data,
+  project,
+  showStation,
+  openRecord,
+  query,
+  overview,
+}: ReportScope & { data: Report; overview: ReportOverview }) {
   const [selected, select] = useState<Breakdown | undefined>(undefined);
   function view(metric: SafetyMetric) {
     select({ metric, count: data[metric] });
@@ -208,9 +256,10 @@ function ReportSummary({ data, project, showStation, openRecord, query }: Report
         <section className="border-t">
           <div className="bg-muted/30 text-muted-foreground flex flex-wrap items-center justify-between gap-1 px-4 py-2 text-xs @xl:px-5">
             <h3 className="text-foreground font-medium">本站概览 · 含无项目归属记录</h3>
-            <span>仅计已存记录。两票含作废留档，无法据此判定审批结果或执行率。</span>
+            <span>报表和导出中的两票按归档日统计，含作废留档。无法据此判定审批结果或执行率。</span>
           </div>
-          <StationOverview data={data} view={select} />
+          <StationOverview overview={overview} view={select} />
+          <CompletionList report={data} />
         </section>
       )}
       {selected && (

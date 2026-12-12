@@ -1,6 +1,7 @@
 import { statusNames, type TaskStatus } from "@/lib/power";
 
 import { eventStatuses } from "../../equipment/records";
+import { statuses, types } from "../../tickets/archive-filters";
 import { type Hazard, hazardLabels, type Inspection, inspectionLabels, type Report } from "./safety";
 
 export const measures = {
@@ -18,12 +19,21 @@ export const measures = {
 };
 
 type Item = { id: string; title: string; date: string };
+export type TicketType = keyof typeof types;
+type TicketFields = {
+  type: TicketType;
+  project?: string | null;
+  status?: keyof typeof statuses;
+  completedAt?: string | null;
+};
+export type TicketRow = Item & TicketFields & { kind: "tickets" };
+export type TicketArchive = Omit<Item, "date"> & TicketFields & { stationId: string; archivedOn: string };
 export type Overview = {
   stationId: string;
   from: string;
   to: string;
   events: (Item & { status: keyof typeof eventStatuses })[];
-  tickets: (Item & { type: "work" | "operation" })[];
+  tickets: (Item & TicketFields)[];
   inspections: (Item & { status: TaskStatus })[];
 };
 
@@ -32,7 +42,7 @@ export type SafetyItem = Item & { project: string; version: number } & (
     | { kind: "hazards"; status: Hazard["status"] }
   );
 
-export type StationItem = Item & { kind: "events" | "tickets" | "patrols"; label: string };
+export type StationItem = (Item & { kind: "events" | "patrols"; label: string }) | TicketRow;
 export type Metric = keyof typeof measures;
 export type SafetyMetric = keyof Report & Metric;
 export type Breakdown =
@@ -40,8 +50,34 @@ export type Breakdown =
   | { metric: Exclude<Metric, SafetyMetric>; rows: StationItem[] };
 
 export function statusText(row: StationItem | SafetyItem) {
+  if (row.kind === "tickets") return ticketStatus(row);
   if ("label" in row) return row.label;
   return row.kind === "inspections" ? inspectionLabels[row.status] : hazardLabels[row.status];
+}
+
+export function ticketStatus(row: TicketFields) {
+  return row.status ? statuses[row.status] : "未提供";
+}
+
+export function missingTicketFields(row: TicketFields) {
+  return row.project === undefined || row.completedAt === undefined || !row.status;
+}
+
+export function ticketProject(row: TicketFields) {
+  if (row.project === undefined) return "未提供";
+  return row.project?.trim() ? row.project : "未记录";
+}
+
+export function completionTime(row: TicketFields) {
+  if (row.completedAt === undefined) return "未提供";
+  return row.completedAt ? row.completedAt.replace("T", " ").replace(/\+08:00$/, "") : "未记录";
+}
+
+export function searchFields(row: StationItem | SafetyItem) {
+  const fields = [row.title, row.id, row.date, statusText(row)];
+  if (row.kind === "tickets") fields.push(types[row.type], ticketProject(row), completionTime(row));
+  else if ("project" in row) fields.push(row.project ? row.project : "未填项目部");
+  return fields;
 }
 
 // The station overview uses "inspections" for patrol dispatches, separate from safety checks.
@@ -57,7 +93,7 @@ export function stationRows(overview: Overview) {
     })),
   };
   for (const row of overview.tickets) {
-    rows[row.type].push({ ...row, kind: "tickets", label: row.type === "work" ? "工作票" : "操作票" });
+    rows[row.type].push({ ...row, kind: "tickets" });
   }
   return rows;
 }
