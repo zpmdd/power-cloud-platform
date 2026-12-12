@@ -197,6 +197,52 @@ class TaskBatchTest(unittest.TestCase):
         self.assertEqual([t["plannedDate"] for t in tasks], [f"2026-11-{i:02}" for i in range(1, 21)])
         self.assertEqual(len(self.call(review([self.submit(t) for t in tasks]), "review", "reviewer")["tasks"]), 20)
 
+    def test_prior_import_receipt_identifies_partial_form_and_prevents_mixed_review(self):
+        request = self.confirm(sample(2))
+        receipt = self.call(request)
+        good, original = receipt["tasks"]
+        with self.db:
+            # 模拟早期已有完整回执、尚未为单张任务保留摘要的归档格式。
+            for task in (good, original):
+                task.pop("inspectionSnapshot")
+                self.db.execute("UPDATE tasks SET data=? WHERE id=?", (json.dumps(task), task["id"]))
+            self.db.execute("UPDATE task_imports SET result=?", (json.dumps(receipt),))
+        self.configure()
+        forms = domain.imported_forms(self.db, "S1")
+        self.assertEqual(set(forms), {good["id"], original["id"]})
+        self.assertEqual(domain.imported_forms(self.db, "S2"), {})
+        self.assertIs(domain.task_summary(original, forms[original["id"]]), original)
+        good = self.submit(good)
+        self.assertNotIn("inspectionSnapshot", good)
+        damaged = dict(original, inspectionItems=original["inspectionItems"][:-1])
+        with self.db:
+            self.db.execute("UPDATE tasks SET data=? WHERE id=?", (json.dumps(damaged), original["id"]))
+        self.assertTrue(domain.task_summary(damaged, forms[damaged["id"]])["itemsIncomplete"])
+        with self.assertRaises(domain.Problem) as refused:
+            self.submit(damaged)
+        self.assertEqual(refused.exception.status, 409)
+        self.assertEqual(self.tasks(), [good, damaged])
+        self.assertEqual(self.call(request), receipt)
+
+        # 老版本曾允许按残留项提交。使 V2 自身的答案与项目完全匹配，仅原回执能证明缺项。
+        answers = good["answers"][:-1]
+        submitted = dict(damaged, status="submitted", version=2, answers=answers,
+                         result=good["result"], history=[*damaged["history"], dict(good["history"][1], answers=answers)])
+        self.assertTrue(domain.valid_task_items(submitted))
+        with self.db:
+            self.db.execute("UPDATE tasks SET data=? WHERE id=?", (json.dumps(submitted), submitted["id"]))
+        for action in ("archive", "return"):
+            with self.assertRaises(domain.Problem) as refused:
+                domain.change_task(self.db, "S1", submitted["id"], "reviewer",
+                                   dict(action=action, note="复核", version=2))
+            self.assertEqual(refused.exception.status, 409)
+            for rows in ([good, submitted], [submitted, good]):
+                message = self.reject(409, review(rows, action, "复核"), "review", "reviewer")
+                self.assertIn(submitted["id"], message)
+                self.assertEqual(self.tasks(), [good, submitted])
+                self.assertEqual(self.call(request), receipt)
+        self.assertEqual(self.call(review([good]), "review", "reviewer")["tasks"][0]["status"], "archived")
+
     def test_changed_file_or_plan_requires_new_preview(self):
         body = self.confirm(self.call()[2])
         for request_id in [" ", "a" * 129, 1, None]:

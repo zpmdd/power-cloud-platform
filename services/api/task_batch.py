@@ -25,9 +25,9 @@ def initialize(db):
             PRIMARY KEY(station, request_id))""")
 
 
-def _change(db, sid, role, label, tid, body, snapshot=None):
+def _change(db, sid, role, label, tid, body, snapshot=None, *, forms=None):
     try:
-        return domain.change_task(db, sid, tid, role, body, snapshot=snapshot)
+        return domain.change_task(db, sid, tid, role, body, snapshot=snapshot, forms=forms)
     except Problem as exc:
         raise Problem(exc.status, f"{label}，{exc}") from None
     except sqlite3.Error as exc:
@@ -61,7 +61,8 @@ def _review(db, sid, role, body):
         check(task["version"] == item["version"], 409, f"{label}，任务版本已变更，请刷新后重选")
         check(task["status"] == "submitted", 409, f"{label}，仅可审核已提交的任务")
         pending.append((label, tid, dict(action=action, note=note, version=item["version"])))
-    return dict(tasks=[_change(db, sid, role, *args) for args in pending])
+    forms = domain.imported_forms(db, sid)
+    return dict(tasks=[_change(db, sid, role, *args, forms=forms) for args in pending])
 
 
 def _plans(db, sid, role):

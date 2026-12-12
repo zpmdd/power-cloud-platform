@@ -217,6 +217,37 @@ def _inspection_snapshot(task):
     return _snapshot_digest([task["stationId"], task["planId"], task["planVersion"], task["inspectionItems"]])
 
 
+def imported_forms(db, sid, tid=None):
+    """按站点核对批量派单时存下的原件。列表、批审一次读取，单审只取含该编号的回执。"""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_imports'").fetchone():
+        return {}
+    sql, args = "SELECT result FROM task_imports WHERE station=?", (sid,)
+    if tid is not None:
+        sql += " AND instr(result, ?) > 0"
+        args = (sid, tid)
+    forms = {}
+    for (raw,) in db.execute(sql, args):
+        try:
+            receipt = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(receipt, dict) or not isinstance(receipt.get("tasks"), list):
+            continue
+        for original in receipt["tasks"]:
+            if not isinstance(original, dict) or original.get("stationId") != sid:
+                continue
+            key = original.get("id")
+            if not isinstance(key, str) or not key or (tid is not None and key != tid):
+                continue
+            try:
+                digest = _inspection_snapshot(original)
+            except (KeyError, TypeError, ValueError):
+                digest = ""
+            # 能定位到工单的原件出现残缺或彼此冲突时，不能用任意一份代替其他原件。
+            forms[key] = digest if forms.get(key, digest) == digest else ""
+    return forms
+
+
 def _consistent_answers(task, items):
     # 历次逐项提交按派发时的项目编号核对，重提可以变更答案，但当前值必须等于最后一次提交。
     history = task.get("history")
@@ -234,14 +265,14 @@ def _consistent_answers(task, items):
         return False
 
 
-def valid_task_items(task):
+def valid_task_items(task, original=None):
     """旧文字单没有冻结版本。按版本派发的任务不能在丢失检查项后变成文字单。"""
     items = task.get("inspectionItems")
     if not items:
         history = task.get("history")
         if isinstance(history, list) and any(isinstance(e, dict) and "answers" in e for e in history):
             return False
-        return ("planVersion" not in task and "inspectionSnapshot" not in task
+        return (original is None and "planVersion" not in task and "inspectionSnapshot" not in task
                 and (items is None or items == []) and task.get("answers", []) == [])
     if not isinstance(items, list):
         return False
@@ -258,25 +289,28 @@ def valid_task_items(task):
             if not isinstance(options, list) or not options or not all(isinstance(o, str) for o in options):
                 return False
         ids.add(item["id"])
-    if "inspectionSnapshot" in task:
+    if original is not None or "inspectionSnapshot" in task:
         try:
-            if task["inspectionSnapshot"] != _inspection_snapshot(task):
+            actual = _inspection_snapshot(task)
+            if original is not None and original != actual:
+                return False
+            if task.get("inspectionSnapshot", actual) != actual:
                 return False
         except (KeyError, TypeError, ValueError):
             return False
     return _consistent_answers(task, items)
 
 
-def task_summary(task):
+def task_summary(task, original=None):
     if not valid_task_history(task):
         # 不向客户端提供可被误读为完整流程的局部事件，也不改动数据库中的原始值。
         task = {**task, "history": [], "historyIncomplete": True}
-    if not valid_task_items(task):
+    if not valid_task_items(task, original):
         task = {**task, "inspectionItems": [], "itemsIncomplete": True}
     return task
 
 
-def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None):
+def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, forms=None):
     details = {}
     if tid is None:
         check(role == "operator", 403, "无派单权限")
@@ -298,7 +332,9 @@ def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None):
         task = json.loads(row[0])
         verify_version(body, task.get("version"))
         check(valid_task_history(task), 409, "巡检流转资料不完整或与当前版本不符，仅可查看，请核实")
-        check(valid_task_items(task), 409, "派单时的巡检项目不完整，仅可查看，请核实原方案记录")
+        if forms is None:
+            forms = imported_forms(db, sid, tid)
+        check(valid_task_items(task, forms.get(tid)), 409, "派单时的巡检项目不完整，仅可查看，请核实原方案记录")
         check(task["status"] in allowed, 409, "当前状态不允许此操作")
         remark = note(body, required=action != "archive")
         if action == "submit" and task.get("inspectionItems"):
