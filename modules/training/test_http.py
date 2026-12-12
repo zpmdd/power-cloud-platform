@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 import server
 import test_accounts_http
-from modules import training
+from modules import activity, training
 
 
 class QuietHandler(server.Handler):
@@ -48,6 +48,7 @@ class TrainingHTTPTests(unittest.TestCase):
         with closing(sqlite3.connect(self.database)) as db, db:
             db.row_factory = sqlite3.Row
             training.initialize(db)
+            activity.initialize(db)
 
     def http(self, tail, method="GET", data=None, role="operator", sid="S1"):
         with closing(HTTPConnection(*self.address, timeout=5)) as client:
