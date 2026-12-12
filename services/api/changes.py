@@ -62,6 +62,45 @@ def _equipment(tail, result):
         yield "tool", label, result["id"], result["version"]
 
 
+def _terminal(tail, result):
+    if not tail:
+        action = "新增终端"
+    elif len(tail) == 1:
+        action = "修订终端档案"
+    elif tail[1] == "status":
+        # 停用同时结束有效绑定，仍只产生一次终端版本变化。
+        action = "启用终端" if result["status"] == "enabled" else "停用终端"
+    elif tail[1] == "binding":
+        action = "解除终端绑定" if result["boundPerson"] is None else "调整终端绑定"
+    else:
+        return
+    yield "terminal", action, result["id"], result["version"]
+
+
+def _asset(tail, result):
+    if tail == ["register", "import"]:
+        for row in result["rows"]:
+            yield "asset", "导入设备台账资料", row["id"], row["version"]
+    elif tail[:1] == ["register"]:
+        yield "asset", "修订设备台账资料", result["id"], result["version"]
+    elif len(tail) == 2 and tail[1] == "binding":
+        yield "asset", "调整设备模型分类", result["id"], result["binding"]["version"]
+    elif len(tail) == 2 and tail[1] == "position":
+        yield "asset", "保存设备位置与锁定状态", result["id"], result["version"]
+
+
+def _checklist(tail, result):
+    if tail[0] == "reports":
+        action = "提交月检报告" if result["status"] == "submitted" else "保存月检草稿"
+        yield "monthlyCheck", action, result["id"], result["version"]
+    elif tail[0] == "categories":
+        action = "新增检查类别" if len(tail) == 1 else "修订检查类别"
+        yield "checkCategory", action, result["id"], result["version"]
+    elif tail[0] == "items":
+        action = "新增检查项" if len(tail) == 1 else "修订检查项"
+        yield "checkItem", action, result["id"], result["version"]
+
+
 def _changes(sid, resource, tail, result):
     if resource == "tasks":
         if tail in (["review"], ["import"]):
@@ -100,12 +139,28 @@ def _changes(sid, resource, tail, result):
     elif resource == "energy":
         day = next(row for row in result["days"] if row["date"] == tail[0])
         yield "energy", "修订发电日报", day["date"], day["version"]
-    elif resource == "assets" and tail[:1] == ["register"]:
-        if tail[1:] == ["import"]:
-            for row in result["rows"]:
-                yield "asset", "导入设备台账资料", row["id"], row["version"]
-        else:
-            yield "asset", "修订设备台账资料", result["id"], result["version"]
+    elif resource == "assets":
+        yield from _asset(tail, result)
+    elif resource == "terminals":
+        yield from _terminal(tail, result)
+    elif resource == "assessments":
+        action = "确认考核奖惩" if tail else "登记考核奖惩"
+        yield "assessment", action, result["id"], result["version"]
+    elif resource == "knowledge" and tail == ["shares"]:
+        action = "共享缺陷案例" if result["shared"] else "取消案例共享"
+        for item in result["items"]:
+            yield "share", action, item["id"], item["version"]
+    elif resource == "checklists":
+        yield from _checklist(tail, result)
+    elif resource == "training":
+        if tail[0] == "records":
+            action = "新增培训记录" if len(tail) == 1 else "修订培训记录"
+            yield "training", action, result["id"], result["version"]
+        elif tail[0] == "certificates":
+            action = "新增证件" if len(tail) == 1 else "修订证件"
+            if tail[-1] == "void":
+                action = "作废证件"
+            yield "certificate", action, result["id"], result["version"]
     elif resource == "sites":
         yield "site", "修订站点档案", sid, result["version"]
     elif resource == "organization":

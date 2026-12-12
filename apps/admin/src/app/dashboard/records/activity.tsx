@@ -21,14 +21,22 @@ const resources = {
   plan: "发电月计划",
   gridPlan: "上网月计划",
   reading: "独立计量日报",
-  asset: "设备登记",
+  asset: "设备台账、分类与位置",
+  terminal: "终端档案与绑定",
   organization: "组织档案与草案",
   site: "站点档案",
   defect: "缺陷与消缺",
+  share: "缺陷案例共享",
+  assessment: "考核奖惩",
   safety: "安全检查",
   hazard: "隐患治理",
   event: "不安全事件",
   tool: "工器具",
+  checkCategory: "检查类别",
+  checkItem: "检查项",
+  monthlyCheck: "月检填报",
+  training: "培训记录",
+  certificate: "持证管理",
 };
 
 type Resource = keyof typeof resources;
