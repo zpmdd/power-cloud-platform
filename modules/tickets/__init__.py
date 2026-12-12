@@ -4,6 +4,7 @@ import calendar
 import csv
 import io
 import re
+import sqlite3
 import unicodedata
 from datetime import date, datetime
 
@@ -121,6 +122,25 @@ def _completion_limit(value, *, upper=False):
     return stamp.isoformat() + "+08:00"
 
 
+def _archive_rows(db, sid, start, end, *, kind=None, number="", keyword=""):
+    # 只在当前游标上按列名读取，保留调用方连接的行格式。
+    cursor = db.cursor()
+    cursor.row_factory = sqlite3.Row
+    rows = cursor.execute(
+        "SELECT id,stationId,type,title,archivedOn FROM tickets_archive "
+        "WHERE stationId=? AND archivedOn BETWEEN ? AND ? AND (? IS NULL OR type=?) "
+        "AND instr(lower(id),lower(?)) "
+        "AND (instr(lower(id),lower(?)) OR instr(title,?)) ORDER BY archivedOn DESC,id",
+        (sid, start, end, kind, kind, number, keyword, keyword),
+    )
+    return map(_ticket, rows)
+
+
+def archived_between(db, sid, start, end):
+    """按归档日含首尾读取本站档案。调用方已校验站点权限、日期及档案表是否存在。"""
+    return list(_archive_rows(db, sid, start, end))
+
+
 def _list(db, sid, query):
     check(query.keys() <= {"month", "startDate", "endDate", "number", "status", "type", "q",
                            "project", "completedFrom", "completedTo"},
@@ -142,15 +162,8 @@ def _list(db, sid, query):
     check(len(number) <= 60, 400, "档案编号最多 60 个字符")
     keyword = filters.get("q", "").strip()
     check(len(keyword) <= 60, 400, "关键词最多 60 个字符")
-    rows = db.execute(
-        "SELECT id,stationId,type,title,archivedOn FROM tickets_archive "
-        "WHERE stationId=? AND archivedOn BETWEEN ? AND ? AND (? IS NULL OR type=?) "
-        "AND instr(lower(id),lower(?)) "
-        "AND (instr(lower(id),lower(?)) OR instr(title,?)) ORDER BY archivedOn DESC,id",
-        (sid, start, end, kind, kind, number, keyword, keyword),
-    )
     items = []
-    for item in map(_ticket, rows):
+    for item in _archive_rows(db, sid, start, end, kind=kind, number=number, keyword=keyword):
         if (status and item["status"] != status) or (project and item["project"] != project):
             continue
         completed = item["completedAt"]

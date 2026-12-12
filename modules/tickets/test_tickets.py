@@ -88,6 +88,52 @@ class TicketTests(unittest.TestCase):
         self.assertEqual(self.request(query="number=S2-"), [])
         self.assertEqual(len(self.request(query="number=s1-w&status=voided&q=图册")), 3)
 
+    def test_archived_between_keeps_voided_and_cross_month_completions(self):
+        suffixes = ("-W-20261126", "-O-20261118", "-O-20261112", "-W-20261105")
+        for sid, completed_at in (("S1", "2026-10-31T17:30:00+08:00"), ("S2", "2026-11-01T00:00:00+08:00")):
+            with self.subTest(sid=sid):
+                rows = tickets.archived_between(self.db, sid, "2026-11-05", "2026-11-26")
+                query = "startDate=2026-11-05&endDate=2026-11-26"
+                self.assertEqual(rows, self.request(query=query, sid=sid, role="manager"))
+                self.assertEqual([r["id"] for r in rows], [sid + suffix for suffix in suffixes])
+                self.assertEqual([r["status"] for r in rows], ["archived", "archived", "voided", "voided"])
+                self.assertTrue(all(r["project"] and r["stationId"] == sid for r in rows))
+                self.assertEqual([r["completedAt"] for r in rows[1:]], [completed_at, None, None])
+
+        week = tickets.archived_between(self.db, "S1", "2026-11-30", "2026-12-06")
+        self.assertEqual([(r["id"], r["completedAt"]) for r in week], [("S1-W-20261205", None)])
+        completed = self.request(query="completedFrom=2026-11-30&completedTo=2026-12-06")
+        self.assertEqual(completed, tickets.archived_between(self.db, "S1", "2026-12-18", "2026-12-18"))
+        self.assertEqual([r["id"] for r in completed], ["S1-O-20261218"])
+        self.assertEqual(tickets.archived_between(self.db, "S1", "2026-11-30", "2026-11-30"), [])
+        self.assertEqual(tickets.archived_between(self.db, "S3", "2026-11-01", "2026-11-30"), [])
+
+    def test_archived_between_preserves_legacy_rows_and_caller_transaction(self):
+        # 另一站同编号同内容，以及本站同编号不同内容，都没有相应的样例登记。
+        self.db.execute("INSERT INTO tickets_archive SELECT 'S2',id,type,title,archivedOn "
+                        "FROM tickets_archive WHERE stationId='S1' AND id IN ('S1-W-20261105','S1-O-20261118')")
+        self.db.execute("UPDATE tickets_archive SET title='历史目录（虚构）' "
+                        "WHERE stationId='S2' AND id='S2-W-20261105'")
+        self.db.execute("INSERT INTO tickets_archive VALUES ('S2','OLD','work','历史资料（虚构）','2026-11-05')")
+        before = self.db.total_changes
+        self.db.row_factory = None
+        self.db.execute("PRAGMA query_only=ON")
+        day = "2026-11-05"
+        rows = tickets.archived_between(self.db, "S2", day, day)
+        self.assertEqual([r["id"] for r in rows], ["OLD", "S1-W-20261105", "S2-W-20261105"])
+        for row in rows:
+            self.assertEqual((row["stationId"], row["status"], row["project"], row["completedAt"]),
+                             ("S2", "archived", None, None))
+        original, = tickets.archived_between(self.db, "S1", day, day)
+        self.assertEqual(original["status"], "voided")
+        self.assertIsNotNone(original["project"])
+        copied, local = tickets.archived_between(self.db, "S2", "2026-11-18", "2026-11-18")
+        self.assertEqual((copied["id"], copied["completedAt"], copied["project"]), ("S1-O-20261118", None, None))
+        self.assertEqual(local["completedAt"], "2026-11-01T00:00:00+08:00")
+        self.assertIsNone(self.db.row_factory)
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(self.db.total_changes, before)
+
     def test_projects_match_only_known_station_archives(self):
         options = ["filters", "projects"]
         first = self.request(options, role="reviewer")

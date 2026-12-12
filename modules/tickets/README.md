@@ -6,6 +6,10 @@
 
 启动时由站点业务路由在 SQLite 连接上调用 `initialize(db)`。该函数按站点及档案编号幂等写入 `tickets_archive`，事务交由调用方管理。2026 年 10、11、12 月各站每月 4 条，每个票种 2 条。PDF 按条目即时生成，无需外部附件目录或额外 Python 包。
 
+站内报表可从 `modules.tickets` 导入 `archived_between(db, sid, start, end)`。调用方先校验站点权限和起止日期，历史库缺少 `tickets_archive` 时跳过调用。函数只读当前连接，保留调用方的事务和行格式。两个日期均为 `YYYY-MM-DD`，按归档日含首尾取数，字段、顺序和空值同列表的 `startDate`、`endDate` 查询。返回值包含作废留档，无结果时返回 `[]`。
+
+归档与完成应分别查询。例如 2026-11-30 至 2026-12-06，S1 归档的仅有作废工作票 `S1-W-20261205`。同期用 `completedFrom`、`completedTo` 查询，只有操作票 `S1-O-20261218`，它于 11 月 30 日完成、12 月 18 日归档。两组条件同时传入时取交集，本例为空。
+
 `handle(db, method, sid, tail, query, role, body)` 仅接受 GET。以下路径以 `/api/stations/{sid}/tickets` 为前缀。演示模式使用 `X-Demo-Role`，运行员 `operator` 和审核员 `reviewer` 可读 S1，管理者 `manager` 可读 S1、S2。本机账号模式使用统一登录会话，访问范围取账号站点与角色范围的交集。列表、详情、导出、附件及单页均受同样的站点约束。
 
 | 相对路径 | 返回内容 |
