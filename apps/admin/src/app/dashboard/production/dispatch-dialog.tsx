@@ -16,64 +16,126 @@ import { ApiError } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
+import { checkDates, DispatchDates } from "./dispatch-dates";
+import { DispatchReceipt } from "./dispatch-receipt";
 import {
   assignTask,
   type DispatchItem,
   datesFor,
   dispatch,
+  type Item,
   type Plan,
   type ProductionTask,
   type Schedule,
   scheduleError,
+  versionedPlans,
 } from "./production";
 import { ScheduleFields } from "./schedule-fields";
 
 type Row = { key: number; plan: Plan; dates: Schedule; checked: boolean; extra?: boolean };
 type Preview = { items: DispatchItem[]; tasks: ProductionTask[] };
-type Props = {
-  plan: Plan;
+type CreateProps = {
   plans: Plan[];
   currentProject?: string;
-  batch: boolean;
-  close: () => void;
   refresh: () => void;
   issued: (tasks: ProductionTask[]) => void;
 };
+
+type Props = CreateProps & { close: () => void } & ({ plan: Plan; batch: boolean } | { plan?: undefined; batch: true });
+
+export function CreateByPlanButton({ plans, currentProject, refresh, issued }: CreateProps) {
+  const { role, station } = useStation();
+  const [open, setOpen] = useState(false);
+  const [receipt, setReceipt] = useState<ProductionTask[] | null>(null);
+  const local = plans.filter((item) => item.stationId === station.id);
+  if (role !== "operator" || !versionedPlans(local)) return null;
+  const available = local.some((item) => item.items.length > 0);
+  const close = () => setOpen(false);
+  return (
+    <>
+      <Button
+        type="button"
+        disabled={!available}
+        title={available ? undefined : "请先在本站维护含执行项的生产方案。"}
+        onClick={() => setOpen(true)}
+      >
+        <Plus />
+        按方案新建
+      </Button>
+      {receipt && (
+        <DispatchReceipt
+          tasks={receipt}
+          done={() => {
+            setReceipt(null);
+            issued(receipt);
+          }}
+        />
+      )}
+      {open && (
+        <DispatchDialog
+          batch
+          plans={local}
+          currentProject={currentProject}
+          close={close}
+          refresh={() => {
+            close();
+            refresh();
+          }}
+          issued={(tasks) => {
+            close();
+            setReceipt(tasks);
+          }}
+        />
+      )}
+    </>
+  );
+}
 
 export function DispatchDialog({ plan, plans, currentProject, batch, close, refresh, issued }: Props) {
   const { role, station, month } = useStation();
   const { busy, failure, execute } = useOperation();
   const [rows, setRows] = useState<Row[]>(() => {
-    const others = batch ? plans.filter((item) => item.id !== plan.id && item.stationId === station.id) : [];
-    return [plan, ...others].map((item, key) => ({
+    const others = batch ? plans.filter((item) => item.id !== plan?.id && item.stationId === station.id) : [];
+    const ordered = plan ? [plan, ...others] : others;
+    return ordered.map((item, key) => ({
       key,
       plan: item,
       dates: datesFor(month),
-      checked: key === 0 && !!item.items.length,
+      checked: !!plan && key === 0 && !!item.items.length,
     }));
   });
   const nextKey = useRef(rows.length);
+  const [commonDates, setCommonDates] = useState(() => datesFor(month));
+  const [draft, setDraft] = useState<Schedule>();
   const [preview, setPreview] = useState<Preview>();
   const [retryId, setRetryId] = useState("");
-  const legacy = plan.version === undefined;
+  const legacy = !batch && plan.version === undefined;
   const blocked = busy || Boolean(failure?.conflict);
   const frozen = blocked || Boolean(retryId);
   const available = rows.filter((row) => row.plan.items.length);
   const selected = rows.filter((row) => row.checked);
   const all = selected.length > 0 && selected.length === available.length;
-  const duplicate =
-    new Set(selected.map(({ plan, dates }) => [plan.id, dates.startDate, dates.endDate].join("/"))).size !==
-    selected.length;
+  const { duplicates, overlaps, invalid: invalidDates } = checkDates(selected);
   const project = preview ? preview.tasks[0].project : undefined;
   const mismatch = Boolean(project && currentProject && project !== currentProject);
   const invalid =
     !selected.length ||
-    duplicate ||
+    !!draft ||
+    duplicates.size > 0 ||
+    invalidDates.size > 0 ||
     mismatch ||
     selected.some(
-      (row) => row.plan.stationId !== station.id || !row.plan.items.length || scheduleError(row.dates, row.plan.months),
+      (row) => row.plan.stationId !== station.id || !row.plan.items.length || (batch && row.plan.version === undefined),
     );
   const needsPreview = batch && !preview;
+
+  if (role !== "operator" || (plan && plan.stationId !== station.id)) return null;
+
+  function applyDates(dates: Schedule) {
+    setRows((values) => values.map((row) => (row.checked ? { ...row, dates } : row)));
+    setCommonDates(dates);
+    setDraft(undefined);
+  }
 
   function repeat(row: Row, index: number) {
     const extra = { ...row, key: nextKey.current++, dates: datesFor(month), extra: true };
@@ -91,10 +153,17 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
         plan.version === undefined ? [] : [{ planId: plan.id, planVersion: plan.version, ...dates }],
       );
       if (items.length !== selected.length) return;
-      void execute(
-        (signal) => dispatch(signal, role, station.id, items, { preview: true }),
-        ({ tasks }) => setPreview({ items, tasks }),
-      );
+      void execute(async (signal) => {
+        const { tasks } = await dispatch(signal, role, station.id, items, { preview: true });
+        if (
+          tasks.some(
+            (task) =>
+              !Array.isArray(task.items) || !task.items.length || task.items.some((item: Item | null) => !item?.label),
+          )
+        )
+          throw new ApiError("预览缺少执行项，请刷新后核对本站方案。", 409);
+        return { items, tasks };
+      }, setPreview);
       return;
     }
 
@@ -102,10 +171,17 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
       // Freeze a possibly committed request until we have its receipt or explicitly reload.
       const requestId = retryId || crypto.randomUUID();
       try {
-        if (preview)
-          return (await dispatch(signal, role, station.id, preview.items, { preview: false, requestId, project }))
-            .tasks;
-        return [await assignTask(signal, role, plan, rows[0].dates, requestId)];
+        if (preview) {
+          const { tasks } = await dispatch(signal, role, station.id, preview.items, {
+            preview: false,
+            requestId,
+            project,
+          });
+          if (tasks.some((task) => typeof task.id !== "string" || !task.id.trim()))
+            throw new ApiError("下达回执缺少工单编号，请核对本站工单。", 502);
+          return tasks;
+        }
+        return [await assignTask(signal, role, rows[0].plan, rows[0].dates, requestId)];
       } catch (error) {
         if (!signal.aborted && (!(error instanceof ApiError) || error.status === 408 || error.status >= 500))
           setRetryId(requestId);
@@ -114,6 +190,7 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
     }, issued);
   }
 
+  const title = batch ? "批量下达生产任务" : "下达生产任务";
   let submitLabel = needsPreview ? "预览下达" : "确认下达";
   if (preview) submitLabel = `确认下达 ${preview.tasks.length} 条`;
   if (retryId) submitLabel = "重试原请求";
@@ -126,7 +203,7 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy && !retryId}>
         <DialogHeader>
-          <DialogTitle>{batch ? "批量下达生产任务" : "下达生产任务"}</DialogTitle>
+          <DialogTitle>{plan ? title : "按方案新建生产任务"}</DialogTitle>
           <DialogDescription>
             直接下达，不走可选执行前预审。{preview ? "确认后才创建工单。" : "不自动排期。"}
           </DialogDescription>
@@ -145,6 +222,12 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
             </p>
             <p>所属项目部　{currentProject ?? project ?? "本站档案暂未提供"}</p>
             {preview && !project && <p className="text-muted-foreground text-xs">当前服务的预览未记录项目部。</p>}
+            {preview && (
+              <p className="font-medium">
+                本次直接下达 {preview.tasks.length} 条任务，涉及{" "}
+                {new Set(preview.items.map((item) => item.planId)).size} 个方案
+              </p>
+            )}
           </div>
           {mismatch && (
             <Failure
@@ -153,10 +236,15 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
             />
           )}
           {preview ? (
-            <ol className="divide-y border-y">
-              {preview.tasks.map((task) => (
+            <ol aria-label="全部待下达任务" className="divide-y border-y">
+              {preview.tasks.map((task, index) => (
                 <li key={task.id} className="space-y-1 py-3 [overflow-wrap:anywhere]">
-                  <p className="font-medium">{task.title}</p>
+                  <p className="font-medium">
+                    {index + 1}. {task.title}
+                  </p>
+                  <p className="text-muted-foreground text-xs">
+                    方案编号　{task.planId} · V{task.planVersion}
+                  </p>
                   {task.description && (
                     <p className="text-muted-foreground text-xs whitespace-pre-wrap">方案说明　{task.description}</p>
                   )}
@@ -164,9 +252,11 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
                     {task.startDate} 至 {task.endDate}
                   </p>
                   <p className="text-muted-foreground text-xs">
-                    {task.planName} · V{task.planVersion} · {task.cycle} ·{" "}
-                    {task.items.map((item) => item.label).join("、")}
+                    {task.planName} · {task.category} · {task.cycle} · {task.items.map((item) => item.label).join("、")}
                   </p>
+                  {overlaps.has(selected[index].key) && (
+                    <p className="text-muted-foreground text-xs">同一方案的日期有重叠，将分别生成工单。</p>
+                  )}
                 </li>
               ))}
             </ol>
@@ -188,6 +278,16 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
                   </Button>
                 </div>
               )}
+              {batch && (
+                <DispatchDates
+                  last={commonDates}
+                  count={selected.length}
+                  disabled={frozen}
+                  draft={draft}
+                  change={setDraft}
+                  apply={applyDates}
+                />
+              )}
               {rows.map((row, index) => (
                 <fieldset className="min-w-0 space-y-2 border-b pb-3" key={row.key} disabled={frozen}>
                   <div className="flex items-center justify-between gap-2">
@@ -201,7 +301,7 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
                           checked={row.checked}
                           onChange={(event) => change(row.key, { checked: event.target.checked })}
                         />
-                        {row.plan.name}
+                        {index + 1}. {row.plan.name}
                       </label>
                     ) : (
                       <span className="font-medium [overflow-wrap:anywhere]">{row.plan.name}</span>
@@ -228,6 +328,12 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
                     {row.plan.title} · {row.plan.cycle} · {row.plan.items.length} 个执行项
                     {row.plan.version && ` · V${row.plan.version}`}
                   </p>
+                  {batch && (
+                    <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
+                      方案编号　{row.plan.id} ·{" "}
+                      {row.plan.months.length === 12 ? "每月" : `${row.plan.months.join("、")} 月`}可开始
+                    </p>
+                  )}
                   {!row.plan.items.length && <p className="text-destructive text-xs">方案缺少执行项，暂不能下达。</p>}
                   {row.checked && row.plan.description && (
                     <p className="text-muted-foreground text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
@@ -242,16 +348,24 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
                       change={(dates) => change(row.key, { dates })}
                     />
                   )}
+                  {invalidDates.has(row.key) && !scheduleError(row.dates, row.plan.months) && (
+                    <p role="alert" className="text-destructive text-xs">
+                      请填写有效日期，年份限 1000 至 9999。
+                    </p>
+                  )}
+                  {duplicates.has(row.key) && (
+                    <p role="alert" className="text-destructive text-xs">
+                      同一方案的起止日期重复，请调整日期或取消勾选。
+                    </p>
+                  )}
+                  {overlaps.has(row.key) && !duplicates.has(row.key) && (
+                    <p className="text-muted-foreground text-xs">同一方案的日期有重叠，将分别生成工单。</p>
+                  )}
                 </fieldset>
               ))}
               {!selected.length && (
                 <p role="status" className="text-sm">
                   请至少选择一条本站任务。
-                </p>
-              )}
-              {duplicate && (
-                <p role="alert" className="text-destructive text-xs">
-                  同一方案的起止日期重复，请调整日期或移除重复行。
                 </p>
               )}
             </>
