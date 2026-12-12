@@ -28,11 +28,55 @@ def _lookup(db, actor, request_id, scope, signature=None):
                      (actor, request_id)).fetchone()
     if not row:
         return None
-    receipt = json.loads(row["receipt"])
-    # 旧回执也只允许原操作者在仍可访问每个站的情况下查看。
-    check(all(t["stationId"] in scope for t in receipt["tasks"]), 403, "派发范围已变化，请核实站点")
+    receipt = read_receipt(db, request_id, row["signature"], row["receipt"], scope)
     check(signature is None or row["signature"] == signature, 409, "请求号已用于其他下达内容")
     return receipt
+
+
+def read_receipt(db, request_id, signature, raw, scope=None):
+    """回查和封存按下达时的冻结内容核对。已派发但回执异常时不可回到新建。"""
+    message = "派发回执与下达记录不符，请保留原请求号，核实后再办理"
+
+    def require(ok):
+        check(ok, 503, message)
+
+    try:
+        receipt = json.loads(raw)
+        tasks, project = receipt["tasks"], receipt["projectId"]
+        require(receipt["requestId"] == request_id and receipt["preview"] is False
+                and isinstance(tasks, list) and 1 <= len(tasks) <= 20)
+        stations = {task["stationId"] for task in tasks}
+        if scope is not None:
+            check(stations.issubset(scope), 403, "派发范围已变化，请核实站点")
+        require(len(stations) == len(tasks))
+        drafts, items = [], []
+        for index, task in enumerate(tasks, 1):
+            sid, key = task["stationId"], task["id"]
+            require(isinstance(sid, str) and isinstance(key, str) and re.fullmatch("prod-[a-f0-9]{32}", key))
+            saved = db.execute("SELECT * FROM production_tasks WHERE stationId=? AND id=?", (sid, key)).fetchone()
+            require(saved and sites.project_code(db, sid) == project and task["version"] == 1
+                    and task["status"] == "assigned" and task["result"] == "" and task["itemResults"] == {}
+                    and all(task[k] == saved[k] for k in ("planId", "planName", "title", "category", "cycle"))
+                    and task["items"] == json.loads(saved["items"]) and production.valid_task_history(task))
+            history = json.loads(saved["history"])
+            # 调期后按第一次调期之前的日期核对，后续提交的照片不属于下达事件。
+            dates = next((e["before"] for e in history if e["action"] == "reschedule"), saved)
+            first = dict(action="assign", role="operator", note=task["planName"], at=history[0]["at"],
+                         project=task["project"], planVersion=task["planVersion"], description=task["description"])
+            require(task["history"] == history[:1] == [first]
+                    and all(task[k] == dates[k] for k in ("startDate", "endDate")))
+            drafts.append(dict(task, id=f"preview-{index}", version=0, history=[]))
+            items.append({k: task[k] for k in ("stationId", "planId", "planVersion", "startDate", "endDate")})
+        digest = report_snapshot([project, drafts])
+        request = dict(preview=False, projectId=project, items=items, snapshot=digest, requestId=request_id)
+        require(receipt["snapshot"] == digest and signature == report_snapshot(request))
+        return receipt
+    except Problem as exc:
+        if exc.status == 403:
+            raise
+        raise Problem(503, message) from None
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
+        raise Problem(503, message) from None
 
 
 def _validate(body, scope):

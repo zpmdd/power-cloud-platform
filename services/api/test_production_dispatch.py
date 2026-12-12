@@ -1,6 +1,7 @@
 """虚构项目部跨站下达，实测请求重放、作用域与整批事务。"""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import json
 from secrets import token_hex
 import sqlite3
 import unittest
@@ -137,6 +138,38 @@ class ProjectDispatch(unittest.TestCase):
         self.request(path, beta, status=404)
         self.assertEqual(self.request(path, alpha), saved)
         self.assertEqual(self.request(self.base, alpha, method="POST", body=body), saved)
+
+    def test_contradictory_first_event_cannot_confirm_repeat_or_reseal(self):
+        self.setup_stations()
+        draft = self.draft("S1", self.sid)
+        body = self.confirm(self.send(self.base, draft), draft)
+        receipt = self.send(self.base, body)
+        path = self.base + "/" + body["requestId"]
+        initial = receipt["tasks"][0]
+        with closing(sqlite3.connect(self.demo)) as db:
+            db.row_factory = sqlite3.Row
+            # 两个存放位置即便同步混入了后续动作，也不能据此宣称下达回执可信。
+            for extra in ({"photos": [{"id": "a" * 32}]}, {"itemResults": {}}, {"before": {}}):
+                wrong = json.loads(json.dumps(receipt))
+                event = wrong["tasks"][0]["history"][0]
+                event.update(extra)
+                with self.subTest(field=next(iter(extra))), db:
+                    db.execute("UPDATE production_project_batches SET receipt=?", (json.dumps(wrong),))
+                    db.execute("UPDATE production_tasks SET history=? WHERE id=?",
+                               (json.dumps([event]), initial["id"]))
+                self.send(path, code=503)
+                self.send(self.base, body, code=503)
+                with self.assertRaises(Mismatch):
+                    check_project_records(db)
+                self.assertEqual(db.execute("SELECT count(*) FROM production_tasks").fetchone()[0], 2)
+                self.assertEqual(db.execute("SELECT count(*) FROM production_project_batches").fetchone()[0], 1)
+            with db:
+                db.execute("UPDATE production_project_batches SET receipt=?", (json.dumps(receipt),))
+                db.execute("UPDATE production_tasks SET history=? WHERE id=?",
+                           (json.dumps(initial["history"]), initial["id"]))
+            check_project_records(db)
+        self.assertEqual(self.send(path), receipt)
+        self.assertEqual(self.send(self.base, body), receipt)
 
     def test_original_receipt_after_reschedule_and_missing_evidence(self):
         self.setup_stations()

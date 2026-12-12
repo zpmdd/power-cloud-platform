@@ -114,7 +114,10 @@ function assigned(task: ProductionTask) {
   return (
     first.action === "assign" &&
     first.role === "operator" &&
-    first.approvalRequestId == null &&
+    // 只查首次下达的事件，不把后续提交的附图缺失误当成派发失败。
+    Object.keys(first).every((key) =>
+      ["action", "role", "at", "note", "project", "planVersion", "description"].includes(key),
+    ) &&
     first.note === task.planName &&
     first.project === task.project &&
     first.planVersion === task.planVersion &&
@@ -128,6 +131,8 @@ function validTask(task: ProductionTask, entry: Entry, index: number, preview: b
     !matchesPlan(task, entry, task) ||
     task.status !== "assigned" ||
     task.result !== "" ||
+    "photos" in task ||
+    "photosUnavailable" in task ||
     !task.itemResults ||
     typeof task.itemResults !== "object" ||
     Array.isArray(task.itemResults) ||

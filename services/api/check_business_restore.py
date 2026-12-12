@@ -7,9 +7,10 @@ from contextlib import closing
 from itertools import zip_longest
 from pathlib import Path
 
-from domain import Problem, imported_forms, report_snapshot, valid_task_history, valid_task_items
+from domain import Problem, imported_forms, valid_task_history, valid_task_items
 from restore_support import Mismatch, independent, require, snapshot
 from server import initialize_business
+from production_dispatch import read_receipt
 from changes import PROJECT_DISPATCH_ACTION, REGISTER_ATTACHMENT_ACTION
 from modules import production, sites
 from modules.assets import register_attachments
@@ -88,29 +89,11 @@ def _check_batches(db):
     linked = []
     for actor, request_id, signature, raw in db.execute(
             "SELECT actor,requestId,signature,receipt FROM production_project_batches"):
-        receipt = json.loads(raw)
-        tasks, project = receipt["tasks"], receipt["projectId"]
-        require(receipt["requestId"] == request_id and receipt["preview"] is False
-                and isinstance(tasks, list) and 1 <= len(tasks) <= 20, message)
-        drafts, items = [], []
-        for index, task in enumerate(tasks, 1):
-            sid, key = task["stationId"], task["id"]
-            saved = db.execute("SELECT * FROM production_tasks WHERE stationId=? AND id=?", (sid, key)).fetchone()
-            require(saved and sites.project_code(db, sid) == project and task["version"] == 1
-                    and task["status"] == "assigned" and task["result"] == "" and task["itemResults"] == {}
-                    and all(task[k] == saved[k] for k in ("planId", "planName", "title", "category", "cycle"))
-                    and task["items"] == json.loads(saved["items"]), message)
-            history = json.loads(saved["history"])
-            # 调期后按第一次调期之前的日期核对原派发回执，不能用最新日期替代。
-            dates = next((e["before"] for e in history if e["action"] == "reschedule"), saved)
-            require(task["history"] == history[:1] and history[0]["action"] == "assign"
-                    and all(task[k] == dates[k] for k in ("startDate", "endDate")), message)
-            linked.append((sid, key, actor))
-            drafts.append(dict(task, id=f"preview-{index}", version=0, history=[]))
-            items.append({k: task[k] for k in ("stationId", "planId", "planVersion", "startDate", "endDate")})
-        digest = report_snapshot([project, drafts])
-        request = dict(preview=False, projectId=project, items=items, snapshot=digest, requestId=request_id)
-        require(receipt["snapshot"] == digest and signature == report_snapshot(request), message)
+        try:
+            receipt = read_receipt(db, request_id, signature, raw)
+        except Problem:
+            raise Mismatch(message) from None
+        linked.extend((task["stationId"], task["id"], actor) for task in receipt["tasks"])
     require(sorted(linked) == actions, message)
 
 

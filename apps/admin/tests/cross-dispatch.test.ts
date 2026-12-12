@@ -195,11 +195,40 @@ test("整批核回执，拒绝异站、缺单、重复工单、错号及不相�
       { project: "虚构其他部" },
       { description: "" },
       { approvalRequestId: "other" },
+      { photosUnavailable: true },
+      { history: [{ ...one.history[0], photos: [] }] },
+      { history: [{ ...one.history[0], itemResults: {} }] },
+      { history: [{ ...one.history[0], before: { startDate: one.startDate, endDate: one.endDate } }] },
       { history: [{ ...one.history[0], role: "reviewer" as const }] },
       { history: [{ ...one.history[0], note: "其他" }] },
     ].map((patch) => ({ tasks: [{ ...one, ...patch }, two] })),
   ])
     assert.equal(matchesReply(attempt(), { ...reply, ...bad }), false);
+});
+
+test("下达事件夹带提交照片时只读核对不报成功，后续提交的原图状态不影响原批次", async (t) => {
+  const reply = response();
+  const [one, two] = reply.tasks;
+  const photos = [{ id: "c".repeat(32), name: "虚构图.jpg", mime: "image/jpeg", size: 257, sha256: "a".repeat(64) }];
+  const wrong = { ...one, history: [{ ...one.history[0], photos }] };
+  const submitted = {
+    ...one,
+    version: 2,
+    status: "submitted",
+    result: "虚构提交",
+    photosUnavailable: true,
+    history: [...one.history, { role: "operator", action: "submit", note: "虚构提交", at: one.history[0].at, photos }],
+  };
+  let fault = "receipt";
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(init.method, "GET");
+    if (url.endsWith(requestId)) return Response.json(fault === "receipt" ? { ...reply, tasks: [wrong, two] } : reply);
+    return Response.json(url.endsWith(one.id) ? (fault === "current" ? wrong : submitted) : two);
+  });
+  for (fault of ["receipt", "current", "later"]) {
+    const value = await resolveDispatch(attempt(), "lookup", new AbortController().signal);
+    assert.equal(value.state, fault === "later" ? "verified" : "unknown");
+  }
 });
 
 test("首次明确拒绝可回到编辑，超时、查询不到和重试冲突均保留原请求", async (t) => {
