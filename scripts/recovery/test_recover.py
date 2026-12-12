@@ -251,6 +251,69 @@ class PairTest(CommandTest):
         backup(account_db, self.accounts)
         self.options = ["--commit", self.commit, "--backup-time", self.stamp]
 
+    def reject_account(self, damaged, reason):
+        # 复现旧工具可能留下的清单：摘要、校验和均匹配，输入本身已有问题。
+        prior = self.root / "旧清单"
+        recover.write_manifest(prior, dict(format=recover.PAIR_FORMAT, commit=self.commit,
+                                           backupTime=self.stamp, business=recover.file_hash(self.db).hex(),
+                                           accounts=recover.file_hash(damaged).hex()))
+        output = self.root / uuid4().hex
+        before = {p: fingerprint(p) for p in self.root.iterdir()}
+        for action, flag, target in (("pair-manifest", "-o", output), ("pair-verify", "-m", prior)):
+            log = self.command(action, self.db, damaged, *self.options, flag, target, error=reason)
+            for private in (self.username, "identity_", "sqlite_", "rowid", "page ", damaged.name):
+                self.assertNotIn(private, log)
+            self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
+
+    def test_two_table_boundary(self):
+        old = self.root / "旧格式副本"
+        shutil.copyfile(self.accounts, old)
+        with closing(sqlite3.connect(old)) as db, db:
+            db.execute("DROP TABLE IF EXISTS identity_versions")
+        self.reject_account(old, "两表")
+
+    def test_account_damaged_before_pairing(self):
+        broken = self.root / "损坏副本"
+        shutil.copyfile(self.accounts, broken)
+        with closing(sqlite3.connect(broken)) as db:
+            page = db.execute("SELECT rootpage FROM sqlite_master WHERE name='identity_versions'").fetchone()[0]
+            size = db.execute("PRAGMA page_size").fetchone()[0]
+        self.assertGreater(page, 1)
+        with broken.open("r+b") as stream:
+            stream.seek((page-1)*size)
+            stream.write(bytes(size))
+        self.reject_account(broken, "账号库完整性")
+        broken.write_bytes(b"not a database")
+        self.reject_account(broken, "账号库完整性")
+
+        for sql, reason in (("DELETE FROM identity_actors", "账号库外键"),
+                            ("DROP TABLE identity_actors", "账号库结构"),
+                            ("UPDATE identity_versions SET role=zeroblob(1)", "账号库字段类型")):
+            with self.subTest(sql=sql):
+                shutil.copyfile(self.accounts, broken)
+                with closing(sqlite3.connect(broken)) as db, db:
+                    db.execute("PRAGMA foreign_keys=OFF")
+                    db.execute(sql)
+                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+                self.reject_account(broken, reason)
+
+    def test_account_schema_before_pairing(self):
+        damaged = self.root / "结构异常副本"
+        for original, replacement in (("version INTEGER", "version TEXT"),
+                                      ("changed_at TEXT", "other TEXT"),
+                                      ("PRIMARY KEY(actor_id,version)", "PRIMARY KEY(version,actor_id)"),
+                                      ("REFERENCES identity_actors(actor_id)", "")):
+            with self.subTest(change=original):
+                shutil.copyfile(self.accounts, damaged)
+                with closing(sqlite3.connect(damaged)) as db, db:
+                    ddl = db.execute("SELECT sql FROM sqlite_master WHERE name='identity_versions'").fetchone()[0]
+                    self.assertIn(original, ddl)
+                    db.execute("ALTER TABLE identity_versions RENAME TO previous")
+                    db.execute(ddl.replace(original, replacement))
+                    db.execute("INSERT INTO identity_versions SELECT * FROM previous")
+                    db.execute("DROP TABLE previous")
+                self.reject_account(damaged, "账号库结构")
+
     def test_interleaved_recovery(self):
         directory = identity.AccountDirectory(self.root / "identity")
         actor = directory.list()[0]["actorId"]

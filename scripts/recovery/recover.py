@@ -170,15 +170,61 @@ def publish(destination, inputs):
         os.link(stage, destination)
 
 
+# 列名、声明类型、非空、主键位置。只核对已知格式，不调用会初始化或升级原库的账号模块。
+ACCOUNT_COLUMNS = {
+    "identity_accounts": (("username", "TEXT", 1, 1), ("role", "TEXT", 1, 0),
+                          ("stations", "TEXT", 1, 0), ("salt", "BLOB", 1, 0),
+                          ("iterations", "INTEGER", 1, 0), ("password_hash", "BLOB", 1, 0)),
+    "identity_actors": (("username", "TEXT", 1, 1), ("actor_id", "TEXT", 1, 0)),
+    "identity_versions": (("actor_id", "TEXT", 1, 1), ("version", "INTEGER", 1, 2),
+                          ("enabled", "INTEGER", 1, 0), ("role", "TEXT", 1, 0),
+                          ("stations", "TEXT", 1, 0), ("changed_at", "TEXT", 0, 0)),
+}
+ACCOUNT_LINKS = {
+    "identity_actors": [("identity_accounts", "username", "username", "NO ACTION", "CASCADE")],
+    "identity_versions": [("identity_actors", "actor_id", "actor_id", "NO ACTION", "NO ACTION")],
+}
+
+
+def check_account_tables(db):
+    invalid = "账号库结构与支持的三表格式不符"
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")} - {"sqlite_sequence"}
+    require(db.execute("PRAGMA application_id").fetchone()[0] == 0, "请提供独立的账号库快照")
+    require(tables != {"identity_accounts", "identity_actors"},
+            "账号库缺少版本表，暂不支持两表格式，请保留原件并核对配套程序")
+    require(tables == ACCOUNT_COLUMNS.keys(), invalid)
+    for table, expected in ACCOUNT_COLUMNS.items():
+        cols = db.execute(f"PRAGMA table_xinfo({table})").fetchall()
+        if table == "identity_versions" and len(cols) == 7:
+            expected += (("hidden_pages", "TEXT", 0, 0),)
+        actual = tuple((c["name"], c["type"], c["notnull"], c["pk"]) for c in cols)
+        require(actual == expected and not any(c["hidden"] for c in cols), invalid)
+        links = [(r["table"], r["from"], r["to"], r["on_update"], r["on_delete"])
+                 for r in db.execute(f"PRAGMA foreign_key_list({table})")]
+        require(links == ACCOUNT_LINKS.get(table, []), invalid)
+        # SQLite 普通表允许与声明不符的存储类型。只取异常是否存在，不取行值。
+        checks = [f"typeof({name}) != '{kind.lower()}'" + ("" if required else f" AND {name} IS NOT NULL")
+                  for name, kind, required, _ in expected]
+        require(db.execute(f"SELECT 1 FROM {table} WHERE {' OR '.join(checks)} LIMIT 1").fetchone() is None,
+                "账号库字段类型不符")
+
+
+def check_account_snapshot(path):
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+            db.execute("PRAGMA query_only=ON")
+            require(db.execute("PRAGMA integrity_check").fetchmany(2) == [("ok",)], "账号库完整性检查未通过")
+            db.row_factory = sqlite3.Row
+            check_account_tables(db)
+            require(db.execute("PRAGMA foreign_key_check").fetchone() is None, "账号库外键检查未通过")
+    except sqlite3.Error:
+        raise Mismatch("账号库完整性或结构检查未通过") from None
+
+
 def pair_hashes(business_path, account_path):
-    # 只辨认两库用途，不调用账号初始化或升级逻辑。整库检查仍用同版业务清单。
     with snapshot(business_path) as (_, mode, _):
         require(mode, "请提供账号模式的业务快照")
-    with closing(sqlite3.connect(account_path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
-        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        require(db.execute("PRAGMA application_id").fetchone()[0] == 0
-                and tables - {"sqlite_sequence"} == {"identity_accounts", "identity_actors", "identity_versions"},
-                "请提供独立的账号库快照")
+    check_account_snapshot(account_path)
     return {"business": file_hash(business_path).hex(), "accounts": file_hash(account_path).hex()}
 
 
