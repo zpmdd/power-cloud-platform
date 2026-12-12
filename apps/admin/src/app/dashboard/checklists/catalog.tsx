@@ -117,7 +117,9 @@ function EntryDialog({
                     disabled={blocked}
                     options={categories.map((category) => [
                       category.id,
-                      category.name + (category.enabled ? "" : "（已停用）"),
+                      `「${category.name}」${category.enabled ? "" : "（已停用）"}`,
+                      undefined,
+                      category.name,
                     ])}
                   />
                 </div>
