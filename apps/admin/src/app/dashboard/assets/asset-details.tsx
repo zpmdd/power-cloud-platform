@@ -25,6 +25,7 @@ import {
   type Specifications,
 } from "./assets";
 import { BindingPanel } from "./binding-panel";
+import { bindingClass } from "./class-binding";
 import { DeviceDefects } from "./device-defects";
 import { registrationFor, type SettingsResource } from "./model-registration";
 import { ModelSettingsPanel } from "./model-settings-panel";
@@ -212,10 +213,7 @@ function DeviceDetails({
     .join(" / ");
   const fields = [
     ["间隔编码", device.bayCode ?? "—"],
-    [
-      "模型分类",
-      classes.find((item) => item.id === device.binding?.modelClassId)?.name ?? device.binding?.modelClassId ?? "—",
-    ],
+    ["模型分类", bindingClass(classes, device)?.name ?? device.binding?.modelClassId ?? "—"],
     ["设备类型", device.type],
     ["所属区域", path || root.name],
     ["设备厂家", device.manufacturer],
@@ -374,6 +372,7 @@ export function AssetDetails({
                 }}
                 reload={() => {
                   detail.reload();
+                  catalog.reload();
                   refresh();
                 }}
                 setBlocked={setBlocked}

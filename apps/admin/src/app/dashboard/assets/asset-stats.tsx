@@ -94,7 +94,12 @@ export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area;
           <Distribution label="设备类型" counts={stats.byType} total={stats.total} />
           <Distribution label="直属区域" counts={stats.byArea} total={stats.total} labels={flattenAreas(root)} />
           {stats.byModelClass && (
-            <Distribution label="直属模型分类" counts={stats.byModelClass} total={stats.total} labels={classes} />
+            <Distribution
+              label="直属模型分类"
+              counts={stats.byModelClass}
+              total={stats.total}
+              labels={classes.map((item) => (item.custom ? { ...item, name: `${item.type} / ${item.name}` } : item))}
+            />
           )}
           <Distribution label="设备型号" counts={stats.byModel} total={stats.total} />
         </div>

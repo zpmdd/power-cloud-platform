@@ -19,6 +19,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Choice, Keyword } from "./asset-filters";
 import { type Asset, type Model, type ModelClass, type OpenDevice, type Part, positionLabel } from "./assets";
+import { bindingClass } from "./class-binding";
 import { ModelDeviceList, type ModelListing, matchModelDevices } from "./model-device-list";
 import { registrationFor, type SettingsResource } from "./model-registration";
 import { RegistrationLabel, SettingsUnavailable } from "./model-settings-panel";
@@ -72,7 +73,7 @@ export function DeviceTable({
           {devices.map((device) => {
             const Pin = device.marked ? MapPin : MapPinPlus;
             const label = device.marked ? "已标注" : "未标注";
-            const category = classes.find((item) => item.id === device.binding?.modelClassId);
+            const category = bindingClass(classes, device);
             return (
               <tr key={device.id}>
                 <td>
@@ -120,7 +121,7 @@ export function DeviceTable({
                     {device.binding ? (
                       <button
                         type="button"
-                        className="text-left text-(--series-primary) hover:underline"
+                        className="max-w-44 text-left [overflow-wrap:anywhere] whitespace-normal text-(--series-primary) hover:underline"
                         aria-label={`${device.name} 分类绑定与历史`}
                         onClick={() => binding(device.id)}
                       >

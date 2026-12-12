@@ -198,7 +198,10 @@ export function ClassTree({
                           aria-pressed={selected === child.id}
                           onClick={() => choose(child.id)}
                         >
-                          {child.name}
+                          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{child.name}</span>
+                          {child.custom && (
+                            <span className="text-muted-foreground shrink-0 text-[0.6875rem]">自建</span>
+                          )}
                         </button>
                       </li>
                     ))}
@@ -231,7 +234,7 @@ export function Choice({
       <SelectContent position="popper" collisionPadding={8}>
         <SelectItem value="*">全部{label}</SelectItem>
         {options.map(([id, name]) => (
-          <SelectItem key={id} value={id}>
+          <SelectItem key={id} value={id} className="[overflow-wrap:anywhere] whitespace-normal">
             {name}
           </SelectItem>
         ))}

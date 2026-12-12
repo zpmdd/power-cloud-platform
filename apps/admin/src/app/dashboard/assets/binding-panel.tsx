@@ -11,9 +11,12 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { roles, timestamp } from "@/lib/power";
 
+import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import type { Binding, BindingEntry, Detail, ModelClass } from "./assets";
+import { bindingChange, bindingClass, bindingReceipt, validBindingHistory } from "./class-binding";
+import { validCatalog } from "./class-catalog";
 
 export function BindingPanel({
   device,
@@ -33,17 +36,43 @@ export function BindingPanel({
   const { station, role } = useStation();
   const [target, setTarget] = useState("");
   const [reason, setReason] = useState("");
+  const [preview, setPreview] = useState(false);
   const { execute, busy, failure } = useOperation();
-  const path = stationPath(station.id, `assets/${encodeURIComponent(device.id)}/binding`);
-  const history = useResource<BindingEntry[]>(role, `${path}/history`);
-  const name = (id: string) => classes.find((item) => item.id === id)?.name ?? id;
+  const review = Boolean(failure?.conflict);
+  const devicePath = stationPath(station.id, `assets/${encodeURIComponent(device.id)}`);
+  const path = `${devicePath}/binding`;
+  const history = useResource<BindingEntry[]>(role, `${path}/history`, review ? "review" : undefined);
+  const fresh = useResource<Detail | null>(role, review ? devicePath : null);
+  const directory = useResource<ModelClass[]>(role, review ? stationPath(station.id, "assets/model-classes") : null);
+  const current = bindingClass(classes, device);
   const options = classes.filter((item) => item.type === device.type && item.id !== binding.modelClassId);
-  const editable = role === "operator" && device.stationId === station.id;
-  const disabled = busy || Boolean(failure?.conflict);
+  const editable = role === "operator" && device.stationId === station.id && !!current;
+  const disabled = busy || review;
   const next = options.find((item) => item.id === target);
-  const invalid = !editable || disabled || !next || !reason.trim() || reason.length > 1000;
-  const wrongDevice = history.data?.some((row) => row.deviceId !== device.id);
+  const body = bindingChange(classes, device, target, reason);
+  const latest = review ? fresh.data : device;
+  const rows = review ? directory.data : classes;
+  const error = fresh.error ?? directory.error ?? history.error;
+  const entries = history.data;
+  const waiting = latest === undefined || rows === undefined || entries === undefined;
+  const checked =
+    !waiting &&
+    latest?.stationId === station.id &&
+    latest.id === device.id &&
+    latest.type === device.type &&
+    (!review ||
+      validCatalog(
+        rows,
+        station.id,
+        classes.filter((row) => !row.parentId),
+      )) &&
+    validBindingHistory(entries, latest, rows);
+  const invalid = !editable || disabled || !next || !body || !checked;
   const dirty = Boolean(target || reason);
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    dirty,
+    "将清除绑定目标和变更原因并重新读取设备与目录，已保存的变更不会撤销。",
+  );
   useScopeChangeNotice(dirty || busy ? "请先完成分类绑定或撤销更改，再离开当前页面。" : undefined, {
     navigation: true,
   });
@@ -55,22 +84,20 @@ export function BindingPanel({
   }, [dirty, busy, setBlocked]);
 
   function save() {
-    if (invalid || !next) return;
+    if (invalid || !next || !body || !preview) return;
     void execute(
       async (signal) => {
-        const updated = await jsonRequest<Detail>(role, path, signal, {
-          method: "PUT",
-          body: { modelClassId: next.id, version: binding.version, reason: reason.trim() },
-        });
-        if (
-          updated.stationId !== station.id ||
-          updated.id !== device.id ||
-          updated.binding?.modelClassId !== next.id ||
-          updated.binding.version !== binding.version + 1
-        ) {
-          throw new ApiError("分类变更结果与所选设备或版本不匹配，请刷新核对。", 409);
+        try {
+          const updated = await jsonRequest<Detail>(role, path, signal, { method: "PUT", body });
+          if (bindingReceipt(updated, device, body)) return updated;
+        } catch (error) {
+          if (
+            signal.aborted ||
+            (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408)
+          )
+            throw error;
         }
-        return updated;
+        throw new ApiError("分类归属变更结果未确认，请核对最新设备与绑定历史，避免重复提交。", 409);
       },
       (updated) => {
         toast.success(`${device.name} 已绑定至${next.name}`);
@@ -81,34 +108,40 @@ export function BindingPanel({
 
   return (
     <>
-      <div className="bg-muted/50 space-y-1 rounded-lg p-3">
+      <div className="bg-muted/50 space-y-1 rounded-lg p-3 [overflow-wrap:anywhere]">
         <h3 className="font-medium">
           {device.name} · {device.type}
         </h3>
         <p>
-          当前分类　{name(binding.modelClassId)} · V{binding.version}
+          {review ? "提交前分类" : "当前分类"}　{current?.name ?? binding.modelClassId} · 绑定 V{binding.version}
+          {current?.catalogVersion !== undefined && ` · 目录 V${current.catalogVersion}`}
         </p>
         {device.locked && <p className="text-muted-foreground text-xs">位置已锁定，变更分类不影响位置和锁定状态。</p>}
       </div>
-      {!editable && <p className="text-muted-foreground">当前角色只读，运行员可变更模型分类。</p>}
+      {!current && (
+        <p role="alert" className="text-destructive">
+          原绑定与本站设备类型或目录不符，请重读。
+        </p>
+      )}
+      {role !== "operator" && <p className="text-muted-foreground">当前角色只读，运行员可变更模型分类。</p>}
       {editable && !options.length && <p role="status">暂无其他同类型分类可选。</p>}
       {editable && options.length > 0 && (
         <form
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
-            save();
+            if (!invalid) setPreview(true);
           }}
         >
           <div className="space-y-1.5">
             <Label htmlFor="asset-target">目标分类</Label>
-            <Select value={target} onValueChange={setTarget} disabled={disabled}>
+            <Select value={target} onValueChange={setTarget} disabled={disabled || preview}>
               <SelectTrigger id="asset-target" className="w-full">
                 <SelectValue placeholder={`选择其他${device.type}分类`} />
               </SelectTrigger>
               <SelectContent position="popper">
                 {options.map((item) => (
-                  <SelectItem key={item.id} value={item.id}>
+                  <SelectItem key={item.id} value={item.id} className="[overflow-wrap:anywhere] whitespace-normal">
                     {item.name}
                   </SelectItem>
                 ))}
@@ -120,41 +153,63 @@ export function BindingPanel({
             <Textarea
               id="asset-reason"
               required
-              disabled={disabled}
+              readOnly={disabled || preview}
               value={reason}
               maxLength={1000}
               onChange={(event) => setReason(event.target.value)}
               placeholder="请填写变更依据，最多 1000 字"
             />
           </div>
-          <Failure failure={failure} onRefresh={dirty ? undefined : reload} />
-          {dirty && !busy && (
+          {preview && next && (
+            <div className="bg-muted/50 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
+              <p className="font-medium">
+                {device.id} · {current.name} → {next.name}
+              </p>
+              <p className="text-muted-foreground text-xs">
+                仅调整本台设备的分类归属和对应统计，型号、位置和锁定状态不变。
+              </p>
+            </div>
+          )}
+          {preview && <Failure failure={failure} />}
+          {dirty && !busy && !preview && (
             <p role="status" className="text-muted-foreground text-xs">
               分类绑定尚未保存，请先确认绑定或撤销更改，再关闭弹窗或切换站点。
             </p>
           )}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {next && (
-              <span className="text-muted-foreground mr-auto text-xs">
-                {name(binding.modelClassId)} → {next.name}
-              </span>
-            )}
             {dirty && (
               <Button
                 type="button"
                 variant="outline"
                 disabled={busy}
                 onClick={() => {
+                  if (review) {
+                    confirmDiscard(reload);
+                    return;
+                  }
                   setTarget("");
                   setReason("");
+                  setPreview(false);
                 }}
               >
-                撤销更改
+                {review ? "放弃输入并重读" : "撤销更改"}
               </Button>
             )}
-            <Button type="submit" disabled={invalid}>
-              {busy ? "正在保存…" : "确认绑定"}
-            </Button>
+            {!review &&
+              (preview ? (
+                <>
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => setPreview(false)}>
+                    返回修改
+                  </Button>
+                  <Button type="button" disabled={invalid} onClick={save}>
+                    {busy ? "正在保存…" : "确认绑定"}
+                  </Button>
+                </>
+              ) : (
+                <Button type="submit" disabled={invalid}>
+                  核对绑定
+                </Button>
+              ))}
           </div>
         </form>
       )}
@@ -163,31 +218,71 @@ export function BindingPanel({
           <History className="size-4" />
           绑定历史
         </h3>
-        {!history.data && <Pending {...history} />}
-        {wrongDevice && <Pending error="绑定历史与当前设备不匹配" reload={history.reload} />}
-        {history.data?.length === 0 && (
+        {(!checked || error) && (
+          <Pending
+            error={error ?? (waiting ? undefined : "设备归属、目录或绑定历史不一致，请重读核对。")}
+            reload={() => {
+              if (!review) {
+                confirmDiscard(reload);
+                return;
+              }
+              fresh.reload();
+              directory.reload();
+              history.reload();
+            }}
+          />
+        )}
+        {review && checked && (
+          <div className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
+            <span>
+              只读核对 · 最新分类　{bindingClass(rows, latest)?.name} · 绑定 V{latest.binding?.version}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                fresh.reload();
+                directory.reload();
+                history.reload();
+              }}
+            >
+              重读归属
+            </Button>
+          </div>
+        )}
+        {checked && history.data?.length === 0 && (
           <p role="status" className="text-muted-foreground">
             暂无绑定变更记录
           </p>
         )}
-        {history.data && !wrongDevice && (
-          <ol className="divide-y">
-            {history.data.map((row) => (
-              <li key={row.version} className="space-y-1 py-3 first:pt-0">
-                <p className="flex flex-wrap items-center gap-2 font-medium">
-                  {name(row.beforeModelClassId)}
-                  <ArrowRight className="text-muted-foreground size-4" />
-                  {name(row.modelClassId)}
-                </p>
-                <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{row.reason}</p>
-                <p className="text-muted-foreground text-xs">
-                  V{row.version} · {roles[row.role].name} · {timestamp(row.at)}
-                </p>
-              </li>
-            ))}
-          </ol>
+        {checked && !!history.data?.length && (
+          <>
+            <p className="text-muted-foreground text-xs">
+              历史归属以分类编号为准。括号中为当前名称，曾用名见分组历史。
+            </p>
+            <ol className="divide-y">
+              {history.data.map((row) => (
+                <li key={row.version} className="space-y-1 py-3 [overflow-wrap:anywhere] first:pt-0">
+                  <p className="flex flex-wrap items-center gap-2 font-medium">
+                    <span>
+                      {row.beforeModelClassId}（{bindingClass(rows, latest, row.beforeModelClassId)?.name}）
+                    </span>
+                    <ArrowRight className="text-muted-foreground size-4" />
+                    <span>
+                      {row.modelClassId}（{bindingClass(rows, latest, row.modelClassId)?.name}）
+                    </span>
+                  </p>
+                  <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{row.reason}</p>
+                  <p className="text-muted-foreground text-xs">
+                    V{row.version} · {roles[row.role].name} · {timestamp(row.at)}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          </>
         )}
       </section>
+      {discardDialog}
     </>
   );
 }

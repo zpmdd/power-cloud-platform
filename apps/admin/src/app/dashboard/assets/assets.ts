@@ -10,7 +10,16 @@ export type Area = {
 };
 
 export type AssetType = { type: string; models: string[]; deviceCount: number };
-export type ModelClass = { id: string; name: string; type: string; parentId: string | null };
+export type ModelClass = {
+  id: string;
+  name: string;
+  type: string;
+  parentId: string | null;
+  stationId?: string;
+  custom?: boolean;
+  version?: number;
+  catalogVersion?: number;
+};
 export type Binding = { modelClassId: string; version: number };
 export type BindingEntry = Binding & {
   deviceId: string;

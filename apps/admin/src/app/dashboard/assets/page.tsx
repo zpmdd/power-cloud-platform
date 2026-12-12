@@ -31,6 +31,8 @@ import {
   matchesStationName,
   type Stats,
 } from "./assets";
+import { validCatalog, versioned } from "./class-catalog";
+import { ClassControls } from "./class-controls";
 import { PositionEditor } from "./position-editor";
 import { StationComparison } from "./station-comparison";
 
@@ -81,8 +83,29 @@ export default function AssetsPage() {
   useEffect(() => {
     if (supportsClasses) setHasCatalog(true);
   }, [supportsClasses]);
-  const catalog = useResource<ModelClass[]>(role, hasCatalog ? `${base}/model-classes` : null);
-  const classes = catalog.data ?? [];
+  const directory = useResource<ModelClass[]>(role, hasCatalog ? `${base}/model-classes` : null);
+  const entries = directory.data;
+  const groups = types.data;
+  const checked = entries !== undefined && groups !== undefined;
+  const classes = checked && validCatalog(entries, station.id, groups) ? entries : [];
+  const catalogError =
+    Array.isArray(entries) && !entries.length
+      ? "本站暂无模型分类"
+      : "本站分类目录、类型或版本不一致，暂不可维护分组和绑定";
+  const catalog = {
+    data: classes.length ? classes : undefined,
+    error: directory.error ?? (checked && !classes.length ? catalogError : undefined),
+    reload: directory.reload,
+  };
+  const missingClass = Boolean(
+    filters.modelClassId && (checked || catalog.error) && !classes.some((item) => item.id === filters.modelClassId),
+  );
+
+  function refreshAssignments() {
+    setModelRevision((revision) => revision + 1);
+    list.reload();
+    stats.reload();
+  }
 
   function canLeavePosition() {
     if (!positionNotice) return true;
@@ -125,7 +148,6 @@ export default function AssetsPage() {
   }
 
   const root = areas.data;
-  const groups = types.data;
   if (comparing) {
     return (
       <StationComparison
@@ -157,7 +179,14 @@ export default function AssetsPage() {
       </PageHeading>
       {(!root || !groups) && <Pending error={areas.error ?? types.error} reload={refresh} />}
       {catalog.error && <Pending error={`模型分类加载失败，${catalog.error}`} reload={catalog.reload} />}
-      {catalog.data && !classes.length && <Empty>本站暂无模型分类</Empty>}
+      {missingClass && view !== "parts" && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          当前筛选的模型分类无法核实。
+          <Button size="sm" variant="outline" onClick={() => filter({ ...filters, modelClassId: "" })}>
+            清除分类筛选
+          </Button>
+        </div>
+      )}
       {root && groups && (
         <div className="grid items-start gap-4 @5xl:grid-cols-[13rem_minmax(0,1fr)]">
           <div className="min-w-0 space-y-4">
@@ -187,6 +216,22 @@ export default function AssetsPage() {
               </TabsList>
             </div>
             {view !== "parts" && <AssetFilters filters={filters} change={filter} types={groups} classes={classes} />}
+            {(view === "devices" || view === "stats") && !missingClass && versioned(classes) && (
+              <ClassControls
+                rows={classes}
+                selected={filters.modelClassId}
+                choose={(modelClassId) => filter({ ...filters, modelClassId })}
+                reload={() => {
+                  catalog.reload();
+                  refreshAssignments();
+                }}
+                saved={(rows, modelClassId) => {
+                  directory.replace(rows);
+                  filter({ ...filters, modelClassId });
+                  refreshAssignments();
+                }}
+              />
+            )}
             <TabsContent value="devices">
               {devices ? (
                 <>
@@ -275,11 +320,7 @@ export default function AssetsPage() {
               root={root}
               catalog={catalog}
               binding={(id) => setDialog({ kind: "binding", id })}
-              refresh={() => {
-                setModelRevision((revision) => revision + 1);
-                list.reload();
-                stats.reload();
-              }}
+              refresh={refreshAssignments}
               open={open}
               close={() => setDialog(undefined)}
               locate={(device) => {
