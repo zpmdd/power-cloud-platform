@@ -3,6 +3,8 @@ import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { statusNames } from "@/lib/power";
 
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice } from "../_components/scope";
 import { type ProductionTask, taskLabel } from "./production";
 
 type Props = {
@@ -16,6 +18,12 @@ type Props = {
 export function ImportReceipt({ ids, tasks, locate, dismiss, refresh }: Props) {
   // A replay can return the original receipt after work has progressed.
   const current = new Map(tasks.map((task) => [task.id, task]));
+  const missing = ids.some((id) => !current.has(id));
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    missing,
+    "仍有工单未获取到当前记录。关闭会清除本次导入回执，请先记下工单编号或返回刷新核对。",
+  );
+  useScopeChangeNotice(missing ? "请先刷新核对或关闭本次导入回执。" : undefined, { navigation: true });
   return (
     <div className="panel flex items-start gap-3 p-4 text-sm">
       <details open className="min-w-0 flex-1">
@@ -55,9 +63,10 @@ export function ImportReceipt({ ids, tasks, locate, dismiss, refresh }: Props) {
           })}
         </ol>
       </details>
-      <Button size="icon" variant="ghost" aria-label="关闭本次导入回执" onClick={dismiss}>
+      <Button size="icon" variant="ghost" aria-label="关闭本次导入回执" onClick={() => confirmDiscard(dismiss)}>
         <X />
       </Button>
+      {discardDialog}
     </div>
   );
 }

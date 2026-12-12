@@ -15,7 +15,8 @@ import {
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError, download } from "@/lib/api";
 
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import type { ProductionTask } from "./production";
 import {
@@ -151,8 +152,19 @@ function ImportStep({
   const mismatch = project && currentProject && project !== currentProject;
   const allowed = checked && !mismatch && canImport(checked.report, station.id);
   const uncertain = Boolean(retryId);
-  const refreshOnClose = uncertain || failure?.conflict;
-  const quit = refreshOnClose ? refresh : close;
+  const refreshOnClose = uncertain || Boolean(failure?.conflict) || Boolean(mismatch);
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    uncertain,
+    "本次下达可能已经成功。关闭后将无法重试原请求，请先在维护查询中核对工单，避免重复下达。",
+  );
+  useScopeChangeNotice(busy || uncertain ? "请先核对本次 CSV 导入结果，再离开或切换。" : undefined, {
+    month: true,
+    navigation: true,
+  });
+
+  function quit() {
+    if (!busy) confirmDiscard(refreshOnClose ? refresh : close);
+  }
 
   function preview() {
     if (!file || blocked || role !== "operator" || uncertain) return;
@@ -165,7 +177,10 @@ function ImportStep({
     void execute(async (signal) => {
       const requestId = retryId || crypto.randomUUID();
       try {
-        return await confirmImport(signal, role, station.id, checked, requestId);
+        const tasks = await confirmImport(signal, role, station.id, checked, requestId);
+        if (tasks.some((task) => typeof task.id !== "string" || !task.id.trim()))
+          throw new ApiError("下达回执缺少工单编号，请核对本站工单。", 502);
+        return tasks;
       } catch (error) {
         if (!signal.aborted && (!(error instanceof ApiError) || error.status === 408 || error.status >= 500)) {
           setRetryId(requestId);
@@ -179,10 +194,10 @@ function ImportStep({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) quit();
+        if (!open && !uncertain) quit();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl" showCloseButton={!busy}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl" showCloseButton={!busy && !uncertain}>
         <DialogHeader className="pr-6">
           <DialogTitle>导入生产任务 CSV</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
@@ -258,7 +273,8 @@ function ImportStep({
         {failure?.conflict && <p className="text-sm">请核对最新方案版本和已下达工单，修正文件后重新预检。</p>}
         {uncertain && (
           <p id={noticeId} role="alert" className="text-sm">
-            下达结果尚未确认。请点“重试原请求”取回本次结果，已下达的工单不会重复创建。
+            下达结果尚未确认。
+            {allowed && !failure?.conflict && "请点“重试原请求”取回本次结果，已下达的工单不会重复创建。"}
             若关闭窗口，请先在“维护查询”核对工单，重新导入可能再次下达。
           </p>
         )}
@@ -276,7 +292,7 @@ function ImportStep({
               返回重选
             </Button>
           )}
-          {allowed && checked ? (
+          {allowed && checked && (
             <Button
               type="button"
               disabled={blocked}
@@ -286,13 +302,15 @@ function ImportStep({
               <Send />
               {uncertain ? "重试原请求" : `确认直接下达 ${checked.report.total} 条`}
             </Button>
-          ) : (
+          )}
+          {!allowed && !uncertain && (
             <Button type="button" disabled={blocked || !file} onClick={preview}>
               {failure || checked ? "重新预检" : "开始预检"}
             </Button>
           )}
         </DialogFooter>
       </DialogContent>
+      {discardDialog}
     </Dialog>
   );
 }

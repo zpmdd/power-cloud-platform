@@ -18,7 +18,8 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError } from "@/lib/api";
 import { roles, timestamp } from "@/lib/power";
 
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import {
   type ApprovalRequest,
@@ -43,6 +44,8 @@ type Props = {
   refresh: () => void;
   saved: (request: ApprovalRequest) => void;
 };
+
+type PendingRequest = Parameters<typeof submitRequest>[3] | "approve" | "return" | "resubmit";
 
 function PlanItems({ plan }: { plan: Plan | ApprovalRequest }) {
   return (
@@ -124,7 +127,7 @@ export function RequestDialog(props: Props) {
   const { source, close, refresh } = props;
   const selected = "status" in source ? source : undefined;
   const detail = useResource<ApprovalRequest>(role, selected ? requestPath(station.id, selected.id) : null);
-  if (!selected) return <RequestContent {...props} />;
+  if (!selected) return <RequestContent key={`${source.id}:${source.version}`} {...props} />;
   if (
     !detail.data ||
     detail.data.version !== selected.version ||
@@ -154,7 +157,7 @@ export function RequestDialog(props: Props) {
       </Dialog>
     );
   }
-  return <RequestContent {...props} source={detail.data} />;
+  return <RequestContent key={`${selected.id}:${selected.version}`} {...props} source={detail.data} />;
 }
 
 function RequestContent({ source, plans, currentProject, close, refresh, saved }: Props) {
@@ -162,58 +165,91 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
   const request = "status" in source ? source : undefined;
   const access = request && availableActions(role, station.id, request, plans);
   const editing = access ? access.resubmit : role === "operator" && source.stationId === station.id;
-  const [planId, setPlanId] = useState(request ? request.planId || "" : source.id);
+  const [initial] = useState(() => ({
+    planId: request ? request.planId || "" : source.id,
+    dates: request ? { startDate: request.startDate || "", endDate: request.endDate || "" } : datesFor(month),
+  }));
+  const [planId, setPlanId] = useState(initial.planId);
   const options = plans.filter(
     (item) => item.stationId === station.id && item.version !== undefined && item.items.length,
   );
   const plan = options.find((item) => item.id === planId);
-  const [dates, setDates] = useState<Schedule>(() =>
-    request ? { startDate: request.startDate || "", endDate: request.endDate || "" } : datesFor(month),
-  );
+  const [dates, setDates] = useState<Schedule>(initial.dates);
   const [note, setNote] = useState("");
   const [confirm, setConfirm] = useState(false);
-  const [retryId, setRetryId] = useState("");
+  // 新申请按原请求号重试，通过按原版本和意见重试。重送或退回须先重读。
+  const [pending, setPending] = useState<PendingRequest>();
   const { busy, failure, execute } = useOperation();
-  const blocked = busy || Boolean(failure?.conflict);
-  const frozen = blocked || Boolean(retryId) || confirm;
+  const blocked = busy || Boolean(failure?.conflict) || pending === "resubmit" || pending === "return";
+  const frozen = blocked || Boolean(pending) || confirm;
   const invalid = !plan || Boolean(scheduleError(dates, plan.months)) || !note.trim();
   const latest = request?.history?.at(-1);
+  const dirty =
+    note !== "" ||
+    planId !== initial.planId ||
+    dates.startDate !== initial.dates.startDate ||
+    dates.endDate !== initial.dates.endDate;
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    dirty || Boolean(pending),
+    pending
+      ? "尚未收到预审回执。关闭后将清除当前输入，请先核对最新预审记录，避免重复提交。"
+      : "继续操作会丢失本次未提交的预审修改。",
+  );
+  const notice = busy || pending ? "请先核对预审结果。" : "请先完成或放弃本次预审修改。";
+  useScopeChangeNotice(busy || pending || dirty ? notice : undefined, { month: true, navigation: true });
 
-  function submit() {
-    if (!editing || blocked || invalid || !plan?.version) return;
-    const fields = { planId: plan.id, planVersion: plan.version, ...dates, note };
+  function send(work: (signal: AbortSignal) => Promise<ApprovalRequest>, submission: PendingRequest) {
     void execute(async (signal) => {
-      if (request) return actOnRequest(signal, role, request, { action: "resubmit", ...fields });
-      const requestId = retryId || crypto.randomUUID();
       try {
-        return await submitRequest(signal, role, station.id, { ...fields, requestId });
+        const result = await work(signal);
+        if (
+          result.stationId !== station.id ||
+          typeof result.id !== "string" ||
+          !result.id.trim() ||
+          (request && (result.id !== request.id || result.version !== request.version + 1)) ||
+          (typeof submission === "object" && "requestId" in result && result.requestId !== submission.requestId) ||
+          (submission === "approve" && (result.status !== "approved" || !result.taskId?.trim()))
+        )
+          throw new ApiError("预审回执与本次操作不符，请核对本站预审记录。", 502);
+        return result;
       } catch (error) {
         if (!signal.aborted && (!(error instanceof ApiError) || error.status === 408 || error.status >= 500))
-          setRetryId(requestId);
+          setPending(submission);
         throw error;
       }
     }, saved);
   }
 
+  function submit() {
+    if (!editing || blocked || invalid || !plan?.version || pending === "approve") return;
+    const fields = { planId: plan.id, planVersion: plan.version, ...dates, note };
+    if (request) {
+      send((signal) => actOnRequest(signal, role, request, { action: "resubmit", ...fields }), "resubmit");
+      return;
+    }
+    const submission = pending ?? { ...fields, requestId: crypto.randomUUID() };
+    send((signal) => submitRequest(signal, role, station.id, submission), submission);
+  }
+
   function decide(action: "approve" | "return") {
     if (!request || blocked || !access?.review) return;
-    if (action === "approve" ? !access.approve || !confirm : !note.trim()) return;
+    if (action === "approve" ? !access.approve || (!confirm && pending !== "approve") : pending || !note.trim()) return;
     setConfirm(false);
-    void execute((signal) => actOnRequest(signal, role, request, { action, note }), saved);
+    send((signal) => actOnRequest(signal, role, request, { action, note }), action);
   }
 
   const formTitle = request ? "修改计划并重新送审" : "提请执行前预审";
   const formNote = request ? "修改说明（必填）" : "申请说明（必填）";
   let submitLabel = request ? "重新送审" : "提请审核";
-  if (retryId) submitLabel = "重试原申请";
+  if (pending && !request) submitLabel = "重试原申请";
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy && !retryId) close();
+        if (!open && !busy && !pending) confirmDiscard(close);
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy && !retryId}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy && !pending}>
         <DialogHeader className="pr-6">
           <DialogTitle>{editing ? formTitle : "执行前预审"}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
@@ -299,8 +335,14 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
         )}
         {request && <RequestHistory request={request} />}
         {busy && access?.review && <p role="status">正在保存预审结果…</p>}
-        <Failure failure={failure} onRefresh={refresh} />
-        {retryId && <p role="alert">尚未收到申请回执。重试将沿用本次申请，关闭后请先核对预审记录。</p>}
+        <Failure failure={failure} onRefresh={() => confirmDiscard(refresh)} />
+        {pending && !busy && (
+          <p role="alert">
+            尚未确认操作结果。
+            {!blocked && (request ? "重试将沿用原申请版本和审核意见，不会重复下达。" : "重试将沿用本次申请。")}
+            关闭后请先核对最新预审记录。
+          </p>
+        )}
         {confirm && (
           <p role="status">确认向{station.name}下达一张生产工单？下达时按本站档案确定项目部，执行后还需审核结果。</p>
         )}
@@ -316,8 +358,8 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
             </>
           ) : (
             <>
-              <Button variant="outline" disabled={busy} onClick={retryId ? refresh : close}>
-                {retryId ? "关闭并刷新" : "关闭"}
+              <Button variant="outline" disabled={busy} onClick={() => confirmDiscard(pending ? refresh : close)}>
+                {pending ? "关闭并刷新" : "关闭"}
               </Button>
               {editing && (
                 <Button form="production-proposal" type="submit" disabled={blocked || invalid}>
@@ -325,7 +367,12 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
                   {busy ? "正在提交…" : submitLabel}
                 </Button>
               )}
-              {access?.review && (
+              {access?.review && pending === "approve" && (
+                <Button disabled={blocked || !access.approve} onClick={() => decide("approve")}>
+                  重试原审核
+                </Button>
+              )}
+              {access?.review && pending !== "approve" && (
                 <>
                   <Button variant="outline" disabled={blocked || !note.trim()} onClick={() => decide("return")}>
                     <CornerUpLeft />
@@ -341,6 +388,7 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
           )}
         </DialogFooter>
       </DialogContent>
+      {discardDialog}
     </Dialog>
   );
 }
