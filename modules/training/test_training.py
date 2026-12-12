@@ -104,6 +104,28 @@ class TrainingTests(unittest.TestCase):
         offset = int(content.split(b"startxref\n")[1].splitlines()[0])
         self.assertTrue(content[offset:].startswith(b"xref\n"))
 
+    def test_download_and_page_text_share_all_content(self):
+        record = dict(RECORD, attendees=6, content="虚构记录" * 500, assessment="示例" * 250)
+        item = self.call("records", "POST", record)
+        attachment = self.call("records/" + item["id"])["attachments"][1]
+        pages = attachment["pages"]
+        self.assertGreater(len(pages), 2)
+        self.assertEqual(len(pages), attachment["pageCount"])
+        pdf = base64.b64decode(attachment["base64"], validate=True)
+        self.assertEqual(pdf.count(b"/Type /Page "), len(pages))
+        for i, page in enumerate(pages, 1):
+            self.assertEqual(page["page"], i)
+            data = base64.b64decode(page["pdfBase64"], validate=True)
+            self.assertEqual(data.count(b"/Type /Page "), 1)
+            self.assertIn(data.split(b"stream\n", 1)[1].split(b"endstream")[0], pdf)
+            self.assertIn(f"{i} / {len(pages)}".encode("ascii").hex().encode("ascii"), data)
+            self.assertLessEqual(len(page["fields"]), 4)
+            for _, value in page["fields"]:
+                self.assertLessEqual(len(value), 23)
+        for field, key in (("培训内容", "content"), ("效果评估", "assessment")):
+            restored = "".join(v for sheet in pages for k, v in sheet["fields"] if k.startswith(field))
+            self.assertEqual(restored, record[key])
+
     def test_bad_training_input(self):
         for bad in (dict(date="2026-02-29"), dict(title="  "), dict(owner=[]), dict(assessment="未签到"),
                     dict(content="文" * 2001), dict(attendees=True), dict(attendees=3.5), dict(attendees=-1),
@@ -169,6 +191,102 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(row[6], data["certificates"][0]["number"])
         self.assertEqual(row[-3:], ["30", "即将到期", "否"])
         self.assertEqual(len(self.call("certificates/export", person="空结果")[2].splitlines()), 1)
+
+    def test_group_drills_and_exports(self):
+        self.call("certificates", "POST", CERT)
+        self.call("certificates", "POST", dict(CERT, personId="demo-071", number="xyz-41", category="=虚构类别"))
+        exact = self.call("certificates", personId="DEMO-07")
+        self.assertEqual([c["number"] for c in exact["certificates"]], ["ABC-42"])
+        self.assertEqual(self.call("certificates", person="DEMO-07")["summary"]["total"], 2)
+        ledger = self.call("certificates", department="运行部")
+        base = dict(asOf=ledger["asOf"], department="运行部", snapshot=ledger["snapshot"])
+        for group, key in (("category", "category"), ("department", "department"), ("person", "personId")):
+            export = self.call("certificates/export", groupBy=group, **base)
+            header, *rows, total = list(csv.reader(io.StringIO(export[2])))
+            groups = ledger["by" + group.title()]
+            self.assertEqual(len(rows), len(groups))
+            self.assertEqual(total[2], "合计")
+            self.assertEqual(total[-6:-4], ["4", "5"])
+            self.assertEqual(len(header), len(total))
+            for entry, row in zip(groups, rows):
+                expected = [entry[name] for name in ("people", "total", "valid", "due", "urgent", "expired")]
+                self.assertEqual(list(map(int, row[-6:])), expected)
+                self.assertEqual(row[2], training._safe(entry[key]))
+                for metric in ("total", "valid", "due", "urgent", "expired"):
+                    params = dict(base, **{key: entry[key]})
+                    if metric == "urgent":
+                        params["urgent"] = "1"
+                    elif metric != "total":
+                        params["status"] = metric
+                    items = self.call("certificates", **params)["certificates"]
+                    self.assertEqual(len(items), entry[metric])
+                    csv_file = self.call("certificates/export", **params)[2]
+                    lines = list(csv.reader(io.StringIO(csv_file)))
+                    self.assertEqual([r[6] for r in lines[1:]], [c["number"] for c in items])
+        self.assertIn("'=虚构类别", self.call("certificates/export", groupBy="category")[2])
+        self.assertEqual(len(self.call("certificates/export", groupBy="person", person="空结果")[2].splitlines()), 1)
+        self.rejects(400, "certificates/export", groupBy="other")
+        self.rejects(400, "certificates", urgent="false")
+
+    def test_void_preserves_original_and_training(self):
+        training_before = self.call("records/S1-T1106")
+        original = self.call("certificates")
+        path = "certificates/S1-C1"
+        prior = self.call(path)
+        fields = {k: prior[k] for k in training.CERTIFICATE}
+        changed = self.call(path, "PUT", dict(fields, version=1, reviewDate="2027-02-28"))
+        params = dict(version=changed["version"], confirm=True, reason="虚构资料重复")
+        voided = self.call(path + "/void", "POST", params)
+        self.assertEqual((voided["version"], voided["status"]), (3, "voided"))
+        training.initialize(self.db)
+        self.assertEqual(self.call(path), voided)
+        self.assertEqual(self.call("records/S1-T1106"), training_before)
+        history = self.call(path + "/history", role="reviewer")
+        self.assertEqual([e["action"] for e in history], ["void", "update", "baseline"])
+        self.assertEqual(history[-1]["fields"], fields)
+        self.assertEqual(history[0]["fields"]["reviewDate"], changed["reviewDate"])
+        self.assertEqual(history[0]["reason"], params["reason"])
+        self.assertIsNone(history[-1]["role"])
+        self.assertEqual(self.call("certificates/voided"), history[:1])
+        self.assertEqual(self.call("certificates/voided", sid="S2", role="manager"), [])
+        summary = self.call("certificates")["summary"]
+        self.assertEqual((summary["people"], summary["total"]), (4, 4))
+        self.assertNotIn(prior["number"], self.call("certificates/export")[2])
+        for tail in ("certificates", "certificates/export"):
+            self.rejects(409, tail, snapshot=original["snapshot"])
+        self.rejects(409, "certificates/export", groupBy="department", snapshot=original["snapshot"])
+        self.rejects(409, path, "PUT", dict(fields, version=3))
+        self.rejects(409, path + "/void", "POST", dict(params, version=3))
+        self.rejects(400, "certificates", "POST", fields)
+
+    def test_void_requires_permission_confirmation_and_latest_version(self):
+        row = self.call("certificates", "POST", CERT)
+        path = "certificates/" + row["id"]
+        params = dict(version=1, confirm=True, reason="虚构录入错误")
+        for bad in (dict(confirm=False), dict(confirm=1), dict(confirm="yes"), dict(version=True),
+                    dict(reason=" "), dict(reason="文"*241), dict(other=True)):
+            self.rejects(400, path + "/void", "POST", dict(params, **bad))
+        self.rejects(409, path + "/void", "POST", dict(params, version=2))
+        self.rejects(404, "certificates/S2-C1/void", "POST", params)
+        self.rejects(404, path + "/history", role="manager", sid="S2")
+        for role in ("manager", "reviewer"):
+            self.rejects(403, path + "/void", "POST", params, role=role)
+        self.assertEqual(self.call(path), row)
+        self.assertEqual([e["action"] for e in self.call(path + "/history")], ["create"])
+        self.assertEqual(self.call("certificates/voided"), [])
+
+    def test_legacy_database_and_rollback(self):
+        self.db.execute("DROP TABLE training_certificate_history")
+        self.db.execute("UPDATE training_certificates SET version=5 WHERE id='S1-C1'")
+        self.db.commit()
+        training.initialize(self.db)
+        path = "certificates/S1-C1"
+        self.assertEqual(self.call(path + "/history")[0]["version"], 5)
+        self.call(path + "/void", "POST", dict(version=5, confirm=True, reason="虚构复核"))
+        self.assertEqual(len(self.call("certificates/voided")), 1)
+        self.db.rollback()
+        self.assertEqual(self.call(path)["version"], 5)
+        self.assertEqual(self.call("certificates/voided"), [])
 
     def test_permissions_and_isolation(self):
         for role in ("reviewer", "manager"):

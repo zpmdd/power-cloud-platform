@@ -1,8 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
-import Image from "next/image";
-
-import { Download, FileImage, FileText, Plus } from "lucide-react";
+import { FileImage, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -17,6 +15,7 @@ import { monthLabel, timestamp } from "@/lib/power";
 import { MonthSelect } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { type Attachment, Materials } from "./materials";
 import { Editor, type Entry, Field, Heading } from "./shared";
 
 const stages = { planned: "待签到", held: "待评估", evaluated: "已评估" };
@@ -30,7 +29,6 @@ type Lesson = Entry & {
   assessment: string;
   status: keyof typeof stages;
 };
-type Attachment = { name: string; mime: string; base64: string };
 type LessonDetail = Lesson & { attachments: [Attachment, Attachment] };
 
 export function Records() {
@@ -241,7 +239,7 @@ function RecordDetail({ id, close }: { id: string; close: () => void }) {
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle className="pr-6 leading-snug wrap-anywhere">{item?.title ?? "培训详情"}</DialogTitle>
           <DialogDescription>{station.name} · 培训图文详情</DialogDescription>
@@ -254,13 +252,20 @@ function RecordDetail({ id, close }: { id: string; close: () => void }) {
             </div>
             <div className="space-y-1">
               <h3 className="font-medium">培训内容</h3>
-              <p className="leading-relaxed whitespace-pre-wrap">{item.content}</p>
+              <p className="max-h-36 overflow-y-auto leading-relaxed whitespace-pre-wrap">{item.content}</p>
             </div>
             <div className="space-y-1">
               <h3 className="font-medium">效果评估 · 签到 {item.attendees} 人次</h3>
-              <p className="leading-relaxed whitespace-pre-wrap">{item.assessment || "暂无评估记录"}</p>
+              <p className="max-h-36 overflow-y-auto leading-relaxed whitespace-pre-wrap">
+                {item.assessment || "暂无评估记录"}
+              </p>
             </div>
-            <Materials attachments={item.attachments} />
+            <Materials
+              attachments={item.attachments}
+              title={item.title}
+              content={item.content}
+              assessment={item.assessment}
+            />
             <p className="text-muted-foreground text-xs">
               V{item.version} · 更新于 {timestamp(item.updatedAt)} · 材料由虚构记录生成
             </p>
@@ -268,55 +273,5 @@ function RecordDetail({ id, close }: { id: string; close: () => void }) {
         )}
       </DialogContent>
     </Dialog>
-  );
-}
-
-function Materials({ attachments }: { attachments: LessonDetail["attachments"] }) {
-  const [image, pdf] = attachments;
-  const [url, setUrl] = useState("");
-  const [preview, setPreview] = useState(false);
-  useEffect(() => {
-    const bytes = Uint8Array.from(atob(pdf.base64), (char) => char.charCodeAt(0));
-    const objectUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-    setUrl(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [pdf.base64]);
-  const imageSrc = `data:${image.mime};base64,${image.base64}`;
-  return (
-    <div className="space-y-3">
-      <Image
-        unoptimized
-        src={imageSrc}
-        width={840}
-        height={220}
-        className="h-auto w-full"
-        alt="培训进度示意图，展示课程登记、人员签到和效果评估"
-      />
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" asChild>
-          <a href={imageSrc} download={image.name}>
-            <Download />
-            下载进度图
-          </a>
-        </Button>
-        {url && (
-          <>
-            <Button size="sm" aria-expanded={preview} onClick={() => setPreview(!preview)}>
-              <FileText />
-              {preview ? "收起 PDF" : "预览 PDF"}
-            </Button>
-            <Button size="sm" variant="outline" asChild>
-              <a href={url} download={pdf.name}>
-                <Download />
-                下载 PDF
-              </a>
-            </Button>
-          </>
-        )}
-      </div>
-      {preview && url && (
-        <iframe className="h-[52dvh] w-full rounded-lg border" src={`${url}#view=FitH`} title="培训摘要 PDF 预览" />
-      )}
-    </div>
   );
 }

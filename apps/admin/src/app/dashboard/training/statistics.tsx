@@ -19,29 +19,44 @@ export type Summary = {
 
 const groups = { byCategory: "证件类别", byDepartment: "部门", byPerson: "人员" };
 export type Group = keyof typeof groups;
+export const exportGroups = { byCategory: "category", byDepartment: "department", byPerson: "person" };
+export type Drill = { label: string; criteria: Record<string, string> };
 
-function breakdown(ledger: Summary, group: Group) {
+function breakdown(ledger: Summary, group: Group): (Drill & { detail: string; counts: Counts })[] {
   if (group === "byPerson") {
     return ledger.byPerson.map((row) => ({
       label: `${row.person} · ${row.personId}`,
       detail: `${row.department} / ${row.project}`,
+      criteria: { personId: row.personId },
       counts: row,
     }));
   }
   if (group === "byDepartment") {
-    return ledger.byDepartment.map((row) => ({ label: row.department, detail: "", counts: row }));
+    return ledger.byDepartment.map((row) => ({
+      label: row.department,
+      criteria: { department: row.department },
+      detail: "",
+      counts: row,
+    }));
   }
-  return ledger.byCategory.map((row) => ({ label: row.category, detail: "", counts: row }));
+  return ledger.byCategory.map((row) => ({
+    label: row.category,
+    criteria: { category: row.category },
+    detail: "",
+    counts: row,
+  }));
 }
 
 export function Statistics({
   ledger,
   group,
   setGroup,
+  open,
 }: {
   ledger: Summary;
   group: Group;
   setGroup: (value: Group) => void;
+  open: (value: Drill) => void;
 }) {
   const rows = breakdown(ledger, group);
   const total = ledger.summary;
@@ -61,7 +76,7 @@ export function Statistics({
             </Button>
           ))}
         </div>
-        <p className="text-muted-foreground text-xs">按站内人员编号去重，合计人数包含持过期证件的人员。</p>
+        <p className="text-muted-foreground text-xs">点击证件数查看明细。人数按站内编号去重，含持过期证件人员。</p>
       </div>
       <div className="overflow-x-auto">
         <table className="data-table" aria-label={`按${groups[group]}统计持证情况`}>
@@ -78,7 +93,7 @@ export function Statistics({
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ label, detail, counts }) => {
+            {rows.map(({ label, detail, counts, criteria }) => {
               const share = (100 * counts.total) / total.total;
               return (
                 <tr key={label}>
@@ -91,10 +106,10 @@ export function Statistics({
                       <div className="bg-muted h-1.5 w-20 overflow-hidden rounded-full" aria-hidden="true">
                         <div className="h-full bg-(--series-primary)" style={{ width: `${share}%` }} />
                       </div>
-                      {share.toFixed(1)}%
+                      {(Math.round((1000 * counts.total) / total.total) / 10).toFixed(1)}%
                     </div>
                   </td>
-                  <Totals counts={counts} />
+                  <Totals counts={counts} row={{ label, criteria }} open={open} />
                 </tr>
               );
             })}
@@ -103,7 +118,7 @@ export function Statistics({
             <tr>
               <td>合计</td>
               <td>100%</td>
-              <Totals counts={total} />
+              <Totals counts={total} row={{ label: "合计", criteria: {} }} open={open} />
             </tr>
           </tfoot>
         </table>
@@ -112,15 +127,35 @@ export function Statistics({
   );
 }
 
-function Totals({ counts }: { counts: Counts }) {
+const metrics = { total: "全部证件", valid: "有效", due: "即将到期", urgent: "7 天内复审", expired: "已过期" };
+
+function Totals({ counts, row, open }: { counts: Counts; row: Drill; open: (value: Drill) => void }) {
   return (
     <>
       <td className="text-right">{counts.people}</td>
-      <td className="text-right font-semibold">{counts.total}</td>
-      <td className="text-right">{counts.valid}</td>
-      <td className="text-right">{counts.due}</td>
-      <td className="text-right">{counts.urgent}</td>
-      <td className="text-right">{counts.expired}</td>
+      {(Object.keys(metrics) as (keyof typeof metrics)[]).map((key) => {
+        const criteria = { ...row.criteria };
+        if (key === "urgent") criteria.urgent = "1";
+        else if (key !== "total") criteria.status = key;
+        const label = `${row.label} · ${metrics[key]}`;
+        return (
+          <td key={key} className="text-right">
+            {counts[key] ? (
+              <Button
+                size="xs"
+                variant="link"
+                className="min-w-6 px-0 text-(--series-primary)"
+                aria-label={`${label} ${counts[key]} 证，查看明细`}
+                onClick={() => open({ label, criteria })}
+              >
+                {counts[key]}
+              </Button>
+            ) : (
+              "0"
+            )}
+          </td>
+        );
+      })}
     </>
   );
 }

@@ -1,6 +1,8 @@
 """电力云平台 · 分站安全培训与持证台账。所有样例均为虚构。"""
 import csv
+import hashlib
 import io
+import json
 import re
 from collections import defaultdict
 from datetime import date, timedelta
@@ -15,7 +17,12 @@ CERTIFICATE = ("personId", "person", "department", "project", "category", "numbe
 FIELDS = {"records": RECORD, "certificates": CERTIFICATE}
 STATUS = {"valid": "有效", "due": "即将到期", "expired": "已过期"}
 RECORD_QUERY = {"month", "project", "keyword"}
-CERT_QUERY = {"asOf", "person", "department", "project", "category", "status", "reviewFrom", "reviewTo"}
+CERT_QUERY = {"asOf", "person", "personId", "department", "project", "category", "status",
+              "reviewFrom", "reviewTo", "urgent", "snapshot"}
+GROUPS = {"category": ("category",), "department": ("department",),
+          "person": ("personId", "person", "department", "project")}
+ACTIVE = """NOT EXISTS (SELECT 1 FROM training_certificate_history h
+            WHERE h.stationId=c.stationId AND h.certificateId=c.id AND h.action='void')"""
 
 
 def initialize(db):
@@ -29,6 +36,10 @@ def initialize(db):
         personId TEXT NOT NULL, person TEXT NOT NULL, department TEXT NOT NULL, project TEXT NOT NULL,
         category TEXT NOT NULL, number TEXT NOT NULL, reviewDate TEXT NOT NULL,
         PRIMARY KEY(stationId, id), UNIQUE(stationId, number))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS training_certificate_history (
+        stationId TEXT NOT NULL, certificateId TEXT NOT NULL, version INTEGER NOT NULL,
+        action TEXT NOT NULL, at TEXT NOT NULL, role TEXT, reason TEXT NOT NULL, fields TEXT NOT NULL,
+        PRIMARY KEY(stationId, certificateId, version))""")
     at = now()
     today = date.fromisoformat(at[:10])
     for station in STATIONS:
@@ -108,8 +119,8 @@ def _certificate_fields(db, sid, ident, body):
         (sid, data["number"], ident)).fetchone()
     check(not duplicate, 400, "本站已有此证件编号")
     other = db.execute(
-        "SELECT person,department,project FROM training_certificates "
-        "WHERE stationId=? AND personId=? AND id<>?", (sid, data["personId"], ident)).fetchone()
+        "SELECT person,department,project FROM training_certificates c "
+        f"WHERE stationId=? AND personId=? AND id<>? AND {ACTIVE}", (sid, data["personId"], ident)).fetchone()
     if other:
         check(all(data[key] == other[key] for key in other.keys()), 400,
               "该人员编号已有其他证件，请核对姓名、部门和项目部")
@@ -130,16 +141,72 @@ def _describe(kind, row, as_of):
 def _get(db, sid, kind, ident, as_of):
     row = db.execute(f"SELECT * FROM training_{kind} WHERE stationId=? AND id=?", (sid, ident)).fetchone()
     check(row, 404, "本站无此记录")
-    return _describe(kind, row, as_of)
+    item = _describe(kind, row, as_of)
+    if kind == "certificates":
+        event = db.execute("SELECT reason FROM training_certificate_history "
+                           "WHERE stationId=? AND certificateId=? AND action='void'", (sid, ident)).fetchone()
+        if event:
+            item.update(status="voided", urgent=False, daysToReview=None, voidReason=event["reason"])
+    return item
 
 
-def _save(db, sid, kind, ident, body):
+def _event(item, action, role=None, reason=""):
+    return dict(stationId=item["stationId"], certificateId=item["id"], version=item["version"],
+                action=action, at=item["updatedAt"], role=role, reason=reason,
+                fields={key: item[key] for key in CERTIFICATE})
+
+
+def _log(db, event):
+    # 首次变更时只保留旧库可证实的当前版本，不补造早期操作。
+    statement = """INSERT INTO training_certificate_history
+                   VALUES (:stationId,:certificateId,:version,:action,:at,:role,:reason,:fields)"""
+    if event["action"] == "baseline":
+        statement += " ON CONFLICT(stationId,certificateId,version) DO NOTHING"
+    db.execute(statement,
+               {**event, "fields": json.dumps(event["fields"], ensure_ascii=False)})
+
+
+def _history(db, sid, ident=None):
+    if ident is None:
+        rows = db.execute("SELECT * FROM training_certificate_history WHERE stationId=? AND action='void' "
+                          "ORDER BY at DESC,certificateId", (sid,))
+    else:
+        item = _get(db, sid, "certificates", ident, now()[:10])
+        rows = db.execute("SELECT * FROM training_certificate_history WHERE stationId=? AND certificateId=? "
+                          "ORDER BY version DESC", (sid, ident))
+    events = [{**dict(row), "fields": json.loads(row["fields"])} for row in rows]
+    if ident is not None and not events:
+        return [_event(item, "baseline")]
+    return events
+
+
+def _current(db, sid, kind, ident, as_of, body):
+    item = _get(db, sid, kind, ident, as_of)
+    verify_version(body, item["version"])
+    check(item["status"] != "voided", 409, "证件已作废，请刷新查看历史")
+    return item
+
+
+def _void(db, sid, ident, body, role):
+    check(body.keys() == {"version", "confirm", "reason"} and body["confirm"] is True,
+          400, "请确认作废并填写原因")
+    reason = _text(body["reason"], 240, multiline=True)
+    at = now()
+    current = _current(db, sid, "certificates", ident, at[:10], body)
+    result = db.execute("UPDATE training_certificates SET version=version+1,updatedAt=? "
+                        "WHERE stationId=? AND id=? AND version=?", (at, sid, ident, current["version"]))
+    check(result.rowcount == 1, 409, "记录已变更，请刷新")
+    _log(db, _event(current, "baseline"))
+    updated = dict(current, version=current["version"] + 1, updatedAt=at)
+    _log(db, _event(updated, "void", role, reason))
+    return _get(db, sid, "certificates", ident, at[:10])
+
+
+def _save(db, sid, kind, ident, body, role):
     at = now()
     fields = FIELDS[kind]
     check(body.keys() <= set(fields) | ({"version"} if ident else set()), 400, "存在不可写字段")
-    if ident:
-        current = _get(db, sid, kind, ident, at[:10])
-        verify_version(body, current["version"])
+    current = _current(db, sid, kind, ident, at[:10], body) if ident else None
     data = _record_fields(body) if kind == "records" else _certificate_fields(db, sid, ident or "", body)
     values = [data[key] for key in fields]
     # 表名与列名仅取自 FIELDS。外层请求事务持有写锁。
@@ -154,7 +221,12 @@ def _save(db, sid, kind, ident, body):
         marks = ",".join("?" for _ in fields)
         db.execute(f"INSERT INTO training_{kind}(stationId,id,version,updatedAt,{','.join(fields)}) "
                    f"VALUES(?,?,1,?,{marks})", (sid, ident, at, *values))
-    return _get(db, sid, kind, ident, at[:10])
+    saved = _get(db, sid, kind, ident, at[:10])
+    if kind == "certificates":
+        if current:
+            _log(db, _event(current, "baseline"))
+        _log(db, _event(saved, "update" if current else "create", role))
+    return saved
 
 
 def _records(db, sid, query):
@@ -185,30 +257,67 @@ def _groups(items, *keys):
 
 
 def _certificates(db, sid, query, export):
-    params = _params(query, CERT_QUERY)
+    params = _params(query, CERT_QUERY | {"groupBy"} if export else CERT_QUERY)
     as_of = _day(params.get("asOf", now()[:10]))
     start = _day(params.get("reviewFrom", "1000-01-01"))
     end = _day(params.get("reviewTo", "9999-12-31"))
     check(start <= end, 400, "复审起始日期不能晚于结束日期")
     check("status" not in params or params["status"] in STATUS, 400, "复审状态无效")
+    check("urgent" not in params or params["urgent"] == "1", 400, "紧急复审筛选无效")
+    check("groupBy" not in params or params["groupBy"] in GROUPS, 400, "统计分组无效")
+    # 统计、下钻和导出可锁定相同站点、日期及台账版本集合，避免静默导出变更后的数据。
+    versions = db.execute("SELECT id,version FROM training_certificates WHERE stationId=? ORDER BY id", (sid,))
+    source = json.dumps([sid, as_of, [tuple(row) for row in versions]])
+    snapshot = hashlib.sha256(source.encode()).hexdigest()
+    check(params.get("snapshot", snapshot) == snapshot, 409, "本站证件已变更，请刷新后重试")
     person = params.get("person", "").casefold()
-    rows = db.execute("SELECT * FROM training_certificates WHERE stationId=? "
-                      "AND reviewDate BETWEEN ? AND ? ORDER BY reviewDate,number", (sid, start, end))
+    rows = db.execute("SELECT * FROM training_certificates c WHERE stationId=? "
+                      f"AND reviewDate BETWEEN ? AND ? AND {ACTIVE} ORDER BY reviewDate,number", (sid, start, end))
     items = []
     for row in rows:
         item = _describe("certificates", row, as_of)
-        if any(key in params and params[key] != item[key] for key in ("department", "project", "category", "status")):
+        if any(key in params and params[key] != item[key]
+               for key in ("department", "project", "category", "status", "personId")):
+            continue
+        if "urgent" in params and not item["urgent"]:
             continue
         if person in item["person"].casefold() or person in item["personId"].casefold():
             items.append(item)
     if export:
+        if "groupBy" in params:
+            return _summary_csv(sid, as_of, items, params["groupBy"])
         return _csv(sid, as_of, items)
-    options = db.execute("SELECT DISTINCT department,project,category FROM training_certificates "
-                         "WHERE stationId=?", (sid,)).fetchall()
+    options = db.execute("SELECT DISTINCT department,project,category FROM training_certificates c "
+                         f"WHERE stationId=? AND {ACTIVE}", (sid,)).fetchall()
     filters = {key: sorted({row[key] for row in options}) for key in ("department", "project", "category")}
-    return dict(stationId=sid, asOf=as_of, certificates=items, filters=filters, summary=_totals(items),
-                byCategory=_groups(items, "category"), byDepartment=_groups(items, "department"),
-                byPerson=_groups(items, "personId", "person", "department", "project"))
+    return dict(stationId=sid, asOf=as_of, snapshot=snapshot, certificates=items, filters=filters,
+                summary=_totals(items), **{"by" + key.title(): _groups(items, *fields)
+                                           for key, fields in GROUPS.items()})
+
+
+def _safe(value):
+    if value.lstrip("\ufeff ").startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠")):
+        return "'" + value
+    return value
+
+
+def _summary_csv(sid, as_of, items, group):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    keys = GROUPS[group]
+    labels = {"category": "证件类别", "department": "部门", "project": "项目部",
+              "personId": "人员编号", "person": "姓名"}
+    writer.writerow(["电站（虚构样例）", "统计日期", *(labels[k] for k in keys), "证件占比", "人数",
+                     "证件数", "有效", "即将到期", "其中7天内", "已过期"])
+    total = _totals(items)
+    columns = ("people", "total", "valid", "due", "urgent", "expired")
+    for row in _groups(items, *keys):
+        tenths = (row["total"] * 2000 + total["total"]) // (2 * total["total"])
+        writer.writerow([sid, as_of, *(_safe(row[k]) for k in keys), f'{tenths / 10:.1f}%',
+                         *(row[k] for k in columns)])
+    if items:
+        writer.writerow([sid, as_of, "合计", *([""] * (len(keys) - 1)), "100%", *(total[k] for k in columns)])
+    return f"{sid}-certificates-{group}-{as_of}.csv", "text/csv", "\ufeff" + output.getvalue()
 
 
 def _csv(sid, as_of, items):
@@ -217,9 +326,7 @@ def _csv(sid, as_of, items):
     writer.writerow(["电站（虚构样例）", "人员编号", "姓名", "部门", "项目部", "证件类别", "证件编号",
                      "复审日期", "统计日期", "剩余天数", "状态", "7天内复审"])
     for item in items:
-        fields = [item[key] for key in CERTIFICATE]
-        safe = ["'" + value if value.lstrip("\ufeff ").startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠"))
-                else value for value in fields]
+        safe = [_safe(item[key]) for key in CERTIFICATE]
         writer.writerow([sid, *safe, as_of, item["daysToReview"], STATUS[item["status"]],
                          "是" if item["urgent"] else "否"])
     return f"{sid}-certificates-{as_of}.csv", "text/csv", "\ufeff" + output.getvalue()
@@ -231,6 +338,17 @@ def handle(db, method, sid, tail, query, role, body):
         return _records(db, sid, query)
     if method == "GET" and tail in (["certificates"], ["certificates", "export"]):
         return _certificates(db, sid, query, len(tail) == 2)
+    if method == "GET" and tail == ["certificates", "voided"]:
+        check(not query)
+        return _history(db, sid)
+    if len(tail) == 3 and tail[0] == "certificates":
+        if method == "GET" and tail[2] == "history":
+            check(not query)
+            return _history(db, sid, tail[1])
+        if method == "POST" and tail[2] == "void":
+            check(role == "operator", 403, "仅运行员可作废证件")
+            check(not query and isinstance(body, dict))
+            return _void(db, sid, tail[1], body, role)
     if tail and tail[0] in FIELDS:
         kind = tail[0]
         if method == "GET" and len(tail) == 2:
@@ -242,5 +360,5 @@ def handle(db, method, sid, tail, query, role, body):
         if (method == "POST" and len(tail) == 1) or (method == "PUT" and len(tail) == 2 and tail[1]):
             check(role == "operator", 403, "仅运行员可录入和修改")
             check(not query and isinstance(body, dict))
-            return _save(db, sid, kind, tail[1] if len(tail) == 2 else None, body)
+            return _save(db, sid, kind, tail[1] if len(tail) == 2 else None, body, role)
     raise Problem(404, "培训或持证资源不存在")

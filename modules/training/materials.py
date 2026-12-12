@@ -1,7 +1,8 @@
 """按已保存的培训字段生成虚构示意图和摘要。不接收文件、路径或外部资源。"""
 from base64 import b64encode
 from html import escape
-from textwrap import wrap
+
+from modules.tickets.pdf import render_pdf
 
 
 def _image(item):
@@ -28,62 +29,42 @@ def _image(item):
     return "".join(parts).encode("utf-8")
 
 
-def _pdf(item):
-    # 单页 PDF。所有可变文本写入十六进制字串，不拼入 PDF 操作符。
-    commands = ["0.97 0.98 1 rg 0 0 600 482 re f", "0.06 0.18 0.28 rg 0 394 600 88 re f",
-                "0.10 0.65 0.55 rg 32 394 72 4 re f", "1 1 1 rg 32 58 536 217 re f"]
-
-    def text(x, y, size, value, color="0.08 0.20 0.31"):
-        encoded = value.encode("utf-16-be").hex()
-        commands.append(f"{color} rg BT /F1 {size} Tf {x} {y} Td <{encoded}> Tj ET")
-
-    def clip(value, limit):
-        return value if len(value) <= limit else value[:limit - 1] + "…"
-
-    muted = "0.28 0.39 0.50"
-    accent = "0.03 0.44 0.39"
-    text(33, 448, 12, "电力云平台    /    安全培训", "0.68 0.89 0.91")
-    text(33, 415, 20, "月度培训记录摘要", "1 1 1")
-    text(483, 418, 12, "虚构样例", "0.68 0.89 0.91")
-    text(33, 353, 17, clip(item["title"], 30))
-    text(33, 321, 12, "培训日期   " + item["date"], muted)
-    text(302, 321, 12, "项目部   " + clip(item["project"], 16), muted)
-    text(33, 296, 12, "负责人   " + clip(item["owner"], 15), muted)
-    text(302, 296, 12, "签到人数   " + str(item["attendees"]), muted)
-    text(49, 246, 13, "培训内容", accent)
-    lines = wrap(" ".join(item["content"].split()), 40)
-    for index, line in enumerate(lines[:4]):
-        text(49, 222 - index * 20, 12, line + ("…" if index == 3 and len(lines) > 4 else ""))
-    text(49, 125, 13, "效果评估", accent)
-    text(49, 98, 12, clip(" ".join(item["assessment"].split()), 40) or "待填写")
-    text(33, 27, 10, f'{item["stationId"]}    /    V{item["version"]}    仅供演示，完整内容见培训详情', muted)
-    text(520, 27, 10, "1 / 1", muted)
-    stream = "\n".join(commands)
-    objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 482] "
-        "/Resources << /Font << /F1 4 0 R >> >> /Contents 6 0 R >>",
-        "<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H "
-        "/DescendantFonts [5 0 R] >>",
-        "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light "
-        "/CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> >>",
-        f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream",
+def _sheets(item):
+    # 每页四行。按中文全角宽度预留余量，长字段接续到下一行或下一页。
+    stages = {"planned": "待签到", "held": "待评估", "evaluated": "已评估"}
+    sections = [
+        ("课程登记", [("培训项目", item["title"]),
+                    ("培训日期", f'{item["date"]} / {item["stationId"]} V{item["version"]}'),
+                    ("项目部", item["project"]), ("负责人", item["owner"])]),
+        ("签到与评估", [("签到人数", f'{item["attendees"]} 人（{stages[item["status"]]}）'),
+                     ("培训内容", item["content"]), ("效果评估", item["assessment"] or "待填写")]),
     ]
-    output = bytearray(b"%PDF-1.4\n")
-    offsets = ["0000000000 65535 f "]
-    for index, obj in enumerate(objects, 1):
-        offsets.append(f"{len(output):010} 00000 n ")
-        output.extend(f"{index} 0 obj\n{obj}\nendobj\n".encode("ascii"))
-    start = len(output)
-    output.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
-    output.extend("\n".join(offsets).encode("ascii"))
-    output.extend(f"\ntrailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n".encode("ascii"))
-    return bytes(output)
+    pages = []
+    for heading, entries in sections:
+        fields = []
+        for key, value in entries:
+            text = " ".join(value.split())
+            count = max(1, (len(text) + 22) // 23)
+            for index in range(count):
+                label = key if not index else f"{key} {index + 1}"
+                fields.append((label, text[index * len(text) // count:(index + 1) * len(text) // count]))
+        for start in range(0, len(fields), 4):
+            pages.append(dict(heading=heading + ("（续）" if start else ""), fields=fields[start:start + 4]))
+    return pages
 
 
 def materials(item):
-    return [dict(name=f'training-{item["id"]}-v{item["version"]}.{suffix}', mime=mime,
-                 base64=b64encode(content).decode("ascii"))
-            for suffix, mime, content in (("svg", "image/svg+xml", _image(item)),
-                                          ("pdf", "application/pdf", _pdf(item)))]
+    """旧客户端仍可直接解码整份附件。新客户端在同一版本中逐页切换。"""
+    stem = f'training-{item["id"]}-v{item["version"]}'
+    pages = _sheets(item)
+    pdf = render_pdf("安全培训", pages)
+    previews = [
+        dict(page=number, **sheet,
+             pdfBase64=b64encode(render_pdf("安全培训", pages, selected=number)).decode("ascii"))
+        for number, sheet in enumerate(pages, 1)
+    ]
+    return [
+        dict(name=stem + ".svg", mime="image/svg+xml", base64=b64encode(_image(item)).decode("ascii")),
+        dict(name=stem + ".pdf", mime="application/pdf", base64=b64encode(pdf).decode("ascii"),
+             pageCount=len(pages), pages=previews),
+    ]

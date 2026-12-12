@@ -4,9 +4,9 @@
 
 ## 接入
 
-Python 3.9 标准库，使用统一站点服务的 SQLite 连接和事务。注册站点资源 `training`，初始化时调用 `initialize(db)`，请求由 `handle(db, method, sid, tail, query, role, body)` 处理。仅维护 `training_records`、`training_certificates`。重复初始化保留已有修改及最初设定的复审日。
+Python 3.9 标准库，使用统一站点服务的 SQLite 连接和事务。注册站点资源 `training`，初始化时调用 `initialize(db)`，请求由 `handle(db, method, sid, tail, query, role, body)` 处理。仅维护 `training_records`、`training_certificates` 和追加的 `training_certificate_history`。旧库保留原表结构。重复初始化保留已有修改及最初设定的复审日。
 
-以下路径相对于 `/api/stations/{sid}/training`。请求使用 `X-Demo-Role` 选择演示角色。运行员 `operator` 可在 S1 读写，审核员 `reviewer` 只读 S1，管理者 `manager` 可读 S1 和 S2。演示角色不提供正式身份验证。所有可读角色均可预览材料及导出本站证件。
+以下路径相对于 `/api/stations/{sid}/training`。演示模式使用 `X-Demo-Role` 选择角色。本机登录模式由统一服务核对登录状态，并取允许站点与角色范围的交集。运行员 `operator` 可在 S1 读写，审核员 `reviewer` 只读 S1，管理者 `manager` 可读 S1 和 S2。演示角色不提供正式身份验证。所有可读角色均可预览材料及导出本站证件。
 
 | 方法与路径 | 说明 |
 | --- | --- |
@@ -16,9 +16,12 @@ Python 3.9 标准库，使用统一站点服务的 SQLite 连接和事务。注�
 | PUT /records/{id} | 完整更新培训字段，需传当前 `version`。 |
 | GET /certificates | 按复审日期、证件编号升序返回证件台账、筛选项和统计，结构见下文。 |
 | GET /certificates/{id} | 单条证件及基于东八区当天的复审状态。 |
-| GET /certificates/export | 使用台账相同的筛选和排序，返回带 UTF-8 BOM 的 CSV 明细。 |
+| GET /certificates/export | 默认按台账顺序返回带 UTF-8 BOM 的 CSV 明细，传 `groupBy` 时导出分组统计。 |
 | POST /certificates | 新增，返回单条证件。 |
-| PUT /certificates/{id} | 完整更新证件字段，需传当前 `version`。 |
+| PUT /certificates/{id} | 完整更新在册证件字段，需传当前 `version`。 |
+| POST /certificates/{id}/void | 运行员确认作废，需传 `version`、`confirm`、`reason`。 |
+| GET /certificates/{id}/history | 本站单证历史，按版本从新到旧。 |
+| GET /certificates/voided | 本站作废记录，按作废时间从新到旧，不沿用在册筛选。 |
 
 成功直接返回 JSON 或 CSV。两类单条记录均有字符串 `id`、`stationId`、整数 `version`（从 1 递增）和东八区 `updatedAt`。新增只提交业务字段，更新在业务字段外增加 `version`，服务端计算字段不可回传。失败返回 `{"error":"说明"}`，参数错误 400、越权 403、本站无此对象 404、版本冲突 409。筛选条件可省略，空值、重复项和未知参数会被拒绝。
 
@@ -42,7 +45,7 @@ Python 3.9 标准库，使用统一站点服务的 SQLite 连接和事务。注�
 
 日期使用 YYYY-MM-DD。项目部、负责人各 1 至 60 字，标题最多 100 字，内容最多 2000 字，签到人数为 0 至 9999 的整数，评估选填且最多 500 字。返回以上字段及 `status`。演示状态按录入内容推算，零人签到为 `planned`，签到后为 `held`，签到并填写评估为 `evaluated`。零人签到时不可填评估。
 
-`GET /records/S1-T1106` 的 `attachments` 依次为 SVG 进度图与单页 PDF 摘要，每项为 `{name, mime, base64}`。按当前版本即时生成，下载前按 Base64 解码。PDF 长字段以省略号截断，全文保留在记录内。PDF 阅读器需支持中文字体替代。未提供文件上传、个人签到凭据、正式发布或归档审批。
+`GET /records/S1-T1106` 的 `attachments` 依次为 SVG 进度图与多页 PDF。每项仍提供 `{name, mime, base64}`，下载时解码完整文件。PDF 增加 `pageCount` 与 `pages`，每一页的 `{page, heading, fields, pdfBase64}` 提供从 1 开始的页码、标题、字段文字和该页单独的 PDF。由同一版本即时生成，复用 `modules.tickets.pdf.render_pdf`，不读取票据记录。长段落合并连续空白并分行续页，原文保留在详情。阅读器不支持中文字体替代时可切换至同页文字。未提供文件上传、个人签到凭据、正式发布或归档审批。
 
 ## 证件与统计
 
@@ -68,18 +71,31 @@ Python 3.9 标准库，使用统一站点服务的 SQLite 连接和事务。注�
 | --- | --- |
 | department / project / category | 部门、项目部、证件类别，分别精确匹配 |
 | person | 姓名或人员编号，部分匹配 |
+| personId | 按台账返回的人员编号精确匹配，供人员分组查明细 |
+| urgent | 传 `1` 仅查 0 至 7 天内复审的证件 |
+| snapshot | 传回首次查询的版本标识，并保持相同 `asOf`，站内证件变更后返回 409 |
 | reviewFrom / reviewTo | 复审日期起止，YYYY-MM-DD，含两端，可只给一端 |
 | asOf | 计算状态的日期，默认东八区当天。使用当前台账，不回溯历史版本 |
 | status | `valid` 有效、`due` 即将到期、`expired` 已过期 |
 
-每条证件增加 `asOf`、`daysToReview`（复审日期减计算日期）、`status` 和布尔值 `urgent`。剩余大于 30 天为有效，0 至 30 天为即将到期，其中 0 至 7 天标记紧急，负数为已过期。状态在读取时计算，没有外发通知。
+每条在册证件增加 `asOf`、`daysToReview`（复审日期减计算日期）、`status` 和布尔值 `urgent`。剩余大于 30 天为有效，0 至 30 天为即将到期，其中 0 至 7 天标记紧急，负数为已过期。状态在读取时计算，没有外发通知。
 
-列表返回 `stationId`、`asOf`、`certificates` 和以下字段。
+在册列表返回 `stationId`、`asOf`、`snapshot`、`certificates` 和以下字段。
 
-- `filters` 提供本站全部 `department`、`project`、`category` 候选数组。
+- `filters` 提供本站在册证件的 `department`、`project`、`category` 候选数组。
 - `summary` 为 `{total, people, valid, due, urgent, expired}`。证件总数等于有效、即将到期与已过期之和，紧急数已包含在即将到期中。人数按站内人员编号去重，含仅有过期证件者。
 - `byCategory`、`byDepartment`、`byPerson` 分别在相同统计字段上增加 `category`、`department`、`personId/person/department/project`。一人多类证件时各类人数之和可能大于总人数。
 - 空筛选结果返回空明细、空分组及零合计。CSV 使用相同条件和 `asOf`，有公式前缀的文本添加单引号保护。
+
+### 从统计查看明细与导出
+
+以下为本地演示规则。统计视图按当前分组导出 `GET /certificates/export?groupBy=category`、`department` 或 `person`，包含占比、分组人数、各状态证件数和去重后的合计。点击任一非零证件数或复审状态数量，沿用原查询条件与 `asOf`、`snapshot`，再按行增加 `category`、`department` 或 `personId`，按列增加 `status` 或 `urgent=1`。明细窗口和台账导出不传 `groupBy`。旧请求可省略 `snapshot`，以查询时的最新数据为准。
+
+### 确认作废和历史
+
+`POST /certificates/S1-C1/void` 的虚构请求示例为 `{"version":1,"confirm":true,"reason":"虚构档案重复录入"}`。须核对人员、证件编号，确认并填写 1 至 240 字原因。作废后版本增加，保留原编号，详情返回 `status=voided`、`voidReason`、`daysToReview=null`、`urgent=false`。在册台账、筛选项、统计及 CSV 排除已作废证件。不能重复作废、修改或复用证件编号。培训记录与附件不受影响。
+
+历史事件含 `stationId, certificateId, version, action, at, role, reason, fields`，记录对应的七个业务字段。新增、修改、作废分别为 `create, update, void`。旧库和初始样例以现存版本为 `baseline`，只记录可知的字段和更新时间，角色留空，不推测更早的版本。记录演示角色，不保存个人登录信息。作废为本机演示中的不可逆操作。
 
 ## 本地验收
 
@@ -93,3 +109,5 @@ PYTHONPATH=services/api:. python3 -m unittest discover -s modules/training -v
 2. 新增上述培训，再修改人数并刷新，核对月合计和图文版本。重复提交旧版本应收到 409。
 3. 新库的 S1 初始有 5 证、4 人。新增上述证件，按人员筛选并核对类别、部门、人员三个视图和 CSV。修改复审日，核对状态随之变化。
 4. 切换只读角色，确认不能录入。管理者切至 S2 后查 S1 对象应为 404，运行员访问 S2 应为 403。
+5. 统计页按人员查看一人多证的明细，导出并与分组表逐项比对。在另一页面修改后，旧页面的下钻和导出应要求刷新。
+6. 作废前先取消并核对版本不变，再填写原因且勾选确认。检查在册合计减少一证、作废记录及历史仍可访问，培训记录和多页 PDF 保留。

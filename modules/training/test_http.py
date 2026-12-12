@@ -81,6 +81,29 @@ class TrainingHTTPTests(unittest.TestCase):
         self.assertEqual(self.http(path, role="manager", sid="S2")[0], 404)
         self.assertEqual(self.http(path, "PUT", body, role="manager")[0], 403)
 
+    def test_parallel_void_has_one_history_entry_and_invalidates_export(self):
+        path = "certificates/S1-C1"
+        _, ledger = self.http("certificates")
+        query = "?" + urlencode(dict(asOf=ledger["asOf"], snapshot=ledger["snapshot"], groupBy="person"))
+        self.assertEqual(self.http("certificates/export" + query)[0], 200)
+        barrier = threading.Barrier(2, timeout=5)
+
+        def submit(reason):
+            barrier.wait()
+            return self.http(path + "/void", "POST", dict(version=1, reason=reason, confirm=True))
+
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(submit, ("重复录入（虚构）", "资料变更（虚构）")))
+        self.assertEqual(sorted(status for status, _ in results), [200, 409])
+        winner = next(row for status, row in results if status == 200)
+        self.initialize()
+        self.assertEqual(self.http("certificates/export" + query)[0], 409)
+        self.assertEqual(self.http("certificates")[1]["summary"]["total"], 4)
+        history = self.http(path + "/history", role="manager")[1]
+        self.assertEqual([row["action"] for row in history], ["void", "baseline"])
+        self.assertEqual(history[0]["reason"], winner["voidReason"])
+        self.assertEqual(self.http("certificates/voided", role="reviewer")[1], history[:1])
+
     def test_ledger_write_filter_and_export(self):
         body = dict(personId="DEMO-A", person="虚构讲师", department="虚构培训部", project="虚构项目",
                     category="虚构培训证", number="DEMO-A1", reviewDate="2026-12-01")

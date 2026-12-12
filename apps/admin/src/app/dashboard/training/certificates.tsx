@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -13,8 +14,9 @@ import { stationPath } from "@/lib/api";
 import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { CertificateHistory, type HistoryPanel, VoidDialog } from "./certificate-history";
 import { Editor, type Entry, Field, Heading } from "./shared";
-import { type Group, type Holder, Statistics, type Summary } from "./statistics";
+import { type Drill, exportGroups, type Group, type Holder, Statistics, type Summary } from "./statistics";
 
 const statuses = { valid: "有效", due: "即将到期", expired: "已过期" };
 const facets = { department: "部门", project: "项目部", category: "证件类别" };
@@ -30,6 +32,7 @@ type Certificate = Entry &
   };
 type Ledger = Summary & {
   asOf: string;
+  snapshot?: string;
   certificates: Certificate[];
   filters: Record<Facet, string[]>;
 };
@@ -42,6 +45,9 @@ export function Certificates({ statistics }: { statistics: boolean }) {
   const [group, setGroup] = useState<Group>("byCategory");
   const [filters, setFilters] = useState(defaults);
   const [editor, setEditor] = useState<{ entry?: Certificate }>();
+  const [drill, setDrill] = useState<Drill>();
+  const [history, setHistory] = useState<HistoryPanel>();
+  const [voidItem, setVoidItem] = useState<Certificate>();
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) {
     if (value.trim()) query.set(key, value.trim());
@@ -49,19 +55,31 @@ export function Certificates({ statistics }: { statistics: boolean }) {
   const path = stationPath(station.id, "training/certificates");
   const request = useResource<Ledger>(role, path + (query.size ? `?${query}` : ""));
   const ledger = request.data;
-  const exportQuery = new URLSearchParams(query);
-  if (ledger) exportQuery.set("asOf", ledger.asOf);
+  const pinned = new URLSearchParams(query);
+  if (ledger) pinned.set("asOf", ledger.asOf);
+  if (ledger?.snapshot) pinned.set("snapshot", ledger.snapshot);
+  const exportQuery = new URLSearchParams(pinned);
+  if (statistics) exportQuery.set("groupBy", exportGroups[group]);
+  const filename = statistics ? `certificates-${exportGroups[group]}` : "certificates";
   function refresh() {
     setEditor(undefined);
+    setHistory(undefined);
+    setDrill(undefined);
+    setVoidItem(undefined);
     request.reload();
   }
   return (
     <>
       <Heading reload={refresh}>
+        {!statistics && (
+          <Button variant="outline" onClick={() => setHistory({ kind: "voided" })}>
+            作废记录
+          </Button>
+        )}
         <FileButton
           key={exportQuery.toString()}
           path={`${path}/export?${exportQuery}`}
-          filename={ledger ? `${station.id}-certificates-${ledger.asOf}.csv` : "certificates.csv"}
+          filename={ledger ? `${station.id}-${filename}-${ledger.asOf}.csv` : "certificates.csv"}
           disabled={!ledger?.summary.total}
         />
         {editable && !statistics && (
@@ -137,19 +155,29 @@ export function Certificates({ statistics }: { statistics: boolean }) {
             {!ledger.summary.total && <Empty>未找到符合条件的证件</Empty>}
             {ledger.summary.total > 0 &&
               (statistics ? (
-                <Statistics ledger={ledger} group={group} setGroup={setGroup} />
+                <Statistics ledger={ledger} group={group} setGroup={setGroup} open={setDrill} />
               ) : (
                 <CertificateTable
                   items={ledger.certificates}
                   edit={editable ? (entry) => setEditor({ entry }) : undefined}
+                  history={(item) => setHistory({ kind: "history", id: item.id })}
+                  cancel={editable ? setVoidItem : undefined}
                 />
               ))}
             <p className="text-muted-foreground border-t px-4 py-3 text-xs leading-relaxed">
-              复审日当天至提前 30 天列为即将到期，其中 7 天内单独提示。导出内容为当前筛选下的证件明细。
+              复审日当天至提前 30 天列为即将到期，其中 7 天内单独提示。已作废证件不计入统计。
+              {statistics ? "导出当前分组与合计，单组明细可在下钻后导出。" : "导出当前筛选下的证件明细。"}
             </p>
           </section>
         )}
       </TabsContent>
+      {statistics && drill && (
+        <Details drill={drill} path={path} pinned={pinned} close={() => setDrill(undefined)} refresh={refresh} />
+      )}
+      {history && <CertificateHistory panel={history} path={path} close={() => setHistory(undefined)} />}
+      {editable && voidItem && (
+        <VoidDialog item={voidItem} path={path} close={() => setVoidItem(undefined)} refresh={refresh} />
+      )}
       {editable && editor && (
         <Editor
           kind="certificates"
@@ -216,7 +244,78 @@ function FilterChoice({
   );
 }
 
-function CertificateTable({ items, edit }: { items: Certificate[]; edit?: (item: Certificate) => void }) {
+function Details({
+  drill,
+  path,
+  pinned,
+  close,
+  refresh,
+}: {
+  drill: Drill;
+  path: string;
+  pinned: URLSearchParams;
+  close: () => void;
+  refresh: () => void;
+}) {
+  const { role, station } = useStation();
+  const query = new URLSearchParams(pinned);
+  for (const [key, value] of Object.entries(drill.criteria)) query.set(key, value);
+  const request = useResource<Ledger>(role, `${path}?${query}`);
+  const data = request.data;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-5xl">
+        <DialogHeader>
+          <DialogTitle className="pr-5 leading-snug wrap-anywhere">{drill.label}</DialogTitle>
+          <DialogDescription>{station.name} · 证件明细 · 沿用统计筛选条件</DialogDescription>
+        </DialogHeader>
+        {!data &&
+          (request.error ? (
+            <div role="alert" className="text-destructive flex flex-wrap items-center gap-3">
+              {request.error}
+              <Button variant="outline" size="sm" onClick={refresh}>
+                刷新统计
+              </Button>
+            </div>
+          ) : (
+            <Pending {...request} />
+          ))}
+        {data && (
+          <div className="min-w-0 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {data.summary.people} 人 · {data.summary.total} 证 · 截至 {data.asOf}
+              </span>
+              <FileButton
+                path={`${path}/export?${query}`}
+                filename={`${station.id}-certificates-${data.asOf}.csv`}
+                disabled={!data.summary.total}
+              />
+            </div>
+            {data.summary.total ? <CertificateTable items={data.certificates} /> : <Empty>暂无证件明细</Empty>}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CertificateTable({
+  items,
+  edit,
+  history,
+  cancel,
+}: {
+  items: Certificate[];
+  edit?: (item: Certificate) => void;
+  history?: (item: Certificate) => void;
+  cancel?: (item: Certificate) => void;
+}) {
   return (
     <div className="overflow-x-auto">
       <table className="data-table" aria-label="证件台账">
@@ -228,7 +327,7 @@ function CertificateTable({ items, edit }: { items: Certificate[]; edit?: (item:
             <th>证件编号</th>
             <th>复审日期</th>
             <th>复审状态</th>
-            {edit && <th className="text-right">操作</th>}
+            {history && <th className="text-right">操作</th>}
           </tr>
         </thead>
         <tbody>
@@ -248,11 +347,21 @@ function CertificateTable({ items, edit }: { items: Certificate[]; edit?: (item:
               <td>
                 <ReviewStatus item={item} />
               </td>
-              {edit && (
+              {history && (
                 <td className="text-right">
-                  <Button variant="ghost" size="sm" className="text-(--series-primary)" onClick={() => edit(item)}>
-                    修改
+                  <Button variant="ghost" size="sm" onClick={() => history(item)}>
+                    历史
                   </Button>
+                  {edit && (
+                    <Button variant="ghost" size="sm" className="text-(--series-primary)" onClick={() => edit(item)}>
+                      修改
+                    </Button>
+                  )}
+                  {cancel && (
+                    <Button size="sm" variant="ghost" className="text-destructive" onClick={() => cancel(item)}>
+                      作废
+                    </Button>
+                  )}
                 </td>
               )}
             </tr>
