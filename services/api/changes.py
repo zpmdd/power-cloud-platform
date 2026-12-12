@@ -78,7 +78,11 @@ def _terminal(tail, result):
 
 
 def _asset(tail, result):
-    if tail == ["register", "import"]:
+    if len(tail) == 2 and tail[0] == "model-settings":
+        yield "asset", "设置设备型号登记状态", result["model"], result["version"]
+    elif len(tail) == 3 and tail[0] == "register" and tail[2] == "model":
+        yield "asset", "确认台账登记型号", result["id"], result["version"]
+    elif tail == ["register", "import"]:
         for row in result["rows"]:
             yield "asset", "导入设备台账资料", row["id"], row["version"]
     elif tail[:1] == ["register"]:
