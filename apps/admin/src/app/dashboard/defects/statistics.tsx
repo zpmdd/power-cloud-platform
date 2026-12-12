@@ -125,12 +125,14 @@ export function Statistics({
   devices,
   filters,
   drill,
+  emptyMessage,
   expanded,
   onExpand,
 }: DrillProps & {
   stats: Stats;
   categories: Category[];
   devices: Device[];
+  emptyMessage: string;
   expanded: boolean;
   onExpand: (expanded: boolean) => void;
 }) {
@@ -176,11 +178,11 @@ export function Statistics({
           </span>
         </summary>
         {stats.total === 0 ? (
-          <Empty>当前筛选范围内没有缺陷记录。</Empty>
+          <Empty>{emptyMessage}</Empty>
         ) : (
           <div className="grid gap-x-6 gap-y-3 p-4 pt-1 @xl:px-5 @2xl:grid-cols-2">
             <p className="text-muted-foreground text-xs @2xl:col-span-2">
-              按东八区报缺登记日和当前状态统计。点击分组可叠加筛选，再次点击可取消。CSV
+              发现日期和报缺日期按东八区分别筛选，按工单当前状态统计。点击分组可叠加筛选，再次点击可取消。CSV
               含当前筛选的分组统计和工单明细，退回重报不重复计数。不能据此推断设备停机时长。
             </p>
             <Breakdown {...common} field="deviceType" title="按设备类型" counts={stats.byDeviceType} />

@@ -1,4 +1,4 @@
-import { Download, LoaderCircle } from "lucide-react";
+import { Download, LoaderCircle, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -12,12 +12,90 @@ import { Failure } from "../_components/state";
 
 export type Period = { mode: "all" | "month" } | { mode: "range"; startDate: string; endDate: string };
 
-export function periodError(period: Period) {
-  if (period.mode !== "range") return "";
-  const { startDate, endDate } = period;
-  if (!startDate && !endDate) return "请选择开始或结束日期，含起止日。";
-  if ([startDate, endDate].some((date) => date && !/^\d{4}-\d{2}-\d{2}$/.test(date))) return "请填写有效的报缺日期。";
-  return startDate && endDate && startDate > endDate ? "报缺开始日期不能晚于结束日期。" : "";
+type DateKind = "报缺" | "发现";
+
+function validDay(value: string) {
+  const day = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(day) && !value.startsWith("0000") && new Date(day).toISOString().slice(0, 10) === value;
+}
+
+export function rangeError(kind: DateKind, start: string, end: string) {
+  if (kind === "报缺" && !start && !end) return "请选择开始或结束日期，含起止日。";
+  if ((start && !validDay(start)) || (end && !validDay(end))) return `请填写有效的${kind}日期。`;
+  return start && end && start > end ? `${kind}开始日期不能晚于结束日期。` : "";
+}
+
+type RangeProps = {
+  start: string;
+  end: string;
+  change: (start: string, end: string) => void;
+  error: string;
+};
+
+function DateFields({ kind, start, end, change, error }: RangeProps & { kind: DateKind }) {
+  const discovery = kind === "发现";
+  const helpId = discovery ? "defect-discovery-help" : "defect-period-help";
+  const invalid = Boolean(error && (start || end));
+  return (
+    <>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Input
+          type="date"
+          className="w-36"
+          aria-label={`${kind}开始日期`}
+          aria-describedby={helpId}
+          aria-invalid={Boolean(error && start)}
+          max={end || "9999-12-31"}
+          value={start}
+          onChange={(event) => change(event.target.value, end)}
+        />
+        <span className="text-muted-foreground">至</span>
+        <Input
+          type="date"
+          className="w-36"
+          aria-label={`${kind}结束日期`}
+          aria-describedby={helpId}
+          aria-invalid={Boolean(error && end)}
+          min={start}
+          max="9999-12-31"
+          value={end}
+          onChange={(event) => change(start, event.target.value)}
+        />
+        {discovery && (start || end) && (
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label="清除发现日期"
+            title="清除发现日期"
+            onClick={() => change("", "")}
+          >
+            <X />
+          </Button>
+        )}
+      </div>
+      <span
+        id={helpId}
+        className={invalid ? "text-destructive text-xs" : "text-muted-foreground text-xs"}
+        role={invalid ? "alert" : undefined}
+      >
+        {error || "含起止日，可只填一端。"}
+        {discovery &&
+          !error &&
+          (start || end ? "同时匹配报缺条件，排除发现时间未知的工单。" : "留空时包含发现时间未知的工单。")}
+      </span>
+    </>
+  );
+}
+
+export function DiscoveryDates(props: RangeProps) {
+  return (
+    <fieldset className="flex min-w-0 flex-wrap items-center gap-2 text-[0.8125rem]">
+      <legend className="sr-only">发现日期筛选</legend>
+      <span className="text-muted-foreground">发现日期（东八区）</span>
+      <DateFields kind="发现" {...props} />
+    </fieldset>
+  );
 }
 
 const periods = { all: "全部", month: "按月", range: "日期区间" } as const;
@@ -31,7 +109,6 @@ export function ReportDates({
   change: (next: Period) => void;
   error: string;
 }) {
-  const invalid = Boolean(error && value.mode === "range" && (value.startDate || value.endDate));
   return (
     <fieldset className="flex min-w-0 flex-wrap items-center gap-2 text-[0.8125rem]">
       <legend className="sr-only">报缺日期筛选</legend>
@@ -55,37 +132,13 @@ export function ReportDates({
       </div>
       {value.mode === "month" && <MonthSelect />}
       {value.mode === "range" && (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Input
-            type="date"
-            className="w-36"
-            aria-label="报缺开始日期"
-            aria-describedby="defect-period-help"
-            aria-invalid={Boolean(error && value.startDate)}
-            max={value.endDate || "9999-12-31"}
-            value={value.startDate}
-            onChange={(event) => change({ ...value, startDate: event.target.value })}
-          />
-          <span className="text-muted-foreground">至</span>
-          <Input
-            type="date"
-            className="w-36"
-            aria-label="报缺结束日期"
-            aria-describedby="defect-period-help"
-            aria-invalid={Boolean(error && value.endDate)}
-            min={value.startDate}
-            max="9999-12-31"
-            value={value.endDate}
-            onChange={(event) => change({ ...value, endDate: event.target.value })}
-          />
-          <span
-            id="defect-period-help"
-            className={invalid ? "text-destructive text-xs" : "text-muted-foreground text-xs"}
-            role={invalid ? "alert" : undefined}
-          >
-            {error || "含起止日，可只填一端。"}
-          </span>
-        </div>
+        <DateFields
+          kind="报缺"
+          start={value.startDate}
+          end={value.endDate}
+          error={error}
+          change={(startDate, endDate) => change({ mode: "range", startDate, endDate })}
+        />
       )}
     </fieldset>
   );

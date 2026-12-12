@@ -32,7 +32,7 @@ import {
   timeText,
 } from "./defects";
 import { Choice, optionsFor, StatusLabel } from "./fields";
-import { type Period, periodError, ReportDates, StatisticsExport } from "./query-controls";
+import { DiscoveryDates, type Period, ReportDates, rangeError, StatisticsExport } from "./query-controls";
 import { ReportDialog } from "./report-dialog";
 import { Statistics } from "./statistics";
 
@@ -45,8 +45,12 @@ const defaults = {
   shutdown: "",
   elapsed: "",
   recovery: "",
+  discoveredFrom: "",
+  discoveredTo: "",
   keyword: "",
 };
+
+const searchPrompt = "搜索缺陷描述、设备名称、类别或位置";
 
 const roleHints = {
   operator: "维护类别、报缺、记录进展及提交处理结果",
@@ -90,7 +94,10 @@ export default function DefectsPage() {
   // Older services only expose the read-only category list.
   const legacy = useResource<Category[]>(role, catalog.error ? `${base}/categories` : null);
   const categories = catalog.data ?? legacy.data;
-  const dateError = periodError(period);
+  const byDiscovery = Boolean(filters.discoveredFrom || filters.discoveredTo);
+  const discoveryError = rangeError("发现", filters.discoveredFrom, filters.discoveredTo);
+  const reportError = period.mode === "range" ? rangeError("报缺", period.startDate, period.endDate) : "";
+  const dateError = discoveryError || reportError;
   const query = queryFor({
     ...filters,
     month: period.mode === "month" ? month : "",
@@ -108,6 +115,8 @@ export default function DefectsPage() {
     resultError = "返回的缺陷数据与当前站点不符，请重新加载。";
   } else if (records.data && stats.data && records.data.length !== stats.data.total) {
     resultError = "缺陷列表与统计数量不一致，请重新加载后再导出。";
+  } else if (byDiscovery && queryError) {
+    resultError = queryError === "筛选项无效" ? "当前服务尚不支持发现日期筛选，请清除发现日期后重试。" : queryError;
   } else if (period.mode === "range" && queryError) {
     resultError = queryError === "筛选项无效" ? "当前服务不支持此筛选组合，请改按月查询或重置条件。" : queryError;
   }
@@ -129,7 +138,8 @@ export default function DefectsPage() {
   }, [stats.data, station.id]);
   const hasRecovery = selected ? "recoveredAt" in selected : supportsRecovery;
   const pendingReview = filters.status === "submitted";
-  const emptyText = query ? "没有符合条件的缺陷记录。" : "本站暂无缺陷记录。";
+  const emptyText = query ? `没有符合条件的${pendingReview ? "待审核" : ""}缺陷记录。` : "本站暂无缺陷记录。";
+  const emptyMessage = byDiscovery ? `${emptyText}已排除未记录发现时间的工单。` : emptyText;
 
   function drill(field: DrillField, value: string) {
     setFilters((current) => ({ ...current, [field]: current[field] === value ? "" : value }));
@@ -223,12 +233,12 @@ export default function DefectsPage() {
             <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
             <Input
               type="search"
-              aria-label="搜索缺陷"
+              aria-label={searchPrompt}
               className="pl-8"
               value={filters.keyword}
               maxLength={1000}
               onChange={(event) => setFilters({ ...filters, keyword: event.target.value })}
-              placeholder="设备名称、缺陷描述、类别或位置"
+              placeholder={searchPrompt}
             />
           </div>
           {(Boolean(catalog.data ?? stats.data?.byElapsed) || filters.shutdown || filters.elapsed) && (
@@ -263,8 +273,14 @@ export default function DefectsPage() {
             </div>
           )}
         </div>
+        <ReportDates value={period} change={setPeriod} error={reportError} />
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <ReportDates value={period} change={setPeriod} error={dateError} />
+          <DiscoveryDates
+            start={filters.discoveredFrom}
+            end={filters.discoveredTo}
+            change={(discoveredFrom, discoveredTo) => setFilters({ ...filters, discoveredFrom, discoveredTo })}
+            error={discoveryError}
+          />
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={reset}>
               <RotateCcw />
@@ -290,6 +306,7 @@ export default function DefectsPage() {
           devices={allDevices}
           filters={filters}
           drill={drill}
+          emptyMessage={emptyMessage}
           expanded={expanded}
           onExpand={setExpanded}
         />
@@ -300,7 +317,7 @@ export default function DefectsPage() {
       {showResults && records.data && !selected && (
         <div className="panel">
           <Empty>
-            {pendingReview ? "当前筛选范围内没有待审核的缺陷。" : emptyText}
+            {emptyMessage}
             {query && (
               <Button variant="outline" size="sm" onClick={reset}>
                 清除筛选
@@ -339,11 +356,14 @@ export default function DefectsPage() {
                       ? `本次恢复时刻 ${timeText(item.recoveredAt)}`
                       : `流程耗时 ${elapsedText(item.elapsedSeconds)}`}
                   </span>
-                  <span className="text-muted-foreground flex flex-wrap justify-between gap-x-2 text-xs tabular-nums">
+                  <span className="text-muted-foreground flex flex-wrap justify-between gap-x-2 gap-y-1 text-xs tabular-nums">
                     <span>
                       {levels[item.level]} · #{item.id.slice(0, 8)}
                     </span>
-                    <time dateTime={item.reportedAt}>报缺 {timestamp(item.reportedAt).slice(0, 16)}</time>
+                    <span className="grid gap-1">
+                      <span>发现 {timeText(item.discoveredAt).slice(0, 16)}</span>
+                      <time dateTime={item.reportedAt}>报缺 {timestamp(item.reportedAt).slice(0, 16)}</time>
+                    </span>
                   </span>
                 </button>
               ))}

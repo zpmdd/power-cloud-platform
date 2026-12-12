@@ -223,13 +223,19 @@ function Processing({ item, update, refresh }: { item: Detail; update: (item: De
             <Textarea
               id="defect-note"
               required={submitting}
+              aria-describedby={submitting ? undefined : "defect-review-help"}
               maxLength={1000}
               disabled={blocked}
               value={note}
               className="min-h-20"
               onChange={(event) => setNote(event.target.value)}
-              placeholder={submitting ? "填写已采取的措施和复测结果" : "退回时必填原因，归档时可选填"}
+              placeholder={submitting ? "填写已采取的措施和复测结果" : "填写审核意见"}
             />
+            {!submitting && (
+              <p id="defect-review-help" className="text-muted-foreground text-xs">
+                退回补充时必须写明原因，审核归档时可留空。
+              </p>
+            )}
             {submitting && "recoveredAt" in item && (
               <div className="space-y-2">
                 <Label htmlFor="defect-recovered">本次恢复时刻（选填，东八区）</Label>
