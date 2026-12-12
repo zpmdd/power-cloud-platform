@@ -2,7 +2,7 @@ import { AlertTriangle, MapPin, RefreshCw, UserRound, Wifi, WifiOff } from 'luci
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { confirmed, readDrafts, removeDraft, writeDraft } from './drafts'
 import type { Report } from './inspection'
-import { filterTasks, type Tab, TaskList } from './TaskList'
+import { filterTasks, inTab, type Tab, TaskList } from './TaskList'
 import { TaskSheet } from './TaskSheet'
 import {
   AccessDenied,
@@ -41,6 +41,8 @@ export function App() {
   const tasks = denied ? [] : prioritize(board?.tasks ?? Array.from(drafts.values(), draft => draft.task))
   const visible = filterTasks(tasks, tab, query)
   const current = visible.find(task => task.id === selection) ?? visible[0]
+  const view = useRef({ id: current?.id, tab })
+  view.current = { id: current?.id, tab }
   const next = tasks.find(editable)
   const loading = busy === 'load'
   const sending = busy === 'submit'
@@ -68,6 +70,13 @@ export function App() {
     setBusy('load')
     try {
       const latest = await loadBoard()
+      // 刷新期间仍可切单。按回执到达时正在看的任务定位，避免新派单或状态变化导致跳单。
+      const active = latest.tasks.find(task => task.id === view.current.id)
+      if (active) {
+        const hidden = !inTab(active, view.current.tab)
+        select(id => (hidden || !id ? active.id : id))
+        if (hidden) setTab('全部')
+      }
       setBoard(latest)
       setIssue('')
       setDenied(false)

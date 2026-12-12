@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { expect, it, vi } from 'vitest'
+import { filterTasks } from '../src/TaskList'
 import { AccessDenied, loadBoard, submitTask, type Task, taskClient } from '../src/tasks'
 import { jpeg, png } from './photo-samples'
 
@@ -113,51 +114,66 @@ it('v1 实际服务支持 PAD 来源、旧任务派发、填报、退回重填�
 const roles = ['operator', 'reviewer', 'manager'] as const
 type Role = (typeof roles)[number]
 
+type StationCall = (role: Role, path: string, body?: object) => Promise<Response>
+const path = '/stations/S1/tasks'
+
+async function withStation(
+  mode: string,
+  run: (api: ReturnType<typeof taskClient>, call: StationCall) => Promise<void>,
+) {
+  const local = mode === 'local'
+  const profiles = local
+    ? roles.map(role => ({
+        username: randomUUID(),
+        password: randomUUID(),
+        role,
+        stations: role === 'manager' ? ['S2'] : ['S1'],
+      }))
+    : []
+
+  await withService(profiles, async host => {
+    const base = `${host}/api`
+    const tokens = new Map<Role, string>()
+    for (const { username, password, role } of profiles) {
+      const login = await fetch(`${base}/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      })
+      expect(login.status).toBe(200)
+      tokens.set(role, (await login.json()).token)
+    }
+
+    function call(role: Role, path: string, body?: object) {
+      const auth: Record<string, string> = local
+        ? { Authorization: `Bearer ${tokens.get(role)}` }
+        : { 'X-Demo-Role': role }
+      return fetch(base + path, {
+        method: body ? 'POST' : 'GET',
+        headers: { ...auth, 'Content-Type': 'application/json' },
+        body: body && JSON.stringify(body),
+      })
+    }
+
+    const api = taskClient(base, tokens.get('operator'))
+    expect((await call('operator', '/stations/S2/tasks')).status).toBe(403)
+    expect((await call('reviewer', path, { planId: 'S1-P1' })).status).toBe(403)
+    if (local) {
+      await expect(taskClient(base, tokens.get('manager')).loadBoard()).rejects.toBeInstanceOf(AccessDenied)
+    }
+
+    await run(api, call)
+    if (local) {
+      for (const role of roles) expect((await call(role, '/logout', {})).status).toBe(200)
+      await expect(api.loadBoard()).rejects.toThrow('登录已失效')
+    }
+  })
+}
+
 it.each(['demo', 'local'])(
   '实际服务 %s 模式可逐项重填，校验版本、权限和跨站限制',
   async mode => {
-    const local = mode === 'local'
-    const profiles = local
-      ? roles.map(role => ({
-          username: randomUUID(),
-          password: randomUUID(),
-          role,
-          stations: role === 'manager' ? ['S2'] : ['S1'],
-        }))
-      : []
-
-    await withService(profiles, async host => {
-      const base = `${host}/api`
-      const tokens = new Map<Role, string>()
-      for (const { username, password, role } of profiles) {
-        const login = await fetch(`${base}/login`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password }),
-        })
-        expect(login.status).toBe(200)
-        tokens.set(role, (await login.json()).token)
-      }
-
-      function call(role: Role, path: string, body?: object) {
-        const auth: Record<string, string> = local
-          ? { Authorization: `Bearer ${tokens.get(role)}` }
-          : { 'X-Demo-Role': role }
-        return fetch(base + path, {
-          method: body ? 'POST' : 'GET',
-          headers: { ...auth, 'Content-Type': 'application/json' },
-          body: body && JSON.stringify(body),
-        })
-      }
-
-      const api = taskClient(base, tokens.get('operator'))
-      const path = '/stations/S1/tasks'
-      expect((await call('operator', '/stations/S2/tasks')).status).toBe(403)
-      expect((await call('reviewer', path, { planId: 'S1-P1' })).status).toBe(403)
-      if (local) {
-        await expect(taskClient(base, tokens.get('manager')).loadBoard()).rejects.toBeInstanceOf(AccessDenied)
-      }
-
+    await withStation(mode, async (api, call) => {
       const types = new Set<string>()
       let otherPhoto = ''
       for (const planId of ['S1-P1', 'S1-P2']) {
@@ -166,7 +182,8 @@ it.each(['demo', 'local'])(
         const [task] = (await api.loadBoard()).tasks
         expect(task.plannedDate).toBe('2026-11-30')
         expect(task.planVersion).toBe(1)
-        const answers = sampleAnswers(task, types)
+        for (const item of task.inspectionItems ?? []) types.add(item.inputType)
+        const answers = sampleAnswers(task)
         const actions = `${path}/${task.id}/actions`
         const missing = await call('operator', actions, { action: 'submit', version: 1, note: '虚构记录' })
         expect(missing.status).toBe(400)
@@ -179,7 +196,7 @@ it.each(['demo', 'local'])(
         const evidencePath = `/stations/S1/evidence/${task.id}/`
         expect((await call('reviewer', evidencePath + first.id)).status).toBe(200)
         expect((await call('operator', `/stations/S2/evidence/${task.id}/${first.id}`)).status).toBe(403)
-        if (local) expect((await call('manager', evidencePath + first.id)).status).toBe(403)
+        if (mode === 'local') expect((await call('manager', evidencePath + first.id)).status).toBe(403)
         if (otherPhoto) expect((await call('operator', evidencePath + otherPhoto)).status).toBe(404)
         await expect(api.submitTask(task, '旧版本', answers)).rejects.toThrow('任务版本已变更')
         expect(
@@ -229,27 +246,93 @@ it.each(['demo', 'local'])(
         await expect(api.submitTask(archived, '虚构记录', answers)).rejects.toThrow('只读')
       }
       expect(types).toEqual(new Set(['choice', 'multiChoice', 'number', 'text']))
-      if (local) {
-        for (const role of roles) expect((await call(role, '/logout', {})).status).toBe(200)
-        await expect(api.loadBoard()).rejects.toThrow('登录已失效')
-      }
     })
   },
   15000,
 )
 
-function sampleAnswers(task: Task, types: Set<string>) {
+function sampleAnswers(task: Task, text = '初次摘录') {
   return (task.inspectionItems ?? []).map(item => {
-    types.add(item.inputType)
     const samples = {
       choice: item.options[0],
       multiChoice: item.options.slice(0, 2),
       number: '-123456789012.123456',
-      text: '初次摘录',
+      text,
     }
     return { itemId: item.id, value: samples[item.inputType] }
   })
 }
+
+it.each(['demo', 'local'])(
+  '实际服务 %s 同一方案跨年派两张单，按计划日和任务号分别补交自己的照片和答案',
+  async mode => {
+    await withStation(mode, async (api, call) => {
+      const days = ['2026-12-31', '2027-01-01']
+      const csv = [
+        '电站编号,巡检方案编号,方案版本,计划开始日期,计划结束日期',
+        ...days.map(day => `S1,S1-P1,1,${day},${day}`),
+      ].join('\n')
+      const preview = { csv, preview: true }
+      const imports = `${path}/import`
+      expect((await call('reviewer', imports, preview)).status).toBe(403)
+      expect((await call('operator', '/stations/S2/tasks/import', preview)).status).toBe(403)
+      const report = await call('operator', imports, preview)
+      expect(report.status).toBe(200)
+      const { valid, previewId } = await report.json()
+      expect(valid).toBe(2)
+      expect((await api.loadBoard()).tasks).toEqual([])
+      const imported = await call('operator', imports, { csv, preview: false, previewId, requestId: randomUUID() })
+      expect(imported.status).toBe(200)
+      const created: Task[] = (await imported.json()).tasks
+      const board = (await api.loadBoard()).tasks
+      expect(board).toHaveLength(2)
+      expect(created[0].title).toBe(created[1].title)
+      expect(created[0].id).not.toBe(created[1].id)
+      const sent: Task[] = []
+      for (const [i, day] of days.entries()) {
+        const matches = filterTasks(board, '待处理', day)
+        expect(matches).toEqual([created[i]])
+        const answers = sampleAnswers(matches[0], `虚构摘录 ${day}`)
+        sent.push(await api.submitTask(matches[0], `虚构记录 ${day}`, answers, [i === 0 ? png : jpeg]))
+      }
+      const items = sent.map(({ id, version }) => ({ id, version }))
+      const review = { action: 'return', note: '补充虚构图例', items }
+      const reviews = `${path}/review`
+      expect((await call('operator', reviews, review)).status).toBe(403)
+      const stale = { ...review, items: [items[0], { ...items[1], version: 1 }] }
+      expect((await call('reviewer', reviews, stale)).status).toBe(409)
+      expect(filterTasks((await api.loadBoard()).tasks, '待审核', '')).toHaveLength(2)
+      expect((await call('reviewer', reviews, review)).status).toBe(200)
+      const returned = (await api.loadBoard()).tasks
+      for (const [i, task] of sent.entries()) {
+        const matches = filterTasks(returned, '待处理', `#${task.id.toUpperCase()}`)
+        expect(matches).toHaveLength(1)
+        const [current] = matches
+        expect(current).toMatchObject({
+          status: 'returned',
+          plannedDate: days[i],
+          result: task.result,
+          answers: task.answers,
+          photos: task.photos,
+        })
+        const other = sent[1 - i].photos?.[0]
+        const own = current.photos?.[0]
+        if (!own || !other) throw new Error('未返回两张单各自的照片')
+        await expect(api.readPhoto(current, other)).rejects.toThrow('不属于本任务')
+        await expect(api.submitTask(current, '虚构补正', current.answers, [{ id: other.id }])).rejects.toThrow('不属于')
+        const revised = sampleAnswers(current, `虚构补正 ${days[i]}`)
+        await api.submitTask(current, task.result, revised, [{ id: own.id }])
+        await expect(api.submitTask(current, task.result, revised)).rejects.toThrow('任务版本已变更')
+        const reloaded = (await api.loadBoard()).tasks
+        const [updated] = filterTasks(reloaded, '待审核', days[i])
+        expect(updated).toMatchObject({ id: task.id, photos: task.photos, answers: revised })
+        expect(updated.history[1].answers).toEqual(task.answers)
+        expect(filterTasks(reloaded, '待处理', '')).toHaveLength(1 - i)
+      }
+    })
+  },
+  15000,
+)
 
 // 虚构的无压缩色块，三张合计超过旧版 1 MiB 限制，不把大图写入仓库。
 it('实际服务接受超过 1 MiB 的三张照片请求', async () => {

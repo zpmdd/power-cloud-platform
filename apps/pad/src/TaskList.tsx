@@ -1,17 +1,26 @@
 import { ChevronRight, Clock3, FilePenLine, RefreshCw, Search, X } from 'lucide-preact'
 import type { Draft } from './drafts'
-import { editable, labels, stamp, type Task } from './tasks'
+import { dispatchDate, editable, labels, type Task } from './tasks'
 
 const tabs = ['全部', '待处理', '待审核', '已归档'] as const
 export type Tab = (typeof tabs)[number]
 
+function matches(task: Task, text: string) {
+  const id = task.id.toLowerCase()
+  if (text.startsWith('#')) return id.includes(text.slice(1))
+  if (task.title.toLowerCase().includes(text) || id.includes(text)) return true
+  // 同批任务共享派发日，直接输入日期优先按计划日查找。
+  if (text.startsWith('派发')) return dispatchDate(task).includes(text.slice(2).trim())
+  return text.includes('-') && (task.plannedDate ?? dispatchDate(task)).includes(text)
+}
+
+export function inTab(task: Task, tab: Tab) {
+  return tab === '全部' || (tab === '待处理' ? editable(task) : labels[task.status] === tab)
+}
+
 export function filterTasks(tasks: Task[], tab: Tab, query: string) {
-  const text = query.trim().toLowerCase().replace(/^#/, '')
-  return tasks.filter(
-    task =>
-      (tab === '全部' || (tab === '待处理' ? editable(task) : labels[task.status] === tab)) &&
-      (task.title.toLowerCase().includes(text) || task.id.toLowerCase().includes(text)),
-  )
+  const text = query.trim().toLowerCase()
+  return tasks.filter(task => inTab(task, tab) && matches(task, text))
 }
 
 interface ListProps {
@@ -48,8 +57,8 @@ export function TaskList(props: ListProps) {
           <input
             type="text"
             inputMode="search"
-            aria-label="搜索任务名称或编号"
-            placeholder="搜索任务名称或编号"
+            aria-label="搜索任务名称、编号或日期"
+            placeholder="任务名称、编号或日期"
             value={query}
             disabled={sending}
             onInput={event => onQuery(event.currentTarget.value)}
@@ -70,7 +79,7 @@ export function TaskList(props: ListProps) {
       </div>
       <ul>
         {visible.map(task => {
-          const last = task.history[task.history.length - 1]
+          const day = task.plannedDate ?? dispatchDate(task)
           return (
             <li key={task.id}>
               <button
@@ -87,7 +96,9 @@ export function TaskList(props: ListProps) {
                 <strong>{task.title}</strong>
                 <span class="row-time">
                   <Clock3 size={15} />
-                  {task.plannedDate ? `计划 ${task.plannedDate}` : stamp(last.at)}
+                  <time dateTime={day}>
+                    {task.plannedDate ? '计划' : '派发'} {day}
+                  </time>
                   {drafts.has(task.id) && (
                     <span>
                       <FilePenLine size={15} />

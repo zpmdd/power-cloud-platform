@@ -5,6 +5,16 @@ fieldset.tabs {
   min-width: 0;
 }
 
+.task-head .line,
+.task-head .issued {
+  flex-wrap: wrap;
+}
+
+.task-head code {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 .schedule,
 .checklist-title,
 .checklist legend,

@@ -102,6 +102,17 @@ export function stamp(date: string) {
   return localTime.format(new Date(date))
 }
 
+const localDate = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  timeZone: 'Asia/Shanghai',
+})
+
+export function dispatchDate(task: Task) {
+  return localDate.format(new Date(task.history[0].at)).replaceAll('/', '-')
+}
+
 const tasksPath = `/${STATION}/tasks`
 
 export class VersionConflict extends Error {}

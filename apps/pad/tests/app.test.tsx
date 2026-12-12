@@ -95,6 +95,17 @@ function type(value: string, field: HTMLInputElement | HTMLTextAreaElement | nul
   })
 }
 
+function delayStations() {
+  let finish!: (response: Response) => void
+  request.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finish = resolve
+      }),
+  )
+  return () => finish(json([{ id: 'S1', name: '晴川一站（虚构）' }]))
+}
+
 beforeEach(() => {
   tasks = [assigned()]
   request.mockReset().mockImplementation(async (url, init) => {
@@ -134,6 +145,97 @@ it('直连 v1 固定使用 operator，空库等待派单，刷新、查找和筛
   for (const [, init] of request.mock.calls) {
     expect(init.headers).toMatchObject({ 'X-Demo-Role': 'operator' })
   }
+})
+
+it('同方案按计划日或完整任务号查找，清空筛选、回列表和刷新仍指向原任务', async () => {
+  const first = { ...structured(), id: 'abcde123aaaa' }
+  const second = { ...first, id: 'abcde123bbbb', plannedDate: '2026-11-26' }
+  tasks = [first, second]
+  await mount()
+  const search = (value: string) => type(value, field<HTMLInputElement>('.search input'))
+  const current = () => field('.task-head code').textContent
+  await click('待处理')
+  await search('派发 2026-11-20')
+  expect(root.querySelectorAll('.row')).toHaveLength(2)
+  await search('2026-11-26')
+  expect(root.querySelectorAll('.row')).toHaveLength(1)
+  await click('计划 2026-11-26')
+  expect(current()).toBe(`#${second.id}`)
+  expect(field('.issued').textContent).toContain('2026-11-20')
+  await click('任务列表')
+  await search(`#${first.id.toUpperCase()}`)
+  expect(current()).toBe(`#${first.id}`)
+  await search('2026-11-27')
+  expect(text()).toContain('没有匹配的任务')
+  expect(editor()).toBeNull()
+  await click('查看全部')
+  expect(current()).toBe(`#${second.id}`)
+  expect(field('.row[aria-current="true"]').textContent).toContain('计划 2026-11-26')
+  tasks.reverse()
+  await click('刷新')
+  await contains('已连接')
+  expect(current()).toBe(`#${second.id}`)
+  expect(posts()).toHaveLength(0)
+})
+
+it('旧单按上海派发日查找，退回时间不改变日期归属', async () => {
+  const old = assigned()
+  old.history[0].at = '2026-11-18T16:05:00Z'
+  tasks = [transition(transition(old, 'submit', '虚构记录'), 'return', '补充说明'), structured()]
+  await mount()
+  await type('2026-11-19', field<HTMLInputElement>('.search input'))
+  expect(root.querySelectorAll('.row')).toHaveLength(1)
+  expect(field('.row').textContent).toContain('派发 2026-11-19')
+  expect(editor()?.value).toBe('虚构记录')
+})
+
+it('未主动点选时刷新收到同名新单，当前详情不跟随首行切换', async () => {
+  tasks = [structured()]
+  await mount()
+  tasks.unshift({ ...structured(), id: 'demo02', plannedDate: '2026-11-26' })
+  await click('刷新')
+  await contains('计划 2026-11-26')
+  expect(field('.schedule').textContent).toContain('计划日期 2026-11-25')
+})
+
+it('待处理的当前单发生版本冲突，刷新后核对原单和草稿，不跳到同名待办', async () => {
+  const first = { ...structured(), inspectionItems: [items[3]] }
+  tasks = [first, { ...first, id: 'demo02', plannedDate: '2026-11-26' }]
+  await mount()
+  await click('待处理')
+  await click('计划 2026-11-26')
+  await type('本机待核对')
+  await type('图例乙', remark())
+  tasks[1] = transition(tasks[1], 'submit', '另一份虚构记录', [answers[3]])
+  await click('提交审核')
+  await contains('任务版本已变更')
+  await click('手动重试')
+  await contains('已连接')
+  expect(button('全部').getAttribute('aria-pressed')).toBe('true')
+  expect(field('.task-head code').textContent).toBe('#demo02')
+  expect(field('.old-draft').textContent).toContain('本机待核对')
+  expect(field('.readback').textContent).toContain('另一份虚构记录')
+  expect(editor()).toBeNull()
+  await click('待处理')
+  expect(field('.task-head code').textContent).toBe('#demo01')
+  expect(editor()?.value).toBe('')
+  expect(posts().map(([url]) => url)).toEqual([`${api}/S1/tasks/demo02/actions`])
+})
+
+it('刷新期间切到另一张同名待办，原单的状态变化不抢回详情或清除当前筛选', async () => {
+  tasks = [structured(), { ...structured(), id: 'demo02', plannedDate: '2026-11-26' }]
+  await mount()
+  await click('待处理')
+  await click('计划 2026-11-25')
+  const finish = delayStations()
+  await click('刷新')
+  await click('计划 2026-11-26')
+  tasks[0] = transition(tasks[0], 'submit', '虚构记录', answers)
+  finish()
+  await contains('已连接')
+  expect(button('待处理').getAttribute('aria-pressed')).toBe('true')
+  expect(root.querySelectorAll('.row')).toHaveLength(1)
+  expect(field('.task-head code').textContent).toBe('#demo02')
 })
 
 it('按任务恢复本机草稿，提交成功只清当前项，连续点击只提交一次', async () => {
@@ -271,16 +373,10 @@ it('刷新期间继续输入时，旧回执不应删除新草稿', async () => {
   await mount()
   await type('第一版')
   tasks[0] = transition(tasks[0], 'submit', '第一版')
-  let finish!: (response: Response) => void
-  request.mockImplementationOnce(
-    () =>
-      new Promise(resolve => {
-        finish = resolve
-      }),
-  )
+  const finish = delayStations()
   await click('刷新')
   await type('第一版补记')
-  finish(json([{ id: 'S1', name: '晴川一站（虚构）' }]))
+  finish()
   await contains('已提交，等待审核')
   expect(readDrafts().drafts.get('demo01')?.note).toBe('第一版补记')
   expect(text()).toContain('第一版补记')
@@ -478,6 +574,74 @@ function virtualCanvas() {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(drawing as unknown as CanvasRenderingContext2D)
   return vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(jpeg.dataUrl)
 }
+
+it('同名不同日的部分答案、总结和虚构图卡按单恢复，重载只提示本单需重选的数量', async () => {
+  tasks = [structured(), { ...structured(), id: 'demo02', plannedDate: '2026-11-26' }]
+  virtualCanvas()
+  await mount()
+  await type('甲单草稿')
+  await type('图例甲', remark())
+  await click('光伏阵列')
+  await click('计划 2026-11-26')
+  expect(editor()?.value).toBe('')
+  expect(remark().value).toBe('')
+  expect(root.querySelector('.photo-name')).toBeNull()
+  await type('乙单草稿')
+  await type('图例乙', remark())
+  await click('箱变外观')
+  await click('设备铭牌')
+  await click('计划 2026-11-25')
+  expect(editor()?.value).toBe('甲单草稿')
+  expect(remark().value).toBe('图例甲')
+  expect(field('.photo-name').textContent).toContain('光伏阵列')
+  expect(root.querySelectorAll('.photo-name')).toHaveLength(1)
+  await unmount()
+  await mount()
+  expect(text()).toContain('还有 1 张照片需要重新选择')
+  await click('计划 2026-11-26')
+  expect(text()).toContain('还有 2 张照片需要重新选择')
+  expect(editor()?.value).toBe('乙单草稿')
+  expect(remark().value).toBe('图例乙')
+  await click('舍弃草稿')
+  await click('确认舍弃')
+  expect([...readDrafts().drafts.keys()]).toEqual(['demo01'])
+  expect(posts()).toHaveLength(0)
+})
+
+it('同名任务退回重填只保留当前任务的照片引用和补正明细', async () => {
+  tasks = ['2026-11-25', '2026-11-26'].map((plannedDate, index) => {
+    const task = { ...structured(), id: `demo${index}`, plannedDate }
+    const submitted = transition(task, 'submit', `虚构记录 ${index}`, answers)
+    submitted.photos = [{ id: `photo${index}`, name: png.name, mime: 'image/png', size: 102 }]
+    submitted.history[1].photos = submitted.photos
+    return transition(submitted, 'return', `补正图例 ${index}`)
+  })
+  await mount()
+  await click('保留此图')
+  await type('补正甲', remark())
+  await click('计划 2026-11-26')
+  expect(editor()?.value).toBe('虚构记录 1')
+  expect(remark().value).toBe('蓝色图例')
+  expect(button('保留此图').getAttribute('aria-pressed')).toBe('false')
+  await click('保留此图')
+  await type('补正乙', remark())
+  await unmount()
+  await mount()
+  expect(remark().value).toBe('补正甲')
+  expect(button('已保留 · 移除').getAttribute('aria-pressed')).toBe('true')
+  const { drafts } = readDrafts()
+  expect(drafts.get('demo0')?.photos).toEqual([{ id: 'photo0' }])
+  expect(drafts.get('demo1')?.photos).toEqual([{ id: 'photo1' }])
+  await click('已保留 · 移除')
+  await click('重新提交')
+  await contains('已提交，等待审核')
+  expect(posts()[0][0]).toBe(`${api}/S1/tasks/demo0/actions`)
+  expect(JSON.parse(String(posts()[0][1].body))).not.toHaveProperty('photos')
+  await click('下一项待办')
+  expect(remark().value).toBe('补正乙')
+  expect(button('已保留 · 移除').getAttribute('aria-pressed')).toBe('true')
+  expect([...readDrafts().drafts.keys()]).toEqual(['demo1'])
+})
 
 it('虚构样例可放大和移除，重载不保存图像且须明确重选或放弃', async () => {
   const encode = virtualCanvas()

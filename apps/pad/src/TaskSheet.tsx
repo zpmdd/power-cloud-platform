@@ -16,7 +16,7 @@ import { adoptReport, compatibleDraft, type Draft } from './drafts'
 import { AnswerSummary, InspectionFields, inspectFields } from './InspectionFields'
 import type { Report } from './inspection'
 import { Gallery, HistoryPhotos, PhotoPicker } from './PhotoPanel'
-import { actions, editable, LIMIT, labels, stamp, type Task } from './tasks'
+import { actions, dispatchDate, editable, LIMIT, labels, stamp, type Task } from './tasks'
 
 interface SheetProps {
   task: Task
@@ -124,12 +124,14 @@ export function TaskSheet(props: SheetProps) {
         <header class="task-head">
           <div class="line">
             <span class={`badge ${task.status}`}>{labels[task.status]}</span>
-            <code title={task.id}>#{task.id.slice(0, 8).toUpperCase()}</code>
+            <code>#{task.id}</code>
           </div>
           <h2>{task.title}</h2>
           <div class="issued">
             <CalendarClock size={17} />
-            {stamp(task.history[0].at)} 派发
+            <time dateTime={task.history[0].at}>
+              派发 {dispatchDate(task)} {stamp(task.history[0].at).slice(-5)}
+            </time>
             <span>任务第 {task.version} 版</span>
           </div>
           {(task.plannedDate || task.planVersion) && (
