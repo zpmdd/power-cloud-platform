@@ -1,7 +1,7 @@
 import { AlertTriangle, LogOut, MapPin, RefreshCw, UserRound, Wifi, WifiOff } from 'lucide-preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { PadAccount } from './account'
-import { confirmed, type Draft, readDrafts, removeDraft, writeDraft } from './drafts'
+import { confirmed, type Draft, readDrafts, removeDraft, syncDemoNotice, writeDraft } from './drafts'
 import { IncompleteNotice } from './IncompleteNotice'
 import type { Report } from './inspection'
 import { PhotoReader } from './PhotoPanel'
@@ -129,7 +129,12 @@ function Workspace({ session }: { session?: Session }) {
       // 回执可能丢失。只确认原版本的下一次提交，并与刷新期间仍可编辑的最新草稿核对。
       for (const task of latest.tasks) {
         const draft = local.get(task.id)
-        if (draft && confirmed(task, draft)) discard(task.id)
+        if (!draft) continue
+        if (confirmed(task, draft)) discard(task.id)
+        else if (!session) {
+          const updated = syncDemoNotice(task, draft)
+          if (updated !== draft) setLocal(prev => ({ ...prev, drafts: new Map(prev.drafts).set(task.id, updated) }))
+        }
       }
     } catch (error) {
       if (session?.signal.aborted) return

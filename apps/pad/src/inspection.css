@@ -23,6 +23,34 @@ fieldset.tabs {
   font-size: 15px;
 }
 
+.original-items {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #854307;
+}
+
+.row .original-items {
+  font-size: 14px;
+}
+
+.draft-state .original-items {
+  width: 100%;
+}
+
+.original-note {
+  padding: 13px 16px;
+  background: #fff8e9;
+  border-left: 4px solid #cc831e;
+  border-radius: 8px;
+}
+
+.original-note p {
+  margin-top: 4px;
+  font-size: 15px;
+}
+
 .plan-day,
 .plan-day label {
   display: flex;

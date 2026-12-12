@@ -40,6 +40,7 @@ const draftFields = [
   'size',
   'name',
   'inspectionItems',
+  'itemsUnverified',
   'standardId',
   'standardVersion',
   'standardName',
@@ -156,7 +157,30 @@ export function readDrafts(account?: { scope: string; tasks: Task[] }) {
 
 export function writeDraft(task: Task, report: Report, scope?: string): Draft {
   const { note, answers, photos = [], missingPhotos = 0 } = report
-  const draft = { task, note, answers, photos, missingPhotos, savedAt: new Date().toISOString() }
+  return saveDraft({ task, note, answers, photos, missingPhotos, savedAt: new Date().toISOString() }, scope)
+}
+
+// 演示页断网重开时仅有草稿。刷新发现核对标记变化时，原样保留输入、照片选择和编辑时间。
+export function syncDemoNotice(task: Task, draft: Draft): Draft {
+  if (
+    draft.temporary ||
+    task.itemsUnverified === draft.task.itemsUnverified ||
+    task.version !== draft.task.version ||
+    !compatibleDraft(task, draft)
+  )
+    return draft
+  const updated = { ...draft, task: { ...draft.task, itemsUnverified: task.itemsUnverified } }
+  try {
+    const raw = localStorage.getItem(prefix + task.id)
+    if (!raw || JSON.parse(raw).savedAt !== draft.savedAt) return draft
+  } catch {
+    return { ...updated, temporary: true }
+  }
+  return saveDraft(updated)
+}
+
+function saveDraft(draft: Draft, scope?: string): Draft {
+  const { task, photos = [], missingPhotos = 0 } = draft
   // 新图只留在当前页面内存。持久化仅记需要重选的张数和已提交的引用。
   const selected = photos.flatMap(photo => ('id' in photo ? [{ id: photo.id }] : []))
   const stored = { ...draft, photos: selected, missingPhotos: missingPhotos + photos.length - selected.length }

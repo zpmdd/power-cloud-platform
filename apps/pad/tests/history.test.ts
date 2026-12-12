@@ -63,6 +63,8 @@ it('版本化任务缺少有效项目或明确标记不完整时，均不可直�
     { ...snapshot, id: 'invalid', inspectionItems: [{ ...items[0], name: ' ' }] },
     { ...snapshot, id: 'duplicate', inspectionItems: [items[0], items[0]] },
     { ...snapshot, id: 'flagged', itemsIncomplete: true },
+    { ...snapshot, id: 'contradiction', itemsIncomplete: true, itemsUnverified: true },
+    { ...partial, id: 'partial', itemsUnverified: true },
     { ...original, id: 'explicit', itemsIncomplete: true },
   ]
   const request = respond([original, snapshot, ...anomalous, { ...snapshot, id: 'null', inspectionItems: null }])
@@ -121,6 +123,7 @@ it.each([
   ['历史与当前状态不符', { ...other, status: 'archived' }],
   ['历史与版本不符', { ...other, version: 2 }],
   ['项目标记类型错误', { ...snapshot, itemsIncomplete: 'true' }],
+  ['派单核对标记类型错误', { ...snapshot, itemsUnverified: 'true' }],
   ['缺项目且错站', { ...snapshot, stationId: 'S2', inspectionItems: [] }],
   ['有项目标记且缺方案号', { ...snapshot, itemsIncomplete: true, planId: undefined }],
   ['缺项目且答案值无效', { ...snapshot, inspectionItems: [], answers: [{ itemId: 'a', value: {} }] }],

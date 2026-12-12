@@ -13,6 +13,7 @@ import {
 } from 'lucide-preact'
 import { useRef, useState } from 'preact/hooks'
 import { adoptReport, compatibleDraft, type Draft } from './drafts'
+import { OriginalItemsNotice } from './IncompleteNotice'
 import { AnswerSummary, InspectionFields, inspectFields } from './InspectionFields'
 import type { Report } from './inspection'
 import { Gallery, HistoryPhotos, PhotoPicker } from './PhotoPanel'
@@ -141,6 +142,7 @@ export function TaskSheet(props: SheetProps) {
           </div>
         </header>
         <div class="inspection">
+          <OriginalItemsNotice task={task} />
           {reason && (
             <aside class="returned-note">
               <strong>
@@ -247,6 +249,7 @@ export function TaskSheet(props: SheetProps) {
       {canEdit ? (
         <footer class="actions">
           <div class="draft-state">
+            <OriginalItemsNotice task={task} compact />
             {draft && !stale ? (
               <>
                 <span class={draft.temporary || missingPhotos ? 'warning' : ''}>

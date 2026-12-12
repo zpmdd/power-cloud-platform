@@ -54,7 +54,10 @@ async function withService(profiles: object[], run: (host: string, db: string) =
 
 it('账号现场端与后台独立登录，巡检提交、照片回看和注销均走本人账号', async () => {
   const profiles = ['operator', 'reviewer'].map(role => ({
-    username: randomUUID(), password: randomUUID(), role, stations: ['S1'],
+    username: randomUUID(),
+    password: randomUUID(),
+    role,
+    stations: ['S1'],
   }))
   await withService(profiles, async host => {
     const base = `${host}/api`
@@ -341,6 +344,63 @@ it.each(['demo', 'local'])(
       const recovered = await api.loadBoard()
       expect(recovered.incompleteCount).toBe(0)
       expect(recovered.tasks).toEqual(expect.arrayContaining([assigned, sent]))
+    })
+  },
+  15000,
+)
+
+it.each(['demo', 'local'])(
+  '实际服务 %s 缺派单依据的旧单按留存项目提交、退回和归档，确证破损的邻单仍隔离',
+  async mode => {
+    await withStation(mode, async (api, call, db) => {
+      const plan = { planId: 'S1-P1', planVersion: 1 }
+      const issue = async (body: object): Promise<Task> => {
+        const response = await call('operator', path, body)
+        expect(response.status).toBe(200)
+        return response.json()
+      }
+      const normal = await issue(plan)
+      const plain = await issue({ planId: plan.planId })
+      const old = await issue(plan)
+      const broken = await issue(plan)
+      // 两张虚构单都只留两项。仅在本次临时库模拟一张没有派单摘要的早期直派单。
+      const retained = old.inspectionItems?.slice(0, 2)
+      expect(retained).toHaveLength(2)
+      for (const task of [old, broken]) setTaskField(db, task, 'inspectionItems', retained)
+      const legacy = `
+import json, sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as conn:
+    key = tuple(sys.argv[2:])
+    raw, = conn.execute("SELECT data FROM tasks WHERE station=? AND id=?", key).fetchone()
+    task = json.loads(raw)
+    del task["inspectionSnapshot"]
+    conn.execute("UPDATE tasks SET data=? WHERE station=? AND id=?", (json.dumps(task), *key))
+    conn.execute("DELETE FROM task_item_snapshots WHERE station=? AND task=?", key)
+`
+      execFileSync('python3', ['-B', '-c', legacy, db, old.stationId, old.id])
+      const board = await api.loadBoard()
+      expect(board.incompleteCount).toBe(1)
+      expect(board.itemIssues.map(issue => issue.id)).toEqual([broken.id])
+      expect(board.tasks).toEqual(expect.arrayContaining([normal, plain]))
+      const [task] = board.tasks.filter(row => row.itemsUnverified)
+      expect(task).toMatchObject({ id: old.id, inspectionItems: retained, version: 1 })
+      const answers = sampleAnswers(task)
+      const sent = await api.submitTask(task, '虚构初次填报', answers, [png])
+      expect(sent).toMatchObject({ itemsUnverified: true, version: 2, answers })
+      await expect(api.submitTask(task, '虚构旧稿', answers)).rejects.toThrow('任务版本已变更')
+      const actions = `${path}/${task.id}/actions`
+      const back = await call('reviewer', actions, { action: 'return', version: 2, note: '虚构退回' })
+      expect(back.status).toBe(200)
+      const [returned] = filterTasks((await api.loadBoard()).tasks, '待处理', task.id)
+      expect(returned).toMatchObject({ itemsUnverified: true, version: 3, answers, photos: sent.photos })
+      const photo = returned.photos?.[0]
+      if (!photo) throw new Error('未返回虚构图卡')
+      const revised = await api.submitTask(returned, '虚构补正', answers, [{ id: photo.id }])
+      expect(revised).toMatchObject({ itemsUnverified: true, version: 4, photos: sent.photos })
+      expect((await call('reviewer', actions, { action: 'archive', version: 4 })).status).toBe(200)
+      const [archived] = filterTasks((await api.loadBoard()).tasks, '已归档', task.id)
+      expect(archived).toMatchObject({ itemsUnverified: true, version: 5, inspectionItems: retained })
+      await expect(api.submitTask(archived, '虚构重提', answers)).rejects.toThrow('只读')
     })
   },
   15000,

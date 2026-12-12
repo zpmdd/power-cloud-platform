@@ -4,19 +4,25 @@
 
 ## 启动演示
 
-建议使用 Node.js 24，也支持 Node.js 22.12 以上的 22.x。API 和集成测试需要 Python 3.9 以上。在仓库根目录执行以下命令，已有 API 时跳过第一条。API 持续运行，前端在另一终端启动。
+建议使用 Node.js 24，也支持 Node.js 22.12 以上的 22.x。API 和集成测试需要 Python 3.9 以上。在仓库根目录执行以下命令，已有演示 API 时跳过第一条。API 持续运行，前端在另一终端启动。
 
 ```sh
 python3 services/api/server.py
 npm --prefix apps/pad ci
-npm --prefix apps/pad run dev
+VITE_IDENTITY_MODE=demo VITE_API_BASE=http://127.0.0.1:8100/api npm --prefix apps/pad run dev
 ```
 
-打开 [现场巡检](http://127.0.0.1:5180/)。开发服务与构建预览均使用本机 5180，端口已占用时启动失败。API 地址为 `http://127.0.0.1:8100/api`，每次请求携带 `X-Demo-Role: operator`。
+打开 [演示现场巡检](http://127.0.0.1:5180/)。演示客户端固定请求 `http://127.0.0.1:8100/api`，每次携带 `X-Demo-Role: operator`。直接运行 npm 命令可能沿用终端或 `apps/pad/.env*` 中的账号配置。请在开发服务启动时显式指定上面的变量，切换配置后重启开发服务。`dev` 和 `preview` 脚本都固定使用演示端口 5180，端口已占用时启动失败。账号服务不接受来自 5180 的请求。
 
 ## 使用本机账号
 
-按[账号说明](../../services/api/identity/README.md)在独立账号库创建有 S1 权限的虚构运行员。按[启动器说明](../../scripts/dev/README.md)选择账号服务并显式启用 PAD。账号模式使用 [现场巡检账号入口](http://127.0.0.1:3101/)，与后台分别登录。启动器使用 `VITE_IDENTITY_MODE=local` 和 `VITE_API_BASE` 指定本机账号服务。配置错误时页面提示检查配置，不会切换为演示身份。
+按[账号说明](../../services/api/identity/README.md)在独立账号库创建有 S1 权限的虚构运行员。按[启动器说明](../../scripts/dev/README.md)安装后台与 PAD 依赖，停止上一批开发服务，再在仓库根目录显式启用账号 PAD。
+
+```sh
+python3 scripts/dev/dev.py start --accounts local/accounts.sqlite --api-port 8101 --with-pad
+```
+
+账号模式请使用 [现场巡检账号入口](http://127.0.0.1:3101/)，与[后台](http://127.0.0.1:3100/)分别登录。两端必须连接同一个本机账号服务。上例启动器为 PAD 设置 `VITE_IDENTITY_MODE=local` 和 `VITE_API_BASE=http://127.0.0.1:8101/api`。8101 是示例端口，省略 `--api-port` 时默认为 8100。只有同批启动时后台才显示账号 PAD 入口。账号配置错误时页面提示检查配置，不会切换为演示身份。
 
 1. 输入账号和密码，点「登录」。仅本站获授权的运行员可进入，审核员请在后台操作。首次读取失败时点「手动重试」，只有本站任务核实成功后才显示对应草稿。
 2. 交还设备前点「退出登录」。即使断网或提交中也会立即收起任务和照片。如提示「服务端注销未确认」，表示本页已退出，尚未收到服务端确认。若提交时退出，重新登录后先核对最新记录，避免重复提交。
@@ -36,6 +42,8 @@ npm --prefix apps/pad run dev
 
 刷新期间可以切换任务和筛选条件。列表更新后按当时详情中的完整任务号定位。若当前单因状态变化移出页签，页面会切到「全部」并保留这张单。若任务已不在列表中或不再匹配搜索词、所选计划日，页面会提示原任务号并收起详情。请从列表重新点选任务。原任务的草稿单独保留，计划开始日或结束日变化后旧草稿仅供核对。
 
+旧单出现「请核对原派单项目」时，系统留存的派单依据不足，无法确认项目是否齐全。请对照原派单逐项核对，勿用当前方案补猜。此提示保留在列表和详情中，填报、退回重提仍按原状态和权限办理。
+
 当流转记录或派单时的巡检项目不完整时，页面会分别提示原因，同一张异常单只计入总数一次。带方案版本的任务必须有有效的巡检项目。项目缺失时，可展开查看核实过的流转时间、动作和意见，不能改为只交文字。未记录方案版本和巡检项目的旧文字单仍可正常填报。
 
 当前单受影响时会收起详情并保留原稿，其他正常任务仍可填写。记录恢复后点「刷新」或「刷新任务」，再按原任务号点开核对。若遇提交冲突，请点「手动重试」先刷新，不会自动重发。错站、身份不符、关键字段异常或重复任务号仍会阻止载入这批数据。
@@ -54,9 +62,18 @@ npm --prefix apps/pad run dev
 
 ```sh
 npm --prefix apps/pad test
-npm --prefix apps/pad run build
+VITE_IDENTITY_MODE=demo VITE_API_BASE=http://127.0.0.1:8100/api npm --prefix apps/pad run build
 ```
 
-组件测试使用模拟 DOM，覆盖演示页面、账号登录、草稿隔离、退出和失效时的照片清理。HTTP 测试以随机端口启动仓库中的 API，用独立临时 SQLite 库验证旧任务和逐项填报、冲突、退回、重提及归档，分别检查演示角色与本机账号的权限和站点范围。账号仅在测试时随机创建，随临时库清理。构建输出在 `apps/pad/dist`，可在停止开发服务后用 `npm --prefix apps/pad run preview` 预览演示版。
+组件测试使用模拟 DOM，覆盖演示页面、账号登录、草稿隔离、退出和失效时的照片清理。HTTP 测试以随机端口启动仓库中的 API，用独立临时 SQLite 库验证旧任务和逐项填报、冲突、退回、重提及归档，分别检查演示角色与本机账号的权限和站点范围。账号仅在测试时随机创建，随临时库清理。
+
+预览使用构建时写入 `apps/pad/dist` 的模式和服务地址。在 `preview` 时修改变量不会改变已有产物，切换模式或服务后请重新构建。上面的演示版可在停止 PAD 开发服务后用 `npm --prefix apps/pad run preview` 在 5180 预览。
+
+如需预览账号版，保持后台和相同的账号 API 运行，先停止占用 3101 的 PAD 开发服务。下面的命令在构建时指定同一账号服务，预览时显式使用 3101。若 API 端口不同，请同步替换示例中的 8101。
+
+```sh
+VITE_IDENTITY_MODE=local VITE_API_BASE=http://127.0.0.1:8101/api npm --prefix apps/pad run build
+(cd apps/pad && node_modules/.bin/vite preview --host 127.0.0.1 --port 3101 --strictPort)
+```
 
 站点插画和标记为自绘 SVG。Preact、Lucide 和 Vite 相关许可见 [第三方许可](public/THIRD-PARTY-NOTICES.txt)，随构建分发。

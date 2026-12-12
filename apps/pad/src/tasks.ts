@@ -41,6 +41,7 @@ export interface Task {
   photos?: PhotoRef[]
   historyIncomplete?: boolean
   itemsIncomplete?: boolean
+  itemsUnverified?: boolean
   history: {
     action: keyof typeof actions
     role: string
@@ -99,6 +100,7 @@ function validTaskFields(t: IncomingTask) {
     (t.planVersion === undefined || (Number.isInteger(t.planVersion) && t.planVersion > 0)) &&
     validPhotoRefs(t.photos) &&
     (t.itemsIncomplete === undefined || typeof t.itemsIncomplete === 'boolean') &&
+    (t.itemsUnverified === undefined || typeof t.itemsUnverified === 'boolean') &&
     (t.historyIncomplete === undefined || typeof t.historyIncomplete === 'boolean')
   )
 }

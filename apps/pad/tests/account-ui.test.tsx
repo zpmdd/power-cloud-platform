@@ -270,6 +270,68 @@ it('同一工单按本机服务和操作人隔离，未核实本次任务前不�
   expect(editor().value).toBe('虚构摘要乙')
 })
 
+it('账号退回单的原派单提示和草稿仅在核实任务后显示，重提回执也保留提示', async () => {
+  const notice = '请核对原派单项目'
+  const note = '虚构图卡文字'
+  const answers = [{ itemId: items[3].id, value: '虚构蓝色图例' }]
+  const returned: Task = {
+    ...form,
+    status: 'returned',
+    version: 3,
+    itemsUnverified: true,
+    result: note,
+    answers,
+    history: [
+      ...form.history,
+      { ...form.history[0], action: 'submit', note, answers },
+      { ...form.history[0], action: 'return', role: 'reviewer', note: '虚构退回意见' },
+    ],
+  }
+  tasks = [returned, { ...original, id: 'plain' }, { ...form, id: 'normal' }]
+  await mount()
+  await enter()
+  expect(root.querySelectorAll('.row .original-items')).toHaveLength(1)
+  expect(field('.sheet').textContent).toContain('无法确认巡检项目是否齐全')
+  expect(detail().value).toBe(answers[0].value)
+  await write(editor(), '虚构补正')
+  expect(JSON.stringify(sessionStorage)).toContain('itemsUnverified')
+  expect(localStorage.length).toBe(0)
+  await unmount()
+  await mount()
+  expect(text()).not.toContain(notice)
+  send.mockResolvedValueOnce(ticket()).mockRejectedValueOnce(new TypeError('offline'))
+  await login()
+  await wait('手动重试')
+  expect(root.querySelector('.sheet, .row')).toBeNull()
+  await click('手动重试')
+  await wait('虚构退回意见')
+  expect(field('.actions').textContent).toContain(notice)
+  expect(editor().value).toBe('虚构补正')
+  expect(button('重新提交').disabled).toBe(false)
+  send.mockResolvedValueOnce(reply({}, 409))
+  await click('重新提交')
+  await wait('任务版本已变更')
+  expect(field('.sheet').textContent).toContain(notice)
+  expect(editor().readOnly).toBe(true)
+  await click('手动重试')
+  await vi.waitFor(() => expect(editor().readOnly).toBe(false))
+  send.mockResolvedValueOnce(
+    reply({
+      ...returned,
+      version: 4,
+      status: 'submitted',
+      result: '虚构补正',
+      history: [...returned.history, { ...form.history[0], action: 'submit', note: '虚构补正', answers }],
+    }),
+  )
+  await click('重新提交')
+  await wait('已提交，等待审核')
+  expect(field('.sheet').textContent).toContain(notice)
+  expect(sessionStorage.length).toBe(0)
+  await click('退出登录')
+  expect(text()).not.toContain(notice)
+})
+
 it('提交在途或断网也可立即退出，旧提交和注销回执不能改写新会话', async () => {
   await mount()
   await enter()

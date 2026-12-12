@@ -819,6 +819,135 @@ it('流转记录全部缺失时明确告知数量并允许刷新恢复', async (
   expect(posts()).toHaveLength(0)
 })
 
+it('原派单依据不足时仅提醒对应旧单，填报、退回补正和归档仍按原权限办理', async () => {
+  const notice = '请核对原派单项目'
+  const old = { ...structured(), inspectionItems: [items[3]], itemsUnverified: true }
+  tasks = [
+    old,
+    { ...structured(), id: 'verified', title: '普通逐项单' },
+    assigned('legacy', '旧文字任务'),
+    { ...structured(), id: 'broken', itemsIncomplete: true, inspectionItems: [] },
+  ]
+  await mount()
+  expect(text()).toContain('本次有 1 张巡检单暂不能处理')
+  expect(root.querySelectorAll('.row')).toHaveLength(3)
+  expect(root.querySelectorAll('.row .original-items')).toHaveLength(1)
+  expect(field('.row[aria-current="true"]').textContent).toContain(notice)
+  expect(field('.original-note').textContent).toContain('派单依据不足，无法确认巡检项目是否齐全')
+  expect(field('.actions').textContent).toContain(notice)
+  expect(root.querySelectorAll('.checklist fieldset')).toHaveLength(1)
+  for (const title of ['普通逐项单', '旧文字任务']) {
+    await click(title)
+    expect(field('.row[aria-current="true"]').textContent).not.toContain(notice)
+    expect(field('.sheet').textContent).not.toContain(notice)
+    expect(editor()?.readOnly).toBe(false)
+  }
+  await click(old.title)
+  await type('虚构初检')
+  await type('蓝色图例', remark())
+  expect(button('提交审核').disabled).toBe(false)
+  await click('提交审核')
+  await contains('已提交，等待审核')
+  expect(field('.sheet').textContent).toContain(notice)
+  expect(editor()).toBeNull()
+  expect(localStorage.length).toBe(0)
+  expect(JSON.parse(String(posts()[0][1].body))).toEqual({
+    action: 'submit',
+    version: 1,
+    note: '虚构初检',
+    answers: [answers[3]],
+  })
+  tasks[0] = transition(tasks[0], 'return', '虚构补充意见')
+  await click('刷新')
+  await contains('虚构补充意见')
+  expect(field('.actions').textContent).toContain(notice)
+  expect(remark().value).toBe('蓝色图例')
+  await type('两处蓝色图例', remark())
+  await click('重新提交')
+  await contains('已提交，等待审核')
+  expect(JSON.parse(String(posts()[1][1].body))).toEqual({
+    action: 'submit',
+    version: 3,
+    note: '虚构初检',
+    answers: [{ itemId: 'remark', value: '两处蓝色图例' }],
+  })
+  tasks[0] = transition(tasks[0], 'archive', '')
+  await click('刷新')
+  await contains('审核通过，已归档')
+  expect(field('.sheet').textContent).toContain(notice)
+  expect(editor()).toBeNull()
+  expect(posts()).toHaveLength(2)
+})
+
+it('刷新为旧稿补上原派单提示，断网重开仍有提示和选图提醒，重连核实回执不重发', async () => {
+  const initial = { ...structured(), inspectionItems: [items[3]] }
+  tasks = [initial]
+  virtualCanvas()
+  await mount()
+  await type('保留原稿')
+  await type('蓝色图例', remark())
+  await click('光伏阵列')
+  const before = readDrafts().drafts.get(initial.id)
+  expect(before?.missingPhotos).toBe(1)
+  tasks = [{ ...initial, itemsUnverified: true }]
+  await click('刷新')
+  await contains('请核对原派单项目')
+  expect(root.querySelector('.picture-open')).toBeTruthy()
+  expect(readDrafts().drafts.get(initial.id)).toEqual({ ...before, task: tasks[0] })
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  await unmount()
+  await mount()
+  expect(text()).toContain('网络已断开')
+  expect(text()).toContain('1 张照片需要重新选择')
+  expect(field('.row').textContent).toContain('请核对原派单项目')
+  expect(field('.actions').textContent).toContain('请核对原派单项目')
+  expect(editor()?.value).toBe('保留原稿')
+  expect(remark().value).toBe('蓝色图例')
+  await click('本次不补这 1 张')
+  expect(button('提交审核').disabled).toBe(true)
+  online.mockReturnValue(true)
+  await act(() => {
+    window.dispatchEvent(new Event('online'))
+  })
+  await click('手动重试')
+  await contains('已连接')
+  request.mockImplementationOnce(async () => {
+    tasks[0] = transition(tasks[0], 'submit', '保留原稿', [answers[3]])
+    throw new TypeError('offline')
+  })
+  await click('提交审核')
+  await contains('提交结果尚未确认')
+  expect(field('.original-note').textContent).toContain('请核对原派单项目')
+  expect(localStorage.length).toBe(1)
+  await click('手动重试')
+  await contains('已提交，等待审核')
+  expect(field('.sheet').textContent).toContain('请核对原派单项目')
+  expect(localStorage.length).toBe(0)
+  expect(posts()).toHaveLength(1)
+})
+
+it('核对提示随最新列表更新，刷新不会用本页旧内容覆盖另一页保存的演示草稿', async () => {
+  const current = structured()
+  tasks = [{ ...current, itemsUnverified: true }]
+  await mount()
+  await type('虚构初稿')
+  tasks = [current]
+  await click('刷新')
+  await contains('已连接')
+  expect(text()).not.toContain('请核对原派单项目')
+  const saved = readDrafts().drafts.get(current.id)
+  expect(saved?.task.itemsUnverified).toBeUndefined()
+  const key = localStorage.key(0)
+  if (!key || !saved) throw new Error('没有保存演示草稿')
+  const other = JSON.stringify({ ...saved, note: '另一页的虚构补正', savedAt: '2030-01-01T00:00:00Z' })
+  localStorage.setItem(key, other)
+  tasks = [{ ...current, itemsUnverified: true }]
+  await click('刷新')
+  await contains('请核对原派单项目')
+  expect(localStorage.getItem(key)).toBe(other)
+  expect(posts()).toHaveLength(0)
+})
+
 it('有方案版本的任务缺巡检项目时隔离，邻近旧文字单及完整逐项单仍可操作', async () => {
   tasks = [
     { ...structured(), id: 'missing', inspectionItems: undefined },

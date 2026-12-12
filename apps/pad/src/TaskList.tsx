@@ -1,5 +1,6 @@
 import { ChevronRight, Clock3, FilePenLine, RefreshCw, Search, X } from 'lucide-preact'
 import type { Draft } from './drafts'
+import { OriginalItemsNotice } from './IncompleteNotice'
 import { PlanDates } from './PlanDates'
 import { dispatchDate, editable, isDay, labels, plannedOn, type Task } from './tasks'
 
@@ -120,6 +121,7 @@ export function TaskList(props: ListProps) {
                 <code>#{task.id.slice(0, 8).toUpperCase()}</code>
               </span>
               <strong>{task.title}</strong>
+              <OriginalItemsNotice task={task} compact />
               <span class="row-time">
                 <Clock3 size={15} />
                 <PlanDates task={task} compact />

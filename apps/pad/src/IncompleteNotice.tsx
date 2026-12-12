@@ -1,5 +1,22 @@
-import { AlertTriangle } from 'lucide-preact'
-import { actions, type Board, stamp } from './tasks'
+import { AlertTriangle, ClipboardList } from 'lucide-preact'
+import { actions, type Board, stamp, type Task } from './tasks'
+
+export function OriginalItemsNotice({ task, compact }: { task: Task; compact?: boolean }) {
+  if (task.itemsUnverified !== true || !task.inspectionItems?.length || task.itemsIncomplete) return null
+  const label = (
+    <span class="original-items">
+      <ClipboardList size={17} aria-hidden="true" />
+      请核对原派单项目
+    </span>
+  )
+  if (compact) return label
+  return (
+    <aside class="original-note">
+      {label}
+      <p>派单依据不足，无法确认巡检项目是否齐全。请对照原派单逐项核对。</p>
+    </aside>
+  )
+}
 
 export function IncompleteNotice({ board }: { board: Board }) {
   const { incompleteCount, itemIssues } = board
