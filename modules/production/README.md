@@ -8,7 +8,7 @@
 
 | 请求 | 参数及返回 |
 | --- | --- |
-| GET 前缀本身 | 返回 `{stationId, plans, tasks, plansSnapshot, newPlanApproval}`，每个方案的整数 `version` 用于修改及下达，`plansSnapshot` 用于核对整份方案目录 |
+| GET 前缀本身 | 返回 `{stationId, plans, tasks, plansSnapshot, newPlanApproval, batchApproval}`，每个方案的整数 `version` 用于修改及下达，`plansSnapshot` 用于核对整份方案目录 |
 | GET `/plans` | 按 ID 排序的方案数组，可按 `category`、`q` 查询。非空说明以 `description` 返回 |
 | GET `/plans/export` | 下载本站方案清单 CSV，与方案查询使用相同筛选和顺序，可传 `snapshot` 核对方案目录版本 |
 | GET `/plans/{id}` | 单个方案，字段为 `id, stationId, name, title, category, cycle, months, items` 和可选 `description` |
@@ -19,6 +19,8 @@
 | POST `/requests` | operator 提请执行前预审，返回申请 |
 | POST `/requests/with-plan` | operator 在同一事务内新增可复用方案并提请预审，返回 `{plan, request}` |
 | POST `/requests/{id}/actions` | reviewer 通过或退回，operator 修改后重提，均返回最新申请 |
+| POST `/requests/review` | reviewer 对本站一组待预审申请统一通过或退回，整批生效 |
+| GET `/requests/review/{requestId}` | reviewer 按本次批量预审的请求标识读取办理时的回执 |
 | GET `/tasks` | 任务数组，后下达的排在前面。支持 `project, category, q, planId, status, year, month` |
 | GET `/tasks/{id}` | 单个工单，包含下达时的执行项、最新填报和完整历史 |
 | POST `/tasks` | operator 单笔下达。发送 `{"planId":"S1-PP1"}`，可选 `planVersion`、`project`、`requestId` 及成对的 `startDate`、`endDate`。返回工单 |
@@ -94,6 +96,27 @@
 - 提请须带本站唯一的 `requestId`（非空且最多 128 字符）。同标识、同内容重试返回该申请当前状态，改内容复用标识返回 409。重提保留原申请编号，需提交完整计划字段，可选择本站其他方案。
 - 每次操作均使用申请当前整数版本。说明或意见最多 1000 字，提请、重提和退回时必填，通过时可传空字符串。审核员可直接通过待预审的申请。方案改版后，旧版申请通过时返回 409，仍可退回并由操作员核对最新版本后重提。
 - 通过前 `taskId` 为 null。通过和生成一张 `assigned` 工单在同一事务中完成，工单的 `approvalRequestId` 指向来源申请。用相同申请版本和意见重试通过，仍返回同一结果。之后用 `GET /tasks/{taskId}` 读取工单自己的版本并填报、复核。结果退回或归档不会改写预审历史。
+
+### 批量预审
+
+当总览返回 `batchApproval: true` 时，审核员可以在执行前预审中选择同站的待审申请。先按完整申请编号核对方案版本、执行期和项目部，再统一通过或退回。旧服务仍可逐笔办理。这里给出两份虚构申请的请求示例，实际使用时从申请列表取编号和当前版本。
+
+```json
+{
+  "requestId": "example-approval-batch",
+  "action": "approve",
+  "note": "已核对虚构方案和日期",
+  "items": [
+    {"id": "approval-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "version": 1},
+    {"id": "approval-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "version": 3}
+  ]
+}
+```
+
+- 请求标识为 1 至 128 位英文字母、数字、下划线或短横线。每次新办理使用独立标识。每项只传申请编号和版本，列表至少一项，不能重复。意见最多 1000 字，`approve` 可留空，`return` 必须写明原因。
+- 每份通过的申请各自生成一张待执行工单。退回不产生工单。任一项已办理、版本不符或通过时方案有变，整批不保存。错误中的序号从 1 开始。预审、生成工单、操作记录和整批回执一起提交。变更过方案的申请可以退回给运行员重提。
+- 成功返回 `{stationId, requestId, action, note, requests}`。意见去掉首尾空白，`requests` 保持输入顺序，包含办理时的完整申请和逐笔历史。每份申请的末条历史记录本轮意见。后续重提不会改变原回执。最新状态请查申请列表，通过后按 `taskId` 查看工单。
+- 连接中断时先按原标识查询回执。未查到只表示当前没有可核对的结果。相同请求按原标识重放只返回原回执，改变顺序、内容或动作后复用标识返回 409。旧库启用时仅创建空的 `production_approval_batches` 表，不补造历史。
 
 ### 新建方案并送审
 

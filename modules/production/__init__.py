@@ -445,10 +445,14 @@ def handle(db, method, sid, tail, query, role, body):
     if method == "GET":
         if not tail:
             check(not query)
-            return dict(templates.catalog(db, sid), tasks=_tasks(db, sid, {}), newPlanApproval=True)
+            return dict(templates.catalog(db, sid), tasks=_tasks(db, sid, {}),
+                        newPlanApproval=True, batchApproval=True)
         if len(tail) == 3 and tail[0] == "plans" and tail[2] == "history":
             check(not query)
             return templates.history(db, sid, tail[1])
+        if len(tail) == 3 and tail[:2] == ["requests", "review"]:
+            check(not query, 400, "预审回执查询不接受筛选参数")
+            return approvals.receipt(db, sid, role, tail[2])
         if tail[0] == "requests" and len(tail) <= 2:
             check(not query, 400, "预审查询不接受筛选参数")
             return approvals.read(db, sid, tail[1] if len(tail) == 2 else None)
@@ -478,6 +482,8 @@ def handle(db, method, sid, tail, query, role, body):
                 return approvals.submit(db, sid, role, body, _plan_snapshot)
             elif tail == ["requests", "with-plan"]:
                 return approvals.submit(db, sid, role, body, _plan_snapshot, with_plan=True)
+            elif tail == ["requests", "review"]:
+                return approvals.review(db, sid, role, body, _plan_snapshot, _issue, _batch)
             elif len(tail) == 3 and tail[0] == "requests" and tail[2] == "actions":
                 return approvals.act(db, sid, tail[1], role, body, _plan_snapshot, _issue)
             elif tail == ["dispatch", "import"]:

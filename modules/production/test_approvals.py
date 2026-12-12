@@ -57,6 +57,80 @@ class ApprovalTest(unittest.TestCase):
         self.assertTrue(str(caught.exception).strip())
         return str(caught.exception)
 
+    def pair(self):
+        return [self.call("requests", proposal(planId="S1-PP" + str(i), requestId="sample-" + str(i)))
+                for i in (1, 2)]
+
+    def test_batch_checks_items_and_rolls_back_earlier_rows_in_caller_transaction(self):
+        a, b = self.pair()
+        url = "requests/review"
+        items = [dict(id=row["id"], version=1) for row in (a, b)]
+        body = dict(requestId="batch_approval", action="approve", note="", items=items)
+        for role in ("manager", "operator"):
+            self.reject(403, url, body, role)
+            self.reject(403, url + "/batch_approval", role=role)
+        self.reject(403, url, body, "reviewer", sid="S2")
+        self.reject(403, url + "/batch_approval", role="reviewer", stations=set())
+        self.reject(400, url + "?preview=true", body, "reviewer")
+        for key in body:
+            self.reject(400, url, {k: v for k, v in body.items() if k != key}, "reviewer")
+        for change in (dict(items=[]), dict(items=None), dict(action="resubmit"), dict(action="archive"),
+                       dict(requestId=""), dict(requestId="a" * 129), dict(requestId=True), dict(requestId="a b"),
+                       dict(note="字" * 1001), dict(note=None), dict(note=" ", action="return"), dict(project="其他")):
+            self.reject(400, url, dict(body, **change), "reviewer")
+        for code, invalid in ((400, items[0]), (400, None), (400, {}), (400, dict(items[1], taskId="x")),
+                              (400, dict(items[1], id=" ")), (400, dict(items[1], version=True)),
+                              (400, dict(items[1], version=0)), (409, dict(items[1], version=2)),
+                              (404, dict(items[1], id="no-such-application"))):
+            message = self.reject(code, url, dict(body, items=[items[0], invalid]), "reviewer")
+            self.assertIn("第 2 项", message)
+            self.assertEqual(self.call("requests"), [b, a])
+            self.assertEqual(self.call("tasks"), [])
+            self.reject(404, url + "/batch_approval", role="reviewer")
+
+        # 单笔允许对同一通过结果重试。不同批号不能把这张已通过的申请记作新批次。
+        accepted = self.call(actions(b), dict(action="approve", version=1, note=""), "reviewer")
+        self.assertIn("第 2 项", self.reject(409, url, body, "reviewer"))
+        self.assertEqual(self.call("requests"), [accepted, a])
+        self.assertEqual([t["id"] for t in self.call("tasks")], [accepted["taskId"]])
+        self.assertFalse(self.db.execute("SELECT 1 FROM production_approval_batches").fetchall())
+
+    def test_batch_with_changed_plan_can_return_resubmit_and_get_frozen_receipt(self):
+        a, b = self.pair()
+        plan = next(plan for plan in self.call("")["plans"] if plan["id"] == b["planId"])
+        update = {k: plan[k] for k in ("name", "title", "category", "cycle", "months", "items", "version")}
+        self.call("plans/" + b["planId"], dict(update, name="虚构修订方案", reason="虚构变更"), method="PUT")
+        url = "requests/review"
+        body = dict(requestId="sample-return", action="approve", note=" 请核对最新方案 ",
+                    items=[dict(id=row["id"], version=1) for row in (a, b)])
+        self.assertIn("第 2 项", self.reject(409, url, body, "reviewer"))
+        self.assertEqual(self.call("tasks"), [])
+        self.assertEqual(self.call("requests"), [b, a])
+        body["action"] = "return"
+        saved = self.call(url, body, "reviewer")
+        self.assertEqual(saved["note"], "请核对最新方案")
+        self.assertEqual([r["status"] for r in saved["requests"]], ["returned", "returned"])
+        self.assertTrue(all(r["taskId"] is None and r["version"] == 2 for r in saved["requests"]))
+        self.assertEqual(self.call("tasks"), [])
+        latest = []
+        for request, version in ((a, 1), (b, 2)):
+            revised = self.call(actions(request), dict(action="resubmit", planId=request["planId"],
+                                version=2, planVersion=version, startDate="2026-11-15",
+                                endDate="2026-11-28", note="虚构新日期"))
+            latest.append(dict(id=revised["id"], version=revised["version"]))
+        batch = dict(body, action="approve", requestId="sample-approve", note="", items=latest)
+        result = self.call(url, batch, "reviewer")
+        self.assertEqual([r["version"] for r in result["requests"]], [4, 4])
+        self.assertEqual(result["requests"][1]["planName"], "虚构修订方案")
+        self.assertEqual(self.call(url, body, "reviewer"), saved)
+        self.assertEqual(self.call(url + "/sample-return", role="reviewer"), saved)
+        self.assertEqual(self.call(url, batch, "reviewer"), result)
+        self.assertEqual(self.call(url + "/sample-approve", role="reviewer"), result)
+        for change in (dict(action="return"), dict(note="另一次"), dict(items=latest[::-1]),
+                       dict(items=[dict(latest[0], version=True), latest[1]])):
+            self.reject(409, url, dict(batch, **change), "reviewer")
+        self.assertEqual(len(self.call("tasks")), 2)
+
     def test_new_plan_is_reusable_and_replay_uses_the_first_version(self):
         path, body = "requests/with-plan", from_blank()
         before = self.call("")

@@ -1,5 +1,6 @@
 """可选的执行前预审。预审通过才生成生产任务，执行结果仍按原流程复核。"""
 import json
+import re
 from uuid import uuid4
 
 from domain import check, now
@@ -21,6 +22,10 @@ def initialize(db):
             FOREIGN KEY(stationId,taskId) REFERENCES production_tasks(stationId,id),
             CHECK ((status='approved' AND taskId IS NOT NULL) OR
                    (status IN ('pending','returned') AND taskId IS NULL)))""")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS production_approval_batches(
+            stationId TEXT NOT NULL, requestId TEXT NOT NULL, payload TEXT NOT NULL,
+            response TEXT NOT NULL, PRIMARY KEY(stationId,requestId))""")
 
 
 def _snapshot(source):
@@ -105,7 +110,7 @@ def submit(db, sid, role, body, plan_snapshot, *, with_plan=False):
     return dict(plan=initial, request=request) if with_plan else request
 
 
-def act(db, sid, key, role, body, plan_snapshot, issue):
+def act(db, sid, key, role, body, plan_snapshot, issue, *, single=True):
     action = body.get("action")
     check(action in ("approve", "return", "resubmit"), 400, "执行前预审动作无效")
     resending = action == "resubmit"
@@ -125,7 +130,7 @@ def act(db, sid, key, role, body, plan_snapshot, issue):
         note = templates.text(body["note"], "重提说明" if resending else "预审退回意见")
 
     request = read(db, sid, key)
-    if action == "approve" and request["status"] == "approved":
+    if single and action == "approve" and request["status"] == "approved":
         last = request["history"][-1]
         check(version == request["version"] - 1 and note == last["note"],
               409, "预审已通过并生成工单，请刷新")
@@ -155,3 +160,48 @@ def act(db, sid, key, role, body, plan_snapshot, issue):
         (status, task_id, json.dumps(request["history"]), sid, key, version, request["status"]))
     check(changed.rowcount == 1, 409, "预审申请已变更，请刷新")
     return read(db, sid, key)
+
+
+def _receipt(db, sid, role, request_id):
+    check(role == "reviewer", 403, "仅审核员可批量预审或核对预审回执")
+    check(isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", request_id),
+          400, "批量预审请求标识无效")
+    return db.execute("""
+        SELECT payload,response FROM production_approval_batches
+        WHERE stationId=? AND requestId=?""", (sid, request_id)).fetchone()
+
+
+def receipt(db, sid, role, request_id):
+    row = _receipt(db, sid, role, request_id)
+    check(row, 404, "本站未找到这次批量预审的回执")
+    return json.loads(row["response"])
+
+
+def review(db, sid, role, body, plan_snapshot, issue, batch):
+    """在生产写入事务内按顺序办理。同批重放只读原回执，不能借单笔重放接纳已批的项。"""
+    request_id = body.get("requestId")
+    previous = _receipt(db, sid, role, request_id)
+    check(body.keys() == {"requestId", "action", "items", "note"}
+          and body["action"] in ("approve", "return"), 400, "请提供批量预审标识、动作、意见与申请列表")
+    payload = json.dumps(body, sort_keys=True, separators=(",", ":"))
+    if previous:
+        check(previous["payload"] == payload, 409, "该标识已用于另一批预审内容，请核对原回执")
+        return json.loads(previous["response"])
+
+    seen = set()
+
+    def apply(row, _index):
+        check(isinstance(row, dict) and row.keys() == {"id", "version"}, 400, "请提供申请编号和版本")
+        key = row["id"]
+        check(isinstance(key, str) and key.strip() and key == key.strip(), 400, "预审申请编号无效")
+        check(key not in seen, 400, "同一预审申请不可重复选择")
+        seen.add(key)
+        operation = dict(action=body["action"], version=row["version"], note=body["note"])
+        return act(db, sid, key, role, operation, plan_snapshot, issue, single=False)
+
+    requests = batch(body["items"], apply)
+    result = dict(stationId=sid, requestId=request_id, action=body["action"],
+                  note=requests[0]["history"][-1]["note"], requests=requests)
+    db.execute("""INSERT INTO production_approval_batches(stationId,requestId,payload,response)
+                  VALUES(?,?,?,?)""", (sid, request_id, payload, json.dumps(result)))
+    return result

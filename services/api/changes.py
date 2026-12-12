@@ -29,9 +29,11 @@ def _production(tail, result):
         yield "production", "新增生产方案", plan["id"], plan["version"]
         yield _event("request", _APPROVAL, result["request"])
     elif tail[0] == "requests":
-        yield _event("request", _APPROVAL, result)
-        if result["status"] == "approved":
-            yield "production", "预审通过后下达", result["taskId"], 1
+        requests = result["requests"] if tail == ["requests", "review"] else [result]
+        for request in requests:
+            yield _event("request", _APPROVAL, request)
+            if request["status"] == "approved":
+                yield "production", "预审通过后下达", request["taskId"], 1
     elif tail[0] == "plans":
         label = "新增生产方案" if len(tail) == 1 else "修订生产方案"
         yield "production", label, result["id"], result["version"]

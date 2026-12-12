@@ -23,6 +23,7 @@ DISPATCH = ROOT + "/dispatch"
 REVIEW = ROOT + "/review"
 REQUESTS = ROOT + "/requests"
 WITH_PLAN = REQUESTS + "/with-plan"
+BATCH_APPROVAL = REQUESTS + "/review"
 REPORT = "/stations/S1/inspections/execution"
 PERIOD = "?year=2026&startMonth=11&endMonth=12&taskType=production"
 
@@ -103,6 +104,88 @@ class ProductionLinkTest(unittest.TestCase):
             issued, retry = [f.result() for f in calls]
         self.assertEqual(issued, retry)
         return issued
+
+    def prepare_approval_batch(self):
+        root = self.request("reviewer", ROOT)
+        self.assertIs(root["batchApproval"], True)
+        rows = [self.request("operator", REQUESTS,
+                             dict(order(plan), requestId="example-" + plan["id"], note="虚构申请"))
+                for plan in root["plans"]]
+        self.assertEqual(len(rows), 2)
+        return rows, dict(review("approve", *rows), requestId="example-batch")
+
+    def test_batch_preapproval_replay_is_read_only_with_two_distinct_issued_tasks(self):
+        for demo in (True, False):
+            with self.subTest(demo=demo), self.service(demo=demo):
+                rows, body = self.prepare_approval_batch()
+                other = self.request("manager", OTHER)
+                receipt = BATCH_APPROVAL + "/" + body["requestId"]
+                self.request("reviewer", receipt, status=404)
+                for role in ("operator", "manager"):
+                    self.request(role, BATCH_APPROVAL, body, 403)
+                    self.request(role, receipt, status=403)
+                self.request("reviewer", OTHER + "/requests/review", body, 403)
+                self.request("reviewer", OTHER + "/requests/review/" + body["requestId"], status=403)
+                accepted = self.concurrent_retry("reviewer", BATCH_APPROVAL, body)
+                self.assertEqual(accepted["stationId"], "S1")
+                self.assertEqual(accepted["requestId"], body["requestId"])
+                self.assertEqual([r["id"] for r in accepted["requests"]], [r["id"] for r in rows])
+                self.assertEqual(self.request("reviewer", receipt), accepted)
+                self.assertEqual(self.request("reviewer", REQUESTS), accepted["requests"][::-1])
+                tasks = self.request("operator", TASKS)
+                self.assertEqual(len({t["id"] for t in tasks}), 2)
+                expected = [("request", "提请执行前预审", r["id"], 1) for r in rows]
+                for row in accepted["requests"]:
+                    task = self.request("operator", TASKS + "/" + row["taskId"])
+                    self.assertEqual(task["approvalRequestId"], row["id"])
+                    self.assertEqual(task["status"], "assigned")
+                    self.assertEqual(task["items"], row["items"])
+                    self.assertEqual(task["project"], row["project"])
+                    expected.extend([("request", "预审通过", row["id"], 2),
+                                     ("production", "预审通过后下达", row["taskId"], 1)])
+                self.assertEqual(self.request("manager", OTHER), other)
+                self.request("reviewer", BATCH_APPROVAL, dict(body, note="其他内容"), 409)
+            with self.subTest(restart=demo), self.service(demo=demo):
+                self.assertEqual(self.request("reviewer", receipt), accepted)
+                self.assertEqual(self.request("reviewer", BATCH_APPROVAL, body), accepted)
+                self.assertEqual(self.request("operator", TASKS), tasks)
+                with closing(sqlite3.connect(self.demo if demo else self.business)) as db:
+                    events = db.execute("""SELECT resource,action,subjectId,version,actorId
+                                           FROM activity_records ORDER BY id""").fetchall()
+                    self.assertEqual([e[:-1] for e in events], expected)
+                    self.assertEqual(len({e[-1] for e in events[2:]}), 1)
+                    self.assertEqual(len({e[-1] for e in events}), 1 if demo else 2)
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM production_approval_batches").fetchone()[0], 1)
+                    self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_batch_preapproval_rolls_back_after_last_activity_failure_and_can_return_both(self):
+        for demo in (True, False):
+            with self.subTest(demo=demo), self.service(demo=demo):
+                rows, body = self.prepare_approval_batch()
+                path = self.demo if demo else self.business
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("""CREATE TRIGGER stop_second_approval BEFORE INSERT ON activity_records
+                                  WHEN NEW.action='预审通过后下达' AND EXISTS (
+                                      SELECT 1 FROM activity_records WHERE action=NEW.action)
+                                  BEGIN SELECT RAISE(ABORT, '虚构写入中断'); END""")
+                self.request("reviewer", BATCH_APPROVAL, body, 503)
+                self.assertEqual(self.request("operator", REQUESTS), rows[::-1])
+                self.assertEqual(self.request("operator", TASKS), [])
+                self.request("reviewer", BATCH_APPROVAL + "/" + body["requestId"], status=404)
+                with closing(sqlite3.connect(path)) as db, db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM activity_records").fetchone()[0], 2)
+                    self.assertEqual(db.execute("SELECT count(*) FROM production_approval_batches").fetchone()[0], 0)
+                    db.execute("DROP TRIGGER stop_second_approval")
+                send_back = dict(body, action="return", note="虚构说明待补正")
+                self.request("reviewer", BATCH_APPROVAL, dict(send_back, note=" "), 400)
+                sent = self.concurrent_retry("reviewer", BATCH_APPROVAL, send_back)
+                self.assertEqual(self.request("reviewer", BATCH_APPROVAL + "/" + body["requestId"]), sent)
+                self.assertEqual(self.request("operator", TASKS), [])
+                self.assertEqual([r["status"] for r in sent["requests"]], ["returned", "returned"])
+                with closing(sqlite3.connect(path)) as db:
+                    events = db.execute("""SELECT subjectId,version FROM activity_records
+                                           WHERE action='退回预审申请' ORDER BY id""").fetchall()
+                    self.assertEqual(events, [(row["id"], 2) for row in rows])
 
     def test_manual_request_retries_and_approval_create_one_order_even_after_restart(self):
         for demo in (True, False):
