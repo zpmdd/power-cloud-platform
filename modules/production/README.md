@@ -1,28 +1,54 @@
 # 电力云平台 · 生产计划任务
 
-本机演示使用虚构的计划、执行项、站点和填报数据。每站预置两份只读生产方案，每份定义一项工作及其执行项。操作员手动下达工单，提交执行结果，审核员可退回补充或归档。维护页可筛选工单和查看历次填报。周期用于校验计划开始月份，不会自动派单。
+本机演示使用虚构的计划、执行项、站点和填报数据。每站预置两份可维护的生产方案，每份定义一项工作及其执行项。操作员按方案单笔下达或批量预览后确认下达，未执行时可调整计划。执行结果提交后，审核员可退回补充或归档。保留 assigned、submitted、returned、archived 四种状态。没有自动派单或执行前审批。
 
 ## 接口
 
-前缀为 `/api/stations/{sid}/production`。巡检使用站点下独立的 `/plans` 和 `/tasks`，两类 ID 和工单不可混用。每次请求用 `X-Demo-Role` 指定演示角色。操作员 `operator` 和审核员 `reviewer` 可读 S1，管理者 `manager` 只读 S1 和 S2。角色仅供本机模拟。
+前缀为 `/api/stations/{sid}/production`。巡检使用站点下独立的 `/plans` 和 `/tasks`，两类 ID 和工单不可混用。演示模式用 `X-Demo-Role` 指定角色。本机账号模式通过[统一服务](../../services/api/README.md)登录，按角色与获授权站点的交集访问。操作员 `operator` 和审核员 `reviewer` 的角色范围为 S1，管理者 `manager` 只读 S1 和 S2。
 
 | 请求 | 参数及返回 |
 | --- | --- |
-| GET 前缀本身 | 返回 `{stationId, plans, tasks}`，包含本站全部生产方案和任务 |
-| GET `/plans` | 方案数组，按 ID 排序。可按 `category`、`q` 查询 |
+| GET 前缀本身 | 返回 `{stationId, plans, tasks}`，这里每个方案额外提供整数 `version`，供修改及下达时使用 |
+| GET `/plans` | 保持原方案数组字段，按 ID 排序。可按 `category`、`q` 查询 |
 | GET `/plans/{id}` | 单个方案，字段为 `id, stationId, name, title, category, cycle, months, items` |
+| POST `/plans` | operator 新增方案，返回带 `version` 的完整方案 |
+| PUT `/plans/{id}` | operator 提交完整可编辑字段、当前 `version` 和必填 `reason`，返回新版方案 |
+| GET `/plans/{id}/history` | 按版本升序返回 `[{version, role, at, reason, plan}]`，plan 为当时的完整方案 |
 | GET `/tasks` | 任务数组，后下达的排在前面。支持 `category, q, planId, status, year, month` |
 | GET `/tasks/{id}` | 单个工单，包含下达时的执行项、最新填报和完整历史 |
-| POST `/tasks` | 仅 operator。发送 `{"planId":"S1-PP1"}`，也可同时提供 `startDate`、`endDate`。返回已下达的工单 |
+| POST `/tasks` | operator 单笔下达。发送 `{"planId":"S1-PP1"}`，可选 `planVersion`、`requestId` 及成对的 `startDate`、`endDate`。返回工单 |
+| POST `/dispatch` | operator 预览或批量下达。返回 `{tasks:[...]}`，顺序与请求一致 |
+| PUT `/tasks/{id}` | operator 仅可调整未执行工单的计划日期。返回最新工单 |
 | POST `/tasks/{id}/actions` | 发送 `action, version, note`，提交时可带 `itemResults`。返回更新后的完整工单 |
+| POST `/review` | reviewer 批量归档或退回，返回 `{tasks:[...]}`，顺序与请求一致 |
 
 列表筛选按条件交集处理，未选条件直接省略。每个参数只传一次。`q` 按方案名称或工作任务标题做子串匹配。`category`、`planId`、`status` 精确匹配。`year` 和 `month` 按计划开始日期筛选，例如 `GET /tasks?year=2026&month=2026-11&status=submitted`。无匹配结果返回 `[]`。
 
-写入使用 JSON。成功直接返回对象，失败返回 `{"error":"说明"}`。参数错误返回 400，越权返回 403，本站找不到方案或任务返回 404。状态或版本冲突返回 409，前端应重新读取详情并核对最新记录。
+写入使用 JSON。成功直接返回对象，失败返回 `{"error":"说明"}`。参数错误返回 400，越权返回 403，本站找不到方案或任务返回 404。版本或状态冲突、本站方案重名、同一请求号用于不同下达内容均返回 409。遇到版本冲突时，重新读取数据并核对变更。
 
 ## 方案与填报
 
-`name` 为生产计划名称，`title` 为工作任务，`cycle` 为周期，`months` 是允许开始的月份整数数组。计划日期为 `YYYY-MM-DD`，结束日期不得早于开始日期。省略两者时采用 2026 年 11 月整月。下达后方案名称保存在 `planName`，工作任务、类别、周期和执行项也随工单保存。
+新增时发送六个可编辑字段。如下虚构示例可直接提交至 `POST /plans`。
+
+```json
+{
+  "name": "资料核对计划（虚构）",
+  "title": "汇总生产资料",
+  "category": "资料整理",
+  "cycle": "逐月",
+  "months": [11, 12],
+  "items": [
+    {"id": "files", "type": "integer", "label": "份数", "min": 0, "max": 100},
+    {"id": "format", "type": "choice", "label": "介质", "options": ["纸质", "电子"]}
+  ]
+}
+```
+
+方案名称站内唯一。`months` 为不重复的 1 至 12 月份整数，至少选一个。方案至少包含一个执行项。项 ID 在方案内唯一，使用 1 至 64 个英文字母、数字、下划线或短横线，首位为字母或数字。文本项使用 `text`，整数项上下限为非负安全整数，单选项至少有一个非空选项，去首尾空白后不得重复。文本字段最多 1000 字，名称、任务、类别、周期、执行项名称与修改原因必填。
+
+方案初始版本为 1。修改时将六个字段连同当前版本及原因发往 `PUT /plans/{id}`，例如在上述对象中改标题并附加 `"version":1`、`"reason":"调整汇总范围"`。每次修改追加版本。预置方案及旧库初始版本的角色和时间为 null。下达时保存方案名称、版本、任务、类别、周期和执行项，旧工单不会随模板修改而变更。没有记录来源版本的历史工单仍不返回 `planVersion`。
+
+计划日期使用 `YYYY-MM-DD`，结束日期不得早于开始日期。下达时校验计划开始月份。单笔下达省略两者时采用 2026 年 11 月整月。
 
 每个执行项都有 `id, label, type`。提交时，`note` 是必填的结果说明，`itemResults` 按执行项 ID 填值。只能提交本工单定义的执行项，退回后须重新完整提交。说明和文本项不超过 1000 字，去除首尾空白后不能为空。
 
@@ -30,6 +56,28 @@
 | --- | --- | --- |
 | S1-PP1 月度生产资料计划 | 每月 | `summary` 为 `text`。单个文本项可省略整个 `itemResults`，此时用 `note` 填入 |
 | S1-PP2 季度培训计划 | 2、5、8、11 月 | `attendees` 是 `integer`，取值在 `min` 和 `max` 之间，含边界。`record` 是 `choice`，从 `options` 中选一个值 |
+
+## 批量下达、调期与复核
+
+1. 在全新虚构演示库中，向 `POST /dispatch` 发送下列请求。预览不会创建工单或登记请求号。预览行有临时 ID（如 `preview-1`）、`version: 0`、空历史和拟下达状态 `assigned`。确认时保留明细，把 `preview` 改为 `false`。每行都要有方案和起止日期。同一批不可重复提交相同方案及起止日期。单笔或批量明细建议传 `planVersion`，服务会拒绝过期模板。
+
+```json
+{
+  "requestId": "fictional-batch-01",
+  "preview": true,
+  "items": [
+    {"planId": "S1-PP1", "planVersion": 1, "startDate": "2026-11-10", "endDate": "2026-11-15"},
+    {"planId": "S1-PP2", "planVersion": 1, "startDate": "2026-11-16", "endDate": "2026-11-25"}
+  ]
+}
+```
+
+2. 对第一张工单执行 `PUT /tasks/{id}`，传 `{"version":1,"startDate":"2026-11-20","endDate":"2026-12-02","reason":"虚构资料接收日期调整"}`。仅 `assigned` 可调整，允许跨月，起止日期应有变化。历史追加 `reschedule`，`before`、`after` 各存起止日期，`note` 保存原因。工单仍为 `assigned`，版本为 2。查询月份按调整后的开始日计算。
+3. 按下节单笔动作提交两张工单。第一张用版本 2 提交文本，第二张用版本 1 提交人数和选项。审核员将示例 ID 换成实际 ID，向 `POST /review` 发送 `{"items":[{"id":"第一张ID","version":3},{"id":"第二张ID","version":2}],"action":"return","note":"请补充虚构资料"}`。仅 `submitted` 可审核，退回须填写意见。重新提交后，取每条的最新版本，再将动作改为 `archive` 可整批归档。
+
+两类批量操作均要求非空明细。审核中任务 ID 不可重复，每项必须带当前整数版本。一项失败则整批回滚，错误会指出失败行号。
+
+单笔和批量下达均可在请求顶层传入 `requestId`，为 1 至 128 字符的非空字符串。每次新下达生成新标识，网络重试沿用原标识和内容。同站同标识同内容重试返回首次成功响应，工单后来发生的调期、审核等变动请通过详情查询。更换接口、调整明细内容或顺序后复用同一标识会产生冲突。失败和预览不占用标识。兼容未提供标识的旧客户端，每次成功请求均会创建新工单。
 
 ## 虚构验收示例
 
@@ -40,6 +88,7 @@
   "id": "prod-00000000000000000000000000000001",
   "stationId": "S1",
   "planId": "S1-PP2",
+  "planVersion": 1,
   "planName": "季度培训计划（虚构）",
   "title": "整理班组培训记录",
   "category": "培训",
@@ -55,7 +104,7 @@
   "itemResults": {},
   "version": 1,
   "history": [
-    {"action": "assign", "role": "operator", "at": "2026-11-15T09:00:00+08:00", "note": "季度培训计划（虚构）"}
+    {"action": "assign", "role": "operator", "at": "2026-11-15T09:00:00+08:00", "note": "季度培训计划（虚构）", "planVersion": 1}
   ]
 }
 ```
@@ -74,7 +123,7 @@
 
 ## 独立测试
 
-统一服务负责调用 `initialize(db)`，校验站点权限并在写入前开启事务。模块只使用 `production_plans` 和 `production_tasks`。在仓库根目录运行以下命令即可用 Python 3.9 标准库验证，测试使用独立内存库及自动清理的临时库。
+统一服务负责调用 `initialize(db)`，校验站点权限并在写入前开启事务。保留原 `production_plans` 和 `production_tasks` 表结构。新增 `production_plan_revisions` 保存方案快照，`production_dispatch_requests` 保存站内请求与首次响应。在仓库根目录运行以下命令即可用 Python 3.9 标准库验证，测试使用独立内存库及自动清理的临时库。
 
 ```sh
 PYTHONPATH=services/api:. python3 -m unittest discover -s modules/production -v

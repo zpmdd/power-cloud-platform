@@ -1,10 +1,13 @@
 """电力云平台 · 非巡检生产任务。方案和执行项均为虚构样例。"""
 import json
 import re
+from contextlib import contextmanager
 from datetime import date
 from uuid import uuid4
 
-from domain import Problem, check, now
+from domain import Problem, SCOPES, check, now
+
+from . import templates
 
 
 _ACTIONS = {
@@ -31,6 +34,10 @@ def initialize(db):
             version INTEGER NOT NULL, history TEXT NOT NULL,
             PRIMARY KEY(stationId,id),
             FOREIGN KEY(stationId,planId) REFERENCES production_plans(stationId,id))""")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS production_dispatch_requests(
+            stationId TEXT NOT NULL, requestId TEXT NOT NULL, payload TEXT NOT NULL,
+            response TEXT NOT NULL, PRIMARY KEY(stationId,requestId))""")
     for sid in ("S1", "S2"):
         db.executemany("INSERT OR IGNORE INTO production_plans VALUES(?,?,?,?,?,?,?,?)", [
             (sid, sid + "-PP1", "月度生产资料计划（虚构）", "汇总当月生产记录",
@@ -41,6 +48,7 @@ def initialize(db):
              json.dumps([dict(id="attendees", label="实到人数", type="integer", min=0, max=10000),
                          dict(id="record", label="培训记录", type="choice", options=["已整理", "待补齐"])])),
         ])
+    templates.initialize(db)
 
 
 def _decode(row):
@@ -48,6 +56,9 @@ def _decode(row):
     for key in ("items", "months", "itemResults", "history"):
         if key in data:
             data[key] = json.loads(data[key])
+    # 老工单没有记录来源版本，不能用当前模板版本代替。
+    if data.get("history") and "planVersion" in data["history"][0]:
+        data["planVersion"] = data["history"][0]["planVersion"]
     return data
 
 
@@ -90,28 +101,103 @@ def _date(value):
         raise Problem(400, "计划日期无效") from None
 
 
-def _assign(db, sid, role, body):
-    check(role == "operator", 403, "无下达权限")
-    check(body.keys() <= {"planId", "startDate", "endDate"})
+def _dates(body):
+    start = _date(body.get("startDate"))
+    end = _date(body.get("endDate"))
+    check(start <= end, 400, "计划结束日期不能早于开始日期")
+    return start, end
+
+
+def _draft(db, sid, body, index):
+    check(isinstance(body, dict) and body.keys() <= {"planId", "planVersion", "startDate", "endDate"},
+          400, "下达字段无效")
     plan_id = body.get("planId")
     check(isinstance(plan_id, str) and plan_id.strip(), 400, "请选择生产方案")
     plan = _get(db, sid, "plans", plan_id)
+    version = templates.version(db, sid, plan_id)
+    if "planVersion" in body:
+        check(type(body["planVersion"]) is int, 400, "方案版本须为整数")
+        check(body["planVersion"] == version, 409, "方案已变更，请刷新后重新预览")
     check(plan["items"], 400, "生产方案缺少执行项")
-    check(("startDate" in body) == ("endDate" in body), 400, "请同时填写计划起止日期")
-    start = _date(body.get("startDate", "2026-11-01"))
-    end = _date(body.get("endDate", "2026-11-30"))
-    check(start <= end and start.month in plan["months"], 400, "计划日期顺序或执行月份无效")
-    task_id = "prod-" + uuid4().hex
-    history = [dict(action="assign", role=role, at=now(), note=plan["name"])]
+    start, end = _dates(body)
+    check(start.month in plan["months"], 400, "计划开始日期不在方案执行月份内")
+    return dict(stationId=sid, id=f"preview-{index}", planId=plan_id, planName=plan["name"],
+                planVersion=version, title=plan["title"], category=plan["category"], cycle=plan["cycle"],
+                items=plan["items"], startDate=start.isoformat(), endDate=end.isoformat(),
+                status="assigned", result="", itemResults={}, version=0, history=[])
+
+
+def _issue(db, role, task):
+    task["id"] = "prod-" + uuid4().hex
+    task["version"] = 1
+    task["history"].append(dict(action="assign", role=role, at=now(), note=task["planName"],
+                                planVersion=task["planVersion"]))
     # 下达时保存工作内容及执行项，后续查询不依赖模板现值。
     db.execute("""
         INSERT INTO production_tasks(
             stationId,id,planId,planName,title,category,cycle,items,startDate,endDate,
             status,result,itemResults,version,history)
-        VALUES(?,?,?,?,?,?,?,?,?,?,'assigned','','{}',1,?)""",
-        (sid, task_id, plan_id, plan["name"], plan["title"], plan["category"], plan["cycle"],
-         json.dumps(plan["items"]), start.isoformat(), end.isoformat(), json.dumps(history)))
-    return _get(db, sid, "tasks", task_id)
+        VALUES(:stationId,:id,:planId,:planName,:title,:category,:cycle,:items,:startDate,:endDate,
+               :status,:result,:itemResults,:version,:history)""",
+        dict(task, items=json.dumps(task["items"]), itemResults="{}", history=json.dumps(task["history"])))
+
+
+def _batch(items, operation):
+    check(isinstance(items, list) and items, 400, "请至少选择一条记录")
+    result = []
+    for index, row in enumerate(items, 1):
+        try:
+            result.append(operation(row, index))
+        except Problem as exc:
+            raise Problem(exc.status, f"第 {index} 项，{exc}") from None
+    return result
+
+
+def _dispatch(db, sid, role, body, *, batch):
+    check(role == "operator", 403, "无下达权限")
+    data = body.copy()
+    request_id = data.pop("requestId", None)
+    if "requestId" in body:
+        check(isinstance(request_id, str) and request_id.strip() and len(request_id) <= 128,
+              400, "请求标识不能为空且最多 128 字")
+    if batch:
+        check(data.keys() == {"items", "preview"} and type(data["preview"]) is bool,
+              400, "请提供下达明细及预览标记")
+        rows, preview = data["items"], data["preview"]
+    else:
+        if "startDate" not in data and "endDate" not in data:
+            data.update(startDate="2026-11-01", endDate="2026-11-30")
+        rows, preview = [data], False
+
+    # 先查原响应，再校验现行方案。重试不受后续调期、归档或模板修订影响。
+    if request_id and not preview:
+        payload = json.dumps([batch, rows], sort_keys=True, separators=(",", ":"))
+        saved = db.execute("""
+            SELECT payload,response FROM production_dispatch_requests
+            WHERE stationId=? AND requestId=?""", (sid, request_id)).fetchone()
+        if saved:
+            check(saved["payload"] == payload, 409, "同一请求标识已用于其他下达内容")
+            return json.loads(saved["response"])
+
+    seen = set()
+
+    def prepare(row, index):
+        task = _draft(db, sid, row, index)
+        key = (task["planId"], task["startDate"], task["endDate"])
+        check(key not in seen, 400, "本批已包含相同方案及计划日期")
+        seen.add(key)
+        return task
+
+    tasks = _batch(rows, prepare) if batch else [_draft(db, sid, data, 1)]
+    if preview:
+        return dict(tasks=tasks)
+    for task in tasks:
+        _issue(db, role, task)
+    result = dict(tasks=tasks) if batch else tasks[0]
+    if request_id:
+        db.execute("INSERT INTO production_dispatch_requests VALUES(?,?,?,?)",
+                   (sid, request_id, payload, json.dumps(result)))
+    return result
 
 
 def _text(value, required=True):
@@ -133,13 +219,49 @@ def _results(items, body, note):
         if item["type"] == "text":
             value = _text(value)
         elif item["type"] == "integer":
-            check(type(value) is int and item["min"] <= value <= item["max"], 400, "人数无效")
+            check(type(value) is int and item["min"] <= value <= item["max"],
+                  400, f"{item['label']}须为指定范围内的整数")
         elif item["type"] == "choice":
             check(value in item["options"], 400, "请选择有效选项")
         else:
             raise Problem(400, "执行项类型无效")
         results[key] = value
     return results
+
+
+def _current_task(db, sid, task_id, body):
+    task = _get(db, sid, "tasks", task_id)
+    check(type(body.get("version")) is int, 400, "任务版本须为整数")
+    check(body["version"] == task["version"], 409, "记录已变更，请刷新")
+    return task
+
+
+def _save_task(db, task, event):
+    task["history"].append(event)
+    changed = db.execute("""
+        UPDATE production_tasks SET status=?,result=?,itemResults=?,history=?,startDate=?,endDate=?,
+            version=version+1 WHERE stationId=? AND id=? AND version=?""",
+        (task["status"], task["result"], json.dumps(task["itemResults"]), json.dumps(task["history"]),
+         task["startDate"], task["endDate"], task["stationId"], task["id"], task["version"]))
+    check(changed.rowcount == 1, 409, "记录已变更，请刷新")
+    task["version"] += 1
+    return task
+
+
+def _reschedule(db, sid, task_id, role, body):
+    check(role == "operator", 403, "无调整计划权限")
+    check(body.keys() == {"startDate", "endDate", "version", "reason"},
+          400, "请填写计划起止日期、版本及调整原因")
+    task = _current_task(db, sid, task_id, body)
+    check(task["status"] == "assigned", 409, "仅未执行的任务可调整计划")
+    reason = templates.text(body["reason"], "调整原因")
+    start, end = _dates(body)
+    before = dict(startDate=task["startDate"], endDate=task["endDate"])
+    after = dict(startDate=start.isoformat(), endDate=end.isoformat())
+    check(before != after, 400, "计划起止日期未发生变化")
+    task.update(after)
+    event = dict(action="reschedule", role=role, at=now(), note=reason, before=before, after=after)
+    return _save_task(db, task, event)
 
 
 def _act(db, sid, task_id, role, body):
@@ -149,9 +271,7 @@ def _act(db, sid, task_id, role, body):
     check(role == actor, 403, "无操作权限")
     check(body.keys() <= {"action", "version", "note", "itemResults"})
     check(action == "submit" or "itemResults" not in body, 400, "审核不可修改执行结果")
-    task = _get(db, sid, "tasks", task_id)
-    check(type(body.get("version")) is int)
-    check(body["version"] == task["version"], 409, "记录已变更，请刷新")
+    task = _current_task(db, sid, task_id, body)
     check(task["status"] in states, 409, "当前状态不允许此操作")
     note = _text(body.get("note", ""), required=action != "archive")
     event = dict(action=action, role=role, at=now(), note=note)
@@ -159,33 +279,81 @@ def _act(db, sid, task_id, role, body):
         task["result"] = note
         task["itemResults"] = _results(task["items"], body, note)
         event["itemResults"] = task["itemResults"]
-    task["history"].append(event)
-    changed = db.execute("""
-        UPDATE production_tasks SET status=?,result=?,itemResults=?,history=?,version=version+1
-        WHERE stationId=? AND id=? AND version=?""",
-        (dest, task["result"], json.dumps(task["itemResults"]), json.dumps(task["history"]),
-         sid, task_id, task["version"]))
-    check(changed.rowcount == 1, 409, "记录已变更，请刷新")
-    return _get(db, sid, "tasks", task_id)
+    task["status"] = dest
+    return _save_task(db, task, event)
+
+
+def _review(db, sid, role, body):
+    check(role == "reviewer", 403, "无批量审核权限")
+    action = body.get("action")
+    check(body.keys() <= {"items", "action", "note"} and action in ("archive", "return"),
+          400, "请选择归档或退回，不可改写填报项")
+    note = _text(body.get("note", ""), required=action == "return")
+    seen = set()
+
+    def review(row, index):
+        check(isinstance(row, dict) and row.keys() == {"id", "version"},
+              400, "请提供任务编号及版本")
+        task_id = row["id"]
+        check(isinstance(task_id, str) and task_id.strip(), 400, "任务编号无效")
+        check(task_id not in seen, 400, "不可重复审核同一任务")
+        seen.add(task_id)
+        return _act(db, sid, task_id, role, dict(action=action, version=row["version"], note=note))
+
+    return dict(tasks=_batch(body.get("items"), review))
+
+
+@contextmanager
+def _atomic(db):
+    # 服务持有外层事务。即使调用方在事务内部捕获错误，也不能留下半批数据。
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    db.execute("SAVEPOINT production_write")
+    try:
+        yield
+    except Exception:
+        db.execute("ROLLBACK TO production_write")
+        raise
+    finally:
+        db.execute("RELEASE production_write")
 
 
 def handle(db, method, sid, tail, query, role, body):
     """调用方负责站点鉴权和写事务，生产任务与巡检任务分别存储。"""
+    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
     if method == "GET":
         if not tail:
             check(not query)
-            return dict(stationId=sid, plans=_list(db, sid, "plans", {}),
-                        tasks=_list(db, sid, "tasks", {}))
+            plans = _list(db, sid, "plans", {})
+            versions = dict(db.execute("""
+                SELECT planId,MAX(version) FROM production_plan_revisions
+                WHERE stationId=? GROUP BY planId""", (sid,)))
+            for plan in plans:
+                plan["version"] = versions[plan["id"]]
+            return dict(stationId=sid, plans=plans, tasks=_list(db, sid, "tasks", {}))
+        if len(tail) == 3 and tail[0] == "plans" and tail[2] == "history":
+            check(not query)
+            return templates.history(db, sid, tail[1])
         if tail[0] in ("plans", "tasks"):
             if len(tail) == 1:
                 return _list(db, sid, tail[0], query)
             if len(tail) == 2:
                 check(not query)
                 return _get(db, sid, tail[0], tail[1])
-    if method == "POST":
+    if method in ("POST", "PUT"):
         check(not query and isinstance(body, dict))
-        if tail == ["tasks"]:
-            return _assign(db, sid, role, body)
-        if len(tail) == 3 and tail[0] == "tasks" and tail[2] == "actions":
-            return _act(db, sid, tail[1], role, body)
+        with _atomic(db):
+            if method == "PUT":
+                if len(tail) == 2 and tail[0] == "plans":
+                    return templates.save(db, sid, role, body, tail[1])
+                if len(tail) == 2 and tail[0] == "tasks":
+                    return _reschedule(db, sid, tail[1], role, body)
+            elif tail == ["plans"]:
+                return templates.save(db, sid, role, body)
+            elif tail in (["tasks"], ["dispatch"]):
+                return _dispatch(db, sid, role, body, batch=tail == ["dispatch"])
+            elif tail == ["review"]:
+                return _review(db, sid, role, body)
+            elif len(tail) == 3 and tail[0] == "tasks" and tail[2] == "actions":
+                return _act(db, sid, tail[1], role, body)
     raise Problem(404, "生产资源不存在")

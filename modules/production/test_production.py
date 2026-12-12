@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import domain
 import server
-from modules import production
+from modules import production, standards
 
 
 def request(db, path="", body=None, role="operator", sid="S1"):
@@ -163,6 +163,7 @@ class ProductionTest(unittest.TestCase):
     @patch.dict(server.REGISTRY, {"production": production})
     def test_station_gate_and_inspection_separation_through_router(self):
         domain.initialize(self.db)
+        standards.initialize(self.db)
         base = "/api/stations/S1/"
         for role in ("operator", "reviewer"):
             with self.assertRaises(domain.Problem) as caught:
