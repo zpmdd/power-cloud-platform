@@ -23,7 +23,21 @@ import {
 } from "./assets";
 import { BindingPanel } from "./binding-panel";
 
-export type Selection = { kind: "device" | "model" | "binding"; id: string };
+export type Selection = { kind: "device" | "binding"; id: string } | { kind: "model"; id: string; row: Model };
+
+function matchesModel(row: Model, detail: Model) {
+  // The list may be filtered to one area. Details include all devices of this model at the station.
+  if (!Array.isArray(row.deviceIds) || !Array.isArray(detail.deviceIds)) return false;
+  const associated = new Set(detail.deviceIds);
+  return (
+    row.model === detail.model &&
+    row.type === detail.type &&
+    row.manufacturer === detail.manufacturer &&
+    detail.deviceCount === associated.size &&
+    row.deviceIds.every((id) => associated.has(id)) &&
+    !detail.maintenanceRecords?.some((entry) => !associated.has(entry.deviceId))
+  );
+}
 
 function SpecificationsView({ parameters, maintenanceRecords }: Specifications) {
   return (
@@ -209,7 +223,7 @@ export function AssetDetails({
   const matched =
     data &&
     ("deviceIds" in data
-      ? isModel && data.model === selection.id
+      ? isModel && data.model === selection.id && matchesModel(selection.row, data)
       : !isModel && data.stationId === station.id && data.id === selection.id);
   return (
     <Dialog

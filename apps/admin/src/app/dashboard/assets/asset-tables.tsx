@@ -1,6 +1,15 @@
 import { useState } from "react";
 
-import { CircleAlert, CircleCheck, LockKeyhole, MapPin, MapPinPlus, RotateCcw } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  LockKeyhole,
+  MapPin,
+  MapPinPlus,
+  RotateCcw,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
@@ -142,19 +151,27 @@ export function DeviceTable({
   );
 }
 
+const modelsPerPage = 4;
+
 export function Models({
   path,
   open,
   showDevices,
 }: {
   path: string;
-  open: (code: string) => void;
+  open: (row: Model) => void;
   showDevices: (code: string) => void;
 }) {
   const { role } = useStation();
   const models = useResource<Model[]>(role, path);
+  const [page, setPage] = useState(1);
   if (!models.data) return <Pending {...models} />;
   if (!models.data.length) return <Empty>该区域没有符合筛选条件的型号</Empty>;
+  const total = models.data.length;
+  const pages = Math.ceil(total / modelsPerPage);
+  const current = Math.min(page, pages);
+  const start = (current - 1) * modelsPerPage;
+  const rows = models.data.slice(start, start + modelsPerPage);
   return (
     <div className="overflow-x-auto">
       <table aria-label="设备型号" className="data-table @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2">
@@ -168,13 +185,15 @@ export function Models({
           </tr>
         </thead>
         <tbody>
-          {models.data.map((model) => (
+          {rows.map((model) => (
             <tr key={model.model}>
               <td>
                 <button
                   type="button"
                   className="font-medium text-(--series-primary) hover:underline"
-                  onClick={() => open(model.model)}
+                  aria-haspopup="dialog"
+                  title="查看型号详情"
+                  onClick={() => open(model)}
                 >
                   {model.model}
                 </button>
@@ -192,6 +211,35 @@ export function Models({
           ))}
         </tbody>
       </table>
+      <nav
+        aria-label="设备型号分页"
+        className="text-muted-foreground sticky left-0 flex flex-wrap items-center gap-2 border-t px-4 py-3 text-xs tabular-nums"
+      >
+        <span className="mr-auto">
+          第 {start + 1}–{start + rows.length} 个，共 {total} 个型号
+        </span>
+        <Button
+          size="icon-sm"
+          variant="outline"
+          aria-label="上一页"
+          disabled={current === 1}
+          onClick={() => setPage(current - 1)}
+        >
+          <ChevronLeft />
+        </Button>
+        <span role="status">
+          第 {current} / {pages} 页
+        </span>
+        <Button
+          size="icon-sm"
+          variant="outline"
+          aria-label="下一页"
+          disabled={current === pages}
+          onClick={() => setPage(current + 1)}
+        >
+          <ChevronRight />
+        </Button>
+      </nav>
     </div>
   );
 }

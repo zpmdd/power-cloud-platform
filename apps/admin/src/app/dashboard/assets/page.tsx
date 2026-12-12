@@ -179,9 +179,9 @@ export default function AssetsPage() {
             </TabsContent>
             <TabsContent value="models">
               <Models
-                key={modelRevision}
+                key={`${modelRevision}:${query}`}
                 path={`${base}/models${query}`}
-                open={(id) => setDialog({ kind: "model", id })}
+                open={(row) => setDialog({ kind: "model", id: row.model, row })}
                 showDevices={(model) => {
                   filter({ ...filters, model });
                   setView("devices");
