@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { History, RefreshCw, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -12,10 +14,20 @@ import {
 } from "@/components/ui/sheet";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { type Answer, type InspectionItem, number, roles, statusNames, type Task, timestamp } from "@/lib/power";
+import {
+  type Answer,
+  type InspectionItem,
+  number,
+  type PhotoRef,
+  roles,
+  statusNames,
+  type Task,
+  timestamp,
+} from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { PhotoGallery } from "../tasks/_components/photo-gallery";
 import { type Inspection, statusColor } from "./inspection";
 
 const actions = { assign: "派单", submit: "提交结果", return: "退回补充", archive: "审核归档" };
@@ -57,9 +69,51 @@ function ItemHistory({ items, answers, open }: { items: InspectionItem[]; answer
   );
 }
 
+function SubmissionPhotos({
+  taskId,
+  photos,
+  round,
+  latest,
+}: {
+  taskId: string;
+  photos?: PhotoRef[];
+  round: number;
+  latest: boolean;
+}) {
+  const [open, setOpen] = useState(latest);
+  if (!photos?.length) {
+    return (
+      <p className="text-muted-foreground mt-2 text-xs">
+        第 {round} 次提交 · {photos ? "未附照片" : "无照片记录"}
+      </p>
+    );
+  }
+  return (
+    <details
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="mt-2 rounded-lg border text-[0.8125rem]"
+    >
+      <summary className="cursor-pointer px-3 py-2 font-medium text-(--series-primary)">
+        第 {round} 次提交 · 巡检照片 {photos.length} 张
+        <span className="text-muted-foreground ml-2 text-xs font-normal">{open ? "收起" : "展开"}</span>
+      </summary>
+      {open && (
+        <div className="space-y-2 border-t p-3">
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            虚构样例 · 选择缩略图可放大，关闭大图后返回本次记录。
+          </p>
+          <PhotoGallery taskId={taskId} photos={photos} />
+        </div>
+      )}
+    </details>
+  );
+}
+
 function Timeline({ task }: { task: Task & Inspection }) {
   const items = task.inspectionItems ?? [];
   const lastSubmission = task.history.findLastIndex((entry) => entry.action === "submit");
+  let round = 0;
   return (
     <div className="space-y-5">
       <div className="bg-muted/60 space-y-2 rounded-lg p-3 text-[0.8125rem]">
@@ -88,6 +142,7 @@ function Timeline({ task }: { task: Task & Inspection }) {
       </h3>
       <ol>
         {task.history.map((entry, index) => {
+          if (entry.action === "submit") round += 1;
           const resubmitted = entry.action === "submit" && task.history[index - 1]?.action === "return";
           const returned = entry.action === "return";
           const sequence = index + 1;
@@ -115,6 +170,14 @@ function Timeline({ task }: { task: Task & Inspection }) {
                 {items.length > 0 && entry.action === "assign" && (
                   <ItemHistory items={items} open={lastSubmission === -1} />
                 )}
+                {entry.action === "submit" && (
+                  <SubmissionPhotos
+                    taskId={task.id}
+                    photos={entry.photos}
+                    round={round}
+                    latest={index === lastSubmission}
+                  />
+                )}
                 {items.length > 0 && entry.action === "submit" && (
                   <ItemHistory items={items} answers={entry.answers ?? []} open={index === lastSubmission} />
                 )}
@@ -124,7 +187,7 @@ function Timeline({ task }: { task: Task & Inspection }) {
         })}
       </ol>
       <p className="text-muted-foreground border-t pt-3 text-xs leading-relaxed">
-        仅展示虚构任务的派单、提交和审核记录。未接入现场照片、巡检轨迹或实际作业起止时间。
+        仅展示虚构任务的派单、提交和审核记录。照片按每次提交分别保留，未接入真实现场照片、巡检轨迹或实际作业起止时间。
       </p>
     </div>
   );
@@ -134,8 +197,12 @@ type Props = { item: Inspection; refresh: () => void };
 
 function HistoryDetail({ item, refresh }: Props) {
   const { role, station } = useStation();
-  const path = stationPath(station.id, `inspections/${encodeURIComponent(item.id)}/history`);
+  const path =
+    item.stationId === station.id
+      ? stationPath(station.id, `inspections/${encodeURIComponent(item.id)}/history`)
+      : null;
   const history = useResource<Task & Inspection>(role, path);
+  if (!path) return <Pending error="任务与当前站点不符，请刷新列表。" reload={refresh} />;
   if (!history.data) return <Pending {...history} />;
   if (history.data.id !== item.id || history.data.stationId !== station.id) {
     return <Pending error="历史记录与当前站点或任务不符，请重新查询。" reload={history.reload} />;
@@ -168,7 +235,7 @@ export function HistorySheet({ item, refresh }: Props) {
       </SheetTrigger>
       <SheetContent
         showCloseButton={false}
-        className="gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-lg"
+        className="gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
       >
         <SheetHeader className="gap-1 border-b pr-12">
           <SheetTitle>历史回溯 · {item.title}</SheetTitle>
