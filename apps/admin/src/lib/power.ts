@@ -38,11 +38,13 @@ export type InspectionItem = {
   example: string;
 };
 export type Answer = { itemId: string; value: string | string[] };
+export type PhotoRef = { id: string; name: string; mime: "image/png" | "image/jpeg"; size: number };
 export type Task = {
   plannedDate?: string;
   planVersion?: number;
   inspectionItems?: InspectionItem[];
   answers?: Answer[];
+  photos?: PhotoRef[];
   id: string;
   stationId: string;
   planId: string;
@@ -50,7 +52,14 @@ export type Task = {
   status: TaskStatus;
   result: string;
   version: number;
-  history: { action: "assign" | TaskAction; role: Role; at: string; note: string; answers?: Answer[] }[];
+  history: {
+    action: "assign" | TaskAction;
+    role: Role;
+    at: string;
+    note: string;
+    answers?: Answer[];
+    photos?: PhotoRef[];
+  }[];
 };
 
 export function allowedActions(role: Role, status: TaskStatus): TaskAction[] {
