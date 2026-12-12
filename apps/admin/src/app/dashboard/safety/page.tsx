@@ -30,7 +30,7 @@ import {
 } from "./_components/safety";
 
 const scopeHints = {
-  operator: "计划与执行检查、登记隐患和提交整改",
+  operator: "安排和执行检查、登记隐患、调整责任人与期限、提交整改",
   reviewer: "复查整改、退回补充和归档检查",
   manager: "跨站查阅 · 只读",
 };
@@ -170,6 +170,7 @@ export default function SafetyPage() {
           key={dialog.kind + dialog.id}
           kind={dialog.kind}
           id={dialog.id}
+          edit={dialog.edit}
           open={setDialog}
         />
       )}

@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Archive, ChevronRight, CornerUpLeft, History, Plus, Send } from "lucide-react";
+import { Archive, ChevronRight, CornerUpLeft, History, PencilLine, Plus, Send } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -19,27 +19,36 @@ import { roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { Failure, Pending } from "../../_components/state";
+import { ReturnReason } from "./record-fields";
 import { Status } from "./records";
+import { RevisionDialog } from "./revision-dialog";
 import {
   type Action,
   actionsFor,
+  assignmentFields,
+  canRevise,
   type DialogProps,
   type DialogState,
   type Hazard,
   isInspection,
+  kindOf,
+  planFields,
   type RecordKey,
+  revisionTitle,
   type SafetyRecord,
+  type Snapshot,
   safetyPath,
   today,
   updateRecord,
 } from "./safety";
 
-type Props = DialogProps & RecordKey & { open: (next: DialogState) => void };
+type Props = DialogProps & RecordKey & { edit?: boolean; open: (next: DialogState) => void };
 
 export function DetailDialog({ kind, id, refresh, ...props }: Props) {
   const { station, role } = useStation();
   const request = useResource<SafetyRecord>(role, safetyPath(station.id, `${kind}/${encodeURIComponent(id)}`));
-  if (!request.data)
+  const row = request.data;
+  if (!row || row.id !== id || row.stationId !== station.id || kindOf(row) !== kind)
     return (
       <Dialog
         open
@@ -52,13 +61,13 @@ export function DetailDialog({ kind, id, refresh, ...props }: Props) {
             <DialogTitle>{kind === "inspections" ? "检查详情" : "隐患详情"}</DialogTitle>
             <DialogDescription>{station.name}</DialogDescription>
           </DialogHeader>
-          <Pending {...request} />
+          <Pending error={row ? "详情与当前站点或记录不符，请重新加载。" : request.error} reload={request.reload} />
         </DialogContent>
       </Dialog>
     );
   return (
     <DetailContent
-      row={request.data}
+      row={row}
       {...props}
       refresh={() => {
         refresh();
@@ -70,14 +79,65 @@ export function DetailDialog({ kind, id, refresh, ...props }: Props) {
 
 const actions = {
   plan: "创建计划",
+  revise: "修改检查计划",
   execute: "执行检查",
   register: "登记隐患",
+  reassign: "调整责任人和期限",
   submit: "提交整改",
   return: "退回整改",
   archive: "归档检查",
 };
 
+const fieldNames = {
+  project: "项目部",
+  unit: "检查单位",
+  inspector: "检查人",
+  plannedDate: "计划日期",
+  content: "检查内容",
+  owner: "责任人",
+  dueDate: "整改期限",
+};
+
+function Changes({ before, after, plan }: { before: Snapshot; after: Snapshot; plan: boolean }) {
+  const fields = plan ? planFields : assignmentFields;
+  return (
+    <table className="w-full table-fixed text-left text-xs leading-relaxed [overflow-wrap:anywhere]">
+      <thead className="text-muted-foreground bg-muted/50">
+        <tr>
+          <th scope="col" className="w-20 px-2 py-1 font-medium">
+            字段
+          </th>
+          <th scope="col" className="px-2 py-1 font-medium">
+            变更前
+          </th>
+          <th scope="col" className="px-2 py-1 font-medium">
+            变更后
+          </th>
+        </tr>
+      </thead>
+      <tbody className="divide-y">
+        {fields.map((key) => (
+          <tr key={key} className="align-top">
+            <th scope="row" className="px-2 py-1 font-medium">
+              {fieldNames[key]}
+            </th>
+            <td className="text-muted-foreground px-2 py-1 whitespace-pre-wrap">{before[key] || "未填"}</td>
+            <td className="px-2 py-1 whitespace-pre-wrap">
+              {before[key] === after[key] ? (
+                after[key] || "未填"
+              ) : (
+                <strong className="font-semibold text-(--series-primary)">{after[key] || "已清空"}</strong>
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 function Timeline({ row }: { row: SafetyRecord }) {
+  const firstSubmission = row.history.findIndex((entry) => entry.action === "submit");
   return (
     <details className="border-t pt-3">
       <summary className="cursor-pointer text-[0.8125rem] font-medium">
@@ -88,8 +148,9 @@ function Timeline({ row }: { row: SafetyRecord }) {
         {row.history.map((entry, index) => {
           let name = actions[entry.action];
           if (entry.action === "archive" && !isInspection(row)) name = "复查销号";
-          if (entry.action === "submit" && row.history[index - 1]?.action === "return") name = "重新提交整改";
-          const version = index + 1;
+          if (entry.action === "submit" && index > firstSubmission) name = "重新提交整改";
+          const version = entry.version ?? index + 1;
+          const revision = entry.action === "revise" || entry.action === "reassign";
           return (
             <li key={version} className="space-y-1 py-2">
               <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -102,8 +163,12 @@ function Timeline({ row }: { row: SafetyRecord }) {
               </div>
               {entry.note && (
                 <p className="text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">
+                  {revision && <span className="text-muted-foreground mr-2">变更原因</span>}
                   {entry.note}
                 </p>
+              )}
+              {revision && entry.before && entry.after && (
+                <Changes plan={entry.action === "revise"} before={entry.before} after={entry.after} />
               )}
             </li>
           );
@@ -118,6 +183,7 @@ function Summary({ row }: { row: SafetyRecord }) {
   const facts = check
     ? [
         ["检查单位", row.unit],
+        ["检查人", row.inspector?.length ? row.inspector : "未填"],
         ["计划日期", row.plannedDate],
         ["实际检查日", row.checkedDate ?? "尚未执行"],
       ]
@@ -127,7 +193,6 @@ function Summary({ row }: { row: SafetyRecord }) {
         ["整改期限", row.dueDate],
         ["隐患位置", row.location],
       ];
-  const last = row.history.at(-1);
   const result = check ? row.result : row.rectification;
   return (
     <div className="min-w-0 space-y-3 text-[0.8125rem] [overflow-wrap:anywhere]">
@@ -152,28 +217,21 @@ function Summary({ row }: { row: SafetyRecord }) {
           <p className="whitespace-pre-wrap">{result}</p>
         </div>
       )}
-      {last?.action === "return" && (
-        <div className="bg-destructive/5 text-destructive space-y-1 rounded-lg p-3">
-          <h3 className="flex items-center gap-2 font-medium">
-            <CornerUpLeft className="size-4" />
-            退回原因
-          </h3>
-          <p className="whitespace-pre-wrap">{last.note}</p>
-        </div>
-      )}
+      {!check && <ReturnReason hazard={row} />}
     </div>
   );
 }
 
-type DetailProps = DialogProps & { row: SafetyRecord; open: Props["open"] };
+type DetailProps = DialogProps & { row: SafetyRecord; open: Props["open"]; edit?: boolean };
 
-function DetailContent({ row, open, saved, refresh, close }: DetailProps) {
+function DetailContent({ row, open, saved, refresh, close, edit = false }: DetailProps) {
   const { station, role } = useStation();
   const check = isInspection(row);
   const { busy, failure, execute } = useOperation();
   const [note, setNote] = useState("");
   const [checkedDate, setCheckedDate] = useState(today);
   const [confirm, setConfirm] = useState(false);
+  const [editing, setEditing] = useState(edit);
   const linked = useResource<Hazard[]>(
     role,
     check && row.status !== "planned"
@@ -186,6 +244,7 @@ function DetailContent({ row, open, saved, refresh, close }: DetailProps) {
   const canArchive = allowed.includes("archive") && (!check || outstanding === 0);
   const executeCheck = allowed.includes("execute");
   const submitFix = allowed.includes("submit");
+  const editable = canRevise(role, row);
   const dateValid = /^[1-9]\d{3}-\d{2}-\d{2}$/.test(checkedDate) && checkedDate <= today();
   const archiveText = check ? "归档检查" : "复查销号";
   const notesLabel = check ? "检查结果" : "整改说明";
@@ -208,6 +267,21 @@ function DetailContent({ row, open, saved, refresh, close }: DetailProps) {
     );
   }
 
+  if (editing && editable) {
+    return (
+      <RevisionDialog
+        row={row}
+        back={() => setEditing(false)}
+        saved={saved}
+        close={close}
+        refresh={() => {
+          open({ type: "detail", kind: kindOf(row), id: row.id });
+          refresh();
+        }}
+      />
+    );
+  }
+
   return (
     <Dialog
       open
@@ -225,7 +299,24 @@ function DetailContent({ row, open, saved, refresh, close }: DetailProps) {
             {station.name} · #{row.id} · V{row.version}
           </DialogDescription>
         </DialogHeader>
+        {editing && !editable && (
+          <p role="status" className="text-muted-foreground text-sm">
+            已加载最新详情，当前状态无法再修改。
+          </p>
+        )}
         <Summary row={row} />
+        {editable && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="justify-self-start"
+            disabled={blocked}
+            onClick={() => setEditing(true)}
+          >
+            <PencilLine />
+            {revisionTitle(row)}
+          </Button>
+        )}
         {check && row.status !== "planned" && (
           <section className="min-w-0 space-y-2 border-t pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2">

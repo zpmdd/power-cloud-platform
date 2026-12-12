@@ -3,18 +3,32 @@ import { type Role, timestamp } from "@/lib/power";
 
 export type Kind = "inspections" | "hazards";
 export type Action = "execute" | "submit" | "return" | "archive";
+export const planFields = ["project", "unit", "inspector", "plannedDate", "content"] as const;
+export const assignmentFields = ["owner", "dueDate"] as const;
+export type Snapshot = Partial<Record<(typeof planFields)[number] | (typeof assignmentFields)[number], string>>;
+type HistoryEntry = {
+  action: "plan" | "register" | "revise" | "reassign" | Action;
+  role: Role;
+  note: string;
+  at: string;
+  version?: number;
+  before?: Snapshot;
+  after?: Snapshot;
+};
+
 type Entry = {
   id: string;
   stationId: string;
   project: string;
   version: number;
   archivedAt: string | null;
-  history: { action: "plan" | "register" | Action; role: Role; note: string; at: string }[];
+  history: HistoryEntry[];
 };
 
 export type Inspection = Entry & {
   status: "planned" | "executed" | "archived";
   unit: string;
+  inspector?: string;
   content: string;
   plannedDate: string;
   checkedDate: string | null;
@@ -47,6 +61,14 @@ export function kindOf(record: SafetyRecord): Kind {
 
 export function labelOf(record: SafetyRecord) {
   return isInspection(record) ? inspectionLabels[record.status] : hazardLabels[record.status];
+}
+
+export function canRevise(role: Role, record: SafetyRecord) {
+  return role === "operator" && ["planned", "registered", "returned"].includes(record.status);
+}
+
+export function revisionTitle(record: SafetyRecord) {
+  return isInspection(record) ? "修改检查计划" : "调整责任人和期限";
 }
 
 export function actionsFor(role: Role, record: SafetyRecord): Action[] {
@@ -121,7 +143,9 @@ export function reportQuery(month: string, week: string, project: string) {
 }
 
 export type RecordKey = { kind: Kind; id: string };
-export type DialogState = { type: "create"; kind: Kind; inspectionId?: string } | ({ type: "detail" } & RecordKey);
+export type DialogState =
+  | { type: "create"; kind: Kind; inspectionId?: string }
+  | ({ type: "detail"; edit?: boolean } & RecordKey);
 
 export type DialogProps = {
   close: () => void;
@@ -132,9 +156,11 @@ export type DialogProps = {
 export function createBody(kind: Kind, form: FormData, inspectionId?: string): Record<string, string> {
   const value = (key: string) => String(form.get(key) ?? "").trim();
   if (kind === "inspections") {
+    const inspector = value("inspector");
     return {
       project: value("project"),
       unit: value("unit"),
+      ...(inspector && { inspector }),
       content: value("content"),
       plannedDate: value("plannedDate"),
     };

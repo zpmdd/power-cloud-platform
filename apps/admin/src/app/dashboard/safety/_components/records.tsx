@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { cn } from "cn";
-import { ChevronRight, Search } from "lucide-react";
+import { ChevronRight, PencilLine, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,6 +12,7 @@ import { useStation } from "../../_components/scope";
 import { Empty } from "../../_components/state";
 import {
   actionsFor,
+  canRevise,
   type DialogState,
   hazardLabels,
   inspectionLabels,
@@ -19,6 +20,7 @@ import {
   type Kind,
   labelOf,
   type Report,
+  revisionTitle,
   type SafetyRecord,
 } from "./safety";
 
@@ -51,7 +53,7 @@ function actionLabel(role: Role, row: SafetyRecord) {
 
 function matches(row: SafetyRecord, keyword: string) {
   const fields = isInspection(row)
-    ? [row.unit, row.content, row.result]
+    ? [row.unit, row.inspector ?? "", row.content, row.result]
     : [row.location, row.description, row.owner, row.rectification];
   return [row.id, row.project || "", ...fields].some((value) => value.toLowerCase().includes(keyword));
 }
@@ -100,7 +102,7 @@ export function Records({
             type="search"
             className="pl-8"
             aria-label={checks ? "搜索检查" : "搜索隐患"}
-            placeholder={checks ? "检查内容、单位或编号" : "位置、隐患内容、责任人或编号"}
+            placeholder={checks ? "检查内容、单位、检查人或编号" : "位置、隐患内容、责任人或编号"}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -148,7 +150,7 @@ export function Records({
             <thead>
               <tr>
                 <th>{checks ? "检查内容" : "隐患内容 / 位置"}</th>
-                <th className="hidden @2xl:table-cell">{checks ? "检查单位" : "责任人"} / 项目部</th>
+                <th className="hidden @2xl:table-cell">{checks ? "检查单位及检查人" : "责任人"} / 项目部</th>
                 <th className="hidden @xl:table-cell">{checks ? "计划 / 检查日期" : "发现 / 整改期限"}</th>
                 <th className="hidden @4xl:table-cell">{checks ? "归档时间" : "销号时间"}</th>
                 <th>状态</th>
@@ -178,7 +180,9 @@ export function Records({
                       </div>
                     </td>
                     <td className="hidden max-w-48 @2xl:table-cell">
-                      <div className="truncate">{inspection ? row.unit : row.owner}</div>
+                      <div className="truncate">
+                        {inspection ? [row.unit, row.inspector].filter(Boolean).join(" · ") : row.owner}
+                      </div>
                       <div className="text-muted-foreground mt-1 truncate text-xs">{row.project || "未填项目部"}</div>
                     </td>
                     <td className="hidden @xl:table-cell">
@@ -194,6 +198,18 @@ export function Records({
                       <Status row={row} />
                     </td>
                     <td className="text-right">
+                      {canRevise(role, row) && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          title={revisionTitle(row)}
+                          aria-label={`${revisionTitle(row)} ${title}`}
+                          onClick={() => open({ type: "detail", kind, id: row.id, edit: true })}
+                        >
+                          <PencilLine />
+                          <span className="hidden @3xl:inline">{inspection ? "修改计划" : "调整责任人和期限"}</span>
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"

@@ -17,6 +17,7 @@ import { useOperation, type useResource } from "@/hooks/use-resource";
 
 import { useStation } from "../../_components/scope";
 import { Failure } from "../../_components/state";
+import { AssignmentFields, PlanFields } from "./record-fields";
 import { createBody, type DialogProps, type Inspection, type Kind, postRecord, today } from "./safety";
 
 type Props = DialogProps & {
@@ -48,7 +49,7 @@ export function CreateDialog({ kind, inspections, inspectionId, project, close, 
     if (!canSave) return;
     const body = createBody(kind, new FormData(event.currentTarget), source);
     if (Object.entries(body).some(([name, value]) => name !== "project" && !value)) {
-      setInvalid("除项目部外，请填写所有字段，不能只输入空格。");
+      setInvalid("请填写所有必填项，不能只输入空格。");
       return;
     }
     setInvalid("");
@@ -70,88 +71,65 @@ export function CreateDialog({ kind, inspections, inspectionId, project, close, 
           <DialogTitle>{checks ? "新建安全生产检查" : "登记隐患"}</DialogTitle>
           <DialogDescription>{station.name} · 仅填写虚构演示信息</DialogDescription>
         </DialogHeader>
-        <form id="safety-create" className="min-w-0 space-y-4" onSubmit={submit}>
+        <form id="safety-create" className="min-w-0 space-y-4" onSubmit={submit} onInput={() => setInvalid("")}>
           <fieldset className="grid min-w-0 gap-4 sm:grid-cols-2" disabled={blocked}>
-            {!checks && (
-              <div className="min-w-0 space-y-2 sm:col-span-2">
-                <Label htmlFor="safety-source">隐患来源</Label>
-                <Select
-                  value={source || "independent"}
-                  disabled={blocked}
-                  onValueChange={(value) => setSource(value === "independent" ? "" : value)}
-                >
-                  <SelectTrigger id="safety-source" className="w-full min-w-0">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent position="popper" className="max-w-(--radix-select-trigger-width)">
-                    <SelectItem value="independent">独立登记</SelectItem>
-                    {options.map((item) => (
-                      <SelectItem key={item.id} value={item.id}>
-                        <span className="truncate">
-                          {item.checkedDate} · #{item.id.slice(0, 8)} · {item.content}
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {!inspections.data && !inspections.error && <p role="status">正在加载可关联的检查…</p>}
-                {inspections.error && (
-                  <div role="alert" className="text-destructive flex flex-wrap items-center gap-2 text-xs">
-                    {inspections.error}
-                    <Button type="button" size="sm" variant="outline" onClick={inspections.reload}>
-                      重试
-                    </Button>
-                  </div>
-                )}
-                {missingLink && inspections.data && (
-                  <Failure
-                    failure={{ conflict: true, message: "关联检查已变化，请刷新后重试。" }}
-                    onRefresh={refresh}
-                  />
-                )}
-                {linked && (
-                  <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
-                    沿用检查的项目部和实际检查日。检查单位为{linked.unit}。
-                  </p>
-                )}
-                {!source && <p className="text-muted-foreground text-xs">可关联已执行且尚未归档的检查。</p>}
-              </div>
-            )}
-            <div className="min-w-0 space-y-2">
-              <Label htmlFor="safety-project">项目部{!linked && "（选填）"}</Label>
-              <Input
-                id="safety-project"
-                name="project"
-                maxLength={1000}
-                readOnly={Boolean(linked)}
-                value={linked ? linked.project || "未填项目部" : projectName}
-                onChange={(event) => setProjectName(event.target.value)}
-              />
-            </div>
             {checks ? (
-              <>
-                <div className="min-w-0 space-y-2">
-                  <Label htmlFor="safety-unit">检查单位</Label>
-                  <Input id="safety-unit" name="unit" required maxLength={1000} />
-                </div>
-                <div className="min-w-0 space-y-2 sm:col-span-2">
-                  <Label htmlFor="safety-plan">计划检查日期</Label>
-                  <Input
-                    id="safety-plan"
-                    name="plannedDate"
-                    type="date"
-                    defaultValue={today()}
-                    min="1000-01-01"
-                    max="9999-12-31"
-                    required
-                  />
-                </div>
-              </>
+              <PlanFields project={project} />
             ) : (
               <>
+                <div className="min-w-0 space-y-2 sm:col-span-2">
+                  <Label htmlFor="safety-source">隐患来源</Label>
+                  <Select
+                    value={source || "independent"}
+                    disabled={blocked}
+                    onValueChange={(value) => setSource(value === "independent" ? "" : value)}
+                  >
+                    <SelectTrigger id="safety-source" className="w-full min-w-0">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-w-(--radix-select-trigger-width)">
+                      <SelectItem value="independent">独立登记</SelectItem>
+                      {options.map((item) => (
+                        <SelectItem key={item.id} value={item.id}>
+                          <span className="truncate">
+                            {item.checkedDate} · #{item.id.slice(0, 8)} · {item.content}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {!inspections.data && !inspections.error && <p role="status">正在加载可关联的检查…</p>}
+                  {inspections.error && (
+                    <div role="alert" className="text-destructive flex flex-wrap items-center gap-2 text-xs">
+                      {inspections.error}
+                      <Button type="button" size="sm" variant="outline" onClick={inspections.reload}>
+                        重试
+                      </Button>
+                    </div>
+                  )}
+                  {missingLink && inspections.data && (
+                    <Failure
+                      failure={{ conflict: true, message: "关联检查已变化，请刷新后重试。" }}
+                      onRefresh={refresh}
+                    />
+                  )}
+                  {linked && (
+                    <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
+                      沿用检查的项目部和实际检查日。检查单位为{linked.unit}。
+                    </p>
+                  )}
+                  {!source && <p className="text-muted-foreground text-xs">可关联已执行且尚未归档的检查。</p>}
+                </div>
                 <div className="min-w-0 space-y-2">
-                  <Label htmlFor="safety-owner">整改责任人</Label>
-                  <Input id="safety-owner" name="owner" required maxLength={1000} />
+                  <Label htmlFor="safety-project">项目部{!linked && "（选填）"}</Label>
+                  <Input
+                    id="safety-project"
+                    name="project"
+                    maxLength={1000}
+                    readOnly={Boolean(linked)}
+                    value={linked ? linked.project || "未填项目部" : projectName}
+                    onChange={(event) => setProjectName(event.target.value)}
+                  />
                 </div>
                 <div className="min-w-0 space-y-2">
                   <Label htmlFor="safety-found">发现日期</Label>
@@ -167,41 +145,17 @@ export function CreateDialog({ kind, inspections, inspectionId, project, close, 
                     onChange={(event) => setFound(event.target.value)}
                   />
                 </div>
-                <div className="min-w-0 space-y-2">
-                  <Label htmlFor="safety-due">整改期限</Label>
-                  <Input
-                    id="safety-due"
-                    name="dueDate"
-                    type="date"
-                    min={foundDate || "1000-01-01"}
-                    max="9999-12-31"
-                    required
-                    value={due}
-                    aria-invalid={badDate}
-                    onChange={(event) => setDue(event.target.value)}
-                  />
-                  {badDate && (
-                    <p role="alert" className="text-destructive text-xs">
-                      整改期限不能早于发现日期。
-                    </p>
-                  )}
-                </div>
+                <AssignmentFields foundDate={foundDate} due={due} changeDue={setDue} />
                 <div className="min-w-0 space-y-2 sm:col-span-2">
                   <Label htmlFor="safety-location">隐患位置</Label>
                   <Input id="safety-location" name="location" required maxLength={1000} />
                 </div>
+                <div className="min-w-0 space-y-2 sm:col-span-2">
+                  <Label htmlFor="safety-content">隐患描述</Label>
+                  <Textarea className="min-h-24" id="safety-content" name="description" required maxLength={1000} />
+                </div>
               </>
             )}
-            <div className="min-w-0 space-y-2 sm:col-span-2">
-              <Label htmlFor="safety-content">{checks ? "检查内容" : "隐患描述"}</Label>
-              <Textarea
-                className="min-h-24"
-                id="safety-content"
-                name={checks ? "content" : "description"}
-                required
-                maxLength={1000}
-              />
-            </div>
           </fieldset>
           {invalid && (
             <p role="alert" className="text-destructive text-sm">
