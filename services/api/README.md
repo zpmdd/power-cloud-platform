@@ -1,0 +1,28 @@
+# 电力云平台本地 API
+
+在仓库根目录用 Python 3.9 或以上运行 `python3 services/api/server.py`。服务只监听 127.0.0.1，默认端口 8100，首次启动创建 SQLite 数据库 `local/demo.sqlite`。可用 `--db` 指定新的演示库，用 `--port` 指定端口。所有示例均为虚构数据。
+
+仅用于本机功能演示。客户端可自行选择 X-Demo-Role，不能据此确认身份或开放网络部署。operator 负责 S1 填报、派单和修订，reviewer 负责 S1 审核，manager 只读 S1 和 S2。省略角色时模拟 operator。允许来自本机 3100、5173 端口的前端请求。
+
+## 模型与规则
+
+- 站点是数据范围的边界。设备、附件、巡检方案及任务均按站点匹配。演示站点、设备、方案由程序生成，月计划、日报、修订记录和任务保存在 SQLite。
+- 业务日按东八区，电量单位为整数 kWh，容量单位为 MW。样例覆盖 2026 年 10 至 12 月。其他月份的空明细代表没有数据。月实绩为该站当月所有日报之和，计划独立保存。修订同时写入原值、新值、原因、版本、角色和时间。
+- 派单按方案创建任务，提交结果后转入待审。审核人可退回并填写原因，填报人重新提交后方可再次审核。归档为终态。每次动作追加历史。写入时在同一事务中检查当前版本与状态。过期版本返回 409。
+
+## 请求
+
+前缀为 `/api`，除站点列表 `GET /stations` 外，下表均相对 `/stations/{stationId}`。写入使用 JSON，成功返回资源或列表，失败返回含 error 的对象。
+
+| 方法 | 路径 | 用途及参数 |
+|---|---|---|
+| GET | /devices、/devices/{id} | 设备清单、详情 |
+| GET | /attachments/{attachmentId} | 下载虚构文本附件 |
+| GET | /energy?month=2026-11、/export?month=2026-11 | 月计划和日报汇总、日报 CSV |
+| PUT | /energy/{YYYY-MM-DD} | kwh、version、reason，返回修订后的整月数据 |
+| GET | /energy/{YYYY-MM-DD}/history | 按版本递增的修订历史 |
+| GET | /plans、/tasks | 巡检方案、含历史的任务列表 |
+| POST | /tasks | planId |
+| POST | /tasks/{id}/actions | action 为 submit、return 或 archive，提供 version 和 note，归档时 note 可省略 |
+
+运行 `python3 -m unittest discover -s services/api -v` 验证并发修订。

@@ -1,0 +1,143 @@
+"""电力云平台 · 本机虚构样例。"""
+import calendar
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+STATIONS = [
+    dict(id="S1", name="晴川光伏一站（虚构）", capacityMW=48),
+    dict(id="S2", name="云岭光伏二站（虚构）", capacityMW=36),
+]
+SCOPES = {"operator": {"S1"}, "reviewer": {"S1"}, "manager": {"S1", "S2"}}
+TRANSITIONS = {
+    "submit": ("operator", {"assigned", "returned"}, "submitted"),
+    "return": ("reviewer", {"submitted"}, "returned"),
+    "archive": ("reviewer", {"submitted"}, "archived"),
+}
+
+
+class Problem(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def check(ok, status=400, message="参数无效"):
+    if not ok:
+        raise Problem(status, message)
+
+
+def now():
+    return datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds")
+
+
+def initialize(db):
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS plans(
+            station TEXT, month TEXT, kwh INTEGER, PRIMARY KEY(station, month));
+        CREATE TABLE IF NOT EXISTS daily(
+            station TEXT, day TEXT, kwh INTEGER, version INTEGER,
+            PRIMARY KEY(station, day));
+        CREATE TABLE IF NOT EXISTS revisions(
+            station TEXT, day TEXT, beforeKwh INTEGER, kwh INTEGER,
+            version INTEGER, reason TEXT, role TEXT, at TEXT,
+            PRIMARY KEY(station, day, version));
+        CREATE TABLE IF NOT EXISTS tasks(
+            station TEXT, id TEXT PRIMARY KEY, data TEXT);
+    """)
+    for site in STATIONS:
+        sid, mw = site["id"], site["capacityMW"]
+        for m in (10, 11, 12):
+            month = f"2026-{m}"
+            count = calendar.monthrange(2026, m)[1]
+            db.execute("INSERT OR IGNORE INTO plans VALUES(?,?,?)",
+                       (sid, month, mw * 3900 * count))
+            for d in range(1, count + 1):
+                value = mw * (2450 + (d * 997 + m * 151) % 2800)
+                db.execute("INSERT OR IGNORE INTO daily VALUES(?,?,?,1)",
+                           (sid, f"{month}-{d:02}", value))
+
+
+def devices(sid):
+    types = ["逆变器"] * 4 + ["箱变", "主变", "气象站", "SVG"]
+    for i, kind in enumerate(types, 1):
+        yield dict(id=f"{sid}-D{i}", stationId=sid, type=kind,
+                   name=f"{kind} {i:02}", model=f"DEMO-{i:02}",
+                   status="warning" if i == (3 if sid == "S1" else 5) else "normal",
+                   attachmentId=f"{sid}-F{i}")
+
+
+def monthly(db, sid, month):
+    check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", month))
+    plan = db.execute("SELECT kwh FROM plans WHERE station=? AND month=?",
+                      (sid, month)).fetchone()
+    days = [dict(r) for r in db.execute(
+        "SELECT day AS date,kwh,version FROM daily WHERE station=? AND day LIKE ? ORDER BY day",
+        (sid, month + "-%"))]
+    return dict(stationId=sid, month=month, planKwh=plan[0] if plan else 0,
+                actualKwh=sum(d["kwh"] for d in days), days=days)
+
+
+def note(body, field="note", required=True):
+    value = body.get(field, "")
+    check(isinstance(value, str) and len(value) <= 1000)
+    check(not required or value.strip(), 400, "请填写说明")
+    return value.strip()
+
+
+def verify_version(body, current):
+    check(type(body.get("version")) is int)
+    check(body["version"] == current, 409, "记录已变更，请刷新")
+
+
+def revise(db, sid, day, role, body):
+    check(role == "operator", 403, "无修订权限")
+    value = body.get("kwh")
+    check(type(value) is int and 0 <= value <= 10**9)
+    reason = note(body, "reason")
+    row = db.execute("SELECT kwh,version FROM daily WHERE station=? AND day=?",
+                     (sid, day)).fetchone()
+    check(row, 404, "日报不存在")
+    verify_version(body, row["version"])
+    db.execute("INSERT INTO revisions VALUES(?,?,?,?,?,?,?,?)",
+               (sid, day, row["kwh"], value, row["version"] + 1, reason, role, now()))
+    db.execute("UPDATE daily SET kwh=?,version=version+1 WHERE station=? AND day=?",
+               (value, sid, day))
+    return monthly(db, sid, day[:7])
+
+
+def plans(sid):
+    return [dict(id=sid + "-P1", name="逆变器日常巡检"),
+            dict(id=sid + "-P2", name="箱变外观巡检")]
+
+
+def change_task(db, sid, tid, role, body):
+    if tid is None:
+        check(role == "operator", 403, "无派单权限")
+        plan = next((p for p in plans(sid) if p["id"] == body.get("planId")), None)
+        check(plan, 400, "方案无效")
+        action, remark = "assign", plan["name"]
+        task = dict(id=uuid4().hex, stationId=sid, planId=plan["id"],
+                    title=plan["name"], status="assigned", result="", version=0, history=[])
+    else:
+        action = body.get("action")
+        check(isinstance(action, str) and action in TRANSITIONS)
+        actor, allowed, dest = TRANSITIONS[action]
+        check(role == actor, 403, "无操作权限")
+        row = db.execute("SELECT data FROM tasks WHERE station=? AND id=?", (sid, tid)).fetchone()
+        check(row, 404, "任务不存在")
+        task = json.loads(row[0])
+        verify_version(body, task["version"])
+        check(task["status"] in allowed, 409, "当前状态不允许此操作")
+        remark = note(body, required=action != "archive")
+        if action == "submit":
+            task["result"] = remark
+        task["status"] = dest
+    task["version"] += 1
+    task["history"].append(dict(action=action, note=remark, role=role, at=now()))
+    if tid is None:
+        db.execute("INSERT INTO tasks VALUES(?,?,?)", (sid, task["id"], json.dumps(task)))
+    else:
+        db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?", (json.dumps(task), sid, tid))
+    return task
