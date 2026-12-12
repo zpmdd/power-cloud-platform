@@ -69,11 +69,20 @@ export type Directory = {
 };
 export type EditorProps = { data: Directory; save: (data: Directory) => void; refresh: () => void; readOnly?: boolean };
 
+// 在完整目录内判重，避免筛选、停用或改选主部门后，剩下的同名选项突然失去编号。
+export function choiceName(list: Named[], item: Named) {
+  const visible = (value: string) => value.normalize("NFC").trim().replace(/ +/g, " ");
+  const label = visible(item.name);
+  return list.some((other) => other.id !== item.id && visible(other.name) === label)
+    ? `${item.name}（${item.id}）`
+    : item.name;
+}
+
 export function names(list: Named[], ids: string[]) {
   return (
     list
       .filter((item) => ids.includes(item.id))
-      .map((item) => item.name)
+      .map((item) => choiceName(list, item))
       .join("、") || "—"
   );
 }

@@ -13,6 +13,7 @@ import { Branch, Filter, SearchBox, State } from "./filters";
 import {
   actionNames,
   ancestry,
+  choiceName,
   type Department,
   type Directory,
   type EditorProps,
@@ -149,9 +150,7 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
           <tbody>
             {rows.map((item) => {
               const branch = !filtering && branches.has(item.id);
-              const label = data.departments.some((d) => d.id !== item.id && d.name === item.name)
-                ? namedId(data.departments, item.id)
-                : item.name;
+              const label = choiceName(data.departments, item);
               return (
                 <tr key={item.id} className={item.id === savedId ? "bg-muted/50" : undefined}>
                   <td>

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
 import { SearchBox } from "./filters";
-import { ancestry, type Department, type Directory, toggle } from "./organization";
+import { ancestry, choiceName, type Directory, toggle } from "./organization";
 
 export function StationTrial({ data }: { data: Directory }) {
   const { station } = useStation();
@@ -50,12 +50,12 @@ export function StationTrial({ data }: { data: Directory }) {
           ))}
         </fieldset>
       </section>
-      <StationChoices key={department?.id} department={department} />
+      <StationChoices key={department?.id} label={department && choiceName(data.departments, department)} />
     </div>
   );
 }
 
-function StationChoices({ department }: { department?: Department }) {
+function StationChoices({ label }: { label?: string }) {
   const { station, stations } = useStation();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
@@ -74,12 +74,12 @@ function StationChoices({ department }: { department?: Department }) {
           <SearchBox label="搜索电站名称或编号" value={query} change={setQuery} />
         </div>
         <p className="text-muted-foreground text-xs leading-5">
-          {department ? `正在为本站的${department.name}试选电站。` : "请先选择本站部门，再勾选电站。"}
+          {label ? `正在为本站的${label}试选电站。` : "请先选择本站部门，再勾选电站。"}
           试选仅供核对，不写入草案，不关联其他站的同名部门。离开试选页后清空。
         </p>
       </div>
       {matches.length ? (
-        <fieldset disabled={!department} className="max-h-64 min-w-0 space-y-1 overflow-y-auto p-2">
+        <fieldset disabled={!label} className="max-h-64 min-w-0 space-y-1 overflow-y-auto p-2">
           <legend className="sr-only">试选当前登录可见的电站</legend>
           {matches.map((site) => (
             <label
@@ -111,7 +111,7 @@ function StationChoices({ department }: { department?: Department }) {
       <div className="space-y-2 border-t p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-medium" aria-live="polite">
-            拟定范围 · 只读核对{department && ` · ${department.name}（${chosen.length} 站）`}
+            拟定范围 · 只读核对{label && ` · ${label}（${chosen.length} 站）`}
           </h3>
           <Button variant="ghost" size="sm" disabled={!chosen.length} onClick={() => setSelected([])}>
             清空试选

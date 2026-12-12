@@ -14,6 +14,7 @@ import {
   actionNames,
   ancestry,
   changes,
+  choiceName,
   type Directory,
   type EditorProps,
   type Impact,
@@ -90,7 +91,7 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
         const inherited = sources.length > 0 ? ` · 继承自${names(data.departments, sources)}` : "";
         return {
           id: item.id,
-          name: item.name,
+          name: choiceName(data.departments, item),
           description: item.enabled ? item.kind + inherited : "停用",
           disabled: !item.enabled,
           depth: ancestry(data.departments, item).length,

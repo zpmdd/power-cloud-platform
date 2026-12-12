@@ -21,6 +21,7 @@ import {
   actionNames,
   ancestry,
   changes,
+  choiceName,
   type EditorProps,
   members,
   names,
@@ -54,7 +55,7 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
   const tree = data.departments.map((item) => ({
     item,
     parents: ancestry(data.departments, item),
-    match: Boolean(term) && item.name.toLowerCase().includes(term),
+    match: Boolean(term) && [item.name, item.id].some((value) => value.toLowerCase().includes(term)),
   }));
   const matches = tree.filter((node) => node.match);
   const ancestors = new Set(matches.flatMap((node) => node.parents));
@@ -91,7 +92,7 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
           )}
         </div>
         <div className="space-y-2 border-b p-3">
-          <SearchBox value={departmentQuery} change={setDepartmentQuery} label="搜索部门名称" />
+          <SearchBox value={departmentQuery} change={setDepartmentQuery} label="搜索部门名称或编号" />
           {term && (
             <p role="status" className="text-muted-foreground text-xs leading-5">
               {matches.length ? `匹配 ${matches.length} 个部门，点选查看成员` : "未找到匹配的部门，请调整搜索词"}
@@ -117,7 +118,7 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
               <div key={item.id} style={{ paddingLeft: parents.length * 14 }} className="flex items-center">
                 {branch ? (
                   <Branch
-                    name={item.name}
+                    name={choiceName(data.departments, item)}
                     open={!collapsed.includes(item.id)}
                     toggle={() => setCollapsed(toggle(collapsed, item.id))}
                   />
@@ -128,11 +129,13 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
                 )}
                 <Button
                   variant={department === item.id ? "secondary" : "ghost"}
-                  className="min-w-0 flex-1 justify-between px-2"
+                  className="h-auto min-h-9 min-w-0 flex-1 justify-between px-2 text-left [overflow-wrap:anywhere] whitespace-normal"
                   aria-pressed={department === item.id}
                   onClick={() => select(item.id)}
                 >
-                  <span className={term && !match ? "text-muted-foreground" : undefined}>{item.name}</span>
+                  <span className={term && !match ? "text-muted-foreground" : undefined}>
+                    {choiceName(data.departments, item)}
+                  </span>
                   <span className="text-muted-foreground text-xs tabular-nums">
                     {item.enabled ? members(data, item.id).length : "停用"}
                   </span>
@@ -345,7 +348,7 @@ function ProfileDialog(props: ProfileProps) {
                 <SelectContent position="popper">
                   {data.departments.map((item) => (
                     <SelectItem key={item.id} value={item.id} disabled={!item.enabled}>
-                      {item.name}
+                      {choiceName(data.departments, item)}
                       {!item.enabled && "（停用）"}
                     </SelectItem>
                   ))}
@@ -365,7 +368,7 @@ function ProfileDialog(props: ProfileProps) {
                     checked={otherDepartmentIds.includes(item.id)}
                     onChange={() => setOthers(toggle(otherDepartmentIds, item.id))}
                   />
-                  {item.name}
+                  {choiceName(data.departments, item)}
                 </label>
               ))}
           </fieldset>
