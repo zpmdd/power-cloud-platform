@@ -25,8 +25,12 @@ python3 -B scripts/verify/verify.py
 - **服务端**按顺序在 `services/api`、`modules`、`tests/api`、`scripts/dev` 执行 `unittest discover`，包含本机账号、业务模块、HTTP 联调和开发启动器测试。`--server-only` 是 `--backend-only` 的别名。
 - **验证器自测**在完整验证和 `--backend-only` 中作为第五组 Python 测试运行。测试和被测脚本均来自指定提交的 `scripts/verify` 快照。自测替换了快照准备和命令执行，不会递归启动验证。没有 `test_verify.py` 的旧提交保留原四组测试。`--frontend-only` 不运行自测。
 - **管理后台**执行 `biome check src tests`、`tsc --noEmit --incremental false`、`npm run test:api`、`npm test` 和 `npm run build`。提交中包含 `scripts/check-licenses.mjs` 时，加上 `--media` 只读核对依赖声明和构建字体。
-- **PAD**执行 `npm test` 和 `npm run build`，包括临时 API 联调和类型检查。
+- **PAD**执行 `npm test` 和 `npm run build`，包括临时 API 联调和类型检查。构建后逐字节比较 `dist/THIRD-PARTY-NOTICES.txt` 与 `public/THIRD-PARTY-NOTICES.txt`。
 - **大屏**执行 `npm test`、`scripts/check-api.mjs` 和 `npm run build`。`screen.py` 只在该检查的 Node 进程内将原本发往大屏开发代理的 API 请求送到独立的随机端口。它覆盖大屏客户端与实际 API 的数据核对，Vite 代理和浏览器渲染仍需另验。
+
+大屏构建后，验证器按 `package-lock.json` 核对实装包名和版本，再按 Vite 插件的拼接顺序逐字节核对 `dist/licenses.txt`。六段原文依次为 Three.js 许可、Apache ECharts 的 NOTICE 和许可、ZRender 许可、tslib 许可及 Barlow Semi Condensed 字体许可。标题、分隔符和原文换行均参与比较。
+
+旧提交未定义第三方声明时，不安排对应核对。验证器在安装依赖前检查 PAD 静态声明，以及各应用的说明、页面、包清单和 Vite 配置中的文件名或大屏插件名。已定义声明时，缺档、空文件或格式不符均会报错。分发目录或拼接规则改变时，请同步复核检查规则。
 
 前端联调也使用快照内的 Python 服务。测试只使用虚构数据和临时数据库，不需要真实账号。请只运行可信的本地提交，验证过程会执行该版本的代码和依赖安装脚本。
 
@@ -42,7 +46,7 @@ python3 -B scripts/verify/verify.py
 
 - 各个 Python 测试目录独立运行。某个目录失败后，其他目录及已选的前端验证继续执行。
 - 前端运行环境检查包括 Node.js 版本和 npm 缓存位置。此项失败会跳过三端命令。单个应用安装依赖失败只跳过该应用后续检查、测试和构建。
-- 安装成功后，静态检查、联调、自动化测试和构建分别执行。后台的依赖声明与字体核对需要构建产物，构建失败时跳过。
+- 安装成功后，静态检查、联调、自动化测试和构建分别执行。某个应用构建失败时，跳过该应用的声明或字体核对。
 - 无法准备快照或收到中断信号时仍立即停止。任何步骤失败都不会返回成功。
 
 | 退出码 | 含义 |

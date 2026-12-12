@@ -11,7 +11,7 @@ import verify
 
 
 class VerifyTest(unittest.TestCase):
-    def cli(self, *args, failures=None, node="v22.12.0", licenses=True, self_tests=False):
+    def cli(self, *args, failures=None, node="v22.12.0", licenses=True, self_tests=False, notices=False):
         self.started = []
         output = io.StringIO()
 
@@ -26,6 +26,11 @@ class VerifyTest(unittest.TestCase):
                 script = source / "apps/admin/scripts/check-licenses.mjs"
                 script.parent.mkdir(parents=True)
                 script.touch()
+            if notices:
+                for app, name in (("pad", "THIRD-PARTY-NOTICES.txt"), ("screen", "licenses.txt")):
+                    folder = source / "apps" / app
+                    folder.mkdir(parents=True)
+                    (folder / "README.md").write_text(name, encoding="utf-8")
             return source, "a" * 40
 
         def run(label, command, cwd, env, verbose, **kwargs):
@@ -90,6 +95,17 @@ class VerifyTest(unittest.TestCase):
         self.assertIn("失败 1 项\n  - 前端运行环境", self.output)
         self.assertIn("跳过 14 项", self.output)
 
+    def test_notices_require_the_corresponding_build(self):
+        failures = {"pad 生产构建": RuntimeError(), "screen 第三方许可": RuntimeError()}
+        self.assertEqual(self.cli("--frontend-only", "--keep-going", notices=True, failures=failures), 1)
+        self.assertNotIn("pad 第三方许可", self.started)
+        self.assertIn("pad 第三方许可（pad 生产构建未通过）", self.output)
+        self.assertEqual(self.started[-2:], ["screen 生产构建", "screen 第三方许可"])
+        self.assertIn("失败 2 项", self.output)
+        self.assertEqual(self.cli("--frontend-only", notices=True,
+                                  failures={"pad 第三方许可": RuntimeError()}), 1)
+        self.assertEqual(self.started[-2:], ["pad 生产构建", "pad 第三方许可"])
+
     def test_success_only_reports_selected_steps(self):
         self.assertEqual(self.cli("--server-only", "--keep-going"), 0)
         self.assertEqual(self.started, list(verify.SUITES))
@@ -98,6 +114,7 @@ class VerifyTest(unittest.TestCase):
         self.assertIn("跳过 0 项", self.output)
         self.assertEqual(self.cli("--frontend-only", "--keep-going", licenses=False), 0)
         self.assertNotIn("依赖声明与构建字体", self.output)
+        self.assertNotIn("第三方许可", self.output)
         self.assertIn("跳过 0 项", self.output)
 
     def test_interrupt_is_not_a_step_failure(self):

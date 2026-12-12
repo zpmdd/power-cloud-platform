@@ -174,6 +174,22 @@ def install_environment(source, env):
     return dict(env, npm_config_cache=str(cache), npm_config_logs_dir=env["TMPDIR"])
 
 
+def declares_notices(app, cwd):
+    # 从源码判断旧提交是否定义了声明，不能用产物是否存在决定要不要检查。
+    if app == "pad":
+        if (cwd / "public/THIRD-PARTY-NOTICES.txt").is_file():
+            return True
+        markers = (b"THIRD-PARTY-NOTICES.txt",)
+    else:
+        markers = (b"licenses.txt", b"runtime-notices")
+    for path in (cwd / "README.md", cwd / "index.html", cwd / "package.json", *cwd.glob("vite.config.*")):
+        if path.is_file():
+            content = path.read_bytes()
+            if any(marker in content for marker in markers):
+                return True
+    return False
+
+
 def frontend(source, env, checks):
     if checks.args.offline:
         env = dict(env, npm_config_offline="true")
@@ -182,6 +198,7 @@ def frontend(source, env, checks):
     install = ["npm", "ci", "--offline" if checks.args.offline else "--prefer-offline", "--no-audit", "--no-fund"]
     for app in APPS:
         cwd = source / "apps" / app
+        check_notices = app in ("pad", "screen") and declares_notices(app, cwd)
         dependencies = f"{app} 安装锁定依赖"
         checks.command(dependencies, install, cwd, install_env, requires=setup)
 
@@ -199,6 +216,9 @@ def frontend(source, env, checks):
         if app == "admin" and (cwd / "scripts/check-licenses.mjs").is_file():
             check("依赖声明与构建字体", ["node", "scripts/check-licenses.mjs", "--media"],
                   requires="admin 生产构建")
+        if check_notices:
+            check("第三方许可", [sys.executable, "-B", str(HERE / "notices.py"), app],
+                  requires=f"{app} 生产构建")
 
 
 def interrupted(signum, frame):
