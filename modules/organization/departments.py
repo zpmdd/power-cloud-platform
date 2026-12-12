@@ -1,0 +1,127 @@
+"""按站点保存虚构部门树。稳定编号绑定档案和方案，编码只用来展示和查重。"""
+import json
+from collections import defaultdict
+
+from domain import Problem, check
+
+from . import catalog
+from .preview import memberships
+
+
+def initialize(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS organization_departments(
+            station TEXT PRIMARY KEY, version INTEGER NOT NULL, tree TEXT NOT NULL
+        )
+    """)
+    # 首次确认部门后，旧服务仍会按原六个部门更新档案。只允许同步推进目录版本的组织写入。
+    db.execute("""
+        CREATE TRIGGER IF NOT EXISTS organization_department_version
+        BEFORE UPDATE ON organization_state
+        WHEN EXISTS (SELECT 1 FROM organization_departments
+                     WHERE station=OLD.station AND version<>NEW.version)
+        BEGIN SELECT RAISE(ABORT, '请用支持部门维护的服务保存组织目录'); END
+    """)
+
+
+def read(db, sid, version):
+    row = db.execute("SELECT version,tree FROM organization_departments WHERE station=?", (sid,)).fetchone()
+    if not row:
+        check(not db.execute("SELECT 1 FROM organization_history WHERE station=? AND kind='department'",
+                             (sid,)).fetchone(), 409, "部门目录缺失，请核实原有记录")
+        return catalog.departments(sid)
+    check(row[0] == version, 409, "部门目录版本不符，请核实原有记录")
+    try:
+        items = json.loads(row[1])
+        check(isinstance(items, list) and items, 409, "部门目录为空，请核实原有记录")
+        check(all(type(d["enabled"]) is bool and all(isinstance(d[k], str) and d[k].strip()
+                  for k in ("name", "code", "kind")) for d in items),
+              409, "部门资料不完整，请核实原有记录")
+        return _ordered(items, sid, 409)
+    except (TypeError, ValueError, KeyError):
+        raise Problem(409, "部门目录不完整，请核实原有记录") from None
+
+
+def stage(db, data, edited):
+    """由组织写事务调用。只有部门确认才落整树，其他调整只同步已有目录的版本。"""
+    sid, version = data["stationId"], data["version"]
+    if edited:
+        changed = db.execute("""
+            INSERT INTO organization_departments(station,version,tree) VALUES(?,?,?)
+            ON CONFLICT(station) DO UPDATE SET version=excluded.version,tree=excluded.tree
+            WHERE organization_departments.version=?
+        """, (sid, version + 1, json.dumps(data["departments"]), version)).rowcount
+        check(changed == 1, 409, "部门目录已变更，请刷新")
+    else:
+        db.execute("UPDATE organization_departments SET version=version+1 WHERE station=? AND version=?",
+                   (sid, version))
+
+
+def _ordered(items, sid, status):
+    # 同级保留原有顺序。沿唯一根迭代遍历，不能到达的节点属于断链或循环。
+    children = defaultdict(list)
+    ids = set()
+    for item in items:
+        key = item["id"]
+        check(isinstance(key, str) and key.startswith(sid + "-") and key not in ids,
+              status, "部门编号无效或重复")
+        ids.add(key)
+        children[item["parentId"]].append(item)
+    stack = children[None]
+    check(len(stack) == 1 and stack[0]["id"] == sid + "-HQ", status, "必须保留唯一的根部门")
+    result = []
+    while stack:
+        item = stack.pop()
+        result.append(item)
+        stack.extend(reversed(children[item["id"]]))
+    check(len(result) == len(items), status, "上级不能是自身或下级部门，请核对部门层级")
+    return result
+
+
+def _check_disable(data, key):
+    check(all(d["parentId"] != key for d in data["departments"]), 400, "有下级部门，不能停用")
+    check(all(key not in memberships(person) for person in data["users"]),
+          400, "仍有主部门或兼职档案引用，不能停用")
+    check(key != data["ownerDepartmentId"], 400, "本站管理部门不能停用")
+    check(all(key not in role["departmentIds"] for role in data["roles"]), 400, "角色范围仍在引用，不能停用")
+    check(key not in data["baseline"]["departmentIds"], 400, "样例基准仍在引用，不能停用")
+    check(not data["draft"] or key not in data["draft"]["departmentIds"], 400, "已存草案仍在引用，不能停用")
+
+
+def propose(db, data, before, body):
+    check(set(body) == {"version", "name", "code", "kind", "parentId", "enabled"},
+          400, "请完整提供版本、部门名称、类别编码、类型、上级和启用状态")
+    sid, items = data["stationId"], data["departments"]
+    if before is None:
+        key = f"{sid}-DV{data['version'] + 1}"
+        check(all(d["id"] != key for d in items), 409, "预计部门编号已存在，请刷新并核实")
+    else:
+        check(before["parentId"] is not None, 400, "根部门只读")
+        key = before["id"]
+    name = catalog.name(body["name"])
+    code = catalog.code(body["code"], "类别编码")
+    check(body["kind"] in ("项目部", "部门", "班组"), 400, "请选择部门类型")
+    check(type(body["enabled"]) is bool, 400, "部门启用状态须为布尔值")
+    parent = body["parentId"]
+    check(isinstance(parent, str) and parent.strip(), 400, "请选择上级部门")
+    check(parent != key, 400, "不能选择自身作为上级部门")
+    target = next((d for d in items if d["id"] == parent), None)
+    check(target, 404, "本站无该上级部门")
+    check(target["enabled"], 400, "上级部门已停用")
+    for item in items:
+        if item["id"] == key:
+            continue
+        check(item["code"].upper() != code, 400, "类别编码已占用")
+        check(item["parentId"] != parent or item["name"].strip() != name, 400, "同一上级下已有同名部门")
+    # 旧样例的同码仅原节点可沿用。新占用在外层写事务中再次核实，未编辑站点仍用原目录。
+    if before is None or code != before["code"].upper():
+        for station, version in db.execute("SELECT station,version FROM organization_state WHERE station<>?", (sid,)):
+            check(all(d["code"].upper() != code for d in read(db, station, version)), 400, "类别编码已占用")
+    if not body["enabled"]:
+        _check_disable(data, key)
+    after = dict(id=key, parentId=parent, name=name, code=code, kind=body["kind"], enabled=body["enabled"])
+    if before is not None and before["parentId"] == parent:
+        nodes = [after if item["id"] == key else item for item in items]
+    else:
+        nodes = [item for item in items if item["id"] != key] + [after]
+    return after, _ordered(nodes, sid, 400)

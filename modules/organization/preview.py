@@ -1,14 +1,21 @@
 """只比较本站虚构档案的样例基准和拟定方案，不参与请求鉴权。"""
 
 
-def lineage(departments):
-    # 目录按父先子后给出。停用节点与其子树不产生授权。
+def lineage(departments, *, include_disabled=False):
+    # 成员查询看原始层级。试算跳过停用节点，但保留历史目录中仍启用的下级。
     paths = {None: []}
+    disabled = []
     for item in departments:
         prefix = paths[item["parentId"]]
-        paths[item["id"]] = prefix + [item["id"]] if item["enabled"] and prefix is not None else None
+        if item["enabled"] or include_disabled:
+            paths[item["id"]] = prefix + [item["id"]]
+        else:
+            paths[item["id"]] = prefix
+            disabled.append(item["id"])
     del paths[None]
-    return {key: value or [] for key, value in paths.items()}
+    for key in disabled:
+        paths[key] = []
+    return paths
 
 
 def memberships(person):
@@ -89,6 +96,16 @@ def profile_preview(data, original, updated):
     if original is None:
         result["created"] = True
     return result
+
+
+def department_preview(data, original, updated, proposed):
+    # 固定同一已存方案，仅改变部门树。动作未变时也保留来源、命中角色或原因的变化。
+    plan = data["draft"] or data["baseline"]
+    before = evaluate(data, plan, lineage(data["departments"]))[1]
+    after = evaluate(data, plan, lineage(proposed))[1]
+    users = [impact(uid, before[uid], access, plan) for uid, access in after.items() if before[uid] != access]
+    return dict(stationId=data["stationId"], version=data["version"], applied=False,
+                created=original is None, departmentId=updated["id"], before=original, after=updated, users=users)
 
 
 def preview(data, plan):

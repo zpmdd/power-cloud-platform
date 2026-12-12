@@ -1,6 +1,8 @@
 """站点内的虚构目录调整。历史保留当时的显示名称，不依赖日后改名。"""
 import json
 
+from .preview import memberships
+
 
 def initialize(db):
     db.execute("""
@@ -55,19 +57,48 @@ def apply_settings(db, sid, roles):
             role.update(name=row["name"], code=row["code"], assignable=bool(row["assignable"]))
 
 
+def _labels(data, kind, before, after, impact):
+    ids = set()
+    for item in (before or {}, after):
+        for field in ("roleIds", "userIds", "departmentIds", "otherDepartmentIds"):
+            ids.update(item.get(field, []))
+        for field in ("primaryDepartmentId", "parentId"):
+            if item.get(field):
+                ids.add(item[field])
+    if kind == "department":
+        # 冻结迁移的子树、原上级和新上级。以后改名不影响本次来源与成员的显示。
+        subtree = {after["id"]}
+        for dept in data["departments"]:
+            if dept["parentId"] in subtree:
+                subtree.add(dept["id"])
+        ids.update(subtree)
+        affected = {row["userId"] for row in impact["users"]}
+        ids.update(affected)
+        for user in data["users"]:
+            if user["id"] in affected:
+                ids.update(memberships(user))
+    if kind in ("user", "department"):
+        rows = (impact,) if kind == "user" else impact["users"]
+        for row in rows:
+            for access in (row["before"], row["after"]):
+                ids.update(access["sourceIds"])
+                ids.update(access["roleIds"])
+    return {item["id"]: item["name"] for group in ("departments", "roles", "users")
+            for item in data[group] if item["id"] in ids}
+
+
 def record(db, data, at, kind, before, after, impact=None):
     sid = data["stationId"]
     if kind == "role":
         db.execute("""INSERT OR REPLACE INTO organization_role_settings
                       (station,id,name,code,assignable) VALUES(?,?,?,?,?)""",
                    (sid, after["id"], after["name"], after["code"], after["assignable"]))
-    labels = {}
-    for field, group in (("roleIds", "roles"), ("userIds", "users"), ("departmentIds", "departments")):
-        ids = set((before or {}).get(field, [])) | set(after.get(field, []))
-        labels.update({item["id"]: item["name"] for item in data[group] if item["id"] in ids})
+    labels = _labels(data, kind, before, after, impact)
     detail = dict(before=before, after=after, labels=labels, impact=impact)
     if kind == "user" and before is None:
         detail["created"] = True
+    if kind == "department":
+        detail["created"] = before is None
     if kind == "draft":
         # 保存时冻结每份档案的预计动作。后续调岗、改名或目录扩充不得重算这份历史。
         names = {user["id"]: user["name"] for user in data["users"]}
@@ -81,9 +112,13 @@ def record(db, data, at, kind, before, after, impact=None):
                (sid, data["version"], kind, after.get("id"), at, json.dumps(detail)))
 
 
-def read(db, sid, subject=None):
+def read(db, sid, subject=None, *, include_departments=False):
     sql = "SELECT * FROM organization_history WHERE station=?"
     args = [sid]
+    if not include_departments:
+        sql += " AND kind IN ('user','role','draft')"
+    elif subject:
+        sql += " AND kind='department'"
     if subject:
         sql += " AND subject=?"
         args.append(subject)

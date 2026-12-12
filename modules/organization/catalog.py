@@ -1,4 +1,8 @@
 """虚构站内组织与岗位目录。编号用于关联业务档案，不是登录身份。"""
+import re
+
+from domain import check
+
 
 # 只描述已获授权站点内的设备登记与生产任务。业务接口独立校验角色、状态和版本。
 _DEVICE_VIEW = "device.list device.read device.export"
@@ -6,6 +10,18 @@ _DEVICE_EDIT = "device.update device.import"
 _PRODUCTION_VIEW = "production.read"
 _PRODUCTION_RUN = "production.assign production.request production.reschedule production.execute"
 _PRODUCTION_REVIEW = "production.preapprove production.review"
+
+
+def name(value):
+    check(isinstance(value, str) and value.isprintable() and 1 <= len(value.strip()) <= 24,
+          400, "虚构名称须为 1 至 24 个可见字符")
+    return value.strip()
+
+
+def code(value, label):
+    check(isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}", value),
+          400, label + "以英文字母开头，限 32 位字母、数字、下划线或短横线")
+    return value.upper()
 
 
 def login_actions():

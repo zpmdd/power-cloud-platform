@@ -4,12 +4,15 @@
 
 ## 接口
 
-前缀为 `/api/stations/{sid}/organization`。沿用统一入口的站点限制、JSON 和事务。演示模式由 `X-Demo-Role` 提供请求角色，独立身份模式由统一入口解析角色并限制站点。审核员和管理者只读。仅 `operator` 能修改虚构档案和角色、试算及保存草案。主接口与三个 PUT 返回相同结构的快照，供前端整体替换。
+前缀为 `/api/stations/{sid}/organization`。沿用统一入口的站点限制、JSON 和事务。演示模式由 `X-Demo-Role` 提供请求角色，独立身份模式由统一入口解析角色并限制站点。审核员和管理者只读。仅 `operator` 能试算、维护虚构部门、档案和角色及保存草案。保存成功均返回完整新目录，供前端整体替换。
 
 | 方法和后缀 | 请求与响应 |
 | --- | --- |
-| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
+| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、departmentEditing、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
 | GET /departments | 部门数组。id、parentId、name、code、kind、enabled。按父子顺序排列，根的 parentId 为 null。可传 name、code、kind、enabled |
+| POST /departments/preview 或 /departments/{id}/preview | 试算新增或调整部门。返回当前组织版本和拟调整后的人员影响，不保存 |
+| POST /departments | 确认新增，返回新目录和仅本次回执携带的 createdDepartmentId |
+| PUT /departments/{id} | 确认调名、改码、调整类型、换上级或启停。返回新目录，原编号不变 |
 | GET /users | 档案数组。可传 name、enabled、departmentId、roleId。部门按主部门或兼职命中该部门及其下级去重 |
 | POST /users/preview | 试算新建虚构档案。返回与档案修改试算相同的字段，另有 `created: true`。userId 是预计编号，version 为当前站内版本 |
 | POST /users | 确认新建，返回保存后的本站完整快照及 `createdUserId`。该编号仅随本次创建回执返回 |
@@ -19,7 +22,7 @@
 | PUT /users/{id} | version、enabled 布尔值、roleIds 字符串数组。整体替换状态与角色分配。空数组撤销全部角色。停用角色可保留或撤销，不能新分配。可附 name、primaryDepartmentId、otherDepartmentIds，缺省时沿用原值 |
 | POST /users/{id}/preview | 与用户 PUT 同体。只按已存方案比较该档案调整前后的动作、来源及原因，返回 userId、before、after、change、pending、addedPermissions、removedPermissions、stationId、version 和 applied |
 | PUT /roles/{id} | version、name、code、assignable 布尔值。名称和权限字符在本站分别唯一。权限字符以英文字母开头，可含数字、下划线和短横线，限 32 位，转大写。仅作展示查询，不修改角色编号、动作或范围 |
-| GET /history | 本站调整历史，按 version 倒序。可用 /users/{id}/history、/roles/{id}/history 查询单个站内对象 |
+| GET /history | 默认按 version 倒序返回人员、角色、草案历史。加 `?includeDepartments=true` 同时返回部门调整。可用 /users/{id}/history、/roles/{id}/history、/departments/{id}/history 查询单个站内对象 |
 | GET /preview | 返回本站已存草案的影响，无草案时使用样例基准 |
 | POST /preview | 传版本和完整方案，试算后返回预览，不写库 |
 | PUT /draft | 传版本和完整方案，覆盖本站唯一草案。仅保存，不发布 |
@@ -28,9 +31,33 @@
 
 用户与角色名称限 1 至 24 个可见字符，请仅填写虚构名称。用户必须有一个本站启用的主部门，兼职部门不得重复、停用或与主部门重合。
 
-方案含三个字符串数组。departmentIds 选定直接授权部门，roleIds 选定允许纳入本站的业务角色，userIds 仅记录个人直授提议。空数组有效。baseline 是固定的虚构基准，draft、savedAt 首次保存前均为 null。时间含东八区偏移。version 是本站档案、角色和草案共用的整数版本。保存后加一，预览后其他人修改了档案也会造成提交冲突。
+方案含三个字符串数组。departmentIds 选定直接授权部门，roleIds 选定允许纳入本站的业务角色，userIds 仅记录个人直授提议。空数组有效。baseline 是固定的虚构基准，draft、savedAt 首次保存前均为 null。时间含东八区偏移。version 是本站部门、档案、角色和草案共用的整数版本。保存后加一，预览后其他人修改了档案也会造成提交冲突。
 
 错误返回 `{"error":"原因"}`。400 表示字段、停用对象、重复项或无变更等问题，403 表示请求角色无权操作，404 表示站内对象或路径不存在，409 表示版本冲突，请重新读取快照并复核。
+
+### 维护本站虚构部门
+
+目录中 `departmentEditing: true` 表示服务支持部门维护。旧服务没有该标志时，仍可查询、查看成员及试选，编辑需升级服务。新增和调整的试算、确认均只接受以下六个字段，全部必填。示例使用虚构资料。
+
+```json
+{
+  "version": 1,
+  "name": "虚构机动组",
+  "code": "TEAM_2-A",
+  "kind": "班组",
+  "parentId": "S1-PRD",
+  "enabled": true
+}
+```
+
+- 名称去首尾空白后为 1 至 24 个可见字符。同一上级下名称不能重复，移动时也检查。不同上级允许同名。类型可选项目部、部门、班组。
+- 类别编码以英文字母开头，后续允许英文字母、数字、下划线、短横线，共 1 至 32 位，存为大写。新增和改码须在同一业务库内查重，包括停用部门和未编辑站点。两个虚构站点原有的六组同码保留，原节点沿用旧编码时可修改其他字段。改码后若原编码仍被占用就不能取回。冲突返回 400，不提供其他站点的详情。人员和方案始终按本站稳定编号引用。
+- 根只读。上级必须为本站启用部门，不能是自身或其下级。子树整体随迁，按父先子后的树序返回，原同级顺序不变，新增或迁入的节点排在该上级的现有子节点之后。
+- 不提供删除。只有没有下级、主兼职档案引用（含停用人员）、管理部门引用、角色范围、基准或已存草案引用的节点才能停用。允许重新启用。若历史目录含停用上级，成员筛选保留结构，授权计算跳过停用节点，仍按下级自身启用状态计算。
+
+试算返回 `stationId, version, applied: false, created, departmentId, before, after, users`。新增时 `before` 为 null，预计编号为站号加 `-DV` 和保存后的站内版本，例如 `S1-DV2`。试算不占号。将同一份已存草案（无草案时用基准）分别应用到原树和拟改树，逐人比较预计结果。仅返回来源、命中角色、动作或原因有差异的人员，沿用下文的完整影响结构。只变来源或原因时，动作仍标记为 `unchanged`。保存后目录内的 `preview` 则在新树上比较基准和已存草案。
+
+确认时重新检查版本、名称、编码、引用和影响。同站版本过期返回 409。若其他站已经占用拟用编码，须换码后再试算。未收到确认回执时先读取目录及对应部门历史，按站点、预计编号、版本和调整结果核对。部门调整保留原有人员、角色、草案及 `savedAt`，不发布权限。
 
 ### 新增本站虚构人员档案
 
@@ -87,11 +114,15 @@
 
 ## 历史与升级
 
+启动增建 `organization_departments`，未确认过部门调整的站点沿用原六个虚构部门。首次保存后按站存放整树和共同组织版本。树、版本、历史与操作记录在同一事务内提交。已维护目录的站点通过版本检查阻止旧服务按原六部门写回组织状态。旧服务无法正确读取新目录，回退请使用升级前的整库快照。
+
+部门历史含 `kind: "department"`、稳定编号 `subjectId`、布尔值 `created`、原部门 `before`（新建时为 null）、确认后部门 `after` 以及保存前的完整试算 `impact`。保存时的 `labels` 记录涉及的上级、子树、受影响人员和授权来源名称。新产生的人员调整也保留调整前后的主、兼职部门名称。旧历史缺少对应标签时只按稳定编号核对，不用当前名称补写。
+
 新建历史沿用 `kind: "user"`，另有 `created: true`，`subjectId` 为分配的编号。数据库中的 `before` 为 `null`。为兼容原界面，查询时返回占位对象，含 `exists: false`、同一编号、名称“未建档”、`enabled: false`、空主部门和两个空数组，表示此前没有档案。后续修订保留真实的前后值，不带创建标记。
 
 沿用 `organization_state`、`organization_role_settings` 和 `organization_history`。初始化保留旧档案、版本和已存草案，不补造历史。若新增岗位的默认名称或权限字符与旧库自定义值重复，只给新岗位的冲突字段加后缀并记住该值。草案按稳定编号匹配，不自动勾选新增岗位。当前预览按最新目录计算，已选的资产管理员和运行观察员可显示新增动作。
 
-每次保存和历史写入共用同一事务。试算、冲突和失败不新增记录。历史记录含 stationId、version、at、kind（user、role 或 draft）、subjectId、before、after、labels、impact、applied。首次保存草案时 before 为空。labels 保留当时的角色、用户或部门名称。档案的 impact 记录按修改前版本试算的影响。新保存的草案另含 `forecast` 数组，每项冻结当时的 userId、name、permissions、reason。后续改名或调岗不会改写旧记录，缺少 forecast 的历史仍按原选择回看。
+每次保存和历史写入共用同一事务。试算、冲突和失败不新增记录。历史记录含 stationId、version、at、kind（user、role、draft 或 department）、subjectId、before、after、labels、impact、applied。首次保存草案时 before 为空。labels 保留当时的角色、用户或部门名称。档案的 impact 记录按修改前版本试算的影响。新保存的草案另含 `forecast` 数组，每项冻结当时的 userId、name、permissions、reason。后续改名或调岗不会改写旧记录，缺少 forecast 的历史仍按原选择回看。
 
 ## 如何解读影响
 
@@ -128,7 +159,7 @@ PYTHONPATH=services/api:. python3 -m unittest discover -s modules/organization -
 1. 对 `/preview` 发 POST。试算中小岚拟新增本站动作，小禾拟减少日报和月报导出但仍能查看。小宁已停用，个人提议待确认。再次读取快照，draft 仍为 null。
 2. 对 `/draft` 发 PUT。保存后版本为 2，重新读取及重复初始化后仍可见草案。重复提交版本 1 应返回 409。
 3. 对 `/users/S1-U01` 发 PUT，传 `{"version":2,"enabled":false,"roleIds":["S1-R-OPS"]}`。预览按停用后的档案重算，版本为 3。换为管理者写入应返回 403。
-4. 运行员读取 S2 仍返回 403。管理者可以读取 S2，其独立草案仍为 null。真实身份接入、跨站统一人员库、部门与菜单维护和正式授权发布均不在本模块内。
+4. 运行员读取 S2 仍返回 403。管理者可以读取 S2，其独立草案仍为 null。真实身份接入、跨站统一人员库、菜单维护和正式授权发布均不在本模块内。
 
 
 再用全新样例库核对调岗与历史。

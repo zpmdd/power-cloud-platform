@@ -3,10 +3,10 @@ import json
 import re
 from datetime import date
 
-from domain import STATIONS, Problem, check, now, verify_version
+from domain import SCOPES, STATIONS, Problem, check, now, verify_version
 
-from . import catalog, history
-from .preview import lineage, memberships, preview, profile_preview
+from . import catalog, departments, history
+from .preview import department_preview, lineage, memberships, preview, profile_preview
 
 
 def initialize(db):
@@ -18,6 +18,7 @@ def initialize(db):
         )
     """)
     history.initialize(db)
+    departments.initialize(db)
     for station in STATIONS:
         sid = station["id"]
         db.execute("INSERT OR IGNORE INTO organization_state(station,version,profiles) VALUES(?,1,?)",
@@ -34,7 +35,8 @@ def _read(db, sid):
                     roleIds=[r["id"] for r in roles if "station.read" in r["permissions"]],
                     userIds=[])
     return dict(stationId=sid, fictional=True, applied=False, version=row["version"],
-                ownerDepartmentId=f"{sid}-RUN", departments=catalog.departments(sid),
+                ownerDepartmentId=f"{sid}-RUN", departmentEditing=True,
+                departments=departments.read(db, sid, row["version"]),
                 users=json.loads(row["profiles"]), roles=roles, menus=catalog.menus(),
                 baseline=baseline, draft=json.loads(row["draft"]) if row["draft"] else None,
                 savedAt=row["saved_at"])
@@ -80,7 +82,7 @@ def _filter(data, group, query):
         items = [x for x in items if start <= x["createdAt"][:10] <= end]
     if "departmentId" in params:
         dept = _item(data["departments"], params["departmentId"])
-        paths = lineage(data["departments"])
+        paths = lineage(data["departments"], include_disabled=True)
         items = [u for u in items if any(dept["id"] in paths[d] for d in memberships(u))]
     if "roleId" in params:
         role = _item(data["roles"], params["roleId"])
@@ -93,12 +95,14 @@ def _filter(data, group, query):
 def _get(db, data, tail, query):
     if len(tail) == 1 and tail[0] in ("departments", "users", "roles", "menus"):
         return _filter(data, tail[0], query)
-    check(not query, 400, "查询参数无效")
     if tail == ["history"]:
-        return history.read(db, data["stationId"])
-    if len(tail) == 3 and tail[0] in ("users", "roles") and tail[2] == "history":
+        check(not query or query in ({"includeDepartments": ["true"]}, {"includeDepartments": ["false"]}),
+              400, "历史查询仅接受单个 includeDepartments 参数，值为 true 或 false")
+        return history.read(db, data["stationId"], include_departments=query.get("includeDepartments") == ["true"])
+    check(not query, 400, "查询参数无效")
+    if len(tail) == 3 and tail[0] in ("users", "roles", "departments") and tail[2] == "history":
         subject = _item(data[tail[0]], tail[1])
-        return history.read(db, data["stationId"], subject["id"])
+        return history.read(db, data["stationId"], subject["id"], include_departments=tail[0] == "departments")
     if not tail:
         return _snapshot(data)
     if len(tail) == 2 and tail[0] in ("users", "roles"):
@@ -128,12 +132,6 @@ def _plan(data, body):
     return plan
 
 
-def _name(value):
-    check(isinstance(value, str) and value.isprintable() and 1 <= len(value.strip()) <= 24,
-          400, "虚构名称须为 1 至 24 个可见字符")
-    return value.strip()
-
-
 def _edit_profile(data, user, body, *, creating=False):
     required = {"version", "enabled", "roleIds"}
     optional = {"name", "primaryDepartmentId", "otherDepartmentIds"}
@@ -154,27 +152,25 @@ def _edit_profile(data, user, body, *, creating=False):
     check(primary not in extras, 400, "主部门不能同时选为兼职部门")
     paths = lineage(data["departments"])
     check(paths[primary] and all(paths[item] for item in extras), 400, "不能选择停用部门")
-    user.update(name=_name(fields["name"]), enabled=body["enabled"],
+    user.update(name=catalog.name(fields["name"]), enabled=body["enabled"],
                 roleIds=selected, primaryDepartmentId=primary, otherDepartmentIds=extras)
 
 
 def _edit_role(data, item, body):
     # 仅修改目录中的展示字段和新分配开关。稳定编号、动作与数据范围固定。
     check(set(body) == {"version", "name", "code", "assignable"} and type(body["assignable"]) is bool)
-    name = _name(body["name"])
-    code = body["code"]
-    check(isinstance(code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}", code),
-          400, "权限字符以英文字母开头，限 32 位字母、数字、下划线或短横线")
+    name = catalog.name(body["name"])
+    code = catalog.code(body["code"], "权限字符")
     for other in data["roles"]:
         if item["id"] != other["id"]:
             check(name.casefold() != other["name"].casefold(), 400, "本站角色名称已存在")
-            check(code.upper() != other["code"], 400, "本站权限字符已存在")
-    item.update(name=name, code=code.upper(), assignable=body["assignable"])
+            check(code != other["code"], 400, "本站权限字符已存在")
+    item.update(name=name, code=code, assignable=body["assignable"])
 
 
 def handle(db, method, sid, tail, query, role, body):
     """站点鉴权与事务由统一入口负责。只有运行员能维护虚构档案和拟定草案。"""
-    check(role in ("operator", "reviewer", "manager"), 403, "角色无效")
+    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
     if method == "GET":
         return _get(db, _read(db, sid), tail, query)
     check(role == "operator", 403, "当前角色只读")
@@ -182,9 +178,11 @@ def handle(db, method, sid, tail, query, role, body):
     data = _read(db, sid)
     impact = None
     at = now()
-    creating = method == "POST" and tail in (["users"], ["users", "preview"])
-    if (creating or (method == "PUT" and len(tail) == 2 and tail[0] == "users") or
-            (method == "POST" and len(tail) == 3 and tail[0] == "users" and tail[2] == "preview")):
+    trial = method == "POST" and tail[-1:] == ["preview"]
+    path = tail[:-1] if trial else tail
+    creating = method == "POST" and path in (["users"], ["departments"])
+    updating = (method == "PUT" or trial) and len(path) == 2
+    if (creating or updating) and path[0] == "users":
         verify_version(body, data["version"])
         kind = "user"
         if creating:
@@ -196,10 +194,19 @@ def handle(db, method, sid, tail, query, role, body):
             before = dict(after)
         _edit_profile(data, after, body, creating=creating)
         impact = profile_preview(data, before, after)
-        if method == "POST" and tail[-1] == "preview":
+        if trial:
             return impact
         if creating:
             data["users"].append(after)
+    elif (creating or updating) and path[0] == "departments":
+        verify_version(body, data["version"])
+        kind = "department"
+        before = None if creating else _item(data["departments"], path[1])
+        after, tree = departments.propose(db, data, before, body)
+        impact = department_preview(data, before, after, tree)
+        if trial:
+            return impact
+        data["departments"] = tree
     elif method == "PUT" and len(tail) == 2 and tail[0] == "roles":
         verify_version(body, data["version"])
         kind = "role"
@@ -217,15 +224,20 @@ def handle(db, method, sid, tail, query, role, body):
     else:
         raise Problem(404, "组织资源不存在")
     check(before != after, 400, "没有需要保存的调整")
-    changed = db.execute("""
-        UPDATE organization_state SET profiles=?, draft=?, saved_at=?, version=version+1
-        WHERE station=? AND version=?
-    """, (json.dumps(data["users"]), json.dumps(data["draft"]) if data["draft"] else None,
-          data["savedAt"], sid, data["version"])).rowcount
+    departments.stage(db, data, kind == "department")
+    if kind == "department":
+        changed = db.execute("UPDATE organization_state SET version=version+1 WHERE station=? AND version=?",
+                             (sid, data["version"])).rowcount
+    else:
+        changed = db.execute("""
+            UPDATE organization_state SET profiles=?, draft=?, saved_at=?, version=version+1
+            WHERE station=? AND version=?
+        """, (json.dumps(data["users"]), json.dumps(data["draft"]) if data["draft"] else None,
+              data["savedAt"], sid, data["version"])).rowcount
     check(changed == 1, 409, "记录已变更，请刷新")
     data["version"] += 1
     snapshot = _snapshot(data)
     history.record(db, snapshot, at, kind, before, after, impact)
     if creating:
-        snapshot["createdUserId"] = after["id"]
+        snapshot["createdDepartmentId" if kind == "department" else "createdUserId"] = after["id"]
     return snapshot
