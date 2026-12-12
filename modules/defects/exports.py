@@ -5,6 +5,8 @@ import io
 import re
 import unicodedata
 
+from .timestamps import local_time
+
 
 _COLUMNS = {
     "kind": "行类型", "stationId": "电站编号（虚构样例）", "key": "分组值", "label": "分组名称",
@@ -66,5 +68,8 @@ def stats_csv(stats, rows, categories):
             detail = dict(row, status=_STATUS.get(row["status"], row["status"]),
                           level=_LEVEL.get(row["level"], row["level"]),
                           shutdown=_SHUTDOWN["true" if row["shutdown"] else "false"])
+            for key in ("reportedAt", "discoveredAt", "startedAt", "recoveredAt", "archivedAt"):
+                stamp = local_time(row[key])
+                detail[key] = stamp.isoformat() if stamp is not None else None
             write("明细", **detail)
     return f"{sid}-defects-stats.csv", "text/csv", "\ufeff" + output.getvalue()

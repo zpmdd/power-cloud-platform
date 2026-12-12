@@ -128,6 +128,52 @@ class ReportPeriodTest(DefectCase):
         self.compare("month=2024-03", [submitted, next_day, last, first])
         self.assertIn(submitted["id"], [row["id"] for row in self.call()])
 
+    def test_month_and_day_share_the_same_instant_without_guessing_a_zone(self):
+        cases = (
+            ("2024-02-29T15:59:59Z", "2024-02-29T23:59:59+08:00"),
+            ("2024-03-01T00:59:59+09:00", "2024-02-29T23:59:59+08:00"),
+            ("2024-02-29T16:00:00+00:00", "2024-03-01T00:00:00+08:00"),
+            ("2024-02-29T08:30:00-07:30", "2024-03-01T00:00:00+08:00"),
+            ("2024-03-01T00:00:00+08:00", "2024-03-01T00:00:00+08:00"),
+            ("2024-03-01T00:00:00", ""), (None, ""),
+        )
+        for raw, _ in cases:
+            with patch.object(defects, "now", return_value=raw):
+                self.call(body=REPORT)
+        query = "deviceId=S1-D1"
+        self.assertEqual([r["reportedAt"] for r in self.call("?" + query)], [v for v, _ in reversed(cases)])
+        rows = [r["报缺时间（东八区）"] for r in self.export(query) if r["行类型"] == "明细"]
+        self.assertEqual(rows, [v for _, v in reversed(cases)])
+        for day in ("2024-02-29", "2024-03-01"):
+            expected = [raw for raw, local in reversed(cases) if local.startswith(day)]
+            for period in ("month=" + day[:7], f"startDate={day}&endDate={day}"):
+                selected = query + "&" + period
+                self.assertEqual([r["reportedAt"] for r in self.call("?" + selected)], expected)
+                self.assertEqual(self.call("stats?" + selected)["total"], len(expected))
+                details = [r for r in self.export(selected) if r["行类型"] == "明细"]
+                self.assertEqual([r["报缺时间（东八区）"][:10] for r in details], [day] * len(expected))
+
+    def test_export_converts_all_five_times_and_keeps_original_history(self):
+        with patch.object(defects, "now", side_effect=["2024-02-29T16:00:00Z", "2024-02-29T08:30:01-07:30",
+                                                       "2024-03-01T00:00:02+08:00", "2024-02-29T16:00:03+00:00"]):
+            did = self.call(body=REPORT)["id"]
+            path = did + "/actions"
+            self.call(path, dict(action="start", version=1))
+            self.call(path, dict(action="submit", version=2, note="虚构处理"))
+            self.call(path, dict(action="archive", version=3), "reviewer")
+        # 仅在内存夹具加入旧格式的发现和恢复时刻。
+        with self.db:
+            self.db.executemany("INSERT INTO defects_event_times VALUES ('S1', ?, ?, ?)", [
+                (did, 1, "2024-03-01T00:59:59+09:00"), (did, 3, "2024-02-29T16:00:02Z")])
+        source = self.call(did)
+        self.assertEqual((source["elapsedSeconds"], source["recoverySeconds"]), (3, 3))
+        row = self.export("month=2024-03&discoveredTo=2024-02-29")[-1]
+        self.assertEqual(row["发现时间（东八区）"], "2024-02-29T23:59:59+08:00")
+        for second, label in enumerate(("报缺", "开始处理", "记录恢复", "归档")):
+            self.assertEqual(row[label + "时间（东八区）"], f"2024-03-01T00:00:0{second}+08:00")
+        self.assertEqual(self.call(did), source)
+        self.assertEqual(source["history"][0]["at"], "2024-02-29T16:00:00Z")
+
     def test_discovery_stays_with_first_report_while_recovery_follows_resubmission(self):
         item = self.report("2024-04-01T00:00:00", discoveredAt="2024-03-31T23:59:59")
         path = item["id"] + "/actions"

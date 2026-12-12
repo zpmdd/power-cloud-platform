@@ -9,6 +9,7 @@ from domain import SCOPES, STATIONS, Problem, check, devices, note, now, verify_
 
 from . import categories
 from .exports import stats_csv
+from .timestamps import local_day_sql, local_time
 
 
 CATEGORIES = (
@@ -144,13 +145,8 @@ _RECORDS = """
 
 
 def _elapsed(start, end):
-    if not start or not end:
-        return None
-    try:
-        begin, finish = datetime.fromisoformat(start), datetime.fromisoformat(end)
-    except (ValueError, TypeError):
-        return None
-    if begin.tzinfo is None or finish.tzinfo is None or finish < begin:
+    begin, finish = local_time(start), local_time(end)
+    if begin is None or finish is None or finish < begin:
         return None
     return int((finish - begin).total_seconds())
 
@@ -273,8 +269,7 @@ def _date_range(filters, start, end, column, name):
         except ValueError:
             valid = False
         check(valid, 400, f"{name}{label}日期无效，请使用 YYYY-MM-DD")
-        # SQLite 先把带偏移的时间转换为 UTC，再取东八区自然日。
-        clauses.append(f"date({column}, '+8 hours'){op}:{key}")
+        clauses.append(f"{local_day_sql(column)}{op}:{key}")
     if start in filters and end in filters:
         check(filters[start] <= filters[end], 400, f"{name}开始日期不能晚于结束日期")
     return clauses
@@ -293,7 +288,7 @@ def _matching(db, sid, query):
         check("startDate" not in filters and "endDate" not in filters,
               400, "报缺月份与报缺日期范围不能同时使用")
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", filters["month"]), 400, "报缺月份无效")
-        clauses.append("substr(d.reportedAt,1,7)=:month")
+        clauses.append(f"substr({local_day_sql('d.reportedAt')},1,7)=:month")
     else:
         clauses.extend(_date_range(filters, "startDate", "endDate", "d.reportedAt", "报缺"))
     # 只取首次报缺事件的发现时间，缺失时不命中任一边界。
