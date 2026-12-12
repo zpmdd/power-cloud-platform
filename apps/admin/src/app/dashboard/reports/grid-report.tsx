@@ -12,11 +12,11 @@ import { type Annual, amount, type Metric, rate, type Summary, type Unit } from 
 
 export type GridReport = Annual & { stationId: string };
 
-const statuses = { all: "全部情况", behind: "未完成", reached: "已完成", unknown: "不可比" };
+export const statuses = { all: "全部情况", behind: "未完成", reached: "已完成", unknown: "不可比" };
 const months = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [index + 1, `${index + 1} 月`]));
 const units = { "万 kWh": "万 kWh", kWh: "kWh" } as const;
 
-type Filters = { start: number; end: number; status: keyof typeof statuses; unit: Unit };
+export type Filters = { start: number; end: number; status: keyof typeof statuses; unit: Unit };
 export const initialFilters: Filters = { start: 1, end: 12, status: "all", unit: "万 kWh" };
 
 export function gridPeriod(month: string, annual: boolean, filters: Filters) {
@@ -37,12 +37,12 @@ export function hasGridData({ metrics }: Summary) {
 }
 
 // 完成率显示值可能已舍入为 100.00%，完成情况按原始整数判断。
-function progress({ planKwh, actualKwh }: Metric) {
+export function progress({ planKwh, actualKwh }: Pick<Metric, "planKwh" | "actualKwh">) {
   if (planKwh === null || planKwh <= 0 || actualKwh === null) return "unknown";
   return actualKwh < planKwh ? "behind" : "reached";
 }
 
-function deviation(metric: Metric, unit: Unit) {
+export function deviation(metric: Pick<Metric, "deviationKwh">, unit: Unit) {
   const value = metric.deviationKwh;
   return (value !== null && value > 0 ? "+" : "") + amount(value, unit);
 }

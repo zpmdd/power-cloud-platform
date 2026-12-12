@@ -16,6 +16,7 @@ import { FileButton, MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { AnnualTable } from "./annual-table";
+import { GridComparison } from "./grid-comparison-table";
 import {
   GridFilters,
   type GridReport,
@@ -101,9 +102,11 @@ export default function ReportsPage() {
   const [view, setView] = useState("generation");
   const [filters, setFilters] = useState(initialFilters);
   const [revision, setRevision] = useState(0);
+  const [compare, setCompare] = useState(false);
   const generation = view === "generation";
   const gridYear = view === "grid-year";
   const showGrid = gridYear || view === "grid-month";
+  const multiStation = gridYear && compare;
   const owners = view === "owners";
   const year = month.slice(0, 4);
   const monthly = useResource<MonthlyReport>(
@@ -117,7 +120,7 @@ export default function ReportsPage() {
   const period = gridPeriod(month, gridYear, filters);
   const grid = useResource<GridReport>(
     role,
-    showGrid && period.valid ? stationPath(station.id, `reports/grid?${period.query}`) : null,
+    showGrid && !multiStation && period.valid ? stationPath(station.id, `reports/grid?${period.query}`) : null,
   );
   const gridMismatch = grid.data !== undefined && (grid.data.stationId !== station.id || grid.data.year !== year);
   const report = monthly.data;
@@ -134,6 +137,7 @@ export default function ReportsPage() {
 
   function switchView(next: string) {
     setView(next);
+    setCompare(false);
     refresh();
   }
 
@@ -166,14 +170,14 @@ export default function ReportsPage() {
             "授权电站 · 同月发电量与上网电量对照"
           ) : (
             <>
-              {station.name} · {generation ? "发电量统计（kWh）" : "上网与下网电量统计"}
+              {multiStation ? "授权电站" : station.name} · {generation ? "发电量统计（kWh）" : "上网与下网电量统计"}
             </>
           )
         }
         reload={refresh}
       >
         {gridYear ? <GridYear /> : <MonthSelect />}
-        {showGrid && (
+        {showGrid && !multiStation && (
           <FileButton
             key={`${station.id}-${period.query}`}
             path={stationPath(station.id, `reports/grid/export?${period.query}`)}
@@ -230,7 +234,26 @@ export default function ReportsPage() {
         </TabsContent>
       )}
       {showGrid && (
-        <TabsContent value={view} className="min-w-0">
+        <TabsContent value={view} className="min-w-0 space-y-4">
+          {gridYear && (
+            <div className="bg-muted inline-flex gap-1 rounded-lg p-1">
+              {[false, true].map((multi) => (
+                <Button
+                  key={String(multi)}
+                  size="sm"
+                  variant={compare === multi ? "default" : "ghost"}
+                  aria-pressed={compare === multi}
+                  onClick={() => {
+                    if (compare === multi) return;
+                    setCompare(multi);
+                    refresh();
+                  }}
+                >
+                  {multi ? "多站对照" : "本站年报"}
+                </Button>
+              ))}
+            </div>
+          )}
           {!period.valid && (
             <div role="alert" className="panel flex flex-wrap items-center justify-center gap-2 p-6">
               起始月不能晚于结束月。
@@ -239,9 +262,19 @@ export default function ReportsPage() {
               </Button>
             </div>
           )}
-          {period.valid && !grid.data && <Pending {...grid} />}
-          {gridMismatch && <Pending error="报表与当前站点或年度不一致，请重新读取。" reload={grid.reload} />}
-          {grid.data && !gridMismatch && (
+          {multiStation && (
+            <GridComparison
+              filters={filters}
+              revision={revision}
+              reload={refresh}
+              reset={() => setFilters({ ...filters, status: "all" })}
+            />
+          )}
+          {!multiStation && period.valid && !grid.data && <Pending {...grid} />}
+          {!multiStation && gridMismatch && (
+            <Pending error="报表与当前站点或年度不一致，请重新读取。" reload={grid.reload} />
+          )}
+          {!multiStation && grid.data && !gridMismatch && (
             <GridResults
               report={grid.data}
               label={period.label}

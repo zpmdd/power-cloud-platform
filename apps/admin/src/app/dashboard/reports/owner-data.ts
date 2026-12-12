@@ -6,7 +6,7 @@ import { type GridReport, gridPeriod, initialFilters } from "./grid-report";
 import { aggregate, daysInMonth, generationValues, type MonthlyReport, type Quantities, reportedSum } from "./report";
 
 export type OwnerSite = Station & { owner: string };
-type Reading = Quantities & { dayCount: number | null };
+export type Reading = Quantities & { dayCount: number | null };
 export type SiteReading = OwnerSite & {
   calendarDays: number;
   generation: Reading;
@@ -18,6 +18,7 @@ export async function readProfile(site: Station, role: Role, signal: AbortSignal
   const profile = await jsonRequest<SiteProfile>(role, stationPath(site.id, "sites"), signal);
   if (
     profile.stationId !== site.id ||
+    profile.name !== site.name ||
     profile.capacityMW !== site.capacityMW ||
     !Number.isFinite(site.capacityMW) ||
     site.capacityMW < 0 ||
@@ -33,7 +34,7 @@ function validKwh(value: number | null) {
   return value === null || (Number.isSafeInteger(value) && value >= 0);
 }
 
-function validMetric(metric: Reading, days: number) {
+export function validMetric(metric: Reading, days: number) {
   if (!validKwh(metric.planKwh) || !validKwh(metric.actualKwh)) return false;
   // 旧版可能没有已报天数。明确返回的天数必须与读数和自然月相符。
   const count = metric.dayCount;
@@ -93,7 +94,7 @@ export async function readSiteMonth(
   };
 }
 
-function summarizeReadings(readings: Reading[]) {
+export function summarizeReadings(readings: Reading[]) {
   // 任一站天数未知时，不能把其余站点的天数当作全部已报站日。
   const days = readings.map((reading) => reading.dayCount);
   return { ...aggregate(readings), dayCount: days.includes(null) ? null : reportedSum(days) };
@@ -137,7 +138,7 @@ export function comparisonRows(sites: SiteReading[]) {
   return { rows, total, owners: byOwner.size };
 }
 
-function csvCell(value: string | number | null) {
+export function csvCell(value: string | number | null) {
   if (typeof value !== "string") return value ?? "";
   const text = /^\s*[=+@-]/.test(value) ? `'${value}` : value;
   return `"${text.replaceAll('"', '""')}"`;

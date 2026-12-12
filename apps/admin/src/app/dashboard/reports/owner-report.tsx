@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { Download } from "lucide-react";
 
@@ -23,10 +23,10 @@ import {
 const all = { owner: "*", station: "*" };
 
 // 所选站点构成一次查询。切换条件时卸载旧查询，任何一站失败都不发布部分合计或下载。
-function useStationBatch<S extends Station, T>(
+export function useStationBatch<S extends Station, T>(
   sites: S[],
-  read: (site: S, role: Role, signal: AbortSignal, month: string) => Promise<T>,
-  month = "",
+  read: (site: S, role: Role, signal: AbortSignal, period: string) => Promise<T>,
+  period = "",
 ) {
   const { role } = useStation();
   const [result, setResult] = useState<{ rows?: T[]; error?: string }>({});
@@ -35,7 +35,7 @@ function useStationBatch<S extends Station, T>(
     const { signal } = controller;
     const requests = sites.map(async (site) => {
       try {
-        return await read(site, role, signal, month);
+        return await read(site, role, signal, period);
       } catch (error) {
         throw new Error(`${site.name} · ${errorMessage(error)}`);
       }
@@ -51,7 +51,7 @@ function useStationBatch<S extends Station, T>(
       },
     );
     return () => controller.abort();
-  }, [sites, read, role, month]);
+  }, [sites, read, role, period]);
   return result;
 }
 
@@ -184,11 +184,13 @@ function ComparisonFilters({
   filter,
   change,
   reload,
+  children,
 }: {
   sites: Station[];
   filter: typeof all;
   change: (filter: typeof all) => void;
   reload: () => void;
+  children?: (sites: OwnerSite[]) => ReactNode;
 }) {
   const { month } = useStation();
   const { rows, error } = useStationBatch(sites, readProfile);
@@ -223,7 +225,9 @@ function ComparisonFilters({
         )}
       </div>
       {selected.length ? (
-        <MonthlyComparison key={JSON.stringify([month, filter])} sites={selected} month={month} reload={reload} />
+        <Fragment key={JSON.stringify([month, filter])}>
+          {children ? children(selected) : <MonthlyComparison sites={selected} month={month} reload={reload} />}
+        </Fragment>
       ) : (
         <Empty>当前授权范围内没有符合条件的电站。</Empty>
       )}
@@ -231,7 +235,15 @@ function ComparisonFilters({
   );
 }
 
-export function OwnerReport({ revision, reload }: { revision: number; reload: () => void }) {
+export function OwnerReport({
+  revision,
+  reload,
+  children,
+}: {
+  revision: number;
+  reload: () => void;
+  children?: (sites: OwnerSite[]) => ReactNode;
+}) {
   const { stations, role, username, month } = useStation();
   const [filter, setFilter] = useState(all);
   const sites = useMemo(() => [...new Map(stations.map((site) => [site.id, site])).values()], [stations]);
@@ -243,6 +255,8 @@ export function OwnerReport({ revision, reload }: { revision: number; reload: ()
       filter={filter}
       change={setFilter}
       reload={reload}
-    />
+    >
+      {children}
+    </ComparisonFilters>
   );
 }
