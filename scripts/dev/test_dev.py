@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 if __package__:
     from . import dev
@@ -26,8 +27,14 @@ from pathlib import Path
 if sys.argv[1] == "--version":
     print(os.environ.get("TEST_NODE", "v22.12.0"))
     sys.exit(0)
-Path("launch.json").write_text(json.dumps([
-    sys.argv[1:], os.getenv("NEXT_PUBLIC_API_BASE"), os.getenv("NEXT_PUBLIC_IDENTITY_MODE")]))
+# 模拟前端从 .env.local 为进程中未指定的选项补值。
+if Path(".env.local").exists():
+    for line in Path(".env.local").read_text().splitlines():
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key, value)
+keys = ("NEXT_PUBLIC_API_BASE", "NEXT_PUBLIC_IDENTITY_MODE", "NEXT_PUBLIC_ACCOUNT_PAD",
+        "VITE_API_BASE", "VITE_IDENTITY_MODE")
+Path("launch.json").write_text(json.dumps([sys.argv[1:], {key: os.getenv(key) for key in keys}]))
 if os.getenv("TEST_HANG") == Path.cwd().name:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     time.sleep(30)
@@ -45,9 +52,9 @@ os.execv(sys.executable, cmd)
 
 class DevTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="虚构 演示 ", dir=Path(__file__).resolve().parent)
+        tmp = tempfile.TemporaryDirectory(prefix="虚构 演示 ")
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         for directory in ("services", "modules"):
             (self.root / directory).symlink_to(dev.ROOT / directory, target_is_directory=True)
         self.state = self.root / "local/dev"
@@ -55,18 +62,22 @@ class DevTest(unittest.TestCase):
         self.bin.mkdir()
         (self.bin / "python3").symlink_to(sys.executable)
         self.env = dict(os.environ, PATH=str(self.bin), PYTHONDONTWRITEBYTECODE="1")
-        self.ports = {}
         with ExitStack() as stack:
-            for name in dev.PORTS:
+            def reserve_port():
                 probe = stack.enter_context(socket.socket())
                 probe.bind((dev.HOST, 0))
-                self.ports[name] = probe.getsockname()[1]
+                return probe.getsockname()[1]
+
+            self.ports = {name: reserve_port() for name in dev.PORTS}
+            self.account_pad_port = reserve_port()
+            self.custom_api_port = reserve_port()
         # 只在子进程中替换项目路径和端口，命令解析、依赖检查、服务及信号处理走真实入口。
         self.command = [sys.executable, "-B", "-c", f"""
 import dev, sys
 dev.ROOT = dev.Path({str(self.root)!r})
 dev.STATE = dev.ROOT / 'local/dev'
 dev.PORTS = {self.ports!r}
+dev.ACCOUNT_PAD_PORT = {self.account_pad_port}
 sys.exit(dev.main())
 """]
         self.cwd = Path(dev.__file__).parent
@@ -83,6 +94,9 @@ sys.exit(dev.main())
             (app / "package.json").write_text('{"dependencies": {"demo": "1"}}')
             (app / "node_modules/demo").mkdir()
             (app / "node_modules/demo/package.json").write_text("{}")
+
+    def launched(self, name):
+        return json.loads((self.root / "apps" / name / "launch.json").read_text())
 
     def run_cli(self, *args, success=True):
         result = subprocess.run(self.command + list(args), cwd=self.cwd, env=self.env,
@@ -120,9 +134,12 @@ sys.exit(dev.main())
 
     def assert_released(self, *names):
         for name in names:
-            with socket.socket() as probe:
-                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                probe.bind((dev.HOST, self.ports[name]))
+            self.assert_port_released(self.ports[name])
+
+    def assert_port_released(self, port):
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind((dev.HOST, port))
 
     def test_api_only_temporary_and_persistent_data(self):
         # 不提供 Node。持久库里的虚构任务在临时库中不可见，重启后仍在。
@@ -163,10 +180,103 @@ sys.exit(dev.main())
     def test_invalid_choices(self):
         for args in (("unknown",), ("api", "--api-port", "65536"), ("pad", "--temp-db"),
                      ("api", "admin", "--api-port", str(self.ports["admin"])),
+                     ("pad", "--api-port", str(self.custom_api_port)),
                      ("screen", "--api-port", str(self.ports["admin"]))):
             with self.subTest(args=args):
                 self.run_cli("check", *args, success=False)
         self.assertFalse(self.state.exists())
+
+    def test_default_and_explicit_pad_ports(self):
+        # 只解析公开命令，不监听或探测实际开发端口。
+        def ports(*args):
+            with patch.object(sys, "argv", ["dev.py", *args]):
+                return dev.options().ports
+
+        account = ("--accounts", "local/accounts.sqlite")
+        self.assertEqual(ports("start"), dict(api=8100, admin=3100, screen=5173))
+        self.assertEqual(ports("start", "--with-pad"), dict(api=8100, admin=3100, screen=5173, pad=5180))
+        self.assertEqual(ports("start", *account), dict(api=8100, admin=3100))
+        self.assertEqual(ports("check", *account, "--with-pad"), dict(api=8100, admin=3100, pad=3101))
+        self.assertEqual(ports("start", "api", "admin", "pad", *account, "--api-port", "8101"),
+                         dict(api=8101, admin=3100, pad=3101))
+        self.assertEqual(ports("start", "pad", *account), dict(pad=3101))
+        self.assertEqual(ports("start", "admin", "--with-pad", *account), dict(admin=3100, pad=3101))
+
+    def test_account_pad_preflight(self):
+        self.frontends()
+        account = ("--accounts", "local/accounts.sqlite")
+        self.env["TEST_NODE"] = "v22.0.0"
+        self.run_cli("check", *account)
+        self.assertIn("22.12", self.run_cli("check", "--with-pad", *account, success=False))
+        self.env["TEST_NODE"] = "v22.12.0"
+        for names in (("api", "admin", "pad"), ("pad",)):
+            with self.subTest(names=names):
+                message = self.run_cli("check", *names, *account, "--api-port",
+                                       str(self.account_pad_port), success=False)
+                self.assertIn("pad 和 API 不能使用相同端口", message)
+        with socket.socket() as other:
+            other.bind((dev.HOST, self.account_pad_port))
+            other.listen()
+            self.run_cli("check", *account)
+            self.run_cli("check", "pad")
+            for action in ("check", "start"):
+                message = self.run_cli(action, *account, "--with-pad", success=False)
+                self.assertIn(f"pad {dev.HOST}:{self.account_pad_port} 不可用", message)
+            with socket.create_connection(other.getsockname(), timeout=1):
+                pass
+        self.assertFalse((self.root / "local").exists())
+        self.assertFalse(list(self.root.glob("apps/*/launch.json")))
+        self.assert_released("api", "admin", "pad")
+
+    def test_account_pad_environment_and_partial_stop(self):
+        self.frontends()
+        path = "local/accounts.sqlite"
+        port = self.custom_api_port
+        args = ("--accounts", path, "--api-port", str(port))
+        expected = f"http://{dev.HOST}:{port}/api"
+        self.env.update(VITE_IDENTITY_MODE="demo", VITE_API_BASE="stale",
+                        NEXT_PUBLIC_IDENTITY_MODE="demo", NEXT_PUBLIC_ACCOUNT_PAD="0")
+        (self.root / "apps/pad/.env.local").write_text("VITE_IDENTITY_MODE=demo\nVITE_API_BASE=stale")
+        (self.root / "apps/admin/.env.local").write_text(
+            "NEXT_PUBLIC_IDENTITY_MODE=demo\nNEXT_PUBLIC_ACCOUNT_PAD=0\nNEXT_PUBLIC_API_BASE=stale")
+        names = ("api", "admin", "pad")
+        self.assertIn(f"pad={self.account_pad_port}", self.run_cli("check", *names, *args))
+        self.assertFalse((self.root / "local").exists())
+        process = self.start(*args, "--with-pad", "--temp-db", names=names)
+        self.assertIn("error", self.api(status=401, port=port))
+        self.assertFalse((self.root / "apps/screen/launch.json").exists())
+        command, env = self.launched("pad")
+        self.assertEqual(command, ["node_modules/.bin/vite", "--host", dev.HOST,
+                                   "--port", str(self.account_pad_port), "--strictPort"])
+        self.assertEqual((env["VITE_IDENTITY_MODE"], env["VITE_API_BASE"]), ("local", expected))
+        self.assertIsNone(env["NEXT_PUBLIC_ACCOUNT_PAD"])
+        admin, env = self.launched("admin")
+        self.assertNotIn(path, " ".join(admin))
+        self.assertEqual(env["NEXT_PUBLIC_IDENTITY_MODE"], "local")
+        self.assertEqual(env["NEXT_PUBLIC_API_BASE"], expected)
+        self.assertEqual(env["NEXT_PUBLIC_ACCOUNT_PAD"], "1")
+        self.assertIsNone(env["VITE_IDENTITY_MODE"])
+        self.run_cli("stop", "pad")
+        self.assert_port_released(self.account_pad_port)
+        self.assertTrue(dev.ready("/", self.ports["admin"]))
+        self.assertIn("error", self.api(status=401, port=port))
+        self.run_cli("stop", "admin")
+        self.assert_released("admin")
+        self.assertIsNone(process.poll())
+        self.log = self.root / "pad.log"
+        pad = self.start("pad", *args, names=("pad",))
+        self.assertEqual(self.launched("pad")[0], command)
+        self.assertEqual(self.launched("pad")[1]["VITE_API_BASE"], expected)
+        self.run_cli("stop", "api")
+        self.assertEqual(process.wait(timeout=10), 0)
+        self.assert_port_released(port)
+        self.assertTrue(dev.ready("/", self.account_pad_port))
+        self.assertTrue((self.root / path).is_file())
+        self.assertFalse(list(self.state.glob("identity-*")))
+        self.assertFalse((self.root / "local/demo.sqlite").exists())
+        self.run_cli("stop", "pad")
+        self.assertEqual(pad.wait(timeout=10), 0, self.log.read_text())
+        self.assert_port_released(self.account_pad_port)
 
     def test_port_conflict_and_unmanaged_listener(self):
         self.frontends()
@@ -186,17 +296,27 @@ sys.exit(dev.main())
 
     def test_stop_selected_and_idempotent(self):
         self.frontends()
-        self.env["NEXT_PUBLIC_IDENTITY_MODE"] = "local"
+        self.env.update(NEXT_PUBLIC_IDENTITY_MODE="local", NEXT_PUBLIC_ACCOUNT_PAD="1",
+                        VITE_IDENTITY_MODE="local", VITE_API_BASE="stale")
+        (self.root / "apps/pad/.env.local").write_text("VITE_IDENTITY_MODE=local\nVITE_API_BASE=stale")
+        (self.root / "apps/admin/.env.local").write_text(
+            "NEXT_PUBLIC_IDENTITY_MODE=local\nNEXT_PUBLIC_ACCOUNT_PAD=1")
         process = self.start("--with-pad", "--temp-db", names=self.ports)
+        expected = f"http://{dev.HOST}:{self.ports['api']}/api"
         for name in ("admin", "screen", "pad"):
-            command, base, mode = json.loads((self.root / "apps" / name / "launch.json").read_text())
-            self.assertIsNone(mode)
+            command, env = self.launched(name)
             self.assertIn(dev.HOST, command)
             self.assertIn(str(self.ports[name]), command)
             if name == "admin":
-                self.assertEqual(base, f"http://{dev.HOST}:{self.ports['api']}/api")
+                self.assertEqual(env["NEXT_PUBLIC_API_BASE"], expected)
+                self.assertEqual(env["NEXT_PUBLIC_IDENTITY_MODE"], "demo")
+                self.assertEqual(env["NEXT_PUBLIC_ACCOUNT_PAD"], "0")
             else:
+                self.assertIsNone(env["NEXT_PUBLIC_IDENTITY_MODE"])
                 self.assertIn("--strictPort", command)
+            if name == "pad":
+                self.assertEqual(env["VITE_IDENTITY_MODE"], "demo")
+                self.assertEqual(env["VITE_API_BASE"], expected)
         self.run_cli("stop", "pad")
         self.assert_released("pad")
         self.assertTrue(self.api())
@@ -236,9 +356,9 @@ sys.exit(dev.main())
         self.assertIn("已由本仓库", self.run_cli("start", "api", "--temp-db", success=False))
         self.log = self.root / "admin.log"
         admin = self.start("admin", "--api-port", custom, names=("admin",))
-        _, base, mode = json.loads((self.root / "apps/admin/launch.json").read_text())
-        self.assertIsNone(mode)
-        self.assertEqual(base, f"http://{dev.HOST}:{custom}/api")
+        _, env = self.launched("admin")
+        self.assertEqual(env["NEXT_PUBLIC_IDENTITY_MODE"], "demo")
+        self.assertEqual(env["NEXT_PUBLIC_API_BASE"], f"http://{dev.HOST}:{custom}/api")
         self.run_cli("stop", "admin")
         self.assertEqual(admin.wait(timeout=10), 0, self.log.read_text())
         self.assertIsNone(api.poll())
@@ -257,11 +377,15 @@ sys.exit(dev.main())
         self.run_cli("check", "api", "admin", *args)
         self.assertFalse((self.root / account).exists())
         self.assertFalse(business.exists())
-        process = self.start("api", "admin", *args, names=("api", "admin"))
-        command, base, mode = json.loads((self.root / "apps/admin/launch.json").read_text())
+        self.env["NEXT_PUBLIC_ACCOUNT_PAD"] = "1"
+        (self.root / "apps/admin/.env.local").write_text("NEXT_PUBLIC_ACCOUNT_PAD=1")
+        process = self.start(*args, names=("api", "admin"))
+        command, env = self.launched("admin")
         self.assertNotIn(str(account), " ".join(command))
-        self.assertEqual(mode, "local")
-        self.assertEqual(base, f"http://{dev.HOST}:{port}/api")
+        self.assertEqual(env["NEXT_PUBLIC_IDENTITY_MODE"], "local")
+        self.assertEqual(env["NEXT_PUBLIC_API_BASE"], f"http://{dev.HOST}:{port}/api")
+        self.assertEqual(env["NEXT_PUBLIC_ACCOUNT_PAD"], "0")
+        self.assertFalse((self.root / "apps/pad/launch.json").exists())
         self.assertIn("error", self.api(status=401, port=port))
         self.assertFalse(dev.ready("/api/stations", port))
         self.assertFalse(demo.exists())
@@ -277,9 +401,10 @@ sys.exit(dev.main())
             self.assertNotIn(absent, tables)
         self.env["NEXT_PUBLIC_IDENTITY_MODE"] = "local"
         process = self.start("api", "admin", names=("api", "admin"))
-        _, base, mode = json.loads((self.root / "apps/admin/launch.json").read_text())
-        self.assertIsNone(mode)
-        self.assertEqual(base, f"http://{dev.HOST}:{self.ports['api']}/api")
+        _, env = self.launched("admin")
+        self.assertEqual(env["NEXT_PUBLIC_IDENTITY_MODE"], "demo")
+        self.assertEqual(env["NEXT_PUBLIC_ACCOUNT_PAD"], "0")
+        self.assertEqual(env["NEXT_PUBLIC_API_BASE"], f"http://{dev.HOST}:{self.ports['api']}/api")
         self.assertTrue(demo.is_file())
         self.assertTrue(self.api())
         self.assertFalse(dev.ready("/api/stations", self.ports["api"], account_mode=True))
@@ -296,8 +421,10 @@ sys.exit(dev.main())
         self.frontends()
         self.log = self.root / "admin.log"
         admin = self.start("admin", "--accounts", account, names=("admin",))
-        _, base, mode = json.loads((self.root / "apps/admin/launch.json").read_text())
-        self.assertEqual((base, mode), (f"http://{dev.HOST}:{self.ports['api']}/api", "local"))
+        _, env = self.launched("admin")
+        self.assertEqual(env["NEXT_PUBLIC_API_BASE"], f"http://{dev.HOST}:{self.ports['api']}/api")
+        self.assertEqual(env["NEXT_PUBLIC_IDENTITY_MODE"], "local")
+        self.assertEqual(env["NEXT_PUBLIC_ACCOUNT_PAD"], "0")
         self.run_cli("stop", "api")
         self.assertEqual(api.wait(timeout=10), 0)
         self.assertFalse(list(self.state.glob("identity-*")))
@@ -309,7 +436,7 @@ sys.exit(dev.main())
     def test_account_module_and_database_conflicts(self):
         self.frontends()
         self.assertNotIn("screen=", self.run_cli("check", "--accounts", "local/accounts.sqlite"))
-        for args in (("api", "screen"), ("admin", "pad"), ("api", "--with-pad")):
+        for args in (("api", "screen"), ("admin", "screen", "pad"), ("screen", "--with-pad")):
             with self.subTest(args=args):
                 self.assertIn("--accounts", self.run_cli("start", *args, "--accounts",
                                                         "local/accounts.sqlite", success=False))

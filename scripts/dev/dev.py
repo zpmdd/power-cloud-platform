@@ -20,6 +20,7 @@ STATE = ROOT / "local" / "dev"
 API_COMMAND = [sys.executable, "-B", "services/api/server.py"]
 HOST = "127.0.0.1"
 PORTS = {"api": 8100, "admin": 3100, "screen": 5173, "pad": 5180}
+ACCOUNT_PAD_PORT = 3101
 DEFAULT = ("api", "admin", "screen")
 START_TIMEOUT = 60
 STOP_TIMEOUT = 5
@@ -31,9 +32,9 @@ def options():
                         help="前台启动（默认）、只检查或请求停止")
     parser.add_argument("modules", metavar="模块", nargs="*",
                         help="按需指定 api admin screen pad，默认启动前三项，stop 默认全部")
-    parser.add_argument("--with-pad", action="store_true", help="同时启动或检查 pad")
+    parser.add_argument("--with-pad", action="store_true", help="同时选择 PAD（演示 5180，账号 3101）")
     parser.add_argument("--accounts", type=Path, metavar="PATH",
-                        help="本机账号库，默认且仅支持 api 和 admin，可分别启动")
+                        help="本机账号库，默认 api 和 admin，可选 pad，不支持 screen")
     parser.add_argument("--temp-db", action="store_true", help="使用退出即清理的独立业务库，保留账号库")
     parser.add_argument("--api-port", type=int, default=PORTS["api"], help="指定 API 端口")
     args = parser.parse_intermixed_args()
@@ -44,18 +45,23 @@ def options():
     unknown = set(names) - PORTS.keys()
     if unknown:
         parser.error("未知模块 " + ", ".join(sorted(unknown)))
-    if args.accounts and (args.action == "stop" or {"screen", "pad"} & set(names)):
-        parser.error("--accounts 仅适用于启动或检查 api、admin，不能同时选择 screen 或 pad")
+    if args.accounts and (args.action == "stop" or "screen" in names):
+        parser.error("--accounts 仅适用于启动或检查 api、admin、pad，不能选择 screen")
     if args.temp_db and ("api" not in names or args.action == "stop"):
         parser.error("--temp-db 需与 api 一起启动或检查")
     if not 1 <= args.api_port <= 65535:
         parser.error("API 端口应在 1 到 65535 之间")
-    if args.api_port != PORTS["api"] and (args.action == "stop" or {"screen", "pad"} & set(names)):
-        parser.error("--api-port 仅适用于启动或检查 api、admin。大屏与 PAD 使用默认 API 端口")
-    args.ports = {name: args.api_port if name == "api" else port
-                  for name, port in PORTS.items() if name in names}
-    if "admin" in names and args.api_port == PORTS["admin"]:
-        parser.error("后台和 API 不能使用相同端口")
+    if args.api_port != PORTS["api"] and (
+            args.action == "stop" or "screen" in names or ("pad" in names and not args.accounts)):
+        parser.error("--api-port 只用于启动或检查。大屏与演示 PAD 使用默认 API 端口")
+    ports = dict(PORTS, api=args.api_port)
+    if args.accounts:
+        ports["pad"] = ACCOUNT_PAD_PORT
+    args.ports = {name: port for name, port in ports.items() if name in names}
+    # 前端单独启动时也不能把 API 指向自己的监听端口。
+    for name, port in args.ports.items():
+        if name != "api" and port == args.api_port:
+            parser.error(f"{name} 和 API 不能使用相同端口 {port}")
     return args
 
 
@@ -179,22 +185,30 @@ def request_stop(names):
                 time.sleep(0.1)
 
 
-def launch(name, port, api_port, db, accounts=None):
+def launch(name, port, api_port, db, accounts=None, *, with_pad=False):
     cwd = ROOT
     env = os.environ.copy()
-    env.pop("NEXT_PUBLIC_IDENTITY_MODE", None)
+    for key in ("NEXT_PUBLIC_IDENTITY_MODE", "NEXT_PUBLIC_API_BASE", "NEXT_PUBLIC_ACCOUNT_PAD",
+                "VITE_IDENTITY_MODE", "VITE_API_BASE"):
+        env.pop(key, None)
     if name == "api":
         cmd = API_COMMAND + ["--port", str(port), "--db", str(db)]
         if accounts:
             cmd.extend(["--accounts", str(accounts)])
     else:
         cwd = ROOT / "apps" / name
+        # 显式传入关闭值，避免前端再次从 .env 文件载入上一种模式。
+        mode = "local" if accounts else "demo"
+        base = f"http://{HOST}:{api_port}/api"
         if name == "admin":
-            env["NEXT_PUBLIC_API_BASE"] = f"http://{HOST}:{api_port}/api"
-            if accounts:
-                env["NEXT_PUBLIC_IDENTITY_MODE"] = "local"
+            env["NEXT_PUBLIC_API_BASE"] = base
+            env["NEXT_PUBLIC_IDENTITY_MODE"] = mode
+            env["NEXT_PUBLIC_ACCOUNT_PAD"] = "1" if accounts and with_pad else "0"
             cmd = ["node", "node_modules/.bin/next", "dev", "--hostname", HOST, "--port", str(port)]
         else:
+            if name == "pad":
+                env["VITE_IDENTITY_MODE"] = mode
+                env["VITE_API_BASE"] = base
             cmd = ["node", "node_modules/.bin/vite", "--host", HOST, "--port", str(port), "--strictPort"]
     return subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True, stdin=subprocess.PIPE)
 
@@ -274,7 +288,7 @@ def supervise(args):
         for name, port in args.ports.items():
             if stopping:
                 return
-            children[name] = launch(name, port, args.api_port, db, args.accounts)
+            children[name] = launch(name, port, args.api_port, db, args.accounts, with_pad="pad" in args.ports)
         deadline = time.monotonic() + START_TIMEOUT
         waiting = set(children)
         while children and not stopping:

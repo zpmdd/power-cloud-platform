@@ -1,6 +1,6 @@
 # 电力云平台本机开发
 
-脚本仅监听 `127.0.0.1`。以下命令在仓库根目录执行。仅使用虚构账号和虚构业务数据。默认使用演示角色，也可以为管理后台单独启用本机账号。
+脚本仅监听 `127.0.0.1`。以下命令在仓库根目录执行。仅使用虚构账号和虚构业务数据。默认使用演示角色。管理后台和 PAD 也可以使用本机账号。
 
 ## 首次准备
 
@@ -27,7 +27,7 @@ python3 scripts/dev/dev.py
 | `api` | [站点列表](http://127.0.0.1:8100/api/stations) | Python 和 SQLite |
 | `admin` | [管理后台](http://127.0.0.1:3100/) | Next.js 开发服务器 |
 | `screen` | [可视化大屏](http://127.0.0.1:5173/) | Vite 开发服务器 |
-| `pad` | [PAD 现场作业](http://127.0.0.1:5180/) | Vite 开发服务器，按需选择 |
+| `pad` | [演示 PAD](http://127.0.0.1:5180/) 或 [账号 PAD](http://127.0.0.1:3101/) | Vite 开发服务器，按需选择 |
 
 `start`、`check`、`stop` 后可以列出一个或多个模块名。选择前端时不会自动补启 API。
 
@@ -41,7 +41,7 @@ python3 scripts/dev/dev.py
 | 在另一个终端启动后台连接上述 API | `python3 scripts/dev/dev.py start admin --api-port 18100` |
 | 只停止大屏和 PAD | `python3 scripts/dev/dev.py stop screen pad` |
 
-后台通过 `NEXT_PUBLIC_API_BASE` 连接所选 API 端口。大屏的代理和 PAD 当前均指向 8100，选中它们时不能更换 API 端口。前端端口与 [API 允许的本机来源](../../services/api/README.md) 一致。
+大屏和演示 PAD 使用默认 API 端口 8100。后台和账号 PAD 支持 `--api-port`，该端口不能与所选前端冲突。前端端口与 [API 允许的本机来源](../../services/api/README.md) 一致。
 
 ## 本机账号与演示角色分开使用
 
@@ -49,27 +49,38 @@ python3 scripts/dev/dev.py
 
 ```sh
 PYTHONPATH=services/api python3 -B -m identity --db local/accounts.sqlite --role operator --stations S1
-python3 scripts/dev/dev.py check api admin --accounts local/accounts.sqlite --api-port 8101
-python3 scripts/dev/dev.py start api admin --accounts local/accounts.sqlite --api-port 8101
+python3 scripts/dev/dev.py check --accounts local/accounts.sqlite --api-port 8101
+python3 scripts/dev/dev.py start --accounts local/accounts.sqlite --api-port 8101
 ```
 
-打开 [管理后台](http://127.0.0.1:3100/) 登录。这里为账号 API 选用 8101，省略 `--api-port` 时仍为 8100。后台端口始终是 3100。指定 `--accounts` 后，省略模块名只会选择 `api admin`，同次选择 `screen`、`pad` 或 `--with-pad` 会报错。
+指定 `--accounts` 后默认只启动 API 和 [管理后台](http://127.0.0.1:3100/)，不能选择大屏。示例使用 API 端口 8101，省略 `--api-port` 时仍为 8100。
+
+如需现场巡检，先按 Ctrl+C 停止上一次启动，再用 `--with-pad` 或显式选择 `api admin pad` 一起启动。后台和 [账号 PAD](http://127.0.0.1:3101/) 需要分别登录。PAD 仅支持有 S1 权限的 `operator`。
+
+```sh
+python3 scripts/dev/dev.py check --accounts local/accounts.sqlite --api-port 8101 --with-pad
+python3 scripts/dev/dev.py start --accounts local/accounts.sqlite --api-port 8101 --with-pad
+```
 
 | 模式 | 账号库 | 默认业务库 | 示例 API 端口 |
 | --- | --- | --- | --- |
 | 演示角色 | 不使用 | `local/demo.sqlite` | 8100 |
 | 本机账号 | `local/accounts.sqlite` | `local/identity-business.sqlite` | 8101 |
 
-三个文件必须相互独立。账号库相对路径按仓库根目录解析，可放在 `local/`、`private/`、`.secrets/` 或仓库外。切换模式前，按 Ctrl+C 停止上一次启动的服务。切回演示时不传 `--accounts`，例如运行 `python3 scripts/dev/dev.py start api admin screen pad`。大屏和 PAD 只使用演示服务。
+三个文件必须相互独立。账号库相对路径按仓库根目录解析，可放在 `local/`、`private/`、`.secrets/` 或仓库外。切换模式前，先停止上一次启动的服务。切回演示时不传 `--accounts`，例如运行 `python3 scripts/dev/dev.py start api admin screen pad`。
 
-也可以分别启动账号 API 和后台。在两个终端各执行一行，保持 API 端口一致。此例使用临时业务库，停止 API 后保留已创建的虚构账号。
+也可在不同终端分别启动账号 API 和所需前端，保持 API 端口一致。此例使用临时业务库，停止 API 后保留已创建的虚构账号。
 
 ```sh
 python3 scripts/dev/dev.py start api --accounts local/accounts.sqlite --api-port 8101 --temp-db
 python3 scripts/dev/dev.py start admin --accounts local/accounts.sqlite --api-port 8101
+python3 scripts/dev/dev.py start pad --accounts local/accounts.sqlite --api-port 8101
 ```
 
-单独启动后台时，`--accounts` 仅选择登录模式，后台不会读取账号库。脚本为后台设置 `NEXT_PUBLIC_API_BASE`，账号模式还设置 `NEXT_PUBLIC_IDENTITY_MODE=local`，演示模式会移除继承的模式变量。请勿在前端 `.env` 文件中固定登录模式。停止时直接使用 `python3 scripts/dev/dev.py stop api admin`。
+单独启动前端时，`--accounts` 仅选择登录模式，前端不会读取账号库。另开终端执行 `python3 scripts/dev/dev.py stop pad` 可单独停止 PAD，`python3 scripts/dev/dev.py stop api admin` 停止其余两项。停止时不加 `--accounts`。
+
+- 启动器显式设置后台的 `NEXT_PUBLIC_IDENTITY_MODE` 和 PAD 的 `VITE_IDENTITY_MODE`。本机账号用 `local`，演示用 `demo`。对应的 `NEXT_PUBLIC_API_BASE` 和 `VITE_API_BASE` 均为 `http://127.0.0.1:<API 端口>/api`，覆盖终端和前端 `.env` 文件中的旧值。
+- 只有账号后台与 PAD 同批启动时，后台才收到 `NEXT_PUBLIC_ACCOUNT_PAD=1`，其余情况显式设为 `0`。单独启停 PAD 不会更新正在运行的后台入口。分开启动时可直接打开账号 PAD 地址。
 
 ## 数据与退出
 
@@ -85,4 +96,4 @@ python3 scripts/dev/dev.py start admin --accounts local/accounts.sqlite --api-po
 python3 -B -m unittest discover -s scripts/dev -v
 ```
 
-测试使用回环地址上的临时端口、独立 SQLite 库、真实 API 和模拟前端命令，无需安装前端依赖。覆盖依赖预检、端口冲突、两种模式的就绪判断与环境变量、库文件隔离、分模块停止、信号退出、超时以及工作进程回收。页面功能与生产构建需在对应应用中另行验证。
+测试使用回环地址上的临时端口、独立 SQLite 库、真实 API 和模拟前端命令，无需安装前端依赖。覆盖依赖预检、端口冲突、两种模式的 PAD 选择与后台入口、环境变量和模拟 `.env.local` 覆盖、就绪判断、库文件隔离、分模块停止、信号退出、超时以及工作进程回收。页面功能与生产构建需在对应应用中另行验证。
