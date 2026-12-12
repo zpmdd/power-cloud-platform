@@ -25,7 +25,10 @@ import {
   actOnRequest,
   availableActions,
   requestActions,
+  requestDates,
   requestPath,
+  requestPlanLabel,
+  requestPlanTitle,
   requestStates,
   submitRequest,
 } from "./preapproval";
@@ -45,20 +48,21 @@ function PlanItems({ plan }: { plan: Plan | ApprovalRequest }) {
   return (
     <div className="bg-muted/60 min-w-0 space-y-1.5 rounded-lg p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
       <p className="font-medium">
-        {"planId" in plan ? `${plan.planName} · V${plan.planVersion}` : `${plan.name} · V${plan.version}`}
+        {"status" in plan ? requestPlanTitle(plan) : `${plan.name} · #${plan.id} · V${plan.version}`}
       </p>
       <p>
         {plan.title} · {plan.category} · {plan.cycle}
       </p>
       {plan.description && <p className="whitespace-pre-wrap">方案说明　{plan.description}</p>}
-      {"planId" in plan && <p>送审项目部　{projectName(plan)}</p>}
-      {"planId" in plan && (
-        <p className="tabular-nums">
-          {plan.startDate} 至 {plan.endDate}
-        </p>
+      {"status" in plan && (
+        <>
+          <p>送审项目部　{projectName(plan)}</p>
+          <p className="tabular-nums">{requestDates(plan)}</p>
+        </>
       )}
       <ul className="text-muted-foreground space-y-1 text-xs">
-        {plan.items.map((item) => (
+        {!plan.items?.length && <li>未记录执行项</li>}
+        {plan.items?.map((item) => (
           <li key={item.id}>
             {item.label} · {instruction(item)}
           </li>
@@ -69,6 +73,7 @@ function PlanItems({ plan }: { plan: Plan | ApprovalRequest }) {
 }
 
 function RequestHistory({ request }: { request: ApprovalRequest }) {
+  if (!request.history?.length) return <p className="text-muted-foreground text-sm">未记录预审历史</p>;
   return (
     <details className="min-w-0 border-t pt-3 text-[0.8125rem]" open={request.status === "approved"}>
       <summary className="cursor-pointer font-medium">
@@ -89,8 +94,7 @@ function RequestHistory({ request }: { request: ApprovalRequest }) {
             </div>
             <p className="whitespace-pre-wrap">{entry.note || "未填写意见"}</p>
             <p className="text-muted-foreground text-xs tabular-nums">
-              {entry.planName} · 方案 V{entry.planVersion} · {entry.startDate} 至 {entry.endDate} · 项目部{" "}
-              {projectName(entry)}
+              {requestPlanTitle(entry)} · {requestDates(entry)} · 项目部 {projectName(entry)}
             </p>
             {(entry.action === "submit" || entry.action === "resubmit") && (
               <details className="text-muted-foreground text-xs">
@@ -99,7 +103,8 @@ function RequestHistory({ request }: { request: ApprovalRequest }) {
                   {entry.title} · {entry.category} · {entry.cycle}
                 </p>
                 {entry.description && <p className="whitespace-pre-wrap">方案说明　{entry.description}</p>}
-                {entry.items.map((item) => (
+                {!entry.items?.length && <p>未记录执行项</p>}
+                {entry.items?.map((item) => (
                   <p key={item.id}>
                     {item.label} · {instruction(item)}
                   </p>
@@ -117,7 +122,7 @@ function RequestHistory({ request }: { request: ApprovalRequest }) {
 export function RequestDialog(props: Props) {
   const { role, station } = useStation();
   const { source, close, refresh } = props;
-  const selected = "planId" in source ? source : undefined;
+  const selected = "status" in source ? source : undefined;
   const detail = useResource<ApprovalRequest>(role, selected ? requestPath(station.id, selected.id) : null);
   if (!selected) return <RequestContent {...props} />;
   if (
@@ -136,8 +141,8 @@ export function RequestDialog(props: Props) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>执行前预审</DialogTitle>
-            <DialogDescription>
-              {station.name} · {selected.planName}
+            <DialogDescription className="[overflow-wrap:anywhere]">
+              {station.name} · {requestPlanLabel(selected)}
             </DialogDescription>
           </DialogHeader>
           {detail.data ? (
@@ -154,16 +159,16 @@ export function RequestDialog(props: Props) {
 
 function RequestContent({ source, plans, currentProject, close, refresh, saved }: Props) {
   const { role, station, month } = useStation();
-  const request = "planId" in source ? source : undefined;
+  const request = "status" in source ? source : undefined;
   const access = request && availableActions(role, station.id, request, plans);
   const editing = access ? access.resubmit : role === "operator" && source.stationId === station.id;
-  const [planId, setPlanId] = useState(request?.planId ?? source.id);
+  const [planId, setPlanId] = useState(request ? request.planId || "" : source.id);
   const options = plans.filter(
     (item) => item.stationId === station.id && item.version !== undefined && item.items.length,
   );
   const plan = options.find((item) => item.id === planId);
   const [dates, setDates] = useState<Schedule>(() =>
-    request ? { startDate: request.startDate, endDate: request.endDate } : datesFor(month),
+    request ? { startDate: request.startDate || "", endDate: request.endDate || "" } : datesFor(month),
   );
   const [note, setNote] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -172,7 +177,7 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
   const blocked = busy || Boolean(failure?.conflict);
   const frozen = blocked || Boolean(retryId) || confirm;
   const invalid = !plan || Boolean(scheduleError(dates, plan.months)) || !note.trim();
-  const latest = request?.history.at(-1);
+  const latest = request?.history?.at(-1);
 
   function submit() {
     if (!editing || blocked || invalid || !plan?.version) return;
@@ -261,7 +266,7 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
                   <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
                     {options.map((item) => (
                       <SelectItem key={item.id} value={item.id} className="[overflow-wrap:anywhere]">
-                        {item.name} · V{item.version}
+                        {item.name} · #{item.id} · V{item.version}
                       </SelectItem>
                     ))}
                   </SelectContent>

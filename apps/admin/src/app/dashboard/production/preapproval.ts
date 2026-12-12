@@ -7,7 +7,8 @@ export const requestStates = { pending: "待预审", returned: "已退回", appr
 export const requestActions = { submit: "提请预审", return: "预审退回", resubmit: "修改重送", approve: "通过并下达" };
 
 type RecordFields = DispatchItem &
-  Pick<Plan, "title" | "category" | "cycle" | "items" | "description"> & {
+  Pick<Plan, "title" | "category" | "cycle" | "description"> & {
+    items?: Plan["items"];
     project?: string;
     planName: string;
     status: keyof typeof requestStates;
@@ -19,12 +20,28 @@ type RecordFields = DispatchItem &
 export type ApprovalRequest = RecordFields & {
   id: string;
   stationId: string;
-  history: (RecordFields & {
+  history?: (RecordFields & {
     action: keyof typeof requestActions;
     role: "operator" | "reviewer";
     at: string;
   })[];
 };
+
+export function requestPlanNumber({ planId }: Pick<RecordFields, "planId">) {
+  return planId ? `#${planId}` : "编号未记录";
+}
+
+export function requestPlanLabel(row: Pick<RecordFields, "planName" | "planId">) {
+  return `${row.planName || "名称未记录"} · ${requestPlanNumber(row)}`;
+}
+
+export function requestPlanTitle(row: Pick<RecordFields, "planName" | "planId" | "planVersion">) {
+  return `${requestPlanLabel(row)} · ${row.planVersion ? `方案 V${row.planVersion}` : "方案版本未记录"}`;
+}
+
+export function requestDates({ startDate, endDate }: Pick<RecordFields, "startDate" | "endDate">) {
+  return `${startDate || "未记录"} 至 ${endDate || "未记录"}`;
+}
 
 export function requestPath(stationId: string, id?: string) {
   return stationPath(stationId, id ? `production/requests/${encodeURIComponent(id)}` : "production/requests");
@@ -35,7 +52,7 @@ export function availableActions(role: Role, stationId: string, request: Approva
   const current = plans.find((plan) => plan.stationId === stationId && plan.id === request.planId);
   const review = sameStation && role === "reviewer" && request.status === "pending";
   const resubmit = sameStation && role === "operator" && request.status === "returned";
-  const outdated = current?.version !== request.planVersion;
+  const outdated = !current?.version || current.version !== request.planVersion;
   return { review, resubmit, outdated, approve: review && !outdated };
 }
 
