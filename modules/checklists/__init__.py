@@ -286,10 +286,13 @@ def handle(db, method, sid, tail, query, role, body):
             filters = _report_filters(query)
             return history_view(sid, _reports(db, sid, {}, detail=True), filters)
         if tail == ["export"]:
-            filters = _report_filters(query)
-            check(filters.get("status", "submitted") == "submitted", 409, "草稿尚未提交，无法导出")
-            filters["status"] = "submitted"
-            return export_csv(sid, _reports(db, sid, filters, detail=True), filters)
+            params = query.copy()
+            requested = params.pop("snapshot", None)
+            filters = _report_filters(params)
+            # 保留用户原选条件，只有取数时才限定已提交，避免混淆未筛状态与显式筛选。
+            reports = [] if filters.get("status") == "draft" else _reports(
+                db, sid, dict(filters, status="submitted"), detail=True)
+            return export_csv(sid, reports, filters, requested)
         if len(tail) == 3 and tail[0] == "reports" and tail[2] == "export":
             check(not query)
             record = _report(_by_id(db, sid, tail[1]))

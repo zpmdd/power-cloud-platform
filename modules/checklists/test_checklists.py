@@ -4,6 +4,7 @@ import io
 import json
 import sqlite3
 import unittest
+from copy import deepcopy
 from urllib.parse import parse_qs, urlencode
 
 from domain import Problem
@@ -429,3 +430,85 @@ class ChecklistsTest(unittest.TestCase):
             self.assertEqual(len(full), self.call(path)["total"])
             self.assertEqual([row for row in full if row["类别编号"] == category],
                              [row for row in exported if row["年月"] == ref["month"]])
+
+    def test_snapshot_ignores_drafts_and_unmatched_submissions_with_reused_names(self):
+        first = self.call("categories")[0]
+        original = self.call("form?month=2026-10")
+        whole = self.call("history")["snapshot"]
+        by_name = urlencode(dict(q=first["name"]))
+        by_id = "categoryId=" + first["id"]
+        selected = self.call("history?" + by_id)
+        named = self.call("history?" + by_name)
+        old_csv = self.call("export?" + by_id)
+        self.assertEqual(old_csv, self.call("export?" + by_name))
+
+        self.call("categories/" + first["id"], self.change(first, name="旧类别（虚构）", enabled=False))
+        replacement = self.call("categories", dict(name=first["name"], enabled=True))
+        self.call("items", dict(categoryId=replacement["id"], name=original["items"][0]["name"], enabled=True))
+        draft = self.call("reports", self.create())
+        self.assertNotEqual(self.call("history?" + by_id)["options"], selected["options"])
+        self.assertEqual(self.call("history")["snapshot"], whole)
+        path = "reports/" + draft["id"]
+        edited = self.call(path, dict(version=1, action="save", answers=self.answers(draft)))
+        self.assertEqual(self.call("history")["snapshot"], whole)
+        self.assertEqual(self.call("export?" + by_name + "&snapshot=" + named["snapshot"]), old_csv)
+
+        self.call(path, dict(version=edited["version"], action="submit", answers=[]))
+        self.rejected(409, "export?snapshot=" + whole)
+        self.rejected(409, "export?" + by_name + "&snapshot=" + named["snapshot"])
+        self.assertEqual(self.call("history?" + by_id)["snapshot"], selected["snapshot"])
+        self.assertEqual(self.call("export?" + by_id + "&snapshot=" + selected["snapshot"]), old_csv)
+        fresh = self.call("history?" + by_name)
+        rows = self.read_csv(self.call("export?" + by_name + "&snapshot=" + fresh["snapshot"]))
+        self.assertEqual(fresh["summary"]["total"], len(rows))
+        self.assertEqual([row["类别编号"] for row in rows], [replacement["id"], first["id"], first["id"]])
+
+    def test_snapshot_binds_normalized_filters_even_when_rows_are_identical(self):
+        item = self.call("items")[0]
+        self.call("items/" + item["id"], self.change(item, name="记录 AbC（虚构）"))
+        report = self.call("reports", self.create(action="submit", answers=self.answers(self.call())))
+        filters = dict(month=report["month"], project=report["project"], status="submitted",
+                       itemId=item["id"], categoryId=item["categoryId"], q="abc")
+        selected = self.call("history?" + urlencode(filters))
+        token = selected["snapshot"]
+        self.assertRegex(token, r"^[a-f0-9]{64}$")
+        normalized = urlencode(list(reversed(list(dict(filters, q=" ABC ").items()))))
+        self.assertEqual(self.call("history?" + normalized), selected)
+        rows = self.call("export?" + normalized + "&snapshot=" + token)
+        for key in filters:
+            changed = filters.copy()
+            del changed[key]
+            query = urlencode(changed)
+            self.assertEqual(self.call("export?" + query)[2], rows[2], key)
+            self.rejected(409, "export?" + query + "&snapshot=" + token)
+        empty = "month=2026-09"
+        self.rejected(409, "export?" + empty + "&snapshot=" + token)
+        self.rejected(404, "export?" + empty + "&snapshot=" + self.call("history?" + empty)["snapshot"])
+        self.rejected(409, "export?status=draft&snapshot=" + self.call("history?status=draft")["snapshot"])
+        for value in ("", "a" * 63, "A" * 64, "a" * 65, "g" * 64, token + "&snapshot=" + token):
+            self.rejected(400, "export?snapshot=" + value)
+        for path in ("history", "reports", "reports/" + report["id"] + "/export"):
+            self.rejected(400, path + "?snapshot=" + token)
+
+    def test_snapshot_uses_original_matching_values_before_csv_escaping(self):
+        # 仅比较内存副本，不回写已经提交的月表。
+        report = self.call("form?month=2026-10")
+        report["items"][0]["note"] = "=虚构"
+        filters = dict(itemId=report["items"][0]["id"])
+
+        def snapshot(record):
+            return checklists.history_view("S1", [record], filters)["snapshot"]
+
+        before = snapshot(report)
+        copy = deepcopy(report)
+        copy["items"][1]["note"] = "未选中项目（虚构）"
+        self.assertEqual(snapshot(copy), before)
+        copy["items"][0]["note"] = "'=虚构"
+        self.assertEqual(checklists.export_csv("S1", [report], filters), checklists.export_csv("S1", [copy], filters))
+        self.assertNotEqual(snapshot(copy), before)
+        for key in ("version", "templateVersion"):
+            self.assertNotEqual(snapshot({**report, key: report[key] + 1}), before)
+        for key in ("categoryVersion", "version"):
+            copy = deepcopy(report)
+            copy["items"][0][key] += 1
+            self.assertNotEqual(snapshot(copy), before)

@@ -3,7 +3,7 @@ import csv
 import io
 import unicodedata
 
-from domain import check
+from domain import check, check_snapshot, report_snapshot
 
 
 ITEM_FILTERS = ("categoryId", "itemId", "q")
@@ -53,9 +53,21 @@ def _finish(counts):
     return counts
 
 
+def _snapshot(sid, filters, submitted):
+    """只核对实际导出的原值。未命中项目、草稿及筛选候选项不参与。"""
+    normalized = filters.copy()
+    if "q" in normalized:
+        normalized["q"] = normalized["q"].casefold()
+    records = [dict(id=report["id"], month=report["month"], project=report["project"],
+                    submittedAt=report["submittedAt"], version=report["version"],
+                    templateVersion=report["templateVersion"], items=items)
+               for report, items in submitted if items]
+    return report_snapshot(dict(stationId=sid, filters=normalized, records=records))
+
+
 def history_view(sid, reports, filters):
     """记录列表含草稿，完成情况只计已提交月表的匹配项目。"""
-    records, categories, months = [], {}, []
+    records, categories, months, submitted = [], {}, [], []
     summary = dict(_counts(), reportCount=0)
     compare = any(key in filters for key in ITEM_FILTERS)
     for report in reports:
@@ -86,8 +98,10 @@ def history_view(sid, reports, filters):
         records.append(record)
         if report["status"] == "submitted":
             summary["reportCount"] += 1
+            submitted.append((report, items))
     summary["categories"] = [_finish(group) for group in categories.values()]
-    return dict(stationId=sid, options=_options(reports, months), reports=records, summary=_finish(summary))
+    return dict(stationId=sid, options=_options(reports, months), reports=records, summary=_finish(summary),
+                snapshot=_snapshot(sid, filters, submitted))
 
 
 def _cell(value):
@@ -101,16 +115,19 @@ def _cell(value):
     return text
 
 
-def export_csv(sid, reports, filters):
+def export_csv(sid, reports, filters, requested=None):
+    submitted = [(report, matching_items(report, filters))
+                 for report in reports if report["status"] == "submitted"]
+    if requested is not None:
+        check_snapshot(requested, _snapshot(sid, filters, submitted))
+    check(filters.get("status") != "draft", 409, "草稿尚未提交，无法导出")
     output = io.StringIO(newline="")
     writer = csv.writer(output, quoting=csv.QUOTE_ALL)
     writer.writerow(("站点（虚构样例）", "项目部", "年月", "填报状态", "提交时间", "填报版本", "模板版本",
                      "类别编号", "检查类别", "类别版本", "项目编号", "检查项目", "项目版本", "检查结果", "备注"))
     count = 0
-    for report in reports:
-        if report["status"] != "submitted":
-            continue
-        for item in matching_items(report, filters):
+    for report, items in submitted:
+        for item in items:
             values = (sid, report["project"], report["month"], "已提交", report["submittedAt"],
                       report["version"], report["templateVersion"], item["categoryId"], item["category"],
                       item["categoryVersion"], item["id"], item["name"], item["version"],

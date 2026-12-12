@@ -79,6 +79,7 @@ class ChecklistHistoryHttpTests(unittest.TestCase):
         self.compare_months()
         self.request("history", role="limited", status=403)
         self.request("export", role="limited", status=403)
+        self.request("export?snapshot=" + self.request("history")["snapshot"], role="limited", status=403)
         self.assertEqual(self.request("history", role="limited", site="S2")["stationId"], "S2")
 
     def compare_months(self):
@@ -86,11 +87,25 @@ class ChecklistHistoryHttpTests(unittest.TestCase):
         first, second = get("categories")
         item = get("items")[0]
         form = get("form?month=2026-11")
+        key = "itemId=" + item["id"]
+        before = get("history?" + key, role="reviewer")
+        pinned = "export?" + key + "&snapshot=" + before["snapshot"]
+        october = key + "&month=2026-10"
+        fixed = "export?" + october + "&snapshot=" + get("history?" + october)["snapshot"]
+        single = "reports/" + before["reports"][0]["id"] + "/export"
+        frozen = get(single)
+        original = get(pinned, role="manager")
+        self.assertEqual(original, get(fixed))
+        self.assertEqual(original, get("export?" + key))
+        get(pinned, role="manager", site="S2", status=409)
+        get(pinned, site="S2", status=403)
+        get(pinned + "&snapshot=" + before["snapshot"], status=400)
+        get("export?snapshot=", status=400)
         answer = dict(id=item["id"], result="issue", note='示例 ABC,"缺页"\n待核对（虚构）')
         draft = get("reports", dict(month=form["month"], templateVersion=form["templateVersion"],
                                     action="save", answers=[answer]))
         path = "reports/" + draft["id"]
-        key = "itemId=" + item["id"]
+        self.assertEqual(get(pinned), original)
         history = get("history?status=draft&" + key)
         self.assertEqual(history["reports"][0]["matchingItems"], draft["items"][:1])
         self.assertEqual(history["summary"]["reportCount"], 0)
@@ -117,6 +132,14 @@ class ChecklistHistoryHttpTests(unittest.TestCase):
         finish = dict(version=draft["version"], action="submit", answers=remaining)
         get(path, {**finish, "version": 99}, status=409)
         submitted = get(path, finish)
+        self.assertIn("刷新", get(pinned, role="reviewer", status=409)["error"])
+        self.assertEqual(get(fixed), original)
+        self.assertEqual(get(single), frozen)
+        refreshed = get("history?" + key, role="reviewer")
+        current = get("export?" + key + "&snapshot=" + refreshed["snapshot"], role="reviewer")
+        self.assertEqual([r["年月"] for r in current], ["2026-11", "2026-10"])
+        self.assertEqual(current, get("export?" + key, role="manager"))
+        self.assertEqual(current[0]["备注"], answer["note"])
         self.assertEqual(submitted["items"][0], draft["items"][0])
         get(path, dict(version=submitted["version"], action="save", answers=[]), status=409)
         self.assertEqual(get(path), submitted)
