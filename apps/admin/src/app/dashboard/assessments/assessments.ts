@@ -22,11 +22,31 @@ export type Assessment = {
 export type Report = {
   notice: string;
   stationId: string;
-  month: string;
+  availableUnits: string[];
   items: Item[];
   records: Assessment[];
   rewardFen: number;
   penaltyFen: number;
+};
+
+export type Filters = { unit?: string; status?: string; kind?: string };
+export type Summary = {
+  count: number;
+  rewardCount: number;
+  rewardFen: number;
+  penaltyCount: number;
+  penaltyFen: number;
+  pendingCount: number;
+  confirmedCount: number;
+};
+
+export type AnnualReport = {
+  notice: string;
+  stationId: string;
+  year: string;
+  months: (Summary & { month: string })[];
+  units: (Summary & { unit: string })[];
+  total: Summary;
 };
 
 export type Detail = Assessment & {

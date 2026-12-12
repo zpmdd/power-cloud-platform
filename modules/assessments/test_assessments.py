@@ -1,5 +1,7 @@
 """两个细则考核的虚构样例与业务边界。"""
 
+import csv
+import io
 import json
 import sqlite3
 import unittest
@@ -12,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Thread
 from unittest.mock import patch
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import server
 from domain import Problem
@@ -40,6 +42,112 @@ class AssessmentTests(unittest.TestCase):
         with self.assertRaises(Problem) as raised:
             self.call(*args, **kwargs)
         self.assertEqual(raised.exception.status, status)
+
+    def export(self, query, annual=False, **kwargs):
+        name, mime, content = self.call("annual/export" if annual else "export", query=query, **kwargs)
+        self.assertTrue(name.endswith(".csv"))
+        self.assertEqual(mime, "text/csv")
+        self.assertTrue(content.startswith("\ufeff"))
+        rows = list(csv.reader(io.StringIO(content[1:])))
+        self.assertIn("虚构", rows[0][0])
+        self.assertTrue(all(len(row) == len(rows[0]) for row in rows))
+        return rows[1:]
+
+    def test_annual_groups_and_drilldowns(self):
+        report = self.call("annual", query="year=2026")
+        self.assertEqual([m["month"] for m in report["months"]], [f"2026-{i:02}" for i in range(1, 13)])
+        self.assertEqual([m["count"] for m in report["months"]], [0] * 9 + [3, 3, 3])
+        self.assertEqual(report["total"], dict(count=9, rewardCount=6, penaltyCount=3,
+                                                rewardFen=495150, penaltyFen=50930,
+                                                pendingCount=6, confirmedCount=3))
+        self.assertEqual({r["unit"] for r in report["units"]}, {"分钟", "次", "项"})
+        for dimension in ("unit", "month"):
+            grouped = report[dimension + "s"]
+            for key, expected in report["total"].items():
+                self.assertEqual(sum(r[key] for r in grouped), expected)
+            exported = self.export("year=2026&group=" + dimension, annual=True)
+            self.assertEqual(len(exported), len(grouped) + 1)
+            self.assertEqual(exported[-1], ["S1", "2026", "全年合计", "6", "4951.50", "3",
+                                            "509.30", "6", "3", "9"])
+            for row, line in zip(grouped, exported):
+                self.assertEqual(line[2], row[dimension])
+                query = {dimension: row[dimension]}
+                if dimension == "unit":
+                    query["year"] = "2026"
+                for param, value in (("kind", "reward"), ("kind", "penalty"),
+                                     ("status", "pending"), ("status", "confirmed")):
+                    details = self.call(query=urlencode({**query, param: value}))
+                    self.assertEqual(len(details["records"]), row[value + "Count"])
+                    self.assertTrue(all(r[param] == value and r[dimension] == row[dimension]
+                                        for r in details["records"]))
+                    if param == "kind":
+                        self.assertEqual(details[value + "Fen"], row[value + "Fen"])
+
+    def test_cross_year_empty_period_and_confirmation_exports(self):
+        empty = self.call("annual", query="year=2027")
+        self.assertEqual(empty["units"], [])
+        self.assertEqual([r["count"] for r in empty["months"]], [0] * 12)
+        self.assertEqual(self.export("month=2027-03"), [])
+        self.assertEqual(self.export("year=2027&group=month", annual=True)[0][3:], ["0", "0.00", "0", "0.00", "0", "0", "0"])
+        self.call(method="POST", body=dict(self.entry, month="2026-12", amountFen=999999999))
+        first = self.call(method="POST", body=dict(self.entry, amountFen=1))
+        second = self.call(method="POST", body=dict(self.entry, month="2027-02", amountFen=999999999))
+        self.call(method="POST", body=dict(self.entry, month="2027-02", kind="reward", amountFen=29))
+        before = self.call("annual", query="year=2027")
+        self.assertEqual((before["total"]["penaltyFen"], before["total"]["rewardFen"]), (10**9, 29))
+        self.assertEqual(len(before["units"]), 1)
+        path = first["id"] + "/confirm"
+        self.call(path, method="POST", role="reviewer", body=self.approval)
+        self.reject(409, path, method="POST", role="reviewer", body=self.approval)
+        after = self.call("annual", query="year=2027")
+        self.assertEqual(after["total"], dict(before["total"], pendingCount=2, confirmedCount=1))
+        self.assertEqual(after["months"][0]["confirmedCount"], 1)
+        self.assertEqual(after["units"][0]["confirmedCount"], 1)
+        query = "year=2027&kind=penalty&" + urlencode({"unit": "分钟"})
+        for status, record, amount, name in (("confirmed", first, "0.01", "已确认"),
+                                             ("pending", second, "9999999.99", "待处理")):
+            filtered = query + "&status=" + status
+            lines = self.export(filtered, role="manager")
+            self.assertEqual([r[-1] for r in lines], [r["id"] for r in self.call(query=filtered)["records"]])
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(lines[0][1:8], [record["month"], record["itemName"], "分钟", "5", "惩罚", amount, name])
+        self.assertEqual(self.export("year=2027&group=unit", annual=True)[0][3:7],
+                         ["1", "0.29", "2", "10000000.00"])
+
+    def test_snapshot_unit_and_csv_cell_safety(self):
+        row = self.call(method="POST", body=self.entry)
+        self.db.execute("UPDATE assessments_records SET unit=?, itemName=? WHERE stationId=? AND id=?",
+                        ("旧单位", "  ＝示例,字段", "S1", row["id"]))
+        assessments.initialize(self.db)
+        historical = self.call("annual", query="year=2027")
+        self.assertEqual(historical["units"][0]["unit"], "旧单位")
+        query = "month=2027-01&" + urlencode({"unit": "旧单位"})
+        self.assertIn("旧单位", self.call(query=query)["availableUnits"])
+        self.assertEqual(self.export(query)[0][2:4], ["'  ＝示例,字段", "旧单位"])
+        self.assertEqual(self.call(row["id"])["itemName"], "  ＝示例,字段")
+        self.reject(400, query=query, role="manager", sid="S2")
+
+    def test_report_filters_and_authorization(self):
+        for query in ("year=2026&month=2026-11", "year=0000", "year=2026&year=2025", "year=", "kind=all",
+                      "unit=", "unit=a&unit=b", "status=done", "stationId=S2"):
+            for path in ("", "export"):
+                self.reject(400, path, query=query)
+        for query in ("year=202", "year=2026&year=2027", "month=2026-12", "status=pending", "group=other"):
+            for path in ("annual", "annual/export"):
+                self.reject(400, path, query=query)
+        for path in ("annual", "annual/export", "export"):
+            for role in ("reviewer", "operator"):
+                self.reject(403, path, sid="S2", role=role)
+            with self.assertRaises(Problem) as denied:
+                server.route(self.db, "GET", urlsplit("/api/stations/S1/assessments/" + path),
+                             "manager", {}, allowed_stations=["S2"])
+            self.assertEqual(denied.exception.status, 403)
+        for role in ("operator", "reviewer", "manager"):
+            self.assertEqual(len(self.export("year=2026", role=role)), 9)
+            self.assertEqual(len(self.export("year=2026&group=unit", annual=True, role=role)), 4)
+        other = self.export("year=2026", role="manager", sid="S2")
+        self.assertTrue(all(row[0] == "S2" and row[-1].startswith("S2-") for row in other))
+        self.assertEqual(self.call("annual", role="manager", sid="S2")["total"]["rewardFen"], 391800)
 
     def test_initialization_is_idempotent_and_transactional(self):
         initial = self.call()

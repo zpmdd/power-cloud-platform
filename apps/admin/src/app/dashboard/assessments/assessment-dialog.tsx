@@ -23,7 +23,7 @@ import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { type Detail, type Item, kinds, parseFen, statuses, yuan } from "./assessments";
 
-export type Selection = { items: Item[] } | { id: string };
+export type Selection = { items: Item[] } | { id: string; month: string };
 
 function RecordDetails({ record }: { record: Detail }) {
   return (
@@ -101,7 +101,7 @@ export function AssessmentDialog({
         <DialogHeader>
           <DialogTitle>{register ? "登记奖惩" : "考核明细"}</DialogTitle>
           <DialogDescription>
-            {station.name} · {monthLabel(month)} · 虚构样例
+            {station.name} · {monthLabel("month" in selection ? selection.month : month)} · 本机虚构台账
           </DialogDescription>
         </DialogHeader>
         {path && !detail.data && <Pending {...detail} />}

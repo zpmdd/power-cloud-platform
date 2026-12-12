@@ -5,7 +5,9 @@ from uuid import uuid4
 
 from domain import SCOPES, STATIONS, Problem, check, note, now, verify_version
 
-NOTICE = "虚构样例，金额仅供核对，不参与结算"
+from .exports import annual_csv, records_csv
+
+NOTICE = "本机虚构台账，金额仅供核对，不参与结算"
 
 
 def _items(sid):
@@ -56,21 +58,72 @@ def _month(value):
     return value
 
 
-def _list(db, sid, query):
-    check(query.keys() <= {"month", "status"} and all(len(v) == 1 for v in query.values()),
+def _filters(query, allowed):
+    check(query.keys() <= allowed and all(len(v) == 1 for v in query.values()),
           400, "筛选项无效或重复")
-    month = _month(query.get("month", ["2026-11"])[0])
-    sql = "SELECT * FROM assessments_records WHERE stationId=? AND month=?"
-    params = [sid, month]
-    if "status" in query:
-        status = query["status"][0]
-        check(status in ("pending", "confirmed"), 400, "处理状态无效")
-        sql += " AND status=?"
-        params.append(status)
+    return {key: values[0] for key, values in query.items()}
+
+
+def _year(value):
+    check(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{3}", value),
+          400, "考核年度应为四位年份")
+    return value
+
+
+def _list(db, sid, query):
+    filters = _filters(query, {"month", "year", "status", "unit", "kind"})
+    check(not ("year" in filters and "month" in filters), 400, "请选择年度或月份之一")
+    if "year" in filters:
+        year = _year(filters["year"])
+        period = dict(year=year)
+        start, end = year + "-01", year + "-12"
+    else:
+        start = end = _month(filters.get("month", "2026-11"))
+        period = dict(month=start)
+    items = _items(sid)
+    # 已登记的单位取自记录快照，考核项调整后仍可筛选历史单位。
+    units = {item["unit"] for item in items}
+    units.update(row[0] for row in db.execute(
+        "SELECT DISTINCT unit FROM assessments_records WHERE stationId=?", (sid,)))
+    sql = "SELECT * FROM assessments_records WHERE stationId=? AND month BETWEEN ? AND ?"
+    params = [sid, start, end]
+    for field, allowed, message in (("status", ("pending", "confirmed"), "处理状态无效"),
+                                    ("kind", ("reward", "penalty"), "奖惩类型无效"),
+                                    ("unit", units, "考核单位无效")):
+        if field in filters:
+            check(filters[field] in allowed, 400, message)
+            sql += f" AND {field}=?"
+            params.append(filters[field])
     rows = [dict(r) for r in db.execute(sql + " ORDER BY registeredAt DESC, rowid DESC", params)]
-    return dict(stationId=sid, month=month, notice=NOTICE, items=_items(sid), records=rows,
+    return dict(stationId=sid, **period, notice=NOTICE, items=items, availableUnits=sorted(units), records=rows,
                 rewardFen=sum(r["amountFen"] for r in rows if r["kind"] == "reward"),
                 penaltyFen=sum(r["amountFen"] for r in rows if r["kind"] == "penalty"))
+
+
+def _empty_summary(**dimensions):
+    return dict(**dimensions, count=0, rewardCount=0, penaltyCount=0, rewardFen=0,
+                penaltyFen=0, pendingCount=0, confirmedCount=0)
+
+
+def _annual(db, sid, year):
+    months = {f"{year}-{i:02}": _empty_summary(month=f"{year}-{i:02}") for i in range(1, 13)}
+    units = {}
+    total = _empty_summary()
+    groups = db.execute("""
+        SELECT month, unit, kind, status, count(*) AS n, sum(amountFen) AS fen
+        FROM assessments_records WHERE stationId=? AND month BETWEEN ? AND ?
+        GROUP BY month, unit, kind, status""", (sid, year + "-01", year + "-12"))
+    for row in groups:
+        unit = row["unit"]
+        if unit not in units:
+            units[unit] = _empty_summary(unit=unit)
+        for group in (months[row["month"]], units[unit], total):
+            group["count"] += row["n"]
+            group[row["kind"] + "Count"] += row["n"]
+            group[row["kind"] + "Fen"] += row["fen"]
+            group[row["status"] + "Count"] += row["n"]
+    return dict(stationId=sid, year=year, notice=NOTICE, total=total,
+                months=list(months.values()), units=[units[key] for key in sorted(units)])
 
 
 def _record(db, sid, rid):
@@ -131,8 +184,16 @@ def _confirm(db, sid, rid, version, role, at, remark):
 
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
-    if method == "GET" and not tail:
-        return _list(db, sid, query)
+    if method == "GET" and tail in ([], ["export"]):
+        report = _list(db, sid, query)
+        return records_csv(report) if tail else report
+    if method == "GET" and tail in (["annual"], ["annual", "export"]):
+        export = len(tail) == 2
+        filters = _filters(query, {"year", "group"} if export else {"year"})
+        group = filters.get("group", "month")
+        check(group in ("month", "unit"), 400, "汇总方式无效")
+        annual = _annual(db, sid, _year(filters.get("year", "2026")))
+        return annual_csv(annual, group) if export else annual
     check(not query, 400, "该操作不接受筛选项")
     if method == "GET" and len(tail) == 1:
         return _detail(db, sid, tail[0])
