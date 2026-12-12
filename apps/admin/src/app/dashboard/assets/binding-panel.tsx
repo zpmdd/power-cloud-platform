@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 import { ArrowRight, History } from "lucide-react";
 import { toast } from "sonner";
@@ -21,14 +21,14 @@ export function BindingPanel({
   classes,
   saved,
   reload,
-  setSaving,
+  setBlocked,
 }: {
   device: Detail;
   binding: Binding;
   classes: ModelClass[];
   saved: (next: Detail) => void;
   reload: () => void;
-  setSaving: (busy: boolean) => void;
+  setBlocked: (blocked: boolean) => void;
 }) {
   const { station, role } = useStation();
   const [target, setTarget] = useState("");
@@ -43,10 +43,16 @@ export function BindingPanel({
   const next = options.find((item) => item.id === target);
   const invalid = !editable || disabled || !next || !reason.trim() || reason.length > 1000;
   const wrongDevice = history.data?.some((row) => row.deviceId !== device.id);
+  const dirty = Boolean(target || reason);
+
+  useLayoutEffect(() => {
+    if (!dirty && !busy) return;
+    setBlocked(true);
+    return () => setBlocked(false);
+  }, [dirty, busy, setBlocked]);
 
   function save() {
     if (invalid || !next) return;
-    setSaving(true);
     void execute(
       async (signal) => {
         const updated = await jsonRequest<Detail>(role, path, signal, {
@@ -67,7 +73,7 @@ export function BindingPanel({
         toast.success(`${device.name} 已绑定至${next.name}`);
         saved(updated);
       },
-    ).finally(() => setSaving(false));
+    );
   }
 
   return (
@@ -118,12 +124,30 @@ export function BindingPanel({
               placeholder="请填写变更依据，最多 1000 字"
             />
           </div>
-          <Failure failure={failure} onRefresh={reload} />
+          <Failure failure={failure} onRefresh={dirty ? undefined : reload} />
+          {dirty && !busy && (
+            <p role="status" className="text-muted-foreground text-xs">
+              分类绑定尚未保存，请先确认绑定或撤销更改，再关闭弹窗或切换站点。
+            </p>
+          )}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {next && (
               <span className="text-muted-foreground mr-auto text-xs">
                 {name(binding.modelClassId)} → {next.name}
               </span>
+            )}
+            {dirty && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setTarget("");
+                  setReason("");
+                }}
+              >
+                撤销更改
+              </Button>
             )}
             <Button type="submit" disabled={invalid}>
               {busy ? "正在保存…" : "确认绑定"}

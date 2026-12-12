@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { ChartNoAxesCombined } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -14,7 +15,7 @@ import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { AssetDetails, type Selection } from "./asset-details";
-import { AreaPicker, AreaTree, AssetFilters, ClassTree } from "./asset-filters";
+import { AreaTree, AssetFilters, ClassTree } from "./asset-filters";
 import { AssetStats } from "./asset-stats";
 import { DeviceTable, Models, Parts } from "./asset-tables";
 import {
@@ -52,6 +53,7 @@ export default function AssetsPage() {
   const [modelRevision, setModelRevision] = useState(0);
   const [display, setDisplay] = useState({ zoom: 100, markers: true, areas: true });
   const [hasCatalog, setHasCatalog] = useState(false);
+  const [positionNotice, setPositionNotice] = useState<string>();
 
   const areas = useResource<Area>(role, `${base}/areas`);
   const types = useResource<AssetType[]>(role, `${base}/types`);
@@ -76,7 +78,14 @@ export default function AssetsPage() {
   const catalog = useResource<ModelClass[]>(role, hasCatalog ? `${base}/model-classes` : null);
   const classes = catalog.data ?? [];
 
+  function canLeavePosition() {
+    if (!positionNotice) return true;
+    toast.warning(positionNotice);
+    return false;
+  }
+
   function refresh() {
+    if (!canLeavePosition()) return;
     setDialog(undefined);
     areas.reload();
     types.reload();
@@ -87,11 +96,13 @@ export default function AssetsPage() {
   }
 
   function filter(next: Filters) {
+    if (!canLeavePosition()) return;
     setSelected("");
     setFilters(next);
   }
 
   function choose(id: string) {
+    if (!canLeavePosition()) return;
     setSelected("");
     setAreaId(id);
   }
@@ -132,28 +143,38 @@ export default function AssetsPage() {
         detail={`${station.name} · 装机 ${number(station.capacityMW)} MW · 设备与点位均为虚构样例${role !== "operator" ? " · 只读" : ""}`}
         reload={refresh}
       >
-        <Button variant="outline" onClick={() => setComparing(true)}>
+        <Button variant="outline" onClick={() => canLeavePosition() && setComparing(true)}>
           <ChartNoAxesCombined />
           多站对照
         </Button>
-        {root && <AreaPicker root={root} selected={areaId} choose={choose} />}
       </PageHeading>
       {(!root || !groups) && <Pending error={areas.error ?? types.error} reload={refresh} />}
       {catalog.error && <Pending error={`模型分类加载失败，${catalog.error}`} reload={catalog.reload} />}
       {catalog.data && !classes.length && <Empty>本站暂无模型分类</Empty>}
       {root && groups && (
         <div className="grid items-start gap-4 @5xl:grid-cols-[13rem_minmax(0,1fr)]">
-          <div className="hidden space-y-4 @5xl:block">
-            <AreaTree root={root} selected={areaId} choose={choose} />
+          <div className="min-w-0 space-y-4">
+            <AreaTree
+              root={root}
+              selected={areaId}
+              choose={choose}
+              blocked={dialog?.kind === "binding" ? "请先完成或撤销分类绑定并关闭弹窗，再切换站点。" : positionNotice}
+            />
             {view !== "parts" && classes.length > 0 && (
-              <ClassTree
-                classes={classes}
-                selected={filters.modelClassId}
-                choose={(modelClassId) => filter({ ...filters, modelClassId })}
-              />
+              <div className="hidden @5xl:block">
+                <ClassTree
+                  classes={classes}
+                  selected={filters.modelClassId}
+                  choose={(modelClassId) => filter({ ...filters, modelClassId })}
+                />
+              </div>
             )}
           </div>
-          <Tabs value={view} onValueChange={setView} className="panel @container gap-0 overflow-hidden">
+          <Tabs
+            value={view}
+            onValueChange={(next) => canLeavePosition() && setView(next)}
+            className="panel @container gap-0 overflow-hidden"
+          >
             <div className="overflow-x-auto border-b px-3 pt-2 pb-1">
               <TabsList variant="line" aria-label="设备台账视图">
                 {views.map(([key, label]) => (
@@ -227,6 +248,7 @@ export default function AssetsPage() {
                   display={display}
                   update={(patch) => setDisplay((previous) => ({ ...previous, ...patch }))}
                   select={setSelected}
+                  reportEdit={setPositionNotice}
                   open={open}
                   refresh={() => {
                     setSelected(current?.id ?? "");

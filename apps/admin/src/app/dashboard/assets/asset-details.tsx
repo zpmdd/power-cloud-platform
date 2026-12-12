@@ -259,7 +259,7 @@ export function AssetDetails({
   refresh: () => void;
 }) {
   const { station: site, role } = useStation();
-  const [saving, setSaving] = useState(false);
+  const [blocked, setBlocked] = useState(false);
   const titles = { model: "设备型号详情", device: "设备台账详情", binding: "模型分类绑定" };
   const isModel = selection.kind === "model";
   const station = { ...site, deviceIds: stationDevices(root) };
@@ -282,10 +282,10 @@ export function AssetDetails({
     <Dialog
       open
       onOpenChange={(value) => {
-        if (!value && !saving) close();
+        if (!value && !blocked) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl" showCloseButton={!saving}>
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl" showCloseButton={!blocked}>
         <DialogHeader>
           <DialogTitle>{titles[selection.kind]}</DialogTitle>
           <DialogDescription>
@@ -351,12 +351,12 @@ export function AssetDetails({
                   detail.reload();
                   refresh();
                 }}
-                setSaving={setSaving}
+                setBlocked={setBlocked}
               />
             ) : (
               <p>当前服务未提供模型分类绑定。</p>
             )}
-            <Button variant="outline" className="justify-self-end" disabled={saving} onClick={() => open(data.id)}>
+            <Button variant="outline" className="justify-self-end" disabled={blocked} onClick={() => open(data.id)}>
               查看设备详情
             </Button>
           </>

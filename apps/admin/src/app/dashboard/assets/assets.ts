@@ -1,4 +1,4 @@
-import { jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { DeviceDetail, Role } from "@/lib/power";
 
 export type Area = {
@@ -119,10 +119,23 @@ export function positionLabel(asset: Asset) {
 
 export type PositionChange = Point | { locked: boolean } | { x: null; y: null };
 
-export function savePosition(role: Role, asset: Asset, change: PositionChange, signal: AbortSignal) {
+export async function savePosition(role: Role, asset: Asset, change: PositionChange, signal: AbortSignal) {
   const path = stationPath(asset.stationId, `assets/${encodeURIComponent(asset.id)}/position`);
-  return jsonRequest<Detail>(role, path, signal, {
+  const saved = await jsonRequest<Detail>(role, path, signal, {
     method: "PUT",
     body: { ...change, version: asset.version },
   });
+  let expected = asset.position;
+  if ("x" in change) expected = change.x === null ? null : change;
+  if (
+    saved.stationId !== asset.stationId ||
+    saved.id !== asset.id ||
+    saved.version !== asset.version + 1 ||
+    saved.locked !== ("locked" in change ? change.locked : asset.locked) ||
+    saved.marked !== (expected !== null) ||
+    (expected ? saved.position?.x !== expected.x || saved.position?.y !== expected.y : saved.position !== null)
+  ) {
+    throw new ApiError("标注保存结果与当前设备、版本或位置不符，请重新加载核对。", 409);
+  }
+  return saved;
 }

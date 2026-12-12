@@ -39,6 +39,7 @@ type GridProps = {
 type Actions = {
   open: (id: string) => void;
   refresh: () => void;
+  reportEdit: (notice?: string) => void;
 };
 
 function StationGrid({
@@ -294,7 +295,15 @@ export function PositionEditor({ areaId, ...props }: Omit<GridProps, "selectedAr
   return <DeviceEditor {...props} asset={props.asset} selectedArea={selectedArea} />;
 }
 
-function DeviceEditor({ asset, devices, select, open, refresh, ...grid }: GridProps & Actions & { asset: Asset }) {
+function DeviceEditor({
+  asset,
+  devices,
+  select,
+  open,
+  refresh,
+  reportEdit,
+  ...grid
+}: GridProps & Actions & { asset: Asset }) {
   const { role, station } = useStation();
   const { busy, execute, failure } = useOperation();
   const initialX = asset.position ? asPercent(asset.position.x) : "";
@@ -309,6 +318,31 @@ function DeviceEditor({ asset, devices, select, open, refresh, ...grid }: GridPr
   const operator = role === "operator" && asset.stationId === station.id;
   const disabled = busy || Boolean(failure?.conflict);
   const editable = operator && !asset.locked && !disabled && !clearing;
+
+  useLayoutEffect(() => {
+    if (!dirty && !busy) return;
+    const notice = busy ? "正在保存位置，请稍候。" : "位置标注尚未保存，请先保存或撤销。";
+    reportEdit(notice);
+    // 页头选择器直接更新工作台，没有切站前回调。仅在编辑期间拦住该按钮的打开和键盘选项匹配。
+    const trigger = document.querySelector('header button[aria-label="切换站点"]');
+    const controller = new AbortController();
+    function guard(event: Event) {
+      if (event instanceof KeyboardEvent) {
+        const typing = event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey;
+        if (!typing && ![" ", "Enter", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      toast.warning(notice, { id: "position-edit" });
+    }
+    for (const event of ["pointerdown", "click", "keydown"]) {
+      trigger?.addEventListener(event, guard, { signal: controller.signal });
+    }
+    return () => {
+      controller.abort();
+      reportEdit();
+    };
+  }, [dirty, busy, reportEdit]);
 
   function place(next: Point) {
     setX(asPercent(next.x));
@@ -420,7 +454,7 @@ function DeviceEditor({ asset, devices, select, open, refresh, ...grid }: GridPr
               )}
               {dirty && point && !clearing && (
                 <p role="status" className="text-xs text-(--series-primary)">
-                  预览尚未保存，切换页签或筛选将放弃预览。
+                  预览尚未保存，请先保存或撤销再切换站点、页签或筛选。
                 </p>
               )}
               {clearing && (
@@ -488,7 +522,7 @@ function DeviceEditor({ asset, devices, select, open, refresh, ...grid }: GridPr
               )}
             </div>
           )}
-          <Failure failure={failure} onRefresh={refresh} />
+          <Failure failure={failure} onRefresh={dirty ? undefined : refresh} />
         </div>
       </div>
     </section>

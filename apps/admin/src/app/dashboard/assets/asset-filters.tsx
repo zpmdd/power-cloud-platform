@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
+import { useStation } from "../_components/scope";
 import { type Area, type AssetType, emptyFilters, type Filters, flattenAreas, type ModelClass } from "./assets";
 
 type AreaProps = { root: Area; selected: string; choose: (id: string) => void };
@@ -60,26 +61,77 @@ function Branch({ root, selected, choose, top = false }: AreaProps & { top?: boo
   );
 }
 
-export function AreaTree(props: AreaProps) {
+function AssetStationPicker({ blocked }: { blocked?: string }) {
+  const { station, stations, update } = useStation();
+  const sites = [...new Map(stations.map((site) => [site.id, site])).values()];
+  const name = (site: typeof station) =>
+    sites.some((other) => other.id !== site.id && other.name === site.name) ? `${site.name} · ${site.id}` : site.name;
+  const noticeId = useId();
+  return (
+    <div className="min-w-0 flex-1 basis-40 space-y-1.5">
+      <Select
+        value={station.id}
+        disabled={Boolean(blocked) || sites.length < 2}
+        onValueChange={(id) => {
+          if (blocked || id === station.id || !sites.some((site) => site.id === id)) return;
+          update({ stationId: id });
+        }}
+      >
+        <SelectTrigger
+          aria-label="切换台账站点"
+          aria-describedby={blocked ? noticeId : undefined}
+          title={blocked ?? name(station)}
+          className="w-full min-w-0"
+        >
+          <Factory />
+          <SelectValue>
+            <span className="truncate">{name(station)}</span>
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent position="popper" collisionPadding={8} className="max-w-[min(26rem,90vw)]">
+          <div className="text-muted-foreground px-2 py-1.5 text-xs">工作台授权站点 · {sites.length}</div>
+          {sites.map((site) => (
+            <SelectItem key={site.id} value={site.id} title={name(site)} className="[overflow-wrap:anywhere]">
+              {name(site)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {blocked && (
+        <p role="status" id={noticeId} className="text-muted-foreground text-xs leading-relaxed">
+          {blocked}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function AreaTree({ blocked, ...props }: AreaProps & { blocked?: string }) {
   const active = flattenAreas(props.root).find((area) => area.id === props.selected);
   return (
-    <aside className="panel hidden self-start p-3 @5xl:block">
-      <h2 className="panel-title flex items-center gap-2 px-2 pt-1 pb-3">
-        <LayoutGrid className="size-4" />
-        站内区域
-      </h2>
-      <ul>
-        <Branch key={props.root.id} {...props} top />
-      </ul>
-      <div className="text-muted-foreground mt-3 space-y-1 border-t px-2 pt-3 text-xs">
-        <p role="status">当前区域 · {active === props.root ? "全站" : (active?.name ?? "未找到")}</p>
-        <p>设备数包含下级区域</p>
+    <aside className="panel min-w-0 self-start p-3">
+      <div className="flex flex-wrap items-start gap-2">
+        <AssetStationPicker blocked={blocked} />
+        <AreaPicker {...props} />
+      </div>
+      <div className="mt-3 hidden border-t pt-3 @5xl:block">
+        <h2 className="panel-title flex items-center gap-2 px-2 pb-3">
+          <LayoutGrid className="size-4" />
+          站内区域
+        </h2>
+        <ul>
+          <Branch key={props.root.id} {...props} top />
+        </ul>
+        <div className="text-muted-foreground mt-3 space-y-1 border-t px-2 pt-3 text-xs">
+          <p role="status">当前区域 · {active === props.root ? "全站" : (active?.name ?? "未找到")}</p>
+          <p>设备数包含下级区域</p>
+        </div>
       </div>
     </aside>
   );
 }
 
-export function AreaPicker({ root, selected, choose }: AreaProps) {
+function AreaPicker({ root, selected, choose }: AreaProps) {
   return (
     <Select value={selected} onValueChange={choose}>
       <SelectTrigger className="max-w-full @5xl:hidden" aria-label="站内区域">
