@@ -308,6 +308,7 @@ class ImportHttpTests(unittest.TestCase):
         self.assertEqual(self.request("stations/S2/equipment/tools/S2-T2", manager)[1]["version"], 1)
         activity = self.request("stations/S1/activity?resource=tool", manager)[1]["items"]
         self.assertEqual([(r["subjectId"], r["version"]) for r in activity], [("S1-T2", 3), ("S1-T2", 2)])
+        self.assertEqual([r["action"] for r in activity], ["归还安全工器具", "领用安全工器具"])
         self.assertNotIn(borrow["borrower"], str(activity))
 
     def test_event_correction_demo(self):

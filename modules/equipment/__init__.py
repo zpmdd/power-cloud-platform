@@ -6,7 +6,7 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from uuid import uuid4
 
-from domain import Problem, SCOPES, check, now, verify_version
+from domain import Problem, check, now, station_allowed, verify_version
 
 from . import loans
 
@@ -361,7 +361,7 @@ def _list(db, sid, kind, query, role, today):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     at = now()
     if tail and tail[0] in ("imports", "event-imports"):
         from .imports import handle_imports

@@ -80,7 +80,7 @@
 - `GET /tools` 增加 `supportsLoans: true`。旧服务没有这个标记时，后台仍可查阅原台账，隐藏领还入口。列表和详情中的 `loan` 含 `asOf,state,reason`。用 `loanStatus=ready|blocked|borrowed` 中的一个值与原筛选组合查询。
 - `ready` 表示当前可演练领用。必须在库、已登记校验、下次校验日严格晚于服务端东八区今天且未借出。临近到期但还有一天仍可领用。缺日期、当天到期、已逾期、送检或报废为 `blocked`，展示对应原因。已借出为 `borrowed`，附 `loanId,borrower,borrowedAt`，不可重复领用。已借出的即使跨过到期日、清空校验日期、送检或报废也能按原领用号归还。
 - 同一路径 `POST /tools/{id}/loans` 分两次提交。先传 `{"action":"borrow","version":1,"borrower":"虚构甲","note":"演练"}`。归还时从最新详情读取版本和 `loan.loanId`，传 `{"action":"return","version":2,"loanId":"替换为本次领用号"}`。领用人必填且最多 40 字，归还沿用领用人。两种动作都可传最多 300 字的 `note`。服务端生成时间和领用号，不接受客户端改写台账字段、历史或日期。
-- 成功返回最新详情。每个动作在 `history` 追加完整台账版本及 `movement`，其中有 `action,loanId,borrower,note`。版本过期、状态不符、日期不符或领用号不匹配时返回 409 和原因。并发维护或领还同一版本仅允许一次成功。发生冲突或未能确认结果，请先重新加载并查阅记录。站内操作记录沿用“修订安全工器具”，具体动作在领还记录和详情版本中查阅。
+- 成功返回最新详情。每个动作在 `history` 追加完整台账版本及 `movement`，其中有 `action,loanId,borrower,note`。版本过期、状态不符、日期不符或领用号不匹配时返回 409 和原因。并发维护或领还同一版本仅允许一次成功。发生冲突或未能确认结果，请先重新加载并查阅记录。站内操作记录按“领用安全工器具”或“归还安全工器具”标记动作，不显示领用人及备注。请在领还记录和详情版本中查阅。
 - `GET /tool-loans` 返回 `{stationId,items}`，按动作时间倒序，空结果为 `[]`。可按 `action=borrow` 或 `action=return`、稳定台账标识 `toolId`、关键词 `q` 组合查询。关键词在动作发生时的编号、名称、项目部、虚构领用人或领用号内匹配。每条含动作字段及 `stationId,toolId,version,at,code,name,project,status,nextCheckDate`。后续改名不会改写先前的动作或导入回执。
 
 **备份与恢复** 仍用 `equipment_records` 现有台账行和版本列，没有新表、独立文件或迁移步骤。旧版本未记动作时视为无借出记录。整库 SQLite 备份包含全部历史及未归还项，恢复后按当前日期重算提示，保留原领用号。仅导入 CSV 无法还原领还历史。记录随版本累积，领还查询读取本站匹配台账的历史，适用于本机演练规模。

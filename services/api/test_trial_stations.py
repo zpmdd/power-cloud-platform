@@ -40,6 +40,7 @@ class TrialStations(unittest.TestCase):
         self.send("stations/S2/sites", code=403)
         self.assertEqual(len(self.send(base + "devices")), 8)
         self.assertEqual(self.send(base + "energy")["days"], [])
+        self.assertEqual(self.send(base + "equipment/tool-loans")["items"], [])
         self.assertEqual(self.send(base + "assets/stats")["stationName"], first["name"])
         for resource in ("sites", "reports", "generation", "metering", "organization",
                          "standards", "production", "checklists"):

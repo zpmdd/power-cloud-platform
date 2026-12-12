@@ -64,6 +64,10 @@ def _equipment(tail, result):
             yield "tool", "导入安全工器具", row["toolId"], row["version"]
     elif tail[0] == "events":
         yield _event("event", _EVENT, result)
+    elif len(tail) == 3 and tail[0] == "tools" and tail[2] == "loans":
+        action = result["history"][-1]["movement"]["action"]
+        label = {"borrow": "领用安全工器具", "return": "归还安全工器具"}[action]
+        yield "tool", label, result["id"], result["version"]
     elif tail[0] == "tools":
         label = "新增安全工器具" if result["version"] == 1 else "修订安全工器具"
         yield "tool", label, result["id"], result["version"]
