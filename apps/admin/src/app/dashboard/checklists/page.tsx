@@ -13,11 +13,18 @@ import type { HistoryLink } from "./history";
 import { Monthly } from "./monthly";
 
 export default function Page() {
-  const { station, role } = useStation();
+  const { station, role, mayLeave } = useStation();
   const [tab, setTab] = useState("monthly");
   const [initial, setInitial] = useState<HistoryLink>();
   const [revision, setRevision] = useState(0);
   const scope = [station.id, role, revision].join("-");
+
+  function selectTab(next: string, link?: HistoryLink) {
+    if (!mayLeave()) return;
+    setInitial(link);
+    setTab(next);
+  }
+
   return (
     <div className="space-y-5">
       <PageHeading
@@ -27,18 +34,13 @@ export default function Page() {
             {station.name} · 自定义月度检查，独立于安全生产检查与隐患治理{role !== "operator" && " · 只读"}
           </>
         }
-        reload={() => setRevision((value) => value + 1)}
+        reload={() => {
+          if (mayLeave()) setRevision((value) => value + 1);
+        }}
       >
         {tab === "monthly" && <MonthSelect />}
       </PageHeading>
-      <Tabs
-        value={tab}
-        onValueChange={(next) => {
-          setInitial(undefined);
-          setTab(next);
-        }}
-        className="gap-4"
-      >
+      <Tabs value={tab} onValueChange={selectTab} className="gap-4">
         <TabsList aria-label="检查管理">
           <TabsTrigger value="monthly">
             <ClipboardList />
@@ -50,16 +52,10 @@ export default function Page() {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="monthly">
-          <Monthly key={scope} initial={initial} manage={() => setTab("catalog")} />
+          <Monthly key={scope} initial={initial} manage={() => selectTab("catalog")} />
         </TabsContent>
         <TabsContent value="catalog">
-          <Catalog
-            key={scope}
-            onHistory={(link) => {
-              setInitial(link);
-              setTab("monthly");
-            }}
-          />
+          <Catalog key={scope} onHistory={(link) => selectTab("monthly", link)} />
         </TabsContent>
       </Tabs>
     </div>

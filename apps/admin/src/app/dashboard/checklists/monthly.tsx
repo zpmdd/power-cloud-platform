@@ -19,7 +19,8 @@ import { jsonRequest, stationPath } from "@/lib/api";
 import { monthLabel, timestamp } from "@/lib/power";
 
 import { FileButton } from "../_components/controls";
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import {
   type Answer,
@@ -114,6 +115,10 @@ function ReportDialog({
   const currentItem = useRef<string | null>(null);
   const { busy, failure, execute } = useOperation();
   const lock = busy || Boolean(failure?.conflict);
+  const dirty = editing && Object.keys(changes).length > 0;
+  const { confirmDiscard, discardDialog } = useDiscardChanges(dirty, "重新加载将放弃本次尚未保存的检查结果和备注。");
+  const notice = busy ? "正在保存月检记录，请等待处理完成。" : "月检记录有未保存的修改，请先保存或取消填写。";
+  useScopeChangeNotice(busy || dirty ? notice : undefined, { month: true, navigation: true });
   const items = report?.items.map((item) => ({ ...item, ...changes[item.id] })) ?? [];
   const filled = items.filter((item) => item.result).length;
   const issues = items.filter((item) => item.result === "issue").length;
@@ -131,12 +136,18 @@ function ReportDialog({
   }
 
   function change({ id, result, note }: Answer) {
-    setChanges((previous) => ({ ...previous, [id]: { id, result, note } }));
+    const original = report?.items.find((item) => item.id === id);
+    if (!original) return;
+    setChanges((previous) => {
+      if (original.result !== result || original.note !== note) return { ...previous, [id]: { id, result, note } };
+      const { [id]: _restored, ...remaining } = previous;
+      return remaining;
+    });
   }
 
   function dismiss() {
     if (busy) return;
-    if (Object.keys(changes).length) setConfirmation("discard");
+    if (dirty) setConfirmation("discard");
     else close();
   }
 
@@ -273,7 +284,7 @@ function ReportDialog({
             ) : (
               <Results items={items} match={"reportId" in source ? source : undefined} />
             )}
-            <Failure failure={failure} onRefresh={refresh} />
+            <Failure failure={failure} onRefresh={confirmation ? undefined : () => confirmDiscard(refresh)} />
             {editing && (
               <p role="status" className="text-muted-foreground text-[0.8125rem]">
                 {!confirmation && "可先保存草稿。全部项目填写后才能提交。"}
@@ -325,6 +336,7 @@ function ReportDialog({
           </>
         )}
       </DialogContent>
+      {discardDialog}
     </Dialog>
   );
 }
