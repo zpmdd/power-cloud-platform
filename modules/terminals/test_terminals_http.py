@@ -7,14 +7,12 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlsplit
 
 import server
 from domain import Problem
-from modules import terminals
 
 
 class TerminalHttpTests(unittest.TestCase):
@@ -22,11 +20,7 @@ class TerminalHttpTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.db_path = Path(temp.name) / "demo.sqlite"
-        with closing(sqlite3.connect(self.db_path)) as db, db:
-            db.row_factory = sqlite3.Row
-            terminals.initialize(db)
-        http = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        http.db_path = self.db_path
+        http = server.create_server(self.db_path)
         self.address = http.server_address
         thread = Thread(target=http.serve_forever, args=(0.02,), daemon=True)
         thread.start()
