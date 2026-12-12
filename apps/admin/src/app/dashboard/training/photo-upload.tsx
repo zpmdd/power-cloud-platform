@@ -99,7 +99,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
   function submit() {
     if (!batch || (step !== "confirm" && step !== "unknown")) return;
     const check = step === "unknown";
-    void run(check ? "正在只读核对培训详情…" : "正在追加并重读培训详情，请勿重复提交…", async (signal) => {
+    void run(check ? "正在只读核对本轮原图…" : "正在追加并按编号核对原图，请勿重复提交…", async (signal) => {
       try {
         const next = await (check ? batch.check(signal) : batch.submit(signal));
         if (!session.current(signal)) return;
@@ -108,7 +108,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
         setBatch(undefined);
         saved(next);
         if (check) toast.info("该版本的图片与所选内容一致，未再次提交。账号模式下，管理者可查站内操作记录。");
-        else toast.success(`已追加 ${files.length} 张培训原图，并核对新版清单。`);
+        else toast.success(`已追加 ${files.length} 张培训原图，并按编号核对了内容。`);
       } catch (error) {
         if (!session.current(signal)) return;
         const status = error instanceof ApiError ? error.status : 0;

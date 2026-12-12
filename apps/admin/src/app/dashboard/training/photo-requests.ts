@@ -59,10 +59,15 @@ export function photoSession(role: Role, station: string) {
       ) {
         throw new ApiError("重读的培训版本、记录或图片清单与本次追加不符。", 409);
       }
+      // 清单上的摘要能与选图相符，但读回的编号仍可能互换。逐张核实本轮编号实际对应的原件。
+      for (const photo of next.photos.slice(item.photos.length)) {
+        await read(next, photo, signal);
+      }
+      guard(next, signal);
       return next;
     }
 
-    // 一次核对只允许一次写入。提交后即使连接中断，也只能通过详情读取来核实。
+    // 一次核对只允许一次写入。提交后即使连接中断，也只能通过只读请求核实。
     async function submit(signal: AbortSignal) {
       guard(item, signal);
       if (sent) throw new ApiError("本次已发出，请只读核对。", 409);

@@ -61,6 +61,12 @@ function appended(item: PhotoDetail, selection: SelectedPhoto[]): PhotoDetail {
 }
 const pair = () => Promise.all([blue, red].map((value) => prepareOriginal(file(value), signal)));
 
+function original(url: string, stored: TrainingPhoto[]) {
+  const index = stored.findIndex((photo) => url.endsWith(`/photos/${photo.id}`));
+  assert.ok(index === 0 || index === 1);
+  return new Response(Buffer.from(index === 0 ? blue : red, "base64"), { headers: { "Content-Type": "image/png" } });
+}
+
 test("原始 PNG 与 JPEG 保留文件名、字节和摘要，拒绝越界、错配和中断读取", async () => {
   for (const [data, label, mime] of [
     [blue, name, "image/png"],
@@ -148,6 +154,7 @@ test("确认只写一次，按约定上传并 GET 重读，重复确认或非运
   const next = appended(before, files);
   t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
     calls.push(`${options.method} ${new URL(url).pathname}`);
+    if (url.includes("/photos/")) return original(url, next.photos);
     if (options.method === "POST")
       assert.deepEqual(JSON.parse(String(options.body)), {
         version: 1,
@@ -165,7 +172,11 @@ test("确认只写一次，按约定上传并 GET 重读，重复确认或非运
   for (const wrong of [[], [...files, ...files]])
     await assert.rejects(photoSession("operator", "S1").batch(before, wrong).submit(signal), { status: 400 });
   const path = `/api${detailPath(before.stationId, before.id)}`;
-  assert.deepEqual(calls, [`POST ${path}/photos`, `GET ${path}`]);
+  assert.deepEqual(calls, [
+    `POST ${path}/photos`,
+    `GET ${path}`,
+    ...next.photos.map((p) => `GET ${path}/photos/${p.id}`),
+  ]);
 });
 
 test("丢失回执和错版回执只能只读核对，复查错站、错号、失败均不重发", async (t) => {
@@ -186,6 +197,7 @@ test("丢失回执和错版回执只能只读核对，复查错站、错号、�
         if (kind === "冲突") return Response.json({ error: "版本冲突" }, { status: 409 });
         return Response.json(kind === "错版" ? before : next);
       }
+      if (String(_url).includes("/photos/")) return original(String(_url), next.photos);
       reads++;
       if (reads === 1 && kind === "重读失败") return Response.json({ error: "重读失败" }, { status: 400 });
       if (reads === 1 && kind === "重读错号") return Response.json(wrongId);
@@ -198,6 +210,55 @@ test("丢失回执和错版回执只能只读核对，复查错站、错号、�
     assert.deepEqual(await batch.check(signal), next);
     assert.equal(writes, 1);
   }
+});
+
+test("丢回执后两张新图仅交换编号时保留待核对，核对正常后只读取本轮原件", async (t) => {
+  const selected = await pair();
+  const prior = appended(before, selected);
+  const stored = appended(prior, selected);
+  const latest = stored.photos.slice(prior.photos.length);
+  const altered = structuredClone(stored);
+  const [a, b] = altered.photos.slice(prior.photos.length);
+  [a.id, b.id] = [b.id, a.id];
+  assert.ok(matchesAppend(prior, selected, altered));
+  const calls: string[] = [];
+  const fallback: { detail: LessonDetail; available: boolean } = { detail: altered, available: true };
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    calls.push(String(options.method));
+    if (options.method === "POST") throw new TypeError("虚构断线");
+    if (!url.includes("/photos/")) return Response.json(fallback.detail);
+    if (!fallback.available) return Response.json({ error: "原图暂不可读" }, { status: 503 });
+    return original(url, latest);
+  });
+  const batch = photoSession("operator", "S1").batch(prior, selected);
+  await assert.rejects(batch.submit(signal), TypeError);
+  await assert.rejects(batch.check(signal), /原图摘要/);
+  await assert.rejects(batch.submit(signal), { status: 409 });
+  fallback.detail = stored;
+  fallback.available = false;
+  await assert.rejects(batch.check(signal), { status: 503 });
+  fallback.available = true;
+  assert.deepEqual(await batch.check(signal), stored);
+  assert.deepEqual(calls, ["POST", "GET", "GET", "GET", "GET", "GET", "GET", "GET"]);
+});
+
+test("回执和详情一致但第二个编号读到的原件不符，仍只能只读重核", async (t) => {
+  const selected = await pair();
+  const stored = appended(before, selected);
+  let writes = 0;
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    if (options.method === "POST") writes++;
+    if (!url.includes("/photos/")) return Response.json(stored);
+    if (++reads === 2) return new Response(Buffer.from(blue, "base64"), { headers: { "Content-Type": "image/png" } });
+    return original(url, stored.photos);
+  });
+  const batch = photoSession("operator", "S1").batch(before, selected);
+  await assert.rejects(batch.submit(signal), { status: 502 });
+  await assert.rejects(batch.submit(signal), { status: 409 });
+  assert.deepEqual(await batch.check(signal), stored);
+  assert.equal(writes, 1);
+  assert.equal(reads, 4);
 });
 
 test("按站点、记录与图号取原件，拒绝错内容、长度、格式、传输摘要和登录切换", async (t) => {
