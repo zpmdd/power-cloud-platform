@@ -1,9 +1,11 @@
 """电力云平台本机服务，可在独立业务库上启用本机账号。"""
 import argparse
+import base64
 import json
 import sqlite3
 import sys
 from contextlib import closing
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
@@ -134,9 +136,12 @@ class Handler(BaseHTTPRequestHandler):
             credential = "Authorization" if self.identity else "X-Demo-Role"
             self.send_header("Access-Control-Allow-Headers", "Content-Type, " + credential)
             self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
-            self.send_header("Access-Control-Expose-Headers", "Content-Disposition")
+            self.send_header("Access-Control-Expose-Headers", "Content-Disposition, Content-Digest")
         if name:
             self.send_header("Content-Disposition", content_disposition(name, mime))
+        if mime == "text/csv":
+            digest = base64.b64encode(sha256(payload).digest()).decode("ascii")
+            self.send_header("Content-Digest", f"sha-256=:{digest}:")
         self.send_header("Cache-Control", "no-store")
         if mime.startswith("text/") or mime == "application/json":
             mime += "; charset=utf-8"

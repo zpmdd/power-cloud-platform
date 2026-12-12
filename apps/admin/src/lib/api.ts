@@ -163,6 +163,15 @@ export async function fetchFile(role: Role, path: string, signal: AbortSignal) {
   const { response, lifetime } = await request(role, path, signal);
   const file = await response.blob();
   lifetime.throwIfAborted();
+  const expected = response.headers.get("Content-Digest");
+  if (expected !== null) {
+    const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    lifetime.throwIfAborted();
+    const actual = btoa(String.fromCharCode(...new Uint8Array(hash)));
+    if (expected !== `sha-256=:${actual}:`) {
+      throw new ApiError("下载内容与本次响应不符，请刷新后重试。", 502);
+    }
+  }
   return file;
 }
 
