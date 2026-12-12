@@ -55,16 +55,22 @@ export function useStationBatch<S extends Station, T>(
   return result;
 }
 
+function ReadingCell({ value, days, row }: { value: number | null; days: number | null; row: OwnerRow }) {
+  return (
+    <td>
+      <div className="font-medium text-(--series-primary)">{amount(value, "kWh")}</div>
+      <div className="text-muted-foreground text-xs font-normal">
+        已报 {days ?? "—"} / {row.calendarDays} {row.kind === "电站" ? "天" : "站日"}
+      </div>
+    </td>
+  );
+}
+
 function MetricCells({ metric, row }: { metric: OwnerRow["generation"]; row: OwnerRow }) {
   return (
     <>
       <td>{amount(metric.planKwh, "kWh")}</td>
-      <td>
-        <div className="font-medium text-(--series-primary)">{amount(metric.actualKwh, "kWh")}</div>
-        <div className="text-muted-foreground text-xs font-normal">
-          已报 {metric.dayCount ?? "—"} / {row.calendarDays} {row.kind === "电站" ? "天" : "站日"}
-        </div>
-      </td>
+      <ReadingCell value={metric.actualKwh} days={metric.dayCount} row={row} />
       <td>
         {rate(metric.completionRate)}
         {row.kind !== "电站" && (
@@ -79,10 +85,9 @@ function MetricCells({ metric, row }: { metric: OwnerRow["generation"]; row: Own
 
 function OwnerTable({ sites, month }: { sites: SiteReading[]; month: string }) {
   const { rows, total, owners } = comparisonRows(sites);
-  const showAuxiliary = total.auxiliary !== null;
-  const unknownDays = total.generation.dayCount === null || total.grid.dayCount === null;
+  const unknownDays = [total.generation.dayCount, total.grid.dayCount, total.auxiliaryDays].includes(null);
   const empty =
-    !showAuxiliary &&
+    total.auxiliary === null &&
     [total.generation, total.grid].every((metric) => metric.planKwh === null && metric.actualKwh === null);
   const headers = [
     "业主 / 电站",
@@ -93,8 +98,8 @@ function OwnerTable({ sites, month }: { sites: SiteReading[]; month: string }) {
     "上网计划",
     "上网电量",
     "上网完成率",
+    "综合厂用电量",
   ];
-  if (showAuxiliary) headers.push("综合厂用电量");
 
   return (
     <section className="panel min-w-0 overflow-hidden" aria-label="业主及电站月度对照">
@@ -106,14 +111,14 @@ function OwnerTable({ sites, month }: { sites: SiteReading[]; month: string }) {
           </span>
         </div>
         <Button asChild size="sm" variant="outline">
-          <a href={comparisonCsv(month, rows, showAuxiliary)} download={`电力云平台-${month}-业主电量对照-虚构.csv`}>
+          <a href={comparisonCsv(month, rows)} download={`电力云平台-${month}-业主电量对照-虚构.csv`}>
             <Download /> 导出对照 CSV
           </a>
         </Button>
       </div>
       {empty && (
         <p role="status" className="bg-muted/40 text-muted-foreground px-4 py-3 text-sm">
-          所选电站本月暂无发电和上网计划，也没有发电、上网或厂用电读数。仅汇总电站数和装机容量。
+          所选电站本月暂无发电和上网计划，也没有发电、上网或厂用电读数。
         </p>
       )}
       <div className="overflow-x-auto">
@@ -153,20 +158,18 @@ function OwnerTable({ sites, month }: { sites: SiteReading[]; month: string }) {
                 <td>{number(row.capacity)}</td>
                 <MetricCells metric={row.generation} row={row} />
                 <MetricCells metric={row.grid} row={row} />
-                {showAuxiliary && <td>{amount(row.auxiliary, "kWh")}</td>}
+                <ReadingCell value={row.auxiliary} days={row.auxiliaryDays} row={row} />
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       <div className="text-muted-foreground space-y-1 border-t px-4 py-3 text-xs leading-5">
-        <p>
-          每站应报天数为当月自然天数，小计和合计按站日累加。实报 0 计入已报天数，部分日期已报的电站也可参与完成率计算。
-        </p>
+        <p>发电、上网和厂用分别统计已报天数，实报 0 也计入。每站应报天数为当月自然天数，小计和合计按站日累加。</p>
         {unknownDays && <p>部分报表未提供已报天数，相关电站和汇总的已报天数显示“—”，CSV 留空。</p>}
         <p>
           虚构样例按站点档案的业主分组，每站装机只计一次。各项只合计已报值，缺失显示“—”，CSV 留空。
-          发电、上网分别选取当月计划大于 0 且有实报的电站，以实报合计除以对应计划合计。无可比站时完成率显示“—”。
+          发电、上网各取正计划且有实报的电站，未报齐也计入。完成率为实报合计除以对应计划合计，无可比站时显示“—”。
         </p>
       </div>
     </section>

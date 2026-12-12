@@ -12,6 +12,7 @@ export type SiteReading = OwnerSite & {
   generation: Reading;
   grid: Reading;
   auxiliary: number | null;
+  auxiliaryDays: number | null;
 };
 
 export async function readProfile(site: Station, role: Role, signal: AbortSignal): Promise<OwnerSite> {
@@ -91,13 +92,17 @@ export async function readSiteMonth(
     generation,
     grid: { ...supplied, dayCount: supplied.dayCount ?? null },
     auxiliary: auxiliary.actualKwh,
+    auxiliaryDays: auxiliary.dayCount ?? null,
   };
 }
 
-export function summarizeReadings(readings: Reading[]) {
+function reportedDays(days: (number | null)[]) {
   // 任一站天数未知时，不能把其余站点的天数当作全部已报站日。
-  const days = readings.map((reading) => reading.dayCount);
-  return { ...aggregate(readings), dayCount: days.includes(null) ? null : reportedSum(days) };
+  return days.includes(null) ? null : reportedSum(days);
+}
+
+export function summarizeReadings(readings: Reading[]) {
+  return { ...aggregate(readings), dayCount: reportedDays(readings.map((reading) => reading.dayCount)) };
 }
 
 function summarize(sites: SiteReading[]) {
@@ -108,6 +113,7 @@ function summarize(sites: SiteReading[]) {
     generation: summarizeReadings(sites.map((site) => site.generation)),
     grid: summarizeReadings(sites.map((site) => site.grid)),
     auxiliary: reportedSum(sites.map((site) => site.auxiliary)),
+    auxiliaryDays: reportedDays(sites.map((site) => site.auxiliaryDays)),
   };
 }
 
@@ -144,7 +150,7 @@ export function csvCell(value: string | number | null) {
   return `"${text.replaceAll('"', '""')}"`;
 }
 
-export function comparisonCsv(month: string, rows: OwnerRow[], showAuxiliary: boolean) {
+export function comparisonCsv(month: string, rows: OwnerRow[]) {
   const headers = [
     "月份（虚构样例）",
     "类型",
@@ -161,14 +167,14 @@ export function comparisonCsv(month: string, rows: OwnerRow[], showAuxiliary: bo
     "上网电量(kWh)",
     "上网完成率(%)",
     "上网可比站数",
-  ];
-  if (showAuxiliary) headers.push("综合厂用电量(kWh)");
-  headers.push(
+    "综合厂用电量(kWh)",
     "发电已报天数(汇总为站日)",
     "发电应报天数(汇总为站日)",
     "上网已报天数(汇总为站日)",
     "上网应报天数(汇总为站日)",
-  );
+    "厂用已报天数(汇总为站日)",
+    "厂用应报天数(汇总为站日)",
+  ];
   const cells = (metric: OwnerRow["generation"]) => [
     metric.planKwh,
     metric.actualKwh,
@@ -185,10 +191,12 @@ export function comparisonCsv(month: string, rows: OwnerRow[], showAuxiliary: bo
     row.capacity,
     ...cells(row.generation),
     ...cells(row.grid),
-    ...(showAuxiliary ? [row.auxiliary] : []),
+    row.auxiliary,
     row.generation.dayCount,
     row.calendarDays,
     row.grid.dayCount,
+    row.calendarDays,
+    row.auxiliaryDays,
     row.calendarDays,
   ]);
   const csv = [headers, ...lines].map((line) => line.map(csvCell).join(",")).join("\r\n");
