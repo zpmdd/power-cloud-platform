@@ -7,7 +7,7 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from random import Random
 
-from domain import SCOPES, Problem, check, check_snapshot, now, report_snapshot
+from domain import station_allowed, Problem, check, check_snapshot, now, report_snapshot
 
 YEAR = r"[1-9][0-9]{3}"
 MONTH = YEAR + r"-(?:0[1-9]|1[0-2])"
@@ -296,7 +296,7 @@ def _daily_range(db, sid, query):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     if not tail:
         check(method == "GET", 405, "月报仅支持查询")
         return _monthly(db, sid, query)

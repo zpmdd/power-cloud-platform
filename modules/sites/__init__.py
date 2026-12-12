@@ -1,7 +1,7 @@
 """电力云平台 · 站点演示档案。全部资料为虚构样例。"""
 import re
 
-from domain import Problem, SCOPES, STATIONS, check, devices, now, verify_version
+from domain import Problem, station_allowed, STATIONS, check, devices, now, verify_version
 
 
 # 只补充演示资料。站名、装机容量、设备和访问范围沿用主档。
@@ -19,8 +19,12 @@ _SEEDS = {
 }
 
 
-def station_attributes(sid):
+def station_attributes(sid, db=None):
     """设备统计与档案使用相同的只读业主和能源类型，不受展示别名影响。"""
+    if db is not None and sid not in _PROFILES:
+        from .trials import profile
+        trial = profile(db, sid)
+        return {key: trial[key] for key in ("owner", "energyType")}
     check(sid in _PROFILES, 404, "本站暂无演示档案")
     return {key: _PROFILES[sid][key] for key in ("owner", "energyType")}
 
@@ -31,7 +35,23 @@ def station_project(sid):
     return _PROFILES[sid]["project"]
 
 
+def assigned_project(db, sid):
+    if sid in _PROFILES:
+        return station_project(sid)
+    from .trials import profile
+    return profile(db, sid)["project"]
+
+
+def project_code(db, sid):
+    if sid in _PROFILES:
+        return "PROJECT-" + sid
+    from .trials import profile
+    return profile(db, sid)["projectId"]
+
+
 def initialize(db):
+    from . import trials
+    trials.initialize(db)
     db.execute("""
         CREATE TABLE IF NOT EXISTS sites_versions(
             station TEXT NOT NULL, version INTEGER NOT NULL, owner_alias TEXT NOT NULL,
@@ -86,7 +106,18 @@ def _update(db, sid, role, body):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
+    if sid not in _PROFILES:
+        from . import trials
+        check(not query, 400, "档案接口不接受查询参数")
+        if method == "GET" and tail == ["history"]:
+            return [dict(row) for row in db.execute(_VERSIONS, (sid,))]
+        if not tail and method in ("GET", "PUT"):
+            if method == "PUT":
+                check(body.get("status") == "active", 400, "请从测试站管理停用本站")
+                _update(db, sid, role, body)
+            return trials.detail(db, sid)
+        raise Problem(404, "档案资源不存在")
     site = next((item for item in STATIONS if item["id"] == sid), None)
     check(site and sid in _PROFILES, 404, "本站暂无演示档案")
     check(not query, 400, "档案接口不接受查询参数")

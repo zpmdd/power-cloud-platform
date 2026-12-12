@@ -3,7 +3,7 @@
 import re
 from datetime import date, datetime
 
-from domain import SCOPES, STATIONS, Problem, check, devices, note, now, verify_version
+from domain import station_allowed, STATIONS, Problem, check, devices, note, now, verify_version
 from modules import defects
 
 
@@ -287,7 +287,7 @@ def _history(db, sid, case_id):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     if method == "GET":
         if tail in (["categories"], ["categories", "manage"]):
             return _categories(db, sid, role, query, len(tail) == 2)

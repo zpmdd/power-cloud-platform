@@ -9,7 +9,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from uuid import uuid4
 
-from domain import Problem, SCOPES, STATIONS, check, now, verify_version
+from domain import Problem, station_allowed, STATIONS, check, now, verify_version
 from . import photos
 from .materials import materials
 
@@ -391,7 +391,7 @@ def _csv(sid, as_of, items):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     if method == "GET" and (not tail or tail in (["records"], ["records", "export"])):
         return _records(db, sid, query, len(tail) == 2)
     if len(tail) >= 3 and tail[0] == "records" and tail[2] == "photos":

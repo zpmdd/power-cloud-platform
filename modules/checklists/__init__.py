@@ -3,7 +3,7 @@ import json
 import re
 from uuid import uuid4
 
-from domain import SCOPES, Problem, check, now, verify_version
+from domain import station_allowed, Problem, check, now, verify_version
 
 from . import reviews
 from .history import ITEM_FILTERS, REVIEW_STATUSES, export_csv, history_view, matches_review, matching_items
@@ -32,7 +32,11 @@ def initialize(db):
             createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, submittedAt TEXT,
             PRIMARY KEY(stationId,id), UNIQUE(stationId,month))""")
     reviews.initialize(db)
-    for sid in _PROJECTS:
+    seed_stations(db, _PROJECTS, initial=True)
+
+
+def seed_stations(db, stations, *, initial=False):
+    for sid in stations:
         db.executemany("INSERT OR IGNORE INTO checklists_categories VALUES(?,?,?,?,1)", [
             (sid, sid + "-CKC1", "资料归档", 1),
             (sid, sid + "-CKC2", "现场标识", 1),
@@ -43,7 +47,7 @@ def initialize(db):
             (sid, sid + "-CKI3", sid + "-CKC2", "区域标识清晰可辨", 1),
             (sid, sid + "-CKI4", sid + "-CKC2", "临时标识登记完整", 0),
         ])
-        if not _by_month(db, sid, "2026-10"):
+        if initial and not _by_month(db, sid, "2026-10"):
             form = _preview(db, sid, "2026-10")
             answers = {item["id"]: {"result": "ok", "note": ""} for item in form["items"]}
             if sid == "S1":
@@ -152,7 +156,8 @@ def _preview(db, sid, month):
     revision = sum(entry["version"] for entry in categories + items)
     fields = ("id", "name", "version", "categoryId", "category", "categoryVersion")
     snapshot = [{key: item[key] for key in fields} for item in items if item["available"]]
-    return dict(id=None, stationId=sid, project=_PROJECTS[sid], month=month,
+    from modules.sites import assigned_project
+    return dict(id=None, stationId=sid, project=assigned_project(db, sid), month=month,
                 version=0, status="pending", templateVersion=revision, items=snapshot,
                 createdAt=None, updatedAt=None, submittedAt=None)
 
@@ -277,7 +282,7 @@ def _write_report(db, sid, report_id, body):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     if len(tail) == 3 and tail[0] == "reports" and tail[2] == "review":
         check(method in ("GET", "POST"), 405, "月检复核仅支持查询和追加")
         check(not query and (method == "GET" or isinstance(body, dict)))

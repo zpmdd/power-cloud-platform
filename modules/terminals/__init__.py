@@ -7,7 +7,7 @@ import sqlite3
 import unicodedata
 from uuid import uuid4
 
-from domain import Problem, SCOPES, STATIONS, check, check_snapshot, now, report_snapshot, verify_version
+from domain import Problem, station_allowed, station_by_id, STATIONS, check, check_snapshot, now, report_snapshot, verify_version
 
 
 _TASKS = {"inspection": "巡检任务", "production": "生产任务"}
@@ -153,13 +153,13 @@ def _cell(value):
     return text
 
 
-def _export(sid, records):
+def _export(db, sid, records):
     output = io.StringIO(newline="")
     writer = csv.writer(output, quoting=csv.QUOTE_ALL)
     writer.writerow(("站点编号", "电站（虚构样例）", "终端编号", "终端名称", "任务类型",
                      "台账状态（不代表在线）", "版本", "更新时间"))
     for row in records:
-        writer.writerow((sid, _STATION_NAMES[sid], _cell(row["code"]), _cell(row["name"]),
+        writer.writerow((sid, station_by_id(db, sid)["name"], _cell(row["code"]), _cell(row["name"]),
                          _TASKS[row["taskType"]], _STATES[row["status"]], row["version"],
                          row["updatedAt"]))
     return f"{sid}-terminals.csv", "text/csv", "\ufeff" + output.getvalue()
@@ -249,7 +249,7 @@ def _change(db, record, body, binding):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     if method == "GET" and (not tail or tail == ["export"]):
         params = query.copy()
         requested = params.pop("snapshot", None) if tail else None
@@ -263,7 +263,7 @@ def handle(db, method, sid, tail, query, role, body):
             if not tail:
                 return dict(stationId=sid, items=records, snapshot=snapshot)
             check_snapshot(requested, snapshot)
-        return _export(sid, records) if tail else records
+        return _export(db, sid, records) if tail else records
     check(not query, 400, "该操作不接受筛选条件")
     if method == "GET" and tail == ["people"]:
         return _people(sid)

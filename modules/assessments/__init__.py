@@ -3,7 +3,7 @@
 import re
 from uuid import uuid4
 
-from domain import (SCOPES, STATIONS, Problem, check, check_snapshot, note, now,
+from domain import (station_allowed, STATIONS, Problem, check, check_snapshot, note, now,
                     report_snapshot, verify_version)
 
 from .exports import annual_csv, records_csv
@@ -211,7 +211,7 @@ def _confirm(db, sid, rid, version, role, at, remark):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     if method == "GET" and tail in ([], ["export"], ["annual"], ["annual", "export"]):
         export = "export" in tail
         params = query.copy()

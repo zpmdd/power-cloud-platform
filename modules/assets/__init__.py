@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from domain import Problem, SCOPES, STATIONS, check, devices, now, verify_version
+from domain import Problem, station_allowed, station_by_id, STATIONS, check, devices, now, verify_version
 from modules.sites import station_attributes
 
 from . import catalog, model_groups, model_settings, register
@@ -57,7 +57,11 @@ def initialize(db):
     model_groups.initialize(db)
     register.initialize(db)
     model_settings.initialize(db)
-    for station in STATIONS:
+    seed_stations(db, STATIONS)
+
+
+def seed_stations(db, stations):
+    for station in stations:
         sid = station["id"]
         for dev in devices(sid):
             did = dev["id"]
@@ -175,13 +179,13 @@ def _filter(db, sid, items, areas, query, components=False):
     return result
 
 
-def _stats(station, rows):
+def _stats(db, station, rows):
     def counts(key):
         return dict(Counter(row[key] for row in rows))
 
     marked = sum(row["marked"] for row in rows)
     return dict(stationId=station["id"], capacityMW=station["capacityMW"], total=len(rows),
-                stationName=station["name"], **station_attributes(station["id"]),
+                stationName=station["name"], **station_attributes(station["id"], db),
                 componentCount=sum(row["componentCount"] for row in rows),
                 marked=marked, unmarked=len(rows) - marked, locked=sum(row["locked"] for row in rows),
                 byStatus={"normal": 0, "warning": 0, **counts("status")},
@@ -239,8 +243,8 @@ def _detail(dev):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
-    station = next(site for site in STATIONS if site["id"] == sid)
+    check(station_allowed(db, role, sid), 403, "无该站权限")
+    station = station_by_id(db, sid)
     if tail[:1] == ["model-settings"] or (len(tail) == 3 and tail[0] == "register" and tail[2] == "model"):
         _, items = _station_assets(db, station)
         return model_settings.handle(db, method, sid, tail, query, role, body, items)
@@ -253,7 +257,7 @@ def handle(db, method, sid, tail, query, role, body):
         if not tail or tail in (["stats"], ["types"], ["models"], ["components"]):
             rows = _filter(db, sid, items, areas, query, components=tail == ["components"])
             if tail == ["stats"]:
-                return _stats(station, rows)
+                return _stats(db, station, rows)
             if tail == ["types"]:
                 return _types(rows)
             if tail == ["models"]:

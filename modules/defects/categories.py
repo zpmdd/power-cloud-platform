@@ -23,7 +23,11 @@ def initialize(db, defaults):
             enabled INTEGER NOT NULL, version INTEGER NOT NULL,
             action TEXT NOT NULL, reason TEXT NOT NULL, role TEXT NOT NULL, at TEXT NOT NULL,
             PRIMARY KEY (stationId, id, version))""")
-    for station in STATIONS:
+    seed_stations(db, STATIONS, defaults)
+
+
+def seed_stations(db, stations, defaults):
+    for station in stations:
         for item in defaults:
             db.execute(_INSERT, dict(item, stationId=station["id"], enabled=True, version=1,
                                     action="seed", reason="虚构样例初始化", role="system",

@@ -14,13 +14,15 @@ from time import perf_counter
 from urllib.parse import parse_qs, quote, urlsplit
 
 from domain import (Problem, SCOPES, STATIONS, change_task, check, check_snapshot, devices,
-                    imported_forms, initialize, monthly, plans, report_snapshot, revise, task_summary)
+                    imported_forms, initialize, monthly, plans, report_snapshot, revise, task_summary,
+                    trial_sites)
 from identity import Identity
 from runtime_log import RuntimeLog, event, resource_group
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from modules import REGISTRY
 from modules.assets.register import XLSX_MIME
+from modules.sites import trials
 from changes import record_changes
 from inspection import assignment
 import task_batch
@@ -65,11 +67,18 @@ def content_disposition(name, mime):
 def route(db, method, url, role, body, allowed_stations=None):
     scope = SCOPES.get(role)
     check(scope, 403, "角色无效")
+    path = url.path.rstrip("/").split("/")
+    extra = []
     if allowed_stations is not None:
         scope = scope.intersection(allowed_stations)
-    path = url.path.rstrip("/").split("/")
+    elif "S1" in scope and (
+            path == ["", "api", "stations"] or len(path) >= 4 and path[3].startswith("T")
+            or path == ["", "api", "reports", "comparison"] and any(
+                sid.startswith("T") for sid in parse_qs(url.query).get("station", []))):
+        extra = trial_sites(db)
+        scope = scope.union(site["id"] for site in extra)
     if method == "GET" and path == ["", "api", "stations"]:
-        return [s for s in STATIONS if s["id"] in scope]
+        return [s for s in STATIONS + extra if s["id"] in scope]
     if path == ["", "api", "reports", "comparison"]:
         check(method == "GET", 405, "电量对照仅支持查询")
         # 多站表必须共用本次读事务，且按账号与角色的交集逐站核对。
@@ -77,6 +86,9 @@ def route(db, method, url, role, body, allowed_stations=None):
     check(len(path) >= 5 and path[:3] == ["", "api", "stations"], 404, "路径不存在")
     sid, resource, *tail = path[3:]
     check(sid in scope, 403, "无该站权限")
+    if resource == "sites" and tail[:1] == ["trials"]:
+        check(sid == "S1" and allowed_stations is None, 403, "请在演示模式从一站管理测试站")
+        return trials.handle(db, method, tail[1:], parse_qs(url.query, keep_blank_values=True), role, body)
     if resource in REGISTRY:
         query = parse_qs(url.query, keep_blank_values=True)
         return REGISTRY[resource].handle(db, method, sid, tail, query, role, body)

@@ -4,7 +4,7 @@ import re
 from datetime import date
 from uuid import uuid4
 
-from domain import Problem, SCOPES, check, now
+from domain import Problem, station_allowed, check, now
 from .export import export_report
 from .overview import _business_day, overview
 from .reports import details, period, statistics
@@ -334,7 +334,7 @@ def _list(db, sid, kind, query):
 
 def handle(db, method, sid, tail, query, role, body):
     """调用方已校验站点范围，并在写操作前开启 BEGIN IMMEDIATE。"""
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     if tail == ["hazards", "import"]:
         from .imports import handle_import
         return handle_import(db, method, sid, query, role, body, now())

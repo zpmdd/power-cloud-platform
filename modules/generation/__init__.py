@@ -3,7 +3,7 @@ import calendar
 import re
 from datetime import date
 
-from domain import SCOPES, Problem, check, now
+from domain import station_allowed, Problem, check, now
 
 
 MONTH = r"[1-9][0-9]{3}-(?:0[1-9]|1[0-2])"
@@ -92,7 +92,7 @@ def _add_day(db, sid, day, role, kwh, reason):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     if not tail:
         check(method == "GET", 405, "月度状态仅支持查询")
         values = query.get("month", ["2026-11"])

@@ -6,7 +6,7 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
 
-from domain import Problem, SCOPES, check, plans, valid_task_history
+from domain import Problem, station_allowed, check, plans, valid_task_history
 from modules import production
 
 from .execution import export_csv, selection
@@ -187,7 +187,7 @@ def _execution(db, sid, role, query, export):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     check(method == "GET", 403, "巡检统计仅供查询")
     if tail in (["execution"], ["execution", "export"]):
         return _execution(db, sid, role, query, len(tail) == 2)

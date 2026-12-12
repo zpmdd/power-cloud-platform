@@ -8,7 +8,7 @@ import sqlite3
 import unicodedata
 from datetime import date, datetime
 
-from domain import Problem, SCOPES, STATIONS, check
+from domain import Problem, station_allowed, station_by_id, STATIONS, check
 
 from .pdf import render_pdf
 
@@ -184,7 +184,7 @@ def _cell(value):
     return "'" + value if text.startswith(("=", "+", "-", "@")) else value
 
 
-def _export(sid, items, include_details):
+def _export(db, sid, items, include_details):
     out = io.StringIO(newline="")
     writer = csv.writer(out, quoting=csv.QUOTE_ALL)
     columns = ["站点编号", "电站（虚构样例）", "档案编号", "票种", "档案名称",
@@ -193,7 +193,7 @@ def _export(sid, items, include_details):
         columns.extend(["项目部", "完成时间（东八区）"])
     writer.writerow(columns)
     for item in items:
-        row = [sid, STATION_NAMES[sid], item["id"], TYPES[item["type"]], item["title"],
+        row = [sid, station_by_id(db, sid)["name"], item["id"], TYPES[item["type"]], item["title"],
                STATUSES[item["status"]], item["archivedOn"], _filename(item)]
         if include_details:
             row.extend([item["project"] or "未记录", item["completedAt"] or "未记录"])
@@ -220,7 +220,7 @@ def _pages(ticket, station_name, filename):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     check(method == "GET", 403, "两票档案仅供查阅")
     if not tail:
         return _list(db, sid, query)
@@ -228,7 +228,7 @@ def handle(db, method, sid, tail, query, role, body):
         filters = query.copy()
         details = filters.pop("includeDetails", ["0"])
         check(details in (["0"], ["1"]), 400, "清单扩展字段选项无效")
-        return _export(sid, _list(db, sid, filters), details == ["1"])
+        return _export(db, sid, _list(db, sid, filters), details == ["1"])
     if tail == ["filters", "projects"]:
         check(not query, 400, "项目部列表不支持筛选条件")
         rows = db.execute("SELECT id,stationId,type,title,archivedOn FROM tickets_archive WHERE stationId=?",
@@ -242,7 +242,7 @@ def handle(db, method, sid, tail, query, role, body):
     ).fetchone()
     check(row, 404, "档案不存在")
     ticket = _ticket(row)
-    station_name = STATION_NAMES[sid]
+    station_name = station_by_id(db, sid)["name"]
     filename = _filename(ticket)
     pages = _pages(ticket, station_name, filename)
     attachment = dict(id=ticket["id"] + "-PDF", filename=filename,

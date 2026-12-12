@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from uuid import uuid4
 
-from domain import Problem, SCOPES, check, now
+from domain import Problem, station_allowed, check, now
 from modules import sites
 
 from . import approvals, csv_io, templates
@@ -39,7 +39,12 @@ def initialize(db):
         CREATE TABLE IF NOT EXISTS production_dispatch_requests(
             stationId TEXT NOT NULL, requestId TEXT NOT NULL, payload TEXT NOT NULL,
             response TEXT NOT NULL, PRIMARY KEY(stationId,requestId))""")
-    for sid in ("S1", "S2"):
+    seed_plans(db, ("S1", "S2"))
+    approvals.initialize(db)
+
+
+def seed_plans(db, stations):
+    for sid in stations:
         db.executemany("INSERT OR IGNORE INTO production_plans VALUES(?,?,?,?,?,?,?,?)", [
             (sid, sid + "-PP1", "月度生产资料计划（虚构）", "汇总当月生产记录",
              "资料整理", "逐月", json.dumps(list(range(1, 13))),
@@ -50,7 +55,6 @@ def initialize(db):
                          dict(id="record", label="培训记录", type="choice", options=["已整理", "待补齐"])])),
         ])
     templates.initialize(db)
-    approvals.initialize(db)
 
 
 def _decode_task(row):
@@ -146,7 +150,7 @@ def _plan_snapshot(db, sid, body, project=None):
     plan_id = body.get("planId")
     check(isinstance(plan_id, str) and plan_id.strip(), 400, "请选择生产方案")
     if project is None:
-        project = sites.station_project(sid)
+        project = sites.assigned_project(db, sid)
     _check_project(body, project)
     return _snapshot(templates.current(db, sid, plan_id), body, project)
 
@@ -165,7 +169,7 @@ def _issue(db, role, task, *, approval_id=None):
         event["description"] = task["description"]
     if approval_id is not None:
         # 预审提交和实际派发分属两个时点，旧申请也只给新工单记入派发项目部。
-        task["project"] = sites.station_project(task["stationId"])
+        task["project"] = sites.assigned_project(db, task["stationId"])
         event["approvalRequestId"] = approval_id
     event["project"] = task["project"]
     task["history"].append(event)
@@ -224,7 +228,7 @@ def _dispatch(db, sid, role, body, *, batch, from_csv=False):
             return json.loads(saved["response"])
 
     # 仅对新派单读取一次本站档案，整批工单共用同一个项目部快照。
-    project = sites.station_project(sid)
+    project = sites.assigned_project(db, sid)
     if batch:
         _check_project(body, project)
     seen = set()
@@ -432,7 +436,7 @@ def _atomic(db):
 
 def handle(db, method, sid, tail, query, role, body):
     """调用方负责站点鉴权和写事务，生产任务与巡检任务分别存储。"""
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     if tail == ["dispatch", "import"]:
         check(role == "operator", 403, "仅本站运行员可导入生产任务")
         check(not query, 400, "生产任务导入不接受查询参数")

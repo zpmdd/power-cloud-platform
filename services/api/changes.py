@@ -184,7 +184,11 @@ def _changes(sid, resource, tail, result):
                 action = "作废证件"
             yield "certificate", action, result["id"], result["version"]
     elif resource == "sites":
-        yield "site", "修订站点档案", sid, result["version"]
+        if tail[:1] == ["trials"]:
+            label = "新建测试站" if result["version"] == 1 else "修订测试站"
+            yield "site", label, result["stationId"], result["version"]
+        else:
+            yield "site", "修订站点档案", sid, result["version"]
     elif resource == "organization":
         labels = {"users": "修订人员档案", "roles": "修订角色档案", "draft": "保存授权草案",
                   "departments": "修订部门"}

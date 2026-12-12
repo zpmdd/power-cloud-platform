@@ -2,7 +2,7 @@
 import re
 from decimal import Decimal, ROUND_HALF_UP
 
-from domain import Problem, SCOPES, STATIONS, check, check_snapshot, report_snapshot
+from domain import Problem, STATIONS, station_allowed, trial_sites, check, check_snapshot, report_snapshot
 from modules.sites import station_attributes
 
 from .grid import grid_report
@@ -19,9 +19,9 @@ def comparison(db, query, role, scope):
     expected = periods.pop("snapshot", None)
     check(ids and all(sid.strip() for sid in ids), 400, "请指定至少一个非空站点")
     check(len(ids) == len(set(ids)), 400, "站点不能重复")
-    catalog = {site["id"]: site for site in STATIONS}
-    allowed = SCOPES.get(role, set()).intersection(scope, catalog)
-    check(all(sid in allowed for sid in ids), 403, "无所选站点权限")
+    extra = trial_sites(db) if any(sid.startswith("T") for sid in ids) else []
+    catalog = {site["id"]: site for site in STATIONS + extra}
+    check(all(sid in scope and sid in catalog and station_allowed(db, role, sid) for sid in ids), 403, "无所选站点权限")
     check(periods.keys() == {"year", "startMonth", "endMonth"}, 400,
           "请指定年份、起始月和结束月，不支持其他筛选条件")
 
@@ -31,7 +31,7 @@ def comparison(db, query, role, scope):
         site = catalog[sid]
         grid = grid_report(db, sid, periods, role, export=False)
         stations.append(dict(stationId=sid, name=site["name"], capacityMW=site["capacityMW"],
-                             owner=station_attributes(sid)["owner"], grid=grid))
+                             owner=station_attributes(sid, db)["owner"], grid=grid))
     result = dict(year=periods["year"][0], startMonth=int(periods["startMonth"][0]),
                   endMonth=int(periods["endMonth"][0]), stations=stations)
     result["snapshot"] = report_snapshot(result)

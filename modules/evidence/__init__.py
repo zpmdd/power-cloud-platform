@@ -2,7 +2,7 @@
 import json
 from uuid import uuid4
 
-from domain import SCOPES, check
+from domain import station_allowed, check
 
 from .images import decode
 
@@ -55,7 +55,7 @@ def save(db, sid, tid, version, photos):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     check(method == "GET", 403, "照片仅可随巡检结果提交")
     check(len(tail) == 2, 404, "照片不存在")
     check(not query, 400, "照片读取不接受查询参数")

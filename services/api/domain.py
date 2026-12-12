@@ -35,6 +35,36 @@ def now():
     return datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds")
 
 
+def trial_sites(db):
+    """只查询当前演示库。独立模块测试和旧版库可能尚未初始化站点模块。"""
+    if db is None or not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_stations'").fetchone():
+        return []
+    return [dict(id=sid, name=name, capacityMW=mw, trial=True, region=STATIONS[0]["region"])
+            for sid, name, mw in db.execute("""
+                SELECT t.station,t.name,t.capacity_mw FROM trial_stations t
+                JOIN sites_versions v ON v.station=t.station
+                WHERE v.version=(SELECT MAX(version) FROM sites_versions WHERE station=t.station)
+                AND v.status='active' ORDER BY t.rowid""") if re.fullmatch(r"T[0-9a-f]{12}", sid)]
+
+
+def station_allowed(db, role, sid):
+    # 新增的虚构站限定 T + 12 位随机编号。绝不能用新增站扩大对预置站的范围。
+    scope = SCOPES.get(role, ())
+    if sid in scope:
+        return True
+    return ("S1" in scope and isinstance(sid, str) and re.fullmatch(r"T[0-9a-f]{12}", sid) is not None
+            and any(site["id"] == sid for site in trial_sites(db)))
+
+
+def station_by_id(db, sid):
+    site = next((item for item in STATIONS if item["id"] == sid), None)
+    if site is None:
+        site = next((item for item in trial_sites(db) if item["id"] == sid), None)
+    check(site, 404, "电站不存在或已停用")
+    return site
+
+
 def _snapshot_digest(value):
     data = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     return sha256(data.encode("utf-8")).hexdigest()
@@ -145,7 +175,8 @@ def plans(sid, db=None):
 
 def register_plan(db, sid, name):
     """名称与首版配置一起提交。主键由服务分配，不取自表单或导入文件。"""
-    check(any(station["id"] == sid for station in STATIONS), 400, "电站无效")
+    check(any(station["id"] == sid for station in STATIONS) or station_allowed(db, "operator", sid),
+          400, "电站无效")
     check(isinstance(name, str) and 0 < len(name.strip()) <= 80 and name.isprintable(),
           400, "方案名称须为 1 至 80 个可见字符")
     name = name.strip()

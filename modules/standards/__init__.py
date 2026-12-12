@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from uuid import uuid4
 
-from domain import (Problem, SCOPES, STATIONS, check, devices, now, plans, register_plan,
+from domain import (Problem, station_allowed, STATIONS, check, devices, now, plans, register_plan,
                     valid_task_history, verify_version)
 
 
@@ -14,7 +14,11 @@ def initialize(db):
             station TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
             version INTEGER NOT NULL, data TEXT NOT NULL,
             PRIMARY KEY(station, kind, id, version))""")
-    for site in STATIONS:
+    seed_stations(db, STATIONS)
+
+
+def seed_stations(db, stations):
+    for site in stations:
         sid = site["id"]
         for index, (device, cycle, items) in enumerate(_examples(), 1):
             key = f"{sid}-STD{index}"
@@ -362,7 +366,7 @@ def _plan_list(db, sid, query):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     if method != "GET":
         check(role == "operator", 403, "仅运行员可维护巡检配置")
         check(not query and isinstance(body, dict), 400, "写入参数无效")

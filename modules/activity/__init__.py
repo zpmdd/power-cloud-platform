@@ -1,7 +1,7 @@
 """本机虚构流程的站内操作记录。仅由已鉴权的业务入口在原事务中追加。"""
 import re
 
-from domain import SCOPES, check, now
+from domain import station_allowed, check, now
 
 
 RESOURCES = ("task", "production", "request", "energy", "plan", "asset",
@@ -33,7 +33,7 @@ def initialize(db):
 
 def append(db, sid, role, actor_id, resource, action, subject_id, version=None):
     """只传服务端已确认的变更元数据，调用方负责排除预览、重放等无变更情况。"""
-    check(isinstance(role, str) and isinstance(sid, str) and sid in SCOPES.get(role, ()),
+    check(isinstance(role, str) and isinstance(sid, str) and station_allowed(db, role, sid),
           403, "无该站权限")
     check(actor_id is None or isinstance(actor_id, str) and re.fullmatch("[0-9a-f]{32}", actor_id),
           400, "操作者公开编号无效")
@@ -59,7 +59,7 @@ def _positive(value, maximum, message):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(role == "manager" and sid in SCOPES[role], 403, "仅本站管理者可查看操作记录")
+    check(role == "manager" and station_allowed(db, role, sid), 403, "仅本站管理者可查看操作记录")
     check(not tail, 404, "操作记录路径不存在")
     check(method == "GET", 405, "操作记录仅供查看")
     check(query.keys() <= {"limit", "before", "resource"}, 400, "不支持的操作记录筛选参数")

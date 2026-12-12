@@ -7,7 +7,7 @@ from datetime import date, datetime
 from hashlib import sha256
 from uuid import uuid4
 
-from domain import SCOPES, STATIONS, Problem, check, devices, note, now, verify_version
+from domain import station_allowed, STATIONS, Problem, check, devices, note, now, verify_version
 
 from . import categories, photos
 from .exports import stats_csv
@@ -424,7 +424,7 @@ def _read_records(db, sid, tail, query):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     if tail[:1] == ["categories"]:
         if method == "GET" and tail[1:] in ([], ["manage"]):
             return _categories(db, sid, query, len(tail) == 2)

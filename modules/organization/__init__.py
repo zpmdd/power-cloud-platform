@@ -3,7 +3,7 @@ import json
 import re
 from datetime import date
 
-from domain import SCOPES, STATIONS, Problem, check, now, verify_version
+from domain import station_allowed, STATIONS, Problem, check, now, verify_version
 
 from . import catalog, departments, history, menu_layout
 from .preview import department_preview, lineage, memberships, preview, profile_preview
@@ -20,7 +20,11 @@ def initialize(db):
     history.initialize(db)
     departments.initialize(db)
     menu_layout.initialize(db)
-    for station in STATIONS:
+    seed_stations(db, STATIONS)
+
+
+def seed_stations(db, stations):
+    for station in stations:
         sid = station["id"]
         db.execute("INSERT OR IGNORE INTO organization_state(station,version,profiles) VALUES(?,1,?)",
                    (sid, json.dumps(catalog.profiles(sid))))
@@ -173,7 +177,7 @@ def _edit_role(data, item, body):
 
 def handle(db, method, sid, tail, query, role, body):
     """站点鉴权与事务由统一入口负责。只有运行员能维护虚构档案和拟定草案。"""
-    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    check(station_allowed(db, role, sid), 403, "无该站权限")
     if method == "GET":
         return _get(db, _read(db, sid), tail, query)
     check(role == "operator", 403, "当前角色只读")
