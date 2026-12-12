@@ -9,6 +9,17 @@ import { MonthSelect } from "../_components/controls";
 export const types = { work: "工作票", operation: "操作票" };
 export const statuses = { archived: "已归档", voided: "已作废" };
 
+export type Ticket = {
+  id: string;
+  stationId: string;
+  type: keyof typeof types;
+  title: string;
+  archivedOn: string;
+  status?: keyof typeof statuses;
+  project?: string | null;
+  completedAt?: string | null;
+};
+
 export const initialFilters = {
   mode: "month",
   type: "all",
@@ -23,6 +34,45 @@ export const initialFilters = {
 };
 
 type Filters = typeof initialFilters;
+
+function validDay(day: string) {
+  if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day.startsWith("0000")) return false;
+  const date = new Date(`${day}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day;
+}
+
+// 对照实际发出的条件核验整份清单，不能只在页面上滤掉错行，导出仍会使用原查询。
+export function matchesArchive(row: Ticket, stationId: string, params: URLSearchParams, legacy: boolean) {
+  if (!row || row.stationId !== stationId || typeof row.id !== "string" || !row.id.trim()) return false;
+  const { type, status, project, archivedOn, completedAt } = row;
+  if (typeof row.title !== "string" || !validDay(archivedOn)) return false;
+  if (type !== "work" && type !== "operation") return false;
+  if (status !== "archived" && status !== "voided" && !(legacy && status === undefined)) return false;
+  if (project != null && (typeof project !== "string" || !project.trim())) return false;
+  if (params.has("type") && type !== params.get("type")) return false;
+  if (params.has("status") && status !== params.get("status")) return false;
+  if (params.has("project") && project !== params.get("project")) return false;
+  const keyword = params.get("q") ?? "";
+  const id = row.id.toLowerCase();
+  if (!id.includes(keyword.toLowerCase()) && !row.title.includes(keyword)) return false;
+  if (!id.includes(params.get("number")?.toLowerCase() ?? "")) return false;
+  if (params.has("month") && archivedOn.slice(0, 7) !== params.get("month")) return false;
+  if (archivedOn < (params.get("startDate") ?? "") || archivedOn > (params.get("endDate") ?? "9999-12-31"))
+    return false;
+
+  const from = params.get("completedFrom");
+  const to = params.get("completedTo");
+  if (completedAt == null) return !from && !to;
+  if (
+    status !== "archived" ||
+    typeof completedAt !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\+08:00$/.test(completedAt) ||
+    !validDay(completedAt.slice(0, 10))
+  )
+    return false;
+  // 依照查询精度比较东八区时间，截止日期含全天，截止分钟含最后一秒。
+  return (!from || completedAt.slice(0, from.length) >= from) && (!to || completedAt.slice(0, to.length) <= to);
+}
 
 export function archiveQuery(filters: Filters, month: string): { query?: string; hint?: string; error?: string } {
   const { mode, type, status, project, startDate, endDate, completedFrom, completedTo, keyword, number } = filters;
@@ -91,11 +141,13 @@ function CompletionBound({
 export function ArchiveFilters({
   filters,
   projects,
+  legacy,
   change,
   reset,
 }: {
   filters: Filters;
   projects?: string[];
+  legacy: boolean;
   change: (next: Filters) => void;
   reset: () => void;
 }) {
@@ -159,12 +211,14 @@ export function ArchiveFilters({
           <SelectContent>
             <SelectItem value="month">归档月份</SelectItem>
             <SelectItem value="range">归档日期范围</SelectItem>
-            <SelectItem value="completed">完成时间</SelectItem>
+            <SelectItem value="completed" disabled={legacy}>
+              完成时间
+            </SelectItem>
             <SelectItem value="number">编号回查</SelectItem>
           </SelectContent>
         </Select>
         {mode === "month" && <MonthSelect />}
-        {mode === "completed" && (
+        {mode === "completed" && !legacy && (
           <>
             <CompletionBound
               label="起"
@@ -220,7 +274,7 @@ export function ArchiveFilters({
           />
         </div>
       </div>
-      {mode === "completed" && (
+      {mode === "completed" && !legacy && (
         <p className="text-muted-foreground text-xs leading-relaxed">
           按东八区完成时间查询，不限归档月份。时刻留空时包含当天全部记录。未记录完成时间的档案不参与筛选。
         </p>
