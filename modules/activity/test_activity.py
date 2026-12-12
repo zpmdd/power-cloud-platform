@@ -143,7 +143,9 @@ class ActivityTest(unittest.TestCase):
     def test_each_category_filters_on_its_own(self):
         for resource, subject in (("task", "t-1"), ("production", "prod-1"), ("request", "req-1"),
                                   ("energy", "2026-11-10"), ("plan", "2026-11"), ("asset", "S1-D1"),
-                                  ("organization", "S1-U02"), ("site", "S1"), ("defect", "d-1")):
+                                  ("organization", "S1-U02"), ("site", "S1"), ("defect", "d-1"),
+                                  ("safety", "check-1"), ("hazard", "hazard-1"),
+                                  ("event", "event-1"), ("tool", "tool-1")):
             with self.subTest(resource=resource):
                 self.assertEqual(self.read("resource=" + resource), dict(items=[], nextBefore=None))
                 event = activity.append(self.db, "S1", "operator", None, resource, "保存", subject, 1)

@@ -9,6 +9,13 @@ _APPROVAL = {"submit": "提请执行前预审", "return": "退回预审申请",
              "resubmit": "修改重送预审", "approve": "预审通过"}
 _DEFECT = {"report": "登记缺陷", "start": "开始处理缺陷", "progress": "记录处理进展",
            "submit": "提交消缺结果", "return": "退回消缺结果", "archive": "消缺归档"}
+_SAFETY = {"plan": "新建安全检查计划", "revise": "修订安全检查计划",
+           "execute": "执行安全检查", "archive": "安全检查归档"}
+_HAZARD = {"register": "登记隐患", "reassign": "调整整改安排", "submit": "提交整改结果",
+           "return": "退回整改结果", "archive": "隐患销号"}
+_EVENT = {"report": "登记不安全事件", "analyze": "分析事件", "investigate": "调查事件",
+          "plan": "制定事件处理计划", "submit": "提交事件处理结果", "evaluate": "评价事件处理结果",
+          "return": "退回事件处理结果", "close": "关闭事件"}
 
 
 def _event(resource, labels, result):
@@ -30,11 +37,39 @@ def _production(tail, result):
         yield _event("production", _PRODUCTION, result)
 
 
+def _safety(tail, result):
+    if tail == ["hazards", "import"]:
+        for hazard in result["hazards"]:
+            yield "hazard", "导入隐患", hazard["id"], hazard["version"]
+    elif tail[0] == "hazards":
+        yield _event("hazard", _HAZARD, result)
+    elif tail[0] == "inspections":
+        yield _event("safety", _SAFETY, result)
+
+
+def _equipment(tail, result):
+    if tail == ["event-imports", "confirm"]:
+        for row in result["rows"]:
+            yield "event", "导入不安全事件", row["eventId"], row["version"]
+    elif tail == ["imports", "confirm"]:
+        for row in result["rows"]:
+            yield "tool", "导入安全工器具", row["toolId"], row["version"]
+    elif tail[0] == "events":
+        yield _event("event", _EVENT, result)
+    elif tail[0] == "tools":
+        label = "新增安全工器具" if result["version"] == 1 else "修订安全工器具"
+        yield "tool", label, result["id"], result["version"]
+
+
 def _changes(sid, resource, tail, result):
     if resource == "tasks":
         yield _event("task", _TASK, result)
     elif resource == "production":
         yield from _production(tail, result)
+    elif resource == "safety":
+        yield from _safety(tail, result)
+    elif resource == "equipment":
+        yield from _equipment(tail, result)
     elif resource == "generation":
         if tail[0] == "plans":
             version = result["planVersion"]
