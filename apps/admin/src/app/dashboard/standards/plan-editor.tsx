@@ -44,6 +44,7 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
   );
   const duplicate = !plan && catalog.plans.some((row) => row.name.toLowerCase() === name.trim().toLowerCase());
   const fields = { workPlan: workPlan.trim(), cycle, enabled, bindings };
+  const proposal = plan && { ...plan, ...fields, version: plan.version + 1 };
   const changed =
     !plan ||
     fields.workPlan !== plan.workPlan ||
@@ -84,6 +85,7 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
           : "新方案默认停用。启用后可手动派单，保存和设置周期都不会自动派单。"
       }
       body={plan ? { version: plan.version, ...fields } : { name: name.trim(), ...fields }}
+      expectedPlan={proposal ?? { name: name.trim(), version: 1, ...fields }}
     >
       {impact ? (
         <Issued impact={impact} />
@@ -208,10 +210,10 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
           </p>
         )}
       </div>
-      {plan && changed && (
+      {plan && proposal && changed && (
         <section className="space-y-2">
           <h3 className="font-medium">保存前核对</h3>
-          <PlanDiff before={plan} after={{ ...plan, ...fields, version: plan.version + 1 }} names={names} />
+          <PlanDiff before={plan} after={proposal} names={names} />
         </section>
       )}
     </SaveDialog>

@@ -44,6 +44,11 @@ function UpdateDialog({ impact, ...actions }: EditorActions & { impact: PlanImpa
       detail={`${plan.name} · 方案 V${plan.version} → V${plan.version + 1}。仅替换勾选的版本，保留顺序、启停、周期和其他配置。`}
       path={`standards/plans/${plan.id}/references`}
       body={{ version: plan.version, bindings }}
+      expectedPlan={{
+        ...plan,
+        version: plan.version + 1,
+        bindings: plan.bindings.map((ref) => bindings.find((update) => update.id === ref.id) ?? ref),
+      }}
       canSave={bindings.length > 0}
       submitLabel={`确认更新 ${bindings.length} 项引用`}
     >

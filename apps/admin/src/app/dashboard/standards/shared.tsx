@@ -198,11 +198,33 @@ export type EditorActions = {
   saved: (record: Reference & { name: string }) => void;
 };
 
+type ExpectedPlan = Pick<Configuration, "version" | "enabled" | "cycle" | "workPlan" | "bindings"> &
+  ({ id: string } | { name: string });
+
+function matchesPlan(record: Configuration | null, expected: ExpectedPlan, stationId: string): record is Configuration {
+  if (!record || typeof record.id !== "string" || !record.id.trim() || record.stationId !== stationId) return false;
+  // 新建时编号由服务分配。修订时核对原编号，不依赖名称、计数和显示字段。
+  if ("id" in expected ? record.id !== expected.id : record.name !== expected.name) return false;
+  return (
+    record.version === expected.version &&
+    record.enabled === expected.enabled &&
+    record.cycle === expected.cycle &&
+    typeof record.workPlan === "string" &&
+    record.workPlan.trim() === expected.workPlan.trim() &&
+    Array.isArray(record.bindings) &&
+    record.bindings.length === expected.bindings.length &&
+    expected.bindings.every(
+      (ref, index) => ref.id === record.bindings[index]?.id && ref.version === record.bindings[index]?.version,
+    )
+  );
+}
+
 export function SaveDialog({
   title,
   detail,
   path,
   body,
+  expectedPlan,
   children,
   close,
   reload,
@@ -214,6 +236,7 @@ export function SaveDialog({
   detail: ReactNode;
   path: string;
   body: Record<string, unknown>;
+  expectedPlan?: ExpectedPlan;
   children: ReactNode;
   canSave?: boolean;
   submitLabel?: string;
@@ -228,42 +251,33 @@ export function SaveDialog({
 
   async function save(signal: AbortSignal, payload: Record<string, unknown>) {
     const url = stationPath(station.id, path);
-    if (!createPlan)
+    if (!expectedPlan)
       return jsonRequest<Reference & { name: string }>(role, url, signal, {
         method: create ? "POST" : "PUT",
         body: payload,
       });
 
+    const unconfirmed = createPlan
+      ? "新建回执与本站方案不符，请重新加载并核对方案，避免重复创建。"
+      : `保存回执与预期的本站方案 V${expectedPlan.version} 不符，请重新加载并核对方案，避免重复保存。`;
     let record: Configuration | null;
     try {
-      record = await jsonRequest<Configuration | null>(role, url, signal, { method: "POST", body: payload });
+      record = await jsonRequest<Configuration | null>(role, url, signal, {
+        method: createPlan ? "POST" : "PUT",
+        body: payload,
+      });
     } catch (error) {
+      if (error instanceof SyntaxError) throw new ApiError(unconfirmed, 409);
       // 新建没有待更新的方案版本。同站重名允许直接改名，编辑冲突仍须重新加载。
-      if (error instanceof ApiError && error.status === 409) {
+      if (createPlan && error instanceof ApiError && error.status === 409) {
         setTakenName(String(payload.name));
         return;
       }
-      if (error instanceof ApiError && (error.status === 404 || error.status === 405))
+      if (createPlan && error instanceof ApiError && (error.status === 404 || error.status === 405))
         throw new ApiError("当前服务暂不支持新建巡检方案，已保留填写内容。请核对服务版本。", error.status);
       throw error;
     }
-    const bindings = payload.bindings;
-    if (
-      !record?.id ||
-      record.stationId !== station.id ||
-      record.version !== 1 ||
-      record.name !== payload.name ||
-      record.enabled !== payload.enabled ||
-      record.cycle !== payload.cycle ||
-      record.workPlan !== payload.workPlan ||
-      !Array.isArray(bindings) ||
-      !Array.isArray(record.bindings) ||
-      record.bindings.length !== bindings.length ||
-      bindings.some(
-        (ref, index) => ref.id !== record.bindings[index]?.id || ref.version !== record.bindings[index]?.version,
-      )
-    )
-      throw new ApiError("新建回执与本站方案不符，请重新加载并核对方案，避免重复创建。", 409);
+    if (!matchesPlan(record, expectedPlan, station.id)) throw new ApiError(unconfirmed, 409);
     return record;
   }
   return (
