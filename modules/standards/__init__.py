@@ -1,9 +1,11 @@
 """电力云平台 · 虚构巡检配置。为派单提供固定版本的标准，已派任务只读。"""
 import json
 import re
+from datetime import datetime
 from uuid import uuid4
 
-from domain import Problem, SCOPES, STATIONS, check, devices, now, plans, register_plan, verify_version
+from domain import (Problem, SCOPES, STATIONS, check, devices, now, plans, register_plan,
+                    valid_task_history, verify_version)
 
 
 def initialize(db):
@@ -319,6 +321,20 @@ def _catalog(db, sid, query):
     return dict(stationId=sid, deviceTypes=types, plans=configs, items=rows)
 
 
+def _assigned_month(task):
+    # 只有首条确认为派单时才能排除其他月份，不能用计划日期或首次提交时间代替。
+    history = task.get("history")
+    first = history[0] if isinstance(history, list) and history else None
+    if isinstance(first, dict) and first.get("action") == "assign" and first.get("role") == "operator":
+        at = first.get("at")
+        if isinstance(at, str) and len(at) >= 16:
+            try:
+                return datetime.fromisoformat(at.removesuffix("Z")).date().isoformat()[:7]
+            except ValueError:
+                pass
+    raise Problem(409, "巡检工单流转资料不完整，无法确认派单月份，请核实后重试")
+
+
 def _plan_list(db, sid, query):
     params = _filters(query, {"month", "enabled", "q"})
     month = params.get("month")
@@ -337,11 +353,11 @@ def _plan_list(db, sid, query):
     for record in db.execute("SELECT data FROM tasks WHERE station=?", (sid,)):
         task = json.loads(record[0])
         plan = rows.get(task["planId"])
-        history = task["history"]
-        if plan is None or (month and history[0]["at"][:7] != month):
+        if plan is None or (month and _assigned_month(task) != month):
             continue
+        check(valid_task_history(task), 409, "巡检工单流转资料不完整或与当前版本不符，请核实后重试")
         plan["taskCount"] += 1
-        plan["executedCount"] += int(any(event["action"] == "submit" for event in history))
+        plan["executedCount"] += int(any(event["action"] == "submit" for event in task["history"]))
     return dict(stationId=sid, month=month, items=list(rows.values()))
 
 

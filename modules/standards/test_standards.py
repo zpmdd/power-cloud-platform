@@ -364,6 +364,55 @@ class StandardsTest(unittest.TestCase):
         # 直接调用领域函数只用于构造旧单。启停与派单快照由 HTTP 入口处理。
         self.assertEqual(assign()["status"], "assigned")
 
+    def test_plan_counts_validate_only_relevant_task_histories(self):
+        with patch.object(domain, "now", return_value="2026-11-30T23:59:59+08:00"):
+            task = domain.change_task(self.db, "S1", None, "operator", {"planId": "S1-P1"})
+        with patch.object(domain, "now", return_value="2026-12-01T00:00:01+08:00"):
+            for action, role in (("submit", "operator"), ("archive", "reviewer")):
+                task = domain.change_task(self.db, "S1", task["id"], role,
+                                          dict(version=task["version"], action=action, note="虚构结果"))
+            domain.change_task(self.db, "S1", None, "operator", {"planId": "S1-P2"})
+        self.assertNotIn("plannedDate", task)
+        self.assertNotIn("planVersion", task)
+        self.call("plans/S1-P1", "PUT", config(enabled=False))
+        for filters in ({}, {"month": "2026-11"}):
+            row, = self.call("plans", q="逆变器", **filters)["items"]
+            self.assertEqual((row["taskCount"], row["executedCount"]), (1, 1))
+
+        healthy = self.call("plans", q="箱变")
+        other = self.call("plans", sid="S2", role="manager")
+        december = self.call("plans", month="2026-12")
+        assign, submit, archive = task["history"]
+        missing = dict(task)
+        del missing["history"]
+        for cause, broken, month_known in (
+            ("缺少历史", missing, False),
+            ("空值", dict(task, history=None), False),
+            ("空列表", dict(task, history=[]), False),
+            ("无派单", dict(task, history=[submit, archive]), False),
+            ("派单角色不符", dict(task, history=[dict(assign, role="reviewer"), submit, archive]), False),
+            ("无效派单日", dict(task, history=[dict(assign, at="2026-11-31T10:00:00"), submit, archive]), False),
+            ("缺中间提交", dict(task, history=[assign, archive]), True),
+            ("中间记录为空", dict(task, history=[assign, None, archive]), True),
+            ("长度吻合但越级归档", dict(task, history=[assign, archive], version=2), True),
+            ("状态矛盾", dict(task, status="submitted"), True),
+        ):
+            with self.subTest(cause=cause):
+                raw = json.dumps(broken)
+                self.db.execute("UPDATE tasks SET data=? WHERE id=?", (raw, task["id"]))
+                for filters in ({}, {"month": "2026-11"}, {"q": "逆变器"}, {"enabled": "false"}):
+                    self.rejects(409, "plans", **filters)
+                if month_known:
+                    self.assertEqual(self.call("plans", month="2026-12"), december)
+                else:
+                    self.rejects(409, "plans", month="2026-12")
+                self.assertEqual(self.call("plans", enabled="true"), healthy)
+                self.assertEqual(self.call("plans", q="箱变", month="2026-12")["items"], healthy["items"])
+                self.assertEqual(self.call("plans", q="虚构无匹配")["items"], [])
+                self.assertEqual(self.call("plans", sid="S2", role="manager"), other)
+                stored = self.db.execute("SELECT data FROM tasks WHERE id=?", (task["id"],)).fetchone()
+                self.assertEqual(stored[0], raw)
+
     def test_impact_is_separate_from_immutable_plan_and_legacy_tasks(self):
         path = "plans/S1-P1"
         initial = self.call(path)
@@ -579,6 +628,55 @@ class NewPlanHttpTest(unittest.TestCase):
         self.assertEqual(self.request("reviewer", self.plans + "?" + query)["items"],
                          [dict(saved, taskCount=0, executedCount=0)])
         return saved
+
+    def test_damaged_task_does_not_block_other_plans_after_restart(self):
+        for demo in (True, False):
+            with self.subTest(demo=demo):
+                other = self.plans.replace("/S1/", "/S2/")
+                with self.service(demo=demo):
+                    other_before = self.request("manager", other)
+                    task = self.request("operator", self.tasks, dict(planId="S1-P1"))
+                    legacy = self.request("operator", self.tasks, dict(planId="S1-P2"))
+                    self.assertNotIn("plannedDate", legacy)
+                    self.assertNotIn("inspectionItems", legacy)
+                    self.request("operator", self.tasks + "/" + legacy["id"] + "/actions",
+                                 dict(action="submit", version=1, note="虚构旧单"))
+                    month = legacy["history"][0]["at"][:7]
+
+                # 仅在停服后的独立库中构造缺失字段，重启时保留旧版的纯文字工单。
+                del task["history"]
+                raw = json.dumps(task)
+                database = self.demo if demo else self.business
+                with closing(sqlite3.connect(database)) as db, db:
+                    db.execute("UPDATE tasks SET data=? WHERE id=?", (raw, task["id"]))
+
+                with self.service(demo=demo):
+                    for suffix in ("", "?month=" + month):
+                        error = self.request("reviewer", self.plans + suffix, status=409)
+                        self.assertIn("流转资料不完整", error["error"])
+                    self.assertEqual(self.request("manager", other), other_before)
+                    self.request("operator", other, status=403)
+                    if not demo:
+                        self.request("manager", self.plans, status=403)
+                    path = self.plans + "/S1-P2"
+                    plan = self.request("operator", path)
+                    filtered = self.plans + "?" + urlencode(dict(q=plan["name"], month=month))
+                    row, = self.request("reviewer", filtered)["items"]
+                    self.assertEqual((row["taskCount"], row["executedCount"]), (1, 1))
+                    edit = config(bindings=plan["bindings"])
+                    self.request("reviewer", path, edit, 403, method="PUT")
+                    saved = self.request("operator", path, edit, method="PUT")
+                    self.request("operator", path, edit, 409, method="PUT")
+                    self.request("operator", self.tasks, dict(planId=plan["id"], planVersion=1), 409)
+                    issued = self.request("operator", self.tasks,
+                                          dict(planId=plan["id"], planVersion=saved["version"]))
+                    self.assertEqual((issued["planId"], issued["planVersion"]), (plan["id"], 2))
+                    self.assertTrue(issued["inspectionItems"])
+                    self.assertEqual(self.request("reviewer", path + "/impact")["taskCount"], 2)
+                    self.assertEqual(len(self.request("reviewer", path + "/history")), 2)
+                with closing(sqlite3.connect(database)) as db:
+                    stored = db.execute("SELECT data FROM tasks WHERE id=?", (task["id"],)).fetchone()
+                    self.assertEqual(stored[0], raw)
 
     def test_create_enable_dispatch_disable_and_restart(self):
         for demo in (True, False):
