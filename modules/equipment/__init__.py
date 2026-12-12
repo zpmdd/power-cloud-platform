@@ -271,6 +271,9 @@ def _list(db, sid, kind, query, role, today):
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
     at = now()
+    if tail[:1] == ["imports"]:
+        from .imports import handle_imports
+        return handle_imports(db, method, sid, tail[1:], query, role, body, at)
     today = date.fromisoformat(at[:10])
     if method == "GET" and not tail:
         check(not query)
