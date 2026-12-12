@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { monthLabel, number } from "@/lib/power";
+import { monthLabel, number, type Station } from "@/lib/power";
 
 import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
@@ -27,7 +27,39 @@ type Group = {
   summary: Totals;
   byMonth: (Totals & { month: string })[];
 };
-type Execution = { stationId: string; snapshot: string; groups: Group[] };
+type Criteria = { taskType: keyof typeof taskTypes; year: string; startMonth: string; endMonth: string };
+type Execution = {
+  stationId: string;
+  year: string;
+  startMonth: number;
+  endMonth: number;
+  taskType: keyof typeof taskTypes;
+  snapshot: string;
+  groups: Group[];
+};
+
+function matchesQuery(data: Execution, stationId: string, selection: Criteria) {
+  const types = selection.taskType === "all" ? Object.keys(names) : [selection.taskType];
+  return (
+    data.stationId === stationId &&
+    data.year === selection.year &&
+    data.startMonth === Number(selection.startMonth) &&
+    data.endMonth === Number(selection.endMonth) &&
+    data.taskType === selection.taskType &&
+    /^[0-9a-f]{64}$/.test(data.snapshot) &&
+    Array.isArray(data.groups) &&
+    data.groups.length === types.length &&
+    types.every((type) => {
+      const group = data.groups.find((row) => row.taskType === type);
+      return (
+        group?.dateField === (type === "production" ? "startDate" : "assignedAt") &&
+        Array.isArray(group.byMonth) &&
+        group.byMonth.length === data.endMonth - data.startMonth + 1 &&
+        group.byMonth.every((row, i) => row.month === `${data.year}-${String(data.startMonth + i).padStart(2, "0")}`)
+      );
+    })
+  );
+}
 
 function Counts({ row }: { row: Totals }) {
   return (
@@ -95,10 +127,10 @@ function MonthlyTable({ group }: { group: Group }) {
   );
 }
 
-export function MonthlyExecution() {
-  const { role, station, month } = useStation();
-  const [selection, setSelection] = useState({
-    taskType: "all" as keyof typeof taskTypes,
+export function MonthlyExecution({ station }: { station: Station }) {
+  const { role, month } = useStation();
+  const [selection, setSelection] = useState<Criteria>({
+    taskType: "all",
     year: month.slice(0, 4),
     startMonth: "1",
     endMonth: "12",
@@ -110,8 +142,8 @@ export function MonthlyExecution() {
   const path = stationPath(station.id, "inspections/execution");
   const result = useResource<Execution>(role, `${path}?${query}`);
   const { data } = result;
-  if (data && data.stationId !== station.id) {
-    return <Pending error="报表与当前站点不符，请重新查询。" reload={result.reload} />;
+  if (data && !matchesQuery(data, station.id, selection)) {
+    return <Pending error="报表与所选电站或查询条件不符，请重新查询。" reload={result.reload} />;
   }
 
   return (
@@ -125,8 +157,9 @@ export function MonthlyExecution() {
             onSubmit={(event) => {
               event.preventDefault();
               if (invalid) return;
-              if (changed) setSelection(draft);
-              else result.reload();
+              setSelection(draft);
+              // 快速切回同一组条件也只显示本次请求的结果。
+              result.reload();
             }}
           >
             <Choice<keyof typeof taskTypes>
@@ -177,7 +210,7 @@ export function MonthlyExecution() {
             </Button>
             {data && (
               <FileButton
-                key={data.snapshot}
+                key={`${data.snapshot}:${changed}`}
                 path={`${path}/export?${query}&snapshot=${data.snapshot}`}
                 filename={`${station.id}-任务执行统计-${selection.year}年${selection.startMonth}至${selection.endMonth}月-${taskTypes[selection.taskType]}.csv`}
                 disabled={changed || !data.groups.some((group) => group.summary.total)}
@@ -192,7 +225,9 @@ export function MonthlyExecution() {
         )}
         <p className="text-muted-foreground text-xs leading-relaxed" role="status">
           {changed && <span className="text-(--series-primary)">条件已修改，查询后可导出。 </span>}
-          当前范围为 {selection.year} 年 {selection.startMonth} 至 {selection.endMonth} 月。
+          <span>
+            {selection.year} 年 {selection.startMonth} 至 {selection.endMonth} 月 · {taskTypes[selection.taskType]}。
+          </span>
           待填报和已退回计入执行中，已提交待审计入未审核，审核归档后计为完成。
         </p>
       </div>

@@ -13,6 +13,7 @@ import { stationPath } from "@/lib/api";
 import type { Plan } from "@/lib/power";
 
 import { PageHeading } from "../_components/controls";
+import { ReportStation } from "../_components/report-station";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { MonthlyExecution } from "./execution";
@@ -50,7 +51,7 @@ export default function InspectionsPage() {
     <Tabs value={view} onValueChange={setView} className="min-w-0 gap-4">
       <PageHeading
         title="巡检统计与追溯"
-        detail={`${station.name} · 只读 · ${monthly ? "独立查询，生产按计划开始月，巡检按派单月" : "按东八区派单月份汇总"}`}
+        detail={monthly ? "生产按计划开始月统计，巡检按派单月统计" : `${station.name} · 只读 · 按东八区派单月份汇总`}
         reload={monthly ? undefined : refresh}
       >
         <TabsList aria-label="巡检视图" className="@max-md:[&_button]:text-xs @md:[&_button]:px-3">
@@ -68,8 +69,8 @@ export default function InspectionsPage() {
           </TabsTrigger>
         </TabsList>
       </PageHeading>
-      <TabsContent value="execution" className="min-w-0">
-        <MonthlyExecution />
+      <TabsContent value="execution" className="min-w-0 space-y-4">
+        <ReportStation>{({ station: selected }) => <MonthlyExecution station={selected} />}</ReportStation>
       </TabsContent>
       {!monthly &&
         (plans.data ? (
