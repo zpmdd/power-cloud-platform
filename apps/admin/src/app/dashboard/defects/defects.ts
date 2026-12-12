@@ -1,7 +1,7 @@
-import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, fetchFile, jsonRequest, stationPath } from "@/lib/api";
 import { type PhotoRef, type Role, timestamp } from "@/lib/power";
 
-import { photoReceiptMatches } from "../tasks/_components/photo-checks";
+import { photoReceiptMatches, uploadedBytesMatch } from "../tasks/_components/photo-checks";
 import type { StepImage } from "./defect-photos";
 import { instant } from "./elapsed";
 
@@ -193,6 +193,10 @@ export async function changeDefect(
     ) {
       throw new ApiError("服务未确认本步的全部附图，请重新加载核对处理记录，避免重复提交。", 409);
     }
+    const verified = await uploadedBytesMatch(photos, steps[0].photos, signal, (id, lifetime) =>
+      fetchFile(role, `${detailPath(item.stationId, item.id)}/photos/${encodeURIComponent(id)}`, lifetime),
+    );
+    if (!verified) throw new ApiError("本步可能已保存，未能按编号核对新附图。请重新加载后查看，勿重复提交。", 409);
   }
   return updated;
 }

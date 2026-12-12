@@ -109,3 +109,35 @@ export function photoReceiptMatches(
     return "id" in photo ? sameRef(photo, ref) : !priorIds.has(ref.id) && uploadMatches(photo, ref);
   });
 }
+
+// 先核对回执的引用，再按新编号读取本次提交的文件。同名、同格式、等长仍可能是不同照片。
+export async function uploadedBytesMatch(
+  selected: Selected[],
+  received: PhotoRef[] | undefined,
+  signal: AbortSignal,
+  read: (id: string, signal: AbortSignal) => Promise<Blob>,
+) {
+  signal.throwIfAborted();
+  if (selected.length !== (received?.length ?? 0)) return false;
+  try {
+    const matches = await Promise.all(
+      selected.map(async (photo, index) => {
+        if ("id" in photo) return true;
+        const ref = received?.[index];
+        if (!ref || !uploadMatches(photo, ref)) return false;
+        const file = await read(ref.id, signal);
+        signal.throwIfAborted();
+        if (file.type !== ref.mime || file.size !== ref.size) return false;
+        const sent = atob(photo.dataUrl.slice(photo.dataUrl.indexOf(",") + 1));
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        return bytes.length === sent.length && bytes.every((value, i) => value === sent.charCodeAt(i));
+      }),
+    );
+    signal.throwIfAborted();
+    return matches.every(Boolean);
+  } catch {
+    // 读取失败发生在写入之后，调用方需保留草稿并阻止直接重提。
+    signal.throwIfAborted();
+    return false;
+  }
+}

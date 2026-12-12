@@ -2,6 +2,7 @@ import {
   photoReceiptMatches,
   repeatedPhotoNames,
   submissionPhotosMatch,
+  uploadedBytesMatch,
   validPhotoGroup,
 } from "../src/app/dashboard/tasks/_components/photo-checks";
 import { taskIssue } from "../src/app/dashboard/tasks/_components/task-history";
@@ -15,6 +16,48 @@ const blue = { ...red, id: "blue" };
 const previous = [{ photos: [red, green, blue] }, {}, { photos: [red, blue] }];
 const fresh = { name: "新选样例.png", dataUrl: "data:image/png;base64,AQIDBA==", size: 4 };
 const receipt = { ...red, id: "fresh", name: fresh.name };
+
+test("同名等长新图仅对调编号时，按号读回各自提交的字节可以识别", async () => {
+  const selected = [fresh, green, { ...fresh, dataUrl: "data:image/png;base64,AQIDBQ==" }];
+  const other = { ...receipt, id: "second" };
+  const correct = [receipt, green, other];
+  const wrong = [other, green, receipt];
+  const calls: string[] = [];
+  const read = async (id: string) => {
+    calls.push(id);
+    return new Blob([Uint8Array.of(1, 2, 3, id === "fresh" ? 4 : 5)], { type: "image/png" });
+  };
+  const { signal } = new AbortController();
+  for (const refs of [correct, wrong]) {
+    assert.equal(photoReceiptMatches(selected, refs, previous, refs), true);
+    assert.equal(await uploadedBytesMatch(selected, refs, signal, read), refs === correct);
+  }
+  assert.equal(await uploadedBytesMatch([], undefined, signal, read), true);
+  assert.equal(await uploadedBytesMatch([green], [green], signal, read), true);
+  assert.deepEqual(calls, ["fresh", "second", "second", "fresh"]);
+});
+
+test("新图读取失败、类型或字节数异常时不能确认写入，切站取消不产生迟到成功", async () => {
+  const controller = new AbortController();
+  const verify = (read: (id: string, signal: AbortSignal) => Promise<Blob>) =>
+    uploadedBytesMatch([fresh], [receipt], controller.signal, read);
+  const exact = Uint8Array.of(1, 2, 3, 4);
+  assert.equal(await verify(async () => new Blob([exact], { type: "image/jpeg" })), false);
+  assert.equal(await verify(async () => new Blob([exact.slice(1)], { type: "image/png" })), false);
+  assert.equal(await verify(async () => Promise.reject(new Error("读取中断"))), false);
+  await assert.rejects(
+    verify(async (_id, signal) => {
+      assert.equal(signal, controller.signal);
+      controller.abort();
+      return new Blob([exact], { type: "image/png" });
+    }),
+    { name: "AbortError" },
+  );
+  await assert.rejects(
+    verify(async () => assert.fail("已取消，不应再发请求")),
+    { name: "AbortError" },
+  );
+});
 
 test("仅有顶层照片的旧单移除后重新选图，回执不得复用原编号", () => {
   const old = { ...receipt, id: "old" };
