@@ -82,6 +82,11 @@ class GridReconciliationTest(unittest.TestCase):
         self.assertEqual(rows, expected, query)
         return result
 
+    def annual(self, query="year=2026"):
+        report = self.grid(query)
+        self.assertEqual(report, self.get("/S1/metering/annual?" + query))
+        return report
+
     def read_baseline(self):
         # 参考数据只取初始计划和逐日值。后续仅在本地按成功的输入调整对应字段。
         self.months = [self.get(f"/S1/metering?month=2026-{n:02}") for n in range(1, 13)]
@@ -139,12 +144,11 @@ class GridReconciliationTest(unittest.TestCase):
                              (yearly["total"], expected_metrics(self.months))):
             self.assertEqual({k: row[k] for k in expected["generation"]}, metrics["generation"])
 
-        annual = self.grid()
+        annual = self.annual()
         self.assertEqual([m["month"] for m in annual["months"]], [m["month"] for m in self.months])
         for month, row in zip(self.months, annual["months"]):
             self.assertEqual(row["metrics"], expected_metrics([month]), month["month"])
         self.assertEqual(annual["total"]["metrics"], expected_metrics(self.months))
-        self.assertEqual(annual, self.get("/S1/metering/annual?year=2026"))
         self.check_station_and_daily_export()
         return annual
 
@@ -206,7 +210,7 @@ class GridReconciliationTest(unittest.TestCase):
         self.assertIsNone(unknown["months"][0]["metrics"]["export"]["completionRate"])
         self.assertEqual(self.grid(NOVEMBER + "&status=behind")["months"], [])
         # 零计划月保留上网实绩，报表全年完成率只比较其余正计划月。
-        annual = self.grid()
+        annual = self.annual()
         expected = expected_metrics(self.months)
         self.assertEqual(annual["total"]["metrics"], expected)
         self.assertEqual(self.get("/S1/energy?month=" + MONTH), self.energy)
@@ -214,6 +218,70 @@ class GridReconciliationTest(unittest.TestCase):
         self.evidence(exportYear=expected["export"]["actualKwh"],
                       comparableYear=expected["export"]["actualKwh"] - reported["export"]["actualKwh"],
                       rate=expected["export"]["completionRate"])
+
+    def test_annual_comparable_months_follow_each_reported_reading(self):
+        self.read_baseline()
+        initial = self.reconcile()["total"]["metrics"]
+        self.assertEqual(initial["export"]["completionRate"], 91.56)
+        self.assertEqual(initial["generation"]["completionRate"], 98.23)
+
+        # 仅将上网计划调整为零。十一月实绩保留在全年电量中，分子只含十、十二月。
+        self.set_plan(0)
+        zero = self.reconcile()["total"]["metrics"]
+        self.assertEqual(zero["export"], dict(planKwh=10810451, actualKwh=14705179, dayCount=92,
+                                              deviationKwh=3894728, completionRate=93.50))
+        self.assertEqual(zero["generation"], initial["generation"])
+        reason = "虚构年度可比月份复核"
+        self.request("PUT", "/S1/generation/plans/2026-11", dict(version=1, kwh=0, reason=reason))
+        both = self.annual()["total"]["metrics"]
+        self.assertEqual(both["export"], zero["export"])
+        self.assertEqual(both["generation"], dict(planKwh=11606400, actualKwh=16917168, dayCount=92,
+                                                  deviationKwh=5310768, completionRate=98.72))
+
+        # 九月有正计划、没有日报，计划计入合计，但不进入任一完成率的分母。
+        plan = dict(version=0, kwh=1_000_000, reason=reason)
+        self.request("POST", "/S1/metering/plans/2026-09", plan)
+        self.request("PUT", "/S1/generation/plans/2026-09", plan)
+        missing = self.annual()["total"]["metrics"]
+        september = "year=2026&startMonth=9&endMonth=9"
+        unreported = self.annual(september)["total"]["metrics"]
+        for kind in ("generation", "export"):
+            self.assertEqual(unreported[kind], dict(planKwh=plan["kwh"], actualKwh=None, dayCount=0,
+                                                    deviationKwh=None, completionRate=None))
+            self.assertEqual(missing[kind], dict(both[kind], planKwh=both[kind]["planKwh"] + plan["kwh"],
+                                                  deviationKwh=None))
+
+        # 同一自然日先补发电零值，只有发电计入九月计划。上网补报后才更新上网分母。
+        self.request("POST", "/S1/generation/days/2026-09-01", dict(kwh=0, reason=reason))
+        generated = self.annual()["total"]["metrics"]
+        self.assertEqual(generated["generation"], dict(missing["generation"], dayCount=93,
+                                                       deviationKwh=4310768, completionRate=90.89))
+        self.assertEqual(generated["export"], missing["export"])
+        self.request("POST", "/S1/metering/daily/2026-09-01", dict(version=0, exportKwh=0, reason=reason))
+        reported = self.annual()["total"]["metrics"]
+        self.assertEqual(reported["generation"], generated["generation"])
+        self.assertEqual(reported["export"], dict(missing["export"], dayCount=93,
+                                                 deviationKwh=2894728, completionRate=85.58))
+        single = self.annual(september)["total"]["metrics"]
+        for kind in ("generation", "export"):
+            self.assertEqual(single[kind], dict(planKwh=plan["kwh"], actualKwh=0, dayCount=1,
+                                                deviationKwh=-plan["kwh"], completionRate=0))
+        energy = self.get("/S1/energy?month=2026-09")
+        self.assertEqual(energy["days"], [dict(date="2026-09-01", kwh=0, version=1)])
+        self.check_export(energy, "reviewer")
+
+        # 八月反向缺计划，已报电量增加，全年可比完成率仍保持不变。
+        self.request("POST", "/S1/generation/days/2026-08-31", dict(kwh=17, reason=reason))
+        self.request("POST", "/S1/metering/daily/2026-08-31", dict(version=0, exportKwh=11, reason=reason))
+        unplanned = self.annual()["total"]["metrics"]
+        for kind, addition in (("generation", 17), ("export", 11)):
+            self.assertEqual(unplanned[kind], dict(reported[kind], dayCount=94, deviationKwh=None,
+                                                   actualKwh=reported[kind]["actualKwh"] + addition))
+        self.assertEqual(self.grid(sid="S2", role="manager"), self.other)
+        self.evidence(zeroPlanExport=zero["export"]["completionRate"],
+                      zeroPlanGeneration=both["generation"]["completionRate"],
+                      zeroReadingExport=reported["export"]["completionRate"],
+                      zeroReadingGeneration=reported["generation"]["completionRate"])
 
 
 if __name__ == "__main__":
