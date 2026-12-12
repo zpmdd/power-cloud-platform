@@ -9,7 +9,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
-import { localIdentity, stationPath } from "@/lib/api";
+import { isSnapshot, localIdentity, stationPath } from "@/lib/api";
 import { type Energy, number, reconcile, roles, type Station } from "@/lib/power";
 
 import { ExportButton, MonthSelect, PageHeading } from "../_components/controls";
@@ -157,7 +157,10 @@ function StationCard({
   const record = profile.data && belongsToSite(site, profile.data) ? profile.data : undefined;
   // 被筛掉的站点仍提供可选项，沿用卡片本次读取的档案。
   useEffect(() => onProfile(site.id, record), [onProfile, site.id, record]);
-  const { data, error, reload } = useResource<Energy>(role, stationPath(site.id, `energy?month=${month}`));
+  const { data, error, reload } = useResource<Energy>(
+    role,
+    stationPath(site.id, `energy?month=${month}&includeGeneration=1`),
+  );
   const [open, setOpen] = useState(false);
   const selected = station.id === site.id;
   const router = useRouter();
@@ -173,6 +176,7 @@ function StationCard({
   if (!matches(site, record, filters)) return !record && matchesStation(site, filters) ? pending : null;
   if (profile.data && !record) return pending;
   const energy = data?.stationId === site.id && data.month === month ? data : undefined;
+  const snapshot = isSnapshot(energy?.snapshot) ? energy.snapshot : undefined;
   return (
     <section className="panel @container/card flex flex-col" aria-label={site.name}>
       <div className="flex items-center gap-3 border-b p-4 @xl:px-5">
@@ -224,8 +228,9 @@ function StationCard({
             </a>
           </Button>
         )}
-        <div className="ml-auto">
-          <ExportButton site={site.id} disabled={!energy?.days.length} />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {energy && !snapshot && <span className="text-muted-foreground text-xs">无法核对月报版本，暂不能导出。</span>}
+          <ExportButton site={site.id} snapshot={snapshot} disabled={!energy?.days.length} />
         </div>
       </div>
       {open && record && (
