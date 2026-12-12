@@ -1,0 +1,237 @@
+import { useEffect, useMemo, useState } from "react";
+
+import { Download } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { errorMessage } from "@/lib/api";
+import { monthLabel, number, type Role, type Station } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Empty, Pending } from "../_components/state";
+import { Choice } from "../metering/controls";
+import { amount, rate } from "../metering/metering";
+import {
+  comparisonCsv,
+  comparisonRows,
+  type OwnerRow,
+  type OwnerSite,
+  readProfile,
+  readSiteMonth,
+  type SiteReading,
+} from "./owner-data";
+
+const all = { owner: "*", station: "*" };
+
+// 所选站点构成一次查询。切换条件时卸载旧查询，任何一站失败都不发布部分合计或下载。
+function useStationBatch<S extends Station, T>(
+  sites: S[],
+  read: (site: S, role: Role, signal: AbortSignal, month: string) => Promise<T>,
+  month = "",
+) {
+  const { role } = useStation();
+  const [result, setResult] = useState<{ rows?: T[]; error?: string }>({});
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const requests = sites.map(async (site) => {
+      try {
+        return await read(site, role, signal, month);
+      } catch (error) {
+        throw new Error(`${site.name} · ${errorMessage(error)}`);
+      }
+    });
+    void Promise.all(requests).then(
+      (rows) => {
+        if (!signal.aborted) setResult({ rows });
+      },
+      (error: Error) => {
+        if (signal.aborted) return;
+        controller.abort();
+        setResult({ error: `${error.message} 未生成本次合计，请重试。` });
+      },
+    );
+    return () => controller.abort();
+  }, [sites, read, role, month]);
+  return result;
+}
+
+function MetricCells({ metric, row }: { metric: OwnerRow["generation"]; row: OwnerRow }) {
+  return (
+    <>
+      <td>{amount(metric.planKwh, "kWh")}</td>
+      <td className="font-medium text-(--series-primary)">{amount(metric.actualKwh, "kWh")}</td>
+      <td>
+        {rate(metric.completionRate)}
+        {row.kind !== "电站" && (
+          <div className="text-muted-foreground text-xs font-normal">
+            可比 {metric.comparable} / {row.count} 站
+          </div>
+        )}
+      </td>
+    </>
+  );
+}
+
+function OwnerTable({ sites, month }: { sites: SiteReading[]; month: string }) {
+  const { rows, total, owners } = comparisonRows(sites);
+  const showAuxiliary = total.auxiliary !== null;
+  const empty =
+    !showAuxiliary &&
+    [total.generation, total.grid].every((metric) => metric.planKwh === null && metric.actualKwh === null);
+  const headers = [
+    "业主 / 电站",
+    "装机 (MW)",
+    "发电计划",
+    "实际发电量",
+    "发电完成率",
+    "上网计划",
+    "上网电量",
+    "上网完成率",
+  ];
+  if (showAuxiliary) headers.push("综合厂用电量");
+
+  return (
+    <section className="panel min-w-0 overflow-hidden" aria-label="业主及电站月度对照">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 @xl:px-5">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 className="panel-title">{monthLabel(month)} · 业主对照</h2>
+          <span className="text-muted-foreground text-xs tabular-nums">
+            {owners} 家业主 · {total.count} 座电站 · 电量单位 kWh
+          </span>
+        </div>
+        <Button asChild size="sm" variant="outline">
+          <a href={comparisonCsv(month, rows, showAuxiliary)} download={`${month}-业主电量对照-虚构.csv`}>
+            <Download /> 导出对照 CSV
+          </a>
+        </Button>
+      </div>
+      {empty && (
+        <p role="status" className="bg-muted/40 text-muted-foreground px-4 py-3 text-sm">
+          所选电站本月暂无发电和上网计划，也没有发电、上网或厂用电读数。仅汇总电站数和装机容量。
+        </p>
+      )}
+      <div className="overflow-x-auto">
+        <table className="data-table @max-4xl:[&_:is(td,th)]:px-2.5 [&_:is(td,th):not(:first-child)]:text-right">
+          <caption className="sr-only">{month} 同月业主与电站对照，装机容量单位 MW，电量单位 kWh</caption>
+          <thead>
+            <tr>
+              {headers.map((header) => (
+                <th scope="col" key={header} className="first:bg-muted first:sticky first:left-0">
+                  {header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr
+                key={JSON.stringify([row.kind, row.owner, row.id])}
+                className={row.kind === "电站" ? undefined : "bg-muted/35 border-t font-semibold"}
+              >
+                <td className="bg-card sticky left-0 max-w-48 min-w-36 whitespace-normal">
+                  {row.kind === "电站" ? (
+                    <>
+                      <div>{row.name}</div>
+                      <div className="text-muted-foreground text-xs">{row.owner}</div>
+                    </>
+                  ) : (
+                    <>
+                      <div>
+                        {row.owner}
+                        {row.kind === "业主小计" ? "小计" : "合计"}
+                      </div>
+                      <div className="text-muted-foreground text-xs font-normal">{row.count} 座电站</div>
+                    </>
+                  )}
+                </td>
+                <td>{number(row.capacity)}</td>
+                <MetricCells metric={row.generation} row={row} />
+                <MetricCells metric={row.grid} row={row} />
+                {showAuxiliary && <td>{amount(row.auxiliary, "kWh")}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-muted-foreground border-t px-4 py-3 text-xs leading-5">
+        虚构样例按站点档案的业主分组，每站装机只计一次。各项只合计已报值，缺失显示“—”，CSV 留空。
+        发电、上网分别选取当月计划大于 0 且有实报的电站，以实报合计除以对应计划合计。实报 0
+        计入，无可比站时完成率显示“—”。
+      </p>
+    </section>
+  );
+}
+
+function MonthlyComparison({ sites, month, reload }: { sites: OwnerSite[]; month: string; reload: () => void }) {
+  const { rows, error } = useStationBatch(sites, readSiteMonth, month);
+  if (!rows) return <Pending error={error} reload={reload} />;
+  return <OwnerTable sites={rows} month={month} />;
+}
+
+function ComparisonFilters({
+  sites,
+  filter,
+  change,
+  reload,
+}: {
+  sites: Station[];
+  filter: typeof all;
+  change: (filter: typeof all) => void;
+  reload: () => void;
+}) {
+  const { month } = useStation();
+  const { rows, error } = useStationBatch(sites, readProfile);
+  const owned = useMemo(
+    () => rows?.filter((site) => filter.owner === "*" || site.owner === filter.owner) ?? [],
+    [rows, filter.owner],
+  );
+  const selected = useMemo(
+    () => owned.filter((site) => filter.station === "*" || site.id === filter.station),
+    [owned, filter.station],
+  );
+  if (!rows) return <Pending error={error} reload={reload} />;
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <Choice
+          label="按业主筛选"
+          value={filter.owner}
+          options={{ "*": "全部业主", ...Object.fromEntries(rows.map((site) => [site.owner, site.owner])) }}
+          change={(owner) => change({ ...all, owner })}
+        />
+        <Choice
+          label="按电站筛选"
+          value={filter.station}
+          options={{ "*": "全部电站", ...Object.fromEntries(owned.map((site) => [site.id, site.name])) }}
+          change={(station) => change({ ...filter, station })}
+        />
+        {(filter.owner !== all.owner || filter.station !== all.station) && (
+          <Button size="sm" variant="ghost" onClick={() => change(all)}>
+            清除筛选
+          </Button>
+        )}
+      </div>
+      {selected.length ? (
+        <MonthlyComparison key={JSON.stringify([month, filter])} sites={selected} month={month} reload={reload} />
+      ) : (
+        <Empty>当前授权范围内没有符合条件的电站。</Empty>
+      )}
+    </>
+  );
+}
+
+export function OwnerReport({ revision, reload }: { revision: number; reload: () => void }) {
+  const { stations, role, username, month } = useStation();
+  const [filter, setFilter] = useState(all);
+  const sites = useMemo(() => [...new Map(stations.map((site) => [site.id, site])).values()], [stations]);
+  if (!sites.length) return <Empty>当前没有可对照的授权电站。</Empty>;
+  return (
+    <ComparisonFilters
+      key={JSON.stringify([role, username, sites, month, revision])}
+      sites={sites}
+      filter={filter}
+      change={setFilter}
+      reload={reload}
+    />
+  );
+}

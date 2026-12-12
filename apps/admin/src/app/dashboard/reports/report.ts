@@ -14,6 +14,53 @@ export type MonthlyReport = Summary & { stationId: string; month: string };
 export type MonthRow = Summary & { month: string; cumulative: Summary };
 export type AnnualReport = { stationId: string; year: string; months: MonthRow[]; total: Summary };
 
+export type Quantities = { planKwh: number | null; actualKwh: number | null };
+
+export function generationValues(row: Summary): Quantities {
+  return { planKwh: row.hasPlan ? row.planKwh : null, actualKwh: row.hasData ? row.actualKwh : null };
+}
+
+export function reportedSum(values: (number | null)[]) {
+  const present = values.filter((value) => value !== null);
+  return present.length ? present.reduce((sum, value) => sum + value, 0) : null;
+}
+
+// 每一对都是同站、同月、同一指标。数量独立合计，完成率只合计可比项，偏差要求全段配对。
+export function aggregate(values: Quantities[]) {
+  const planKwh = reportedSum(values.map((row) => row.planKwh));
+  const actualKwh = reportedSum(values.map((row) => row.actualKwh));
+  let planned = 0;
+  let actual = 0;
+  let comparable = 0;
+  let paired = true;
+  for (const row of values) {
+    if ((row.planKwh === null) !== (row.actualKwh === null)) paired = false;
+    if (row.planKwh === null || row.planKwh <= 0 || row.actualKwh === null) continue;
+    planned += row.planKwh;
+    actual += row.actualKwh;
+    comparable++;
+  }
+  return {
+    planKwh,
+    actualKwh,
+    comparable,
+    deviationKwh: paired && actualKwh !== null && planKwh !== null ? actualKwh - planKwh : null,
+    completionRate: planned ? Math.round((actual * 10_000) / planned) / 100 : null,
+  };
+}
+
+// 兼容旧年报的完成率口径。数量、天数仍取服务端，累计和全年按逐月原值重算两个比较项。
+export function comparableAnnual(report: AnnualReport): AnnualReport {
+  const seen: Quantities[] = [];
+  const months = report.months.map((row) => {
+    seen.push(generationValues(row));
+    const { completionRate, deviationKwh } = aggregate(seen);
+    return { ...row, cumulative: { ...row.cumulative, completionRate, deviationKwh } };
+  });
+  const { completionRate, deviationKwh } = aggregate(seen);
+  return { ...report, months, total: { ...report.total, completionRate, deviationKwh } };
+}
+
 export function daysInMonth(month: string) {
   const [year, index] = month.split("-").map(Number);
   return new Date(Date.UTC(year, index, 0)).getUTCDate();

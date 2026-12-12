@@ -25,8 +25,10 @@ import {
   hasGridData,
   initialFilters,
 } from "./grid-report";
+import { OwnerReport } from "./owner-report";
 import {
   type AnnualReport,
+  comparableAnnual,
   daysInMonth,
   figures,
   type MonthlyReport,
@@ -98,8 +100,11 @@ export default function ReportsPage() {
   const { station, role, month, update } = useStation();
   const [view, setView] = useState("generation");
   const [filters, setFilters] = useState(initialFilters);
+  const [revision, setRevision] = useState(0);
   const generation = view === "generation";
   const gridYear = view === "grid-year";
+  const showGrid = gridYear || view === "grid-month";
+  const owners = view === "owners";
   const year = month.slice(0, 4);
   const monthly = useResource<MonthlyReport>(
     role,
@@ -112,17 +117,19 @@ export default function ReportsPage() {
   const period = gridPeriod(month, gridYear, filters);
   const grid = useResource<GridReport>(
     role,
-    !generation && period.valid ? stationPath(station.id, `reports/grid?${period.query}`) : null,
+    showGrid && period.valid ? stationPath(station.id, `reports/grid?${period.query}`) : null,
   );
   const gridMismatch = grid.data !== undefined && (grid.data.stationId !== station.id || grid.data.year !== year);
   const report = monthly.data;
-  const row = annual.data?.months.find((item) => item.month === month);
+  const yearReport = annual.data && comparableAnnual(annual.data);
+  const row = yearReport?.months.find((item) => item.month === month);
   const sharedStatus = !report && !annual.data && monthly.error === annual.error;
 
   function refresh() {
     monthly.reload();
     annual.reload();
     grid.reload();
+    setRevision((value) => value + 1);
   }
 
   function switchView(next: string) {
@@ -140,27 +147,33 @@ export default function ReportsPage() {
 
   // 两次查询之间可能有日报被修订，避免把不同版本的当月值和累计值放在一起。
   const mismatch =
-    report &&
-    row &&
-    (report.actualKwh !== row.actualKwh ||
-      report.planKwh !== row.planKwh ||
-      report.dayCount !== row.dayCount ||
-      report.hasPlan !== row.hasPlan ||
-      report.hasData !== row.hasData);
+    (report !== undefined && (report.stationId !== station.id || report.month !== month)) ||
+    (yearReport !== undefined && (yearReport.stationId !== station.id || yearReport.year !== year || !row)) ||
+    (report !== undefined &&
+      row !== undefined &&
+      (report.actualKwh !== row.actualKwh ||
+        report.planKwh !== row.planKwh ||
+        report.dayCount !== row.dayCount ||
+        report.hasPlan !== row.hasPlan ||
+        report.hasData !== row.hasData));
 
   return (
     <Tabs value={view} onValueChange={switchView} className="min-w-0 gap-4">
       <PageHeading
         title="电量报表"
         detail={
-          <>
-            {station.name} · {generation ? "发电量统计（kWh）" : "上网与下网电量统计"}
-          </>
+          owners ? (
+            "授权电站 · 同月发电量与上网电量对照"
+          ) : (
+            <>
+              {station.name} · {generation ? "发电量统计（kWh）" : "上网与下网电量统计"}
+            </>
+          )
         }
         reload={refresh}
       >
         {gridYear ? <GridYear /> : <MonthSelect />}
-        {!generation && (
+        {showGrid && (
           <FileButton
             key={`${station.id}-${period.query}`}
             path={stationPath(station.id, `reports/grid/export?${period.query}`)}
@@ -184,12 +197,13 @@ export default function ReportsPage() {
           ))}
       </PageHeading>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <TabsList aria-label="电量报表类型">
+        <TabsList aria-label="电量报表类型" className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto">
           <TabsTrigger value="generation">发电量报表</TabsTrigger>
           <TabsTrigger value="grid-month">上网月报</TabsTrigger>
           <TabsTrigger value="grid-year">上网年报</TabsTrigger>
+          <TabsTrigger value="owners">业主对照</TabsTrigger>
         </TabsList>
-        {!generation && <GridFilters annual={gridYear} value={filters} change={setFilters} />}
+        {showGrid && <GridFilters annual={gridYear} value={filters} change={setFilters} />}
       </div>
       <TabsContent value="generation" className="min-w-0 space-y-5">
         {mismatch ? (
@@ -200,7 +214,7 @@ export default function ReportsPage() {
             {!report && !sharedStatus && <Pending {...monthly} />}
             <AnnualTable
               key={year}
-              report={annual.data}
+              report={yearReport}
               error={annual.error}
               reload={sharedStatus ? refresh : annual.reload}
             />
@@ -210,7 +224,12 @@ export default function ReportsPage() {
           发电量按虚构样例的生产日报汇总，修订后可刷新核对。上网月报和年报使用独立的上网计划与读数。
         </p>
       </TabsContent>
-      {!generation && (
+      {owners && (
+        <TabsContent value="owners" className="min-w-0 space-y-4">
+          <OwnerReport revision={revision} reload={refresh} />
+        </TabsContent>
+      )}
+      {showGrid && (
         <TabsContent value={view} className="min-w-0">
           {!period.valid && (
             <div role="alert" className="panel flex flex-wrap items-center justify-center gap-2 p-6">

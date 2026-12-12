@@ -9,7 +9,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
-import { type AnnualReport, deviationGroup, figures, monthStatus, type Summary } from "./report";
+import {
+  type AnnualReport,
+  aggregate,
+  deviationGroup,
+  figures,
+  generationValues,
+  monthStatus,
+  type Summary,
+} from "./report";
 
 function ValueCells({ row, scale }: { row: Summary; scale: number }) {
   const values = figures(row);
@@ -107,7 +115,7 @@ function ReportRows({
                 完成率
               </th>
               <th scope="col" className="text-right">
-                状态
+                偏差状态
               </th>
             </tr>
           </thead>
@@ -167,6 +175,7 @@ export function AnnualTable({ report, error, reload }: { report?: AnnualReport; 
   const [filter, setFilter] = useState("全部偏差");
   if (!report) return <Pending error={error} reload={reload} />;
   const count = report.months.filter((row) => row.hasPlan).length;
+  const { comparable } = aggregate(report.months.map(generationValues));
   if (!report.total.hasPlan && !report.total.hasData) {
     return (
       <section className="panel" aria-label="年度电量统计">
@@ -189,7 +198,7 @@ export function AnnualTable({ report, error, reload }: { report?: AnnualReport; 
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="panel-title">{report.year} 年电量统计</h2>
             <span className="text-muted-foreground text-xs">
-              计划覆盖 {count} 个月 · 日报 {report.total.dayCount} 天 · kWh
+              计划覆盖 {count} 个月 · 可比 {comparable} 个月 · 日报 {report.total.dayCount} 天 · kWh
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -223,7 +232,8 @@ export function AnnualTable({ report, error, reload }: { report?: AnnualReport; 
         ))}
       </Tabs>
       <p className="text-muted-foreground border-t px-4 py-3 text-xs leading-5">
-        偏差为实际减计划，完成率为实际除以计划。计划为零时不计算完成率。仅有计划或日报的月份照常计入各自合计，相关偏差和完成率以“—”表示。
+        累计和全年完成率只取发电计划大于 0 且有实报的月份，按实报合计除以对应计划合计。实报 0 计入，无可比月显示“—”。
+        计划和实报分别合计，偏差为实际减计划。区间内任一月只有计划或只有实报时，区间偏差显示“—”。
       </p>
     </section>
   );
