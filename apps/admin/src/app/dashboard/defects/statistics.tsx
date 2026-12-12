@@ -44,16 +44,18 @@ function Breakdown({
       <h3 className="text-sm font-medium">{title}</h3>
       <ul className="max-h-64 overflow-y-auto">
         {rows.map(([id, count]) => {
-          const active = filters[field] === id;
-          const label = names?.get(id) ?? id;
+          // 空值对应历史记录中缺失的字段，不能当作“清空筛选”按钮。
+          const missing = id === "";
+          const active = !missing && filters[field] === id;
+          const label = missing ? "未记录（仅统计）" : (names?.get(id) ?? id);
           return (
             <li key={id}>
               <button
                 type="button"
-                disabled={!active && count === 0}
+                disabled={missing || (!active && count === 0)}
                 aria-pressed={active}
                 className="hover:bg-muted/60 w-full space-y-1.5 rounded-md p-2 text-left focus-visible:-outline-offset-2 disabled:opacity-60 aria-pressed:bg-blue-500/10"
-                onClick={() => drill(field, id)}
+                onClick={missing ? undefined : () => drill(field, id)}
               >
                 <span className="flex justify-between gap-2 text-[0.8125rem]">
                   <span className="[overflow-wrap:anywhere]">{label}</span>
@@ -139,7 +141,10 @@ export function Statistics({
 }) {
   const common = { total: stats.total, filters, drill };
   const names = new Map(categories.map((category) => [category.id, categoryLabel(category)]));
-  const equipment = new Map(records.map((item) => [item.deviceId, item.deviceName]));
+  const equipment = new Map<string, string>();
+  for (const item of records) {
+    if (item.deviceId) equipment.set(item.deviceId, item.deviceName);
+  }
   return (
     <section className="panel" aria-label="缺陷统计">
       <div className="grid grid-cols-2 @3xl:grid-cols-4">

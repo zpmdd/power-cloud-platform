@@ -45,7 +45,7 @@ function validDay(day: string) {
 }
 
 // 只用原单保存的字段查找，展示用的占位文字不参与筛选。
-export function savedText(value?: string) {
+export function savedText(value?: string | null) {
   return typeof value === "string" && value.trim() ? value : undefined;
 }
 

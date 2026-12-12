@@ -29,10 +29,10 @@ export type CategoryRevision = ManagedCategory & {
 export type Defect = {
   id: string;
   stationId: string;
-  deviceId: string;
+  deviceId: string | null;
   deviceName: string;
-  deviceType: string;
-  categoryId: string;
+  deviceType: string | null;
+  categoryId: string | null;
   categoryName: string;
   description: string;
   location: string;

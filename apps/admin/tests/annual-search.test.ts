@@ -148,7 +148,7 @@ test("生产按开始日归年，同名快照可按原号区分，并保留标�
   assert.equal(annualRows(tasks, stationId, "defects", "2026"), undefined);
 });
 
-const defect: Defect = {
+const defect = {
   id: "DEF-01",
   stationId,
   deviceId: "D1",
@@ -165,7 +165,7 @@ const defect: Defect = {
   status: "reported",
   version: 1,
   result: "虚构结果",
-};
+} satisfies Defect;
 const other = {
   ...defect,
   id: "DEF-02",
@@ -224,10 +224,16 @@ test("旧缺陷缺项或空白不生成候选或可搜索的占位，真实同�
   Reflect.deleteProperty(old, "deviceName");
   Reflect.deleteProperty(old, "deviceType");
   const named = { ...other, deviceType: "全部设备类型" };
-  const rows = annualRows([old, named, { ...other, id: "DEF-03", deviceType: "  " }], stationId, "defects", "2026");
+  const rows = annualRows(
+    [old, named, { ...other, id: "DEF-03", deviceType: "  " }, { ...other, id: "DEF-04", deviceType: null }],
+    stationId,
+    "defects",
+    "2026",
+  );
   assert.ok(rows);
   const found = summarize(rows, 0, "all", "#DEF-01");
   assert.deepEqual(found.deviceTypes, [named.deviceType]);
+  assert.equal(summarize(rows, 0, "all", "#DEF-04").selected[0].defect?.deviceType, undefined);
   assert.equal(found.selected[0].title, "设备名未记录 · 缺陷描述未记录");
   for (const query of ["未记录", "undefined", "null"])
     assert.equal(summarize(rows, 0, "all", query).selected.length, 0);

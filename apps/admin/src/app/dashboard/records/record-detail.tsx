@@ -100,7 +100,8 @@ function Fields({ record }: { record: RecordDetail }) {
         </h3>
         <p className="whitespace-pre-wrap">{savedText(record.description) ?? "缺陷描述未记录"}</p>
         <p className="text-muted-foreground">
-          {savedText(record.deviceType) ?? "设备类型未记录"} · {record.deviceId} · {record.location || "位置未填写"}
+          {savedText(record.deviceType) ?? "设备类型未记录"} · {savedText(record.deviceId) ?? "设备编号未记录"} ·{" "}
+          {record.location || "位置未填写"}
         </p>
         <p>报缺时间 · {timestamp(record.reportedAt)}</p>
         <p>

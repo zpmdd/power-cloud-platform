@@ -524,7 +524,7 @@ export function DefectSummary({
   history?: Detail["history"];
 }) {
   const fields = [
-    ["所属设备", `${item.deviceName} · ${item.deviceId}`],
+    ["所属设备", `${item.deviceName || "设备名未记录"} · ${item.deviceId?.trim() ? item.deviceId : "编号未记录"}`],
     ["缺陷等级", levels[item.level]],
     ["缺陷位置", item.location || "未填写"],
     ["损失电量", item.lostKwh === null ? "未知" : `${number(item.lostKwh)} kWh`],
@@ -542,7 +542,7 @@ export function DefectSummary({
     <div className="space-y-3 border-b p-4 @xl:px-5">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="font-semibold [overflow-wrap:anywhere]">
-          {item.deviceType} · {item.categoryName}
+          {item.deviceType?.trim() ? item.deviceType : "设备类型未记录"} · {item.categoryName || "缺陷类别未记录"}
         </h2>
         <StatusLabel status={item.status} />
         <span className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
