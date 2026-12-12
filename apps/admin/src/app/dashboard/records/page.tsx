@@ -4,57 +4,64 @@ import { useState } from "react";
 
 import Link from "next/link";
 
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, RotateCcw, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { statusNames, type TaskStatus } from "@/lib/power";
+import { statusNames } from "@/lib/power";
 
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { statuses as defectStatuses } from "../defects/defects";
+import { RecordSheet } from "./record-sheet";
+import { annualRows, names, type Section, type Source, type Status, sections, summarize } from "./records";
 
-const names = { ...statusNames, reported: "待消缺" };
-const sections = {
-  production: { label: "年度生产任务", caption: "按计划开始日统计", href: "production", link: "管理生产任务" },
-  inspections: { label: "年度巡检任务", caption: "按派单日统计", href: "tasks", link: "管理巡检任务" },
-  defects: { label: "缺陷记录", caption: "按报缺日统计", href: "defects", link: "管理缺陷" },
-};
-type Section = keyof typeof sections;
-type Item = { id: string; title: string; day: string; status: keyof typeof names; result: string };
-type Production = Omit<Item, "day"> & { startDate: string };
-type Inspection = Omit<Item, "day"> & { assignedAt: string };
-type Defect = {
-  id: string;
-  deviceName: string;
-  description: string;
-  status: "reported" | Exclude<TaskStatus, "assigned">;
-  reportedAt: string;
-  result: string;
-};
-
-function Rows({ items, section, year }: { items: Item[]; section: Section; year: string }) {
+function Rows({
+  data,
+  error,
+  reload,
+  section,
+  year,
+}: {
+  data?: Source;
+  error?: string;
+  reload: () => void;
+  section: Section;
+  year: string;
+}) {
+  const { station } = useStation();
   const [bucket, setBucket] = useState(0);
-  const counts = Array.from(
-    { length: 12 },
-    (_, i) => items.filter((item) => Number(item.day.slice(5, 7)) === i + 1).length,
-  );
+  const [status, setStatus] = useState("all");
+  const [query, setQuery] = useState("");
+  const view = sections[section];
+  const options = section === "defects" ? defectStatuses : statusNames;
+  if (!data) return <Pending error={error} reload={reload} />;
+  const items = annualRows(data, station.id, section, year);
+  if (!items) return <Pending error="记录与当前站点或业务类型不符，请重新加载。" reload={reload} />;
+  const { counts, archived, inMonth, byStatus, selected } = summarize(items, bucket, status, query);
   const peak = Math.max(1, ...counts);
-  const selected = items
-    .filter((item) => !bucket || Number(item.day.slice(5, 7)) === bucket)
-    .sort((a, b) => b.day.localeCompare(a.day));
-  const archived = selected.filter((item) => item.status === "archived").length;
+  const filtered = bucket > 0 || status !== "all" || Boolean(query);
+
+  function reset() {
+    setBucket(0);
+    setStatus("all");
+    setQuery("");
+  }
+
   return (
     <section className="panel overflow-hidden">
       <header className="flex flex-wrap items-center justify-between gap-3 p-4 @xl:px-5">
         <div>
           <h2 className="panel-title">
-            {year} 年{bucket ? ` ${bucket} 月` : "全年"} · {selected.length} 条
+            {year} 年共 {items.length} 条，已归档 {archived} 条
           </h2>
           <p className="text-muted-foreground mt-1 text-xs">
-            {sections[section].caption}，其中 {archived} 条已归档
+            按{view.date}统计。点击月份查看明细，状态和编号筛选仅影响下方列表。
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => setBucket(0)} disabled={!bucket}>
@@ -87,33 +94,102 @@ function Rows({ items, section, year }: { items: Item[]; section: Section; year:
           })}
         </fieldset>
       </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 @xl:px-5">
+        <h3 className="text-sm font-medium tabular-nums" aria-live="polite">
+          {bucket ? `${bucket} 月` : "全年"}明细 · {selected.length} 条
+          <span className="text-muted-foreground ml-2 text-xs font-normal">
+            已归档 {selected.filter((item) => item.status === "archived").length} 条
+          </span>
+        </h3>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-0 flex-[1_1_13rem]">
+            <Search className="text-muted-foreground pointer-events-none absolute top-1.5 left-2 size-4" />
+            <Input
+              type="search"
+              className="h-7 pl-7 text-xs"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              aria-label="按完整编号或部分编号筛选"
+              placeholder="输入完整编号或部分编号"
+            />
+          </div>
+          <Select value={status} onValueChange={setStatus}>
+            <SelectTrigger size="sm" aria-label="筛选当前状态">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              <SelectItem value="all">全部状态（{inMonth}）</SelectItem>
+              {Object.entries(options).map(([key, label]) => (
+                <SelectItem key={key} value={key}>
+                  {label}（{byStatus[key as Status] ?? 0}）
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button size="sm" variant="outline" disabled={!filtered} onClick={reset}>
+            <RotateCcw />
+            重置
+          </Button>
+        </div>
+      </div>
       {selected.length ? (
         <div className="overflow-x-auto">
-          <table className="data-table">
+          <table className="data-table @max-2xl:[&_td]:px-2 @max-2xl:[&_th]:px-2" aria-label={view.label}>
             <thead>
               <tr>
-                <th>日期</th>
-                <th>{section === "defects" ? "设备与缺陷" : "任务"}</th>
+                <th className="hidden @2xl:table-cell">{section === "production" ? "计划起止日期" : view.date}</th>
+                <th>{section === "defects" ? "设备与缺陷 / 编号" : "任务 / 单号"}</th>
                 <th>当前状态</th>
-                <th>最近填报</th>
+                <th className="hidden @3xl:table-cell">{section === "defects" ? "最新消缺结果" : "最近填报"}</th>
+                <th className="text-right">操作</th>
               </tr>
             </thead>
             <tbody>
               {selected.map((item) => (
                 <tr key={item.id}>
-                  <td>{item.day}</td>
-                  <td className="min-w-48 [overflow-wrap:anywhere] whitespace-normal">{item.title}</td>
+                  <td className="hidden @2xl:table-cell">
+                    <time dateTime={item.day}>{item.day}</time>
+                    {item.endDate && (
+                      <p className="text-muted-foreground mt-1 text-xs">
+                        截止 <time dateTime={item.endDate}>{item.endDate}</time>
+                      </p>
+                    )}
+                  </td>
+                  <td className="max-w-80 min-w-28 [overflow-wrap:anywhere] whitespace-normal">
+                    <p className="line-clamp-2 font-medium">{item.title}</p>
+                    <p className="text-muted-foreground mt-1 text-xs tabular-nums select-all">#{item.id}</p>
+                    <p className="text-muted-foreground mt-1 text-xs tabular-nums @2xl:hidden">
+                      <time dateTime={item.day}>{item.day}</time>
+                      {item.endDate && (
+                        <span className="block">
+                          截止 <time dateTime={item.endDate}>{item.endDate}</time>
+                        </span>
+                      )}
+                    </p>
+                  </td>
                   <td className={item.status === "archived" ? "text-(--series-secondary)" : "font-medium"}>
                     {names[item.status]}
                   </td>
-                  <td className="min-w-44 [overflow-wrap:anywhere] whitespace-pre-wrap">{item.result || "—"}</td>
+                  <td className="hidden max-w-80 min-w-40 [overflow-wrap:anywhere] whitespace-pre-wrap @3xl:table-cell">
+                    <p className="line-clamp-2">{item.result || "—"}</p>
+                  </td>
+                  <td className="text-right">
+                    <RecordSheet item={item} section={section} reload={reload} />
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ) : (
-        <Empty>所选时段暂无记录</Empty>
+        <Empty>
+          {items.length ? "没有符合月份、状态和编号的记录" : `本站 ${year} 年暂无相关记录`}
+          {filtered && (
+            <Button variant="outline" size="sm" onClick={reset}>
+              清除筛选
+            </Button>
+          )}
+        </Empty>
       )}
     </section>
   );
@@ -129,63 +205,56 @@ export default function Page() {
     inspections: `inspections?year=${year}`,
     defects: "defects",
   }[section];
-  const response = useResource<Production[] | { items: Inspection[] } | Defect[]>(role, stationPath(station.id, url));
-  const data = response.data;
-  let items: Item[] = [];
-  if (data && Array.isArray(data)) {
-    items = data.flatMap((item: Production | Defect): Item[] => {
-      if ("startDate" in item) return [{ ...item, day: item.startDate }];
-      if (!item.reportedAt.startsWith(`${year}-`)) return [];
-      return [{ ...item, day: item.reportedAt.slice(0, 10), title: `${item.deviceName} · ${item.description}` }];
-    });
-  } else if (data) {
-    items = data.items.map((item) => ({ ...item, day: item.assignedAt.slice(0, 10) }));
-  }
+  const response = useResource<Source>(role, stationPath(station.id, url));
   return (
     <div className="space-y-5">
-      <PageHeading title="站内记录" detail={station.name} reload={response.reload}>
+      <PageHeading
+        title="站内记录"
+        detail={`${station.name} · 虚构演示 · 东八区日期，状态以查询时为准`}
+        reload={response.reload}
+      >
         <Button variant="outline" asChild>
-          <Link href={`/dashboard/${view.href}`}>
+          <Link href={view.href}>
             {view.link}
             <ArrowUpRight />
           </Link>
         </Button>
       </PageHeading>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs
-          value={section}
-          onValueChange={(value) => setSection(value as Section)}
-          className="min-w-0 overflow-x-auto"
-        >
-          <TabsList aria-label="站内记录类型">
-            {(Object.keys(sections) as Section[]).map((k) => (
-              <TabsTrigger key={k} value={k}>
-                {sections[k].label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        <div className="flex items-center gap-2 text-sm">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={year === "1000"}
-            onClick={() => setYear(String(Number(year) - 1))}
-          >
-            上一年
-          </Button>
-          <span className="font-medium tabular-nums">{year} 年</span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={year === "9999"}
-            onClick={() => setYear(String(Number(year) + 1))}
-          >
-            下一年
-          </Button>
+      <Tabs value={section} onValueChange={(value) => setSection(value as Section)} className="min-w-0 gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 overflow-x-auto">
+            <TabsList aria-label="站内记录类型">
+              {(Object.keys(sections) as Section[]).map((k) => (
+                <TabsTrigger key={k} value={k}>
+                  {sections[k].label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+          <div className="flex items-center gap-2 text-sm">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={year === "1000"}
+              onClick={() => setYear(String(Number(year) - 1))}
+            >
+              上一年
+            </Button>
+            <span className="font-medium tabular-nums">{year} 年</span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={year === "9999"}
+              onClick={() => setYear(String(Number(year) + 1))}
+            >
+              下一年
+            </Button>
+          </div>
         </div>
-      </div>
-      {data ? <Rows key={section + year} items={items} section={section} year={year} /> : <Pending {...response} />}
+        <TabsContent value={section} className="min-w-0">
+          <Rows key={section + year} section={section} year={year} {...response} />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

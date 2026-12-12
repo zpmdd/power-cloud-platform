@@ -1,0 +1,180 @@
+import { type Answer, type InspectionItem, number, roles, timestamp } from "@/lib/power";
+
+import { levels } from "../defects/defects";
+import type { Item, Results } from "../production/production";
+import { names, type RecordDetail } from "./records";
+
+function ProductionItems({ items, results }: { items: Item[]; results: Results }) {
+  return (
+    <dl className="space-y-1.5">
+      {items.map((item) => (
+        <div key={item.id} className="flex flex-wrap gap-x-3">
+          <dt className="text-muted-foreground">{item.label}</dt>
+          <dd className="whitespace-pre-wrap">{Object.hasOwn(results, item.id) ? results[item.id] : "未填报"}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function InspectionItems({
+  items,
+  answers,
+  showStandard = false,
+}: {
+  items: InspectionItem[];
+  answers?: Answer[];
+  showStandard?: boolean;
+}) {
+  const values = new Map(
+    answers?.map(({ itemId, value }) => [itemId, Array.isArray(value) ? value.join("、") : value]),
+  );
+  return (
+    <dl className="space-y-2.5">
+      {items.map((item) => (
+        <div key={item.id} className="space-y-1">
+          <dt className="font-medium">
+            {item.target} · {item.name}
+          </dt>
+          <dd>
+            {showStandard && (
+              <p className="text-muted-foreground mb-1 text-xs leading-relaxed">
+                {item.standardName} V{item.standardVersion} · {item.standard}
+                <br />
+                检查方法 · {item.method}
+              </p>
+            )}
+            <span className="whitespace-pre-wrap">{values.get(item.id) ?? "未填报"}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Fields({ record }: { record: RecordDetail }) {
+  if ("reportedAt" in record) {
+    return (
+      <>
+        <h3 className="font-medium">
+          {record.deviceName} · {record.categoryName}
+        </h3>
+        <p className="whitespace-pre-wrap">{record.description}</p>
+        <p className="text-muted-foreground">
+          {record.deviceType} · {record.deviceId} · {record.location || "位置未填写"}
+        </p>
+        <p>报缺时间 · {timestamp(record.reportedAt)}</p>
+        <p>
+          {levels[record.level]} · {record.shutdown ? "已停机" : "未停机"} · 损失电量{" "}
+          {record.lostKwh === null ? "未知" : `${number(record.lostKwh)} kWh`}
+        </p>
+      </>
+    );
+  }
+  const version = record.planVersion ? ` · 方案 V${record.planVersion}` : "";
+  if ("startDate" in record) {
+    return (
+      <>
+        <h3 className="font-medium">{record.title}</h3>
+        <p>
+          {record.planName}
+          {version} · {record.category} · {record.cycle}
+        </p>
+        <p>
+          计划开始 {record.startDate} · 截止 {record.endDate}
+        </p>
+        <h4 className="border-t pt-3 font-medium">执行项</h4>
+        <ProductionItems items={record.items} results={record.itemResults} />
+      </>
+    );
+  }
+  return (
+    <>
+      <h3 className="font-medium">
+        {record.title}
+        {version}
+      </h3>
+      <p>派单时间 · {timestamp(record.assignedAt)}</p>
+      {record.plannedDate && <p>计划日期 · {record.plannedDate}</p>}
+      {record.inspectionItems?.length ? (
+        <>
+          <h4 className="border-t pt-3 font-medium">巡检项目与最近填报</h4>
+          <InspectionItems items={record.inspectionItems} answers={record.answers} showStandard />
+        </>
+      ) : (
+        <p className="text-muted-foreground">此单未保存逐项巡检记录，仅显示原始文字填报。</p>
+      )}
+    </>
+  );
+}
+
+const actions = {
+  assign: "下达任务",
+  report: "设备报缺",
+  submit: "提交结果",
+  return: "退回补充",
+  archive: "审核归档",
+  reschedule: "调整计划日期",
+};
+
+export function RecordBody({ record }: { record: RecordDetail }) {
+  const defect = "reportedAt" in record;
+  return (
+    <div className="space-y-4 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] tabular-nums">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="bg-muted rounded-md px-2 py-0.5 font-medium">{names[record.status]}</span>
+        <span className="text-muted-foreground">V{record.version}</span>
+      </div>
+      <div className="space-y-2">
+        <Fields record={record} />
+      </div>
+      <div className="bg-muted/60 space-y-1 rounded-lg p-3">
+        <h3 className="font-medium">{defect ? "最新消缺结果" : "最近填报说明"}</h3>
+        <p className="whitespace-pre-wrap">{record.result || "尚未提交"}</p>
+      </div>
+      <h3 className="font-medium">
+        {defect ? "报缺与消缺记录" : "任务历史"}（{record.history.length}）
+      </h3>
+      <ol className="space-y-4">
+        {record.history.map((event, index) => {
+          const step = index + 1;
+          const resubmitted = event.action === "submit" && record.history[index - 1]?.action === "return";
+          return (
+            <li key={step} className="space-y-1.5 border-l-2 pl-3">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span
+                  className={event.action === "return" ? "font-medium text-red-700 dark:text-red-300" : "font-medium"}
+                >
+                  {resubmitted ? "重新提交" : actions[event.action]}
+                </span>
+                <span className="text-muted-foreground text-xs">{roles[event.role].name}</span>
+                <time className="text-muted-foreground text-xs" dateTime={event.at}>
+                  {timestamp(event.at)}
+                </time>
+              </div>
+              {event.action === "reschedule" && (
+                <p>
+                  原计划 {event.before.startDate} 至 {event.before.endDate}
+                  <br />
+                  调整为 {event.after.startDate} 至 {event.after.endDate}
+                </p>
+              )}
+              {event.note && <p className="whitespace-pre-wrap">{event.note}</p>}
+              {"itemResults" in event && event.itemResults && "items" in record && (
+                <ProductionItems items={record.items} results={event.itemResults} />
+              )}
+              {"answers" in event && event.answers?.length && "inspectionItems" in record && record.inspectionItems ? (
+                <details>
+                  <summary className="cursor-pointer text-(--series-primary)">
+                    查看本次逐项填报（{event.answers.length}）
+                  </summary>
+                  <InspectionItems items={record.inspectionItems} answers={event.answers} />
+                </details>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
