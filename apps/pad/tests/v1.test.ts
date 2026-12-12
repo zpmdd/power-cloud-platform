@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { expect, it, vi } from 'vitest'
 import { AccessDenied, loadBoard, submitTask, type Task, taskClient } from '../src/tasks'
+import { jpeg, png } from './photo-samples'
 
 // 独立随机端口和一次性虚构数据，测试不连接开发库。
 const serve = `
@@ -101,6 +102,11 @@ it('v1 实际服务支持 PAD 来源、旧任务派发、填报、退回重填�
     expect(archived.status).toBe('archived')
     expect(archived.result).toBe('虚构设备 乙 已记录')
     expect(archived.history.map(event => event.action)).toEqual(['assign', 'submit', 'return', 'submit', 'archive'])
+    await backOffice('', { planId: 'S1-P2' })
+    const [plain] = (await loadBoard()).tasks
+    const withPhoto = await submitTask(plain, '虚构文字工单附图', [], [jpeg])
+    expect(withPhoto.photos?.[0].mime).toBe('image/jpeg')
+    expect(withPhoto.answers).toBeUndefined()
   })
 })
 
@@ -153,6 +159,7 @@ it.each(['demo', 'local'])(
       }
 
       const types = new Set<string>()
+      let otherPhoto = ''
       for (const planId of ['S1-P1', 'S1-P2']) {
         const created = await call('operator', path, { planId, planVersion: 1, plannedDate: '2026-11-30' })
         expect(created.status).toBe(200)
@@ -163,8 +170,17 @@ it.each(['demo', 'local'])(
         const actions = `${path}/${task.id}/actions`
         const missing = await call('operator', actions, { action: 'submit', version: 1, note: '虚构记录' })
         expect(missing.status).toBe(400)
-        const submitted = await api.submitTask(task, '虚构记录', answers)
+        const submitted = await api.submitTask(task, '虚构记录', answers, [png, jpeg])
         expect(submitted.answers).toEqual(answers)
+        const [first, second] = submitted.photos ?? []
+        expect(first.mime).toBe('image/png')
+        expect(second.mime).toBe('image/jpeg')
+        expect(submitted.history[1].photos).toEqual(submitted.photos)
+        const evidencePath = `/stations/S1/evidence/${task.id}/`
+        expect((await call('reviewer', evidencePath + first.id)).status).toBe(200)
+        expect((await call('operator', `/stations/S2/evidence/${task.id}/${first.id}`)).status).toBe(403)
+        if (local) expect((await call('manager', evidencePath + first.id)).status).toBe(403)
+        if (otherPhoto) expect((await call('operator', evidencePath + otherPhoto)).status).toBe(404)
         await expect(api.submitTask(task, '旧版本', answers)).rejects.toThrow('任务版本已变更')
         expect(
           (
@@ -178,12 +194,34 @@ it.each(['demo', 'local'])(
         const [returned] = (await api.loadBoard()).tasks
         expect(returned.answers).toEqual(answers)
         const changed = answers.map(answer => (answer.value === '初次摘录' ? { ...answer, value: '补正摘录' } : answer))
-        const updated = await api.submitTask(returned, '已补正', changed)
+        if (otherPhoto) {
+          await expect(api.submitTask(returned, '已补正', changed, [{ id: otherPhoto }])).rejects.toThrow('不属于')
+          const wrongTask = await call('operator', actions, {
+            action: 'submit',
+            version: returned.version,
+            note: '虚构记录',
+            answers: changed,
+            photos: [{ id: otherPhoto }],
+          })
+          expect(wrongTask.status).toBe(400)
+        }
+        const photos = otherPhoto ? [] : [{ id: first.id }, jpeg]
+        const updated = await api.submitTask(returned, '已补正', changed, photos)
+        expect(updated.photos ?? []).toHaveLength(photos.length)
+        if (photos.length) {
+          expect(updated.photos?.[0].id).toBe(first.id)
+          expect(updated.photos?.[1].id).not.toBe(second.id)
+        }
+        otherPhoto = first.id
         expect((await call('reviewer', actions, { action: 'archive', version: updated.version })).status).toBe(200)
         const [archived] = (await api.loadBoard()).tasks
         expect(archived.status).toBe('archived')
         expect(archived.inspectionItems).toEqual(task.inspectionItems)
         expect(archived.answers).toEqual(changed)
+        expect(archived.history[1].photos).toEqual(submitted.photos)
+        expect(archived.history[3].photos ?? []).toEqual(updated.photos ?? [])
+        const blob = await api.readPhoto(archived, second)
+        expect(Buffer.from(await blob.arrayBuffer()).toString('base64')).toBe(jpeg.dataUrl.split(',')[1])
         expect(archived.history.filter(entry => entry.action === 'submit').map(entry => entry.answers)).toEqual([
           answers,
           changed,
@@ -212,3 +250,40 @@ function sampleAnswers(task: Task, types: Set<string>) {
     return { itemId: item.id, value: samples[item.inputType] }
   })
 }
+
+// 虚构的无压缩色块，三张合计超过旧版 1 MiB 限制，不把大图写入仓库。
+it('实际服务接受超过 1 MiB 的三张照片请求', async () => {
+  const { crc32, deflateSync } = await import('node:zlib')
+  function uint(n: number) {
+    const bytes = Buffer.alloc(4)
+    bytes.writeUInt32BE(n)
+    return bytes
+  }
+  function chunk(type: string, data: Buffer) {
+    const part = Buffer.concat([Buffer.from(type), data])
+    return Buffer.concat([uint(data.length), part, uint(crc32(part))])
+  }
+  const photos = [80, 120, 160].map(tone => {
+    const header = Buffer.concat([uint(500), uint(320), Buffer.from([8, 2, 0, 0, 0])])
+    const row = Buffer.concat([Buffer.of(0), Buffer.alloc(1500, tone)])
+    const rows = deflateSync(Buffer.concat(Array(320).fill(row)), { level: 0 })
+    const bytes = Buffer.concat([
+      Buffer.from('89504e470d0a1a0a', 'hex'),
+      chunk('IHDR', header),
+      chunk('IDAT', rows),
+      chunk('IEND', Buffer.alloc(0)),
+    ])
+    return { name: `虚构色块-${tone}.png`, dataUrl: `data:image/png;base64,${bytes.toString('base64')}` }
+  })
+  expect(JSON.stringify(photos).length).toBeGreaterThan(1024 * 1024)
+  await withService([], async host => {
+    const base = `${host}/api`
+    const result = await fetch(`${base}/stations/S1/tasks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Demo-Role': 'operator' },
+      body: JSON.stringify({ planId: 'S1-P1' }),
+    })
+    const submitted = await taskClient(base).submitTask(await result.json(), '虚构色块', [], photos)
+    expect(submitted.photos).toHaveLength(3)
+  })
+})

@@ -102,12 +102,21 @@ export function App() {
   }, [])
 
   async function submit(report: Report) {
-    if (!ready || locked.current || !navigator.onLine || !current || !board || !editable(current)) return
+    if (
+      !ready ||
+      locked.current ||
+      !navigator.onLine ||
+      !current ||
+      !board ||
+      !editable(current) ||
+      report.missingPhotos
+    )
+      return
     locked.current = true
     setBusy('submit')
     if (!drafts.has(current.id)) updateDraft(current, report)
     try {
-      const updated = await submitTask(current, report.note, report.answers)
+      const updated = await submitTask(current, report.note, report.answers, report.photos)
       setBoard({ ...board, tasks: tasks.map(task => (task.id === updated.id ? updated : task)) })
       select(updated.id)
       setTab('全部')

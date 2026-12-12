@@ -1,0 +1,217 @@
+import { ImagePlus, Maximize2, X } from 'lucide-preact'
+import type { ComponentChildren } from 'preact'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { MAX_PHOTOS, type NewPhoto, type PhotoInput, type PhotoRef } from './photos'
+import { makeSample, samples } from './sample-photos'
+import { readPhoto, type Task } from './tasks'
+import './photos.css'
+
+interface TileProps {
+  task: Task
+  photo: PhotoRef | NewPhoto
+  children?: ComponentChildren
+}
+
+function PhotoTile({ task, photo, children }: TileProps) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [preview, setPreview] = useState('')
+  const [error, setError] = useState('')
+  const [attempt, retry] = useState(0)
+  const local = 'dataUrl' in photo
+  const url = local ? photo.dataUrl : preview
+
+  useEffect(() => {
+    if ('dataUrl' in photo) return
+    const controller = new AbortController()
+    let objectUrl = ''
+    setPreview('')
+    setError('')
+    readPhoto(task, photo, controller.signal)
+      .then(blob => {
+        if (controller.signal.aborted) return
+        objectUrl = URL.createObjectURL(blob)
+        setPreview(objectUrl)
+      })
+      .catch(reason => {
+        if (!controller.signal.aborted)
+          setError(reason instanceof Error && !(reason instanceof TypeError) ? reason.message : '无法读取照片。')
+      })
+    return () => {
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [task, photo, attempt])
+
+  return (
+    <div class="photo-tile">
+      {error ? (
+        <div class="picture-error">
+          <p role="alert">{error}</p>
+          {!local && (
+            <button type="button" onClick={() => retry(attempt + 1)}>
+              重新读取
+            </button>
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          class="picture-open"
+          disabled={!url}
+          aria-label={`查看大图 ${photo.name}`}
+          onClick={() => dialog.current?.showModal()}
+        >
+          {url ? (
+            <>
+              <img alt={photo.name} src={url} onError={() => setError('照片无法显示。')} />
+              <Maximize2 size={18} />
+            </>
+          ) : (
+            '读取中…'
+          )}
+        </button>
+      )}
+      <p class="photo-name">{photo.name}</p>
+      {children}
+      <dialog ref={dialog} class="lightbox" aria-label={`照片预览 ${photo.name}`}>
+        <div>
+          <strong>{photo.name}</strong>
+          <button type="button" aria-label="关闭大图" onClick={() => dialog.current?.close()}>
+            <X size={24} />
+          </button>
+        </div>
+        {url && !error && <img alt={photo.name} src={url} />}
+      </dialog>
+    </div>
+  )
+}
+
+export function Gallery({ task, photos }: { task: Task; photos: PhotoRef[] }) {
+  return (
+    <div class="photo-grid">
+      {photos.map(photo => (
+        <PhotoTile key={photo.id} task={task} photo={photo} />
+      ))}
+    </div>
+  )
+}
+
+export function HistoryPhotos({ task, photos }: { task: Task; photos: PhotoRef[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div class="history-photos">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? '收起' : '查看'}本次照片（{photos.length} 张）
+      </button>
+      {open && <Gallery task={task} photos={photos} />}
+    </div>
+  )
+}
+
+interface PickerProps {
+  task: Task
+  photos: PhotoInput[]
+  missing: number
+  locked: boolean
+  onChange: (photos: PhotoInput[], missing: number) => void
+}
+
+export function PhotoPicker({ task, photos, missing, locked, onChange }: PickerProps) {
+  const [error, setError] = useState('')
+  const previous = task.status === 'returned' ? (task.photos ?? []) : []
+  const full = photos.length >= MAX_PHOTOS
+  const fresh = photos.filter((photo): photo is NewPhoto => 'dataUrl' in photo)
+
+  function add(photo: PhotoInput) {
+    setError('')
+    onChange([...photos, photo], Math.max(0, missing - 1))
+  }
+
+  function remove(photo: PhotoInput) {
+    setError('')
+    onChange(
+      photos.filter(entry => entry !== photo),
+      missing,
+    )
+  }
+
+  function choose(name: (typeof samples)[number]) {
+    try {
+      add(makeSample(name))
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '样例生成失败，请重新选择。')
+    }
+  }
+
+  return (
+    <section class="photo-picker" aria-label="巡检照片">
+      <h3>
+        巡检照片{' '}
+        <small>
+          选填 · 已选 {photos.length} / {MAX_PHOTOS}
+        </small>
+      </h3>
+      <p>仅限虚构样例，每张最多 512 KiB。新图只保留在当前页面，重新打开草稿需重选。</p>
+      {missing > 0 && (
+        <aside role="alert" class="needs-photos">
+          <p>草稿中还有 {missing} 张照片需要重新选择。请补选，或明确放弃这部分照片。</p>
+          <button type="button" class="outline" disabled={locked} onClick={() => onChange(photos, 0)}>
+            本次不补这 {missing} 张
+          </button>
+        </aside>
+      )}
+      {previous.length > 0 && (
+        <>
+          <p>上次提交的照片需点「保留此图」才会随本次提交，未选的仍可从历史查看。</p>
+          <div class="photo-grid">
+            {previous.map(photo => {
+              const retained = photos.find(entry => 'id' in entry && entry.id === photo.id)
+              return (
+                <PhotoTile key={photo.id} task={task} photo={photo}>
+                  <button
+                    type="button"
+                    aria-pressed={!!retained}
+                    disabled={locked || (!retained && full)}
+                    onClick={() => (retained ? remove(retained) : add({ id: photo.id }))}
+                  >
+                    {retained ? '已保留 · 移除' : '保留此图'}
+                  </button>
+                </PhotoTile>
+              )
+            })}
+          </div>
+        </>
+      )}
+      <div class="sample-buttons">
+        {samples.map(name => (
+          <button
+            key={name}
+            type="button"
+            aria-label={`添加虚构样例 ${name}`}
+            disabled={locked || full || fresh.some(photo => photo.name.includes(name))}
+            onClick={() => choose(name)}
+          >
+            <ImagePlus size={18} />
+            {name}
+          </button>
+        ))}
+      </div>
+      {error && (
+        <p role="alert" class="field-error">
+          {error}
+        </p>
+      )}
+      {fresh.length > 0 && (
+        <div class="photo-grid">
+          {fresh.map(photo => (
+            <PhotoTile key={photo.name} task={task} photo={photo}>
+              <button type="button" disabled={locked} onClick={() => remove(photo)}>
+                移除
+              </button>
+            </PhotoTile>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}

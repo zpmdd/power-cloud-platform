@@ -7,6 +7,7 @@ import { App } from '../src/App'
 import { readDrafts } from '../src/drafts'
 import type { Answer } from '../src/inspection'
 import type { Task } from '../src/tasks'
+import { jpeg, png } from './photo-samples'
 import { answers, items } from './samples'
 
 // 所有输入、任务与时间均为虚构样例。
@@ -31,6 +32,7 @@ function transition(task: Task, action: 'submit' | 'return' | 'archive', note: s
   return {
     ...task,
     ...(entries && { answers: entries }),
+    ...(action === 'submit' && task.photos && { photos: [] }),
     version: task.version + 1,
     status: action === 'submit' ? 'submitted' : action === 'return' ? 'returned' : 'archived',
     result: action === 'submit' ? note : task.result,
@@ -456,4 +458,124 @@ it('快照发生变化时旧明细只能核对，不能直接套用到另一版�
   await click('确认舍弃')
   expect(remark().value).toBe('')
   expect(field<HTMLFieldSetElement>('.checklist fieldset').disabled).toBe(false)
+})
+
+function virtualCanvas() {
+  const noop = () => undefined
+  const drawing = {
+    createLinearGradient: () => ({ addColorStop: noop }),
+    fillRect: noop,
+    fillText: noop,
+    fill: noop,
+    beginPath: noop,
+    lineTo: noop,
+    arc: noop,
+    save: noop,
+    restore: noop,
+    translate: noop,
+    transform: noop,
+  }
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(drawing as unknown as CanvasRenderingContext2D)
+  return vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(jpeg.dataUrl)
+}
+
+it('虚构样例可放大和移除，重载不保存图像且须明确重选或放弃', async () => {
+  const encode = virtualCanvas()
+  await mount()
+  expect(encode).not.toHaveBeenCalled()
+  await click('光伏阵列')
+  await type('虚构图卡')
+  await click('箱变外观')
+  await click('设备铭牌')
+  expect(text()).toContain('已选 3 / 3')
+  expect(button('光伏阵列').disabled).toBe(true)
+  expect(encode).toHaveBeenCalledTimes(3)
+  await act(() => field<HTMLButtonElement>('.picture-open').click())
+  expect(field<HTMLDialogElement>('.lightbox').open).toBe(true)
+  await act(() => field<HTMLButtonElement>('[aria-label="关闭大图"]').click())
+  await click('移除')
+  expect(text()).toContain('已选 2 / 3')
+  const persisted = localStorage.getItem(localStorage.key(0) ?? '') ?? ''
+  expect(persisted).not.toContain('data:image')
+  expect(persisted).not.toContain('虚构样例-')
+  expect(JSON.parse(persisted).missingPhotos).toBe(2)
+  await unmount()
+  await mount()
+  expect(text()).toContain('还有 2 张照片需要重新选择')
+  expect(button('提交审核').disabled).toBe(true)
+  await click('设备铭牌')
+  expect(button('提交审核').disabled).toBe(true)
+  await click('本次不补这 1 张')
+  expect(button('提交审核').disabled).toBe(false)
+  await click('提交审核')
+  await contains('未能确认提交结果')
+  expect(JSON.parse(String(posts()[0][1].body)).photos).toEqual([
+    { name: '虚构样例-设备铭牌.jpg', dataUrl: jpeg.dataUrl },
+  ])
+  expect(readDrafts().drafts.get('demo01')?.missingPhotos).toBe(1)
+  await click('手动重试')
+  await contains('旧版草稿')
+  expect(readDrafts().drafts.size).toBe(1)
+})
+
+it('照片生成错误可恢复，不妨碍不带照片的旧单', async () => {
+  const encode = virtualCanvas().mockReturnValueOnce('data:,')
+  await mount()
+  await type('虚构记录')
+  await click('设备铭牌')
+  expect(text()).toContain('样例图片格式异常')
+  expect(encode).toHaveBeenCalledOnce()
+  await click('设备铭牌')
+  expect(text()).not.toContain('样例图片格式异常')
+  await click('移除')
+  await click('提交审核')
+  await contains('已提交，等待审核')
+  expect(JSON.parse(String(posts()[0][1].body))).not.toHaveProperty('photos')
+})
+
+it('退回保留与取消只影响本次，历史按原提交请求照片，读取异常可移除', async () => {
+  const ref = { id: 'sample', name: png.name, mime: 'image/png' as const, size: 102 }
+  const initial = transition(assigned(), 'submit', '虚构照片')
+  initial.photos = [ref]
+  initial.history[1].photos = [ref]
+  tasks = [transition(initial, 'return', '更正图片')]
+  await mount()
+  await contains('照片暂不可用')
+  await click('保留此图')
+  expect(readDrafts().drafts.get('demo01')?.photos).toEqual([{ id: ref.id }])
+  await click('已保留 · 移除')
+  await click('重新提交')
+  await contains('已提交，等待审核')
+  expect(JSON.parse(String(posts()[0][1].body))).not.toHaveProperty('photos')
+  await click('查看本次照片')
+  await contains('照片暂不可用')
+  const reads = request.mock.calls.filter(([url]) => url.endsWith('/evidence/demo01/sample'))
+  expect(reads.length).toBeGreaterThanOrEqual(2)
+  expect(reads[0][1].headers).toMatchObject({ 'X-Demo-Role': 'operator' })
+})
+
+it('归档照片按提交版本展开并在关闭历史时释放预览', async () => {
+  const ref = { id: 'previous', name: png.name, mime: 'image/png' as const, size: 102 }
+  const first = transition(assigned(), 'submit', '初次图卡')
+  first.photos = [ref]
+  first.history[1].photos = [ref]
+  const next = transition(transition(first, 'return', '补充说明'), 'submit', '本次未附图')
+  tasks = [transition(next, 'archive', '归档')]
+  await mount()
+  expect(root.querySelector('.submitted-photos')).toBeNull()
+  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sample')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  request.mockResolvedValueOnce(
+    new Response(Buffer.from(png.dataUrl.split(',')[1], 'base64'), {
+      headers: { 'Content-Type': 'image/png' },
+    }),
+  )
+  await click('查看本次照片')
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce(), { interval: 5 })
+  expect(field<HTMLImageElement>('.picture-open img').getAttribute('src')).toBe('blob:sample')
+  await act(() => field<HTMLButtonElement>('.picture-open').click())
+  expect(field<HTMLDialogElement>('.lightbox').open).toBe(true)
+  await act(() => field<HTMLButtonElement>('[aria-label="关闭大图"]').click())
+  await click('收起本次照片')
+  expect(revoke).toHaveBeenCalledWith('blob:sample')
 })

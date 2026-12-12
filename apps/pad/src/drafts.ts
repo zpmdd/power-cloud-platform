@@ -1,4 +1,5 @@
 import { type Report, sameAnswers, validDraftAnswers } from './inspection'
+import { MAX_PHOTOS, photosMatch } from './photos'
 import { editable, isTask, LIMIT, ROLE, STATION, type Task } from './tasks'
 
 const prefix = `power-cloud-platform:pad:v1:${ROLE}:${STATION}:`
@@ -38,8 +39,30 @@ export function confirmed(task: Task, draft: Draft) {
     task.version > draft.task.version &&
     event?.action === 'submit' &&
     event.note === draft.note.trim() &&
+    !draft.missingPhotos &&
+    photosMatch(draft.photos ?? [], event.photos) &&
     sameAnswers(draft.task.inspectionItems ?? [], draft.answers, event.answers)
   )
+}
+
+// 任务退回后只允许保留最近一次提交中的引用。
+export function adoptReport(task: Task, draft: Draft): Report {
+  const { note, answers, photos = [], missingPhotos = 0 } = draft
+  const available = photos.filter(photo => !('id' in photo) || task.photos?.some(ref => ref.id === photo.id))
+  return { note, answers, photos: available, missingPhotos: missingPhotos + photos.length - available.length }
+}
+
+function validSavedPhotos(draft: Draft) {
+  const { photos = [], missingPhotos = 0 } = draft
+  if (
+    !Array.isArray(photos) ||
+    !Number.isInteger(missingPhotos) ||
+    missingPhotos < 0 ||
+    photos.length + missingPhotos > MAX_PHOTOS
+  )
+    return false
+  const prior = new Set(draft.task.photos?.map(ref => ref.id))
+  return photos.every(photo => photo && 'id' in photo && Object.keys(photo).length === 1 && prior.delete(photo.id))
 }
 
 // 仅缓存实际编辑过的任务，可在页面已加载但 API 暂不可用时继续填写。
@@ -59,6 +82,7 @@ export function readDrafts() {
           typeof value.note === 'string' &&
           value.note.length <= LIMIT &&
           validDraftAnswers(value.task.inspectionItems ?? [], value.answers ?? []) &&
+          validSavedPhotos(value) &&
           Number.isFinite(Date.parse(value.savedAt))
         ) {
           drafts.set(value.task.id, { ...value, answers: value.answers ?? value.task.answers ?? [] })
@@ -76,9 +100,13 @@ export function readDrafts() {
 }
 
 export function writeDraft(task: Task, report: Report): Draft {
-  const draft = { task, note: report.note, answers: report.answers, savedAt: new Date().toISOString() }
+  const { note, answers, photos = [], missingPhotos = 0 } = report
+  const draft = { task, note, answers, photos, missingPhotos, savedAt: new Date().toISOString() }
+  // 新图只留在当前页面内存。持久化仅记需要重选的张数和已提交的引用。
+  const selected = photos.flatMap(photo => ('id' in photo ? [{ id: photo.id }] : []))
+  const stored = { ...draft, photos: selected, missingPhotos: missingPhotos + photos.length - selected.length }
   try {
-    localStorage.setItem(prefix + task.id, JSON.stringify(draft))
+    localStorage.setItem(prefix + task.id, JSON.stringify(stored))
     return draft
   } catch {
     return { ...draft, temporary: true }

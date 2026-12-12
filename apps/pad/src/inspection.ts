@@ -1,3 +1,5 @@
+import type { PhotoInput } from './photos'
+
 export interface InspectionItem {
   id: string
   standardId: string
@@ -20,6 +22,8 @@ export interface Answer {
 export interface Report {
   note: string
   answers: Answer[]
+  photos?: PhotoInput[]
+  missingPhotos?: number
 }
 
 export const inputLabels = { choice: '单选', multiChoice: '多选', number: '数字', text: '文本' }

@@ -6,6 +6,7 @@ import {
   validDraftAnswers,
   validItems,
 } from './inspection'
+import { type PhotoInput, type PhotoRef, photoPayload, photosMatch, validPhotoRefs } from './photos'
 
 export const STATION = 'S1'
 export const ROLE = 'operator'
@@ -35,7 +36,15 @@ export interface Task {
   planVersion?: number
   inspectionItems?: InspectionItem[]
   answers?: Answer[]
-  history: { action: keyof typeof actions; role: string; at: string; note: string; answers?: Answer[] }[]
+  photos?: PhotoRef[]
+  history: {
+    action: keyof typeof actions
+    role: string
+    at: string
+    note: string
+    answers?: Answer[]
+    photos?: PhotoRef[]
+  }[]
 }
 
 export interface Board {
@@ -58,6 +67,7 @@ export function isTask(t: Task | null): t is Task {
     (t.planVersion === undefined || (Number.isInteger(t.planVersion) && t.planVersion > 0)) &&
     (t.inspectionItems === undefined || validItems(t.inspectionItems)) &&
     (t.answers === undefined || validDraftAnswers(t.inspectionItems ?? [], t.answers)) &&
+    validPhotoRefs(t.photos) &&
     Array.isArray(t.history) &&
     t.history.length > 0 &&
     t.history.every(
@@ -65,6 +75,7 @@ export function isTask(t: Task | null): t is Task {
         event &&
         Object.hasOwn(actions, event.action) &&
         typeof event.note === 'string' &&
+        validPhotoRefs(event.photos) &&
         (event.answers === undefined || validDraftAnswers(t.inspectionItems ?? [], event.answers)) &&
         typeof event.at === 'string' &&
         Number.isFinite(Date.parse(event.at)),
@@ -127,20 +138,48 @@ export function taskClient(base: string, token?: string) {
     return { station: station.name, tasks }
   }
 
-  async function submitTask(task: Task, note: string, answers: Answer[] = []): Promise<Task> {
+  async function readPhoto(task: Task, photo: PhotoRef, signal?: AbortSignal) {
+    if (task.stationId !== STATION) throw new AccessDenied('不能查看其他站点的照片。')
+    const matches = (ref: PhotoRef) => ref.id === photo.id
+    if (!task.photos?.some(matches) && !task.history.some(event => event.photos?.some(matches))) {
+      throw new Error('该照片不属于本任务。')
+    }
+    const response = await fetch(
+      `${base}/stations/${STATION}/evidence/${encodeURIComponent(task.id)}/${encodeURIComponent(photo.id)}`,
+      {
+        headers: identity,
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
+        cache: 'no-store',
+      },
+    )
+    if (response.status === 401 || response.status === 403) throw new AccessDenied('当前身份无权查看照片。')
+    if (!response.ok) throw new Error('照片暂不可用。')
+    const blob = await response.blob()
+    if (blob.type !== photo.mime || blob.size !== photo.size) throw new Error('照片与记录不符。')
+    return blob
+  }
+
+  async function submitTask(
+    task: Task,
+    note: string,
+    answers: Answer[] = [],
+    photos: PhotoInput[] = [],
+  ): Promise<Task> {
     if (task.stationId !== STATION) throw new AccessDenied('无法提交其他站点的任务。')
     if (!editable(task)) throw new Error('当前任务只读。')
     const text = note.trim()
     if (!text || [...text].length > LIMIT) throw new Error('巡检结果需填写 1 至 1000 字。')
     const items = task.inspectionItems ?? []
     const entries = submissionAnswers(items, answers)
+    const attachments = photoPayload(task.status === 'returned' ? (task.photos ?? []) : [], photos)
     const body = JSON.stringify({
       action: 'submit',
       note: text,
       version: task.version,
       answers: entries.length ? entries : undefined,
+      photos: attachments.length ? attachments : undefined,
     })
-    if (new TextEncoder().encode(body).length > 1024 * 1024) {
+    if (new TextEncoder().encode(body).length > 4 * 1024 * 1024) {
       throw new Error('填报内容过大，请联系派单人拆分方案。')
     }
     const result = await request(`${tasksPath}/${encodeURIComponent(task.id)}/actions`, body)
@@ -151,13 +190,16 @@ export function taskClient(base: string, token?: string) {
       result.version !== task.version + 1 ||
       result.result !== text ||
       !sameAnswers(items, entries, result.answers) ||
-      !sameAnswers(items, entries, result.history[task.version]?.answers)
+      !sameAnswers(items, entries, result.history[task.version]?.answers) ||
+      !photosMatch(photos, result.photos) ||
+      !photosMatch(photos, result.history[task.version]?.photos) ||
+      result.photos?.some((ref, index) => ref.id !== result.history[task.version]?.photos?.[index].id)
     ) {
       throw new Error('未能确认提交结果，请刷新核对。')
     }
     return result
   }
-  return { loadBoard, submitTask }
+  return { loadBoard, submitTask, readPhoto }
 }
 
-export const { loadBoard, submitTask } = taskClient('http://127.0.0.1:8100/api')
+export const { loadBoard, submitTask, readPhoto } = taskClient('http://127.0.0.1:8100/api')

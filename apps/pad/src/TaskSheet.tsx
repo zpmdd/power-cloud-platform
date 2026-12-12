@@ -12,9 +12,10 @@ import {
   Undo2,
 } from 'lucide-preact'
 import { useRef, useState } from 'preact/hooks'
-import { compatibleDraft, type Draft } from './drafts'
+import { adoptReport, compatibleDraft, type Draft } from './drafts'
 import { AnswerSummary, InspectionFields, inspectFields } from './InspectionFields'
 import type { Report } from './inspection'
+import { Gallery, HistoryPhotos, PhotoPicker } from './PhotoPanel'
 import { actions, editable, LIMIT, labels, stamp, type Task } from './tasks'
 
 interface SheetProps {
@@ -44,6 +45,7 @@ function Timeline({ task }: { task: Task }) {
             <span>{entry.role === 'operator' ? '巡检员' : '审核员'}</span>
             <time dateTime={entry.at}>{stamp(entry.at)}</time>
             {entry.note && <p>{entry.note}</p>}
+            {entry.photos?.length ? <HistoryPhotos task={task} photos={entry.photos} /> : null}
             {entry.answers && entry.answers.length > 0 && task.inspectionItems && (
               <details class="previous-answers">
                 <summary>本次填报明细（{entry.answers.length} 项）</summary>
@@ -94,18 +96,20 @@ export function TaskSheet(props: SheetProps) {
   const compatible = !draft || compatibleDraft(task, draft)
   const stale = draft && (draft.task.version !== task.version || !compatible)
   const locked = sending || conflict || !!stale
-  const { note, answers } = draft && !stale ? draft : { note: task.result, answers: task.answers ?? [] }
+  const report: Report = draft && !stale ? draft : { note: task.result, answers: task.answers ?? [] }
+  const { note, answers, photos = [], missingPhotos = 0 } = report
+  const change = (patch: Partial<Report>) => onChange({ note, answers, photos, missingPhotos, ...patch })
   const fields = inspectFields(items, answers)
   const incomplete = fields.some(field => field.error)
   const returned = task.status === 'returned'
   const reason = returned && task.history.at(-1)
   const hasContent = note.replace(/^(设备编号|检查情况|处理措施)：/gm, '').trim().length > 0
-  const canSubmit = !locked && !incomplete && hasContent && note.length <= LIMIT && online
+  const canSubmit = !locked && !incomplete && hasContent && note.length <= LIMIT && online && !missingPhotos
 
   function insert(label: string) {
     const separator = note && !note.endsWith('\n') ? '\n' : ''
     const next = `${note}${separator}${label}：`
-    onChange({ note: next, answers })
+    change({ note: next })
     input.current?.focus()
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length))
   }
@@ -149,17 +153,18 @@ export function TaskSheet(props: SheetProps) {
             <aside class="old-draft">
               <strong>本机有旧版草稿，请核对</strong>
               <p>{draft.note || '（空草稿）'}</p>
+              {draft.photos?.length || draft.missingPhotos ? (
+                <p>
+                  草稿已选 {draft.photos?.length ?? 0} 张，另需重选 {draft.missingPhotos ?? 0} 张。请核对后再提交。
+                </p>
+              ) : null}
               {draft.task.inspectionItems?.length ? (
                 <AnswerSummary items={draft.task.inspectionItems} answers={draft.answers} />
               ) : null}
               {!compatible && <p>巡检项目已变更，旧草稿仅供核对。</p>}
               <div class="line">
                 {canEdit && compatible && (
-                  <button
-                    type="button"
-                    class="outline"
-                    onClick={() => onChange({ note: draft.note, answers: draft.answers })}
-                  >
+                  <button type="button" class="outline" onClick={() => onChange(adoptReport(task, draft))}>
                     采用草稿
                   </button>
                 )}
@@ -172,7 +177,7 @@ export function TaskSheet(props: SheetProps) {
             <InspectionFields
               fields={fields}
               locked={locked}
-              onChange={canEdit ? entries => onChange({ note, answers: entries }) : undefined}
+              onChange={canEdit ? entries => change({ answers: entries }) : undefined}
             />
           )}
           {canEdit ? (
@@ -193,7 +198,7 @@ export function TaskSheet(props: SheetProps) {
                 readOnly={locked}
                 placeholder="请记录设备编号、现场检查情况和处理措施…"
                 value={note}
-                onInput={event => onChange({ note: event.currentTarget.value, answers })}
+                onInput={event => change({ note: event.currentTarget.value })}
               />
               <div class="prompts">
                 {prompts.map(label => (
@@ -219,6 +224,20 @@ export function TaskSheet(props: SheetProps) {
               <p>{task.result}</p>
             </section>
           )}
+          {canEdit ? (
+            <PhotoPicker
+              task={task}
+              photos={photos}
+              missing={missingPhotos}
+              locked={locked}
+              onChange={(selected, missing) => change({ photos: selected, missingPhotos: missing })}
+            />
+          ) : task.photos?.length ? (
+            <section class="submitted-photos">
+              <h3>本次提交照片</h3>
+              <Gallery task={task} photos={task.photos} />
+            </section>
+          ) : null}
           <Timeline task={task} />
         </div>
       </div>
@@ -227,9 +246,13 @@ export function TaskSheet(props: SheetProps) {
           <div class="draft-state">
             {draft && !stale ? (
               <>
-                <span class={draft.temporary ? 'warning' : ''}>
+                <span class={draft.temporary || missingPhotos ? 'warning' : ''}>
                   {draft.temporary ? <FilePenLine size={18} /> : <CheckCheck size={18} />}
-                  {draft.temporary ? '仅暂存本页，请勿关闭' : `本机草稿 · ${stamp(draft.savedAt).slice(-5)}`}
+                  {draft.temporary
+                    ? '仅暂存本页，请勿关闭'
+                    : missingPhotos
+                      ? `需重选 ${missingPhotos} 张照片`
+                      : `本机草稿 · ${stamp(draft.savedAt).slice(-5)}`}
                 </span>
                 {!locked && <DiscardButton onDiscard={onDiscard} />}
               </>
@@ -240,7 +263,7 @@ export function TaskSheet(props: SheetProps) {
               </span>
             )}
           </div>
-          <button type="button" class="primary" disabled={!canSubmit} onClick={() => onSubmit({ note, answers })}>
+          <button type="button" class="primary" disabled={!canSubmit} onClick={() => onSubmit(report)}>
             <Send size={19} />
             {sending ? '提交中…' : returned ? '重新提交' : '提交审核'}
           </button>
