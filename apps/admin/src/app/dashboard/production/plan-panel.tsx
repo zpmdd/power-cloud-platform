@@ -5,6 +5,7 @@ import { ChevronRight, ClipboardCheck, FileUp, History, Layers, PencilLine, Plus
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
+import { isSnapshot } from "@/lib/api";
 import { roles, timestamp } from "@/lib/power";
 
 import { FileButton } from "../_components/controls";
@@ -17,9 +18,12 @@ import { PlanEditor } from "./plan-editor";
 import { PlanWorkItems } from "./plan-work-items";
 import type { ApprovalRequest } from "./preapproval";
 import {
+  emptyPlanFilters,
   instruction,
   type Plan,
+  type PlanFilters,
   type PlanRevision,
+  type Production,
   type ProductionTask,
   planPath,
   supportsDescriptions,
@@ -28,9 +32,9 @@ import {
 import { planExportPath } from "./production-csv";
 import { RequestDialog } from "./request-dialog";
 
-type Props = {
-  plans: Plan[];
-  tasks: ProductionTask[];
+type Props = Pick<Production, "plans" | "plansSnapshot" | "tasks"> & {
+  filters: PlanFilters;
+  changeFilters: (filters: PlanFilters) => void;
   currentProject?: string;
   initialId: string;
   refresh: () => void;
@@ -44,20 +48,36 @@ function monthsOf(plan: Plan) {
   return plan.months.length === 12 ? "每月" : `${plan.months.join("、")} 月`;
 }
 
-export function PlanPanel({
-  plans,
-  tasks,
-  currentProject,
-  initialId,
-  issued,
-  imported,
-  planSaved,
-  requestSaved,
-  refresh,
-}: Props) {
+function planDownload(stationId: string, { plans, plansSnapshot, filters }: Props) {
+  if (plansSnapshot === undefined) {
+    return { path: "", notice: "当前服务未提供方案清单快照，无法核对版本，暂不能导出 CSV。" };
+  }
+  if (
+    !isSnapshot(plansSnapshot) ||
+    plans.some(
+      (row) => row.stationId !== stationId || !row.id || !Number.isSafeInteger(row.version) || (row.version ?? 0) < 1,
+    ) ||
+    new Set(plans.map((row) => row.id)).size !== plans.length
+  ) {
+    return { path: "", notice: "本站方案清单或快照异常，暂不能导出 CSV，请刷新后重试。" };
+  }
+  const { query, category } = filters;
+  if (category !== category.trim()) {
+    return { path: "", notice: "类别首尾含空白，无法按当前条件导出，请重新选择类别。" };
+  }
+  const path = planExportPath(stationId, query, category);
+  return { path: `${path}${path.includes("?") ? "&" : "?"}snapshot=${plansSnapshot}`, notice: "" };
+}
+
+export function PlanPanel(props: Props) {
+  const { plans, tasks, currentProject, initialId, issued, imported, planSaved, requestSaved, refresh } = props;
   const { role, station } = useStation();
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("");
+  const { filters, changeFilters } = props;
+  const { query, category } = filters;
+  const download = planDownload(station.id, props);
+  // 重读后原类别可能已无方案，仍保留选项和筛空结果。
+  const categories = new Set(plans.map((row) => row.category));
+  if (category) categories.add(category);
   const [selected, setSelected] = useState(initialId);
   const [dialog, setDialog] = useState<"new" | "edit" | "history" | "assign" | "batch" | "request" | "import" | null>(
     null,
@@ -92,27 +112,33 @@ export function PlanPanel({
           <div className="flex flex-wrap gap-2">
             <SearchField
               value={query}
-              change={setQuery}
+              change={(query) => changeFilters({ ...filters, query })}
               placeholder={descriptions ? "搜索方案名称、任务或说明" : undefined}
             />
             <Filter
               label="类别"
               quoteNames
               value={category}
-              change={setCategory}
-              options={Object.fromEntries(plans.map((row) => [row.category, row.category]))}
+              change={(category) => changeFilters({ ...filters, category })}
+              options={Array.from(categories, (name): [string, string] => [name, name])}
             />
           </div>
-          {versioned && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-muted-foreground text-xs">
-                当前筛选 {matches.length} 个方案{descriptions && " · 导出含方案说明"}
-              </span>
-              <FileButton
-                path={planExportPath(station.id, query, category)}
-                filename={`生产方案清单-${station.id}（虚构）.csv`}
-              />
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-muted-foreground text-xs">
+              当前筛选 {matches.length} 个方案
+              {download.path && (matches.length ? descriptions && " · 导出含方案说明" : " · 仅导出表头")}
+            </span>
+            <FileButton
+              key={download.path}
+              path={download.path}
+              disabled={!download.path}
+              filename={`生产方案清单-${station.id}（虚构）.csv`}
+            />
+          </div>
+          {download.notice && (
+            <p role="status" className="text-muted-foreground text-xs">
+              {download.notice}
+            </p>
           )}
           {editable && (
             <div className="space-y-1.5 border-t pt-3">
@@ -152,14 +178,7 @@ export function PlanPanel({
         {plans.length > 0 && !plan && (
           <Empty>
             没有匹配的生产方案
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setCategory("");
-                setQuery("");
-              }}
-            >
+            <Button variant="outline" size="sm" onClick={() => changeFilters(emptyPlanFilters)}>
               重置筛选
             </Button>
           </Empty>

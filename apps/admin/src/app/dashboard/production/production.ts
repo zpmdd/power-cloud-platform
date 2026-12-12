@@ -44,7 +44,9 @@ export type ProductionTask = Work &
     ))[];
   };
 
-export type Production = { stationId: string; plans: Plan[]; tasks: ProductionTask[] };
+export type Production = { stationId: string; plans: Plan[]; plansSnapshot?: string | null; tasks: ProductionTask[] };
+export const emptyPlanFilters = { query: "", category: "" };
+export type PlanFilters = typeof emptyPlanFilters;
 
 const afterAction: Record<TaskAction, TaskStatus> = { submit: "submitted", return: "returned", archive: "archived" };
 type HistorySource = Schedule &

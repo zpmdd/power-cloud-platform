@@ -18,6 +18,7 @@ import { ImportReceipt } from "./import-receipt";
 import { PlanPanel } from "./plan-panel";
 import { type ApprovalRequest, requestPath } from "./preapproval";
 import {
+  emptyPlanFilters,
   hasTaskHistory,
   type Production,
   type ProductionTask,
@@ -47,6 +48,8 @@ export default function Page() {
   const [record, setRecord] = useState<RecordTarget | undefined>(undefined);
   const [importIds, setImportIds] = useState<string[]>([]);
   const [planId, setPlanId] = useState("");
+  // 刷新时面板会卸载。保留本次筛选，供核对新版本后再次导出。
+  const [planFilters, setPlanFilters] = useState(emptyPlanFilters);
   const overview = resource.data;
   const mismatch =
     (!!overview && overview.stationId !== station.id) || (!!profile.data && profile.data.stationId !== station.id);
@@ -55,6 +58,8 @@ export default function Page() {
       ? {
           ...overview,
           plans: overview.plans.filter((plan) => plan.stationId === station.id),
+          // 快照覆盖整份目录，剔除异站方案后不能继续用于导出。
+          plansSnapshot: overview.plans.some((plan) => plan.stationId !== station.id) ? null : overview.plansSnapshot,
           tasks: overview.tasks.filter((task) => task.stationId === station.id),
         }
       : undefined;
@@ -73,12 +78,14 @@ export default function Page() {
   const linkError = record?.error ?? (missing ? "本站未找到该生产工单，请在站内记录核对编号。" : "");
 
   function show(next: string, id = "") {
+    setPlanFilters(emptyPlanFilters);
     setRecord(undefined);
     setTab(next);
     setLocatedId(id);
   }
 
   function refresh() {
+    if (view === "plans") setTab("plans");
     resource.reload();
     approvals.reload();
     profile.reload();
@@ -196,6 +203,9 @@ export default function Page() {
           <TabsContent value="plans">
             <PlanPanel
               plans={data.plans}
+              plansSnapshot={data.plansSnapshot}
+              filters={planFilters}
+              changeFilters={setPlanFilters}
               tasks={tasks}
               currentProject={currentProject}
               initialId={planId}
