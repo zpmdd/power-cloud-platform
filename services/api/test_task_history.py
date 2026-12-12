@@ -64,3 +64,24 @@ class TaskHistoryTest(unittest.TestCase):
         self.assertEqual(caught.exception.status, 409)
         save.assert_not_called()
         self.assertEqual(self.db.execute("SELECT data FROM tasks").fetchone()[0], raw)
+
+    def test_missing_frozen_items_do_not_turn_into_a_text_task(self):
+        task = dict(self.task, planVersion=1)
+        text = dict(id="A", name="虚构项目", inputType="text")
+        self.assertTrue(domain.valid_task_items(dict(task, inspectionItems=[text])))
+        self.assertTrue(domain.valid_task_items(self.task))
+        for fields in ({}, {"inspectionItems": []}, {"inspectionItems": None},
+                       {"inspectionItems": [text, text]}, {"inspectionItems": [None]},
+                       {"inspectionItems": [dict(text, inputType="choice")]}):
+            with self.subTest(fields=fields):
+                incomplete = dict(task, **fields)
+                summary = domain.task_summary(incomplete)
+                self.assertTrue(summary["itemsIncomplete"])
+                self.assertEqual(summary["history"], task["history"])
+                self.assertNotIn("historyIncomplete", summary)
+                raw = json.dumps(incomplete)
+                self.db.execute("UPDATE tasks SET data=?", (raw,))
+                with self.assertRaises(domain.Problem) as caught:
+                    self.act("submit", "operator")
+                self.assertEqual(caught.exception.status, 409)
+                self.assertEqual(self.db.execute("SELECT data FROM tasks").fetchone()[0], raw)

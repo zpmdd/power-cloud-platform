@@ -209,11 +209,36 @@ def valid_task_history(task):
     return state == task.get("status")
 
 
+def valid_task_items(task):
+    """旧文字单没有冻结版本。按版本派发的任务不能在丢失检查项后变成文字单。"""
+    items = task.get("inspectionItems")
+    if not items:
+        return "planVersion" not in task and (items is None or items == [])
+    if not isinstance(items, list):
+        return False
+    ids = set()
+    for item in items:
+        if not isinstance(item, dict) or not all(isinstance(item.get(k), str) and item[k].strip()
+                                                 for k in ("id", "name", "inputType")):
+            return False
+        kind = item["inputType"]
+        if item["id"] in ids or kind not in ("text", "number", "choice", "multiChoice"):
+            return False
+        if kind in ("choice", "multiChoice"):
+            options = item.get("options")
+            if not isinstance(options, list) or not options or not all(isinstance(o, str) for o in options):
+                return False
+        ids.add(item["id"])
+    return True
+
+
 def task_summary(task):
-    if valid_task_history(task):
-        return task
-    # 不向客户端提供可被误读为完整流程的局部事件，也不改动数据库中的原始值。
-    return {**task, "history": [], "historyIncomplete": True}
+    if not valid_task_history(task):
+        # 不向客户端提供可被误读为完整流程的局部事件，也不改动数据库中的原始值。
+        task = {**task, "history": [], "historyIncomplete": True}
+    if not valid_task_items(task):
+        task = {**task, "inspectionItems": [], "itemsIncomplete": True}
+    return task
 
 
 def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None):
@@ -236,6 +261,7 @@ def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None):
         task = json.loads(row[0])
         verify_version(body, task.get("version"))
         check(valid_task_history(task), 409, "巡检流转资料不完整或与当前版本不符，仅可查看，请核实")
+        check(valid_task_items(task), 409, "派单时的巡检项目不完整，仅可查看，请核实原方案记录")
         check(task["status"] in allowed, 409, "当前状态不允许此操作")
         remark = note(body, required=action != "archive")
         if action == "submit" and task.get("inspectionItems"):

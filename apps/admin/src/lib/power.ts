@@ -63,6 +63,7 @@ export type Task = {
   result: string;
   version: number;
   historyIncomplete?: boolean;
+  itemsIncomplete?: boolean;
   history: {
     action: "assign" | TaskAction;
     role: Role;
