@@ -30,7 +30,7 @@ export function Choice({
       disabled={disabled}
       required={required}
     >
-      <SelectTrigger className="w-full min-w-0" aria-label={label} id={id} title={selected}>
+      <SelectTrigger className="w-full min-w-0 whitespace-pre" aria-label={label} id={id} title={selected}>
         <SelectValue placeholder={`请选择${label}`} />
       </SelectTrigger>
       <SelectContent position="popper">
