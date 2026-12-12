@@ -25,6 +25,8 @@ import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { type CheckedImport, confirmImport, downloadTemplate, type ImportReport, previewImport } from "./import-data";
 
+const repeatWarning = "重新导入同一文件可能再次派单，请先到「巡检任务」核对。";
+
 function Preview({ report, failed }: { report: ImportReport; failed: boolean }) {
   return (
     <div className="min-w-0 space-y-3">
@@ -36,7 +38,9 @@ function Preview({ report, failed }: { report: ImportReport; failed: boolean }) 
         {report.invalid > 0 ? (
           <p className="text-destructive">尚未派单。请按行号修正错误，重新选择文件并预检。</p>
         ) : (
-          !failed && <p className="text-muted-foreground">请逐行核对方案及日期，确认后将为每行生成一张巡检任务。</p>
+          !failed && (
+            <p className="text-muted-foreground">请逐行核对方案和日期，确认后每行生成一张巡检任务。{repeatWarning}</p>
+          )
         )}
       </div>
       <div className="max-h-[46dvh] overflow-auto rounded-lg border">
@@ -243,7 +247,7 @@ function ImportDialog({
             <ol className="list-decimal space-y-1.5 pl-5 leading-relaxed">
               <li>保留五列表头和顺序，填写本站编号、巡检方案编号和当前版本。本站没有启用的方案时，样表只有表头。</li>
               <li>日期使用 YYYY-MM-DD。每行开始日期和结束日期须相同，不同行可安排在不同日期。</li>
-              <li>同一方案同一天只能出现一次。请先修正所有错误，再整批确认。</li>
+              <li>系统仅检查本文件内同一方案、同一天的重复行。{repeatWarning}</li>
             </ol>
             <div className="space-y-2">
               <Label htmlFor="inspection-file">CSV 文件 · UTF-8 · 最多 20 行数据、16 KiB</Label>
