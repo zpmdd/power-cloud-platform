@@ -9,6 +9,7 @@ import type { DeviceDetail } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { CurrentDuration } from "../defects/current-duration";
 import { type Defect, type Detail, detailPath, elapsedText, queryFor, timeText } from "../defects/defects";
 import { StatusLabel } from "../defects/fields";
 import { RecordBody } from "../records/record-detail";
@@ -44,6 +45,7 @@ function DefectRecord({ row, refresh }: { row: Defect; refresh: () => void }) {
           </div>
         ))}
       </dl>
+      <CurrentDuration item={item} detail />
       {submissions.length > 1 && (
         <details className="space-y-2 text-xs">
           <summary className="cursor-pointer text-(--series-primary)">查看历次提交的恢复记录</summary>

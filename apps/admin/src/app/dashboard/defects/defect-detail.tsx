@@ -21,6 +21,7 @@ import { number, roles, timestamp } from "@/lib/power";
 
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { CurrentDuration } from "./current-duration";
 import { DefectPhotoPicker, DefectPhotos, type StepImage } from "./defect-photos";
 import {
   type Action,
@@ -581,6 +582,7 @@ export function DefectSummary({
           </div>
         ))}
       </dl>
+      <CurrentDuration item={item} detail />
       <p className="text-muted-foreground text-xs leading-relaxed">
         时间均为东八区。仅作缺陷记录，不改变设备状态，不能据此推算停机时长。
       </p>

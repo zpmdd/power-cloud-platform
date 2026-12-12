@@ -3,6 +3,7 @@ import { type PhotoRef, type Role, timestamp } from "@/lib/power";
 
 import { photoReceiptMatches } from "../tasks/_components/photo-checks";
 import type { StepImage } from "./defect-photos";
+import { instant } from "./elapsed";
 
 export const levels = { general: "一般", major: "重大", critical: "紧急" };
 export const statuses = { reported: "待消缺", submitted: "待审核", returned: "已退回", archived: "已归档" };
@@ -75,7 +76,8 @@ export type Stats = {
 };
 
 export function timeText(at?: string | null) {
-  return at && Number.isFinite(Date.parse(at)) ? timestamp(at) : "未记录";
+  if (!at) return "未记录";
+  return instant(at) === null ? "时刻或时区不明" : timestamp(at);
 }
 
 export function elapsedText(seconds?: number | null) {

@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, LocateFixed, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
+import { CurrentDuration } from "./current-duration";
 import { type Defect, elapsedText, levels, timeText } from "./defects";
 import { StatusLabel } from "./fields";
 
@@ -161,6 +162,7 @@ export function DefectList({
                   <span>发现时间 {timeText(item.discoveredAt)}</span>
                   <span>本次恢复时刻 {timeText(item.recoveredAt)}</span>
                   <span>发现至记录恢复 {elapsedText(item.recoverySeconds)}</span>
+                  <CurrentDuration item={item} />
                 </span>
                 <span className="grid gap-0.5">
                   <time dateTime={item.reportedAt}>报缺时间 {timeText(item.reportedAt)}</time>
