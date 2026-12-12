@@ -290,6 +290,7 @@ export function Menus({ data, selected, select }: { data: Directory; selected: s
         <Filter
           label="全部角色"
           options={data.roles}
+          quoteNames
           value={selected}
           change={(id) => {
             select(id);

@@ -146,7 +146,7 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
           </h2>
           <div className="flex flex-wrap gap-2">
             <SearchBox value={keyword} change={setKeyword} label="搜索姓名、档案号或角色" />
-            <Filter label="全部角色" value={assignedRole} change={setAssignedRole} options={data.roles} />
+            <Filter label="全部角色" value={assignedRole} change={setAssignedRole} options={data.roles} quoteNames />
             <Filter value={state} change={setState} />
           </div>
         </div>

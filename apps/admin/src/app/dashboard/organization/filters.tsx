@@ -28,22 +28,32 @@ export function Filter({
   value,
   change,
   label = "全部状态",
-  options,
-}: FilterProps & { label?: string; options?: Named[] }) {
-  const choices = options ?? [
+  options = [
     { id: "enabled", name: "启用" },
     { id: "disabled", name: "停用" },
-  ];
+  ],
+  quoteNames = false,
+}: FilterProps & { label?: string; options?: Named[]; quoteNames?: boolean }) {
+  const choices = options.map(({ id, name }) => ({ id, name, text: quoteNames ? `「${name}」` : name }));
+  const selected = value === "all" ? label : (choices.find((item) => item.id === value)?.text ?? value);
   return (
     <Select value={value} onValueChange={change}>
-      <SelectTrigger aria-label={label}>
-        <SelectValue />
+      <SelectTrigger
+        aria-label={quoteNames && value !== "all" ? `${label}，已选${selected}` : label}
+        title={selected}
+        className="max-w-[min(24rem,80vw)] *:data-[slot=select-value]:min-w-0"
+      >
+        <SelectValue>
+          <span className="truncate whitespace-pre">{selected}</span>
+        </SelectValue>
       </SelectTrigger>
-      <SelectContent position="popper">
-        <SelectItem value="all">{label}</SelectItem>
-        {choices.map((item) => (
-          <SelectItem key={item.id} value={item.id}>
-            {item.name}
+      <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
+        <SelectItem value="all" title={label}>
+          {label}
+        </SelectItem>
+        {choices.map(({ id, name, text }) => (
+          <SelectItem key={id} value={id} textValue={name} title={text} className="wrap-anywhere whitespace-pre-wrap">
+            {text}
           </SelectItem>
         ))}
       </SelectContent>
