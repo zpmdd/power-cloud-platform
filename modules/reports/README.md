@@ -106,12 +106,28 @@ CSV 为带 BOM 的 UTF-8 附件，含站点、月份、计划上网电量、上�
 
 旧客户端省略 `snapshot` 时仍导出请求当时的数据。旧服务若未返回有效快照，客户端可查阅报表，需停用此项同版下载。原发电月报、发电年报和计量年报响应保持不变。
 
+## 同一时点的多站电量对照
+
+`GET /api/reports/comparison` 在同一个读事务中取得所选站点的资料、月报、合计和版本。以下示例使用虚构站点。
+
+| 用途 | 请求 |
+|---|---|
+| 按指定顺序对照两站全年数据 | `GET /api/reports/comparison?station=S2&station=S1&year=2026&startMonth=1&endMonth=12` |
+| 核对单站一个月 | `GET /api/reports/comparison?station=S1&year=2026&startMonth=11&endMonth=11` |
+
+- 每个站点单独传一个 `station`，至少选一站。空值或重复站点返回 400。服务先核对整组站点，任一站点未知或不在角色和账号的授权交集内，整次返回 403，不提供部分结果。
+- `year`、`startMonth`、`endMonth` 各必填一次。年份为 1000 至 9999，月份为 1 至 12，可补一位前导零。区间含首尾，起止相同即单月。倒序、格式错误、缺项及多余参数返回 400。对照接口保留所有月份，不接受 `status`，完成情况可在读取后按上网月报规则筛选。
+- 顶层返回字符串 `year`、整数 `startMonth` 和 `endMonth`、按请求站序排列的 `stations` 数组及 `snapshot`。每站含 `stationId`、`name`、`capacityMW`、`owner` 和 `grid`。业主取自站点只读档案，修改展示别名不影响对照。每份 `grid` 与该站同区间的 `/reports/grid?…&status=all` 完全一致，含本站快照。月发电量取 `grid.months[].metrics.generation.actualKwh`，缺报为 null，实报零为 0。
+
+导出前，在原请求后追加 `&snapshot={顶层快照}` 重新查询。复核成功仍返回完整 JSON，核对站序、筛选和权限后可用原结果生成 CSV。空值、重复或非 64 位小写十六进制返回 400。调换站序、更换区间，或所选站点的站名、容量、业主、月报及来源版本有变化时，返回 409，请刷新核对。单站的 `grid.snapshot` 只适用于该站对应的上网报表，不能用于多站复核。其他站及区间外的数据变更不影响本次对照。
+
 ## 验收
 
-在仓库根目录运行独立测试。测试在内存数据库中临时注册模块，不改演示库。
+在仓库根目录运行独立测试。模块测试使用内存数据库，跨站并发测试使用临时数据库和独立回环端口，均不改演示库。
 
 ```sh
 PYTHONPATH=services/api:. python3 -m unittest discover -s modules/reports -v
+PYTHONPATH=services/api:. python3 -m unittest test_comparison_transaction -v
 ```
 
 在已注册 `reports` 的全新虚构演示库中可按以下步骤核对。
