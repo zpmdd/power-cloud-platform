@@ -22,6 +22,7 @@ import { FileButton } from "../_components/controls";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
+import { DepartmentNotice, mayFill, useDepartment } from "./department";
 import {
   type Answer,
   type HistoryLink,
@@ -97,12 +98,14 @@ function Results({ items, match }: { items: Item[]; match?: Match }) {
 
 function ReportDialog({
   source,
+  projectId,
   close,
   refresh,
   reviewed,
   saved,
 }: {
   source: Match | Report;
+  projectId?: string;
   close: () => void;
   refresh: () => void;
   reviewed: () => void;
@@ -224,6 +227,7 @@ function ReportDialog({
                 {" "}
                 · {monthLabel(report.month)} · {report.project} · 模板 V{report.templateVersion}
                 {report.id && ` · 记录 V${report.version}`}
+                {projectId && <span className="mt-1 block text-xs">项目部编号 {projectId}</span>}
                 {report.id && <span className="mt-1 block text-xs">报告编号 {report.id}</span>}
               </>
             )}
@@ -420,6 +424,8 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
   const form = useReport({ month });
   const history = useHistory(initial);
   const current = form.data;
+  const department = useDepartment(current, role);
+  const blocked = department.state === "ready" && department.blocked;
 
   function reviewed() {
     form.reload();
@@ -445,10 +451,10 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
         {current && (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 @xl:px-5">
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-3">
                   <h2 className="panel-title">{monthLabel(month)}检查表</h2>
-                  <Status value={current.status} />
+                  {!blocked && <Status value={current.status} />}
                   {current.status === "submitted" && <ReviewStage review={current.review} />}
                 </div>
                 <p className="text-muted-foreground text-xs">
@@ -460,6 +466,7 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
                     </>
                   )}
                 </p>
+                <DepartmentNotice check={department} refresh={reviewed} />
               </div>
               <div className="flex flex-wrap items-center gap-4">
                 {current.total > 0 && (
@@ -487,7 +494,7 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
                     {current.review ? "查看详情与复核" : "查看详情"}
                   </Button>
                 )}
-                {current.total > 0 && current.status !== "submitted" && role === "operator" && (
+                {mayFill(current, role, department) && (
                   <Button onClick={() => setSource(current)}>
                     <FilePenLine />
                     {current.id ? "继续填报" : "开始填报"}
@@ -505,11 +512,11 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
                 </Button>
               </Empty>
             )}
-            {current.status !== "submitted" && current.total > 0 && (
+            {!blocked && current.status !== "submitted" && current.total > 0 && (
               <p className="text-muted-foreground border-t px-4 py-3 text-xs">
                 {current.id
                   ? "本月已保留首次保存时的检查项，后续维护不会修改本表。"
-                  : "本月尚无填报记录。首次保存时将固定本月的检查项及类别。"}
+                  : "首次保存时将固定本月的检查项及类别。"}
               </p>
             )}
           </>
@@ -518,7 +525,14 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
 
       <HistoryPanel history={history} open={setSource} initial={initial} />
       {source && (
-        <ReportDialog source={source} close={() => setSource()} refresh={refresh} reviewed={reviewed} saved={saved} />
+        <ReportDialog
+          source={source}
+          projectId={department.state === "ready" ? department.projectId : undefined}
+          close={() => setSource()}
+          refresh={refresh}
+          reviewed={reviewed}
+          saved={saved}
+        />
       )}
     </div>
   );

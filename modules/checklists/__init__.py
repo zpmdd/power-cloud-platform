@@ -4,12 +4,10 @@ import re
 from uuid import uuid4
 
 from domain import station_allowed, Problem, check, now, verify_version
+from modules.sites import assigned_project
 
-from . import reviews
+from . import department, reviews
 from .history import ITEM_FILTERS, REVIEW_STATUSES, export_csv, history_view, matches_review, matching_items
-
-
-_PROJECTS = {"S1": "示例一部（虚构）", "S2": "示例二部（虚构）"}
 
 
 def initialize(db):
@@ -31,8 +29,9 @@ def initialize(db):
             templateVersion INTEGER NOT NULL, snapshot TEXT NOT NULL, answers TEXT NOT NULL,
             createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, submittedAt TEXT,
             PRIMARY KEY(stationId,id), UNIQUE(stationId,month))""")
+    department.initialize(db)
     reviews.initialize(db)
-    seed_stations(db, _PROJECTS, initial=True)
+    seed_stations(db, ("S1", "S2"), initial=True)
 
 
 def seed_stations(db, stations, *, initial=False):
@@ -47,7 +46,7 @@ def seed_stations(db, stations, *, initial=False):
             (sid, sid + "-CKI3", sid + "-CKC2", "区域标识清晰可辨", 1),
             (sid, sid + "-CKI4", sid + "-CKC2", "临时标识登记完整", 0),
         ])
-        if initial and not _by_month(db, sid, "2026-10"):
+        if initial and not department.occupied(db, sid, "2026-10"):
             form = _preview(db, sid, "2026-10")
             answers = {item["id"]: {"result": "ok", "note": ""} for item in form["items"]}
             if sid == "S1":
@@ -156,7 +155,6 @@ def _preview(db, sid, month):
     revision = sum(entry["version"] for entry in categories + items)
     fields = ("id", "name", "version", "categoryId", "category", "categoryVersion")
     snapshot = [{key: item[key] for key in fields} for item in items if item["available"]]
-    from modules.sites import assigned_project
     return dict(id=None, stationId=sid, project=assigned_project(db, sid), month=month,
                 version=0, status="pending", templateVersion=revision, items=snapshot,
                 createdAt=None, updatedAt=None, submittedAt=None)
@@ -228,13 +226,14 @@ def _reports(db, sid, filters, detail=False, include_reviews=True):
 
 def _insert(db, form, answers, status, at):
     report_id = uuid4().hex
-    db.execute("""INSERT INTO checklists_reports
-                  (stationId,id,project,month,status,version,templateVersion,snapshot,answers,
-                   createdAt,updatedAt,submittedAt)
-                  VALUES(?,?,?,?,?,1,?,?,?,?,?,?)""",
-               (form["stationId"], report_id, form["project"], form["month"], status,
-                form["templateVersion"], json.dumps(form["items"]), json.dumps(answers), at, at,
-                at if status == "submitted" else None))
+    with department.reserve(db, form["stationId"], form["month"], report_id):
+        db.execute("""INSERT INTO checklists_reports
+                      (stationId,id,project,month,status,version,templateVersion,snapshot,answers,
+                       createdAt,updatedAt,submittedAt)
+                      VALUES(?,?,?,?,?,1,?,?,?,?,?,?)""",
+                   (form["stationId"], report_id, form["project"], form["month"], status,
+                    form["templateVersion"], json.dumps(form["items"]), json.dumps(answers), at, at,
+                    at if status == "submitted" else None))
     return report_id
 
 
@@ -246,6 +245,7 @@ def _write_report(db, sid, report_id, body):
     if report_id is None:
         month = _month(body["month"])
         check(not _by_month(db, sid, month), 409, "本站该月已有记录，请刷新后查看")
+        check(not department.occupied(db, sid, month), 409, department.OCCUPIED)
         form = _preview(db, sid, month)
         check(type(body["templateVersion"]) is int)
         check(form["templateVersion"] == body["templateVersion"], 409, "检查项已变更，请重新加载模板")
@@ -289,6 +289,9 @@ def handle(db, method, sid, tail, query, role, body):
         report = _report(_by_id(db, sid, tail[1]))
         return reviews.review(db, report, role, body if method == "POST" else None)
     if method == "GET":
+        if tail == ["department"]:
+            month = _month(_filters(query, "month").get("month"))
+            return department.availability(db, sid, month)
         if not tail or tail == ["form"]:
             month = _month(_filters(query, "month").get("month", "2026-11"))
             row = _by_month(db, sid, month)
