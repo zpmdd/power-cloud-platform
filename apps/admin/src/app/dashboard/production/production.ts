@@ -1,5 +1,5 @@
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
-import { type Role, roles, type TaskAction, type TaskStatus } from "@/lib/power";
+import { allowedActions, type Role, type TaskAction, type TaskStatus } from "@/lib/power";
 
 export type Item = { id: string; label: string } & (
   | { type: "text" }
@@ -46,19 +46,56 @@ export type ProductionTask = Work &
 
 export type Production = { stationId: string; plans: Plan[]; tasks: ProductionTask[] };
 
-// Legacy orders have an assignment event even without a plan version or project.
-export function hasTaskHistory({ history }: ProductionTask) {
-  return (
-    Array.isArray(history) &&
-    history[0]?.action === "assign" &&
-    history.every(
-      (event: ProductionTask["history"][number] | null) =>
-        typeof event?.at === "string" &&
-        Number.isFinite(Date.parse(event.at)) &&
-        Object.hasOwn(roles, event.role) &&
-        (event.action !== "reschedule" || (event.before && event.after)),
+const afterAction: Record<TaskAction, TaskStatus> = { submit: "submitted", return: "returned", archive: "archived" };
+type HistorySource = Schedule &
+  Pick<ProductionTask, "status" | "version"> & {
+    history?: (ProductionTask["history"][number] | null)[] | null;
+  };
+
+function validDay(day: unknown) {
+  if (typeof day !== "string" || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(day)) return false;
+  const date = new Date(`${day}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day;
+}
+
+function validSchedule(dates?: Schedule | null) {
+  return !!dates && validDay(dates.startDate) && validDay(dates.endDate) && dates.startDate <= dates.endDate;
+}
+
+function sameSchedule(a: Schedule, b: Schedule) {
+  return a.startDate === b.startDate && a.endDate === b.endDate;
+}
+
+// 与服务端一致，每版恰有一次流转。旧单无需项目部、方案版本或预审编号。
+export function hasTaskHistory(task: HistorySource) {
+  const { history } = task;
+  if (!Array.isArray(history) || !history.length || history.length !== task.version) return false;
+  let state: TaskStatus | undefined;
+  let schedule: Schedule | undefined;
+  for (const event of history) {
+    if (
+      typeof event?.at !== "string" ||
+      event.at.length <= 10 ||
+      !validDay(event.at.slice(0, 10)) ||
+      !Number.isFinite(Date.parse(event.at))
     )
-  );
+      return false;
+    if (!state) {
+      // 预审通过时由审核员下达，直接下达由运行员发起。
+      if (event.action !== "assign" || (event.role !== "operator" && event.role !== "reviewer")) return false;
+      state = "assigned";
+    } else if (event.action === "reschedule") {
+      const { before, after } = event;
+      if (state !== "assigned" || event.role !== "operator") return false;
+      if (!validSchedule(before) || !validSchedule(after) || sameSchedule(before, after)) return false;
+      if (schedule && !sameSchedule(before, schedule)) return false;
+      schedule = after;
+    } else {
+      if (event.action === "assign" || !allowedActions(event.role, state).includes(event.action)) return false;
+      state = afterAction[event.action];
+    }
+  }
+  return state === task.status && (!schedule || sameSchedule(schedule, task));
 }
 
 function requireHistory(task: ProductionTask) {
@@ -67,8 +104,8 @@ function requireHistory(task: ProductionTask) {
 
 export const noProject = "未记录";
 
-export function projectName(row: { project?: string }) {
-  return row.project ?? noProject;
+export function projectName({ project }: { project?: string | null }) {
+  return project?.trim() ? project : noProject;
 }
 
 export function instruction(item: Item) {
@@ -265,8 +302,8 @@ export function taskQuery(filters: Criteria, hasProjects: boolean) {
   const query = new URLSearchParams();
   const { year, month } = filters;
   for (const [key, value] of Object.entries(filters)) {
-    // Older services reject unknown query fields. Missing snapshots are filtered locally.
-    if (key === "project" && (!hasProjects || value === noProject)) continue;
+    // 旧服务不识别项目部，当前服务会裁掉首尾空白。这些情况与未记录项在本页按原名匹配。
+    if (key === "project" && (!hasProjects || value === noProject || value !== value.trim())) continue;
     if (key !== "month" && value.trim()) query.set(key, value.trim());
   }
   if (year && month) query.set("month", `${year}-${month}`);
