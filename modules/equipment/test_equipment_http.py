@@ -3,12 +3,10 @@ import csv
 import io
 import json
 import secrets
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -32,14 +30,8 @@ class EquipmentHttpTests(unittest.TestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / "test.sqlite"
-        with closing(sqlite3.connect(path)) as db, db:
-            db.row_factory = sqlite3.Row
-            equipment.initialize(db)
-        registry = patch.dict(server.REGISTRY, {"equipment": equipment})
-        registry.start()
-        self.addCleanup(registry.stop)
-        self.http = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
-        self.http.db_path = path
+        self.http = server.create_server(path)
+        self.http.RequestHandlerClass = QuietHandler
         self.addCleanup(self.http.server_close)
         worker = Thread(target=self.http.serve_forever, args=(0.05,), daemon=True)
         worker.start()
@@ -53,6 +45,14 @@ class EquipmentHttpTests(unittest.TestCase):
                          {"X-Demo-Role": role, "Content-Type": "application/json"})
             response = conn.getresponse()
             return response.status, json.load(response)
+
+    def recorded(self, resource):
+        with closing(HTTPConnection(*self.http.server_address, timeout=5)) as conn:
+            conn.request("GET", f"/api/stations/S1/activity?resource={resource}",
+                         headers={"X-Demo-Role": "manager"})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            return [(r["subjectId"], r["version"]) for r in json.load(response)["items"]]
 
     def test_concurrent_tool_edits(self):
         path = "tools/S1-T1"
@@ -68,6 +68,7 @@ class EquipmentHttpTests(unittest.TestCase):
         self.assertEqual(self.request(path), (200, results[200]))
         self.assertEqual(self.request(path, sid="S2")[0], 403)
         self.assertEqual(self.request(path, role="manager", sid="S2")[0], 404)
+        self.assertEqual(self.recorded("tool"), [("S1-T1", 2)])
 
     def test_event_creation_filter_and_role(self):
         code, event = self.request("events", "POST", dict(
@@ -81,6 +82,7 @@ class EquipmentHttpTests(unittest.TestCase):
         code, result = self.request("events?month=2026-10&status=analyzed")
         self.assertEqual(code, 200)
         self.assertEqual([item["id"] for item in result["items"]], [event["id"]])
+        self.assertEqual(self.recorded("event"), [(event["id"], 2), (event["id"], 1)])
 
 
 class ImportHttpTests(unittest.TestCase):
