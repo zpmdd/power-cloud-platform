@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0b1b28">
+    <link rel="icon" href="/mark.svg">
+    <title>电力云平台 · 电站总览</title>
+    <link rel="stylesheet" href="/src/style.css">
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <img src="/mark.svg" alt="">
+        <h1>电力云平台</h1><span>电站总览</span>
+      </div>
+      <div class="scope">
+        <label class="picker"><i data-icon="location"></i>
+          <select aria-label="选择电站" id="station" disabled><option value="">正在读取电站</option></select>
+          <i data-icon="down"></i>
+        </label>
+        <div class="month">
+          <button id="prev-month" aria-label="上个月" title="上个月"><i data-icon="left"></i></button>
+          <label>
+            <i data-icon="calendar"></i><span id="display-month"></span>
+            <input id="month" type="month" aria-label="统计月份" min="1000-01" max="9999-12" required>
+          </label>
+          <button id="next-month" aria-label="下个月" title="下个月"><i data-icon="right"></i></button>
+        </div>
+      </div>
+      <div class="utilities">
+        <span id="sync" role="status">连接中</span>
+        <button id="refresh" aria-label="刷新数据" title="刷新数据"><i data-icon="refresh"></i></button>
+        <button id="fullscreen" aria-label="全屏" title="全屏"><i data-icon="expand"></i></button>
+      </div>
+    </header>
+    <main>
+      <section class="stage" aria-label="光伏电站三维示意">
+        <div id="viewport"></div>
+        <div class="shade"></div>
+        <div id="labels"></div>
+        <div id="guide">
+          <span id="scene-hint">正在加载三维场景</span>
+          <button id="retry-scene" hidden>重新加载</button>
+        </div>
+        <div class="stage-center">
+          <div class="scene-top">
+            <button id="light" aria-label="切换夜景" aria-pressed="false"><i data-icon="moon"></i><span>夜景</span></button>
+            <button id="tags" aria-pressed="true"><i data-icon="tag"></i>标注</button>
+            <button id="panels" aria-pressed="false" title="收起两侧面板"><i data-icon="panels"></i><span>净览</span></button>
+          </div>
+          <div class="stage-bottom">
+            <section id="selection" class="surface" aria-label="已选设备详情" aria-live="polite" hidden>
+              <div class="info-top">
+                <i id="selected-icon"></i><h2 id="selected-name"></h2>
+                <span class="state" id="selected-status"></span>
+                <button id="close" title="关闭详情" aria-label="关闭详情"><i data-icon="close"></i></button>
+              </div>
+              <dl>
+                <div><dt>设备编号</dt><dd id="selected-code"></dd></div>
+                <div><dt>类型</dt><dd id="selected-type"></dd></div>
+                <div><dt>型号</dt><dd id="selected-model"></dd></div>
+              </dl>
+              <button id="retry-detail" hidden>重新读取设备详情</button>
+            </section>
+            <div class="cameras">
+              <nav class="surface" aria-label="场景视角">
+                <button data-view="all" aria-pressed="true"><i data-icon="overview"></i>全站</button>
+                <button data-view="arrays" aria-pressed="false"><i data-icon="solar"></i>光伏区</button>
+                <button data-view="grid" aria-pressed="false"><i data-icon="tower"></i>升压站</button>
+              </nav>
+              <div class="zoom surface">
+                <button id="closer" title="放大" aria-label="放大"><i data-icon="plus"></i></button>
+                <button id="farther" title="缩小" aria-label="缩小"><i data-icon="minus"></i></button>
+                <button id="home" title="恢复全站视角" aria-label="恢复全站视角"><i data-icon="home"></i></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <aside class="metrics" aria-label="月度发电数据">
+        <section class="surface panel generation">
+          <div class="heading">
+            <h2><i data-icon="bolt"></i>月度发电</h2>
+            <span>装机 <b id="capacity">—</b> MW</span>
+          </div>
+          <span class="sub">实际发电量</span>
+          <div class="output"><strong id="actual">—</strong> kWh</div>
+          <div class="plan">
+            <span>月计划完成率</span><strong id="rate">—</strong>
+          </div>
+          <div class="progress"><div id="progress-fill"></div></div>
+          <div class="plan target"><span>计划电量</span><b><span id="plan">—</span> kWh</b></div>
+          <div class="extras">
+            <div>日均发电量<p><strong id="average">—</strong> kWh</p></div>
+            <div>利用小时数<p><strong id="hours">—</strong> h</p></div>
+          </div>
+        </section>
+        <section class="surface panel trend">
+          <div class="heading">
+            <h2><i data-icon="chart"></i>发电趋势</h2>
+            <div class="segment" role="group" aria-label="图表口径">
+              <button id="daily" aria-pressed="true">逐日</button>
+              <button id="total" aria-pressed="false">累计</button>
+            </div>
+          </div>
+          <div class="chart-key"><span id="chart-unit">kWh</span><span id="day-count"></span></div>
+          <div class="plot">
+            <div id="chart" role="img" aria-label="逐日发电量，可在下方切换查看数值"></div>
+            <p id="report-state" role="status">读取月报中</p>
+          </div>
+          <div class="data-point">
+            <div class="stepper">
+              <button id="prev-day" aria-label="前一条日报"><i data-icon="left"></i></button>
+              <span id="day-date">—</span>
+              <button id="next-day" aria-label="后一条日报"><i data-icon="right"></i></button>
+            </div>
+            <span id="version"></span>
+            <p><strong id="day-value">—</strong> kWh</p>
+          </div>
+        </section>
+      </aside>
+      <aside class="surface panel assets" aria-label="当前设备">
+        <div class="heading">
+          <h2><i data-icon="equipment"></i>设备状态</h2>
+          <span>当前台账</span>
+        </div>
+        <div class="filters" role="group" aria-label="筛选设备">
+          <button data-filter="all" aria-pressed="true">全部<strong>—</strong></button>
+          <button data-filter="normal" aria-pressed="false">正常<strong>—</strong></button>
+          <button data-filter="warning" aria-pressed="false">告警<strong>—</strong></button>
+        </div>
+        <div id="devices"></div>
+        <p id="assets-state" role="status">读取设备中</p>
+        <div class="assets-tip"><i data-icon="pointer"></i>点选设备查看档案与位置</div>
+      </aside>
+    </main>
+    <footer>
+      <span>虚构数据 · 场景示意</span>
+      <span class="gestures">拖动旋转　滚轮缩放　Esc 返回全站</span>
+      <a href="./licenses.txt" target="_blank" rel="noopener">第三方许可 <i data-icon="link"></i></a>
+    </footer>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
