@@ -1,0 +1,145 @@
+import { useRef, useState } from "react";
+
+import { ImagePlus, Images } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import type { Task } from "@/lib/power";
+
+import { maxPhotos, type Photo, preparePhoto } from "./photo-files";
+import { PhotoGallery } from "./photo-gallery";
+
+export type PhotoSelection = { photos: Photo[]; confirmed: boolean; preparing: boolean };
+
+export function initialPhotos(task: Task): PhotoSelection {
+  return {
+    photos: task.status === "returned" ? (task.photos ?? []) : [],
+    confirmed: false,
+    preparing: false,
+  };
+}
+
+export function PhotoPicker({
+  task,
+  selection,
+  update,
+  disabled,
+}: {
+  task: Task;
+  selection: PhotoSelection;
+  update: (selection: PhotoSelection) => void;
+  disabled: boolean;
+}) {
+  const { photos, confirmed, preparing } = selection;
+  const chooser = useRef<HTMLInputElement>(null);
+  const sequence = useRef((task.version - 1) * maxPhotos);
+  const [error, setError] = useState("");
+  const full = photos.length >= maxPhotos;
+
+  function replace(next: Photo[]) {
+    setError("");
+    update({ photos: next, confirmed: false, preparing: false });
+  }
+
+  async function add(files: (File | undefined)[]) {
+    if (disabled || preparing || !files.length) return;
+    if (photos.length + files.length > maxPhotos) {
+      setError(`每次最多提交 ${maxPhotos} 张，还可添加 ${maxPhotos - photos.length} 张。本次选择未添加。`);
+      return;
+    }
+    setError("");
+    update({ ...selection, preparing: true });
+    const next = [...photos];
+    try {
+      for (const file of files) {
+        sequence.current += 1;
+        next.push(await preparePhoto(sequence.current, file));
+      }
+      replace(next);
+    } catch (reason) {
+      const message = reason instanceof Error && !(reason instanceof DOMException) ? reason.message : "无法处理图片";
+      setError(`${message}。本次选择未添加，请重新选择虚构样例。`);
+      update(selection);
+    }
+  }
+
+  return (
+    <section className="space-y-2.5" aria-label="巡检照片">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h3 className="font-medium">巡检照片</h3>
+        <span className="text-muted-foreground text-xs tabular-nums">
+          选填 · {photos.length} / {maxPhotos} 张
+        </span>
+      </div>
+      <p className="text-muted-foreground text-xs leading-relaxed">
+        仅限虚构样例，请勿选择真实现场照片。PNG 或 JPEG 将在本机重命名并压缩至每张 512 KiB 以内。
+        {task.status === "returned" && !!task.photos?.length && "移除只影响本次提交，原图可在处理记录中查看。"}
+      </p>
+      {photos.length > 0 && (
+        <PhotoGallery
+          taskId={task.id}
+          photos={photos}
+          disabled={disabled || preparing}
+          remove={(photo) => replace(photos.filter((item) => item !== photo))}
+        />
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          ref={chooser}
+          type="file"
+          hidden
+          multiple
+          accept="image/png,image/jpeg"
+          aria-label="选择本地虚构样例照片"
+          disabled={disabled || preparing || full}
+          onChange={(event) => {
+            const files = Array.from(event.currentTarget.files ?? []);
+            event.currentTarget.value = "";
+            void add(files);
+          }}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled || preparing || full}
+          onClick={() => chooser.current?.click()}
+        >
+          <ImagePlus />
+          选择样例照片
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled || preparing || full}
+          onClick={() => void add([undefined])}
+        >
+          <Images />
+          添加虚构示例图
+        </Button>
+        {preparing && (
+          <span role="status" className="text-muted-foreground text-xs">
+            正在本机处理图片…
+          </span>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+      {photos.length > 0 && (
+        <label className="flex cursor-pointer items-start gap-2 text-[0.8125rem] leading-relaxed">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 shrink-0 accent-(--series-primary)"
+            checked={confirmed}
+            disabled={disabled || preparing}
+            onChange={(event) => update({ ...selection, confirmed: event.target.checked })}
+          />
+          我确认本次提交的照片均为虚构样例
+        </label>
+      )}
+    </section>
+  );
+}

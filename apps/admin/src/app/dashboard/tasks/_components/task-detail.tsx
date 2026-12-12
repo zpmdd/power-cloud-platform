@@ -16,20 +16,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
-import {
-  type Answer,
-  allowedActions,
-  type InspectionItem,
-  roles,
-  type Task,
-  type TaskAction,
-  timestamp,
-} from "@/lib/power";
+import { allowedActions, roles, type Task, type TaskAction, timestamp } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { Failure } from "../../_components/state";
 import { answerText, answerValues, checkItems, type Value } from "./answers";
 import { InspectionItems } from "./inspection-items";
+import { photoPayload } from "./photo-files";
+import { PhotoGallery } from "./photo-gallery";
+import { initialPhotos, PhotoPicker } from "./photo-picker";
 
 const actions = {
   assign: { name: "生成任务", icon: ClipboardPlus },
@@ -38,13 +33,22 @@ const actions = {
   archive: { name: "审核归档", icon: Archive },
 };
 
-function SubmittedAnswers({ items, answers }: { items: InspectionItem[]; answers?: Answer[] }) {
+function SubmissionDetails({ task, entry }: { task: Task; entry: Task["history"][number] }) {
   const [open, setOpen] = useState(false);
-  if (!answers?.length) return <p className="text-muted-foreground mt-1 text-xs">本次未记录逐项答案。</p>;
-  const values = open ? answerValues(answers) : null;
+  const items = task.inspectionItems ?? [];
+  const photos = entry.photos ?? [];
+  if (!items.length && !photos.length) {
+    return entry.photos ? <p className="text-muted-foreground mt-1 text-xs">本次未附照片。</p> : null;
+  }
+  const values = open && entry.answers?.length ? answerValues(entry.answers) : null;
   return (
-    <details className="mt-2 text-[0.8125rem]" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-(--series-primary)">本次填报明细 · {answers.length} 项</summary>
+    <details className="mt-2 space-y-2 text-[0.8125rem]" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-(--series-primary)">
+        本次填报明细{items.length > 0 && ` · ${entry.answers?.length ?? 0} 项`}
+        {entry.photos && ` · 照片 ${photos.length} 张`}
+      </summary>
+      {open && photos.length > 0 && <PhotoGallery taskId={task.id} photos={photos} />}
+      {open && items.length > 0 && !values && <p className="text-muted-foreground text-xs">本次未记录逐项答案。</p>}
       {values && (
         <dl className="mt-2 divide-y rounded-lg border px-3 [overflow-wrap:anywhere]">
           {items.map((item) => (
@@ -95,9 +99,7 @@ const Timeline = memo(function Timeline({ task }: { task: Task }) {
                     {entry.note}
                   </p>
                 )}
-                {entry.action === "submit" && !!task.inspectionItems?.length && (
-                  <SubmittedAnswers items={task.inspectionItems} answers={entry.answers} />
-                )}
+                {entry.action === "submit" && <SubmissionDetails task={task} entry={entry} />}
               </div>
             </li>
           );
@@ -115,6 +117,7 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
   const submitting = available.includes("submit");
   const reviewing = available.includes("archive");
   const [note, setNote] = useState(submitting ? task.result : "");
+  const [selection, setSelection] = useState(() => initialPhotos(task));
   const [values, setValues] = useState(() => answerValues(task.answers));
   const change = useCallback((id: string, value: Value) => {
     setValues((previous) => new Map(previous).set(id, value));
@@ -130,7 +133,8 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
   function canPerform(action: TaskAction) {
     if (blocked || !available.includes(action) || task.stationId !== station.id) return false;
     if (noteLength > 1000 || (action !== "archive" && !noteLength)) return false;
-    return action !== "submit" || inspection.remaining === 0;
+    if (action !== "submit") return true;
+    return inspection.remaining === 0 && !selection.preparing && (!selection.photos.length || selection.confirmed);
   }
 
   function perform(action: TaskAction) {
@@ -140,12 +144,13 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
       note: note.trim(),
       version: task.version,
       ...(action === "submit" && inspection.total > 0 && { answers: inspection.answers }),
+      ...(action === "submit" && selection.photos.length > 0 && { photos: selection.photos.map(photoPayload) }),
     };
     setConfirming(false);
     void execute(
       async (signal) => {
-        if (body.answers && new TextEncoder().encode(JSON.stringify(body)).byteLength > 1024 * 1024)
-          throw new ApiError("本次填报超过 1 MiB，请精简内容或拆分巡检方案后重新派单。", 413);
+        if (action === "submit" && new TextEncoder().encode(JSON.stringify(body)).byteLength > 4 * 1024 * 1024)
+          throw new ApiError("本次填报超过 4 MiB，请减少照片、精简内容或拆分巡检方案后重新派单。", 413);
         const next = await jsonRequest<Task>(
           role,
           stationPath(station.id, `tasks/${encodeURIComponent(task.id)}/actions`),
@@ -157,6 +162,8 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
         );
         if (next.stationId !== station.id || next.id !== task.id)
           throw new ApiError("返回的任务与当前任务不符，请重新加载后核对。", 409);
+        if (action === "submit" && (next.photos?.length ?? 0) !== selection.photos.length)
+          throw new ApiError("任务可能已提交，但返回的照片数量不符，请重新加载后核对。", 409);
         return next;
       },
       (next) => {
@@ -185,6 +192,16 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
             <h3 className="font-medium">巡检结果</h3>
             <p className="[overflow-wrap:anywhere] whitespace-pre-wrap text-(--axis-ink)">{task.result}</p>
           </div>
+        )}
+        {submitting && <PhotoPicker task={task} selection={selection} update={setSelection} disabled={blocked} />}
+        {!submitting && !!task.photos?.length && (
+          <div className="space-y-2">
+            <h3 className="font-medium">巡检照片 · 虚构样例</h3>
+            <PhotoGallery taskId={task.id} photos={task.photos} />
+          </div>
+        )}
+        {!submitting && task.status !== "assigned" && !task.photos?.length && (
+          <p className="text-muted-foreground text-xs">本次未附照片。</p>
         )}
         {available.length > 0 ? (
           <>
