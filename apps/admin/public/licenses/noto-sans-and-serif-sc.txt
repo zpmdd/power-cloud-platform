@@ -1,3 +1,11 @@
+Noto Sans SC (Version 2.004-H2)
+(c) 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+
+Noto Serif SC (Version 2.003-H1)
+(c) 2017-2024 Adobe (http://www.adobe.com/).
+
+Shared license from @fontsource-variable/noto-sans-sc and @fontsource-variable/noto-serif-sc (5.3.2)
+
 Google Inc.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
