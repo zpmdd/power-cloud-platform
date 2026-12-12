@@ -13,7 +13,6 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { useResource } from "@/hooks/use-resource";
-import { localIdentity } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
@@ -30,14 +29,7 @@ function BusinessLink({ section, id }: { section: Section; id: string }) {
 
   function select() {
     if (section === "inspections") update({ taskId: id });
-    if (section === "defects" && !localIdentity) {
-      // 缺陷页仅在演示模式按站点记忆选中的编号，并由目标页重新查询。
-      try {
-        sessionStorage.setItem(`power-cloud.defects.${station.id}`, id);
-      } catch {
-        // 无存储时仍可在业务页按编号核对。
-      }
-    }
+    if (section === "defects") update({ recordDefectId: id });
   }
 
   return (
@@ -49,9 +41,7 @@ function BusinessLink({ section, id }: { section: Section; id: string }) {
           <ArrowUpRight />
         </Link>
       </Button>
-      {section === "defects" && (
-        <span className="text-muted-foreground text-xs">在缺陷列表核对编号 #{id.slice(0, 8)}</span>
-      )}
+      {section === "defects" && <span className="text-muted-foreground text-xs">在当前标签页按本站完整单号定位</span>}
     </div>
   );
 }

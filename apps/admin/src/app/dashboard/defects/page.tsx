@@ -33,6 +33,7 @@ import { categoryLabel, type DrillField, elapsedRanges, levels, queryFor, shutdo
 import { Choice, optionsFor } from "./fields";
 import { DiscoveryDates, type Period, ReportDates, rangeError, StatisticsExport } from "./query-controls";
 import { ReportDialog } from "./report-dialog";
+import { selectOrder } from "./selection";
 import { Statistics } from "./statistics";
 import { managedCatalog, useDefectReport } from "./use-defect-report";
 
@@ -60,7 +61,7 @@ const roleHints = {
 };
 
 // Only remember the ID. The active role must still receive the record in its own station list.
-function useSelection(stationId: string | null) {
+function useSelection(stationId: string | null, sourceId?: string) {
   const key = stationId && !localIdentity ? `power-cloud.defects.${stationId}` : null;
   const [id, select] = useState(() => {
     if (!key) return "";
@@ -70,15 +71,16 @@ function useSelection(stationId: string | null) {
       return "";
     }
   });
+  const currentId = sourceId ?? id;
   useEffect(() => {
     if (!key) return;
     try {
-      if (id) sessionStorage.setItem(key, id);
+      if (currentId) sessionStorage.setItem(key, currentId);
       else sessionStorage.removeItem(key);
     } catch {
       // Selection still works in memory when storage is unavailable.
     }
-  }, [id, key]);
+  }, [currentId, key]);
   return [id, select] as const;
 }
 
@@ -142,13 +144,18 @@ function StationDefects({
   criteria: ReturnType<typeof useViewState>;
   readOnly: boolean;
 }) {
-  const { role, month } = useStation();
+  const { role, month, recordDefectId, update } = useStation();
   const { period, setPeriod, guard } = criteria;
   const { saving, request } = guard;
   const [reportDevice, setReportDevice] = useState("");
   const filters = readOnly ? { ...criteria.filters, deviceId: reportDevice } : criteria.filters;
   const [expanded, setExpanded] = useState(readOnly);
-  const [selectedId, setSelected] = useSelection(readOnly ? null : station.id);
+  const sourceId = readOnly ? undefined : recordDefectId;
+  const [selectedId, select] = useSelection(readOnly ? null : station.id, sourceId);
+  function setSelected(id: string) {
+    if (sourceId !== undefined) update({ recordDefectId: undefined });
+    select(id);
+  }
   const [target, setTarget] = useState<ReviewTarget | null>(null);
   const [dialog, setDialog] = useState<"report" | "categories">();
   const devices = useResource<(Device & { stationId?: string })[]>(role, stationPath(station.id, "devices"));
@@ -202,7 +209,7 @@ function StationDefects({
     showResults && data.snapshot ? `${base}/stats/export${query}${query ? "&" : "?"}snapshot=${data.snapshot}` : null;
   const pendingReview = filters.status === "submitted";
   const canLocate = pendingReview && !readOnly;
-  const ordinarySelection = records?.find((record) => record.id === selectedId) ?? records?.[0];
+  const ordinarySelection = selectOrder(records ?? [], station.id, selectedId, sourceId);
   const selected = canLocate && target ? findReview(records ?? [], station.id, target.id) : ordinarySelection;
   // Keep supported fields usable while the next query is loading.
   const [supportsRecovery, setSupportsRecovery] = useState(false);
@@ -221,7 +228,7 @@ function StationDefects({
       if (next.status !== "submitted") setTarget(null);
       if (readOnly) setReportDevice(next.deviceId);
       criteria.setFilters(readOnly ? { ...next, deviceId: "" } : next);
-      if (clearSelection) setSelected("");
+      if (clearSelection) select("");
     });
   }
 
@@ -239,7 +246,7 @@ function StationDefects({
     setReportDevice("");
     criteria.setFilters(defaults);
     setPeriod({ mode: "all" });
-    setSelected("");
+    select("");
   }
 
   return (
@@ -437,6 +444,22 @@ function StationDefects({
       )}
 
       {!dateError && !resultError && !devices.error && !showResults && <Pending reload={reloadRecords} />}
+      {showResults && sourceId !== undefined && (
+        <div role="status" className="bg-muted flex flex-wrap items-center gap-2 rounded-lg px-4 py-3 text-sm">
+          <span className="min-w-0 flex-1 basis-56 [overflow-wrap:anywhere]">
+            {selected ? "已定位站内记录" : "当前结果中未找到唯一匹配的来源单，请核对筛选条件和单号。"}
+            <span className="ml-1 select-all">#{sourceId}</span>
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={saving}
+            onClick={() => request(() => setSelected(selected?.id ?? ""))}
+          >
+            解除定位
+          </Button>
+        </div>
+      )}
       {showResults && canLocate && (
         <ReviewLocator
           key={target?.id ?? null}
@@ -445,8 +468,12 @@ function StationDefects({
           saving={saving}
           locate={(next) => {
             const result = next ? findReview(data.items, station.id, next.id) : ordinarySelection;
-            if (result === selected) setTarget(next);
-            else request(() => setTarget(next));
+            const locate = () => {
+              if (next && sourceId !== undefined) setSelected(sourceId);
+              setTarget(next);
+            };
+            if (result === selected) locate();
+            else request(locate);
           }}
         />
       )}
@@ -470,6 +497,7 @@ function StationDefects({
             selected={selected}
             saving={saving}
             review={canLocate}
+            linked={sourceId !== undefined}
             target={target}
             pick={(id) => {
               if (selected?.id === id) return;
@@ -492,7 +520,7 @@ function StationDefects({
               reviewVersion={target ? selected.version : undefined}
               currentCategory={managed?.find((item) => item.id === selected.categoryId)}
               refresh={() => {
-                if (!target) setSelected(selected.id);
+                if (!target) select(selected.id);
                 report.reload();
               }}
             />
@@ -528,7 +556,7 @@ function StationDefects({
               deviceId: type === category.deviceType ? filters.deviceId : "",
               categoryId: category.id,
             });
-            setSelected("");
+            select("");
             setDialog(undefined);
           }}
         />

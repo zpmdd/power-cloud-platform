@@ -25,7 +25,7 @@ import { Empty, Pending } from "./state";
 import { useWorkspace } from "./workspace/workspace";
 
 const storageKey = "power-cloud.scope.v1";
-type Selection = { role: Role; stationId: string; month: string; taskId: string };
+type Selection = { role: Role; stationId: string; month: string; taskId: string; recordDefectId?: string };
 type GuardOptions = { month?: boolean; navigation?: boolean };
 type ChangeGuard = GuardOptions & { notice: string };
 const defaults: Selection = { role: "operator", stationId: "", month: "2026-11", taskId: "" };
@@ -207,7 +207,9 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
   useEffect(() => {
     if (account || !selected || !station) return;
     try {
-      sessionStorage.setItem(storageKey, JSON.stringify({ ...selected, stationId: station.id, taskId }));
+      // 从站内记录进入缺陷页的定位仅在当前工作台有效。
+      const { role, month } = selected;
+      sessionStorage.setItem(storageKey, JSON.stringify({ role, month, stationId: station.id, taskId }));
     } catch {
       // Keep the current tab usable even if persistence is disabled.
     }
@@ -232,6 +234,7 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
       ...selection,
       stationId,
       taskId: stationId === station?.id ? taskId : "",
+      recordDefectId: stationId === station?.id && role === selection.role ? selection.recordDefectId : undefined,
       ...patch,
       role,
     });
@@ -244,6 +247,7 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
         username: account?.username,
         actorId: account?.actorId,
         taskId,
+        recordDefectId: selection.stationId === station?.id ? selection.recordDefectId : undefined,
         update,
         changeNotice,
         preventChange,

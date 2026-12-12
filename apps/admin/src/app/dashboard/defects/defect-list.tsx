@@ -90,6 +90,7 @@ export function DefectList({
   selected,
   saving,
   review,
+  linked,
   target,
   pick,
 }: {
@@ -98,6 +99,7 @@ export function DefectList({
   selected?: Defect;
   saving: boolean;
   review: boolean;
+  linked: boolean;
   target: ReviewTarget | null;
   pick: (id: string) => void;
 }) {
@@ -111,8 +113,8 @@ export function DefectList({
     else setBrowsePage(next);
   }
   useEffect(() => {
-    if (target && selected) selectedButton.current?.scrollIntoView({ block: "nearest" });
-  }, [target, selected]);
+    if ((target || linked) && selected) selectedButton.current?.scrollIntoView({ block: "nearest" });
+  }, [target, linked, selected]);
   return (
     <section className="panel overflow-hidden">
       <h2 className="panel-title border-b px-4 py-3">
