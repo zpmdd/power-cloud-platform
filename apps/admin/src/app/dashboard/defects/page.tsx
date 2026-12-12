@@ -11,7 +11,7 @@ import { useResource } from "@/hooks/use-resource";
 import { localIdentity, stationPath } from "@/lib/api";
 import { type Device, timestamp } from "@/lib/power";
 
-import { MonthSelect, PageHeading } from "../_components/controls";
+import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { CategoryDialog } from "./category-dialog";
@@ -32,6 +32,7 @@ import {
   timeText,
 } from "./defects";
 import { Choice, optionsFor, StatusLabel } from "./fields";
+import { type Period, periodError, ReportDates, StatisticsExport } from "./query-controls";
 import { ReportDialog } from "./report-dialog";
 import { Statistics } from "./statistics";
 
@@ -79,7 +80,8 @@ function useSelection(stationId: string) {
 export default function DefectsPage() {
   const { role, station, month } = useStation();
   const [filters, setFilters] = useState(defaults);
-  const [monthly, setMonthly] = useState(false);
+  const [period, setPeriod] = useState<Period>({ mode: "all" });
+  const [expanded, setExpanded] = useState(false);
   const [selectedId, setSelected] = useSelection(station.id);
   const [dialog, setDialog] = useState<"report" | "categories">();
   const devices = useResource<Device[]>(role, stationPath(station.id, "devices"));
@@ -88,9 +90,29 @@ export default function DefectsPage() {
   // Older services only expose the read-only category list.
   const legacy = useResource<Category[]>(role, catalog.error ? `${base}/categories` : null);
   const categories = catalog.data ?? legacy.data;
-  const query = queryFor({ ...filters, month: monthly ? month : "" });
-  const records = useResource<Defect[]>(role, base + query);
-  const stats = useResource<Stats>(role, `${base}/stats${query}`);
+  const dateError = periodError(period);
+  const query = queryFor({
+    ...filters,
+    month: period.mode === "month" ? month : "",
+    startDate: period.mode === "range" ? period.startDate : "",
+    endDate: period.mode === "range" ? period.endDate : "",
+  });
+  const records = useResource<Defect[]>(role, dateError ? null : base + query);
+  const stats = useResource<Stats>(role, dateError ? null : `${base}/stats${query}`);
+  const queryError = records.error ?? stats.error;
+  let resultError = "";
+  if (
+    (stats.data && stats.data.stationId !== station.id) ||
+    records.data?.some((item) => item.stationId !== station.id)
+  ) {
+    resultError = "返回的缺陷数据与当前站点不符，请重新加载。";
+  } else if (records.data && stats.data && records.data.length !== stats.data.total) {
+    resultError = "缺陷列表与统计数量不一致，请重新加载后再导出。";
+  } else if (period.mode === "range" && queryError) {
+    resultError = queryError === "筛选项无效" ? "当前服务不支持此筛选组合，请改按月查询或重置条件。" : queryError;
+  }
+  const showResults = !dateError && !resultError;
+  const exportPath = showResults && records.data && stats.data ? `${base}/stats/export${query}` : null;
 
   const allDevices = devices.data ?? [];
   const types = [...new Set(allDevices.map((device) => device.type))].map((name) => ({ id: name, name }));
@@ -100,7 +122,12 @@ export default function DefectsPage() {
     .filter((category) => !type || category.deviceType === type)
     .map((category) => ({ id: category.id, name: categoryLabel(category, !type) }));
   const selected = records.data?.find((record) => record.id === selectedId) ?? records.data?.[0];
-  const hasRecovery = Boolean(stats.data?.byRecovery ?? (selected && "recoveredAt" in selected));
+  // A pending date range should not remove discovery time from the report form.
+  const [supportsRecovery, setSupportsRecovery] = useState(false);
+  useEffect(() => {
+    if (stats.data?.stationId === station.id) setSupportsRecovery(Boolean(stats.data.byRecovery));
+  }, [stats.data, station.id]);
+  const hasRecovery = selected ? "recoveredAt" in selected : supportsRecovery;
   const pendingReview = filters.status === "submitted";
   const emptyText = query ? "没有符合条件的缺陷记录。" : "本站暂无缺陷记录。";
 
@@ -116,7 +143,7 @@ export default function DefectsPage() {
 
   function reset() {
     setFilters(defaults);
-    setMonthly(false);
+    setPeriod({ mode: "all" });
     setSelected("");
   }
 
@@ -235,40 +262,42 @@ export default function DefectsPage() {
               />
             </div>
           )}
-          <label className="flex h-8 items-center gap-1.5 px-1 text-[0.8125rem]">
-            <input
-              type="checkbox"
-              className="accent-primary size-4"
-              checked={monthly}
-              onChange={(event) => setMonthly(event.target.checked)}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ReportDates value={period} change={setPeriod} error={dateError} />
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={reset}>
+              <RotateCcw />
+              重置
+            </Button>
+            <StatisticsExport
+              key={exportPath}
+              path={exportPath}
+              empty={Boolean(exportPath && stats.data?.total === 0)}
             />
-            按报缺月份
-          </label>
-          {monthly && <MonthSelect />}
-          <Button variant="outline" onClick={reset}>
-            <RotateCcw />
-            重置
-          </Button>
+          </div>
         </div>
         {devices.error && <Pending {...devices} />}
         {catalog.error && <Pending error={`类别管理暂不可用，${catalog.error}`} reload={catalog.reload} />}
         {legacy.error && <Pending {...legacy} />}
       </section>
 
-      {stats.data ? (
+      {resultError && <Pending error={resultError} reload={reloadRecords} />}
+      {showResults && stats.data && (
         <Statistics
           stats={stats.data}
           categories={categories ?? []}
           devices={allDevices}
           filters={filters}
           drill={drill}
+          expanded={expanded}
+          onExpand={setExpanded}
         />
-      ) : (
-        <Pending {...stats} />
       )}
+      {showResults && !stats.data && <Pending {...stats} />}
 
-      {!records.data && <Pending {...records} />}
-      {records.data && !selected && (
+      {showResults && !records.data && <Pending {...records} />}
+      {showResults && records.data && !selected && (
         <div className="panel">
           <Empty>
             {pendingReview ? "当前筛选范围内没有待审核的缺陷。" : emptyText}
@@ -280,7 +309,7 @@ export default function DefectsPage() {
           </Empty>
         </div>
       )}
-      {records.data && selected && (
+      {showResults && records.data && selected && (
         <div className="grid items-start gap-4 @3xl:grid-cols-[minmax(17rem,33%)_minmax(0,1fr)]">
           <section className="panel overflow-hidden">
             <h2 className="panel-title border-b px-4 py-3">
@@ -341,8 +370,12 @@ export default function DefectsPage() {
           reload={catalog.reload}
           close={() => setDialog(undefined)}
           select={(category) => {
-            setMonthly(false);
-            setFilters({ ...defaults, deviceType: category.deviceType, categoryId: category.id });
+            setFilters({
+              ...filters,
+              deviceType: category.deviceType,
+              deviceId: type === category.deviceType ? filters.deviceId : "",
+              categoryId: category.id,
+            });
             setSelected("");
             setDialog(undefined);
           }}

@@ -125,10 +125,14 @@ export function Statistics({
   devices,
   filters,
   drill,
+  expanded,
+  onExpand,
 }: DrillProps & {
   stats: Stats;
   categories: Category[];
   devices: Device[];
+  expanded: boolean;
+  onExpand: (expanded: boolean) => void;
 }) {
   const common = { total: stats.total, filters, drill };
   const names = new Map(categories.map((category) => [category.id, categoryLabel(category)]));
@@ -157,7 +161,7 @@ export function Statistics({
           );
         })}
       </div>
-      <details className="group border-t">
+      <details className="group border-t" open={expanded} onToggle={(event) => onExpand(event.currentTarget.open)}>
         <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-4 py-2.5 text-[0.8125rem] @xl:px-5">
           <ChartBar className="size-4 text-(--series-primary)" />
           <span className="font-medium">缺陷统计</span>
@@ -167,7 +171,7 @@ export function Statistics({
             {stats.byRecovery && <> · 发现至记录恢复平均 {elapsedText(stats.averageRecoverySeconds)}</>}
           </span>
           <span className="ml-auto inline-flex items-center gap-1 text-xs text-(--series-primary)">
-            查看分组明细
+            {expanded ? "收起分组明细" : "查看分组明细"}
             <ChevronDown className="size-4 group-open:rotate-180" />
           </span>
         </summary>
@@ -176,7 +180,8 @@ export function Statistics({
         ) : (
           <div className="grid gap-x-6 gap-y-3 p-4 pt-1 @xl:px-5 @2xl:grid-cols-2">
             <p className="text-muted-foreground text-xs @2xl:col-span-2">
-              按东八区报缺月份和当前状态统计，退回重报不重复计数。不能据此推断设备停机时长。点击分组可叠加筛选，再次点击可取消。
+              按东八区报缺登记日和当前状态统计。点击分组可叠加筛选，再次点击可取消。CSV
+              含当前筛选的分组统计和工单明细，退回重报不重复计数。不能据此推断设备停机时长。
             </p>
             <Breakdown {...common} field="deviceType" title="按设备类型" counts={stats.byDeviceType} />
             <Breakdown {...common} field="categoryId" title="按缺陷类别" counts={stats.byCategory} names={names} />
