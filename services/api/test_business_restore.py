@@ -1,5 +1,6 @@
 """只在隔离的虚构业务副本上测试同版恢复核对。"""
 import io
+import json
 import os
 import sqlite3
 import subprocess
@@ -88,6 +89,30 @@ class BusinessRestoreTest(unittest.TestCase):
             ):
                 with self.subTest(demo=demo, table=label):
                     self.compare(source, self.backup(source, change), 1, label)
+
+    def test_inspection_history_and_form_checked_even_on_identical_copies(self):
+        for demo in (True, False):
+            with self.service(demo=demo):
+                path = test_business.TASKS
+                self.request("operator", path, {"planId": "S1-P1"})  # 合法的旧文字单
+                form = self.request("operator", path, {"planId": "S1-P1", "planVersion": 1})
+                submitted = self.request("operator", f"{path}/{form['id']}/actions", dict(
+                    action="submit", version=1, note="虚构核对",
+                    answers=test_business.answers(form["inspectionItems"], False)))
+            source = self.demo if demo else self.business
+            self.compare(source, self.backup(source), 0, "结构和内容一致")
+            for changes, reason in (({"status": "archived"}, "巡检工单流转"),
+                                    ({"version": 3}, "巡检工单流转"),
+                                    ({"history": []}, "巡检工单流转"),
+                                    ({"stationId": "S2"}, "巡检工单流转"),
+                                    ({"inspectionItems": []}, "巡检项目"),
+                                    ({"answers": []}, "巡检项目")):
+                with self.subTest(demo=demo, field=next(iter(changes))):
+                    left = self.backup(source, "UPDATE tasks SET data=? WHERE station='S1' AND id=?",
+                                       (json.dumps(dict(submitted, **changes)), form["id"]))
+                    right = left.with_name("第二份副本.sqlite")
+                    right.write_bytes(left.read_bytes())
+                    self.compare(left, right, 1, reason)
 
     def test_order_statistics_and_version_marker(self):
         with create_server(self.demo):

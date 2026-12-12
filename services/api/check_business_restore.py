@@ -7,11 +7,11 @@ from contextlib import closing
 from itertools import zip_longest
 from pathlib import Path
 
-from domain import Problem, report_snapshot
+from domain import Problem, imported_forms, report_snapshot, valid_task_history, valid_task_items
 from restore_support import Mismatch, independent, require, snapshot
 from server import initialize_business
 from changes import PROJECT_DISPATCH_ACTION, REGISTER_ATTACHMENT_ACTION
-from modules import sites
+from modules import production, sites
 from modules.assets import register_attachments
 from modules.production import photos
 
@@ -48,6 +48,17 @@ def check_register_attachments(db):
         raise Mismatch("设备台账资料无法按登记版本、附件序号和文件号核验") from None
 
 
+def _check_inspections(db):
+    # 逐站只加载一次冻结的检查项摘要，不能拿今天的模板覆盖下达时的原件。
+    for (sid,) in db.execute("SELECT DISTINCT station FROM tasks"):
+        forms = imported_forms(db, sid)
+        for key, raw in db.execute("SELECT id,data FROM tasks WHERE station=?", (sid,)):
+            task = json.loads(raw)
+            require(isinstance(task, dict) and task.get("stationId") == sid and task.get("id") == key
+                    and valid_task_history(task), "巡检工单流转记录与当前版本或状态不符")
+            require(valid_task_items(task, forms.get(key)), "巡检项目与派单快照或历次答案不符")
+
+
 def check_project_records(db):
     """两份库相同也不代表关联完备。另核月检、原件、派单快照与操作记录。"""
     try:
@@ -55,15 +66,17 @@ def check_project_records(db):
                          for sid, month, key in db.execute("SELECT stationId,month,id FROM checklists_reports")}
         require(registrations == {tuple(row) for row in db.execute(
             "SELECT projectId,month,stationId,reportId FROM checklists_project_months")}, "月检项目部登记不完整")
-        for sid, key, raw in db.execute("SELECT stationId,id,history FROM production_tasks"):
-            history = json.loads(raw)
-            require(isinstance(history, list) and history, "生产工单流转记录不完整")
-            photos.require_available(db, dict(stationId=sid, id=key, history=history))
+        _check_inspections(db)
+        for row in db.execute("SELECT stationId,id,history,version,status,startDate,endDate FROM production_tasks"):
+            task = dict(row)
+            task["history"] = json.loads(task["history"])
+            require(production.valid_task_history(task), "生产工单流转记录与当前版本、状态或调期日期不符")
+            photos.require_available(db, task)
         _check_batches(db)
     except Problem:
         raise Mismatch("生产附图或项目归属与原记录不符") from None
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
-        raise Mismatch("项目派发回执或生产记录无法解析") from None
+        raise Mismatch("项目派发回执、巡检或生产记录无法解析") from None
 
 
 def _check_batches(db):

@@ -165,6 +165,9 @@ class ServiceTest(CommandTest):
         self.assertEqual(artifacts, {p: fingerprint(p) for p in artifacts})
         self.check_twins(added, manifests[1])
         for index, (statement, reason) in enumerate((
+                ("UPDATE production_tasks SET version=3 WHERE version=2", "生产工单流转"),
+                ("UPDATE production_tasks SET status='archived' WHERE version=2", "生产工单流转"),
+                ("UPDATE production_tasks SET history='[]' WHERE version=2", "生产工单流转"),
                 ("UPDATE production_photos SET content=zeroblob(size)", "生产附图"),
                 ("DELETE FROM production_photo_refs", "生产附图"),
                 ("DELETE FROM production_project_batches", "项目派发回执"),
@@ -176,6 +179,17 @@ class ServiceTest(CommandTest):
             output = folder / "invalid.json"
             self.command("manifest", damaged, "-o", output, error=reason)
             self.assertFalse(output.exists())
+            if reason == "生产工单流转":
+                # 不能先复制异常件，把它自身当成新基准。
+                for operation, inputs in (("full", [damaged]), ("delta", [first, damaged]),
+                                          ("verify", [damaged, "-m", manifests[1], "--exact"])):
+                    args = [] if operation == "verify" else ["-o", output]
+                    self.command(operation, *inputs, *args, error=reason)
+                    self.assertFalse(output.exists())
+                twin = folder / f"twin-{index}"
+                backup(damaged, twin)
+                with self.assertRaisesRegex(recover.Mismatch, reason):
+                    recover.business.compare(damaged, twin)
         self.assertEqual(originals, {p: fingerprint(p) for p in originals})
         sizes = [p.stat().st_size for p in (full, one, two, result, manifests[2])]
         print(f"虚构{folder.name} {tables} 表 {rows} 行，全量、两段增量、恢复、末清单字节 {sizes}，"
