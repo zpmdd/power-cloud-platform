@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useRouter } from "next/navigation";
 
-import { ArrowRight, ChevronRight, Factory, Monitor } from "lucide-react";
+import { ArrowRight, ChevronRight, Factory, FlaskConical, Monitor } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import type { MonthlyReport } from "../reports/report";
 import {
-  belongsToSite,
+  capacity,
   capacityError,
   defaultFilters,
   type Filters,
@@ -29,6 +29,8 @@ import {
 } from "./profile";
 import { ProfileDialog } from "./profile-dialog";
 import { StationFilters } from "./station-filters";
+import { authorizedProfile, trialAccess, trialStation } from "./trial-station";
+import { TrialWorkbench } from "./trial-workbench";
 
 function ProfileSummary({ profile, open }: { profile: SiteProfile; open: () => void }) {
   const facts = [
@@ -152,9 +154,10 @@ function StationCard({
   filters: Filters;
   onProfile: (id: string, profile?: SiteProfile) => void;
 }) {
-  const { role, station, month, update, mayLeave } = useStation();
+  const { role, station, month, update, mayLeave, reload: reloadStations } = useStation();
   const profile = useResource<SiteProfile>(role, stationPath(site.id, "sites"));
-  const record = profile.data && belongsToSite(site, profile.data) ? profile.data : undefined;
+  const record = profile.data && authorizedProfile(site, profile.data) ? profile.data : undefined;
+  const refreshProfile = trialStation(site) ? reloadStations : profile.reload;
   // 被筛掉的站点仍提供可选项，沿用卡片本次读取的档案。
   useEffect(() => onProfile(site.id, record), [onProfile, site.id, record]);
   const { data, error, reload } = useResource<Energy>(
@@ -170,12 +173,12 @@ function StationCard({
     router.push(path);
   }
   const profileError =
-    profile.data && !record
+    profile.data !== undefined && !record
       ? `${site.name}档案与授权站点不一致，请重新读取。`
       : profile.error && `${site.name}档案加载失败，${profile.error}`;
-  const pending = <Pending error={profileError} reload={profile.reload} />;
+  const pending = <Pending error={profileError} reload={refreshProfile} />;
   if (!matches(site, record, filters)) return !record && matchesStation(site, filters) ? pending : null;
-  if (profile.data && !record) return pending;
+  if (!record && (profile.data !== undefined || trialStation(site))) return pending;
   const energy = data?.stationId === site.id && data.month === month ? data : undefined;
   const snapshot = isSnapshot(energy?.snapshot) ? energy.snapshot : undefined;
   return (
@@ -185,9 +188,9 @@ function StationCard({
           <Factory className="size-5" />
         </span>
         <div className="min-w-0">
-          <h2 className="panel-title">{site.name}</h2>
+          <h2 className="panel-title [overflow-wrap:anywhere]">{site.name}</h2>
           <p className="text-muted-foreground mt-0.5 text-xs">
-            {site.id} · 装机 {number(site.capacityMW)} MW
+            {site.id} · 装机 {capacity(site.capacityMW)} MW
           </p>
         </div>
         {selected && (
@@ -241,12 +244,13 @@ function StationCard({
           close={() => setOpen(false)}
           saved={(next) => {
             setOpen(false);
-            profile.replace(next);
+            if (next.trial) reloadStations();
+            else profile.replace(next);
             toast.success(`${site.name}档案已保存 · V${next.version}`);
           }}
           refresh={() => {
             setOpen(false);
-            profile.reload();
+            refreshProfile();
           }}
         />
       )}
@@ -255,7 +259,9 @@ function StationCard({
 }
 
 export function StationList() {
-  const { stations, role, reload, mayLeave } = useStation();
+  const { station, stations, role, reload, mayLeave } = useStation();
+  const [showTrials, setShowTrials] = useState(false);
+  const access = trialAccess(localIdentity, station.id, role);
   const [filters, setFilters] = useState(defaultFilters);
   const [profiles, setProfiles] = useState<Record<string, SiteProfile | undefined>>({});
   const onProfile = useCallback((id: string, record?: SiteProfile) => {
@@ -263,7 +269,7 @@ export function StationList() {
   }, []);
   const available = stations.flatMap((site) => {
     const profile = profiles[site.id];
-    return profile && belongsToSite(site, profile) ? [profile] : [];
+    return profile && authorizedProfile(site, profile) ? [profile] : [];
   });
   const error = capacityError(filters);
   const total = stations.reduce((sum, site) => sum + site.capacityMW, 0);
@@ -271,13 +277,19 @@ export function StationList() {
     <div className="space-y-5">
       <PageHeading
         title="站点档案"
-        detail={`${roles[role].name}${role === "operator" ? "" : "（只读）"} · 已授权 ${stations.length} 站 · 总装机 ${number(total)} MW`}
+        detail={`${roles[role].name}${role === "operator" ? "" : "（只读）"} · 已授权 ${stations.length} 站 · 总装机 ${capacity(total)} MW`}
         reload={() => {
           if (mayLeave()) reload();
         }}
       >
+        {access !== "hidden" && (
+          <Button variant="outline" aria-expanded={showTrials} onClick={() => setShowTrials(!showTrials)}>
+            <FlaskConical /> 虚构测试站{access === "edit" ? "管理" : "（只读）"}
+          </Button>
+        )}
         <MonthSelect />
       </PageHeading>
+      {showTrials && access !== "hidden" && <TrialWorkbench key={role} editable={access === "edit"} />}
       <StationFilters filters={filters} stations={stations} profiles={available} change={setFilters} error={error} />
       {!error && (
         <div className={stations.length > 1 ? "grid gap-4 @4xl:grid-cols-2" : "grid gap-4"}>
@@ -295,7 +307,8 @@ export function StationList() {
         </div>
       )}
       <p className="text-muted-foreground text-xs leading-relaxed">
-        仅展示已授权的虚构站点，暂不支持新增。档案启停不影响站点访问和月度数据。
+        仅展示已授权的虚构站点。预置站档案启停不影响站点访问和月度数据。
+        {!localIdentity && "停用的测试站仅在一站试验台可查。"}
       </p>
     </div>
   );

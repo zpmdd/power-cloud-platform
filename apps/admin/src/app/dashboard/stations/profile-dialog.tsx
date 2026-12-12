@@ -16,13 +16,14 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
-import { ApiError, jsonRequest, stationPath } from "@/lib/api";
-import { number, roles, timestamp } from "@/lib/power";
+import { ApiError, jsonRequest, localIdentity, stationPath } from "@/lib/api";
+import { roles, timestamp } from "@/lib/power";
 
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
-import { belongsToSite, type ProfileVersion, profileFacts, type SiteProfile, statusNames } from "./profile";
+import { capacity, type ProfileVersion, profileFacts, type SiteProfile, statusNames } from "./profile";
+import { profileAccess, savedProfile } from "./trial-station";
 
 function ProfileHistory({ stationId }: { stationId: string }) {
   const { role } = useStation();
@@ -59,6 +60,7 @@ function ProfileFacts({ profile }: { profile: SiteProfile }) {
     ["能源类型", profile.energyType],
     ...profileFacts(profile),
     ["项目部", profile.project],
+    ...(profile.trial && profile.projectId ? [["项目部编号", profile.projectId]] : []),
     ["业主", profile.owner],
     ["开工日期", profile.constructionDate],
     ["并网日期", profile.gridDate],
@@ -78,23 +80,31 @@ function ProfileFacts({ profile }: { profile: SiteProfile }) {
 
 export function ProfileDialog({
   profile,
+  manageTrial = false,
   close,
   saved,
   refresh,
 }: {
   profile: SiteProfile;
+  manageTrial?: boolean;
   close: () => void;
   saved: (profile: SiteProfile) => void;
   refresh: () => void;
 }) {
-  const { role } = useStation();
+  const { role, station } = useStation();
   const [history, setHistory] = useState(false);
   const [alias, setAlias] = useState(profile.ownerAlias);
   const [description, setDescription] = useState(profile.description);
-  const [status, setStatus] = useState<string>(profile.status);
+  const [selectedStatus, setStatus] = useState<string>(profile.status);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const { busy, failure, execute } = useOperation();
-  const editable = role === "operator";
+  const access = profileAccess(localIdentity, station.id, role, profile, manageTrial);
+  const editable = access !== "read";
+  const status = access === "details" ? "active" : selectedStatus;
+  const switching = manageTrial && status !== profile.status;
+  const action = status === "active" ? "恢复测试站" : "停用测试站";
+  const canReadHistory = !profile.trial || profile.status === "active";
+  const review = profile.trial ? "一站试验台" : "版本历史";
   const body = { version: profile.version, status, ownerAlias: alias.trim(), description: description.trim() };
   const changed =
     status !== profile.status || body.ownerAlias !== profile.ownerAlias || body.description !== profile.description;
@@ -102,13 +112,13 @@ export function ProfileDialog({
   const canSave = editable && valid && changed && !busy && !failure?.conflict;
   let notice: string | undefined;
   if (busy) notice = "正在保存站点档案，请稍候。";
-  else if (unconfirmed) notice = "站点档案的保存结果尚未确认，请先核对版本历史。";
+  else if (unconfirmed) notice = `站点档案的保存结果尚未确认，请先核对${review}。`;
   else if (editable && changed) notice = "站点档案有未保存的修改，请先保存或放弃修改。";
   useScopeChangeNotice(notice, { navigation: true });
   const { confirmDiscard, discardDialog } = useDiscardChanges(
     Boolean(notice),
     unconfirmed
-      ? `${profile.name}的保存结果尚未确认。请先核对版本历史，放弃后将清除输入并重新读取档案。`
+      ? `${profile.name}的保存结果尚未确认。放弃后将清除输入并重新读取，请在${review}核对。`
       : `继续操作会清除${profile.name}尚未保存的档案修改。`,
   );
 
@@ -117,10 +127,16 @@ export function ProfileDialog({
   }
 
   async function save(signal: AbortSignal) {
-    const next = await jsonRequest<SiteProfile>(role, stationPath(profile.stationId, "sites"), signal, {
+    const path = manageTrial
+      ? stationPath("S1", `sites/trials/${encodeURIComponent(profile.stationId)}`)
+      : stationPath(profile.stationId, "sites");
+    const next = await jsonRequest<SiteProfile>(role, path, signal, {
       method: "PUT",
       body,
     }).catch((error: unknown) => {
+      if (profile.trial && error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+        throw new ApiError(`${error.message}。请重新加载站点清单。`, 409);
+      }
       if (
         signal.aborted ||
         (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408)
@@ -129,16 +145,9 @@ export function ProfileDialog({
       return undefined;
     });
     // 卡片可以是工作台当前站以外的授权站。回执必须与打开的档案和本次提交一致。
-    if (
-      !next ||
-      !belongsToSite({ ...profile, id: profile.stationId }, next) ||
-      next.version !== body.version + 1 ||
-      next.ownerAlias !== body.ownerAlias ||
-      next.description !== body.description ||
-      next.status !== body.status
-    ) {
+    if (!next || !savedProfile(profile, body, next)) {
       setUnconfirmed(true);
-      throw new ApiError("未能确认本站档案的保存结果，请先查看版本历史并重新加载，避免重复提交。", 409);
+      throw new ApiError(`未能确认本站档案的保存结果，请在${review}核对后再操作，避免重复提交。`, 409);
     }
     return next;
   }
@@ -152,12 +161,12 @@ export function ProfileDialog({
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
         <DialogHeader className="pr-6">
-          <DialogTitle className="leading-snug">
+          <DialogTitle className="leading-snug [overflow-wrap:anywhere]">
             {profile.name} · {history ? "版本历史" : "档案详情"}
           </DialogTitle>
           <DialogDescription>
-            虚构样例 · {profile.stationId} · 装机 {number(profile.capacityMW)} MW · 设备 {profile.deviceCount} 台
-            {!history && ` · V${profile.version}`}
+            {manageTrial ? "一站试验台" : "虚构样例"} · {profile.stationId} · 装机 {capacity(profile.capacityMW)} MW ·
+            设备 {profile.deviceCount} 台{!history && ` · V${profile.version}`}
             {!editable && " · 只读"}
           </DialogDescription>
         </DialogHeader>
@@ -189,21 +198,28 @@ export function ProfileDialog({
                       onChange={(event) => setAlias(event.target.value)}
                     />
                   </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="site-status">演示档案状态</Label>
-                    <Select value={status} onValueChange={setStatus} disabled={busy}>
-                      <SelectTrigger id="site-status" className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent position="popper">
-                        {Object.entries(statusNames).map(([value, name]) => (
-                          <SelectItem key={value} value={value}>
-                            {name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  {access === "details" ? (
+                    <div className="space-y-2 text-sm">
+                      <p className="font-medium">测试站状态</p>
+                      <p>已启用</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <Label htmlFor="site-status">{manageTrial ? "测试站状态" : "演示档案状态"}</Label>
+                      <Select value={status} onValueChange={setStatus} disabled={busy}>
+                        <SelectTrigger id="site-status" className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent position="popper">
+                          {Object.entries(statusNames).map(([value, name]) => (
+                            <SelectItem key={value} value={value}>
+                              {name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
                 </div>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -229,7 +245,7 @@ export function ProfileDialog({
                 <Failure failure={failure} onRefresh={requestClose} />
                 {failure?.conflict && (
                   <p className="text-muted-foreground text-xs">
-                    可在版本历史中核对最新内容。重新加载会关闭详情并清除本次未保存的修改。
+                    请在{review}核对最新内容。重新加载会关闭详情并清除本次未保存的修改。
                   </p>
                 )}
               </form>
@@ -248,27 +264,38 @@ export function ProfileDialog({
               </dl>
             )}
             <p className="text-muted-foreground text-xs leading-relaxed">
-              {editable && "请仅填写虚构资料。"}档案启停不改变站点授权、设备状态或生产业务。
+              {editable && "请仅填写虚构资料。"}
+              {!profile.trial && "档案启停不改变站点授权、设备状态或生产业务。"}
+              {profile.trial && !manageTrial && "测试站仅可在一站试验台停用或恢复。"}
+              {manageTrial && "停用后，所有演示角色均无法选择和访问该站。恢复后可继续查看原记录。"}
             </p>
           </div>
         )}
         <DialogFooter>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={busy}
-            className="sm:mr-auto"
-            onClick={() => setHistory(!history)}
-          >
-            {history ? <ArrowLeft /> : <History />}
-            {history ? "返回档案" : "版本历史"}
-          </Button>
+          {canReadHistory && (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              className="sm:mr-auto"
+              onClick={() => setHistory(!history)}
+            >
+              {history ? <ArrowLeft /> : <History />}
+              {history ? "返回档案" : "版本历史"}
+            </Button>
+          )}
           <Button type="button" variant="outline" disabled={busy} onClick={requestClose}>
             关闭
           </Button>
           {editable && !history && (
-            <Button type="submit" form="site-profile" disabled={!canSave}>
-              {busy ? "正在保存…" : "保存档案"}
+            <Button
+              type="submit"
+              form="site-profile"
+              disabled={!canSave}
+              variant={switching && status === "inactive" ? "destructive" : "default"}
+            >
+              {busy && "正在保存…"}
+              {!busy && (switching ? action : "保存档案")}
             </Button>
           )}
         </DialogFooter>

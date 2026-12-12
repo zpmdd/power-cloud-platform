@@ -13,6 +13,8 @@ export type ProfileVersion = {
 };
 
 export type SiteProfile = ProfileVersion & {
+  trial?: boolean;
+  projectId?: string;
   name: string;
   capacityMW: number;
   deviceCount: number;
@@ -25,6 +27,8 @@ export type SiteProfile = ProfileVersion & {
   gridDate: string;
   operationDate: string;
 };
+
+export const capacity = (mw: number) => mw.toLocaleString("zh-CN", { maximumFractionDigits: 3 });
 
 export const profileFields = [
   { key: "voltageLevel", label: "电压等级" },
