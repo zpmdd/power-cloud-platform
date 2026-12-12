@@ -156,9 +156,16 @@ export function TaskList({
             value={filters.project}
             change={(project) => change({ project })}
           />
-          <Filter label="方案" options={plans} value={filters.planId} change={(planId) => change({ planId })} />
+          <Filter
+            label="方案"
+            quoteNames
+            options={plans}
+            value={filters.planId}
+            change={(planId) => change({ planId })}
+          />
           <Filter
             label="类别"
+            quoteNames
             options={Object.fromEntries([...data.plans, ...data.tasks].map((row) => [row.category, row.category]))}
             value={filters.category}
             change={(category) => change({ category })}

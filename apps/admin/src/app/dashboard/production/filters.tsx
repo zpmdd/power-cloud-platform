@@ -71,26 +71,42 @@ export function Filter({
   change,
   options,
   disabled,
+  quoteNames = false,
 }: {
   label: string;
   value: string;
   change: (value: string) => void;
   options: Record<string, string> | [string, string][];
   disabled?: boolean;
+  quoteNames?: boolean;
 }) {
+  const all = `全部${label}`;
+  const entries = Array.isArray(options) ? options : Object.entries(options);
+  const counts = new Map<string, number>();
+  if (quoteNames) {
+    for (const [, name] of entries) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const items = entries.map(([key, name]) => ({
+    key,
+    name,
+    title: quoteNames ? `「${name}」${counts.get(name) === 1 ? "" : ` · ${key}`}` : name,
+  }));
+  const selected = value ? items.find((item) => item.key === value)?.title : all;
   return (
     <Select
       disabled={disabled}
       value={value ? `=${value}` : "all"}
       onValueChange={(next) => change(next === "all" ? "" : next.slice(1))}
     >
-      <SelectTrigger aria-label={label} className="max-w-full min-w-0">
+      <SelectTrigger aria-label={label} title={selected} className="max-w-full min-w-0">
         <SelectValue />
       </SelectTrigger>
       <SelectContent position="popper" className="max-w-[min(26rem,90vw)]">
-        <SelectItem value="all">全部{label}</SelectItem>
-        {(Array.isArray(options) ? options : Object.entries(options)).map(([key, title]) => (
-          <SelectItem key={key} value={`=${key}`} className="[overflow-wrap:anywhere]">
+        <SelectItem value="all" title={all}>
+          {all}
+        </SelectItem>
+        {items.map(({ key, name, title }) => (
+          <SelectItem key={key} value={`=${key}`} title={title} textValue={name} className="[overflow-wrap:anywhere]">
             {title}
           </SelectItem>
         ))}

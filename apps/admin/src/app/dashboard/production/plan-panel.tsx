@@ -97,6 +97,7 @@ export function PlanPanel({
             />
             <Filter
               label="类别"
+              quoteNames
               value={category}
               change={setCategory}
               options={Object.fromEntries(plans.map((row) => [row.category, row.category]))}
