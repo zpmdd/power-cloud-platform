@@ -1,8 +1,10 @@
 """电力云平台 · 站内缺陷与消缺审核。类别、时限和初始记录均为虚构样例。"""
 
+import json
 import re
 from collections import Counter
 from datetime import date, datetime
+from hashlib import sha256
 from uuid import uuid4
 
 from domain import SCOPES, STATIONS, Problem, check, devices, note, now, verify_version
@@ -275,10 +277,12 @@ def _date_range(filters, start, end, column, name):
     return clauses
 
 
-def _matching(db, sid, query):
-    fields = ("deviceId", "deviceType", "categoryId", "status", "level")
-    filters = _filters(query, set(fields) | {"keyword", "month", "startDate", "endDate",
-                                            "discoveredFrom", "discoveredTo", "shutdown", "elapsed", "recovery"})
+_EXACT_FIELDS = ("deviceId", "deviceType", "categoryId", "status", "level")
+_RECORD_FILTERS = set(_EXACT_FIELDS) | {"keyword", "month", "startDate", "endDate",
+                                       "discoveredFrom", "discoveredTo", "shutdown", "elapsed", "recovery"}
+
+
+def _matching(db, sid, filters):
     if "status" in filters:
         check(filters["status"] in STATUSES, 400, "缺陷状态无效")
     if "level" in filters:
@@ -293,15 +297,16 @@ def _matching(db, sid, query):
         clauses.extend(_date_range(filters, "startDate", "endDate", "d.reportedAt", "报缺"))
     # 只取首次报缺事件的发现时间，缺失时不命中任一边界。
     clauses.extend(_date_range(filters, "discoveredFrom", "discoveredTo", "discovery.observedAt", "发现"))
-    elapsed = filters.pop("elapsed", None)
-    recovery = filters.pop("recovery", None)
+    params = dict(filters, stationId=sid)
+    elapsed = params.pop("elapsed", None)
+    recovery = params.pop("recovery", None)
     for group in (elapsed, recovery):
         check(group is None or group in ELAPSED_GROUPS or group == "known", 400, "耗时区间无效")
     if "shutdown" in filters:
         check(filters["shutdown"] in ("true", "false"), 400, "停机状态无效")
-        filters["shutdown"] = filters["shutdown"] == "true"
+        params["shutdown"] = filters["shutdown"] == "true"
         clauses.append("d.shutdown=:shutdown")
-    for key in fields:
+    for key in _EXACT_FIELDS:
         if key in filters:
             clauses.append(f"d.{key}=:{key}")
     if "keyword" in filters:
@@ -309,7 +314,7 @@ def _matching(db, sid, query):
             f"instr(lower({field}),lower(:keyword))>0"
             for field in ("deviceName", "description", "categoryName", "location")) + ")")
     sql = _RECORDS + " WHERE " + " AND ".join(clauses) + " ORDER BY d.rowid DESC"
-    for row in db.execute(sql, dict(filters, stationId=sid)):
+    for row in db.execute(sql, params):
         item = _item(row)
         if (_matches_time(item["elapsedSeconds"], elapsed)
                 and _matches_time(item["recoverySeconds"], recovery)):
@@ -350,6 +355,41 @@ def _stats(sid, records):
                 averageRecoverySeconds=_average(recovery_seconds, total - by_recovery["unknown"]))
 
 
+def _read_records(db, sid, tail, query):
+    export = tail == ["stats", "export"]
+    expected = None
+    if export and "snapshot" in query:
+        query = dict(query)
+        values = query.pop("snapshot")
+        check(len(values) == 1 and isinstance(values[0], str) and re.fullmatch(r"[0-9a-f]{64}", values[0]),
+              400, "统计快照格式无效，请刷新后重新导出")
+        expected = values[0]
+
+    filters = _filters(query, _RECORD_FILTERS)
+    if not tail:
+        return list(_matching(db, sid, filters))
+    if tail == ["stats"]:
+        return _stats(sid, _matching(db, sid, filters))
+
+    # 主服务已有读事务。直接调用时也让明细和分类共用一次读取，不提交调用方的事务。
+    db.execute("SAVEPOINT defects_report")
+    try:
+        items = list(_matching(db, sid, filters))
+        stats = _stats(sid, items)
+        catalog = categories.current(db, sid)
+    finally:
+        db.execute("RELEASE defects_report")
+    if not export or expected is not None:
+        report = dict(stationId=sid, items=items, stats=stats, categories=catalog)
+        # 同样数量和状态的工单仍可能换版。绑定完整结果与规范化查询，空集也区分站点和条件。
+        content = json.dumps([filters, report], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        report["snapshot"] = sha256(content.encode("utf-8")).hexdigest()
+        if not export:
+            return report
+        check(expected == report["snapshot"], 409, "缺陷统计或筛选条件已变更，请刷新后重新导出")
+    return stats_csv(stats, items, catalog)
+
+
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
     if tail[:1] == ["categories"]:
@@ -363,13 +403,8 @@ def handle(db, method, sid, tail, query, role, body):
             return categories.save(db, sid, tail[1] if method == "PUT" else None, role, body)
         raise Problem(404, "分类资源不存在")
     if method == "GET":
-        if not tail:
-            return list(_matching(db, sid, query))
-        if tail == ["stats"]:
-            return _stats(sid, _matching(db, sid, query))
-        if tail == ["stats", "export"]:
-            rows = list(_matching(db, sid, query))
-            return stats_csv(_stats(sid, rows), rows, categories.current(db, sid))
+        if tail in ([], ["stats"], ["stats", "report"], ["stats", "export"]):
+            return _read_records(db, sid, tail, query)
         if len(tail) == 1:
             return _detail(db, sid, tail[0])
         if len(tail) == 2 and tail[1] == "history":
