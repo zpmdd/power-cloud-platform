@@ -2,12 +2,13 @@
 
 import re
 from collections import Counter
-from datetime import datetime
+from datetime import date, datetime
 from uuid import uuid4
 
 from domain import SCOPES, STATIONS, Problem, check, devices, note, now, verify_version
 
 from . import categories
+from .exports import stats_csv
 
 
 CATEGORIES = (
@@ -262,14 +263,38 @@ def _categories(db, sid, query, manage):
             for c in choices if c["enabled"]]
 
 
+def _report_period(filters):
+    if "month" in filters:
+        check("startDate" not in filters and "endDate" not in filters,
+              400, "报缺月份与报缺日期范围不能同时使用")
+        check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", filters["month"]), 400, "报缺月份无效")
+        return ["substr(d.reportedAt,1,7)=:month"]
+
+    clauses = []
+    for key, op, label in (("startDate", ">=", "开始"), ("endDate", "<=", "结束")):
+        if key not in filters:
+            continue
+        try:
+            valid = date.fromisoformat(filters[key]).isoformat() == filters[key]
+        except ValueError:
+            valid = False
+        check(valid, 400, f"报缺{label}日期无效，请使用 YYYY-MM-DD")
+        # SQLite 先把带偏移的时间转换为 UTC，再取东八区自然日。
+        clauses.append(f"date(d.reportedAt, '+8 hours'){op}:{key}")
+    if "startDate" in filters and "endDate" in filters:
+        check(filters["startDate"] <= filters["endDate"], 400, "报缺开始日期不能晚于结束日期")
+    return clauses
+
+
 def _matching(db, sid, query):
     fields = ("deviceId", "deviceType", "categoryId", "status", "level")
-    filters = _filters(query, set(fields) | {"keyword", "month", "shutdown", "elapsed", "recovery"})
+    filters = _filters(query, set(fields) | {"keyword", "month", "startDate", "endDate",
+                                            "shutdown", "elapsed", "recovery"})
     if "status" in filters:
         check(filters["status"] in STATUSES, 400, "缺陷状态无效")
     if "level" in filters:
         check(filters["level"] in LEVELS, 400, "缺陷等级无效")
-    clauses = ["d.stationId=:stationId"]
+    clauses = ["d.stationId=:stationId", *_report_period(filters)]
     elapsed = filters.pop("elapsed", None)
     recovery = filters.pop("recovery", None)
     for group in (elapsed, recovery):
@@ -281,9 +306,6 @@ def _matching(db, sid, query):
     for key in fields:
         if key in filters:
             clauses.append(f"d.{key}=:{key}")
-    if "month" in filters:
-        check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", filters["month"]))
-        clauses.append("substr(reportedAt,1,7)=:month")
     if "keyword" in filters:
         clauses.append("(" + " OR ".join(
             f"instr(lower({field}),lower(:keyword))>0"
@@ -347,6 +369,9 @@ def handle(db, method, sid, tail, query, role, body):
             return list(_matching(db, sid, query))
         if tail == ["stats"]:
             return _stats(sid, _matching(db, sid, query))
+        if tail == ["stats", "export"]:
+            rows = list(_matching(db, sid, query))
+            return stats_csv(_stats(sid, rows), rows, categories.current(db, sid))
         if len(tail) == 1:
             return _detail(db, sid, tail[0])
         if len(tail) == 2 and tail[1] == "history":

@@ -17,10 +17,25 @@
 | GET | `/{id}` | 单条缺陷，含 `history` |
 | GET | `/{id}/history` | 时间线数组，按版本升序 |
 | GET | `/stats` | 当前筛选范围内的条数和分组统计 |
+| GET | `/stats/export` | 同一筛选范围的统计和明细 CSV |
 | POST | 根路径 | 运行员报缺，返回含时间线的详情 |
 | POST | `/{id}/actions` | 记录开始处理、进展、提交结果、退回或归档，返回含时间线的最新详情 |
 
-列表和统计共用可选参数 `deviceId`、`deviceType`、`categoryId`、`level`、`status`、`month`、`keyword`、`shutdown`、`elapsed`、`recovery`，多个条件同时满足才匹配。未选的参数请省略，空值和同名重复参数返回 400。月份用东八区报缺登记时间的 `YYYY-MM`，省略时查询所有月份。关键词按字面查找设备名称、缺陷描述、工单保存的类别名称或位置。待审列表用 `?status=submitted`。
+列表、统计和导出共用可选参数 `deviceId`、`deviceType`、`categoryId`、`level`、`status`、`keyword`、`shutdown`、`elapsed`、`recovery` 及下表的时间条件，多个条件同时满足才匹配。未选的参数请省略，空值和同名重复参数返回 400。关键词按字面查找设备名称、缺陷描述、工单保存的类别名称或位置。待审列表用 `?status=submitted`。
+
+### 按报缺登记日期查询
+
+日期取工单的 `reportedAt`，按东八区自然日计算。发现、恢复和归档时间均不影响入选日期。
+
+| 查询条件 | 范围 |
+| --- | --- |
+| 不传时间参数 | 所有登记日期 |
+| `month=2026-11` | 指定报缺月，格式 `YYYY-MM` |
+| `startDate=2026-11-30` | 从指定报缺日开始，含当天 |
+| `endDate=2026-12-01` | 截止到指定报缺日，含当天 |
+| `startDate=2026-11-30&endDate=2026-12-01` | 含首尾两天，支持同日、跨月、跨年 |
+
+起止日均用 `YYYY-MM-DD`。无效日期、开始日晚于结束日或任一日期与 `month` 同传均返回 400。例如，虚构工单于 11 月 30 日发现，12 月 1 日登记，12 月 2 日归档。按 12 月 1 日查缺陷可以命中。知识共享管理另按发现日期筛选，按 11 月 30 日可查到这张归档单。
 
 ### 维护站内分类
 
@@ -158,14 +173,20 @@
 
 `recoverySeconds` 只计算明确记录的发现至恢复历时。当前待审或已归档的工单若两端时间齐全，则每单按最新提交计一次，含零秒。其余计入 `unknown`。`averageRecoverySeconds` 仅对已知值取平均并四舍五入至秒，无样本为 `null`。用 `?status=archived&recovery=known` 查看归档样本。记录的历时不能用于推断设备是否停机或停机多久。
 
+### 导出统计与工单明细
+
+将列表或统计的查询串原样附加到 `GET /api/stations/{sid}/defects/stats/export`。例如，`/api/stations/S1/defects/stats/export?startDate=2026-11-30&endDate=2026-12-01&status=archived` 导出两天内登记且当前已归档的虚构工单。沿用本站查询权限。成功返回 `{sid}-defects-stats.csv`，类型为 `text/csv; charset=utf-8`，带 UTF-8 BOM。空集只返回表头。
+
+文件按首列“行类型”区分内容。合计行展示缺陷数、未归档数和两种平均时长。七类分组与上表的统计字段逐一对应，每类的缺陷数之和等于合计，分组值对应下钻参数。类别按编号合并，分组显示当前名称，明细保留报缺时的原名称。每张工单占一条明细，顺序与列表一致。未知时间和时长留空，实际零秒保留，未计算消缺合格率。带逗号、引号或换行的文本按 CSV 规则转义，公式样式的单元格在原文前加单引号。
+
 错误响应为 `{"error":"说明"}`。无效字段或类型返回 400，角色或站点越权返回 403，当前站点无对应对象返回 404。重复提交旧版本或对已归档缺陷操作返回 409，请重新读取详情。失败的操作不追加时间线。
 
 ## 独立测试
 
-使用 Python 3.9 标准库，在仓库根目录运行以下命令。独立测试通过内存库和临时库验证跨站隔离、分类版本、停用后的历史工单、统计下钻、时间边界、回滚、重启与并发修改，无需启动 HTTP 服务。
+使用 Python 3.9 标准库，在仓库根目录运行以下命令。独立测试通过内存库和临时库验证跨站隔离、分类版本、停用后的历史工单、统计下钻、时间边界、回滚、重启与并发修改。下载测试自行启动临时回环服务，在演示角色和独立登录两种模式下核对文件及授权范围。
 
 ```sh
-PYTHONPATH=services/api:. python3 -m unittest discover -s modules/defects -v
+PYTHONPATH=services/api:. python3 -m unittest discover -s modules/defects -v -b
 ```
 
 HTTP 服务通过 `modules.REGISTRY` 注册 `defects` 后调用 `initialize(db)`，再将站内请求交给 `handle(db, method, sid, tail, query, role, body)`。连接使用 `sqlite3.Row`，站点鉴权和写事务由服务统一处理。初始化按需创建分类快照表 `defects_category_versions` 和按站点、工单及动作版本关联的时间记录表 `defects_event_times`。既有工单表和时间线表结构保持不变，未填时间不回填。内置 `CATEGORIES` 仍供虚构样例初始化使用。
