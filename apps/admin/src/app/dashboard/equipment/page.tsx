@@ -16,6 +16,7 @@ import { timestamp } from "@/lib/power";
 import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { EventExport } from "./event-export";
 import { RecordImports } from "./imports";
 import { RecordDialog } from "./record-dialog";
 import {
@@ -31,7 +32,8 @@ import {
 } from "./records";
 import { CheckDue, EventStatus } from "./status";
 
-const blank = { project: "", category: "", status: "", q: "", foundFrom: "", foundTo: "" };
+const blankDiscovery = { foundFrom: "", foundTo: "", allMonths: false };
+const blank = { project: "", category: "", status: "", q: "", ...blankDiscovery };
 type Filters = typeof blank;
 
 function Filter({
@@ -194,10 +196,13 @@ export default function EquipmentPage() {
   const current = filters[kind];
   const params = new URLSearchParams();
   const byDiscovery = events && Boolean(current.foundFrom || current.foundTo);
+  const allMonths = byDiscovery && current.allMonths;
+  const eventScope = allMonths ? "按发现日期查询，不限发生月" : "按发生月查询";
+  const emptyEvents = allMonths ? "所选发现日期内没有符合条件的事件" : "所选发生月内没有符合条件的事件";
   const invalidRange =
     events && current.foundFrom !== "" && current.foundTo !== "" && current.foundFrom > current.foundTo;
   if (events) {
-    params.set("month", month);
+    if (!allMonths) params.set("month", month);
     if (current.foundFrom) params.set("foundFrom", current.foundFrom);
     if (current.foundTo) params.set("foundTo", current.foundTo);
   }
@@ -209,12 +214,27 @@ export default function EquipmentPage() {
     role,
     invalidRange ? null : stationPath(station.id, `equipment/${kind}${params.size ? `?${params}` : ""}`),
   );
-  const data = list.data;
+  const mismatch =
+    list.data &&
+    (list.data.stationId !== station.id ||
+      list.data.items.some((item) => {
+        if (item.stationId !== station.id) return true;
+        if (!events) return false;
+        if (!("description" in item) || (!allMonths && item.occurredAt.slice(0, 7) !== month)) return true;
+        if (!byDiscovery) return false;
+        const day = item.foundAt?.slice(0, 10);
+        return !day || day < current.foundFrom || (!!current.foundTo && day > current.foundTo);
+      }));
+  const data = mismatch ? undefined : list.data;
   const projects = Object.fromEntries((data?.projects ?? []).map((name) => [name, name]));
   const readOnly = role === "manager" || (!events && role === "reviewer");
 
   function filter(patch: Partial<Filters>) {
-    setFilters((prev) => ({ ...prev, [kind]: { ...prev[kind], ...patch } }));
+    setFilters((prev) => {
+      const next = { ...prev[kind], ...patch };
+      if (!next.foundFrom && !next.foundTo) next.allMonths = false;
+      return { ...prev, [kind]: next };
+    });
   }
 
   function refreshDetail(id?: string) {
@@ -249,7 +269,7 @@ export default function EquipmentPage() {
         reload={list.reload}
         detail={
           <>
-            {station.name} · {events ? "按发生月查询" : "全站台账"}
+            {station.name} · {events ? eventScope : "全站台账"}
             {readOnly && " · 只读"}
           </>
         }
@@ -354,18 +374,36 @@ export default function EquipmentPage() {
                   onChange={(e) => filter({ foundTo: e.target.value })}
                 />
               </label>
+              <label className="has-disabled:text-muted-foreground flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  disabled={!byDiscovery}
+                  checked={allMonths}
+                  onChange={(e) => filter({ allMonths: e.target.checked })}
+                />
+                发现日期不限发生月
+              </label>
+              {byDiscovery && (
+                <Button size="sm" variant="ghost" onClick={() => filter(blankDiscovery)}>
+                  清除发现日期
+                </Button>
+              )}
               {invalidRange ? (
                 <p role="alert" className="text-destructive text-xs">
                   发现起始日期不能晚于结束日期。
                 </p>
               ) : (
                 <p className="text-muted-foreground text-xs">
-                  含首尾，可只填一端。指定发现日期后，在所选发生月内查询，排除发现时间未知的事件。
+                  {!byDiscovery && "填写任一日期后，可勾选跨月查询。"}
+                  {byDiscovery && (allMonths ? "切换月份不影响当前结果。" : "在所选发生月内查询。")}
+                  发现日期含首尾，筛选时排除发现时间未知的事件。
                 </p>
               )}
             </div>
           )}
-          {!invalidRange && !data && <Pending {...list} />}
+          {!invalidRange && !data && (
+            <Pending reload={list.reload} error={mismatch ? "记录与当前站点或日期不符，请重新读取。" : list.error} />
+          )}
           {data && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 @xl:px-5">
@@ -380,17 +418,13 @@ export default function EquipmentPage() {
                     ? "时间均为东八区，周月报按发生日统计"
                     : `截至 ${data.asOf} · 演示中未来 ${data.warningDays} 天到期的记录标为临期`}
                 </span>
+                {events && <EventExport rows={data.items} />}
               </div>
               {data.items.length ? (
                 <Records kind={kind} data={data} open={(id) => setDialog({ id, revision: 0 })} />
               ) : (
                 <Empty>
-                  {events ? "所选发生月内没有符合条件的事件" : "没有符合条件的工器具"}
-                  {byDiscovery && (
-                    <Button size="sm" variant="outline" onClick={() => filter({ foundFrom: "", foundTo: "" })}>
-                      清除发现日期
-                    </Button>
-                  )}
+                  {events ? emptyEvents : "没有符合条件的工器具"}
                   {events && !byDiscovery && month !== "2026-11" && (
                     <Button
                       size="sm"
