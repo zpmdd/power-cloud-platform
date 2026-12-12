@@ -65,6 +65,8 @@ class LearningActivityTest(unittest.TestCase):
                 edited = self.save(path, revision, "training", "修订培训记录", "PUT")
                 detail = api.send(path, role=api.reader)
                 materials = detail.pop("attachments")
+                self.assertIs(detail.pop("photoUploads"), True)
+                self.assertEqual(detail.pop("photos"), [])
                 self.assertEqual(detail, edited)
                 self.assertEqual(detail["assessment"], revision["assessment"])
                 self.assertEqual({item["mime"] for item in materials}, {"image/svg+xml", "application/pdf"})

@@ -54,6 +54,8 @@ class TrainingRecordsTest(unittest.TestCase):
     def check_materials(self, saved, stage):
         detail = self.get(RECORDS + "/" + saved["id"], role="reviewer")
         image, pdf = detail.pop("attachments")
+        self.assertIs(detail.pop("photoUploads"), True)
+        self.assertEqual(detail.pop("photos"), [])
         self.assertEqual(detail, saved)
         self.assertEqual((image["mime"], pdf["mime"]), ("image/svg+xml", "application/pdf"))
         for attachment, suffix in ((image, "svg"), (pdf, "pdf")):

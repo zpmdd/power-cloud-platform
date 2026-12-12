@@ -73,6 +73,14 @@ CSV 响应的 `Content-Digest` 携带本次文件原始字节的 SHA-256 摘要�
 
 图片引用保留 `id`、`name`、`mime`、`size` 四项。摘要仅供核对本次下载，不能据此判断历史图片与业务编号的长期对应关系。旧服务可能省略摘要，错误响应不携带文件摘要。
 
+## 培训记录原图
+
+在本站路径下读取 `GET /training/records/{recordId}`。原有示意图和多页 PDF 在 `attachments` 中按当前记录生成。支持上传的服务另返回 `photoUploads: true` 和按版本、轮内顺序排列的 `photos`。旧版没有这两个字段，不能据此判断数据库里是否存有图片。
+
+运行员向 `POST /training/records/{recordId}/photos` 提交当前 `version` 及 `photos` 数组。每次 1 至 3 张，每项含 `name`、`dataUrl`，限 PNG、JPEG，单张不超过 512 KiB。只允许虚构样例，原文件可能包含拍摄信息。图片、记录版本和站内操作同时写入，任一失败则整批取消。原签到和评估不变，重读列表后再下载新版 CSV。若提交后连接中断，先查对应记录中的图片和版本，不要直接重发。
+
+通过 `GET /training/records/{recordId}/photos/{photoId}` 按站点、记录和图片编号下载。读取方可将响应原始字节与详情中的 `size`、`sha256` 对照。文件传输沿用上文的 `Content-Digest`。同名图片分别保留，后续修订记录也不替换旧图片。见[培训记录与证件](../../modules/training/README.md)。
+
 ## 按版本派发巡检
 
 直派和批量导入的逐项工单均在派发事务内保存 `inspectionSnapshot`，并在 `task_item_snapshots` 按站点和完整工单号独立留存同一摘要。摘要覆盖站点、方案编号、方案版本和有序的全部检查项。批派单还核对同站同号的首次导入回执。启动只增建新表，不补写旧单。重试导入仍返回首次回执。
