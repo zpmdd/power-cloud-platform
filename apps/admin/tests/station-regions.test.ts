@@ -1,5 +1,6 @@
-import { groupStations, regionLabels } from "../src/app/dashboard/assets/station-regions";
+import { groupStations } from "../src/app/dashboard/assets/station-regions";
 import type { Station } from "../src/lib/power";
+import { regionLabels, stationOptions } from "../src/lib/station-options";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -75,4 +76,37 @@ test("空白折叠或兼容字符使名称易混时显示完整编号", () => {
     { id: "S-03-A", name: "虚构 B站" },
   ];
   assert.deepEqual(stations.map(regionLabels(stations)), ["虚构 Ａ站 · S-01-A", "虚构  A站 · S-02-A", "虚构 B站"]);
+});
+
+test("非当前站缺名或回执类型异常时保留可用站，标号并禁用异常项", () => {
+  const a = site("A", "P", "X");
+  for (const badName of [undefined, null, "", "  ", 9, {}, ["虚构站"], "虚构\u200b站"]) {
+    const b = { ...site("B", "P", "Y"), name: badName } as Station;
+    const { sites, selectable, label } = stationOptions([a, b]);
+    assert.equal(groupStations([a, b]).kind, "conflict");
+    assert.equal(selectable("A"), true);
+    assert.equal(selectable("B"), false);
+    assert.equal(selectable("C"), false);
+    assert.deepEqual(sites.map(label), ["虚构电站", "站名待核 · B"]);
+    assert.equal(label(b), "站名待核 · B");
+  }
+});
+
+test("工作台与台账按完整编号区分同名同容量，重复站号不得覆盖首项", () => {
+  const a = site("A", "P", "X");
+  const b = site("B", "P", "Y");
+  const { sites, label, selectable } = stationOptions([a, b, structuredClone(a), { ...b, id: "" }]);
+  assert.deepEqual(sites.map(label), ["虚构电站 · A", "虚构电站 · B"]);
+  assert.equal(selectable("A"), true);
+  assert.equal(selectable("B"), true);
+  assert.equal(selectable(""), false);
+  for (const changed of [
+    { ...a, name: "虚构另站" },
+    { ...a, capacityMW: 11 },
+  ]) {
+    const options = stationOptions([a, b, changed]);
+    assert.deepEqual(options.sites, [a, b]);
+    assert.equal(options.selectable("A"), false);
+    assert.equal(options.selectable("B"), true);
+  }
 });

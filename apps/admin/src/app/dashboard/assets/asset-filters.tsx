@@ -5,13 +5,13 @@ import { ChevronRight, Factory, Folder, Layers, LayoutGrid, RotateCcw, Search } 
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../_components/scope";
 import { type Area, type AssetType, emptyFilters, type Filters, flattenAreas, type ModelClass } from "./assets";
 import { classLabels } from "./class-catalog";
 import { ClassPicker } from "./class-picker";
 import { StationDirectory } from "./station-directory";
-import { regionLabels } from "./station-regions";
 
 type AreaProps = { root: Area; selected: string; choose: (id: string) => void };
 
@@ -67,8 +67,7 @@ function Branch({ root, selected, choose, top = false }: AreaProps & { top?: boo
 
 function AssetStationPicker({ blocked }: { blocked?: string }) {
   const { station, stations, update } = useStation();
-  const sites = [...new Map(stations.map((site) => [site.id, site])).values()];
-  const name = regionLabels(sites);
+  const { sites, label: name, selectable } = stationOptions(stations);
   const noticeId = useId();
   return (
     <div className="min-w-0 flex-1 basis-40 space-y-1.5">
@@ -76,7 +75,7 @@ function AssetStationPicker({ blocked }: { blocked?: string }) {
         value={station.id}
         disabled={Boolean(blocked) || sites.length < 2}
         onValueChange={(id) => {
-          if (blocked || id === station.id || !sites.some((site) => site.id === id)) return;
+          if (blocked || id === station.id || !selectable(id)) return;
           update({ stationId: id });
         }}
       >
@@ -94,7 +93,13 @@ function AssetStationPicker({ blocked }: { blocked?: string }) {
         <SelectContent position="popper" collisionPadding={8} className="max-w-[min(26rem,90vw)]">
           <div className="text-muted-foreground px-2 py-1.5 text-xs">工作台授权站点 · {sites.length}</div>
           {sites.map((site) => (
-            <SelectItem key={site.id} value={site.id} title={name(site)} className="[overflow-wrap:anywhere]">
+            <SelectItem
+              key={site.id}
+              value={site.id}
+              disabled={!selectable(site.id)}
+              title={name(site)}
+              className="[overflow-wrap:anywhere]"
+            >
               {name(site)}
             </SelectItem>
           ))}

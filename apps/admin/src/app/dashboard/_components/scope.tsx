@@ -18,6 +18,7 @@ import { useSidebar } from "@/components/ui/sidebar";
 import { useResource } from "@/hooks/use-resource";
 import { type Account, checkExpiry, identityState, localIdentity } from "@/lib/api";
 import { type Role, roles, type Station } from "@/lib/power";
+import { validNode } from "@/lib/station-options";
 
 import { useBeforeUnload } from "./discard-changes";
 import { Login } from "./login";
@@ -271,6 +272,7 @@ export function StationContent({ children }: { children: ReactNode }) {
   if (!station) {
     return <Pending error={error} reload={reload} />;
   }
+  if (!validNode(station)) return <Pending error="当前站点编号或名称不完整，请重试或切换站点。" reload={reload} />;
   return (
     <div key={role + station.id} className="@container min-w-0">
       {children}

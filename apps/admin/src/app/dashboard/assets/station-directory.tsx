@@ -2,8 +2,10 @@ import { type ReactNode, useId, useState } from "react";
 
 import { Check, ChevronRight, MapPinned } from "lucide-react";
 
+import { regionLabels } from "@/lib/station-options";
+
 import { useStation } from "../_components/scope";
-import { groupStations, regionLabels } from "./station-regions";
+import { groupStations } from "./station-regions";
 
 function RegionBranch({
   label,
