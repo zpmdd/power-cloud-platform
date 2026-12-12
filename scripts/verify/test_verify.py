@@ -1,0 +1,106 @@
+"""离线检查验证流程，不安装依赖、不启动服务或构建。"""
+import io
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from unittest.mock import patch
+
+import verify
+
+
+class VerifyTest(unittest.TestCase):
+    def cli(self, *args, failures=None, node="v22.12.0", licenses=True):
+        self.started = []
+        output = io.StringIO()
+
+        def snapshot(work, options, env):
+            self.work = work
+            source = work / "source"
+            if licenses:
+                script = source / "apps/admin/scripts/check-licenses.mjs"
+                script.parent.mkdir(parents=True)
+                script.touch()
+            return source, "a" * 40
+
+        def run(label, command, cwd, env, verbose, **kwargs):
+            self.started.append(label)
+            if failures and label in failures:
+                raise failures[label]
+
+        with ExitStack() as stack:
+            stack.enter_context(redirect_stdout(output))
+            stack.enter_context(redirect_stderr(output))
+            stack.enter_context(patch.object(sys, "argv", ["verify.py", *args]))
+            stack.enter_context(patch.object(verify.signal, "signal"))
+            stack.enter_context(patch.object(verify, "snapshot", snapshot))
+            stack.enter_context(patch.object(verify, "run", run))
+            stack.enter_context(patch.object(verify.subprocess, "check_output", return_value=node))
+            stack.enter_context(patch.dict(os.environ, npm_config_cache=tempfile.gettempdir()))
+            code = verify.main()
+        self.assertFalse(self.work.exists())
+        self.output = output.getvalue()
+        return code
+
+    def test_default_stops_on_first_failure(self):
+        self.assertEqual(self.cli(failures={"services/api": RuntimeError("测试失败")}), 1)
+        self.assertEqual(self.started, ["services/api"])
+        self.assertIn("测试失败", self.output)
+        self.assertNotIn("验证汇总", self.output)
+
+    def test_multiple_failures_do_not_block_other_suites_or_frontends(self):
+        failures = {"services/api": RuntimeError("接口失败"), "modules": OSError("模块失败")}
+        self.assertEqual(self.cli("--keep-going", failures=failures), 1)
+        self.assertEqual(self.started[:4], list(verify.SUITES))
+        self.assertIn("admin 依赖声明与构建字体", self.started)
+        self.assertIn("screen 生产构建", self.started)
+        self.assertIn("失败 2 项\n  - services/api\n  - modules", self.output)
+        self.assertIn("跳过 0 项", self.output)
+        self.assertNotIn("所选验证全部通过", self.output)
+
+    def test_failed_install_skips_only_its_app(self):
+        failures = {"admin 安装锁定依赖": RuntimeError("缺包")}
+        self.assertEqual(self.cli("--frontend-only", "--keep-going", failures=failures), 1)
+        self.assertEqual([s for s in self.started if s.startswith("admin")], list(failures))
+        self.assertIn("pad 生产构建", self.started)
+        self.assertIn("screen API 联调", self.started)
+        self.assertIn("跳过 6 项", self.output)
+        self.assertIn("admin 生产构建（admin 安装锁定依赖未通过）", self.output)
+
+    def test_independent_checks_continue_but_media_needs_build(self):
+        failures = {"admin Biome": OSError(), "admin 生产构建": RuntimeError(),
+                    "pad 自动化测试": RuntimeError()}
+        self.assertEqual(self.cli("--frontend-only", "--keep-going", failures=failures), 1)
+        self.assertIn("admin TypeScript", self.started)
+        self.assertIn("admin 自动化测试", self.started)
+        self.assertNotIn("admin 依赖声明与构建字体", self.started)
+        self.assertIn("pad 生产构建", self.started)
+        self.assertIn("screen 生产构建", self.started)
+        self.assertIn("失败 3 项", self.output)
+        self.assertIn("跳过 1 项", self.output)
+
+    def test_invalid_node_skips_all_frontend_commands(self):
+        self.assertEqual(self.cli("--keep-going", node="v22.0.0"), 1)
+        self.assertEqual(self.started, list(verify.SUITES))
+        self.assertIn("失败 1 项\n  - 前端运行环境", self.output)
+        self.assertIn("跳过 14 项", self.output)
+
+    def test_success_only_reports_selected_steps(self):
+        self.assertEqual(self.cli("--server-only", "--keep-going"), 0)
+        self.assertEqual(self.started, list(verify.SUITES))
+        self.assertIn("通过 4 项", self.output)
+        self.assertIn("失败 0 项", self.output)
+        self.assertIn("跳过 0 项", self.output)
+        self.assertEqual(self.cli("--frontend-only", "--keep-going", licenses=False), 0)
+        self.assertNotIn("依赖声明与构建字体", self.output)
+        self.assertIn("跳过 0 项", self.output)
+
+    def test_interrupt_is_not_a_step_failure(self):
+        self.assertEqual(self.cli("--keep-going", failures={"services/api": KeyboardInterrupt()}), 130)
+        self.assertEqual(self.started, ["services/api"])
+        self.assertIn("验证已中断", self.output)
+
+
+if __name__ == "__main__":
+    unittest.main()

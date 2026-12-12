@@ -23,7 +23,8 @@ def options():
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument("--backend-only", "--server-only", action="store_true", help="仅 Python 测试")
     choice.add_argument("--frontend-only", action="store_true", help="仅三端检查、测试和生产构建")
-    parser.add_argument("--offline", action="store_true", help="npm 仅使用本机缓存，缺包即退出")
+    parser.add_argument("--offline", action="store_true", help="npm 仅使用本机缓存，缺包时安装失败")
+    parser.add_argument("--keep-going", action="store_true", help="失败后继续独立步骤，最后汇总通过、失败和跳过项")
     parser.add_argument("-v", "--verbose", action="store_true", help="也打印成功步骤的全部输出")
     return parser.parse_args()
 
@@ -112,14 +113,48 @@ def run(label, command, cwd, env, verbose, *, unittest=False):
     print(f"  通过{details} · {time.monotonic() - started:.1f} 秒", flush=True)
 
 
-def backend(source, env, args):
+class Checks:
+    def __init__(self, args):
+        self.args = args
+        self.passed = []
+        self.failed = []
+        self.skipped = []
+
+    def step(self, label, action, *, requires=None):
+        if requires and requires not in self.passed:
+            self.skipped.append(f"{label}（{requires}未通过）")
+            return
+        try:
+            result = action()
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            if not self.args.keep_going:
+                raise
+            self.failed.append(label)
+            print(f"验证失败 · {exc}", file=sys.stderr, flush=True)
+            return
+        self.passed.append(label)
+        return result
+
+    def command(self, label, command, cwd, env, *, requires=None, unittest=False):
+        self.step(label, lambda: run(label, command, cwd, env, self.args.verbose, unittest=unittest),
+                  requires=requires)
+
+    def report(self):
+        print("\n验证汇总（按步骤）")
+        for status, items in (("通过", self.passed), ("失败", self.failed), ("跳过", self.skipped)):
+            print(f"{status} {len(items)} 项")
+            for item in items:
+                print(f"  - {item}")
+
+
+def backend(source, env, checks):
     test_env = dict(env, PYTHONPATH=os.pathsep.join(("services/api", ".")))
     for suite in SUITES:
-        run(suite, [sys.executable, "-B", "-m", "unittest", "discover", "-s", suite, "-v"],
-            source, test_env, args.verbose, unittest=True)
+        checks.command(suite, [sys.executable, "-B", "-m", "unittest", "discover", "-s", suite, "-v"],
+                       source, test_env, unittest=True)
 
 
-def frontend(source, env, args):
+def install_environment(source, env):
     version = subprocess.check_output(["node", "--version"], cwd=source, env=env, text=True).strip()
     match = re.match(r"v(\d+)\.(\d+)\.", version)
     if not match or tuple(map(int, match.groups())) < (22, 12):
@@ -128,25 +163,34 @@ def frontend(source, env, args):
                  or Path.home() / ".npm").expanduser().resolve()
     if cache == ROOT or ROOT in cache.parents:
         raise RuntimeError("请将 npm_config_cache 指向仓库外的缓存目录")
-    if args.offline:
+    return dict(env, npm_config_cache=str(cache), npm_config_logs_dir=env["TMPDIR"])
+
+
+def frontend(source, env, checks):
+    if checks.args.offline:
         env = dict(env, npm_config_offline="true")
-    install_env = dict(env, npm_config_cache=str(cache), npm_config_logs_dir=env["TMPDIR"])
-    install = ["npm", "ci", "--offline" if args.offline else "--prefer-offline", "--no-audit", "--no-fund"]
+    setup = "前端运行环境"
+    install_env = checks.step(setup, lambda: install_environment(source, env))
+    install = ["npm", "ci", "--offline" if checks.args.offline else "--prefer-offline", "--no-audit", "--no-fund"]
     for app in APPS:
         cwd = source / "apps" / app
-        run(f"{app} 安装锁定依赖", install, cwd, install_env, args.verbose)
+        dependencies = f"{app} 安装锁定依赖"
+        checks.command(dependencies, install, cwd, install_env, requires=setup)
+
+        def check(name, command, *, requires=dependencies):
+            checks.command(f"{app} {name}", command, cwd, env, requires=requires)
+
         if app == "admin":
-            run("admin Biome", ["node_modules/.bin/biome", "check", "src", "tests"], cwd, env, args.verbose)
-            run("admin TypeScript", ["node_modules/.bin/tsc", "--noEmit", "--incremental", "false"],
-                cwd, env, args.verbose)
-            run("admin API 联调", ["npm", "run", "test:api"], cwd, env, args.verbose)
-        run(f"{app} 自动化测试", ["npm", "test"], cwd, env, args.verbose)
+            check("Biome", ["node_modules/.bin/biome", "check", "src", "tests"])
+            check("TypeScript", ["node_modules/.bin/tsc", "--noEmit", "--incremental", "false"])
+            check("API 联调", ["npm", "run", "test:api"])
+        check("自动化测试", ["npm", "test"])
         if app == "screen":
-            run("screen API 联调", [sys.executable, "-B", str(HERE / "screen.py")], cwd, env, args.verbose)
-        run(f"{app} 生产构建", ["npm", "run", "build"], cwd, env, args.verbose)
+            check("API 联调", [sys.executable, "-B", str(HERE / "screen.py")])
+        check("生产构建", ["npm", "run", "build"])
         if app == "admin" and (cwd / "scripts/check-licenses.mjs").is_file():
-            run("admin 依赖声明与构建字体", ["node", "scripts/check-licenses.mjs", "--media"],
-                cwd, env, args.verbose)
+            check("依赖声明与构建字体", ["node", "scripts/check-licenses.mjs", "--media"],
+                  requires="admin 生产构建")
 
 
 def interrupted(signum, frame):
@@ -166,10 +210,15 @@ def main():
             work = Path(folder)
             env = environment(work)
             source, sha = snapshot(work, args, env)
+            checks = Checks(args)
             if not args.frontend_only:
-                backend(source, env, args)
+                backend(source, env, checks)
             if not args.backend_only:
-                frontend(source, env, args)
+                frontend(source, env, checks)
+        if args.keep_going:
+            checks.report()
+        if checks.failed or checks.skipped:
+            return 1
         print(f"所选验证全部通过 · {sha}")
         return 0
     except KeyboardInterrupt:
