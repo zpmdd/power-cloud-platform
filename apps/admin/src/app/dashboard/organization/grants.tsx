@@ -277,12 +277,13 @@ function ImpactList({ data, result }: { data: Directory; result: Preview }) {
 
 function ImpactRow({ row, data }: { row: Impact; data: Directory }) {
   const { before, after } = row;
+  const person = data.users.find((user) => user.id === row.userId);
   return (
     <details className="group px-4 py-3">
       <summary className="cursor-pointer text-[0.8125rem]">
         <span className="ml-1 inline-flex w-[calc(100%-1.5rem)] flex-wrap items-center justify-between gap-2 align-middle">
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <strong>{names(data.users, [row.userId])}</strong>
+            <strong>{person?.name ?? "—"}</strong>
             <span className="text-muted-foreground text-xs">{row.userId}</span>
             <span
               className={row.change === "unchanged" ? "text-muted-foreground" : "font-medium text-(--series-primary)"}
