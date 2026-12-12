@@ -83,6 +83,40 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(self.call(project=name)["attendees"], 6)
         self.assertEqual(self.call(projectExact="虚构A部")["records"], [])
 
+    def test_training_date_range_and_independent_text_conditions(self):
+        fields = dict(RECORD, title="虚构同名培训", owner="虚构讲师", project="虚构甲部")
+        for day in ("2024-02-28", "2024-03-02"):
+            self.call("records", "POST", dict(fields, date=day, attendees=9))
+        first = self.call("records", "POST", dict(fields, date="2024-02-29", content="虚构A卷", attendees=2))
+        last = self.call("records", "POST", dict(fields, date="2024-03-01", content="虚构B卷", attendees=3))
+        period = dict(dateFrom=first["date"], dateTo=last["date"])
+        result = self.call("records", **period)
+        self.assertEqual((result["month"], result["dateFrom"], result["dateTo"]),
+                         (None, first["date"], last["date"]))
+        self.assertEqual((result["records"], result["attendees"]), ([last, first], 5))
+        self.assertEqual(self.call(**period), result)
+        self.assertEqual(self.call(**period, title="同名", content="a卷", keyword="讲师")["records"], [first])
+        self.assertEqual(self.call(**period, title="B卷")["records"], [])
+        self.assertEqual(self.call(**period, content="同名")["records"], [])
+        self.assertEqual(self.call(**period, keyword="B卷")["records"], [last])
+        self.assertEqual(self.call(month="2024-02", title="同名", content="卷")["records"], [first])
+        self.assertEqual(self.call(dateFrom=last["date"], dateTo=last["date"])["records"], [last])
+        self.assertEqual(self.call(dateTo=first["date"], content="卷")["records"], [first])
+        self.assertEqual(self.call(dateFrom=last["date"], title="同名", content="卷")["records"], [last])
+        self.assertEqual(self.call(**period, role="manager", sid="S2")["projects"], [])
+
+    def test_training_period_validation_and_year_boundary(self):
+        period = dict(dateFrom="2026-12-26", dateTo="2027-01-01")
+        january = self.call("records", "POST", dict(RECORD, date=period["dateTo"], attendees=4))
+        rows = self.call(**period)["records"]
+        self.assertEqual([r["id"] for r in rows], [january["id"], "S1-T1226"])
+        for bad in (dict(month="2026-12", **period), dict(dateFrom="2027-02-29"),
+                    dict(dateTo="2026-11-31"), dict(dateFrom=""), dict(dateTo=["2026-12-26"] * 2),
+                    dict(dateFrom="2024-03-01", dateTo="2024-02-29"), dict(title=" "),
+                    dict(content="字" * 101), dict(content=["甲", "乙"])):
+            with self.subTest(bad=bad):
+                self.rejects(400, "records", **bad)
+
     def test_initialize_respects_caller_transaction(self):
         self.db.rollback()
         self.db.execute("BEGIN")

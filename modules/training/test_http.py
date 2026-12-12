@@ -1,4 +1,5 @@
 """在独立临时库和系统分配的回环端口上复验 HTTP 事务边界。"""
+import base64
 import csv
 import io
 import json
@@ -131,7 +132,7 @@ class TrainingProjectHTTPTests(unittest.TestCase):
     login = test_accounts_http.AccountServerTest.login
     request = test_accounts_http.AccountServerTest.request
 
-    def check_filters(self, local):
+    def connect(self, local):
         with patch.object(server, "Handler", QuietHandler):
             self.start(local=local)
         auth = {role: dict(token=self.login(role, sid)) if local else dict(headers={"X-Demo-Role": role})
@@ -143,6 +144,10 @@ class TrainingProjectHTTPTests(unittest.TestCase):
                 self.assertTrue(result["error"].strip())
             return result
 
+        return call
+
+    def check_filters(self, local):
+        call = self.connect(local)
         base = "stations/S1/training/records"
         project = "虚构甲部"
         exact = base + "?" + urlencode(dict(month="2024-02", projectExact=project))
@@ -187,6 +192,65 @@ class TrainingProjectHTTPTests(unittest.TestCase):
 
     def test_project_filters_with_local_accounts(self):
         self.check_filters(local=True)
+
+    def check_period(self, local):
+        call = self.connect(local)
+        base = "stations/S1/training/records"
+        certificates = "stations/S1/training/certificates"
+        call(certificates + "/S1-C1/void", "operator", method="POST",
+             body=dict(version=1, confirm=True, reason="虚构复核样例"))
+        evidence = [certificates + path for path in ("?asOf=2024-02-29", "/voided", "/S1-C1/history")]
+        before = [call(path) for path in evidence]
+        self.assertEqual((before[0]["summary"]["people"], len(before[1]), before[2][0]["action"]), (4, 1, "void"))
+
+        fields = dict(project="虚构甲部", title="虚构月度培训", owner="虚构讲师")
+        feb = dict(fields, date="2024-02-29", content="闰日交流", attendees=3)
+        mar = dict(fields, date="2024-03-01", content="月初交流", attendees=5)
+        first = call(base, "operator", method="POST", body=feb)
+        second = call(base, "operator", method="POST", body=mar)
+        call(base, "operator", method="POST", body=dict(mar, project="虚构甲部二组", attendees=7))
+        scope = dict(dateFrom=feb["date"], dateTo=mar["date"], projectExact=fields["project"], title="月度")
+        path = base + "?" + urlencode(scope)
+        result = call(path)
+        self.assertEqual((result["records"], result["attendees"]), ([second, first], 8))
+        self.assertEqual(call(path, "operator"), result)
+        self.assertEqual(call(path + "&" + urlencode(dict(content="月初", keyword="讲师")))["records"], [second])
+        self.assertEqual(call(path + "&" + urlencode(dict(content="月度")))["records"], [])
+        self.assertEqual(call(base + "?" + urlencode(dict(month="2024-02", keyword="闰日")))["records"], [first])
+        call(base + "?dateFrom=2024-03-01&dateTo=2024-02-29", status=400)
+        call(path + "&month=2024-02", status=400)
+        other = path.replace("/S1/", "/S2/")
+        call(other, "operator", 403)
+        self.assertEqual(call(other, "manager")["records"], [])
+        if local:
+            call(path, "manager", 403)
+        else:
+            self.assertEqual(call(path, "manager"), result)
+
+        pdfs = []
+        for record in result["records"]:
+            detail = call(base + "/" + record["id"])
+            pdf = detail["attachments"][1]
+            self.assertIn(record["id"], pdf["name"])
+            text = dict(pair for page in pdf["pages"] for pair in page["fields"])
+            self.assertIn(record["date"], text["培训日期"])
+            self.assertEqual(text["培训内容"], record["content"])
+            pdfs.append(base64.b64decode(pdf["base64"], validate=True))
+            self.assertTrue(pdfs[-1].startswith(b"%PDF-"))
+        self.assertNotEqual(*pdfs)
+        edit = dict(mar, version=1, attendees=6)
+        detail_path = base + "/" + second["id"]
+        call(detail_path, status=403, method="PUT", body=edit)
+        call(detail_path, "operator", method="PUT", body=edit)
+        call(detail_path, "operator", 409, method="PUT", body=edit)
+        self.assertEqual(call(path)["attendees"], 9)
+        self.assertEqual([call(key) for key in evidence], before)
+
+    def test_training_period_with_demo_roles(self):
+        self.check_period(local=False)
+
+    def test_training_period_with_local_accounts(self):
+        self.check_period(local=True)
 
 
 if __name__ == "__main__":

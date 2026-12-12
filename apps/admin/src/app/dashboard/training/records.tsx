@@ -30,23 +30,37 @@ type Lesson = Entry & {
   status: keyof typeof stages;
 };
 type LessonDetail = Lesson & { attachments: [Attachment, Attachment] };
-type MonthlyReport = { records: Lesson[]; attendees: number; projects?: string[] };
+type TrainingReport = { records: Lesson[]; attendees: number; projects?: string[] };
 const projectModes = { projectExact: "项目部全称", project: "项目部关键词" };
 type ProjectMode = keyof typeof projectModes;
+const emptyFilters = { project: "", keyword: "", dateFrom: "", dateTo: "", title: "", content: "" };
+type Filters = typeof emptyFilters;
+const searchLabels = { title: "培训项目名称", content: "培训内容" };
 
-function useMonthlyReport(mode: ProjectMode, project: string, keyword: string) {
+function useTrainingReport(mode: ProjectMode, filters: Filters, invalidRange: boolean) {
   const { station, role, month } = useStation();
   const path = stationPath(station.id, "training/records");
-  const query = new URLSearchParams({ month });
+  const project = filters.project.trim();
+  const range = Boolean(filters.dateFrom || filters.dateTo);
+  const query = new URLSearchParams(range ? {} : { month });
+  for (const key of ["dateFrom", "dateTo", "title", "content", "keyword"] as const) {
+    const value = filters[key].trim();
+    if (value) query.set(key, value);
+  }
   if (project) query.set(mode, project);
-  if (keyword) query.set("keyword", keyword);
-  const report = useResource<MonthlyReport>(role, `${path}?${query}`);
+  const report = useResource<TrainingReport>(role, invalidRange ? null : `${path}?${query}`);
 
-  // 旧服务明确拒绝新条件时，先查包含该名称的记录，再按全称重新核算明细和人次。
-  const legacy = query.has("projectExact") && report.error === "不支持该筛选条件";
-  const fallbackQuery = new URLSearchParams({ month, project });
-  if (keyword) fallbackQuery.set("keyword", keyword);
-  const fallback = useResource<MonthlyReport>(role, legacy ? `${path}?${fallbackQuery}` : null);
+  // 只为旧版按月全称查询使用候选列表。日期范围和分列条件不能在降级时丢失。
+  const unsupported = report.error === "不支持该筛选条件";
+  const advanced = range || query.has("title") || query.has("content");
+  const legacy = unsupported && !advanced && query.has("projectExact");
+  const fallbackQuery = new URLSearchParams(query);
+  fallbackQuery.delete("projectExact");
+  fallbackQuery.set("project", project);
+  const fallback = useResource<TrainingReport>(role, legacy ? `${path}?${fallbackQuery}` : null);
+  if (unsupported && advanced) {
+    return { ...report, error: "当前服务不支持日期范围或分列查询，请重置筛选后按月和综合关键词查找。" };
+  }
   if (!legacy) return report;
   if (!fallback.data) return fallback;
   const records = fallback.data.records.filter((item) => item.project === project);
@@ -60,18 +74,23 @@ export function Records() {
   const { role, month } = useStation();
   const editable = role === "operator";
   const [mode, setMode] = useState<ProjectMode>("projectExact");
-  const [project, setProject] = useState("");
-  const [keyword, setKeyword] = useState("");
+  const [filters, setFilters] = useState(emptyFilters);
   const [editor, setEditor] = useState<{ entry?: Lesson }>();
   const [detailId, setDetailId] = useState("");
-  const report = useMonthlyReport(mode, project.trim(), keyword.trim());
+  const { project, keyword, dateFrom, dateTo } = filters;
+  const range = Boolean(dateFrom || dateTo);
+  const invalidRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
+  const report = useTrainingReport(mode, filters, invalidRange);
   const data = report.data;
   const exact = mode === "projectExact";
   const projects = data?.projects ?? [...new Set(data?.records.map((row) => row.project))];
+  const filtered = Object.values(filters).some((value) => value.trim());
+  function change(key: keyof Filters, value: string) {
+    setFilters((current) => ({ ...current, [key]: value }));
+  }
   function reset() {
     setMode("projectExact");
-    setProject("");
-    setKeyword("");
+    setFilters(emptyFilters);
   }
   function refresh() {
     setDetailId("");
@@ -81,13 +100,23 @@ export function Records() {
 
   const [year, sequence] = month.split("-").map(Number);
   const lastDay = new Date(Date.UTC(year, sequence, 0)).getUTCDate();
+  let period = monthLabel(month);
+  if (dateFrom && dateTo) period = `${dateFrom} 至 ${dateTo}`;
+  else if (dateFrom) period = `自 ${dateFrom} 起`;
+  else if (dateTo) period = `截至 ${dateTo}`;
 
   return (
     <>
       <Heading reload={refresh}>
-        <MonthSelect />
+        {range ? (
+          <Button variant="outline" onClick={() => setFilters({ ...filters, dateFrom: "", dateTo: "" })}>
+            返回{monthLabel(month)}
+          </Button>
+        ) : (
+          <MonthSelect />
+        )}
         {editable && (
-          <Button onClick={() => setEditor({})}>
+          <Button disabled={invalidRange} onClick={() => setEditor({})}>
             <Plus />
             新增培训
           </Button>
@@ -96,13 +125,52 @@ export function Records() {
       <TabsContent value="records" className="panel min-w-0 overflow-hidden">
         <div className="space-y-3 p-4">
           <div className="flex flex-wrap items-baseline gap-2" aria-live="polite">
-            <h2 className="panel-title">{monthLabel(month)}培训记录</h2>
+            <h2 className="panel-title">{period} 培训记录</h2>
             {data && (
               <span className="text-muted-foreground text-xs tabular-nums">
                 {data.records.length} 条记录 · 已签到 {data.records.filter((row) => row.attendees > 0).length} 场 · 签到{" "}
                 {data.attendees} 人次
               </span>
             )}
+          </div>
+          <div className="grid grid-cols-2 gap-3 @2xl:grid-cols-4">
+            <div className="grid min-w-0 gap-2">
+              <Label htmlFor="training-date-from">培训日期起</Label>
+              <Input
+                type="date"
+                id="training-date-from"
+                min="1000-01-01"
+                max={dateTo || "9999-12-31"}
+                value={dateFrom}
+                aria-invalid={invalidRange}
+                onChange={(event) => change("dateFrom", event.target.value)}
+              />
+            </div>
+            <div className="grid min-w-0 gap-2">
+              <Label htmlFor="training-date-to">培训日期止</Label>
+              <Input
+                type="date"
+                id="training-date-to"
+                min={dateFrom || "1000-01-01"}
+                max="9999-12-31"
+                value={dateTo}
+                aria-invalid={invalidRange}
+                onChange={(event) => change("dateTo", event.target.value)}
+              />
+            </div>
+            {(Object.keys(searchLabels) as (keyof typeof searchLabels)[]).map((key) => (
+              <div key={key} className="grid min-w-0 gap-2">
+                <Label htmlFor={`training-filter-${key}`}>{searchLabels[key]}</Label>
+                <Input
+                  id={`training-filter-${key}`}
+                  type="search"
+                  placeholder={`输入${searchLabels[key]}关键词`}
+                  value={filters[key]}
+                  maxLength={100}
+                  onChange={(event) => change(key, event.target.value)}
+                />
+              </div>
+            ))}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <fieldset className="bg-muted flex gap-1 rounded-lg p-1">
@@ -129,7 +197,7 @@ export function Records() {
               value={project}
               className="min-w-0 flex-1 basis-48"
               maxLength={60}
-              onChange={(e) => setProject(e.target.value)}
+              onChange={(e) => change("project", e.target.value)}
             />
             <datalist id="training-project-options">
               {projects.map((name) => (
@@ -138,29 +206,33 @@ export function Records() {
             </datalist>
             <Input
               type="search"
-              aria-label="搜索培训项目、内容或负责人"
-              placeholder="培训项目、内容或负责人"
+              aria-label="综合关键词，搜索培训项目、内容或负责人"
+              placeholder="综合关键词（项目、内容或负责人）"
               className="min-w-0 flex-1 basis-52"
               value={keyword}
               maxLength={100}
-              onChange={(e) => setKeyword(e.target.value)}
+              onChange={(e) => change("keyword", e.target.value)}
             />
-            <Button variant="outline" disabled={exact && !project && !keyword} onClick={reset}>
+            <Button variant="outline" disabled={exact && !filtered} onClick={reset}>
               重置筛选
             </Button>
           </div>
           <p id="training-project-help" className="text-muted-foreground text-xs leading-relaxed">
-            {exact ? "按项目部全称精确匹配，留空查看全部项目部。" : "项目部名称包含该关键词的记录都会计入合计。"}
-            可同时搜索培训项目、内容或负责人。
+            日期都留空时按月查询。填写任一日期即可跨月查询，含起止日。
+            {exact ? "项目部全称精确匹配。" : "项目部名称包含该关键词的记录都会计入合计。"}
+            多个条件须同时满足。
           </p>
         </div>
-        {!data && <Pending {...report} />}
-        {data && !data.records.length && (
-          <Empty>{project.trim() || keyword.trim() ? "未找到匹配的培训记录" : "该站本月暂无培训记录"}</Empty>
+        {invalidRange && (
+          <p role="alert" className="text-destructive px-4 pb-4 text-sm">
+            培训起始日期不能晚于结束日期，请调整日期范围。
+          </p>
         )}
+        {!invalidRange && !data && <Pending {...report} />}
+        {data && !data.records.length && <Empty>{filtered ? "未找到匹配的培训记录" : "该站本月暂无培训记录"}</Empty>}
         {data && data.records.length > 0 && (
           <div className="overflow-x-auto">
-            <table className="data-table" aria-label="月度培训记录">
+            <table className="data-table" aria-label={range ? "日期范围内的培训记录" : "月度培训记录"}>
               <thead>
                 <tr>
                   <th>培训日期</th>
@@ -225,7 +297,8 @@ export function Records() {
           close={() => setEditor(undefined)}
           refresh={refresh}
           saved={() => {
-            reset();
+            setFilters({ ...emptyFilters, dateFrom, dateTo });
+            setMode("projectExact");
             refresh();
           }}
         >
@@ -233,9 +306,9 @@ export function Records() {
             label="培训日期"
             type="date"
             name="date"
-            defaultValue={editor.entry?.date ?? `${month}-01`}
-            min={`${month}-01`}
-            max={`${month}-${lastDay}`}
+            defaultValue={editor.entry?.date ?? (dateFrom || dateTo || `${month}-01`)}
+            min={range ? dateFrom || "1000-01-01" : `${month}-01`}
+            max={range ? dateTo || "9999-12-31" : `${month}-${lastDay}`}
           />
           <Field label="项目部" name="project" defaultValue={editor.entry?.project} />
           <div className="sm:col-span-2">

@@ -1,4 +1,5 @@
 """电力云平台 · 分站安全培训与持证台账。所有样例均为虚构。"""
+import calendar
 import csv
 import hashlib
 import io
@@ -16,7 +17,7 @@ RECORD = ("date", "project", "title", "owner", "content", "attendees", "assessme
 CERTIFICATE = ("personId", "person", "department", "project", "category", "number", "reviewDate")
 FIELDS = {"records": RECORD, "certificates": CERTIFICATE}
 STATUS = {"valid": "有效", "due": "即将到期", "expired": "已过期"}
-RECORD_QUERY = {"month", "project", "projectExact", "keyword"}
+RECORD_QUERY = {"month", "dateFrom", "dateTo", "project", "projectExact", "title", "content", "keyword"}
 CERT_QUERY = {"asOf", "person", "personId", "department", "project", "category", "status",
               "reviewFrom", "reviewTo", "urgent", "snapshot"}
 GROUPS = {"category": ("category",), "department": ("department",),
@@ -229,18 +230,31 @@ def _save(db, sid, kind, ident, body, role):
     return saved
 
 
+def _record_period(params):
+    if "dateFrom" in params or "dateTo" in params:
+        check("month" not in params, 400, "请选择月份或培训日期范围")
+        start = _day(params.get("dateFrom", "1000-01-01"))
+        end = _day(params.get("dateTo", "9999-12-31"))
+        check(start <= end, 400, "培训起始日期不能晚于结束日期")
+        return start, end, dict(month=None, dateFrom=params.get("dateFrom"), dateTo=params.get("dateTo"))
+    month = params.get("month", "2026-11")
+    start = _day(month + "-01")
+    last = calendar.monthrange(int(month[:4]), int(month[5:]))[1]
+    return start, f"{month}-{last}", dict(month=month)
+
+
 def _records(db, sid, query):
     params = _params(query, RECORD_QUERY)
-    month = params.get("month", "2026-11")
-    _day(month + "-01")
+    start, end, period = _record_period(params)
     exact = params.get("projectExact")
     check(exact is None or "project" not in params, 400, "项目部全称和项目部关键词只能选择一种")
     check(exact is None or len(exact) <= 60, 400, "项目部全称不能超过 60 字")
     keyword = params.get("keyword", "").casefold()
     project = params.get("project", "").casefold()
-    rows = db.execute("SELECT * FROM training_records WHERE stationId=? AND date LIKE ? ORDER BY date DESC,id",
-                      (sid, month + "-%"))
-    # 候选来自本站当月，切换筛选条件时仍可改选其他项目部。
+    fields = {k: params[k].casefold() for k in ("title", "content") if k in params}
+    rows = db.execute("SELECT * FROM training_records WHERE stationId=? AND date BETWEEN ? AND ? "
+                      "ORDER BY date DESC,id", (sid, start, end))
+    # 候选来自本站所选期间，切换筛选条件时仍可改选其他项目部。
     projects, items = set(), []
     for row in rows:
         projects.add(row["project"])
@@ -248,10 +262,12 @@ def _records(db, sid, query):
             continue
         if project and project not in row["project"].casefold():
             continue
+        if any(value not in row[key].casefold() for key, value in fields.items()):
+            continue
         if keyword and not any(keyword in row[key].casefold() for key in ("title", "owner", "content")):
             continue
         items.append(_describe("records", row, None))
-    return dict(stationId=sid, month=month, projects=sorted(projects), records=items,
+    return dict(stationId=sid, **period, projects=sorted(projects), records=items,
                 attendees=sum(item["attendees"] for item in items))
 
 
