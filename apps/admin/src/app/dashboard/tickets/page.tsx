@@ -2,34 +2,34 @@
 
 import { useState } from "react";
 
-import { FileText, Search } from "lucide-react";
+import { FileText, History } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 
-import { MonthSelect, PageHeading } from "../_components/controls";
+import { FileButton, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { ArchiveFilters, archiveQuery, initialFilters, statuses, types } from "./archive-filters";
 import { AttachmentPreview, type TicketAttachment } from "./attachment-preview";
 
-const types = { work: "工作票", operation: "操作票" };
 type Ticket = {
   id: string;
   stationId: string;
   type: keyof typeof types;
   title: string;
   archivedOn: string;
+  status?: keyof typeof statuses;
 };
 type Detail = Ticket & { stationName: string; attachment: TicketAttachment };
 
-function TicketDialog({ ticket, close }: { ticket: Ticket; close: () => void }) {
+function TicketDialog({ id, close }: { id: string; close: () => void }) {
   const { station, role } = useStation();
-  const path = stationPath(station.id, `tickets/${encodeURIComponent(ticket.id)}`);
+  const path = stationPath(station.id, `tickets/${encodeURIComponent(id)}`);
   const detail = useResource<Detail>(role, path);
-
+  const ticket = detail.data;
   return (
     <Dialog
       open
@@ -37,138 +37,130 @@ function TicketDialog({ ticket, close }: { ticket: Ticket; close: () => void }) 
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[92dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl">
+      <DialogContent className="max-h-[94dvh] grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto p-3 sm:max-w-3xl sm:p-4">
         <DialogHeader className="pr-6">
-          <DialogTitle className="leading-snug">
-            {types[ticket.type]} · {ticket.title}
+          <DialogTitle className="leading-snug wrap-anywhere">
+            {ticket ? `${types[ticket.type]} · ${ticket.title}` : "档案详情"}
           </DialogTitle>
-          <DialogDescription className="tabular-nums">
-            {ticket.id} · {detail.data?.stationName ?? station.name} · {ticket.archivedOn} 归档
+          <DialogDescription className="wrap-anywhere tabular-nums">
+            {id} · {ticket?.stationName ?? station.name}
+            {ticket && ` · ${ticket.archivedOn} 归档 · ${statuses[ticket.status ?? "archived"]}`}
           </DialogDescription>
+          {ticket?.status === "voided" && (
+            <p className="text-muted-foreground text-xs">该虚构档案已标记作废，保留原附件以供回查。</p>
+          )}
         </DialogHeader>
-        {detail.data ? (
-          <AttachmentPreview attachment={detail.data.attachment} ticketPath={path} />
-        ) : (
-          <Pending {...detail} />
-        )}
+        {ticket ? <AttachmentPreview attachment={ticket.attachment} ticketPath={path} /> : <Pending {...detail} />}
+        <Button variant="outline" className="justify-self-end" onClick={close}>
+          返回清单
+        </Button>
       </DialogContent>
     </Dialog>
   );
 }
 
-function Archive({ items, open }: { items: Ticket[]; open: (item: Ticket) => void }) {
+function Archive({ items, open }: { items: Ticket[]; open: (id: string) => void }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="data-table daily-table">
-        <caption className="sr-only">两票档案，按归档日期从新到旧排列</caption>
-        <thead>
-          <tr>
-            <th className="hidden @lg:table-cell">档案编号</th>
-            <th>票种</th>
-            <th>档案名称</th>
-            <th className="hidden @md:table-cell" aria-sort="descending">
-              归档日期
-            </th>
-            <th className="text-right">附件</th>
+    <table className="data-table daily-table">
+      <caption className="sr-only">两票档案，按归档日期从新到旧排列</caption>
+      <thead>
+        <tr>
+          <th className="hidden @3xl:table-cell">档案编号</th>
+          <th className="hidden @xl:table-cell">票种</th>
+          <th>档案名称</th>
+          <th className="hidden @xl:table-cell">档案状态</th>
+          <th className="hidden @xl:table-cell" aria-sort="descending">
+            归档日期
+          </th>
+          <th className="text-right">附件</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((item) => (
+          <tr key={item.id}>
+            <td className="hidden @3xl:table-cell">{item.id}</td>
+            <td className="hidden @xl:table-cell">{types[item.type]}</td>
+            <td>
+              <div className="font-medium wrap-anywhere whitespace-normal">{item.title}</div>
+              <div className="text-muted-foreground mt-0.5 text-xs @3xl:hidden">{item.id}</div>
+              <div className="text-muted-foreground mt-1 text-xs whitespace-normal @xl:hidden">
+                {types[item.type]} · {statuses[item.status ?? "archived"]} · {item.archivedOn}
+              </div>
+            </td>
+            <td className="hidden @xl:table-cell">{statuses[item.status ?? "archived"]}</td>
+            <td className="hidden @xl:table-cell">{item.archivedOn}</td>
+            <td className="text-right">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-(--series-primary)"
+                aria-label={`${item.id} 详情与 PDF 预览`}
+                onClick={() => open(item.id)}
+              >
+                <FileText className="hidden @md:block" />
+                <span className="hidden @3xl:inline">详情与 PDF 预览</span>
+                <span className="@3xl:hidden">查看</span>
+              </Button>
+            </td>
           </tr>
-        </thead>
-        <tbody>
-          {items.map((item) => (
-            <tr key={item.id}>
-              <td className="hidden @lg:table-cell">{item.id}</td>
-              <td>{types[item.type]}</td>
-              <td>
-                <div className="font-medium">{item.title}</div>
-                <div className="text-muted-foreground text-xs @lg:hidden">{item.id}</div>
-                <div className="text-muted-foreground text-xs @md:hidden">{item.archivedOn}</div>
-              </td>
-              <td className="hidden @md:table-cell">{item.archivedOn}</td>
-              <td className="text-right">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-(--series-primary)"
-                  aria-label={`${item.id} 详情与 PDF 预览`}
-                  onClick={() => open(item)}
-                >
-                  <FileText className="hidden @md:block" />
-                  <span className="hidden @md:inline">详情与 PDF 预览</span>
-                  <span className="@md:hidden">查看</span>
-                </Button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
-function TicketMonth() {
+function TicketArchive() {
   const { station, role, month, update } = useStation();
-  const [kind, setKind] = useState<"all" | Ticket["type"]>("all");
-  const [keyword, setKeyword] = useState("");
-  const [selected, select] = useState<Ticket>();
-  const query = new URLSearchParams({ month });
-  if (kind !== "all") query.set("type", kind);
-  if (keyword.trim()) query.set("q", keyword.trim());
-  const list = useResource<Ticket[]>(role, stationPath(station.id, `tickets?${query}`));
-  const filtered = kind !== "all" || Boolean(keyword.trim());
+  const [filters, setFilters] = useState(initialFilters);
+  const [selected, select] = useState<string>();
+  const [recent, setRecent] = useState<string>();
+  const { query, hint, error } = archiveQuery(filters, month);
+  const path = stationPath(station.id, "tickets");
+  const list = useResource<Ticket[]>(role, query ? `${path}?${query}` : null);
+  const filtered =
+    filters.mode !== "month" || filters.type !== "all" || filters.status !== "all" || Boolean(filters.keyword.trim());
+  const reset = () => setFilters(initialFilters);
 
   return (
     <div className="space-y-5">
-      <PageHeading title="两票档案" detail={`${station.name} · 只读 · 虚构样例仅供查阅`} reload={list.reload}>
-        <MonthSelect />
+      <PageHeading
+        title="两票档案"
+        detail={`${station.name} · 只读 · 虚构样例仅供查阅`}
+        reload={query ? list.reload : undefined}
+      >
+        <FileButton
+          key={query}
+          path={`${path}/export?${query ?? ""}`}
+          filename={`${station.id}-tickets.csv`}
+          disabled={!list.data?.length}
+        />
       </PageHeading>
       <section className="panel overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 @xl:px-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="bg-muted/70 inline-flex gap-1 rounded-lg p-1">
-              {(["all", "work", "operation"] as const).map((value) => (
-                <Button
-                  key={value}
-                  size="sm"
-                  variant={kind === value ? "outline" : "ghost"}
-                  aria-pressed={kind === value}
-                  onClick={() => setKind(value)}
-                >
-                  {value === "all" ? "全部" : types[value]}
-                </Button>
-              ))}
-            </div>
-            {list.data && (
-              <span className="text-muted-foreground text-xs tabular-nums" aria-live="polite">
-                共 {list.data.length} 条
-              </span>
-            )}
-          </div>
-          <div className="relative w-full @lg:w-56">
-            <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
-            <Input
-              type="search"
-              aria-label="按档案编号或名称查询"
-              placeholder="搜索档案编号或名称"
-              className="pl-8"
-              value={keyword}
-              maxLength={60}
-              onChange={(event) => setKeyword(event.target.value)}
-            />
-          </div>
+        <ArchiveFilters filters={filters} change={setFilters} reset={reset} />
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-3 @xl:px-5">
+          <span className="text-muted-foreground text-xs tabular-nums" aria-live="polite">
+            {list.data && `共 ${list.data.length} 条 · `}按归档日期降序
+          </span>
+          {recent && (
+            <Button size="sm" variant="ghost" className="text-(--series-primary)" onClick={() => select(recent)}>
+              <History />
+              回看 {recent}
+            </Button>
+          )}
         </div>
-        {!list.data && <Pending {...list} />}
+        {error && (
+          <p className="text-destructive px-4 pb-4 text-sm" role="alert">
+            {error}
+          </p>
+        )}
+        {hint && <Empty>{hint}</Empty>}
+        {query && !list.data && <Pending {...list} />}
         {list.data && list.data.length > 0 && <Archive items={list.data} open={select} />}
         {list.data?.length === 0 && (
           <Empty>
             {filtered ? "没有符合筛选条件的档案。" : "该站本月暂无两票档案。"}
             {filtered && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setKind("all");
-                  setKeyword("");
-                }}
-              >
+              <Button size="sm" variant="outline" onClick={reset}>
                 清空筛选
               </Button>
             )}
@@ -180,12 +172,20 @@ function TicketMonth() {
           </Empty>
         )}
       </section>
-      {selected && <TicketDialog ticket={selected} close={() => select(undefined)} />}
+      {selected && (
+        <TicketDialog
+          id={selected}
+          close={() => {
+            setRecent(selected);
+            select(undefined);
+          }}
+        />
+      )}
     </div>
   );
 }
 
 export default function Page() {
   const { station, role, month } = useStation();
-  return <TicketMonth key={`${role}/${station.id}/${month}`} />;
+  return <TicketArchive key={`${role}/${station.id}/${month}`} />;
 }
