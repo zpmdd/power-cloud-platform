@@ -67,9 +67,17 @@ class RuntimeLog(RotatingFileHandler):
             pass
 
 
+def _unique_fields(pairs):
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise ValueError
+    return record
+
+
 def summarize(folder, request_id=None):
     """用于停服后的单次运行汇总。出现损坏行时显式报错，避免低估失败次数。"""
     counts, errors, durations = Counter(), Counter(), []
+    seen = set()
     match = None
     for number in range(BACKUPS, -1, -1):
         part = folder / (NAME + (f".{number}" if number else ""))
@@ -78,18 +86,22 @@ def summarize(folder, request_id=None):
         with part.open(encoding="utf-8") as stream:
             for index, line in enumerate(stream, 1):
                 try:
-                    item = json.loads(line)
+                    item = json.loads(line, object_pairs_hook=_unique_fields)
                     status, elapsed = item["status"], item["durationMs"]
-                    if (set(item) != {"time","requestId","method","resource","status","result","durationMs"}
+                    stamp = datetime.fromisoformat(item["time"])
+                    if (set(item) != {"time", "requestId", "method", "resource", "status", "result", "durationMs"}
+                            or stamp.tzinfo != ZONE or stamp.isoformat(timespec="milliseconds") != item["time"]
                             or type(status) is not int or not 100 <= status <= 599
                             or type(elapsed) not in (int, float) or not 0 <= elapsed < float("inf")
                             or item["method"] not in METHODS or item["result"] != result(status)
                             or not re.fullmatch(r"[a-zA-Z]{1,48}", item["resource"])
                             or not re.fullmatch(r"[a-f0-9]{24}", item["requestId"])):
                         raise ValueError
-                    datetime.fromisoformat(item["time"])
                 except (KeyError, TypeError, ValueError, RecursionError):
                     raise ValueError(f"{part.name} 第 {index} 行无法核对") from None
+                if item["requestId"] in seen:
+                    raise ValueError(f"{part.name} 第 {index} 行请求编号重复")
+                seen.add(item["requestId"])
                 if request_id and item["requestId"] == request_id:
                     match = item
                 counts[item["result"]] += 1

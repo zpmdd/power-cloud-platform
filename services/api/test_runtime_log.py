@@ -122,3 +122,40 @@ class RuntimeTest(unittest.TestCase):
                 summarize(later.folder)
         with self.assertRaises(Problem):
             create_server(self.db, runtime_dir=self.db)
+
+    def test_repeated_request_ids_within_and_across_files(self):
+        self.serve()
+        key, _ = self.send("stations")
+        current = self.folder / "requests.log"
+        raw = current.read_text()
+        other = self.folder / "requests.log.1"
+        for selected in (None, key):
+            current.write_text(raw * 2)
+            with self.assertRaisesRegex(ValueError, "requests.log 第 2 行请求编号重复"):
+                summarize(self.folder, selected)
+            current.write_text(raw)
+            other.write_text(json.dumps(dict(json.loads(raw), durationMs=10)))
+            with self.assertRaisesRegex(ValueError, "requests.log 第 1 行请求编号重复"):
+                summarize(self.folder, selected)
+            other.unlink()
+        self.assertEqual(summarize(self.folder)["total"], 1)
+
+    def test_incomplete_or_ambiguous_diagnostic_fields(self):
+        self.serve()
+        key, _ = self.send("stations")
+        path = self.folder / "requests.log"
+        item = json.loads(path.read_text())
+        stamp = "2024-02-29T23:00:01.007+08:00"
+        valid = json.dumps(dict(item, time=stamp))
+        path.write_text(valid)
+        self.assertEqual(summarize(self.folder, key)["time"], stamp)
+        for altered in (stamp[:10], stamp[:19], stamp[:-6], stamp[:-6] + "+07:00",
+                        stamp.replace(".007", ""), stamp.replace(".007", ".007000"),
+                        stamp.replace("T", " "), stamp.replace("2024", "2023")):
+            with self.subTest(altered=altered):
+                path.write_text(json.dumps(dict(item, time=altered)))
+                with self.assertRaisesRegex(ValueError, "第 1 行无法核对"):
+                    summarize(self.folder, key)
+        path.write_text('{"status":503,' + valid[1:])
+        with self.assertRaisesRegex(ValueError, "第 1 行无法核对"):
+            summarize(self.folder)
