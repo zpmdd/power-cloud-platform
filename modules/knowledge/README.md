@@ -34,10 +34,20 @@
 | 时间 | 来源与用途 |
 | --- | --- |
 | `discoveredAt` | 缺陷首次报缺事件登记的发现时刻，按同站、同编号、版本 1 读取 `defects_event_times.observedAt`。缺失时返回 `null`，不使用恢复、报缺或归档时间填补 |
+| `recoveredAt` | 当前归档前一版提交登记的恢复时刻。只取同站、同编号、版本为 `sourceVersion - 1` 的 `submit` 事件，状态须为 `submitted` |
+| `recoverySeconds` | 从发现到本次记录恢复的整秒数，与原单采用相同的时区和历时算法。缺失、无效、未标明时区或先后倒置时为 `null`，同一时刻为 `0` |
 | `reportedAt` | 报缺登记时间，决定 `month` 是否命中，也是消缺流程耗时的起点 |
 | `archivedAt` | 当前版本审核归档时间，用于排序和计算消缺流程耗时 |
 
 例如虚构缺陷于 11 月 30 日 23 时发现，12 月 1 日报缺、12 月 2 日归档。`GET /shares?discoveredFrom=2026-11-30&discoveredTo=2026-11-30&month=2026-12` 可查到该记录。仅按 12 月发现日期查询则不命中。没有发现时间的历史工单及独立虚构案例显示“未知”，指定任一发现日期条件时排除，清除日期后仍可按原条件查询。知识中心列表保持原有查询项。
+
+### 发现至记录恢复与报缺至归档
+
+知识中心和共享管理的列表、详情及共享预览的 `items` 都返回 `recoveredAt` 和 `recoverySeconds`。时间保留原单记录的文本。缺少发现时间时仍可返回已登记的恢复时刻，历时为 `null`。退回后只看最终提交，重提未填恢复时刻、缺少对应提交、旧库没有事件时间表或案例为独立虚构样例时，两项都为 `null`。
+
+例如虚构工单 08:05 发现、08:44 报缺、08:45 记录恢复、08:45:30 归档，`recoverySeconds` 为 2400，`elapsedSeconds` 为 90。当前类别时限只与后者比较。两类时长均不能用来推定设备停机、损失或正式考核结果。
+
+知识与共享接口不返回原单附图、图片编号或下载地址。共享操作不改变原工单及其权限。原单及附图须经[缺陷接口](../defects/README.md)独立核验本站权限。
 
 ### 类别和案例示例
 
@@ -70,6 +80,8 @@
     "description": "虚构样例 · 监测曲线出现空段，通信状态短时中断。",
     "result": "补录缺失数据后，连续两个采集周期数据完整。",
     "discoveredAt": null,
+    "recoveredAt": null,
+    "recoverySeconds": null,
     "reportedAt": "2026-11-06T08:15:00+08:00",
     "archivedAt": "2026-11-06T09:40:00+08:00",
     "elapsedSeconds": 5100,
@@ -82,7 +94,7 @@
 
 `source` 取 `example`（独立虚构案例，`sourceVersion=null`）或 `defect`（归档工单，`id` 沿用缺陷编号，`sourceVersion` 取归档版号）。未共享过的工单初始 `shared=false`、`version=0`、`changedAt=null`。已记录来源版本的共享不会自动发布另一版本。
 
-消缺流程耗时 `elapsedSeconds` 是报缺到归档的整秒数，含审核时间。无起止时间、时间无效、缺少时区或时序倒置时为 `null`，零秒保留。缺少实际恢复记录，不能据此确定停机时长。`categoryName` 保留原名称，`currentCategoryName`、`categoryVersion`、`categoryEnabled` 与 `limitHours` 按本站当前类别编号和设备类型读取。任一比较值缺失时 `limitStatus=null`，超过当前时限为 `over`，其余为 `within`，含刚好达到时限。该比较仅供本地演示参考，不倒推历史考核。
+消缺流程耗时 `elapsedSeconds` 是报缺到归档的整秒数，含审核时间。无起止时间、时间无效、缺少时区或时序倒置时为 `null`，零秒保留。`categoryName` 保留原名称，`currentCategoryName`、`categoryVersion`、`categoryEnabled` 与 `limitHours` 按本站当前类别编号和设备类型读取。任一比较值缺失时 `limitStatus=null`，超过当前时限为 `over`，其余为 `within`，含刚好达到时限。该比较仅供本地演示参考，不倒推历史考核。
 
 ### 变更示例
 
@@ -131,3 +143,4 @@ PYTHONPATH=services/api:. python3 -m unittest discover -s modules/knowledge -v
 3. 混入 `example-S2-D2` 取消 S1 案例应返回 404，复查原状态不变。以管理者分站查询，确认 S2 仍为初始条目。审核员或管理者写入应返回 403。
 4. 在 S1 取消一条共享并重启同库服务，知识中心仍不可见，管理侧保留版本及变更时间。核对缺陷详情、时间线和统计未被共享操作修改。
 5. 归档月末发现、次月发现和未登记发现时间的虚构工单。全选本页后将起止日同时设为月末，核对已选数清零。重新选择、预览、确认后清除日期，核对只共享了月末发现的工单。再按报缺月和未登记位置交叉查询。
+6. 初次提交填写恢复时刻，退回后分别留空、填发现原时刻或填跨日时刻再提交并归档。对照同站同版原单核对管理列表、详情、共享预览及发布后的知识列表和详情。取消再发布，核对恢复历时仍分别为未知、零秒和本次提交的实际差值。

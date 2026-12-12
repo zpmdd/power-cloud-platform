@@ -79,10 +79,15 @@ class KnowledgeTest(unittest.TestCase):
         next_day = self.archive(discovered="2026-12-01T00:00")
         missing = self.archive(recovered="2026-12-02T00:00")
         first, second, unknown = [self.call("shares/" + r["id"]) for r in (previous, next_day, missing)]
-        for key in ("discoveredAt", "reportedAt", "archivedAt", "elapsedSeconds"):
+        for key in ("discoveredAt", "recoveredAt", "recoverySeconds", "reportedAt", "archivedAt", "elapsedSeconds"):
             self.assertEqual(first[key], previous[key])
-        self.assertEqual(first["elapsedSeconds"], 90)
+        self.assertEqual((first["recoverySeconds"], first["elapsedSeconds"], first["limitStatus"]),
+                         (86401, 90, "within"))
+        self.assertIsNone(second["recoveredAt"])
+        self.assertIsNone(second["recoverySeconds"])
         self.assertIsNone(unknown["discoveredAt"])
+        self.assertEqual(unknown["recoveredAt"], missing["recoveredAt"])
+        self.assertIsNone(unknown["recoverySeconds"])
         self.assertTrue(all(c["discoveredAt"] is None for c in self.call()))
         self.assertCountEqual(self.call("shares?shared=false&month=2026-12"), [first, second, unknown])
         self.assertEqual(self.call("shares?discoveredTo=2026-11-30"), [first])
@@ -102,6 +107,53 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(self.call("shares?discoveredTo=2026-10-31&month=2026-11"), [row])
         self.assertEqual(self.call("shares?discoveredTo=2026-10-31&month=2026-12"), [])
         self.assertEqual(row["elapsedSeconds"], 420)
+
+    def test_recovery_matches_original_time_zones_zero_and_unknown_duration(self):
+        original = self.archive(discovered="2026-11-30T23:59:59", recovered="2026-11-30T23:59:59")
+        did = original["id"]
+        path = "shares/" + did
+        self.assertEqual(self.call(path)["recoverySeconds"], 0)
+        for value, seconds in (("2026-11-30T16:00:01Z", 2), ("2026-11-30T16:59:59+01:00", 0),
+                               ("2026-11-30T15:59:58Z", None), ("2026-12-01T00:00:00", None),
+                               ("无效时间", None)):
+            with self.subTest(value=value):
+                with self.db:
+                    self.db.execute("""UPDATE defects_event_times SET observedAt=?
+                                       WHERE stationId='S1' AND defectId=? AND version=2""", (value, did))
+                source = self.call(did, module=defects)
+                case = self.call(path)
+                self.assertEqual((case["recoveredAt"], case["recoverySeconds"]), (value, seconds))
+                self.assertEqual((case["recoveredAt"], case["recoverySeconds"]),
+                                 (source["recoveredAt"], source["recoverySeconds"]))
+                self.assertEqual(case["elapsedSeconds"], 90)
+
+    def test_only_matching_submission_in_the_same_station_can_supply_recovery(self):
+        original = self.archive(discovered="2026-12-01T23:58", recovered="2026-12-02T00:00")
+        did = original["id"]
+        path = "shares/" + did
+        # 隔离库中保留另一站同号、同版但恢复时刻不同的虚构工单。
+        with self.db:
+            self.db.execute("""INSERT INTO defects_records
+                SELECT 'S2',id,'S2-D2',deviceType,deviceName,categoryId,categoryName,description,
+                       location,level,shutdown,lostKwh,reportedAt,status,result,version
+                FROM defects_records WHERE stationId='S1' AND id=?""", (did,))
+            self.db.execute("""INSERT INTO defects_history
+                SELECT 'S2',defectId,version,action,status,role,at,note FROM defects_history
+                WHERE stationId='S1' AND defectId=?""", (did,))
+            self.db.executemany("INSERT INTO defects_event_times VALUES ('S2',?,?,?)",
+                                [(did, 1, "2026-12-01T23:57:00+08:00"), (did, 2, "2026-12-01T23:57:05+08:00")])
+        self.assertEqual(self.call(path)["recoverySeconds"], 120)
+        self.assertEqual(self.call(path, role="manager", sid="S2")["recoverySeconds"], 5)
+        self.reject(403, path, role="operator", sid="S2")
+        for action, status in (("progress", "submitted"), ("submit", "returned")):
+            with self.db:
+                self.db.execute("""UPDATE defects_history SET action=?, status=?
+                    WHERE stationId='S1' AND defectId=? AND version=2""", (action, status, did))
+            case = self.call(path)
+            self.assertEqual((case["recoveredAt"], case["recoverySeconds"]), (None, None))
+            self.assertEqual(self.call("shares?shared=false"), [case])
+            self.assertEqual(self.call("shares/preview", versioned(True, case))["items"], [case])
+            self.assertEqual(self.call(path, role="manager", sid="S2")["recoverySeconds"], 5)
 
     def test_filtered_preview_and_confirmation_reject_hidden_cases_atomically(self):
         for discovery in ("2026-11-30T10:00", "2026-11-30T11:00", "2026-12-01T00:00", None):
@@ -169,7 +221,11 @@ class KnowledgeTest(unittest.TestCase):
             old.executescript("\n".join(sql for sql in self.db.iterdump() if "defects_event_times" not in sql))
             old.execute("PRAGMA foreign_keys=ON")
             self.assertIsNone(published["discoveredAt"])
+            self.assertIsNone(published["recoveredAt"])
+            self.assertIsNone(published["recoverySeconds"])
             self.assertEqual(request(old, path), published)
+            self.assertEqual(request(old, published["id"]), published)
+            self.assertEqual(request(old, "shares/preview", versioned(False, published))["items"], [published])
             self.assertEqual(request(old, "shares?discoveredTo=2026-12-31"), [])
             with old:
                 defects.initialize(old)
@@ -202,6 +258,8 @@ class KnowledgeTest(unittest.TestCase):
                 self.assertIn("虚构", row["description"])
                 self.assertTrue(row["shared"])
                 self.assertGreater(row["elapsedSeconds"], 0)
+                self.assertIsNone(row["recoveredAt"])
+                self.assertIsNone(row["recoverySeconds"])
         other_id = second[0]["id"]
         for path in (other_id, "shares/" + other_id):
             self.reject(404, path, role="manager")

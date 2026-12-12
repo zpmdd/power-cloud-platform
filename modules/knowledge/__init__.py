@@ -71,17 +71,25 @@ _CASES = """
         SELECT r.stationId, r.id, r.deviceId, r.deviceType, r.deviceName, r.categoryId,
                r.categoryName, r.location, r.description, r.result, r.reportedAt,
                h.at AS archivedAt, 'defect' AS source, r.version AS sourceVersion,
-               NULLIF(t.observedAt, '') AS discoveredAt
+               NULLIF(t.observedAt, '') AS discoveredAt,
+               NULLIF(recovery.observedAt, '') AS recoveredAt
         FROM defects_records r
         JOIN defects_history h
           ON h.stationId=r.stationId AND h.defectId=r.id
          AND h.version=r.version AND h.action='archive' AND h.status='archived'
         LEFT JOIN {events} t
           ON t.stationId=r.stationId AND t.defectId=r.id AND t.version=1
+        LEFT JOIN defects_history submitted
+          ON submitted.stationId=h.stationId AND submitted.defectId=h.defectId
+         AND submitted.version=h.version-1 AND submitted.version>1
+         AND submitted.action='submit' AND submitted.status='submitted'
+        LEFT JOIN {events} recovery
+          ON recovery.stationId=submitted.stationId AND recovery.defectId=submitted.defectId
+         AND recovery.version=submitted.version
         WHERE r.stationId=:sid AND r.status='archived' AND r.version>0
         UNION ALL
         SELECT stationId, id, deviceId, deviceType, deviceName, categoryId, categoryName,
-               location, description, result, reportedAt, archivedAt, 'example', NULL, NULL
+               location, description, result, reportedAt, archivedAt, 'example', NULL, NULL, NULL
         FROM knowledge_examples WHERE stationId=:sid
     ), current_cases AS (
         SELECT c.*, COALESCE(s.version,0) AS version, s.changedAt,
@@ -97,7 +105,7 @@ _CASES = """
 
 
 def _cases(db):
-    # 旧版缺陷库可能尚无事件时间表。只读首次报缺记录的发现时刻，不借用后续恢复时刻。
+    # 旧库可能没有事件时间表。缺少最终提交的时间时，不向前查找被退回的记录。
     events = "defects_event_times"
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (events,)).fetchone():
         events = "(SELECT NULL AS stationId, NULL AS defectId, NULL AS version, NULL AS observedAt WHERE 0)"
@@ -136,10 +144,12 @@ def _case(row, catalog):
     category = catalog.get((row["categoryId"], row["deviceType"]), {})
     limit = category.get("limitHours")
     elapsed = _elapsed(row["reportedAt"], row["archivedAt"])
+    # 恢复历时沿用原工单的时区与整秒算法。早期缺陷模块尚无该函数。
+    recovery = getattr(defects, "_elapsed", _elapsed)(row["discoveredAt"], row["recoveredAt"])
     comparison = None
     if elapsed is not None and limit is not None:
         comparison = "over" if elapsed > limit * 3600 else "within"
-    return dict(row, shared=bool(row["shared"]), elapsedSeconds=elapsed,
+    return dict(row, shared=bool(row["shared"]), elapsedSeconds=elapsed, recoverySeconds=recovery,
                 currentCategoryName=category.get("name"), categoryVersion=category.get("version"),
                 categoryEnabled=category.get("enabled"), limitHours=limit, limitStatus=comparison)
 
