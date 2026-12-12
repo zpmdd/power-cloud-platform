@@ -17,6 +17,7 @@ import { ApiError, errorMessage, fetchFile, stationPath } from "@/lib/api";
 import type { Role } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
+import { repeatedPhotoNames, validPhotoGroup } from "./photo-checks";
 import { maxPhotoBytes, type Photo, supportedImage } from "./photo-files";
 
 type Owner = { taskId: string; defectId?: never } | { defectId: string; taskId?: never };
@@ -27,12 +28,14 @@ function Preview({
   label,
   photo,
   position,
+  source,
 }: {
   role: Role;
   basePath: string;
   label: string;
   photo: Photo;
   position: string;
+  source: string;
 }) {
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState("");
@@ -99,7 +102,7 @@ function Preview({
         <button
           type="button"
           className="bg-muted relative block h-24 w-full overflow-hidden rounded-md"
-          aria-label={`放大查看 ${photo.name}${position}`}
+          aria-label={`放大查看 ${photo.name}${position}${source}`}
         >
           <Image unoptimized fill src={src} alt={photo.name} className="object-contain" onError={failed} />
           <Expand className="absolute right-1.5 bottom-1.5 size-5 rounded bg-black/60 p-1 text-white" />
@@ -110,6 +113,7 @@ function Preview({
           <DialogTitle className="leading-normal [overflow-wrap:anywhere]">{photo.name}</DialogTitle>
           <DialogDescription>
             {label}
+            {source}
             {position} · 虚构样例 · {Math.ceil(size / 1024)} KiB
           </DialogDescription>
         </DialogHeader>
@@ -127,10 +131,12 @@ export function PhotoGallery({
   photos,
   remove,
   disabled,
+  origin,
 }: Owner & {
   photos: Photo[];
   remove?: (photo: Photo) => void;
   disabled?: boolean;
+  origin?: string;
 }) {
   const { role, station } = useStation();
   const id = defectId ?? taskId;
@@ -141,23 +147,31 @@ export function PhotoGallery({
       </p>
     );
 
+  if (!validPhotoGroup(photos))
+    return (
+      <p role="alert" className="text-destructive text-xs">
+        照片资料缺失或编号重复，请重新核对。
+      </p>
+    );
   const resource = defectId ? `defects/${encodeURIComponent(id)}/photos` : `evidence/${encodeURIComponent(id)}`;
   const basePath = stationPath(station.id, resource);
   const label = defectId ? "缺陷照片" : "巡检照片";
-  const repeated = new Set(photos.map((photo) => photo.name)).size !== photos.length;
+  const repeated = repeatedPhotoNames(photos);
+  const source = origin ? ` · ${origin}` : "";
 
   // 切换角色、站点或单据时一并卸载大图和缩略图，即使新旧照片编号相同。
   return (
-    <ul key={`${role}:${basePath}`} className="flex flex-wrap gap-2">
+    <ul key={`${role}:${basePath}:${source}`} className="flex flex-wrap gap-2">
       {photos.map((photo, index) => (
         <li
-          key={"id" in photo ? `stored:${photo.id}` : `new:${photo.name}`}
+          key={"id" in photo ? `stored:${photo.id}` : `new:${photo.name}:${repeated ? index : ""}`}
           className="w-40 max-w-full space-y-1 rounded-lg border p-1.5"
         >
           <Preview
             role={role}
             basePath={basePath}
             label={label}
+            source={source}
             photo={photo}
             position={repeated ? ` · 第 ${index + 1} 张，共 ${photos.length} 张` : ""}
           />

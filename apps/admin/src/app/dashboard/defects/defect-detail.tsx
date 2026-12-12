@@ -107,7 +107,7 @@ function Timeline({
               )}
               {(event.action === "progress" || event.action === "submit") && event.photos && (
                 <section aria-label={`V${event.version} · ${label}附图`}>
-                  <DefectPhotos defectId={defectId} photos={event.photos} />
+                  <DefectPhotos defectId={defectId} photos={event.photos} origin={`${label} V${event.version}`} />
                 </section>
               )}
             </div>

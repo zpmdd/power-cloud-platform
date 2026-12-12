@@ -36,7 +36,7 @@ function SubmissionPhotos({ taskId, round, photos }: { taskId: string; round: nu
       </summary>
       {open && (
         <div className="mt-2">
-          <PhotoGallery taskId={taskId} photos={photos} />
+          <PhotoGallery taskId={taskId} photos={photos} origin={`第 ${round} 次填报`} />
         </div>
       )}
     </details>

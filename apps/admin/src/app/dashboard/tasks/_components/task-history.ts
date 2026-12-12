@@ -8,6 +8,7 @@ import {
 } from "@/lib/power";
 
 import { checkItems } from "./answers";
+import { taskPhotosConsistent } from "./photo-checks";
 
 const afterAction: Record<TaskAction, TaskStatus> = {
   submit: "submitted",
@@ -107,16 +108,24 @@ export function hasTaskItems(task: ItemSource) {
   return JSON.stringify(current) === JSON.stringify(latest);
 }
 
-export type TaskIssue = { historyIncomplete: boolean; itemsIncomplete: boolean; reason: string };
+export type TaskIssue = {
+  historyIncomplete: boolean;
+  itemsIncomplete: boolean;
+  photosIncomplete?: boolean;
+  reason: string;
+};
 
 export function taskIssue(task: Task): TaskIssue | undefined {
   const historyIncomplete = !hasTaskHistory(task);
   const itemsIncomplete = !hasTaskItems(task);
-  if (!historyIncomplete && !itemsIncomplete) return;
+  const photosIncomplete = !taskPhotosConsistent(task);
+  if (!historyIncomplete && !itemsIncomplete && !photosIncomplete) return;
   const fields = [];
   if (historyIncomplete) fields.push("流转记录");
   if (itemsIncomplete) fields.push("巡检项目资料");
-  return { historyIncomplete, itemsIncomplete, reason: `${fields.join("和")}不完整` };
+  if (photosIncomplete) fields.push("照片记录");
+  const reason = photosIncomplete ? `${fields.join("和")}不完整或不一致` : `${fields.join("和")}不完整`;
+  return { historyIncomplete, itemsIncomplete, ...(photosIncomplete && { photosIncomplete }), reason };
 }
 
 // 无法比对派单原件的旧表单仍能按现有项目办理。确定缺项时使用只读提示。

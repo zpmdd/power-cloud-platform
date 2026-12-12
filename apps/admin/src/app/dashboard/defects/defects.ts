@@ -1,6 +1,7 @@
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { type PhotoRef, type Role, timestamp } from "@/lib/power";
 
+import { photoReceiptMatches } from "../tasks/_components/photo-checks";
 import type { StepImage } from "./defect-photos";
 
 export const levels = { general: "一般", major: "重大", critical: "紧急" };
@@ -152,7 +153,7 @@ export async function changeDefect(
   if (photos.length && action !== "progress" && action !== "submit") {
     throw new ApiError("仅记录进展和提交处理结果时可以附图。", 400);
   }
-  const updated = await jsonRequest<Detail>(role, `${detailPath(item.stationId, item.id)}/actions`, signal, {
+  const updated = await jsonRequest<Detail | null>(role, `${detailPath(item.stationId, item.id)}/actions`, signal, {
     method: "POST",
     body: {
       action,
@@ -171,14 +172,22 @@ export async function changeDefect(
     }
     throw error;
   });
-  if (updated.stationId !== item.stationId || updated.id !== item.id || updated.version !== item.version + 1) {
+  if (
+    !updated ||
+    updated.stationId !== item.stationId ||
+    updated.id !== item.id ||
+    updated.version !== item.version + 1
+  ) {
     throw new ApiError("返回的工单或版本与本次操作不一致，请重新加载核对。", 409);
   }
-  if (photos.length) {
-    const saved = updated.history.find((event) => event.version === updated.version && event.action === action)?.photos;
+  if (action === "progress" || action === "submit") {
+    const steps = Array.isArray(updated.history)
+      ? updated.history.filter((event) => event && event.version === updated.version)
+      : [];
     if (
-      saved?.length !== photos.length ||
-      saved.some((photo, index) => !photo.id || photo.name !== photos[index].name.trim())
+      steps.length !== 1 ||
+      steps[0].action !== action ||
+      !photoReceiptMatches(photos, steps[0].photos, item.history)
     ) {
       throw new ApiError("服务未确认本步的全部附图，请重新加载核对处理记录，避免重复提交。", 409);
     }

@@ -93,6 +93,7 @@ export function PhotoPicker({
       {photos.length > 0 && (
         <PhotoGallery
           taskId={task.id}
+          origin={task.status === "returned" ? "本次重提选图" : "本次填报选图"}
           photos={photos}
           disabled={disabled || preparing}
           remove={(photo) => replace(photos.filter((item) => item !== photo))}

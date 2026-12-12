@@ -104,7 +104,7 @@ function SubmissionPhotos({
           <p className="text-muted-foreground text-xs leading-relaxed">
             虚构样例 · 选择缩略图可放大，关闭大图后返回本次记录。
           </p>
-          <PhotoGallery taskId={taskId} photos={photos} />
+          <PhotoGallery taskId={taskId} photos={photos} origin={`第 ${round} 次提交`} />
         </div>
       )}
     </details>

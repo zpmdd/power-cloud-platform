@@ -31,6 +31,7 @@ import { useStation } from "../../_components/scope";
 import { Failure } from "../../_components/state";
 import { answerText, answerValues, checkItems, type Value } from "./answers";
 import { InspectionItems } from "./inspection-items";
+import { photoReceiptMatches } from "./photo-checks";
 import { photoPayload } from "./photo-files";
 import { PhotoGallery } from "./photo-gallery";
 import { initialPhotos, PhotoPicker, type PhotoSelection } from "./photo-picker";
@@ -62,10 +63,12 @@ function RecordedAnswers({ answers, expanded = false }: { answers: Answer[]; exp
 
 function SubmissionDetails({
   taskId,
+  version,
   items,
   entry,
 }: {
   taskId: string;
+  version: number;
   items: InspectionItem[];
   entry: Task["history"][number];
 }) {
@@ -81,7 +84,7 @@ function SubmissionDetails({
         本次填报明细{(items.length > 0 || !!entry.answers?.length) && ` · ${entry.answers?.length ?? 0} 项`}
         {entry.photos && ` · 照片 ${photos.length} 张`}
       </summary>
-      {open && photos.length > 0 && <PhotoGallery taskId={taskId} photos={photos} />}
+      {open && photos.length > 0 && <PhotoGallery taskId={taskId} photos={photos} origin={`提交 V${version}`} />}
       {open && !items.length && !!entry.answers?.length && <RecordedAnswers answers={entry.answers} expanded />}
       {open && items.length > 0 && !values && <p className="text-muted-foreground text-xs">本次未记录逐项答案。</p>}
       {values && (
@@ -135,7 +138,9 @@ export const Timeline = memo(function Timeline({ task }: { task: Task }) {
                     {entry.note}
                   </p>
                 )}
-                {entry.action === "submit" && <SubmissionDetails taskId={task.id} items={items} entry={entry} />}
+                {entry.action === "submit" && (
+                  <SubmissionDetails taskId={task.id} version={index + 1} items={items} entry={entry} />
+                )}
               </div>
             </li>
           );
@@ -278,8 +283,11 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
           throw new ApiError(`操作可能已生效，但返回的${responseIssue.reason}，请重新加载后核对。`, 409);
         if (next.history.at(-1)?.action !== action)
           throw new ApiError("返回的处理记录与本次操作不符，请重新加载后核对。", 409);
-        if (action === "submit" && (next.photos?.length ?? 0) !== selection.photos.length)
-          throw new ApiError("任务可能已提交，但返回的照片数量不符，请重新加载后核对。", 409);
+        if (
+          action === "submit" &&
+          !photoReceiptMatches(selection.photos, next.photos, task.history, next.history.at(-1)?.photos)
+        )
+          throw new ApiError("任务可能已提交，但返回的照片与选图不符，请重新加载后核对。", 409);
         return next;
       },
       (next) => {
@@ -317,10 +325,10 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
           </div>
         )}
         {submitting && <PhotoPicker task={task} selection={selection} update={setSelection} disabled={blocked} />}
-        {!submitting && !!task.photos?.length && (
+        {!submitting && !issue?.photosIncomplete && !!task.photos?.length && (
           <div className="space-y-2">
             <h3 className="font-medium">巡检照片 · 虚构样例</h3>
-            <PhotoGallery taskId={task.id} photos={task.photos} />
+            <PhotoGallery taskId={task.id} photos={task.photos} origin="最近一次填报" />
           </div>
         )}
         {complete && !submitting && task.status !== "assigned" && !task.photos?.length && (

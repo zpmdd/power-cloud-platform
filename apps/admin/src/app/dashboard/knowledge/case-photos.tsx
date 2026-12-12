@@ -32,7 +32,7 @@ function Original({ row, recheck }: Pick<Props, "row" | "recheck">) {
       <p className="text-muted-foreground">
         提交 V{submit.version} · 归档 V{order.data.version}
       </p>
-      <DefectPhotos defectId={order.data.id} photos={submit.photos} inline />
+      <DefectPhotos defectId={order.data.id} photos={submit.photos} origin={`提交 V${submit.version}`} inline />
     </div>
   );
 }

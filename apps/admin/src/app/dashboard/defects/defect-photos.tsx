@@ -243,7 +243,7 @@ function validPhoto(photo: StoredStepImage | null): photo is PhotoRef {
   );
 }
 
-function StepGallery({ defectId, photos }: { defectId: string; photos: PhotoRef[] }) {
+function StepGallery({ defectId, photos, origin }: { defectId: string; photos: PhotoRef[]; origin: string }) {
   const [open, setOpen] = useState(false);
   return (
     <details
@@ -251,17 +251,19 @@ function StepGallery({ defectId, photos }: { defectId: string; photos: PhotoRef[
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary className="cursor-pointer text-(--series-primary)">本步附图 · {photos.length} 张</summary>
-      {open && <PhotoGallery defectId={defectId} photos={photos} />}
+      {open && <PhotoGallery defectId={defectId} photos={photos} origin={origin} />}
     </details>
   );
 }
 
 export function DefectPhotos({
   defectId,
+  origin,
   photos = [],
   inline = false,
 }: {
   defectId: string;
+  origin: string;
   photos: StoredStepImage[];
   inline?: boolean;
 }) {
@@ -279,11 +281,12 @@ export function DefectPhotos({
       </p>
     );
   }
-  if (inline) return <PhotoGallery defectId={defectId} photos={photos} />;
+  if (inline) return <PhotoGallery defectId={defectId} photos={photos} origin={origin} />;
   return (
     <StepGallery
       key={JSON.stringify([defectId, photos.map((photo) => photo.id)])}
       defectId={defectId}
+      origin={origin}
       photos={photos}
     />
   );
