@@ -23,6 +23,10 @@ import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
 import { type EditState, TaskDetail, type TaskDraft } from "./task-detail";
 import { type TaskIssue, taskIssue } from "./task-history";
 
+// 两个页面独立登录，链接只指向对应模式的首页。
+const padEnabled = !localIdentity || process.env.NEXT_PUBLIC_ACCOUNT_PAD === "1";
+const padUrl = localIdentity ? "http://127.0.0.1:3101/" : "http://127.0.0.1:5180/";
+
 const tones = {
   assigned: "bg-blue-500/10 text-(--series-primary)",
   submitted: "bg-amber-500/10 text-amber-800 dark:text-amber-300",
@@ -215,9 +219,9 @@ export function TaskBoard() {
             saved={saved}
           />
         )}
-        {role === "operator" && !localIdentity && (
+        {role === "operator" && station.id === "S1" && padEnabled && (
           <Button asChild variant="outline">
-            <a href="http://127.0.0.1:5180/" target="_blank" rel="noopener noreferrer">
+            <a href={padUrl} target="_blank" rel="noopener noreferrer">
               <Tablet />
               PAD 现场填报
             </a>

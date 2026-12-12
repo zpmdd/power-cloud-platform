@@ -49,6 +49,15 @@ python3 scripts/dev/dev.py start --with-pad --temp-db
 
 计划日期是拟执行日期。巡检执行统计按实际派单月份归属，生产任务按计划开始月份归属。统计中一张工单重复提交仍只计一次已执行。
 
+如需分账号演练，请停止演示，按[本机账号说明](services/api/identity/README.md)为一站创建运行员。在设好 `ACCOUNT_DB` 的同一终端添加审核员并启动独立的虚构业务库。
+
+```sh
+PYTHONPATH=services/api python3 -B -m identity --db "$ACCOUNT_DB" --role reviewer --stations S1
+python3 scripts/dev/dev.py start --accounts "$ACCOUNT_DB" --api-port 8101 --with-pad --temp-db
+```
+
+运行员分别登录[后台](http://127.0.0.1:3100/)和 [PAD 现场巡检](http://127.0.0.1:3101/)。派单后，后台可退出并换审核员登录。两页独立登录，按完整工单号核对提交内容和附件。停止服务时会清理此次临时业务数据，保留账号库。
+
 ### 3. 核对两站访问范围
 
 在后台角色菜单切换运行员、审核员和管理者。前两者只可访问一站，管理者可只读对照两站的设备详情、附件和电量导出。二站同期发电量为 4,094,460 kWh。要按独立身份复核，可先停止本次服务，按[本机账号说明](services/api/identity/README.md)交互创建虚构账号，再按[启动说明](scripts/dev/README.md)启动账号 API 与后台。账号站点与角色范围共同决定可访问的站点。
@@ -71,6 +80,6 @@ python3 scripts/dev/dev.py start --with-pad --temp-db
 
 源码归档可以启动演示。按提交验证时，请在包含目标提交的 Git 仓库中运行 `python3 -B scripts/verify/verify.py HEAD`。脚本提取独立副本，验证服务、模块、HTTP 流程、启动器、三端测试和生产构建。详细选项见[验证手册](scripts/verify/README.md)。
 
-服务仅供本机使用。演示角色可以自由切换，无法证明用户身份。可选账号模式仅用于后台，独立存放账号和业务数据。PAD、大屏使用演示服务。仅使用虚构资料，勿上传现场照片、个人信息或真实设备数据。组织授权草案不会改变实际访问权限。现场数据接入、正式电子签署、飞控、PAD 实机离线补传和生产环境高可用均需单独实施与验收。
+服务仅供本机使用。演示角色可以自由切换，无法证明用户身份。后台与 PAD 可选用本机账号模式，独立存放账号和业务数据。大屏仅使用演示服务。仅使用虚构资料，勿上传现场照片、个人信息或真实设备数据。组织授权草案不会改变实际访问权限。现场数据接入、正式电子签署、飞控、PAD 实机离线补传和生产环境高可用均需单独实施与验收。
 
 后台第三方声明见[依赖和字体说明](apps/admin/LICENSES.md)。大屏构建生成 `licenses.txt`，PAD 附带[第三方声明](apps/pad/public/THIRD-PARTY-NOTICES.txt)。分发时应保留相关许可和署名。
