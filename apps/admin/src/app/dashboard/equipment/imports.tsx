@@ -24,6 +24,7 @@ import { eventStatuses, eventTypes, type Incident, type Kind, type Tool, toolSta
 
 const paths = { events: "equipment/event-imports", tools: "equipment/imports" };
 const labels = { events: "不安全事件", tools: "工器具" };
+const sampleWarning = "样表含虚构示例行，请替换后再导入。";
 type ToolRow = Partial<Tool> & { line: number; code: string; name: string; project: string };
 type EventRow = Pick<Incident, "project" | "occurredAt" | "description"> & {
   line: number;
@@ -170,6 +171,13 @@ function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; do
   const path = stationPath(station.id, paths[kind]);
   const events = kind === "events";
   const report = checked?.report;
+  const sampleHintId = `${kind}-csv-hint`;
+  const feedback = failure?.message.includes("表头不符")
+    ? {
+        ...failure,
+        message: `首行表头不符。请下载上方的${labels[kind]} CSV 样表，保留 ${events ? 4 : 10} 列的列名和顺序，替换示例行后重新选择文件。`,
+      }
+    : failure;
 
   function preview(csv: string, signal: AbortSignal) {
     return jsonRequest<Report>(role, `${path}/preview`, signal, { method: "POST", body: { csv } });
@@ -230,6 +238,7 @@ function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; do
             <Label htmlFor={`${kind}-csv`}>选择文件后自动预检</Label>
             <Input
               id={`${kind}-csv`}
+              aria-describedby={sampleHintId}
               type="file"
               accept=".csv,text/csv"
               disabled={busy}
@@ -238,19 +247,25 @@ function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; do
           </div>
           <Button
             variant="outline"
+            className="h-auto max-w-full py-1.5 whitespace-normal"
+            aria-describedby={sampleHintId}
             disabled={busy}
             onClick={() =>
               void execute(
                 (signal) => download(role, `${path}/template`, signal, `${labels[kind]}虚构样表.csv`),
-                () => toast.success("已请求下载虚构样表"),
+                () => toast.success(`已请求下载${labels[kind]} CSV 样表`, { description: sampleWarning }),
               )
             }
           >
             <Download />
-            下载 CSV 样表
+            <span>下载{labels[kind]} CSV 样表（含 2 条虚构记录）</span>
           </Button>
         </div>
         <div className="text-muted-foreground space-y-1 text-xs">
+          <p id={sampleHintId}>
+            <strong className="text-foreground font-medium">{sampleWarning}</strong>
+            本机试验可直接使用原样表，确认后示例会写入本站台账。
+          </p>
           {events ? (
             <>
               <p>
@@ -280,7 +295,7 @@ function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; do
             <ImportRows kind={kind} rows={report.rows} />
           </>
         )}
-        <Failure failure={failure} />
+        <Failure failure={feedback} />
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={close}>
             取消
