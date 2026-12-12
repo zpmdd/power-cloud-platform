@@ -21,12 +21,15 @@ import { number, roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
-import { type ProfileVersion, type SiteProfile, statusNames } from "./profile";
+import { type ProfileVersion, profileFacts, type SiteProfile, statusNames } from "./profile";
 
 function ProfileHistory({ stationId }: { stationId: string }) {
   const { role } = useStation();
   const history = useResource<ProfileVersion[]>(role, stationPath(stationId, "sites/history"));
   if (!history.data) return <Pending {...history} />;
+  if (history.data.some((entry) => entry.stationId !== stationId)) {
+    return <Pending error="档案历史与当前站点不符，请重新读取。" reload={history.reload} />;
+  }
   if (!history.data.length) return <Empty>本站暂无档案版本</Empty>;
   return (
     <ol className="min-w-0 divide-y">
@@ -53,6 +56,7 @@ function ProfileHistory({ stationId }: { stationId: string }) {
 function ProfileFacts({ profile }: { profile: SiteProfile }) {
   const facts = [
     ["能源类型", profile.energyType],
+    ...profileFacts(profile),
     ["项目部", profile.project],
     ["业主", profile.owner],
     ["开工日期", profile.constructionDate],
@@ -60,7 +64,7 @@ function ProfileFacts({ profile }: { profile: SiteProfile }) {
     ["投产日期", profile.operationDate],
   ];
   return (
-    <dl className="bg-muted/50 grid grid-cols-2 gap-3 rounded-lg p-3 sm:grid-cols-3">
+    <dl aria-label="虚构站点只读资料" className="bg-muted/50 grid grid-cols-2 gap-3 rounded-lg p-3 sm:grid-cols-3">
       {facts.map(([label, value]) => (
         <div key={label}>
           <dt className="text-muted-foreground text-xs">{label}</dt>
@@ -106,7 +110,7 @@ export function ProfileDialog({
             {profile.name} · {history ? "版本历史" : "档案详情"}
           </DialogTitle>
           <DialogDescription>
-            {profile.stationId} · 装机 {number(profile.capacityMW)} MW · 设备 {profile.deviceCount} 台
+            虚构样例 · {profile.stationId} · 装机 {number(profile.capacityMW)} MW · 设备 {profile.deviceCount} 台
             {!history && ` · V${profile.version}`}
             {!editable && " · 只读"}
           </DialogDescription>

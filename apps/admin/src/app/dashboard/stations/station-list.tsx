@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { useRouter } from "next/navigation";
 
@@ -16,7 +16,16 @@ import { ExportButton, MonthSelect, PageHeading } from "../_components/controls"
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import type { MonthlyReport } from "../reports/report";
-import { capacityError, defaultFilters, type Filters, matches, type SiteProfile, statusNames } from "./profile";
+import {
+  belongsToSite,
+  capacityError,
+  defaultFilters,
+  type Filters,
+  matches,
+  profileFacts,
+  type SiteProfile,
+  statusNames,
+} from "./profile";
 import { ProfileDialog } from "./profile-dialog";
 import { StationFilters } from "./station-filters";
 
@@ -24,6 +33,7 @@ function ProfileSummary({ profile, open }: { profile: SiteProfile; open: () => v
   const facts = [
     ["项目部", profile.project],
     ["业主别名", profile.ownerAlias],
+    ...profileFacts(profile),
     ["并网日期", profile.gridDate],
     ["设备数量", `${profile.deviceCount} 台`],
   ];
@@ -128,9 +138,20 @@ function MonthlyEnergy({ energy, refresh }: { energy: Energy; refresh: () => voi
   );
 }
 
-function StationCard({ site, filters }: { site: Station; filters: Filters }) {
+function StationCard({
+  site,
+  filters,
+  onProfile,
+}: {
+  site: Station;
+  filters: Filters;
+  onProfile: (id: string, profile?: SiteProfile) => void;
+}) {
   const { role, station, month, update } = useStation();
   const profile = useResource<SiteProfile>(role, stationPath(site.id, "sites"));
+  const record = profile.data && belongsToSite(site, profile.data) ? profile.data : undefined;
+  // 被筛掉的站点仍提供可选项，沿用卡片本次读取的档案。
+  useEffect(() => onProfile(site.id, record), [onProfile, site.id, record]);
   const { data, error, reload } = useResource<Energy>(role, stationPath(site.id, `energy?month=${month}`));
   const [open, setOpen] = useState(false);
   const selected = station.id === site.id;
@@ -145,10 +166,13 @@ function StationCard({ site, filters }: { site: Station; filters: Filters }) {
   ) {
     return null;
   }
+  if (profile.data && !record) {
+    return <Pending error={`${site.name}档案与授权站点不一致，请重新读取。`} reload={profile.reload} />;
+  }
   const pending = (
     <Pending error={profile.error && `${site.name}档案加载失败，${profile.error}`} reload={profile.reload} />
   );
-  if (!matches(site, profile.data, filters)) return profile.data ? null : pending;
+  if (!matches(site, record, filters)) return record ? null : pending;
   const energy = data?.stationId === site.id && data.month === month ? data : undefined;
   return (
     <section className="panel @container/card flex flex-col" aria-label={site.name}>
@@ -170,7 +194,7 @@ function StationCard({ site, filters }: { site: Station; filters: Filters }) {
       </div>
       <div className="grid grow @2xl/card:grid-cols-2">
         <div className="min-w-0 border-b p-4 @xl/card:px-5 @2xl/card:border-r @2xl/card:border-b-0">
-          {profile.data ? <ProfileSummary profile={profile.data} open={() => setOpen(true)} /> : pending}
+          {record ? <ProfileSummary profile={record} open={() => setOpen(true)} /> : pending}
         </div>
         <div className="min-w-0 self-center p-4 @xl/card:px-5">
           {energy ? (
@@ -205,13 +229,18 @@ function StationCard({ site, filters }: { site: Station; filters: Filters }) {
           <ExportButton site={site.id} disabled={!energy?.days.length} />
         </div>
       </div>
-      {open && profile.data && (
+      {open && record && (
         <ProfileDialog
-          profile={profile.data}
+          profile={record}
           close={() => setOpen(false)}
           saved={(next) => {
-            profile.replace(next);
             setOpen(false);
+            if (!belongsToSite(site, next) || next.version !== record.version + 1) {
+              profile.reload();
+              toast.error("保存结果与站点或版本不符，正在重新读取档案。");
+              return;
+            }
+            profile.replace(next);
             toast.success(`${site.name}档案已保存 · V${next.version}`);
           }}
           refresh={() => {
@@ -227,6 +256,11 @@ function StationCard({ site, filters }: { site: Station; filters: Filters }) {
 export function StationList() {
   const { stations, role, reload } = useStation();
   const [filters, setFilters] = useState(defaultFilters);
+  const [profiles, setProfiles] = useState<Record<string, SiteProfile | undefined>>({});
+  const onProfile = useCallback((id: string, record?: SiteProfile) => {
+    setProfiles((current) => (current[id] === record ? current : { ...current, [id]: record }));
+  }, []);
+  const available = stations.flatMap((site) => profiles[site.id] ?? []);
   const error = capacityError(filters);
   const total = stations.reduce((sum, site) => sum + site.capacityMW, 0);
   return (
@@ -238,11 +272,11 @@ export function StationList() {
       >
         <MonthSelect />
       </PageHeading>
-      <StationFilters filters={filters} change={setFilters} error={error} />
+      <StationFilters filters={filters} profiles={available} change={setFilters} error={error} />
       {!error && (
         <div className={stations.length > 1 ? "grid gap-4 @4xl:grid-cols-2" : "grid gap-4"}>
           {stations.map((site) => (
-            <StationCard key={site.id} site={site} filters={filters} />
+            <StationCard key={site.id} site={site} filters={filters} onProfile={onProfile} />
           ))}
           <div className="panel col-span-full hidden only:block">
             <Empty>

@@ -4,14 +4,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-import { defaultFilters, type Filters, statusNames } from "./profile";
+import { defaultFilters, type Filters, fieldValue, profileFields, type SiteProfile, statusNames } from "./profile";
 
 export function StationFilters({
   filters,
+  profiles,
   change,
   error,
 }: {
   filters: Filters;
+  profiles: SiteProfile[];
   change: (next: Filters) => void;
   error?: string;
 }) {
@@ -42,6 +44,29 @@ export function StationFilters({
             ))}
           </SelectContent>
         </Select>
+        {profileFields.map(({ key, label }) => {
+          const choices = new Set(profiles.map((profile) => fieldValue(profile, key)));
+          return (
+            <Select
+              key={key}
+              value={filters[key]}
+              onValueChange={(value) => change({ ...filters, [key]: value })}
+              disabled={!choices.size && filters[key] === "all"}
+            >
+              <SelectTrigger aria-label={`筛选${label}`} className="min-w-32">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem value="all">全部{label}</SelectItem>
+                {Array.from(choices).map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {value === "未提供" ? `${label}未提供` : value}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          );
+        })}
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <span className="shrink-0">装机 (MW)</span>
           <Input
