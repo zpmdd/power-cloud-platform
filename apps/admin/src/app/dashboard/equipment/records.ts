@@ -45,6 +45,7 @@ export type Incident = Common & {
   status: keyof typeof eventStatuses;
   description: string;
   occurredAt: string;
+  foundAt?: string;
   completedAt: string | null;
   actions: Exclude<keyof typeof actionLabels, "report">[];
 };
@@ -82,6 +83,7 @@ export type Results = {
 export function mutation(kind: Kind, form: FormData, current?: Detail) {
   const data: Record<string, unknown> = Object.fromEntries(form);
   if (current) data.version = current.version;
+  if (kind === "events" && data.foundAt === "") delete data.foundAt;
   if (kind === "tools") {
     data.cycleMonths = Number(form.get("cycleMonths"));
     data.lastCheckDate = form.get("lastCheckDate") || null;

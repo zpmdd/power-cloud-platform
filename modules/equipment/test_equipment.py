@@ -75,7 +75,7 @@ class EquipmentTests(unittest.TestCase):
         self.assertEqual(other, self.call(role="manager", sid="S2"))
 
     def test_event_tracking_with_return_resubmission_and_closure(self):
-        event = self.call("events", "POST", EVENT)
+        event = self.call("events", "POST", dict(EVENT, foundAt="2026-12-02T00:00:01+08:00"))
         path = "events/" + event["id"]
         self.assertEqual(event["occurredAt"], "2026-12-01T14:23:00+08:00")
         self.assertIsNone(event["completedAt"])
@@ -92,11 +92,69 @@ class EquipmentTests(unittest.TestCase):
             event = self.call(path + "/actions", "POST", body, role)
             self.assertEqual((event["status"], event["version"]), (status, version + 1))
             self.assertEqual(event["history"][-1]["note"], note.strip())
+            self.assertEqual(event["foundAt"], "2026-12-02T00:00:01+08:00")
             self.assertEqual(event["completedAt"], self.now.return_value if status == "closed" else None)
             self.denied(409, path + "/actions", "POST", body, role)
         self.assertEqual([h["action"] for h in self.call(path)["history"]], ["report", *actions])
         self.denied(409, path + "/actions", "POST", dict(action="analyze", version=9, note="虚构"))
         self.assertEqual(self.call(path, role="reviewer"), event)
+
+    def test_discovery_time_is_optional_and_independent(self):
+        original = self.call("events/S1-E1")
+        self.assertNotIn("foundAt", original)
+        for body in (EVENT, dict(EVENT, foundAt=None)):
+            self.assertNotIn("foundAt", self.call("events", "POST", body))
+        same = self.call("events", "POST", dict(EVENT, foundAt=EVENT["occurredAt"]))
+        self.assertEqual(same["foundAt"], same["occurredAt"])
+        latest = self.call("events", "POST", dict(EVENT, foundAt=self.now.return_value))
+        self.assertEqual(latest["foundAt"], self.now.return_value)
+        self.db.commit()
+        changes = self.db.total_changes
+        equipment.initialize(self.db)
+        self.assertEqual(self.call("events/S1-E1"), original)
+        self.assertEqual(self.call("events/" + latest["id"]), latest)
+        entries = {row["id"]: row.get("foundAt") for row in self.call()["events"]}
+        self.assertEqual(entries[latest["id"]], latest["foundAt"])
+        self.assertIsNone(entries[original["id"]])
+        for value in ("", " ", 0, False, [], "2026-12-01T14:22:59", "2026-12-12T12:00:01+08:00",
+                      "2026-12-03", "2026-12-03T16:00Z", "2026-12-03T16:00+07:00",
+                      "2026-02-29T00:00", "2026-12-03T24:00"):
+            with self.subTest(foundAt=value):
+                self.denied(400, "events", "POST", dict(EVENT, foundAt=value))
+        self.denied(400, "events/S1-E1/actions", "POST",
+                    dict(version=1, action="analyze", note="虚构记录", foundAt=self.now.return_value))
+        self.denied(400, "tools", "POST", dict(TOOL, foundAt=self.now.return_value))
+        self.assertEqual(self.db.total_changes, changes)
+
+    def test_discovery_filter_inclusive_days_intersect_occurrence_month(self):
+        october = dict(EVENT, occurredAt="2026-10-31T23:59:59")
+        unknown = self.call("events", "POST", october)["id"]
+        start, end, later = [self.call("events", "POST", dict(october, foundAt=stamp))["id"]
+                             for stamp in ("2026-11-01T00:00", "2026-11-01T23:59:59", "2026-11-02T00:00")]
+        november = self.call("events", "POST", dict(EVENT, occurredAt="2026-11-01T08:00",
+                                                     foundAt="2026-11-01T09:00"))["id"]
+
+        def ids(query):
+            return {row["id"] for row in self.call("events?" + query, role="reviewer")["items"]}
+
+        day = "foundFrom=2026-11-01&foundTo=2026-11-01"
+        self.assertEqual(ids("month=2026-10"), {start, end, later, unknown})
+        self.assertEqual(ids(day), {start, end, november})
+        self.assertEqual(ids("foundTo=2026-11-01"), {start, end, november})
+        self.assertEqual(ids("foundFrom=2026-11-02"), {later})
+        self.assertEqual(ids("month=2026-11&" + day), {november})
+        self.assertEqual(ids("month=2026-10&type=nearMiss&q=标签&status=reported&project=演示组（虚构）&" + day),
+                         {start, end})
+        self.assertEqual(ids("month=2026-12&" + day), set())
+        self.assertEqual(ids("foundFrom=2024-02-29&foundTo=2026-11-02"), {start, end, later, november})
+        self.assertEqual(self.call("events?" + day, role="manager", sid="S2")["items"], [])
+        self.denied(403, "events?" + day, sid="S2")
+        for query in ("foundFrom=", "foundTo=2026-02-29", "foundFrom=2026-11-1",
+                      "foundTo=2026-11-01T00:00", "foundFrom=2026-11-02&foundTo=2026-11-01",
+                      "foundFrom=2026-11-01&foundFrom=2026-11-02", "foundTo=2026-11-01&foundTo="):
+            with self.subTest(query=query):
+                self.denied(400, "events?" + query)
+        self.denied(400, "tools?" + day)
 
     def test_event_guardrails(self):
         for patch_data in (dict(project=" "), dict(description=""), dict(description="a" * 1001),

@@ -31,7 +31,7 @@ import {
 } from "./records";
 import { CheckDue, EventStatus } from "./status";
 
-const blank = { project: "", category: "", status: "", q: "" };
+const blank = { project: "", category: "", status: "", q: "", foundFrom: "", foundTo: "" };
 type Filters = typeof blank;
 
 function Filter({
@@ -74,7 +74,12 @@ function EventCells({ item }: { item: Incident }) {
           {eventTypes[item.type]} · {item.project}
         </p>
       </td>
-      <td className="hidden @xl:table-cell">{timestamp(item.occurredAt).slice(0, 16)}</td>
+      <td className="hidden tabular-nums @xl:table-cell">
+        发生 {timestamp(item.occurredAt).slice(0, 16)}
+        <p className="text-muted-foreground mt-1 text-xs">
+          发现 {item.foundAt ? timestamp(item.foundAt).slice(0, 16) : "未知"}
+        </p>
+      </td>
       <td className="hidden @3xl:table-cell">{item.completedAt ? timestamp(item.completedAt).slice(0, 16) : "—"}</td>
       <td>
         <EventStatus status={item.status} />
@@ -120,7 +125,7 @@ function Records({ kind, data, open }: { kind: Kind; data: Results; open: (id: s
             {kind === "events" ? (
               <>
                 <th>事件描述 / 类型与项目部</th>
-                <th className="hidden @xl:table-cell">发生时间</th>
+                <th className="hidden @xl:table-cell">发生时间 / 发现时间</th>
                 <th className="hidden @3xl:table-cell">完成时间</th>
                 <th>处理状态</th>
               </>
@@ -171,14 +176,21 @@ export default function EquipmentPage() {
   const events = kind === "events";
   const current = filters[kind];
   const params = new URLSearchParams();
-  if (events) params.set("month", month);
+  const byDiscovery = events && Boolean(current.foundFrom || current.foundTo);
+  const invalidRange =
+    events && current.foundFrom !== "" && current.foundTo !== "" && current.foundFrom > current.foundTo;
+  if (events) {
+    params.set("month", month);
+    if (current.foundFrom) params.set("foundFrom", current.foundFrom);
+    if (current.foundTo) params.set("foundTo", current.foundTo);
+  }
   if (current.project) params.set("project", current.project);
   if (current.status) params.set("status", current.status);
   if (current.category) params.set(events ? "type" : "dueStatus", current.category);
   if (current.q.trim()) params.set("q", current.q.trim());
   const list = useResource<Results>(
     role,
-    stationPath(station.id, `equipment/${kind}${params.size ? `?${params}` : ""}`),
+    invalidRange ? null : stationPath(station.id, `equipment/${kind}${params.size ? `?${params}` : ""}`),
   );
   const data = list.data;
   const projects = Object.fromEntries((data?.projects ?? []).map((name) => [name, name]));
@@ -291,7 +303,46 @@ export default function EquipmentPage() {
               重置
             </Button>
           </div>
-          {!data && <Pending {...list} />}
+          {events && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pb-3.5 text-sm @xl:px-5">
+              <label htmlFor="found-from" className="flex items-center gap-2">
+                发现日期从
+                <Input
+                  id="found-from"
+                  type="date"
+                  className="w-40"
+                  aria-label="发现起始日期"
+                  min="1000-01-01"
+                  max={current.foundTo || "9999-12-31"}
+                  value={current.foundFrom}
+                  onChange={(e) => filter({ foundFrom: e.target.value })}
+                />
+              </label>
+              <label htmlFor="found-to" className="flex items-center gap-2">
+                至
+                <Input
+                  id="found-to"
+                  type="date"
+                  className="w-40"
+                  aria-label="发现结束日期"
+                  min={current.foundFrom || "1000-01-01"}
+                  max="9999-12-31"
+                  value={current.foundTo}
+                  onChange={(e) => filter({ foundTo: e.target.value })}
+                />
+              </label>
+              {invalidRange ? (
+                <p role="alert" className="text-destructive text-xs">
+                  发现起始日期不能晚于结束日期。
+                </p>
+              ) : (
+                <p className="text-muted-foreground text-xs">
+                  含首尾，可只填一端。指定发现日期后，在所选发生月内查询，排除发现时间未知的事件。
+                </p>
+              )}
+            </div>
+          )}
+          {!invalidRange && !data && <Pending {...list} />}
           {data && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 @xl:px-5">
@@ -303,7 +354,7 @@ export default function EquipmentPage() {
                 </h2>
                 <span className="text-muted-foreground text-xs">
                   {events
-                    ? "发生与完成时间均为东八区"
+                    ? "时间均为东八区，周月报按发生日统计"
                     : `截至 ${data.asOf} · 演示中未来 ${data.warningDays} 天到期的记录标为临期`}
                 </span>
               </div>
@@ -311,8 +362,13 @@ export default function EquipmentPage() {
                 <Records kind={kind} data={data} open={(id) => setDialog({ id, revision: 0 })} />
               ) : (
                 <Empty>
-                  {events ? "本月没有符合条件的事件" : "没有符合条件的工器具"}
-                  {events && month !== "2026-11" && (
+                  {events ? "所选发生月内没有符合条件的事件" : "没有符合条件的工器具"}
+                  {byDiscovery && (
+                    <Button size="sm" variant="outline" onClick={() => filter({ foundFrom: "", foundTo: "" })}>
+                      清除发现日期
+                    </Button>
+                  )}
+                  {events && !byDiscovery && month !== "2026-11" && (
                     <Button
                       size="sm"
                       variant="outline"

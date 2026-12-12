@@ -41,12 +41,13 @@ def _template(events):
     return (name, "text/csv", "\ufeff" + output.getvalue())
 
 
-def _read_csv(text, header):
+def _read_csv(text, *headers):
     reader = csv.reader(io.StringIO(text.removeprefix("\ufeff"), newline=""), strict=True)
     rows = []
     line = 1
     try:
-        check(next(reader, None) == list(header), 400, "首行表头不符，请按虚构样表的列名和顺序填写")
+        header = tuple(next(reader, ()))
+        check(header in headers, 400, "首行表头不符，请按虚构样表的列名和顺序填写")
         while True:
             line = reader.line_num + 1
             cells = next(reader, None)
@@ -59,7 +60,7 @@ def _read_csv(text, header):
     except csv.Error:
         raise Problem(400, f"第 {line} 行 CSV 格式错误，请检查引号和分隔符") from None
     check(rows, 400, "样表中没有数据行")
-    return rows
+    return rows, len(header)
 
 
 def _inspect_tools(db, sid, rows, at):
@@ -115,7 +116,7 @@ def _event_key(event):
     return tuple(event[key] for key in EVENT_FIELDS)
 
 
-def _inspect_events(db, sid, rows, at):
+def _inspect_events(db, sid, rows, at, columns):
     report, parsed = [], []
     lines = {}
     for line, cells in rows:
@@ -124,9 +125,12 @@ def _inspect_events(db, sid, rows, at):
                    occurredAt=data.get("occurredAt", ""), description=data.get("description", ""),
                    errors=[])
         report.append(row)
-        if len(cells) != len(EVENT_HEADER):
-            row["errors"].append(f"应有 {len(EVENT_HEADER)} 列，实际 {len(cells)} 列")
+        if len(cells) != columns:
+            row["errors"].append(f"应有 {columns} 列，实际 {len(cells)} 列")
             continue
+        if columns > len(EVENT_HEADER) and cells[-1]:
+            row["foundAt"] = cells[-1]
+            data["foundAt"] = cells[-1].replace(" ", "T", 1)
         try:
             check(data["type"] in EVENT_CODES, 400, "事件类型须为" + "、".join(EVENT_CODES))
             data["type"] = EVENT_CODES[data["type"]]
@@ -136,6 +140,8 @@ def _inspect_events(db, sid, rows, at):
             row["errors"].append(str(exc))
             continue
         row.update(type=event["type"], occurredAt=event["occurredAt"], status=event["status"])
+        if "foundAt" in event:
+            row["foundAt"] = event["foundAt"]
         key = _event_key(event)
         lines.setdefault(key, []).append(line)
         parsed.append((row, event, key))
@@ -166,9 +172,12 @@ def _inspect(db, sid, text, at, events):
     except UnicodeError:
         raise Problem(400, "请使用 UTF-8 编码的 CSV 文件") from None
     check(len(content) <= MAX_BYTES, 400, "CSV 文件不能超过 24 KiB")
-    rows = _read_csv(text, EVENT_HEADER if events else TOOL_HEADER)
-    inspect = _inspect_events if events else _inspect_tools
-    report, records, duplicates = inspect(db, sid, rows, at)
+    if events:
+        rows, columns = _read_csv(text, EVENT_HEADER, EVENT_HEADER + ("发现时间",))
+        report, records, duplicates = _inspect_events(db, sid, rows, at, columns)
+    else:
+        rows, _ = _read_csv(text, TOOL_HEADER)
+        report, records, duplicates = _inspect_tools(db, sid, rows, at)
     # 保留工器具原版本算法，事件预检另加类别标记。
     version = None
     if len(records) == len(rows):
@@ -184,6 +193,8 @@ def _confirm(db, sid, at, batch_kind, report, records):
     for row, record in zip(report["rows"], records):
         if events:
             snapshot = {k: record[k] for k in (*EVENT_FIELDS, "status", "completedAt", "version")}
+            if "foundAt" in record:
+                snapshot["foundAt"] = record["foundAt"]
             rows.append(dict(line=row["line"], eventId=record["id"], **snapshot))
         else:
             rows.append(dict(line=row["line"], toolId=record["id"], **record["history"][0]))

@@ -26,7 +26,7 @@ const paths = { events: "equipment/event-imports", tools: "equipment/imports" };
 const labels = { events: "不安全事件", tools: "工器具" };
 const sampleWarning = "样表含虚构示例行，请替换后再导入。";
 type ToolRow = Partial<Tool> & { line: number; code: string; name: string; project: string };
-type EventRow = Pick<Incident, "project" | "occurredAt" | "description"> & {
+type EventRow = Pick<Incident, "project" | "occurredAt" | "foundAt" | "description"> & {
   line: number;
   type?: Incident["type"];
   typeLabel?: string;
@@ -46,6 +46,7 @@ type OpenRecord = (id: string) => void;
 
 function EventCells({ row, saved }: { row: EventRow; saved: boolean }) {
   const typeLabel = row.type ? eventTypes[row.type] : (row.typeLabel ?? "");
+  const foundAt = row.foundAt && row.status ? timestamp(row.foundAt) : row.foundAt;
   return (
     <>
       <td className="max-w-44 [overflow-wrap:anywhere] whitespace-normal">
@@ -53,7 +54,8 @@ function EventCells({ row, saved }: { row: EventRow; saved: boolean }) {
         <p className="text-muted-foreground text-xs">{typeLabel || "—"}</p>
       </td>
       <td className="max-w-48 [overflow-wrap:anywhere] whitespace-normal">
-        {row.status ? timestamp(row.occurredAt) : row.occurredAt || "—"}
+        发生 {row.status ? timestamp(row.occurredAt) : row.occurredAt || "—"}
+        <p className="text-muted-foreground text-xs">发现 {foundAt ?? "未知"}</p>
         {saved && row.status && <p className="text-muted-foreground text-xs">{eventStatuses[row.status]}</p>}
       </td>
       <td className="max-w-72 min-w-40 [overflow-wrap:anywhere] whitespace-pre-wrap">{row.description || "—"}</td>
@@ -106,7 +108,7 @@ function ImportRows({
   openRecord?: OpenRecord;
 }) {
   const events = kind === "events";
-  const timeHeading = openRecord ? "发生时间 / 登记状态" : "发生时间";
+  const timeHeading = openRecord ? "发生 / 发现 / 登记状态" : "发生时间 / 发现时间";
   return (
     <div className="max-h-[44dvh] overflow-auto rounded-lg border">
       <table className="data-table" aria-label={openRecord ? "入库时台账" : "逐行预检"}>
@@ -175,7 +177,7 @@ function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; do
   const feedback = failure?.message.includes("表头不符")
     ? {
         ...failure,
-        message: `首行表头不符。请下载上方的${labels[kind]} CSV 样表，保留 ${events ? 4 : 10} 列的列名和顺序，替换示例行后重新选择文件。`,
+        message: `首行表头不符。请下载上方的${labels[kind]} CSV 样表，保留原 ${events ? 4 : 10} 列的列名和顺序，替换示例行后重新选择文件。`,
       }
     : failure;
 
@@ -269,9 +271,10 @@ function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; do
           {events ? (
             <>
               <p>
-                保留样表列名和顺序。发生时间按东八区 YYYY-MM-DD HH:mm 填写，类型可填
+                保留样表 4 列的列名和顺序。时间按东八区 YYYY-MM-DD HH:mm 填写，类型可填
                 {Object.values(eventTypes).join("、")}。
               </p>
+              <p>可在末尾追加第 5 列“发现时间”，不能早于发生时间。未追加或留空时记为未知。</p>
               <p>本站项目部、类型、发生时间和描述均相同的事件视为重复。整批通过后才可确认。</p>
               <p>新事件均为“已登记”，不能导入完成时间或处理记录。列表将切到首条事件的发生月。</p>
             </>

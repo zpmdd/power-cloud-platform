@@ -168,6 +168,35 @@ class ImportTests(ImportFixture):
 class EventImportTests(ImportFixture):
     base = "event-imports"
 
+    def test_optional_discovery_column_preserves_old_format_and_duplicate_key(self):
+        old = self.preview(self.csv)
+        self.assertTrue(all("foundAt" not in row for row in old["rows"]))
+        header = self.header + ",发现时间"
+        with_time = self.first + ",2026-12-01 00:00:01"
+        text = "\n".join([header, with_time, self.second + ","])
+        report = self.preview(text)
+        self.assertEqual(report["valid"], 2)
+        self.assertEqual(report["rows"][0]["foundAt"], "2026-12-01T00:00:01+08:00")
+        self.assertNotIn("foundAt", report["rows"][1])
+        self.error(409, "event-imports/confirm", dict(csv=text, version=old["version"]))
+        bad = self.preview("\n".join([header, self.first, self.first + ",2026-11-23 08:14",
+                                      self.second + ",2027-01-01 00:00", self.second + ",日期无效"]))
+        self.assertIsNone(bad["version"])
+        for row, hint in zip(bad["rows"], ("5 列", "早于", "当前时间", "格式")):
+            self.assertIn(hint, row["errors"][0])
+        self.error(400, "event-imports/preview", dict(csv=text.replace("发现时间", "完成时间")))
+        self.assertEqual(self.call(self.base)["items"], [])
+        same = self.preview("\n".join([header, with_time, self.first + ","]))
+        self.assertEqual(same["duplicates"], 2)
+        batch = self.call("event-imports/confirm", dict(csv=text, version=report["version"]))
+        first, second = batch["rows"]
+        self.assertEqual(first["foundAt"], report["rows"][0]["foundAt"])
+        self.assertEqual(self.call("events/" + first["eventId"])["foundAt"], first["foundAt"])
+        self.assertNotIn("foundAt", second)
+        self.assertNotIn("foundAt", self.call("events/" + second["eventId"]))
+        self.assertEqual(self.call(self.base + "/" + batch["id"]), batch)
+        self.assertEqual(self.preview(self.csv)["duplicates"], 2)
+
     def test_template_and_previews_are_separate_and_read_only(self):
         name, mime, text = self.call("event-imports/template")
         self.assertEqual((name, mime), ("不安全事件虚构样表.csv", "text/csv"))

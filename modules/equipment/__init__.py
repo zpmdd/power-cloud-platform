@@ -45,24 +45,29 @@ def _choice(body, key, label, options):
     return value
 
 
-def _occurred(value, at):
+def _event_time(body, key, label, at):
+    value = _text(body, key, label)
     check(re.fullmatch(r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}"
-                       r"(:[0-9]{2})?(\+08:00)?", value), 400, "发生时间格式无效")
+                       r"(:[0-9]{2})?(\+08:00)?", value), 400, f"{label}格式无效")
     try:
         moment = datetime.fromisoformat(value.removesuffix("+08:00") + "+08:00")
     except ValueError:
-        raise Problem(400, "发生时间无效") from None
-    check(moment <= datetime.fromisoformat(at), 400, "发生时间不能晚于当前时间")
+        raise Problem(400, f"{label}无效") from None
+    check(moment <= datetime.fromisoformat(at), 400, f"{label}不能晚于当前时间")
     return moment.isoformat(timespec="seconds")
 
 
 def _event(sid, ident, body, at):
-    check(body.keys() <= {"project", "type", "description", "occurredAt"})
+    check(body.keys() <= {"project", "type", "description", "occurredAt", "foundAt"})
     event = dict(id=ident, stationId=sid, project=_text(body, "project", "项目部"),
                  type=_choice(body, "type", "事件类型", EVENT_TYPES),
                  description=_text(body, "description", "事件描述", 1000),
-                 occurredAt=_occurred(_text(body, "occurredAt", "发生时间"), at),
+                 occurredAt=_event_time(body, "occurredAt", "发生时间", at),
                  completedAt=None, status="reported", version=1)
+    # 缺少发现时间的历史事件和旧样表保留原字段，不以发生或登记时间代填。
+    if body.get("foundAt") is not None:
+        event["foundAt"] = _event_time(body, "foundAt", "发现时间", at)
+        check(event["foundAt"] >= event["occurredAt"], 400, "发现时间不能早于发生时间")
     event["history"] = [dict(version=1, action="report", status="reported",
                              role="operator", at=at, note=event["description"])]
     return event
@@ -224,7 +229,7 @@ def _present(entry, kind, role, today):
 
 def _filters(kind, query):
     allowed = {"project", "q", "status"}
-    allowed.update({"type", "month"} if kind == "events" else {"dueStatus"})
+    allowed.update({"type", "month", "foundFrom", "foundTo"} if kind == "events" else {"dueStatus"})
     check(query.keys() <= allowed, 400, "不支持此筛选项")
     values = {}
     for key, items in query.items():
@@ -232,6 +237,16 @@ def _filters(kind, query):
         values[key] = _text({key: items[0]}, key, "筛选值", 100)
     if "month" in values:
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", values["month"]), 400, "月份无效")
+    for key, label in (("foundFrom", "发现起始日期"), ("foundTo", "发现结束日期")):
+        if key in values:
+            check(re.fullmatch(r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}", values[key]), 400,
+                  f"{label}须按 YYYY-MM-DD 填写")
+            try:
+                date.fromisoformat(values[key])
+            except ValueError:
+                raise Problem(400, f"{label}无效") from None
+    if "foundFrom" in values and "foundTo" in values:
+        check(values["foundFrom"] <= values["foundTo"], 400, "发现起始日期不能晚于结束日期")
     for key, options in (("status", EVENT_STATUSES if kind == "events" else TOOL_STATUSES),
                          ("type", EVENT_TYPES), ("dueStatus", DUE_STATUSES)):
         if key in values:
@@ -242,6 +257,8 @@ def _filters(kind, query):
 def _list(db, sid, kind, query, role, today):
     filters = _filters(kind, query)
     month = filters.pop("month", "")
+    start = filters.pop("foundFrom", "")
+    end = filters.pop("foundTo", "")
     keyword = filters.pop("q", "").casefold()
     search = ("project", "description") if kind == "events" else (
         "project", "name", "code", "model", "location", "serialNumber", "remarks")
@@ -254,6 +271,10 @@ def _list(db, sid, kind, query, role, today):
         projects.add(item["project"])
         if month and item["occurredAt"][:7] != month:
             continue
+        if start or end:
+            day = (item.get("foundAt") or "")[:10]
+            if not day or (start and day < start) or (end and day > end):
+                continue
         if any(item[k] != v for k, v in filters.items()):
             continue
         if keyword and not any(keyword in item[k].casefold() for k in search):

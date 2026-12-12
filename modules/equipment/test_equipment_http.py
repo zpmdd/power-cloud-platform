@@ -144,6 +144,24 @@ class ImportHttpTests(unittest.TestCase):
         self.assertEqual(len(self.request(records, headers)[1]["items"]), len(before) + 2)
         self.assertEqual(self.request(base + "/" + results[200]["id"], headers), (200, results[200]))
 
+    def report_events(self, period, headers):
+        def get(path):
+            status, data = self.request("stations/S1/safety/" + path, headers)
+            self.assertEqual(status, 200)
+            return data
+
+        stats = get("stats?" + period)
+        dates = "from=" + stats["startDate"] + "&to=" + stats["endDate"]
+        events = get("overview?" + dates)["events"]
+        text = get("export?" + period)
+        rows = [r for r in csv.DictReader(io.StringIO(text.removeprefix("\ufeff")))
+                if r["指标"] == "不安全事件"]
+        self.assertEqual([int(r["数量"]) for r in rows if r["行类型"] == "汇总"], [len(events)])
+        details = [r for r in rows if r["行类型"] == "明细"]
+        self.assertCountEqual([(r["编号"], r["业务日期"], r["标题"]) for r in details],
+                              [(e["id"], e["date"], e["title"]) for e in events])
+        return {r["编号"]: (r["业务日期"], r["当前状态"]) for r in details}
+
     def test_event_batch_in_cross_month_week_and_monthly_reports(self):
         self.start_service()
         headers = {"X-Demo-Role": "operator"}
@@ -154,28 +172,16 @@ class ImportHttpTests(unittest.TestCase):
             self.assertEqual(status, 200)
             return result
 
-        def reports(period):
-            path = "stations/S1/safety/"
-            stats = request(path + "stats?" + period)
-            dates = "from=" + stats["startDate"] + "&to=" + stats["endDate"]
-            events = request(path + "overview?" + dates)["events"]
-            text = request(path + "export?" + period)
-            rows = [r for r in csv.DictReader(io.StringIO(text.removeprefix("\ufeff")))
-                    if r["指标"] == "不安全事件"]
-            self.assertEqual([int(r["数量"]) for r in rows if r["行类型"] == "汇总"], [len(events)])
-            details = [r for r in rows if r["行类型"] == "明细"]
-            self.assertCountEqual([(r["编号"], r["业务日期"], r["标题"]) for r in details],
-                                  [(e["id"], e["date"], e["title"]) for e in events])
-            return {r["编号"]: (r["业务日期"], r["当前状态"]) for r in details}
-
         periods = ["week=2026-W49", "month=2026-11", "month=2026-12"]
-        before = {period: reports(period) for period in periods}
+        before = {period: self.report_events(period, headers) for period in periods}
         text = request(base + "/template").replace("11-23 08:15", "11-30 23:59:59").replace(
             "11-24 09:30", "12-01 00:00")
         report = request(base + "/preview", dict(csv=text))
-        self.assertEqual(reports(periods[0]), before[periods[0]])
+        self.assertEqual(self.report_events(periods[0], headers), before[periods[0]])
         batch = request(base + "/confirm", dict(csv=text, version=report["version"]))
         first, second = [r["eventId"] for r in batch["rows"]]
+        self.assertNotIn("foundAt", request("stations/S1/equipment/events/" + first))
+        self.assertEqual(request("stations/S1/equipment/events?foundFrom=2026-11-01")["items"], [])
         path = "stations/S1/equipment/events/" + first + "/actions"
         action = dict(version=1, action="analyze", note="分析记录（虚构）")
         self.assertEqual(request(path, action)["status"], "analyzed")
@@ -184,13 +190,13 @@ class ImportHttpTests(unittest.TestCase):
         december = {second: ("2026-12-01", "已登记")}
         for period, added in zip(periods, [{**november, **december}, november, december]):
             with self.subTest(period=period):
-                self.assertEqual(reports(period), {**before[period], **added})
+                self.assertEqual(self.report_events(period, headers), {**before[period], **added})
         self.assertEqual(request(base + "/" + batch["id"]), batch)
         manager = {"X-Demo-Role": "manager"}
         other = "stations/S2/safety/overview?from=2026-11-30&to=2026-12-06"
         self.assertEqual(self.request(other, manager)[1]["events"], [])
 
-    def test_import_account_mode(self):
+    def account_headers(self):
         accounts = self.root / "identity.sqlite"
         self.start_service(accounts)
 
@@ -204,6 +210,56 @@ class ImportHttpTests(unittest.TestCase):
         operator = sign_in("operator", "S1")
         manager = sign_in("manager", "S2")
         reviewer = sign_in("reviewer", "S1")
+        return operator, reviewer, manager
+
+    def test_discovery_in_demo_mode(self):
+        self.start_service()
+        self.check_discovery({"X-Demo-Role": "operator"}, {"X-Demo-Role": "reviewer"},
+                             {"X-Demo-Role": "manager"})
+
+    def test_discovery_in_account_mode(self):
+        operator, reviewer, manager = self.account_headers()
+        path = "stations/S1/equipment/events?foundFrom=2026-12-01"
+        self.assertEqual(self.request(path, {})[0], 401)
+        self.assertEqual(self.request(path, manager)[0], 403)
+        self.assertEqual(self.request(path, {"X-Demo-Role": "operator"})[0], 403)
+        self.check_discovery(operator, reviewer, manager)
+
+    def check_discovery(self, operator, reviewer, manager):
+        path = "stations/S1/equipment/events"
+        other = "stations/S2/equipment/events"
+        body = dict(project="演示组（虚构）", type="other", description="跨月发现记录（虚构）",
+                    occurredAt="2026-11-29T23:59:59", foundAt="2026-12-01T00:00")
+        day = "&foundFrom=2026-12-01&foundTo=2026-12-01"
+        query = "?month=2026-11" + day
+        self.assertEqual(self.request(path + query, operator)[1]["items"], [])
+        self.assertEqual(self.request(other, operator, body)[0], 403)
+        self.assertEqual(self.request(path, reviewer, body)[0], 403)
+        self.assertEqual(self.request(other, manager, body)[0], 403)
+        status, error = self.request(path, operator, dict(body, foundAt="2026-11-29T23:59:58"))
+        self.assertEqual(status, 400)
+        self.assertIn("发现时间不能早于发生时间", error["error"])
+        status, event = self.request(path, operator, body)
+        self.assertEqual(status, 200)
+        ident = event["id"]
+        detail = path + "/" + ident
+        self.assertEqual(event["foundAt"], "2026-12-01T00:00:00+08:00")
+        self.assertEqual(self.request(path + "?month=2026-12" + day, reviewer)[1]["items"], [])
+        self.assertEqual(self.request(other + query, manager)[1]["items"], [])
+        self.assertEqual(self.request(other + "/" + ident, manager)[0], 404)
+        change = dict(version=1, action="analyze", note="虚构分析记录")
+        self.assertEqual(self.request(detail + "/actions", operator, change)[0], 200)
+        self.assertEqual(self.request(detail + "/actions", operator, change)[0], 409)
+        rows = self.request(path + query, reviewer)[1]["items"]
+        self.assertEqual([(r["id"], r["foundAt"]) for r in rows], [(ident, event["foundAt"])])
+        self.assertEqual(self.request(detail, reviewer)[1]["foundAt"], event["foundAt"])
+        for period in ("week=2026-W48", "month=2026-11"):
+            self.assertEqual(self.report_events(period, reviewer)[ident], ("2026-11-29", "已初步分析"))
+        for period in ("week=2026-W49", "month=2026-12"):
+            self.assertNotIn(ident, self.report_events(period, reviewer))
+
+    def test_import_account_mode(self):
+        operator, reviewer, manager = self.account_headers()
         for slug in ("imports", "event-imports"):
             with self.subTest(slug=slug):
                 self.account_import(slug, operator, reviewer, manager)

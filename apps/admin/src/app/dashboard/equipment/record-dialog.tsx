@@ -73,7 +73,9 @@ function Project({ project }: { project: string }) {
 }
 
 function NewEvent({ project }: { project: string }) {
-  const [time] = useState(() => timestamp(new Date().toISOString()).slice(0, 16).replace(" ", "T"));
+  const [occurredAt, setOccurredAt] = useState(() =>
+    timestamp(new Date().toISOString()).slice(0, 16).replace(" ", "T"),
+  );
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -81,15 +83,33 @@ function NewEvent({ project }: { project: string }) {
         <Choice name="type" label="事件类型" options={eventTypes} />
       </div>
       <div className="space-y-2">
-        <Label htmlFor="occurredAt">发生时间（东八区）</Label>
-        <Input
-          type="datetime-local"
-          id="occurredAt"
-          name="occurredAt"
-          min="1000-01-01T00:00"
-          defaultValue={time}
-          required
-        />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="min-w-0 space-y-2">
+            <Label htmlFor="occurredAt">发生时间（东八区）</Label>
+            <Input
+              type="datetime-local"
+              id="occurredAt"
+              name="occurredAt"
+              min="1000-01-01T00:00"
+              value={occurredAt}
+              onChange={(e) => setOccurredAt(e.target.value)}
+              required
+            />
+          </div>
+          <div className="min-w-0 space-y-2">
+            <Label htmlFor="foundAt">发现时间（可选）</Label>
+            <Input
+              type="datetime-local"
+              id="foundAt"
+              name="foundAt"
+              aria-describedby="foundAt-hint"
+              min={occurredAt || "1000-01-01T00:00"}
+            />
+          </div>
+        </div>
+        <p id="foundAt-hint" className="text-muted-foreground text-xs">
+          发现时间也按东八区填写，不能早于发生时间或晚于当前时间。未知时留空。
+        </p>
       </div>
       <div className="space-y-2">
         <Label htmlFor="description">事件描述</Label>
@@ -111,10 +131,12 @@ function EventTracking({ event }: { event: IncidentDetail }) {
           </span>
         </div>
         <p className="whitespace-pre-wrap">{event.description}</p>
-        <p className="text-muted-foreground text-xs tabular-nums">
-          发生于 {timestamp(event.occurredAt)}
-          {event.completedAt && ` · 完成于 ${timestamp(event.completedAt)}`}
-        </p>
+        <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
+          <span>发生时间 {timestamp(event.occurredAt)}</span>
+          <span>发现时间 {event.foundAt ? timestamp(event.foundAt) : "未知"}</span>
+          {event.completedAt && <span>完成时间 {timestamp(event.completedAt)}</span>}
+          <span>东八区</span>
+        </div>
       </div>
       {event.actions.length > 0 && (
         <>
