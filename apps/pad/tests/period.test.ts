@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { filterTasks } from '../src/TaskList'
 import { isTask, samePeriod, type Task } from '../src/tasks'
+import { items } from './samples'
 
 const old: Task = {
   id: 'legacy',
@@ -12,7 +13,7 @@ const old: Task = {
   version: 1,
   history: [{ action: 'assign', at: '2026-12-31T08:00:00+08:00', role: 'operator', note: '' }],
 }
-const first = { ...old, id: 'first', planVersion: 1, plannedDate: '2026-12-31' }
+const first = { ...old, id: 'first', planVersion: 1, plannedDate: '2026-12-31', inspectionItems: items, answers: [] }
 const span = { ...first, id: 'span', plannedEndDate: '2027-01-02' }
 const second = { ...first, id: 'second', plannedDate: '2027-01-01', plannedEndDate: '2027-02-01' }
 

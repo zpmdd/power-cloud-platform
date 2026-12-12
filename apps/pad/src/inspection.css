@@ -5,6 +5,24 @@ fieldset.tabs {
   min-width: 0;
 }
 
+.incomplete-history summary {
+  white-space: normal;
+  padding-inline: 0;
+  text-decoration: underline;
+}
+
+.incomplete-history > div {
+  max-height: 26vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.incomplete-history section {
+  padding-block: 8px;
+  border-top: 1px solid #e6c995;
+  font-size: 15px;
+}
+
 .plan-day,
 .plan-day label {
   display: flex;

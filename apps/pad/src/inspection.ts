@@ -35,12 +35,14 @@ export function validItems(items: InspectionItem[]) {
       item =>
         item &&
         typeof item.id === 'string' &&
-        item.id.length > 0 &&
+        item.id.trim().length > 0 &&
         [item.standardId, item.standardName, item.target, item.name, item.standard, item.method, item.example].every(
           field => typeof field === 'string',
         ) &&
+        item.name.trim().length > 0 &&
         Number.isInteger(item.standardVersion) &&
         item.standardVersion > 0 &&
+        typeof item.inputType === 'string' &&
         Object.hasOwn(inputLabels, item.inputType) &&
         Array.isArray(item.options) &&
         item.options.every(option => typeof option === 'string' && option.trim().length > 0) &&

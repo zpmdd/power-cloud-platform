@@ -39,6 +39,7 @@ export interface Task {
   answers?: Answer[]
   photos?: PhotoRef[]
   historyIncomplete?: boolean
+  itemsIncomplete?: boolean
   history: {
     action: keyof typeof actions
     role: string
@@ -53,6 +54,7 @@ export interface Board {
   station: string
   tasks: Task[]
   incompleteCount: number
+  itemIssues: { id: string; title: string; history?: Task['history'] }[]
 }
 
 export function isDay(value: unknown): value is string {
@@ -94,11 +96,37 @@ function validTaskFields(t: IncomingTask) {
         isDay(t.plannedEndDate) &&
         t.plannedEndDate >= t.plannedDate)) &&
     (t.planVersion === undefined || (Number.isInteger(t.planVersion) && t.planVersion > 0)) &&
-    (t.inspectionItems === undefined || validItems(t.inspectionItems)) &&
-    (t.answers === undefined || validDraftAnswers(t.inspectionItems ?? [], t.answers)) &&
     validPhotoRefs(t.photos) &&
+    (t.itemsIncomplete === undefined || typeof t.itemsIncomplete === 'boolean') &&
     (t.historyIncomplete === undefined || typeof t.historyIncomplete === 'boolean')
   )
+}
+
+function checkItems(task: IncomingTask) {
+  const items = task.inspectionItems
+  const valid = items === undefined || validItems(items)
+  const incomplete = task.itemsIncomplete || (task.planVersion !== undefined && (!valid || !items?.length))
+  return { valid, incomplete }
+}
+
+// 冻结项目丢失后，已提交的答案仍可能保留。只校验其结构，不猜测原项目和可选值。
+function validRecordedAnswers(items: InspectionItem[] | null, answers?: Answer[]) {
+  if (answers === undefined) return true
+  if (items) return validDraftAnswers(items, answers)
+  if (!Array.isArray(answers)) return false
+  const seen = new Set<string>()
+  return answers.every(answer => {
+    const id = answer?.itemId
+    if (typeof id !== 'string' || !id.trim() || seen.has(id)) return false
+    seen.add(id)
+    const value = answer.value
+    return (
+      typeof value === 'string' ||
+      (Array.isArray(value) &&
+        value.every(option => typeof option === 'string') &&
+        new Set(value).size === value.length)
+    )
+  })
 }
 
 interface Transition {
@@ -115,11 +143,16 @@ const transitions: Record<keyof typeof actions, Transition> = {
 }
 
 function checkTask(task: IncomingTask | null) {
-  // 先验证站点及完整业务字段，不能用缺历史掩盖错站、非法答案或格式错误。
+  // 先核实站点和关键字段，不能用异常标记掩盖错站、非法答案或格式错误。
   if (!task || !validTaskFields(task)) return 'invalid'
-  if (task.history == null) return 'incomplete'
+  const { valid, incomplete } = checkItems(task)
+  if (!valid && !incomplete) return 'invalid'
+  const items = incomplete && (!valid || !task.inspectionItems?.length) ? null : (task.inspectionItems ?? [])
+  if (!validRecordedAnswers(items, task.answers)) return 'invalid'
+  const noHistory = incomplete ? 'both' : 'history'
+  if (task.history == null) return noHistory
   if (!Array.isArray(task.history)) return 'invalid'
-  if (!task.history.length) return 'incomplete'
+  if (!task.history.length) return noHistory
 
   let state: Task['status'] | null = null
   for (const event of task.history) {
@@ -134,21 +167,26 @@ function checkTask(task: IncomingTask | null) {
       !isDay(event.at.slice(0, 10)) ||
       !Number.isFinite(Date.parse(event.at)) ||
       !validPhotoRefs(event.photos) ||
-      (event.answers !== undefined && !validDraftAnswers(task.inspectionItems ?? [], event.answers))
+      !validRecordedAnswers(items, event.answers)
     )
       return 'invalid'
     state = step.to
   }
-  if (task.historyIncomplete) return 'incomplete'
-  return task.history.length === task.version && state === task.status ? 'complete' : 'invalid'
+  if (task.historyIncomplete) return noHistory
+  if (task.history.length !== task.version || state !== task.status) return 'invalid'
+  return incomplete ? 'items' : 'complete'
 }
 
 export function isTask(t: IncomingTask | null): t is Task {
   return checkTask(t) === 'complete'
 }
 
-export const editable = (task: Task) =>
-  !task.historyIncomplete && !!task.history?.length && (task.status === 'assigned' || task.status === 'returned')
+export function editable(task: Task) {
+  if (task.historyIncomplete || !task.history?.length || (task.status !== 'assigned' && task.status !== 'returned'))
+    return false
+  const { valid, incomplete } = checkItems(task)
+  return valid && !incomplete
+}
 
 const order = { returned: 0, assigned: 1, submitted: 2, archived: 3 }
 export function prioritize(tasks: Task[]) {
@@ -201,6 +239,9 @@ export function taskClient(base: string, token?: string) {
       if (typeof details?.error === 'string' && details.error.includes('流转资料不完整')) {
         throw new VersionConflict('任务的流转记录不完整，暂不能提交，请刷新核对。')
       }
+      if (typeof details?.error === 'string' && details.error.includes('巡检项目不完整')) {
+        throw new VersionConflict('派单时的巡检项目不完整，暂不能提交，请刷新核对。')
+      }
       throw new VersionConflict('任务版本已变更，请刷新后核对最新记录。')
     }
     if (response.status === 401) throw new AccessDenied('登录已失效，请重新登录。')
@@ -219,14 +260,18 @@ export function taskClient(base: string, token?: string) {
     const invalid = '任务列表格式异常，请刷新。'
     if (!Array.isArray(records)) throw new Error(invalid)
     const tasks: Task[] = []
+    const itemIssues: Board['itemIssues'] = []
     const ids = new Set<string>()
     for (const task of records) {
       const result = checkTask(task)
       if (result === 'invalid' || ids.has(task.id)) throw new Error(invalid)
       ids.add(task.id)
       if (result === 'complete') tasks.push(task)
+      if (result === 'items' || result === 'both') {
+        itemIssues.push({ id: task.id, title: task.title, history: result === 'items' ? task.history : undefined })
+      }
     }
-    return { station: station.name, tasks, incompleteCount: records.length - tasks.length }
+    return { station: station.name, tasks, incompleteCount: records.length - tasks.length, itemIssues }
   }
 
   async function readPhoto(task: Task, photo: PhotoRef, signal?: AbortSignal) {

@@ -1,6 +1,7 @@
 import { AlertTriangle, MapPin, RefreshCw, UserRound, Wifi, WifiOff } from 'lucide-preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { confirmed, readDrafts, removeDraft, writeDraft } from './drafts'
+import { IncompleteNotice } from './IncompleteNotice'
 import type { Report } from './inspection'
 import { filterTasks, inTab, type Tab, TaskList } from './TaskList'
 import { TaskSheet } from './TaskSheet'
@@ -201,12 +202,7 @@ export function App() {
           {warning}
         </div>
       )}
-      {incomplete > 0 && (
-        <div class="notice" role="alert">
-          <AlertTriangle size={20} />
-          <p>本次有 {incomplete} 张巡检单的流转记录不完整，暂不能处理。请核实后刷新。</p>
-        </div>
-      )}
+      {board && incomplete > 0 && <IncompleteNotice board={board} />}
       {unavailable && !denied && (
         <div class="notice" role="alert">
           <AlertTriangle size={20} />
@@ -283,7 +279,7 @@ export function App() {
                 : !board
                   ? '正在连接巡检服务…'
                   : incomplete
-                    ? '请联系派单人核对流转记录，恢复后刷新任务。'
+                    ? '请联系派单人核对巡检资料，恢复后刷新任务。'
                     : '任务从后台派发后，点刷新即可查看。'}
           </p>
           {!problem && (

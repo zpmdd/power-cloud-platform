@@ -171,8 +171,13 @@ async function withStation(
   })
 }
 
-// 仅更动本次测试临时库内的虚构任务，模拟历史字段丢失或恢复。
-function setHistory(db: string, task: Task, history: Task['history'] | null | undefined) {
+// 仅更动本次测试临时库内的虚构任务，模拟流转记录或巡检项目丢失及恢复。
+function setTaskField<K extends 'history' | 'inspectionItems'>(
+  db: string,
+  task: Task,
+  field: K,
+  value: Task[K] | null | undefined,
+) {
   const update = `
 import json, sqlite3, sys
 patch = json.load(sys.stdin)
@@ -180,14 +185,14 @@ with sqlite3.connect(sys.argv[1]) as conn:
     key = (patch["stationId"], patch["id"])
     raw, = conn.execute("SELECT data FROM tasks WHERE station=? AND id=?", key).fetchone()
     task = json.loads(raw)
-    if "history" in patch:
-        task["history"] = patch["history"]
+    if "value" in patch:
+        task[patch["field"]] = patch["value"]
     else:
-        task.pop("history", None)
+        task.pop(patch["field"], None)
     conn.execute("UPDATE tasks SET data=? WHERE station=? AND id=?", (json.dumps(task), *key))
 `
   execFileSync('python3', ['-B', '-c', update, db], {
-    input: JSON.stringify({ stationId: task.stationId, id: task.id, history }),
+    input: JSON.stringify({ stationId: task.stationId, id: task.id, field, value }),
   })
 }
 
@@ -199,7 +204,7 @@ it.each(['demo', 'local'])(
       for (const history of [undefined, null, []]) {
         const task: Task = await (await call('operator', path, { planId: 'S1-P1' })).json()
         damaged.push(task)
-        setHistory(db, task, history)
+        setTaskField(db, task, 'history', history)
       }
       const normal: Task = await (await call('operator', path, { planId: 'S1-P1' })).json()
       const raw: Task[] = await (await call('operator', path)).json()
@@ -211,7 +216,7 @@ it.each(['demo', 'local'])(
       await expect(api.submitTask(damaged[0], '虚构旧版记录')).rejects.toThrow('流转记录不完整')
       const submitted = await api.submitTask(normal, '虚构正常记录')
       expect(await api.loadBoard()).toMatchObject({ tasks: [submitted], incompleteCount: 3 })
-      for (const task of damaged) setHistory(db, task, task.history)
+      for (const task of damaged) setTaskField(db, task, 'history', task.history)
       const recovered = await api.loadBoard()
       expect(recovered.incompleteCount).toBe(0)
       expect(recovered.tasks).toHaveLength(4)
@@ -219,6 +224,55 @@ it.each(['demo', 'local'])(
       const updated = await api.submitTask(damaged[0], '虚构恢复记录')
       expect(updated).toMatchObject({ id: damaged[0].id, status: 'submitted', version: 2 })
       await expect(api.submitTask(damaged[0], '虚构冲突')).rejects.toThrow('任务版本已变更')
+    })
+  },
+  15000,
+)
+
+it.each(['demo', 'local'])(
+  '实际服务 %s 逐项单丢失巡检项目时不降为文字单，保留可核实的历史和正常邻单',
+  async mode => {
+    await withStation(mode, async (api, call, db) => {
+      const plan = { planId: 'S1-P1', planVersion: 1, plannedDate: '2026-12-31' }
+      const create = async (body: object): Promise<Task> => {
+        const result = await call('operator', path, body)
+        expect(result.status).toBe(200)
+        return result.json()
+      }
+      const assigned = await create(plan)
+      const second = await create(plan)
+      const sent = await api.submitTask(second, '虚构已填结果', sampleAnswers(second), [png])
+      const normal = await create(plan)
+      const old = await create({ planId: plan.planId })
+      expect(old).not.toHaveProperty('planVersion')
+      expect(old).not.toHaveProperty('inspectionItems')
+      setTaskField(db, assigned, 'inspectionItems', undefined)
+      setTaskField(db, sent, 'inspectionItems', [])
+      const board = await api.loadBoard()
+      expect(board.tasks).toHaveLength(2)
+      expect(board.tasks).toEqual(expect.arrayContaining([normal, old]))
+      expect(board.incompleteCount).toBe(2)
+      const records: Task[] = await (await call('operator', path)).json()
+      for (const task of [assigned, sent]) {
+        expect(records.find(row => row.id === task.id)).toMatchObject({
+          itemsIncomplete: true,
+          inspectionItems: [],
+          version: task.version,
+          history: task.history,
+        })
+        expect(board.itemIssues.find(row => row.id === task.id)?.history).toEqual(task.history)
+      }
+      const textOnly = { action: 'submit', note: '虚构文字', version: assigned.version }
+      expect((await call('operator', `${path}/${assigned.id}/actions`, textOnly)).status).toBe(409)
+      await expect(api.submitTask(assigned, '虚构逐项', sampleAnswers(assigned))).rejects.toThrow('巡检项目不完整')
+      const review = { action: 'archive', items: [{ id: sent.id, version: sent.version }] }
+      expect((await call('reviewer', `${path}/review`, review)).status).toBe(409)
+      expect((await api.submitTask(old, '虚构旧单结果')).status).toBe('submitted')
+      expect((await api.submitTask(normal, '虚构新单结果', sampleAnswers(normal))).status).toBe('submitted')
+      for (const task of [assigned, sent]) setTaskField(db, task, 'inspectionItems', task.inspectionItems)
+      const recovered = await api.loadBoard()
+      expect(recovered.incompleteCount).toBe(0)
+      expect(recovered.tasks).toEqual(expect.arrayContaining([assigned, sent]))
     })
   },
   15000,

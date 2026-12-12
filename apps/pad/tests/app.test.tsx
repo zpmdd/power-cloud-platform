@@ -819,6 +819,103 @@ it('流转记录全部缺失时明确告知数量并允许刷新恢复', async (
   expect(posts()).toHaveLength(0)
 })
 
+it('有方案版本的任务缺巡检项目时隔离，邻近旧文字单及完整逐项单仍可操作', async () => {
+  tasks = [
+    { ...structured(), id: 'missing', inspectionItems: undefined },
+    { ...structured(), id: 'empty', inspectionItems: [] },
+    assigned('old', '旧文字任务'),
+    structured(),
+  ]
+  await mount()
+  expect(text()).toContain('2 张巡检单的巡检项目不完整')
+  expect(root.querySelectorAll('.row')).toHaveLength(2)
+  expect(field('.task-head code').textContent).toBe('#old')
+  await type('虚构旧文字记录')
+  await click('提交审核')
+  await contains('已提交，等待审核')
+  expect(posts().map(([url]) => url)).toEqual([`${api}/S1/tasks/old/actions`])
+  await click('下一项待办')
+  expect(field('.task-head code').textContent).toBe('#demo01')
+  expect(remark().value).toBe('')
+})
+
+it('已提交单丢失巡检项目仍可单独查看流转记录，不受旧答案影响', async () => {
+  const submitted = transition(structured(), 'submit', '已提交的虚构摘要', answers)
+  tasks = [{ ...submitted, inspectionItems: [] }, assigned('old', '旧文字任务')]
+  await mount()
+  expect(text()).toContain('1 张巡检单的巡检项目不完整')
+  expect(field('.task-head code').textContent).toBe('#old')
+  expect(field('.incomplete-history').textContent).toContain('已提交的虚构摘要')
+  expect(root.querySelector('.incomplete-history textarea, .incomplete-history button')).toBeNull()
+  expect(posts()).toHaveLength(0)
+})
+
+it('提交发现项目丢失时重试仅刷新，原稿和图片按完整单号保留至重新选单', async () => {
+  const original = { ...structured(), inspectionItems: [items[3]] }
+  tasks = [original, { ...original, id: 'other' }]
+  virtualCanvas()
+  await mount()
+  await type('待核对的逐项摘要')
+  await type('虚构摘录', remark())
+  await click('箱变外观')
+  request.mockResolvedValueOnce(json({ error: '派单时的巡检项目不完整，仅可查看，请核实原方案记录' }, 409))
+  await click('提交审核')
+  await contains('巡检项目不完整，暂不能提交')
+  expect(editor()?.readOnly).toBe(true)
+  tasks[0] = { ...original, inspectionItems: [], itemsIncomplete: true }
+  await click('手动重试')
+  await contains('1 张巡检单的巡检项目不完整')
+  expect(editor()).toBeNull()
+  expect(text()).toContain('草稿已保留')
+  await click('#OTHER')
+  expect(editor()?.value).toBe('')
+  expect(remark().value).toBe('')
+  expect(root.querySelector('.picture-open')).toBeNull()
+  tasks[0] = original
+  await click('刷新')
+  await contains('#DEMO01')
+  expect(text()).not.toContain('巡检项目不完整')
+  await click('#DEMO01')
+  expect(editor()?.value).toBe('待核对的逐项摘要')
+  expect(remark().value).toBe('虚构摘录')
+  expect(field('.photo-name').textContent).toContain('箱变外观')
+  expect(posts()).toHaveLength(1)
+})
+
+it('项目与流转同时缺失只隔离一张，不补造历史，不开放文字提交', async () => {
+  tasks = [{ ...structured(), itemsIncomplete: true, historyIncomplete: true, history: [] }]
+  await mount()
+  expect(text()).toContain('本次有 1 张巡检单暂不能处理')
+  expect(text()).toContain('1 张巡检单的巡检项目不完整')
+  expect(text()).toContain('1 张巡检单的流转记录不完整')
+  expect(root.querySelector('.sheet, .incomplete-history')).toBeNull()
+  expect(posts()).toHaveLength(0)
+})
+
+it('提交回执和随后刷新都缺项目时，不能仅靠相同的总结和历史答案清除原稿', async () => {
+  const original = { ...structured(), inspectionItems: [items[3]] }
+  tasks = [original]
+  await mount()
+  await type('虚构摘要')
+  await type('蓝色图例', remark())
+  request.mockImplementationOnce(async () => {
+    const submitted = transition(original, 'submit', '虚构摘要', [answers[3]])
+    tasks = [{ ...submitted, inspectionItems: [], itemsIncomplete: true }]
+    return json(tasks[0])
+  })
+  await click('提交审核')
+  await contains('未能确认提交结果')
+  await click('手动重试')
+  await contains('1 张巡检单的巡检项目不完整')
+  expect(editor()).toBeNull()
+  expect(readDrafts().drafts.get(original.id)).toMatchObject({
+    task: { version: 1, inspectionItems: [items[3]] },
+    note: '虚构摘要',
+    answers: [answers[3]],
+  })
+  expect(posts()).toHaveLength(1)
+})
+
 it('当前单流转记录缺失时收起详情，其他同名任务可独立填报，原单恢复后再取回草稿及图片', async () => {
   const original = assigned('first')
   tasks = [original, assigned('second')]
