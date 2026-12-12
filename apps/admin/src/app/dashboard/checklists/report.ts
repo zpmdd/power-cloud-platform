@@ -1,3 +1,5 @@
+import { stripServiceText } from "@/lib/service-text";
+
 import type { Item, Summary } from "./history";
 
 export type Report = Omit<Summary, "status" | "id" | "updatedAt"> & {
@@ -89,11 +91,6 @@ export function matchesReport(
   return data.status === "submitted" && filled === data.total && instant(data.submittedAt) === updated;
 }
 
-// 与服务端 str.strip() 保持一致，例如保留正文起始的字节序标记。
-export const trimNote = (text: string) =>
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: Python 还会去除 U+001C 到 U+001F 四种分隔符。
-  text.replace(/^[\p{White_Space}\u001c-\u001f]+|[\p{White_Space}\u001c-\u001f]+$/gu, "");
-
 export function matchesReceipt(data: Report, before: Report, items: Item[], action: "save" | "submit"): boolean {
   if (
     !matchesReport(data, before.stationId, { month: before.month, reportId: before.id ?? undefined }) ||
@@ -117,7 +114,7 @@ export function matchesReceipt(data: Report, before: Report, items: Item[], acti
       match.category === item.category &&
       match.categoryVersion === item.categoryVersion &&
       match.result === item.result &&
-      trimNote(match.note) === item.note
+      stripServiceText(match.note) === item.note
     );
   });
 }

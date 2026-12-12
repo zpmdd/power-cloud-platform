@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation } from "@/hooks/use-resource";
+import { trimFormText } from "@/lib/service-text";
 
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
@@ -57,7 +58,7 @@ function draft(item: Item) {
 type Draft = ReturnType<typeof draft>;
 
 function readDraft(row: Draft): Item | string {
-  const base = { id: row.id, label: row.label.trim() };
+  const base = { id: row.id, label: trimFormText(row.label) };
   if (!base.label) return "请填写执行项名称。";
   if (row.type === "text") return { ...base, type: "text" };
   if (row.type === "integer") {
@@ -68,10 +69,7 @@ function readDraft(row: Draft): Item | string {
     }
     return { ...base, type: "integer", min, max };
   }
-  const options = row.options
-    .split("\n")
-    .map((value) => value.trim())
-    .filter(Boolean);
+  const options = row.options.split("\n").map(trimFormText).filter(Boolean);
   if (!options.length || new Set(options).size !== options.length || options.some((value) => value.length > 1000)) {
     return "请每行填写一个选项，内容不可重复，每项最多 1,000 字。";
   }
@@ -257,7 +255,7 @@ function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
     month: true,
     navigation: true,
   });
-  const duplicate = plans.some((row) => row.id !== plan?.id && row.name === values.name.trim());
+  const duplicate = plans.some((row) => row.id !== plan?.id && row.name === trimFormText(values.name));
   const items = rows.map(readDraft).filter((value): value is Item => typeof value !== "string");
   const blocked = busy || Boolean(failure?.conflict);
   const valid =
@@ -267,9 +265,9 @@ function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
     months.length &&
     items.length &&
     items.length === rows.length &&
-    fields.every(([key]) => values[key].trim()) &&
-    (!approval || (validSchedule(dates) && !scheduleError(dates, months) && note.trim())) &&
-    (!plan || reason.trim());
+    fields.every(([key]) => trimFormText(values[key])) &&
+    (!approval || (validSchedule(dates) && !scheduleError(dates, months) && trimFormText(note))) &&
+    (!plan || trimFormText(reason));
 
   if (approval && proposal) {
     return (
@@ -313,8 +311,8 @@ function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
           onSubmit={(event) => {
             event.preventDefault();
             if (!valid || role !== "operator") return;
-            const changed = descriptions && description.trim() !== (plan?.description ?? "");
-            const fields = { ...values, months, items, ...(changed && { description: description.trim() }) };
+            const changed = descriptions && trimFormText(description) !== (plan?.description ?? "");
+            const fields = { ...values, months, items, ...(changed && { description: trimFormText(description) }) };
             if (approval) {
               setProposal(prepareSubmission(approval.project, fields, dates, note));
               return;

@@ -1,5 +1,6 @@
 import { ApiError, errorMessage, jsonRequest } from "@/lib/api";
 import type { Role } from "@/lib/power";
+import { stripServiceText, trimFormText } from "@/lib/service-text";
 
 import { filled, hasApprovalHistory, sameItems, sameSnapshot } from "./approval-history";
 import { type ApprovalRequest, requestPath } from "./preapproval";
@@ -23,7 +24,7 @@ export function pendingApproval(row: ApprovalRequest, stationId: string) {
     row.stationId === stationId &&
     row.status === "pending" &&
     filled(row.id) &&
-    row.id.trim() === row.id &&
+    trimFormText(row.id) === row.id &&
     filled(row.requestId) &&
     hasApprovalHistory(row)
   );
@@ -90,7 +91,7 @@ export function matchesBatch(batch: ApprovalBatch, receipt: ApprovalBatch | null
     receipt.stationId !== batch.stationId ||
     receipt.requestId !== batch.requestId ||
     receipt.action !== batch.action ||
-    receipt.note !== batch.note.trim() ||
+    receipt.note !== stripServiceText(batch.note) ||
     !Array.isArray(receipt.requests) ||
     receipt.requests.length !== batch.requests.length ||
     !validSources(batch)

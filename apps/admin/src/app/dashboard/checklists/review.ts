@@ -1,6 +1,7 @@
 import type { Role } from "@/lib/power";
+import { stripServiceText } from "@/lib/service-text";
 
-import { instant, matchesReport, type Report, trimNote } from "./report";
+import { instant, matchesReport, type Report } from "./report";
 
 export const reviewStages = { pending: "待复核", returned: "待补充", confirmed: "已复核" };
 export type ReviewStatus = keyof typeof reviewStages;
@@ -63,7 +64,7 @@ export function reviewNoteError(note: string, required: boolean) {
   if (Array.from(note).length > 500) return "说明不能超过 500 字。";
   // biome-ignore lint/suspicious/noControlCharactersInRegex: 与服务允许的制表和换行字符一致。
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]/u.test(note)) return "说明含有无效字符，请检查粘贴的内容。";
-  if (required && !trimNote(note)) return "请填写退回原因或补充说明。";
+  if (required && !stripServiceText(note)) return "请填写退回原因或补充说明。";
   return "";
 }
 
@@ -146,7 +147,7 @@ export function matchesTimeline(value: Timeline | null | undefined, report: Repo
       !mayReview(entry.role, status, entry.action) ||
       entry.status !== transitions[entry.action].to ||
       typeof entry.note !== "string" ||
-      entry.note !== trimNote(entry.note) ||
+      entry.note !== stripServiceText(entry.note) ||
       reviewNoteError(entry.note, entry.action !== "confirm")
     )
       return false;
@@ -198,6 +199,8 @@ export function matchesReviewReceipt(
     return false;
   const saved = value.history[before.version];
   return (
-    saved.requestId === request.requestId && saved.action === request.action && saved.note === trimNote(request.note)
+    saved.requestId === request.requestId &&
+    saved.action === request.action &&
+    saved.note === stripServiceText(request.note)
   );
 }

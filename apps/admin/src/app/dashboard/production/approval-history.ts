@@ -1,10 +1,12 @@
+import { trimFormText } from "@/lib/service-text";
+
 import type { ApprovalRequest } from "./preapproval";
 import { type Item, validHistoryTime, validSchedule } from "./production";
 
 type HistoryEntry = NonNullable<ApprovalRequest["history"]>[number];
 
 export function filled(value: unknown): value is string {
-  return typeof value === "string" && Boolean(value.trim());
+  return typeof value === "string" && Boolean(trimFormText(value));
 }
 
 export function validItem(item: Item | null) {

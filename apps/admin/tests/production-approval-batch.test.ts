@@ -64,12 +64,11 @@ const batch: ApprovalBatch = {
   requestId: "demo-batch",
   requests: [a, b],
   action: "approve",
-  note: "  虚构预审  ",
+  note: "  \uFEFF虚构预审\u0085  ",
 };
 
-function completed(source: ApprovalBatch): ApprovalBatch {
+function completed(source: ApprovalBatch, note = "\uFEFF虚构预审"): ApprovalBatch {
   const { action } = source;
-  const note = source.note.trim();
   const requests = source.requests.map((row) => {
     const history = row.history;
     assert.ok(history?.length);
@@ -86,7 +85,7 @@ function completed(source: ApprovalBatch): ApprovalBatch {
   });
   return { ...source, note, requests };
 }
-const receipt = completed(batch);
+const receipt = completed(batch, "\uFEFF虚构预审");
 
 function issued(row: ApprovalRequest): ProductionTask {
   assert.ok(row.taskId);
@@ -170,6 +169,22 @@ test("逐笔核对顺序、原历史、申请说明、末条意见、版本和�
   const back: ApprovalBatch = { ...batch, action: "return" };
   assert.ok(matchesBatch(back, completed(back)));
   assert.equal(matchesBatch(back, receipt), false);
+});
+
+test("批量意见按服务端去首尾空白，核对保留正文和字节序标记，退回不接受纯空白", () => {
+  for (const edge of ["\u0085", "\u001C", "\u001D", "\u001E", "\u001F", "\u3000", "\t\n"]) {
+    const text = `虚构${edge}说明`;
+    for (const action of ["approve", "return"] as const) {
+      const source = { ...batch, action, note: `${edge}\uFEFF${text}${edge}` };
+      assert.ok(matchesBatch(source, completed(source, `\uFEFF${text}`)));
+      assert.equal(matchesBatch(source, completed(source, text)), false);
+      assert.equal(matchesBatch(source, completed(source, "\uFEFF虚构说明")), false);
+    }
+    assert.equal(validBatchNote("return", `${edge}\uFEFF${edge}`), false);
+    assert.equal(validBatchNote("return", edge), false);
+    assert.equal(validBatchNote("approve", edge + "字".repeat(1000)), false);
+  }
+  assert.ok(matchesBatch({ ...batch, note: "\u0085" }, completed(batch, "")));
 });
 
 test("旧申请没有项目部和方案说明时沿用原始内容，工单持有派发时项目部，调期后可回查", () => {

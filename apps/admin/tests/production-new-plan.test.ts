@@ -61,6 +61,24 @@ const request: ApprovalRequest = {
 const receipt = { plan, request };
 const overview: Production = { stationId, newPlanApproval: true, plans: [plan], tasks: [] };
 
+test("新建送审时消除粘贴的首尾分隔符，保留中间文字并与首版历史相符", () => {
+  const value = (s: string) => `\u0085\uFEFF${s}\u001F`;
+  const copy = prepareSubmission(
+    project,
+    {
+      ...input.plan,
+      name: value(plan.name),
+      title: value(plan.title),
+      description: value(plan.description ?? ""),
+      cycle: value(plan.cycle),
+      category: value(plan.category),
+    },
+    dates,
+    value(input.note),
+  );
+  assert.ok(matchesReceipt(stationId, { ...copy, requestId: input.requestId }, receipt));
+});
+
 test("新方案送审需要本站档案、完整目录、预审和明确能力，允许空目录起步", () => {
   assert.ok(canCreateAndSubmit("operator", stationId, project, overview, [request]));
   assert.ok(canCreateAndSubmit("operator", stationId, project, { ...overview, plans: [] }, []));

@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError } from "@/lib/api";
 import { roles, timestamp } from "@/lib/power";
+import { trimFormText } from "@/lib/service-text";
 
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
@@ -182,7 +183,7 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
   const { busy, failure, execute } = useOperation();
   const blocked = busy || Boolean(failure?.conflict) || pending === "resubmit" || pending === "return";
   const frozen = blocked || Boolean(pending) || confirm;
-  const invalid = !plan || Boolean(scheduleError(dates, plan.months)) || !note.trim();
+  const invalid = !plan || Boolean(scheduleError(dates, plan.months)) || !trimFormText(note);
   const latest = request?.history?.at(-1);
   const dirty =
     note !== "" ||
@@ -233,7 +234,8 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
 
   function decide(action: "approve" | "return") {
     if (!request || blocked || !access?.review) return;
-    if (action === "approve" ? !access.approve || (!confirm && pending !== "approve") : pending || !note.trim()) return;
+    if (action === "approve" ? !access.approve || (!confirm && pending !== "approve") : pending || !trimFormText(note))
+      return;
     setConfirm(false);
     send((signal) => actOnRequest(signal, role, request, { action, note }), action);
   }
@@ -374,7 +376,7 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
               )}
               {access?.review && pending !== "approve" && (
                 <>
-                  <Button variant="outline" disabled={blocked || !note.trim()} onClick={() => decide("return")}>
+                  <Button variant="outline" disabled={blocked || !trimFormText(note)} onClick={() => decide("return")}>
                     <CornerUpLeft />
                     退回修改
                   </Button>

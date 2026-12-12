@@ -1,5 +1,6 @@
 import { jsonRequest, stationPath } from "@/lib/api";
 import type { Role } from "@/lib/power";
+import { trimFormText } from "@/lib/service-text";
 
 import type { DispatchItem, Plan } from "./production";
 
@@ -64,13 +65,13 @@ type Decision = { note: string } & ({ action: "approve" | "return" } | ({ action
 export function submitRequest(signal: AbortSignal, role: Role, stationId: string, fields: Submission) {
   return jsonRequest<ApprovalRequest>(role, requestPath(stationId), signal, {
     method: "POST",
-    body: { ...fields, note: fields.note.trim() },
+    body: { ...fields, note: trimFormText(fields.note) },
   });
 }
 
 export function actOnRequest(signal: AbortSignal, role: Role, request: ApprovalRequest, decision: Decision) {
   return jsonRequest<ApprovalRequest>(role, `${requestPath(request.stationId, request.id)}/actions`, signal, {
     method: "POST",
-    body: { ...decision, version: request.version, note: decision.note.trim() },
+    body: { ...decision, version: request.version, note: trimFormText(decision.note) },
   });
 }

@@ -1,5 +1,6 @@
 import { ApiError, errorMessage, jsonRequest } from "@/lib/api";
 import type { Role } from "@/lib/power";
+import { trimFormText } from "@/lib/service-text";
 
 import { filled, hasApprovalHistory, sameItems, sameSnapshot, validItem } from "./approval-history";
 import { type ApprovalRequest, requestPath } from "./preapproval";
@@ -65,16 +66,16 @@ export function prepareSubmission(project: string, plan: PlanFields, dates: Sche
     requestId: crypto.randomUUID(),
     project,
     plan: {
-      name: plan.name.trim(),
-      title: plan.title.trim(),
-      category: plan.category.trim(),
-      cycle: plan.cycle.trim(),
+      name: trimFormText(plan.name),
+      title: trimFormText(plan.title),
+      category: trimFormText(plan.category),
+      cycle: trimFormText(plan.cycle),
       months: [...plan.months].sort((a, b) => a - b),
       items: plan.items,
-      description: plan.description?.trim() ?? "",
+      description: trimFormText(plan.description ?? ""),
     },
     ...dates,
-    note: note.trim(),
+    note: trimFormText(note),
   };
 }
 
