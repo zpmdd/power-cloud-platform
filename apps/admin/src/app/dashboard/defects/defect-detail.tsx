@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
-import { number, roles, timestamp } from "@/lib/power";
+import { number, roles } from "@/lib/power";
 
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
@@ -36,6 +36,7 @@ import {
   permission,
   timeText,
 } from "./defects";
+import { instant } from "./elapsed";
 import { StatusLabel } from "./fields";
 
 const actions = {
@@ -55,7 +56,7 @@ const outcomes = {
   archive: "缺陷已归档",
 };
 
-function Timeline({
+export function Timeline({
   defectId,
   history,
   newestFirst,
@@ -72,6 +73,7 @@ function Timeline({
       {events.map((event) => {
         const { label, icon: Icon } = actions[event.action];
         const resubmitted = event.action === "submit" && event !== firstSubmission;
+        const at = timeText(event.at);
         return (
           <li
             key={event.version}
@@ -86,9 +88,9 @@ function Timeline({
                 <span className="text-muted-foreground text-xs">
                   {roles[event.role].name} · V{event.version}
                 </span>
-                <time dateTime={event.at} className="text-muted-foreground text-xs tabular-nums @2xl:ml-auto">
-                  {timestamp(event.at)}
-                </time>
+                <span className="text-muted-foreground text-xs tabular-nums @2xl:ml-auto">
+                  {instant(event.at) === null ? at : <time dateTime={event.at}>{at}</time>}
+                </span>
               </div>
               {event.note && (
                 <p className="mt-1 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-(--axis-ink)">
