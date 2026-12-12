@@ -28,9 +28,9 @@ class TerminalHttpTests(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(http.shutdown)
 
-    def request(self, method, tail="", body=None, role="operator"):
+    def request(self, method, tail="", body=None, role="operator", *, resource="terminals"):
         with closing(HTTPConnection(*self.address, timeout=5)) as client:
-            client.request(method, "/api/stations/S1/terminals" + tail,
+            client.request(method, "/api/stations/S1/" + resource + tail,
                            json.dumps(body) if body else None,
                            {"X-Demo-Role": role, "Content-Type": "application/json"})
             response = client.getresponse()
@@ -39,6 +39,12 @@ class TerminalHttpTests(unittest.TestCase):
                 self.assertIn("S1-terminals.csv", response.getheader("Content-Disposition"))
                 return response.status, data.decode("utf-8-sig")
             return response.status, json.loads(data)
+
+    def terminal_changes(self):
+        status, page = self.request("GET", "?resource=terminal", role="manager", resource="activity")
+        self.assertEqual(status, 200)
+        self.assertIsNone(page["nextBefore"])
+        return [(row["action"], row["subjectId"], row["version"]) for row in reversed(page["items"])]
 
     def test_concurrent_edits_and_filtered_download(self):
         fields = dict(code="PAD-CT", name="虚构测试", taskType="production")
@@ -60,6 +66,9 @@ class TerminalHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(len(csv.splitlines()), 2)
         self.assertIn("'" + results[0][1]["name"], csv)
+        self.assertEqual(self.terminal_changes(), [
+            ("新增终端", created["id"], 1), ("修订终端档案", created["id"], 2),
+            ("启用终端", created["id"], 3)])
 
     def test_account_station_intersection_at_route(self):
         # 仅核对服务传入的授权集合与业务角色，不创建或访问登录主体。
@@ -94,7 +103,8 @@ class TerminalHttpTests(unittest.TestCase):
         fields = dict(name="虚构备用终端", taskType="production")
         self.assertEqual(race([("POST", "", dict(fields, code=code))
                                for code in ("pad-same", " PAD-SAME ")]), [200, 400])
-        self.assertEqual(len(self.request("GET", "?code=PAD-SAME")[1]), 1)
+        registered = self.request("GET", "?code=PAD-SAME")[1]
+        self.assertEqual(len(registered), 1)
         path = "/S1-T1"
         first, second = self.request("GET", "/people")[1][:2]
         bind = dict(version=1, confirmed=True, personId=first["id"])
@@ -112,6 +122,10 @@ class TerminalHttpTests(unittest.TestCase):
         else:
             self.assertEqual(item["boundPerson"], second)
             self.assertEqual([row["personId"] for row in active], [second["id"]])
+        winner = "停用终端" if item["status"] == "disabled" else "调整终端绑定"
+        self.assertEqual(self.terminal_changes(), [
+            ("新增终端", registered[0]["id"], 1), ("调整终端绑定", item["id"], 2),
+            (winner, item["id"], 3)])
 
     def test_failed_reassignment_rolls_back_old_binding_and_version(self):
         path = "/S1-T1/binding"
@@ -125,3 +139,4 @@ class TerminalHttpTests(unittest.TestCase):
         status, _ = self.request("PUT", path, dict(personId="S1-W2", version=2, confirmed=True))
         self.assertEqual(status, 503)
         self.assertEqual(self.request("GET", "/S1-T1"), before)
+        self.assertEqual(self.terminal_changes(), [("调整终端绑定", before[1]["id"], 2)])
