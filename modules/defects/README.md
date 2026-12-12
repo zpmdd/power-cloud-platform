@@ -194,6 +194,8 @@
 | `byElapsed` | `elapsed` | `lt1h` 不足 1 小时，`1to24h` 1 小时至不足 24 小时，`gte24h` 至少 24 小时，`unknown` 未知 |
 | `byRecovery` | `recovery` | 同上四个区间，按发现至记录恢复的历时筛选 |
 
+历史工单的设备类型、设备编号、类别编号或状态为 `NULL` 或空串时，对应分组用空字符串 `""` 合计缺失条数。这个键仅供统计，CSV 的分组值和名称留空，不可作为筛选值。实际名为“未记录”或“null”的设备类型仍单独计数。列表、详情和同版查询的工单保留原值，`null` 与 `""` 在快照中仍有区别。
+
 `elapsedSeconds` 是报缺至归档的流程用时，含审核及退回重报时间。仅取同站同工单当前归档版本的归档时间 `archivedAt` 与 `reportedAt` 的差，按整秒计。未归档、时间缺失或无效、先后顺序错误时返回 `null`，实际 0 秒保留。不要将流程用时当作停机时长。`elapsed=known` 可查看参与计算平均值的工单。`averageElapsedSeconds` 四舍五入至秒，没有有效样本时为 `null`。
 
 `recoverySeconds` 只计算明确记录的发现至恢复历时。当前待审或已归档的工单若两端时间齐全，则每单按最新提交计一次，含零秒。其余计入 `unknown`。`averageRecoverySeconds` 仅对已知值取平均并四舍五入至秒，无样本为 `null`。用 `?status=archived&recovery=known` 查看归档样本。记录的历时不能用于推断设备是否停机或停机多久。

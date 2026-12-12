@@ -27,6 +27,12 @@ class SnapshotTest(DefectCase):
         return defects.handle(self.db, "GET", sid, ["stats", "export"],
                               parse_qs(query, keep_blank_values=True), "manager", {})
 
+    def test_existing_snapshot_of_unchanged_sample_still_exports(self):
+        # 修复前，本站仅有初始虚构工单且未加筛选时返回的快照。
+        original = "3923b98dd025a136c1e70f93684e61a8192d702ce76a906ccc6cf256049e92af"
+        self.assertEqual(self.call(VIEW)["snapshot"], original)
+        self.assertEqual(self.export("snapshot=" + original), self.export(""))
+
     def test_description_only_intersects_keyword_and_all_record_filters(self):
         fields = dict(REPORT, level="major", shutdown=True, discoveredAt="2024-02-29T23:59:59")
         with patch.object(defects, "now", return_value="2024-03-01T00:00:00+08:00"):
@@ -278,6 +284,29 @@ class ReportHttpTest(unittest.TestCase):
                 self.request("stations/S1/defects" + path, status=401)
         else:
             self.assertEqual(call(report, "manager"), current)
+
+        # 同站一张旧单缺少类型，另一张正常。统计可读，且仍可按完整编号定位两单。
+        with closing(connect(self.business if local else self.demo)) as db, db:
+            db.execute("UPDATE defects_records SET deviceType=NULL WHERE stationId='S1' AND id=?", (first["id"],))
+        mixed = call(report)
+        self.assertEqual(mixed["stats"]["byDeviceType"], {"": 1, "逆变器": 1})
+        self.assertEqual(mixed["stats"], call("/stats" + query, "reviewer"))
+        self.assertEqual(mixed["items"], call(query))
+        self.assertEqual(mixed, call(report, "reviewer"))
+        self.assertEqual(call("/" + first["id"]), dict(revised, deviceType=None))
+        self.assertEqual(call("/" + second["id"])["deviceType"], "逆变器")
+        checked = download + "&snapshot=" + mixed["snapshot"]
+        self.assertEqual(call(checked), call(download, "reviewer"))
+        call(checked, sid="S2", status=403)
+        self.assertEqual(call(report, "manager", sid="S2"), other)
+
+        # 分组结果不变，但原值从 NULL 变成空串，旧快照仍须失效。
+        with closing(connect(self.business if local else self.demo)) as db, db:
+            db.execute("UPDATE defects_records SET deviceType='' WHERE stationId='S1' AND id=?", (first["id"],))
+        empty = call(report)
+        self.assertEqual(mixed["stats"], empty["stats"])
+        self.assertNotEqual(mixed["snapshot"], empty["snapshot"])
+        call(checked, status=409)
 
     def test_demo_roles(self):
         self.exercise(local=False)

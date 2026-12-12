@@ -352,7 +352,7 @@ def _average(seconds, count):
 
 
 def _stats(sid, records):
-    by_status = dict.fromkeys(STATUSES, 0)
+    by_status = Counter(dict.fromkeys(STATUSES, 0))
     by_category = Counter()
     by_type = Counter()
     by_device = Counter()
@@ -361,10 +361,11 @@ def _stats(sid, records):
     by_recovery = dict.fromkeys(ELAPSED_GROUPS, 0)
     elapsed_seconds = recovery_seconds = 0
     for item in records:
-        by_status[item["status"]] += 1
-        by_category[item["categoryId"]] += 1
-        by_type[item["deviceType"]] += 1
-        by_device[item["deviceId"]] += 1
+        # 历史 NULL 仅在分组时并入空串，保证快照键可排序，明细仍保留原值。
+        by_status[item["status"] or ""] += 1
+        by_category[item["categoryId"] or ""] += 1
+        by_type[item["deviceType"] or ""] += 1
+        by_device[item["deviceId"] or ""] += 1
         by_shutdown["true" if item["shutdown"] else "false"] += 1
         by_elapsed[_elapsed_group(item["elapsedSeconds"])] += 1
         by_recovery[_elapsed_group(item["recoverySeconds"])] += 1
@@ -374,7 +375,7 @@ def _stats(sid, records):
             recovery_seconds += item["recoverySeconds"]
     total = sum(by_status.values())
     return dict(stationId=sid, total=total, open=total - by_status["archived"],
-                byStatus=by_status, byCategory=dict(by_category), byDeviceType=dict(by_type),
+                byStatus=dict(by_status), byCategory=dict(by_category), byDeviceType=dict(by_type),
                 byDevice=dict(by_device), byShutdown=by_shutdown, byElapsed=by_elapsed,
                 averageElapsedSeconds=_average(elapsed_seconds, total - by_elapsed["unknown"]),
                 byRecovery=by_recovery,

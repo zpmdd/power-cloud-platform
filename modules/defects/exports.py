@@ -54,7 +54,7 @@ def stats_csv(stats, rows, categories):
               averageRecoverySeconds=stats["averageRecoverySeconds"])
         # 分组按稳定编号，名称取本站当前类别。明细始终保留报缺时的名称。
         names = {c["id"]: c["name"] for c in categories}
-        devices = {r["deviceId"]: r["deviceName"] for r in rows}
+        devices = {r["deviceId"]: r["deviceName"] for r in rows if r["deviceId"]}
         groups = (
             ("状态", "byStatus", _STATUS), ("设备类型", "byDeviceType", {}),
             ("缺陷类别", "byCategory", names), ("设备", "byDevice", devices),

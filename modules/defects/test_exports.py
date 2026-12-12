@@ -66,6 +66,7 @@ class ReportPeriodTest(DefectCase):
         for kind, field, _ in GROUPS:
             counts = [(r["分组值"], int(r["缺陷数"])) for r in rows if r["行类型"] == kind]
             self.assertCountEqual(counts, stats[field].items())
+            self.assertEqual(sum(stats[field].values()), len(records), field)
         details = [r for r in rows if r["行类型"] == "明细"]
         self.assertEqual([r["缺陷编号"] for r in details], [r["id"] for r in records])
         for detail, record in zip(details, records):
@@ -74,6 +75,54 @@ class ReportPeriodTest(DefectCase):
                                ("流程耗时（秒）", "elapsedSeconds"), ("发现至记录恢复历时（秒）", "recoverySeconds"),
                                ("设备编号", "deviceId"), ("类别编号", "categoryId"), ("版本", "version")):
                 self.assertEqual(detail[title], "" if record[key] is None else str(record[key]), key)
+
+    def test_legacy_null_group_keys_keep_original_rows_and_literal_types(self):
+        items = []
+        for kind in (None, None, "", "未记录", "null", "逆变器"):
+            day = "2024-02-29" if kind is None else "2024-03-01"
+            item = self.report(day + "T10:00:00")
+            # 仅在内存库模拟历史缺项。空串和 SQL NULL 的原值都要保留。
+            item["deviceType"] = kind
+            if not kind:
+                item.update(deviceId=kind, categoryId=kind, status=kind)
+            with self.db:
+                self.db.execute("""UPDATE defects_records SET deviceType=:deviceType, deviceId=:deviceId,
+                                   categoryId=:categoryId, status=:status WHERE stationId=:stationId AND id=:id""",
+                                item)
+            items.insert(0, item)
+        self.db.execute("PRAGMA query_only=ON")
+        self.compare(PERIOD, items)
+        view = self.call("stats/report?" + PERIOD)
+        self.assertEqual(view, self.call("stats/report?" + PERIOD, role="reviewer"))
+        self.assertEqual(view["items"], self.call("?" + PERIOD))
+        stats = view["stats"]
+        self.assertEqual(stats, self.call("stats?" + PERIOD))
+        self.assertEqual(stats["byDeviceType"], {"": 3, "未记录": 1, "null": 1, "逆变器": 1})
+        self.assertEqual(stats["byDevice"], {"": 3, "S1-D1": 3})
+        self.assertEqual(stats["byCategory"], {"": 3, "INV-COMM": 3})
+        self.assertEqual(stats["byStatus"][""], 3)
+        self.assertEqual(stats["byStatus"]["reported"], 3)
+        for row, item in zip(view["items"], items):
+            self.assertEqual(self.call(item["id"]), item)
+            self.assertEqual(row, {k: v for k, v in item.items() if k != "history"})
+        for kind in ("未记录", "null", "逆变器"):
+            selected = self.call("?" + PERIOD + "&" + urlencode(dict(deviceType=kind)))
+            self.assertEqual([r["deviceType"] for r in selected], [kind])
+        for key in ("deviceType", "deviceId", "categoryId", "status"):
+            self.reject(400, "stats/report?" + key + "=")
+        rows = self.export(PERIOD + "&snapshot=" + view["snapshot"])
+        self.assertEqual(rows, self.export(PERIOD))
+        self.assertEqual([r["分组名称"] for r in rows if r["行类型"] == "设备" and not r["分组值"]], [""])
+        self.assertEqual([r["设备类型"] for r in rows if r["行类型"] == "明细"], ["逆变器", "null", "未记录", "", "", ""])
+
+        query = "month=2024-02"
+        self.compare(query, items[-2:])
+        missing = self.call("stats/report?" + query)
+        self.assertEqual(missing, self.call("stats/report?" + query))
+        for field in ("byDeviceType", "byCategory", "byDevice"):
+            self.assertEqual(missing["stats"][field], {"": 2})
+        self.assertEqual(missing["stats"]["byStatus"][""], 2)
+        self.assertEqual(self.export(query + "&snapshot=" + missing["snapshot"]), self.export(query))
 
     def test_cross_month_edges_and_all_drilldowns_use_report_day(self):
         before = self.report("2024-02-28T23:59:59")
