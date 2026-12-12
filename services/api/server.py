@@ -6,7 +6,7 @@ import sys
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from domain import (Problem, SCOPES, STATIONS, change_task, check, devices,
                     initialize, monthly, plans, revise)
@@ -70,7 +70,7 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self, status, data):
         if isinstance(data, tuple):
             name, mime, content = data
-            payload = content.encode()
+            payload = content if isinstance(content, bytes) else content.encode("utf-8")
         else:
             name, mime = None, "application/json"
             payload = b"" if status == 204 else json.dumps(data).encode()
@@ -82,9 +82,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
             self.send_header("Access-Control-Expose-Headers", "Content-Disposition")
         if name:
-            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            if name.isascii() and all(ch.isalnum() or ch in ".-_" for ch in name):
+                filename = f'filename="{name}"'
+            else:
+                filename = "filename*=UTF-8''" + quote(name, safe="")
+            self.send_header("Content-Disposition", "attachment; " + filename)
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Type", mime + "; charset=utf-8")
+        if mime.startswith("text/") or mime == "application/json":
+            mime += "; charset=utf-8"
+        self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
@@ -103,8 +109,7 @@ class Handler(BaseHTTPRequestHandler):
                 check(isinstance(body, dict))
             with closing(sqlite3.connect(self.server.db_path)) as db, db:
                 db.row_factory = sqlite3.Row
-                if self.command != "GET":
-                    db.execute("BEGIN IMMEDIATE")
+                db.execute("BEGIN" if self.command == "GET" else "BEGIN IMMEDIATE")
                 data = route(db, self.command, urlsplit(self.path),
                              self.headers.get("X-Demo-Role", "operator"), body)
             self.reply(200, data)
@@ -125,6 +130,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     args.db.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(args.db)) as conn, conn:
+        conn.row_factory = sqlite3.Row
         initialize(conn)
         for module in REGISTRY.values():
             module.initialize(conn)
