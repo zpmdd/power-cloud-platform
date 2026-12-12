@@ -1,4 +1,6 @@
-import { hasTaskHistory, type Item, type Plan, type ProductionTask } from "./production";
+import { hasTaskFlow, type Item, type Plan, type ProductionTask } from "./production";
+import { photoIssue } from "./production-photos";
+import { taskItemIssue, validFrozenItems } from "./task-items";
 
 export type PlanWorkRow = {
   key: string;
@@ -8,6 +10,8 @@ export type PlanWorkRow = {
   months: string;
   planVersion?: number | null;
   items: Item[];
+  itemIssue?: string;
+  photoIssue?: string;
   order?: { id: string; version: number; currentMonth?: string; missingHistory: boolean };
 };
 
@@ -26,7 +30,7 @@ function monthOf(date?: string) {
 
 function issuedRow(task: ProductionTask): PlanWorkRow {
   // 工单上的日期会随调期更新，首次调期前的开始日才对应下达时的计划月。
-  const history = hasTaskHistory(task) ? task.history : undefined;
+  const history = hasTaskFlow(task) ? task.history : undefined;
   const change = history?.find((event) => event.action === "reschedule");
   const current = monthOf(task.startDate);
   // V1 的计划日期尚未调过期，不把计划日期当作实际下达时间。
@@ -40,7 +44,9 @@ function issuedRow(task: ProductionTask): PlanWorkRow {
     cycle: task.cycle || "周期未记录",
     months: original,
     planVersion: task.planVersion,
-    items: Array.isArray(task.items) ? task.items : [],
+    items: validFrozenItems(task.items) ? task.items : [],
+    itemIssue: taskItemIssue(task),
+    photoIssue: photoIssue(task),
     order: {
       id: task.id,
       version: task.version,
@@ -51,6 +57,7 @@ function issuedRow(task: ProductionTask): PlanWorkRow {
 }
 
 export function planWorkRows(plan: Plan, tasks: ProductionTask[]) {
+  const valid = validFrozenItems(plan.items);
   const rows: PlanWorkRow[] = [
     {
       key: `template:${plan.id}`,
@@ -59,7 +66,8 @@ export function planWorkRows(plan: Plan, tasks: ProductionTask[]) {
       cycle: plan.cycle,
       months: allowedMonths(plan.months),
       planVersion: plan.version,
-      items: plan.items,
+      items: valid ? plan.items : [],
+      itemIssue: valid ? undefined : "模板执行项有误",
     },
   ];
   const orders = new Map<string, ProductionTask | null>();

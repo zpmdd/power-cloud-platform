@@ -35,8 +35,9 @@ import {
   readItem,
   taskPath,
 } from "./production";
-import { photoIssue, retainsPhotos } from "./production-photos";
+import { photoIssue } from "./production-photos";
 import { SubmissionPhotos } from "./production-photos-view";
+import { retainsTask, type TaskChange, taskItemIssue, validFrozenItems, validSubmission } from "./task-items";
 
 const actionNames = {
   assign: "下达任务",
@@ -63,16 +64,23 @@ function ItemField({
     <div className="space-y-2">
       <Label htmlFor={id}>{item.label}</Label>
       {item.type === "text" && (
-        <Textarea
-          id={id}
-          value={value}
-          disabled={disabled}
-          aria-invalid={invalid}
-          required
-          maxLength={1000}
-          placeholder="填写执行结果"
-          onChange={(event) => change(event.target.value)}
-        />
+        <>
+          <Textarea
+            id={id}
+            value={value}
+            disabled={disabled}
+            aria-invalid={invalid}
+            required
+            maxLength={2000}
+            placeholder="填写执行结果，最多 1,000 字"
+            onChange={(event) => change(event.target.value)}
+          />
+          {invalid && (
+            <p role="alert" className="text-destructive text-xs">
+              请填写非空结果，最多 1,000 字。
+            </p>
+          )}
+        </>
       )}
       {item.type === "integer" && (
         <>
@@ -178,10 +186,14 @@ function HistoryList({
                   </p>
                 </div>
               )}
-              {"itemResults" in entry && entry.itemResults ? (
-                <Report items={task.items} values={entry.itemResults} note={entry.note} />
-              ) : (
-                entry.note && <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{entry.note}</p>
+              {entry.action === "submit" &&
+                (entry.itemResults && validSubmission(task.items, entry.itemResults, entry.note) ? (
+                  <Report items={task.items} values={entry.itemResults} note={entry.note} />
+                ) : (
+                  <p className="text-destructive">本轮说明或执行项答案无法核实。</p>
+                ))}
+              {entry.action !== "submit" && typeof entry.note === "string" && entry.note && (
+                <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{entry.note}</p>
               )}
               {entry.action === "submit" && (
                 <SubmissionPhotos
@@ -259,7 +271,7 @@ export function useTaskForm({ dirty, label, close, refresh, refreshList = refres
           ? { message: "未收到有效回执，操作可能已保存。请重新加载核对，勿重复提交。", conflict: true }
           : failure
       }
-      onRefresh={() => confirmDiscard(refresh)}
+      onRefresh={() => confirmDiscard(unconfirmed ? refreshList : refresh)}
     />
   );
   return { busy, blocked, unconfirmed, submit, requestClose, error, discardDialog };
@@ -268,18 +280,18 @@ export function useTaskForm({ dirty, label, close, refresh, refreshList = refres
 export function checkTaskReceipt(
   task: ProductionTask,
   updated: ProductionTask | undefined,
-  action: Decision["action"] | "reschedule",
+  change: TaskChange | TaskChange["action"],
 ) {
   if (
     !updated ||
     updated.stationId !== task.stationId ||
     updated.id !== task.id ||
     updated.version !== task.version + 1 ||
+    !hasTaskHistory(task) ||
     !hasTaskHistory(updated) ||
-    !retainsPhotos(task, updated) ||
+    !retainsTask(task, updated, change) ||
     // 后台填报走无图入口，本轮不能凭空出现新的附图。
-    (action === "submit" && updated.history.at(-1)?.photos !== undefined) ||
-    updated.history.at(-1)?.action !== action
+    updated.history.at(-1)?.photos !== undefined
   )
     throw new ApiError("工单回执与提交内容不符。", 502);
   return updated;
@@ -319,7 +331,7 @@ export function TaskDialog({ task, readOnly, close, refresh, saved }: Props) {
   const changed =
     detail.data.version !== task.version ||
     complete !== hasTaskHistory(task) ||
-    (complete && !retainsPhotos(task, detail.data));
+    (complete && !retainsTask(task, detail.data));
   return (
     <TaskContent
       key={`${station.id}:${role}:${detail.data.id}:${detail.data.version}`}
@@ -349,6 +361,8 @@ function TaskContent({
   const reviewing = actions.includes("archive");
   const latest = hasTaskFlow(task) ? task.history.at(-1) : undefined;
   const issue = photoIssue(task);
+  const invalidItems = taskItemIssue(task);
+  const items = validFrozenItems(task.items) ? task.items : [];
   const hasPhotos = !!latest && task.history.some((entry) => entry.photos?.length);
   const reviewProgress = hasPhotos ? "正在核对原图并提交审核结果…" : "正在保存审核结果…";
   const [unchecked, setUnchecked] = useState<Set<string>>(new Set());
@@ -364,7 +378,7 @@ function TaskContent({
   const [confirm, setConfirm] = useState(false);
   const [initial] = useState<Record<string, string>>(() =>
     Object.fromEntries(
-      task.items.map((item) => [
+      (editing ? items : []).map((item) => [
         item.id,
         Object.hasOwn(task.itemResults, item.id) ? String(task.itemResults[item.id]) : "",
       ]),
@@ -373,22 +387,23 @@ function TaskContent({
   const [input, setInput] = useState(initial);
   const initialNote = editing ? task.result : "";
   const [note, setNote] = useState(initialNote);
-  const dirty = note !== initialNote || (editing && task.items.some(({ id }) => input[id] !== initial[id]));
+  const dirty = note !== initialNote || (editing && items.some(({ id }) => input[id] !== initial[id]));
   const form = useTaskForm({ dirty, label: editing ? "执行结果" : "结果审核意见", close, refresh, refreshList });
   const { busy, blocked } = form;
   const singleText =
-    task.items.length === 1 &&
-    task.items[0].type === "text" &&
-    (!task.result || task.result === task.itemResults[task.items[0].id]);
-  const results = collectResults(task.items, input);
-  const description = editing && singleText ? input[task.items[0].id] : note;
+    editing &&
+    items.length === 1 &&
+    items[0].type === "text" &&
+    (!task.result || task.result === task.itemResults[items[0].id]);
+  const results = editing ? collectResults(items, input) : undefined;
+  const description = singleText ? input[items[0].id] : note;
 
   function send(decision: Decision) {
     if (blocked || photoBlocked || !actions.includes(decision.action)) return;
     if (decision.action !== "archive" && !decision.note.trim()) return;
     setConfirm(false);
     form.submit(
-      async (signal) => checkTaskReceipt(task, await changeTask(signal, role, task, decision), decision.action),
+      async (signal) => checkTaskReceipt(task, await changeTask(signal, role, task, decision), decision),
       saved,
     );
   }
@@ -427,7 +442,7 @@ function TaskContent({
         </div>
         {changed && (
           <p role="status" className="text-sm text-(--series-primary)">
-            任务已更新。当前显示最新记录，关闭后将刷新列表。
+            详情与列表的版本或记录不一致，仅可查看。关闭后将刷新列表。
           </p>
         )}
         {latest?.action === "return" && (
@@ -436,11 +451,13 @@ function TaskContent({
               <CornerUpLeft className="size-4" />
               退回原因
             </h3>
-            <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{latest.note}</p>
+            <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+              {typeof latest.note === "string" ? latest.note : "退回原因无法显示"}
+            </p>
           </div>
         )}
         {editing ? (
-          task.items.map((item) => (
+          items.map((item) => (
             <ItemField
               key={item.id}
               item={item}
@@ -451,8 +468,12 @@ function TaskContent({
           ))
         ) : (
           <>
-            {!task.items.length && <p className="text-muted-foreground text-sm">该工单未记录执行项。</p>}
-            <Report items={task.items} values={task.itemResults} note={task.result} />
+            {invalidItems && (
+              <p role="alert" className="text-destructive text-sm">
+                {invalidItems}，仅可查看，请核实原单。
+              </p>
+            )}
+            {!invalidItems && latest && <Report items={items} values={task.itemResults} note={task.result} />}
           </>
         )}
         {(reviewing || (editing && !singleText)) && (
@@ -526,7 +547,7 @@ function TaskContent({
               </Button>
               {editing && (
                 <Button
-                  disabled={blocked || photoBlocked || !results || !description.trim()}
+                  disabled={!results || !description.trim() || blocked || photoBlocked}
                   onClick={() => {
                     if (results) send({ action: "submit", note: description, itemResults: results });
                   }}

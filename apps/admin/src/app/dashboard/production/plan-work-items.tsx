@@ -26,7 +26,9 @@ function WorkList({ plan, tasks }: Props) {
   const [selected, setSelected] = useState("");
   const { rows, incomplete } = planWorkRows(plan, tasks);
   const orders = rows.filter((row) => row.order).length;
-  const missing = rows.filter((row) => row.order?.missingHistory).length;
+  const missing = rows.filter(
+    (row) => row.order && (row.order.missingHistory || Boolean(row.itemIssue) || Boolean(row.photoIssue)),
+  ).length;
   const matches = searchPlanWork(rows, query);
   const active = matches.find((row) => row.key === selected) ?? matches[0];
 
@@ -74,6 +76,8 @@ function WorkList({ plan, tasks }: Props) {
                 <span className="block font-medium text-(--series-primary)">
                   {row.order ? `工单 #${row.order.id.slice(-10)}` : "当前模板"}
                   {row.order?.missingHistory && <span className="text-destructive ml-2">流转资料不完整</span>}
+                  {row.itemIssue && <span className="text-destructive ml-2">执行项或结果异常</span>}
+                  {row.photoIssue && <span className="text-destructive ml-2">原图异常</span>}
                 </span>
                 <span className="block text-sm font-medium">{row.title}</span>
                 <span className="text-muted-foreground line-clamp-2 whitespace-pre-wrap" title={row.category}>
@@ -103,6 +107,16 @@ function WorkRequirements({ row }: { row: PlanWorkRow }) {
   return (
     <div className="min-w-0 space-y-2 p-3 [overflow-wrap:anywhere]">
       <h4 className="text-sm font-medium">工作任务执行项 · {row.items.length} 项</h4>
+      {row.itemIssue && (
+        <p role="alert" className="text-destructive text-xs">
+          {row.itemIssue}
+        </p>
+      )}
+      {row.photoIssue && (
+        <p role="alert" className="text-destructive text-xs">
+          {row.photoIssue}
+        </p>
+      )}
       <div aria-live="polite" className="text-muted-foreground text-xs leading-5">
         <p>
           {row.order?.missingHistory && "无法核实"}
@@ -124,7 +138,7 @@ function WorkRequirements({ row }: { row: PlanWorkRow }) {
           </li>
         ))}
       </ol>
-      {!row.items.length && (
+      {!row.items.length && !row.itemIssue && (
         <p className="text-muted-foreground text-sm">
           {row.order ? "该工单未记录执行项。" : "方案缺少执行项，暂时无法下达。"}
         </p>

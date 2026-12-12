@@ -14,17 +14,20 @@ import { Filter, LocatedNumber, ProjectFilter, SearchField } from "./filters";
 import { ListExport } from "./list-export";
 import {
   type Criteria,
+  hasTaskFlow,
   hasTaskHistory,
   type Production,
   type ProductionTask,
   projectName,
   type Review,
+  taskIssues,
   taskLabel,
   taskPath,
   taskQuery,
   versionedPlans,
 } from "./production";
 import { TaskDialog } from "./task-dialog";
+import { retainsTask } from "./task-items";
 import { RescheduleDialog, ReviewDialog } from "./task-operations";
 import { allDates, overlapsPeriod, periodError, TaskPeriodFilter } from "./task-period-filter";
 
@@ -119,10 +122,14 @@ export function TaskList({
     return task.id.toLowerCase().includes(needle) || task.approvalRequestId?.toLowerCase().includes(needle);
   });
   const canAct = (mode === "execute" && role === "operator") || (mode === "review" && role === "reviewer");
-  const versions = new Map(selection.map((task) => [task.id, task.version]));
+  const versions = new Map(selection.map((task) => [task.id, task]));
   const reviewable = batch ? (shown?.filter((task) => task.status === "submitted" && hasTaskHistory(task)) ?? []) : [];
-  const checked = reviewable.filter((task) => versions.get(task.id) === task.version);
+  const checked = reviewable.filter((task) => {
+    const selected = versions.get(task.id);
+    return selected && retainsTask(selected, task);
+  });
   const checkedIds = new Set(checked.map((task) => task.id));
+  const selectionChanged = selection.length !== checked.length;
 
   function change(patch: Partial<Criteria>) {
     setChecked([]);
@@ -221,10 +228,25 @@ export function TaskList({
               已选 {checked.length} / {reviewable.length} 条可审工单
               {reviewable.length < shown.length && ` · ${shown.length - reviewable.length} 条资料不完整，仅可查看`}
             </span>
-            <Button variant="outline" disabled={!checked.length} onClick={() => setDecision("return")}>
+            {selectionChanged && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setChecked([]);
+                  setDecision(undefined);
+                }}
+              >
+                所选工单有变，清空重选
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              disabled={!checked.length || selectionChanged}
+              onClick={() => setDecision("return")}
+            >
               批量退回
             </Button>
-            <Button disabled={!checked.length} onClick={() => setDecision("archive")}>
+            <Button disabled={!checked.length || selectionChanged} onClick={() => setDecision("archive")}>
               批量通过
             </Button>
           </div>
@@ -253,7 +275,10 @@ export function TaskList({
                       }}
                       disabled={!reviewable.length}
                       checked={reviewable.length > 0 && checked.length === reviewable.length}
-                      onChange={(event) => setChecked(event.target.checked ? reviewable : [])}
+                      onChange={(event) => {
+                        setDecision(undefined);
+                        setChecked(event.target.checked ? reviewable : []);
+                      }}
                     />
                   </th>
                 )}
@@ -267,10 +292,11 @@ export function TaskList({
             </thead>
             <tbody>
               {shown.map((task) => {
-                const complete = hasTaskHistory(task);
+                const issue = taskIssues(task);
+                const complete = !issue;
                 const actions = maintenance || !complete ? [] : allowedActions(role, task.status);
                 const requestId = task.approvalRequestId;
-                const latest = complete ? task.history.at(-1) : undefined;
+                const latest = hasTaskFlow(task) ? task.history.at(-1) : undefined;
                 let action = "详情";
                 if (actions.includes("submit")) action = task.status === "returned" ? "重新填报" : "执行填报";
                 if (actions.includes("archive")) action = "审核结果";
@@ -284,18 +310,19 @@ export function TaskList({
                           aria-label={`选择${taskLabel(task)}`}
                           disabled={!complete}
                           checked={checkedIds.has(task.id)}
-                          onChange={(event) =>
+                          onChange={(event) => {
+                            setDecision(undefined);
                             setChecked(
                               event.target.checked ? [...checked, task] : checked.filter((item) => item.id !== task.id),
-                            )
-                          }
+                            );
+                          }}
                         />
                       </td>
                     )}
                     <td>
                       <p className="font-medium [overflow-wrap:anywhere] whitespace-normal">{task.title}</p>
                       {!complete && (
-                        <p className="text-destructive mt-1 text-xs whitespace-normal">流转资料不完整，仅可查看</p>
+                        <p className="text-destructive mt-1 text-xs whitespace-normal">{issue}，仅可查看</p>
                       )}
                       <p
                         title={task.id}
@@ -372,7 +399,7 @@ export function TaskList({
           </table>
         </div>
       )}
-      {batch && decision && checked.length > 0 && (
+      {batch && decision && checked.length > 0 && !selectionChanged && (
         <ReviewDialog action={decision} tasks={checked} close={() => setDecision(undefined)} refresh={refresh} />
       )}
       {canAdjust && adjusting && (

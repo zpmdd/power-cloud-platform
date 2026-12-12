@@ -21,8 +21,8 @@ const third = { startDate: "2028-03-11", endDate: "2028-03-12" };
 const assignment = { action: "assign", role: "operator", at: "2028-01-10T10:00:00+08:00", note: "虚构资料" } as const;
 const moved = { ...assignment, action: "reschedule", before: first, after: second } as const;
 const movedAgain = { ...moved, before: second, after: third };
-const sent = { ...assignment, action: "submit" } as const;
-const returned = { ...sent, action: "return", role: "reviewer" } as const;
+const sent = { ...assignment, action: "submit", itemResults: { note: "虚构资料" } } as const;
+const returned = { ...assignment, action: "return", role: "reviewer" } as const;
 const archived = { ...returned, action: "archive" } as const;
 
 function task(
@@ -39,8 +39,8 @@ function task(
     planId: "plan",
     planName: "虚构方案",
     items: [{ id: "note", label: "虚构备注", type: "text" }],
-    result: "",
-    itemResults: {},
+    result: history.some((entry) => entry.action === "submit") ? sent.note : "",
+    itemResults: history.some((entry) => entry.action === "submit") ? sent.itemResults : {},
     ...dates,
     history,
     status,

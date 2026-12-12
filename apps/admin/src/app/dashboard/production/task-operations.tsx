@@ -16,7 +16,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { ApiError } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
-import { type ProductionTask, type Review, reschedule, reviewTasks, scheduleError, taskLabel } from "./production";
+import {
+  type ProductionTask,
+  type Review,
+  reschedule,
+  reviewTasks,
+  scheduleError,
+  taskIssues,
+  taskLabel,
+} from "./production";
 import { ScheduleFields } from "./schedule-fields";
 import { checkTaskReceipt, Report, useTaskForm } from "./task-dialog";
 
@@ -64,7 +72,11 @@ export function RescheduleDialog({
             if (valid && role === "operator" && task.stationId === station.id && task.status === "assigned") {
               form.submit(
                 async (signal) =>
-                  checkTaskReceipt(task, await reschedule(signal, role, task, dates, reason), "reschedule"),
+                  checkTaskReceipt(task, await reschedule(signal, role, task, dates, reason), {
+                    action: "reschedule",
+                    dates,
+                    note: reason,
+                  }),
                 saved,
               );
             }
@@ -102,6 +114,23 @@ export function RescheduleDialog({
   );
 }
 
+export function checkReviewReceipt(
+  tasks: ProductionTask[],
+  result: { tasks: ProductionTask[] } | null | undefined,
+  review: Review,
+) {
+  if (
+    !Array.isArray(result?.tasks) ||
+    result.tasks.length !== tasks.length ||
+    !tasks.length ||
+    new Set(tasks.map((task) => task.id)).size !== tasks.length
+  ) {
+    throw new ApiError("批量审核回执与所选工单不符，请核对记录，勿重复提交。", 502);
+  }
+  for (const [index, task] of tasks.entries()) checkTaskReceipt(task, result.tasks[index], review);
+  return result;
+}
+
 export function ReviewDialog({
   tasks,
   action,
@@ -117,6 +146,7 @@ export function ReviewDialog({
   const form = useTaskForm({ dirty: !!note, label: returning ? "批量退回原因" : "批量审核意见", close, refresh });
   const { busy, blocked } = form;
   const valid = !blocked && tasks.length > 0 && (!returning || Boolean(note.trim()));
+  const issues = tasks.map(taskIssues);
   const verb = returning ? "退回" : "通过并归档";
   return (
     <Dialog
@@ -139,7 +169,13 @@ export function ReviewDialog({
                 {index + 1}. {task.title} · V{task.version}
               </p>
               <p className="text-muted-foreground text-xs tabular-nums">{taskLabel(task)}</p>
-              <Report items={task.items} values={task.itemResults} note={task.result} />
+              {issues[index] ? (
+                <p className="text-destructive" role="alert">
+                  {issues[index]}，请关闭后重新核对。
+                </p>
+              ) : (
+                <Report items={task.items} values={task.itemResults} note={task.result} />
+              )}
             </li>
           ))}
         </ol>
@@ -156,13 +192,9 @@ export function ReviewDialog({
               return;
             form.submit(
               async (signal) => {
-                const result = await reviewTasks(signal, role, station.id, tasks, { action, note });
-                if (!Array.isArray(result.tasks) || result.tasks.length !== tasks.length) {
-                  throw new ApiError("批量审核回执与提交数量不符。", 502);
-                }
-                const byId = new Map(result.tasks.map((task) => [task.id, task]));
-                for (const task of tasks) checkTaskReceipt(task, byId.get(task.id), action);
-                return result;
+                const review = { action, note };
+                const result = await reviewTasks(signal, role, station.id, tasks, review);
+                return checkReviewReceipt(tasks, result, review);
               },
               (result) => {
                 toast.success(`已${verb} ${result.tasks.length} 条生产任务`);
@@ -188,7 +220,7 @@ export function ReviewDialog({
           <Button variant="outline" disabled={busy} onClick={form.requestClose}>
             {form.unconfirmed ? "关闭并刷新" : "取消"}
           </Button>
-          <Button form="production-review" type="submit" disabled={!valid}>
+          <Button form="production-review" type="submit" disabled={!valid || issues.some(Boolean)}>
             {busy ? "正在提交…" : `确认${verb}`}
           </Button>
         </DialogFooter>

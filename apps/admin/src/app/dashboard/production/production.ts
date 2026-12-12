@@ -1,7 +1,9 @@
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { allowedActions, type Role, type TaskAction, type TaskStatus } from "@/lib/power";
+import { stripServiceText } from "@/lib/service-text";
 
 import { type ProductionPhoto, photoIssue, withVerifiedPhotos } from "./production-photos";
+import { taskItemIssue } from "./task-items";
 
 export type Item = { id: string; label: string } & (
   | { type: "text" }
@@ -37,6 +39,7 @@ export type ProductionTask = Work &
     itemResults: Results;
     version: number;
     photosUnavailable?: boolean;
+    itemsIncomplete?: boolean;
     history: ({
       role: Role;
       at: string;
@@ -68,6 +71,7 @@ export type PlanFilters = typeof emptyPlanFilters;
 
 const afterAction: Record<TaskAction, TaskStatus> = { submit: "submitted", return: "returned", archive: "archived" };
 type HistorySource = Schedule &
+  Partial<Pick<ProductionTask, "items" | "itemResults" | "result" | "itemsIncomplete">> &
   Pick<ProductionTask, "status" | "version" | "photosUnavailable"> & {
     history?: (ProductionTask["history"][number] | null)[] | null;
   };
@@ -119,13 +123,19 @@ export function hasTaskFlow(task: HistorySource) {
 }
 
 export function hasTaskHistory(task: HistorySource) {
-  return hasTaskFlow(task) && !photoIssue(task);
+  return hasTaskFlow(task) && !taskItemIssue(task) && !photoIssue(task);
 }
 
-function requireHistory(task: ProductionTask) {
-  if (!hasTaskFlow(task)) throw new ApiError("工单流转资料不完整，仅可查看。请刷新后核对。", 409);
-  const issue = photoIssue(task);
-  if (issue) throw new ApiError(`工单 ${task.id} · ${issue}仅可查看，请刷新后核对。`, 409);
+export function taskIssues(task: ProductionTask) {
+  return [!hasTaskFlow(task) && "流转资料不完整", taskItemIssue(task), photoIssue(task)?.replace(/。$/, "")]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function requireHistory(task: ProductionTask, index?: number) {
+  const issue = taskIssues(task);
+  const line = index === undefined ? "" : `第 ${index + 1} 项 · `;
+  if (issue) throw new ApiError(`${line}工单 ${task.id} · ${issue}，仅可查看，请刷新后核对。`, 409);
 }
 
 export const noProject = "未记录";
@@ -288,9 +298,9 @@ export function taskTab(task: ProductionTask) {
 }
 
 export function readItem(item: Item, raw: string) {
-  const value = raw.trim();
+  const value = stripServiceText(raw);
   if (!value) return;
-  if (item.type === "text") return value.length <= 1000 ? value : undefined;
+  if (item.type === "text") return Array.from(value).length <= 1000 ? value : undefined;
   if (item.type === "choice") return item.options.includes(value) ? value : undefined;
   const number = Number(value);
   if (/^\d+$/.test(value) && Number.isSafeInteger(number) && number >= item.min && number <= item.max) return number;
