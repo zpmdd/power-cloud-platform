@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
+import { cn } from "cn";
 import { Archive, CornerUpLeft, ListChecks } from "lucide-react";
 import { toast } from "sonner";
 
@@ -11,6 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -68,17 +70,15 @@ async function reviewTasks(role: Role, stationId: string, decision: Decision, no
 export function BatchReview({ tasks, refresh }: ReviewProps) {
   const [open, setOpen] = useState(false);
   return (
-    <>
-      <Button
-        disabled={!tasks.length}
-        title={tasks.length ? undefined : "当前筛选下没有待审任务"}
-        onClick={() => setOpen(true)}
-      >
-        <ListChecks />
-        批量审核（{tasks.length}）
-      </Button>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button disabled={!tasks.length} title={tasks.length ? undefined : "当前筛选下没有待审任务"}>
+          <ListChecks />
+          批量审核（{tasks.length}）
+        </Button>
+      </DialogTrigger>
       {open && <ReviewPanel tasks={tasks} refresh={refresh} close={() => setOpen(false)} />}
-    </>
+    </Dialog>
   );
 }
 
@@ -108,8 +108,10 @@ function ReviewRow({
           <span className="space-y-1">
             <span className="block font-medium">{task.title}</span>
             <span className="text-muted-foreground block text-xs">
-              {task.id} · V{task.version}
-              {task.plannedDate && ` · 计划 ${task.plannedDate}`}
+              {task.id} · V{task.version} · 计划日期 {task.plannedDate ?? "未记录"}
+            </span>
+            <span className="text-muted-foreground block text-xs">
+              工作计划 {task.workPlan?.trim() || "未记录"} · 执行周期 {task.cycle?.trim() || "未记录"}
             </span>
           </span>
         </label>
@@ -135,6 +137,7 @@ function ReviewRow({
 
 function ReviewPanel({ tasks, refresh, close }: ReviewProps & { close: () => void }) {
   const { role, station } = useStation();
+  const heading = useRef<HTMLHeadingElement>(null);
   const [query, setQuery] = useState("");
   const [checked, setChecked] = useState(() => new Map<string, number>());
   const [decision, setDecision] = useState<Decision | null>(null);
@@ -159,6 +162,12 @@ function ReviewPanel({ tasks, refresh, close }: ReviewProps & { close: () => voi
   const length = Array.from(note.trim()).length;
   const invalid = length > 1000 || (returning && !length);
 
+  function changeStep(next: Decision | null) {
+    setDecision(next);
+    setNote("");
+    heading.current?.focus({ preventScroll: true });
+  }
+
   function toggle(task: Task) {
     setChecked((current) => {
       const next = new Map(current);
@@ -181,148 +190,158 @@ function ReviewPanel({ tasks, refresh, close }: ReviewProps & { close: () => voi
   }
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) close();
+    <DialogContent
+      showCloseButton={!busy}
+      onPointerDownOutside={(event) => event.preventDefault()}
+      onEscapeKeyDown={(event) => {
+        if (busy) event.preventDefault();
       }}
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        heading.current?.focus({ preventScroll: true });
+      }}
+      className={cn(
+        "max-h-[92dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden overscroll-contain [overflow-wrap:anywhere] sm:max-w-2xl",
+        !decision && "h-[min(88dvh,46rem)]",
+      )}
     >
-      <DialogContent
-        showCloseButton={!busy}
-        className="max-h-[90dvh] grid-cols-1 overflow-y-auto [overflow-wrap:anywhere] sm:max-w-2xl"
-      >
-        {stale && (
-          <Failure failure={{ message: "待审任务已变更，请重新加载后重选。", conflict: true }} onRefresh={refresh} />
+      <DialogHeader>
+        <DialogTitle ref={heading} tabIndex={-1} className="pr-7 leading-snug outline-none">
+          {decision ? `确认批量${actionName} ${decision.tasks.length} 张任务` : "批量审核巡检任务"}
+        </DialogTitle>
+        <DialogDescription>
+          {station.name} ·{" "}
+          {decision ? (
+            <>
+              {returning ? "运行员须按退回意见补充后重新提交。" : "归档后任务将只读。"}
+              意见将写入每张任务。任一任务未通过校验，整批不生效。
+            </>
+          ) : (
+            "仅列出当前筛选内的待审任务。请逐张核对，修改筛选将清空勾选。"
+          )}
+        </DialogDescription>
+        {!decision && (
+          <div className="flex items-center gap-2">
+            <Input
+              type="search"
+              className="min-w-0 flex-1"
+              aria-label="筛选待审任务"
+              placeholder="任务名称或编号"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setChecked(new Map());
+              }}
+            />
+            <span role="status" className="text-sm tabular-nums">
+              已选 {checked.size} / {limit}
+            </span>
+            <Button variant="ghost" size="sm" disabled={!checked.size} onClick={() => setChecked(new Map())}>
+              清空
+            </Button>
+          </div>
         )}
+        {!decision && checked.size === limit && (
+          <p className="text-muted-foreground text-xs">已选满 20 张，取消勾选后可更换任务。</p>
+        )}
+        <Failure
+          failure={stale ? { message: "待审任务已变更，请重新加载后重选。", conflict: true } : failure}
+          onRefresh={refresh}
+        />
+      </DialogHeader>
+      <section
+        aria-label="待审任务列表"
+        hidden={decision !== null}
+        className="min-h-0 [scrollbar-gutter:stable] overflow-y-auto overscroll-contain rounded-lg border"
+      >
+        {visible.length ? (
+          <ul className="divide-y">
+            {visible.map((task) => (
+              <ReviewRow
+                key={task.id}
+                task={task}
+                checked={checked.has(task.id)}
+                disabled={checked.size === limit && !checked.has(task.id)}
+                toggle={() => toggle(task)}
+              />
+            ))}
+          </ul>
+        ) : (
+          <Empty>当前筛选下没有待审任务</Empty>
+        )}
+      </section>
+      {decision && (
+        <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain p-1">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="batch-note">{returning ? "退回意见（必填）" : "归档意见（选填）"}</Label>
+              <span className="text-muted-foreground text-xs tabular-nums">{length} / 1000</span>
+            </div>
+            <Textarea
+              id="batch-note"
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              disabled={busy || !!failure}
+              required={returning}
+              aria-invalid={invalid}
+            />
+            {invalid && (
+              <p className="text-destructive text-xs">{length ? "审核意见最多 1000 字。" : "请填写退回意见。"}</p>
+            )}
+          </div>
+          <ol className="divide-y rounded-lg border">
+            {decision.tasks.map((task, index) => (
+              <li key={task.id} className="flex items-start gap-3 p-2.5">
+                <span className="text-muted-foreground w-5 shrink-0 text-right tabular-nums">{index + 1}</span>
+                <div>
+                  <p className="font-medium">
+                    {task.id} · V{task.version}
+                  </p>
+                  <p className="text-muted-foreground text-xs">
+                    {task.title} · 计划日期 {task.plannedDate ?? "未记录"}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      <DialogFooter className="flex-row flex-wrap justify-end">
         {decision ? (
           <>
-            <DialogHeader className="pr-6">
-              <DialogTitle>
-                确认批量{actionName} {decision.tasks.length} 张任务
-              </DialogTitle>
-              <DialogDescription>
-                {station.name} · {returning ? "运行员须按退回意见补充后重新提交。" : "归档后任务将只读。"}
-                意见将写入每张任务。任一任务未通过校验，整批不生效。
-              </DialogDescription>
-            </DialogHeader>
-            <ol className="max-h-[34dvh] divide-y overflow-y-auto rounded-lg border">
-              {decision.tasks.map((task, index) => (
-                <li key={task.id} className="flex items-start gap-3 p-2.5">
-                  <span className="text-muted-foreground w-5 shrink-0 text-right tabular-nums">{index + 1}</span>
-                  <div>
-                    <p className="font-medium">
-                      {task.id} · V{task.version}
-                    </p>
-                    <p className="text-muted-foreground text-xs">{task.title}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <Label htmlFor="batch-note">{returning ? "退回意见（必填）" : "归档意见（选填）"}</Label>
-                <span className="text-muted-foreground text-xs tabular-nums">{length} / 1000</span>
-              </div>
-              <Textarea
-                id="batch-note"
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-                disabled={busy || !!failure}
-                required={returning}
-                aria-invalid={invalid}
-              />
-              {invalid && (
-                <p className="text-destructive text-xs">{length ? "审核意见最多 1000 字。" : "请填写退回意见。"}</p>
-              )}
-            </div>
-            <Failure failure={failure} onRefresh={refresh} />
-            <DialogFooter>
-              {failure ? (
-                <Button variant="outline" onClick={close}>
-                  关闭
-                </Button>
-              ) : (
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => {
-                    setDecision(null);
-                    setNote("");
-                  }}
-                >
-                  返回重选
-                </Button>
-              )}
-              <Button disabled={busy || !!failure || !canReview || invalid} onClick={confirm}>
-                {busy ? "正在审核…" : `确认${actionName}`}
+            {failure ? (
+              <Button variant="outline" onClick={close}>
+                关闭
               </Button>
-            </DialogFooter>
+            ) : (
+              <Button variant="outline" disabled={busy} onClick={() => changeStep(null)}>
+                返回重选
+              </Button>
+            )}
+            <Button disabled={busy || !!failure || !canReview || invalid} onClick={confirm}>
+              {busy ? "正在审核…" : `确认${actionName}`}
+            </Button>
           </>
         ) : (
           <>
-            <DialogHeader className="pr-6">
-              <DialogTitle>批量审核巡检任务</DialogTitle>
-              <DialogDescription>
-                {station.name} · 仅列出当前筛选内的待审任务。请逐张核对，修改筛选将清空勾选。
-              </DialogDescription>
-            </DialogHeader>
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                type="search"
-                className="min-w-0 grow basis-48"
-                aria-label="筛选待审任务"
-                placeholder="任务名称或编号"
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setChecked(new Map());
-                }}
-              />
-              <span role="status" className="text-sm tabular-nums">
-                已选 {checked.size} / {limit}
-              </span>
-              <Button variant="ghost" size="sm" disabled={!checked.size} onClick={() => setChecked(new Map())}>
-                清空
-              </Button>
-            </div>
-            {checked.size === limit && (
-              <p className="text-muted-foreground text-xs">已选满 20 张，取消勾选后可更换任务。</p>
-            )}
-            {visible.length ? (
-              <ul className="max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
-                {visible.map((task) => (
-                  <ReviewRow
-                    key={task.id}
-                    task={task}
-                    checked={checked.has(task.id)}
-                    disabled={checked.size === limit && !checked.has(task.id)}
-                    toggle={() => toggle(task)}
-                  />
-                ))}
-              </ul>
-            ) : (
-              <Empty>当前筛选下没有待审任务</Empty>
-            )}
-            <DialogFooter>
-              <Button variant="outline" onClick={close}>
-                取消
-              </Button>
-              <Button
-                variant="outline"
-                disabled={!canReview}
-                onClick={() => setDecision({ action: "return", tasks: selected })}
-              >
-                <CornerUpLeft />
-                批量退回
-              </Button>
-              <Button disabled={!canReview} onClick={() => setDecision({ action: "archive", tasks: selected })}>
-                <Archive />
-                批量归档
-              </Button>
-            </DialogFooter>
+            <Button variant="outline" onClick={close}>
+              取消
+            </Button>
+            <Button
+              variant="outline"
+              disabled={!canReview}
+              onClick={() => changeStep({ action: "return", tasks: selected })}
+            >
+              <CornerUpLeft className="hidden sm:block" />
+              批量退回
+            </Button>
+            <Button disabled={!canReview} onClick={() => changeStep({ action: "archive", tasks: selected })}>
+              <Archive className="hidden sm:block" />
+              批量归档
+            </Button>
           </>
         )}
-      </DialogContent>
-    </Dialog>
+      </DialogFooter>
+    </DialogContent>
   );
 }
