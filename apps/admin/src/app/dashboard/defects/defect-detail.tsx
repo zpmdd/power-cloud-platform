@@ -19,7 +19,17 @@ import { number, roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
-import { type Action, changeDefect, type Detail, detailPath, levels, permission } from "./defects";
+import {
+  type Action,
+  categoryLabel,
+  changeDefect,
+  type Detail,
+  detailPath,
+  elapsedText,
+  levels,
+  type ManagedCategory,
+  permission,
+} from "./defects";
 import { StatusLabel } from "./fields";
 
 const actions = {
@@ -178,7 +188,15 @@ function Processing({ item, refresh }: { item: Detail; refresh: () => void }) {
   );
 }
 
-export function DefectDetail({ id, refresh }: { id: string; refresh: () => void }) {
+export function DefectDetail({
+  id,
+  currentCategory,
+  refresh,
+}: {
+  id: string;
+  currentCategory?: ManagedCategory;
+  refresh: () => void;
+}) {
   const { station, role } = useStation();
   const detail = useResource<Detail>(role, detailPath(station.id, id));
   const item = detail.data;
@@ -188,6 +206,11 @@ export function DefectDetail({ id, refresh }: { id: string; refresh: () => void 
     ["报缺时间", timestamp(item.reportedAt)],
     ["缺陷等级", levels[item.level]],
     ["停机情况", item.shutdown ? "已停机" : "未停机"],
+    [
+      "归档时间",
+      item.archivedAt && Number.isFinite(Date.parse(item.archivedAt)) ? timestamp(item.archivedAt) : "未记录",
+    ],
+    ["报缺至归档", elapsedText(item.elapsedSeconds)],
     ["损失电量", item.lostKwh === null ? "未知" : `${number(item.lostKwh)} kWh`],
     ["缺陷位置", item.location || "未填写"],
   ];
@@ -196,7 +219,7 @@ export function DefectDetail({ id, refresh }: { id: string; refresh: () => void 
     <section className="panel">
       <div className="space-y-3 border-b p-4 @xl:px-5">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="font-semibold">
+          <h2 className="font-semibold [overflow-wrap:anywhere]">
             {item.deviceType} · {item.categoryName}
           </h2>
           <StatusLabel status={item.status} />
@@ -204,6 +227,11 @@ export function DefectDetail({ id, refresh }: { id: string; refresh: () => void 
             #{item.id} · V{item.version}
           </span>
         </div>
+        {currentCategory && (!currentCategory.enabled || currentCategory.name !== item.categoryName) && (
+          <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
+            工单保留报缺时的类别名称，当前类别为{categoryLabel(currentCategory, false)}。
+          </p>
+        )}
         <p className="text-sm leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">{item.description}</p>
         <dl className="grid gap-x-4 gap-y-2 text-[0.8125rem] @xl:grid-cols-2">
           {fields.map(([name, value]) => (

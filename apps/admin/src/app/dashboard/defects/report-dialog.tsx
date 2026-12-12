@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
-import { stationPath } from "@/lib/api";
+import { ApiError, stationPath } from "@/lib/api";
 import { type Device, validReading } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
@@ -24,11 +24,13 @@ import { Choice, optionsFor } from "./fields";
 export function ReportDialog({
   devices,
   initialDevice,
+  refreshCatalog,
   close,
   saved,
 }: {
   devices: Device[];
   initialDevice: string;
+  refreshCatalog: () => void;
   close: () => void;
   saved: (item: Detail) => void;
 }) {
@@ -40,6 +42,7 @@ export function ReportDialog({
   const [location, setLocation] = useState("");
   const [shutdown, setShutdown] = useState(false);
   const [loss, setLoss] = useState("");
+  const [categoryError, setCategoryError] = useState("");
   const { busy, failure, execute } = useOperation();
   const categories = useResource<Category[]>(
     role,
@@ -68,17 +71,32 @@ export function ReportDialog({
             event.preventDefault();
             if (!canSave) return;
             void execute(
-              (signal) =>
-                reportDefect(role, station.id, signal, {
-                  deviceId,
-                  categoryId,
-                  level,
-                  shutdown,
-                  description: description.trim(),
-                  location: location.trim(),
-                  ...(loss === "" ? {} : { lostKwh: Number(loss) }),
-                }),
-              saved,
+              async (signal) => {
+                try {
+                  return await reportDefect(role, station.id, signal, {
+                    deviceId,
+                    categoryId,
+                    level,
+                    shutdown,
+                    description: description.trim(),
+                    location: location.trim(),
+                    ...(loss === "" ? {} : { lostKwh: Number(loss) }),
+                  });
+                } catch (error) {
+                  if (error instanceof ApiError && error.status === 409) return error;
+                  throw error;
+                }
+              },
+              (result) => {
+                if (result instanceof ApiError) {
+                  setCategory("");
+                  setCategoryError(result.message);
+                  categories.reload();
+                  refreshCatalog();
+                  return;
+                }
+                saved(result);
+              },
             );
           }}
         >
@@ -98,6 +116,7 @@ export function ReportDialog({
                 onChange={(value) => {
                   setDevice(value);
                   setCategory("");
+                  setCategoryError("");
                 }}
               />
             </div>
@@ -110,12 +129,20 @@ export function ReportDialog({
                 required
                 disabled={busy || !categories.data?.length}
                 options={categories.data ?? []}
-                onChange={setCategory}
+                onChange={(value) => {
+                  setCategory(value);
+                  setCategoryError("");
+                }}
               />
               {category && <p className="text-muted-foreground text-xs">示例消缺时限 {category.limitHours} 小时</p>}
+              {categoryError && (
+                <p role="alert" className="text-destructive text-xs">
+                  {categoryError}
+                </p>
+              )}
               {deviceId && !categories.data && <Pending {...categories} />}
               {categories.data?.length === 0 && (
-                <p className="text-muted-foreground text-xs">暂无适用类别，请选择其他设备。</p>
+                <p className="text-muted-foreground text-xs">该设备暂无启用类别，可在类别管理中新增或启用。</p>
               )}
             </div>
           </div>

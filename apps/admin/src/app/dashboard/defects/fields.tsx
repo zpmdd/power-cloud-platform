@@ -28,13 +28,22 @@ export function Choice({
       disabled={disabled}
       required={required}
     >
-      <SelectTrigger className="w-full min-w-0" aria-label={label} id={id}>
+      <SelectTrigger
+        className="w-full min-w-0"
+        aria-label={label}
+        id={id}
+        title={options.find((item) => item.id === value)?.name}
+      >
         <SelectValue placeholder={`请选择${label}`} />
       </SelectTrigger>
       <SelectContent position="popper">
         {!required && <SelectItem value="all">全部{label}</SelectItem>}
         {options.map((option) => (
-          <SelectItem key={option.id} value={option.id}>
+          <SelectItem
+            key={option.id}
+            value={option.id}
+            className="max-w-[min(28rem,calc(100vw-2rem))] [overflow-wrap:anywhere]"
+          >
             {option.name}
           </SelectItem>
         ))}

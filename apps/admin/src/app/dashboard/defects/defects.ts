@@ -3,9 +3,25 @@ import type { Role } from "@/lib/power";
 
 export const levels = { general: "一般", major: "重大", critical: "紧急" };
 export const statuses = { reported: "待消缺", submitted: "待审核", returned: "已退回", archived: "已归档" };
+export const shutdownStates = { true: "已停机", false: "未停机" };
+export const elapsedRanges = {
+  lt1h: "不足 1 小时",
+  "1to24h": "1 至不足 24 小时",
+  gte24h: "至少 24 小时",
+  unknown: "耗时未知",
+  known: "耗时已知",
+};
+export type DrillField = "status" | "categoryId" | "deviceType" | "deviceId" | "shutdown" | "elapsed";
 export type Status = keyof typeof statuses;
 export type Action = "submit" | "return" | "archive";
 export type Category = { id: string; deviceType: string; name: string; limitHours: number };
+export type ManagedCategory = Category & { enabled: boolean; version: number };
+export type CategoryRevision = ManagedCategory & {
+  action: "seed" | "create" | "update";
+  role: "system" | "operator";
+  at: string;
+  reason: string;
+};
 export type Defect = {
   id: string;
   stationId: string;
@@ -20,6 +36,8 @@ export type Defect = {
   shutdown: boolean;
   lostKwh: number | null;
   reportedAt: string;
+  archivedAt?: string | null;
+  elapsedSeconds?: number | null;
   status: Status;
   version: number;
   result: string;
@@ -34,7 +52,47 @@ export type Stats = {
   byStatus: Record<Status, number>;
   byCategory: Record<string, number>;
   byDeviceType: Record<string, number>;
+  byDevice?: Record<string, number>;
+  byShutdown?: Record<keyof typeof shutdownStates, number>;
+  byElapsed?: Record<Exclude<keyof typeof elapsedRanges, "known">, number>;
+  averageElapsedSeconds?: number | null;
 };
+
+export function elapsedText(seconds?: number | null) {
+  if (seconds == null || !Number.isSafeInteger(seconds) || seconds < 0) return "未知";
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return [hours && `${hours} 小时`, minutes && `${minutes} 分`, `${seconds % 60} 秒`].filter(Boolean).join(" ");
+}
+
+export function categoryLabel(item: Category | ManagedCategory, showType = true) {
+  const prefix = showType ? `${item.deviceType} · ` : "";
+  return prefix + item.name + ("enabled" in item && !item.enabled ? "（已停用）" : "");
+}
+
+export const categoryPath = (stationId: string, id: string) =>
+  stationPath(stationId, `defects/categories/${encodeURIComponent(id)}`);
+
+export function saveCategory(
+  role: Role,
+  stationId: string,
+  signal: AbortSignal,
+  values: Omit<Category, "id">,
+  change?: { item: ManagedCategory; enabled: boolean; reason: string },
+) {
+  const { name, limitHours, deviceType } = values;
+  if (!change) {
+    return jsonRequest<ManagedCategory>(role, stationPath(stationId, "defects/categories"), signal, {
+      method: "POST",
+      body: { deviceType, name, limitHours },
+    });
+  }
+  const { item, enabled, reason } = change;
+  return jsonRequest<ManagedCategory>(role, categoryPath(stationId, item.id), signal, {
+    method: "PUT",
+    body: { name, limitHours, enabled, version: item.version, reason },
+  });
+}
 
 export function queryFor(filters: Record<string, string>) {
   const query = new URLSearchParams();

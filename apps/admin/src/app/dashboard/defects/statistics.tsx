@@ -1,78 +1,127 @@
 import { Archive, ChartBar, ChevronDown, ClipboardCheck, CornerUpLeft, Wrench } from "lucide-react";
 
-import { number } from "@/lib/power";
+import { type Device, number } from "@/lib/power";
 
 import { Empty } from "../_components/state";
-import { type Category, type Stats, statuses } from "./defects";
+import {
+  type Category,
+  categoryLabel,
+  type DrillField,
+  elapsedRanges,
+  elapsedText,
+  type Stats,
+  shutdownStates,
+  statuses,
+} from "./defects";
 
 const icons = { reported: Wrench, submitted: ClipboardCheck, returned: CornerUpLeft, archived: Archive };
 
+type DrillProps = {
+  filters: Record<DrillField, string>;
+  drill: (field: DrillField, value: string) => void;
+};
+
 function Breakdown({
   title,
+  field,
   counts,
   total,
   names,
-}: {
+  filters,
+  drill,
+}: DrillProps & {
   title: string;
+  field: DrillField;
   counts: Record<string, number>;
   total: number;
   names?: Map<string, string>;
 }) {
+  const rows = Object.entries(counts);
+  if (field !== "elapsed" && field !== "shutdown") rows.sort((a, b) => b[1] - a[1]);
   return (
-    <div className="space-y-3">
+    <div className="min-w-0 space-y-1.5">
       <h3 className="text-sm font-medium">{title}</h3>
-      <ul className="space-y-3">
-        {Object.entries(counts)
-          .sort((a, b) => b[1] - a[1])
-          .map(([id, count]) => (
-            <li key={id} className="space-y-1.5">
-              <div className="flex justify-between gap-2 text-[0.8125rem]">
-                <span>{names?.get(id) ?? id}</span>
-                <span className="tabular-nums">{number(count)} 条</span>
-              </div>
-              <div className="bg-muted h-1.5 overflow-hidden rounded-full" aria-hidden>
-                <div
-                  className={names ? "h-full bg-(--series-secondary)" : "h-full bg-(--series-primary)"}
-                  style={{ width: `${(count / total) * 100}%` }}
-                />
-              </div>
+      <ul className="max-h-64 overflow-y-auto">
+        {rows.map(([id, count]) => {
+          const active = filters[field] === id;
+          const label = names?.get(id) ?? id;
+          return (
+            <li key={id}>
+              <button
+                type="button"
+                disabled={!active && count === 0}
+                aria-pressed={active}
+                className="hover:bg-muted/60 w-full space-y-1.5 rounded-md p-2 text-left focus-visible:-outline-offset-2 disabled:opacity-60 aria-pressed:bg-blue-500/10"
+                onClick={() => drill(field, id)}
+              >
+                <span className="flex justify-between gap-2 text-[0.8125rem]">
+                  <span className="[overflow-wrap:anywhere]">{label}</span>
+                  <span className="shrink-0 tabular-nums">{number(count)} 条</span>
+                </span>
+                <span className="bg-muted block h-1.5 overflow-hidden rounded-full" aria-hidden>
+                  <span
+                    className={active ? "block h-full bg-(--series-secondary)" : "block h-full bg-(--series-primary)"}
+                    style={{ width: `${(count / total) * 100}%` }}
+                  />
+                </span>
+              </button>
             </li>
-          ))}
+          );
+        })}
       </ul>
     </div>
   );
 }
 
-export function Statistics({ stats, categories }: { stats: Stats; categories: Category[] }) {
-  const names = new Map(categories.map((category) => [category.id, `${category.deviceType} · ${category.name}`]));
+export function Statistics({
+  stats,
+  categories,
+  devices,
+  filters,
+  drill,
+}: DrillProps & {
+  stats: Stats;
+  categories: Category[];
+  devices: Device[];
+}) {
+  const common = { total: stats.total, filters, drill };
+  const names = new Map(categories.map((category) => [category.id, categoryLabel(category)]));
+  const equipment = new Map(devices.map((device) => [device.id, device.name]));
+  const known = stats.byElapsed && stats.byElapsed.lt1h + stats.byElapsed["1to24h"] + stats.byElapsed.gte24h;
   return (
     <section className="panel" aria-label="缺陷统计">
-      <dl className="grid grid-cols-2 @3xl:grid-cols-4">
+      <div className="grid grid-cols-2 @3xl:grid-cols-4">
         {(Object.keys(statuses) as (keyof typeof statuses)[]).map((key) => {
           const Icon = icons[key];
+          const active = filters.status === key;
           return (
-            <div
+            <button
               key={key}
-              className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 not-last:border-r @max-3xl:nth-[-n+2]:border-b @max-3xl:nth-[2]:border-r-0 @xl:px-5"
+              type="button"
+              aria-pressed={active}
+              onClick={() => drill("status", key)}
+              disabled={!active && stats.byStatus[key] === 0}
+              className="enabled:hover:bg-muted/60 flex flex-wrap items-center justify-between gap-2 px-4 py-3 not-last:border-r focus-visible:-outline-offset-2 aria-pressed:bg-blue-500/10 @max-3xl:nth-[-n+2]:border-b @max-3xl:nth-[2]:border-r-0 @xl:px-5"
             >
-              <dt className="text-muted-foreground flex items-center gap-2 text-[0.8125rem]">
+              <span className="text-muted-foreground flex items-center gap-2 text-[0.8125rem]">
                 <Icon className="size-4" />
                 {statuses[key]}
-              </dt>
-              <dd className="text-xl font-semibold tracking-tight tabular-nums">{number(stats.byStatus[key])}</dd>
-            </div>
+              </span>
+              <span className="text-xl font-semibold tracking-tight tabular-nums">{number(stats.byStatus[key])}</span>
+            </button>
           );
         })}
-      </dl>
+      </div>
       <details className="group border-t">
         <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-4 py-2.5 text-[0.8125rem] @xl:px-5">
           <ChartBar className="size-4 text-(--series-primary)" />
           <span className="font-medium">缺陷统计</span>
           <span className="text-muted-foreground text-xs tabular-nums">
             当前筛选共 {number(stats.total)} 条 · 未归档 {number(stats.open)} 条
+            {stats.byElapsed && <> · 平均流程耗时 {elapsedText(stats.averageElapsedSeconds)}</>}
           </span>
           <span className="ml-auto inline-flex items-center gap-1 text-xs text-(--series-primary)">
-            按设备类型与缺陷类别查看
+            查看分组明细
             <ChevronDown className="size-4 group-open:rotate-180" />
           </span>
         </summary>
@@ -81,10 +130,49 @@ export function Statistics({ stats, categories }: { stats: Stats; categories: Ca
         ) : (
           <div className="grid gap-x-6 gap-y-3 p-4 pt-1 @xl:px-5 @2xl:grid-cols-2">
             <p className="text-muted-foreground text-xs @2xl:col-span-2">
-              每条缺陷按当前状态计一次，退回重报不重复计数。月份按东八区报缺时间划分。
+              按东八区报缺月份和当前状态统计，退回重报不重复计数。点击分组可叠加筛选，再次点击可取消。
             </p>
-            <Breakdown title="按设备类型" counts={stats.byDeviceType} total={stats.total} />
-            <Breakdown title="按缺陷类别" counts={stats.byCategory} total={stats.total} names={names} />
+            <Breakdown {...common} field="deviceType" title="按设备类型" counts={stats.byDeviceType} />
+            <Breakdown {...common} field="categoryId" title="按缺陷类别" counts={stats.byCategory} names={names} />
+            {stats.byDevice && (
+              <Breakdown {...common} field="deviceId" title="按设备" counts={stats.byDevice} names={equipment} />
+            )}
+            {stats.byShutdown && (
+              <Breakdown
+                {...common}
+                field="shutdown"
+                title="按停机情况"
+                counts={stats.byShutdown}
+                names={new Map(Object.entries(shutdownStates))}
+              />
+            )}
+            {stats.byElapsed && known !== undefined && (
+              <>
+                <Breakdown
+                  {...common}
+                  field="elapsed"
+                  title="按流程耗时"
+                  counts={stats.byElapsed}
+                  names={new Map(Object.entries(elapsedRanges))}
+                />
+                <div className="space-y-2">
+                  <h3 className="text-sm font-medium">报缺至归档</h3>
+                  <button
+                    type="button"
+                    disabled={!known}
+                    onClick={() => drill("elapsed", "known")}
+                    aria-pressed={filters.elapsed === "known"}
+                    className="hover:bg-muted/60 flex w-full flex-wrap items-center justify-between gap-2 rounded-md p-2 text-left text-sm aria-pressed:bg-blue-500/10"
+                  >
+                    <span className="text-(--series-primary)">耗时已知 {number(known)} 条</span>
+                    <span className="font-medium tabular-nums">平均 {elapsedText(stats.averageElapsedSeconds)}</span>
+                  </button>
+                  <p className="text-muted-foreground text-xs leading-relaxed">
+                    流程耗时从报缺算到归档，与设备停机时长无关。未归档或缺少有效时间的记录列为未知，不计入平均值。
+                  </p>
+                </div>
+              </>
+            )}
           </div>
         )}
       </details>

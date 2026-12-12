@@ -16,17 +16,39 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { CategoryDialog } from "./category-dialog";
 import { DefectDetail } from "./defect-detail";
-import { type Category, type Defect, levels, queryFor, type Stats, statuses } from "./defects";
+import {
+  type Category,
+  categoryLabel,
+  type Defect,
+  type DrillField,
+  elapsedRanges,
+  elapsedText,
+  levels,
+  type ManagedCategory,
+  queryFor,
+  type Stats,
+  shutdownStates,
+  statuses,
+} from "./defects";
 import { Choice, optionsFor, StatusLabel } from "./fields";
 import { ReportDialog } from "./report-dialog";
 import { Statistics } from "./statistics";
 
-const defaults = { deviceType: "", deviceId: "", categoryId: "", level: "", status: "", keyword: "" };
+const defaults = {
+  deviceType: "",
+  deviceId: "",
+  categoryId: "",
+  level: "",
+  status: "",
+  shutdown: "",
+  elapsed: "",
+  keyword: "",
+};
 
 const roleHints = {
-  operator: "报缺及提交处理结果",
+  operator: "维护类别、报缺及提交处理结果",
   reviewer: "审核消缺结果，可退回补充或归档",
-  manager: "跨站查阅 · 只读",
+  manager: "授权站点只读",
 };
 
 // Only remember the ID. The active role must still receive the record in its own station list.
@@ -60,7 +82,10 @@ export default function DefectsPage() {
   const [dialog, setDialog] = useState<"report" | "categories">();
   const devices = useResource<Device[]>(role, stationPath(station.id, "devices"));
   const base = stationPath(station.id, "defects");
-  const categories = useResource<Category[]>(role, `${base}/categories`);
+  const catalog = useResource<ManagedCategory[]>(role, `${base}/categories/manage`);
+  // Older services only expose the read-only category list.
+  const legacy = useResource<Category[]>(role, catalog.error ? `${base}/categories` : null);
+  const categories = catalog.data ?? legacy.data;
   const query = queryFor({ ...filters, month: monthly ? month : "" });
   const records = useResource<Defect[]>(role, base + query);
   const stats = useResource<Stats>(role, `${base}/stats${query}`);
@@ -69,10 +94,15 @@ export default function DefectsPage() {
   const types = [...new Set(allDevices.map((device) => device.type))].map((name) => ({ id: name, name }));
   const deviceOptions = allDevices.filter((device) => !filters.deviceType || device.type === filters.deviceType);
   const type = deviceOptions.find((device) => device.id === filters.deviceId)?.type ?? filters.deviceType;
-  const categoryOptions = (categories.data ?? [])
+  const categoryOptions = (categories ?? [])
     .filter((category) => !type || category.deviceType === type)
-    .map((category) => ({ id: category.id, name: type ? category.name : `${category.deviceType} · ${category.name}` }));
+    .map((category) => ({ id: category.id, name: categoryLabel(category, !type) }));
   const selected = records.data?.find((record) => record.id === selectedId) ?? records.data?.[0];
+
+  function drill(field: DrillField, value: string) {
+    setFilters((current) => ({ ...current, [field]: current[field] === value ? "" : value }));
+    setSelected("");
+  }
 
   function reloadRecords() {
     records.reload();
@@ -92,13 +122,13 @@ export default function DefectsPage() {
         detail={`${station.name} · 本机虚构演示 · ${roleHints[role]}`}
         reload={() => {
           devices.reload();
-          categories.reload();
+          catalog.reload();
           reloadRecords();
         }}
       >
-        <Button variant="outline" onClick={() => setDialog("categories")}>
+        <Button variant="outline" disabled={!categories} onClick={() => setDialog("categories")}>
           <ListTree />
-          缺陷类别
+          {role === "operator" && catalog.data ? "缺陷类别管理" : "缺陷类别"}
         </Button>
         {role === "operator" && (
           <Button disabled={!allDevices.length} onClick={() => setDialog("report")}>
@@ -159,6 +189,26 @@ export default function DefectsPage() {
               placeholder="设备名称、缺陷描述、类别或位置"
             />
           </div>
+          {(Boolean(catalog.data ?? stats.data?.byElapsed) || filters.shutdown || filters.elapsed) && (
+            <>
+              <div className="w-32">
+                <Choice
+                  label="停机情况"
+                  value={filters.shutdown}
+                  options={optionsFor(shutdownStates)}
+                  onChange={(shutdown) => setFilters({ ...filters, shutdown })}
+                />
+              </div>
+              <div className="w-40">
+                <Choice
+                  label="流程耗时"
+                  value={filters.elapsed}
+                  options={optionsFor(elapsedRanges)}
+                  onChange={(elapsed) => setFilters({ ...filters, elapsed })}
+                />
+              </div>
+            </>
+          )}
           <label className="flex h-8 items-center gap-1.5 px-1 text-[0.8125rem]">
             <input
               type="checkbox"
@@ -175,10 +225,21 @@ export default function DefectsPage() {
           </Button>
         </div>
         {devices.error && <Pending {...devices} />}
-        {categories.error && <Pending {...categories} />}
+        {catalog.error && <Pending error={`类别管理暂不可用，${catalog.error}`} reload={catalog.reload} />}
+        {legacy.error && <Pending {...legacy} />}
       </section>
 
-      {stats.data ? <Statistics stats={stats.data} categories={categories.data ?? []} /> : <Pending {...stats} />}
+      {stats.data ? (
+        <Statistics
+          stats={stats.data}
+          categories={categories ?? []}
+          devices={allDevices}
+          filters={filters}
+          drill={drill}
+        />
+      ) : (
+        <Pending {...stats} />
+      )}
 
       {!records.data && <Pending {...records} />}
       {records.data && !selected && (
@@ -217,6 +278,9 @@ export default function DefectsPage() {
                   <span className="line-clamp-2 text-[0.8125rem] [overflow-wrap:anywhere] text-(--axis-ink)">
                     {item.description}
                   </span>
+                  <span className="text-muted-foreground block text-xs">
+                    {item.shutdown ? "已停机" : "未停机"} · 流程耗时 {elapsedText(item.elapsedSeconds)}
+                  </span>
                   <span className="text-muted-foreground flex flex-wrap justify-between gap-x-2 text-xs tabular-nums">
                     <span>
                       {levels[item.level]} · #{item.id.slice(0, 8)}
@@ -230,6 +294,7 @@ export default function DefectsPage() {
           <DefectDetail
             key={selected.id}
             id={selected.id}
+            currentCategory={catalog.data?.find((item) => item.id === selected.categoryId)}
             refresh={() => {
               setSelected(selected.id);
               reloadRecords();
@@ -241,6 +306,10 @@ export default function DefectsPage() {
       {dialog === "categories" && (
         <CategoryDialog
           types={types}
+          categories={categories}
+          managed={catalog.data}
+          error={legacy.error}
+          reload={catalog.reload}
           close={() => setDialog(undefined)}
           select={(category) => {
             setMonthly(false);
@@ -254,6 +323,7 @@ export default function DefectsPage() {
         <ReportDialog
           devices={allDevices}
           initialDevice={filters.deviceId}
+          refreshCatalog={catalog.reload}
           close={() => setDialog(undefined)}
           saved={(item) => {
             setDialog(undefined);
