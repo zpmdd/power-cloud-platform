@@ -1,7 +1,9 @@
 """虚构生产附图。每张原件只写一次，每次提交另存有序引用，随工单事务提交。"""
 import base64
 import re
+from collections import OrderedDict
 from hashlib import sha256
+from threading import Lock
 from uuid import uuid4
 
 from domain import Problem, check
@@ -10,6 +12,45 @@ from modules.evidence import images
 
 _UNAVAILABLE = "生产任务附图原件缺失、损坏或与提交记录不符，仅可查看，请核实"
 _EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg"}
+
+# 仅保存通过解码的 (格式, 实际字节摘要)，不持有原图、文件名或业务上下文。
+_FORMAT_LIMIT = 256
+_verified_formats = OrderedDict()
+_format_lock = Lock()
+_decode_locks = tuple(Lock() for _ in range(32))
+
+
+def _remember_format(key):
+    with _format_lock:
+        _verified_formats[key] = None
+        _verified_formats.move_to_end(key)
+        if len(_verified_formats) > _FORMAT_LIMIT:
+            _verified_formats.popitem(last=False)
+
+
+def _known_format(key):
+    with _format_lock:
+        if key not in _verified_formats:
+            return False
+        _verified_formats.move_to_end(key)
+        return True
+
+
+def _valid_format(content, mime, digest, name):
+    key = (mime, digest)
+    if _known_format(key):
+        return True
+    # 同一原件并发冷读只解码一次。按摘要分锁，解析时不占用全局锁。
+    with _decode_locks[hash(key) % len(_decode_locks)]:
+        if _known_format(key):
+            return True
+        encoded = base64.b64encode(content).decode("ascii")
+        try:
+            _decode(dict(name=name, dataUrl=f"data:{mime};base64,{encoded}"))
+        except Problem:
+            return False
+        _remember_format(key)
+        return True
 
 
 def initialize(db):
@@ -29,12 +70,16 @@ def initialize(db):
             FOREIGN KEY(stationId,taskId,id) REFERENCES production_photos(stationId,taskId,id))""")
 
 
+def _valid_name(name):
+    return (isinstance(name, str) and 0 < len(name) <= 100 and name == name.strip() and name.isprintable()
+            and "/" not in name and "\\" not in name and name not in (".", "..") and not re.match(r"[a-zA-Z]:", name))
+
+
 def _decode(photo):
     if isinstance(photo.get("name"), str):
         photo = dict(photo, name=photo["name"].strip())
     name, mime, content = images.decode(photo)
-    check(len(name) <= 100 and name not in (".", "..") and not re.match(r"[a-zA-Z]:", name),
-          400, "请使用不含路径且不超过 100 字的照片名称")
+    check(_valid_name(name), 400, "请使用不含路径且不超过 100 字的照片名称")
     return name, mime, content
 
 
@@ -52,8 +97,9 @@ def save(db, task, photos):
             refs.append(reusable.pop(pid).copy())
         else:
             name, mime, content = _decode(photo)
-            ref = dict(id=uuid4().hex, name=name, mime=mime, size=len(content),
-                       sha256=sha256(content).hexdigest())
+            digest = sha256(content).hexdigest()
+            _remember_format((mime, digest))
+            ref = dict(id=uuid4().hex, name=name, mime=mime, size=len(content), sha256=digest)
             originals.append(dict(ref, stationId=sid, taskId=tid, content=content))
             refs.append(ref)
 
@@ -70,8 +116,7 @@ def _public_ref(ref):
     return (isinstance(ref, dict) and ref.keys() == {"id", "name", "mime", "size", "sha256"}
             and isinstance(ref["id"], str) and re.fullmatch(r"[0-9a-f]{32}", ref["id"])
             and isinstance(ref["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", ref["sha256"])
-            and isinstance(ref["name"], str) and 0 < len(ref["name"]) <= 100
-            and ref["name"].isprintable() and ref["name"] == ref["name"].strip()
+            and _valid_name(ref["name"])
             and isinstance(ref["mime"], str) and ref["mime"] in _EXTENSIONS
             and type(ref["size"]) is int and 0 < ref["size"] <= images.MAX_BYTES)
 
@@ -108,23 +153,19 @@ def _matches(db, task, *, verify_format):
         WHERE stationId=? AND taskId=? ORDER BY version,position""", key)
     if links != [tuple(row) for row in rows]:
         return False
-    # 每个原件只核对一次。列表核对元数据和摘要，详情、原件读取及正式流转还会重新解码。
+    # 每次都核对原件与历史、按当前字节重算摘要。只复用相同字节和类型的解码结论。
     for row in db.execute("""SELECT id,name,mime,size,sha256,content FROM production_photos
             WHERE stationId=? AND taskId=?""", key):
         stored = dict(row)
         content = stored.pop("content")
         if (expected.pop(stored["id"], None) != stored or not isinstance(content, bytes)
-                or len(content) != stored["size"] or sha256(content).hexdigest() != stored["sha256"]):
+                or len(content) != stored["size"]):
             return False
-        if verify_format:
-            encoded = base64.b64encode(content).decode("ascii")
-            try:
-                photo = dict(name=stored["name"], dataUrl=f"data:{stored['mime']};base64,{encoded}")
-                name, _, _ = _decode(photo)
-            except Problem:
-                return False
-            if name != stored["name"]:
-                return False
+        digest = sha256(content).hexdigest()
+        if digest != stored["sha256"]:
+            return False
+        if verify_format and not _valid_format(content, stored["mime"], digest, stored["name"]):
+            return False
     return not expected
 
 
