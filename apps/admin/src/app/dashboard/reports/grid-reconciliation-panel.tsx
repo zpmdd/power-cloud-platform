@@ -10,6 +10,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { amount, flag, rate, type Unit } from "../metering/metering";
 import { type Reconciliation, type ReconciliationDay, readGridReconciliation } from "./grid-reconciliation";
+import { ReconciliationTrial } from "./grid-reconciliation-trial-panel";
 import type { GridReport } from "./grid-report";
 
 function version(value: number | null | undefined) {
@@ -178,7 +179,14 @@ function DailyChecks({ data, unit }: { data: Reconciliation; unit: Unit }) {
   );
 }
 
-type Result = { report: GridReport; data?: Reconciliation; error?: string; changed?: boolean; asOf?: string };
+type Result = {
+  report: GridReport;
+  data?: Reconciliation;
+  error?: string;
+  changed?: boolean;
+  asOf?: string;
+  snapshot?: string;
+};
 
 export function GridReconciliation({
   report,
@@ -210,7 +218,7 @@ export function GridReconciliation({
           (previous.sources.some((value, index) => value !== data.sources[index]) ||
             (previous.snapshot !== undefined && snapshot !== undefined && previous.snapshot !== snapshot));
         lastSources.current = { sources: data.sources, snapshot };
-        setResult({ report, data, changed, asOf });
+        setResult({ report, data, changed, asOf, snapshot });
       },
       (error) => {
         if (!signal.aborted) setResult({ report, error: errorMessage(error) });
@@ -234,7 +242,15 @@ export function GridReconciliation({
         </div>
       </div>
       {!data && <Pending error={current?.error} reload={refresh} />}
-      {data && <ReconciliationDetails data={data} unit={unit} changed={current.changed} asOf={current.asOf} />}
+      {data && (
+        <ReconciliationDetails
+          data={data}
+          unit={unit}
+          changed={current.changed}
+          asOf={current.asOf}
+          snapshot={current.snapshot}
+        />
+      )}
     </section>
   );
 }
@@ -244,11 +260,13 @@ export function ReconciliationDetails({
   unit,
   changed,
   asOf,
+  snapshot,
 }: {
   data: Reconciliation;
   unit: Unit;
   changed?: boolean;
   asOf?: string;
+  snapshot?: string;
 }) {
   return (
     <>
@@ -296,6 +314,7 @@ export function ReconciliationDetails({
           工单按东八区报缺日列示，可展开查看编号和版本。仅当日报有值且当日所有工单都填有损失量时计算差额。限电标记为是或限电量为正，且同日任一来源报损大于零时提示同日。同日不代表同一事件。未核定去重、跨月归属、限电率分母和外因，不合并损失或加回实绩。
         </p>
       </div>
+      <ReconciliationTrial key={snapshot} data={data} unit={unit} snapshot={asOf ? snapshot : undefined} />
       <DailyChecks data={data} unit={unit} />
     </>
   );

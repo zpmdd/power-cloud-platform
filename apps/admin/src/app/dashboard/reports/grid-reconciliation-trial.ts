@@ -1,0 +1,97 @@
+import { isSnapshot } from "@/lib/api";
+
+import type { ReconciliationDay } from "./grid-reconciliation";
+import { daysInMonth } from "./report";
+
+type Quantity = "supplied" | "generation" | "curtailed" | "fault";
+type Day = Pick<ReconciliationDay, Quantity | "date" | "limited" | "unverified">;
+export type TrialSource = { days: readonly Day[]; issues: readonly string[] };
+
+function monthly(days: readonly Day[], key: Quantity) {
+  let sum = 0;
+  let count = 0;
+  for (const day of days) {
+    const value = day[key];
+    if (value === null) continue;
+    sum += value;
+    count++;
+  }
+  return { count, value: count === days.length ? sum : null };
+}
+
+// 先按整数分数求差，再将百分数或百分点四舍五入到五位。两个分母的乘积可超出安全整数。
+function percent(numerator: bigint, denominator: bigint) {
+  const negative = numerator < 0;
+  const magnitude = negative ? -numerator : numerator;
+  const rounded = (magnitude * BigInt(10_000_000) + denominator / BigInt(2)) / denominator;
+  const digits = rounded.toString().padStart(6, "0");
+  return `${negative && rounded > 0 ? "-" : ""}${digits.slice(0, -5)}.${digits.slice(-5)}`;
+}
+
+function ratio(actual: ReturnType<typeof monthly>, curtailed: number | null) {
+  const denominator = actual.value === null || curtailed === null ? null : actual.value + curtailed;
+  const rate =
+    denominator !== null && denominator > 0 && curtailed !== null
+      ? percent(BigInt(curtailed), BigInt(denominator))
+      : null;
+  return { ...actual, denominator, rate };
+}
+
+export function trialForMonth({ days, issues }: TrialSource, snapshot?: string) {
+  if (snapshot === undefined) return { error: "当前为分次核对，无法保证各项数据来自同一时点，暂不试算。" };
+  const firstDate = days[0]?.date;
+  const month = typeof firstDate === "string" ? firstDate.slice(0, 7) : "";
+  if (
+    !isSnapshot(snapshot) ||
+    issues.length ||
+    !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month) ||
+    days.length !== daysInMonth(month) ||
+    days.some(
+      (day, i) =>
+        day.date !== `${month}-${String(i + 1).padStart(2, "0")}` ||
+        day.unverified !== false ||
+        (day.limited !== null && typeof day.limited !== "boolean") ||
+        [day.supplied, day.generation, day.curtailed, day.fault].some(
+          (v) => v !== null && (!Number.isSafeInteger(v) || v < 0 || v > 1_000_000_000),
+        ) ||
+        (day.limited === false && day.curtailed !== null && day.curtailed > 0),
+    )
+  )
+    return { error: "日期、版本、限电标记或读数存在异常，请核实日报并重新核对。" };
+
+  const curtailed = monthly(days, "curtailed");
+  const fault = monthly(days, "fault");
+  const supplied = ratio(monthly(days, "supplied"), curtailed.value);
+  const generation = ratio(monthly(days, "generation"), curtailed.value);
+  let difference = null;
+  if (supplied.denominator && generation.denominator && curtailed.value !== null) {
+    const a = BigInt(supplied.denominator);
+    const b = BigInt(generation.denominator);
+    difference = percent(BigInt(curtailed.value) * (b - a), a * b);
+  }
+  let range = null;
+  if (curtailed.value !== null && fault.value !== null) {
+    // 只在两列逐日齐全时取同日较小值。工单及不同日期的损失不参与。
+    let upper = 0;
+    let sharedDays = 0;
+    for (const day of days) {
+      if (day.curtailed && day.fault) {
+        upper += Math.min(day.curtailed, day.fault);
+        sharedDays++;
+      }
+    }
+    const separate = curtailed.value + fault.value;
+    range = { sharedDays, upper, separate, minimum: separate - upper };
+  }
+  return { month, count: days.length, supplied, generation, difference, curtailed, fault, range };
+}
+
+export type Trial = Extract<ReturnType<typeof trialForMonth>, { month: string }>;
+
+export function assumeOverlap(range: NonNullable<Trial["range"]>, text: string) {
+  if (text === "") return null;
+  const overlap = Number(text);
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(overlap) || overlap > range.upper)
+    return { error: "重合量超出范围或格式不符，请输入范围内的整数 kWh。" };
+  return { overlap, total: range.separate - overlap };
+}

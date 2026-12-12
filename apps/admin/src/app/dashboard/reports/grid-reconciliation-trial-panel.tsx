@@ -1,0 +1,146 @@
+import { useId, useState } from "react";
+
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { monthLabel } from "@/lib/power";
+
+import { amount, type Unit } from "../metering/metering";
+import { assumeOverlap, type Trial, type TrialSource, trialForMonth } from "./grid-reconciliation-trial";
+
+function RateComparison({ trial, unit }: { trial: Trial; unit: Unit }) {
+  const { supplied, generation, curtailed, count, difference } = trial;
+  function denominator(label: string, row: Trial["supplied"]) {
+    if (row.value === null) return `${label}量仅报 ${row.count}/${count} 天，分母未确定。`;
+    if (row.denominator === null) return "限电量未报齐，分母未确定。";
+    const sum = `${amount(row.value, unit)} ＋ ${amount(curtailed.value, unit)} ＝ ${amount(row.denominator, unit)} ${unit}`;
+    return row.denominator === 0 ? `${sum}，分母为零，不计算比率。` : sum;
+  }
+  return (
+    <section className="space-y-2">
+      <h4 className="font-medium">限电率试算</h4>
+      <p>
+        两种口径的分子均取日报限电量
+        {curtailed.value === null
+          ? `，仅报 ${curtailed.count}/${count} 天，补齐前不计算限电率。`
+          : ` ${amount(curtailed.value, unit)} ${unit}。`}
+      </p>
+      <dl className="grid min-w-0 gap-2 @xl:grid-cols-2">
+        {(["上网", "发电"] as const).map((label) => {
+          const row = label === "上网" ? supplied : generation;
+          return (
+            <div key={label} className="bg-muted/50 min-w-0 space-y-1 rounded-md p-3">
+              <dt>
+                {label}口径 · 分母为{label}量＋限电量
+              </dt>
+              <dd className="text-lg font-semibold">{row.rate === null ? "—" : `${row.rate}%`}</dd>
+              <dd className="text-muted-foreground text-xs">{denominator(label, row)}</dd>
+            </div>
+          );
+        })}
+      </dl>
+      <p>
+        上网口径减发电口径
+        {difference === null ? " · 暂不能比较" : ` · ${difference} 个百分点（按未舍入值计算）`}
+      </p>
+    </section>
+  );
+}
+
+function LossAssumption({ range, unit }: { range: NonNullable<Trial["range"]>; unit: Unit }) {
+  const id = useId();
+  const [text, setText] = useState("");
+  const result = assumeOverlap(range, text);
+  const invalid = !!result?.error;
+  return (
+    <div className="space-y-2">
+      <div className="grid min-w-0 gap-2 @xl:grid-cols-2">
+        <p className="bg-muted/50 min-w-0 rounded-md p-3">
+          完全不重合
+          <strong className="block">
+            月合计 {amount(range.separate, unit)} {unit}
+          </strong>
+        </p>
+        <p className="bg-muted/50 min-w-0 rounded-md p-3">
+          最大可能重合 {amount(range.upper, unit)} {unit}
+          <strong className="block">
+            月合计 {amount(range.minimum, unit)} {unit}
+          </strong>
+        </p>
+      </div>
+      <div className="grid min-w-0 items-center gap-2 @xl:grid-cols-2">
+        <div className="min-w-0 space-y-1.5">
+          <Label htmlFor={id}>假设重合量（kWh）</Label>
+          <Input
+            id={id}
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            value={text}
+            onChange={(event) => setText(event.currentTarget.value)}
+            aria-invalid={invalid}
+            aria-describedby={`${id}-range`}
+          />
+          <p id={`${id}-range`} className="text-muted-foreground text-xs">
+            请输入 0 至 {amount(range.upper, "kWh")} 的整数，输入单位固定为 kWh。
+          </p>
+        </div>
+        <div aria-live="polite" className="min-w-0">
+          {invalid && <p className="text-destructive">{result.error}</p>}
+          {result && !("error" in result) && (
+            <p>
+              <strong className="block">
+                假设月合计 {amount(result.total, unit)} {unit}
+              </strong>
+              比完全不重合时减少 {amount(result.overlap, unit)} {unit}
+            </p>
+          )}
+          {!result && <p className="text-muted-foreground">尚未选择重合量。输入假设值可查看月合计变化。</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LossRange({ trial, unit }: { trial: Trial; unit: Unit }) {
+  const { range, curtailed, fault, count } = trial;
+  return (
+    <section className="space-y-2 border-t pt-3">
+      <h4 className="font-medium">日报损失重合范围</h4>
+      <p>假设两项损失的计量边界一致，只考虑同日重合。同日不等于同一事件，工单损失不参与试算。</p>
+      {range ? (
+        <>
+          <p>
+            月合计 ＝ 限电量 {amount(curtailed.value, unit)} ＋ 故障损失 {amount(fault.value, unit)} − 假设重合量（
+            {unit}）。 两项均大于零的有 {range.sharedDays} 天，逐日取两项较小值再求和，得到重合上界。
+          </p>
+          <LossAssumption range={range} unit={unit} />
+        </>
+      ) : (
+        <p className="text-muted-foreground">
+          限电量已报 {curtailed.count}/{count} 天，故障损失已报 {fault.count}/{count} 天。补齐前不估算重合范围和月合计。
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function ReconciliationTrial({ data, snapshot, unit }: { data: TrialSource; snapshot?: string; unit: Unit }) {
+  const trial = trialForMonth(data, snapshot);
+  return (
+    <details className="border-t px-4 py-3 text-sm leading-6 @xl:px-5">
+      <summary className="cursor-pointer font-medium text-(--series-primary)">口径试算 · 限电率与日报损失</summary>
+      {"error" in trial ? (
+        <p className="text-muted-foreground mt-2">{trial.error}</p>
+      ) : (
+        <div className="mt-3 min-w-0 space-y-3 [overflow-wrap:anywhere] tabular-nums">
+          <p className="text-muted-foreground text-xs leading-5">
+            本站 {monthLabel(trial.month)} ·
+            仅用本次核对中报齐全月的电量。以下假设不作正式口径，不计入实绩，不保存、不导出。
+          </p>
+          <RateComparison trial={trial} unit={unit} />
+          <LossRange trial={trial} unit={unit} />
+        </div>
+      )}
+    </details>
+  );
+}
