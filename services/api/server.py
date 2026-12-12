@@ -17,7 +17,7 @@ from domain import (Problem, SCOPES, STATIONS, change_task, check, check_snapsho
                     imported_forms, initialize, monthly, plans, report_snapshot, revise, task_summary,
                     trial_sites)
 from identity import AccountDirectory, Identity
-from runtime_log import RuntimeLog, event, resource_group
+from runtime_log import RuntimeLog, event, resource_group, write_console
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from modules import REGISTRY
@@ -208,10 +208,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def log_message(self, fmt, *args):
-        try:
-            print(fmt % args, file=sys.stderr)
-        except (OSError, ValueError):
-            pass
+        write_console(fmt % args)
 
     @property
     def identity(self):

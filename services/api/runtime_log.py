@@ -9,12 +9,25 @@ from pathlib import Path
 import re
 import sys
 from tempfile import mkdtemp
+from threading import Lock
 from time import perf_counter
 
 NAME = "requests.log"
 BACKUPS = 2
 METHODS = {"GET", "PUT", "POST", "OPTIONS", "other"}
 ZONE = timezone(timedelta(hours=8))
+_console_lock = Lock()
+
+
+def write_console(line):
+    # 并发请求共享终端。正文和换行一起写，避免无缓冲输出把两条记录拼到同一行。
+    try:
+        with _console_lock:
+            stream = sys.stderr
+            if stream is not None:
+                stream.write(line + "\n")
+    except (OSError, ValueError):
+        pass
 
 
 def resource_group(parts, modules):
@@ -61,10 +74,7 @@ class RuntimeLog(RotatingFileHandler):
 
     def handleError(self, record):
         # 业务事务已经结束。诊断介质的故障不能使已提交的业务误报失败。
-        try:
-            print("运行记录写入失败，改用终端输出", record.msg, file=sys.stderr)
-        except (OSError, ValueError):
-            pass
+        write_console(f"运行记录写入失败，改用终端输出 {record.msg}")
 
 
 def _unique_fields(pairs):

@@ -94,6 +94,31 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(self.send("stations/S1/tasks")[1], [])
         self.assertFalse(list(self.root.glob("api-*")))
 
+    def test_each_parallel_console_record_is_one_complete_write(self):
+        self.serve(console=True)
+        writes = []
+
+        class Console:
+            def write(self, text):
+                writes.append(text)
+                return len(text)
+
+        with redirect_stderr(Console()), ThreadPoolExecutor(6) as pool:
+            ids = list(pool.map(lambda _: self.send("stations")[0], range(24)))
+        self.assertEqual(len(writes), len(ids))
+        self.assertTrue(all(line.endswith("\n") and line.count("\n") == 1 for line in writes))
+        self.assertCountEqual([json.loads(line)["requestId"] for line in writes], ids)
+
+    def test_closed_console_does_not_hide_a_successful_write(self):
+        self.serve(console=True)
+        closed = StringIO()
+        closed.close()
+        with redirect_stderr(closed):
+            _, saved = self.send("stations/S1/tasks", body={"planId": "S1-P1"})
+        with redirect_stderr(None):
+            _, tasks = self.send("stations/S1/tasks")
+        self.assertEqual([t["id"] for t in tasks], [saved["id"]])
+
     def test_lost_log_file_does_not_report_failed_business_operation(self):
         self.serve()
         console = StringIO()
