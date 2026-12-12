@@ -12,9 +12,10 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Departments, Menus, Roles } from "./catalog";
+import { validTree } from "./department-model";
 import { type DraftState, Grants } from "./grants";
 import { History } from "./history";
-import { actionNames, type Directory } from "./organization";
+import { actionNames, type Department, type Directory } from "./organization";
 import { StationTrial } from "./station-trial";
 import { Users } from "./users";
 
@@ -70,6 +71,7 @@ export default function Page() {
   const resource = useResource<Directory>(role, stationPath(station.id, "organization"));
   const [tab, setTab] = useState("users");
   const [department, setDepartment] = useState("");
+  const [departmentEditor, setDepartmentEditor] = useState<Department | "new">();
   const [menuRole, setMenuRole] = useState("all");
   const { data, reload, replace } = resource;
   const [draftState, setDraftState] = useState<DraftState>("clean");
@@ -77,9 +79,9 @@ export default function Page() {
   const saving = draftState === "saving";
   const readOnly = saving || draftState === "unverified";
   let notice = "请回到电站授权，保存或撤销本站草案后再离开。";
-  if (saving) notice = "正在保存本站草案，角色和人员档案暂时只读。";
+  if (saving) notice = "正在保存本站草案，部门、角色和人员档案暂时只读。";
   if (draftState === "unverified")
-    notice = "草案保存结果未确认，角色和人员档案暂时只读。请刷新数据，按操作类型和草案内容核对调整历史。";
+    notice = "草案保存结果未确认，部门、角色和人员档案暂时只读。请刷新数据，按操作类型和草案内容核对调整历史。";
   useScopeChangeNotice(drafting ? notice : undefined, { navigation: true });
   const { confirmDiscard, discardDialog } = useDiscardChanges(
     drafting,
@@ -91,14 +93,29 @@ export default function Page() {
     if (saving) return;
     confirmDiscard(() => {
       setDraftState("clean");
+      setDepartmentEditor(undefined);
       reload();
     });
+  }
+  if (
+    data &&
+    (data.stationId !== station.id ||
+      !Array.isArray(data.departments) ||
+      (data.departmentEditing === true &&
+        (!Number.isSafeInteger(data.version) ||
+          data.version < 1 ||
+          !data.preview ||
+          data.preview.version !== data.version ||
+          ("stationId" in data.preview && data.preview.stationId !== station.id))) ||
+      (data.departments.length > 0 && !validTree(data.departments, station.id)))
+  ) {
+    return <Pending error="组织目录的站点、版本或部门层级不符，请重新加载。" reload={reload} />;
   }
   return (
     <div className="space-y-5">
       <PageHeading
         title="组织与授权"
-        reload={saving ? undefined : refresh}
+        reload={saving || departmentEditor ? undefined : refresh}
         detail={
           <>
             {station.name} · 当前角色为{roles[role].name}
@@ -117,7 +134,7 @@ export default function Page() {
       {!data && <Pending {...resource} />}
       {data && !data.departments.length && <Empty>本站暂无组织档案</Empty>}
       {data && data.departments.length > 0 && (
-        <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-4">
+        <Tabs value={tab} onValueChange={(value) => !departmentEditor && setTab(value)} className="min-w-0 gap-4">
           <div className="overflow-x-auto border-b">
             <TabsList variant="line" aria-label="组织与授权" className="mb-0.5 gap-3">
               <TabsTrigger value="users">用户管理</TabsTrigger>
@@ -159,6 +176,11 @@ export default function Page() {
           <TabsContent value="departments" className="min-w-0">
             <Departments
               data={data}
+              editing={departmentEditor}
+              edit={setDepartmentEditor}
+              save={replace}
+              refresh={refresh}
+              readOnly={drafting}
               inspect={(id) => {
                 setDepartment(id);
                 setTab("users");

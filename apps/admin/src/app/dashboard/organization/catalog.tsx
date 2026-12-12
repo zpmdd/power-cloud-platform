@@ -7,14 +7,16 @@ import { stationPath } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { DepartmentEditor } from "./department-editor";
+import { canEditDepartments, departmentMembers, namedId } from "./department-model";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import {
   actionNames,
   ancestry,
+  type Department,
   type Directory,
   type EditorProps,
   type Menu,
-  members,
   names,
   type ProfileRole,
   scopes,
@@ -24,7 +26,18 @@ import { RoleEditor } from "./role-editor";
 
 type ListProps = { data: Directory; inspect: (id: string) => void };
 
-export function Departments({ data, inspect }: ListProps) {
+type DepartmentsProps = ListProps &
+  EditorProps & {
+    editing?: Department | "new";
+    edit: (item?: Department | "new") => void;
+  };
+
+export function Departments({ data, inspect, save, refresh, readOnly, editing, edit }: DepartmentsProps) {
+  const { station, role } = useStation();
+  const supported = data.departmentEditing === true;
+  const maintenance = supported && role === "operator";
+  const editable = canEditDepartments(data, station.id, role, readOnly);
+  const [savedId, setSavedId] = useState("");
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [keyword, setKeyword] = useState("");
   const [code, setCode] = useState("");
@@ -33,8 +46,27 @@ export function Departments({ data, inspect }: ListProps) {
   const kinds = [...new Set(data.departments.map((item) => item.kind))].map((name) => ({ id: name, name }));
   const q = keyword.trim().toLowerCase();
   const filtering = Boolean(q || code.trim() || kind !== "all" || status !== "all");
+  const branches = new Set(data.departments.flatMap((d) => (d.parentId ? [d.parentId] : [])));
+  const saved = data.departments.find((d) => d.id === savedId);
+  const membership = departmentMembers(data);
+  const depths = new Map<string, number>();
+  const hidden = new Set<string>();
+  const folded = new Set(collapsed);
+  function reset() {
+    setKeyword("");
+    setKind("all");
+    setCode("");
+    setStatus("all");
+  }
   const rows = data.departments.filter((item) => {
-    if (!filtering) return !ancestry(data.departments, item).some((id) => collapsed.includes(id));
+    if (!filtering) {
+      if (item.parentId && (hidden.has(item.parentId) || folded.has(item.parentId))) {
+        hidden.add(item.id);
+        return false;
+      }
+      depths.set(item.id, item.parentId ? (depths.get(item.parentId) ?? 0) + 1 : 0);
+      return true;
+    }
     return (
       item.name.toLowerCase().includes(q) &&
       item.code.toLowerCase().includes(code.trim().toLowerCase()) &&
@@ -45,7 +77,30 @@ export function Departments({ data, inspect }: ListProps) {
   return (
     <section className="panel overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-        <h2 className="panel-title">部门层级</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="panel-title mr-1">部门层级</h2>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={filtering || !collapsed.length}
+            onClick={() => setCollapsed([])}
+          >
+            全部展开
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={filtering || [...branches].every((id) => collapsed.includes(id))}
+            onClick={() => setCollapsed([...branches])}
+          >
+            全部收起
+          </Button>
+          {maintenance && (
+            <Button size="sm" disabled={!editable} onClick={() => edit("new")}>
+              新增部门
+            </Button>
+          )}
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <SearchBox value={keyword} change={setKeyword} label="搜索部门名称" />
           <Input
@@ -57,20 +112,26 @@ export function Departments({ data, inspect }: ListProps) {
           />
           <Filter label="全部部门类型" options={kinds} value={kind} change={setKind} />
           <Filter value={status} change={setStatus} />
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!filtering}
-            onClick={() => {
-              setKeyword("");
-              setKind("all");
-              setCode("");
-              setStatus("all");
-            }}
-          >
+          <Button size="sm" variant="ghost" disabled={!filtering} onClick={reset}>
             重置
           </Button>
         </div>
+      </div>
+      <div className="text-muted-foreground space-y-1 px-4 pb-3 text-xs leading-5">
+        {!supported && <p>当前服务仅支持查阅部门与成员。请升级服务后再维护虚构部门。</p>}
+        {supported && role !== "operator" && <p>当前角色只读，可展开部门或查看成员。</p>}
+        {maintenance && readOnly && (
+          <p>授权草案尚未处理完毕。请先在电站授权中保存、撤销修改或核对保存结果，再维护部门。</p>
+        )}
+        {filtering && <p>筛选时显示所有匹配部门，重置后恢复原展开状态。</p>}
+        {saved && filtering && !rows.includes(saved) && (
+          <p role="status">
+            已保存的 {namedId(data.departments, saved.id)} 不在当前筛选范围内。
+            <Button variant="link" size="xs" onClick={reset}>
+              重置并查看
+            </Button>
+          </p>
+        )}
       </div>
       <div className="overflow-x-auto">
         <table className="data-table">
@@ -82,28 +143,35 @@ export function Departments({ data, inspect }: ListProps) {
               <th>上级部门</th>
               <th>状态</th>
               <th className="text-right">成员（含下级）</th>
+              {maintenance && <th className="text-right">操作</th>}
             </tr>
           </thead>
           <tbody>
             {rows.map((item) => {
-              const branch = !filtering && data.departments.some((d) => d.parentId === item.id);
+              const branch = !filtering && branches.has(item.id);
+              const label = data.departments.some((d) => d.id !== item.id && d.name === item.name)
+                ? namedId(data.departments, item.id)
+                : item.name;
               return (
-                <tr key={item.id}>
+                <tr key={item.id} className={item.id === savedId ? "bg-muted/50" : undefined}>
                   <td>
                     <div
                       className="flex items-center gap-1 font-medium"
-                      style={{ paddingLeft: filtering ? 0 : ancestry(data.departments, item).length * 18 }}
+                      style={{ paddingLeft: (depths.get(item.id) ?? 0) * 18 }}
                     >
                       {branch ? (
                         <Branch
-                          name={item.name}
+                          name={label}
                           open={!collapsed.includes(item.id)}
                           toggle={() => setCollapsed(toggle(collapsed, item.id))}
                         />
                       ) : (
                         <span className="size-6" />
                       )}
-                      {item.name}
+                      <span className="max-w-60 min-w-24 wrap-anywhere whitespace-pre-wrap">
+                        {item.name}
+                        <span className="text-muted-foreground block text-xs font-normal">{item.id}</span>
+                      </span>
                       {item.id === data.ownerDepartmentId && (
                         <span className="ml-1 text-xs text-(--series-primary)">本站管理部门</span>
                       )}
@@ -111,7 +179,9 @@ export function Departments({ data, inspect }: ListProps) {
                   </td>
                   <td>{item.code}</td>
                   <td>{item.kind}</td>
-                  <td>{item.parentId ? names(data.departments, [item.parentId]) : "—"}</td>
+                  <td className="max-w-64 min-w-32 wrap-anywhere whitespace-pre-wrap">
+                    {item.parentId ? namedId(data.departments, item.parentId) : "—"}
+                  </td>
                   <td>
                     <State enabled={item.enabled} />
                   </td>
@@ -121,11 +191,28 @@ export function Departments({ data, inspect }: ListProps) {
                       size="sm"
                       className="text-(--series-primary)"
                       onClick={() => inspect(item.id)}
-                      aria-label={`查看${item.name}成员`}
+                      aria-label={`查看${label}成员`}
                     >
-                      {members(data, item.id).length} 人 · 查看
+                      {membership.get(item.id)?.size} 人 · 查看
                     </Button>
                   </td>
+                  {maintenance && (
+                    <td className="text-right">
+                      {item.parentId ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={!editable}
+                          aria-label={`修改${label}`}
+                          onClick={() => edit(item)}
+                        >
+                          修改
+                        </Button>
+                      ) : (
+                        <span className="text-muted-foreground text-xs">根部门只读</span>
+                      )}
+                    </td>
+                  )}
                 </tr>
               );
             })}
@@ -133,6 +220,25 @@ export function Departments({ data, inspect }: ListProps) {
         </table>
       </div>
       {!rows.length && <Empty>没有匹配的部门</Empty>}
+      {editing && (
+        <DepartmentEditor
+          data={data}
+          item={editing === "new" ? undefined : editing}
+          readOnly={readOnly}
+          refresh={refresh}
+          close={() => edit()}
+          save={(next, id) => {
+            const row = next.departments.find((d) => d.id === id);
+            if (row) {
+              const parents = ancestry(next.departments, row);
+              setCollapsed((ids) => ids.filter((key) => !parents.includes(key)));
+            }
+            setSavedId(id);
+            save(next);
+            edit();
+          }}
+        />
+      )}
     </section>
   );
 }
