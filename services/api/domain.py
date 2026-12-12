@@ -7,8 +7,10 @@ from hashlib import sha256
 from uuid import uuid4
 
 STATIONS = [
-    dict(id="S1", name="晴川光伏一站（虚构）", capacityMW=48),
-    dict(id="S2", name="云岭光伏二站（虚构）", capacityMW=36),
+    dict(id="S1", name="晴川光伏一站（虚构）", capacityMW=48,
+         region=dict(province=dict(id="P1", name="虚构甲省"), city=dict(id="P1-C1", name="虚构一市"))),
+    dict(id="S2", name="云岭光伏二站（虚构）", capacityMW=36,
+         region=dict(province=dict(id="P1", name="虚构甲省"), city=dict(id="P1-C2", name="虚构二市"))),
 ]
 SCOPES = {"operator": {"S1"}, "reviewer": {"S1"}, "manager": {"S1", "S2"}}
 TRANSITIONS = {

@@ -10,6 +10,8 @@ import { useStation } from "../_components/scope";
 import { type Area, type AssetType, emptyFilters, type Filters, flattenAreas, type ModelClass } from "./assets";
 import { classLabels } from "./class-catalog";
 import { ClassPicker } from "./class-picker";
+import { StationDirectory } from "./station-directory";
+import { regionLabels } from "./station-regions";
 
 type AreaProps = { root: Area; selected: string; choose: (id: string) => void };
 
@@ -66,8 +68,7 @@ function Branch({ root, selected, choose, top = false }: AreaProps & { top?: boo
 function AssetStationPicker({ blocked }: { blocked?: string }) {
   const { station, stations, update } = useStation();
   const sites = [...new Map(stations.map((site) => [site.id, site])).values()];
-  const name = (site: typeof station) =>
-    sites.some((other) => other.id !== site.id && other.name === site.name) ? `${site.name} · ${site.id}` : site.name;
+  const name = regionLabels(sites);
   const noticeId = useId();
   return (
     <div className="min-w-0 flex-1 basis-40 space-y-1.5">
@@ -116,6 +117,7 @@ export function AreaTree({ blocked, ...props }: AreaProps & { blocked?: string }
         <AssetStationPicker blocked={blocked} />
         <AreaPicker {...props} />
       </div>
+      <StationDirectory blocked={blocked} />
       <div className="mt-3 hidden border-t pt-3 @5xl:block">
         <h2 className="panel-title flex items-center gap-2 px-2 pb-3">
           <LayoutGrid className="size-4" />

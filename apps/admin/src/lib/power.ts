@@ -5,7 +5,13 @@ export const roles = {
 } as const;
 export type Role = keyof typeof roles;
 
-export type Station = { id: string; name: string; capacityMW: number };
+export type RegionNode = { id: string; name: string };
+export type Station = {
+  id: string;
+  name: string;
+  capacityMW: number;
+  region?: { province: RegionNode; city: RegionNode };
+};
 export type Device = { id: string; name: string; type: string; status: "normal" | "warning" };
 export type DeviceDetail = Device & { stationId: string; model: string; attachmentId: string };
 

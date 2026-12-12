@@ -1,0 +1,78 @@
+import { groupStations, regionLabels } from "../src/app/dashboard/assets/station-regions";
+import type { Station } from "../src/lib/power";
+import assert from "node:assert/strict";
+import test from "node:test";
+
+function site(id: string, province: string, city: string): Station {
+  return {
+    id,
+    name: "虚构电站",
+    capacityMW: 10,
+    region: { province: { id: province, name: "虚构甲省" }, city: { id: city, name: "虚构一市" } },
+  };
+}
+
+test("仅按已有授权站点成树，按站号去重，同名不同号分别展示", () => {
+  const [a, b, c, d] = [site("A", "P", "X"), site("B", "P", "Y"), site("C", "Q", "X"), site("D", "P", "X")];
+  const input = [a, b, c, d, structuredClone(a)];
+  const before = structuredClone(input);
+  const tree = groupStations(input);
+  assert.equal(tree.kind, "ready");
+  assert.equal(tree.count, 4);
+  assert.deepEqual(
+    tree.provinces.map((p) => [p.id, p.count]),
+    [
+      ["P", 3],
+      ["Q", 1],
+    ],
+  );
+  const [first, second] = tree.provinces;
+  assert.deepEqual(first.cities.get("X")?.stations, [a, d]);
+  assert.deepEqual(first.cities.get("Y")?.stations, [b]);
+  assert.deepEqual(second.cities.get("X")?.stations, [c]);
+  assert.deepEqual(tree.provinces.map(regionLabels(tree.provinces)), ["虚构甲省 · P", "虚构甲省 · Q"]);
+  const cities = [...first.cities.values()];
+  assert.deepEqual(cities.map(regionLabels(cities)), ["虚构一市 · X", "虚构一市 · Y"]);
+  const scoped = groupStations([b]);
+  assert.equal(scoped.kind, "ready");
+  assert.equal(scoped.count, 1);
+  assert.deepEqual([...scoped.provinces[0].cities.keys()], ["Y"]);
+  assert.equal(regionLabels([b])(b), "虚构电站");
+  assert.deepEqual(input, before);
+});
+
+test("旧站点清单不猜测区域，混合或歧义资料不能拼成一个错误的省市", () => {
+  const a = site("A", "P", "X");
+  const legacy = { id: "B", name: "虚构二站", capacityMW: 20 };
+  assert.equal(groupStations([legacy]).kind, "legacy");
+  assert.equal(groupStations([]).kind, "legacy");
+  const badProvince = site("B", "P", "Y");
+  const badCity = site("B", "P", "X");
+  assert.ok(badProvince.region && badCity.region);
+  badProvince.region.province.name = "虚构乙省";
+  badCity.region.city.name = "虚构二市";
+  for (const b of [
+    legacy,
+    badProvince,
+    badCity,
+    site("A", "P", "Y"),
+    site("A", "Q", "X"),
+    { ...a, name: "虚构同号异名站" },
+    { ...a, capacityMW: 11 },
+    site("C", "P", " "),
+    site("C", "", "X"),
+    { ...a, region: null } as unknown as Station,
+    { ...a, region: { province: { id: "P", name: "虚构甲省" } } } as Station,
+  ]) {
+    assert.equal(groupStations([a, b]).kind, "conflict");
+  }
+});
+
+test("空白折叠或兼容字符使名称易混时显示完整编号", () => {
+  const stations = [
+    { id: "S-01-A", name: "虚构 Ａ站" },
+    { id: "S-02-A", name: "虚构  A站" },
+    { id: "S-03-A", name: "虚构 B站" },
+  ];
+  assert.deepEqual(stations.map(regionLabels(stations)), ["虚构 Ａ站 · S-01-A", "虚构  A站 · S-02-A", "虚构 B站"]);
+});
