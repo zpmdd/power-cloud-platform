@@ -6,6 +6,7 @@ from datetime import date
 from uuid import uuid4
 
 from domain import Problem, SCOPES, check, now
+from modules import sites
 
 from . import approvals, csv_io, templates
 
@@ -56,10 +57,10 @@ def _decode_task(row):
     data = dict(row)
     for key in ("items", "itemResults", "history"):
         data[key] = json.loads(data[key])
-    # 老工单未记录的版本与说明均不从当前模板补写。
+    # 只还原首次下达的快照，旧工单不从当前档案或方案补写。
     if data.get("history"):
         assigned = data["history"][0]
-        for key in ("planVersion", "approvalRequestId", "description"):
+        for key in ("planVersion", "approvalRequestId", "description", "project"):
             if key in assigned:
                 data[key] = assigned[key]
     return data
@@ -77,9 +78,14 @@ def _tasks(db, sid, query):
                    year="substr(startDate,1,4)=?", month="substr(startDate,1,7)=?",
                    q="instr(planName,?) OR instr(title,?)")
     where, params = ["stationId=?"], [sid]
+    project = None
     for key, values in query.items():
-        check(key in filters and len(values) == 1 and values[0].strip(), 400, "查询条件无效")
+        check((key in filters or key == "project") and len(values) == 1 and values[0].strip(),
+              400, "查询条件无效")
         value = values[0].strip()
+        if key == "project":
+            project = value
+            continue
         if key == "year":
             check(re.fullmatch(r"[1-9][0-9]{3}", value), 400, "年度无效")
         if key == "month":
@@ -89,7 +95,8 @@ def _tasks(db, sid, query):
         where.append("(" + filters[key] + ")")
         params.extend([value, value] if key == "q" else [value])
     sql = f"SELECT * FROM production_tasks WHERE {' AND '.join(where)} ORDER BY rowid DESC"
-    return [_decode_task(row) for row in db.execute(sql, params)]
+    tasks = (_decode_task(row) for row in db.execute(sql, params))
+    return [task for task in tasks if project is None or task.get("project") == project]
 
 
 def _date(value):
@@ -108,7 +115,11 @@ def _dates(body):
     return start, end
 
 
-def _snapshot(plan, body):
+def _check_project(body, project):
+    check(body.get("project", project) == project, 400, "项目部与本站档案不符，请刷新后核对")
+
+
+def _snapshot(plan, body, project):
     version = plan["version"]
     if "planVersion" in body:
         check(type(body["planVersion"]) is int, 400, "方案版本须为整数")
@@ -117,16 +128,20 @@ def _snapshot(plan, body):
     start, end = _dates(body)
     check(start.month in plan["months"], 400, "计划开始日期不在方案执行月份内")
     return dict(planId=plan["id"], planName=plan["name"], description=plan["description"],
+                project=project,
                 planVersion=version, title=plan["title"], category=plan["category"], cycle=plan["cycle"],
                 items=plan["items"], startDate=start.isoformat(), endDate=end.isoformat())
 
 
-def _plan_snapshot(db, sid, body):
-    check(isinstance(body, dict) and body.keys() <= {"planId", "planVersion", "startDate", "endDate"},
+def _plan_snapshot(db, sid, body, project=None):
+    check(isinstance(body, dict) and body.keys() <= {"planId", "planVersion", "startDate", "endDate", "project"},
           400, "下达字段无效")
     plan_id = body.get("planId")
     check(isinstance(plan_id, str) and plan_id.strip(), 400, "请选择生产方案")
-    return _snapshot(templates.current(db, sid, plan_id), body)
+    if project is None:
+        project = sites.station_project(sid)
+    _check_project(body, project)
+    return _snapshot(templates.current(db, sid, plan_id), body, project)
 
 
 def _draft(sid, snapshot, index):
@@ -142,7 +157,10 @@ def _issue(db, role, task, *, approval_id=None):
     if "description" in task:
         event["description"] = task["description"]
     if approval_id is not None:
+        # 预审提交和实际派发分属两个时点，旧申请也只给新工单记入派发项目部。
+        task["project"] = sites.station_project(task["stationId"])
         event["approvalRequestId"] = approval_id
+    event["project"] = task["project"]
     task["history"].append(event)
     # 下达时保存工作内容及执行项，后续查询不依赖模板现值。
     db.execute("""
@@ -176,7 +194,7 @@ def _dispatch(db, sid, role, body, *, batch, from_csv=False):
         rows, preview_id = csv_io.read(sid, body)
         preview = body["preview"]
     elif batch:
-        check(data.keys() == {"items", "preview"} and type(data["preview"]) is bool,
+        check(data.keys() - {"project"} == {"items", "preview"} and type(data["preview"]) is bool,
               400, "请提供下达明细及预览标记")
         rows, preview = data["items"], data["preview"]
     else:
@@ -186,8 +204,10 @@ def _dispatch(db, sid, role, body, *, batch, from_csv=False):
 
     # 先查原响应，再校验现行方案。重试不受后续调期、归档或模板修订影响。
     if request_id and not preview:
-        # 原单笔和批量签名保持不变。导入仅存本站文件摘要，与手工下达区分。
+        # 仅将显式提交的项目部计入请求内容，保留旧签名。导入只保存文件摘要。
         signature = ["csv", preview_id] if from_csv else [batch, rows]
+        if batch and "project" in body:
+            signature.append(body["project"])
         payload = json.dumps(signature, sort_keys=True, separators=(",", ":"))
         saved = db.execute("""
             SELECT payload,response FROM production_dispatch_requests
@@ -196,10 +216,14 @@ def _dispatch(db, sid, role, body, *, batch, from_csv=False):
             check(saved["payload"] == payload, 409, "同一请求标识已用于其他下达内容")
             return json.loads(saved["response"])
 
+    # 仅对新派单读取一次本站档案，整批工单共用同一个项目部快照。
+    project = sites.station_project(sid)
+    if batch:
+        _check_project(body, project)
     seen = set()
 
     def prepare(row, index):
-        snapshot = _plan_snapshot(db, sid, row)
+        snapshot = _plan_snapshot(db, sid, row, project)
         key = (snapshot["planId"], snapshot["startDate"], snapshot["endDate"])
         check(key not in seen, 400, "本批已包含相同方案及计划日期")
         seen.add(key)
@@ -207,14 +231,15 @@ def _dispatch(db, sid, role, body, *, batch, from_csv=False):
 
     if from_csv:
         report, snapshots = csv_io.inspect(sid, rows, preview_id,
-                                           lambda key: templates.current(db, sid, key), _snapshot)
+                                           lambda key: templates.current(db, sid, key),
+                                           lambda plan, row: _snapshot(plan, row, project))
         if preview:
-            return report
+            return dict(report, project=project)
         for row in report["rows"]:
             if row["errors"]:
                 raise Problem(409, f"第 {row['line']} 行，{row['errors'][0]}，请重新预检")
     else:
-        snapshots = _batch(rows, prepare) if batch else [_plan_snapshot(db, sid, data)]
+        snapshots = _batch(rows, prepare) if batch else [_plan_snapshot(db, sid, data, project)]
     tasks = [_draft(sid, snapshot, i) for i, snapshot in enumerate(snapshots, 1)]
     if preview:
         return dict(tasks=tasks)

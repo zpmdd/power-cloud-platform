@@ -25,8 +25,9 @@ def initialize(db):
 
 def _snapshot(source):
     fields = {key: source[key] for key in _SNAPSHOT}
-    if "description" in source:
-        fields["description"] = source["description"]
+    for key in ("description", "project"):
+        if key in source:
+            fields[key] = source[key]
     return fields
 
 
@@ -55,12 +56,16 @@ def _event(plan, version, action, status, role, note, task_id=None):
 
 def _proposal(body):
     check(type(body["planVersion"]) is int and body["planVersion"] > 0, 400, "预审方案版本无效")
-    return {key: body[key] for key in _PLAN_FIELDS}
+    fields = {key: body[key] for key in _PLAN_FIELDS}
+    if "project" in body:
+        fields["project"] = body["project"]
+    return fields
 
 
 def submit(db, sid, role, body, plan_snapshot):
     check(role == "operator", 403, "仅运行员可提请执行前预审")
-    check(body.keys() == _PLAN_FIELDS | {"note", "requestId"}, 400, "请完整填写预审计划、说明和请求标识")
+    check(body.keys() - {"project"} == _PLAN_FIELDS | {"note", "requestId"},
+          400, "请完整填写预审计划、说明和请求标识")
     request_id = body["requestId"]
     check(isinstance(request_id, str) and request_id.strip() and len(request_id) <= 128,
           400, "预审请求标识不能为空且最多 128 字")
@@ -72,7 +77,8 @@ def submit(db, sid, role, body, plan_snapshot):
         request = _decode(row)
         # 申请可能已退回重提。重试比对首次提交的内容，返回这份申请的最新状态。
         first = request["history"][0]
-        check(_proposal(first) == fields and first["note"] == note, 409, "预审请求标识已用于其他申请内容")
+        check(all(key in first and first[key] == value for key, value in fields.items())
+              and first["note"] == note, 409, "预审请求标识已用于其他申请内容")
         return request
 
     plan = plan_snapshot(db, sid, fields)
@@ -92,6 +98,8 @@ def act(db, sid, key, role, body, plan_snapshot, issue):
     fields = {"action", "version", "note"}
     if resending:
         fields |= _PLAN_FIELDS
+        if "project" in body:
+            fields.add("project")
     check(body.keys() == fields, 400, "请检查预审操作字段和版本")
     version = body["version"]
     check(type(version) is int and version > 0, 400, "预审申请版本无效")

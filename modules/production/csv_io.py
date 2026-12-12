@@ -60,7 +60,7 @@ def read(sid, body):
     preview = body.get("preview")
     check(type(preview) is bool, 400, "请指定预检或确认下达")
     fields = {"csv", "preview"} if preview else {"csv", "preview", "previewId", "requestId"}
-    check(body.keys() == fields, 400, "请先预检，确认时提供原文件、预检编号和请求标识")
+    check(body.keys() - {"project"} == fields, 400, "请先预检，确认时提供原文件、预检编号和请求标识")
     text = body["csv"]
     check(isinstance(text, str) and text.strip(), 400, "请选择非空的生产任务 CSV 文件")
     try:

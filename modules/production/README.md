@@ -18,9 +18,9 @@
 | GET `/requests`、`/requests/{id}` | 本站执行前预审申请数组或单条申请，含历次计划、审核意见及通过后生成的工单编号 |
 | POST `/requests` | operator 提请执行前预审，返回申请 |
 | POST `/requests/{id}/actions` | reviewer 通过或退回，operator 修改后重提，均返回最新申请 |
-| GET `/tasks` | 任务数组，后下达的排在前面。支持 `category, q, planId, status, year, month` |
+| GET `/tasks` | 任务数组，后下达的排在前面。支持 `project, category, q, planId, status, year, month` |
 | GET `/tasks/{id}` | 单个工单，包含下达时的执行项、最新填报和完整历史 |
-| POST `/tasks` | operator 单笔下达。发送 `{"planId":"S1-PP1"}`，可选 `planVersion`、`requestId` 及成对的 `startDate`、`endDate`。返回工单 |
+| POST `/tasks` | operator 单笔下达。发送 `{"planId":"S1-PP1"}`，可选 `planVersion`、`project`、`requestId` 及成对的 `startDate`、`endDate`。返回工单 |
 | POST `/dispatch` | operator 预览或批量下达。返回 `{tasks:[...]}`，顺序与请求一致 |
 | GET `/dispatch/import` | 仅本站 operator 下载生产任务直接下达虚构样表 |
 | POST `/dispatch/import` | 仅本站 operator 预检 CSV 或确认整批下达 |
@@ -31,6 +31,15 @@
 列表筛选按条件交集处理，未选条件直接省略。每个参数只传一次。方案查询的 `q` 匹配当前方案名称、任务标题或方案说明的子串。工单查询的 `q` 仍匹配派发时的方案名称或任务标题。`category`、`planId`、`status` 精确匹配。`year` 和 `month` 按计划开始日期筛选，例如 `GET /tasks?year=2026&month=2026-11&status=submitted`。无匹配结果返回 `[]`。
 
 写入使用 JSON。成功直接返回对象，失败返回 `{"error":"说明"}`。参数错误返回 400，越权返回 403，本站找不到方案或任务返回 404。版本或状态冲突、本站方案重名、同一请求号用于不同下达内容均返回 409。遇到版本冲突时，重新读取数据并核对变更。
+
+## 项目部与历史记录
+
+新派工单的 `project` 取自本站只读档案，和 `GET /api/stations/{sid}/sites` 的项目部一致。首次下达事件和工单顶层保存同一份快照。调期、执行、退回、归档或档案后续变化均不改变它。
+
+- 单笔下达、批量下达、CSV 预检及确认、提请预审和退回后重提均可在请求体顶层带 `project` 供校验，批量下达的明细也可单独带。服务按已授权站点确定项目部。传入的值须与本站档案完全一致，否则整批拒绝。省略字段仍可按原格式提交。
+- 批量预览的每张工单和 CSV 预检报告顶层返回 `project`。确认时可回传预览中的值。文件仍用原五列表头。相同请求重试应沿用原请求体和请求标识，已成功派单直接返回原回执。
+- 预审提请和每次重提都记录提交时的项目部。申请顶层显示最新一次提交的值，退回和通过记录沿用当次提交的快照。审核动作不传项目部。通过时生成的新工单单独记录实际派发时的项目部。
+- `GET /tasks?project=示例一部（虚构）` 按工单保存的项目部全称精确查询，可与状态、月份等条件组合。参数按 URL 编码传入。未传时包含旧单。旧工单、原回执和未重提的旧申请可能缺少 `project`，按“未记录”展示，不用当前档案补全。
 
 ## 方案与填报
 
@@ -140,6 +149,7 @@ S1,S1-PP2,1,2026-11-01,2026-11-30
   "planId": "S1-PP2",
   "planVersion": 1,
   "planName": "季度培训计划（虚构）",
+  "project": "示例一部（虚构）",
   "description": "",
   "title": "整理班组培训记录",
   "category": "培训",
@@ -155,7 +165,7 @@ S1,S1-PP2,1,2026-11-01,2026-11-30
   "itemResults": {},
   "version": 1,
   "history": [
-    {"action": "assign", "role": "operator", "at": "2026-11-15T09:00:00+08:00", "note": "季度培训计划（虚构）", "planVersion": 1, "description": ""}
+    {"action": "assign", "role": "operator", "at": "2026-11-15T09:00:00+08:00", "note": "季度培训计划（虚构）", "planVersion": 1, "description": "", "project": "示例一部（虚构）"}
   ]
 }
 ```
