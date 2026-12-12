@@ -1,5 +1,7 @@
 import { ApiError, download, jsonRequest, stationPath } from "@/lib/api";
-import type { Role, Task } from "@/lib/power";
+import type { Role } from "@/lib/power";
+
+import { dateProblem, matchesPeriod, type PlannedTask } from "./plan-dates";
 
 export type ImportReport = {
   stationId: string;
@@ -75,7 +77,9 @@ function verifyReport(report: ImportReport, site: string) {
   }
   for (const row of rows) {
     if (row.errors.length) continue;
-    const key = `${row.planId}/${row.startDate}`;
+    const key = `${row.planId}/${row.startDate}/${row.endDate}`;
+    if (!row.startDate || !row.endDate || dateProblem(row.startDate, row.endDate))
+      throw new ApiError(`第 ${row.line} 行计划起止日期无效，请核对后重新预检。`, 400);
     if (
       row.stationId !== site ||
       !row.planId ||
@@ -83,13 +87,11 @@ function verifyReport(report: ImportReport, site: string) {
       row.planVersion === null ||
       row.planVersion < 1 ||
       row.planVersion !== row.currentVersion ||
-      !row.startDate ||
-      row.startDate !== row.endDate ||
       !Number.isInteger(row.itemCount) ||
       row.itemCount < 1 ||
       seen.has(key)
     ) {
-      throw new ApiError(`第 ${row.line} 行与本站方案或单日派单规则不符，请重新预检。`, 400);
+      throw new ApiError(`第 ${row.line} 行与本站方案不符或计划重复，请重新预检。`, 400);
     }
     seen.add(key);
   }
@@ -114,28 +116,33 @@ export function confirmImport(role: Role, site: string, checked: CheckedImport, 
     const { report, csv, requestId } = checked;
     if (report.stationId !== site || report.invalid || !requestId || !report.previewId)
       throw new ApiError("请重新预检本站样表。", 409);
-    const { tasks } = await jsonRequest<{ tasks: Task[] }>(role, path, signal, {
+    const { tasks } = await jsonRequest<{ tasks: PlannedTask[] }>(role, path, signal, {
       method: "POST",
       body: { preview: false, csv, previewId: report.previewId, requestId },
     });
     if (
       !Array.isArray(tasks) ||
       tasks.length !== report.total ||
-      new Set(tasks.map((task) => task.id)).size !== report.total ||
-      tasks.some((task, index) => {
-        const row = report.rows[index];
-        return (
-          typeof task.id !== "string" ||
-          !task.id.trim() ||
-          task.stationId !== site ||
-          task.planId !== row.planId ||
-          task.planVersion !== row.planVersion ||
-          task.plannedDate !== row.startDate ||
-          task.inspectionItems?.length !== row.itemCount
-        );
-      })
+      new Set(tasks.map((task) => task.id)).size !== report.total
     ) {
       throw new ApiError("派单回执与预检结果不符，请核对巡检任务，避免重新导入。", 502);
+    }
+    for (const [index, task] of tasks.entries()) {
+      const row = report.rows[index];
+      if (
+        typeof task.id !== "string" ||
+        !task.id.trim() ||
+        task.stationId !== site ||
+        task.planId !== row.planId ||
+        task.planVersion !== row.planVersion ||
+        !matchesPeriod(task, row.startDate, row.endDate) ||
+        task.inspectionItems?.length !== row.itemCount
+      ) {
+        throw new ApiError(
+          `第 ${row.line} 行派单回执与预检结果不符，请核对巡检任务的方案、起止日期和项目，避免重新导入。`,
+          502,
+        );
+      }
     }
     return tasks;
   });

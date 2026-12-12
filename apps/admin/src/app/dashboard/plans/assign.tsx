@@ -22,19 +22,28 @@ import { useOperation } from "@/hooks/use-resource";
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { canAssign, createTask, type PlanRow } from "./plan-data";
+import { dateProblem, matchesPeriod, periodLabel } from "./plan-dates";
 
 export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) {
   const { role, station, update } = useStation();
   const router = useRouter();
   const { busy, failure, execute } = useOperation();
   const [open, setOpen] = useState(false);
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const issue = dateProblem(start, end);
   const blocked = busy || Boolean(failure?.conflict);
   if (!canAssign(role, plan)) return null;
   return (
     <Dialog
       open={open}
       onOpenChange={(show) => {
-        if (!busy) setOpen(show);
+        if (busy) return;
+        if (show) {
+          setStart("");
+          setEnd("");
+        }
+        setOpen(show);
       }}
     >
       <DialogTrigger asChild>
@@ -64,19 +73,22 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
           className="space-y-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (blocked) return;
-            const date = String(new FormData(event.currentTarget).get("plannedDate") ?? "");
+            if (blocked || issue) return;
             void execute(
-              (signal) => createTask(role, station.id, plan, date, signal),
+              (signal) => createTask(role, station.id, plan, start, signal, end),
               (task) => {
                 setOpen(false);
                 update({ taskId: task.id });
                 if (!("legacy" in plan) && task.planVersion !== plan.version) {
                   toast.warning("巡检任务已生成，服务未确认方案版本，请核对任务中的巡检项目和计划日期。");
-                } else if (date && task.plannedDate !== date) {
-                  toast.warning("巡检任务已生成，服务未确认所选计划日期，请在任务中核对。");
+                } else if (start && !matchesPeriod(task, start, end)) {
+                  toast.warning("巡检任务已生成，回执与所选计划日期不符，请核对任务，避免重复派单。", {
+                    description: `所选 ${periodLabel(start, end)}，回执 ${periodLabel(task.plannedDate, task.plannedEndDate)}`,
+                  });
                 } else {
-                  toast.success("巡检任务已生成");
+                  toast.success("巡检任务已生成", {
+                    description: `计划日期 · ${periodLabel(task.plannedDate, task.plannedEndDate)}`,
+                  });
                 }
                 router.push("/dashboard/tasks");
               },
@@ -85,16 +97,42 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
         >
           {!("legacy" in plan) && (
             <>
-              <Label htmlFor="planned-date">计划日期（选填）</Label>
-              <Input
-                id="planned-date"
-                type="date"
-                name="plannedDate"
-                min="0001-01-01"
-                max="9999-12-31"
-                disabled={blocked}
-              />
-              <p className="text-muted-foreground text-xs">留空时按派单当天（北京时间）安排。</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="min-w-0 space-y-1.5">
+                  <Label htmlFor="planned-date">计划开始日期（选填）</Label>
+                  <Input
+                    id="planned-date"
+                    type="date"
+                    name="plannedDate"
+                    value={start}
+                    onChange={(event) => setStart(event.target.value)}
+                    min="0001-01-01"
+                    max="9999-12-31"
+                    disabled={blocked}
+                  />
+                </div>
+                <div className="min-w-0 space-y-1.5">
+                  <Label htmlFor="planned-end-date">计划结束日期（选填）</Label>
+                  <Input
+                    id="planned-end-date"
+                    type="date"
+                    name="plannedEndDate"
+                    value={end}
+                    onChange={(event) => setEnd(event.target.value)}
+                    min={start || "0001-01-01"}
+                    max="9999-12-31"
+                    disabled={blocked}
+                  />
+                </div>
+              </div>
+              <p className="text-muted-foreground text-xs leading-relaxed">
+                两项留空按派单当天（北京时间）安排。只填开始日期按单日安排，跨日也只生成一张任务。
+              </p>
+              {issue && (
+                <p role="alert" className="text-destructive text-sm">
+                  {issue}
+                </p>
+              )}
             </>
           )}
         </form>
@@ -103,7 +141,7 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
           <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>
             取消
           </Button>
-          <Button type="submit" form="create-inspection" disabled={blocked}>
+          <Button type="submit" form="create-inspection" disabled={blocked || Boolean(issue)}>
             {busy ? "正在生成…" : "确认生成"}
           </Button>
         </DialogFooter>

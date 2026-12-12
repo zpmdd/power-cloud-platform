@@ -2,6 +2,7 @@ import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Plan, Role, Task } from "@/lib/power";
 
 import type { Configuration, Standard } from "../standards/shared";
+import { dateProblem, type PlannedTask } from "./plan-dates";
 
 type SitePlan = Configuration & { stationId: string };
 type Counts = { taskCount: number; executedCount: number };
@@ -89,23 +90,16 @@ export async function createTask(
   plan: PlanRow,
   plannedDate: string,
   signal: AbortSignal,
+  plannedEndDate = "",
 ) {
   if (plan.stationId !== stationId) throw scopeError();
   if (!canAssign(role, plan)) throw new ApiError("当前角色或方案状态不允许生成任务。", 403);
   const body: Record<string, unknown> = { planId: plan.id };
-  if (plannedDate) {
-    if ("legacy" in plan) throw new ApiError("旧版方案不支持指定计划日期。", 400);
-    const date = new Date(plannedDate);
-    if (
-      !/^\d{4}-\d{2}-\d{2}$/.test(plannedDate) ||
-      !Number.isFinite(date.getTime()) ||
-      date.toISOString().slice(0, 10) !== plannedDate ||
-      date.getUTCFullYear() < 1
-    ) {
-      throw new ApiError("请选择有效的计划日期。", 400);
-    }
-    body.plannedDate = plannedDate;
-  }
+  if ("legacy" in plan && (plannedDate || plannedEndDate)) throw new ApiError("旧版方案不支持指定计划日期。", 400);
+  const issue = dateProblem(plannedDate, plannedEndDate);
+  if (issue) throw new ApiError(issue, 400);
+  if (plannedDate) body.plannedDate = plannedDate;
+  if (plannedEndDate && plannedEndDate !== plannedDate) body.plannedEndDate = plannedEndDate;
   if (!("legacy" in plan)) {
     // Older task handlers may ignore planVersion. Check the live configuration again before dispatch.
     const latest = await jsonRequest<Details>(role, detailPath(stationId, plan.id), signal);
@@ -113,7 +107,7 @@ export async function createTask(
     if (problem) throw new ApiError(problem, 409);
     body.planVersion = plan.version;
   }
-  const task = await jsonRequest<Task>(role, stationPath(stationId, "tasks"), signal, {
+  const task = await jsonRequest<PlannedTask>(role, stationPath(stationId, "tasks"), signal, {
     method: "POST",
     body,
   });

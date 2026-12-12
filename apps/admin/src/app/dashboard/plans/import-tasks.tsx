@@ -19,11 +19,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError } from "@/lib/api";
-import type { Task } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { type CheckedImport, confirmImport, downloadTemplate, type ImportReport, previewImport } from "./import-data";
+import { type PlannedTask, periodLabel } from "./plan-dates";
 
 const repeatWarning = "重新导入同一文件可能再次派单，请先到「巡检任务」核对。";
 
@@ -39,7 +39,9 @@ function Preview({ report, failed }: { report: ImportReport; failed: boolean }) 
           <p className="text-destructive">尚未派单。请按行号修正错误，重新选择文件并预检。</p>
         ) : (
           !failed && (
-            <p className="text-muted-foreground">请逐行核对方案和日期，确认后每行生成一张巡检任务。{repeatWarning}</p>
+            <p className="text-muted-foreground">
+              请逐行核对方案和起止日期，跨日计划每行也只生成一张任务。{repeatWarning}
+            </p>
           )
         )}
       </div>
@@ -49,7 +51,7 @@ function Preview({ report, failed }: { report: ImportReport; failed: boolean }) 
             <tr>
               <th className="w-14">行号</th>
               <th className="w-[34%]">电站 / 方案</th>
-              <th className="w-32">计划日期</th>
+              <th className="w-36">计划起止日期</th>
               <th>预检结果</th>
             </tr>
           </thead>
@@ -68,8 +70,8 @@ function Preview({ report, failed }: { report: ImportReport; failed: boolean }) 
                   )}
                 </td>
                 <td className="tabular-nums">
-                  {row.startDate || "未填开始日"}
-                  {row.startDate !== row.endDate && <p>至 {row.endDate || "未填结束日"}</p>}
+                  <p>{row.startDate || "未填开始日"}</p>
+                  {(!row.endDate || row.startDate !== row.endDate) && <p>至 {row.endDate || "未填结束日"}</p>}
                 </td>
                 <td>
                   {row.errors.length ? (
@@ -91,7 +93,7 @@ function Preview({ report, failed }: { report: ImportReport; failed: boolean }) 
   );
 }
 
-function Receipt({ tasks, close }: { tasks: Task[]; close: () => void }) {
+function Receipt({ tasks, close }: { tasks: PlannedTask[]; close: () => void }) {
   const { update } = useStation();
   const router = useRouter();
   return (
@@ -102,10 +104,11 @@ function Receipt({ tasks, close }: { tasks: Task[]; close: () => void }) {
       <ol className="max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
         {tasks.map((task) => (
           <li key={task.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
-            <div className="min-w-0 space-y-1">
-              <p className="font-medium [overflow-wrap:anywhere]">{task.title}</p>
+            <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+              <p className="font-medium">{task.title}</p>
+              <p className="text-sm tabular-nums">{periodLabel(task.plannedDate, task.plannedEndDate)}</p>
               <p className="text-muted-foreground text-xs tabular-nums">
-                {task.plannedDate} · {task.planId} V{task.planVersion} · {task.inspectionItems?.length} 项
+                {task.planId} V{task.planVersion} · {task.inspectionItems?.length} 项
               </p>
               <p className="text-xs">
                 任务编号 <code className="break-all select-all">{task.id}</code>
@@ -156,7 +159,7 @@ function ImportDialog({
   const { execute, busy, failure } = useOperation();
   const [file, setFile] = useState<File>();
   const [checked, setChecked] = useState<CheckedImport | null>(null);
-  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [tasks, setTasks] = useState<PlannedTask[] | null>(null);
   const [retry, setRetry] = useState(false);
   const [downloading, setDownloading] = useState(false);
   if (role !== "operator") return null;
@@ -246,8 +249,11 @@ function ImportDialog({
             </div>
             <ol className="list-decimal space-y-1.5 pl-5 leading-relaxed">
               <li>保留五列表头和顺序，填写本站编号、巡检方案编号和当前版本。本站没有启用的方案时，样表只有表头。</li>
-              <li>日期使用 YYYY-MM-DD。每行开始日期和结束日期须相同，不同行可安排在不同日期。</li>
-              <li>系统仅检查本文件内同一方案、同一天的重复行。{repeatWarning}</li>
+              <li>
+                起止日期都要填写，格式为
+                YYYY-MM-DD。结束日期不能早于开始日期。单日计划两列填同一天，跨日也只派一张任务。
+              </li>
+              <li>仅在本文件内检查重复行，方案、开始日期和结束日期都相同视为重复。{repeatWarning}</li>
             </ol>
             <div className="space-y-2">
               <Label htmlFor="inspection-file">CSV 文件 · UTF-8 · 最多 20 行数据、16 KiB</Label>
