@@ -40,6 +40,7 @@ function readSelection(): Selection {
 
 type Scope = Selection & {
   username?: string;
+  actorId?: string;
   update: (patch: Partial<Selection>) => void;
   station?: Station;
   stations: Station[];
@@ -136,6 +137,7 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
       value={{
         ...selection,
         username: account?.username,
+        actorId: account?.actorId,
         taskId,
         update,
         station,

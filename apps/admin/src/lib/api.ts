@@ -43,7 +43,7 @@ export function errorMessage(error: unknown) {
 
 type Change = { method: "POST" | "PUT"; body: Record<string, unknown> };
 
-export type Account = { username: string; role: Role; stations: string[]; expiresAt: number };
+export type Account = { username: string; role: Role; stations: string[]; expiresAt: number; actorId?: string };
 type Identity = { account?: Account; notice?: string };
 const identity = createStore<Identity>(() => ({}));
 export const identityState: Pick<typeof identity, "getState" | "getInitialState" | "subscribe"> = identity;
@@ -102,8 +102,11 @@ export async function login(username: string, password: string, signal: AbortSig
     throw new ApiError("登录信息无效，请重新登录。", 401);
   }
   const { token, username: name, role, stations, expiresAt } = data;
+  const account: Account = { username: name, role, stations, expiresAt: Date.parse(expiresAt) };
+  // Used only to match the account to activity records. Older services omit this field.
+  if (typeof data.actorId === "string" && /^[0-9a-f]{32}$/.test(data.actorId)) account.actorId = data.actorId;
   active = { token, controller: new AbortController() };
-  identity.setState({ account: { username: name, role, stations, expiresAt: Date.parse(expiresAt) } }, true);
+  identity.setState({ account }, true);
 }
 
 function bearer(token: string) {

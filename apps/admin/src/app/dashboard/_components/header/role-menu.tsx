@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { cn } from "cn";
-import { Check, ChevronsUpDown, ClipboardCheck, HardHat, LogOut, UsersRound } from "lucide-react";
+import { Check, ChevronDown, ChevronsUpDown, ClipboardCheck, HardHat, LogOut, UsersRound } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,7 @@ import styles from "../sidebar/sidebar.module.css";
 const icons = { operator: HardHat, reviewer: ClipboardCheck, manager: UsersRound };
 
 export function RoleMenu({ sidebar = false }: { sidebar?: boolean }) {
-  const { username, role, stations, update } = useScope();
+  const { username, actorId, role, stations, update } = useScope();
   const { setOpenMobile } = useSidebar();
   const [open, setOpen] = useState(false);
   const Icon = icons[role];
@@ -68,6 +68,19 @@ export function RoleMenu({ sidebar = false }: { sidebar?: boolean }) {
               <p className="text-muted-foreground mt-1 text-xs">
                 本机账号 · {roles[role].name} · 已授权 {stations.length} 站
               </p>
+              {actorId && (
+                <details className="group mt-2 text-xs">
+                  <summary className="focus-visible:ring-ring flex cursor-pointer list-none items-center gap-1 rounded py-1 focus-visible:ring-2">
+                    <span>操作人编号</span>
+                    <span className="ml-auto font-mono">
+                      {actorId.slice(0, 6)}…{actorId.slice(-4)}
+                    </span>
+                    <ChevronDown className="text-muted-foreground size-3.5 group-open:rotate-180" />
+                  </summary>
+                  <code className="bg-muted mt-1 block rounded px-2 py-1.5 break-all select-all">{actorId}</code>
+                  <p className="text-muted-foreground mt-1">用于核对站内操作记录。</p>
+                </details>
+              )}
             </div>
             <Button
               type="button"
