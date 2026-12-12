@@ -8,7 +8,7 @@ from uuid import uuid4
 from domain import Problem, station_allowed, check, now
 from modules import sites
 
-from . import approvals, csv_io, templates
+from . import approvals, csv_io, photos, templates
 
 
 _ACTIONS = {
@@ -41,6 +41,7 @@ def initialize(db):
             response TEXT NOT NULL, PRIMARY KEY(stationId,requestId))""")
     seed_plans(db, ("S1", "S2"))
     approvals.initialize(db)
+    photos.initialize(db)
 
 
 def seed_plans(db, stations):
@@ -107,7 +108,8 @@ def _tasks(db, sid, query):
         params.extend([value, value] if key == "q" else [value])
     sql = f"SELECT * FROM production_tasks WHERE {' AND '.join(where)} ORDER BY rowid DESC"
     tasks = (_decode_task(row) for row in db.execute(sql, params))
-    return [task for task in tasks if project is None or task.get("project") == project]
+    selected = [task for task in tasks if project is None or task.get("project") == project]
+    return photos.inspect_list(db, sid, selected)
 
 
 def _date(value):
@@ -349,6 +351,7 @@ def _current_task(db, sid, task_id, body):
     check(type(body.get("version")) is int, 400, "任务版本须为整数")
     check(body["version"] == task["version"], 409, "记录已变更，请刷新")
     check(valid_task_history(task), 409, "工单流转资料不完整或与当前版本不符，仅可查看，请核实")
+    photos.require_available(db, task)
     return task
 
 
@@ -380,12 +383,16 @@ def _reschedule(db, sid, task_id, role, body):
     return _save_task(db, task, event)
 
 
-def _act(db, sid, task_id, role, body):
+def _act(db, sid, task_id, role, body, *, with_photos=False):
     action = body.get("action")
     check(isinstance(action, str) and action in _ACTIONS, 400, "生产任务动作无效")
+    check(not with_photos or action == "submit", 400, "带图提交仅支持填报生产结果")
     actor, states, dest = _ACTIONS[action]
     check(role == actor, 403, "无操作权限")
-    check(body.keys() <= {"action", "version", "note", "itemResults"})
+    fields = {"action", "version", "note", "itemResults"}
+    if with_photos:
+        fields.add("photos")
+    check(body.keys() <= fields, 400, "生产任务操作字段无效，带图提交请使用专用入口")
     check(action == "submit" or "itemResults" not in body, 400, "审核不可修改执行结果")
     task = _current_task(db, sid, task_id, body)
     check(task["status"] in states, 409, "当前状态不允许此操作")
@@ -395,6 +402,8 @@ def _act(db, sid, task_id, role, body):
         task["result"] = note
         task["itemResults"] = _results(task["items"], body, note)
         event["itemResults"] = task["itemResults"]
+        if with_photos:
+            event["photos"] = photos.save(db, task, body.get("photos"))
     task["status"] = dest
     return _save_task(db, task, event)
 
@@ -467,11 +476,14 @@ def handle(db, method, sid, tail, query, role, body):
                 check(not query)
                 return templates.current(db, sid, tail[1], versioned=False)
         if tail[0] == "tasks":
+            if len(tail) == 4 and tail[2] == "photos":
+                check(not query, 400, "照片读取不接受查询参数")
+                return photos.download(db, _task(db, sid, tail[1]), tail[3])
             if len(tail) == 1:
                 return _tasks(db, sid, query)
             if len(tail) == 2:
                 check(not query)
-                return _task(db, sid, tail[1])
+                return photos.inspect(db, _task(db, sid, tail[1]))
     if method in ("POST", "PUT"):
         check(not query and isinstance(body, dict))
         with _atomic(db):
@@ -496,6 +508,6 @@ def handle(db, method, sid, tail, query, role, body):
                 return _dispatch(db, sid, role, body, batch=tail == ["dispatch"])
             elif tail == ["review"]:
                 return _review(db, sid, role, body)
-            elif len(tail) == 3 and tail[0] == "tasks" and tail[2] == "actions":
-                return _act(db, sid, tail[1], role, body)
+            elif len(tail) == 3 and tail[0] == "tasks" and tail[2] in ("actions", "submissions"):
+                return _act(db, sid, tail[1], role, body, with_photos=tail[2] == "submissions")
     raise Problem(404, "生产资源不存在")

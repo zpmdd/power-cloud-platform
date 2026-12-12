@@ -4,7 +4,7 @@
 
 ## 接口
 
-前缀为 `/api/stations/{sid}/production`。巡检使用站点下独立的 `/plans` 和 `/tasks`，两类 ID 和工单不可混用。演示模式用 `X-Demo-Role` 指定角色。本机账号模式通过[统一服务](../../services/api/README.md)登录，按角色与获授权站点的交集访问。操作员 `operator` 和审核员 `reviewer` 的角色范围为 S1，管理者 `manager` 只读 S1 和 S2。
+前缀为 `/api/stations/{sid}/production`。巡检使用站点下独立的 `/plans` 和 `/tasks`，两类 ID 和工单不可混用。演示模式用 `X-Demo-Role` 指定角色。本机账号模式通过[统一服务](../../services/api/README.md)登录，按角色与获授权站点的交集访问。在两个预置站中，操作员 `operator` 和审核员 `reviewer` 的角色范围为 S1，管理者 `manager` 只读 S1 和 S2。演示模式还支持[启用中的虚构测试站](../sites/README.md)，各角色沿用本站办理权限。共用项目部的不同站点也按站点隔离。
 
 | 请求 | 参数及返回 |
 | --- | --- |
@@ -28,7 +28,9 @@
 | GET `/dispatch/import` | 仅本站 operator 下载生产任务直接下达虚构样表 |
 | POST `/dispatch/import` | 仅本站 operator 预检 CSV 或确认整批下达 |
 | PUT `/tasks/{id}` | operator 仅可调整未执行工单的计划日期。返回最新工单 |
-| POST `/tasks/{id}/actions` | 发送 `action, version, note`，提交时可带 `itemResults`。返回更新后的完整工单 |
+| POST `/tasks/{id}/actions` | 无图提交、退回或归档。发送 `action, version, note`，提交时可带 `itemResults`。返回更新后的完整工单 |
+| POST `/tasks/{id}/submissions` | operator 带图提交。沿用 `action=submit, version, note, itemResults`，另传 `photos`。返回含本次提交记录的完整工单 |
+| GET `/tasks/{id}/photos/{pid}` | 有本站任务查看权限的角色按原提交记录取 PNG 或 JPEG 原件，不接受查询参数 |
 | POST `/review` | reviewer 批量复核执行结果，归档或退回。返回 `{tasks:[...]}`，顺序与请求一致 |
 
 列表筛选按条件交集处理，未选条件直接省略。每个参数只传一次。方案查询的 `q` 匹配当前方案名称、任务标题或方案说明的子串。工单查询的 `q` 仍匹配派发时的方案名称或任务标题。`category`、`planId`、`status` 精确匹配。`year` 和 `month` 按计划开始日期筛选，例如 `GET /tasks?year=2026&month=2026-11&status=submitted`。无匹配结果返回 `[]`。
@@ -173,6 +175,16 @@
 旧单可缺少 `planVersion`、`description`、`project` 或 `approvalRequestId`。这些字段不参与流转核对。列表与详情保留可读取的原历史，无法解析的历史在响应中显示为 `null`。服务不会根据模板、当前状态或派单回执补造历史。
 
 单笔和批量下达均可在请求顶层传入 `requestId`，为 1 至 128 字符的非空字符串。每次新下达生成新标识，网络重试沿用原标识和内容。同站同标识同内容重试返回首次成功响应，工单后来发生的调期、审核等变动请通过详情查询。更换接口、调整明细内容或顺序后复用同一标识会产生冲突。失败和预览不占用标识。兼容未提供标识的旧客户端，每次成功请求均会创建新工单。
+
+## 生产任务附图
+
+仅使用程序生成的虚构样例图。首次填报或退回补报时，可将 1 至 3 张图片和填报内容一起提交至 `/tasks/{id}/submissions`。版本、填报项和说明沿用原规则。每次提交返回新的工单版本。收到版本冲突或回执丢失时先重新读取工单，核实本轮历史及原件后再决定是否重填。
+
+- 新图传 `{name,dataUrl}`。名称去首尾空白后为 1 至 100 字，不含路径。使用 `data:image/png;base64,` 或 `data:image/jpeg;base64,` 加标准 Base64 数据。每张原件最多 512 KiB，完整请求最多 4 MiB。复用巡检图像格式校验，按原字节保存，同名图片各有独立编号。
+- 退回后可用 `{id}` 保留本单**最近一次提交**中的图片，可与新图混排。同一编号只可引用一次。省略某图仅表示这次不再附它。无图重提应使用原 `/actions` 且不传 `photos`，该入口仍限 64 KiB。此后不能再引用之前的图片，早期原件仍能按原提交记录查看。
+- 带图的 `submit` 在 `history` 中以 `photos` 数组按输入顺序保存 `{id,name,mime,size,sha256}`。其中 `id` 是 32 位小写十六进制编号，`size` 为原件字节数，`sha256` 为 64 位小写十六进制摘要。取图响应的 `Content-Digest` 使用相同 SHA-256 的 Base64 表示。无图事件不增加该数组，不从其他轮次补图。
+- 总览、列表及详情会对照各次提交、附图顺序、原件元数据和实际字节摘要。详情、下载和流转还重新校验图片格式。缺件或不符时，仅相关任务带 `photosUnavailable: true`，格式损坏的整组引用从响应中省略，库内原文保留。该任务仅供查看，读图及变更返回 409。批审标明问题项并整批回滚，可另选健康单办理。流转统计仍按已发生的任务事件计算。
+- `production_photos` 保存原件，`production_photo_refs` 按站点、工单、提交版本和序号追加引用。两表由模块初始化，不改旧工单。新图、每轮引用、填报结果和提交活动共用一次业务事务。备份和恢复需保留同一时点的完整业务库。旧服务缺少核图能力，带图单应使用支持该接口的服务复核。
 
 ## 生产任务 CSV 导入
 
