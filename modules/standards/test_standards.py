@@ -7,13 +7,13 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import domain
 import server
+from identity import test_business
 from modules import standards
 
 
@@ -32,6 +32,13 @@ def config(**changes):
     base = dict(version=1, workPlan="虚构月计划", cycle="每月", enabled=True,
                 bindings=[dict(id="S1-STD1", version=1)], reason="调整周期")
     return dict(base, **changes)
+
+
+def new_plan(**changes):
+    body = dict(name="虚构联合核对 A", workPlan="虚构资料核对", cycle="每月", enabled=False,
+                bindings=[dict(id="S1-STD2", version=1), dict(id="S1-STD1", version=1)],
+                reason="虚构新增方案")
+    return dict(body, **changes)
 
 
 class StandardsTest(unittest.TestCase):
@@ -215,6 +222,85 @@ class StandardsTest(unittest.TestCase):
         self.assertEqual(self.call("plans/S1-P1")["standards"], [original])
         self.assertEqual(server.route(self.db, "GET", url, "reviewer", {}), [task])
 
+    def test_new_plan_catalog_pins_order_and_versions_without_dispatch(self):
+        name = "虚构" + "甲" * 78
+        body = new_plan(name=name, enabled=True)
+        saved = self.call("plans", "POST", body)
+        key = saved["id"]
+        path = "plans/" + key
+        self.assertEqual(saved, dict(body, id=key, stationId="S1", version=1, role="operator", at=saved["at"]))
+        self.assertIn(dict(id=key, name=name), domain.plans("S1", self.db))
+        self.assertNotIn(key, [p["id"] for p in domain.plans("S1")])
+        self.assertIn(saved, self.call()["plans"])
+        self.assertEqual(self.call("plans", q=name, enabled="true")["items"],
+                         [dict(saved, taskCount=0, executedCount=0)])
+        self.assertEqual(self.call("plans", q=name, enabled="false")["items"], [])
+        self.assertCountEqual([s["id"] for s in self.call(planId=key)["items"]], ["S1-STD1", "S1-STD2"])
+        initial = dict(saved, standards=[self.call("S1-STD2"), self.call("S1-STD1")])
+        self.assertEqual(self.call(path, role="reviewer"), initial)
+        updated = self.call("S1-STD1", "PUT", draft(version=1, reason="改版", items=[item()]))
+        impact = self.call(path + "/impact")
+        self.assertEqual((impact["plan"], impact["previous"], impact["updates"]), (initial, None, [updated]))
+        ref = dict(id=updated["id"], version=updated["version"])
+        revised = self.call(path + "/references", "PUT", dict(version=1, bindings=[ref], reason="核对新版"))
+        self.assertEqual(revised["bindings"], [body["bindings"][0], ref])
+        standards.initialize(self.db)
+        self.assertEqual(self.call(path, version=1), initial)
+        self.assertEqual(self.call(path + "/impact")["previous"], initial)
+        self.assertEqual([r["version"] for r in self.call(path + "/history")], [2, 1])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 0)
+
+    def test_new_plan_rejects_incomplete_config_and_out_of_scope_references(self):
+        empty = self.call(method="POST", body=draft())
+        before = self.call("plans")
+        for missing in new_plan():
+            body = new_plan()
+            del body[missing]
+            self.rejects(400, "plans", "POST", body)
+        for changes in (dict(name=" "), dict(name="甲" * 81), dict(name="虚构\n计划"),
+                        dict(version=1), dict(id="S1-P1"), dict(enabled=1), dict(cycle="有时"),
+                        dict(reason=" "), dict(workPlan=""), dict(bindings=[]),
+                        dict(bindings=[dict(id="S1-STD1", version=1)] * 2),
+                        dict(bindings=[dict(id=empty["id"], version=1)])):
+            self.rejects(400, "plans", "POST", new_plan(**changes))
+        for ref in (dict(id="S2-STD1", version=1), dict(id="S1-STD1", version=99)):
+            self.rejects(404, "plans", "POST", new_plan(bindings=[new_plan()["bindings"][0], ref]))
+        self.rejects(409, "plans", "POST", new_plan(name=domain.plans("S1")[0]["name"]))
+        self.assertEqual(self.call("plans"), before)
+        self.assertEqual(domain.plans("S1", self.db), domain.plans("S1"))
+        created = self.call("plans", "POST", new_plan(name="  虚构联合核对 A  "))
+        self.assertEqual(created["name"], new_plan()["name"])
+        self.rejects(409, "plans", "POST", new_plan(name="虚构联合核对 a"))
+        self.assertEqual(len(self.call("plans/" + created["id"] + "/history")), 1)
+
+    def test_new_plan_rolls_back_both_writes_without_committing_the_caller(self):
+        existing = self.call(method="POST", body=draft())
+        before = self.db.execute("SELECT COUNT(*) FROM standards_versions").fetchone()[0]
+        append = standards._append
+
+        def failed_append(*args):
+            append(*args)
+            raise sqlite3.IntegrityError("虚构保存失败")
+
+        with patch.object(standards, "_append", side_effect=failed_append):
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.call("plans", "POST", new_plan())
+        self.assertEqual(self.call(existing["id"]), existing)
+        self.assertEqual(domain.plans("S1", self.db), domain.plans("S1"))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM standards_versions").fetchone()[0], before)
+        self.db.execute("SAVEPOINT caller")
+        created = self.call("plans", "POST", new_plan())
+        self.db.execute("ROLLBACK TO caller")
+        self.assertEqual(domain.plans("S1", self.db), domain.plans("S1"))
+        self.rejects(404, "plans/" + created["id"])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM standards_versions").fetchone()[0], before)
+        self.db.commit()
+        self.rejects(409, "plans", "POST", new_plan(name=domain.plans("S1")[0]["name"]))
+        self.assertFalse(self.db.in_transaction)
+        self.call("plans", "POST", new_plan())
+        self.db.rollback()
+        self.assertEqual(domain.plans("S1", self.db), domain.plans("S1"))
+
     def test_plan_keeps_order_and_pinned_versions_after_standard_changes(self):
         original = self.call("plans/S1-P1")
         old = original["standards"][0]
@@ -397,14 +483,10 @@ class QuietHandler(server.Handler):
 
 class StandardsHttpTest(unittest.TestCase):
     def test_http_role_filter_and_two_concurrent_writers(self):
-        with tempfile.TemporaryDirectory() as folder, patch.dict(server.REGISTRY, standards=standards):
+        with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "sample.sqlite"
-            with closing(sqlite3.connect(path)) as db, db:
-                db.row_factory = sqlite3.Row
-                domain.initialize(db)
-                standards.initialize(db)
-            with ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler) as http:
-                http.db_path = path
+            with server.create_server(path) as http:
+                http.RequestHandlerClass = QuietHandler
 
                 def request(suffix, method="GET", body=None, role="operator"):
                     with closing(HTTPConnection(*http.server_address, timeout=5)) as conn:
@@ -452,6 +534,103 @@ class StandardsHttpTest(unittest.TestCase):
                 standards.initialize(db)
                 row = standards.handle(db, "GET", "S1", ["plans", "S1-P1"], {}, "operator", {})
                 self.assertEqual(row["bindings"], refs["bindings"])
+
+
+class NewPlanHttpTest(unittest.TestCase):
+    # 每种模式分别新建临时业务库，重启同一服务时复用本用例的数据库。
+    setUp = test_business.BusinessTest.setUp
+    service = test_business.BusinessTest.service
+    plans = "/stations/S1/standards/plans"
+    tasks = "/stations/S1/tasks"
+
+    def exchange(self, role, method, path, body):
+        headers = dict(self.headers[role]) if role else {}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(body, ensure_ascii=False).encode()
+        with closing(HTTPConnection("127.0.0.1", self.port, timeout=5)) as conn:
+            conn.request(method, "/api" + path, body, headers)
+            response = conn.getresponse()
+            data = json.loads(response.read())
+        if response.status >= 400:
+            self.assertTrue(isinstance(data.get("error"), str) and data["error"].strip(), path)
+        return response.status, data
+
+    def request(self, role, path, body=None, status=200, *, method=None):
+        method = method or ("POST" if body is not None else "GET")
+        code, data = self.exchange(role, method, path, body)
+        self.assertEqual(code, status, (method, path))
+        return data
+
+    def create_once(self):
+        ready = threading.Barrier(2, timeout=5)
+
+        def create():
+            ready.wait()
+            return self.exchange("operator", "POST", self.plans, new_plan())
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            calls = [pool.submit(create) for _ in range(2)]
+            responses = [f.result() for f in calls]
+        self.assertCountEqual([status for status, _ in responses], [200, 409])
+        saved, = [row for status, row in responses if status == 200]
+        self.assertEqual((saved["version"], saved["enabled"]), (1, False))
+        query = urlencode(dict(q=saved["name"], enabled="false"))
+        self.assertEqual(self.request("reviewer", self.plans + "?" + query)["items"],
+                         [dict(saved, taskCount=0, executedCount=0)])
+        return saved
+
+    def test_create_enable_dispatch_disable_and_restart(self):
+        for demo in (True, False):
+            with self.subTest(demo=demo):
+                with self.service(demo=demo):
+                    other = self.plans.replace("/S1/", "/S2/")
+                    before = self.request("manager", other)
+                    for role in ("manager", "reviewer"):
+                        self.request(role, self.plans, new_plan(), 403)
+                    self.request("operator", other, new_plan(), 403)
+                    self.request("operator", self.plans, new_plan(bindings=[]), 400)
+                    self.request("operator", self.plans, new_plan(bindings=[dict(id="S2-STD1", version=1)]), 404)
+                    created = self.create_once()
+                    key = created["id"]
+                    path = self.plans + "/" + key
+                    self.request("manager", other + "/" + key, status=404)
+                    self.assertEqual(self.request("manager", other), before)
+                    self.assertIn(dict(id=key, name=created["name"]), self.request("operator", "/stations/S1/plans"))
+                    self.assertEqual(self.request("operator", self.tasks), [])
+                    self.request("operator", self.tasks, dict(planId=key), 409)
+                    self.request("operator", self.tasks, dict(planId=key, planVersion=1), 409)
+
+                    edit = config(bindings=created["bindings"], workPlan=created["workPlan"], reason="虚构启用")
+                    enabled = self.request("operator", path, edit, method="PUT")
+                    self.assertEqual((enabled["version"], enabled["enabled"]), (2, True))
+                    self.request("operator", path, edit, 409, method="PUT")
+                    self.assertEqual(self.request("operator", self.tasks), [])
+                    self.request("operator", self.tasks, dict(planId=key, planVersion=1), 409)
+                    legacy = self.request("operator", self.tasks, dict(planId=key))
+                    self.assertNotIn("planVersion", legacy)
+                    task = self.request("operator", self.tasks, dict(planId=key, planVersion=2))
+                    self.assertEqual((task["title"], task["workPlan"], task["cycle"]),
+                                     (created["name"], created["workPlan"], created["cycle"]))
+                    self.assertEqual([i["standardId"] for i in task["inspectionItems"]],
+                                     ["S1-STD2"] * 2 + ["S1-STD1"] * 3)
+                    stop = dict(edit, version=2, enabled=False, reason="虚构停用")
+                    self.request("operator", path, stop, method="PUT")
+                    self.request("operator", self.tasks, dict(planId=key), 409)
+                    self.request("operator", self.tasks, dict(planId=key, planVersion=3), 409)
+                    impact = self.request("reviewer", path + "/impact?version=2")
+                    self.assertEqual((impact["taskCount"], impact["versionTaskCount"], impact["unversionedTaskCount"]),
+                                     (2, 1, 1))
+                    self.assertEqual([r["taskCount"] for r in impact["referenceCounts"]], [1, 1])
+                    history = self.request("reviewer", path + "/history")
+                    self.assertEqual([(v["version"], v["enabled"]) for v in history], [(3, False), (2, True), (1, False)])
+
+                with self.service(demo=demo):
+                    self.assertEqual(self.request("reviewer", path + "/history"), history)
+                    self.assertEqual(self.request("reviewer", path + "/impact?version=2"), impact)
+                    self.assertEqual(self.request("operator", self.tasks), [task, legacy])
+                    self.request("operator", self.plans, new_plan(), 409)
+                    self.assertEqual(self.request("manager", other), before)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ import json
 import re
 from uuid import uuid4
 
-from domain import Problem, SCOPES, STATIONS, check, devices, now, plans, verify_version
+from domain import Problem, SCOPES, STATIONS, check, devices, now, plans, register_plan, verify_version
 
 
 def initialize(db):
@@ -161,7 +161,7 @@ def _save_standard(db, sid, key, body, role):
 def _plans(db, sid):
     configured = {row["id"]: row for row in _current(db, sid, "plan")}
     result = []
-    for plan in plans(sid):
+    for plan in plans(sid, db):
         current = configured.get(plan["id"], dict(stationId=sid, version=0, enabled=False,
                                                   cycle="每日", workPlan="", bindings=[]))
         result.append(dict(current, **plan))
@@ -185,18 +185,42 @@ def _bound(db, sid, bindings):
     return result
 
 
+def _create_plan(db, sid, name, data, role, reason):
+    # 目录和首版必须同时保存。外层调用者捕获异常后仍可继续自己的事务。
+    nested = db.in_transaction
+    db.execute("SAVEPOINT standards_create_plan" if nested else "BEGIN IMMEDIATE")
+    try:
+        plan = register_plan(db, sid, name)
+        saved = _append(db, sid, "plan", plan["id"], 1, data, role, reason)
+    except Exception:
+        if nested:
+            db.execute("ROLLBACK TO standards_create_plan")
+        else:
+            db.rollback()
+        raise
+    finally:
+        if nested:
+            db.execute("RELEASE standards_create_plan")
+    return dict(saved, name=plan["name"])
+
+
 def _save_plan(db, sid, current, body, role):
-    verify_version(body, current["version"])
-    check(body.keys() == {"version", "workPlan", "cycle", "enabled", "bindings", "reason"},
-          400, "请提交完整方案配置")
+    creating = current is None
+    if not creating:
+        verify_version(body, current["version"])
+    fields = {"workPlan", "cycle", "enabled", "bindings", "reason", "name" if creating else "version"}
+    check(body.keys() == fields, 400, "请提交完整方案配置")
     check(type(body["enabled"]) is bool, 400, "方案启用状态无效")
     check(body["cycle"] in ("每日", "每周", "每月", "每季", "每年"), 400, "请选择执行周期")
     _bound(db, sid, body["bindings"])
     data = dict(bindings=body["bindings"], enabled=body["enabled"], cycle=body["cycle"],
                 workPlan=_text(body["workPlan"], "生产工作计划"))
-    check(any(current[k] != v for k, v in data.items()), 400, "方案配置未变更")
-    saved = _append(db, sid, "plan", current["id"], current["version"] + 1,
-                    data, role, _text(body["reason"], "变更说明", 200))
+    if not creating:
+        check(any(current[k] != v for k, v in data.items()), 400, "方案配置未变更")
+    reason = _text(body["reason"], "变更说明", 200)
+    if creating:
+        return _create_plan(db, sid, body["name"], data, role, reason)
+    saved = _append(db, sid, "plan", current["id"], current["version"] + 1, data, role, reason)
     return dict(saved, name=current["name"])
 
 
@@ -331,7 +355,9 @@ def handle(db, method, sid, tail, query, role, body):
     if not path:
         if method == "GET":
             return _plan_list(db, sid, query) if is_plan else _catalog(db, sid, query)
-        if not is_plan and method == "POST":
+        if method == "POST":
+            if is_plan:
+                return _save_plan(db, sid, None, body, role)
             return _save_standard(db, sid, None, body, role)
         raise Problem(404, "资源不存在")
     action = path[1:]
