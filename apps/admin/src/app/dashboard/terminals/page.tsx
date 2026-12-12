@@ -2,22 +2,56 @@
 
 import { useState } from "react";
 
-import { Plus, RotateCcw } from "lucide-react";
+import { Download, LoaderCircle, Plus, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useResource } from "@/hooks/use-resource";
-import { stationPath } from "@/lib/api";
+import { useOperation } from "@/hooks/use-resource";
+import { download } from "@/lib/api";
+import { downloadName } from "@/lib/download-name";
 import { timestamp } from "@/lib/power";
 
-import { FileButton, PageHeading } from "../_components/controls";
+import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
-import { Empty, Pending } from "../_components/state";
-import { initial, type Panel, queryFor, statusNames, type TerminalRow, taskNames } from "./terminal";
+import { Empty, Failure, Pending } from "../_components/state";
+import { initial, type Panel, queryFor, statusNames, taskNames } from "./terminal";
 import { TerminalDialog } from "./terminal-dialog";
+import { useTerminalList } from "./use-terminal-list";
+
+function TerminalExport({ path, refresh }: { path?: string; refresh: () => void }) {
+  const { station, role } = useStation();
+  const { busy, failure, execute } = useOperation({ readOnly: true });
+  const filename = downloadName(`${station.id}-terminals.csv`);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Failure
+        failure={
+          failure?.conflict
+            ? { conflict: true, message: "终端台账或筛选结果已变更，请重新加载并核对后再点击导出 CSV。" }
+            : failure
+        }
+        onRefresh={refresh}
+      />
+      <Button
+        disabled={!path || busy || failure?.conflict}
+        title={filename}
+        onClick={() => {
+          if (!path || failure?.conflict) return;
+          void execute(
+            (signal) => download(role, path, signal, filename),
+            () => toast.success(`已请求下载 ${filename}`),
+          );
+        }}
+      >
+        {busy ? <LoaderCircle className="motion-safe:animate-spin" /> : <Download />}
+        导出 CSV
+      </Button>
+    </div>
+  );
+}
 
 export default function Page() {
   const { station, role } = useStation();
@@ -25,9 +59,9 @@ export default function Page() {
   const [panel, setPanel] = useState<Panel>();
   const [filters, setFilters] = useState(initial);
   const query = queryFor(filters);
-  const base = stationPath(station.id, "terminals");
-  const list = useResource<TerminalRow[]>(role, base + query);
-  const rows = list.data;
+  const list = useTerminalList(role, station.id, query);
+  const rows = list.data?.rows;
+  const exportPath = rows?.length ? list.data?.exportPath : undefined;
   const enabled = rows?.filter((row) => row.status === "enabled").length;
 
   function refresh() {
@@ -113,13 +147,13 @@ export default function Page() {
               </span>
             )}
           </div>
-          <FileButton
-            key={query}
-            path={`${base}/export${query}`}
-            filename={`${station.id}-terminals.csv`}
-            disabled={!rows?.length}
-          />
+          <TerminalExport key={`${role}:${exportPath ?? ""}`} path={exportPath} refresh={refresh} />
         </div>
+        {list.data && !list.data.exportPath && (
+          <p role="status" className="text-muted-foreground px-4 pb-3 text-sm @xl:px-5">
+            当前服务未提供终端清单版本，仍可查阅台账。为避免下载与页面不一致，暂不能导出 CSV。
+          </p>
+        )}
         {!rows && <Pending {...list} />}
         {rows && !rows.length && (
           <Empty>
