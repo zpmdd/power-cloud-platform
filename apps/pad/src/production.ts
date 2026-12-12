@@ -268,6 +268,26 @@ function plan(task: ProductionTask) {
   ]
 }
 
+// 提请、退回可重复多轮。只有最终批准事件可以关联下达的工单。
+function validApprovalHistory(history: unknown[], taskId: string) {
+  if (history.length < 2 || history.length % 2 !== 0) return false
+  return history.every((event, index) => {
+    if (!record(event) || event.version !== index + 1) return false
+    if (index === history.length - 1)
+      return (
+        event.action === 'approve' &&
+        event.status === 'approved' &&
+        event.role === 'reviewer' &&
+        event.taskId === taskId
+      )
+    if (event.taskId !== null) return false
+    if (index % 2 === 1) return event.action === 'return' && event.status === 'returned' && event.role === 'reviewer'
+    return (
+      event.action === (index === 0 ? 'submit' : 'resubmit') && event.status === 'pending' && event.role === 'operator'
+    )
+  })
+}
+
 // 按最初下达日期核预审，后续合法调期不改变申请。两次快照的项目部可随站点档案变更。
 function verifyApproval(task: ProductionTask, data: unknown) {
   const dates = task.history.find(event => event.action === 'reschedule')?.before ?? task
@@ -279,20 +299,12 @@ function verifyApproval(task: ProductionTask, data: unknown) {
     data.status === 'approved' &&
     version(data.version) &&
     Array.isArray(data.history) &&
-    data.history.length === data.version
+    data.history.length === data.version &&
+    validApprovalHistory(data.history, task.id)
   ) {
     const last = data.history.at(-1)
     const proposal = data.history.at(-2)
     if (
-      last?.action === 'approve' &&
-      last.taskId === task.id &&
-      last.role === 'reviewer' &&
-      last.status === 'approved' &&
-      last.version === data.version &&
-      proposal?.action === (data.version === 2 ? 'submit' : 'resubmit') &&
-      proposal.status === 'pending' &&
-      proposal.role === 'operator' &&
-      proposal.version === last.version - 1 &&
       [data, last, proposal].every(
         entry =>
           validItems(entry.items) &&
@@ -361,6 +373,7 @@ export async function submitExecution(
   task: ProductionTask,
   input: Execution,
   signal: AbortSignal,
+  onReceipt?: (key: string) => void,
 ) {
   const body = submission(parseTask(task), input)
   if (!body) throw new Error('请检查工单状态、各项结果和执行说明。')
@@ -374,8 +387,11 @@ export async function submitExecution(
     !confirmedExecution(receipt, task.version, taskKey(task), input)
   )
     throw new Error('提交回执与本次填报不一致。')
+  signal.throwIfAborted()
+  const receiptKey = taskKey(receipt)
+  onReceipt?.(receiptKey)
   const checked = await productionDetail(request, task.id, signal)
-  if (checked.version < receipt.version || taskKey(checked, receipt.version) !== taskKey(receipt))
+  if (checked.version < receipt.version || taskKey(checked, receipt.version) !== receiptKey)
     throw new Error('工单记录与提交回执不一致。')
   return checked
 }

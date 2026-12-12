@@ -16,7 +16,7 @@ import {
   submitExecution,
   taskKey,
 } from './production'
-import type { ProductionDraft, ProductionDrafts } from './production-drafts'
+import { type ProductionDraft, type ProductionDrafts, splitDraft } from './production-drafts'
 import { AccessDenied, STATION, VersionConflict } from './tasks'
 import './production.css'
 
@@ -48,7 +48,8 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
   const [rows, setRows] = useState<ProductionTask[]>([])
   const [target, setTarget] = useState('')
   const [current, setCurrent] = useState<ProductionTask>()
-  const [draft, setDraft] = useState<ProductionDraft>()
+  const [stored, setStored] = useState<ProductionDraft>()
+  const { draft, retained } = splitDraft(current, stored)
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<Tab>('全部')
   const [busy, setBusy] = useState<'read' | 'write' | null>(null)
@@ -69,7 +70,7 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
     cancel()
     setTarget('')
     setCurrent(undefined)
-    setDraft(undefined)
+    setStored(undefined)
     setProblem('')
     setNotice('')
   }
@@ -96,7 +97,7 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
       if (error instanceof AccessDenied) {
         setRows([])
         setCurrent(undefined)
-        setDraft(undefined)
+        setStored(undefined)
         setTarget('')
         setProblem(error.message)
       } else if (write) {
@@ -124,17 +125,27 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
   function accept(task: ProductionTask, sent?: ProductionDraft) {
     let saved = sent ?? drafts.read(task)
     if (saved?.pending) {
-      if (confirmedExecution(task, saved.version, saved.key, saved)) {
-        setNotice(drafts.remove(saved) ? '已核对本次提交与原工单记录。' : '工单已核实，另有草稿未清除，请刷新核对。')
-        saved = undefined
+      // GET 的记录只有角色。即使内容一致，也须有本次成功回执且该轮历史吻合才可自动清稿。
+      if (
+        saved.receiptKey &&
+        confirmedExecution(task, saved.version, saved.key, saved) &&
+        taskKey(task, saved.version + 1) === saved.receiptKey
+      ) {
+        if (drafts.remove(saved)) {
+          setNotice(`已核对本次提交与工单第 ${saved.version + 1} 版记录。`)
+          saved = saved.retained?.length ? drafts.read(task) : undefined
+        } else setNotice('工单已核实，另有草稿未清除，请刷新核对。')
       } else if (saved.version === task.version && saved.key === taskKey(task)) {
-        setNotice('只读回查未见本次提交。请核实原稿后再决定是否提交。')
-        saved = drafts.save(task, saved, saved)
+        if (saved.receiptKey) setProblem('工单尚未显示回执对应的版本，原稿已保留，请稍后只读回查。')
+        else {
+          setNotice('只读回查未见工单变更，原稿已保留。')
+          saved = drafts.save(task, saved, saved)
+        }
       }
     }
     setRows(previous => previous.map(row => (row.id === task.id ? task : row)))
     if (!matches(task, tab, query)) setTab('全部')
-    setDraft(saved)
+    setStored(saved)
     setCurrent(task)
   }
 
@@ -142,7 +153,7 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
     if (operation.current?.writing || !navigator.onLine) return
     if (id !== current?.id) {
       setCurrent(undefined)
-      setDraft(undefined)
+      setStored(undefined)
     }
     setTarget(id)
     void run(false, async signal => {
@@ -188,12 +199,12 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
   function edit(input: Execution) {
     if (!current || locked || operation.current || session?.signal.aborted) return
     setNotice('')
-    setDraft(drafts.save(current, input, draft))
+    setStored(drafts.save(current, input, stored))
   }
-  function discard() {
-    if (!draft || operation.current || session?.signal.aborted) return
-    if (drafts.remove(draft)) {
-      setDraft(undefined)
+  function discard(version: number) {
+    if (!stored || !current || operation.current || session?.signal.aborted) return
+    if (drafts.remove(stored, version)) {
+      setStored(stored.retained?.length ? drafts.read(current) : undefined)
       setNotice('')
     } else setProblem('本机草稿已变化或无法清除，请只读回查。')
   }
@@ -201,16 +212,20 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
     if (!current || locked || operation.current || !navigator.onLine || session?.signal.aborted) return
     const input = draft ?? initialValues(current)
     if (!submission(current, input)) return
-    const saved = drafts.save(current, input, draft, true)
-    setDraft(saved)
+    let saved = drafts.save(current, input, stored, true)
+    setStored(saved)
     void run(true, async signal => {
       try {
-        const checked = await submitExecution(request, current, input, signal)
+        const checked = await submitExecution(request, current, input, signal, receiptKey => {
+          saved = drafts.save(current, input, saved, true, receiptKey)
+          setStored(saved)
+        })
         signal.throwIfAborted()
         accept(checked, saved)
       } catch (error) {
         // 明确拒绝的提交不能因他人随后填写了同样内容而被认作成功。
-        if (!signal.aborted && error instanceof VersionConflict) setDraft(drafts.save(current, input, saved))
+        if (!signal.aborted && !saved.receiptKey && error instanceof VersionConflict)
+          setStored(drafts.save(current, input, saved))
         throw error
       }
     })
@@ -327,6 +342,7 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
             key={`${current.id}:${current.version}`}
             task={current}
             draft={draft}
+            retained={retained}
             stale={stale}
             locked={locked}
             notice={notice}

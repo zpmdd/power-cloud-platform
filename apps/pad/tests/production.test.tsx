@@ -43,14 +43,22 @@ function task(id = 'prod-identical-1'): ProductionTask {
 }
 const entry = { note: '虚构说明', values: { note: '虚构摘录甲', count: '2', check: '齐全' } }
 const result = { note: '虚构摘录甲', count: 2, check: '齐全' }
-function submitted(row = task()): ProductionTask {
+function submitted(row = task(), note = entry.note): ProductionTask {
   return {
     ...row,
     status: 'submitted',
-    version: 2,
-    result: entry.note,
+    version: row.version + 1,
+    result: note,
     itemResults: result,
-    history: [...row.history, { action: 'submit', role: 'operator', note: entry.note, at, itemResults: result }],
+    history: [...row.history, { action: 'submit', role: 'operator', note, at, itemResults: result }],
+  }
+}
+function reviewed(row: ProductionTask, action: 'archive' | 'return'): ProductionTask {
+  return {
+    ...row,
+    version: row.version + 1,
+    status: action === 'archive' ? 'archived' : 'returned',
+    history: [...row.history, { action, role: 'reviewer', at, note: '虚构审核意见' }],
   }
 }
 function pending() {
@@ -207,7 +215,7 @@ it('预审核实申请、工单与原日期，调期后仍能对应，待批及�
       },
     ],
   }
-  const proposal = { ...snapshot, action: 'submit', role: 'operator', status: 'pending' }
+  const proposal = { ...snapshot, action: 'submit', role: 'operator', status: 'pending', taskId: null }
   const decision = { ...snapshot, action: 'approve', status: 'approved', role: 'reviewer', taskId: row.id, version: 2 }
   const approved = { ...decision, id: 'req', history: [proposal, decision] }
   const read = (changes: object) =>
@@ -220,10 +228,34 @@ it('预审核实申请、工单与原日期，调期后仍能对应，待批及�
     { id: 'other' },
     { items: [] },
     { endDate: row.endDate },
+    { history: [{ ...proposal, taskId: row.id }, decision] },
+    { history: [{ ...proposal, taskId: 'other' }, decision] },
+    { history: [{ ...proposal, taskId: undefined }, decision] },
     { history: [proposal, { ...decision, taskId: 'other' }] },
   ]) {
     await expect(read(patch)).rejects.toThrow('预审')
   }
+  const first = { ...proposal, planId: 'earlier', endDate: '2026-11-04' }
+  const history = [
+    first,
+    { ...first, version: 2, role: 'reviewer', action: 'return', status: 'returned' },
+    { ...proposal, version: 3, action: 'resubmit' },
+    { ...decision, version: 4 },
+  ]
+  const reread = (index: number, changes: object) =>
+    read({ version: 4, history: history.map((event, i) => (i === index ? { ...event, ...changes } : event)) })
+  await expect(reread(0, {})).resolves.toEqual(row)
+  for (const index of [0, 1, 2, 3]) {
+    for (const mismatch of [
+      { taskId: 'other' },
+      { version: index + 2 },
+      { role: index % 2 ? 'operator' : 'reviewer' },
+      { status: index % 2 ? 'pending' : 'approved' },
+      { action: index === 0 ? 'resubmit' : 'submit' },
+    ])
+      await expect(reread(index, mismatch)).rejects.toThrow('预审')
+  }
+  await expect(read({ version: 3, history: [first, history[2], history[3]] })).rejects.toThrow('预审')
 })
 
 it.each([403, 404])('生产列表响应 %i 清楚提示，旧服务和无权限均不影响巡检', async status => {
@@ -264,8 +296,8 @@ it('清单实际显示完整号，慢读被更晚的选单中止，筛选、离�
   expect(writes()).toHaveLength(0)
 })
 
-it.each(['超时', '错号', '结果错位', '冲突'])(
-  '明确确认只写一次，%s 后只读回查，明确拒绝不因他人提交同内容清稿',
+it.each(['超时', '错号', '结果错位', '时间错位', '冲突'])(
+  '明确确认只写一次，%s 后只读回查，同内容不足以确认本人提交或清稿',
   async kind => {
     await list()
     await open()
@@ -295,18 +327,100 @@ it.each(['超时', '错号', '结果错位', '冲突'])(
     if (kind === '超时') sending.fail(new DOMException('模拟超时', 'TimeoutError'))
     else if (kind === '冲突') sending.finish(json({}, 409))
     else if (kind === '错号') sending.finish(json({ ...rows[0], id: rows[1].id }))
-    else sending.finish(json({ ...rows[0], itemResults: { ...result, count: 3 } }))
+    else if (kind === '时间错位') {
+      const other = submitted()
+      other.history[1].at = '2026-11-02T12:00:01+08:00'
+      sending.finish(json(other))
+    } else sending.finish(json({ ...rows[0], itemResults: { ...result, count: 3 } }))
     await wait('只读回查')
     expect(current().value).toBe(entry.note)
     expect(button('提交执行结果').disabled).toBe(true)
     await click('只读回查')
     await wait('执行结果已提交')
     expect(writes()).toHaveLength(1)
-    expect(localStorage.length).toBe(kind === '冲突' ? 1 : 0)
-    if (kind === '冲突') expect(q('.old-draft').textContent).toContain(entry.note)
+    const drafts = new ProductionDrafts()
+    const held = drafts.read(rows[0])
+    expect(held).toMatchObject({ ...entry, version: 1, pending: kind !== '冲突' })
+    expect(q('.old-draft').textContent).toContain(entry.note)
+    expect(q('.old-draft').textContent).toContain(entry.values.note)
+    expect(root.textContent).not.toContain('已核对本次提交')
+    expect(q('.old-draft').textContent).toContain('第 2 版已记录相同内容，无法确认提交人')
     expect(root.querySelector('.production-fields')).toBeNull()
+    await click('清除对照稿')
+    await click('取消')
+    expect(drafts.read(rows[0])).toEqual(held)
+    await click('清除对照稿')
+    expect(q('dialog').textContent).toContain('第 1 版')
+    await click('确认清除')
+    expect(drafts.read(rows[0])).toBeUndefined()
+    expect(root.querySelector('.old-draft')).toBeNull()
+    expect(writes()).toHaveLength(1)
   },
 )
+
+it('未收回执的原稿跨退回和归档独立保留，本轮正常回执只清本轮', async () => {
+  rows = [task()]
+  await list()
+  await open()
+  await typeReport()
+  await fill('textarea[aria-label=执行说明]', '  虚构说明  ')
+  await fill('input[aria-label=虚构份数]', '002')
+  await click('提交执行结果')
+  requests.mockRejectedValueOnce(new TypeError('虚构回执未送达'))
+  await click('确认提交')
+  await wait('只读回查')
+  rows[0] = reviewed(submitted(), 'return')
+  await click('只读回查')
+  await wait('无法确认提交人')
+  expect(q('.old-draft').textContent).toContain('002')
+  expect(q<HTMLInputElement>('input[aria-label=虚构份数]').value).toBe('2')
+  expect(current().value).toBe(entry.note)
+  expect(button('重新提交').disabled).toBe(false)
+  await fill('textarea[aria-label=执行说明]', '虚构修订')
+  const drafts = new ProductionDrafts()
+  expect(drafts.read(rows[0])).toMatchObject({
+    version: 3,
+    note: '虚构修订',
+    retained: [{ version: 1, note: '  虚构说明  ', pending: true }],
+  })
+  await unmount()
+  await list()
+  await open()
+  expect(current().value).toBe('虚构修订')
+  expect(q('.old-draft').textContent).toContain('无法确认提交人')
+  await click('重新提交')
+  rows[0] = submitted(rows[0], '虚构修订')
+  requests.mockResolvedValueOnce(json(rows[0]))
+  await click('确认提交')
+  await wait('执行结果已提交')
+  expect(drafts.read(rows[0])).toMatchObject({ version: 1, pending: true })
+  expect(q('.readback').textContent).toContain('虚构修订')
+  rows[0] = reviewed(rows[0], 'archive')
+  await click('刷新工单')
+  await wait('执行结果已归档')
+  expect(q('.old-draft').textContent).toContain('第 2 版已记录相同内容，无法确认提交人')
+  expect(q('.readback').textContent).toContain('虚构修订')
+  expect(writes()).toHaveLength(2)
+  await click('清除对照稿')
+  await click('确认清除')
+  expect(localStorage.length).toBe(0)
+  expect(writes()).toHaveLength(2)
+})
+
+it('多轮未收回执互相独立，清除指定原稿保留在填稿和另一轮原稿', () => {
+  const a = new ProductionDrafts('虚构甲')
+  const b = new ProductionDrafts('虚构乙')
+  const first = a.save(task(), entry, undefined, true)
+  const second = reviewed(submitted(), 'return')
+  const again = a.save(second, { ...entry, note: '虚构第二轮' }, first, true)
+  const third = reviewed(submitted(second, '虚构第二轮'), 'return')
+  const saved = a.save(third, { ...entry, note: '虚构第三轮' }, again)
+  expect(a.read(third)?.retained?.map(copy => copy.version)).toEqual([1, 3])
+  expect(a.remove(saved, 3)).toBe(true)
+  expect(a.read(third)).toMatchObject({ note: '虚构第三轮', version: 5, retained: [{ version: 1, note: entry.note }] })
+  expect(a.remove(saved, 1)).toBe(false)
+  expect(b.read(third)).toBeUndefined()
+})
 
 it('保存成功但详情返回不同号时保稿，重开只读核实原轮次，不发第二次提交', async () => {
   await list()

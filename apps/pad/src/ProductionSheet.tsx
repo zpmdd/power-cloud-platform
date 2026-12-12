@@ -2,6 +2,7 @@ import { ArrowLeft, CheckCircle, ChevronDown, History, ListChecks, RefreshCw, Se
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import {
   canExecute,
+  confirmedExecution,
   type Execution,
   fieldError,
   initialValues,
@@ -17,13 +18,14 @@ import { LIMIT, stamp } from './tasks'
 interface SheetProps {
   task: ProductionTask
   draft?: ProductionDraft
+  retained: NonNullable<ProductionDraft['retained']>
   stale: boolean
   locked: boolean
   problem: boolean
   busy: 'read' | 'write' | null
   notice: string
   onEdit: (input: Execution) => void
-  onDiscard: () => void
+  onDiscard: (version: number) => void
   onSubmit: () => void
   onClose: () => void
   onRead: () => void
@@ -179,6 +181,7 @@ function ExecutionFields({
 export function ProductionSheet({
   task,
   draft,
+  retained,
   stale,
   locked,
   busy,
@@ -191,7 +194,8 @@ export function ProductionSheet({
   onSubmit,
 }: SheetProps) {
   const modal = useRef<HTMLDialogElement>(null)
-  const [confirm, setConfirm] = useState<'submit' | 'discard' | null>(null)
+  const [confirm, setConfirm] = useState<'submit' | number | null>(null)
+  const clearingCopy = retained.some(copy => copy.version === confirm)
   const labels = Object.fromEntries(task.items.map(item => [item.id, item.label]))
   const editable = canExecute(task)
   const input = draft && !stale ? draft : initialValues(task)
@@ -235,7 +239,7 @@ export function ProductionSheet({
             <aside class="returned-note">
               <strong>退回原因</strong>
               <p>{last?.note}</p>
-              <p>已带入上次结果，请核对后重新填报。</p>
+              <p>{draft && !stale ? '已保留本轮填写内容。' : '已带入上次结果，请按退回原因修正。'}</p>
             </aside>
           )}
           <section class="production-plan">
@@ -256,13 +260,43 @@ export function ProductionSheet({
               <p>直接下达 · 无预审申请记录</p>
             )}
           </section>
+          {retained.map(copy => (
+            <aside class="old-draft" key={copy.version}>
+              {confirmedExecution(task, copy.version, copy.key, copy) ? (
+                <strong role="status">第 {copy.version + 1} 版已记录相同内容，无法确认提交人。</strong>
+              ) : (
+                <strong>第 {copy.version + 1} 版已有执行记录，原稿仅供对照。</strong>
+              )}
+              <details open={!returned && retained.length === 1}>
+                <summary>
+                  保留了第 {copy.version} 版草稿
+                  <ChevronDown class="chevron" size={18} />
+                </summary>
+                <Results labels={copy.labels} values={copy.values} />
+                <p>原说明　{copy.note || '未填'}</p>
+                <button
+                  type="button"
+                  class="outline"
+                  disabled={!!busy || problem}
+                  onClick={() => setConfirm(copy.version)}
+                >
+                  清除对照稿
+                </button>
+              </details>
+            </aside>
+          ))}
           {stale && draft && (
             <aside class="old-draft">
               <strong>保留了第 {draft.version} 版草稿</strong>
               <p>工单或版本已变化，请先核对原稿。不会覆盖当前结果。</p>
               <Results labels={draft.labels} values={draft.values} />
               <p>原说明　{draft.note || '未填'}</p>
-              <button type="button" class="outline" disabled={!!busy || problem} onClick={() => setConfirm('discard')}>
+              <button
+                type="button"
+                class="outline"
+                disabled={!!busy || problem}
+                onClick={() => setConfirm(draft.version)}
+              >
                 舍弃旧稿
               </button>
             </aside>
@@ -298,7 +332,7 @@ export function ProductionSheet({
                       ? '已保存本机草稿'
                       : '执行项和说明均为必填'}
               {draft && !locked && (
-                <button type="button" class="quiet" onClick={() => setConfirm('discard')}>
+                <button type="button" class="quiet" onClick={() => setConfirm(draft.version)}>
                   舍弃草稿
                 </button>
               )}
@@ -320,9 +354,11 @@ export function ProductionSheet({
       </footer>
       {confirm && (
         <dialog class="execution-confirm" ref={modal} aria-label="核对生产工单" onCancel={() => setConfirm(null)}>
-          <h2>{confirm === 'submit' ? '确认本次执行结果' : '确认舍弃本机草稿？'}</h2>
+          <h2>
+            {confirm === 'submit' ? '确认本次执行结果' : clearingCopy ? '确认清除对照稿？' : '确认舍弃本机草稿？'}
+          </h2>
           <p>
-            {task.title} · 第 {confirm === 'submit' ? task.version : draft?.version} 版
+            {task.title} · 第 {confirm === 'submit' ? task.version : confirm} 版
           </p>
           <code>#{task.id}</code>
           {confirm === 'submit' && body ? (
@@ -330,6 +366,8 @@ export function ProductionSheet({
               <Results labels={labels} values={body.itemResults} />
               <p>{body.note}</p>
             </>
+          ) : clearingCopy ? (
+            <p>只清除本机这一版对照稿，清除后无法恢复。工单记录和其他版本草稿不受影响。</p>
           ) : (
             <p>舍弃后无法恢复本次未提交的内容。</p>
           )}
@@ -344,10 +382,10 @@ export function ProductionSheet({
               onClick={() => {
                 setConfirm(null)
                 if (confirm === 'submit') onSubmit()
-                else onDiscard()
+                else onDiscard(confirm)
               }}
             >
-              {confirm === 'submit' ? '确认提交' : '确认舍弃'}
+              {confirm === 'submit' ? '确认提交' : clearingCopy ? '确认清除' : '确认舍弃'}
             </button>
           </div>
         </dialog>

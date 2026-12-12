@@ -56,6 +56,18 @@
 .production-notice {
   color: var(--accent);
 }
+.production .old-draft summary {
+  display: flex;
+  padding: 0;
+  white-space: normal;
+}
+.production .old-draft details[open] .chevron {
+  transform: rotate(180deg);
+}
+.production :where(.old-draft details) p {
+  margin-bottom: 12px;
+  white-space: pre-wrap;
+}
 .production-fields {
   border-top: 1px solid var(--line);
   padding-top: 22px;
