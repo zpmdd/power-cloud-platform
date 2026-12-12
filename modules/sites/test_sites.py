@@ -58,6 +58,42 @@ class SiteTests(unittest.TestCase):
             self.assertEqual((profile["name"], profile["capacityMW"], profile["deviceCount"]),
                              ("变更样例（虚构）", 56, 0))
 
+    def test_station_project_is_read_only_and_scoped(self):
+        for sid in ("S1", "S2"):
+            profile = self.call(sid=sid, role="manager")
+            self.assertIsInstance(sites.station_project(sid), str)
+            self.assertEqual(sites.station_project(sid), profile["project"])
+        self.assertNotEqual(sites.station_project("S1"), sites.station_project("S2"))
+        with self.assertRaises(domain.Problem) as exc:
+            sites.station_project("unknown")
+        self.assertEqual(exc.exception.status, 404)
+        self.assertEqual(str(exc.exception), "本站暂无演示档案")
+        previous = sites.station_project("S1")
+        self.call("PUT", body=EDIT)
+        self.assertEqual(sites.station_project("S1"), previous)
+
+    def test_read_only_voltage_and_service_mode(self):
+        for sid, level, mode in (("S1", "110 kV", "驻站运维"), ("S2", "35 kV", "巡回运维")):
+            with self.subTest(station=sid):
+                profile = self.call(sid=sid, role="manager")
+                self.assertEqual((profile["voltageLevel"], profile["serviceMode"]), (level, mode))
+                self.assertEqual(sites.station_attributes(sid),
+                                 {key: profile[key] for key in ("owner", "energyType")})
+        original = self.call()
+        history = self.history()
+        for field in ("voltageLevel", "serviceMode"):
+            self.reject(400, "PUT", body=dict(EDIT, **{field: original[field]}))
+            self.reject(400, query={field: [original[field]]})
+        self.assertEqual(self.call(), original)
+        self.assertEqual(self.history(), history)
+        saved = self.call("PUT", body=EDIT)
+        sites.initialize(self.db)
+        for field in ("voltageLevel", "serviceMode"):
+            self.assertEqual(saved[field], original[field])
+            self.assertTrue(all(field not in entry for entry in self.history()))
+        self.assertEqual(self.call(role="reviewer"), saved)
+        self.assertEqual(self.history()[1:], history)
+
     def test_isolation_roles_and_disabled_profile(self):
         other = self.call(sid="S2", role="manager")
         self.assertEqual(other["status"], "inactive")

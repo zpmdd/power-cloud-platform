@@ -7,8 +7,10 @@ from domain import Problem, SCOPES, STATIONS, check, devices, now, verify_versio
 # 只补充演示资料。站名、装机容量、设备和访问范围沿用主档。
 _PROFILES = {
     "S1": dict(energyType="光伏", project="示例一部（虚构）", owner="示例能源甲方（虚构）",
+               voltageLevel="110 kV", serviceMode="驻站运维",
                constructionDate="2023-04-12", gridDate="2023-11-06", operationDate="2023-12-01"),
     "S2": dict(energyType="光伏", project="示例二部（虚构）", owner="示例能源乙方（虚构）",
+               voltageLevel="35 kV", serviceMode="巡回运维",
                constructionDate="2024-03-08", gridDate="2024-09-18", operationDate="2024-10-01"),
 }
 _SEEDS = {
@@ -21,6 +23,12 @@ def station_attributes(sid):
     """设备统计与档案使用相同的只读业主和能源类型，不受展示别名影响。"""
     check(sid in _PROFILES, 404, "本站暂无演示档案")
     return {key: _PROFILES[sid][key] for key in ("owner", "energyType")}
+
+
+def station_project(sid):
+    """按已授权站点读取虚构项目部名称，不依赖可维护的展示资料。"""
+    check(sid in _PROFILES, 404, "本站暂无演示档案")
+    return _PROFILES[sid]["project"]
 
 
 def initialize(db):
