@@ -166,12 +166,46 @@ function completeCounts(counts?: Totals | null) {
   );
 }
 
+type MatchedGroup = { total: number; issues: number; reports: Set<string> };
+
+// 历史目录允许同编号改名，也允许不同编号同名，因此按当时的编号和名称成对核对。
+function groupKey(item: { categoryId: string; category: string }) {
+  return JSON.stringify([item.categoryId, item.category]);
+}
+
+function collectMatches(row: Archive["reports"][number], filters: Filters, groups: Map<string, MatchedGroup>) {
+  if (!Array.isArray(row.matchingItems) || row.matchingItems.length !== row.matched.total) return false;
+  const items: (Item | null)[] = row.matchingItems;
+  const seen = new Set<string>();
+  let issues = 0;
+  for (const item of items) {
+    if (!item?.id || !item.categoryId || !item.category || seen.has(item.id)) return false;
+    if (filters.itemId && item.id !== filters.itemId) return false;
+    if (filters.categoryId && item.categoryId !== filters.categoryId) return false;
+    if (item.result !== "issue" && item.result !== "ok") return false;
+    seen.add(item.id);
+    const key = groupKey(item);
+    const group = groups.get(key) ?? { total: 0, issues: 0, reports: new Set<string>() };
+    group.reports.add(row.id);
+    group.total++;
+    if (item.result === "issue") {
+      issues++;
+      group.issues++;
+    }
+    groups.set(key, group);
+  }
+  return issues === row.matched.issues;
+}
+
 function matchesSubmitted(data: Archive, filters: Filters) {
   const { summary } = data;
   if (!summary) return !filters.reviewStatus;
   if (!completeCounts(summary) || !Array.isArray(summary.categories)) return false;
   const submitted = new Map<string, string>();
   const scoped = filters.itemId || filters.categoryId || filters.q;
+  const detailed =
+    (scoped && supportsStages(data.options)) || data.reports.some((row) => row.matchingItems !== undefined);
+  const groups = new Map<string, MatchedGroup>();
   let total = 0;
   let issues = 0;
   for (const row of data.reports) {
@@ -180,6 +214,7 @@ function matchesSubmitted(data: Archive, filters: Filters) {
     if (!row.id || !row.month || submitted.has(row.id) || !completeCounts(matched) || !matched.total) return false;
     if (matched.total > row.total || matched.issues > row.issues) return false;
     if (!scoped && (matched.total !== row.total || matched.issues !== row.issues)) return false;
+    if (detailed && !collectMatches(row, filters, groups)) return false;
     submitted.set(row.id, row.month);
     total += matched.total;
     issues += matched.issues;
@@ -188,13 +223,27 @@ function matchesSubmitted(data: Archive, filters: Filters) {
 
   // 同一月份可出现在多个类别下，每个原表入口都必须指回当前结果中的同一份月表。
   const linked = new Set<string>();
+  const seen = new Set<string>();
   for (const group of summary.categories) {
     if (!completeCounts(group) || !Array.isArray(group.reports) || !group.reports.length) return false;
     if (filters.categoryId && group.categoryId !== filters.categoryId) return false;
+    const key = groupKey(group);
+    if (!group.categoryId || !group.category || seen.has(key)) return false;
+    seen.add(key);
+    const expected = groups.get(key);
+    if (
+      detailed &&
+      (!expected ||
+        expected.total !== group.total ||
+        expected.issues !== group.issues ||
+        expected.reports.size !== group.reports.length)
+    )
+      return false;
     const inGroup = new Set<string>();
     const refs: ({ id: string; month: string } | null)[] = group.reports;
     for (const ref of refs) {
       if (!ref?.id || !ref.month || inGroup.has(ref.id) || submitted.get(ref.id) !== ref.month) return false;
+      if (expected && !expected.reports.has(ref.id)) return false;
       inGroup.add(ref.id);
       linked.add(ref.id);
     }
@@ -202,7 +251,7 @@ function matchesSubmitted(data: Archive, filters: Filters) {
     total -= group.total;
     issues -= group.issues;
   }
-  return linked.size === submitted.size && total === 0 && issues === 0;
+  return (!detailed || groups.size === seen.size) && linked.size === submitted.size && total === 0 && issues === 0;
 }
 
 export function matchesHistory(data: Archive | null, stationId: string, filters: Filters) {

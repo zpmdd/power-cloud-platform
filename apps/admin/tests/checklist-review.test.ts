@@ -92,6 +92,45 @@ test("历史查询只展示当前站点、复核阶段和已提交份数一致�
   assert.ok(!matchesHistory(old, "S1", query));
 });
 
+test("同名不同号的类别即使总计一致，也不能互换匹配明细的异常归属", () => {
+  const issue = report.items[0];
+  const ok = { ...issue, id: "I2", categoryId: "C2", result: "ok" };
+  const matched = { total: 2, filled: 2, ok: 1, issues: 1, unfilled: 0, completionRate: 100 };
+  const row = { ...report, matched, total: 2, filled: 2, matchingItems: [issue, ok] };
+  const options = {
+    projects: [report.project],
+    months: [report.month],
+    categories: [],
+    items: [],
+    reviewStatuses: ["pending", "returned", "confirmed"],
+  };
+  const categories = row.matchingItems.map((item) => ({
+    ...matched,
+    total: 1,
+    filled: 1,
+    issues: Number(item.result === "issue"),
+    ok: Number(item.result === "ok"),
+    category: item.category,
+    categoryId: item.categoryId,
+    reports: [{ id: row.id, month: row.month }],
+  }));
+  const summary = { ...matched, reportCount: 1, categories };
+  const data = { stationId: "S1", reports: [row], summary, options };
+  const query = { reviewStatus: "pending", q: issue.name };
+  assert.ok(matchesHistory(data, "S1", query));
+  for (const invalid of [
+    categories.map((entry) => ({ ...entry, issues: entry.ok, ok: entry.issues })),
+    categories.map((entry) => ({ ...entry, category: "当前新名称" })),
+    categories.map((entry) => ({ ...entry, categoryId: issue.categoryId })),
+  ]) {
+    assert.ok(!matchesHistory({ ...data, summary: { ...summary, categories: invalid } }, "S1", query));
+  }
+  for (const matchingItems of [undefined, [issue], [issue, issue], [ok, { ...issue, result: "ok" }]]) {
+    assert.ok(!matchesHistory({ ...data, reports: [{ ...row, matchingItems }] }, "S1", query));
+  }
+  assert.ok(!matchesHistory(data, "S1", { ...query, itemId: issue.id }));
+});
+
 const history: Timeline["history"] = [
   {
     version: 1,
