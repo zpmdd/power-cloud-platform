@@ -1,0 +1,150 @@
+"""电力云平台 · 两个细则考核。考核项和奖惩均为虚构样例，不用于结算。"""
+
+import re
+from uuid import uuid4
+
+from domain import SCOPES, STATIONS, Problem, check, note, now, verify_version
+
+NOTICE = "虚构样例，金额仅供核对，不参与结算"
+
+
+def _items(sid):
+    return [
+        {"id": sid + "-I1", "name": "数据报送", "unit": "次"},
+        {"id": sid + "-I2", "name": "调节响应", "unit": "分钟"},
+        {"id": sid + "-I3", "name": "预测复核", "unit": "项"},
+    ]
+
+
+def initialize(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS assessments_records (
+            stationId TEXT NOT NULL, id TEXT NOT NULL, month TEXT NOT NULL,
+            itemId TEXT NOT NULL, itemName TEXT NOT NULL, unit TEXT NOT NULL,
+            value INTEGER NOT NULL, kind TEXT NOT NULL, amountFen INTEGER NOT NULL,
+            status TEXT NOT NULL, version INTEGER NOT NULL, registeredAt TEXT NOT NULL,
+            PRIMARY KEY(stationId, id))""")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS assessments_history (
+            stationId TEXT NOT NULL, recordId TEXT NOT NULL, version INTEGER NOT NULL,
+            action TEXT NOT NULL, role TEXT NOT NULL, at TEXT NOT NULL, note TEXT NOT NULL,
+            PRIMARY KEY(stationId, recordId, version),
+            FOREIGN KEY(stationId, recordId) REFERENCES assessments_records(stationId, id))""")
+    db.execute("""CREATE INDEX IF NOT EXISTS assessments_month
+                  ON assessments_records(stationId, month, status)""")
+    for site in STATIONS:
+        sid = site["id"]
+        items = _items(sid)
+        for month, penalty in (("2026-10", 18025), ("2026-11", 20705), ("2026-12", 12200)):
+            for day, item, kind, value, amount, remark in (
+                ("03", items[0], "reward", 3, 125050 if sid == "S1" else 90600, "按时完成三次报送"),
+                ("05", items[1], "penalty", 8, penalty, "记录一次响应延迟"),
+                ("07", items[2], "reward", 2, 40000, "完成两项预测复核"),
+            ):
+                rid = f"{sid}-{month}-{day}"
+                inserted = _register(db, sid, rid, month, item, value, kind, amount,
+                                     "operator", f"{month}-{day}T09:00:00+08:00",
+                                     "虚构样例 · " + remark)
+                if inserted and day == "03":
+                    _confirm(db, sid, rid, 1, "reviewer", f"{month}-04T10:00:00+08:00",
+                             "虚构样例 · 已核对报送记录及登记金额")
+
+
+def _month(value):
+    check(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", value),
+          400, "考核月份应为 YYYY-MM")
+    return value
+
+
+def _list(db, sid, query):
+    check(query.keys() <= {"month", "status"} and all(len(v) == 1 for v in query.values()),
+          400, "筛选项无效或重复")
+    month = _month(query.get("month", ["2026-11"])[0])
+    sql = "SELECT * FROM assessments_records WHERE stationId=? AND month=?"
+    params = [sid, month]
+    if "status" in query:
+        status = query["status"][0]
+        check(status in ("pending", "confirmed"), 400, "处理状态无效")
+        sql += " AND status=?"
+        params.append(status)
+    rows = [dict(r) for r in db.execute(sql + " ORDER BY registeredAt DESC, rowid DESC", params)]
+    return dict(stationId=sid, month=month, notice=NOTICE, items=_items(sid), records=rows,
+                rewardFen=sum(r["amountFen"] for r in rows if r["kind"] == "reward"),
+                penaltyFen=sum(r["amountFen"] for r in rows if r["kind"] == "penalty"))
+
+
+def _record(db, sid, rid):
+    row = db.execute("SELECT * FROM assessments_records WHERE stationId=? AND id=?",
+                     (sid, rid)).fetchone()
+    check(row, 404, "考核记录不存在")
+    return dict(row)
+
+
+def _detail(db, sid, rid):
+    record = _record(db, sid, rid)
+    record["notice"] = NOTICE
+    record["history"] = [dict(r) for r in db.execute("""
+        SELECT version, action, role, at, note FROM assessments_history
+        WHERE stationId=? AND recordId=? ORDER BY version""", (sid, rid))]
+    return record
+
+
+def _register(db, sid, rid, month, item, value, kind, amount, role, at, remark):
+    result = db.execute("""
+        INSERT INTO assessments_records
+            (stationId,id,month,itemId,itemName,unit,value,kind,amountFen,status,version,registeredAt)
+        VALUES (?,?,?,?,?,?,?,?,?,'pending',1,?)
+        ON CONFLICT(stationId,id) DO NOTHING""",
+        (sid, rid, month, item["id"], item["name"], item["unit"], value, kind, amount, at))
+    if result.rowcount:
+        db.execute("INSERT INTO assessments_history VALUES (?,?,1,'register',?,?,?)",
+                   (sid, rid, role, at, remark))
+    return result.rowcount
+
+
+def _create(db, sid, role, body):
+    check(body.keys() <= {"month", "itemId", "value", "kind", "amountFen", "note"})
+    month = _month(body.get("month"))
+    item_id = body.get("itemId")
+    check(isinstance(item_id, str) and item_id.strip(), 400, "请选择考核项")
+    item = next((i for i in _items(sid) if i["id"] == item_id), None)
+    check(item, 404, "考核项不存在")
+    value, amount = body.get("value"), body.get("amountFen")
+    check(type(value) is int and 1 <= value <= 999999999, 400, "考核值应为 1 至 999999999 的整数")
+    check(type(amount) is int and 1 <= amount <= 999999999, 400, "金额应为 1 至 999999999 的整数分")
+    kind = body.get("kind")
+    check(kind in ("reward", "penalty"), 400, "请选择奖励或惩罚")
+    rid = uuid4().hex
+    inserted = _register(db, sid, rid, month, item, value, kind, amount, role, now(), note(body))
+    check(inserted, 409, "登记编号已存在，请刷新")
+    return _detail(db, sid, rid)
+
+
+def _confirm(db, sid, rid, version, role, at, remark):
+    changed = db.execute("""
+        UPDATE assessments_records SET status='confirmed', version=version+1
+        WHERE stationId=? AND id=? AND status='pending' AND version=?""", (sid, rid, version))
+    check(changed.rowcount == 1, 409, "记录已变更或已确认，请刷新")
+    db.execute("INSERT INTO assessments_history VALUES (?,?,?,'confirm',?,?,?)",
+               (sid, rid, version + 1, role, at, remark))
+
+
+def handle(db, method, sid, tail, query, role, body):
+    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    if method == "GET" and not tail:
+        return _list(db, sid, query)
+    check(not query, 400, "该操作不接受筛选项")
+    if method == "GET" and len(tail) == 1:
+        return _detail(db, sid, tail[0])
+    if method == "POST":
+        if not tail:
+            check(role == "operator", 403, "仅运行员可登记")
+            return _create(db, sid, role, body)
+        if len(tail) == 2 and tail[1] == "confirm":
+            check(role == "reviewer", 403, "仅审核员可确认处理")
+            check(body.keys() <= {"version", "note"})
+            record = _record(db, sid, tail[0])
+            verify_version(body, record["version"])
+            _confirm(db, sid, tail[0], record["version"], role, now(), note(body))
+            return _detail(db, sid, tail[0])
+    raise Problem(404, "资源不存在")
