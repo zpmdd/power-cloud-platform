@@ -1,0 +1,124 @@
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import type { Plan, Role, Task } from "@/lib/power";
+
+import type { Configuration, Standard } from "../standards/shared";
+
+type SitePlan = Configuration & { stationId: string };
+type Counts = { taskCount: number; executedCount: number };
+type OldPlan = Plan & { stationId?: string; enabled?: boolean };
+export type PlanRow = Counts & (SitePlan | (OldPlan & { stationId: string; legacy: true; archivedCount: number }));
+export type Details = SitePlan & { standards: (Standard & { stationId: string })[] };
+
+export const detailPath = (stationId: string, id: string) =>
+  stationPath(stationId, `standards/plans/${encodeURIComponent(id)}`);
+
+const scopeError = () => new ApiError("方案与当前站点不匹配，请刷新后重试。", 403);
+
+async function legacyPlans(role: Role, stationId: string, signal: AbortSignal): Promise<PlanRow[]> {
+  const plans = await jsonRequest<OldPlan[]>(role, stationPath(stationId, "plans"), signal);
+  if (!plans.length) return [];
+  const tasks = await jsonRequest<Task[]>(role, stationPath(stationId, "tasks"), signal);
+  if (
+    plans.some((plan) => plan.stationId && plan.stationId !== stationId) ||
+    tasks.some((task) => task.stationId !== stationId)
+  )
+    throw scopeError();
+
+  return plans.map(({ id, name, enabled }) => {
+    const issued = tasks.filter((task) => task.planId === id);
+    return {
+      legacy: true,
+      stationId,
+      id,
+      name,
+      enabled,
+      taskCount: issued.length,
+      executedCount: issued.filter((task) => task.history.some(({ action }) => action === "submit")).length,
+      archivedCount: issued.filter((task) => task.status === "archived").length,
+    };
+  });
+}
+
+export async function loadPlans(role: Role, stationId: string, signal: AbortSignal): Promise<PlanRow[]> {
+  type Listing = { stationId: string; items: (SitePlan & Counts)[] };
+  let result: Listing;
+  try {
+    result = await jsonRequest<Listing>(role, stationPath(stationId, "standards/plans"), signal);
+  } catch (error) {
+    // Only a missing collection indicates a legacy server. Never downgrade a failed detail or write.
+    if (error instanceof ApiError && error.status === 404) return legacyPlans(role, stationId, signal);
+    throw error;
+  }
+  if (result.stationId !== stationId || result.items.some((row) => row.stationId !== stationId)) throw scopeError();
+  return result.items;
+}
+
+export function detailProblem(plan: SitePlan, details: Details) {
+  if (
+    details.stationId !== plan.stationId ||
+    details.id !== plan.id ||
+    !Array.isArray(details.standards) ||
+    details.standards.some((standard) => standard.stationId !== plan.stationId)
+  ) {
+    return "方案或标准与当前站点不匹配，请刷新。";
+  }
+  if (details.version !== plan.version || details.enabled !== plan.enabled || details.cycle !== plan.cycle)
+    return "方案状态或版本已变化，请刷新后重新核对。";
+  if (
+    details.standards.length !== plan.bindings.length ||
+    plan.bindings.some((ref, index) => {
+      const standard = details.standards[index];
+      return ref.id !== standard.id || ref.version !== standard.version;
+    })
+  )
+    return "关联标准与方案引用的版本不一致，请刷新。";
+  if (details.standards.some((standard) => !Array.isArray(standard.items) || !standard.items.length))
+    return "关联标准暂无可执行的巡视项目，请核对标准配置。";
+  return null;
+}
+
+export function canAssign(role: Role, plan: PlanRow) {
+  if (role !== "operator") return false;
+  if ("legacy" in plan) return plan.enabled !== false;
+  return plan.enabled === true && plan.version > 0 && plan.bindings.length > 0;
+}
+
+export async function createTask(
+  role: Role,
+  stationId: string,
+  plan: PlanRow,
+  plannedDate: string,
+  signal: AbortSignal,
+) {
+  if (plan.stationId !== stationId) throw scopeError();
+  if (!canAssign(role, plan)) throw new ApiError("当前角色或方案状态不允许生成任务。", 403);
+  const body: Record<string, unknown> = { planId: plan.id };
+  if (plannedDate) {
+    if ("legacy" in plan) throw new ApiError("旧版方案不支持指定计划日期。", 400);
+    const date = new Date(plannedDate);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(plannedDate) ||
+      !Number.isFinite(date.getTime()) ||
+      date.toISOString().slice(0, 10) !== plannedDate ||
+      date.getUTCFullYear() < 1
+    ) {
+      throw new ApiError("请选择有效的计划日期。", 400);
+    }
+    body.plannedDate = plannedDate;
+  }
+  if (!("legacy" in plan)) {
+    // Older task handlers may ignore planVersion. Check the live configuration again before dispatch.
+    const latest = await jsonRequest<Details>(role, detailPath(stationId, plan.id), signal);
+    const problem = detailProblem(plan, latest);
+    if (problem) throw new ApiError(problem, 409);
+    body.planVersion = plan.version;
+  }
+  const task = await jsonRequest<Task>(role, stationPath(stationId, "tasks"), signal, {
+    method: "POST",
+    body,
+  });
+  if (!task.id || task.stationId !== stationId || task.planId !== plan.id) {
+    throw new ApiError("派单回执与当前站点或方案不符，请刷新后核对巡检任务，避免重复生成。", 409);
+  }
+  return task;
+}
