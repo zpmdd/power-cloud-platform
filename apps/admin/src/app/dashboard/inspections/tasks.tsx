@@ -41,7 +41,11 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
                 <td>
                   <div className="font-medium">{item.title}</div>
                   <div className="text-muted-foreground mt-0.5 text-xs" title={item.id}>
-                    #{item.id.slice(0, 8)} · V{item.version}
+                    #{item.id.slice(0, 8)} · 任务 V{item.version}
+                  </div>
+                  <div className="text-muted-foreground mt-0.5 text-xs">
+                    {item.plannedDate && <span>计划 {item.plannedDate} · </span>}
+                    {item.planVersion ? `方案 V${item.planVersion}` : "未记录方案版本"}
                   </div>
                   <time className="text-muted-foreground text-xs @2xl:hidden" dateTime={item.assignedAt}>
                     {timestamp(item.assignedAt).slice(0, 16)}

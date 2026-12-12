@@ -11,7 +11,7 @@ import { type Plan, statusNames } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { defaultFilters, type Filters, inspectionQuery, statuses } from "./inspection";
 
-function Choice<T extends string>({
+export function Choice<T extends string>({
   id,
   label,
   value,

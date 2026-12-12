@@ -1,4 +1,6 @@
-"""使用独立内存库和虚构任务，动作由现有巡检流程产生。"""
+"""使用独立内存库和虚构任务，动作由现有生产与巡检流程产生。"""
+import csv
+import io
 import json
 import sqlite3
 import unittest
@@ -6,7 +8,8 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import domain
-from modules import inspections
+from inspection import assignment
+from modules import inspections, production, standards
 
 
 class InspectionsTest(unittest.TestCase):
@@ -158,3 +161,140 @@ class InspectionsTest(unittest.TestCase):
         self.rejected(400, self.assign()["id"] + "/history?status=assigned")
         for path in ("missing/history", "report/detail", "unknown"):
             self.rejected(404, path)
+
+    def test_half_up_rates_and_export(self):
+        task = self.assign()
+        for _ in range(31):
+            self.assign()
+        task = self.act(self.act(task, "submit"), "return")
+        self.assertEqual(self.request()["summary"]["executionRate"], 3.13)
+        self.assertEqual(self.request()["summary"]["archiveRate"], 0)
+        self.act(self.act(task, "submit"), "archive")
+        report = self.request("report?year=2026")
+        query = "?year=2026&startMonth=11&endMonth=11&taskType=inspection"
+        group, = self.request("execution" + query)["groups"]
+        for row in (self.request()["summary"], report["summary"], report["byPlan"][0],
+                    report["byMonth"][0], group["summary"], group["byMonth"][0]):
+            self.assertEqual((row["total"], row["executedCount"], row["byStatus"]["archived"]),
+                             (32, 1, 1))
+            self.assertEqual((row["executionRate"], row["archiveRate"]), (3.13, 3.13))
+        for row in self.export(query):
+            self.assertEqual((row["执行率"], row["归档率"]), ("3.13%", "3.13%"))
+        self.assign()
+        self.assertEqual(self.request()["summary"]["archiveRate"], 3.03)
+
+    def test_each_submission_keeps_its_own_snapshot(self):
+        standards.initialize(self.db)
+        body = dict(planId="S1-P2", planVersion=1, plannedDate="2027-01-02")
+        frozen = assignment(self.db, "S1", "operator", body)
+        with patch("domain.now", return_value="2026-11-30T23:59:59+08:00"):
+            task = domain.change_task(self.db, "S1", None, "operator", body, snapshot=frozen)
+        choices, note = task["inspectionItems"]
+        versions = []
+        for attempt in (1, 2):
+            answers = [dict(itemId=choices["id"], value=choices["options"][:attempt]),
+                       dict(itemId=note["id"], value=f"虚构勾选结果 {attempt}")]
+            versions.append(answers)
+            task = domain.change_task(self.db, "S1", task["id"], "operator",
+                                      dict(action="submit", version=task["version"], note="虚构填报",
+                                           answers=answers[::-1]))
+            task = self.act(task, "return" if attempt == 1 else "archive")
+
+        history = self.request(task["id"] + "/history")
+        self.assertEqual((history["planVersion"], history["plannedDate"]), (1, "2027-01-02"))
+        self.assertEqual(history["inspectionItems"], frozen["inspectionItems"])
+        self.assertEqual(history["answers"], versions[-1])
+        self.assertEqual([e["action"] for e in history["history"]],
+                         ["assign", "submit", "return", "submit", "archive"])
+        self.assertEqual([e["answers"] for e in history["history"] if "answers" in e], versions)
+        self.assertEqual(self.request("?month=2027-01")["items"], [])
+        item, = self.request("?month=2026-11")["items"]
+        self.assertEqual(history, dict(item, history=task["history"]))
+        group, = self.request("execution?taskType=inspection&year=2026")["groups"]
+        self.assertEqual(group["byMonth"][10]["byStatus"]["archived"], 1)
+        self.assertEqual(group["summary"]["executedCount"], 1)
+
+    def export(self, query):
+        name, mime, content = self.request("execution/export" + query)
+        self.assertTrue(name.endswith(".csv"))
+        self.assertEqual(mime, "text/csv")
+        self.assertTrue(content.startswith("\ufeff"))
+        return list(csv.DictReader(io.StringIO(content[1:])))
+
+    def production_task(self, start, end, *actions):
+        body = dict(planId="S1-PP1", startDate=start, endDate=end)
+        task = production.handle(self.db, "POST", "S1", ["tasks"], {}, "operator", body)
+        for action in actions:
+            role = "operator" if action == "submit" else "reviewer"
+            body = dict(action=action, version=task["version"], note="虚构生产记录")
+            task = production.handle(self.db, "POST", "S1", ["tasks", task["id"], "actions"],
+                                     {}, role, body)
+        return task
+
+    def test_grouped_execution_and_weighted_totals(self):
+        production.initialize(self.db)
+        self.production_task("2026-11-30", "2026-12-02", "submit", "return", "submit", "archive")
+        self.production_task("2026-12-31", "2027-01-02", "submit")
+        self.production_task("2026-12-18", "2026-12-20", "submit", "return")
+        self.production_task("2027-01-01", "2027-01-02")
+        self.production_task("2026-09-01", "2026-09-30")
+        self.assign()
+        self.act(self.act(self.assign(), "submit"), "return")
+        self.act(self.assign("S2-P2"), "submit")
+        query = "?year=2026&startMonth=10&endMonth=12"
+        self.db.execute("PRAGMA query_only=ON")
+        report = self.request("execution" + query, role="manager")
+        prod, patrol = report["groups"]
+        self.assertEqual((prod["taskType"], prod["dateField"]), ("production", "startDate"))
+        self.assertEqual((patrol["taskType"], patrol["dateField"]), ("inspection", "assignedAt"))
+        self.assertEqual(prod["summary"]["byStatus"],
+                         dict(assigned=0, submitted=1, returned=1, archived=1))
+        self.assertEqual(prod["summary"]["archiveRate"], 33.33)
+        self.assertEqual(prod["summary"]["executedCount"], 3)
+        self.assertEqual(prod["summary"]["returnCount"], 2)
+        self.assertEqual([(r["month"], r["total"], r["archiveRate"]) for r in prod["byMonth"]],
+                         [("2026-10", 0, None), ("2026-11", 1, 100), ("2026-12", 2, 0)])
+        self.assertEqual(patrol["summary"]["total"], 2)
+        self.assertEqual(patrol["summary"]["inProgressCount"], 2)
+        self.assertEqual(patrol["summary"]["executionRate"], 50)
+        self.assertEqual(patrol["byMonth"][1]["returnCount"], 1)
+        for group in report["groups"]:
+            for row in [group["summary"], *group["byMonth"]]:
+                states = row["byStatus"]
+                self.assertEqual(row["total"], row["inProgressCount"] + states["submitted"] + states["archived"])
+        self.assertEqual(self.request("execution" + query + "&taskType=production")["groups"], [prod])
+        other = self.request("execution" + query, "S2", "manager")["groups"]
+        self.assertEqual([g["summary"]["total"] for g in other], [0, 1])
+        rows = self.export(query + "&snapshot=" + report["snapshot"])
+        self.assertEqual(len(rows), 8)
+        self.assertEqual([r["任务类型"] for r in rows], ["生产"] * 4 + ["巡检"] * 4)
+        self.assertEqual([r["归档率"] for r in rows],
+                         ["", "100.00%", "0.00%", "33.33%", "", "0.00%", "", "0.00%"])
+        self.assertEqual((rows[3]["月份"], rows[3]["未审核"], rows[3]["执行中（待填报及退回）"]),
+                         ("合计", "1", "1"))
+
+    def test_execution_conflict_and_access(self):
+        production.initialize(self.db)
+        query = "?year=2026"
+        report = self.request("execution" + query, role="reviewer")
+        self.assertEqual([len(group["byMonth"]) for group in report["groups"]], [12, 12])
+        self.assertTrue(all(g["summary"]["executionRate"] is None for g in report["groups"]))
+        snapshot = query + "&snapshot=" + report["snapshot"]
+        self.assign("S2-P1")
+        self.assertEqual(len(self.export(snapshot)), 26)
+        task = self.assign()
+        self.rejected(409, "execution/export" + snapshot)
+        latest = self.request("execution" + query)
+        with self.assertRaises(domain.Problem) as conflict:
+            domain.change_task(self.db, "S1", task["id"], "operator",
+                               dict(action="submit", version=0, note="虚构过期填报"))
+        self.assertEqual(conflict.exception.status, 409)
+        self.assertEqual(self.request("execution" + query), latest)
+        for path in ("execution", "execution/export"):
+            for role in ("operator", "reviewer"):
+                self.rejected(403, path, sid="S2", role=role)
+            self.rejected(403, path, method="POST", role="manager")
+            for params in ("year=20", "year=2026&year=2026", "startMonth=0", "endMonth=13",
+                           "startMonth=5&endMonth=04", "taskType=wrong", "snapshot=", "stationId=S2"):
+                self.rejected(400, path + "?" + params)
+        self.rejected(400, "execution" + snapshot)

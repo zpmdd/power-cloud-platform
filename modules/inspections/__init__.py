@@ -3,8 +3,13 @@ import json
 import re
 from collections import Counter, defaultdict
 from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
+from hashlib import sha256
 
 from domain import Problem, SCOPES, check, plans
+from modules import production
+
+from .execution import export_csv, selection
 
 
 STATUSES = ("assigned", "submitted", "returned", "archived")
@@ -66,6 +71,13 @@ def _items(db, sid, filters):
 
 def _summary(items):
     total = len(items)
+
+    def rate(count):
+        if not total:
+            return None
+        percent = Decimal(count) * 100 / total
+        return float(percent.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
     by_status = dict.fromkeys(STATUSES, 0)
     for item in items:
         by_status[item["status"]] += 1
@@ -73,13 +85,57 @@ def _summary(items):
     return dict(total=total, byStatus=by_status, executedCount=executed,
                 returnedTaskCount=sum(item["returnCount"] > 0 for item in items),
                 returnCount=sum(item["returnCount"] for item in items),
-                executionRate=round(100 * executed / total, 2) if total else None,
-                archiveRate=round(100 * by_status["archived"] / total, 2) if total else None)
+                executionRate=rate(executed), archiveRate=rate(by_status["archived"]))
+
+
+def _execution_summary(items):
+    result = _summary(items)
+    status = result["byStatus"]
+    result["inProgressCount"] = status["assigned"] + status["returned"]
+    return result
+
+
+def _execution(db, sid, role, query, export):
+    year, start, end, kind, snapshot = selection(query, export)
+    months = [f"{year}-{n:02d}" for n in range(start, end + 1)]
+    groups = []
+    for task_type in ("production", "inspection"):
+        if kind not in ("all", task_type):
+            continue
+        by_month = {month: [] for month in months}
+        if task_type == "production":
+            tasks = production.handle(db, "GET", sid, ["tasks"], {"year": [year]}, role, {})
+            date_field = "startDate"
+        else:
+            tasks = _items(db, sid, {"year": year})
+            date_field = "assignedAt"
+        for task in tasks:
+            check(task["stationId"] == sid, 403, "任务不属于当前站点")
+            month = task[date_field][:7]
+            if month in by_month:
+                counts = _metrics(task["history"]) if task_type == "production" else task
+                by_month[month].append(dict(status=task["status"], submitCount=counts["submitCount"],
+                                            returnCount=counts["returnCount"]))
+
+        # 区间比例由区间内全部任务计算，避免平均各月比例造成偏差。
+        selected = [row for rows in by_month.values() for row in rows]
+        groups.append(dict(taskType=task_type, dateField=date_field, summary=_execution_summary(selected),
+                           byMonth=[dict(month=m, **_execution_summary(rows)) for m, rows in by_month.items()]))
+
+    report = dict(stationId=sid, year=year, startMonth=start, endMonth=end, taskType=kind, groups=groups)
+    # 仅校验本次筛选的汇总结果。导出时仍须重新鉴权并读取当前业务数据。
+    report["snapshot"] = sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()
+    if export:
+        check(snapshot is None or snapshot == report["snapshot"], 409, "任务统计已更新，请重新查询后导出")
+        return export_csv(report)
+    return report
 
 
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
     check(method == "GET", 403, "巡检统计仅供查询")
+    if tail in (["execution"], ["execution", "export"]):
+        return _execution(db, sid, role, query, len(tail) == 2)
     if len(tail) == 2 and tail[1] == "history":
         check(not query, 400, "单条任务历史不接受筛选参数")
         row = db.execute("SELECT data FROM tasks WHERE station=? AND id=?",

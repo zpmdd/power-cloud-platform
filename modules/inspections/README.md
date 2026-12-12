@@ -4,7 +4,7 @@
 
 ## 查询
 
-统一前缀为 `/api/stations/{sid}/inspections`。请求携带 `X-Demo-Role`。演示角色 `operator` 和 `reviewer` 可查 S1，`manager` 可查 S1 和 S2。以下接口均为只读。
+统一前缀为 `/api/stations/{sid}/inspections`。演示模式通过 `X-Demo-Role` 选择角色，`operator` 和 `reviewer` 可查 S1，`manager` 可查 S1 和 S2。本机登录模式沿用统一身份接口，站点范围取角色与本人授权的交集。以下接口均为只读。
 
 | GET 示例 | 响应 |
 | --- | --- |
@@ -54,12 +54,35 @@
 }
 ```
 
-- `items` 保留任务当前字段，`result` 为最近一次填报结果。另附派单时间、最后动作时间、提交次数和退回次数。历史接口在这些字段上增加 `history: [{action, role, at, note}]`。按原始动作顺序展示，包括同秒操作。每次重新提交都保留先前的结果和审核意见。
+- `items` 保留任务当前字段，`result` 为最近一次填报结果。另附派单时间、最后动作时间、提交次数和退回次数。历史接口在这些字段上增加 `history: [{action, role, at, note, answers?}]`。按原始动作顺序展示，包括同秒操作。每次重新提交都保留先前的结果和审核意见。
+- 逐项任务的 `plannedDate` 为计划日期，`planVersion` 为派单时的方案版本，`version` 为任务自身版本。`inspectionItems` 保存派单时的项目、对象、标准版本、标准和方法。顶层 `answers` 是最近一次提交结果，回看某次提交时只用该条历史的 `answers`，按 `itemId` 对应项目 `id`。多选值为字符串数组，其余为字符串。旧文字任务不补写日期、版本或答案。
 - `summary.total` 为筛选后的任务数。四个 `byStatus` 数值之和等于 `total`。`byStatus.returned` 仅统计当前待补充的任务，`returnedTaskCount` 统计曾被退回的任务，`returnCount` 累加每一次退回。
-- `executedCount` 统计至少提交过一次的任务，重复提交只计一项。`executionRate` 和 `archiveRate` 分别用已执行数和已归档数除以 `total`，按 0 到 100 的百分数返回，保留至多两位小数。无任务时计数为 0，两项比例为 `null`。
+- `executedCount` 统计至少提交过一次的任务，重复提交只计一项。`executionRate` 和 `archiveRate` 分别用已执行数和已归档数除以 `total`，按 0 到 100 的百分数返回，使用十进制四舍五入到两位小数。32 项中归档 1 项时归档率为 3.13%。无任务时计数为 0，两项比例为 `null`。
 - 报表的 `byPlan` 每行含 `planId`、`planName` 和全部汇总字段，保留筛选范围内没有任务的方案。`byMonth` 每行含 `month` 和全部汇总字段，仅列有匹配任务的月份，按月份升序。两组的汇总字段都直接放在行内。
 
 失败响应为 `{"error":"说明"}`。参数无效或方案不属于所选站点返回 400。无站点权限或向本模块提交写操作返回 403。任务不存在、任务属于其他站点或路径无效返回 404。
+
+## 生产与巡检逐月统计
+
+在后台「巡检统计与追溯」的「任务执行统计」中查询。该页签独立选择任务类型和月份区间，沿用当前站点与权限。
+
+```http
+GET /api/stations/S1/inspections/execution?year=2026&startMonth=10&endMonth=12&taskType=all
+GET /api/stations/S1/inspections/execution/export?year=2026&startMonth=10&endMonth=12&taskType=all
+```
+
+四位年度 `year` 默认 2026，`startMonth` 和 `endMonth` 默认 1 和 12，含首尾且不可倒序。`taskType` 接受 `production`、`inspection` 或默认的 `all`。每个参数仅允许一个值。
+
+返回 `{stationId, year, startMonth, endMonth, taskType, snapshot, groups}`。每个分组含 `taskType, dateField, summary, byMonth`。组内合计和逐月行复用巡检汇总字段，另含 `inProgressCount`。每个月都有一行，含 `month`，空月的比例为 `null`。区间比例按总任务数加权计算。
+
+| 分组 | 日期依据 | 数据来源 |
+| --- | --- | --- |
+| `production` 生产 | `startDate` 计划开始月，调期后按最新计划开始日 | 同站 `GET /production/tasks?year=2026` |
+| `inspection` 巡检 | `assignedAt` 东八区派单月，计划日期不参与归属 | 同站巡检任务的首次派单记录 |
+
+本地演示按查询时的最新状态统计。总任务等于执行中（`assigned + returned`）、未审核（`submitted`）、已归档（`archived`）三者之和。完成数取已归档数。已执行数另计，包含被退回过且当前仍待补充的任务。跨月提交和归档仍计入原业务月份。当前数据没有生产部归属，分组仅涵盖所选站点。
+
+导出使用同一查询和计算逻辑，返回 UTF-8 带 BOM 的 CSV。每组含逐月明细和区间合计，百分数显示两位小数，分母为零时留空。后台导出会额外传入查询返回的 `snapshot`。服务重读数据后如发现结果变化，返回 409，重新查询后即可导出。直接请求导出时可省略该参数以获取最新结果。
 
 ## 验收
 
@@ -75,3 +98,5 @@ PYTHONPATH=services/api:. python3 -m unittest discover -s modules/inspections -v
 2. 向 `POST /api/stations/S1/tasks/{id}/actions` 依次发送 `submit → return → submit → return → submit → archive`。提交使用 `operator`，审核使用 `reviewer`。每步带上一步返回的版本，例如第一步发送 `{"action":"submit","version":1,"note":"虚构巡检结果"}`。
 3. 用实际派单月份查询列表与报表，核对汇总相同，方案 S1-P1 已归档 1 项、退回共 2 次。历史应有 7 条动作，包含派单和两次审核退回的说明。
 4. 以 `manager` 在 S2 查询同一任务的历史，应返回 404。以 `operator` 查询 S2 报表，应返回 403。
+5. 另建一张 11 月开始、12 月截止的虚构生产单，提交后查看同年 11 至 12 月统计。确认仅生产组 11 月计入该单，未审核增加 1，归档数不变。导出并核对两组的明细和合计。
+6. 通过新版巡检方案派发任务，逐项提交、退回、修改一项再提交、归档。在历史回溯中展开两次填报，核对各轮答案、计划日期和方案版本。

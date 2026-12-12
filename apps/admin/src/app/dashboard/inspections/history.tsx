@@ -12,15 +12,54 @@ import {
 } from "@/components/ui/sheet";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { number, roles, statusNames, type Task, timestamp } from "@/lib/power";
+import { type Answer, type InspectionItem, number, roles, statusNames, type Task, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { type Inspection, statusColor } from "./inspection";
 
 const actions = { assign: "派单", submit: "提交结果", return: "退回补充", archive: "审核归档" };
+const types = { text: "文本", number: "数字", choice: "单选", multiChoice: "多选" };
+
+function ItemHistory({ items, answers, open }: { items: InspectionItem[]; answers?: Answer[]; open: boolean }) {
+  const values = new Map(answers?.map(({ itemId, value }) => [itemId, value]));
+  return (
+    <details open={open} className="mt-2 rounded-lg border text-[0.8125rem]">
+      <summary className="cursor-pointer px-3 py-2 font-medium text-(--series-primary)">
+        {answers ? "本次填报" : "派单项目"} · {items.length} 项
+      </summary>
+      <ul className="[overflow-wrap:anywhere]">
+        {items.map((item) => {
+          const value = values.get(item.id);
+          return (
+            <li key={item.id} className="space-y-1.5 border-t p-3">
+              <p className="font-medium">
+                {item.target} · {item.name}
+              </p>
+              {answers && (
+                <p className="bg-muted/60 rounded-md px-2 py-1.5 whitespace-pre-wrap">
+                  <span className="text-muted-foreground mr-2 text-xs">{types[item.inputType]}结果</span>
+                  {Array.isArray(value) ? value.join("、") : (value ?? "未记录")}
+                </p>
+              )}
+              <div className="text-muted-foreground space-y-1 text-xs leading-relaxed">
+                <p>
+                  {item.standardName} · V{item.standardVersion}
+                </p>
+                <p>标准　{item.standard}</p>
+                <p>方法　{item.method}</p>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}
 
 function Timeline({ task }: { task: Task & Inspection }) {
+  const items = task.inspectionItems ?? [];
+  const lastSubmission = task.history.findLastIndex((entry) => entry.action === "submit");
   return (
     <div className="space-y-5">
       <div className="bg-muted/60 space-y-2 rounded-lg p-3 text-[0.8125rem]">
@@ -29,9 +68,14 @@ function Timeline({ task }: { task: Task & Inspection }) {
             <span aria-hidden className={`size-2 rounded-full ${statusColor[task.status]}`} />
             {statusNames[task.status]}
           </span>
-          <span>V{task.version}</span>
+          <span>任务 V{task.version}</span>
           <span>提交 {number(task.submitCount)} 次</span>
           <span>退回 {number(task.returnCount)} 次</span>
+        </div>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 border-t pt-2 tabular-nums">
+          <span>计划日期 {task.plannedDate ?? "未记录"}</span>
+          <span>方案版本 {task.planVersion ? `V${task.planVersion}` : "未记录"}</span>
+          <span>{items.length ? `巡检项目 ${items.length} 项` : "文字填报"}</span>
         </div>
         <div className="space-y-1 border-t pt-2">
           <h3 className="text-muted-foreground text-xs">最近一次填报结果</h3>
@@ -68,6 +112,12 @@ function Timeline({ task }: { task: Task & Inspection }) {
                 <p className="mt-1 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-(--axis-ink)">
                   {entry.note || "未填写审核意见"}
                 </p>
+                {items.length > 0 && entry.action === "assign" && (
+                  <ItemHistory items={items} open={lastSubmission === -1} />
+                )}
+                {items.length > 0 && entry.action === "submit" && (
+                  <ItemHistory items={items} answers={entry.answers ?? []} open={index === lastSubmission} />
+                )}
               </div>
             </li>
           );
@@ -87,6 +137,9 @@ function HistoryDetail({ item, refresh }: Props) {
   const path = stationPath(station.id, `inspections/${encodeURIComponent(item.id)}/history`);
   const history = useResource<Task & Inspection>(role, path);
   if (!history.data) return <Pending {...history} />;
+  if (history.data.id !== item.id || history.data.stationId !== station.id) {
+    return <Pending error="历史记录与当前站点或任务不符，请重新查询。" reload={history.reload} />;
+  }
   return (
     <>
       {item.version !== history.data.version && (

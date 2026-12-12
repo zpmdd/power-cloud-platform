@@ -6,7 +6,7 @@ import { Empty } from "../_components/state";
 import { type Report, type Summary, statusColor, statuses } from "./inspection";
 
 function percent(rate: number | null) {
-  return rate === null ? "—" : `${number(rate)}%`;
+  return rate === null ? "—" : `${rate.toFixed(2)}%`;
 }
 
 export function Overview({ summary }: { summary: Summary }) {
@@ -69,7 +69,7 @@ export function Overview({ summary }: { summary: Summary }) {
   );
 }
 
-function RateCell({ count, rate, color }: { count: number; rate: number | null; color: string }) {
+export function RateCell({ count, rate, color }: { count: number; rate: number | null; color: string }) {
   return (
     <td>
       <div className="ml-auto w-fit min-w-24 space-y-1.5">

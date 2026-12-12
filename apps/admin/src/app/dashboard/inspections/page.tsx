@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import Link from "next/link";
 
-import { ChartColumn, ClipboardList } from "lucide-react";
+import { CalendarRange, ChartColumn, ClipboardList } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -15,6 +15,7 @@ import type { Plan } from "@/lib/power";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { MonthlyExecution } from "./execution";
 import { InspectionFilters } from "./filters";
 import { defaultFilters, type Filters, type InspectionList, inspectionQuery, type Report } from "./inspection";
 import { ExecutionReport, Overview } from "./statistics";
@@ -24,11 +25,12 @@ export default function InspectionsPage() {
   const { station, role, month } = useStation();
   const [filters, setFilters] = useState(() => defaultFilters(month));
   const [view, setView] = useState("tasks");
+  const monthly = view === "execution";
   const query = inspectionQuery(filters);
-  const plans = useResource<Plan[]>(role, stationPath(station.id, "plans"));
+  const plans = useResource<Plan[]>(role, monthly ? null : stationPath(station.id, "plans"));
   // 各视图使用同一份响应中的汇总和明细，避免并发派单时混用两个时点的统计。
   const path = view === "report" ? "inspections/report" : "inspections";
-  const result = useResource<InspectionList | Report>(role, stationPath(station.id, path + query));
+  const result = useResource<InspectionList | Report>(role, monthly ? null : stationPath(station.id, path + query));
   const data = result.data;
 
   function apply(next: Filters) {
@@ -43,23 +45,35 @@ export default function InspectionsPage() {
 
   return (
     <Tabs value={view} onValueChange={setView} className="min-w-0 gap-4">
-      <PageHeading title="巡检统计与追溯" detail={`${station.name} · 只读 · 按东八区派单日期统计`} reload={refresh}>
-        <TabsList aria-label="巡检视图">
-          <TabsTrigger value="tasks" className="px-3">
-            <ClipboardList />
+      <PageHeading
+        title="巡检统计与追溯"
+        detail={`${station.name} · 只读 · ${monthly ? "生产按计划开始月，巡检按派单月" : "按东八区派单日期统计"}`}
+        reload={monthly ? undefined : refresh}
+      >
+        <TabsList aria-label="巡检视图" className="@max-md:[&_button]:text-xs @md:[&_button]:px-3">
+          <TabsTrigger value="tasks">
+            <ClipboardList className="hidden @md:block" />
             任务明细
           </TabsTrigger>
-          <TabsTrigger value="report" className="px-3">
-            <ChartColumn />
+          <TabsTrigger value="report">
+            <ChartColumn className="hidden @md:block" />
             执行报表
+          </TabsTrigger>
+          <TabsTrigger value="execution">
+            <CalendarRange className="hidden @md:block" />
+            任务执行统计
           </TabsTrigger>
         </TabsList>
       </PageHeading>
-      {plans.data ? (
-        <InspectionFilters key={query} plans={plans.data} applied={filters} apply={apply} />
-      ) : (
-        <Pending {...plans} />
-      )}
+      <TabsContent value="execution" className="min-w-0">
+        <MonthlyExecution />
+      </TabsContent>
+      {!monthly &&
+        (plans.data ? (
+          <InspectionFilters key={query} plans={plans.data} applied={filters} apply={apply} />
+        ) : (
+          <Pending {...plans} />
+        ))}
       {plans.data && !data && <Pending {...result} />}
       {plans.data && data && (
         <>
