@@ -10,7 +10,7 @@ import { Empty } from "../_components/state";
 import { Choice } from "../metering/controls";
 import { type Annual, amount, type Metric, rate, type Summary, type Unit } from "../metering/metering";
 
-export type GridReport = Annual & { stationId: string };
+export type GridReport = Annual & { stationId: string; snapshot?: string };
 
 export const statuses = { all: "全部情况", behind: "未完成", reached: "已完成", unknown: "不可比" };
 const months = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [index + 1, `${index + 1} 月`]));
@@ -25,6 +25,10 @@ export function gridPeriod(month: string, annual: boolean, filters: Filters) {
   const end = annual ? filters.end : start;
   const range = start === end ? String(start) : `${start}–${end}`;
   return {
+    year,
+    start,
+    end,
+    status: filters.status,
     label: annual ? `${year} 年 ${range} 月` : monthLabel(month),
     valid: start <= end,
     query: `year=${year}&startMonth=${start}&endMonth=${end}&status=${filters.status}`,

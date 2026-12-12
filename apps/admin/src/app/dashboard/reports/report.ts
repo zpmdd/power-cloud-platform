@@ -16,6 +16,47 @@ export type AnnualReport = { stationId: string; year: string; months: MonthRow[]
 
 export type Quantities = { planKwh: number | null; actualKwh: number | null };
 
+export function validComparison(row: Pick<Summary, "deviationKwh" | "completionRate">) {
+  return (
+    (row.deviationKwh === null || Number.isSafeInteger(row.deviationKwh)) &&
+    (row.completionRate === null || (Number.isFinite(row.completionRate) && row.completionRate >= 0))
+  );
+}
+
+export function validGeneration(row: Summary | null, days: number) {
+  return (
+    typeof row?.hasPlan === "boolean" &&
+    typeof row.hasData === "boolean" &&
+    Number.isSafeInteger(row.planKwh) &&
+    row.planKwh >= 0 &&
+    Number.isSafeInteger(row.actualKwh) &&
+    row.actualKwh >= 0 &&
+    Number.isInteger(row.dayCount) &&
+    row.dayCount <= days &&
+    (row.hasData ? row.dayCount > 0 : row.dayCount === 0) &&
+    validComparison(row)
+  );
+}
+
+export function matchesAnnual(report: AnnualReport | null, stationId: string, year: string) {
+  if (
+    report?.stationId !== stationId ||
+    report.year !== year ||
+    !Array.isArray(report.months) ||
+    report.months.length !== 12
+  ) {
+    return false;
+  }
+  let elapsed = 0;
+  for (const [index, row] of report.months.entries()) {
+    const month = `${year}-${String(index + 1).padStart(2, "0")}`;
+    const days = daysInMonth(month);
+    elapsed += days;
+    if (!validGeneration(row, days) || row.month !== month || !validGeneration(row.cumulative, elapsed)) return false;
+  }
+  return validGeneration(report.total, elapsed);
+}
+
 export function generationValues(row: Summary): Quantities {
   return { planKwh: row.hasPlan ? row.planKwh : null, actualKwh: row.hasData ? row.actualKwh : null };
 }

@@ -9,7 +9,7 @@ import { ArrowRight, Download, Gauge, Scale, Target, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
-import { stationPath } from "@/lib/api";
+import { isSnapshot, stationPath } from "@/lib/api";
 import { monthLabel } from "@/lib/power";
 
 import { FileButton, MonthSelect, PageHeading } from "../_components/controls";
@@ -25,7 +25,9 @@ import {
   gridPeriod,
   hasGridData,
   initialFilters,
+  progress,
 } from "./grid-report";
+import { validMetric } from "./owner-data";
 import { OwnerReport } from "./owner-report";
 import {
   type AnnualReport,
@@ -33,10 +35,59 @@ import {
   daysInMonth,
   figures,
   type MonthlyReport,
+  matchesAnnual,
   monthlyCsv,
   monthStatus,
   type Summary,
+  validComparison,
+  validGeneration,
 } from "./report";
+
+// 完成情况筛选可跳过月份。未筛选时须返回完整区间，筛选后也不能混入其他站月或重复行。
+function matchesGrid(report: GridReport | null, stationId: string, period: ReturnType<typeof gridPeriod>) {
+  const { year, start, end, status } = period;
+  if (
+    report?.stationId !== stationId ||
+    report.year !== year ||
+    !Array.isArray(report.months) ||
+    !report.months.every(Boolean) ||
+    (status === "all" && report.months.length !== end - start + 1)
+  ) {
+    return false;
+  }
+  function validRow(row: GridReport["total"], days: number) {
+    const supplied = row?.metrics?.export;
+    const received = row?.metrics?.import;
+    return (
+      supplied &&
+      received &&
+      row.calendarDays === days &&
+      validMetric(supplied, days) &&
+      validMetric(received, days) &&
+      validComparison(supplied)
+    );
+  }
+  let previous = start - 1;
+  let totalDays = 0;
+  for (const row of report.months) {
+    if (typeof row.month !== "string") return false;
+    const current = Number(row.month.slice(5));
+    const days = daysInMonth(row.month);
+    if (
+      !Number.isInteger(current) ||
+      current <= previous ||
+      current > end ||
+      row.month !== `${year}-${String(current).padStart(2, "0")}` ||
+      !validRow(row, days) ||
+      (status !== "all" && progress(row.metrics.export) !== status)
+    ) {
+      return false;
+    }
+    previous = current;
+    totalDays += days;
+  }
+  return validRow(report.total, totalDays);
+}
 
 function MonthSummary({ report, cumulative }: { report: MonthlyReport; cumulative?: Summary }) {
   const current = figures(report);
@@ -109,22 +160,26 @@ export default function ReportsPage() {
   const multiStation = gridYear && compare;
   const owners = view === "owners";
   const year = month.slice(0, 4);
-  const monthly = useResource<MonthlyReport>(
+  const monthly = useResource<MonthlyReport | null>(
     role,
     generation ? stationPath(station.id, `reports?month=${month}`) : null,
   );
   const annual = useResource<AnnualReport>(
     role,
     generation ? stationPath(station.id, `reports/annual?year=${year}`) : null,
+    month,
   );
   const period = gridPeriod(month, gridYear, filters);
   const grid = useResource<GridReport>(
     role,
     showGrid && !multiStation && period.valid ? stationPath(station.id, `reports/grid?${period.query}`) : null,
+    month,
   );
-  const gridMismatch = grid.data !== undefined && (grid.data.stationId !== station.id || grid.data.year !== year);
+  const gridMismatch = grid.data !== undefined && !matchesGrid(grid.data, station.id, period);
+  const snapshot = !gridMismatch && isSnapshot(grid.data?.snapshot) ? grid.data.snapshot : undefined;
   const report = monthly.data;
-  const yearReport = annual.data && comparableAnnual(annual.data);
+  const invalidYear = annual.data !== undefined && !matchesAnnual(annual.data, station.id, year);
+  const yearReport = annual.data && !invalidYear ? comparableAnnual(annual.data) : undefined;
   const row = yearReport?.months.find((item) => item.month === month);
   const sharedStatus = !report && !annual.data && monthly.error === annual.error;
 
@@ -151,15 +206,18 @@ export default function ReportsPage() {
 
   // 两次查询之间可能有日报被修订，避免把不同版本的当月值和累计值放在一起。
   const mismatch =
-    (report !== undefined && (report.stationId !== station.id || report.month !== month)) ||
-    (yearReport !== undefined && (yearReport.stationId !== station.id || yearReport.year !== year || !row)) ||
+    invalidYear ||
     (report !== undefined &&
+      (report?.stationId !== station.id || report.month !== month || !validGeneration(report, daysInMonth(month)))) ||
+    (report != null &&
       row !== undefined &&
       (report.actualKwh !== row.actualKwh ||
         report.planKwh !== row.planKwh ||
         report.dayCount !== row.dayCount ||
         report.hasPlan !== row.hasPlan ||
-        report.hasData !== row.hasData));
+        report.hasData !== row.hasData ||
+        report.deviationKwh !== row.deviationKwh ||
+        report.completionRate !== row.completionRate));
 
   return (
     <Tabs value={view} onValueChange={switchView} className="min-w-0 gap-4">
@@ -179,14 +237,14 @@ export default function ReportsPage() {
         {gridYear ? <GridYear /> : <MonthSelect />}
         {showGrid && !multiStation && (
           <FileButton
-            key={`${station.id}-${period.query}`}
-            path={stationPath(station.id, `reports/grid/export?${period.query}`)}
+            key={`${station.id}:${period.query}:${snapshot ?? ""}`}
+            path={snapshot ? stationPath(station.id, `reports/grid/export?${period.query}&snapshot=${snapshot}`) : ""}
             filename={`${station.id}-${period.filename}`}
-            disabled={!grid.data || gridMismatch || !grid.data.months.length || !hasGridData(grid.data.total)}
+            disabled={!snapshot || !grid.data?.months.length || !hasGridData(grid.data.total)}
           />
         )}
         {generation &&
-          (report && (report.hasPlan || report.hasData) && !mismatch ? (
+          (report && row && (report.hasPlan || report.hasData) && !mismatch ? (
             <Button asChild>
               <a href={monthlyCsv(report)} download={`电力云平台-${station.id}-${month}-月报-虚构.csv`}>
                 <Download />
@@ -215,13 +273,8 @@ export default function ReportsPage() {
         ) : (
           <>
             {report && <MonthSummary report={report} cumulative={row?.cumulative} />}
-            {!report && !sharedStatus && <Pending {...monthly} />}
-            <AnnualTable
-              key={year}
-              report={yearReport}
-              error={annual.error}
-              reload={sharedStatus ? refresh : annual.reload}
-            />
+            {!report && !sharedStatus && <Pending error={monthly.error} reload={refresh} />}
+            <AnnualTable key={year} report={yearReport} error={annual.error} reload={refresh} />
           </>
         )}
         <p className="text-muted-foreground text-xs leading-5">
@@ -270,9 +323,16 @@ export default function ReportsPage() {
               reset={() => setFilters({ ...filters, status: "all" })}
             />
           )}
-          {!multiStation && period.valid && !grid.data && <Pending {...grid} />}
+          {!multiStation && period.valid && grid.data === undefined && <Pending {...grid} />}
           {!multiStation && gridMismatch && (
-            <Pending error="报表与当前站点或年度不一致，请重新读取。" reload={grid.reload} />
+            <Pending error="上网报表数据不完整或与所选电站、月份、完成情况不符，请重新读取。" reload={grid.reload} />
+          )}
+          {!multiStation && grid.data && !gridMismatch && !snapshot && (
+            <p role="status" className="text-muted-foreground text-sm">
+              {grid.data.snapshot === undefined
+                ? "当前服务未提供报表快照，可查阅数据，暂不能导出 CSV。"
+                : "报表快照格式异常，暂不能导出 CSV，请刷新数据后重试。"}
+            </p>
           )}
           {!multiStation && grid.data && !gridMismatch && (
             <GridResults
