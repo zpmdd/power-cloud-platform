@@ -25,6 +25,8 @@ import {
   menuMarker,
   menuScope,
   menuSelection,
+  type PendingOrganizationTab,
+  pendingOrganizationTab,
   type Selections,
   verifyMenu,
   visibleWorkspace,
@@ -207,20 +209,32 @@ export function MenuDestination({
 }) {
   const search = useSearchParams();
   const menu = useMenuApplication();
+  const pending = useRef<PendingOrganizationTab | undefined>(undefined);
   useEffect(() => {
-    if (!menu?.status || menu.status.checking) return;
+    const last = pending.current;
+    pending.current = undefined;
+    if (!menu?.status) return;
     const url = new URL(window.location.href);
     if (url.pathname !== `/dashboard/${section}` || url.searchParams.toString() !== search.toString()) return;
     // 记录链接（包括缺项、错站）由 RecordLink 一次处理，避免两个分栏同时接管。
     if (section === "production" && (search.has("taskId") || search.has("station"))) return;
     if (!search.has("menu")) {
-      if (menu.status.layout && current) {
-        const previous = menu.selections[url.pathname];
-        const target = menuSelection(url.pathname, current, menu.available, previous);
-        if (target && previous !== target) menu.select(url.pathname, target);
+      const { key, layout, checking } = menu.status;
+      if (!layout || !current) return;
+      const recent =
+        section === "organization" && (checking || last)
+          ? pendingOrganizationTab(menuMarker(key, layout), current, menu.available, last)
+          : undefined;
+      if (checking) {
+        pending.current = recent;
+        return;
       }
+      const previous = menu.selections[url.pathname];
+      const target = menuSelection(url.pathname, current, menu.available, recent?.href ?? previous);
+      if (target && previous !== target) menu.select(url.pathname, target);
       return;
     }
+    if (menu.status.checking) return;
     const href = url.pathname + url.search;
     const entry = search.get("menu");
     url.searchParams.delete("menu");

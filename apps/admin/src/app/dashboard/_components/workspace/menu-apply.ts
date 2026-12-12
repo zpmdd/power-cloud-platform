@@ -141,6 +141,21 @@ const initialEntries: Selections = {
   "/dashboard/production": "/dashboard/production?menu=tasks",
 };
 
+export type PendingOrganizationTab = { marker: string; href: string };
+
+// 聚焦重读时只有已核对过的同一方案仍可见。暂记最近的有效分栏，回包后再按身份、站点、版本和入口复核。
+export function pendingOrganizationTab(
+  marker: string | undefined,
+  current: string,
+  available: Page[],
+  last?: PendingOrganizationTab,
+): PendingOrganizationTab | undefined {
+  if (!marker || available === pages) return;
+  const href = `/dashboard/organization?menu=${current}`;
+  if (pageFor(href, available)) return { marker, href };
+  if (last?.marker === marker && pageFor(last.href, available)) return last;
+}
+
 // 调整历史没有独立的菜单入口。优先保留最近的可见组织项，重新应用方案后也要核对它仍可见。
 export function menuSelection(path: string, current: string, available: Page[], previous?: string) {
   const target = `${path}?menu=${current}`;

@@ -2,6 +2,7 @@ import {
   menuMarker,
   menuScope,
   menuSelection,
+  pendingOrganizationTab,
   verifyMenu,
   visibleWorkspace,
   workspaceGroups,
@@ -189,6 +190,62 @@ test("组织调整历史沿用最近有效的分栏，标签、顶栏和最近�
   );
   assert.equal(menuSelection(organization, "roles", available, target), `${organization}?menu=roles`);
   assert.equal(visibleWorkspace(state, pages, {}).current?.title, "组织与授权");
+});
+
+test("重读中连选可见分栏再进调整历史，完成后保留最后一项，停用项不抢占", () => {
+  const moved = {
+    ...layout,
+    nodes: nodes.map((item) => (item.id === "roles" ? { ...item, parentId: "work", sort: 4 } : item)),
+  };
+  const available = workspaceGroups(moved).flatMap((g) => g.items);
+  const saved = menuMarker(key, moved);
+  const before = `${organization}?menu=roles`;
+  const expected = `${organization}?menu=grants`;
+  const state = { ...initialWorkspace, path: organization, tabs: [organization], recent: [organization] };
+  let last = pendingOrganizationTab(saved, "roles", available);
+  for (const current of ["departments", "grants", "users", "history"]) {
+    last = pendingOrganizationTab(saved, current, available, last);
+  }
+  assert.equal(last?.href, expected);
+  assert.equal(visibleWorkspace(state, available, { [organization]: before }).current?.group, "巡检管理");
+  const confirmed = pendingOrganizationTab(menuMarker(key, structuredClone(moved)), "history", available, last);
+  const target = menuSelection(organization, "history", available, confirmed?.href ?? before);
+  assert.equal(target, expected);
+  const result = visibleWorkspace(state, available, { [organization]: target });
+  assert.equal(result.current?.group, "组织与授权");
+  assert.deepEqual(result.tabs, [expected]);
+  assert.equal(searchGroups("", result.recent, available)[0].links[0].page.id, "organization/grants");
+  assert.equal(menuSelection(organization, "history", available, target), expected);
+});
+
+test("重读暂记不跨身份、站点或方案，失效、停用及恢复默认时不重放", () => {
+  const first = menuScope("S1", "operator", true, "a".repeat(32));
+  assert.ok(first);
+  const saved = menuMarker(first, layout);
+  const last = pendingOrganizationTab(saved, "grants", visible);
+  assert.ok(last);
+  for (const scope of [
+    key,
+    menuScope("S1", "operator", true, "b".repeat(32)),
+    menuScope("S1", "reviewer", true, "a".repeat(32)),
+    menuScope("S2", "operator", true, "a".repeat(32)),
+  ]) {
+    assert.ok(scope);
+    assert.equal(pendingOrganizationTab(menuMarker(scope, layout), "history", visible, last), undefined);
+  }
+  const hidden = visible.filter((page) => page.id !== "organization/grants");
+  assert.equal(pendingOrganizationTab(saved, "history", hidden, last), undefined);
+  assert.equal(pendingOrganizationTab(saved, "history", pages, last), undefined);
+  assert.equal(pendingOrganizationTab(undefined, "history", visible, last), undefined);
+  assert.equal(
+    pendingOrganizationTab(menuMarker(first, { ...layout, version: 3 }), "history", visible, last),
+    undefined,
+  );
+  const changed = nodes.map((item) => (item.id === "grants" ? { ...item, enabled: false } : item));
+  assert.equal(
+    pendingOrganizationTab(menuMarker(first, { ...layout, nodes: changed }), "history", visible, last),
+    undefined,
+  );
 });
 
 test("调整历史不会恢复停用项、借用生产入口或显示全部停用的组织组", () => {
