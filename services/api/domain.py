@@ -112,14 +112,43 @@ def plans(sid):
             dict(id=sid + "-P2", name="箱变外观巡检")]
 
 
-def change_task(db, sid, tid, role, body):
+def _answers(items, submitted):
+    check(isinstance(submitted, list) and len(submitted) == len(items), 400, "请逐项填写巡检结果")
+    by_id = {}
+    for answer in submitted:
+        check(isinstance(answer, dict) and answer.keys() == {"itemId", "value"}, 400, "填报格式无效")
+        key = answer["itemId"]
+        check(isinstance(key, str) and key not in by_id, 400, "项目编号无效或重复")
+        by_id[key] = answer["value"]
+    results = []
+    for item in items:
+        value = by_id.get(item["id"])
+        kind, label = item["inputType"], item["name"]
+        if kind == "multiChoice":
+            check(isinstance(value, list) and value
+                  and all(isinstance(v, str) and v in item["options"] for v in value)
+                  and len(set(value)) == len(value), 400, label + "的多选结果无效")
+        else:
+            check(isinstance(value, str) and 0 < len(value.strip()) <= 300, 400, label + "请填写 1 至 300 字")
+            value = value.strip()
+            if kind == "number":
+                check(re.fullmatch(r"-?[0-9]{1,12}(?:[.][0-9]{1,6})?", value),
+                      400, label + "请填写有效数字")
+            elif kind == "choice":
+                check(value in item["options"], 400, label + "请选择有效选项")
+        results.append(dict(itemId=item["id"], value=value))
+    return results
+
+
+def change_task(db, sid, tid, role, body, *, snapshot=None):
+    details = {}
     if tid is None:
         check(role == "operator", 403, "无派单权限")
         plan = next((p for p in plans(sid) if p["id"] == body.get("planId")), None)
         check(plan, 400, "方案无效")
         action, remark = "assign", plan["name"]
         task = dict(id=uuid4().hex, stationId=sid, planId=plan["id"],
-                    title=plan["name"], status="assigned", result="", version=0, history=[])
+                    title=plan["name"], status="assigned", result="", version=0, history=[], **(snapshot or {}))
     else:
         action = body.get("action")
         check(isinstance(action, str) and action in TRANSITIONS)
@@ -131,11 +160,17 @@ def change_task(db, sid, tid, role, body):
         verify_version(body, task["version"])
         check(task["status"] in allowed, 409, "当前状态不允许此操作")
         remark = note(body, required=action != "archive")
+        if action == "submit" and task.get("inspectionItems"):
+            answers = _answers(task["inspectionItems"], body.get("answers"))
+            task["answers"] = answers
+            details["answers"] = answers
+        else:
+            check("answers" not in body, 400, "本次操作不接受逐项填报")
         if action == "submit":
             task["result"] = remark
         task["status"] = dest
     task["version"] += 1
-    task["history"].append(dict(action=action, note=remark, role=role, at=now()))
+    task["history"].append(dict(action=action, note=remark, role=role, at=now(), **details))
     if tid is None:
         db.execute("INSERT INTO tasks VALUES(?,?,?)", (sid, task["id"], json.dumps(task)))
     else:

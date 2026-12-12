@@ -44,3 +44,9 @@ python3 services/api/server.py --port 8101 --accounts "$ACCOUNT_DB" --db local/i
 | POST | `/api/logout` | 携带同一会话，提交空 JSON 对象，注销会话。 |
 
 账号模式不接受 X-Demo-Role，演示模式不接受 Authorization。未登录或会话失效返回 401，超出角色或站点授权返回 403。仅供使用虚构数据的本机联调。业务历史中的角色字段仍是角色级记录。
+
+## 按版本派发巡检
+
+从 `GET /api/stations/S1/standards/plans/S1-P1` 读取当前方案和项目。向站点的 `POST /tasks` 发送 `planId`、本次预览的整数 `planVersion`，还可指定 `plannedDate`，缺省取东八区当天。派单和读取版本在一个写事务中执行。若方案已停用或版本变更，返回 409。原有只传 `planId` 的客户端继续使用文字填报，同样禁止用停用方案新派单。
+
+按版本生成的任务在 `inspectionItems` 保留项目编号、标准编号和版本、项目名称、对象、标准、方法、填报类型与选项。以后修订、停用方案均不改写这份快照。审核与填报针对原任务版本。每次提交除原有 `action`、`version`、`note` 外，需带 `answers` 数组，每项形如 `{"itemId":"项目编号","value":"选项或填写值"}`，所有项目各出现一次。多选值为不重复的选项数组，数字传十进制字符串，整数最多 12 位、小数最多 6 位，文本最多 300 字。退回或归档仅写审核意见。任务的 `answers` 与历次提交的 `history[].answers` 分别记录最新结果和当次结果。任务操作请求最大 1 MiB，其余接口最大 64 KiB。

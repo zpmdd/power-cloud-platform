@@ -14,6 +14,7 @@ from identity import Identity
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from modules import REGISTRY
+from inspection import assignment
 
 ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
            for port in (3100, 5173, 5180)}
@@ -67,8 +68,10 @@ def route(db, method, url, role, body, allowed_stations=None):
     if method == "PUT" and resource == "energy" and len(tail) == 1:
         return revise(db, sid, tail[0], role, body)
     if method == "POST" and resource == "tasks":
-        if not tail or (len(tail) == 2 and tail[1] == "actions"):
-            return change_task(db, sid, tail[0] if tail else None, role, body)
+        if not tail:
+            return change_task(db, sid, None, role, body, snapshot=assignment(db, sid, role, body))
+        if len(tail) == 2 and tail[1] == "actions":
+            return change_task(db, sid, tail[0], role, body)
     raise Problem(404, "资源不存在")
 
 
@@ -116,13 +119,15 @@ class Handler(BaseHTTPRequestHandler):
             check(not origin or origin in self.origins, 403, "仅允许本机页面")
             if self.command == "OPTIONS":
                 return self.reply(204, None)
+            url = urlsplit(self.path)
             body = {}
             if self.command != "GET":
                 size = int(self.headers.get("Content-Length", "0"))
-                check(0 < size <= 65536)
+                segments = url.path.rstrip("/").split("/")
+                form = (len(segments) == 7 and segments[4] == "tasks" and segments[6] == "actions")
+                check(0 < size <= (1048576 if form else 65536), 400, "请求长度无效或超出限制")
                 body = json.loads(self.rfile.read(size))
                 check(isinstance(body, dict))
-            url = urlsplit(self.path)
             stations = None
             if self.identity:
                 check("X-Demo-Role" not in self.headers, 403, "账号模式不接受演示角色")
