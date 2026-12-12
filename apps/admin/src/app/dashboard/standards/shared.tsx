@@ -75,9 +75,10 @@ export function Picker({
 }: {
   label: string;
   value: string;
-  options: Record<string, string>;
+  options: Record<string, string | { label: string; textValue: string }>;
   change: (value: string) => void;
 }) {
+  const selected = options[value];
   return (
     <Select
       value={value}
@@ -85,15 +86,33 @@ export function Picker({
         if (Object.hasOwn(options, next)) change(next);
       }}
     >
-      <SelectTrigger aria-label={label} className="w-full min-w-0">
+      <SelectTrigger
+        aria-label={label}
+        title={typeof selected === "object" ? selected.label : undefined}
+        className="w-full min-w-0"
+      >
         <SelectValue placeholder={label} />
       </SelectTrigger>
       <SelectContent position="popper" className="max-w-[min(26rem,90vw)]">
-        {Object.entries(options).map(([key, name]) => (
-          <SelectItem key={key} value={key}>
-            {name}
-          </SelectItem>
-        ))}
+        {Object.entries(options).map(([key, option]) => {
+          if (typeof option === "string")
+            return (
+              <SelectItem key={key} value={key}>
+                {option}
+              </SelectItem>
+            );
+          return (
+            <SelectItem
+              key={key}
+              value={key}
+              title={option.label}
+              textValue={option.textValue}
+              className="[overflow-wrap:anywhere] whitespace-pre-wrap"
+            >
+              {option.label}
+            </SelectItem>
+          );
+        })}
       </SelectContent>
     </Select>
   );

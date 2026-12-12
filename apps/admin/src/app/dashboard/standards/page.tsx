@@ -19,21 +19,42 @@ import { Preview, type PreviewTarget } from "./preview";
 import { type Catalog, Items, Picker, type Standard } from "./shared";
 import { type StandardEdit, StandardEditor } from "./standard-editor";
 
+type PlanChoice = { id: string; label: string; textValue: string };
+const allPlans = { id: "all", label: "全部巡检方案", textValue: "全部巡检方案" };
+
+function planChoices(plans: Catalog["plans"] | undefined, selected: PlanChoice) {
+  const options: Record<string, PlanChoice> = { all: allPlans };
+  // 查询期间保留筛选框中的选项，目录返回后以本站最新状态为准。
+  if (!plans) return { ...options, [selected.id]: selected };
+  const counts = new Map<string, number>();
+  for (const { id, name, enabled } of plans) {
+    const label = `「${name}」${enabled === false ? "（已停用）" : ""}`;
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+    options[id] = { id, label, textValue: name };
+  }
+  for (const { id } of plans) {
+    const option = options[id];
+    if ((counts.get(option.label) ?? 0) > 1) option.label += ` · ${id}`;
+  }
+  return options;
+}
+
 function Library() {
   const { station, role } = useStation();
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [device, setDevice] = useState("all");
-  const [plan, setPlan] = useState("all");
+  const [plan, setPlan] = useState(allPlans);
   const [selected, setSelected] = useState("");
   const [editing, setEditing] = useState<StandardEdit>();
   const [preview, setPreview] = useState<PreviewTarget>();
   const filters = new URLSearchParams();
   if (search) filters.set("q", search);
   if (device !== "all") filters.set("deviceType", device);
-  if (plan !== "all") filters.set("planId", plan);
+  if (plan.id !== "all") filters.set("planId", plan.id);
   const catalog = useResource<Catalog>(role, stationPath(station.id, `standards?${filters}`));
   const data = catalog.data;
+  const options = planChoices(data?.plans, plan);
   const summary = data?.items.find((row) => row.id === selected) ?? data?.items[0];
   const detail = useResource<Standard>(
     role,
@@ -47,7 +68,7 @@ function Library() {
     setQ("");
     setSearch("");
     setDevice("all");
-    setPlan("all");
+    setPlan(allPlans);
   }
   function reload() {
     setEditing(undefined);
@@ -84,13 +105,8 @@ function Library() {
             }}
           />
         </div>
-        <div className="w-44">
-          <Picker
-            label="筛选关联方案"
-            value={plan}
-            change={setPlan}
-            options={{ all: "全部巡检方案", ...Object.fromEntries(data?.plans.map((row) => [row.id, row.name]) ?? []) }}
-          />
+        <div className="w-60 max-w-full">
+          <Picker label="筛选关联方案" value={plan.id} change={(id) => setPlan(options[id])} options={options} />
         </div>
         <Button variant="outline" type="submit">
           <Search />
