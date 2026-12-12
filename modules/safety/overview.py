@@ -2,10 +2,12 @@
 import json
 from datetime import datetime, timedelta, timezone
 
+from domain import Problem, check, valid_task_history
 from modules import tickets as ticket_archive
 
 
 LOCAL = timezone(timedelta(hours=8))
+UNKNOWN_DISPATCH = "巡检工单流转资料不完整，无法确认派发日期，请核实后重试"
 
 
 def _business_day(value):
@@ -19,6 +21,17 @@ def _business_day(value):
         return stamp.date().isoformat()
     except (ValueError, OverflowError):
         return ""
+
+
+def _dispatch_day(task):
+    # 仅凭首条派发确定所属期间，不能用计划日或残留的提交、归档时间替代。
+    history = task.get("history")
+    first = history[0] if isinstance(history, list) and history else None
+    if isinstance(first, dict) and first.get("action") == "assign" and first.get("role") == "operator":
+        day = _business_day(first.get("at"))
+        if day:
+            return day
+    raise Problem(409, UNKNOWN_DISPATCH)
 
 
 def overview(db, sid, start, end, *, include_project=False, include_ticket_details=False):
@@ -51,13 +64,18 @@ def overview(db, sid, start, end, *, include_project=False, include_ticket_detai
     if "tasks" in tables:
         rows = db.execute("SELECT id, data FROM tasks WHERE station=? ORDER BY id", (sid,))
         for ident, data in rows:
-            task = json.loads(data)
-            assigned = next((h.get("at") for h in task.get("history", [])
-                             if h.get("action") == "assign"), None)
-            day = _business_day(assigned)
-            if task.get("stationId", sid) == sid and start <= day <= end:
-                inspections.append(dict(id=ident, title=task["title"], date=day,
-                                        status=task["status"]))
+            try:
+                task = json.loads(data)
+            except (ValueError, TypeError, RecursionError):
+                raise Problem(409, UNKNOWN_DISPATCH) from None
+            check(isinstance(task, dict), 409, UNKNOWN_DISPATCH)
+            if task.get("stationId", sid) != sid:
+                continue
+            day = _dispatch_day(task)
+            if start <= day <= end:
+                check(valid_task_history(task), 409,
+                      "巡检工单流转资料不完整或与当前版本不符，无法统计本期巡检派发，请核实后重试")
+                inspections.append(dict(id=ident, title=task["title"], date=day, status=task["status"]))
         inspections.sort(key=lambda item: item["date"], reverse=True)
     return {"stationId": sid, "from": start, "to": end, "events": events,
             "tickets": tickets, "inspections": inspections}

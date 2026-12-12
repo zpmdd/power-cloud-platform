@@ -1,6 +1,7 @@
 """用独立内存库和虚构业务记录核对周月报、下钻及 CSV。"""
 import csv
 import io
+import json
 import sqlite3
 import unittest
 from collections import Counter
@@ -273,6 +274,89 @@ class ReportTest(unittest.TestCase):
         dispatch = self.get("overview?from=2026-11-30&to=2026-11-30")["inspections"]
         self.assertEqual([row["id"] for row in dispatch], [task["id"]])
         self.assertEqual(self.get("overview?from=2026-12-07&to=2026-12-07")["inspections"], [])
+
+    def archived_patrol(self):
+        # 最初的文字巡检单没有计划日期、方案版本、逐项答案或图片。
+        with patch.object(domain, "now", return_value="2026-11-30T15:59:59Z"):
+            task = domain.change_task(self.db, "S1", None, "operator", dict(planId="S1-P1"))
+        with patch.object(domain, "now", return_value="2026-12-07T10:00:00+08:00"):
+            for role, action in (("operator", "submit"), ("reviewer", "archive")):
+                task = domain.change_task(self.db, "S1", task["id"], role,
+                                          dict(action=action, version=task["version"], note="虚构核对"))
+        return task
+
+    def assert_patrol_conflict(self, *paths):
+        before = self.db.total_changes
+        for path in paths:
+            with self.subTest(path=path):
+                with self.assertRaises(domain.Problem) as error:
+                    self.get(path)
+                self.assertEqual(error.exception.status, 409)
+                self.assertIn("巡检", str(error.exception))
+                self.assertIn("流转", str(error.exception))
+        self.assertEqual(self.db.total_changes, before)
+
+    def test_undated_patrol_blocks_station_overview_but_not_independent_reports(self):
+        self.sources()
+        task = self.archived_patrol()
+        with patch.object(domain, "now", return_value="2026-11-30T09:00:00+08:00"):
+            domain.change_task(self.db, "S1", None, "operator", dict(planId="S1-P2"))
+        overview = "overview?from=2026-11-30&to=2026-12-06"
+        self.assertEqual(len(self.get(overview)["inspections"]), 2)
+        self.assertEqual(self.exported("week=2026-W49")[0]["巡检派发"], 2)
+        project = "project=示例一部（虚构）"
+        independent = ("stats?month=2026-11", "stats?week=2026-W49&" + project,
+                       "stats/details?month=2026-11&metric=hazardCount&" + project,
+                       "export?month=2026-11&includeTicketDetails=1&" + project,
+                       "export?week=2026-W49&" + project)
+        baseline = [self.get(path) for path in independent]
+        self.assertEqual(len(self.exported("month=2026-11&" + project)[0]), 7)
+        other = self.get("export?month=2026-11", "S2", "manager")
+        first, sent, archived = task.pop("history")
+        for changes in ({}, dict(history=None), dict(history=[]), dict(history={}), dict(history=[None]),
+                        dict(history=[sent, archived]), dict(history=[sent, first, archived]),
+                        dict(history=[dict(first, role="reviewer"), sent, archived]),
+                        dict(history=[dict(first, at=None), sent, archived]),
+                        dict(history=[dict(first, at="日期不明"), sent, archived])):
+            with self.subTest(changes=changes):
+                original = json.dumps(dict(task, **changes))
+                self.db.execute("UPDATE tasks SET data=? WHERE id=?", (original, task["id"]))
+                self.assert_patrol_conflict(overview, overview + "&includeTicketDetails=1",
+                                            "export?week=2026-W49", "export?month=2026-11&includeTicketDetails=1",
+                                            "overview?from=2026-12-07&to=2026-12-07", "export?month=2025-01")
+                self.assertEqual([self.get(path) for path in independent], baseline)
+                self.assertEqual(self.get(overview, "S2", "manager")["inspections"], [])
+                self.assertEqual(self.get("export?month=2026-11", "S2", "manager"), other)
+                self.assertEqual(self.db.execute("SELECT data FROM tasks WHERE id=?",
+                                                 (task["id"],)).fetchone()[0], original)
+
+        for unreadable in (None, "null", "[", "[]"):
+            with self.subTest(data=unreadable):
+                self.db.execute("UPDATE tasks SET data=? WHERE id=?", (unreadable, task["id"]))
+                self.assert_patrol_conflict(overview, "export?month=2026-11")
+                self.assertEqual([self.get(path) for path in independent], baseline)
+
+    def test_broken_patrol_flow_only_blocks_its_known_dispatch_period(self):
+        self.sources()
+        task = self.archived_patrol()
+        with patch.object(domain, "now", return_value="2026-11-30T16:00:00Z"):
+            next_month = domain.change_task(self.db, "S1", None, "operator", dict(planId="S1-P1"))
+        first, sent, archived = task["history"]
+        self.assertEqual(self.exported("week=2026-W49")[0]["巡检派发"], 2)
+        self.assertEqual(self.exported("month=2026-11")[0]["巡检派发"], 1)
+        december = self.get("export?month=2026-12")
+        for changes in (dict(history=[first, archived]), dict(history=[first, None, archived]),
+                        dict(history=[first, sent, dict(archived, action="return")]),
+                        dict(version=4), dict(status="submitted")):
+            with self.subTest(changes=changes):
+                self.db.execute("UPDATE tasks SET data=? WHERE id=?", (json.dumps(dict(task, **changes)), task["id"]))
+                self.assert_patrol_conflict("overview?from=2026-11-30&to=2026-11-30",
+                                            "export?month=2026-11", "export?week=2026-W49&includeTicketDetails=1")
+                result = self.get("overview?from=2026-12-01&to=2026-12-31&includeTicketDetails=1")
+                self.assertEqual(result["inspections"], [dict(id=next_month["id"], title=next_month["title"],
+                                                              date="2026-12-01", status="assigned")])
+                self.assertEqual(self.get("export?month=2026-12"), december)
+                self.assertEqual(self.exported("week=2026-W50")[0]["巡检派发"], 0)
 
     def test_project_absence_and_csv_text_handling(self):
         body = dict(location="示例区（虚构）", description='=标识,"示例"\n（虚构）',
