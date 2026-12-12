@@ -12,12 +12,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { useOperation } from "@/hooks/use-resource";
-import { jsonRequest, stationPath } from "@/lib/api";
 
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice } from "../_components/scope";
 import { Failure } from "../_components/state";
-import type { Directory, EditorProps, ProfileRole } from "./organization";
+import type { EditorProps, ProfileRole } from "./organization";
+import { useDirectoryWrite } from "./use-directory-write";
 
 export function RoleEditor({
   data,
@@ -26,29 +26,31 @@ export function RoleEditor({
   save,
   close,
 }: EditorProps & { item: ProfileRole; close: () => void }) {
-  const { role, station } = useStation();
-  const { busy, failure, execute } = useOperation();
+  const { busy, failure, write, locked, unverified } = useDirectoryWrite(data);
   const [name, setName] = useState(item.name);
   const [code, setCode] = useState(item.code);
   const [assignable, setAssignable] = useState(item.assignable);
   const count = data.users.filter((u) => u.roleIds.includes(item.id)).length;
-  const locked = role !== "operator" || busy || Boolean(failure?.conflict);
   const dirty = name.trim() !== item.name || code.toUpperCase() !== item.code || assignable !== item.assignable;
+  useScopeChangeNotice(dirty || busy ? "请先完成角色修改或取消编辑。" : undefined, { navigation: true });
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    dirty,
+    unverified
+      ? `操作可能已保存。将清除输入并重读目录，请核对调整历史中的 V${unverified}。`
+      : "将放弃当前角色未保存的修改。",
+  );
+  const dismiss = () => !busy && confirmDiscard(unverified ? refresh : close);
   const validCode = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(code);
   const canSave = Boolean(name.trim()) && validCode && dirty && !locked;
   function submit() {
     if (!canSave) return;
-    void execute(
-      (signal) =>
-        jsonRequest<Directory>(
-          role,
-          stationPath(station.id, `organization/roles/${encodeURIComponent(item.id)}`),
-          signal,
-          {
-            method: "PUT",
-            body: { version: data.version, name: name.trim(), code, assignable },
-          },
-        ),
+    write(
+      `roles/${encodeURIComponent(item.id)}`,
+      { name: name.trim(), code, assignable },
+      ({ roles }) => {
+        const row = roles.find((entry) => entry.id === item.id);
+        return row?.name === name.trim() && row.code === code.toUpperCase() && row.assignable === assignable;
+      },
       (next) => {
         save(next);
         close();
@@ -60,7 +62,7 @@ export function RoleEditor({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open) dismiss();
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
@@ -111,15 +113,16 @@ export function RoleEditor({
         <p className="bg-muted/50 rounded-lg p-3 text-xs leading-5">
           当前已分配给 {count} 人。停用只阻止新分配，如需撤销请修改对应的用户档案。
         </p>
-        <Failure failure={failure} onRefresh={refresh} />
+        <Failure failure={failure} onRefresh={() => !busy && confirmDiscard(refresh)} />
         <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={close}>
+          <Button variant="outline" disabled={busy} onClick={dismiss}>
             取消
           </Button>
           <Button disabled={!canSave} onClick={submit}>
             {busy ? "正在保存…" : "保存角色"}
           </Button>
         </DialogFooter>
+        {discardDialog}
       </DialogContent>
     </Dialog>
   );

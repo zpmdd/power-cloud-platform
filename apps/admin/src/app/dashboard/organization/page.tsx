@@ -8,10 +8,11 @@ import { localIdentity, stationPath } from "@/lib/api";
 import { roles } from "@/lib/power";
 
 import { PageHeading } from "../_components/controls";
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Departments, Menus, Roles } from "./catalog";
-import { Grants } from "./grants";
+import { type DraftState, Grants } from "./grants";
 import { History } from "./history";
 import { actionNames, type Directory } from "./organization";
 import { StationTrial } from "./station-trial";
@@ -71,16 +72,29 @@ export default function Page() {
   const [department, setDepartment] = useState("");
   const [menuRole, setMenuRole] = useState("all");
   const { data, reload, replace } = resource;
-  const [drafting, setDrafting] = useState(false);
+  const [draftState, setDraftState] = useState<DraftState>("clean");
+  const drafting = draftState !== "clean";
+  const saving = draftState === "saving";
+  const notice = saving ? "正在保存本站草案，请稍候。" : "请回到电站授权，保存或撤销本站草案后再离开。";
+  useScopeChangeNotice(drafting ? notice : undefined, { navigation: true });
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    drafting,
+    draftState === "unverified"
+      ? "草案保存结果未确认。继续将清除输入并重读本站目录，请核对调整历史，勿重复提交。"
+      : "重新加载将放弃本站授权草案未保存的修改，包括个人提议。",
+  );
   function refresh() {
-    setDrafting(false);
-    reload();
+    if (saving) return;
+    confirmDiscard(() => {
+      setDraftState("clean");
+      reload();
+    });
   }
   return (
     <div className="space-y-5">
       <PageHeading
         title="组织与授权"
-        reload={refresh}
+        reload={saving ? undefined : refresh}
         detail={
           <>
             {station.name} · 当前角色为{roles[role].name}
@@ -90,6 +104,7 @@ export default function Page() {
       >
         {data && <span className="text-muted-foreground text-xs tabular-nums">本站版本 V{data.version}</span>}
       </PageHeading>
+      {discardDialog}
       {!data && <Pending {...resource} />}
       {data && !data.departments.length && <Empty>本站暂无组织档案</Empty>}
       {data && data.departments.length > 0 && (
@@ -140,7 +155,7 @@ export default function Page() {
                 <TabsTrigger value="trial">按部门试选电站</TabsTrigger>
               </TabsList>
               <TabsContent value="draft" forceMount className="min-w-0 data-[state=inactive]:hidden">
-                <Grants data={data} save={replace} refresh={refresh} onEdit={setDrafting} />
+                <Grants data={data} save={replace} refresh={refresh} onEdit={setDraftState} />
               </TabsContent>
               <TabsContent value="trial" className="min-w-0">
                 {tab === "grants" && (

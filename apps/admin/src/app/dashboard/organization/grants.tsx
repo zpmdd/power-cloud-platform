@@ -1,14 +1,13 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 import { ArrowRight, Save } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useOperation } from "@/hooks/use-resource";
-import { jsonRequest, stationPath } from "@/lib/api";
 import { timestamp } from "@/lib/power";
 
+import { useDiscardChanges } from "../_components/discard-changes";
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import {
@@ -25,6 +24,7 @@ import {
   scopes,
   toggle,
 } from "./organization";
+import { useDirectoryWrite } from "./use-directory-write";
 import { PreviewStatus, usePreview } from "./use-preview";
 
 function identical(a: Plan, b: Plan) {
@@ -37,32 +37,48 @@ const hints = {
   userIds: "个人直授规则待确认。此处仅记录提议，不计入预览权限。",
 };
 
-export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: (editing: boolean) => void }) {
+export type DraftState = "clean" | "editing" | "saving" | "unverified";
+
+export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: (state: DraftState) => void }) {
   const { station, role } = useStation();
-  const { busy, execute, failure } = useOperation();
+  const { busy, write, failure, locked, unverified } = useDirectoryWrite(data);
   const [kind, setKind] = useState<keyof Plan>("departmentIds");
   const [changeset, setChangeset] = useState<Plan | undefined>(undefined);
   const stored = data.draft ?? data.baseline;
   const plan = changeset ?? stored;
   const editable = role === "operator";
-  const locked = !editable || busy || Boolean(failure?.conflict);
-  const path = stationPath(station.id, "organization");
   const body = { ...plan, version: data.version };
-  const trial = usePreview<Preview>("organization/preview", changeset ? body : null);
-  const result = changeset ? trial.data : data.preview;
+  const trial = usePreview<Preview & { stationId: string; applied: boolean }>(
+    "organization/preview",
+    changeset ? body : null,
+  );
+  const invalid =
+    trial.data &&
+    (trial.data.version !== data.version || trial.data.stationId !== station.id || trial.data.applied !== false);
+  const proposed = invalid ? undefined : trial.data;
+  const result = changeset ? proposed : data.preview;
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    !!changeset,
+    "将放弃本站草案尚未保存的部门、角色和个人提议。",
+  );
+  useLayoutEffect(() => {
+    if (busy) onEdit("saving");
+    else if (unverified) onEdit("unverified");
+    else onEdit(changeset ? "editing" : "clean");
+  }, [busy, changeset, onEdit, unverified]);
   function edit(next: Plan) {
     const changed = !identical(stored, next);
     setChangeset(changed ? next : undefined);
-    onEdit(changed);
   }
   function persist() {
     if (!result || !changeset || locked) return;
-    void execute(
-      (signal) => jsonRequest<Directory>(role, `${path}/draft`, signal, { method: "PUT", body }),
+    write(
+      "draft",
+      plan,
+      ({ draft }) => !!draft && identical(plan, draft),
       (next) => {
         save(next);
         setChangeset(undefined);
-        onEdit(false);
         toast.success("本站授权草案已保存", { description: "仅更新虚构方案，实际访问权限保持不变。" });
       },
     );
@@ -116,11 +132,15 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
             <Button
               variant="ghost"
               disabled={locked || identical(plan, data.baseline)}
-              onClick={() => edit(data.baseline)}
+              onClick={() => confirmDiscard(() => edit(data.baseline))}
             >
               恢复基准
             </Button>
-            <Button variant="outline" disabled={locked || !changeset} onClick={() => edit(stored)}>
+            <Button
+              variant="outline"
+              disabled={locked || !changeset}
+              onClick={() => confirmDiscard(() => edit(stored))}
+            >
               撤销修改
             </Button>
             <Button disabled={locked || !changeset || !result} onClick={persist}>
@@ -131,6 +151,13 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
         )}
       </div>
       <Failure failure={failure} onRefresh={refresh} />
+      {invalid && (
+        <Failure
+          failure={{ message: "试算结果与当前站点或版本不一致，请重新加载。", conflict: true }}
+          onRefresh={refresh}
+        />
+      )}
+      {discardDialog}
       <div className="grid items-start gap-4 @4xl:grid-cols-[17rem_minmax(0,1fr)]">
         <section className="panel">
           <div className="space-y-3 border-b p-4">
