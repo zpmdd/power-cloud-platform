@@ -26,6 +26,7 @@ import {
 } from "./production";
 import { TaskDialog } from "./task-dialog";
 import { RescheduleDialog, ReviewDialog } from "./task-operations";
+import { allDates, overlapsPeriod, periodError, TaskPeriodFilter } from "./task-period-filter";
 
 const titles = { execute: "待执行任务", review: "待审核的执行结果", history: "生产任务维护" };
 const tones = {
@@ -68,6 +69,7 @@ export function TaskList({
   const { role, station, month } = useStation();
   const [filters, setFilters] = useState(clear);
   const [number, setNumber] = useState("");
+  const [period, setPeriod] = useState(allDates);
   const [selected, setSelected] = useState(() =>
     fromRecord && mode === "history"
       ? rows.find((task) => task.stationId === station.id && task.id === locatedId)
@@ -77,6 +79,8 @@ export function TaskList({
   const [selection, setChecked] = useState<ProductionTask[]>([]);
   const [decision, setDecision] = useState<Review["action"]>();
   const maintenance = mode === "history";
+  const byPeriod = maintenance && !locatedId && (period.from !== "" || period.to !== "");
+  const dateError = byPeriod ? periodError(period) : "";
   const enhanced = versionedPlans(data.plans);
   const batch = enhanced && mode === "review" && role === "reviewer";
   const canAdjust = enhanced && !fromRecord && mode !== "review" && role === "operator";
@@ -85,11 +89,15 @@ export function TaskList({
     data.tasks.some((task) => !!task.project),
   );
   const remote = useResource<ProductionTask[]>(role, maintenance && query ? `${taskPath(station.id)}?${query}` : null);
-  const years = [month.slice(0, 4), ...data.tasks.map((task) => task.startDate.slice(0, 4))];
+  const years = [
+    month.slice(0, 4),
+    ...data.tasks.flatMap((task) => (task.startDate ? [task.startDate.slice(0, 4)] : [])),
+  ];
   const plans = Object.fromEntries([
     ...data.tasks.map((task) => [task.planId, task.planName]),
     ...data.plans.map((plan) => [plan.id, plan.name]),
   ]);
+  const startPrefix = filters.month ? `${filters.year}-${filters.month}` : filters.year;
   const matching =
     maintenance && query
       ? remote.data
@@ -98,15 +106,16 @@ export function TaskList({
             (!filters.category || task.category === filters.category) &&
             (!filters.planId || task.planId === filters.planId) &&
             (!filters.status || task.status === filters.status) &&
-            task.startDate.startsWith(filters.year + (filters.month ? `-${filters.month}` : "")) &&
+            (!startPrefix || task.startDate.startsWith(startPrefix)) &&
             (task.title.includes(filters.q.trim()) || task.planName.includes(filters.q.trim())),
         );
 
   const needle = number.trim().replace(/^#/, "").toLowerCase();
-  const filtering = query || filters.project || needle;
+  const filtering = query || filters.project || needle || byPeriod;
   const shown = matching?.filter((task) => {
     if (task.stationId !== station.id || (filters.project && projectName(task) !== filters.project)) return false;
     if (locatedId) return task.id === locatedId;
+    if (dateError || (byPeriod && !overlapsPeriod(task, period))) return false;
     return task.id.toLowerCase().includes(needle) || task.approvalRequestId?.toLowerCase().includes(needle);
   });
   const canAct = (mode === "execute" && role === "operator") || (mode === "review" && role === "reviewer");
@@ -131,7 +140,7 @@ export function TaskList({
             {mode === "execute" && canAct && " · 运行员可填报或补充"}
             {mode === "review" && canAct && " · 审核员可退回或归档"}
             {!canAct && !canAdjust && " · 本页只读"}
-            {!locatedId && " · 按计划开始日期筛选"}
+            {!locatedId && " · 年度和月份按计划开始日筛选"}
           </span>
           {!fromRecord && <ListExport title={titles[mode]} rows={shown ?? []} />}
         </div>
@@ -197,6 +206,7 @@ export function TaskList({
               onClick={() => {
                 change(clear);
                 setNumber("");
+                setPeriod(allDates);
               }}
             >
               <RotateCcw />
@@ -204,6 +214,7 @@ export function TaskList({
             </Button>
           )}
         </div>
+        {maintenance && !locatedId && <TaskPeriodFilter value={period} change={setPeriod} error={dateError} />}
         {batch && shown && shown.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-muted-foreground mr-auto text-xs" role="status">
@@ -220,7 +231,7 @@ export function TaskList({
         )}
       </div>
       {!shown && <Pending {...remote} />}
-      {shown && !shown.length && (
+      {shown && !shown.length && !dateError && (
         <Empty>
           {locatedId && "本页未找到该工单，请刷新后在维护查询中按编号核对。"}
           {!locatedId && (filtering ? "没有符合筛选条件的生产任务" : `暂无${maintenance ? "生产任务" : titles[mode]}`)}
