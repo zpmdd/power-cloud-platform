@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from domain import Problem, SCOPES, STATIONS, check, devices, now, verify_version
 from modules.sites import station_attributes
 
-from . import catalog, model_settings, register
+from . import catalog, model_groups, model_settings, register
 
 
 # 虚构区域按父节点在前排列。所有点都相对同一张站内示意图。
@@ -54,6 +54,7 @@ def initialize(db):
             FOREIGN KEY(station, device) REFERENCES assets_positions(station, device))
     """)
     catalog.initialize(db)
+    model_groups.initialize(db)
     register.initialize(db)
     model_settings.initialize(db)
     for station in STATIONS:
@@ -135,7 +136,7 @@ def _matches(item, keyword, fields):
     return any(keyword in item[field].casefold() for field in fields)
 
 
-def _filter(sid, items, areas, query, components=False):
+def _filter(db, sid, items, areas, query, components=False):
     allowed = {"areaId", "deviceId", "q"} if components else _FILTERS
     check(query.keys() <= allowed, 400, "筛选字段无效")
     filters = {}
@@ -146,7 +147,7 @@ def _filter(sid, items, areas, query, components=False):
     check(not aid or aid in areas, 404, "区域不存在")
     class_id = filters.pop("modelClassId", None)
     if class_id:
-        classes = catalog.model_classes(sid)
+        classes = catalog.model_classes(db, sid)
         check(class_id in classes, 404, "模型分类不存在")
         selected = {class_id} | {key for key, item in classes.items()
                                  if item["parentId"] == class_id}
@@ -245,13 +246,12 @@ def handle(db, method, sid, tail, query, role, body):
         return model_settings.handle(db, method, sid, tail, query, role, body, items)
     if tail[:1] == ["register"]:
         return register.handle(db, method, sid, tail[1:], query, role, body)
-    if method == "GET" and tail == ["model-classes"]:
-        check(not query, 400, "此路径不支持筛选")
-        return list(catalog.model_classes(sid).values())
+    if tail[:1] == ["model-classes"]:
+        return model_groups.handle(db, method, sid, tail[1:], query, role, body, catalog.model_classes(db, sid))
     areas, items = _station_assets(db, station)
     if method == "GET":
         if not tail or tail in (["stats"], ["types"], ["models"], ["components"]):
-            rows = _filter(sid, items, areas, query, components=tail == ["components"])
+            rows = _filter(db, sid, items, areas, query, components=tail == ["components"])
             if tail == ["stats"]:
                 return _stats(station, rows)
             if tail == ["types"]:

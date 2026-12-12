@@ -17,7 +17,10 @@
 |PUT `/model-settings/{model}`|按设置版本启用、停用或修订型号备注，返回完整设置|
 |GET `/model-settings/{model}/history`|返回每次保存的完整设置，按版本倒序，未设置时返回 `[]`|
 |PUT `/register/{deviceId}/model`|按台账和设置两份版本确认本站设备的现役型号，返回完整登记资料|
-|GET `/model-classes`|模型分类节点数组，每项含 `id, name, type, parentId`，根的 `parentId` 为 `null`|
+|GET `/model-classes`|模型分类节点数组，每项含 `stationId, id, name, type, parentId, custom, version, catalogVersion`，根的 `parentId` 为 `null`|
+|POST `/model-classes`|在本站设备类型根下新增一个自建分组，返回完整节点|
+|PUT `/model-classes/{id}`|修改自建分组名称，保留编号和既有设备归属，返回完整节点|
+|GET `/model-classes/{id}/history`|自建分组的修订记录，版本倒序|
 |PUT `/{deviceId}/binding`|变更模型分类，返回完整设备详情|
 |GET `/{deviceId}/binding/history`|分类变更记录，按绑定版本倒序，初始返回 `[]`|
 |GET `/components`，GET `/components/{componentId}`|部件数组或单个部件，含 `id, stationId, deviceId, name, model, serialNumber`|
@@ -65,18 +68,32 @@
 
 设备和型号详情中的 `parameters` 是带单位的参数数组，如 `{"name":"额定功率","value":250,"unit":"kW"}`。`maintenanceRecords` 是只读的虚构设备维护记录，每项含 `id, deviceId, at, title, result`，按东八区时间从新到旧排列。未收录时返回空数组。调整分类不会改变型号参数、维护记录、站内区域或位置。
 
-每种设备类型有一个通用分类和两个下级分类。先用本站 `/model-classes` 和设备详情选出同类型且不同于当前绑定的节点。通用分类和下级分类都可选。以下示例把 S1-D3 调整至通用分类。
+每种设备类型预设一个通用分类和两个下级分类。先用本站 `/model-classes` 和设备详情选出同类型且不同于当前绑定的节点。通用分类和下级分类都可选。以下示例在尚未新建分组的虚构站把 S1-D3 调整至通用分类。
 
 ```http
 PUT /api/stations/S1/assets/S1-D3/binding
 Content-Type: application/json
 
-{"modelClassId":"S1-MC-INV","version":1,"reason":"虚构台账复核，调整至通用分类"}
+{"modelClassId":"S1-MC-INV","version":1,"catalogVersion":0,"reason":"虚构台账复核，调整至通用分类"}
 ```
 
 使用详情的 `binding.version` 整数，原因必填且不超过 1000 字。首次初始化的绑定版本为 1，成功后仅绑定版本加一。示例响应的 `binding` 为 `{"modelClassId":"S1-MC-INV","version":2}`。`GET /api/stations/S1/assets/S1-D3/binding/history` 返回变更数组，每项含 `deviceId, beforeModelClassId, modelClassId, version, reason, role, at`，保留变更前后分类 ID、变更后版本及操作角色。
 
-类型不符、重复绑定当前分类或原因无效返回 400。绑定越权返回 403，本站无该设备或分类返回 404。版本过期返回 409，请重新读取详情和历史。失败不追加记录。旧库启动时只补建 `assets_bindings` 和缺少的初始归属，重复初始化保留现有绑定、位置、锁定状态和部件。
+从本次目录读取 `catalogVersion`。绑定的新旧分类均为预置时允许旧客户端省略该字段。涉及任一自建分组时必须带上，避免设备误入已改名的分组。类型不符、重复绑定当前分类或原因无效返回 400。越权返回 403，本站无该设备或分类返回 404。绑定版本或目录版本过期返回 409，请重新读取详情、目录和历史。失败不追加记录。
+
+### 本站自建分组
+
+本站运行员可以在现有通用分类下新增子组，再把同类型设备绑定进组。审核员和管理者只能查看授权站点。目录版本 `catalogVersion` 从 0 起，本站每次新增或改名加 1。分组版本 `version` 对预置节点固定为 0，自建分组从 1 起，每次改名加 1。设备的绑定版本和位置版本各自独立。下表以虚构初始目录为例。
+
+| 操作 | 请求体 | 核对结果 |
+| --- | --- | --- |
+| POST `/model-classes` | `{"parentId":"S1-MC-INV","name":"资料核对组（虚构）","catalogVersion":0,"reason":"按虚构清单建组"}` | 新组 `custom` 为 true，版本 1，目录版本 1，组内暂无设备 |
+| PUT `/S1-D3/binding` | 用新组编号作 `modelClassId`，传设备详情中的绑定版本、目录版本 1 和变更原因 | 组内可见该设备，通用分类下仍只计一次 |
+| PUT `/model-classes/{新组编号}` | `{"name":"复查组（虚构）","version":1,"catalogVersion":1,"reason":"调整虚构组名"}` | 原编号、原设备归属，分组版本 2，目录版本 2 |
+
+名称和原因均需填写，去除首尾空白后分别不超过 40 和 200 个字符，避免控制字符。同站同类型的名称经 Unicode NFKC 和大小写折叠后不能重复。预置分类不可改名。分组不支持更换父级、变更设备类型或删除。历史记录包含当次节点以及 `previousName, reason, role, at`，第一次的原名为空值。设备绑定历史只记录分类编号，查阅历史名称请对照分组修订记录。
+
+升级前备份业务库。启动时会建立 `assets_class_revisions`，初始为空，保留现有绑定、位置、锁定状态和部件。旧版服务无法解析自建分组。需要回退时，使用与旧版配套的升级前备份，另存新库供核对。
 
 ## 标注与锁定
 

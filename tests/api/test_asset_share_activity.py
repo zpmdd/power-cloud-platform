@@ -1,14 +1,19 @@
-"""用独立临时 HTTP 服务核对虚构设备的两组版本和案例共享的逐条操作记录。"""
+"""用独立临时 HTTP 服务核对虚构设备的版本和案例共享的逐条操作记录。"""
+import sqlite3
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from threading import Barrier
 
 if __package__:
-    from . import test_activity_link
+    from . import test_activity_link, test_asset_register
 else:
-    import test_activity_link
+    import test_activity_link, test_asset_register
 
 
 SHARES = "knowledge/shares"
 DEVICE = "assets/S1-D7"
+GROUPS = "assets/model-classes"
 
 
 class AssetShareActivityTest(unittest.TestCase):
@@ -36,6 +41,70 @@ class AssetShareActivityTest(unittest.TestCase):
         self.assertEqual(api.send(DEVICE, role=api.reader), saved)
         api.unchanged()
         return saved
+
+    def test_group_versions_and_binding_are_scoped_and_logged_once(self):
+        api = self.api
+        for demo in (True, False):
+            with self.subTest(demo=demo), api.station(demo):
+                other = api.request("manager", "/stations/S2/" + GROUPS)
+                old = api.send(DEVICE)
+                create = dict(parentId="S1-MC-MET", catalogVersion=0, name="观测分组（虚构）", reason="虚构归类")
+                self.denied(GROUPS, create, "POST")
+                group = api.send(GROUPS, create)
+                key = group["id"]
+                endpoint = GROUPS + "/" + key
+                api.changed("asset", ("新增设备模型分组", key, 1, "operator"))
+                api.send(GROUPS, create, 409)
+                bind = dict(modelClassId=key, version=old["binding"]["version"], catalogVersion=1, reason="虚构入组")
+                self.denied(DEVICE + "/binding", bind, "PUT")
+                assigned = self.save_asset("binding", bind, dict(modelClassId=key, version=2), old["version"])
+                change = dict(name="观测设备（虚构）", catalogVersion=1, version=1, reason="虚构改名")
+                self.denied(endpoint, change, "PUT")
+                barrier = Barrier(2, timeout=5)
+
+                def rename(name):
+                    barrier.wait()
+                    return test_asset_register.AssetRegisterTest.request(
+                        api, "operator", "/stations/S1/" + endpoint, dict(change, name=name), (200, 409), method="PUT")
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(rename, [change["name"], "气象分组（虚构）"]))
+                self.assertEqual(sum("error" in r for r in results), 1)
+                current = next(r for r in results if "error" not in r)
+                self.assertEqual(current, dict(group, version=2, catalogVersion=2, name=current["name"]))
+                api.changed("asset", ("重命名设备模型分组", key, 2, "operator"))
+                for role in ("operator", "reviewer", api.reader):
+                    self.assertIn(current, api.send(GROUPS, role=role))
+                    history = api.send(endpoint + "/history", role=role)
+                    self.assertEqual([h["name"] for h in history], [current["name"], group["name"]])
+                    self.assertEqual(api.send(DEVICE, role=role), assigned)
+                    self.assertEqual(api.send("assets/stats?modelClassId=" + key, role=role)["byModelClass"], {key: 1})
+                api.send(DEVICE + "/binding", dict(old["binding"], catalogVersion=1, version=2,
+                                                 reason="虚构旧目录"), 409, method="PUT")
+                api.request("manager", "/stations/S2/" + endpoint + "/history", status=404)
+                self.assertEqual(api.request("manager", "/stations/S2/" + GROUPS), other)
+                api.check_pages(1, resource="asset")
+
+    def test_group_log_failure_keeps_the_last_catalog_and_all_bindings(self):
+        api = self.api
+        for demo in (True, False):
+            with self.subTest(demo=demo), api.station(demo):
+                path = api.demo if demo else api.business
+                before, rows = api.send(GROUPS), api.send("assets")
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("""CREATE TRIGGER fail_group_log BEFORE INSERT ON activity_records
+                                  WHEN NEW.resource='asset' BEGIN SELECT RAISE(ABORT, '虚构分组故障'); END""")
+                body = dict(parentId="S1-MC-INV", catalogVersion=0, name="虚构试验", reason="虚构建组")
+                api.send(GROUPS, body, 503)
+                self.assertEqual(api.send(GROUPS), before)
+                self.assertEqual(api.send("assets"), rows)
+                api.unchanged()
+                with closing(sqlite3.connect(path)) as db, db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM assets_class_revisions").fetchone()[0], 0)
+                    db.execute("DROP TRIGGER fail_group_log")
+                group = api.send(GROUPS, body)
+                self.assertEqual(group["catalogVersion"], 1)
+                api.changed("asset", ("新增设备模型分组", group["id"], 1, "operator"))
 
     def test_binding_and_position_versions(self):
         api = self.api

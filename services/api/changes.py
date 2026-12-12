@@ -82,7 +82,10 @@ def _terminal(tail, result):
 
 
 def _asset(tail, result):
-    if len(tail) == 2 and tail[0] == "model-settings":
+    if tail[:1] == ["model-classes"]:
+        action = "新增设备模型分组" if len(tail) == 1 else "重命名设备模型分组"
+        yield "asset", action, result["id"], result["version"]
+    elif len(tail) == 2 and tail[0] == "model-settings":
         yield "asset", "设置设备型号登记状态", result["model"], result["version"]
     elif len(tail) == 3 and tail[0] == "register" and tail[2] == "model":
         yield "asset", "确认台账登记型号", result["id"], result["version"]

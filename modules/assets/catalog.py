@@ -2,6 +2,8 @@
 
 from domain import check, now, verify_version
 
+from . import model_groups
+
 
 # 参数按型号取值，调整模型树中的归属不会改写设备型号或参数。
 _PARAMETERS = {
@@ -43,7 +45,7 @@ def details(model, device_ids):
     return dict(parameters=parameters, maintenanceRecords=records)
 
 
-def model_classes(sid):
+def model_classes(db, sid):
     classes = {}
     for kind, (code, first, second) in _CLASSES.items():
         root = f"{sid}-MC-{code}"
@@ -51,7 +53,7 @@ def model_classes(sid):
         for suffix, name in (("A", first), ("B", second)):
             key = f"{root}-{suffix}"
             classes[key] = dict(id=key, name=name, type=kind, parentId=root)
-    return classes
+    return model_groups.include_custom(db, sid, classes)
 
 
 def initialize(db):
@@ -76,7 +78,8 @@ def seed_binding(db, dev):
 
 
 def change_binding(db, dev, body, role):
-    check(body.keys() == {"modelClassId", "version", "reason"}, 400, "请提供模型分类、绑定版本和变更原因")
+    check(isinstance(body, dict) and body.keys() - {"catalogVersion"} == {"modelClassId", "version", "reason"},
+          400, "请提供模型分类、绑定版本和变更原因")
     binding = dev["binding"]
     verify_version(body, binding["version"])
     reason = body["reason"]
@@ -85,8 +88,13 @@ def change_binding(db, dev, body, role):
     target = body["modelClassId"]
     check(isinstance(target, str) and target.strip(), 400, "请选择模型分类")
     sid = dev["stationId"]
-    category = model_classes(sid).get(target)
+    classes = model_classes(db, sid)
+    category = classes.get(target)
     check(category, 404, "模型分类不存在")
+    current = classes.get(binding["modelClassId"])
+    check(current, 409, "当前绑定未在本站模型目录中，请核对")
+    if current["custom"] or category["custom"] or "catalogVersion" in body:
+        model_groups.check_catalog(body, category["catalogVersion"])
     check(category["type"] == dev["type"], 400, "模型分类与设备类型不符")
     check(binding["modelClassId"] != target, 400, "该设备已绑定此分类")
     result = db.execute("""

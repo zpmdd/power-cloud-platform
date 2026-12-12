@@ -19,10 +19,10 @@ class AssetsTest(unittest.TestCase):
         with self.db:
             assets.initialize(self.db)
 
-    def request(self, path="", *, sid="S1", role="operator", body=None):
+    def request(self, path="", *, sid="S1", role="operator", body=None, method=None):
         url = urlsplit(path)
         data = assets.handle(
-            self.db, "GET" if body is None else "PUT", sid,
+            self.db, method or ("GET" if body is None else "PUT"), sid,
             url.path.split("/") if url.path else [],
             parse_qs(url.query, keep_blank_values=True), role, body or {})
         return json.loads(json.dumps(data, allow_nan=False))
@@ -171,6 +171,102 @@ class AssetsTest(unittest.TestCase):
                 self.assertEqual(sum(r["deviceCount"] for r in self.request(resource + query)), size)
         empty = self.request("stats?modelClassId=S1-MC-INV&areaId=S1-A3")
         self.assertEqual((empty["total"], empty["byModelClass"]), (0, {}))
+
+    def test_custom_group_rename_preserves_locked_device_and_filtered_membership(self):
+        path = "model-classes"
+        start = self.request(path)
+        other = self.request(path, role="manager", sid="S2")
+        self.assertTrue(all(not row["custom"] and row["version"] == row["catalogVersion"] == 0
+                            and row["stationId"] == "S1" for row in start))
+        old = self.request("S1-D3/position", body=dict(version=1, locked=True))
+        register = self.request("register/S1-D3")
+        body = dict(parentId="S1-MC-INV", name=" 虚构分组 ", catalogVersion=0, reason=" 虚构新增 ")
+        first = self.request(path, method="POST", body=body)
+        group = first["id"]
+        self.assertEqual(first, dict(id=group, stationId="S1", type="逆变器", parentId="S1-MC-INV",
+                                     name="虚构分组", custom=True, version=1, catalogVersion=1))
+        selected = "?modelClassId=" + group
+        self.assertEqual(self.request(selected), [])
+        self.assertEqual(self.request("stats" + selected)["total"], 0)
+        self.assertEqual(self.request("S1-D3"), old)
+        new = dict(modelClassId=group, reason="虚构绑定", version=1)
+        self.rejected(400, "S1-D3/binding", body=new)
+        self.rejected(409, "S1-D3/binding", body=dict(new, catalogVersion=0))
+        self.rejected(400, "S1-D7/binding", body=dict(new, catalogVersion=1))
+        saved = self.request("S1-D3/binding", body=dict(new, catalogVersion=1))
+        self.assertEqual(saved, dict(old, binding=dict(modelClassId=group, version=2)))
+        self.assertEqual(self.request("register/S1-D3"), register)
+        self.assertEqual(self.request("stats?modelClassId=S1-MC-INV")["total"], 4)
+        self.assertNotIn("S1-D3", [d["id"] for d in self.request("?modelClassId=S1-MC-INV-B")])
+        query = selected + "&locked=true&marked=true&areaId=S1-A12&status=warning"
+        self.assertEqual([d["id"] for d in self.request(query)], ["S1-D3"])
+        self.assertEqual(self.request("stats" + query)["byModelClass"], {group: 1})
+        self.assertEqual(self.request("models" + query)[0]["deviceIds"], ["S1-D3"])
+        self.assertEqual(self.request("types" + query)[0]["deviceCount"], 1)
+        # 另一类型可独立同名，变更目录后旧的重命名和绑定需重新核对。
+        self.request(path, method="POST", body=dict(body, parentId="S1-MC-BOX", catalogVersion=1))
+        edit = dict(name="虚构新名称", version=1, catalogVersion=1, reason="虚构调整")
+        endpoint = path + "/" + group
+        self.rejected(409, endpoint, body=edit)
+        renamed = self.request(endpoint, body=dict(edit, catalogVersion=2))
+        self.assertEqual(renamed, dict(first, name=edit["name"], version=2, catalogVersion=3))
+        self.assertTrue(all(c["catalogVersion"] == 3 for c in self.request(path)))
+        self.assertIn(renamed, self.request(path))
+        self.assertEqual(self.request("S1-D3"), saved)
+        self.assertEqual(self.request("stats" + query)["byModelClass"], {group: 1})
+        self.rejected(409, "S1-D3/position", body=dict(version=2, x=0.5, y=0.5))
+        history = self.request(endpoint + "/history", role="reviewer")
+        self.assertEqual([dict((k, h[k]) for k in first) for h in history], [renamed, first])
+        self.assertEqual([h["previousName"] for h in history], [first["name"], None])
+        self.assertEqual([h["reason"] for h in history], ["虚构调整", "虚构新增"])
+        self.assertTrue(all(h["at"].endswith("+08:00") and h["role"] == "operator" for h in history))
+        assets.initialize(self.db)
+        self.assertEqual(self.request(endpoint + "/history"), history)
+        self.assertEqual(self.request("S1-D3"), saved)
+        self.assertEqual(self.request(path, role="manager", sid="S2"), other)
+        for target in (endpoint + "/history", selected):
+            self.rejected(404, target, role="manager", sid="S2")
+        restore = dict(old["binding"], version=2, reason="虚构恢复")
+        self.rejected(400, "S1-D3/binding", body=restore)
+        self.rejected(409, "S1-D3/binding", body=dict(restore, catalogVersion=1))
+        self.request("S1-D3/binding", body=dict(restore, catalogVersion=3))
+        self.assertEqual(self.request(selected), [])
+        self.assertEqual(len(self.request("S1-D3/binding/history")), 2)
+
+    def test_custom_group_fields_permissions_conflicts_and_rollback(self):
+        path = "model-classes"
+        initial = self.request(path)
+        body = dict(parentId="S1-MC-INV", name="虚构 A", catalogVersion=0, reason="虚构新增")
+        for key in body:
+            self.rejected(400, path, method="POST", body={k: v for k, v in body.items() if k != key})
+        for invalid in ({"name": ""}, {"name": "\u200b"}, {"name": "\u0301"}, {"reason": "   "},
+                        {"name": "名" * 41}, {"reason": "因" * 201}, {"name": "一\n二"}, {"name": []},
+                        {"parentId": "S1-MC-INV-A"}, {"parentId": {}}, {"id": "自定"}, {"type": "其他"},
+                        {"catalogVersion": False}, {"catalogVersion": -1}):
+            self.rejected(400, path, method="POST", body=dict(body, **invalid))
+        self.rejected(400, path + "?q=test", method="POST", body=body)
+        self.rejected(404, path, method="POST", body=dict(body, parentId="S2-MC-INV"))
+        for name in ("组串式逆变器", "逆变器通用"):
+            self.rejected(409, path, method="POST", body=dict(body, name=name))
+        self.assertEqual(self.request(path), initial)
+        self.db.execute("BEGIN")
+        created = self.request(path, method="POST", body=body)
+        self.rejected(409, path, method="POST", body=body)
+        self.rejected(409, path, method="POST", body=dict(body, catalogVersion=1, name="虚构 ａ"))
+        endpoint = path + "/" + created["id"]
+        edit = dict(name="新分组", reason="虚构改名", catalogVersion=1, version=1)
+        for role in ("reviewer", "manager"):
+            self.rejected(403, path, role=role, method="POST", body=body)
+            self.rejected(403, endpoint, role=role, body=edit)
+        for field in ({"parentId": "S1-MC-BOX"}, {"name": "虚构 A"}, {"version": True}):
+            self.rejected(400, endpoint, body=dict(edit, **field))
+        self.rejected(400, path + "/S1-MC-INV-A", body=edit)
+        self.rejected(404, path + "/S2-MC-INV", body=edit)
+        self.rejected(409, endpoint, body=dict(edit, version=2))
+        self.rejected(409, endpoint, body=dict(edit, name="集中式逆变器"))
+        self.assertEqual(len(self.request(endpoint + "/history")), 1)
+        self.db.rollback()
+        self.assertEqual(self.request(path), initial)
 
     def test_binding_records_are_independent_of_position_and_effective_in_filters(self):
         path = "S1-D3/binding"
