@@ -14,6 +14,7 @@ import { Departments, Menus, Roles } from "./catalog";
 import { Grants } from "./grants";
 import { History } from "./history";
 import { actionNames, type Directory } from "./organization";
+import { StationTrial } from "./station-trial";
 import { Users } from "./users";
 
 function LoginActions({ data }: { data: Directory }) {
@@ -64,7 +65,7 @@ function LoginActions({ data }: { data: Directory }) {
 }
 
 export default function Page() {
-  const { station, role } = useStation();
+  const { station, stations, role } = useStation();
   const resource = useResource<Directory>(role, stationPath(station.id, "organization"));
   const [tab, setTab] = useState("users");
   const [department, setDepartment] = useState("");
@@ -133,7 +134,20 @@ export default function Page() {
             />
           </TabsContent>
           <TabsContent value="grants" forceMount className="min-w-0 data-[state=inactive]:hidden">
-            <Grants data={data} save={replace} refresh={refresh} onEdit={setDrafting} />
+            <Tabs defaultValue="draft" className="min-w-0 gap-4">
+              <TabsList aria-label="电站授权视图">
+                <TabsTrigger value="draft">本站授权草案{drafting && " · 未保存"}</TabsTrigger>
+                <TabsTrigger value="trial">按部门试选电站</TabsTrigger>
+              </TabsList>
+              <TabsContent value="draft" forceMount className="min-w-0 data-[state=inactive]:hidden">
+                <Grants data={data} save={replace} refresh={refresh} onEdit={setDrafting} />
+              </TabsContent>
+              <TabsContent value="trial" className="min-w-0">
+                {tab === "grants" && (
+                  <StationTrial key={JSON.stringify([role, station.id, stations.map((s) => s.id)])} data={data} />
+                )}
+              </TabsContent>
+            </Tabs>
           </TabsContent>
           <TabsContent value="history" className="min-w-0">
             <History key={data.version} data={data} />

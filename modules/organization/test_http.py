@@ -66,6 +66,20 @@ class OrganizationHttpTest(unittest.TestCase):
         self.assertEqual(403, self.request(sid="S2")[0])
         self.assertIsNone(self.request(role="manager", sid="S2")[1]["draft"])
 
+    def test_station_choices_are_excluded_from_the_plan(self):
+        snapshot = self.request()[1]
+        plan = dict(snapshot["baseline"], version=snapshot["version"], departmentIds=["S1-DATA"])
+        for path, method in (("/preview", "POST"), ("/draft", "PUT")):
+            for extra, expected in ((dict(stationIds=["S1"]), 400),
+                                    (dict(stationIds=["S1", "S2"]), 400),
+                                    (dict(departmentIds=["S2-DATA"]), 404)):
+                status, result = self.request(path, method, dict(plan, **extra))
+                self.assertEqual(status, expected)
+                self.assertTrue(result["error"].strip())
+        self.assertEqual((200, snapshot), self.request())
+        self.assertEqual((200, []), self.request("/history"))
+        self.assertEqual(403, self.request(sid="S2")[0])
+
     def test_competing_profile_and_draft_writes(self):
         plan = dict(self.request()[1]["baseline"], version=1, departmentIds=[])
         user = dict(version=1, enabled=False, roleIds=[])
@@ -128,6 +142,14 @@ class LoginActionsTest(unittest.TestCase):
             return result
 
         snapshot = call("operator", "organization")
+        for role in roles:
+            sites = self.request("stations", identities.get(role), headers={} if local else {"X-Demo-Role": role})
+            expected = ["S1", "S2"] if role == "manager" and not local else ["S1"]
+            self.assertCountEqual([site["id"] for site in sites], expected)
+            self.assertTrue(all(site["name"].strip() for site in sites))
+            self.assertEqual(call(role, "organization/departments"), snapshot["departments"])
+            self.assertEqual(call(role, "organization/history"), [])
+        self.assertEqual(call("operator", "organization"), snapshot)
         matrix = snapshot["loginActions"]
         guide = snapshot["loginGuide"]
         plan = dict(version=snapshot["version"], departmentIds=[], roleIds=[], userIds=[])
