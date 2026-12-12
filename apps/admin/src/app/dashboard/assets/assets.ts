@@ -96,10 +96,13 @@ export function asPercent(ratio: number) {
   return String(Number((ratio * 100).toFixed(6)));
 }
 
-export function pointFromPercent(x: string, y: string): Point | null {
+export function pointFromPercent(x: string, y: string, saved?: Point | null): Point | null {
   const valid = (s: string) => /^\d{1,3}(\.\d{1,6})?$/.test(s) && Number(s) <= 100;
   if (!valid(x) || !valid(y)) return null;
-  return { x: Number(x) / 100, y: Number(y) / 100 };
+  // The displayed percentage may round a saved value to the edge of the grid.
+  const axis = (input: string, previous?: number) =>
+    previous !== undefined && Number(input) === Number(asPercent(previous)) ? previous : Number(input) / 100;
+  return { x: axis(x, saved?.x), y: axis(y, saved?.y) };
 }
 
 export function positionLabel(asset: Asset) {

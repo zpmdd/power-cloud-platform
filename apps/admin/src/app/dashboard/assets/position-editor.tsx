@@ -302,8 +302,10 @@ function DeviceEditor({ asset, devices, select, open, refresh, ...grid }: GridPr
   const [x, setX] = useState(initialX);
   const [y, setY] = useState(initialY);
   const [clearing, setClearing] = useState(false);
-  const dirty = x !== initialX || y !== initialY || clearing;
-  const point = pointFromPercent(x, y);
+  const point = pointFromPercent(x, y, asset.position);
+  const dirty =
+    clearing ||
+    (point ? point.x !== asset.position?.x || point.y !== asset.position?.y : x !== initialX || y !== initialY);
   const operator = role === "operator" && asset.stationId === station.id;
   const disabled = busy || Boolean(failure?.conflict);
   const editable = operator && !asset.locked && !disabled && !clearing;
