@@ -62,13 +62,27 @@ test("历史查询只展示当前站点、复核阶段和已提交份数一致�
     items: [],
     reviewStatuses: ["pending", "returned", "confirmed"],
   };
-  const data = { stationId: "S1", reports: [row], summary: { ...matched, categories: [], reportCount: 1 }, options };
+  const ref = { id: report.id, month: report.month };
+  const group = { ...matched, categoryId: "C1", category: "虚构类别", reports: [ref] };
+  const summary = { ...matched, categories: [group], reportCount: 1 };
+  const data = { stationId: "S1", reports: [row], summary, options };
   const query = { status: "submitted", reviewStatus: "pending", month: report.month };
   assert.ok(matchesHistory(data, "S1", query));
   assert.ok(!matchesHistory(data, "S2", query));
   assert.ok(!matchesHistory(data, "S1", { ...query, reviewStatus: "returned" }));
   assert.ok(!matchesHistory({ ...data, summary: undefined }, "S1", query));
   assert.ok(!matchesHistory({ ...data, reports: [] }, "S1", query));
+  for (const other of [
+    { ...summary, categories: [] },
+    { ...summary, categories: [{ ...group, reports: [{ ...ref, id: "S1-R2" }] }] },
+    { ...summary, categories: [{ ...group, reports: [{ ...ref, month: "2026-12" }] }] },
+    { ...summary, categories: [{ ...group, reports: [ref, ref] }] },
+    { ...summary, total: 4, filled: 4, ok: 3 },
+    { ...summary, categories: [{ ...group, issues: 0, ok: 1 }] },
+  ]) {
+    assert.ok(!matchesHistory({ ...data, summary: other }, "S1", query));
+    assert.ok(!matchesHistory({ ...data, summary: other }, "S1", {}));
+  }
   for (const review of [undefined, null, { ...report.review, version: 1 }, { ...report.review, sourceDigest: "" }]) {
     assert.ok(!matchesHistory({ ...data, reports: [{ ...row, review }] }, "S1", query));
   }

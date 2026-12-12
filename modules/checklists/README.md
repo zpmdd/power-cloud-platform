@@ -22,7 +22,7 @@
 | 请求 | 说明 |
 | --- | --- |
 | GET /form?month=2026-11 | 读取该月详情，无记录则返回可填模板。模块根路径同此接口。默认 2026-11 |
-| GET /reports | 已保存的整表摘要数组，年月倒序。支持下方六个历史筛选条件 |
+| GET /reports | 已保存的整表摘要数组，年月倒序。支持下方七个历史筛选条件 |
 | GET /reports/{id} | 按站内记录编号查询详情，含各项的历史名称、类别、版本、结果与备注 |
 | POST /reports | 首次保存或直接提交，传 `month,templateVersion,action,answers`，返回详情 |
 | PUT /reports/{id} | 续填或提交已有草稿，传 `version,action,answers`，返回详情 |

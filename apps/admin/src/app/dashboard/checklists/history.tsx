@@ -150,11 +150,66 @@ function supportsStages(options?: Archive["options"]) {
   return Array.isArray(available) && stages.every(([key]) => available.includes(key));
 }
 
+// 复核可以改变筛选范围，但不会改变已提交月表中的检查结果。
+function completeCounts(counts?: Totals | null) {
+  return (
+    counts != null &&
+    Number.isSafeInteger(counts.total) &&
+    counts.total >= 0 &&
+    counts.filled === counts.total &&
+    Number.isSafeInteger(counts.issues) &&
+    counts.issues >= 0 &&
+    counts.issues <= counts.total &&
+    counts.ok === counts.total - counts.issues &&
+    counts.unfilled === 0 &&
+    counts.completionRate === (counts.total ? 100 : null)
+  );
+}
+
+function matchesSubmitted(data: Archive, filters: Filters) {
+  const { summary } = data;
+  if (!summary) return !filters.reviewStatus;
+  if (!completeCounts(summary) || !Array.isArray(summary.categories)) return false;
+  const submitted = new Map<string, string>();
+  const scoped = filters.itemId || filters.categoryId || filters.q;
+  let total = 0;
+  let issues = 0;
+  for (const row of data.reports) {
+    if (row.status !== "submitted") continue;
+    const { matched } = row;
+    if (!row.id || !row.month || submitted.has(row.id) || !completeCounts(matched) || !matched.total) return false;
+    if (matched.total > row.total || matched.issues > row.issues) return false;
+    if (!scoped && (matched.total !== row.total || matched.issues !== row.issues)) return false;
+    submitted.set(row.id, row.month);
+    total += matched.total;
+    issues += matched.issues;
+  }
+  if (summary.reportCount !== submitted.size || summary.total !== total || summary.issues !== issues) return false;
+
+  // 同一月份可出现在多个类别下，每个原表入口都必须指回当前结果中的同一份月表。
+  const linked = new Set<string>();
+  for (const group of summary.categories) {
+    if (!completeCounts(group) || !Array.isArray(group.reports) || !group.reports.length) return false;
+    if (filters.categoryId && group.categoryId !== filters.categoryId) return false;
+    const inGroup = new Set<string>();
+    const refs: ({ id: string; month: string } | null)[] = group.reports;
+    for (const ref of refs) {
+      if (!ref?.id || !ref.month || inGroup.has(ref.id) || submitted.get(ref.id) !== ref.month) return false;
+      inGroup.add(ref.id);
+      linked.add(ref.id);
+    }
+    if (inGroup.size > group.total) return false;
+    total -= group.total;
+    issues -= group.issues;
+  }
+  return linked.size === submitted.size && total === 0 && issues === 0;
+}
+
 export function matchesHistory(data: Archive | null, stationId: string, filters: Filters) {
   return (
     data?.stationId === stationId &&
     Array.isArray(data.reports) &&
-    (!filters.reviewStatus || (supportsStages(data.options) && data.summary?.reportCount === data.reports.length)) &&
+    (!filters.reviewStatus || supportsStages(data.options)) &&
     data.reports.every(
       (row: Archive["reports"][number] | null) =>
         row?.stationId === stationId &&
@@ -163,7 +218,8 @@ export function matchesHistory(data: Archive | null, stationId: string, filters:
         (!filters.status || row.status === filters.status) &&
         (!filters.reviewStatus ||
           (row.status === "submitted" && isReviewSummary(row.review) && row.review.status === filters.reviewStatus)),
-    )
+    ) &&
+    matchesSubmitted(data, filters)
   );
 }
 
