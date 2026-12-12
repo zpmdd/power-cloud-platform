@@ -16,11 +16,13 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useSidebar } from "@/components/ui/sidebar";
 
+import { useScope } from "../scope";
 import { searchGroups } from "../workspace/navigation";
 import { useWorkspace } from "../workspace/workspace";
 
 function SearchMenu() {
-  const { setSearchOpen, recent } = useWorkspace();
+  const { setSearchOpen, recent, path } = useWorkspace();
+  const { mayLeave } = useScope();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const groups = searchGroups(query, recent);
@@ -37,6 +39,7 @@ function SearchMenu() {
                 value={`${title}:${page.id}`}
                 onSelect={() => {
                   setSearchOpen(false);
+                  if (page.url !== path && !mayLeave()) return;
                   router.push(page.url);
                 }}
               >

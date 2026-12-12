@@ -19,12 +19,15 @@ import { useResource } from "@/hooks/use-resource";
 import { type Account, checkExpiry, identityState, localIdentity } from "@/lib/api";
 import { type Role, roles, type Station } from "@/lib/power";
 
+import { useBeforeUnload } from "./discard-changes";
 import { Login } from "./login";
 import { Empty, Pending } from "./state";
 import { useWorkspace } from "./workspace/workspace";
 
 const storageKey = "power-cloud.scope.v1";
 type Selection = { role: Role; stationId: string; month: string; taskId: string };
+type GuardOptions = { month?: boolean; navigation?: boolean };
+type ChangeGuard = GuardOptions & { notice: string };
 const defaults: Selection = { role: "operator", stationId: "", month: "2026-11", taskId: "" };
 
 function readSelection(): Selection {
@@ -52,7 +55,8 @@ type Scope = Selection & {
   actorId?: string;
   update: (patch: Partial<Selection>) => void;
   changeNotice?: string;
-  preventChange: (notice: string) => () => void;
+  preventChange: (guard: ChangeGuard) => () => void;
+  mayLeave: () => boolean;
   station?: Station;
   stations: Station[];
   empty: boolean;
@@ -74,11 +78,70 @@ export function useStation() {
 }
 
 /** 表单有未保存输入时保护当前站点和演示角色。退出登录及账号到期不受影响。 */
-export function useScopeChangeNotice(notice?: string) {
+export function useScopeChangeNotice(notice?: string, { month, navigation }: GuardOptions = {}) {
   const { preventChange } = useScope();
   useLayoutEffect(() => {
-    if (notice) return preventChange(notice);
-  }, [notice, preventChange]);
+    if (notice) return preventChange({ notice, month, navigation });
+  }, [notice, month, navigation, preventChange]);
+}
+
+function useNavigationGuard(notice?: string) {
+  useBeforeUnload(Boolean(notice));
+  const mayLeave = useCallback(() => {
+    if (!notice) return true;
+    toast.warning(notice, { id: "pending-work" });
+    return false;
+  }, [notice]);
+  useLayoutEffect(() => {
+    if (!notice) return;
+    // 普通站内链接由 Next 接管，不触发整页卸载。另开标签、下载、页内锚点不离开表单。
+    function isDifferentPage(href: string) {
+      const url = new URL(href, window.location.href);
+      return (
+        url.origin === window.location.origin &&
+        (url.pathname !== window.location.pathname || url.search !== window.location.search)
+      );
+    }
+    function followLink(event: MouseEvent) {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return;
+      const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      if (
+        !(link instanceof HTMLAnchorElement) ||
+        link.hasAttribute("download") ||
+        (link.target && link.target !== "_self")
+      )
+        return;
+      if (isDifferentPage(link.href) && !mayLeave()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+    function traverse(event: NavigateEvent) {
+      if (
+        event.navigationType === "traverse" &&
+        event.cancelable &&
+        event.destination.url &&
+        isDifferentPage(event.destination.url) &&
+        !mayLeave()
+      )
+        event.preventDefault();
+    }
+    document.addEventListener("click", followLink, true);
+    window.navigation?.addEventListener("navigate", traverse);
+    return () => {
+      document.removeEventListener("click", followLink, true);
+      window.navigation?.removeEventListener("navigate", traverse);
+    };
+  }, [mayLeave, notice]);
+  return mayLeave;
 }
 
 export function ScopeProvider({ children }: { children: ReactNode }) {
@@ -116,10 +179,10 @@ function AccountScope({ children }: { children: ReactNode }) {
 
 function DashboardScope({ account, children }: { account?: Account; children: ReactNode }) {
   const [selected, setSelected] = useState<Selection | null>(null);
-  const [guards, setGuards] = useState<{ notice: string }[]>([]);
+  const [guards, setGuards] = useState<ChangeGuard[]>([]);
   const changeNotice = guards.at(-1)?.notice;
-  const preventChange = useCallback((notice: string) => {
-    const guard = { notice };
+  const mayLeave = useNavigationGuard(guards.findLast((guard) => guard.navigation)?.notice);
+  const preventChange = useCallback((guard: ChangeGuard) => {
     setGuards((current) => [...current, guard]);
     return () => setGuards((current) => current.filter((item) => item !== guard));
   }, []);
@@ -158,6 +221,13 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
       toast.warning(changeNotice);
       return;
     }
+    if (patch.month && patch.month !== selection.month) {
+      const blocked = guards.findLast((guard) => guard.month);
+      if (blocked) {
+        toast.warning(blocked.notice);
+        return;
+      }
+    }
     setSelected({
       ...selection,
       stationId,
@@ -177,6 +247,7 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
         update,
         changeNotice,
         preventChange,
+        mayLeave,
         station,
         stations: stations ?? [],
         empty: stations?.length === 0,

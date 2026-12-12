@@ -9,6 +9,7 @@ import { Pin, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
+import { useScope } from "../scope";
 import { pageFor, pathOf } from "./navigation";
 import { TabManager } from "./tab-manager";
 import { useWorkspace } from "./workspace";
@@ -38,6 +39,7 @@ function focusTab(strip: HTMLElement, page: string) {
 
 export function WorkspaceTabs() {
   const { tabs, pinned, path, closeTabs } = useWorkspace();
+  const { mayLeave } = useScope();
   const router = useRouter();
   const track = useRef<HTMLDivElement>(null);
   const pending = useRef("");
@@ -67,11 +69,13 @@ export function WorkspaceTabs() {
   function navigate(href: string) {
     const page = pathOf(href);
     if (page === path && track.current && focusTab(track.current, page)) return;
+    if (page !== path && !mayLeave()) return;
     pending.current = page;
     router.push(href);
   }
 
   function close(page: string, restoreFocus: boolean) {
+    if (page === path && tabs.length > 1 && !pinned.includes(page) && !mayLeave()) return;
     const next = closeTabs([page]);
     if (next && restoreFocus) pending.current = next;
   }
