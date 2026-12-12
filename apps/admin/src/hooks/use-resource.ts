@@ -1,16 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, errorMessage, jsonRequest } from "@/lib/api";
 import type { Role } from "@/lib/power";
 
-// Scope every response to its originating role and complete resource path.
-// A role switch hides prior data synchronously, even before effect cleanup.
-export function useResource<T>(role: Role, path: string | null) {
+// 切回相同路径也是一次新查询。相同的字面路径不能让上次结果在加载时重新出现。
+export function useResource<T>(role: Role, path: string | null, scope?: string) {
   const [revision, setRevision] = useState(0);
-  const key = JSON.stringify([role, path, revision]);
-  const [state, setState] = useState<{ key: string; data?: T; error?: string } | undefined>(undefined);
+  const key = useMemo(() => ({ role, path, scope, revision }), [role, path, scope, revision]);
+  const [state, setState] = useState<{ key: typeof key; data?: T; error?: string } | undefined>(undefined);
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
@@ -34,14 +33,14 @@ export function useResource<T>(role: Role, path: string | null) {
   };
 }
 
-export function useOperation() {
+export function useOperation({ readOnly = false } = {}) {
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ message: string; conflict: boolean } | undefined>(undefined);
   useEffect(() => () => active.current?.abort(), []);
 
   async function execute<T>(work: (signal: AbortSignal) => Promise<T>, done: (data: T) => void) {
-    if (active.current || failure?.conflict) return;
+    if (active.current || (!readOnly && failure?.conflict)) return;
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);

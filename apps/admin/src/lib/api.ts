@@ -6,6 +6,10 @@ import { type Role, roles } from "./power";
 export const localIdentity = process.env.NEXT_PUBLIC_IDENTITY_MODE === "local";
 const configuredBase = process.env.NEXT_PUBLIC_API_BASE;
 
+export function isSnapshot(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
 function apiBase() {
   if (!localIdentity) return configuredBase ?? "http://127.0.0.1:8100/api";
   if (configuredBase && URL.canParse(configuredBase)) {

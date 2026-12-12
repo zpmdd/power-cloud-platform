@@ -8,8 +8,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-from domain import (Problem, SCOPES, STATIONS, change_task, check, devices,
-                    initialize, monthly, plans, revise, task_summary)
+from domain import (Problem, SCOPES, STATIONS, change_task, check, check_snapshot, devices,
+                    initialize, monthly, plans, report_snapshot, revise, task_summary)
 from identity import Identity
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -73,11 +73,21 @@ def route(db, method, url, role, body, allowed_stations=None):
                 return ("device.txt", "text/plain",
                         f"电力云平台 · 虚构样例\n{sid} {dev['name']} {dev['model']}\n")
         if resource in ("energy", "export") and not tail:
-            months = parse_qs(url.query, keep_blank_values=True).get("month", ["2026-11"])
+            query = parse_qs(url.query, keep_blank_values=True)
+            months = query.get("month", ["2026-11"])
             check(len(months) == 1)
             report = monthly(db, sid, months[0])
+            enhanced = query.get("includeGeneration", ["0"])
+            check(enhanced in (["0"], ["1"]), 400, "发电计划选项须为单个 0 或 1")
+            if (resource == "energy" and enhanced == ["1"]) or (resource == "export" and "snapshot" in query):
+                # 对账、计划版本和缺报日来自同一个读事务。
+                report["generation"] = REGISTRY["generation"].handle(
+                    db, "GET", sid, [], {"month": months}, role, {})
+                report["snapshot"] = report_snapshot(report)
             if resource == "energy":
                 return report
+            if "snapshot" in query:
+                check_snapshot(query["snapshot"], report["snapshot"])
             csv = "\ufeff电站（虚构样例）,日期,电量(kWh),版本\r\n"
             for day in report["days"]:
                 csv += f"{sid},{day['date']},{day['kwh']},{day['version']}\r\n"

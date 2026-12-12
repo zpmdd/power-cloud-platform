@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useOperation } from "@/hooks/use-resource";
-import { download, stationPath } from "@/lib/api";
+import { download, isSnapshot, stationPath } from "@/lib/api";
 import { downloadName } from "@/lib/download-name";
 import { monthLabel } from "@/lib/power";
 
@@ -119,7 +119,7 @@ export function FileButton({
   disabled?: boolean;
 }) {
   const { role } = useStation();
-  const { busy, failure, execute } = useOperation();
+  const { busy, failure, execute } = useOperation({ readOnly: true });
   useEffect(() => {
     if (failure) toast.error(failure.message);
   }, [failure]);
@@ -143,15 +143,16 @@ export function FileButton({
   );
 }
 
-export function ExportButton({ disabled, site }: { disabled?: boolean; site?: string }) {
+export function ExportButton({ disabled, site, snapshot }: { disabled?: boolean; site?: string; snapshot?: string }) {
   const { station, month } = useStation();
   const id = site ?? station.id;
+  const ready = isSnapshot(snapshot);
   return (
     <FileButton
-      key={id + month}
-      path={stationPath(id, `export?month=${month}`)}
+      key={`${id}:${month}:${snapshot ?? ""}`}
+      path={stationPath(id, `export?month=${month}${ready ? `&snapshot=${snapshot}` : ""}`)}
       filename={`${id}-${month}.csv`}
-      disabled={disabled}
+      disabled={!ready || disabled}
     />
   );
 }

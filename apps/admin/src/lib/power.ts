@@ -13,6 +13,7 @@ export type Day = { date: string; kwh: number; version: number };
 export type Energy = {
   stationId: string;
   month: string;
+  snapshot?: string;
   hasPlan?: boolean;
   planKwh: number;
   actualKwh: number;

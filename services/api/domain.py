@@ -3,6 +3,7 @@ import calendar
 import json
 import re
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from uuid import uuid4
 
 STATIONS = [
@@ -30,6 +31,19 @@ def check(ok, status=400, message="参数无效"):
 
 def now():
     return datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds")
+
+
+def report_snapshot(value):
+    data = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return sha256(data.encode("utf-8")).hexdigest()
+
+
+def check_snapshot(values, actual):
+    if values is None:
+        return
+    check(len(values) == 1 and re.fullmatch(r"[a-f0-9]{64}", values[0]),
+          400, "请提供单个有效的报表快照")
+    check(values[0] == actual, 409, "报表数据或筛选条件已变更，请刷新后重新导出")
 
 
 def initialize(db):
