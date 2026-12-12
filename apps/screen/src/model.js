@@ -110,7 +110,11 @@ function makeFields(b, m) {
   function table(x, z, detailed) {
     b.box(m.metal, 0xdfe5ed, x, 1.69, z, 19.2, .14, 4.85, tilt);
     b.plane(m.solar, x, 1.77, z + .032, 19.1, 4.76, -Math.PI / 2 + tilt);
-    if (!detailed) return;
+    if (!detailed) {
+      for (const dx of [-6, 6]) b.box(m.metal, steel, x + dx, .82, z, .18, 1.69, .19);
+      return;
+    }
+    b.plane(m.contact, x, .005, z, 28, 9, -Math.PI / 2);
     for (let i = -8; i <= 8; i += 4) {
       b.box(m.metal, steel, x + i, .81, z, .117, 1.62, .117);
       b.rod(m.metal, steel, [x + i, .65, z], [x + i, 2.34, z - 1.92], .09);
@@ -172,6 +176,7 @@ function makeDevice(b, m, placement) {
     b.cylinder(m.metal, color, x + dx, y, z + dz, diameter, h);
   const bar = (color, from, to, diameter) => b.rod(m.metal, color,
     [x + from[0], from[1], z + from[2]], [x + to[0], to[1], z + to[2]], diameter);
+  b.plane(m.contact, x, .075, z, (width + 1.35) * 2.3, (depth + 1) * 2.3, -Math.PI / 2);
   block(0xc0c6c2, 0, .14, 0, width + 1.35, .32, depth + 1, m.gravel);
   block(slate, 0, .4, 0, width, .21, depth);
   for (const side of [-1, 1]) {
@@ -259,6 +264,7 @@ function makeSubstation(b, m) {
     }
   }
   // Control building, recessed glazing, parapets and rooftop ventilation.
+  b.plane(m.contact, 12, .075, -24, 29, 19, -Math.PI / 2);
   box(m.matte, frost, 12, 3.2, -24, 14, 6.4, 8);
   for (const y of [2, 4.9]) {
     for (const z of [-28, -20]) box(m.glass, frost, 12, y, z, 13, 1.72, .09);

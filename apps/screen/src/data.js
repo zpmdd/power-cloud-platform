@@ -9,7 +9,7 @@ export function shiftMonth(month, delta) {
   return isMonth(next) ? next : month;
 }
 
-async function read(path, signal) {
+export async function read(path, signal) {
   const response = await fetch('/api/stations' + path, {
     headers: { 'X-Demo-Role': 'manager' },
     cache: 'no-store',
@@ -66,4 +66,40 @@ export function summarize({ month, planKwh, actualKwh, days }) {
     completion: planKwh > 0 ? actualKwh / planKwh * 100 : null,
     average: data.length ? actualKwh / data.length : null
   };
+}
+
+// A link copied as literal HTML may contain "&amp;month=" instead of "&month=".
+export function linkedScope(search, sites) {
+  const params = new URLSearchParams(search.replaceAll('&amp;', '&'));
+  const ids = params.getAll('station');
+  const months = params.getAll('month');
+  const requested = ids.length === 1 && sites.find(site => site.id === ids[0]);
+  const validMonth = months.length === 1 && isMonth(months[0]);
+  return {
+    site: requested || sites[0],
+    month: validMonth ? months[0] : DEFAULT_MONTH,
+    warning: [
+      ids.length && !requested ? '电站' : '',
+      months.length && !validMonth ? '月份' : ''
+    ].filter(Boolean).join('和')
+  };
+}
+
+export function scopeURL(href, stationId, month) {
+  const url = new URL(href);
+  url.searchParams.delete('amp;month');
+  url.searchParams.delete('amp;station');
+  url.searchParams.set('station', stationId);
+  url.searchParams.set('month', month);
+  return url;
+}
+
+// Keep the user's selection tied to the device ID across polling and reordering.
+export function reconcileDevices(previous, items, selectedId) {
+  const next = items ?? [];
+  const current = next.find(item => item.id === selectedId);
+  const changed = next.length !== previous.length || next.some((item, i) =>
+    ['id', 'name', 'type', 'status'].some(key => item[key] !== previous[i][key])
+  );
+  return { current, changed, selectionLost: Boolean(selectedId && !current) };
 }

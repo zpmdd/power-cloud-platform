@@ -1,5 +1,9 @@
 import '@fontsource/barlow-semi-condensed/latin-600.css';
-import { DEFAULT_MONTH, integer, isMonth, shiftMonth, stations, devices, deviceInfo, energy } from './data.js';
+import {
+  integer, isMonth, shiftMonth, stations, devices, deviceInfo, energy, linkedScope, scopeURL, reconcileDevices
+} from './data.js';
+import { loadOnReload, saveOnReload } from './session.js';
+import { mountDrawer } from './drawer.js';
 import { mountChart } from './charts.js';
 import { icon } from './icons.js';
 
@@ -15,6 +19,7 @@ document.querySelectorAll('[data-icon]').forEach(el => icon(el, el.dataset.icon)
 
 const station = byId('station');
 const month = byId('month');
+const drawer = mountDrawer();
 const chart = mountChart(byId('chart'), selectDay);
 let site;
 let scene;
@@ -26,6 +31,46 @@ let selected;
 let filter = 'all';
 let reading;
 let detailRequest;
+let activeView = 'all';
+let initial = true;
+let pendingDay, pendingDevice, pendingPose, pendingNight;
+
+window.addEventListener('pagehide', () => {
+  if (!site) return;
+  saveOnReload({
+    site: site.id, month: month.value, filter, view: activeView, pose: scene?.pose(),
+    day: report?.days[activeDay]?.date, device: selected?.id, cumulative,
+    night: byId('light').getAttribute('aria-pressed') === 'true',
+    tagsHidden: byId('labels').hidden, wide: document.body.classList.contains('wide'),
+    overview: drawer.isOpen()
+  });
+});
+
+function applyCamera() {
+  if (!scene) return;
+  if (pendingNight) byId('light').click();
+  if (pendingPose) scene.restore(pendingPose);
+  else if (selected) scene.focus(selected.id);
+  else if (activeView !== 'all') scene.view(activeView);
+  pendingPose = pendingNight = null;
+}
+
+function restorePage() {
+  const saved = loadOnReload(site.id, month.value);
+  if (!saved) return;
+  pendingDay = saved.day;
+  pendingDevice = saved.device;
+  pendingPose = saved.pose;
+  pendingNight = saved.night;
+  activeView = saved.view;
+  setFilter(saved.filter);
+  if (saved.cumulative) byId('total').click();
+  if (saved.tagsHidden) byId('tags').click();
+  if (saved.wide) byId('panels').click();
+  if (saved.overview) byId('open-operations').click();
+  forButtons('view', button => pressed(button, !pendingDevice && button.dataset.view === activeView));
+  applyCamera();
+}
 
 function selectDay(index) {
   const days = report?.days;
@@ -41,7 +86,8 @@ function selectDay(index) {
 }
 
 function renderReport(next, message = '本月暂无日报') {
-  const date = report?.days[activeDay]?.date;
+  const date = report?.days[activeDay]?.date ?? pendingDay;
+  if (next) pendingDay = null;
   report = next;
   const hasData = Boolean(report?.days.length);
   text('report-state', message);
@@ -83,11 +129,11 @@ function setFilter(next) {
   }
 }
 
-function displaySelection() {
+function displaySelection(scroll = false) {
   for (const row of byId('devices').children) {
     const active = selected?.id === row.dataset.id;
     pressed(row, active);
-    if (active) row.scrollIntoView({ block: 'nearest' });
+    if (scroll && active) row.scrollIntoView({ block: 'nearest' });
   }
   byId('selection').hidden = !selected;
   if (!selected) return;
@@ -99,23 +145,31 @@ function displaySelection() {
   text('selected-type', selected.type);
 }
 
-async function chooseDevice(id) {
+function chooseDevice(id) {
   const device = list.find(item => item.id === id);
   if (!device) return;
+  selected = device;
+  if (filter !== 'all' && filter !== device.status) setFilter('all');
+  displaySelection(true);
+  forButtons('view', button => pressed(button, false));
+  scene?.focus(device.id);
+  if (matchMedia('(max-width: 920px), (max-height: 520px)').matches) window.scrollTo({ top: 0 });
+  readDetail(device, true);
+}
+
+async function readDetail(device, loading = false) {
   detailRequest?.abort();
   detailRequest = new AbortController();
   const { signal } = detailRequest;
-  selected = device;
-  if (filter !== 'all' && filter !== device.status) setFilter('all');
-  displaySelection();
-  byId('retry-detail').hidden = true;
-  text('selected-model', '读取中');
-  forButtons('view', button => pressed(button, false));
-  scene?.focus(device.id);
-  if (matchMedia('(max-width: 920px)').matches) window.scrollTo({ top: 0 });
+  if (loading) {
+    byId('retry-detail').hidden = true;
+    text('selected-model', '读取中');
+  }
   try {
     const info = await deviceInfo(site.id, device.id, signal);
-    if (!signal.aborted) text('selected-model', info.model);
+    if (signal.aborted) return;
+    text('selected-model', info.model);
+    byId('retry-detail').hidden = true;
   } catch {
     if (signal.aborted) return;
     text('selected-model', '读取失败');
@@ -124,6 +178,8 @@ async function chooseDevice(id) {
 }
 
 function showView(view = 'all') {
+  activeView = view;
+  pendingPose = pendingDevice = null;
   detailRequest?.abort();
   selected = null;
   displaySelection();
@@ -133,7 +189,13 @@ function showView(view = 'all') {
 
 function renderDevices(items, message = '本站暂无设备') {
   const container = byId('devices');
-  if (items && JSON.stringify(items) === JSON.stringify(list) && list.length) return;
+  const { current, changed, selectionLost } = reconcileDevices(list, items, selected?.id ?? pendingDevice);
+  if (current) readDetail(current, Boolean(pendingDevice));
+  if (items) pendingDevice = null;
+  if (!changed && list.length) return;
+  if (selectionLost && (selected || items)) showView();
+  selected = current;
+  const scrollTop = container.scrollTop;
   list = items ?? [];
   container.replaceChildren();
   byId('assets-state').hidden = list.length > 0;
@@ -156,20 +218,26 @@ function renderDevices(items, message = '本站暂无设备') {
     row.onclick = () => chooseDevice(device.id);
     container.append(row);
   }
-  scene?.setDevices(list);
+  scene?.setDevices(list, selected?.id);
   setFilter(filter);
-  if (selected && list.some(item => item.id === selected.id)) chooseDevice(selected.id);
-  else showView();
+  displaySelection();
+  container.scrollTop = scrollTop;
 }
 
 forButtons('filter', button => { button.onclick = () => setFilter(button.dataset.filter); });
-byId('retry-detail').onclick = () => chooseDevice(selected.id);
+byId('retry-detail').onclick = () => readDetail(selected, true);
 byId('close').onclick = () => showView();
 
 function setSync(state, message) {
   byId('sync').dataset.state = state;
   text('sync', message);
   byId('refresh').disabled = state === 'busy';
+}
+
+function updateLink() {
+  if (!site) return;
+  const next = scopeURL(location.href, site.id, month.value);
+  if (next.href !== location.href) history.replaceState(history.state, '', next);
 }
 
 async function refresh() {
@@ -184,13 +252,24 @@ async function refresh() {
       const sites = await stations(signal);
       if (signal.aborted) return;
       if (!sites.length) throw new Error('没有可见电站');
-      site = sites[0];
+      const scope = linkedScope(location.search, sites);
+      site = scope.site;
+      if (scope.warning) {
+        text('link-warning', `链接中的${scope.warning}不可用，已采用默认值`);
+        byId('link-warning').hidden = false;
+        setTimeout(() => { byId('link-warning').hidden = true; }, 6500);
+      }
       station.replaceChildren(...sites.map(s => new Option(s.name, s.id)));
+      station.value = site.id;
+      updateLink();
       station.disabled = false;
       station.onchange = () => {
         site = sites.find(s => s.id === station.value);
+        pendingDay = pendingDevice = null;
         setFilter('all');
         renderDevices(null, '读取设备中');
+        renderReport(null, '读取月报中');
+        updateLink();
         refresh();
       };
     } catch {
@@ -203,23 +282,32 @@ async function refresh() {
     }
   }
   text('capacity', site.capacityMW);
-  if (report?.month !== month.value || !list.length) renderReport(null, '读取月报中');
+  drawer.update(site, month.value);
+  if (initial) {
+    initial = false;
+    restorePage();
+  }
+  if (report?.month !== month.value) renderReport(null, '读取月报中');
   const [monthly, assets] = await Promise.allSettled([
     energy(site.id, month.value, signal), devices(site.id, signal)
   ]);
   if (signal.aborted) return;
   const ok = monthly.status === 'fulfilled' && assets.status === 'fulfilled';
-  if (monthly.status === 'fulfilled') renderReport(monthly.value);
-  else renderReport(null, '月报读取失败，请刷新');
+  if (monthly.status === 'fulfilled') {
+    if (JSON.stringify(report) !== JSON.stringify(monthly.value)) renderReport(monthly.value);
+  } else if (!report) renderReport(null, '月报读取失败，请刷新');
   if (assets.status === 'fulfilled') renderDevices(assets.value);
-  else renderDevices(null, '设备读取失败，请刷新');
-  setSync(ok ? 'ready' : 'error', ok ? `${syncedAt.format(new Date())} 已同步` : '同步失败');
+  else if (!list.length) renderDevices(null, '设备读取失败，请刷新');
+  const kept = (monthly.status === 'rejected' && report) || (assets.status === 'rejected' && list.length);
+  const error = kept ? '同步失败 · 部分数据未更新' : '同步失败';
+  setSync(ok ? 'ready' : 'error', ok ? `${syncedAt.format(new Date())} 已同步` : error);
 }
 
 function setMonth(value) {
   if (isMonth(value)) {
     month.value = value;
     text('display-month', value.replace('-', ' 年 ') + ' 月');
+    updateLink();
     refresh();
   } else {
     month.value = month.defaultValue;
@@ -231,7 +319,7 @@ month.onchange = () => setMonth(month.value);
 byId('prev-month').onclick = () => setMonth(shiftMonth(month.value, -1));
 byId('next-month').onclick = () => setMonth(shiftMonth(month.value, 1));
 byId('refresh').onclick = refresh;
-setMonth(DEFAULT_MONTH);
+setMonth(linkedScope(location.search, []).month);
 setInterval(() => {
   if (!document.hidden && !byId('refresh').disabled) refresh();
 }, 30000);
@@ -264,7 +352,9 @@ byId('panels').onclick = () => {
   scene?.resize();
 };
 window.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !document.fullscreenElement) showView();
+  if (event.key !== 'Escape') return;
+  if (drawer.isOpen()) drawer.close();
+  else if (!document.fullscreenElement) showView();
 });
 
 function sceneState(message) {
@@ -278,8 +368,8 @@ async function initScene() {
   try {
     const { createScene } = await import('./scene.js');
     scene = createScene(byId('viewport'), byId('labels'), chooseDevice, showView, sceneState);
-    scene.setDevices(list);
-    if (selected) scene.focus(selected.id);
+    scene.setDevices(list, selected?.id);
+    applyCamera();
     sceneState('');
   } catch (error) {
     console.error('三维场景初始化失败', error);

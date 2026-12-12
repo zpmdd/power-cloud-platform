@@ -36,7 +36,7 @@ test('总览设备锚点位于两侧面板之间，兼顾窄屏', () => {
 
 test('使用实际模型和 Three.js 射线检查 8 台设备在总览及近景的首个命中面', () => {
   const scene = new Scene();
-  const keys = ['metal', 'solar', 'matte', 'glass', 'grass', 'gravel', 'light', 'pool'];
+  const keys = ['metal', 'solar', 'matte', 'glass', 'grass', 'gravel', 'light', 'pool', 'contact'];
   const materials = Object.fromEntries(keys.map(key => [key, new MeshStandardMaterial()]));
   materials.pool.visible = false;
   makeStation(scene, materials);

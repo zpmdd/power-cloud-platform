@@ -89,7 +89,11 @@ export function makeMaterials() {
   const pool = new T.MeshBasicMaterial({
     map: halo, transparent: true, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false
   });
-  return { matte, metal, solar, glass, light, gravel, grass, pool };
+  // Contact shading under the tables and equipment remains soft at grazing angles.
+  const contact = new T.MeshBasicMaterial({
+    map: halo, color: 0x000000, opacity: .58, transparent: true, depthWrite: false
+  });
+  return { matte, metal, solar, glass, light, gravel, grass, pool, contact };
 }
 
 export function makeSky() {

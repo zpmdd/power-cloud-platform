@@ -44,10 +44,13 @@
           <button id="retry-scene" hidden>重新加载</button>
         </div>
         <div class="stage-center">
-          <div class="scene-top">
-            <button id="light" aria-label="切换夜景" aria-pressed="false"><i data-icon="moon"></i><span>夜景</span></button>
-            <button id="tags" aria-pressed="true"><i data-icon="tag"></i>标注</button>
-            <button id="panels" aria-pressed="false" title="收起两侧面板"><i data-icon="panels"></i><span>净览</span></button>
+          <div class="scene-toolbar">
+            <button id="open-operations" class="surface" aria-controls="operations" aria-expanded="false"><i data-icon="activity"></i>运营概况</button>
+            <div class="scene-top">
+              <button id="light" aria-label="切换夜景" aria-pressed="false"><i data-icon="moon"></i><span>夜景</span></button>
+              <button id="tags" aria-pressed="true"><i data-icon="tag"></i>标注</button>
+              <button id="panels" aria-pressed="false" title="收起两侧面板"><i data-icon="panels"></i><span>净览</span></button>
+            </div>
           </div>
           <div class="stage-bottom">
             <section id="selection" class="surface" aria-label="已选设备详情" aria-live="polite" hidden>
@@ -135,6 +138,34 @@
         <div class="assets-tip"><i data-icon="pointer"></i>点选设备查看档案与位置</div>
       </aside>
     </main>
+    <p id="link-warning" role="status" hidden></p>
+    <aside class="surface" id="operations" aria-labelledby="overview-title" hidden>
+      <div class="ops-head">
+        <div>
+          <h2 id="overview-title"><i data-icon="activity"></i>运营概况</h2>
+          <p id="ops-period"></p>
+        </div>
+        <button id="close-operations" aria-label="关闭运营概况" title="关闭运营概况"><i data-icon="close"></i></button>
+      </div>
+      <section>
+        <h3>年度发电 <span>电量单位 kWh</span></h3>
+        <div id="ops-annual"></div>
+      </section>
+      <section>
+        <h3>任务归档 <span>按任务当前状态统计</span></h3>
+        <div id="ops-inspections"></div>
+        <div id="ops-production"></div>
+        <p class="ops-note">巡检按派单日，生产按计划开始日。归档率为已归档数除以任务总数。</p>
+      </section>
+      <section>
+        <h3>当月缺陷 <span id="defect-period"></span></h3>
+        <div id="ops-defects"></div>
+      </section>
+      <div class="ops-foot">
+        <span id="ops-state" role="status"></span>
+        <button id="retry-operations"><i data-icon="refresh"></i>刷新概况</button>
+      </div>
+    </aside>
     <footer>
       <span>虚构数据 · 场景示意</span>
       <span class="gestures">拖动旋转　滚轮缩放　Esc 返回全站</span>

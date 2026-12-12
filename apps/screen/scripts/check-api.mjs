@@ -1,6 +1,7 @@
 // Read-only integration check against the running local demonstration.
 import assert from 'node:assert/strict';
 import { stations, energy, devices, deviceInfo } from '../src/data.js';
+import { readOperations } from '../src/operations.js';
 import { matchDevices } from '../src/layout.js';
 
 const fetchFromNode = globalThis.fetch;
@@ -24,11 +25,42 @@ for (const { id } of sites) {
     for (const key of ['type', 'status', 'name']) assert.equal(info[key], item[key]);
   }
   console.log(id, '虚构设备', list.length, '条，告警', list.filter(d => d.status === 'warning').map(d => d.id));
+  let actual = 0;
+  let plan = 0;
+  let yearActual;
   for (const [month, days] of [['2026-10', 31], ['2026-11', 30], ['2026-12', 31], ['2027-01', 0]]) {
     const report = await energy(id, month, signal);
     assert.equal(report.days.length, days);
     assert.equal(report.cumulative.at(-1) ?? 0, report.actualKwh);
     if (!days) assert.equal(report.completion, null);
-    console.log(id, month, '日报', days, '月实绩', report.actualKwh, '月计划', report.planKwh, 'kWh');
+    const overview = await readOperations(id, month, signal);
+    assert.ok(Object.values(overview).every(Boolean));
+    const { annual, inspections, production, defects } = overview;
+    if (days) {
+      actual += report.actualKwh;
+      plan += report.planKwh;
+      yearActual ??= annual.year.actual;
+      assert.equal(annual.period.actual, actual);
+      assert.equal(annual.period.plan, plan);
+      assert.equal(annual.year.actual, yearActual);
+      if (month === '2026-12') assert.deepEqual(annual.period, annual.year);
+    } else {
+      assert.equal(annual.period.actual, null);
+      assert.equal(annual.year.rate, null);
+    }
+    const base = '/api/stations/' + id;
+    const get = async path => (await globalThis.fetch(base + path, {
+      headers: { 'X-Demo-Role': 'manager' }, signal
+    })).json();
+    const monthlyChecks = await get('/inspections/report?month=' + month);
+    const monthlyPlans = await get('/production/tasks?month=' + month);
+    assert.equal(inspections.period.total, monthlyChecks.summary.total);
+    assert.equal(inspections.period.archived, monthlyChecks.summary.byStatus.archived);
+    assert.equal(production.period.total, monthlyPlans.length);
+    assert.equal(production.period.archived, monthlyPlans.filter(t => t.status === 'archived').length);
+    assert.equal(defects.total, (await get('/defects?month=' + month)).length);
+    console.log(id, month, '日报', days, '实绩/计划', report.actualKwh, report.planKwh, 'kWh',
+      '截至当月/全年', annual.period.actual, annual.year.actual, '巡检', inspections.period.total,
+      '生产', production.period.total, '当月缺陷', defects.total);
   }
 }

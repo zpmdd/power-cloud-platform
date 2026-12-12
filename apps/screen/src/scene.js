@@ -7,7 +7,9 @@ import { makeStation } from './model.js';
 function lighting(scene, renderer, materials) {
   const ambient = new T.HemisphereLight(0xdcefff, 0x9e987a);
   const sun = new T.DirectionalLight(0xffe5bc);
-  sun.position.set(-96, 82, 51);
+  const rim = new T.DirectionalLight(0xbddefe);
+  rim.position.set(48, 35, -80);
+  sun.position.set(-96, 75, 51);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -98, right: 98, top: 90, bottom: -90, near: 1, far: 300 });
@@ -15,7 +17,19 @@ function lighting(scene, renderer, materials) {
   sun.shadow.normalBias = .047;
   sun.shadow.bias = -.00012;
   sun.shadow.radius = 1.35;
-  scene.add(ambient, sun);
+  scene.add(ambient, sun, rim);
+  const glow = new T.SpriteMaterial({
+    map: materials.pool.map, transparent: true, depthWrite: false, toneMapped: false,
+    blending: T.AdditiveBlending, opacity: .64
+  });
+  for (const z of [-23, 5, 30]) {
+    for (const x of [-.8, 38.6]) {
+      const lamp = new T.Sprite(glow);
+      lamp.scale.setScalar(3.8);
+      lamp.position.set(x, 6.36, z);
+      scene.add(lamp);
+    }
+  }
   const sky = makeSky();
   scene.environment = sky;
   const lamps = [[-20, 7, -12], [20, 7, -8], [10, 8, 18]].map(position => {
@@ -26,9 +40,12 @@ function lighting(scene, renderer, materials) {
   });
   return night => {
     scene.background = night ? new T.Color(0x091832) : sky;
-    scene.fog = new T.FogExp2(night ? 0x0a1a32 : 0xbad3da, night ? .0046 : .0031);
-    scene.environmentIntensity = night ? .08 : .56;
-    ambient.intensity = night ? .61 : 1.34;
+    scene.fog = new T.Fog(night ? 0x0c1b38 : 0xc0d6df);
+    scene.environmentIntensity = night ? .08 : .52;
+    ambient.intensity = night ? .62 : 1.18;
+    rim.intensity = night ? .62 : .54;
+    rim.color.set(night ? 0x6fa8ff : 0xb6dbff);
+    glow.visible = night;
     ambient.color.set(night ? 0x82b6ff : 0xdcefff);
     sun.color.set(night ? 0xaabfff : 0xffe7c6);
     sun.intensity = night ? .42 : 2.8;
@@ -120,6 +137,10 @@ export function createScene(host, layer, onSelect, onClear, onState) {
       if (p >= 1) flight = null;
       else schedule();
     }
+    // Keep the subject clear as we zoom while layering the distant fields and ridges.
+    const distance = camera.position.distanceTo(controls.target);
+    scene.fog.near = distance * (night ? .58 : .74);
+    scene.fog.far = distance + (night ? 185 : 285);
     renderer.render(scene, camera);
     projectLabels();
   }
@@ -155,9 +176,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
     else schedule();
   }
 
-  function setDevices(devices) {
-    selectedId = null;
-    ring.visible = false;
+  function setDevices(devices, selection) {
     layer.replaceChildren();
     const slots = matchDevices(devices);
     markers = [];
@@ -175,10 +194,11 @@ export function createScene(host, layer, onSelect, onClear, onState) {
       markers.push({ element, device, placement, anchor });
     }
     markers.sort((a, b) => Number(b.device.status === 'warning') - Number(a.device.status === 'warning'));
+    highlight(selection);
     schedule();
   }
 
-  function focus(id) {
+  function highlight(id) {
     const marker = markers.find(item => item.device.id === id);
     for (const item of markers) item.element.setAttribute('aria-pressed', String(item === marker));
     selectedId = id;
@@ -188,10 +208,12 @@ export function createScene(host, layer, onSelect, onClear, onState) {
       ring.position.set(p.x, .345, p.z);
       ring.scale.set(p.width * .76, p.depth * .85, 1);
       ring.material.color.set(device.status === 'warning' ? 0xffc66c : 0x64f9da);
-      shot = p;
-    } else {
-      shot = 'all';
     }
+    return marker;
+  }
+
+  function focus(id) {
+    shot = highlight(id)?.placement ?? 'all';
     move(viewpoint(shot, bounds.width, height), true);
   }
 
@@ -219,7 +241,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
       (event.clientX - rect.left) / rect.width * 2 - 1,
       1 - (event.clientY - rect.top) / rect.height * 2
     ), camera);
-    const hit = ray.intersectObjects(scene.children, false).find(item => item.object.material.visible && item.object !== ring);
+    const hit = ray.intersectObjects(scene.children, false).find(item => item.object.material.visible && !item.object.material.transparent && item.object !== ring);
     const code = hit?.object.userData.deviceCodes?.[hit.instanceId];
     const marker = markers.find(m => m.placement.code === code);
     if (marker) onSelect(marker.device.id);
@@ -246,6 +268,14 @@ export function createScene(host, layer, onSelect, onClear, onState) {
   resize();
   return {
     setDevices, focus, resize, zoom,
+    pose() {
+      const { eye, target } = flight?.to ?? { eye: camera.position, target: controls.target };
+      return { eye: eye.toArray(), target: target.toArray() };
+    },
+    restore(pose) {
+      shot = null;
+      move({ eye: new T.Vector3(...pose.eye), target: new T.Vector3(...pose.target) }, false);
+    },
     view(name) {
       selectedId = null;
       ring.visible = false;

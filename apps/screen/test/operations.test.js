@@ -1,0 +1,143 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  annualSummary, inspectionSummary, productionSummary, defectSummary, readOperations
+} from '../src/operations.js';
+import { linkedScope, scopeURL, reconcileDevices } from '../src/data.js';
+import { validateState } from '../src/session.js';
+
+const sites = [{ id: 'S1' }, { id: 'S2' }];
+const site = 'S1';
+const month = '2026-11';
+
+// Fictional fixtures with a later month in the same year and an empty inspection month.
+const totals = {
+  hasData: true, hasPlan: true, dayCount: 30, planKwh: 150, actualKwh: 120, completionRate: 80
+};
+const annual = {
+  stationId: site, year: '2026', months: [{ month, cumulative: totals }],
+  total: { ...totals, dayCount: 61, planKwh: 200, actualKwh: 210, completionRate: 105 }
+};
+const inspections = {
+  stationId: site, summary: { total: 3, byStatus: { archived: 2 } },
+  byMonth: [{ month: '2026-12', total: 3, byStatus: { archived: 2 } }]
+};
+const production = [
+  { stationId: site, status: 'archived', startDate: '2026-11-29', endDate: '2026-12-01' },
+  { stationId: site, status: 'assigned', startDate: '2026-11-01' },
+  { stationId: site, status: 'submitted', startDate: '2026-12-01' }
+];
+const defects = {
+  stationId: site, total: 10, open: 6,
+  byStatus: { reported: 1, returned: 2, submitted: 3, archived: 4 }
+};
+
+test('深链接允许可见站点和合法月份，保留独立参数并规范 HTML 分隔符', () => {
+  const scope = linkedScope('?station=S2&amp;month=2026-12', sites);
+  assert.deepEqual(scope, { site: sites[1], month: '2026-12', warning: '' });
+  assert.equal(linkedScope('?station=S2&month=2027-01', sites).month, '2027-01');
+  const next = scopeURL('https://example.invalid/?v=1&station=S1&amp;month=2026-11#overview', 'S2', '2026-12');
+  assert.equal(next.search, '?v=1&station=S2&month=2026-12');
+  assert.equal(next.hash, '#overview');
+});
+
+test('拒绝隐藏站点、未识别或重复参数值，不将无效链接传给接口', () => {
+  assert.deepEqual(linkedScope('?station=S2&month=2026-13', sites.slice(0, 1)),
+    { site: sites[0], month, warning: '电站和月份' });
+  assert.equal(linkedScope('?station=S2&station=S1', sites).warning, '电站');
+  assert.equal(linkedScope('?month=2026-12&month=2026-11', sites).warning, '月份');
+  assert.deepEqual(linkedScope('', sites), { site: sites[0], month, warning: '' });
+});
+
+test('数据更新保留设备，实际删除时才解除选择', () => {
+  const old = [{ id: 'S1-D1', name: '虚构设备', status: 'normal', type: '逆变器' }];
+  const current = [{ ...old[0], status: 'warning' }];
+  assert.equal(reconcileDevices(old, structuredClone(old), old[0].id).changed, false);
+  assert.deepEqual(reconcileDevices(old, current, old[0].id),
+    { current: current[0], changed: true, selectionLost: false });
+  assert.equal(reconcileDevices(old, [], old[0].id).selectionLost, true);
+  assert.equal(reconcileDevices(old, [], undefined).selectionLost, false);
+});
+
+test('整页刷新只恢复同站同月、合法的镜头和筛选状态', () => {
+  const saved = { site, month, view: 'grid', filter: 'warning',
+    pose: { eye: [33, 50, 47], target: [1, 4, 0] }, night: true,
+    day: '2026-11-02', device: 'S1-D3', cumulative: true, overview: true };
+  assert.deepEqual(validateState(saved, site, month), saved);
+  assert.equal(validateState(saved, 'S2', month), null);
+  assert.equal(validateState(saved, site, '2026-10'), null);
+  assert.equal(validateState({ ...saved, view: 'missing' }, site, month), null);
+  assert.equal(validateState({ ...saved, pose: { ...saved.pose, eye: [0, NaN, 5] } }, site, month), null);
+});
+
+test('截至所选月的年度累计和全年合计分开，保留超过 100% 的完成率', () => {
+  const data = annualSummary(annual, site, month);
+  assert.deepEqual(data.period, { actual: 120, plan: 150, rate: 80, days: 30 });
+  assert.deepEqual(data.year, { actual: 210, plan: 200, rate: 105, days: 61 });
+});
+
+test('年度无日报、实报为零和不可比的计划按服务端口径分开', () => {
+  const empty = { hasPlan: false, hasData: false, actualKwh: 0, planKwh: 0, completionRate: null, dayCount: 0 };
+  const data = annualSummary({ ...annual, months: [{ month, cumulative: empty }],
+    total: { ...totals, actualKwh: 0, planKwh: 0, completionRate: null } }, site, month);
+  assert.deepEqual(data.period, { actual: null, plan: null, rate: null, days: 0 });
+  assert.deepEqual(data.year, { actual: 0, plan: 0, rate: null, days: 30 });
+  assert.equal(annualSummary({ ...annual, total: { ...totals, completionRate: null } }, site, month).year.rate, null);
+});
+
+test('巡检按派单月，生产按计划开始月分别计算月和年，零分母不显示 0%', () => {
+  const counts = inspectionSummary(inspections, site, month);
+  assert.deepEqual(counts.period, { total: 0, archived: 0, rate: null });
+  assert.equal(counts.year.rate.toFixed(2), '66.67');
+  assert.equal(inspectionSummary(inspections, site, '2026-12').period.total, 3);
+  const plans = productionSummary(production, site, month);
+  assert.deepEqual(plans.period, { total: 2, archived: 1, rate: 50 });
+  assert.equal(plans.year.total, 3);
+  assert.equal(productionSummary(production, site, '2026-12').period.rate, 0);
+  assert.equal(productionSummary([], site, month).year.rate, null);
+});
+
+test('缺陷按报缺月统计，未归档三项与总数对账', () => {
+  assert.deepEqual(defectSummary(defects, site), { total: 10, open: 6, ...defects.byStatus });
+  assert.throws(() => defectSummary({ ...defects, open: 5 }, site));
+});
+
+test('拒绝跨站、跨年和不完整的对应数据', () => {
+  assert.throws(() => annualSummary(annual, 'S2', month));
+  assert.throws(() => annualSummary(annual, site, '2025-11'));
+  assert.throws(() => inspectionSummary(inspections, site, '2025-11'));
+  assert.throws(() => inspectionSummary({ ...inspections, byMonth: [] }, site, month));
+  assert.throws(() => productionSummary(production, 'S2', month));
+  assert.throws(() => productionSummary(production, site, '2025-11'));
+  assert.throws(() => defectSummary(defects, 'S2'));
+});
+
+test('四组独立只读请求，缺陷只传月，某项不可用时保留其余指标', async t => {
+  const paths = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.headers['X-Demo-Role'], 'manager');
+    assert.equal(options.method ?? 'GET', 'GET');
+    paths.push(url);
+    if (url.includes('reports/')) return Response.json(annual);
+    if (url.includes('inspections/')) return Response.json(inspections);
+    if (url.includes('defects/')) return Response.json(defects);
+    return new Response('', { status: 503 });
+  });
+  const data = await readOperations(site, month, new AbortController().signal);
+  assert.deepEqual(paths, [
+    '/api/stations/S1/reports/annual?year=2026', '/api/stations/S1/inspections/report?year=2026',
+    '/api/stations/S1/production/tasks?year=2026', '/api/stations/S1/defects/stats?month=2026-11'
+  ]);
+  assert.equal(data.annual.year.actual, 210);
+  assert.equal(data.inspections.year.total, 3);
+  assert.equal(data.production, null);
+  assert.equal(data.defects.open, 6);
+});
+
+test('已取消的旧站请求无法提交结果', async t => {
+  const controller = new AbortController();
+  t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  const result = readOperations(site, month, controller.signal);
+  controller.abort();
+  await assert.rejects(result, { name: 'AbortError' });
+});
