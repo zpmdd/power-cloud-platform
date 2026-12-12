@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { FolderTree, UsersRound } from "lucide-react";
+import { ChevronDown, FolderTree, UsersRound } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -43,8 +43,24 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
   const [keyword, setKeyword] = useState("");
   const [state, setState] = useState("all");
   const [assignedRole, setAssignedRole] = useState("all");
+  const [departmentQuery, setDepartmentQuery] = useState("");
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [current, setCurrent] = useState<Profile>();
+  const term = departmentQuery.trim().toLowerCase();
+  const tree = data.departments.map((item) => ({
+    item,
+    parents: ancestry(data.departments, item),
+    match: Boolean(term) && item.name.toLowerCase().includes(term),
+  }));
+  const matches = tree.filter((node) => node.match);
+  const ancestors = new Set(matches.flatMap((node) => node.parents));
+  const visibleTree = term
+    ? tree.filter(({ item, match }) => match || ancestors.has(item.id))
+    : tree.filter(({ parents }) => !parents.some((id) => collapsed.includes(id)));
+  const selected = tree.find(({ item }) => item.id === department);
+  const path = selected
+    ? [...selected.parents, department].map((id) => names(data.departments, [id])).join(" / ")
+    : "用户档案";
   const q = keyword.trim().toLowerCase();
   const rows = (department ? members(data, department) : data.users).filter(
     (item) =>
@@ -54,25 +70,45 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
   );
   return (
     <div className="grid items-start gap-4 @3xl:grid-cols-[14rem_minmax(0,1fr)]">
-      <aside className="panel overflow-hidden">
-        <div className="flex items-center gap-2 border-b px-4 py-3.5">
+      <aside className="panel @container overflow-hidden">
+        <div className="flex items-center gap-2 px-4 pt-3.5">
           <FolderTree className="text-muted-foreground size-4" />
           <h2 className="panel-title">部门筛选</h2>
+          {departmentQuery && (
+            <Button
+              variant="ghost"
+              size="xs"
+              className="ml-auto"
+              aria-label="清空部门搜索"
+              onClick={() => setDepartmentQuery("")}
+            >
+              清空
+            </Button>
+          )}
+        </div>
+        <div className="space-y-2 border-b p-3">
+          <SearchBox value={departmentQuery} change={setDepartmentQuery} label="搜索部门名称" />
+          {term && (
+            <p role="status" className="text-muted-foreground text-xs leading-5">
+              {matches.length ? `匹配 ${matches.length} 个部门，点选查看成员` : "未找到匹配的部门，请调整搜索词"}
+            </p>
+          )}
         </div>
         <div className="space-y-1 p-2">
           <Button
             variant={department ? "ghost" : "secondary"}
-            onClick={() => select("")}
+            onClick={() => {
+              select("");
+              setDepartmentQuery("");
+            }}
             aria-pressed={!department}
             className="w-full justify-start"
           >
             <UsersRound />
             全部成员<span className="ml-auto text-xs tabular-nums">{data.users.length}</span>
           </Button>
-          {data.departments.map((item) => {
-            const parents = ancestry(data.departments, item);
-            if (parents.some((id) => collapsed.includes(id))) return null;
-            const branch = data.departments.some((d) => d.parentId === item.id);
+          {visibleTree.map(({ item, parents, match }) => {
+            const branch = !term && data.departments.some((d) => d.parentId === item.id);
             return (
               <div key={item.id} style={{ paddingLeft: parents.length * 14 }} className="flex items-center">
                 {branch ? (
@@ -82,7 +118,9 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
                     toggle={() => setCollapsed(toggle(collapsed, item.id))}
                   />
                 ) : (
-                  <span className="size-6" />
+                  <span className="grid size-6 shrink-0 place-items-center">
+                    {ancestors.has(item.id) && <ChevronDown aria-hidden className="text-muted-foreground size-3" />}
+                  </span>
                 )}
                 <Button
                   variant={department === item.id ? "secondary" : "ghost"}
@@ -90,7 +128,7 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
                   aria-pressed={department === item.id}
                   onClick={() => select(item.id)}
                 >
-                  {item.name}
+                  <span className={term && !match ? "text-muted-foreground" : undefined}>{item.name}</span>
                   <span className="text-muted-foreground text-xs tabular-nums">
                     {item.enabled ? members(data, item.id).length : "停用"}
                   </span>
@@ -104,7 +142,7 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
       <section className="panel overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 p-4">
           <h2 className="panel-title">
-            {department ? names(data.departments, [department]) : "用户档案"} · {rows.length} 人
+            {path} · {rows.length} 人
           </h2>
           <div className="flex flex-wrap gap-2">
             <SearchBox value={keyword} change={setKeyword} label="搜索姓名、档案号或角色" />
@@ -168,6 +206,7 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
               size="sm"
               onClick={() => {
                 select("");
+                setDepartmentQuery("");
                 setAssignedRole("all");
                 setKeyword("");
                 setState("all");
