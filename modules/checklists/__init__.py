@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from domain import SCOPES, Problem, check, now, verify_version
 
-from .history import export_csv, history_view, matching_items
+from .history import ITEM_FILTERS, export_csv, history_view, matching_items
 
 
 _PROJECTS = {"S1": "示例一部（虚构）", "S2": "示例二部（虚构）"}
@@ -185,7 +185,7 @@ def _report(row, detail=True):
 
 
 def _report_filters(query):
-    filters = _filters(query, "month", "status", "project", "categoryId", "itemId")
+    filters = _filters(query, "month", "status", "project", *ITEM_FILTERS)
     if "month" in filters:
         _month(filters["month"])
     if "status" in filters:
@@ -202,7 +202,7 @@ def _reports(db, sid, filters, detail=False):
     rows = db.execute("SELECT * FROM checklists_reports WHERE " + " AND ".join(where)
                       + " ORDER BY month DESC", params)
     records = []
-    filter_items = not detail and ("categoryId" in filters or "itemId" in filters)
+    filter_items = not detail and any(key in filters for key in ITEM_FILTERS)
     for row in rows:
         record = _report(row, detail=detail or filter_items)
         if filter_items and not matching_items(record, filters):

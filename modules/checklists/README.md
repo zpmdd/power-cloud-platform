@@ -22,7 +22,7 @@
 | 请求 | 说明 |
 | --- | --- |
 | GET /form?month=2026-11 | 读取该月详情，无记录则返回可填模板。模块根路径同此接口。默认 2026-11 |
-| GET /reports | 已保存的整表摘要数组，年月倒序。支持下方五个历史筛选条件，原返回字段不变 |
+| GET /reports | 已保存的整表摘要数组，年月倒序。支持下方六个历史筛选条件，原返回字段不变 |
 | GET /reports/{id} | 按站内记录编号查询详情，含各项的历史名称、类别、版本、结果与备注 |
 | POST /reports | 首次保存或直接提交，传 `month,templateVersion,action,answers`，返回详情 |
 | PUT /reports/{id} | 续填或提交已有草稿，传 `version,action,answers`，返回详情 |
@@ -44,8 +44,9 @@
 | GET /export | 按相同筛选导出已提交的匹配项目，每个项目每月一行。没有可导出数据返回 404 |
 | GET /reports/{id}/export | 按站内记录编号导出该月全部提交项目，不传筛选参数。草稿返回 409 |
 
-列表、历史和筛选导出都支持组合 `project`（项目部全名）、`month=YYYY-MM`、`status=draft|submitted`、`categoryId`、`itemId`。类别和项目须匹配同一条历史明细。省略筛选表示不限，筛选导出始终排除草稿，显式要求导出草稿返回 409。
+列表、历史和筛选导出都支持组合 `project`（项目部全名）、`month=YYYY-MM`、`status=draft|submitted`、`categoryId`、`itemId`、`q`。关键词 `q` 最多 120 字，按当月保存的项目名或类别名做不区分大小写的子串查询，备注和当前目录不参与匹配。项目、类别及关键词须命中同一条历史明细。省略筛选表示不限，筛选导出始终排除草稿，显式要求导出草稿返回 409。
 
+- 使用 `categoryId`、`itemId`、`q` 中任一条件时，`/history` 的每份记录增返 `matchingItems`，字段与详情的 `items` 相同，只含当月符合条件的项目。按项目编号可对照各月原名、所属类别、版本、结果和备注。按当月名称查询则仅保留曾用该名称的记录。未使用这三项条件时仍只返回摘要与匹配计数。
 - `options.projects`、`options.categories[{id,names}]`、`options.items[{id,names,categoryIds}]` 来自本站已保存快照。名称按最近出现的月份倒序去重。项目按历史所属类别联动。`options.months` 是除年月外其余条件匹配的月份。
 - `reports` 在原摘要上增加 `matched`，表示该月命中项目的统计。`summary` 含匹配的已提交表数 `reportCount` 和分类明细 `categories`。分类按快照的 `categoryId,category` 分组，分类下 `reports[{id,month}]` 可直接打开原表。同一月表出现于多个类别时，整表数只计一次。
 - 三处统计共用 `total,filled,ok,issues,unfilled,completionRate`，分别为应填、已填、正常、异常、未填和完成率（百分数，保留至多两位小数）。正常与异常均算已填。无应填项时完成率为 null。完整填报才能提交，因此正常流程下已提交表的完成率为 100%，异常数另列。

@@ -387,6 +387,25 @@ class ChecklistsTest(unittest.TestCase):
         self.assertEqual(self.call("history?itemId=S2-CKI1")["reports"], [])
         self.rejected(404, "export?categoryId=S2-CKC1")
 
+    def test_historical_keyword_and_identifiers_must_match_the_same_row(self):
+        original = self.call("form?month=2026-10")
+        first, _, other = original["items"]
+        for field, value in (("categoryId", first["categoryId"]), ("itemId", first["id"])):
+            query = urlencode({field: value, "q": other["name"]})
+            self.assertEqual(self.call("reports?" + query), [])
+            history = self.call("history?" + query)
+            self.assertEqual(history["options"]["months"], [])
+            self.assertEqual(history["summary"]["total"], 0)
+            self.rejected(404, "export?" + query)
+        query = urlencode(dict(q="  " + first["category"] + "  "))
+        history = self.call("history?" + query)
+        self.assertEqual(history["reports"][0]["matchingItems"], original["items"][:2])
+        self.assertEqual(history["summary"]["total"], 2)
+        self.assertEqual(self.call("reports?" + query), self.call("reports"))
+        for path in ("history", "reports", "export"):
+            for invalid in ("q=", "q=+", "q=a&q=b", "q=" + "x" * 121):
+                self.rejected(400, path + "?" + invalid)
+
     def test_category_counts_and_export_reconcile_across_months(self):
         original = self.call("form?month=2026-10")
         category = original["items"][0]["categoryId"]

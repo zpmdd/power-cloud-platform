@@ -1,8 +1,9 @@
 import { useState } from "react";
 
-import { CircleCheck, CircleDashed, FileText } from "lucide-react";
+import { CircleCheck, CircleDashed, FileText, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { monthLabel, timestamp } from "@/lib/power";
@@ -40,6 +41,42 @@ export function Status({ value }: { value: Summary["status"] | "pending" }) {
   );
 }
 
+export type Answer = { id: string; result: string; note: string };
+export type Item = Answer & {
+  categoryId: string;
+  name: string;
+  category: string;
+  version: number;
+  categoryVersion: number;
+};
+
+export function ItemResult({ result }: { result: string }) {
+  if (result === "issue") return <span className="text-destructive font-medium">异常</span>;
+  if (result === "ok") return <span className="text-(--series-secondary)">正常</span>;
+  return <span className="text-muted-foreground">待填</span>;
+}
+
+function MatchedItems({ items }: { items: Item[] }) {
+  return (
+    <ul className="min-w-56 divide-y [overflow-wrap:anywhere] whitespace-normal">
+      {items.map((item) => (
+        <li key={item.id} className="space-y-1 py-2 first:pt-0 last:pb-0">
+          <p className="text-muted-foreground text-xs">
+            {item.category} · 类别 V{item.categoryVersion} · 项目 V{item.version}
+          </p>
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="font-medium">{item.name}</span>
+            <span className="shrink-0">
+              <ItemResult result={item.result} />
+            </span>
+          </div>
+          {item.note && <p className="text-muted-foreground whitespace-pre-wrap">{item.note}</p>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 type Totals = {
   total: number;
   filled: number;
@@ -56,15 +93,15 @@ type Archive = {
     categories: HistoricalName[];
     items: (HistoricalName & { categoryIds: string[] })[];
   };
-  reports: (Summary & { matched: Totals })[];
+  reports: (Summary & { matched: Totals; matchingItems?: Item[] })[];
   summary: Totals & {
     reportCount: number;
     categories: (Totals & { categoryId: string; category: string; reports: { id: string; month: string }[] })[];
   };
 };
-type Filters = Partial<Record<"project" | "month" | "status" | "categoryId" | "itemId", string>>;
+type Filters = Partial<Record<"project" | "month" | "status" | "categoryId" | "itemId" | "q", string>>;
 export type HistoryLink = { field: "categoryId" | "itemId"; id: string; name: string };
-export type Match = { reportId: string; categoryId?: string; itemId?: string };
+export type Match = { reportId: string; categoryId?: string; itemId?: string; itemIds?: string[] };
 
 export function useHistory(initial?: HistoryLink) {
   const { station, role } = useStation();
@@ -73,7 +110,11 @@ export function useHistory(initial?: HistoryLink) {
   for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
   const query = params.toString();
   const resource = useResource<Archive>(role, stationPath(station.id, `checklists/history?${query}`));
-  return { ...resource, filters, setFilters, query };
+  function target(reportId: string, categoryId = filters.categoryId): Match {
+    const record = resource.data?.reports.find((row) => row.id === reportId);
+    return { reportId, categoryId, itemId: filters.itemId, itemIds: record?.matchingItems?.map((item) => item.id) };
+  }
+  return { ...resource, filters, setFilters, query, target };
 }
 
 function names(
@@ -103,7 +144,15 @@ function Counts({ values }: { values: Totals }) {
   );
 }
 
-function Submitted({ history, open }: { history: ReturnType<typeof useHistory>; open: (match: Match) => void }) {
+function Submitted({
+  history,
+  open,
+  pendingQuery,
+}: {
+  history: ReturnType<typeof useHistory>;
+  open: (match: Match) => void;
+  pendingQuery: boolean;
+}) {
   const { station } = useStation();
   const summary = history.data?.summary;
   if (!summary) return null;
@@ -123,7 +172,7 @@ function Submitted({ history, open }: { history: ReturnType<typeof useHistory>; 
           key={history.query}
           path={stationPath(station.id, `checklists/export?${history.query}`)}
           filename={`${station.id}-checklists${history.filters.month ? `-${history.filters.month}` : ""}.csv`}
-          disabled={!summary.total}
+          disabled={pendingQuery || !summary.total}
         />
       </div>
       {summary.categories.length ? (
@@ -154,9 +203,7 @@ function Submitted({ history, open }: { history: ReturnType<typeof useHistory>; 
                           size="sm"
                           className="text-(--series-primary)"
                           aria-label={`${group.category} ${report.month} 提交快照`}
-                          onClick={() =>
-                            open({ reportId: report.id, categoryId: group.categoryId, itemId: history.filters.itemId })
-                          }
+                          onClick={() => open(history.target(report.id, group.categoryId))}
                         >
                           {report.month}
                         </Button>
@@ -190,17 +237,20 @@ export function HistoryPanel({
   initial?: HistoryLink;
 }) {
   const { filters, setFilters, data } = history;
+  const [keyword, setKeyword] = useState("");
+  const pendingQuery = keyword.trim() !== (filters.q ?? "");
   const options = data?.options;
   const items =
     options?.items.filter((item) => !filters.categoryId || item.categoryIds.includes(filters.categoryId)) ?? [];
   function pick(field: keyof Filters) {
     return (value: string) => {
-      const next = { ...filters, [field]: value === "all" ? undefined : value };
+      const next = { ...filters, q: keyword.trim() || undefined, [field]: value === "all" ? undefined : value };
       if (field === "categoryId") next.itemId = undefined;
       setFilters(next);
     };
   }
-  const scoped = !!filters.categoryId || !!filters.itemId;
+  const scoped = !!filters.categoryId || !!filters.itemId || !!filters.q;
+  const compare = scoped && data?.reports.some((record) => record.matchingItems);
   const months = options?.months ?? [];
   const monthOptions: [string, string][] = months.map((month) => [month, monthLabel(month)]);
   if (filters.month && !months.includes(filters.month)) {
@@ -220,10 +270,42 @@ export function HistoryPanel({
                 </span>
               )}
             </div>
-            <Button variant="ghost" size="sm" disabled={!history.query} onClick={() => setFilters({})}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!history.query && !keyword}
+              onClick={() => {
+                setKeyword("");
+                setFilters({});
+              }}
+            >
               清除筛选
             </Button>
           </div>
+          <form
+            className="flex max-w-md items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setFilters({ ...filters, q: keyword.trim() || undefined });
+            }}
+          >
+            <Input
+              type="search"
+              aria-label="历史项目或类别名称"
+              placeholder="输入填报当月的项目或类别名称"
+              maxLength={120}
+              value={keyword}
+              onChange={(event) => {
+                setKeyword(event.target.value);
+                if (!event.target.value) setFilters({ ...filters, q: undefined });
+              }}
+            />
+            <Button type="submit" variant="outline">
+              <Search />
+              查询
+            </Button>
+          </form>
+          {pendingQuery && <p className="text-muted-foreground text-xs">关键词已修改，请查询后再导出筛选结果。</p>}
           {options && (
             <div className="flex flex-wrap items-center gap-2">
               <Choice
@@ -268,7 +350,8 @@ export function HistoryPanel({
         </div>
         {scoped && data && (
           <p className="text-muted-foreground px-4 pb-3 text-xs @xl:px-5">
-            演示规则 · 按编号回查历史名称与所属类别。年月选项随条件变化，详情保留整张原表并标出匹配项。
+            {filters.q && <span className="text-foreground font-medium">当前关键词「{filters.q}」 · </span>}
+            演示规则 · 关键词匹配当月名称，选择检查项目可按编号对照改名前后的记录。详情展示整表并标出匹配项。
           </p>
         )}
         {!data && <Pending {...history} />}
@@ -281,6 +364,7 @@ export function HistoryPanel({
                     <th>年月</th>
                     <th>项目部</th>
                     <th>填报状态</th>
+                    {compare && <th>当月检查项目、结果与备注</th>}
                     <th>已填 / 应填</th>
                     <th>异常</th>
                     <th className="hidden @3xl:table-cell">模板</th>
@@ -296,6 +380,11 @@ export function HistoryPanel({
                       <td>
                         <Status value={record.status} />
                       </td>
+                      {compare && (
+                        <td>
+                          <MatchedItems items={record.matchingItems ?? []} />
+                        </td>
+                      )}
                       <td>
                         {record.matched.filled} / {record.matched.total}
                       </td>
@@ -308,9 +397,7 @@ export function HistoryPanel({
                           variant="ghost"
                           className="text-(--series-primary)"
                           aria-label={`${record.month} 填报详情`}
-                          onClick={() =>
-                            open({ reportId: record.id, categoryId: filters.categoryId, itemId: filters.itemId })
-                          }
+                          onClick={() => open(history.target(record.id))}
                         >
                           <FileText />
                           详情
@@ -325,7 +412,7 @@ export function HistoryPanel({
             <Empty>暂无符合条件的填报记录。</Empty>
           ))}
       </section>
-      {data && filters.status !== "draft" && <Submitted history={history} open={open} />}
+      {data && filters.status !== "draft" && <Submitted history={history} open={open} pendingQuery={pendingQuery} />}
     </div>
   );
 }

@@ -6,11 +6,16 @@ import unicodedata
 from domain import check
 
 
+ITEM_FILTERS = ("categoryId", "itemId", "q")
+
+
 def matching_items(report, filters):
-    """类别和项目条件必须落在同一个历史项目上。"""
+    """按当月名称查找，所有条件必须落在同一个历史项目上。"""
+    keyword = filters.get("q", "").casefold()
     return [item for item in report["items"]
             if ("categoryId" not in filters or item["categoryId"] == filters["categoryId"])
-            and ("itemId" not in filters or item["id"] == filters["itemId"])]
+            and ("itemId" not in filters or item["id"] == filters["itemId"])
+            and (not keyword or keyword in item["name"].casefold() or keyword in item["category"].casefold())]
 
 
 def _options(reports, months):
@@ -52,6 +57,7 @@ def history_view(sid, reports, filters):
     """记录列表含草稿，完成情况只计已提交月表的匹配项目。"""
     records, categories, months = [], {}, []
     summary = dict(_counts(), reportCount=0)
+    compare = any(key in filters for key in ITEM_FILTERS)
     for report in reports:
         if any(key in filters and filters[key] != report[key] for key in ("project", "status")):
             continue
@@ -63,6 +69,8 @@ def history_view(sid, reports, filters):
             continue
         record = dict(report)
         del record["items"]
+        if compare:
+            record["matchingItems"] = items
         matched = _counts()
         for item in items:
             _add(matched, item)

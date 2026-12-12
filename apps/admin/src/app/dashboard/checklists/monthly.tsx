@@ -21,10 +21,18 @@ import { monthLabel, timestamp } from "@/lib/power";
 import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
-import { type HistoryLink, HistoryPanel, type Match, Status, type Summary, useHistory } from "./history";
+import {
+  type Answer,
+  type HistoryLink,
+  HistoryPanel,
+  type Item,
+  ItemResult,
+  type Match,
+  Status,
+  type Summary,
+  useHistory,
+} from "./history";
 
-type Answer = { id: string; result: string; note: string };
-type Item = Answer & { categoryId: string; name: string; category: string; version: number; categoryVersion: number };
 type Report = Omit<Summary, "status" | "id" | "updatedAt"> & {
   id: string | null;
   status: Summary["status"] | "pending";
@@ -39,7 +47,8 @@ function Results({ items, match }: { items: Item[]; match?: Match }) {
       .filter(
         (item) =>
           match &&
-          (match.itemId ?? match.categoryId) &&
+          (match.itemId ?? match.categoryId ?? match.itemIds) &&
+          (!match.itemIds || match.itemIds.includes(item.id)) &&
           (!match.categoryId || item.categoryId === match.categoryId) &&
           (!match.itemId || item.id === match.itemId),
       )
@@ -67,9 +76,7 @@ function Results({ items, match }: { items: Item[]; match?: Match }) {
                 <span className="font-medium">{item.name}</span>
               </td>
               <td className="w-20">
-                {!item.result && <span className="text-muted-foreground">待填</span>}
-                {item.result === "ok" && <span className="text-(--series-secondary)">正常</span>}
-                {item.result === "issue" && <span className="text-destructive font-medium">异常</span>}
+                <ItemResult result={item.result} />
               </td>
               <td className="min-w-24 [overflow-wrap:anywhere] whitespace-pre-wrap">{item.note || "—"}</td>
             </tr>
@@ -140,7 +147,7 @@ function ReportDialog({
         if (!open) dismiss();
       }}
     >
-      <DialogContent className="flex max-h-[90dvh] flex-col overflow-y-auto sm:max-w-2xl" showCloseButton={!busy}>
+      <DialogContent className="flex max-h-[90dvh] flex-col overflow-y-auto sm:max-w-3xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{editing ? "月度检查填报" : "月度检查详情"}</DialogTitle>
           <DialogDescription>
@@ -159,7 +166,7 @@ function ReportDialog({
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem] tabular-nums">
               <Status value={report.status} />
               <span aria-live="polite">
-                已填 {filled} / {items.length} 项 · 异常 {issues} 项
+                整表已填 {filled} / {items.length} 项 · 异常 {issues} 项
               </span>
               {report.submittedAt && (
                 <span className="text-muted-foreground">提交于 {timestamp(report.submittedAt)}</span>
@@ -360,7 +367,7 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
               <p className="text-muted-foreground border-t px-4 py-3 text-xs">
                 {current.id
                   ? "本月已保留首次保存时的检查项，后续维护不会修改本表。"
-                  : "首次保存时将固定本月的检查项及类别。"}
+                  : "本月尚无填报记录。首次保存时将固定本月的检查项及类别。"}
               </p>
             )}
           </>
