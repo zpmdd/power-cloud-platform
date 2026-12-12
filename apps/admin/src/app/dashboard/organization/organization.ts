@@ -56,7 +56,7 @@ export type Directory = {
   savedAt: string | null;
   preview: Preview;
 };
-export type EditorProps = { data: Directory; save: (data: Directory) => void; refresh: () => void };
+export type EditorProps = { data: Directory; save: (data: Directory) => void; refresh: () => void; readOnly?: boolean };
 
 export function names(list: Named[], ids: string[]) {
   return (

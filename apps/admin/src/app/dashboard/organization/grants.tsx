@@ -43,14 +43,14 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
   const { station, role } = useStation();
   const { busy, write, failure, locked, unverified } = useDirectoryWrite(data);
   const [kind, setKind] = useState<keyof Plan>("departmentIds");
-  const [changeset, setChangeset] = useState<Plan | undefined>(undefined);
+  const [changeset, setChangeset] = useState<{ plan: Plan; version: number } | undefined>(undefined);
   const stored = data.draft ?? data.baseline;
-  const plan = changeset ?? stored;
+  const plan = changeset?.plan ?? stored;
+  const stale = changeset && changeset.version !== data.version;
   const editable = role === "operator";
-  const body = { ...plan, version: data.version };
   const trial = usePreview<Preview & { stationId: string; applied: boolean }>(
     "organization/preview",
-    changeset ? body : null,
+    changeset && !stale ? { ...plan, version: changeset.version } : null,
   );
   const invalid =
     trial.data &&
@@ -68,10 +68,10 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
   }, [busy, changeset, onEdit, unverified]);
   function edit(next: Plan) {
     const changed = !identical(stored, next);
-    setChangeset(changed ? next : undefined);
+    setChangeset(changed ? { plan: next, version: data.version } : undefined);
   }
   function persist() {
-    if (!result || !changeset || locked) return;
+    if (!result || !changeset || stale || locked) return;
     write(
       "draft",
       plan,
@@ -131,7 +131,7 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
           <div className="flex flex-wrap gap-2">
             <Button
               variant="ghost"
-              disabled={locked || identical(plan, data.baseline)}
+              disabled={locked || stale || identical(plan, data.baseline)}
               onClick={() => confirmDiscard(() => edit(data.baseline))}
             >
               恢复基准
@@ -143,7 +143,7 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
             >
               撤销修改
             </Button>
-            <Button disabled={locked || !changeset || !result} onClick={persist}>
+            <Button disabled={locked || stale || !changeset || !result} onClick={persist}>
               <Save />
               保存草案
             </Button>
@@ -151,6 +151,17 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
         )}
       </div>
       <Failure failure={failure} onRefresh={refresh} />
+      {stale && (
+        <div role="alert" className="bg-muted flex flex-wrap items-center justify-between gap-2 rounded-lg p-3 text-sm">
+          <p>
+            这份草案基于 V{changeset.version}，本站目录已更新至 V{data.version}
+            。已保留原勾选，请重新试算并核对动作变化。
+          </p>
+          <Button size="sm" variant="outline" disabled={locked} onClick={() => edit(plan)}>
+            按 V{data.version} 重新试算
+          </Button>
+        </div>
+      )}
       {invalid && (
         <Failure
           failure={{ message: "试算结果与当前站点或版本不一致，请重新加载。", conflict: true }}
@@ -185,7 +196,7 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
             </ToggleGroup>
             <p className="text-muted-foreground text-xs leading-5">{hints[kind]}</p>
           </div>
-          <fieldset disabled={locked} className="min-w-0 space-y-1 p-2">
+          <fieldset disabled={locked || stale} className="min-w-0 space-y-1 p-2">
             <legend className="sr-only">{station.name}授权对象</legend>
             {choices().map((item) => (
               <label

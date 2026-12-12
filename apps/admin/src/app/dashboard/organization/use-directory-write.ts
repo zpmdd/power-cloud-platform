@@ -55,7 +55,10 @@ export function useDirectoryWrite(data: Directory) {
     write,
     unverified,
     failure: unverified
-      ? { message: `保存结果未确认。请重读目录并在调整历史核对 V${unverified}，不要重复提交。`, conflict: true }
+      ? {
+          message: `保存结果未确认。请重读目录，核对调整历史 V${unverified} 的操作类型和内容，不要重复提交。`,
+          conflict: true,
+        }
       : failure,
   };
 }

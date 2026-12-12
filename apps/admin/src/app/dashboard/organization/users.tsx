@@ -34,8 +34,9 @@ import { PreviewStatus } from "./use-preview";
 
 type UsersProps = EditorProps & { department: string; select: (id: string) => void };
 
-export function Users({ data, department, select, save, refresh }: UsersProps) {
+export function Users({ data, department, select, save, refresh, readOnly }: UsersProps) {
   const { role, station } = useStation();
+  const editable = role === "operator" && !readOnly;
   const [keyword, setKeyword] = useState("");
   const [state, setState] = useState("all");
   const [assignedRole, setAssignedRole] = useState("all");
@@ -151,7 +152,7 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
             <SearchBox value={keyword} change={setKeyword} label="搜索姓名、档案号或角色" />
             <Filter label="全部角色" value={assignedRole} change={setAssignedRole} options={data.roles} quoteNames />
             <Filter value={state} change={setState} />
-            {role === "operator" && (
+            {editable && (
               <Button size="sm" onClick={() => setCurrent("new")}>
                 <UserPlus /> 新增人员档案
               </Button>
@@ -203,10 +204,10 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
                       size="sm"
                       variant="ghost"
                       className="text-(--series-primary)"
-                      aria-label={`${item.name}${role === "operator" ? "的档案与角色" : "的档案"} · ${item.id}`}
+                      aria-label={`${item.name}${editable ? "的档案与角色" : "的档案"} · ${item.id}`}
                       onClick={() => setCurrent(item)}
                     >
-                      {role === "operator" ? "档案与角色" : "查看档案"}
+                      {editable ? "档案与角色" : "查看档案"}
                     </Button>
                   </td>
                 </tr>
@@ -239,6 +240,7 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
           key={current === "new" ? current : current.id}
           data={data}
           user={current === "new" ? undefined : current}
+          readOnly={readOnly}
           refresh={refresh}
           save={save}
           created={setCreatedId}
@@ -267,7 +269,7 @@ function ProfileDialog(props: ProfileProps) {
   const [otherDepartmentIds, setOthers] = useState(initial.otherDepartmentIds);
   const [enabled, setEnabled] = useState(initial.enabled);
   const [roleIds, setRoleIds] = useState(initial.roleIds);
-  const editable = role === "operator";
+  const editable = role === "operator" && !props.readOnly;
   const body = { version, name: name.trim(), primaryDepartmentId, otherDepartmentIds, enabled, roleIds };
   const changed =
     enabled !== initial.enabled ||

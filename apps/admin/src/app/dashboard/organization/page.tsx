@@ -75,12 +75,16 @@ export default function Page() {
   const [draftState, setDraftState] = useState<DraftState>("clean");
   const drafting = draftState !== "clean";
   const saving = draftState === "saving";
-  const notice = saving ? "正在保存本站草案，请稍候。" : "请回到电站授权，保存或撤销本站草案后再离开。";
+  const readOnly = saving || draftState === "unverified";
+  let notice = "请回到电站授权，保存或撤销本站草案后再离开。";
+  if (saving) notice = "正在保存本站草案，角色和人员档案暂时只读。";
+  if (draftState === "unverified")
+    notice = "草案保存结果未确认，角色和人员档案暂时只读。请刷新数据，按操作类型和草案内容核对调整历史。";
   useScopeChangeNotice(drafting ? notice : undefined, { navigation: true });
   const { confirmDiscard, discardDialog } = useDiscardChanges(
     drafting,
     draftState === "unverified"
-      ? "草案保存结果未确认。继续将清除输入并重读本站目录，请核对调整历史，勿重复提交。"
+      ? "草案保存结果未确认。继续将清除输入并重读本站目录，请核对调整历史中的草案版本与内容，勿重复提交。"
       : "重新加载将放弃本站授权草案未保存的修改，包括个人提议。",
   );
   function refresh() {
@@ -104,6 +108,11 @@ export default function Page() {
       >
         {data && <span className="text-muted-foreground text-xs tabular-nums">本站版本 V{data.version}</span>}
       </PageHeading>
+      {readOnly && (
+        <p role="status" className="bg-muted rounded-lg p-3 text-sm">
+          {notice}
+        </p>
+      )}
       {discardDialog}
       {!data && <Pending {...resource} />}
       {data && !data.departments.length && <Empty>本站暂无组织档案</Empty>}
@@ -123,11 +132,19 @@ export default function Page() {
           </div>
           {(tab === "grants" || tab === "menus") && <LoginActions data={data} />}
           <TabsContent value="users" className="min-w-0">
-            <Users data={data} save={replace} refresh={refresh} department={department} select={setDepartment} />
+            <Users
+              data={data}
+              readOnly={readOnly}
+              save={replace}
+              refresh={refresh}
+              department={department}
+              select={setDepartment}
+            />
           </TabsContent>
           <TabsContent value="roles" className="min-w-0">
             <Roles
               data={data}
+              readOnly={readOnly}
               save={replace}
               refresh={refresh}
               inspect={(id) => {

@@ -88,14 +88,14 @@ function matchesDirectory(next: Partial<Receipt> | null, stationId: string, id: 
   return rows.length === 1 && matchesProfile(rows[0], id, body);
 }
 
-export function useProfileSave({ data, user, body, dirty, ready, save, refresh, close, created }: Options) {
+export function useProfileSave({ data, user, body, dirty, ready, save, refresh, close, created, readOnly }: Options) {
   const { role, station } = useStation();
   const { busy: saving, execute, failure } = useOperation();
   const lookup = useOperation({ readOnly: true });
   const busy = saving || lookup.busy;
   const [pendingId, setPendingId] = useState<string>();
   const unconfirmed = Boolean(pendingId);
-  const editable = role === "operator" && station.id === data.stationId;
+  const editable = !readOnly && role === "operator" && station.id === data.stationId;
   const stale = body.version !== data.version;
   const path = user ? `organization/users/${encodeURIComponent(user.id)}` : "organization/users";
   const trial = usePreview<Trial>(`${path}/preview`, editable && ready && !stale ? body : null);

@@ -26,7 +26,10 @@ export function RoleEditor({
   save,
   close,
 }: EditorProps & { item: ProfileRole; close: () => void }) {
-  const { busy, failure, write, locked, unverified } = useDirectoryWrite(data);
+  const [version] = useState(data.version);
+  const { busy, failure, write, locked: savingLocked, unverified } = useDirectoryWrite(data);
+  const stale = data.version !== version;
+  const locked = savingLocked || stale;
   const [name, setName] = useState(item.name);
   const [code, setCode] = useState(item.code);
   const [assignable, setAssignable] = useState(item.assignable);
@@ -113,7 +116,17 @@ export function RoleEditor({
         <p className="bg-muted/50 rounded-lg p-3 text-xs leading-5">
           当前已分配给 {count} 人。停用只阻止新分配，如需撤销请修改对应的用户档案。
         </p>
-        <Failure failure={failure} onRefresh={() => !busy && confirmDiscard(refresh)} />
+        <Failure
+          failure={
+            stale
+              ? {
+                  message: `角色编辑基于 V${version}，本站目录已更新至 V${data.version}。请重新加载后核对。`,
+                  conflict: true,
+                }
+              : failure
+          }
+          onRefresh={() => !busy && confirmDiscard(refresh)}
+        />
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={dismiss}>
             取消

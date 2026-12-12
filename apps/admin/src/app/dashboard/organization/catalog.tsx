@@ -137,7 +137,7 @@ export function Departments({ data, inspect }: ListProps) {
   );
 }
 
-export function Roles({ data, inspect, save, refresh }: ListProps & EditorProps) {
+export function Roles({ data, inspect, save, refresh, readOnly }: ListProps & EditorProps) {
   const { role } = useStation();
   const [editing, setEditing] = useState<ProfileRole | undefined>(undefined);
   const [code, setCode] = useState("");
@@ -239,7 +239,13 @@ export function Roles({ data, inspect, save, refresh }: ListProps & EditorProps)
                     查看权限（{item.permissions.length}）
                   </Button>
                   {role === "operator" && (
-                    <Button size="sm" variant="ghost" aria-label={`修改${item.name}`} onClick={() => setEditing(item)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={readOnly}
+                      aria-label={`修改${item.name}`}
+                      onClick={() => setEditing(item)}
+                    >
                       修改
                     </Button>
                   )}
