@@ -1,3 +1,14 @@
+Geist (Version 1.900)
+Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
+
+Geist Mono (Version 1.900)
+Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git)
+
+Geist Serif (Version 1.003)
+Copyright 2026 The Geist Project Authors (https://github.com/vercel/geist-font)
+
+Font license from geist (1.9.2)
+
 Copyright (c) 2023 Vercel, in collaboration with basement.studio
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
