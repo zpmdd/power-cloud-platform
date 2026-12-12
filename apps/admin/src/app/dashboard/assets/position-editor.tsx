@@ -10,11 +10,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useOperation } from "@/hooks/use-resource";
 
 import { useStation } from "../_components/scope";
-import { Failure } from "../_components/state";
+import { Failure, Pending } from "../_components/state";
+import { AreaFrames, AreaKey, buildAreaFrames, validPositions } from "./area-frames";
 import { RunState } from "./asset-tables";
 import {
+  type Area,
   type Asset,
   asPercent,
+  flattenAreas,
   type Point,
   type PositionChange,
   pointFromPercent,
@@ -22,50 +25,82 @@ import {
   savePosition,
 } from "./assets";
 
-type PositionProps = {
-  asset: Asset;
+type Display = { zoom: number; markers: boolean; areas: boolean };
+type GridProps = {
+  asset?: Asset;
   devices: Asset[];
   select: (id: string) => void;
+  display: Display;
+  update: (patch: Partial<Display>) => void;
+  selectedArea: Area;
+  root: Area;
+  positions: { data?: Asset[]; error?: string; reload: () => void };
+};
+type Actions = {
   open: (id: string) => void;
   refresh: () => void;
-  zoom: number;
-  setZoom: (zoom: number) => void;
-  visible: boolean;
-  setVisible: (visible: boolean) => void;
 };
 
 function StationGrid({
   asset,
   devices,
   select,
-  preview,
-  disabled,
+  preview = null,
+  disabled = false,
   place,
-  zoom,
-  setZoom,
-  visible,
-  setVisible,
-}: Pick<PositionProps, "asset" | "devices" | "select" | "zoom" | "setZoom" | "visible" | "setVisible"> & {
-  preview: Point | null;
-  disabled: boolean;
+  display: { zoom, markers: visible, areas },
+  update,
+  root,
+  selectedArea,
+  positions,
+}: GridProps & {
+  preview?: Point | null;
+  disabled?: boolean;
   place?: (point: Point) => void;
 }) {
+  const [isolated, isolate] = useState("");
+  const frames = positions.data && buildAreaFrames(root, selectedArea, positions.data, devices);
+  const frameError = positions.error ?? (positions.data && !frames ? "区域与已保存点位不一致，请重新读取区域资料" : "");
+  const [size, setSize] = useState({ width: 0, height: 0 });
   const viewport = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const focus = useRef<Point | null>(null);
   function resize(next: number) {
     focus.current = preview;
-    setZoom(next);
+    update({ zoom: next });
   }
+  useLayoutEffect(() => {
+    const plane = grid.current;
+    if (!plane) return;
+    const observer = new ResizeObserver(([entry]) => {
+      setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+    });
+    observer.observe(plane);
+    return () => observer.disconnect();
+  }, []);
   useLayoutEffect(() => {
     const frame = viewport.current;
     const plane = grid.current;
     if (!frame || !plane) return;
-    const point = focus.current ?? asset.position ?? { x: 0.5, y: 0.5 };
+    const point = focus.current ?? asset?.position ?? { x: 0.5, y: 0.5 };
     frame.scrollLeft = zoom === 100 ? 0 : plane.offsetLeft + point.x * plane.clientWidth - frame.clientWidth / 2;
     frame.scrollTop = zoom === 100 ? 0 : plane.offsetTop + point.y * plane.clientHeight - frame.clientHeight / 2;
     focus.current = null;
-  }, [zoom, asset.position]);
+  }, [zoom, asset?.position]);
+
+  const markers = devices.flatMap((item) => {
+    const point = item.id === asset?.id ? preview : item.position;
+    return point ? [{ item, point }] : [];
+  });
+  const overlaps = markers.filter(
+    ({ item, point }) =>
+      size.width &&
+      markers.some(
+        (other) =>
+          other.item.id !== item.id &&
+          Math.hypot((point.x - other.point.x) * size.width, (point.y - other.point.y) * size.height) < 30,
+      ),
+  );
 
   function pick(event: MouseEvent<HTMLButtonElement>) {
     if (!place) return;
@@ -77,48 +112,54 @@ function StationGrid({
   return (
     <div className="bg-muted/20 min-w-0 rounded-lg border p-3">
       <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
-        <span className="text-foreground flex items-center gap-1.5 font-medium">
+        <span className="text-foreground flex min-w-0 items-center gap-1.5 font-medium">
           <MapPin className="size-4" />
-          虚构站内示意图
+          虚构站内示意图 · {selectedArea === root ? "全站" : selectedArea.name}
         </span>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            disabled={zoom <= 100}
-            onClick={() => resize(zoom - 50)}
-            aria-label="缩小示意图"
-          >
-            <ZoomOut />
+        <div className="flex flex-wrap items-center gap-1">
+          <Button variant="outline" size="sm" aria-pressed={areas} onClick={() => update({ areas: !areas })}>
+            {areas ? <EyeOff /> : <Eye />}
+            {areas ? "隐藏区域" : "显示区域"}
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="w-14 tabular-nums"
-            title="恢复原始比例"
-            aria-label={`当前缩放 ${zoom}%，恢复原始比例`}
-            onClick={() => resize(100)}
-          >
-            {zoom}%
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            disabled={zoom >= 300}
-            onClick={() => resize(zoom + 50)}
-            aria-label="放大示意图"
-          >
-            <ZoomIn />
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setVisible(!visible)}>
+          <Button variant="outline" size="sm" aria-pressed={visible} onClick={() => update({ markers: !visible })}>
             {visible ? <EyeOff /> : <Eye />}
-            {visible ? "隐藏标记" : "显示标记"}
+            {visible ? "隐藏设备" : "显示设备"}
           </Button>
+          <div className="flex items-center">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={zoom <= 100}
+              onClick={() => resize(zoom - 50)}
+              aria-label="缩小示意图"
+            >
+              <ZoomOut />
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-14 tabular-nums"
+              title="恢复原始比例"
+              aria-label={`当前缩放 ${zoom}%，恢复原始比例`}
+              onClick={() => resize(100)}
+            >
+              {zoom}%
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={zoom >= 300}
+              onClick={() => resize(zoom + 50)}
+              aria-label="放大示意图"
+            >
+              <ZoomIn />
+            </Button>
+          </div>
         </div>
       </div>
       <div
         ref={viewport}
-        className="relative h-[clamp(16rem,54cqi,28rem)] overflow-auto overscroll-contain pt-7 pr-6 pb-11 pl-11"
+        className="relative h-[clamp(16rem,54cqi,28rem)] overflow-auto overscroll-contain pt-7 pr-7 pb-12 pl-14"
       >
         <div
           ref={grid}
@@ -141,6 +182,14 @@ function StationGrid({
               </span>
             </span>
           ))}
+          {areas && frames && (
+            <AreaFrames
+              frames={frames}
+              focus={isolated}
+              size={size}
+              points={visible ? markers.map(({ point }) => point) : []}
+            />
+          )}
           {place && visible && (
             <button
               type="button"
@@ -150,11 +199,9 @@ function StationGrid({
             />
           )}
           {visible &&
-            devices.map((device) => {
-              const selected = device.id === asset.id;
-              const point = selected ? preview : device.position;
-              if (!point) return null;
-              const title = `${device.name} · ${device.id}${device.locked ? " · 已锁定" : ""}`;
+            markers.map(({ item: device, point }) => {
+              const selected = device.id === asset?.id;
+              const title = `${device.name} · ${device.id} · ${device.areaName}${device.locked ? " · 已锁定" : ""}`;
               return (
                 <button
                   key={device.id}
@@ -173,41 +220,81 @@ function StationGrid({
                   style={{ left: `${asPercent(point.x)}%`, top: `${asPercent(point.y)}%` }}
                 >
                   {device.id.replace(`${device.stationId}-`, "")}
+                  {overlaps.some((other) => other.item === device) && (
+                    <span
+                      aria-hidden
+                      className="bg-foreground text-background absolute -top-2 -right-2 rounded-full px-1 text-[0.625rem] leading-4"
+                    >
+                      叠
+                    </span>
+                  )}
                 </button>
               );
             })}
         </div>
       </div>
-      {visible ? (
+      {visible && overlaps.length > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
+          <span>标记重叠，可在此选择</span>
+          {overlaps.map(({ item, point }) => (
+            <Button
+              key={item.id}
+              disabled={disabled}
+              size="xs"
+              variant={asset?.id === item.id ? "default" : "outline"}
+              aria-pressed={asset?.id === item.id}
+              title={`${item.name} · X ${asPercent(point.x)}% · Y ${asPercent(point.y)}%`}
+              onClick={() => select(item.id)}
+            >
+              {item.id} · {item.areaName}
+              {item.locked && <LockKeyhole aria-label="已锁定" />}
+            </Button>
+          ))}
+        </div>
+      )}
+      {visible && markers.length > 0 ? (
         <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
-          <span className="flex items-center gap-1.5">
-            <span className="size-2.5 rounded-full bg-(--series-primary)" />
-            当前设备
-          </span>
+          {preview && (
+            <span className="flex items-center gap-1.5">
+              <span className="size-2.5 rounded-full bg-(--series-primary)" />
+              当前设备
+            </span>
+          )}
           <RunState status="normal" />
           <RunState status="warning" />
           <span className="text-muted-foreground">{zoom > 100 ? "滚动查看其他点位" : "仅显示筛选范围内的标注"}</span>
         </div>
       ) : (
         <p role="status" className="text-muted-foreground text-center text-xs">
-          已隐藏全部标记，显示后可在图上选择设备或预览位置。
+          {visible ? "当前筛选范围内没有可显示的设备标记。" : "已隐藏全部标记，显示后可在图上选择设备或预览位置。"}
+        </p>
+      )}
+      {areas && frames && <AreaKey frames={frames} focus={isolated} change={isolate} />}
+      {areas && frameError && <Pending error={frameError} reload={positions.reload} />}
+      {areas && !frameError && !frames && (
+        <p role="status" className="mt-2 text-xs">
+          正在读取区域点位…
         </p>
       )}
     </div>
   );
 }
 
-export function PositionEditor({
-  asset,
-  devices,
-  select,
-  open,
-  refresh,
-  zoom,
-  setZoom,
-  visible,
-  setVisible,
-}: PositionProps) {
+export function PositionEditor({ areaId, ...props }: Omit<GridProps, "selectedArea"> & Actions & { areaId: string }) {
+  const selectedArea = flattenAreas(props.root).find((node) => node.id === areaId);
+  if (!selectedArea || !validPositions(props.root, selectedArea, props.devices)) {
+    return <Pending error="区域或标注点无效，请重新读取" reload={props.positions.reload} />;
+  }
+  if (!props.asset)
+    return (
+      <div className="p-4">
+        <StationGrid {...props} selectedArea={selectedArea} />
+      </div>
+    );
+  return <DeviceEditor {...props} asset={props.asset} selectedArea={selectedArea} />;
+}
+
+function DeviceEditor({ asset, devices, select, open, refresh, ...grid }: GridProps & Actions & { asset: Asset }) {
   const { role, station } = useStation();
   const { busy, execute, failure } = useOperation();
   const initialX = asset.position ? asPercent(asset.position.x) : "";
@@ -264,10 +351,7 @@ export function PositionEditor({
           asset={asset}
           devices={devices}
           select={select}
-          zoom={zoom}
-          setZoom={setZoom}
-          visible={visible}
-          setVisible={setVisible}
+          {...grid}
           disabled={busy || dirty}
           preview={clearing ? null : (point ?? asset.position)}
           place={editable ? place : undefined}
@@ -300,7 +384,7 @@ export function PositionEditor({
                     maxLength={16}
                     className="tabular-nums"
                     onChange={(e) => {
-                      setVisible(true);
+                      grid.update({ markers: true });
                       setX(e.target.value);
                     }}
                   />
@@ -316,7 +400,7 @@ export function PositionEditor({
                     maxLength={16}
                     className="tabular-nums"
                     onChange={(e) => {
-                      setVisible(true);
+                      grid.update({ markers: true });
                       setY(e.target.value);
                     }}
                   />
@@ -324,7 +408,7 @@ export function PositionEditor({
               </div>
               {!dirty && (
                 <p className="text-muted-foreground text-xs">
-                  {visible ? "点击网格空白处或填写百分比可预览标注。" : "填写百分比会重新显示标记。"}
+                  {grid.display.markers ? "点击网格空白处或填写百分比可预览标注。" : "填写百分比会重新显示标记。"}
                 </p>
               )}
               {dirty && !clearing && !point && (

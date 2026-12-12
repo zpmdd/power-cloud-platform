@@ -49,14 +49,17 @@ export default function AssetsPage() {
   const [selected, setSelected] = useState("");
   const [dialog, setDialog] = useState<Selection | undefined>(undefined);
   const [modelRevision, setModelRevision] = useState(0);
-  const [zoom, setZoom] = useState(100);
-  const [visible, setVisible] = useState(true);
+  const [display, setDisplay] = useState({ zoom: 100, markers: true, areas: true });
   const [hasCatalog, setHasCatalog] = useState(false);
 
   const areas = useResource<Area>(role, `${base}/areas`);
   const types = useResource<AssetType[]>(role, `${base}/types`);
   const query = assetQuery(areaId, view === "parts" ? emptyFilters : filters);
   const list = useResource<Asset[]>(role, view === "models" || view === "stats" ? null : base + query);
+  // Keep the saved area outline stable when a device filter hides some or all of its points.
+  const areaQuery = assetQuery(areaId, emptyFilters);
+  const unfiltered = useResource<Asset[]>(role, view === "positions" && query !== areaQuery ? base + areaQuery : null);
+  const positions = query === areaQuery ? list : unfiltered;
   const stats = useResource<Stats>(role, view === "stats" ? `${base}/stats${query}` : null);
   const devices = list.data;
   const current = selected ? devices?.find((item) => item.id === selected) : devices?.[0];
@@ -78,6 +81,7 @@ export default function AssetsPage() {
     types.reload();
     catalog.reload();
     list.reload();
+    unfiltered.reload();
     stats.reload();
   }
 
@@ -211,20 +215,22 @@ export default function AssetsPage() {
                   </div>
                 </Empty>
               )}
-              {devices && current && (
+              {devices && (
                 <PositionEditor
-                  key={`${current.id}:${current.version}`}
+                  key={current ? `${current.id}:${current.version}` : areaId}
                   asset={current}
                   devices={devices}
-                  zoom={zoom}
-                  setZoom={setZoom}
-                  visible={visible}
-                  setVisible={setVisible}
+                  root={root}
+                  areaId={areaId}
+                  positions={{ data: positions.data, error: positions.error, reload: refresh }}
+                  display={display}
+                  update={(patch) => setDisplay((previous) => ({ ...previous, ...patch }))}
                   select={setSelected}
                   open={open}
                   refresh={() => {
-                    setSelected(current.id);
+                    setSelected(current?.id ?? "");
                     list.reload();
+                    unfiltered.reload();
                     stats.reload();
                   }}
                 />
