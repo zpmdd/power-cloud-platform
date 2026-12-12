@@ -240,12 +240,13 @@ export class VersionConflict extends Error {}
 export class AccessDenied extends Error {}
 
 // 两种模式复用任务契约，身份由调用端提供，互不降级。
-export function taskClient(base: string, token?: string) {
+type Transport = (url: string, init: RequestInit) => Promise<Response>
+export function taskClient(base: string, token?: string, send: Transport = (url, init) => fetch(url, init)) {
   const identity: Record<string, string> =
     token === undefined ? { 'X-Demo-Role': ROLE } : { Authorization: `Bearer ${token}` }
 
   async function request(path: string, body?: string) {
-    const response = await fetch(`${base}/stations${path}`, {
+    const response = await send(`${base}/stations${path}`, {
       method: body ? 'POST' : 'GET',
       headers: { ...identity, ...(body && { 'Content-Type': 'application/json' }) },
       body,
@@ -299,7 +300,7 @@ export function taskClient(base: string, token?: string) {
     if (!task.photos?.some(matches) && !task.history.some(event => event.photos?.some(matches))) {
       throw new Error('该照片不属于本任务。')
     }
-    const response = await fetch(
+    const response = await send(
       `${base}/stations/${STATION}/evidence/${encodeURIComponent(task.id)}/${encodeURIComponent(photo.id)}`,
       {
         headers: identity,

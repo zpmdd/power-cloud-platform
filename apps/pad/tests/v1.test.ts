@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { expect, it, vi } from 'vitest'
+import { openAccount } from '../src/account'
 import { filterTasks } from '../src/TaskList'
 import { AccessDenied, loadBoard, submitTask, type Task, taskClient } from '../src/tasks'
 import { jpeg, png } from './photo-samples'
@@ -50,6 +51,65 @@ async function withService(profiles: object[], run: (host: string, db: string) =
     await rm(temp, { recursive: true })
   }
 }
+
+it('账号现场端与后台独立登录，巡检提交、照片回看和注销均走本人账号', async () => {
+  const profiles = ['operator', 'reviewer'].map(role => ({
+    username: randomUUID(), password: randomUUID(), role, stations: ['S1'],
+  }))
+  await withService(profiles, async host => {
+    const base = `${host}/api`
+    vi.stubEnv('VITE_IDENTITY_MODE', 'local')
+    vi.stubEnv('VITE_API_BASE', base)
+    const http = globalThis.fetch
+    const origin = 'http://127.0.0.1:3101'
+    const [operator, reviewer] = profiles
+    const ended = vi.fn()
+    try {
+      const preflight = await http(`${base}/login`, { method: 'OPTIONS', headers: { Origin: origin } })
+      expect(preflight.status).toBe(204)
+      expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe(origin)
+      const response = await http(`${base}/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: operator.username, password: operator.password }),
+      })
+      const admin = await response.json()
+      const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${admin.token}` }
+      const tasks = `${base}/stations/S1/tasks`
+      const assigned = await http(tasks, { method: 'POST', headers, body: JSON.stringify({ planId: 'S1-P1' }) })
+      expect(assigned.status).toBe(200)
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        const request = new Headers(init.headers)
+        expect(request.has('X-Demo-Role')).toBe(false)
+        expect(request.has('Authorization')).toBe(!url.endsWith('/login'))
+        expect(init.redirect).toBe('error')
+        expect(init.credentials).toBe('omit')
+        request.set('Origin', origin)
+        return http(url, { ...init, headers: request })
+      })
+      await expect(openAccount(reviewer.username, reviewer.password, ended)).rejects.toBeInstanceOf(AccessDenied)
+      const operatorPad = await openAccount(operator.username, operator.password, ended)
+      try {
+        expect(operatorPad.actorId).toBe(admin.actorId)
+        const [task] = (await operatorPad.client.loadBoard()).tasks
+        expect(task.id).toEqual((await assigned.json()).id)
+        const submitted = await operatorPad.client.submitTask(task, '本机虚构填报', [], [png])
+        expect(submitted.status).toBe('submitted')
+        const [photo] = submitted.photos ?? []
+        expect((await operatorPad.client.readPhoto(submitted, photo)).size).toBe(photo.size)
+        expect(await operatorPad.logout()).toBe(true)
+        await expect(operatorPad.client.loadBoard()).rejects.toThrow()
+        const board = await http(tasks, { headers })
+        expect((await board.json())[0].result).toBe('本机虚构填报')
+        expect(ended).not.toHaveBeenCalled()
+      } finally {
+        await operatorPad.logout()
+      }
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+})
 
 it('v1 实际服务支持 PAD 来源、旧任务派发、填报、退回重填和归档', async () => {
   await withService([], async host => {
