@@ -34,12 +34,16 @@ function validDevice(device) {
     typeof device.type === 'string' && device.type.trim() !== '' && ['normal', 'warning'].includes(device.status);
 }
 
+export class InvalidDeviceList extends Error {
+  constructor() { super('设备列表无效'); }
+}
+
 export async function devices(stationId, signal) {
   const list = await read(`/${encodeURIComponent(stationId)}/devices`, signal);
   if (!Array.isArray(list) || !list.every(item => validDevice(item) &&
       (item.stationId == null || item.stationId === stationId) && inStation(stationId, item.id)) ||
       new Set(list.map(d => d.id)).size !== list.length) {
-    throw new Error('设备列表无效');
+    throw new InvalidDeviceList();
   }
   return list;
 }
@@ -186,7 +190,7 @@ export function reconcileDevices(previous, items, selectedId) {
   const next = items ?? [];
   const current = next.find(item => item.id === selectedId);
   const changed = next.length !== previous.length || next.some((item, i) =>
-    ['id', 'name', 'type', 'status'].some(key => item[key] !== previous[i][key])
+    ['id', 'stationId', 'name', 'type', 'status'].some(key => item[key] !== previous[i][key])
   );
   return { current, changed, selectionLost: Boolean(selectedId && !current) };
 }

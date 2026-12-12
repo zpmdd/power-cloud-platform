@@ -5,7 +5,7 @@ import {
 } from '../src/data.js';
 import { regionData } from '../src/region-data.js';
 import { monthAlignment, readOperations } from '../src/operations.js';
-import { matchDevices } from '../src/layout.js';
+import { bindStation, isTrialStation } from '../src/layout.js';
 import { benefitSource, estimate } from '../src/benefits.js';
 
 const port = Number(process.argv[2] ?? 5173);
@@ -19,12 +19,16 @@ globalThis.fetch = (path, options) => {
 
 const signal = new AbortController().signal;
 const sites = await stations(signal);
-assert.deepEqual(sites.map(s => s.id).sort(), ['S1', 'S2']);
+// The fixed fixtures are mandatory. Only explicitly marked, well-formed
+// trial stations from the current visible list may extend that baseline.
+assert.deepEqual(sites.filter(s => !isTrialStation(s)).map(s => s.id).sort(), ['S1', 'S2']);
 const regional = await regionData(sites, '2026-11', signal);
 assert.equal(regional.rows.length, sites.length);
 assert.equal(regional.capacity, sites.reduce((sum, row) => sum + row.capacityMW, 0));
 assert.ok(regional.rows.every(row => !row.failed));
-for (const { id } of sites) {
+for (const station of sites) {
+  const { id } = station;
+  const trial = isTrialStation(station);
   const get = path => read('/' + encodeURIComponent(id) + path, signal);
   const list = await devices(id, signal);
   const marker = regional.rows.find(row => row.id === id);
@@ -47,7 +51,10 @@ for (const { id } of sites) {
   assert.equal(classified.length, stats.total);
   assert.deepEqual(classified.sort(), list.map(item => item.id).sort());
   console.log(id, '各类型台数', Object.fromEntries(counts), '合计', classified.length);
-  const layout = matchDevices(list, id);
+  const binding = bindStation(station, list);
+  assert.ok(binding.site, binding.issue);
+  assert.equal(binding.site.id, id);
+  const layout = binding.slots;
   assert.equal(layout.size, 8);
   for (const item of list) {
     const link = new URLSearchParams({ station: id, month: '2026-11', device: item.id });
@@ -64,11 +71,14 @@ for (const { id } of sites) {
   let actual = 0;
   let plan = 0;
   let yearActual;
-  for (const [month, days] of [['2026-10', 31], ['2026-11', 30], ['2026-12', 31], ['2027-01', 0]]) {
+  for (const [month, seededDays] of [['2026-10', 31], ['2026-11', 30], ['2026-12', 31], ['2027-01', 0]]) {
     const report = await energy(id, month, signal);
     const monthly = await get('/reports?month=' + month);
     assert.equal(monthly.stationId, id);
     assert.equal(monthly.month, month);
+    const days = trial ? monthly.dayCount : seededDays;
+    assert.equal(monthly.dayCount, report.days.length);
+    assert.equal(monthly.hasData, days > 0);
     assert.equal(monthly.hasData ? monthly.actualKwh : null, report.actual);
     assert.equal(monthly.hasPlan ? monthly.planKwh : null, report.plan);
     assert.equal(monthly.completionRate, report.completion);
@@ -87,13 +97,29 @@ for (const { id } of sites) {
     const { annual, inspections, production, defects } = overview;
     assert.equal(monthAlignment(annual, report), 'match');
     const source = benefitSource(id, month, report, annual);
+    const year = month.slice(0, 4);
     const example = {
-      version: '虚构算例', value: '0.125', unit: 'kg CO₂e/kWh', start: '2026-10', end: '2026-12', partial: true
+      version: '虚构算例', value: '0.125', unit: 'kg CO₂e/kWh', partial: true,
+      start: trial ? `${year}-01` : '2026-10', end: trial ? `${year}-12` : '2026-12'
     };
     const trialMonth = estimate(source.current, example);
     const trialYear = estimate(source.selectedYear, example);
-    if (days) {
-      const eighth = kwh => (kwh / 8).toLocaleString('zh-CN') + ' kg CO₂e';
+    const eighth = kwh => (kwh / 8).toLocaleString('zh-CN') + ' kg CO₂e';
+    if (trial) {
+      // A missing month can coexist with a reported year, including reported zero.
+      const reported = annual.months.filter(row => row.dayCount > 0);
+      const sum = rows => rows.length ? rows.reduce((n, row) => n + row.actualKwh, 0) : null;
+      assert.deepEqual(source.selectedYear.reported, reported);
+      assert.equal(annual.period.actual, sum(reported.filter(row => row.month <= month)));
+      assert.equal(annual.year.actual, sum(reported));
+      if (days) assert.equal(trialMonth.result, eighth(monthly.actualKwh));
+      else assert.match(trialMonth.issue, /未报/);
+      if (reported.length) assert.equal(trialYear.result, eighth(annual.year.actual));
+      else assert.match(trialYear.issue, /未报/);
+      for (const period of [source.current, source.selectedYear]) {
+        if (period.days < period.expected) assert.ok(estimate(period, { ...example, partial: false }).issue);
+      }
+    } else if (days) {
       assert.equal(trialMonth.result, eighth(monthly.actualKwh));
       assert.equal(trialYear.result, eighth(annual.year.actual));
       assert.deepEqual(source.selectedYear.reported.map(row => row.month), ['2026-10', '2026-11', '2026-12']);

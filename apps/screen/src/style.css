@@ -113,7 +113,11 @@ main {
   background: linear-gradient(180deg, #0316294d, transparent 24% 69%, #031b2e3b 83%, #031420e0),
               linear-gradient(90deg, #08192842,transparent 30% 70%,#091f2e42)
 }
-#guide { position: absolute; inset: 35% 20% auto; text-align: center; text-shadow: 0 2px 6px #000 }
+#guide { text-align: center; padding: .6em 1em; text-shadow: 0 2px 6px #000 }
+#guide.trial {
+  position: absolute; top: 4.3em; padding: .26em .8em; font-size: var(--small);
+  color: #dcfff7; background: #0b2633eb; border-radius: 6px
+}
 #retry-scene, #retry-detail { display: block; margin: 1em auto 0; color: var(--mint); padding: .32em .66em; pointer-events: auto }
 .stage-center {
   position: absolute; inset: calc(var(--head) + var(--gutter)) calc(var(--rail) + var(--inset)*2) var(--foot);
@@ -166,7 +170,8 @@ dd { font-weight: 600; overflow-wrap: anywhere }
 }
 .tag[aria-pressed=true], .tag:hover:not(:disabled) { background: #0d2938; box-shadow: 0 0 0 1.5px var(--status); color: var(--status) }
 .tag[data-status=warning] { color: #ffe3ad; background: #2f271cef }
-.no-scene .scene-top, .no-scene .cameras, .no-scene .gestures, .no-scene #labels { visibility: hidden }
+.no-scene #viewport, .no-scene .gestures, .no-scene #labels { visibility: hidden }
+.no-scene .cameras, .no-scene #light, .no-scene #tags { display: none }
 .wide .metrics, .wide .assets { display: none }
 .wide .stage-center { inset-inline: var(--inset) }
 .metrics { display: grid; gap: var(--gutter); grid-template-rows: 46fr 54fr; min-height: 0 }
@@ -271,7 +276,7 @@ footer { height: var(--foot); padding: 0 var(--inset); color: #e2edf4; font-size
   .stage-center { inset: var(--inset); font-size: 12px }
   .scene-top { margin-left: auto }
   #viewport canvas { touch-action: none }
-  #guide { inset-inline: 10px }
+  .no-scene .scene-top { display: none }
   .metrics { grid-template-rows: 305px 340px }
   .heading { height: 50px }
   .assets { grid-column: 2 }

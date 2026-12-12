@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PerspectiveCamera, Raycaster, Vector3, Group, MeshStandardMaterial } from 'three';
-import { alignCamera, fov, matchDevices, stationLayout, viewpoint } from '../src/layout.js';
+import { alignCamera, bindStation, fov, matchDevices, stationLayout, viewpoint } from '../src/layout.js';
+import { reconcileDevices } from '../src/data.js';
 import { makeStation } from '../src/model.js';
 
 function cameraAt(site, view, width, height, usableWidth, frame = null) {
@@ -55,7 +56,72 @@ test('站区方阵数量、通道和蓄水池有实物差异，分区镜头与�
   assert.deepEqual(summary.map(item => item.basins), [0, 2]);
 });
 
-for (const site of sites) {
+const trial = { id: 'T123456789abc', trial: true };
+const otherTrial = { id: 'T0123456789ab', trial: true };
+function roster({ id }) {
+  return ['逆变器', '逆变器', '逆变器', '逆变器', '箱变', '主变', '气象站', 'SVG'].map((type, i) => ({
+    stationId: id, id: `${id}-D${i + 1}`, type, name: `虚构设备 ${i + 1}`, status: i === 4 ? 'warning' : 'normal'
+  }));
+}
+
+test('虚构测试站只在可见清单明确标记且编号完整时匹配，不能单凭名字、前缀或链接套用布局', () => {
+  for (const station of [
+    { id: 'S3', name: '测试站·示例（虚构）' }, { id: trial.id }, { id: trial.id, trial: 'true' },
+    { ...trial, id: 'T1' }, { ...trial, id: 'T123456789ABC' }, { ...trial, id: 'T123456789abcd' },
+    { ...trial, id: 'S1' }
+  ]) {
+    const result = bindStation(station, roster(station));
+    assert.match(result.issue, /暂无三维布局/);
+    assert.equal(result.site, undefined);
+    assert.equal(result.slots, undefined);
+  }
+});
+
+test('试建站使用独立示意布局，换站重建绑定，同名、同类、台账重排不影响编号定位', () => {
+  const items = roster(trial);
+  const current = bindStation(trial, items);
+  const next = bindStation(otherTrial, roster(otherTrial).reverse());
+  const reordered = bindStation(trial, items.toReversed().map(item => ({ ...item, name: '虚构设备', status: 'normal' })));
+  assert.deepEqual(reordered.slots, current.slots);
+  for (const binding of [current, next]) {
+    assert.equal(binding.slots.size, 8);
+    for (const [id, p] of binding.slots) assert.equal(id, `${binding.site.id}-${p.code}`);
+    for (const original of sites) {
+      assert.notDeepEqual(binding.site.lanes, original.lanes);
+      assert.notDeepEqual(binding.site.rows, original.rows);
+      assert.notDeepEqual(binding.site.placements, original.placements);
+    }
+  }
+  assert.equal(current.site.id, trial.id);
+  assert.equal(next.site.id, otherTrial.id);
+  assert.equal(next.slots.has(items[0].id), false);
+  assert.equal(reconcileDevices(items, roster(otherTrial), items[0].id).selectionLost, true);
+});
+
+test('编号、归属、类型和整套台账逐一核对，空台账及任一异常均不显示残余模型', () => {
+  const items = roster(trial);
+  const [first, ...rest] = items;
+  assert.match(bindStation(trial, []).issue, /暂无设备台账/);
+  for (const bad of [
+    rest, [...items, { ...first, id: `${trial.id}-D9` }], [rest[0], ...rest],
+    ...[{ stationId: undefined }, { stationId: otherTrial.id }, { id: 'S1-D1' },
+      { id: `${trial.id}-D01` }, { type: '主变' }].map(delta => [{ ...first, ...delta }, ...rest]),
+    roster(otherTrial), roster(sites[0])
+  ]) {
+    const result = bindStation(trial, bad);
+    assert.equal(result.site, undefined);
+    assert.equal(result.slots, undefined);
+    assert.match(result.issue, /不匹配/);
+    assert.equal(matchDevices(bad, trial.id, true).size, 0);
+  }
+  assert.ok(reconcileDevices(items, [{ ...first, stationId: undefined }, ...rest], first.id).changed);
+  assert.equal(bindStation(sites[0], items).site, undefined);
+  const legacy = roster(sites[0]).map(item => ({ ...item, stationId: undefined }));
+  assert.equal(bindStation(sites[0], legacy).slots.size, 8);
+  assert.equal(bindStation(trial, items).slots.size, 8);
+});
+
+for (const site of [...sites, bindStation(trial, roster(trial)).site]) {
   test(`${site.id} 左右单栏、双栏、净览与预览切换后，设备对焦和射线仍在可见区`, () => {
     const { root } = build(site);
     const ray = new Raycaster();
@@ -87,11 +153,12 @@ for (const site of sites) {
     const ray = new Raycaster();
     // Dimensions are CSS pixels in the 3D viewport. The last two values bound
     // the free vertical strip after reserving the toolbar, label and detail UI.
-    for (const [w, h, usable, top, bottom] of [
+    for (const [w, h, usable, toolbar, bottom] of [
       [3440, 1440, 2384, 307, 1060], [1920, 1080, 1044, 241, 742],
       [1280, 720, 684, 176, 486], [1280, 540, 684, 163, 308],
       [940, 1300, 404, 262, 1014], [390, 447, 374, 110, 259], [320, 370, 304, 110, 181]
     ]) {
+      const top = toolbar + (site.trial ? 26 : 0);
       for (const p of site.placements) {
         const camera = cameraAt(site, p, w, h, usable, { top, bottom });
         const project = y => new Vector3(p.x, y, p.z).project(camera);
@@ -108,7 +175,9 @@ for (const site of sites) {
   });
 
   test(`${site.id} 总览设备锚点都位于面板之间，兼顾窄屏`, () => {
-    for (const [w, h, usable] of [[1920, 1080, 1044], [1280, 800, 684], [1024, 768, 486], [390, 447, 374]]) {
+    const sizes = [[1920, 1080, 1044], [1280, 800, 684], [1024, 768, 486], [390, 447, 374]];
+    if (site.trial) sizes.push([320, 370, 304], [940, 1300, 404]);
+    for (const [w, h, usable] of sizes) {
       const camera = cameraAt(site, 'all', w, h, usable);
       for (const p of site.placements) {
         const point = new Vector3(p.x, p.height, p.z).project(camera);

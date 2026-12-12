@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { devices, stations } from '../src/data.js';
+import { devices, linkedScope, stations } from '../src/data.js';
 import { markerFor, readStation, regionData } from '../src/region-data.js';
 
 const sites = [
@@ -61,6 +61,38 @@ test('仅查询可见站，单站不发其他站的请求，空范围不产生�
   const empty = await regionData([], month, signal);
   assert.equal(empty.warnings, null);
   assert.equal(empty.capacity, null);
+});
+
+test('启用虚构测试站后按本站缺报、报零和补报更新区域，停用后原设备链接不再读取本站', async t => {
+  const id = 'Tabcdef123456';
+  const trial = { id, name: '测试站·示例（虚构）', trial: true, capacityMW: 1.375 };
+  const address = `?station=${id}&month=${month}&device=${id}-D5`;
+  const visible = [...sites];
+  const report = { ...mockReport(id, null, 0), hasPlan: false };
+  const paths = api(t, {
+    '': visible,
+    [`/${id}/energy?month=${month}`]: report,
+    [`/${id}/devices`]: [{ ...mockDevice(`${id}-D5`, 'warning'), stationId: id, type: '箱变' }]
+  });
+  const { signal } = new AbortController();
+  visible.push(trial);
+  for (const [value, total] of [[null, null], [0, 1789], [1, 1790]]) {
+    Object.assign(report, mockReport(id, value, 0));
+    const current = await stations(signal);
+    assert.equal(linkedScope(address, current).device, `${id}-D5`);
+    const result = await regionData(current, month, signal);
+    assert.deepEqual([result.capacity, result.warnings, result.actual, result.plan], [85.375, 2, total, null]);
+    const row = result.rows.at(-1);
+    assert.deepEqual([row.id, row.actual, row.availability], [id, value, value == null ? '暂无月报' : '暂无计划']);
+  }
+  visible.pop();
+  paths.length = 0;
+  const current = await stations(signal);
+  assert.equal(linkedScope(address, current).site, null);
+  assert.deepEqual(paths, ['']);
+  const remaining = await regionData(current, month, signal);
+  assert.deepEqual([remaining.capacity, remaining.warnings, remaining.actual, remaining.plan], [84, 1, 1789, 2400]);
+  assert.ok(paths.every(path => !path.includes(id)));
 });
 
 test('重复站点不得重复计入区域总量，非法月份不发业务请求', async t => {

@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { alignCamera, fov, matchDevices, stationLayout, viewpoint } from './layout.js';
+import { alignCamera, bindStation, fov, viewpoint } from './layout.js';
 import { makeMaterials, makeSky } from './materials.js';
 import { makeStation } from './model.js';
 
@@ -81,7 +81,8 @@ export function createScene(host, layer, onSelect, onClear, onState) {
   controls.maxPolarAngle = Math.PI / 2 - .09;
   const materials = makeMaterials();
   const models = new Map();
-  let site, model;
+  let station, site, model;
+  controls.enabled = false;
   const setLighting = lighting(scene, renderer, materials);
   setLighting(false);
 
@@ -95,6 +96,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
   const ray = new T.Raycaster();
   const center = document.querySelector('.stage-center');
   const toolbar = center.querySelector('.scene-toolbar');
+  const guide = document.getElementById('guide');
   const selection = document.getElementById('selection');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let night = false;
@@ -106,8 +108,15 @@ export function createScene(host, layer, onSelect, onClear, onState) {
   let lost = false;
   let width, height, bounds;
 
+  function labelTop() {
+    if (!site?.trial) return bounds.top + 90;
+    return Math.max(bounds.top + 90, guide.getBoundingClientRect().bottom -
+      host.getBoundingClientRect().top + T.MathUtils.clamp(height * .072, 52, 98));
+  }
+
   function projectLabels() {
     if (layer.hidden) return;
+    const top = labelTop();
     const taken = [];
     for (const { device, anchor, element } of markers) {
       const active = device.id === selectedId;
@@ -116,7 +125,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
       const y = Math.round((1 - point.y) * height / 2);
       const inside = Math.abs(point.z) <= 1 &&
         x > bounds.left + 44 && x < bounds.right - 44 &&
-        y > bounds.top + 90 && y < bounds.bottom - 32;
+        y > top && y < bounds.bottom - 32;
       const overlaps = taken.some(([tx, ty]) => Math.abs(tx - x) < 98 && Math.abs(ty - y) < 56);
       const visible = inside && (selectedId ? active : !overlaps);
       element.hidden = !visible;
@@ -169,7 +178,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
     if (typeof shot !== 'string' && !selection.hidden) {
       const origin = host.getBoundingClientRect().top;
       frame = {
-        top: Math.max(bounds.top + 94, toolbar.getBoundingClientRect().bottom - origin + T.MathUtils.clamp(height * .072, 58, 98)),
+        top: Math.max(labelTop() + 4, toolbar.getBoundingClientRect().bottom - origin + T.MathUtils.clamp(height * .072, 58, 98)),
         bottom: selection.getBoundingClientRect().top - origin - 12
       };
     }
@@ -194,36 +203,46 @@ export function createScene(host, layer, onSelect, onClear, onState) {
     else schedule();
   }
 
-  function setStation(stationId) {
-    const next = stationLayout(stationId);
-    if (next === site) return;
+  function setStation(id, trial) {
+    station = { id, trial };
+  }
+
+  function setModel(next) {
+    if (next?.id === site?.id) return false;
     if (model) scene.remove(model);
     site = next;
     model = null;
+    controls.enabled = Boolean(site);
+    down = null;
     if (site) {
-      if (!models.has(site.id)) {
+      // Keep the GPU cache bounded to the three unbound geometries, even
+      // when a demonstration has many trial stations.
+      const key = site.trial ? 'trial' : site.id;
+      if (!models.has(key)) {
         const root = new T.Group();
         makeStation(root, site, materials);
-        models.set(site.id, root);
+        models.set(key, root);
       }
-      model = models.get(site.id);
+      model = models.get(key);
       scene.add(model);
     }
     setLighting(night, site?.side);
-    setDevices([]);
     shot = 'all';
     move(frameShot(), false);
+    return true;
   }
 
   function setDevices(devices, selection) {
+    const binding = bindStation(station, devices);
+    const changed = setModel(binding.site);
     layer.replaceChildren();
-    const slots = matchDevices(devices, site?.id);
     markers = [];
     for (const device of devices) {
-      const placement = slots.get(device.id);
+      const placement = binding.slots?.get(device.id);
       if (!placement) continue;
       const element = document.createElement('button');
       element.className = 'tag';
+      element.dataset.id = device.id;
       element.dataset.status = device.status;
       element.setAttribute('aria-pressed', 'false');
       element.append(device.name, document.createElement('i'));
@@ -235,6 +254,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
     markers.sort((a, b) => Number(b.device.status === 'warning') - Number(a.device.status === 'warning'));
     highlight(selection);
     schedule();
+    return { changed, issue: binding.issue };
   }
 
   function highlight(id) {
@@ -252,11 +272,14 @@ export function createScene(host, layer, onSelect, onClear, onState) {
   }
 
   function focus(id) {
-    shot = highlight(id)?.placement ?? 'all';
+    const marker = highlight(id);
+    if (!marker) return;
+    shot = marker.placement;
     move(frameShot(), true);
   }
 
   const zoom = factor => {
+    if (!site) return;
     shot = null;
     const offset = camera.position.clone().sub(controls.target);
     const distance = T.MathUtils.clamp(offset.length() * factor, controls.minDistance, controls.maxDistance);
@@ -311,14 +334,17 @@ export function createScene(host, layer, onSelect, onClear, onState) {
   return {
     setStation, setDevices, focus, resize, zoom,
     pose() {
+      if (!site) return;
       const { eye, target } = flight?.to ?? { eye: camera.position, target: controls.target };
       return { eye: eye.toArray(), target: target.toArray() };
     },
     restore(pose) {
+      if (!site) return;
       shot = null;
       move({ eye: new T.Vector3(...pose.eye), target: new T.Vector3(...pose.target) }, false);
     },
     view(name) {
+      if (!site) return;
       selectedId = null;
       ring.visible = false;
       for (const item of markers) item.element.setAttribute('aria-pressed', 'false');

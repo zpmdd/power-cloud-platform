@@ -1,7 +1,7 @@
 import '@fontsource/barlow-semi-condensed/latin-600.css';
 import {
   amount, integer, rate, isMonth, shiftMonth, stations, deviceInfo, DeviceMismatch, reconcileDevices,
-  deviceMatches, deviceSummary
+  deviceMatches, deviceSummary, InvalidDeviceList
 } from './data.js';
 import { readAddress, writeAddress } from './navigation.js';
 import { loadOnReload, saveOnReload } from './session.js';
@@ -25,6 +25,9 @@ document.querySelectorAll('[data-icon]').forEach(el => { icon(el, el.getAttribut
 
 const station = /** @type {HTMLSelectElement} */ (byId('station'));
 const month = /** @type {HTMLInputElement} */ (byId('month'));
+const guide = byId('guide');
+guide.setAttribute('role', 'status');
+document.querySelector('.scene-toolbar').after(guide);
 const assetLabel = document.querySelector('.assets .heading span');
 assetLabel.setAttribute('role', 'status');
 const typeButtons = document.createElement('div');
@@ -43,6 +46,9 @@ const chart = mountChart(byId('chart'), selectDay);
 let site;
 let sites = [];
 let scene;
+let graphicsIssue = '';
+let rosterIssue = '正在读取设备台账';
+let modelIssue = rosterIssue;
 let report;
 let activeDay = -1;
 let cumulative = false;
@@ -83,7 +89,7 @@ window.addEventListener('pagehide', () => {
 });
 
 function applyCamera() {
-  if (!scene) return;
+  if (!scene || modelIssue || graphicsIssue) return;
   if (pendingNight) byId('light').click();
   pendingNight = null;
   if (pendingDevice) return;
@@ -253,7 +259,7 @@ function chooseDevice(id) {
   if (!deviceMatches(device, filter, typeFilter)) setFilter('all');
   displaySelection(true);
   forButtons('view', button => pressed(button, false));
-  scene?.focus(device.id);
+  if (!modelIssue) scene?.focus(device.id);
   if (matchMedia('(max-width: 920px), (max-height: 520px)').matches) window.scrollTo({ top: 0 });
   readDetail(device, true);
 }
@@ -294,7 +300,7 @@ function clearSelection(view = 'all') {
   selected = null;
   displaySelection();
   forButtons('view', button => pressed(button, button.dataset.view === view));
-  scene?.view(view);
+  if (!modelIssue) scene?.view(view);
 }
 
 function showView(view = 'all') {
@@ -358,7 +364,8 @@ function renderDevices(items, message = '本站暂无设备', keepArchive = fals
     row.onclick = () => chooseDevice(device.id);
     container.append(row);
   }
-  scene?.setDevices(list, selected?.id);
+  rosterIssue = items ? '' : message;
+  const modelChanged = syncModel();
   if (locating && current && !deviceMatches(current, filter, typeFilter)) setFilter('all');
   else setFilter(filter, typeFilter);
   if (!locating) container.scrollTop = scrollTop;
@@ -370,10 +377,8 @@ function renderDevices(items, message = '本站暂无设备', keepArchive = fals
     if (byId('selected-model').textContent === '读取中') text('selected-model', '—');
     byId('retry-detail').hidden = true;
   } else displaySelection(located && !matchMedia('(max-width: 920px), (max-height: 520px)').matches);
-  if (located) {
-    forButtons('view', button => pressed(button, false));
-    applyCamera();
-  }
+  if (located) forButtons('view', button => pressed(button, false));
+  if (located || modelChanged) applyCamera();
 }
 
 forButtons('filter', button => { button.onclick = () => setFilter(button.dataset.filter); });
@@ -409,7 +414,6 @@ function resetSite(next) {
   renderDevices(null, '读取设备中');
   renderReport(null, '读取月报中');
   text('capacity', site?.capacityMW ?? '—');
-  scene?.setStation(site?.id);
   forButtons('view', button => pressed(button, button.dataset.view === 'all'));
 }
 
@@ -483,7 +487,7 @@ async function refresh() {
     station.replaceChildren(...sites.map(s => new Option(s.name, s.id)));
   }
   const next = sites.find(s => s.id === scope.site.id);
-  if (site?.id !== next.id) {
+  if (site?.id !== next.id || site.trial !== next.trial) {
     resetSite(next);
   } else {
     site = next;
@@ -525,7 +529,8 @@ async function refresh() {
     if (JSON.stringify(report) !== JSON.stringify(monthly.value)) renderReport(monthly.value);
   } else if (!report) renderReport(null, '月报读取失败，请刷新');
   if (assets.status === 'fulfilled') renderDevices(assets.value);
-  else deviceFailure(assets.reason?.status === 409 ? '版本冲突' : '设备读取失败');
+  else if (assets.reason?.status === 409) deviceFailure('版本冲突');
+  else deviceFailure(assets.reason instanceof InvalidDeviceList ? '设备读取失败，台账无效' : '设备读取失败');
   const issue = drawer.renderOverview(overview, monthly.status === 'fulfilled' ? monthly.value : null);
   const kept = monthly.status === 'rejected' && report;
   if (conflict) setSync('error', '版本冲突，请刷新');
@@ -618,21 +623,35 @@ window.addEventListener('keydown', event => {
   else if (!document.fullscreenElement) showView();
 });
 
+function syncModel() {
+  if (!scene) return false;
+  scene.setStation(site?.id, site?.trial);
+  const result = scene.setDevices(list, selected?.id);
+  modelIssue = rosterIssue ? `三维示意暂不可用 · ${rosterIssue}` : result?.issue || '';
+  if (modelIssue && !rosterIssue) pendingPose = null;
+  sceneState(graphicsIssue);
+  return result?.changed;
+}
+
 function sceneState(message) {
-  byId('guide').hidden = !message;
-  text('scene-hint', message);
+  graphicsIssue = message;
+  const issue = message || modelIssue;
+  const trial = !issue && site?.trial === true;
+  guide.hidden = !issue && !trial;
+  guide.classList.toggle('trial', trial);
+  text('scene-hint', issue || (trial ? '试建站 · 虚构三维示意，非现场模型' : ''));
   byId('retry-scene').hidden = !message;
-  document.body.classList.toggle('no-scene', Boolean(message));
+  document.body.classList.toggle('no-scene', Boolean(issue));
+  forButtons('view', button => { button.disabled = Boolean(issue); });
+  for (const id of ['home', 'closer', 'farther', 'light', 'tags']) buttonById(id).disabled = Boolean(issue);
 }
 
 async function initScene() {
   try {
     const { createScene } = await import('./scene.js');
     scene = createScene(byId('viewport'), byId('labels'), chooseDevice, showView, sceneState);
-    scene.setStation(site?.id);
-    scene.setDevices(list, selected?.id);
+    syncModel();
     applyCamera();
-    sceneState('');
   } catch (error) {
     console.error('三维场景初始化失败', error);
     sceneState('三维场景不可用，请检查 WebGL 2 支持');

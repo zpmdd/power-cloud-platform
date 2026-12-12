@@ -61,10 +61,21 @@
   padding: 0;
   border-radius: 12px;
   text-align: left;
-  width: clamp(300px, 25vw, 520px);
+  width: min(100%, clamp(300px, 25vw, 520px));
+  min-width: 0;
 }
-.region-marker:not(:only-child):first-child { top: max(-9%, min(0px, 11.7em - 50%)) }
-.region-marker:not(:only-child):last-child { top: min(9%, max(0px, 50% - 11.7em)) }
+.region-marker:first-child:nth-last-child(2) { top: max(-9%, min(0px, 11.7em - 50%)) }
+.region-marker:nth-child(2):last-child { top: min(9%, max(0px, 50% - 11.7em)) }
+/* Preserve the two-pin composition. Let additional stations expand the
+   scrollable region instead of shrinking the cards or overlapping the totals. */
+.region-map:has(.region-marker:nth-child(3)) {
+  flex: 1 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); align-items: center
+}
+.region-sites:has(.region-marker:nth-child(3)) {
+  position: relative; display: grid; justify-items: center;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, clamp(300px, 24vw, 500px)), 1fr));
+  gap: 2.8em 1em; padding-block: 1.5em
+}
 .region-marker:not(:disabled):hover { background: transparent }
 .region-summary { margin-inline: auto; width: min(80em, 100%); padding: 1em 0 }
 .region-summary:empty { display: none }
@@ -74,6 +85,7 @@
 .region-summary small { font: 500 var(--small) sans-serif }
 .region-card {
   width: 100%;
+  min-width: 0;
   text-align: left;
   padding: 1.15em 1.3em .85em;
   background: linear-gradient(150deg, #143649f7,#081b2dfc);
@@ -82,7 +94,7 @@
 }
 .region-site b { overflow: hidden; text-overflow: ellipsis; font-size: 1.08em; font-weight: 600 }
 .region-marker:hover .region-card, .region-marker[aria-current=true] .region-card { border-color: var(--mint) }
-.availability { color: var(--amber); font-size: var(--small) }
+.availability { flex: none; color: var(--amber); font-size: var(--small) }
 .availability.available { color: var(--mint) }
 .region-power, .region-state, .region-values { font-size: var(--small); color: var(--muted) }
 .region-power { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3em; margin: .35em 0 .95em }
@@ -129,7 +141,8 @@
   .region-head { font-size: 12px }
   .region-map { min-height: 33em }
   .region-sites { flex-direction: column; gap: 1.4em; font-size: 13px }
-  .region-marker, .region-marker:not(:only-child):first-child, .region-marker:not(:only-child):last-child {
+  .region-sites:has(.region-marker:nth-child(3)) { grid-template-columns: minmax(0, 1fr); gap: 1.4em; padding-block: .6em }
+  .region-marker, .region-marker:first-child:nth-last-child(2), .region-marker:nth-child(2):last-child {
     top: 0;
     width: min(96%, 29em);
     flex-direction: row-reverse;

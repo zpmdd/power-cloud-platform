@@ -30,18 +30,47 @@ const sites = new Map([
     [-32, -25, -7, 0, 21, 28, 34], [-14, 15], 594, true)]
 ]);
 
-export const stationLayout = id => sites.get(id);
+// A third, schematic yard for the local trial catalogue. Geometry contains
+// only slot codes. Never cache a trial station's device records in this template.
+const trialYard = layout(null, 1,
+  [[-31, -8], [-10, -8], [-27, 21], [-12, 21], [13, -8], [29, -10], [10, 17], [29, 25]],
+  [-32, -25, -19, 0, 7, 28, 34], [-13.5, 15.5], 782, false);
 
-export function matchDevices(devices, stationId) {
+export function isTrialStation(station) {
+  return station?.trial === true && typeof station.id === 'string' && /^T[0-9a-f]{12}$/.test(station.id);
+}
+
+export function stationLayout(id, trial = false) {
+  if (trial !== true) return sites.get(id);
+  if (isTrialStation({ id, trial })) return { ...trialYard, id, trial: true };
+}
+
+export function matchDevices(devices, stationId, trial = false) {
   const entries = new Map();
-  const site = stationLayout(stationId);
+  const site = stationLayout(stationId, trial);
   if (!site) return entries;
   for (const item of devices) {
-    if (item.stationId != null && item.stationId !== stationId) continue;
-    const placement = site.placements.find(p => item.id === `${stationId}-${p.code}` && p.type === item.type);
+    if ((site.trial || item.stationId != null) && item.stationId !== site.id) continue;
+    const placement = site.placements.find(p => item.id === `${site.id}-${p.code}` && p.type === item.type);
     if (placement) entries.set(item.id, placement);
   }
+  if (site.trial && (entries.size !== site.placements.length || entries.size !== devices.length)) entries.clear();
   return entries;
+}
+
+// Only mount a whole yard after checking the visible station and the complete
+// roster. A usable but different roster can still populate the list and details.
+export function bindStation(station, devices) {
+  const site = stationLayout(station?.id, station?.trial);
+  if (!site) {
+    return { issue: '本站暂无三维布局，未登记对应的虚构示意模型' };
+  }
+  if (!devices.length) return { issue: '本站暂无设备台账，无法显示三维示意' };
+  const slots = matchDevices(devices, site.id, site.trial);
+  if (slots.size !== site.placements.length || devices.length !== slots.size) {
+    return { issue: '设备台账与虚构布局不匹配，已暂停三维定位' };
+  }
+  return { site, slots };
 }
 
 const presets = {
