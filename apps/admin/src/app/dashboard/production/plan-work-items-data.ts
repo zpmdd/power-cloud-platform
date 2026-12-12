@@ -3,12 +3,17 @@ import { hasTaskHistory, type Item, type Plan, type ProductionTask } from "./pro
 export type PlanWorkRow = {
   key: string;
   title: string;
+  category: string;
   cycle: string;
   months: string;
   planVersion?: number | null;
   items: Item[];
   order?: { id: string; version: number; currentMonth?: string; missingHistory: boolean };
 };
+
+function categoryName(value: string | null | undefined) {
+  return typeof value === "string" && value.trim() ? value : "未记录";
+}
 
 function allowedMonths(months: number[]) {
   if (!months.length) return "未记录";
@@ -31,6 +36,7 @@ function issuedRow(task: ProductionTask): PlanWorkRow {
   return {
     key: `order:${task.id}`,
     title: task.title || "任务标题未记录",
+    category: categoryName(task.category),
     cycle: task.cycle || "周期未记录",
     months: original,
     planVersion: task.planVersion,
@@ -49,6 +55,7 @@ export function planWorkRows(plan: Plan, tasks: ProductionTask[]) {
     {
       key: `template:${plan.id}`,
       title: plan.title,
+      category: categoryName(plan.category),
       cycle: plan.cycle,
       months: allowedMonths(plan.months),
       planVersion: plan.version,

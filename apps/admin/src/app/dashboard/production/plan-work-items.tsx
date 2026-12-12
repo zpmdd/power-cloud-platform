@@ -76,6 +76,9 @@ function WorkList({ plan, tasks }: Props) {
                   {row.order?.missingHistory && <span className="text-destructive ml-2">流转资料不完整</span>}
                 </span>
                 <span className="block text-sm font-medium">{row.title}</span>
+                <span className="text-muted-foreground line-clamp-2 whitespace-pre-wrap" title={row.category}>
+                  任务类别　{row.category}
+                </span>
                 <span className="text-muted-foreground block">
                   {row.order ? "下达时计划月" : "允许开始月份"} {row.months}
                 </span>
@@ -105,6 +108,7 @@ function WorkRequirements({ row }: { row: PlanWorkRow }) {
           {row.order?.missingHistory && "无法核实"}
           {row.order ? "下达时快照" : "当前模板"} · {row.title}
         </p>
+        <p className="max-h-24 overflow-y-auto whitespace-pre-wrap">任务类别　{row.category}</p>
         {row.order && (
           <p>
             工单 V{row.order.version} · {row.order.id}

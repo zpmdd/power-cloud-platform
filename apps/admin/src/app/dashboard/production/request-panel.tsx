@@ -46,22 +46,34 @@ const scopeNotes = {
   operator: "运行员可修改已退回申请并重送",
 };
 const destinations = { execute: "任务执行", review: "结果审核", history: "维护查询" };
-const clear = { query: "", project: "", planId: "", year: "", status: "" };
+const clear = { query: "", project: "", planId: "", year: "", category: "", status: "" };
 
 function startYear(row: ApprovalRequest) {
   return /^(\d{4})-\d{2}-\d{2}$/.exec(row.startDate)?.[1] ?? "未记录";
+}
+
+// 申请本身保存最近一次送审的类别。区分缺失值和名称恰好为“未记录”的类别。
+function submittedCategory({ category }: ApprovalRequest) {
+  return typeof category === "string" && category.trim() ? category : null;
+}
+
+function categoryOption(row: ApprovalRequest) {
+  const name = submittedCategory(row);
+  return name === null ? "未记录" : `「${name}」`;
 }
 
 function requestOptions(requests: ApprovalRequest[]) {
   // A plan may have been renamed since submission. Group the submitted names by ID.
   const plans = new Map<string, Set<string>>();
   const years = new Set<string>();
+  const categories = new Set<string>();
   for (const row of requests) {
     const id = requestPlanNumber(row);
     const names = plans.get(id) ?? new Set<string>();
     if (row.planName && row.planId) names.add(row.planName);
     plans.set(id, names);
     years.add(startYear(row));
+    categories.add(categoryOption(row));
   }
   return {
     plans: Array.from(plans, ([id, names]): [string, string] => [
@@ -71,6 +83,7 @@ function requestOptions(requests: ApprovalRequest[]) {
     years: [...years]
       .sort((a, b) => (Number(b) || 0) - (Number(a) || 0))
       .map((year): [string, string] => [year, year === "未记录" ? year : `${year} 年`]),
+    categories: Array.from(categories, (name): [string, string] => [name, name]),
   };
 }
 
@@ -87,12 +100,12 @@ export function RequestPanel({
 }: Props) {
   const { station, role } = useStation();
   const [filters, setFilters] = useState(clear);
-  const { query, project, status, planId, year } = filters;
+  const { query, project, status, planId, year, category } = filters;
   const [selected, setSelected] = useState<ApprovalRequest>();
   const [task, setTask] = useState<ProductionTask>();
   const options = requestOptions(requests);
   const needle = query.trim().replace(/^#/, "").toLowerCase();
-  const filtering = Boolean(needle || status || project || planId || year);
+  const filtering = Boolean(needle || status || project || planId || year || category);
   const rows = locatedId
     ? requests.filter((row) => row.id === locatedId)
     : requests.filter(
@@ -101,6 +114,7 @@ export function RequestPanel({
           (!project || projectName(row) === project) &&
           (!planId || requestPlanNumber(row) === planId) &&
           (!year || startYear(row) === year) &&
+          (!category || categoryOption(row) === category) &&
           [row.title, row.planName, row.planId, row.id, row.taskId].some((text) =>
             text?.toLowerCase().includes(needle),
           ),
@@ -122,11 +136,16 @@ export function RequestPanel({
           </span>
           <ListExport
             title="执行前预审"
-            rows={rows.map((row) => ({ ...row, taskId: row.taskId ?? null, planName: requestPlanLabel(row) }))}
+            rows={rows.map((row) => ({
+              ...row,
+              taskId: row.taskId ?? null,
+              planName: requestPlanLabel(row),
+              category: submittedCategory(row) ?? "未记录",
+            }))}
           />
         </div>
         <p className="text-muted-foreground text-xs leading-5">
-          {scopeNotes[role]} · 本机试用。仅统计选择预审的计划，通过后生成一张生产工单。
+          {scopeNotes[role]} · 本机试用。仅统计选择预审的计划，通过后生成一张生产工单。任务类别按最近一次送审记录显示。
         </p>
         {locatedId ? (
           <LocatedNumber kind="申请" id={locatedId} clear={clearLocation} />
@@ -155,6 +174,12 @@ export function RequestPanel({
                 value={year}
                 change={(year) => setFilters({ ...filters, year })}
                 options={options.years}
+              />
+              <Filter
+                label="任务类别"
+                value={category}
+                change={(category) => setFilters({ ...filters, category })}
+                options={options.categories}
               />
               <Filter
                 label="预审状态"
@@ -187,6 +212,7 @@ export function RequestPanel({
             <thead>
               <tr>
                 <th>送审计划</th>
+                <th className="hidden @2xl:table-cell">任务类别</th>
                 <th className="hidden @3xl:table-cell">计划起止日期</th>
                 <th>预审状态</th>
                 <th className="hidden @4xl:table-cell">最近说明或意见</th>
@@ -204,16 +230,25 @@ export function RequestPanel({
                 const linked =
                   candidate?.approvalRequestId && candidate.approvalRequestId !== row.id ? undefined : candidate;
                 const dates = requestDates(row);
+                const categoryName = submittedCategory(row) ?? "未记录";
                 return (
                   <tr key={row.id}>
                     <td className="max-w-72 [overflow-wrap:anywhere] whitespace-normal">
                       <p className="font-medium">{row.title}</p>
                       <p className="text-muted-foreground mt-1 text-xs">{requestPlanTitle(row)}</p>
                       <p className="text-muted-foreground mt-1 text-xs">项目部　{projectName(row)}</p>
+                      <p className="text-muted-foreground mt-1 max-h-24 overflow-y-auto text-xs whitespace-pre-wrap @2xl:hidden">
+                        任务类别　{categoryName}
+                      </p>
                       <p className="text-muted-foreground mt-1 text-xs" title={row.id}>
                         申请 #{row.id.slice(-10)} · V{row.version}
                       </p>
                       <p className="text-muted-foreground mt-1 text-xs @3xl:hidden">{dates}</p>
+                    </td>
+                    <td className="hidden max-w-44 @2xl:table-cell">
+                      <p className="max-h-24 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">
+                        {categoryName}
+                      </p>
                     </td>
                     <td className="hidden @3xl:table-cell">{dates}</td>
                     <td>
