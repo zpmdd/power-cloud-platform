@@ -6,7 +6,7 @@ import { dateProblem, type PlannedTask } from "./plan-dates";
 
 type SitePlan = Configuration & { stationId: string };
 type Counts = { taskCount: number; executedCount: number };
-type OldPlan = Plan & { stationId?: string; enabled?: boolean };
+type OldPlan = Plan & { stationId?: string; enabled?: boolean; workPlan?: string };
 export type PlanRow = Counts & (SitePlan | (OldPlan & { stationId: string; legacy: true; archivedCount: number }));
 export type Details = SitePlan & { standards: (Standard & { stationId: string })[] };
 
@@ -25,7 +25,7 @@ async function legacyPlans(role: Role, stationId: string, signal: AbortSignal): 
   )
     throw scopeError();
 
-  return plans.map(({ id, name, enabled }) => {
+  return plans.map(({ id, name, enabled, workPlan }) => {
     const issued = tasks.filter((task) => task.planId === id);
     return {
       legacy: true,
@@ -33,6 +33,7 @@ async function legacyPlans(role: Role, stationId: string, signal: AbortSignal): 
       id,
       name,
       enabled,
+      workPlan,
       taskCount: issued.length,
       executedCount: issued.filter((task) => task.history.some(({ action }) => action === "submit")).length,
       archivedCount: issued.filter((task) => task.status === "archived").length,

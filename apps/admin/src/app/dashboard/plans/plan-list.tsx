@@ -8,6 +8,8 @@ import { cn } from "cn";
 import { ArrowRight, ChevronDown, ClipboardList, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useResource } from "@/hooks/use-resource";
 import { errorMessage } from "@/lib/api";
 
@@ -126,17 +128,15 @@ function PlanPanel({ plan, reload }: PlanProps) {
             <dd className="mt-1 [overflow-wrap:anywhere]">{plan.id}</dd>
           </div>
           {!("legacy" in plan) && (
-            <>
-              <div>
-                <dt className="text-muted-foreground text-xs">执行周期</dt>
-                <dd className="mt-1">{plan.cycle}</dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="text-muted-foreground text-xs">生产工作计划</dt>
-                <dd className="mt-1 [overflow-wrap:anywhere]">{plan.workPlan || "未配置"}</dd>
-              </div>
-            </>
+            <div>
+              <dt className="text-muted-foreground text-xs">执行周期</dt>
+              <dd className="mt-1">{plan.cycle}</dd>
+            </div>
           )}
+          <div className="min-w-0">
+            <dt className="text-muted-foreground text-xs">生产工作计划</dt>
+            <dd className="mt-1 [overflow-wrap:anywhere]">{plan.workPlan?.trim() || "未记录"}</dd>
+          </div>
         </dl>
       </div>
       <Preview plan={plan} reload={reload} />
@@ -144,137 +144,227 @@ function PlanPanel({ plan, reload }: PlanProps) {
   );
 }
 
+type Filters = { name: string; workPlan: string; enabled: string };
+const initialFilters: Filters = { name: "", workPlan: "all", enabled: "all" };
+
+function planValue(value?: string) {
+  return value?.trim() ? `value:${value.trim()}` : "missing";
+}
+
+function filterRows(rows: PlanRow[], filters: Filters) {
+  const keyword = filters.name.trim().toLowerCase();
+  return rows.filter(
+    (row) =>
+      (filters.enabled === "all" ||
+        (row.enabled === undefined ? "missing" : String(row.enabled)) === filters.enabled) &&
+      (filters.workPlan === "all" || planValue(row.workPlan) === filters.workPlan) &&
+      row.name.toLowerCase().includes(keyword),
+  );
+}
+
+function FilterBar({ rows, filters, change }: { rows: PlanRow[]; filters: Filters; change: (next: Filters) => void }) {
+  const plans = new Set(rows.map((row) => row.workPlan?.trim() || ""));
+  const options: Record<string, string> = { all: "全部工作计划" };
+  if (plans.has("") || filters.workPlan === "missing") options.missing = "未记录";
+  for (const name of [...plans].filter(Boolean).sort((a, b) => a.localeCompare(b, "zh-CN"))) {
+    options[planValue(name)] = name === "未记录" || name === options.all ? `${name}（计划名称）` : name;
+  }
+  if (!Object.hasOwn(options, filters.workPlan)) options[filters.workPlan] = filters.workPlan.slice("value:".length);
+  return (
+    <section aria-label="巡检方案筛选" className="panel flex flex-wrap items-end gap-3 p-4">
+      <div className="min-w-0 flex-1 basis-56 space-y-1.5">
+        <span className="text-muted-foreground text-xs">生产工作计划</span>
+        <Picker
+          label="生产工作计划"
+          value={filters.workPlan}
+          options={options}
+          change={(workPlan) => change({ ...filters, workPlan })}
+        />
+      </div>
+      <div className="min-w-0 basis-32 space-y-1.5">
+        <span className="text-muted-foreground text-xs">派单状态</span>
+        <Picker
+          label="筛选方案状态"
+          value={filters.enabled}
+          options={{
+            all: "全部状态",
+            ...planStates,
+            ...((filters.enabled === "missing" || rows.some((row) => row.enabled === undefined)) && {
+              missing: "未记录",
+            }),
+          }}
+          change={(enabled) => change({ ...filters, enabled })}
+        />
+      </div>
+      <div className="min-w-0 flex-1 basis-52 space-y-1.5">
+        <Label className="text-muted-foreground text-xs font-normal" htmlFor="plan-search">
+          方案名称
+        </Label>
+        <Input
+          id="plan-search"
+          type="search"
+          placeholder="输入名称关键词"
+          maxLength={80}
+          value={filters.name}
+          onChange={(event) => change({ ...filters, name: event.target.value })}
+        />
+      </div>
+      <Button type="button" variant="outline" onClick={() => change(initialFilters)}>
+        <RotateCw />
+        重置
+      </Button>
+    </section>
+  );
+}
+
+// 保存后可能选中列表末尾的方案，只滚动目录，保留页面位置。
+function revealSelection(node: HTMLButtonElement | null) {
+  const list = node?.parentElement;
+  if (!node || !list) return;
+  const bottom = node.offsetTop + node.offsetHeight;
+  if (node.offsetTop < list.scrollTop) list.scrollTop = node.offsetTop;
+  else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+}
+
 function Directory({
-  reload,
+  rows,
   selectedId,
   select,
 }: {
-  reload: () => void;
+  rows: PlanRow[];
   selectedId: string;
   select: (id: string) => void;
 }) {
+  return (
+    <section className="panel min-w-0 overflow-hidden">
+      <h2 className="panel-title p-4">
+        方案列表{" "}
+        <span className="text-muted-foreground ml-1 text-xs" aria-live="polite">
+          {rows.length}
+        </span>
+      </h2>
+      <div className="relative max-h-64 divide-y overflow-y-auto border-y @3xl:max-h-[55dvh]">
+        {rows.map((plan) => (
+          <button
+            type="button"
+            key={plan.id}
+            ref={selectedId === plan.id ? revealSelection : undefined}
+            onClick={() => select(plan.id)}
+            aria-pressed={selectedId === plan.id}
+            className="hover:bg-muted/50 block w-full space-y-2.5 p-4 text-left focus-visible:-outline-offset-2 aria-pressed:bg-blue-500/7 aria-pressed:inset-shadow-[3px_0_var(--series-primary)]"
+          >
+            <span className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium [overflow-wrap:anywhere]">{plan.name}</span>
+              <Status plan={plan} />
+            </span>
+            <span className="text-muted-foreground block text-xs [overflow-wrap:anywhere]">
+              工作计划　{plan.workPlan?.trim() || "未记录"}
+            </span>
+            <span className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+              {!("legacy" in plan) && <span>{plan.cycle}</span>}
+              <span>
+                派单数 <strong className="text-foreground font-semibold">{plan.taskCount}</strong>
+              </span>
+              <span>
+                执行数 <strong className="text-foreground font-semibold">{plan.executedCount}</strong>
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+      <p className="text-muted-foreground p-4 text-xs leading-relaxed">
+        按方案累计统计。执行数为至少提交过一次的任务数，退回重提只计一次。
+      </p>
+    </section>
+  );
+}
+
+function StationPlans() {
   const { station, role } = useStation();
-  const [rows, setRows] = useState<PlanRow[] | null>(null);
-  const [error, setError] = useState<string>();
-  const [filter, setFilter] = useState("all");
+  const [filters, setFilters] = useState(initialFilters);
+  const [selectedId, select] = useState("");
+  const [request, setRequest] = useState({ focus: "" });
+  const [{ rows, error }, setResult] = useState<{ rows?: PlanRow[]; error?: string }>({});
+  function reload(focus = "") {
+    setResult({});
+    setRequest({ focus });
+  }
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     void loadPlans(role, station.id, signal).then(
       (list) => {
-        if (!signal.aborted) setRows(list);
+        if (signal.aborted) return;
+        if (request.focus) {
+          const row = list.find((plan) => plan.id === request.focus);
+          if (!row) {
+            setResult({ error: "本站目录暂未找到刚保存的方案，请刷新核对。" });
+            return;
+          }
+          select(row.id);
+          setFilters((current) => (filterRows([row], current).length ? current : initialFilters));
+        }
+        setResult({ rows: list });
       },
       (reason) => {
-        if (!signal.aborted) setError(errorMessage(reason));
+        if (!signal.aborted) setResult({ error: errorMessage(reason) });
       },
     );
     return () => controller.abort();
-  }, [role, station.id]);
+  }, [role, station.id, request]);
 
-  if (!rows) return <Pending error={error} reload={reload} />;
-  if (!rows.length) return <Empty>当前站点还没有巡检方案</Empty>;
-  const visible = rows.filter((row) => filter === "all" || String(row.enabled) === filter);
+  const visible = filterRows(rows ?? [], filters);
   const selected = visible.find((row) => row.id === selectedId) ?? visible[0];
-  return (
-    <div className="grid items-start gap-4 @3xl:grid-cols-[minmax(16rem,29%)_minmax(0,1fr)]">
-      <section className="panel overflow-hidden">
-        <div className="flex items-center justify-between gap-2 p-4">
-          <h2 className="panel-title">
-            方案列表 <span className="text-muted-foreground ml-1 text-xs">{visible.length}</span>
-          </h2>
-          {rows.some((row) => row.enabled !== undefined) && (
-            <div className="w-28">
-              <Picker
-                label="筛选方案状态"
-                value={filter}
-                change={setFilter}
-                options={{ all: "全部状态", ...planStates }}
-              />
-            </div>
-          )}
-        </div>
-        <div className="max-h-64 divide-y overflow-y-auto border-y @3xl:max-h-[55dvh]">
-          {visible.map((plan) => (
-            <button
-              type="button"
-              key={plan.id}
-              onClick={() => select(plan.id)}
-              aria-pressed={selected.id === plan.id}
-              className="hover:bg-muted/50 block w-full space-y-2.5 p-4 text-left focus-visible:-outline-offset-2 aria-pressed:bg-blue-500/7 aria-pressed:inset-shadow-[3px_0_var(--series-primary)]"
-            >
-              <span className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium [overflow-wrap:anywhere]">{plan.name}</span>
-                <Status plan={plan} />
-              </span>
-              <span className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
-                {!("legacy" in plan) && <span>{plan.cycle}</span>}
-                <span>
-                  派单数 <strong className="text-foreground font-semibold">{plan.taskCount}</strong>
-                </span>
-                <span>
-                  执行数 <strong className="text-foreground font-semibold">{plan.executedCount}</strong>
-                </span>
-              </span>
-            </button>
-          ))}
-          {!visible.length && (
-            <Empty>
-              没有符合条件的方案
-              <Button variant="outline" size="sm" onClick={() => setFilter("all")}>
-                显示全部
-              </Button>
-            </Empty>
-          )}
-        </div>
-        <p className="text-muted-foreground p-4 text-xs leading-relaxed">
-          按方案累计统计。执行数为至少提交过一次的任务数，退回重提只计一次。
-        </p>
-      </section>
-      {selected && (
-        <PlanPanel
-          key={selected.id}
-          plan={selected}
-          reload={() => {
-            select(selected.id);
-            reload();
-          }}
-        />
-      )}
-    </div>
-  );
-}
+  function filter(next: Filters) {
+    const matches = filterRows(rows ?? [], next);
+    select(matches.find((row) => row.id === selected?.id)?.id ?? matches[0]?.id ?? "");
+    setFilters(next);
+  }
 
-export function PlanList() {
-  const { station, role } = useStation();
-  const [revision, setRevision] = useState(0);
-  const [selectedId, select] = useState("");
-  const reload = () => setRevision((value) => value + 1);
   return (
     <div className="space-y-5">
       <PageHeading
         title="巡检方案"
-        detail={
-          <>
-            {station.name} · {role === "operator" ? "选择方案，核对后生成巡检任务" : "只读"}
-          </>
-        }
-        reload={reload}
+        detail={`${station.name} · ${role === "operator" ? "选择方案，核对后生成巡检任务" : "只读"}`}
+        reload={() => reload()}
       >
-        <PlanAction
-          reload={reload}
-          saved={({ id }) => {
-            select(id);
-            reload();
-          }}
-        />
-        {role === "operator" && <ImportTasks key={station.id} reload={reload} />}
+        <PlanAction reload={() => reload()} saved={({ id }) => reload(id)} />
+        {role === "operator" && (
+          <ImportTasks visibleIds={new Set(visible.map((row) => row.id))} reload={() => reload()} />
+        )}
         <Button variant="outline" asChild>
           <Link href="/dashboard/tasks">
             巡检任务 <ArrowRight />
           </Link>
         </Button>
       </PageHeading>
-      <Directory key={`${role}:${station.id}:${revision}`} reload={reload} selectedId={selectedId} select={select} />
+      {!rows && <Pending error={error} reload={() => reload(request.focus)} />}
+      {rows?.length === 0 && <Empty>当前站点还没有巡检方案</Empty>}
+      {rows && rows.length > 0 && (
+        <>
+          <FilterBar rows={rows} filters={filters} change={filter} />
+          {selected ? (
+            <div className="grid items-start gap-4 @3xl:grid-cols-[minmax(16rem,29%)_minmax(0,1fr)]">
+              <Directory rows={visible} selectedId={selected.id} select={select} />
+              <PlanPanel key={selected.id} plan={selected} reload={() => reload(selected.id)} />
+            </div>
+          ) : (
+            <div className="panel">
+              <Empty>
+                没有符合条件的方案
+                <Button variant="outline" size="sm" onClick={() => filter(initialFilters)}>
+                  显示全部
+                </Button>
+              </Empty>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
+}
+
+export function PlanList() {
+  const { role, station } = useStation();
+  return <StationPlans key={`${role}:${station.id}`} />;
 }

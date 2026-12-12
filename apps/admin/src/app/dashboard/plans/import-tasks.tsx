@@ -133,9 +133,9 @@ function Receipt({ tasks, close }: { tasks: PlannedTask[]; close: () => void }) 
   );
 }
 
-type ImportProps = { reload: () => void };
+type ImportProps = { reload: () => void; visibleIds: ReadonlySet<string> };
 
-export function ImportTasks({ reload }: ImportProps) {
+export function ImportTasks({ reload, visibleIds }: ImportProps) {
   const [open, setOpen] = useState(false);
   const [round, setRound] = useState(0);
   return (
@@ -145,6 +145,7 @@ export function ImportTasks({ reload }: ImportProps) {
       setOpen={setOpen}
       reset={() => setRound((value) => value + 1)}
       reload={reload}
+      visibleIds={visibleIds}
     />
   );
 }
@@ -154,6 +155,7 @@ function ImportDialog({
   setOpen,
   reset,
   reload,
+  visibleIds,
 }: ImportProps & { open: boolean; setOpen: (open: boolean) => void; reset: () => void }) {
   const { station, role } = useStation();
   const { execute, busy, failure } = useOperation();
@@ -163,6 +165,7 @@ function ImportDialog({
   const [retry, setRetry] = useState(false);
   const [downloading, setDownloading] = useState(false);
   if (role !== "operator") return null;
+  const hidden = checked?.report.rows.filter((row) => !row.errors.length && !visibleIds.has(row.planId)) ?? [];
   const title = checked ? "巡检派单预检" : "导入巡检任务";
   const confirmation = retry ? "按原请求重试" : checked && `确认派单（${checked.report.total} 张）`;
 
@@ -179,7 +182,7 @@ function ImportDialog({
   }
 
   function confirm() {
-    if (busy || tasks || !checked || checked.report.invalid || (failure && !retry)) return;
+    if (busy || tasks || !checked || checked.report.invalid || hidden.length || (failure && !retry)) return;
     void execute(
       async (signal) => {
         try {
@@ -202,7 +205,7 @@ function ImportDialog({
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline">
+        <Button variant="outline" disabled={!visibleIds.size && !retry}>
           <FileUp />
           {retry ? "核对派单结果" : "导入巡检任务"}
         </Button>
@@ -225,7 +228,15 @@ function ImportDialog({
                   : "本次预检已失效，请核对最新方案并重新预检。"}
               </p>
             )}
-            <Preview report={checked.report} failed={Boolean(failure)} />
+            {hidden.length > 0 && (
+              <p role="alert" className="text-destructive">
+                第 {hidden.map((row) => row.line).join("、")} 行的方案不在当前列表中。
+                {retry
+                  ? "请关闭窗口并重置筛选后，再按原请求核对结果。"
+                  : "整批尚未派单，请重选文件或重置筛选后重新预检。"}
+              </p>
+            )}
+            <Preview report={checked.report} failed={Boolean(failure) || hidden.length > 0} />
           </>
         )}
         {!checked && !tasks && (
@@ -248,7 +259,9 @@ function ImportDialog({
               </Button>
             </div>
             <ol className="list-decimal space-y-1.5 pl-5 leading-relaxed">
-              <li>保留五列表头和顺序，填写本站编号、巡检方案编号和当前版本。本站没有启用的方案时，样表只有表头。</li>
+              <li>
+                请保留五列表头和顺序，填写本站编号、巡检方案编号和当前版本。样表列出本站启用的方案，确认时只允许当前列表中的方案。
+              </li>
               <li>
                 起止日期都要填写，格式为
                 YYYY-MM-DD。结束日期不能早于开始日期。单日计划两列填同一天，跨日也只派一张任务。
@@ -288,7 +301,7 @@ function ImportDialog({
               {busy && !downloading ? "预检中…" : "开始预检"}
             </Button>
           )}
-          {checked && !checked.report.invalid && (!failure || retry) && (
+          {checked && !checked.report.invalid && !hidden.length && (!failure || retry) && (
             <Button disabled={busy} onClick={confirm}>
               {busy ? "派单中…" : confirmation}
             </Button>
