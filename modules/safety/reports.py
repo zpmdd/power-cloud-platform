@@ -6,6 +6,17 @@ from datetime import date, timedelta
 
 from domain import Problem, check
 
+METRICS = {
+    "inspectionCount": ("安全生产检查", "实际检查日"),
+    "hazardCount": ("发现隐患", "发现日"),
+    "submissionCount": ("提交整改", "提交日，重提另计"),
+    "returnCount": ("复查退回", "退回日"),
+    "closedCount": ("复查销号", "销号日"),
+    "openAtStart": ("期初未销号", "发现日，上期结转"),
+    "openAtEnd": ("期末未销号", "发现日，截至期末仍未销号"),
+}
+ACTIONS = {"submit": "submissionCount", "return": "returnCount", "archive": "closedCount"}
+
 
 def period(filters):
     check(not ("month" in filters and "week" in filters), 400, "请选择一个月或一个周")
@@ -25,31 +36,58 @@ def period(filters):
     return dict(periodType=kind, period=value, startDate=start.isoformat(), endDate=end.isoformat())
 
 
-def statistics(db, sid, filters):
-    report = period(filters)
-    start, end = report["startDate"], report["endDate"]
-    report.update(stationId=sid, inspectionCount=0, hazardCount=0, submissionCount=0,
-                  returnCount=0, closedCount=0, openAtStart=0)
-    events = {"submit": "submissionCount", "return": "returnCount", "archive": "closedCount"}
-    rows = db.execute("SELECT kind, data FROM safety_records WHERE station=?", (sid,))
+def _matches(kind, entry, start, end):
+    if kind == "inspections":
+        checked = entry["checkedDate"]
+        if checked and start <= checked <= end:
+            yield "inspectionCount", checked, entry["version"]
+        return
+
+    found = entry["foundDate"]
+    if found > end:
+        return
+    closed = (entry.get("archivedAt") or "")[:10]
+    if found >= start:
+        yield "hazardCount", found, entry["version"]
+    elif not closed or closed >= start:
+        yield "openAtStart", found, entry["version"]
+    if not closed or closed > end:
+        yield "openAtEnd", found, entry["version"]
+    # 先前发现的隐患也可能在本期提交。同日多次重提按动作版本区分。
+    for version, event in enumerate(entry["history"], 1):
+        metric = ACTIONS.get(event["action"])
+        day = event["at"][:10]
+        if metric and start <= day <= end:
+            yield metric, day, version
+
+
+def report_rows(db, sid, dates, project):
+    """汇总、下钻和导出按相同的逐条记录计数。"""
+    rows = db.execute("SELECT kind, data FROM safety_records WHERE station=? ORDER BY rowid DESC",
+                      (sid,))
     for kind, data in rows:
         entry = json.loads(data)
-        if "project" in filters and entry["project"] != filters["project"]:
+        name = entry.get("project") or ""
+        if project and name != project:
             continue
-        if kind == "inspections":
-            if entry["checkedDate"] and start <= entry["checkedDate"] <= end:
-                report["inspectionCount"] += 1
-            continue
-        if entry["foundDate"] > end:
-            continue
-        if entry["foundDate"] >= start:
-            report["hazardCount"] += 1
-        elif not entry["archivedAt"] or entry["archivedAt"][:10] >= start:
-            report["openAtStart"] += 1
-        # 本期可能处理了更早发现的隐患。重提计入提交次数，不重复计入发现数。
-        for event in entry["history"]:
-            key = events.get(event["action"])
-            if key and start <= event["at"][:10] <= end:
-                report[key] += 1
-    report["openAtEnd"] = report["openAtStart"] + report["hazardCount"] - report["closedCount"]
+        for metric, day, version in _matches(kind, entry, dates["startDate"], dates["endDate"]):
+            yield metric, dict(kind=kind, id=entry["id"], date=day, version=version,
+                               title=entry["content" if kind == "inspections" else "description"],
+                               status=entry["status"], project=name)
+
+
+def statistics(db, sid, filters):
+    report = period(filters)
+    report["stationId"] = sid
+    report.update(dict.fromkeys(METRICS, 0))
+    for metric, _ in report_rows(db, sid, report, filters.get("project")):
+        report[metric] += 1
     return report
+
+
+def details(db, sid, filters):
+    metric = filters.get("metric")
+    check(metric in METRICS, 400, "请选择安全检查或隐患统计指标")
+    rows = report_rows(db, sid, period(filters), filters.get("project"))
+    return sorted((row for key, row in rows if key == metric),
+                  key=lambda row: (row["date"], row["version"]), reverse=True)

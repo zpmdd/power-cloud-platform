@@ -4,8 +4,10 @@ import re
 from datetime import date
 from uuid import uuid4
 
-from domain import Problem, check, now
-from .reports import period, statistics
+from domain import Problem, SCOPES, check, now
+from .export import export_report
+from .overview import overview
+from .reports import details, period, statistics
 
 
 TRANSITIONS = {
@@ -24,6 +26,7 @@ LABELS = {
     "inspectionId": "检查编号", "checkedDate": "检查日期", "location": "隐患位置",
     "description": "隐患内容", "owner": "负责人", "foundDate": "发现日期",
     "dueDate": "整改期限", "action": "动作", "note": "说明",
+    "from": "开始日期", "to": "结束日期",
 }
 
 
@@ -227,9 +230,21 @@ def _list(db, sid, kind, query):
 
 def handle(db, method, sid, tail, query, role, body):
     """调用方已校验站点范围，并在写操作前开启 BEGIN IMMEDIATE。"""
+    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    if tail == ["overview"]:
+        check(method == "GET", 403, "本站概览仅供查询")
+        filters = _filters(query, {"from", "to"})
+        start, end = _day(filters, "from"), _day(filters, "to")
+        check(start <= end, 400, "开始日期不能晚于结束日期")
+        return overview(db, sid, start, end)
+    allowed = {"month", "week", "project"}
     if method == "GET" and (not tail or tail == ["stats"]):
-        filters = _filters(query, {"month", "week", "project"})
-        return statistics(db, sid, filters)
+        return statistics(db, sid, _filters(query, allowed))
+    if tail in (["stats", "details"], ["export"]):
+        check(method == "GET", 403, "安全报表仅供查询")
+        if tail == ["stats", "details"]:
+            return details(db, sid, _filters(query, allowed | {"metric"}))
+        return export_report(db, sid, _filters(query, allowed))
     check(tail and tail[0] in TRANSITIONS, 404, "资源不存在")
     kind = tail[0]
     if method == "GET":
