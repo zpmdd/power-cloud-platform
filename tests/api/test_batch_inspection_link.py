@@ -276,7 +276,10 @@ class BatchInspectionLinkTest(unittest.TestCase):
                 plan = self.send(PLAN)
                 confirm = self.preview(other, plan)
                 changes = {k: plan[k] for k in ("version", "workPlan", "cycle", "bindings")}
-                self.send(PLAN, dict(changes, enabled=False, reason="虚构停用"), method="PUT")
+                disabled = self.send(PLAN, dict(changes, enabled=False, reason="虚构停用"), method="PUT")
+                self.assertFalse(disabled["enabled"])
+                self.assertEqual(disabled["version"], plan["version"] + 1)
+                self.changed("inspectionPlan", ("修订巡检方案", plan["id"], disabled["version"], "operator"))
                 error = self.send(IMPORT, confirm, 409)["error"]
                 self.assertIn("第 3 行", error)
                 preview = self.send(IMPORT, dict(preview=True, csv=confirm["csv"]))

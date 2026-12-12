@@ -15,6 +15,8 @@ python3 scripts/dev/dev.py start --with-pad --temp-db
 
 启动器逐项报告就绪地址。按 Ctrl+C 停止本次服务并清理临时业务库。想保留虚构数据时，启动命令去掉 `--temp-db`，默认使用 `local/demo.sqlite`。只启动部分模块、检查端口和切换模式的方法见[开发手册](scripts/dev/README.md)。
 
+使用已有数据库时，更新前先[备份并核对版本](services/api/README.md#升级和恢复)。只回退程序会使旧版按方案汇总时遗漏新建巡检方案的工单。
+
 | 打开本机应用 | 用途 | 工程说明 |
 | --- | --- | --- |
 | [管理后台](http://127.0.0.1:3100/) | 站点与设备管理、生产日报、月度对账、工单、统计及审核 | [Studio Admin、Next.js、React、TypeScript、Tailwind CSS、shadcn/ui](apps/admin/README.md) |

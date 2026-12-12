@@ -66,7 +66,9 @@ class ProductionLinkTest(unittest.TestCase):
         self.request("operator", path, body, 409, method="PUT")
         self.assertEqual(revised["version"], plan["version"] + 1)
         self.assertIn(revised, self.request("operator", ROOT)["plans"])
-        legacy = {k: v for k, v in revised.items() if k != "version"}
+        # 版本快照保留空说明。旧列表与详情仍省略未填写的可选字段。
+        self.assertEqual(revised["description"], "")
+        legacy = {k: v for k, v in revised.items() if k not in {"version", "description"}}
         self.assertEqual(self.request("reviewer", path), legacy)
         self.assertIn(legacy, self.request("operator", PLANS))
         history = self.request("reviewer", path + "/history")
