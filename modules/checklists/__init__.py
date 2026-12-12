@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from domain import SCOPES, Problem, check, now, verify_version
 
+from . import reviews
 from .history import ITEM_FILTERS, export_csv, history_view, matching_items
 
 
@@ -30,6 +31,7 @@ def initialize(db):
             templateVersion INTEGER NOT NULL, snapshot TEXT NOT NULL, answers TEXT NOT NULL,
             createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, submittedAt TEXT,
             PRIMARY KEY(stationId,id), UNIQUE(stationId,month))""")
+    reviews.initialize(db)
     for sid in _PROJECTS:
         db.executemany("INSERT OR IGNORE INTO checklists_categories VALUES(?,?,?,?,1)", [
             (sid, sid + "-CKC1", "资料归档", 1),
@@ -167,21 +169,20 @@ def _by_id(db, sid, report_id):
     return row
 
 
-def _view(form, answers, detail=True):
+def _view(form, answers):
     items = form.pop("items")
     form["total"] = len(items)
     form["filled"] = sum(bool(answer["result"]) for answer in answers.values())
     form["issues"] = sum(answer["result"] == "issue" for answer in answers.values())
-    if detail:
-        form["items"] = [dict(item, **answers.get(item["id"], {"result": "", "note": ""}))
-                         for item in items]
+    form["items"] = [dict(item, **answers.get(item["id"], {"result": "", "note": ""}))
+                     for item in items]
     return form
 
 
-def _report(row, detail=True):
+def _report(row):
     form = dict(row)
     form["items"] = json.loads(form.pop("snapshot"))
-    return _view(form, json.loads(form.pop("answers")), detail)
+    return _view(form, json.loads(form.pop("answers")))
 
 
 def _report_filters(query):
@@ -193,7 +194,7 @@ def _report_filters(query):
     return filters
 
 
-def _reports(db, sid, filters, detail=False):
+def _reports(db, sid, filters, detail=False, include_reviews=True):
     where, params = ["stationId=?"], [sid]
     for key in ("project", "month", "status"):
         if key in filters:
@@ -202,11 +203,14 @@ def _reports(db, sid, filters, detail=False):
     rows = db.execute("SELECT * FROM checklists_reports WHERE " + " AND ".join(where)
                       + " ORDER BY month DESC", params)
     records = []
+    last_by_id = reviews.latest(db, sid) if include_reviews else None
     filter_items = not detail and any(key in filters for key in ITEM_FILTERS)
     for row in rows:
-        record = _report(row, detail=detail or filter_items)
+        record = _report(row)
         if filter_items and not matching_items(record, filters):
             continue
+        if include_reviews:
+            reviews.describe(db, record, last_by_id)
         if not detail:
             record.pop("items", None)
         records.append(record)
@@ -265,16 +269,21 @@ def _write_report(db, sid, report_id, body):
                       updatedAt=?,submittedAt=? WHERE stationId=? AND id=?""",
                    (status, json.dumps(answers), at, at if status == "submitted" else None,
                     sid, report_id))
-    return _report(_by_id(db, sid, report_id))
+    return reviews.describe(db, _report(_by_id(db, sid, report_id)))
 
 
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    if len(tail) == 3 and tail[0] == "reports" and tail[2] == "review":
+        check(method in ("GET", "POST"), 405, "月检复核仅支持查询和追加")
+        check(not query and (method == "GET" or isinstance(body, dict)))
+        report = _report(_by_id(db, sid, tail[1]))
+        return reviews.review(db, report, role, body if method == "POST" else None)
     if method == "GET":
         if not tail or tail == ["form"]:
             month = _month(_filters(query, "month").get("month", "2026-11"))
             row = _by_month(db, sid, month)
-            return _report(row) if row else _view(_preview(db, sid, month), {})
+            return reviews.describe(db, _report(row)) if row else _view(_preview(db, sid, month), {})
         if tail == ["categories"]:
             check(not query)
             return _categories(db, sid)
@@ -291,7 +300,7 @@ def handle(db, method, sid, tail, query, role, body):
             filters = _report_filters(params)
             # 保留用户原选条件，只有取数时才限定已提交，避免混淆未筛状态与显式筛选。
             reports = [] if filters.get("status") == "draft" else _reports(
-                db, sid, dict(filters, status="submitted"), detail=True)
+                db, sid, dict(filters, status="submitted"), detail=True, include_reviews=False)
             return export_csv(sid, reports, filters, requested)
         if len(tail) == 3 and tail[0] == "reports" and tail[2] == "export":
             check(not query)
@@ -300,7 +309,7 @@ def handle(db, method, sid, tail, query, role, body):
             return export_csv(sid, [record], {"month": record["month"]})
         if len(tail) == 2 and tail[0] == "reports":
             check(not query)
-            return _report(_by_id(db, sid, tail[1]))
+            return reviews.describe(db, _report(_by_id(db, sid, tail[1])))
     if (method == "POST" and len(tail) == 1) or (method == "PUT" and len(tail) == 2):
         check(role == "operator", 403, "仅运行员可维护检查项和填报月报")
         check(not query and isinstance(body, dict))

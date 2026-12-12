@@ -101,7 +101,10 @@ def _asset(tail, result):
 
 
 def _checklist(tail, result):
-    if tail[0] == "reports":
+    if len(tail) == 3 and tail[0] == "reports" and tail[2] == "review":
+        actions = {"return": "退回月检补充", "supplement": "补充月检说明", "confirm": "月检复核通过"}
+        yield "monthlyCheck", actions[result["history"][-1]["action"]], result["reportId"], result["version"]
+    elif tail[0] == "reports":
         action = "提交月检报告" if result["status"] == "submitted" else "保存月检草稿"
         yield "monthlyCheck", action, result["id"], result["version"]
     elif tail[0] == "categories":

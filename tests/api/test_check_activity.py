@@ -1,5 +1,10 @@
 """通过两种身份模式核对虚构考核奖惩、检查目录和月检报告的站内操作记录。"""
+import sqlite3
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from threading import Barrier
+from uuid import uuid4
 
 if __package__:
     from . import test_activity_link
@@ -113,6 +118,69 @@ class CheckActivityTest(unittest.TestCase):
                 self.assertEqual((sent["status"], sent["version"]), ("submitted", 1))
                 self.assertNotEqual(sent["id"], done["id"])
                 self.check_history("checkCategory", "checkItem", "monthlyCheck")
+
+    def test_monthly_review_is_atomic_and_idempotent(self):
+        api = self.api
+        for demo in (True, False):
+            with self.subTest(demo=demo), api.station(demo):
+                form = api.send("checklists/form?month=2026-10")
+                path = REPORTS + "/" + form["id"] + "/review"
+                initial = api.send(path, role="reviewer")
+                self.assertEqual(initial["version"], 0)
+                self.assertEqual(initial["history"], [])
+                self.assertEqual(initial["sourceDigest"], form["review"]["sourceDigest"])
+                api.request("manager", "/stations/S2/" + path, status=404)
+                if not demo:
+                    api.send(path, role="manager", status=403)
+                first = None
+                for version, (action, role, label, status) in enumerate((
+                    ("return", "reviewer", "退回月检补充", "returned"),
+                    ("supplement", "operator", "补充月检说明", "pending"),
+                    ("confirm", "reviewer", "月检复核通过", "confirmed"),
+                )):
+                    body = dict(version=version, action=action, requestId=uuid4().hex,
+                                sourceDigest=initial["sourceDigest"], reportVersion=form["version"],
+                                note="虚构月检说明" + str(version))
+                    other = "reviewer" if role == "operator" else "operator"
+                    for denied in (other, api.reader):
+                        api.send(path, body, 403, role=denied)
+                    api.request(role, "/stations/S2/" + path, body, 403)
+                    api.send(path, dict(body, sourceDigest="f" * 64), 409, role=role)
+                    api.unchanged()
+                    if version == 0:
+                        first = body
+                        # 操作记录未落库，复核也必须回滚，原请求还可再次使用。
+                        with closing(sqlite3.connect(api.demo if demo else api.business)) as db, db:
+                            db.execute("""CREATE TRIGGER stop_review BEFORE INSERT ON activity_records
+                                          BEGIN SELECT RAISE(ABORT,'虚构月检回滚'); END""")
+                        api.send(path, body, 503, role=role)
+                        self.assertEqual(api.send(path), initial)
+                        api.unchanged()
+                        with closing(sqlite3.connect(api.demo if demo else api.business)) as db, db:
+                            db.execute("DROP TRIGGER stop_review")
+
+                    barrier = Barrier(2, timeout=5)
+
+                    def post():
+                        barrier.wait()
+                        return api.send(path, body, role=role)
+
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        futures = [pool.submit(post) for _ in range(2)]
+                        saved, retry = [future.result() for future in futures]
+                    self.assertEqual(saved, retry)
+                    self.assertEqual((saved["status"], saved["version"]), (status, version + 1))
+                    self.assertEqual(saved["history"][-1]["requestId"], body["requestId"])
+                    api.changed("monthlyCheck", (label, form["id"], version + 1, role))
+                    api.send(path, dict(body, requestId=uuid4().hex), 409, role=role)
+                    api.send(path, dict(body, note="不同的虚构内容"), 409, role=role)
+                    self.assertEqual(api.send(path, first, role="reviewer"), saved)
+                    self.assertEqual(api.send(path, role=api.reader), saved)
+                    self.assertEqual(api.send(REPORTS + "/" + form["id"]), dict(
+                        form, review=dict(status=status, version=version + 1,
+                                          sourceDigest=initial["sourceDigest"])))
+                    api.unchanged()
+                self.check_history("monthlyCheck")
 
 
 if __name__ == "__main__":
