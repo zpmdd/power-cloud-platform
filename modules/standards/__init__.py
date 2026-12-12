@@ -100,7 +100,16 @@ def _item(raw, index):
     check(kind in ("choice", "multiChoice", "number", "text"), 400, prefix + "填报类型无效")
     options = raw.get("options", [])
     check(isinstance(options, list), 400, prefix + "选项必须为数组")
-    example = _text(raw.get("example", ""), prefix + "填写示例", 160, optional=True)
+    example = raw.get("example", "")
+    if kind == "number":
+        # Match the task answer format on new revisions only. Historical snapshots stay unchanged.
+        hint = (prefix + "数值示例请重新填写或留空。可带负号，整数部分 1 至 12 位，"
+                "可选小数部分 1 至 6 位，不支持科学计数法。")
+        check(isinstance(example, str), 400, hint)
+        example = example.strip()
+        check(not example or re.fullmatch(r"-?[0-9]{1,12}(?:[.][0-9]{1,6})?", example), 400, hint)
+    else:
+        example = _text(example, prefix + "填写示例", 160, optional=True)
     if kind in ("choice", "multiChoice"):
         check(2 <= len(options) <= 12, 400, prefix + "须有 2 至 12 个选项")
         options = [_text(option, prefix + "选项", 32) for option in options]
@@ -112,8 +121,6 @@ def _item(raw, index):
                   400, prefix + "填写示例须从选项中选择，多选用顿号分隔")
     else:
         check(not options, 400, prefix + "文本或数值填报不应有选项")
-        if kind == "number" and example:
-            check(re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", example), 400, prefix + "填写示例应为数字")
     return dict(target=_text(raw.get("target"), prefix + "巡视对象"),
                 name=_text(raw.get("name"), prefix + "巡视项目"),
                 standard=_text(raw.get("standard"), prefix + "巡视标准", 300),

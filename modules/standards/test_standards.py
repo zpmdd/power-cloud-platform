@@ -157,6 +157,64 @@ class StandardsTest(unittest.TestCase):
         self.rejects(400, "S1-STD1", "PUT", draft(version=1, reason="缺少明细"))
         self.assertEqual(before, self.call())
 
+    def test_numeric_examples_reject_invalid_writes_without_new_versions(self):
+        before = self.call()
+        history = self.call("S1-STD1/history")
+        for value in ("1.1234567", "-0.0000001", "1234567890123", "-0000000000000.1",
+                      "1e2", "1E-2", "+3", "-", "1.", ".5", "-.5", "1,000", "2 3", "１.２", 1, False, None):
+            with self.subTest(value=value):
+                rows = [item(), item(name="虚构读数", inputType="number", options=[], example=value)]
+                self.rejects(400, "", "POST", draft(items=rows))
+                with self.assertRaisesRegex(domain.Problem, "第 2 项.*重新填写.*12 位.*6 位") as error:
+                    self.call("S1-STD1", "PUT", draft(version=1, reason="虚构修改", items=rows))
+                self.assertEqual(error.exception.status, 400)
+        self.assertEqual(self.call(), before)
+        self.assertEqual(self.call("S1-STD1/history"), history)
+
+    def test_optional_examples_and_decimal_limits_match_submitted_task_values(self):
+        empty = item(inputType="number", options=[])
+        empty.pop("example")
+        rows = [empty, dict(empty, name="虚构空值", example=""), dict(empty, name="虚构空白", example="  ")]
+        created = self.call("", "POST", draft(items=rows))
+        self.assertEqual([entry["example"] for entry in created["items"]], ["", "", ""])
+
+        values = ["0", "-0", "000000000000", "  -001.010000  ", "1.123456", "-999999999999.999999"]
+        rows = [dict(empty, name=f"虚构读数 {i}", example=value) for i, value in enumerate(values)]
+        saved = self.call(created["id"], "PUT", draft(version=1, items=rows, reason="填写虚构示例"))
+        ref = dict(id=saved["id"], version=saved["version"])
+        plan = self.call("plans/S1-P1", "PUT", config(bindings=[ref]))
+        url = "/api/stations/S1/tasks"
+        task = server.route(self.db, "POST", urlsplit(url), "operator",
+                            dict(planId=plan["id"], planVersion=plan["version"]))
+        answers = [dict(itemId=row["id"], value=row["example"]) for row in task["inspectionItems"]]
+        self.assertEqual([answer["value"] for answer in answers], [value.strip() for value in values])
+        result = server.route(self.db, "POST", urlsplit(f"{url}/{task['id']}/actions"), "operator",
+                              dict(action="submit", version=task["version"], note="虚构填报", answers=answers))
+        self.assertEqual(result["answers"], answers)
+        self.assertEqual(result["history"][-1]["answers"], answers)
+
+    def test_legacy_numeric_example_survives_repair_and_reinitialization(self):
+        # Simulate a revision saved before precision checks were added.
+        original = self.call("S1-STD1")
+        number = next(row for row in original["items"] if row["inputType"] == "number")
+        number["example"] = "1.1234567"
+        self.db.execute("UPDATE standards_versions SET data=? "
+                        "WHERE station='S1' AND kind='standard' AND id='S1-STD1' AND version=1",
+                        (json.dumps(original),))
+        url = urlsplit("/api/stations/S1/tasks")
+        task = server.route(self.db, "POST", url, "operator", dict(planId="S1-P1", planVersion=1))
+        self.assertIn("1.1234567", [row["example"] for row in task["inspectionItems"]])
+        self.rejects(400, "", "POST", draft(items=original["items"]))
+        change = draft(version=1, reason="修订虚构示例", items=original["items"])
+        self.rejects(400, "S1-STD1", "PUT", change)
+        change["items"] = [dict(row, example="1.123456") if row is number else row for row in original["items"]]
+        saved = self.call("S1-STD1", "PUT", change)
+        self.rejects(409, "S1-STD1", "PUT", change)
+        standards.initialize(self.db)
+        self.assertEqual(self.call("S1-STD1/history"), [saved, original])
+        self.assertEqual(self.call("plans/S1-P1")["standards"], [original])
+        self.assertEqual(server.route(self.db, "GET", url, "reviewer", {}), [task])
+
     def test_plan_keeps_order_and_pinned_versions_after_standard_changes(self):
         original = self.call("plans/S1-P1")
         old = original["standards"][0]

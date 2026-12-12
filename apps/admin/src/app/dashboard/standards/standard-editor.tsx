@@ -24,11 +24,19 @@ function blank(): CheckItem {
   return { target: "", name: "", standard: "", method: "", inputType: "choice", options: [], example: "" };
 }
 
+function invalidExample(item: CheckItem) {
+  if (item.inputType !== "number" || !item.example) return false;
+  const value = item.example.trim();
+  return value !== "" && !/^-?[0-9]{1,12}(?:\.[0-9]{1,6})?$/.test(value);
+}
+
 function Fields({ row, update }: { row: DraftItem; update: (patch: Partial<CheckItem>) => void }) {
   const { item, key } = row;
   const prefix = `inspection-${key}-`;
   const multi = item.inputType === "multiChoice";
   const choice = item.inputType === "choice" || multi;
+  const numeric = item.inputType === "number";
+  const invalid = invalidExample(item);
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       {(
@@ -71,10 +79,21 @@ function Fields({ row, update }: { row: DraftItem; update: (patch: Partial<Check
         <Input
           id={`${prefix}example`}
           value={item.example}
-          maxLength={160}
+          maxLength={numeric ? undefined : 160}
+          aria-invalid={invalid}
+          aria-describedby={numeric ? `${prefix}number-hint` : undefined}
           placeholder={multi ? "多个选项用顿号分隔" : "填写一条示例"}
           onChange={(event) => update({ example: event.target.value })}
         />
+        {numeric && (
+          <p
+            id={`${prefix}number-hint`}
+            className={invalid ? "text-destructive text-xs" : "text-muted-foreground text-xs"}
+          >
+            {invalid && "请重新填写或留空。"}可带负号，整数部分 1 至 12 位，可选小数部分 1 至 6 位，例如
+            -12.5。不支持科学计数法。
+          </p>
+        )}
       </div>
       {choice && (
         <div className="space-y-1.5 sm:col-span-2">
@@ -113,6 +132,7 @@ export function StandardEditor({
   const [order, setOrder] = useState(String(source?.sortOrder ?? 10));
   const [rows, setRows] = useState<DraftItem[]>(() => source?.items.map((item, key) => ({ key, item })) ?? []);
   const nextKey = useRef(rows.length);
+  const invalidIndex = rows.findIndex(({ item }) => invalidExample(item));
   const body = {
     name: name.trim(),
     inspectionType: inspectionType.trim(),
@@ -127,10 +147,23 @@ export function StandardEditor({
       {...actions}
       title={title}
       body={body}
-      canSave={Boolean(deviceType)}
+      canSave={Boolean(deviceType) && invalidIndex === -1}
       path={current ? `standards/${current.id}` : "standards"}
       detail={
-        source ? `来源 V${source.version}，保存不会替换方案中的引用版本。` : "可先保存框架，再进入详情添加巡视项目。"
+        <>
+          {source
+            ? `来源 V${source.version}，保存不会替换方案中的引用版本。`
+            : "可先保存框架，再进入详情添加巡视项目。"}
+          {invalidIndex >= 0 && (
+            <button
+              type="button"
+              className="text-destructive underline underline-offset-2"
+              onClick={() => document.getElementById(`inspection-${rows[invalidIndex].key}-example`)?.focus()}
+            >
+              第 {invalidIndex + 1} 项数值示例有误，请重新填写或留空。
+            </button>
+          )}
+        </>
       }
     >
       <div className="grid gap-3 sm:grid-cols-2">
