@@ -91,6 +91,8 @@ def _asset(tail, result):
         yield "asset", "设置设备型号登记状态", result["model"], result["version"]
     elif len(tail) == 3 and tail[0] == "register" and tail[2] == "model":
         yield "asset", "确认台账登记型号", result["id"], result["version"]
+    elif len(tail) == 3 and tail[0] == "register" and tail[2] == "attachments":
+        yield "asset", "追加设备台账资料", result["deviceId"], result["version"]
     elif tail == ["register", "import"]:
         for row in result["rows"]:
             yield "asset", "导入设备台账资料", row["id"], row["version"]

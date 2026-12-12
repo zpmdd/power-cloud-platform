@@ -30,3 +30,14 @@ class RequestLimitTest(unittest.TestCase):
                       path.replace("/api/", "/"), path.replace("/training/", "/tasks/")):
             with self.subTest(other=other):
                 self.assertEqual(request_limit("POST", other.split("/")), 64 * 1024)
+
+    def test_only_the_append_path_accepts_a_larger_register_body(self):
+        path = "/api/stations/S1/assets/register/S1-D1/attachments"
+        self.assertEqual(request_limit("POST", path.split("/")), 1024 * 1024)
+        for method in ("GET", "PUT"):
+            self.assertEqual(request_limit(method, path.split("/")), 64 * 1024)
+        for other in (path.replace("/S1/", "//"), path.replace("/S1-D1/", "//"), path + "/file",
+                      path.replace("register", "models"), path.replace("assets", "defects"),
+                      path.removesuffix("/attachments"), "/api/stations/S1/assets/register/import"):
+            with self.subTest(path=other):
+                self.assertEqual(request_limit("POST", other.split("/")), 64 * 1024)
