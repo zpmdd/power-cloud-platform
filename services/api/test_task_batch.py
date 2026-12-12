@@ -119,7 +119,7 @@ class TaskBatchTest(unittest.TestCase):
     def test_row_errors_and_duplicates(self):
         self.configure("S1-P2")
         data = (sample() + "\nS1,S1-P1,1,2026-11-01,2026-11-01\n"
-                "S1,S1-P2,1,2026-11-02,2026-11-02\nS1,S1-P1,1,2026-11-02,2026-11-03\n"
+                "S1,S1-P2,1,2026-11-02,2026-11-02\nS1,S1-P1,1,2026-11-03,2026-11-02\n"
                 "S2,S2-P1,1,2026-11-02,2026-11-02\nS1,S2-P1,1,2026-11-02,2026-11-02\n"
                 "S1,S1-P1,1.0,2026-02-29,2026-02-29\nS1,S1-P1,1,2026-11-02\n"
                 "S1,S1-P1,1,2026-11-04,2026-11-04,多余列\nS1,S1-P1,1,2026-11-05,2026-11-05")
@@ -130,7 +130,7 @@ class TaskBatchTest(unittest.TestCase):
         self.assertEqual([report[k] for k in ("total", "valid", "invalid", "duplicates")], [10, 1, 9, 2])
         rows = report["rows"]
         self.assertEqual([row["line"] for row in rows], [2] + list(range(4, 13)))
-        for row, keyword in zip(rows, ["重复", "重复", "停用", "跨日", "跨站", "本站", "日期", "列", "列"]):
+        for row, keyword in zip(rows, ["重复", "重复", "停用", "早于", "跨站", "本站", "日期", "列", "列"]):
             self.assertIn(keyword, "".join(row["errors"]))
             self.assertEqual(row["itemCount"], 0)
         self.assertIn("版本", "".join(rows[2]["errors"]))
@@ -138,6 +138,36 @@ class TaskBatchTest(unittest.TestCase):
         self.assertIsNone(rows[4]["currentVersion"])
         self.assertEqual(rows[4]["planName"], "")
         self.assertEqual(self.db.total_changes, before)
+        self.assertFalse(self.tasks())
+
+    def test_periods_share_start_but_only_equal_end_dates_conflict(self):
+        day = "S1,S1-P1,1,2028-02-29,2028-02-29\r\n"
+        period = "S1,S1-P1,1,2028-02-29,2028-03-01\r\n"
+        report = self.call(dict(preview=True, csv=HEADER + period + day + period))
+        self.assertEqual([report[k] for k in ("valid", "invalid", "duplicates")], [1, 2, 2])
+        self.assertEqual([row["line"] for row in report["rows"] if row["errors"]], [2, 4])
+        self.assertFalse(self.tasks())
+        body = self.confirm(HEADER + day + period)
+        first, second = self.call(body)["tasks"]
+        self.assertNotIn("plannedEndDate", first)
+        self.assertEqual((second["plannedDate"], second["plannedEndDate"]), ("2028-02-29", "2028-03-01"))
+        self.assertEqual(self.tasks(), [first, second])
+        submitted = self.submit(second)
+        self.assertEqual(submitted["plannedEndDate"], "2028-03-01")
+        self.assertEqual(self.call(body)["tasks"], [first, second])
+        self.assertEqual(self.tasks(), [first, submitted])
+
+    def test_period_requires_real_dates_and_has_one_canonical_single_day_snapshot(self):
+        fields = dict(planId="S1-P1", planVersion=1, plannedDate="2028-02-29")
+
+        def snapshot(body):
+            return assignment(self.db, "S1", "operator", body)
+
+        self.assertEqual(snapshot(fields), snapshot(dict(fields, plannedEndDate="2028-02-29")))
+        for end in (None, False, {}, 1, "2028-02-28", "2028-02-30", "20280301", "2028-W09-3"):
+            with self.subTest(end=end), self.assertRaises(domain.Problem) as caught:
+                snapshot(dict(fields, plannedEndDate=end))
+            self.assertEqual(caught.exception.status, 400)
         self.assertFalse(self.tasks())
 
     def test_csv_limits_and_wrong_file(self):

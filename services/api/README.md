@@ -28,7 +28,7 @@
 | PUT | /energy/{YYYY-MM-DD} | kwh、version、reason，返回修订后的整月数据 |
 | GET | /energy/{YYYY-MM-DD}/history | 按版本递增的修订历史 |
 | GET | /plans、/tasks | 巡检方案、含历史的任务列表 |
-| POST | /tasks | planId，可带 planVersion 和 plannedDate，未知字段返回 400 |
+| POST | /tasks | planId，可带 planVersion、plannedDate、plannedEndDate，未知字段返回 400 |
 | POST | /tasks/{id}/actions | action 为 submit、return 或 archive，提供 version 和 note，归档时 note 可省略 |
 
 运行 `python3 -m unittest discover -s services/api -v` 验证并发修订。
@@ -59,9 +59,11 @@ python3 services/api/server.py --port 8101 --accounts "$ACCOUNT_DB" --db local/i
 
 按版本派发时，服务端同时保存当时的工作计划 `workPlan`、执行周期 `cycle` 和计划日期 `plannedDate`。单笔与导入使用相同的快照。原有任务缺少这些字段时保持未记录，查询时不根据新版方案或工单创建时间补填。执行周期表示派发时采用的方案设置，本机不会自动生成下期工单。
 
+跨日任务须同时提交 `planVersion`、开始日 `plannedDate` 与结束日 `plannedEndDate`，如 `{"planId":"S1-P1","planVersion":1,"plannedDate":"2026-12-31","plannedEndDate":"2027-01-02"}`。日期为东八区自然日，含首尾。结束日不得早于开始日。一次派单只创建一张工单，整个期间共用同一组填报、审核与归档历史。单日任务仍只保存 `plannedDate`，未指定结束日或起止相同均视为单日。
+
 ### 批量派发与审核
 
-运行员可用 `GET /tasks/import` 下载本站虚构样表，替换示例行后在同一路径 POST 预检和确认。每行只能安排一天，同一批可有不同日期。审核员可通过 `POST /tasks/review` 一次退回或归档多张已提交的巡检单。两种操作每批最多 20 行，按本站逐行检查版本，整批提交或撤销。预检不生成工单，已成功的导入请求按原号和原内容重试时返回首次结果。详见[巡检任务批处理](task_batch.md)。
+运行员可用 `GET /tasks/import` 下载本站虚构样表，替换示例行后在同一路径 POST 预检和确认。每行按起止日期派发一张工单，同一批可有不同计划期间。审核员可通过 `POST /tasks/review` 一次退回或归档多张已提交的巡检单。两种操作每批最多 20 行，按本站逐行检查版本，整批提交或撤销。预检不生成工单，已成功的导入请求按原号和原内容重试时返回首次结果。详见[巡检任务批处理](task_batch.md)。
 
 ### 随单照片
 

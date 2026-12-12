@@ -1,4 +1,4 @@
-"""巡检任务批审与单日派单。写事务及逐单操作记录由服务入口统一处理。"""
+"""巡检任务批审与按计划起止日期派单。写事务及逐单操作记录由服务入口统一处理。"""
 import csv
 import hashlib
 import io
@@ -6,11 +6,10 @@ import json
 import re
 import sqlite3
 from collections import defaultdict
-from datetime import date
 
 import domain
 from domain import Problem, SCOPES, check
-from inspection import assignment
+from inspection import assignment, valid_day
 from modules import standards
 
 
@@ -103,13 +102,6 @@ def _read_csv(text):
     return rows
 
 
-def _day(value):
-    try:
-        return date.fromisoformat(value).isoformat() == value
-    except ValueError:
-        return False
-
-
 def _digest(*values):
     data = json.dumps(values, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
@@ -140,25 +132,27 @@ def _inspect(db, sid, role, text):
             errors.append(f"方案版本不符，当前版本为 {plan['version']}，请刷新后核对")
         if plan and not plan["enabled"]:
             errors.append("巡检方案已停用")
-        if not _day(start) or not _day(end):
+        if not valid_day(start) or not valid_day(end):
             errors.append("请填写有效的计划开始和结束日期，格式为 YYYY-MM-DD")
-        elif start != end:
-            errors.append("暂不支持跨日巡检，计划开始日期和结束日期须相同")
+        elif end < start:
+            errors.append("计划结束日期不能早于开始日期")
         elif plan:
-            groups[(pid, start)].append(row)
+            groups[(pid, start, end)].append(row)
 
     duplicates = 0
     for group in groups.values():
         if len(group) > 1:
             duplicates += len(group)
             for row in group:
-                row["errors"].append("文件内同一巡检方案在同一天重复派单")
+                row["errors"].append("文件内同一巡检方案的计划起止日期重复")
 
     pending = []
     for row in rows:
         if row["errors"]:
             continue
         fields = dict(planId=row["planId"], planVersion=row["planVersion"], plannedDate=row["startDate"])
+        if row["endDate"] != row["startDate"]:
+            fields["plannedEndDate"] = row["endDate"]
         try:
             snapshot = assignment(db, sid, role, fields)
         except Problem as exc:
