@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 
 import { Archive, ArrowLeft, ClipboardPlus, CornerUpLeft, Send } from "lucide-react";
 import { toast } from "sonner";
@@ -15,11 +15,21 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation } from "@/hooks/use-resource";
-import { jsonRequest, stationPath } from "@/lib/api";
-import { allowedActions, roles, type Task, type TaskAction, timestamp } from "@/lib/power";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import {
+  type Answer,
+  allowedActions,
+  type InspectionItem,
+  roles,
+  type Task,
+  type TaskAction,
+  timestamp,
+} from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { Failure } from "../../_components/state";
+import { answerText, answerValues, checkItems, type Value } from "./answers";
+import { InspectionItems } from "./inspection-items";
 
 const actions = {
   assign: { name: "生成任务", icon: ClipboardPlus },
@@ -28,12 +38,37 @@ const actions = {
   archive: { name: "审核归档", icon: Archive },
 };
 
-function Timeline({ task }: { task: Task }) {
+function SubmittedAnswers({ items, answers }: { items: InspectionItem[]; answers?: Answer[] }) {
+  const [open, setOpen] = useState(false);
+  if (!answers?.length) return <p className="text-muted-foreground mt-1 text-xs">本次未记录逐项答案。</p>;
+  const values = open ? answerValues(answers) : null;
   return (
-    <div className="space-y-4 p-4 @xl:p-5">
-      <h3 className="panel-title">
-        处理记录 <span className="text-muted-foreground ml-1 text-xs font-normal">东八区</span>
-      </h3>
+    <details className="mt-2 text-[0.8125rem]" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-(--series-primary)">本次填报明细 · {answers.length} 项</summary>
+      {values && (
+        <dl className="mt-2 divide-y rounded-lg border px-3 [overflow-wrap:anywhere]">
+          {items.map((item) => (
+            <div key={item.id} className="space-y-1 py-2">
+              <dt className="text-muted-foreground">
+                {item.standardName} V{item.standardVersion} · {item.target} · {item.name}
+              </dt>
+              <dd className="whitespace-pre-wrap">{answerText(values.get(item.id))}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </details>
+  );
+}
+
+const Timeline = memo(function Timeline({ task }: { task: Task }) {
+  return (
+    <details open className="space-y-4 p-4 @xl:p-5">
+      <summary className="panel-title cursor-pointer">
+        处理记录{" "}
+        <span className="text-muted-foreground ml-1 text-xs font-normal">{task.history.length} 条 · 东八区</span>
+      </summary>
+      {!task.history.length && <p className="text-muted-foreground text-sm">暂无处理记录</p>}
       <ol className="space-y-0">
         {task.history.map((entry, index) => {
           const { name, icon: Icon } = actions[entry.action];
@@ -60,14 +95,17 @@ function Timeline({ task }: { task: Task }) {
                     {entry.note}
                   </p>
                 )}
+                {entry.action === "submit" && !!task.inspectionItems?.length && (
+                  <SubmittedAnswers items={task.inspectionItems} answers={entry.answers} />
+                )}
               </div>
             </li>
           );
         })}
       </ol>
-    </div>
+    </details>
   );
-}
+});
 
 const resultText = { submit: "巡检结果已提交", return: "已退回，等待补充", archive: "任务已归档" };
 
@@ -77,21 +115,50 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
   const submitting = available.includes("submit");
   const reviewing = available.includes("archive");
   const [note, setNote] = useState(submitting ? task.result : "");
+  const [values, setValues] = useState(() => answerValues(task.answers));
+  const change = useCallback((id: string, value: Value) => {
+    setValues((previous) => new Map(previous).set(id, value));
+  }, []);
+  const inspection = useMemo(() => checkItems(task.inspectionItems, values), [task.inspectionItems, values]);
   const [confirming, setConfirming] = useState(false);
   const { busy, failure, execute } = useOperation();
   const blocked = busy || Boolean(failure?.conflict);
+  const noteLength = Array.from(note.trim()).length;
   const waiting = task.status === "submitted" ? "等待审核员处理。" : "等待运行员填报巡检结果。";
   const last = task.history[task.history.length - 1];
 
+  function canPerform(action: TaskAction) {
+    if (blocked || !available.includes(action) || task.stationId !== station.id) return false;
+    if (noteLength > 1000 || (action !== "archive" && !noteLength)) return false;
+    return action !== "submit" || inspection.remaining === 0;
+  }
+
   function perform(action: TaskAction) {
-    if (blocked || !available.includes(action) || (action !== "archive" && !note.trim())) return;
+    if (!canPerform(action)) return;
+    const body = {
+      action,
+      note: note.trim(),
+      version: task.version,
+      ...(action === "submit" && inspection.total > 0 && { answers: inspection.answers }),
+    };
     setConfirming(false);
     void execute(
-      (signal) =>
-        jsonRequest<Task>(role, stationPath(station.id, `tasks/${encodeURIComponent(task.id)}/actions`), signal, {
-          method: "POST",
-          body: { action, note: note.trim(), version: task.version },
-        }),
+      async (signal) => {
+        if (body.answers && new TextEncoder().encode(JSON.stringify(body)).byteLength > 1024 * 1024)
+          throw new ApiError("本次填报超过 1 MiB，请精简内容或拆分巡检方案后重新派单。", 413);
+        const next = await jsonRequest<Task>(
+          role,
+          stationPath(station.id, `tasks/${encodeURIComponent(task.id)}/actions`),
+          signal,
+          {
+            method: "POST",
+            body,
+          },
+        );
+        if (next.stationId !== station.id || next.id !== task.id)
+          throw new ApiError("返回的任务与当前任务不符，请重新加载后核对。", 409);
+        return next;
+      },
       (next) => {
         saved(next);
         toast.success(resultText[action]);
@@ -101,7 +168,7 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
   return (
     <>
       <div className="space-y-4 border-b p-4 text-sm @xl:p-5">
-        {last.action === "return" && (
+        {last?.action === "return" && (
           <div className="space-y-1 rounded-lg bg-red-500/5 p-3 text-red-700 dark:text-red-300">
             <p className="flex items-center gap-2 font-medium">
               <CornerUpLeft className="size-4" />
@@ -109,6 +176,9 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
             </p>
             <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{last.note}</p>
           </div>
+        )}
+        {inspection.total > 0 && (
+          <InspectionItems inspection={inspection} disabled={blocked} change={submitting ? change : undefined} />
         )}
         {task.result && !submitting && (
           <div className="space-y-1.5">
@@ -119,11 +189,17 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
         {available.length > 0 ? (
           <>
             <div className="space-y-2">
-              <Label htmlFor="task-note">{submitting ? "巡检结果" : "审核意见"}</Label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label htmlFor="task-note">{submitting ? "巡检结果" : "审核意见"}</Label>
+                <span className="text-muted-foreground text-xs tabular-nums">
+                  {submitting ? "必填" : "退回时必填"} · {noteLength} / 1000
+                </span>
+              </div>
               <Textarea
                 id="task-note"
                 required={submitting}
-                maxLength={1000}
+                aria-invalid={noteLength > 1000}
+                aria-describedby={noteLength > 1000 ? "task-note-error" : undefined}
                 disabled={blocked}
                 value={note}
                 rows={4}
@@ -133,22 +209,27 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
                   submitting ? "记录现场检查情况、发现的问题和处理结果" : "退回时请说明需补充的内容，归档时可选填"
                 }
               />
+              {noteLength > 1000 && (
+                <p id="task-note-error" className="text-destructive text-xs">
+                  请将{submitting ? "巡检结果" : "审核意见"}缩短至 1000 字以内。
+                </p>
+              )}
             </div>
             <Failure failure={failure} onRefresh={refresh} />
             <div className="flex flex-wrap justify-end gap-2">
               {submitting && (
-                <Button disabled={blocked || !note.trim()} onClick={() => perform("submit")}>
+                <Button disabled={!canPerform("submit")} onClick={() => perform("submit")}>
                   <Send />
                   {task.status === "returned" ? "重新提交" : "提交审核"}
                 </Button>
               )}
               {reviewing && (
                 <>
-                  <Button variant="outline" disabled={blocked || !note.trim()} onClick={() => perform("return")}>
+                  <Button variant="outline" disabled={!canPerform("return")} onClick={() => perform("return")}>
                     <ArrowLeft />
                     退回补充
                   </Button>
-                  <Button disabled={blocked} onClick={() => setConfirming(true)}>
+                  <Button disabled={!canPerform("archive")} onClick={() => setConfirming(true)}>
                     <Archive />
                     审核归档
                   </Button>
@@ -164,7 +245,9 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
                         <Button variant="outline" onClick={() => setConfirming(false)}>
                           取消
                         </Button>
-                        <Button onClick={() => perform("archive")}>确认归档</Button>
+                        <Button disabled={!canPerform("archive")} onClick={() => perform("archive")}>
+                          确认归档
+                        </Button>
                       </DialogFooter>
                     </DialogContent>
                   </Dialog>

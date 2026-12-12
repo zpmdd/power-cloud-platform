@@ -39,7 +39,8 @@ export function TaskBoard() {
   const tasks = useResource<Task[]>(role, stationPath(station.id, "tasks"));
   const [status, setStatus] = useState("all");
   const [query, setQuery] = useState("");
-  const all = tasks.data ?? [];
+  const wrongStation = tasks.data?.some((task) => task.stationId !== station.id);
+  const all = wrongStation ? [] : (tasks.data ?? []);
   const filtered = all.filter(
     (task) =>
       (status === "all" || task.status === status) &&
@@ -78,7 +79,8 @@ export function TaskBoard() {
         </Button>
       </PageHeading>
       {!tasks.data && <Pending {...tasks} />}
-      {tasks.data && !all.length && (
+      {wrongStation && <Pending error="任务列表与当前站点不符，请重新加载。" reload={tasks.reload} />}
+      {tasks.data && !wrongStation && !all.length && (
         <div className="panel">
           <Empty>
             本站暂无巡检任务
@@ -139,7 +141,8 @@ export function TaskBoard() {
                   </span>
                   <span className="text-muted-foreground flex flex-wrap justify-between gap-1 text-xs tabular-nums">
                     <span>#{task.id.slice(0, 8)}</span>
-                    <span>{timestamp(task.history[0].at).slice(0, 16)}</span>
+                    {task.plannedDate && <span>计划 {task.plannedDate}</span>}
+                    {!task.plannedDate && task.history[0] && <span>{timestamp(task.history[0].at).slice(0, 16)}</span>}
                   </span>
                 </button>
               ))}
@@ -157,14 +160,29 @@ export function TaskBoard() {
             <section className="panel">
               <div className="space-y-1 border-b p-4 @xl:px-5">
                 <div className="flex flex-wrap items-center gap-3">
-                  <h2 className="font-semibold">{selected.title}</h2>
+                  <h2 className="font-semibold [overflow-wrap:anywhere]">{selected.title}</h2>
                   <Status value={selected.status} />
                 </div>
                 <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
                   任务编号 {selected.id} · V{selected.version}
                 </p>
+                {(selected.plannedDate || selected.planVersion !== undefined) && (
+                  <div className="flex flex-wrap gap-x-5 gap-y-1 pt-1 text-[0.8125rem] tabular-nums">
+                    {selected.plannedDate && (
+                      <span>
+                        计划日期 <time dateTime={selected.plannedDate}>{selected.plannedDate}</time>
+                      </span>
+                    )}
+                    {selected.planVersion !== undefined && <span>方案版本 V{selected.planVersion}</span>}
+                  </div>
+                )}
               </div>
-              <TaskDetail key={selected.id + selected.version} task={selected} saved={saved} refresh={tasks.reload} />
+              <TaskDetail
+                key={`${selected.id}:${selected.version}`}
+                task={selected}
+                saved={saved}
+                refresh={tasks.reload}
+              />
             </section>
           )}
         </div>
