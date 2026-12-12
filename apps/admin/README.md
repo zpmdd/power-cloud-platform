@@ -8,10 +8,12 @@
 
 ```sh
 npm ci
-npm run dev
+NEXT_PUBLIC_IDENTITY_MODE=demo NEXT_PUBLIC_API_BASE=http://127.0.0.1:8100/api NEXT_PUBLIC_ACCOUNT_PAD=0 npm run dev
 ```
 
 打开 [管理后台](http://127.0.0.1:3100)。首页进入月度对账。前端默认直连 `http://127.0.0.1:8100/api`。如需更换本机 API，在开发或构建前设置 `NEXT_PUBLIC_API_BASE`，保留 `/api` 前缀。
+
+直接运行 npm 时，Next.js 会读取当前终端及本地环境文件。上面的命令明确选用演示模式。使用生产构建时，在 `npm run build` 时指定相同变量，修改这些变量后需重新构建。联演多端时可用[统一启动器](../../scripts/dev/README.md)选择身份和端口。
 
 浏览器保存主题、布局、字体和工作台标签。当前角色、站点、月份与所选巡检任务只在当前标签页会话中保留。用右上角角色菜单切换运行员、审核员或管理者。请求头 `X-Demo-Role` 只用于本机模拟，不能用于身份认证。前端按接口返回的授权列表展示站点。
 
@@ -40,7 +42,7 @@ npm run dev
 按[本机账号模式](../../services/api/README.md)创建虚构用户并启用第二个 API。确认 3100 未运行其他后台实例后，在本目录执行
 
 ```sh
-NEXT_PUBLIC_IDENTITY_MODE=local NEXT_PUBLIC_API_BASE=http://127.0.0.1:8101/api npm run dev
+NEXT_PUBLIC_IDENTITY_MODE=local NEXT_PUBLIC_API_BASE=http://127.0.0.1:8101/api NEXT_PUBLIC_ACCOUNT_PAD=0 npm run dev
 ```
 
 登录页只接受本机 API 地址。已登录时，右上角显示当前账号和受限站点数，角色由服务端确定。点击退出登录后会话注销。刷新或重启后需要重新登录。工作台标签、站点、月份、任务和缺陷选择不跨账号保留，外观偏好由同一浏览器共享。站点授权预览只展示组织规则草案，不修改本机账号。
