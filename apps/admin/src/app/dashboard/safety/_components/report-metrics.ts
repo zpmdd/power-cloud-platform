@@ -23,7 +23,7 @@ export type TicketType = keyof typeof types;
 type TicketFields = {
   type: TicketType;
   project?: string | null;
-  status?: keyof typeof statuses;
+  status?: string | null;
   completedAt?: string | null;
 };
 export type TicketRow = Item & TicketFields & { kind: "tickets" };
@@ -55,12 +55,25 @@ export function statusText(row: StationItem | SafetyItem) {
   return row.kind === "inspections" ? inspectionLabels[row.status] : hazardLabels[row.status];
 }
 
+export function ticketState({ status }: TicketFields) {
+  if (status === undefined || status === null || (typeof status === "string" && !status.trim())) return "missing";
+  if (status === "archived" || status === "voided") return status;
+  return "unknown";
+}
+
 export function ticketStatus(row: TicketFields) {
-  return row.status ? statuses[row.status] : "未提供";
+  const state = ticketState(row);
+  if (state === "missing") return "未提供";
+  if (state === "unknown") return "未知状态（无法核实）";
+  return statuses[state];
+}
+
+export function unverifiedTicket(row: TicketFields) {
+  return ticketState(row) === "unknown" || (row.status === "voided" && Boolean(row.completedAt));
 }
 
 export function missingTicketFields(row: TicketFields) {
-  return row.project === undefined || row.completedAt === undefined || !row.status;
+  return row.project === undefined || row.completedAt === undefined || ticketState(row) === "missing";
 }
 
 export function ticketProject(row: TicketFields) {
@@ -70,6 +83,7 @@ export function ticketProject(row: TicketFields) {
 
 export function completionTime(row: TicketFields) {
   if (row.completedAt === undefined) return "未提供";
+  if (row.status === "voided" && row.completedAt) return "无法核实";
   return row.completedAt ? row.completedAt.replace("T", " ").replace(/\+08:00$/, "") : "未记录";
 }
 

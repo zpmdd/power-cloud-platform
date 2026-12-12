@@ -17,6 +17,7 @@ import {
   type StationItem,
   searchFields,
   statusText,
+  ticketState,
 } from "./report-metrics";
 import { TicketTable } from "./report-tickets";
 import { type Kind, type Report, safetyPath } from "./safety";
@@ -45,7 +46,8 @@ export function ReportDetails({ target, report, project, query, close, openRecor
   const count = "count" in target ? target.count : target.rows.length;
   const search = keyword.trim().toLowerCase();
   const results = rows?.filter(
-    (row) => !search || searchFields(row).some((value) => value.toLowerCase().includes(search)),
+    (row) =>
+      !search || searchFields(row).some((value) => typeof value === "string" && value.toLowerCase().includes(search)),
   );
   const ticket = target.metric === "work" || target.metric === "operation";
   const action = ["submissionCount", "returnCount", "closedCount"].includes(target.metric);
@@ -116,6 +118,9 @@ export function ReportDetails({ target, report, project, query, close, openRecor
                 {ticket &&
                   target.rows.some((row) => row.kind === "tickets" && missingTicketFields(row)) &&
                   " 当前接口未完整提供项目部、状态或完成时间。"}
+                {ticket &&
+                  target.rows.some((row) => row.kind === "tickets" && ticketState(row) === "missing") &&
+                  " 标为“未提供”的档案状态无法核实。"}
               </p>
             )}
             {rows && rows.length !== count && (

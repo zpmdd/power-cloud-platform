@@ -19,6 +19,7 @@ import {
   type Overview,
   type SafetyMetric,
   stationRows,
+  unverifiedTicket,
 } from "./report-metrics";
 import { CompletionList } from "./report-tickets";
 import { type Kind, type Report, safetyPath, weeksInMonth } from "./safety";
@@ -48,18 +49,30 @@ function useOverview(report?: Report) {
       !Array.isArray(result.inspections) ||
       !Array.isArray(result.tickets) ||
       result.tickets.some(
-        (row) => row.date < result.from || row.date > result.to || (row.type !== "work" && row.type !== "operation"),
+        (row) =>
+          !row ||
+          typeof row.date !== "string" ||
+          row.date < result.from ||
+          row.date > result.to ||
+          (row.type !== "work" && row.type !== "operation"),
       ));
   const legacy = unsupported || (!mismatch && result?.tickets.some(missingTicketFields));
   return {
     data: mismatch ? undefined : result,
     legacy,
+    unverified: !mismatch && result?.tickets.some(unverifiedTicket),
     error: mismatch ? "返回的站点、日期或明细与查询不符，请重试。" : resource.error,
     reload: enhanced.reload,
   };
 }
 
 type ReportOverview = ReturnType<typeof useOverview>;
+
+function monthRange(month: string) {
+  const [year, index] = month.split("-").map(Number);
+  const end = new Date(Date.UTC(year, index, 0)).toISOString().slice(0, 10);
+  return { start: `${month}-01`, end };
+}
 
 export function SafetyReport({
   report,
@@ -76,9 +89,18 @@ export function SafetyReport({
   const firstWeek = weeks.find((item) => item.start.startsWith(month)) ?? weeks[0];
   const data = report.data;
   const title = week ? "安全管理周报" : "安全管理月报";
-  const mismatch = data && (data.stationId !== station.id || data.period !== (week || month));
+  const range = week ? weeks.find((item) => item.value === week) : monthRange(month);
+  const mismatch =
+    data &&
+    (!range ||
+      data.stationId !== station.id ||
+      data.periodType !== (week ? "week" : "month") ||
+      data.period !== (week || month) ||
+      data.startDate !== range.start ||
+      data.endDate !== range.end);
   const overview = useOverview(scope.project || mismatch ? undefined : data);
   const exportQuery = scope.project || overview.legacy ? scope.query : `${scope.query}&includeTicketDetails=1`;
+  const canExport = !!data && !mismatch && (!!scope.project || (!!overview.data && !overview.unverified));
   return (
     <section className="panel">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 @xl:px-5">
@@ -121,17 +143,20 @@ export function SafetyReport({
             </Select>
           )}
           <FileButton
-            key={exportQuery}
+            key={canExport ? exportQuery : "disabled"}
             path={safetyPath(station.id, `export?${exportQuery}`)}
             filename={`电力云平台-${station.id}-${title}-${week || month}-${scope.project ? "选定项目部" : "全站"}-虚构.csv`}
-            disabled={!data || mismatch || (!scope.project && !overview.data)}
+            disabled={!canExport}
           />
         </div>
       </div>
       {data && !mismatch ? (
         <ReportSummary key={scope.query} data={data} overview={overview} {...scope} />
       ) : (
-        <Pending error={mismatch ? "报表的站点或周期与查询不符，请重试。" : report.error} reload={report.reload} />
+        <Pending
+          error={mismatch ? "报表的站点或周期与查询不符，无法核实统计范围，已停止展示和导出。" : report.error}
+          reload={report.reload}
+        />
       )}
     </section>
   );
@@ -176,7 +201,18 @@ function StationOverview({ overview, view }: { overview: ReportOverview; view: (
           onClick={() => view({ metric, rows: groups[metric] })}
         />
       ))}
-      {overview.legacy && (
+      {overview.unverified && (
+        <div
+          role="alert"
+          className="text-destructive col-span-full flex flex-wrap items-center gap-2 border-t px-4 py-2 text-xs @xl:px-5"
+        >
+          部分票据的状态或完成时间无法核实，已暂停报表导出。
+          <Button size="sm" variant="outline" onClick={overview.reload}>
+            重试
+          </Button>
+        </div>
+      )}
+      {overview.legacy && !overview.unverified && (
         <p role="status" className="text-muted-foreground col-span-full border-t px-4 py-2 text-xs @xl:px-5">
           当前概览接口未完整提供票据项目部、状态和完成时间，报表导出沿用原有列。
         </p>

@@ -24,6 +24,7 @@ import {
   type TicketRow,
   type TicketType,
   ticketProject,
+  ticketState,
   ticketStatus,
 } from "./report-metrics";
 import type { Report } from "./safety";
@@ -88,6 +89,28 @@ export function TicketTable({
 
 const filters = { all: "全部票种", ...types };
 
+function completionIssue(rows: TicketArchive[], stationId: string, type: TicketType | "all", report: Report) {
+  if (!Array.isArray(rows)) return "无法核实完成清单的内容。";
+  for (const row of rows) {
+    if (
+      !row ||
+      row.stationId !== stationId ||
+      (row.type !== "work" && row.type !== "operation") ||
+      (type !== "all" && row.type !== type) ||
+      typeof row.completedAt !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00$/.test(row.completedAt) ||
+      !Number.isFinite(Date.parse(row.completedAt)) ||
+      row.completedAt.slice(0, 10) < report.startDate ||
+      row.completedAt.slice(0, 10) > report.endDate
+    )
+      return "档案的站点、票种或完成时间与本期不符，无法核实完成清单。";
+    const state = ticketState(row);
+    if (state === "voided") return "已作废票据仍有完成时间，无法核实完成记录。";
+    if (state === "missing") return "清单未提供档案状态，无法核实完成记录。";
+    if (state === "unknown") return "清单含未知状态的票据，无法核实完成记录。";
+  }
+}
+
 function CompletionDetails({ report }: { report: Report }) {
   const { station, role } = useStation();
   const [type, setType] = useState<TicketType | "all">("all");
@@ -97,21 +120,8 @@ function CompletionDetails({ report }: { report: Report }) {
   if (type !== "all") query.set("type", type);
   const path = stationPath(station.id, "tickets");
   const list = useResource<TicketArchive[]>(role, `${path}?${query}`);
-  const invalid =
-    list.data &&
-    (!Array.isArray(list.data) ||
-      list.data.some(
-        (row) =>
-          row.stationId !== station.id ||
-          (row.type !== "work" && row.type !== "operation") ||
-          (type !== "all" && row.type !== type) ||
-          !row.completedAt ||
-          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00$/.test(row.completedAt) ||
-          !Number.isFinite(Date.parse(row.completedAt)) ||
-          row.completedAt.slice(0, 10) < report.startDate ||
-          row.completedAt.slice(0, 10) > report.endDate,
-      ));
-  const rows = invalid ? undefined : list.data;
+  const issue = list.data && completionIssue(list.data, station.id, type, report);
+  const rows = issue ? undefined : list.data;
   const unsupported = list.error === "不支持该筛选条件" || list.error === "查询条件无效";
   const error = unsupported ? "当前接口不支持按完成时间查询，归档数量仍按归档日统计。" : list.error;
 
@@ -156,21 +166,14 @@ function CompletionDetails({ report }: { report: Report }) {
         )}
         <div className="ml-auto">
           <FileButton
-            key={query.toString()}
+            key={rows ? query.toString() : "disabled"}
             path={`${path}/export?includeDetails=1&${query}`}
             filename={`电力云平台-${station.id}-${report.period}-按完成时间-${filters[type]}-虚构.csv`}
             disabled={!rows}
           />
         </div>
       </div>
-      {!rows && (
-        <Pending
-          error={
-            invalid ? "档案的站点、票种或完成时间与本期不符，已停止展示和导出。请核对接口是否支持完成时间查询。" : error
-          }
-          reload={list.reload}
-        />
-      )}
+      {!rows && <Pending error={issue ? `${issue}已停止展示和导出。` : error} reload={list.reload} />}
       {rows?.length === 0 && (
         <Empty>本期没有符合条件的{type === "all" ? "票据" : filters[type]}档案，导出仅含表头。</Empty>
       )}
