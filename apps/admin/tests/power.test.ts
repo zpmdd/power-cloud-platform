@@ -74,3 +74,10 @@ test("偏好白名单保留有效选项并丢弃无效宽度和模式", () => {
   assert.equal(normalized.font_size, "large");
   assert.equal(normalized.sidebar_width, 236);
 });
+
+test("发电计划完成率按整数电量计算，百分数恰逢半分位向上取整", () => {
+  const sample = { stationId: "S1", month: "2026-11", days: [], planKwh: 5_616_000 };
+  assert.equal(reconcile({ ...sample, actualKwh: 5_460_156 }).rate, 97.23);
+  assert.equal(reconcile({ ...sample, actualKwh: 5_460_155 }).rate, 97.22);
+  assert.equal(reconcile({ ...sample, actualKwh: 1, planKwh: 32 }).rate, 3.13);
+});

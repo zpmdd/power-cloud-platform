@@ -24,7 +24,25 @@ export type Plan = { id: string; name: string };
 export const statusNames = { assigned: "待填报", submitted: "待审核", returned: "已退回", archived: "已归档" };
 export type TaskStatus = keyof typeof statusNames;
 export type TaskAction = "submit" | "return" | "archive";
+export type InspectionItem = {
+  id: string;
+  standardId: string;
+  standardVersion: number;
+  standardName: string;
+  target: string;
+  name: string;
+  standard: string;
+  method: string;
+  inputType: "text" | "number" | "choice" | "multiChoice";
+  options: string[];
+  example: string;
+};
+export type Answer = { itemId: string; value: string | string[] };
 export type Task = {
+  plannedDate?: string;
+  planVersion?: number;
+  inspectionItems?: InspectionItem[];
+  answers?: Answer[];
   id: string;
   stationId: string;
   planId: string;
@@ -32,7 +50,7 @@ export type Task = {
   status: TaskStatus;
   result: string;
   version: number;
-  history: { action: "assign" | TaskAction; role: Role; at: string; note: string }[];
+  history: { action: "assign" | TaskAction; role: Role; at: string; note: string; answers?: Answer[] }[];
 };
 
 export function allowedActions(role: Role, status: TaskStatus): TaskAction[] {
@@ -52,7 +70,8 @@ export function reconcile(energy: Energy) {
   const sum = energy.days.reduce((total, day) => total + day.kwh, 0);
   const difference = sum - energy.actualKwh;
   const revised = energy.days.filter((day) => day.version > 1).length;
-  const rate = energy.planKwh ? (energy.actualKwh / energy.planKwh) * 100 : null;
+  // Daily readings are bounded integers. Round hundredths of a percent before converting back.
+  const rate = energy.planKwh ? Math.round((energy.actualKwh * 10_000) / energy.planKwh) / 100 : null;
   return {
     daysInMonth,
     sum,
