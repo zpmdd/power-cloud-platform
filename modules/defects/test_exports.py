@@ -1,4 +1,4 @@
-"""虚构工单的报缺日期、统计下钻和 CSV 回读。"""
+"""虚构工单的发现与报缺日期、统计下钻和 CSV 回读。"""
 
 import csv
 import io
@@ -103,6 +103,47 @@ class ReportPeriodTest(DefectCase):
         self.assertEqual(self.call(archived["id"]), archived)
         self.assertEqual(self.call(archived["id"] + "/history"), archived["history"])
 
+    def test_discovery_bounds_intersect_report_dates_and_exclude_unknown(self):
+        first = self.report("2024-03-01T00:00:00", discoveredAt="2024-02-29T00:00")
+        last = self.report("2024-03-01T00:00:01", discoveredAt="2024-02-29T23:59:59+08:00",
+                           deviceId="S1-D5", categoryId="BOX-DISPLAY")
+        next_day = self.report("2024-03-01T01:00:00", discoveredAt="2024-03-01T00:00")
+        missing = self.report("2024-03-01T01:00:01")
+        # 只有恢复时间，即使落在目标发现日也应排除。
+        with patch.object(defects, "now", return_value="2024-03-01T01:00:02+08:00"):
+            submitted = self.call(missing["id"] + "/actions", dict(
+                action="submit", version=1, note="虚构补录", recoveredAt="2024-02-29T23:30"))
+        later = self.report("2024-04-01T00:00:00", discoveredAt="2024-02-29T12:00")
+        day = "discoveredFrom=2024-02-29&discoveredTo=2024-02-29"
+        self.compare(day, [later, last, first])
+        self.compare("discoveredTo=2024-02-29", [later, last, first])
+        self.compare("discoveredFrom=2024-03-01", [next_day])
+        self.compare("discoveredFrom=2024-02-29&discoveredTo=2024-03-01", [later, next_day, last, first])
+        self.compare(day + "&month=2024-03", [last, first])
+        self.compare(day + "&month=2024-02", [])
+        self.compare(day + "&startDate=2024-03-01&endDate=2024-03-01&deviceId=S1-D1", [first])
+        self.compare(day + "&startDate=2024-04-01&status=reported", [later])
+        self.compare(day + "&endDate=2024-03-31&categoryId=BOX-DISPLAY", [last])
+        self.compare(day + "&status=submitted", [])
+        self.compare("month=2024-03", [submitted, next_day, last, first])
+        self.assertIn(submitted["id"], [row["id"] for row in self.call()])
+
+    def test_discovery_stays_with_first_report_while_recovery_follows_resubmission(self):
+        item = self.report("2024-04-01T00:00:00", discoveredAt="2024-03-31T23:59:59")
+        path = item["id"] + "/actions"
+        query = "discoveredTo=2024-03-31&month=2024-04"
+        with patch.object(defects, "now", return_value="2024-04-02T00:00:00+08:00"):
+            first = self.call(path, dict(action="submit", version=1, note="虚构初报", recoveredAt="2024-04-01T00:00"))
+            self.compare(query + "&recovery=lt1h", [first])
+            returned = self.call(path, dict(action="return", version=2, note="虚构退回"), "reviewer")
+            self.compare(query + "&recovery=unknown", [returned])
+            self.call(path, dict(action="submit", version=3, note="虚构更正", recoveredAt="2024-04-01T00:59:59"))
+            archived = self.call(path, dict(action="archive", version=4), "reviewer")
+        self.compare(query + "&recovery=1to24h&elapsed=gte24h", [archived])
+        self.compare("discoveredFrom=2024-04-01", [])
+        self.assertEqual(self.call("stats?" + query)["averageRecoverySeconds"], 3600)
+        self.assertEqual([e["recoverySeconds"] for e in archived["history"] if e["action"] == "submit"], [1, 3600])
+
     def test_renamed_category_formula_text_multiline_and_zero(self):
         category = self.call("categories", dict(deviceType="逆变器", name="＋虚构类别", limitHours=3))
         item = self.report("2024-03-01T00:00:00", categoryId=category["id"], discoveredAt="2024-03-01T00:00",
@@ -130,10 +171,14 @@ class ReportPeriodTest(DefectCase):
             for query in ("startDate=", "endDate=2024-02-29&endDate=2024-02-29", "endDate=2023-02-29",
                           "startDate=20240229", "endDate=2024-03-01T01:00", "startDate=2024-2-1",
                           "startDate=2024-03-01&endDate=2024-02-29", "month=2024-03&startDate=2024-03-01",
-                          "month=2024-03&endDate=2024-03-31", "stationId=S2", "discoveredFrom=2024-02-29"):
+                          "month=2024-03&endDate=2024-03-31", "stationId=S2", "discoveredAt=2024-02-29",
+                          "discoveredFrom=", "discoveredTo=2023-02-29", "discoveredFrom=20240229",
+                          "discoveredTo=2024-03-01T00:00", "discoveredTo=2024-02-29&discoveredTo=2024-02-29",
+                          "discoveredFrom=2024-03-01&discoveredTo=2024-02-29",
+                          "discoveredTo=2024-02-29&month=2024-03&startDate=2024-03-01"):
                 with self.subTest(path=path, query=query):
                     self.reject(400, path + "?" + query)
-            self.reject(403, path + "?" + PERIOD, sid="S2")
+            self.reject(403, path + "?" + PERIOD + "&discoveredFrom=2024-02-28", sid="S2")
         self.reject(404, "stats/export", {})
 
 
@@ -169,7 +214,8 @@ class ExportHttpTest(unittest.TestCase):
         export = base + "/stats/export"
         period = "startDate=2023-12-31&endDate=2024-01-01"
         with patch.object(defects, "now", return_value="2023-12-31T23:59:59+08:00"):
-            first = self.request(base, method="POST", body=REPORT, headers=operator)
+            body = dict(REPORT, discoveredAt="2023-11-30T23:59:59")
+            first = self.request(base, method="POST", body=body, headers=operator)
         with patch.object(defects, "now", return_value="2024-01-01T00:00:00+08:00"):
             second = self.request(base, method="POST", body=dict(REPORT, deviceId="S1-D2"), headers=operator)
             detail = base + "/" + first["id"]
@@ -187,6 +233,16 @@ class ExportHttpTest(unittest.TestCase):
         self.assertEqual(self.request(base + "?deviceId=S1-D1", headers=reviewer), [records[-1]])
         self.assertEqual(self.request(detail, headers=reviewer), current)
         self.assertEqual(self.request(detail + "/history", headers=reviewer), current["history"])
+        dates = "discoveredFrom=2023-11-30&discoveredTo=2023-11-30"
+        selection = period + "&" + dates
+        self.assertEqual(self.request(base + "?" + selection, headers=reviewer), [records[-1]])
+        self.assertEqual(self.request(base + "/stats?" + selection, headers=operator)["total"], 1)
+        filtered = self.download("S1", selection, reviewer)
+        self.assertEqual([r for r in filtered if r["行类型"] == "明细"], [rows[-1]])
+        self.assertEqual(self.download("S1", "month=2024-01&" + dates, operator), [])
+        self.assertEqual(self.download("S2", dates, manager), [])
+        invalid = self.request(export + "?discoveredFrom=2024-02-30", headers=operator, status=400)
+        self.assertIn("发现", invalid["error"])
         self.assertEqual(self.download("S2", period, manager), [])
         other = self.download("S2", "month=2026-11", manager)
         self.assertEqual({row["电站编号（虚构样例）"] for row in other}, {"S2"})
@@ -198,8 +254,18 @@ class ExportHttpTest(unittest.TestCase):
         if local:
             self.request(export, status=401)
             self.request(export + "?" + period, headers=manager, status=403)
+            self.request(export + "?" + dates, headers=manager, status=403)
         else:
             self.assertEqual(rows, self.download("S1", period, manager))
+            self.assertEqual(filtered, self.download("S1", selection, manager))
+
+        self.request(detail + "/actions", method="POST", headers=reviewer,
+                     body=dict(action="archive", version=current["version"]))
+        query = "?month=2023-12&" + dates
+        case, = self.request("stations/S1/knowledge/shares" + query, headers=reviewer)
+        archived, = self.request(base + query, headers=reviewer)
+        for key in ("id", "discoveredAt", "reportedAt", "archivedAt"):
+            self.assertEqual(case[key], archived[key])
 
     def test_demo_roles(self):
         self.exercise(local=False)
