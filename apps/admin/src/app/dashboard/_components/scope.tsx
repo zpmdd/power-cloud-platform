@@ -18,7 +18,7 @@ import { useSidebar } from "@/components/ui/sidebar";
 import { useResource } from "@/hooks/use-resource";
 import { type Account, checkExpiry, identityState, localIdentity } from "@/lib/api";
 import { type Role, roles, type Station } from "@/lib/power";
-import { authorizedStations, validNode } from "@/lib/station-options";
+import { authorizedStations, type StationLocation, stationLocation, validNode } from "@/lib/station-options";
 
 import { useBeforeUnload } from "./discard-changes";
 import { Login } from "./login";
@@ -26,7 +26,7 @@ import { Empty, Pending } from "./state";
 import { useWorkspace } from "./workspace/workspace";
 
 const storageKey = "power-cloud.scope.v1";
-type Selection = { role: Role; stationId: string; month: string; taskId: string; recordDefectId?: string };
+type Selection = StationLocation & { role: Role; month: string };
 type GuardOptions = { month?: boolean; navigation?: boolean };
 type ChangeGuard = GuardOptions & { notice: string };
 const defaults: Selection = { role: "operator", stationId: "", month: "2026-11", taskId: "" };
@@ -194,9 +194,7 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
     () => (data === undefined ? undefined : authorizedStations(data, account?.stations)),
     [account, data],
   );
-  const station = stations?.find((site) => site.id === selection.stationId) ?? stations?.[0];
-
-  const taskId = selection.stationId === station?.id ? selection.taskId : "";
+  const { station, stationId: activeId, taskId, recordDefectId } = stationLocation(stations, selection);
 
   useEffect(() => {
     if (!account) {
@@ -206,15 +204,22 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
     setSelected({ ...defaults, role: account.role });
   }, [account]);
   useEffect(() => {
-    if (account || !selected || !station) return;
+    // 只有有效授权清单（包括空清单）能更新当前站。暂时读不到清单时保留重试前的选择。
+    if (!selected || !stations) return;
+    if (selected.stationId !== activeId || selected.taskId !== taskId || selected.recordDefectId !== recordDefectId) {
+      setSelected((previous) =>
+        previous === selected ? { ...selected, stationId: activeId, taskId, recordDefectId } : previous,
+      );
+    }
+    if (account) return;
     try {
       // 从站内记录进入缺陷页的定位仅在当前工作台有效。
       const { role, month } = selected;
-      sessionStorage.setItem(storageKey, JSON.stringify({ role, month, stationId: station.id, taskId }));
+      sessionStorage.setItem(storageKey, JSON.stringify({ role, month, stationId: activeId, taskId }));
     } catch {
       // Keep the current tab usable even if persistence is disabled.
     }
-  }, [account, selected, station, taskId]);
+  }, [account, selected, stations, activeId, taskId, recordDefectId]);
 
   function update(patch: Partial<Selection>) {
     const stationId = patch.stationId ?? station?.id ?? "";
@@ -235,7 +240,7 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
       ...selection,
       stationId,
       taskId: stationId === station?.id ? taskId : "",
-      recordDefectId: stationId === station?.id && role === selection.role ? selection.recordDefectId : undefined,
+      recordDefectId: stationId === activeId && role === selection.role ? recordDefectId : undefined,
       ...patch,
       role,
     });
@@ -248,7 +253,7 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
         username: account?.username,
         actorId: account?.actorId,
         taskId,
-        recordDefectId: selection.stationId === station?.id ? selection.recordDefectId : undefined,
+        recordDefectId,
         update,
         changeNotice,
         preventChange,
@@ -258,7 +263,7 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
         empty: stations?.length === 0,
         error: stations === null ? "授权站点清单不完整，请重新读取。" : error,
         reload,
-        stationId: station?.id ?? "",
+        stationId: activeId,
       }}
     >
       {children}

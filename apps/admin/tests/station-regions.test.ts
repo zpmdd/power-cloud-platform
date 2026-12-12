@@ -1,6 +1,6 @@
 import { groupStations } from "../src/app/dashboard/assets/station-regions";
 import type { Station } from "../src/lib/power";
-import { authorizedStations, regionLabels, stationOptions } from "../src/lib/station-options";
+import { authorizedStations, regionLabels, stationLocation, stationOptions } from "../src/lib/station-options";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -38,6 +38,22 @@ test("不完整的授权回执可重读，不能把无效站号混入授权或�
   assert.equal(groupStations(rows).kind, "conflict");
   assert.deepEqual(stationOptions(rows).sites, [a, b]);
   assert.equal(stationOptions(rows).selectable("A"), false);
+});
+
+test("授权范围缩减后固定当前站，补回和重排序不自动切站或带回原单据", () => {
+  const a = site("A", "P", "X");
+  const b = site("B", "P", "Y");
+  const original = { stationId: "B", taskId: "虚构工单", recordDefectId: "虚构缺陷" };
+  assert.deepEqual(stationLocation([a, b], original), { ...original, station: b });
+  const current = stationLocation([a], original);
+  assert.deepEqual(current, { station: a, stationId: "A", taskId: "", recordDefectId: undefined });
+  assert.deepEqual(stationLocation([b, a], current), current);
+  assert.equal(stationLocation([a, b], { ...current, stationId: "B" }).taskId, "");
+  const empty = stationLocation([], original);
+  assert.deepEqual(empty, { station: undefined, stationId: "", taskId: "", recordDefectId: undefined });
+  assert.deepEqual(stationLocation([a, b], empty), current);
+  for (const pending of [undefined, null]) assert.deepEqual(stationLocation(pending, original), empty);
+  assert.deepEqual(stationLocation([a, b], original), { ...original, station: b });
 });
 
 test("仅按已有授权站点成树，按站号去重，同名不同号分别展示", () => {

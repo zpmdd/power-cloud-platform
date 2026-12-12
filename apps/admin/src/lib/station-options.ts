@@ -1,5 +1,18 @@
 import type { RegionNode, Station } from "./power";
 
+export type StationLocation = { stationId: string; taskId: string; recordDefectId?: string };
+
+export function stationLocation(stations: Station[] | null | undefined, previous: StationLocation) {
+  const station = stations?.find((site) => site.id === previous.stationId) ?? stations?.[0];
+  const sameStation = station && station.id === previous.stationId;
+  return {
+    station,
+    stationId: station?.id ?? "",
+    taskId: sameStation ? previous.taskId : "",
+    recordDefectId: sameStation ? previous.recordDefectId : undefined,
+  };
+}
+
 // 授权响应须先有可核对的站号。保留重号供地区树核对，保留缺名站供用户识别和重试。
 export function authorizedStations(value: unknown, allowed?: string[]): Station[] | null {
   if (!Array.isArray(value)) return null;
