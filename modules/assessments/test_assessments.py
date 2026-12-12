@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import server
 from domain import Problem
-from modules import assessments
+from modules import activity, assessments
 
 
 class AssessmentTests(unittest.TestCase):
@@ -343,6 +343,7 @@ class AssessmentHttpTests(unittest.TestCase):
             with closing(sqlite3.connect(path)) as db, db:
                 db.row_factory = sqlite3.Row
                 assessments.initialize(db)
+                activity.initialize(db)
             with ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as http:
                 http.db_path = path
                 thread = Thread(target=http.serve_forever, args=(0.05,))
