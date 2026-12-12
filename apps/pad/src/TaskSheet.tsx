@@ -164,6 +164,7 @@ export function TaskSheet(props: SheetProps) {
                   草稿已选 {draft.photos?.length ?? 0} 张，另需重选 {draft.missingPhotos ?? 0} 张。请核对后再提交。
                 </p>
               ) : null}
+              {!!draft.missingPhotos && <p>本机未保存新图原文，无法自动核实。请在流转记录中查看对应轮次的照片。</p>}
               {draft.task.inspectionItems?.length ? (
                 <AnswerSummary items={draft.task.inspectionItems} answers={draft.answers} />
               ) : null}
@@ -278,7 +279,13 @@ export function TaskSheet(props: SheetProps) {
           </div>
           <button type="button" class="primary" disabled={!canSubmit} onClick={() => onSubmit(report)}>
             <Send size={19} />
-            {sending ? '提交中…' : returned ? '重新提交' : '提交审核'}
+            {sending
+              ? photos.some(photo => 'dataUrl' in photo)
+                ? '提交并核对新图…'
+                : '提交中…'
+              : returned
+                ? '重新提交'
+                : '提交审核'}
           </button>
         </footer>
       ) : (

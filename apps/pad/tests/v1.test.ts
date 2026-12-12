@@ -8,7 +8,7 @@ import { expect, it, vi } from 'vitest'
 import { openAccount } from '../src/account'
 import { filterTasks } from '../src/TaskList'
 import { AccessDenied, loadBoard, submitTask, type Task, taskClient } from '../src/tasks'
-import { jpeg, png } from './photo-samples'
+import { colorBlocks, jpeg, png } from './photo-samples'
 
 // 独立随机端口和一次性虚构数据，测试不连接开发库。
 const serve = `
@@ -629,32 +629,6 @@ it.each(['demo', 'local'])(
   15000,
 )
 
-// 同尺寸、同字节数、不同颜色的虚构 PNG。
-async function colorBlocks(width: number, height: number) {
-  const { crc32, deflateSync } = await import('node:zlib')
-  function uint(n: number) {
-    const bytes = Buffer.alloc(4)
-    bytes.writeUInt32BE(n)
-    return bytes
-  }
-  function chunk(type: string, data: Buffer) {
-    const part = Buffer.concat([Buffer.from(type), data])
-    return Buffer.concat([uint(data.length), part, uint(crc32(part))])
-  }
-  return [80, 120, 160].map(tone => {
-    const header = Buffer.concat([uint(width), uint(height), Buffer.from([8, 2, 0, 0, 0])])
-    const row = Buffer.concat([Buffer.of(0), Buffer.alloc(width * 3, tone)])
-    const rows = deflateSync(Buffer.concat(Array(height).fill(row)), { level: 0 })
-    const bytes = Buffer.concat([
-      Buffer.from('89504e470d0a1a0a', 'hex'),
-      chunk('IHDR', header),
-      chunk('IDAT', rows),
-      chunk('IEND', Buffer.alloc(0)),
-    ])
-    return { name: `虚构色块-${tone}.png`, dataUrl: `data:image/png;base64,${bytes.toString('base64')}` }
-  })
-}
-
 it.each(['demo', 'local'])(
   '实际服务 %s 同名等长图按字节核对，替换正文拒绝展示，退回重排后原轮仍可读取',
   async mode => {
@@ -696,6 +670,59 @@ it.each(['demo', 'local'])(
       for (const [index, photo] of [a, b, c].entries()) {
         expect(Buffer.from(await (await api.readPhoto(revised, photo)).arrayBuffer())).toEqual(bytes[index])
       }
+    })
+  },
+  15000,
+)
+
+it.each(['demo', 'local'])(
+  '实际服务 %s 仅互换同名等长新图编号时拒绝确认，按正确轮次重读不再提交',
+  async mode => {
+    await withStation(mode, async (api, call) => {
+      const task: Task = await (await call('operator', path, { planId: 'S1-P1' })).json()
+      const images = (await colorBlocks(4, 3)).map(photo => ({ ...photo, name: '虚构同名图.png' }))
+      const initial = await api.submitTask(task, '虚构初检', [], [images[0]])
+      const old = initial.photos?.[0]
+      if (!old) throw new Error('缺少初检图')
+      const actions = `${path}/${task.id}/actions`
+      const back = await call('reviewer', actions, { action: 'return', version: 2, note: '虚构补正' })
+      const before: Task = await back.json()
+      const chosen = [images[1], { id: old.id }, images[2]]
+      const http = globalThis.fetch
+      const reads: string[] = []
+      let writes = 0
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        if (url.includes('/evidence/')) reads.push(new URL(url).pathname)
+        const response = await http(url, init)
+        if (init.method !== 'POST') return response
+        writes++
+        const result: Task = await response.json()
+        // 只改测试收到的两处新编号。服务器原有照片、顺序和摘要均不动。
+        const refs = result.photos ?? []
+        const swapped = [{ ...refs[0], id: refs[2].id }, refs[1], { ...refs[2], id: refs[0].id }]
+        result.photos = swapped
+        result.history[before.version].photos = swapped
+        return Response.json(result)
+      })
+      try {
+        await expect(api.submitTask(before, '虚构重提', [], chosen)).rejects.toThrow('新照片未核实')
+        const [saved] = (await api.loadBoard()).tasks
+        expect(saved.version).toBe(4)
+        expect(saved.photos?.[1]).toEqual(old)
+        const route = `/api/stations/S1/evidence/${task.id}/`
+        const paths = [route + saved.photos?.[0].id, route + saved.photos?.[2].id]
+        expect(reads).toEqual([...paths].reverse())
+        await api.verifyNewPhotos(before.version, chosen, saved)
+        expect(reads.slice(2)).toEqual(paths)
+        expect(writes).toBe(1)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+      const archived = await call('reviewer', actions, { action: 'archive', version: 4 })
+      expect(archived.status).toBe(200)
+      const [closed] = (await api.loadBoard()).tasks
+      await api.verifyNewPhotos(before.version, chosen, closed)
+      expect(closed.version).toBe(5)
     })
   },
   15000,

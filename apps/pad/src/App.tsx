@@ -1,5 +1,5 @@
 import { AlertTriangle, LogOut, MapPin, RefreshCw, UserRound, Wifi, WifiOff } from 'lucide-preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { PadAccount } from './account'
 import { confirmed, type Draft, readDrafts, removeDraft, syncDemoNotice, writeDraft } from './drafts'
 import { IncompleteNotice } from './IncompleteNotice'
@@ -13,21 +13,25 @@ import {
   editable,
   InvalidTaskList,
   loadBoard,
+  PhotoCheckFailed,
   prioritize,
   readPhoto,
   submitTask,
   type Task,
   VersionConflict,
+  verifyNewPhotos,
 } from './tasks'
 
 function message(error: unknown, writing: boolean) {
   if (error instanceof TypeError || error instanceof DOMException || error instanceof SyntaxError) {
-    return writing ? '提交结果尚未确认。请刷新核对，必要时手动重提。' : '无法连接巡检服务，请检查网络后重试。'
+    return writing
+      ? '提交结果尚未确认。服务可能已保存，请先刷新核对，勿重复提交。'
+      : '无法连接巡检服务，请检查网络后重试。'
   }
   return error instanceof Error ? error.message : '操作失败，请稍后重试。'
 }
 
-const demo = { loadBoard, submitTask, readPhoto }
+const demo = { loadBoard, submitTask, readPhoto, verifyNewPhotos }
 
 type Session = { account: PadAccount; signal: AbortSignal; logout: () => void }
 
@@ -44,8 +48,8 @@ export function App({ session }: { session?: Session }) {
   const [issue, setIssue] = useState('')
   const [denied, setDenied] = useState(false)
   const [conflict, setConflict] = useState('')
-  const [busy, setBusy] = useState<'load' | 'submit' | null>(null)
-  const locked = useRef(false)
+  const [busy, setBusy] = useState<'load' | 'check' | 'submit' | null>(null)
+  const pending = useRef<AbortController>()
   const [selection, select] = useState('')
   const [unavailable, setUnavailable] = useState('')
   const [tab, setTab] = useState<Tab>('全部')
@@ -61,7 +65,7 @@ export function App({ session }: { session?: Session }) {
   const view = useRef({ id: current?.id, tab, query, day })
   view.current = { id: current?.id, tab, query, day }
   const next = day ? filterTasks(tasks, '待处理', '', day)[0] : tasks.find(editable)
-  const loading = busy === 'load'
+  const loading = busy === 'load' || busy === 'check'
   const sending = busy === 'submit'
   const problem = offline
     ? session && !board
@@ -71,6 +75,26 @@ export function App({ session }: { session?: Session }) {
   const incomplete = denied || problem ? 0 : (board?.incompleteCount ?? 0)
   const ready = !!board && !problem && !busy
 
+  function begin(action: 'load' | 'submit') {
+    const controller = new AbortController()
+    pending.current = controller
+    setBusy(action)
+    return session ? AbortSignal.any([controller.signal, session.signal]) : controller.signal
+  }
+
+  const stop = useCallback(() => {
+    pending.current?.abort()
+    pending.current = undefined
+    setBusy(null)
+  }, [])
+
+  function finish(signal: AbortSignal) {
+    // 已中止的请求迟到时，新一轮刷新可能已经开始。
+    if (signal.aborted) return
+    pending.current = undefined
+    setBusy(null)
+  }
+
   const readWithAccess = useCallback<typeof readPhoto>(
     async (task, photo, signal) => {
       try {
@@ -78,6 +102,7 @@ export function App({ session }: { session?: Session }) {
       } catch (error) {
         // 一张图被拒绝后同步撤下其余预览，已离开的任务不影响新页面。
         if (!signal?.aborted && error instanceof AccessDenied) {
+          stop()
           setDenied(true)
           setBoard(undefined)
           setIssue(error.message)
@@ -85,7 +110,7 @@ export function App({ session }: { session?: Session }) {
         throw error
       }
     },
-    [client],
+    [client, stop],
   )
 
   function updateDraft(task: Task, report: Report) {
@@ -93,25 +118,38 @@ export function App({ session }: { session?: Session }) {
     select(task.id)
     const draft = writeDraft(task, report, scope)
     setLocal(prev => ({ ...prev, drafts: new Map(prev.drafts).set(task.id, draft) }))
+    return draft
   }
 
-  function discard(id: string) {
+  function discard(id: string, expected?: Draft) {
     if (session?.signal.aborted) return
-    const removed = removeDraft(id, scope)
+    const removed = removeDraft(id, scope, expected)
     setLocal(prev => {
       const remaining = new Map(prev.drafts)
       remaining.delete(id)
-      return { drafts: remaining, warning: removed ? prev.warning : '本机草稿未能清除，请检查浏览器存储权限。' }
+      return {
+        drafts: remaining,
+        warning: removed ? prev.warning : '本机草稿未能清除，请检查其他页面的编辑和存储权限。',
+      }
     })
   }
 
   async function refresh() {
-    if (locked.current || !navigator.onLine) return
-    locked.current = true
-    setBusy('load')
+    if (pending.current || !navigator.onLine) return
+    const signal = begin('load')
     try {
-      const latest = await client.loadBoard()
-      if (session?.signal.aborted) return
+      const latest = await client.loadBoard(signal)
+      signal.throwIfAborted()
+      // 只有当前页还持有新图字节。先核对原提交，读图期间仍可改稿，不能用旧结果删除新输入。
+      const verified = new Set<Draft>()
+      for (const task of latest.tasks) {
+        const draft = latestDrafts.current.get(task.id)
+        if (!draft?.photos?.some(photo => 'dataUrl' in photo) || !confirmed(task, draft)) continue
+        setBusy('check')
+        await client.verifyNewPhotos(draft.task.version, draft.photos, task, signal)
+        signal.throwIfAborted()
+        verified.add(draft)
+      }
       // 筛选可能隐藏上次点选的任务，以响应到达时实际显示的完整编号为准。
       const shown = view.current
       if (shown.id) {
@@ -140,14 +178,16 @@ export function App({ session }: { session?: Session }) {
       for (const task of latest.tasks) {
         const draft = local.get(task.id)
         if (!draft) continue
-        if (confirmed(task, draft)) discard(task.id)
+        if (confirmed(task, draft) && (!draft.photos?.some(photo => 'dataUrl' in photo) || verified.has(draft)))
+          discard(task.id, draft)
         else if (!session) {
           const updated = syncDemoNotice(task, draft)
           if (updated !== draft) setLocal(prev => ({ ...prev, drafts: new Map(prev.drafts).set(task.id, updated) }))
         }
       }
     } catch (error) {
-      if (session?.signal.aborted) return
+      if (signal.aborted) return
+      if (error instanceof PhotoCheckFailed) setConflict(error.taskId)
       // 换站或引用冲突时撤下旧图，草稿留待本次列表重新核实。
       if (error instanceof AccessDenied || error instanceof InvalidTaskList) {
         setDenied(true)
@@ -155,30 +195,40 @@ export function App({ session }: { session?: Session }) {
       }
       setIssue(message(error, false))
     } finally {
-      locked.current = false
-      setBusy(null)
+      finish(signal)
     }
   }
 
-  useEffect(() => {
-    const disconnect = () => setOffline(true)
+  useLayoutEffect(() => {
+    const disconnect = () => {
+      stop()
+      setOffline(true)
+    }
+    const leave = () => {
+      if (!pending.current) return
+      stop()
+      setIssue('核对已中断，服务可能已保存，请刷新核对。')
+    }
     const reconnect = () => {
       setOffline(false)
-      setIssue('网络已恢复，请刷新核对任务后手动提交。')
+      setIssue('网络已恢复，请手动重试核对任务。如刚提交，服务可能已保存。')
     }
     window.addEventListener('offline', disconnect)
     window.addEventListener('online', reconnect)
+    window.addEventListener('pagehide', leave)
     void refresh()
     return () => {
+      pending.current?.abort()
       window.removeEventListener('offline', disconnect)
       window.removeEventListener('online', reconnect)
+      window.removeEventListener('pagehide', leave)
     }
   }, [])
 
   async function submit(report: Report) {
     if (
       !ready ||
-      locked.current ||
+      pending.current ||
       !navigator.onLine ||
       !current ||
       !board ||
@@ -186,24 +236,22 @@ export function App({ session }: { session?: Session }) {
       report.missingPhotos
     )
       return
-    locked.current = true
-    setBusy('submit')
-    if (!drafts.has(current.id)) updateDraft(current, report)
+    const signal = begin('submit')
+    const draft = drafts.get(current.id) ?? updateDraft(current, report)
     try {
-      const updated = await client.submitTask(current, report.note, report.answers, report.photos)
-      if (session?.signal.aborted) return
+      const updated = await client.submitTask(current, report.note, report.answers, report.photos, signal)
+      if (signal.aborted) return
       setBoard({ ...board, tasks: tasks.map(task => (task.id === updated.id ? updated : task)) })
       select(updated.id)
       setTab('全部')
-      discard(updated.id)
+      discard(updated.id, draft)
     } catch (error) {
-      if (session?.signal.aborted) return
+      if (signal.aborted) return
       if (error instanceof VersionConflict) setConflict(current.id)
       if (error instanceof AccessDenied) setDenied(true)
       setIssue(message(error, true))
     } finally {
-      locked.current = false
-      setBusy(null)
+      finish(signal)
     }
   }
 
@@ -234,7 +282,17 @@ export function App({ session }: { session?: Session }) {
         </span>
         <span class={`connection${problem ? ' interrupted' : ''}`} role="status">
           {problem ? <WifiOff size={19} /> : <Wifi size={19} />}
-          {offline ? '已离线' : loading ? '连接中' : issue ? '待刷新' : board ? '已连接' : '连接中'}
+          {offline
+            ? '已离线'
+            : busy === 'check'
+              ? '核对新图中'
+              : loading
+                ? '连接中'
+                : issue
+                  ? '待刷新'
+                  : board
+                    ? '已连接'
+                    : '连接中'}
         </span>
         {session ? (
           <>

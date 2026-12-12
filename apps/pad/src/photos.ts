@@ -102,14 +102,19 @@ export function photosMatch(sent: PhotoInput[], received: PhotoRef[] = []) {
   )
 }
 
-// 提交回执和重读后的草稿确认共用同一轮。新图不得占用旧编号，沿用图必须连同原资料一起匹配。
+// 退回或归档不改变提交轮次。若之后又提交过，顶层照片已不能用于核对这一轮。
+export function receiptPhotos(version: number, after: Task) {
+  const event = after.history[version]
+  if (event?.action !== 'submit') return
+  const latest = !after.history.slice(version + 1).some(entry => entry.action === 'submit')
+  if (latest && after.photos && event.photos && !sameGroup(after.photos, event.photos)) return
+  return event.photos ?? (latest ? after.photos : undefined) ?? []
+}
+
+// 新图不得占用旧编号，沿用图必须连同原资料一起匹配。
 export function photoReceiptMatches(before: Task, sent: PhotoInput[], after: Task) {
-  const event = after.history[before.version]
-  if (event?.action !== 'submit') return false
-  const latest = !after.history.slice(before.version + 1).some(entry => entry.action === 'submit')
-  if (latest && after.photos && event.photos && !sameGroup(after.photos, event.photos)) return false
-  const refs = event.photos ?? (latest ? after.photos : undefined) ?? []
-  if (!photosMatch(sent, refs)) return false
+  const refs = receiptPhotos(before.version, after)
+  if (!refs || !photosMatch(sent, refs)) return false
   const prior = new Set(before.photos?.map(photo => photo.id))
   for (const [index, entry] of before.history.entries()) {
     const saved = after.history[index]?.photos

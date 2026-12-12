@@ -13,6 +13,7 @@ import {
   type PhotoRef,
   photoPayload,
   photoReceiptMatches,
+  receiptPhotos,
   samePhoto,
   validPhotoRefs,
 } from './photos'
@@ -248,6 +249,11 @@ export function dispatchDate(task: Task) {
 const tasksPath = `/${STATION}/tasks`
 
 export class VersionConflict extends Error {}
+export class PhotoCheckFailed extends VersionConflict {
+  constructor(readonly taskId: string) {
+    super(`任务 #${taskId} 的新照片未核实。服务可能已保存，请手动重试核对，勿重复提交。`)
+  }
+}
 export class AccessDenied extends Error {}
 export class InvalidTaskList extends Error {}
 
@@ -257,14 +263,22 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
   const identity: Record<string, string> =
     token === undefined ? { 'X-Demo-Role': ROLE } : { Authorization: `Bearer ${token}` }
 
-  async function request(path: string, body?: string) {
+  function deadline(signal?: AbortSignal) {
+    const limit = AbortSignal.timeout(10000)
+    return signal ? AbortSignal.any([signal, limit]) : limit
+  }
+
+  async function request(path: string, body?: string, signal?: AbortSignal) {
+    const active = deadline(signal)
+    active.throwIfAborted()
     const response = await send(`${base}/stations${path}`, {
       method: body ? 'POST' : 'GET',
       headers: { ...identity, ...(body && { 'Content-Type': 'application/json' }) },
       body,
-      signal: AbortSignal.timeout(10000),
+      signal: active,
       cache: 'no-store',
     })
+    active.throwIfAborted()
     if (response.status === 409) {
       const details = await response.json().catch(() => null)
       if (typeof details?.error === 'string' && details.error.includes('流转资料不完整')) {
@@ -279,15 +293,16 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     if (response.status === 403) throw new AccessDenied('当前身份无本站巡检权限。')
     if (response.status === 413) throw new Error('填报内容过大，请联系派单人拆分方案。')
     const data = await response.json()
+    active.throwIfAborted()
     if (!response.ok) throw new Error(data?.error || '服务暂不可用，请稍后重试。')
     return data
   }
 
-  async function loadBoard(): Promise<Board> {
-    const stations: { id: string; name: string }[] = await request('')
+  async function loadBoard(signal?: AbortSignal): Promise<Board> {
+    const stations: { id: string; name: string }[] = await request('', undefined, signal)
     const station = stations.find(item => item.id === STATION)
     if (!station) throw new AccessDenied('当前身份无本站巡检权限。')
-    const records = await request(tasksPath)
+    const records = await request(tasksPath, undefined, signal)
     const invalid = '任务列表格式异常，请刷新。'
     if (!Array.isArray(records)) throw new InvalidTaskList(invalid)
     const tasks: Task[] = []
@@ -312,8 +327,7 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     if (!task.photos?.some(matches) && !task.history.some(event => event.photos?.some(matches))) {
       throw new Error('该照片不属于本任务。')
     }
-    const deadline = AbortSignal.timeout(10000)
-    const active = signal ? AbortSignal.any([signal, deadline]) : deadline
+    const active = deadline(signal)
     active.throwIfAborted()
     const response = await send(
       `${base}/stations/${STATION}/evidence/${encodeURIComponent(task.id)}/${encodeURIComponent(photo.id)}`,
@@ -340,11 +354,43 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     return blob
   }
 
+  // 引用先由 photoReceiptMatches 核对。按提交顺序只读新图，不使用预览缓存或后续轮次的照片。
+  async function verifyNewPhotos(version: number, sent: PhotoInput[], task: Task, signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    if (!sent.some(photo => 'dataUrl' in photo)) return
+    const refs = receiptPhotos(version, task)
+    const group = new AbortController()
+    const active = signal ? AbortSignal.any([signal, group.signal]) : group.signal
+    try {
+      await Promise.all(
+        sent.map(async (photo, index) => {
+          if ('id' in photo) return
+          const ref = refs?.[index]
+          if (!ref) throw new PhotoCheckFailed(task.id)
+          const original = atob(photo.dataUrl.slice(photo.dataUrl.indexOf(',') + 1))
+          const file = await readPhoto(task, ref, active)
+          const bytes = new Uint8Array(await file.arrayBuffer())
+          active.throwIfAborted()
+          if (bytes.length !== original.length || bytes.some((value, i) => value !== original.charCodeAt(i))) {
+            throw new PhotoCheckFailed(task.id)
+          }
+        }),
+      )
+      active.throwIfAborted()
+    } catch (error) {
+      group.abort()
+      signal?.throwIfAborted()
+      if (error instanceof AccessDenied) throw error
+      throw new PhotoCheckFailed(task.id)
+    }
+  }
+
   async function submitTask(
     task: Task,
     note: string,
     answers: Answer[] = [],
     photos: PhotoInput[] = [],
+    signal?: AbortSignal,
   ): Promise<Task> {
     if (task.stationId !== STATION) throw new AccessDenied('无法提交其他站点的任务。')
     if (!isTask(task)) throw new Error('任务资料不完整，无法提交，请刷新核对。')
@@ -364,7 +410,7 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     if (new TextEncoder().encode(body).length > 4 * 1024 * 1024) {
       throw new Error('填报内容过大，请联系派单人拆分方案。')
     }
-    const result = await request(`${tasksPath}/${encodeURIComponent(task.id)}/actions`, body)
+    const result = await request(`${tasksPath}/${encodeURIComponent(task.id)}/actions`, body, signal)
     if (
       !isTask(result) ||
       result.id !== task.id ||
@@ -374,15 +420,17 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
       result.status !== 'submitted' ||
       result.version !== task.version + 1 ||
       result.result !== text ||
+      result.history[task.version]?.note !== text ||
       !sameAnswers(items, entries, result.answers) ||
       !sameAnswers(items, entries, result.history[task.version]?.answers) ||
-      !photoReceiptMatches(task, photos, result)
+      !photoReceiptMatches(task, attachments, result)
     ) {
-      throw new Error('未能确认提交结果。服务可能已保存，请先刷新核对。')
+      throw new VersionConflict('未能确认提交结果。服务可能已保存，请先刷新核对。')
     }
+    await verifyNewPhotos(task.version, attachments, result, signal)
     return result
   }
-  return { loadBoard, submitTask, readPhoto }
+  return { loadBoard, submitTask, readPhoto, verifyNewPhotos }
 }
 
-export const { loadBoard, submitTask, readPhoto } = taskClient('http://127.0.0.1:8100/api')
+export const { loadBoard, submitTask, readPhoto, verifyNewPhotos } = taskClient('http://127.0.0.1:8100/api')

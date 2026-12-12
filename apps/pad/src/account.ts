@@ -20,10 +20,7 @@ const denied = '现场巡检仅限获得本站授权的运行员。'
 
 function accountBase() {
   const raw = import.meta.env.VITE_API_BASE
-  if (
-    typeof raw === 'string' &&
-    /^http:\/\/(?:127\.0\.0\.1|localhost)(?::[1-9]\d{0,4})?\/api\/?$/.test(raw)
-  ) {
+  if (typeof raw === 'string' && /^http:\/\/(?:127\.0\.0\.1|localhost)(?::[1-9]\d{0,4})?\/api\/?$/.test(raw)) {
     if (URL.canParse(raw)) return `${new URL(raw).origin}/api`
   }
   throw new Error('请配置本机账号服务地址后重新启动。')
@@ -145,9 +142,9 @@ export async function openAccount(
     }
     return result
   })
-  const loadBoard = async () => {
+  const loadBoard = async (signal?: AbortSignal) => {
     try {
-      return await client.loadBoard()
+      return await client.loadBoard(signal)
     } catch (error) {
       if (error instanceof AccessDenied) end(error.message)
       throw error

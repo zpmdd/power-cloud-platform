@@ -7,8 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
 import { readDrafts } from '../src/drafts'
 import type { Answer } from '../src/inspection'
+import * as samplePhotos from '../src/sample-photos'
 import type { Task } from '../src/tasks'
-import { jpeg, png } from './photo-samples'
+import { colorBlocks, jpeg, png } from './photo-samples'
 import { answers, items } from './samples'
 
 // 所有输入、任务与时间均为虚构样例。
@@ -1366,6 +1367,177 @@ function photoResponse(valid = true) {
     headers: { 'Content-Type': 'image/png', 'Content-Digest': valid ? `sha-256=:${digest}:` : 'sha-256=:bad:' },
   })
 }
+
+const uploaded = { ...originalPhoto, name: png.name }
+const checkedPaths = () => request.mock.calls.filter(([url]) => url.includes('/evidence/'))
+
+async function prepareUpload() {
+  vi.spyOn(samplePhotos, 'makeSample').mockReturnValue(png)
+  await mount()
+  await type('虚构附图')
+  await click('光伏阵列')
+}
+
+it('新图字节不符或重读失败保留原稿和选图，归档后按首次提交核实再清稿', async () => {
+  const saved = withPhotos(assigned(), [uploaded])
+  await prepareUpload()
+  const wrong = () => new Response(Buffer.alloc(imageBytes.length), { headers: { 'Content-Type': uploaded.mime } })
+  request.mockResolvedValueOnce(json(saved)).mockResolvedValueOnce(wrong())
+  await click('提交审核')
+  await contains('新照片未核实')
+  expect(editor()?.readOnly).toBe(true)
+  expect(button('提交审核').disabled).toBe(true)
+  expect(field('.photo-picker img').getAttribute('src')).toBe(png.dataUrl)
+  expect(readDrafts().drafts.get(saved.id)?.missingPhotos).toBe(1)
+  tasks = [transition(saved, 'archive', '虚构归档')]
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  let status = 503
+  request.mockImplementation(async (url, init) => {
+    if (!url.includes('/evidence/')) return fallback(url, init)
+    return status === 503 ? json({}, 503) : status === 200 ? photoResponse() : wrong()
+  })
+  for (status of [503, 409]) {
+    await click('手动重试')
+    await vi.waitFor(() => expect(button('手动重试').disabled).toBe(false))
+    expect(text()).toContain('新照片未核实')
+    expect(editor()?.readOnly).toBe(true)
+    expect(readDrafts().drafts.get(saved.id)?.note).toBe('虚构附图')
+  }
+  expect(checkedPaths()).toHaveLength(3)
+  status = 200
+  await click('手动重试')
+  await contains('审核通过，已归档')
+  expect(readDrafts().drafts.size).toBe(0)
+  expect(posts()).toHaveLength(1)
+})
+
+it('丢失回执后两处引用一起互换新图号，重读必须核对每个编号对应的原图', async () => {
+  const [a, b] = (await colorBlocks(4, 3)).map(photo => ({ ...photo, name: '虚构同名图.png' }))
+  vi.spyOn(samplePhotos, 'makeSample').mockReturnValueOnce(a).mockReturnValueOnce(b)
+  await mount()
+  await type('虚构附图')
+  await click('光伏阵列')
+  await click('箱变外观')
+  request.mockRejectedValueOnce(new TypeError('offline'))
+  await click('提交审核')
+  await contains('提交结果尚未确认')
+  const [left, right] = [a, b].map(photo => Buffer.from(photo.dataUrl.split(',')[1], 'base64'))
+  expect(left).not.toEqual(right)
+  const refs = ['left', 'right'].map(id => ({ ...originalPhoto, id, name: a.name, size: left.length }))
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  request.mockImplementation(async (url, init) => {
+    if (!url.includes('/evidence/')) return fallback(url, init)
+    return new Response(url.endsWith('/left') ? left : right, { headers: { 'Content-Type': 'image/png' } })
+  })
+  tasks = [withPhotos(assigned(), [...refs].reverse())]
+  await click('手动重试')
+  await contains('新照片未核实')
+  expect(checkedPaths().map(([url]) => url.split('/').at(-1))).toEqual(['right', 'left'])
+  expect(readDrafts().drafts.get('demo01')?.missingPhotos).toBe(2)
+  tasks = [withPhotos(assigned(), refs)]
+  await click('手动重试')
+  await contains('已提交，等待审核')
+  expect(readDrafts().drafts.size).toBe(0)
+  expect(posts()).toHaveLength(1)
+})
+
+it('回执丢失再经历多轮退回，只校验原版本紧随的照片，不能以末轮同名图确认', async () => {
+  const sent = withPhotos(assigned(), [uploaded])
+  const next = withPhotos(transition(sent, 'return', '虚构退回'), [{ ...uploaded, id: 'later' }])
+  await prepareUpload()
+  request.mockRejectedValueOnce(new TypeError('offline'))
+  await click('提交审核')
+  await contains('提交结果尚未确认')
+  tasks = [transition(next, 'return', '虚构再次退回')]
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  let mismatch = true
+  request.mockImplementation(async (url, init) => {
+    if (!url.includes('/evidence/')) return fallback(url, init)
+    if (url.endsWith('/first') && mismatch)
+      return new Response(Buffer.alloc(imageBytes.length), { headers: { 'Content-Type': uploaded.mime } })
+    return photoResponse()
+  })
+  await click('手动重试')
+  await contains('新照片未核实')
+  expect(checkedPaths().map(([url]) => url)).toEqual([`${api}/S1/evidence/demo01/first`])
+  expect(readDrafts().drafts.size).toBe(1)
+  mismatch = false
+  await click('手动重试')
+  await contains('虚构再次退回')
+  expect(checkedPaths()[1][0]).toBe(`${api}/S1/evidence/demo01/first`)
+  expect(readDrafts().drafts.size).toBe(0)
+  expect(posts()).toHaveLength(1)
+})
+
+it('恢复读图期间继续编辑时不清新稿，重新加载后没有原字节的旧稿须人工核对', async () => {
+  await prepareUpload()
+  request.mockRejectedValueOnce(new TypeError('offline'))
+  await click('提交审核')
+  await contains('提交结果尚未确认')
+  tasks = [withPhotos(assigned(), [uploaded])]
+  let done!: (response: Response) => void
+  const pending = new Promise<Response>(resolve => {
+    done = resolve
+  })
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  request.mockImplementation(async (url, init) => (url.includes('/evidence/') ? pending : fallback(url, init)))
+  await click('手动重试')
+  await contains('核对新图中')
+  await type('虚构补充')
+  await type('虚构附图')
+  await act(async () => {
+    done(photoResponse())
+    await pending
+  })
+  await contains('旧版草稿')
+  expect(readDrafts().drafts.size).toBe(1)
+  await unmount()
+  await mount()
+  expect(text()).toContain('旧版草稿')
+  expect(text()).toContain('另需重选 1 张')
+  expect(readDrafts().drafts.size).toBe(1)
+  expect(posts()).toHaveLength(1)
+})
+
+it.each(['断线', '卸载', '其他页面改稿'])('%s 后迟到的直接核对结果不能清除新图草稿', async reason => {
+  const sent = withPhotos(assigned(), [uploaded])
+  await prepareUpload()
+  let done!: (response: Response) => void
+  const pending = new Promise<Response>(resolve => {
+    done = resolve
+  })
+  request.mockResolvedValueOnce(json(sent)).mockReturnValueOnce(pending)
+  await click('提交审核')
+  await vi.waitFor(() => expect(checkedPaths()).toHaveLength(1))
+  const signal = checkedPaths()[0][1].signal
+  if (reason === '其他页面改稿') {
+    const key = localStorage.key(0)
+    if (!key) throw new Error('未找到本机草稿')
+    const newer = { ...readDrafts().drafts.get(sent.id), savedAt: '2030-01-01T00:00:00Z', note: '虚构补记' }
+    localStorage.setItem(key, JSON.stringify(newer))
+  } else if (reason === '卸载') await unmount()
+  else
+    await act(() => {
+      window.dispatchEvent(new Event('offline'))
+    })
+  expect(signal?.aborted).toBe(reason !== '其他页面改稿')
+  await act(async () => {
+    done(photoResponse())
+    await pending
+  })
+  if (reason === '其他页面改稿') {
+    await contains('已提交，等待审核')
+    expect(readDrafts().drafts.get(sent.id)?.note).toBe('虚构补记')
+  } else {
+    expect(readDrafts().drafts.size).toBe(1)
+    expect(text()).not.toContain('已提交，等待审核')
+  }
+  expect(posts()).toHaveLength(1)
+})
 
 it('坏摘要不创建预览，重读可恢复，错站时撤下已打开的旧图并保留原稿', async () => {
   const task = transition(withPhotos(assigned(), [originalPhoto]), 'return', '虚构退回')

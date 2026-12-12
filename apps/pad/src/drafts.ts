@@ -81,6 +81,7 @@ export function compatibleDraft(task: Task, draft: Draft) {
   )
 }
 
+// 仅匹配流转、文字和引用。含新图时，清稿前还须按本轮照片编号核对实际字节。
 export function confirmed(task: Task, draft: Draft) {
   const event = task.history[draft.task.version]
   return (
@@ -199,9 +200,15 @@ function saveDraft(draft: Draft, scope?: string): Draft {
   }
 }
 
-export function removeDraft(id: string, scope?: string): boolean {
+export function removeDraft(id: string, scope?: string, expected?: Draft): boolean {
   try {
-    storage(scope).removeItem(draftPrefix(scope) + id)
+    const store = storage(scope)
+    const key = draftPrefix(scope) + id
+    if (expected) {
+      const raw = store.getItem(key)
+      if (raw && JSON.parse(raw)?.savedAt !== expected.savedAt) return false
+    }
+    store.removeItem(key)
     return true
   } catch {
     return false

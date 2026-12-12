@@ -389,6 +389,66 @@ it.each([401, 403])('刷新时收到 %i，撤下草稿、任务与站点并重�
   expect(editor().value).toBe('失效时原稿')
 })
 
+it.each(['直提', '恢复'])('账号%s核对新图时退出，迟到的读图结果不能清除原稿或影响下一位', async stage => {
+  vi.spyOn(samplePhotos, 'makeSample').mockReturnValue(png)
+  const data = Buffer.from(png.dataUrl.split(',')[1], 'base64')
+  const photos = [{ id: 'sample', name: png.name, mime: 'image/png' as const, size: data.length }]
+  const note = '虚构摘要甲'
+  const submitted: Task = {
+    ...original,
+    status: 'submitted',
+    version: 2,
+    result: note,
+    photos,
+    history: [...original.history, { ...original.history[0], action: 'submit', note, photos }],
+  }
+  await mount()
+  await enter()
+  await write(editor(), note)
+  await click('光伏阵列')
+  const reading = pending()
+  const fallback = send.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  const photoPath = `${base}/stations/S1/evidence/${original.id}/sample`
+  send.mockImplementation(async (url, init) => {
+    if (url === photoPath) return reading.result
+    if (url.endsWith('/actions')) {
+      if (stage === '恢复') throw new TypeError('offline')
+      return reply(submitted)
+    }
+    return fallback(url, init)
+  })
+  await click('提交审核')
+  if (stage === '恢复') {
+    await wait('提交结果尚未确认')
+    tasks = [submitted]
+    await click('手动重试')
+  }
+  const reads = () => send.mock.calls.filter(([url]) => url === photoPath)
+  await vi.waitFor(() => expect(reads()).toHaveLength(1))
+  const init = reads()[0][1]
+  expect(new Headers(init.headers).get('Authorization') === `Bearer ${first.token}`).toBe(true)
+  expect(init.cache).toBe('no-store')
+  await click('退出登录')
+  expect(init.signal?.aborted).toBe(true)
+  tasks = [original]
+  await enter(second)
+  expect(editor().value).toBe('')
+  await write(editor(), '虚构摘要乙')
+  await act(async () => {
+    reading.finish(new Response(data, { headers: { 'Content-Type': 'image/png' } }))
+    await reading.result
+  })
+  expect(editor().value).toBe('虚构摘要乙')
+  expect(sessionStorage.length).toBe(2)
+  expect(JSON.stringify(sessionStorage)).not.toContain('data:image')
+  await click('退出登录')
+  await enter()
+  expect(editor().value).toBe(note)
+  expect(text()).toContain('1 张照片需要重新选择')
+  expect(send.mock.calls.filter(([url]) => url.endsWith('/actions'))).toHaveLength(1)
+})
+
 it('读图撤权时释放已打开的预览，慢响应不能在下一次登录后覆盖同编号照片', async () => {
   const image = Buffer.from(png.dataUrl.split(',')[1], 'base64')
   const ref = { id: 'first', name: png.name, mime: 'image/png' as const, size: image.byteLength }

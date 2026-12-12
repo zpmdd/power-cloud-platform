@@ -43,6 +43,16 @@ const base = 'http://127.0.0.1/api'
 const bytes = Buffer.from(png.dataUrl.split(',')[1], 'base64')
 const digest = `sha-256=:${createHash('sha256').update(bytes).digest('base64')}:`
 
+function submitClient(result: Task) {
+  const paths: string[] = []
+  const api = taskClient(base, undefined, async (url, init) => {
+    if (init.method === 'POST') return Response.json(result)
+    paths.push(new URL(url).pathname)
+    return new Response(bytes, { headers: { 'Content-Type': 'image/png' } })
+  })
+  return { api, paths }
+}
+
 it('旧图可省略摘要，有摘要按本次字节严格核对，同长度替换、坏摘要和引用冲突均不读图', async () => {
   const send = vi.fn<() => Promise<Response>>()
   const api = taskClient(base, undefined, send)
@@ -69,8 +79,9 @@ it('允许原图连续沿用，明确移除后不能重新出现，旧版仅有�
   const refs = [other, previous, fresh]
   const chosen = [{ id: other.id }, { id: previous.id }, png]
   for (const result of [receipt(refs, refs), receipt(refs), receipt(undefined, refs)]) {
-    const api = taskClient(base, undefined, async () => Response.json(result))
+    const { api, paths } = submitClient(result)
     expect(await api.submitTask(returned, event.note, [], chosen)).toEqual(result)
+    expect(paths).toEqual(['/api/stations/S1/evidence/sample-task/fresh'])
   }
   expect(isTask(receipt())).toBe(true)
   expect(isTask(receipt([], [previous]))).toBe(false)
@@ -95,8 +106,9 @@ it('重提回执逐位检查新旧编号、元数据和历史，错误回执与�
     [{ ...other, name: '虚构变更.png' }, fresh],
   ]) {
     const result = receipt(wrong, wrong)
-    const api = taskClient(base, undefined, async () => Response.json(result))
+    const { api, paths } = submitClient(result)
     await expect(api.submitTask(returned, event.note, [], photos)).rejects.toThrow('服务可能已保存')
+    expect(paths).toEqual([])
     if (isTask(result)) expect(confirmed(result, draft)).toBe(false)
   }
 })
@@ -113,12 +125,50 @@ it('旧单仅顶层留图，移除后同名同大小新图不得复用旧编号'
       ...receipt([ref], [ref]),
       history: [...old.history, { ...event, action: 'submit' as const, photos: [ref] }],
     }
-    const api = taskClient(base, undefined, async () => Response.json(result))
+    const { api, paths } = submitClient(result)
     const response = api.submitTask(old, event.note, [], [png])
     if (ref === previous) await expect(response).rejects.toThrow('服务可能已保存')
     else expect(await response).toEqual(result)
+    expect(paths).toEqual(ref === previous ? [] : ['/api/stations/S1/evidence/sample-task/fresh'])
     expect(confirmed(result, draft)).toBe(ref === fresh)
   }
+})
+
+it('纯文字、只保留旧图均不附加读图，旧图留在提交历史中', async () => {
+  for (const refs of [[], [other, previous]]) {
+    const { api, paths } = submitClient(receipt(refs, refs))
+    const sent = await api.submitTask(
+      returned,
+      event.note,
+      [],
+      refs.map(({ id }) => ({ id })),
+    )
+    expect(paths).toEqual([])
+    expect(sent.history[1].photos).toEqual(returned.history[1].photos)
+  }
+})
+
+it('按发送时的图片核对，读回中断、无内容或不可读都不能确认，不能重发提交', async () => {
+  for (const get of [
+    () => Response.error(),
+    () => new Response(bytes.subarray(1), { headers: { 'Content-Type': 'image/png' } }),
+    () => {
+      throw new TypeError('offline')
+    },
+  ]) {
+    const send = vi.fn(async (_url: string, init: RequestInit) =>
+      init.method === 'POST' ? Response.json(receipt([fresh], [fresh])) : get(),
+    )
+    const api = taskClient(base, undefined, send)
+    await expect(api.submitTask(returned, event.note, [], [png])).rejects.toThrow('服务可能已保存')
+    expect(send.mock.calls.map(([, init]) => init.method ?? 'GET')).toEqual(['POST', 'GET'])
+  }
+  const { api, paths } = submitClient(receipt([fresh], [fresh]))
+  const selected = { ...png }
+  const submitted = api.submitTask(returned, event.note, [], [selected])
+  selected.dataUrl = jpeg.dataUrl
+  expect((await submitted).version).toBe(6)
+  expect(paths).toHaveLength(1)
 })
 
 it('照片按顺序核对原引用与新图名称、类型和实际字节数', () => {
