@@ -9,7 +9,7 @@ import { stationPath } from "@/lib/api";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Choice, Keyword } from "./asset-filters";
-import type { Asset, Model, Part } from "./assets";
+import { type Asset, type Model, type ModelClass, type Part, positionLabel } from "./assets";
 
 type OpenDevice = (id: string) => void;
 
@@ -30,7 +30,19 @@ export function RunState({ status }: { status: Asset["status"] }) {
   );
 }
 
-export function DeviceTable({ devices, open, locate }: { devices: Asset[]; open: OpenDevice; locate: OpenDevice }) {
+export function DeviceTable({
+  devices,
+  open,
+  locate,
+  classes,
+  binding,
+}: {
+  devices: Asset[];
+  open: OpenDevice;
+  locate: OpenDevice;
+  classes: ModelClass[];
+  binding: OpenDevice;
+}) {
   if (!devices.length) return <Empty>该区域没有符合筛选条件的设备</Empty>;
   return (
     <div className="overflow-x-auto">
@@ -41,8 +53,8 @@ export function DeviceTable({ devices, open, locate }: { devices: Asset[]; open:
             <th className="hidden @lg:table-cell">类型 / 区域</th>
             <th className="hidden @2xl:table-cell">型号 / 厂家</th>
             <th>运行状态</th>
-            <th className="hidden text-right @4xl:table-cell">部件数</th>
-            <th>位置标注</th>
+            {classes.length > 0 && <th className="hidden @xl:table-cell">模型分类</th>}
+            <th>位置 / 锁定</th>
             <th className="hidden text-right @md:table-cell">操作</th>
           </tr>
         </thead>
@@ -50,6 +62,7 @@ export function DeviceTable({ devices, open, locate }: { devices: Asset[]; open:
           {devices.map((device) => {
             const Pin = device.marked ? MapPin : MapPinPlus;
             const label = device.marked ? "已标注" : "未标注";
+            const category = classes.find((item) => item.id === device.binding?.modelClassId);
             return (
               <tr key={device.id}>
                 <td>
@@ -64,10 +77,12 @@ export function DeviceTable({ devices, open, locate }: { devices: Asset[]; open:
                     {device.id}
                     <span className="@lg:hidden"> · {device.areaName}</span>
                   </div>
+                  {device.bayCode && <div className="text-muted-foreground text-xs">间隔 {device.bayCode}</div>}
                 </td>
                 <td className="hidden @lg:table-cell">
                   {device.type}
                   <div className="text-muted-foreground mt-0.5 text-xs">{device.areaName}</div>
+                  <div className="text-muted-foreground text-xs">{device.componentCount} 个部件</div>
                 </td>
                 <td className="hidden @2xl:table-cell">
                   {device.model}
@@ -76,7 +91,23 @@ export function DeviceTable({ devices, open, locate }: { devices: Asset[]; open:
                 <td>
                   <RunState status={device.status} />
                 </td>
-                <td className="hidden text-right @4xl:table-cell">{device.componentCount}</td>
+                {classes.length > 0 && (
+                  <td className="hidden @xl:table-cell">
+                    {device.binding ? (
+                      <button
+                        type="button"
+                        className="text-left text-(--series-primary) hover:underline"
+                        aria-label={`${device.name} 分类绑定与历史`}
+                        onClick={() => binding(device.id)}
+                      >
+                        {category?.name ?? device.binding.modelClassId}
+                        <span className="mt-0.5 block text-xs">分类绑定</span>
+                      </button>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                )}
                 <td>
                   <button
                     type="button"
@@ -85,8 +116,12 @@ export function DeviceTable({ devices, open, locate }: { devices: Asset[]; open:
                     onClick={() => locate(device.id)}
                   >
                     {device.locked ? <LockKeyhole className="size-3.5" /> : <Pin className="size-3.5" />}
-                    {device.locked ? "已锁定" : label}
+                    {label}
                   </button>
+                  <div className="text-muted-foreground text-xs">{device.locked ? "已锁定" : "未锁定"}</div>
+                  {device.position && (
+                    <div className="text-muted-foreground hidden text-xs @4xl:block">{positionLabel(device)}</div>
+                  )}
                 </td>
                 <td className="hidden text-right @md:table-cell">
                   <Button

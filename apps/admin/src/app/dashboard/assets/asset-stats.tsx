@@ -3,18 +3,18 @@ import { Box, CircleAlert, Cpu, MapPin } from "lucide-react";
 import { number } from "@/lib/power";
 
 import { Empty } from "../_components/state";
-import { type Area, flattenAreas, type Stats } from "./assets";
+import { type Area, flattenAreas, type ModelClass, type Stats } from "./assets";
 
 function Distribution({
   label,
   counts,
   total,
-  areas,
+  labels,
 }: {
   label: string;
   counts: Record<string, number>;
   total: number;
-  areas?: Area[];
+  labels?: { id: string; name: string }[];
 }) {
   return (
     <section className="min-w-0 space-y-3 p-4">
@@ -26,7 +26,7 @@ function Distribution({
             const share = `${number((count * 100) / total)}%`;
             return (
               <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-1">
-                <dt className="[overflow-wrap:anywhere]">{areas?.find((area) => area.id === key)?.name ?? key}</dt>
+                <dt className="[overflow-wrap:anywhere]">{labels?.find((item) => item.id === key)?.name ?? key}</dt>
                 <dd>
                   {count} 台 <span className="text-muted-foreground ml-1 text-xs">{share}</span>
                 </dd>
@@ -41,7 +41,7 @@ function Distribution({
   );
 }
 
-export function AssetStats({ stats, root }: { stats: Stats; root: Area }) {
+export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area; classes: ModelClass[] }) {
   const metrics = [
     { label: "设备总数", count: stats.total, detail: `${Object.keys(stats.byType).length} 类设备`, icon: Cpu },
     { label: "告警设备", count: stats.byStatus.warning, detail: `${stats.byStatus.normal} 台正常`, icon: CircleAlert },
@@ -60,6 +60,12 @@ export function AssetStats({ stats, root }: { stats: Stats; root: Area }) {
   ];
   return (
     <>
+      <div className="flex flex-wrap gap-x-5 gap-y-1 border-t px-4 py-3 text-[0.8125rem]">
+        <span>{stats.stationName ?? root.name}</span>
+        <span>能源类型　{stats.energyType ?? "—"}</span>
+        <span>业主　{stats.owner ?? "—"}</span>
+        <span>全站装机　{number(stats.capacityMW)} MW</span>
+      </div>
       <dl className="grid grid-cols-2 border-y @3xl:grid-cols-4">
         {metrics.map(({ label, count, detail, icon: Icon }) => (
           <div
@@ -76,16 +82,25 @@ export function AssetStats({ stats, root }: { stats: Stats; root: Area }) {
         ))}
       </dl>
       {stats.total > 0 ? (
-        <div className="grid divide-y @3xl:grid-cols-3 @3xl:divide-x @3xl:divide-y-0">
+        <div
+          className={
+            stats.byModelClass
+              ? "grid divide-y @xl:grid-cols-2 @4xl:grid-cols-4 @4xl:divide-x @4xl:divide-y-0"
+              : "grid divide-y @3xl:grid-cols-3 @3xl:divide-x @3xl:divide-y-0"
+          }
+        >
           <Distribution label="设备类型" counts={stats.byType} total={stats.total} />
-          <Distribution label="直属区域" counts={stats.byArea} total={stats.total} areas={flattenAreas(root)} />
+          <Distribution label="直属区域" counts={stats.byArea} total={stats.total} labels={flattenAreas(root)} />
+          {stats.byModelClass && (
+            <Distribution label="直属模型分类" counts={stats.byModelClass} total={stats.total} labels={classes} />
+          )}
           <Distribution label="设备型号" counts={stats.byModel} total={stats.total} />
         </div>
       ) : (
         <Empty>没有符合条件的设备</Empty>
       )}
       <p className="text-muted-foreground border-t px-4 py-3 text-xs">
-        全站装机 {number(stats.capacityMW)} MW · 各项数量按当前筛选统计，每台设备仅计入直属区域。
+        各项数量按当前筛选统计。每台设备仅计入直属区域{stats.byModelClass && "和直属模型分类"}。
       </p>
     </>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -12,10 +12,19 @@ import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { AssetDetails, type Selection } from "./asset-details";
-import { AreaPicker, AreaTree, AssetFilters } from "./asset-filters";
+import { AreaPicker, AreaTree, AssetFilters, ClassTree } from "./asset-filters";
 import { AssetStats } from "./asset-stats";
 import { DeviceTable, Models, Parts } from "./asset-tables";
-import { type Area, type Asset, type AssetType, assetQuery, emptyFilters, type Filters, type Stats } from "./assets";
+import {
+  type Area,
+  type Asset,
+  type AssetType,
+  assetQuery,
+  emptyFilters,
+  type Filters,
+  type ModelClass,
+  type Stats,
+} from "./assets";
 import { PositionEditor } from "./position-editor";
 
 const views = [
@@ -33,7 +42,11 @@ export default function AssetsPage() {
   const [view, setView] = useState("devices");
   const [filters, setFilters] = useState(emptyFilters);
   const [selected, setSelected] = useState("");
-  const [dialog, setDialog] = useState<Selection>();
+  const [dialog, setDialog] = useState<Selection | undefined>(undefined);
+  const [modelRevision, setModelRevision] = useState(0);
+  const [zoom, setZoom] = useState(100);
+  const [visible, setVisible] = useState(true);
+  const [hasCatalog, setHasCatalog] = useState(false);
 
   const areas = useResource<Area>(role, `${base}/areas`);
   const types = useResource<AssetType[]>(role, `${base}/types`);
@@ -43,10 +56,22 @@ export default function AssetsPage() {
   const devices = list.data;
   const current = selected ? devices?.find((item) => item.id === selected) : devices?.[0];
 
+  // Older station services have no classification endpoint. Keep the tree available across empty filters.
+  const supportsClasses =
+    devices?.some((item) => item.binding !== undefined) === true ||
+    stats.data?.byModelClass !== undefined ||
+    dialog?.kind === "binding";
+  useEffect(() => {
+    if (supportsClasses) setHasCatalog(true);
+  }, [supportsClasses]);
+  const catalog = useResource<ModelClass[]>(role, hasCatalog ? `${base}/model-classes` : null);
+  const classes = catalog.data ?? [];
+
   function refresh() {
     setDialog(undefined);
     areas.reload();
     types.reload();
+    catalog.reload();
     list.reload();
     stats.reload();
   }
@@ -73,11 +98,15 @@ export default function AssetsPage() {
 
   const root = areas.data;
   const groups = types.data;
-  if ((root && root.id !== station.id) || devices?.some((item) => item.stationId !== station.id)) {
+  if (
+    (root && root.id !== station.id) ||
+    (stats.data && stats.data.stationId !== station.id) ||
+    devices?.some((item) => item.stationId !== station.id)
+  ) {
     return <Pending error="台账数据与当前站点不匹配" reload={refresh} />;
   }
   return (
-    <div className="space-y-5">
+    <div className="@container/assets space-y-5">
       <PageHeading
         title="设备运维中心"
         detail={`${station.name} · 装机 ${number(station.capacityMW)} MW · 设备与点位均为虚构样例${role !== "operator" ? " · 只读" : ""}`}
@@ -86,9 +115,20 @@ export default function AssetsPage() {
         {root && <AreaPicker root={root} selected={areaId} choose={choose} />}
       </PageHeading>
       {(!root || !groups) && <Pending error={areas.error ?? types.error} reload={refresh} />}
+      {catalog.error && <Pending error={`模型分类加载失败，${catalog.error}`} reload={catalog.reload} />}
+      {catalog.data && !classes.length && <Empty>本站暂无模型分类</Empty>}
       {root && groups && (
         <div className="grid items-start gap-4 @5xl:grid-cols-[13rem_minmax(0,1fr)]">
-          <AreaTree root={root} selected={areaId} choose={choose} />
+          <div className="hidden space-y-4 @5xl:block">
+            <AreaTree root={root} selected={areaId} choose={choose} />
+            {view !== "parts" && classes.length > 0 && (
+              <ClassTree
+                classes={classes}
+                selected={filters.modelClassId}
+                choose={(modelClassId) => filter({ ...filters, modelClassId })}
+              />
+            )}
+          </div>
           <Tabs value={view} onValueChange={setView} className="panel @container gap-0 overflow-hidden">
             <div className="overflow-x-auto border-b px-3 pt-2 pb-1">
               <TabsList variant="line" aria-label="设备台账视图">
@@ -99,11 +139,17 @@ export default function AssetsPage() {
                 ))}
               </TabsList>
             </div>
-            {view !== "parts" && <AssetFilters filters={filters} change={filter} types={groups} />}
+            {view !== "parts" && <AssetFilters filters={filters} change={filter} types={groups} classes={classes} />}
             <TabsContent value="devices">
               {devices ? (
                 <>
-                  <DeviceTable devices={devices} open={open} locate={locate} />
+                  <DeviceTable
+                    devices={devices}
+                    open={open}
+                    locate={locate}
+                    classes={classes}
+                    binding={(id) => setDialog({ kind: "binding", id })}
+                  />
                   <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs tabular-nums">
                     <span>共 {devices.length} 台设备</span>
                     <span>告警 {devices.filter((item) => item.status === "warning").length} 台</span>
@@ -116,6 +162,7 @@ export default function AssetsPage() {
             </TabsContent>
             <TabsContent value="models">
               <Models
+                key={modelRevision}
                 path={`${base}/models${query}`}
                 open={(id) => setDialog({ kind: "model", id })}
                 showDevices={(model) => {
@@ -150,6 +197,10 @@ export default function AssetsPage() {
                   key={`${current.id}:${current.version}`}
                   asset={current}
                   devices={devices}
+                  zoom={zoom}
+                  setZoom={setZoom}
+                  visible={visible}
+                  setVisible={setVisible}
                   select={setSelected}
                   open={open}
                   refresh={() => {
@@ -161,13 +212,21 @@ export default function AssetsPage() {
               )}
             </TabsContent>
             <TabsContent value="stats">
-              {stats.data ? <AssetStats stats={stats.data} root={root} /> : <Pending {...stats} />}
+              {stats.data ? <AssetStats stats={stats.data} root={root} classes={classes} /> : <Pending {...stats} />}
             </TabsContent>
           </Tabs>
           {dialog && (
             <AssetDetails
+              key={`${dialog.kind}:${dialog.id}`}
               selection={dialog}
               root={root}
+              catalog={catalog}
+              binding={(id) => setDialog({ kind: "binding", id })}
+              refresh={() => {
+                setModelRevision((revision) => revision + 1);
+                list.reload();
+                stats.reload();
+              }}
               open={open}
               close={() => setDialog(undefined)}
               locate={(device) => {

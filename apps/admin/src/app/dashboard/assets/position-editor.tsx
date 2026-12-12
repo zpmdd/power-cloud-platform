@@ -1,7 +1,7 @@
-import { type MouseEvent, useState } from "react";
+import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { LockKeyhole, LockKeyholeOpen, MapPin, RotateCcw } from "lucide-react";
+import { Eye, EyeOff, LockKeyhole, LockKeyholeOpen, MapPin, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,10 @@ type PositionProps = {
   select: (id: string) => void;
   open: (id: string) => void;
   refresh: () => void;
+  zoom: number;
+  setZoom: (zoom: number) => void;
+  visible: boolean;
+  setVisible: (visible: boolean) => void;
 };
 
 function StationGrid({
@@ -37,11 +41,32 @@ function StationGrid({
   preview,
   disabled,
   place,
-}: Pick<PositionProps, "asset" | "devices" | "select"> & {
+  zoom,
+  setZoom,
+  visible,
+  setVisible,
+}: Pick<PositionProps, "asset" | "devices" | "select" | "zoom" | "setZoom" | "visible" | "setVisible"> & {
   preview: Point | null;
   disabled: boolean;
   place?: (point: Point) => void;
 }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const focus = useRef<Point | null>(null);
+  function resize(next: number) {
+    focus.current = preview;
+    setZoom(next);
+  }
+  useLayoutEffect(() => {
+    const frame = viewport.current;
+    const plane = grid.current;
+    if (!frame || !plane) return;
+    const point = focus.current ?? asset.position ?? { x: 0.5, y: 0.5 };
+    frame.scrollLeft = zoom === 100 ? 0 : plane.offsetLeft + point.x * plane.clientWidth - frame.clientWidth / 2;
+    frame.scrollTop = zoom === 100 ? 0 : plane.offsetTop + point.y * plane.clientHeight - frame.clientHeight / 2;
+    focus.current = null;
+  }, [zoom, asset.position]);
+
   function pick(event: MouseEvent<HTMLButtonElement>) {
     if (!place) return;
     const box = event.currentTarget.getBoundingClientRect();
@@ -56,12 +81,51 @@ function StationGrid({
           <MapPin className="size-4" />
           虚构站内示意图
         </span>
-        <span>仅显示筛选范围内的标注</span>
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            disabled={zoom <= 100}
+            onClick={() => resize(zoom - 50)}
+            aria-label="缩小示意图"
+          >
+            <ZoomOut />
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="w-14 tabular-nums"
+            title="恢复原始比例"
+            aria-label={`当前缩放 ${zoom}%，恢复原始比例`}
+            onClick={() => resize(100)}
+          >
+            {zoom}%
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            disabled={zoom >= 300}
+            onClick={() => resize(zoom + 50)}
+            aria-label="放大示意图"
+          >
+            <ZoomIn />
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setVisible(!visible)}>
+            {visible ? <EyeOff /> : <Eye />}
+            {visible ? "隐藏标记" : "显示标记"}
+          </Button>
+        </div>
       </div>
-      <div className="mt-7 mr-6 mb-11 ml-11">
+      <div
+        ref={viewport}
+        className="relative h-[clamp(16rem,54cqi,28rem)] overflow-auto overscroll-contain pt-7 pr-6 pb-11 pl-11"
+      >
         <div
-          className="bg-card text-muted-foreground ring-border relative aspect-[5/3] max-h-[24rem] min-h-48 w-full text-[0.6875rem] tabular-nums ring-1"
+          ref={grid}
+          className="bg-card text-muted-foreground ring-border relative text-[0.6875rem] tabular-nums ring-1"
           style={{
+            width: `${zoom}%`,
+            height: `${zoom}%`,
             backgroundImage:
               "linear-gradient(to right, var(--border) 1px, transparent 1px), linear-gradient(to bottom, var(--border) 1px, transparent 1px)",
             backgroundSize: "10% 10%",
@@ -77,7 +141,7 @@ function StationGrid({
               </span>
             </span>
           ))}
-          {place && (
+          {place && visible && (
             <button
               type="button"
               aria-label="点击网格预览位置，按回车预览中心点"
@@ -85,47 +149,65 @@ function StationGrid({
               className="focus-visible:ring-ring absolute inset-0 size-full cursor-crosshair! focus-visible:ring-2"
             />
           )}
-          {devices.map((device) => {
-            const selected = device.id === asset.id;
-            const point = selected ? preview : device.position;
-            if (!point) return null;
-            const title = `${device.name} · ${device.id}${device.locked ? " · 已锁定" : ""}`;
-            return (
-              <button
-                key={device.id}
-                type="button"
-                title={title}
-                aria-label={title}
-                aria-pressed={selected}
-                disabled={disabled}
-                onClick={() => select(device.id)}
-                className={cn(
-                  "bg-card absolute grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-current text-xs font-semibold shadow-sm hover:z-20 focus-visible:z-20",
-                  device.status === "warning" ? "text-amber-800 dark:text-amber-300" : "text-(--series-secondary)",
-                  selected &&
-                    "z-10 border-(--series-primary) bg-(--series-primary) text-white ring-4 ring-(--series-primary)/20 dark:text-black",
-                )}
-                style={{ left: `${asPercent(point.x)}%`, top: `${asPercent(point.y)}%` }}
-              >
-                {device.id.replace(`${device.stationId}-`, "")}
-              </button>
-            );
-          })}
+          {visible &&
+            devices.map((device) => {
+              const selected = device.id === asset.id;
+              const point = selected ? preview : device.position;
+              if (!point) return null;
+              const title = `${device.name} · ${device.id}${device.locked ? " · 已锁定" : ""}`;
+              return (
+                <button
+                  key={device.id}
+                  type="button"
+                  title={title}
+                  aria-label={title}
+                  aria-pressed={selected}
+                  disabled={disabled}
+                  onClick={() => select(device.id)}
+                  className={cn(
+                    "bg-card absolute grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-current text-xs font-semibold shadow-sm hover:z-20 focus-visible:z-20",
+                    device.status === "warning" ? "text-amber-800 dark:text-amber-300" : "text-(--series-secondary)",
+                    selected &&
+                      "z-10 border-(--series-primary) bg-(--series-primary) text-white ring-4 ring-(--series-primary)/20 dark:text-black",
+                  )}
+                  style={{ left: `${asPercent(point.x)}%`, top: `${asPercent(point.y)}%` }}
+                >
+                  {device.id.replace(`${device.stationId}-`, "")}
+                </button>
+              );
+            })}
         </div>
       </div>
-      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
-        <span className="flex items-center gap-1.5">
-          <span className="size-2.5 rounded-full bg-(--series-primary)" />
-          当前设备
-        </span>
-        <RunState status="normal" />
-        <RunState status="warning" />
-      </div>
+      {visible ? (
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
+          <span className="flex items-center gap-1.5">
+            <span className="size-2.5 rounded-full bg-(--series-primary)" />
+            当前设备
+          </span>
+          <RunState status="normal" />
+          <RunState status="warning" />
+          <span className="text-muted-foreground">{zoom > 100 ? "滚动查看其他点位" : "仅显示筛选范围内的标注"}</span>
+        </div>
+      ) : (
+        <p role="status" className="text-muted-foreground text-center text-xs">
+          已隐藏全部标记，显示后可在图上选择设备或预览位置。
+        </p>
+      )}
     </div>
   );
 }
 
-export function PositionEditor({ asset, devices, select, open, refresh }: PositionProps) {
+export function PositionEditor({
+  asset,
+  devices,
+  select,
+  open,
+  refresh,
+  zoom,
+  setZoom,
+  visible,
+  setVisible,
+}: PositionProps) {
   const { role, station } = useStation();
   const { busy, execute, failure } = useOperation();
   const initialX = asset.position ? asPercent(asset.position.x) : "";
@@ -173,7 +255,7 @@ export function PositionEditor({ asset, devices, select, open, refresh }: Positi
           </SelectContent>
         </Select>
         <RunState status={asset.status} />
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => open(asset.id)}>
+        <Button size="sm" variant="ghost" disabled={busy || dirty} onClick={() => open(asset.id)}>
           台账详情
         </Button>
       </div>
@@ -182,6 +264,10 @@ export function PositionEditor({ asset, devices, select, open, refresh }: Positi
           asset={asset}
           devices={devices}
           select={select}
+          zoom={zoom}
+          setZoom={setZoom}
+          visible={visible}
+          setVisible={setVisible}
           disabled={busy || dirty}
           preview={clearing ? null : (point ?? asset.position)}
           place={editable ? place : undefined}
@@ -213,7 +299,10 @@ export function PositionEditor({ asset, devices, select, open, refresh }: Positi
                     placeholder="0–100"
                     maxLength={16}
                     className="tabular-nums"
-                    onChange={(e) => setX(e.target.value)}
+                    onChange={(e) => {
+                      setVisible(true);
+                      setX(e.target.value);
+                    }}
                   />
                 </label>
                 <label htmlFor="asset-position-y" className="space-y-1">
@@ -226,11 +315,18 @@ export function PositionEditor({ asset, devices, select, open, refresh }: Positi
                     placeholder="0–100"
                     maxLength={16}
                     className="tabular-nums"
-                    onChange={(e) => setY(e.target.value)}
+                    onChange={(e) => {
+                      setVisible(true);
+                      setY(e.target.value);
+                    }}
                   />
                 </label>
               </div>
-              {!dirty && <p className="text-muted-foreground text-xs">点击网格空白处或填写百分比可预览标注。</p>}
+              {!dirty && (
+                <p className="text-muted-foreground text-xs">
+                  {visible ? "点击网格空白处或填写百分比可预览标注。" : "填写百分比会重新显示标记。"}
+                </p>
+              )}
               {dirty && !clearing && !point && (
                 <p role="alert" className="text-destructive text-xs">
                   请输入 0 至 100 的两个数，最多 6 位小数。

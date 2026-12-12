@@ -1,4 +1,6 @@
-import { MapPin } from "lucide-react";
+import { useState } from "react";
+
+import { Layers, MapPin } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -10,9 +12,72 @@ import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { PartTable, RunState } from "./asset-tables";
-import { type Area, type Detail, flattenAreas, type Model, positionLabel } from "./assets";
+import {
+  type Area,
+  type Detail,
+  flattenAreas,
+  type Model,
+  type ModelClass,
+  positionLabel,
+  type Specifications,
+} from "./assets";
+import { BindingPanel } from "./binding-panel";
 
-export type Selection = { kind: "device" | "model"; id: string };
+export type Selection = { kind: "device" | "model" | "binding"; id: string };
+
+function SpecificationsView({ parameters, maintenanceRecords }: Specifications) {
+  return (
+    <>
+      <section className="min-w-0 space-y-2">
+        <h3 className="panel-title">型号参数</h3>
+        {parameters?.length ? (
+          <div className="overflow-x-auto rounded-lg border">
+            <table aria-label="型号参数" className="data-table">
+              <thead>
+                <tr>
+                  <th>参数名称</th>
+                  <th className="text-right">数值</th>
+                  <th>单位</th>
+                </tr>
+              </thead>
+              <tbody>
+                {parameters.map((parameter) => (
+                  <tr key={parameter.name}>
+                    <td>{parameter.name}</td>
+                    <td className="text-right">{parameter.value}</td>
+                    <td>{parameter.unit || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-muted-foreground">{parameters ? "暂无型号参数" : "当前服务未提供型号参数"}</p>
+        )}
+      </section>
+      <section className="min-w-0 space-y-2">
+        <h3 className="panel-title">维护记录</h3>
+        {maintenanceRecords?.length ? (
+          <ol className="divide-y rounded-lg border px-3">
+            {maintenanceRecords.map((entry) => (
+              <li key={entry.id} className="space-y-1 py-2 [overflow-wrap:anywhere]">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span className="font-medium">{entry.title}</span>
+                  <span className="text-muted-foreground text-xs">
+                    {entry.deviceId} · {timestamp(entry.at)}
+                  </span>
+                </div>
+                <p className="text-muted-foreground">{entry.result}</p>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-muted-foreground">{maintenanceRecords ? "暂无维护记录" : "当前服务未提供维护记录"}</p>
+        )}
+      </section>
+    </>
+  );
+}
 
 function ModelDetails({ model, open }: { model: Model; open: (id: string) => void }) {
   return (
@@ -23,6 +88,7 @@ function ModelDetails({ model, open }: { model: Model; open: (id: string) => voi
         </h3>
         <p>{model.manufacturer}</p>
       </div>
+      <SpecificationsView {...model} />
       <h3 className="panel-title border-t pt-4">全站关联设备 · {model.deviceCount} 台</h3>
       <div className="flex flex-wrap gap-2">
         {model.deviceIds.map((id) => (
@@ -35,7 +101,19 @@ function ModelDetails({ model, open }: { model: Model; open: (id: string) => voi
   );
 }
 
-function DeviceDetails({ device, root, locate }: { device: Detail; root: Area; locate: (device: Detail) => void }) {
+function DeviceDetails({
+  device,
+  root,
+  locate,
+  classes,
+  binding,
+}: {
+  device: Detail;
+  root: Area;
+  locate: (device: Detail) => void;
+  classes: ModelClass[];
+  binding: (id: string) => void;
+}) {
   const { station } = useStation();
   const areas = flattenAreas(root);
   const path = device.areaPath
@@ -43,6 +121,11 @@ function DeviceDetails({ device, root, locate }: { device: Detail; root: Area; l
     .map((id) => areas.find((item) => item.id === id)?.name ?? id)
     .join(" / ");
   const fields = [
+    ["间隔编码", device.bayCode ?? "—"],
+    [
+      "模型分类",
+      classes.find((item) => item.id === device.binding?.modelClassId)?.name ?? device.binding?.modelClassId ?? "—",
+    ],
     ["设备类型", device.type],
     ["设备型号", device.model],
     ["所属区域", path || root.name],
@@ -66,13 +149,17 @@ function DeviceDetails({ device, root, locate }: { device: Detail; root: Area; l
           </div>
         ))}
       </dl>
-      <section className="min-w-0 space-y-2">
-        <h3 className="panel-title">设备部件 · {device.componentCount} 件</h3>
-        <div className="overflow-hidden rounded-lg border">
-          <PartTable parts={device.components} />
-        </div>
-      </section>
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className="flex flex-wrap gap-2">
+        {device.binding && (
+          <Button variant="outline" onClick={() => binding(device.id)}>
+            <Layers />
+            分类绑定与历史
+          </Button>
+        )}
+        <Button variant="outline" onClick={() => locate(device)}>
+          <MapPin />
+          查看位置
+        </Button>
         {device.attachmentId && (
           <FileButton
             attachment
@@ -80,11 +167,14 @@ function DeviceDetails({ device, root, locate }: { device: Detail; root: Area; l
             filename={`${device.id}-虚构设备资料.txt`}
           />
         )}
-        <Button onClick={() => locate(device)}>
-          <MapPin />
-          查看位置
-        </Button>
       </div>
+      <section className="min-w-0 space-y-2">
+        <h3 className="panel-title">设备部件 · {device.componentCount} 件</h3>
+        <div className="overflow-hidden rounded-lg border">
+          <PartTable parts={device.components} />
+        </div>
+      </section>
+      <SpecificationsView {...device} />
     </>
   );
 }
@@ -95,17 +185,26 @@ export function AssetDetails({
   open,
   close,
   locate,
+  binding,
+  catalog,
+  refresh,
 }: {
   selection: Selection;
   root: Area;
   open: (id: string) => void;
   close: () => void;
   locate: (device: Detail) => void;
+  binding: (id: string) => void;
+  catalog: { data?: ModelClass[]; error?: string; reload: () => void };
+  refresh: () => void;
 }) {
   const { station, role } = useStation();
+  const [saving, setSaving] = useState(false);
+  const titles = { model: "设备型号详情", device: "设备台账详情", binding: "模型分类绑定" };
   const isModel = selection.kind === "model";
   const path = stationPath(station.id, `assets/${isModel ? "models/" : ""}${encodeURIComponent(selection.id)}`);
   const detail = useResource<Model | Detail>(role, path);
+  const classes = catalog.data ?? [];
   const data = detail.data;
   const matched =
     data &&
@@ -116,25 +215,49 @@ export function AssetDetails({
     <Dialog
       open
       onOpenChange={(value) => {
-        if (!value) close();
+        if (!value && !saving) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl" showCloseButton={!saving}>
         <DialogHeader>
-          <DialogTitle>{isModel ? "设备型号详情" : "设备台账详情"}</DialogTitle>
+          <DialogTitle>{titles[selection.kind]}</DialogTitle>
           <DialogDescription>
             {station.name} · {selection.id}
           </DialogDescription>
         </DialogHeader>
         {!data && <Pending {...detail} />}
         {data && !matched && <Pending error="详情与当前站点或所选记录不匹配" reload={detail.reload} />}
-        {data &&
-          matched &&
-          ("deviceIds" in data ? (
-            <ModelDetails model={data} open={open} />
-          ) : (
-            <DeviceDetails device={data} root={root} locate={locate} />
-          ))}
+        {data && matched && "deviceIds" in data && <ModelDetails model={data} open={open} />}
+        {data && matched && "components" in data && selection.kind === "device" && (
+          <DeviceDetails device={data} root={root} locate={locate} classes={classes} binding={binding} />
+        )}
+        {selection.kind === "binding" && !catalog.data && <Pending error={catalog.error} reload={catalog.reload} />}
+        {data && matched && "components" in data && selection.kind === "binding" && catalog.data && (
+          <>
+            {data.binding ? (
+              <BindingPanel
+                key={data.binding.version}
+                device={data}
+                binding={data.binding}
+                classes={classes}
+                saved={(next) => {
+                  detail.replace(next);
+                  refresh();
+                }}
+                reload={() => {
+                  detail.reload();
+                  refresh();
+                }}
+                setSaving={setSaving}
+              />
+            ) : (
+              <p>当前服务未提供模型分类绑定。</p>
+            )}
+            <Button variant="outline" className="justify-self-end" disabled={saving} onClick={() => open(data.id)}>
+              查看设备详情
+            </Button>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -9,10 +9,31 @@ export type Area = {
 };
 
 export type AssetType = { type: string; models: string[]; deviceCount: number };
-export type Model = { model: string; type: string; manufacturer: string; deviceCount: number; deviceIds: string[] };
+export type ModelClass = { id: string; name: string; type: string; parentId: string | null };
+export type Binding = { modelClassId: string; version: number };
+export type BindingEntry = Binding & {
+  deviceId: string;
+  beforeModelClassId: string;
+  reason: string;
+  role: Role;
+  at: string;
+};
+export type Specifications = {
+  parameters?: { name: string; value: number; unit: string }[];
+  maintenanceRecords?: { id: string; deviceId: string; at: string; title: string; result: string }[];
+};
+export type Model = Specifications & {
+  model: string;
+  type: string;
+  manufacturer: string;
+  deviceCount: number;
+  deviceIds: string[];
+};
 export type Part = { id: string; deviceId: string; name: string; model: string; serialNumber: string };
 export type Point = { x: number; y: number };
 export type Asset = DeviceDetail & {
+  bayCode?: string;
+  binding?: Binding;
   areaId: string;
   areaName: string;
   areaPath: string[];
@@ -24,8 +45,13 @@ export type Asset = DeviceDetail & {
   position: Point | null;
   updatedAt: string | null;
 };
-export type Detail = Asset & { components: Part[] };
+export type Detail = Asset & Specifications & { components: Part[] };
 export type Stats = {
+  stationId: string;
+  stationName?: string;
+  owner?: string;
+  energyType?: string;
+  byModelClass?: Record<string, number>;
   total: number;
   capacityMW: number;
   componentCount: number;
@@ -42,18 +68,19 @@ export function flattenAreas(root: Area): Area[] {
   return [root, ...root.children.flatMap(flattenAreas)];
 }
 
-export const emptyFilters = { q: "", type: "", model: "", status: "", marking: "" };
+export const emptyFilters = { q: "", type: "", model: "", status: "", marking: "", locked: "", modelClassId: "" };
 export type Filters = typeof emptyFilters;
 
 export function assetQuery(areaId: string, filters: Filters) {
-  const { q, type, model, status, marking } = filters;
+  const { q, type, model, status, marking, locked, modelClassId } = filters;
   const params = new URLSearchParams({ areaId });
   if (q.trim()) params.set("q", q.trim());
   if (type) params.set("type", type);
   if (model) params.set("model", model);
   if (status) params.set("status", status);
   if (marking === "marked" || marking === "unmarked") params.set("marked", String(marking === "marked"));
-  if (marking === "locked" || marking === "unlocked") params.set("locked", String(marking === "locked"));
+  if (locked) params.set("locked", locked);
+  if (modelClassId) params.set("modelClassId", modelClassId);
   return `?${params.toString()}`;
 }
 

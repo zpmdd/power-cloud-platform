@@ -1,10 +1,10 @@
-import { ChevronRight, Factory, Folder, LayoutGrid, RotateCcw, Search } from "lucide-react";
+import { ChevronRight, Factory, Folder, Layers, LayoutGrid, RotateCcw, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-import { type Area, type AssetType, emptyFilters, type Filters, flattenAreas } from "./assets";
+import { type Area, type AssetType, emptyFilters, type Filters, flattenAreas, type ModelClass } from "./assets";
 
 type AreaProps = { root: Area; selected: string; choose: (id: string) => void };
 
@@ -71,6 +71,69 @@ export function AreaPicker({ root, selected, choose }: AreaProps) {
   );
 }
 
+export function ClassTree({
+  classes,
+  selected,
+  choose,
+}: {
+  classes: ModelClass[];
+  selected: string;
+  choose: (id: string) => void;
+}) {
+  const active = classes.find((item) => item.id === selected);
+  const branch = active?.parentId ?? active?.id;
+  const row =
+    "flex w-full items-center gap-1.5 rounded-md px-2 py-2 text-left text-[0.8125rem] hover:bg-muted aria-pressed:bg-(--series-primary)/10 aria-pressed:font-medium aria-pressed:text-(--series-primary)";
+  return (
+    <aside className="panel p-3">
+      <h2 className="panel-title flex items-center gap-2 px-2 pt-1 pb-3">
+        <Layers className="size-4" />
+        模型分类
+      </h2>
+      <button type="button" className={row} aria-pressed={!selected} onClick={() => choose("")}>
+        全部分类
+      </button>
+      <ul>
+        {classes
+          .filter((item) => item.parentId === null)
+          .map((root) => (
+            <li key={root.id}>
+              <button
+                type="button"
+                className={row}
+                aria-pressed={root.id === selected}
+                aria-expanded={branch === root.id}
+                onClick={() => choose(root.id === selected ? "" : root.id)}
+              >
+                <ChevronRight className={branch === root.id ? "size-3.5 rotate-90" : "size-3.5"} />
+                {root.name}
+              </button>
+              {branch === root.id && (
+                <ul className="ml-4 space-y-0.5 border-l pl-1.5">
+                  {classes
+                    .filter((item) => item.parentId === root.id)
+                    .map((child) => (
+                      <li key={child.id}>
+                        <button
+                          type="button"
+                          className={row}
+                          aria-pressed={selected === child.id}
+                          onClick={() => choose(child.id)}
+                        >
+                          {child.name}
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </li>
+          ))}
+      </ul>
+      <p className="text-muted-foreground mt-3 border-t px-2 pt-3 text-xs">父分类包含下级设备</p>
+    </aside>
+  );
+}
+
 export function Choice({
   label,
   value,
@@ -120,16 +183,32 @@ export function Keyword({ label, value, change }: { label: string; value: string
 export function AssetFilters({
   filters,
   types,
+  classes,
   change,
 }: {
   filters: Filters;
   types: AssetType[];
+  classes: ModelClass[];
   change: (filters: Filters) => void;
 }) {
   const models = types.filter((group) => !filters.type || group.type === filters.type).flatMap((group) => group.models);
   return (
     <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-      <Keyword label="编号、名称、型号或厂家" value={filters.q} change={(q) => change({ ...filters, q })} />
+      <Keyword
+        label={classes.length ? "编号、间隔编码、名称、型号或厂家" : "编号、名称、型号或厂家"}
+        value={filters.q}
+        change={(q) => change({ ...filters, q })}
+      />
+      {classes.length > 0 && (
+        <div className="@5xl/assets:hidden">
+          <Choice
+            label="模型分类"
+            value={filters.modelClassId}
+            options={classes.map((item) => [item.id, item.parentId ? `${item.type} / ${item.name}` : item.name])}
+            change={(modelClassId) => change({ ...filters, modelClassId })}
+          />
+        </div>
+      )}
       <Choice
         label="类型"
         value={filters.type}
@@ -157,10 +236,17 @@ export function AssetFilters({
         options={[
           ["marked", "已标注"],
           ["unmarked", "未标注"],
-          ["locked", "已锁定"],
-          ["unlocked", "未锁定"],
         ]}
         change={(marking) => change({ ...filters, marking })}
+      />
+      <Choice
+        label="锁定状态"
+        value={filters.locked}
+        options={[
+          ["true", "已锁定"],
+          ["false", "未锁定"],
+        ]}
+        change={(locked) => change({ ...filters, locked })}
       />
       <Button
         variant="ghost"
