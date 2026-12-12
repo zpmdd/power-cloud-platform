@@ -66,7 +66,7 @@ def route(db, method, url, role, body, allowed_stations=None):
                 "SELECT beforeKwh,kwh,version,reason,role,at FROM revisions "
                 "WHERE station=? AND day=? ORDER BY version", (sid, tail[0]))]
         if resource == "plans" and not tail:
-            return plans(sid)
+            return plans(sid, db)
         if resource == "tasks" and not tail:
             return [json.loads(r[0]) for r in db.execute(
                 "SELECT data FROM tasks WHERE station=? ORDER BY rowid DESC", (sid,))]

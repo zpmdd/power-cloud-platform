@@ -45,6 +45,9 @@ def initialize(db):
             PRIMARY KEY(station, day, version));
         CREATE TABLE IF NOT EXISTS tasks(
             station TEXT, id TEXT PRIMARY KEY, data TEXT);
+        CREATE TABLE IF NOT EXISTS inspection_plan_names(
+            station TEXT NOT NULL, id TEXT PRIMARY KEY, name TEXT NOT NULL, normalized TEXT NOT NULL,
+            UNIQUE(station, normalized));
     """)
     for site in STATIONS:
         sid, mw = site["id"], site["capacityMW"]
@@ -107,9 +110,30 @@ def revise(db, sid, day, role, body):
     return monthly(db, sid, day[:7])
 
 
-def plans(sid):
-    return [dict(id=sid + "-P1", name="逆变器日常巡检"),
-            dict(id=sid + "-P2", name="箱变外观巡检")]
+def plans(sid, db=None):
+    """不传连接时仅取内置方案，用于初始化。查询与派发读取同一事务中的完整目录。"""
+    result = [dict(id=sid + "-P1", name="逆变器日常巡检"),
+              dict(id=sid + "-P2", name="箱变外观巡检")]
+    if db is not None:
+        result.extend(dict(id=row[0], name=row[1]) for row in db.execute(
+            "SELECT id, name FROM inspection_plan_names WHERE station=? ORDER BY rowid", (sid,)))
+    return result
+
+
+def register_plan(db, sid, name):
+    """名称与首版配置一起提交。主键由服务分配，不取自表单或导入文件。"""
+    check(any(station["id"] == sid for station in STATIONS), 400, "电站无效")
+    check(isinstance(name, str) and 0 < len(name.strip()) <= 80 and name.isprintable(),
+          400, "方案名称须为 1 至 80 个可见字符")
+    name = name.strip()
+    normalized = name.casefold()
+    check(all(plan["name"].casefold() != normalized for plan in plans(sid)), 409, "本站已存在同名巡检方案")
+    key = f"{sid}-P-{uuid4().hex}"
+    inserted = db.execute(
+        "INSERT INTO inspection_plan_names(station,id,name,normalized) VALUES(?,?,?,?) "
+        "ON CONFLICT(station,normalized) DO NOTHING", (sid, key, name, normalized))
+    check(inserted.rowcount == 1, 409, "本站已存在同名巡检方案")
+    return dict(id=key, name=name)
 
 
 def _answers(items, submitted):
@@ -145,7 +169,7 @@ def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None):
     if tid is None:
         check(role == "operator", 403, "无派单权限")
         check("photos" not in body, 400, "派单时不能上传巡检照片")
-        plan = next((p for p in plans(sid) if p["id"] == body.get("planId")), None)
+        plan = next((p for p in plans(sid, db) if p["id"] == body.get("planId")), None)
         check(plan, 400, "方案无效")
         action, remark = "assign", plan["name"]
         task = dict(id=uuid4().hex, stationId=sid, planId=plan["id"],

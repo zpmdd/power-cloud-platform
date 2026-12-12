@@ -9,7 +9,7 @@ def assignment(db, sid, role, body):
     # 读取配置与创建工单使用同一写事务，防止预览后方案已经变更。
     check(role == "operator", 403, "无派单权限")
     key = body.get("planId")
-    check(any(p["id"] == key for p in plans(sid)), 400, "方案无效")
+    check(any(p["id"] == key for p in plans(sid, db)), 400, "方案无效")
     plan = standards.handle(db, "GET", sid, ["plans", key], {}, role, {})
     check(plan["enabled"], 409, "巡检方案已停用，请刷新后选择其他方案")
     check(body.keys() <= {"planId", "planVersion", "plannedDate"}, 400,
