@@ -16,10 +16,10 @@ VITE_IDENTITY_MODE=demo VITE_API_BASE=http://127.0.0.1:8100/api npm --prefix app
 
 ## 使用本机账号
 
-按[账号说明](../../services/api/identity/README.md)在独立账号库创建有 S1 权限的虚构运行员。按[启动器说明](../../scripts/dev/README.md)安装后台与 PAD 依赖，停止上一批开发服务，再在仓库根目录显式启用账号 PAD。
+按[账号说明](../../services/api/identity/README.md)在独立账号库创建有 S1 权限的虚构运行员。按[启动器说明](../../scripts/dev/README.md)安装后台与 PAD 依赖，停止上一批开发服务。在建号时设置了 `ACCOUNT_DB` 的同一终端，回到仓库根目录，使用刚才的账号库启动后台和 PAD。
 
 ```sh
-python3 scripts/dev/dev.py start --accounts local/accounts.sqlite --api-port 8101 --with-pad
+python3 scripts/dev/dev.py start --accounts "$ACCOUNT_DB" --api-port 8101 --with-pad
 ```
 
 账号模式请使用 [现场巡检账号入口](http://127.0.0.1:3101/)，与[后台](http://127.0.0.1:3100/)分别登录。两端必须连接同一个本机账号服务。上例启动器为 PAD 设置 `VITE_IDENTITY_MODE=local` 和 `VITE_API_BASE=http://127.0.0.1:8101/api`。8101 是示例端口，省略 `--api-port` 时默认为 8100。只有同批启动时后台才显示账号 PAD 入口。账号配置错误时页面提示检查配置，不会切换为演示身份。
