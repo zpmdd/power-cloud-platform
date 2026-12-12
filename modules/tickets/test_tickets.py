@@ -6,7 +6,7 @@ import json
 import re
 import sqlite3
 import unittest
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 from domain import Problem
 from modules import tickets
@@ -87,6 +87,106 @@ class TicketTests(unittest.TestCase):
         self.assertEqual(self.request(query="number=%25"), [])
         self.assertEqual(self.request(query="number=S2-"), [])
         self.assertEqual(len(self.request(query="number=s1-w&status=voided&q=图册")), 3)
+
+    def test_projects_match_only_known_station_archives(self):
+        options = ["filters", "projects"]
+        first = self.request(options, role="reviewer")
+        second = self.request(options, role="manager", sid="S2")
+        self.assertEqual(len(first), 2)
+        self.assertEqual(len(second), 2)
+        self.assertFalse(set(first) & set(second))
+        self.rejects(403, options, sid="S2")
+        self.rejects(403, options, method="POST")
+        self.rejects(400, options, query="month=2026-11")
+        self.assertEqual(self.request(query=urlencode(dict(project=second[0]))), [])
+        self.assertEqual(self.request(query="project=示例"), [])
+        for sid, choices in (("S1", first), ("S2", second)):
+            for project in choices:
+                rows = self.request(query=urlencode(dict(project=project)), sid=sid, role="manager")
+                self.assertEqual(len(rows), 6)
+                self.assertEqual({row["project"] for row in rows}, {project})
+                for row in rows:
+                    self.assertEqual(row["stationId"], sid)
+                    if row["status"] == "voided":
+                        self.assertIsNone(row["completedAt"])
+                    else:
+                        self.assertTrue(row["completedAt"].endswith("+08:00"))
+                        self.assertLessEqual(row["completedAt"][:10], row["archivedOn"])
+
+    def test_completed_time_includes_full_day_minute_or_exact_second(self):
+        def ids(**query):
+            return [item["id"] for item in self.request(query=urlencode(query))]
+
+        period = dict(completedFrom="2026-11-01", completedTo="2026-11-30")
+        self.assertEqual(ids(**period), ["S1-O-20261218", "S1-W-20261126"])
+        self.assertEqual(ids(**period, month="2026-11"), ["S1-W-20261126"])
+        self.assertEqual(ids(**period, startDate="2026-12-01", type="operation"), ["S1-O-20261218"])
+        self.assertEqual(ids(**period, endDate="2026-11-18"), [])
+        self.assertEqual(ids(**period, status="voided"), [])
+        project = self.request(["S1-O-20261118"])["project"]
+        self.assertEqual(ids(**period, project=project, status="archived", q="展示"), ["S1-O-20261218"])
+        self.assertEqual(ids(completedTo="2026-10-15"), ["S1-O-20261018"])
+        self.assertEqual(ids(completedFrom="2026-12-01"), ["S1-W-20261226"])
+        self.assertEqual(ids(completedTo="2026-10-31", month="2026-11"), ["S1-O-20261118"])
+        self.assertEqual(ids(completedFrom="2026-11-30T23:59", completedTo="2026-11-30T23:59"),
+                         ["S1-O-20261218"])
+        moment = "2026-11-24T14:35:20+08:00"
+        self.assertEqual(ids(completedFrom=moment, completedTo=moment), ["S1-W-20261126"])
+        self.assertEqual(ids(completedFrom="2026-11-24T14:35:21", completedTo="2026-11-24"), [])
+        self.assertEqual(ids(completedTo="2026-11-24T14:35:19", number="s1-w-20261126"), [])
+        self.assertEqual(ids(completedFrom="2028-02-29"), [])
+        midnight = self.request(query="completedFrom=2026-11-01&completedTo=2026-11-01",
+                                sid="S2", role="manager")
+        self.assertEqual([r["completedAt"] for r in midnight], ["2026-11-01T00:00:00+08:00"])
+
+    def test_extra_filter_and_export_validation(self):
+        for query in ("project=", "project=甲&project=乙", "project=" + "虚" * 81,
+                      "completedFrom=2026-11-24T14:36&completedTo=2026-11-24T14:35",
+                      "completedTo=2026-11-24T14:30Z", "completedFrom=2026-11-24T14:30%2B09:00",
+                      "completedFrom=2026-11-24T24:00", "completedFrom=2026-02-29",
+                      "completedTo=2026-11", "completedTo=", "completedFrom=20261124",
+                      "completedFrom=2026-11-01&completedFrom=2026-11-02"):
+            with self.subTest(query=query):
+                self.rejects(400, query=query)
+                self.rejects(400, ["export"], query=query)
+        self.rejects(400, query="includeDetails=1")
+        self.rejects(400, ["export"], query="includeDetails=0&includeDetails=1")
+        self.rejects(400, ["export"], query="includeDetails=yes")
+        self.rejects(403, ["export"], sid="S2", query="includeDetails=1")
+
+    def test_extended_csv_preserves_original_columns_and_order(self):
+        for query in ("month=2026-11", "completedFrom=2026-11-01&completedTo=2026-11-30",
+                      "project=示例一部（虚构）&type=operation", "completedFrom=2030-01-01"):
+            items = self.request(query=query)
+            original = self.request(["export"], query)
+            self.assertEqual(self.request(["export"], query + "&includeDetails=0"), original)
+            _, _, extended = self.request(["export"], query + "&includeDetails=1")
+            old = list(csv.reader(io.StringIO(original[2][1:])))
+            new = list(csv.reader(io.StringIO(extended[1:])))
+            self.assertEqual([row[:8] for row in new], old)
+            self.assertEqual(new[0][8:], ["项目部", "完成时间（东八区）"])
+            self.assertEqual([row[8:] for row in new[1:]],
+                             [[item["project"], item["completedAt"] or "未记录"] for item in items])
+
+    def test_historical_archives_never_infer_completion_or_project(self):
+        # 即使编号及归档日期与样例相同，也不能把预置登记贴到其他内容上。
+        self.db.execute("UPDATE tickets_archive SET title='另一份旧档案（虚构）' WHERE id='S1-W-20261126'")
+        self.db.execute("INSERT INTO tickets_archive VALUES ('S1','OLD-01','work','旧样例（虚构）','2026-11-24')")
+        tickets.initialize(self.db)
+        for tid in ("OLD-01", "S1-W-20261126"):
+            detail = self.request([tid])
+            self.assertIsNone(detail["project"])
+            self.assertIsNone(detail["completedAt"])
+            query = "number=" + tid
+            self.assertEqual(self.request(query=query)[0]["archivedOn"], detail["archivedOn"])
+            for condition in ("completedFrom=2026-01-01", "completedTo=2026-12-31",
+                              "project=示例一站综合项目部（虚构）"):
+                self.assertEqual(self.request(query=query + "&" + condition), [])
+            _, _, text = self.request(["export"], query + "&includeDetails=1")
+            _, row = csv.reader(io.StringIO(text[1:]))
+            self.assertEqual(row[8:], ["未记录", "未记录"])
+        self.db.execute("DELETE FROM tickets_archive WHERE stationId='S1' AND id<>'OLD-01'")
+        self.assertEqual(self.request(["filters", "projects"]), [])
 
     def test_exports_match_list_and_detail_including_voided_tickets(self):
         for sid, role in (("S1", "operator"), ("S1", "reviewer"), ("S2", "manager")):

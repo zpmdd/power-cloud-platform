@@ -22,8 +22,15 @@ type Ticket = {
   title: string;
   archivedOn: string;
   status?: keyof typeof statuses;
+  project?: string | null;
+  completedAt?: string | null;
 };
 type Detail = Ticket & { stationName: string; attachment: TicketAttachment };
+
+function completionTime(ticket: Ticket) {
+  if (ticket.status === "voided" || !ticket.completedAt) return "未记录";
+  return ticket.completedAt.replace("T", " ").replace(/\+08:00$/, "");
+}
 
 function TicketDialog({ id, close }: { id: string; close: () => void }) {
   const { station, role } = useStation();
@@ -46,6 +53,12 @@ function TicketDialog({ id, close }: { id: string; close: () => void }) {
             {id} · {ticket?.stationName ?? station.name}
             {ticket && ` · ${ticket.archivedOn} 归档 · ${statuses[ticket.status ?? "archived"]}`}
           </DialogDescription>
+          {ticket && (
+            <div className="flex flex-wrap justify-center gap-x-5 gap-y-1 text-sm sm:justify-start">
+              <span className="wrap-anywhere">项目部 {ticket.project ?? "未记录"}</span>
+              <span className="tabular-nums">完成时间（东八区） {completionTime(ticket)}</span>
+            </div>
+          )}
           {ticket?.status === "voided" && (
             <p className="text-muted-foreground text-xs">该虚构档案已标记作废，保留原附件以供回查。</p>
           )}
@@ -67,8 +80,9 @@ function Archive({ items, open }: { items: Ticket[]; open: (id: string) => void 
         <tr>
           <th className="hidden @3xl:table-cell">档案编号</th>
           <th className="hidden @xl:table-cell">票种</th>
-          <th>档案名称</th>
+          <th>档案名称 / 项目部</th>
           <th className="hidden @xl:table-cell">档案状态</th>
+          <th className="hidden @5xl:table-cell">完成时间（东八区）</th>
           <th className="hidden @xl:table-cell" aria-sort="descending">
             归档日期
           </th>
@@ -78,16 +92,25 @@ function Archive({ items, open }: { items: Ticket[]; open: (id: string) => void 
       <tbody>
         {items.map((item) => (
           <tr key={item.id}>
-            <td className="hidden @3xl:table-cell">{item.id}</td>
+            <td className="hidden max-w-48 wrap-anywhere whitespace-normal @3xl:table-cell">{item.id}</td>
             <td className="hidden @xl:table-cell">{types[item.type]}</td>
             <td>
               <div className="font-medium wrap-anywhere whitespace-normal">{item.title}</div>
-              <div className="text-muted-foreground mt-0.5 text-xs @3xl:hidden">{item.id}</div>
+              <div className="text-muted-foreground mt-0.5 text-xs wrap-anywhere whitespace-normal">
+                {item.project ?? "未记录"}
+              </div>
+              <div className="text-muted-foreground mt-0.5 text-xs wrap-anywhere whitespace-normal @3xl:hidden">
+                {item.id}
+              </div>
               <div className="text-muted-foreground mt-1 text-xs whitespace-normal @xl:hidden">
-                {types[item.type]} · {statuses[item.status ?? "archived"]} · {item.archivedOn}
+                {types[item.type]} · {statuses[item.status ?? "archived"]} · 归档 {item.archivedOn}
+              </div>
+              <div className="text-muted-foreground mt-1 text-xs whitespace-normal @5xl:hidden">
+                完成时间 {completionTime(item)}
               </div>
             </td>
             <td className="hidden @xl:table-cell">{statuses[item.status ?? "archived"]}</td>
+            <td className="hidden @5xl:table-cell">{completionTime(item)}</td>
             <td className="hidden @xl:table-cell">{item.archivedOn}</td>
             <td className="text-right">
               <Button
@@ -117,8 +140,13 @@ function TicketArchive() {
   const { query, hint, error } = archiveQuery(filters, month);
   const path = stationPath(station.id, "tickets");
   const list = useResource<Ticket[]>(role, query ? `${path}?${query}` : null);
+  const projects = useResource<string[]>(role, `${path}/filters/projects`);
   const filtered =
-    filters.mode !== "month" || filters.type !== "all" || filters.status !== "all" || Boolean(filters.keyword.trim());
+    filters.mode !== "month" ||
+    filters.type !== "all" ||
+    filters.status !== "all" ||
+    filters.project !== "all" ||
+    Boolean(filters.keyword.trim());
   const reset = () => setFilters(initialFilters);
 
   return (
@@ -126,17 +154,21 @@ function TicketArchive() {
       <PageHeading
         title="两票档案"
         detail={`${station.name} · 只读 · 虚构样例仅供查阅`}
-        reload={query ? list.reload : undefined}
+        reload={() => {
+          list.reload();
+          projects.reload();
+        }}
       >
         <FileButton
           key={query}
-          path={`${path}/export?${query ?? ""}`}
+          path={`${path}/export?includeDetails=1&${query ?? ""}`}
           filename={`${station.id}-tickets.csv`}
-          disabled={!list.data?.length}
+          disabled={!query || !list.data?.length}
         />
       </PageHeading>
       <section className="panel overflow-hidden">
-        <ArchiveFilters filters={filters} change={setFilters} reset={reset} />
+        <ArchiveFilters filters={filters} projects={projects.data} change={setFilters} reset={reset} />
+        {projects.error && <Pending error={`项目部选项加载失败（${projects.error}）`} reload={projects.reload} />}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-3 @xl:px-5">
           <span className="text-muted-foreground text-xs tabular-nums" aria-live="polite">
             {list.data && `共 ${list.data.length} 条 · `}按归档日期降序
@@ -186,6 +218,6 @@ function TicketArchive() {
 }
 
 export default function Page() {
-  const { station, role, month } = useStation();
-  return <TicketArchive key={`${role}/${station.id}/${month}`} />;
+  const { station, role } = useStation();
+  return <TicketArchive key={`${role}/${station.id}`} />;
 }
