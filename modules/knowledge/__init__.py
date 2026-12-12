@@ -3,7 +3,7 @@
 import re
 from datetime import datetime
 
-from domain import SCOPES, STATIONS, Problem, check, devices, now, verify_version
+from domain import SCOPES, STATIONS, Problem, check, devices, note, now, verify_version
 from modules import defects
 
 
@@ -39,6 +39,12 @@ def initialize(db):
             shared INTEGER NOT NULL CHECK (shared IN (0,1)),
             version INTEGER NOT NULL, changedAt TEXT NOT NULL,
             PRIMARY KEY (stationId, caseId))""")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS knowledge_share_history (
+            stationId TEXT NOT NULL, caseId TEXT NOT NULL, version INTEGER NOT NULL,
+            sourceVersion INTEGER, action TEXT NOT NULL, changedAt TEXT NOT NULL,
+            role TEXT NOT NULL, note TEXT NOT NULL,
+            PRIMARY KEY (stationId, caseId, version))""")
     categories = {c["id"]: c for c in defects.CATEGORIES}
     for station in STATIONS:
         sid = station["id"]
@@ -59,39 +65,76 @@ def initialize(db):
                 ON CONFLICT(stationId,caseId) DO NOTHING""", (sid, case_id, archived))
 
 
-# 归档工单为终态，直接读取原始字段。共享版本与工单版本独立。
+# 只使用同站、同版本的归档事件。旧库无发布快照，保留其已有共享状态。
 _CASES = """
     WITH cases AS (
         SELECT r.stationId, r.id, r.deviceId, r.deviceType, r.deviceName, r.categoryId,
                r.categoryName, r.location, r.description, r.result, r.reportedAt,
-               h.at AS archivedAt, 'defect' AS source
+               h.at AS archivedAt, 'defect' AS source, r.version AS sourceVersion
         FROM defects_records r
-        LEFT JOIN defects_history h
+        JOIN defects_history h
           ON h.stationId=r.stationId AND h.defectId=r.id
-         AND h.version=r.version AND h.action='archive'
-        WHERE r.stationId=:sid AND r.status='archived'
+         AND h.version=r.version AND h.action='archive' AND h.status='archived'
+        WHERE r.stationId=:sid AND r.status='archived' AND r.version>0
         UNION ALL
         SELECT stationId, id, deviceId, deviceType, deviceName, categoryId, categoryName,
-               location, description, result, reportedAt, archivedAt, 'example' AS source
+               location, description, result, reportedAt, archivedAt, 'example', NULL
         FROM knowledge_examples WHERE stationId=:sid
+    ), current_cases AS (
+        SELECT c.*, COALESCE(s.version,0) AS version, s.changedAt,
+               CASE WHEN a.sourceVersion IS NULL OR a.sourceVersion=c.sourceVersion
+                    THEN COALESCE(s.shared,0) ELSE 0 END AS shared
+        FROM cases c LEFT JOIN knowledge_shares s
+          ON s.stationId=c.stationId AND s.caseId=c.id
+        LEFT JOIN knowledge_share_history a
+          ON a.stationId=s.stationId AND a.caseId=s.caseId AND a.version=s.version
     )
-    SELECT c.*, COALESCE(s.shared,0) AS shared, COALESCE(s.version,0) AS version, s.changedAt
-    FROM cases c LEFT JOIN knowledge_shares s
-      ON s.stationId=c.stationId AND s.caseId=c.id
+    SELECT c.* FROM current_cases c
 """
 
 
-def _case(row):
-    item = dict(row, shared=bool(row["shared"]), elapsedSeconds=None)
-    if row["archivedAt"] and row["reportedAt"]:
-        elapsed = datetime.fromisoformat(row["archivedAt"]) - datetime.fromisoformat(row["reportedAt"])
-        if elapsed.total_seconds() >= 0:
-            item["elapsedSeconds"] = int(elapsed.total_seconds())
-    return item
+def _categories(db, sid, role, query, management):
+    if management:
+        try:
+            return defects.handle(db, "GET", sid, ["categories", "manage"], query, role, {})
+        except Problem as exc:
+            if exc.status != 404:
+                raise
+    # 旧版只有可报缺类别，没有类别版本。
+    choices = defects.handle(db, "GET", sid, ["categories"], query, role, {})
+    return [dict(c, enabled=True) for c in choices]
 
 
-def _read(db, sid, management, case_id, query):
-    allowed = {"deviceType", "categoryId", "keyword", "month"}
+def _catalog(db, sid, role):
+    return {(c["id"], c["deviceType"]): c for c in _categories(db, sid, role, {}, True)}
+
+
+def _elapsed(start, end):
+    try:
+        reported, archived = datetime.fromisoformat(start), datetime.fromisoformat(end)
+        if reported.tzinfo is None or archived.tzinfo is None:
+            return None
+        seconds = (archived - reported).total_seconds()
+        return int(seconds) if seconds >= 0 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _case(row, catalog):
+    # 保留工单当时的类别名称。时限只与本站当前类别对照，不倒推历史考核。
+    category = catalog.get((row["categoryId"], row["deviceType"]), {})
+    limit = category.get("limitHours")
+    elapsed = _elapsed(row["reportedAt"], row["archivedAt"])
+    comparison = None
+    if elapsed is not None and limit is not None:
+        comparison = "over" if elapsed > limit * 3600 else "within"
+    return dict(row, shared=bool(row["shared"]), elapsedSeconds=elapsed,
+                currentCategoryName=category.get("name"), categoryVersion=category.get("version"),
+                categoryEnabled=category.get("enabled"), limitHours=limit, limitStatus=comparison)
+
+
+def _read(db, sid, role, management, case_id, query):
+    allowed = {"deviceType", "categoryId", "location", "keyword", "month"}
     if management:
         allowed.add("shared")
     check(query.keys() <= allowed and not (case_id is not None and query), 400, "筛选项无效")
@@ -100,7 +143,7 @@ def _read(db, sid, management, case_id, query):
     for key, values in query.items():
         check(len(values) == 1 and values[0].strip(), 400, "筛选值为空或重复")
         args[key] = values[0].strip()
-    for key in ("deviceType", "categoryId"):
+    for key in ("deviceType", "categoryId", "location"):
         if key in args:
             clauses.append(f"c.{key}=:{key}")
     if "keyword" in args:
@@ -111,74 +154,108 @@ def _read(db, sid, management, case_id, query):
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", args["month"]), 400, "报缺月份无效")
         clauses.append("substr(c.reportedAt,1,7)=:month")
     if not management:
-        clauses.append("s.shared=1")
+        clauses.append("c.shared=1")
     elif "shared" in args:
         check(args["shared"] in ("true", "false"), 400, "共享状态无效")
         args["shared"] = int(args["shared"] == "true")
-        clauses.append("COALESCE(s.shared,0)=:shared")
+        clauses.append("c.shared=:shared")
     if case_id is not None:
         clauses.append("c.id=:id")
         args["id"] = case_id
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    catalog = _catalog(db, sid, role)
     rows = db.execute(_CASES + where + " ORDER BY c.archivedAt DESC, c.id", args)
     if case_id is not None:
         row = rows.fetchone()
         check(row, 404, "案例不存在")
-        return _case(row)
-    return [_case(row) for row in rows]
+        return _case(row, catalog)
+    return [_case(row, catalog) for row in rows]
 
 
-def _share(db, sid, body):
-    check(body.keys() == {"shared", "items"} and type(body["shared"]) is bool)
-    items = body["items"]
+def _preview(db, sid, role, body):
+    check(body.keys() <= {"shared", "items", "note"} and type(body.get("shared")) is bool)
+    items = body.get("items")
     check(isinstance(items, list) and 1 <= len(items) <= 100, 400, "每次请选择 1 至 100 条记录")
-    target = body["shared"]
-    seen = set()
+    refs = {}
     for item in items:
-        check(isinstance(item, dict) and item.keys() == {"id", "version"})
+        check(isinstance(item, dict) and {"id", "version"} <= item.keys()
+              <= {"id", "version", "sourceVersion", "categoryVersion"})
         case_id = item["id"]
-        check(isinstance(case_id, str) and case_id.strip() and case_id not in seen,
+        check(isinstance(case_id, str) and case_id.strip() and case_id not in refs,
               400, "案例编号为空或重复")
-        seen.add(case_id)
-        row = db.execute("""
-            SELECT r.status, COALESCE(s.shared,0) AS shared, COALESCE(s.version,0) AS version
-            FROM (
-                SELECT status FROM defects_records WHERE stationId=? AND id=?
-                UNION ALL
-                SELECT 'archived' FROM knowledge_examples WHERE stationId=? AND id=?
-            ) r LEFT JOIN knowledge_shares s ON s.stationId=? AND s.caseId=?""",
-            (sid, case_id, sid, case_id, sid, case_id)).fetchone()
-        check(row, 404, "本站找不到该案例")
-        check(row["status"] == "archived", 409, "只能共享已归档缺陷")
-        verify_version(item, row["version"])
-        check(bool(row["shared"]) != target, 409, "共享状态未改变，请刷新")
+        refs[case_id] = item
 
-    # 主服务已开启写事务。整批校验通过后才写入，取消也保留版本。
-    at = now()
-    for item in items:
+    args = {f"id{i}": key for i, key in enumerate(refs)}
+    ids = ",".join(":" + key for key in args)
+    rows = db.execute(_CASES + f" WHERE c.id IN ({ids})", dict(args, sid=sid))
+    catalog = _catalog(db, sid, role)
+    current = {row["id"]: _case(row, catalog) for row in rows}
+    for case_id, ref in refs.items():
+        if case_id not in current:
+            exists = db.execute("SELECT 1 FROM defects_records WHERE stationId=? AND id=?",
+                                (sid, case_id)).fetchone()
+            check(exists, 404, "本站找不到该案例")
+            raise Problem(409, "未找到匹配当前版本的归档记录，请刷新")
+        case = current[case_id]
+        verify_version(ref, case["version"])
+        for field, label in (("sourceVersion", "来源工单"), ("categoryVersion", "故障类别")):
+            if field in ref:
+                value = ref[field]
+                check(value is None or type(value) is int, 400, label + "版本无效")
+                check(value == case[field], 409, label + "已变更，请刷新后重新预览")
+        check(case["shared"] != body["shared"], 409, "共享状态未改变，请刷新")
+    return dict(stationId=sid, shared=body["shared"], note=note(body, required=False),
+                items=[current[key] for key in refs])
+
+
+def _share(db, sid, role, body):
+    # 在主服务的写事务中重新校验整批版本，预览本身不写库。
+    preview = _preview(db, sid, role, body)
+    target, at = preview["shared"], now()
+    result = []
+    for item in preview["items"]:
+        case_id, version = item["id"], item["version"] + 1
         change = db.execute("""
             INSERT INTO knowledge_shares VALUES (?,?,?,?,?)
             ON CONFLICT(stationId,caseId) DO UPDATE SET
                 shared=excluded.shared, version=excluded.version, changedAt=excluded.changedAt
             WHERE knowledge_shares.version=excluded.version-1""",
-            (sid, item["id"], target, item["version"] + 1, at))
+            (sid, case_id, target, version, at))
         check(change.rowcount == 1, 409, "共享记录已变更，请刷新")
-    return dict(stationId=sid, shared=target, changedAt=at,
-                items=[dict(id=i["id"], version=i["version"] + 1) for i in items])
+        db.execute("""
+            INSERT INTO knowledge_share_history
+                (stationId,caseId,version,sourceVersion,action,changedAt,role,note)
+            VALUES (?,?,?,?,?,?,?,?)""",
+            (sid, case_id, version, item["sourceVersion"], "share" if target else "withdraw",
+             at, role, preview["note"]))
+        result.append(dict(id=case_id, version=version))
+    return dict(stationId=sid, shared=target, changedAt=at, items=result)
+
+
+def _history(db, sid, case_id):
+    exists = db.execute(_CASES + " WHERE c.id=:id", dict(sid=sid, id=case_id)).fetchone()
+    check(exists, 404, "本站找不到该案例")
+    return [dict(row) for row in db.execute("""
+        SELECT version,sourceVersion,action,changedAt,role,note FROM knowledge_share_history
+        WHERE stationId=? AND caseId=? ORDER BY version DESC""", (sid, case_id))]
 
 
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
     if method == "GET":
-        if tail == ["categories"]:
-            choices = defects.handle(db, "GET", sid, ["categories"], query, role, {})
-            return [dict(c, enabled=c.get("enabled", True)) for c in choices]
+        if tail in (["categories"], ["categories", "manage"]):
+            return _categories(db, sid, role, query, len(tail) == 2)
         management = tail[:1] == ["shares"]
         rest = tail[1:] if management else tail
+        if management and len(rest) == 2 and rest[1] == "history":
+            check(not query, 400, "共享历史不接受查询参数")
+            return _history(db, sid, rest[0])
         if len(rest) <= 1:
-            return _read(db, sid, management, rest[0] if rest else None, query)
-    if method == "POST" and tail == ["shares"]:
+            return _read(db, sid, role, management, rest[0] if rest else None, query)
+    if method == "POST" and tail in (["shares"], ["shares", "preview"]):
         check(role == "operator", 403, "仅运行员可管理共享")
         check(not query, 400, "共享操作不接受查询参数")
-        return _share(db, sid, body)
+        if len(tail) == 2:
+            return _preview(db, sid, role, body)
+        return _share(db, sid, role, body)
     raise Problem(404, "资源不存在")

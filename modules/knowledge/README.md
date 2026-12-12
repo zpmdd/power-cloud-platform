@@ -5,9 +5,9 @@
 ## 数据与权限
 
 - 主服务将 `knowledge` 注册到 `modules.REGISTRY`，同时加载 `defects`。连接使用 `sqlite3.Row`，主服务控制事务。模块提供 `initialize(db)` 和 `handle(db, method, sid, tail, query, role, body)`。
-- 只读复用 `defects` 的本站报缺类别、`defects_records` 的归档记录和 `defects_history` 中对应归档版本的时间。类别清单当前全部可用，展示启用状态及虚构消缺时限。类别维护、超时告警和照片不在本模块内。
-- `knowledge_examples` 独立保存初始案例，S1 三条、S2 两条，初始均已共享。它们不进入工单统计。`knowledge_shares` 以站点和案例编号为联合主键，保留共享状态、共享版本及最近变更时间。重新初始化不会恢复已取消的共享。
-- `X-Demo-Role` 仅用于本地模拟。运行员 `operator` 可在 S1 查询、共享及取消。审核员 `reviewer` 只读 S1，管理者 `manager` 可分站查询 S1、S2，只读。站点只取自请求路径，禁止跨站共享。
+- 只读查询 `defects` 的本站分类。工单须同时满足 `defects_records` 已归档、`defects_history` 存在同站同编号同版本的归档事件。类别维护由缺陷模块负责，停用类别仍可查阅其历史案例。
+- `knowledge_examples` 独立保存初始虚构案例，S1 三条、S2 两条，初始均已共享。它们不进入工单统计。`knowledge_shares` 以站点和案例编号为联合主键，保留共享状态、共享版本及最近变更时间。新操作同步写入 `knowledge_share_history`。重复初始化保留取消状态，旧库没有的操作记录不补造。
+- 运行员 `operator` 可在 S1 查询、预览、共享及取消。审核员 `reviewer` 只读 S1，管理者 `manager` 可分站查询 S1、S2，只读。演示模式用 `X-Demo-Role`，本机登录模式由主服务校验身份并进一步限制授权站点。站点只取自请求路径，禁止跨站共享。
 
 ## 接口
 
@@ -15,14 +15,17 @@
 
 | 方法 | 相对路径 | 结果 |
 | --- | --- | --- |
-| GET | `/categories` | 本站类别数组，支持 `deviceId`、`deviceType`、类别名 `keyword` |
+| GET | `/categories` | 保留可报缺类别数组，支持 `deviceId`、`deviceType`、类别名 `keyword` |
+| GET | `/categories/manage` | 本站类别全表，含停用项及版本，另支持 `enabled=true` 或 `enabled=false`。旧缺陷服务仅返回可报缺类别 |
 | GET | 根路径 | 已共享案例数组 |
 | GET | `/{id}` | 已共享案例详情，取消后返回 404 |
 | GET | `/shares` | 本站共享管理数组，额外支持 `shared=true` 或 `shared=false` |
 | GET | `/shares/{id}` | 共享管理详情，含未共享记录 |
+| GET | `/shares/{id}/history` | 共享与撤销历史，按共享版本倒序。无操作记录时返回空数组 |
+| POST | `/shares/preview` | 只校验，返回目标状态和按请求顺序排列的最新案例，数据库不变 |
 | POST | `/shares` | 单条或批量变更，返回最新共享版本 |
 
-两种案例列表按归档时间倒序、编号升序排列。均支持 `deviceType`、`categoryId`、`month`（东八区报缺月份，格式 `YYYY-MM`，默认不限月）和 `keyword`。关键词按字面匹配设备名、设备类型、故障类别名、位置、故障描述或处理结果。各条件取交集。中文参数请用 URL 编码，无需筛选时省略参数。详情和写入不接收查询参数。
+两种案例列表按归档时间倒序、编号升序排列。均支持 `deviceType`、`categoryId`、`location`（站内位置精确匹配）、`month`（东八区报缺月份，格式 `YYYY-MM`，默认不限月）和 `keyword`。关键词按字面匹配设备名、设备类型、原类别名、位置、故障描述或处理结果。各条件取交集。后台在本站已授权的查询结果中列出位置选项，可单独查看未登记位置的记录。中文参数请用 URL 编码，无需筛选时省略参数。详情和写入不接收查询参数。
 
 ### 类别和案例示例
 
@@ -40,11 +43,17 @@
     "stationId": "S1",
     "id": "example-S1-D1",
     "source": "example",
+    "sourceVersion": null,
     "deviceId": "S1-D1",
     "deviceType": "逆变器",
     "deviceName": "逆变器 01",
     "categoryId": "INV-COMM",
     "categoryName": "通信中断",
+    "currentCategoryName": "通信中断",
+    "categoryVersion": 1,
+    "categoryEnabled": true,
+    "limitHours": 4,
+    "limitStatus": "within",
     "location": "方阵一区",
     "description": "虚构样例 · 监测曲线出现空段，通信状态短时中断。",
     "result": "补录缺失数据后，连续两个采集周期数据完整。",
@@ -58,13 +67,23 @@
 ]
 ```
 
-`source` 取 `example`（独立虚构案例）或 `defect`（归档工单，`id` 沿用缺陷编号）。`elapsedSeconds` 表示报缺至归档的秒数，缺少时间或时间倒置时为 `null`。源工单没有实际恢复时刻，因此不能用它计算停机时长。未共享过的工单初始 `shared=false`、`version=0`、`changedAt=null`。
+`source` 取 `example`（独立虚构案例，`sourceVersion=null`）或 `defect`（归档工单，`id` 沿用缺陷编号，`sourceVersion` 取归档版号）。未共享过的工单初始 `shared=false`、`version=0`、`changedAt=null`。已记录来源版本的共享不会自动发布另一版本。
+
+消缺流程耗时 `elapsedSeconds` 是报缺到归档的整秒数，含审核时间。无起止时间、时间无效、缺少时区或时序倒置时为 `null`，零秒保留。缺少实际恢复记录，不能据此确定停机时长。`categoryName` 保留原名称，`currentCategoryName`、`categoryVersion`、`categoryEnabled` 与 `limitHours` 按本站当前类别编号和设备类型读取。任一比较值缺失时 `limitStatus=null`，超过当前时限为 `over`，其余为 `within`，含刚好达到时限。该比较仅供本地演示参考，不倒推历史考核。
 
 ### 变更示例
 
-运行员向 `POST /api/stations/S1/knowledge/shares` 发送 JSON，`shared` 为目标布尔值。`items` 含 1 至 100 个不重复的编号及整数共享版本，均从 `/shares` 取值。工单本身有独立版本。
+运行员向 `POST /api/stations/S1/knowledge/shares/preview` 发送 JSON，`shared` 为目标布尔值。`items` 含 1 至 100 个不重复的编号及整数共享版本，均从 `/shares` 取值。预览返回 `{stationId,shared,note,items}`，其中 `items` 为案例对象数组。确认时向 `POST /api/stations/S1/knowledge/shares` 提交预览中的引用字段，服务端重新校验。可选 `note` 最多 1000 字符，后台用于填写取消原因。旧请求只传 `id` 和 `version` 仍有效，未提供的来源和类别版本只按提交时的当前数据核验。
 
-先取消两条虚构案例的共享。
+例如下列虚构请求可用于取消预览和确认。
+
+```json
+{"shared":false,"items":[{"id":"example-S1-D1","version":1,"sourceVersion":null,"categoryVersion":1}],"note":"虚构样例复核"}
+```
+
+确认后 `GET /shares/example-S1-D1/history` 可查 `version`、`sourceVersion`、`action`（`share` 或 `withdraw`）、`changedAt`、`role` 和 `note`。记录由服务端写入，读写和预览失败均不新增记录。
+
+以下示例从新库独立执行，先取消两条虚构案例的共享。
 
 ```json
 {"shared":false,"items":[{"id":"example-S1-D1","version":1},{"id":"example-S1-D5","version":1}]}

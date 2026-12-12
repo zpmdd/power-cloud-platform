@@ -11,9 +11,17 @@ import { stationPath } from "@/lib/api";
 import { MonthSelect } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
-import { CaseTable, type KnowledgeCase } from "./case-table";
+import type { KnowledgeCase } from "./case-info";
+import { CaseTable } from "./case-table";
 
-export type Category = { id: string; deviceType: string; name: string; limitHours: number; enabled: boolean };
+export type Category = {
+  id: string;
+  deviceType: string;
+  name: string;
+  limitHours: number | null;
+  enabled: boolean;
+  version?: number;
+};
 
 type SearchProps = {
   manage: boolean;
@@ -30,6 +38,7 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
   const [byMonth, setByMonth] = useState(false);
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
+  const [location, setLocation] = useState<string | null>(null);
   const query = new URLSearchParams();
   if (deviceType) query.set("deviceType", deviceType);
   if (categoryId) query.set("categoryId", categoryId);
@@ -39,6 +48,11 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
   const resource = manage ? "knowledge/shares" : "knowledge";
   const path = stationPath(station.id, resource + (query.size ? `?${query}` : ""));
   const result = useResource<KnowledgeCase[]>(role, path);
+  // 在已授权并命中其它条件的结果内切换位置，保留空位置与“全部”的区别。
+  const locations = new Set(result.data?.map((row) => row.location || ""));
+  if (location !== null) locations.add(location);
+  const visible = result.data?.filter((row) => location === null || (row.location || "") === location);
+  const filtered = query.size > 0 || location !== null;
 
   function reset() {
     resetDevice();
@@ -46,6 +60,7 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
     setByMonth(false);
     setSearch("");
     setKeyword("");
+    setLocation(null);
   }
 
   return (
@@ -54,12 +69,12 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="panel-title">{manage ? "缺陷共享管理" : "缺陷知识中心"}</h2>
           <span className="text-muted-foreground text-xs">
-            {manage ? "仅列出已归档缺陷和独立虚构案例" : "仅显示本站已共享案例"}
+            {manage ? "已归档缺陷和独立虚构案例" : "本站已共享案例"} · 消缺耗时按报缺至归档计算，对照当前类别时限
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Select value={categoryId || "all"} onValueChange={(value) => setCategoryId(value === "all" ? "" : value)}>
-            <SelectTrigger aria-label="故障类别">
+            <SelectTrigger className="max-w-full @lg:max-w-60" aria-label="故障类别">
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper">
@@ -68,6 +83,23 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
                 <SelectItem key={c.id} value={c.id}>
                   {!deviceType && `${c.deviceType} · `}
                   {c.name}
+                  {!c.enabled && "（停用）"}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            value={location === null ? "all" : `site:${location}`}
+            onValueChange={(value) => setLocation(value === "all" ? null : value.slice("site:".length))}
+          >
+            <SelectTrigger className="max-w-full @lg:max-w-52" aria-label="站内位置">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              <SelectItem value="all">全部站内位置</SelectItem>
+              {[...locations].map((name) => (
+                <SelectItem key={name} value={`site:${name}`}>
+                  <span className="block max-w-64 truncate">{name || "未登记位置"}</span>
                 </SelectItem>
               ))}
             </SelectContent>
@@ -116,7 +148,7 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
               <Search />
               查询
             </Button>
-            {(query.size > 0 || search) && (
+            {(filtered || search) && (
               <Button type="button" variant="ghost" onClick={reset}>
                 重置
               </Button>
@@ -125,13 +157,13 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
         </div>
       </div>
       {!result.data && <Pending {...result} />}
-      {result.data && result.data.length > 0 && (
-        <CaseTable key={path} rows={result.data} manage={manage} refresh={result.reload} />
+      {visible && visible.length > 0 && (
+        <CaseTable key={JSON.stringify([path, location])} rows={visible} manage={manage} refresh={result.reload} />
       )}
-      {result.data?.length === 0 && (
+      {visible?.length === 0 && (
         <Empty>
-          {query.size ? "没有符合条件的案例。" : "本站暂无可查看的案例。"}
-          {query.size > 0 && (
+          {filtered ? "没有符合条件的案例。" : "本站暂无可查看的案例。"}
+          {filtered && (
             <Button size="sm" variant="outline" onClick={reset}>
               清除筛选
             </Button>

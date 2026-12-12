@@ -1,0 +1,180 @@
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useResource } from "@/hooks/use-resource";
+import { stationPath } from "@/lib/api";
+import { type Role, roles, timestamp } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Pending } from "../_components/state";
+
+export type KnowledgeCase = {
+  id: string;
+  source: "example" | "defect";
+  sourceVersion: number | null;
+  deviceId: string;
+  deviceType: string;
+  deviceName: string;
+  categoryName: string;
+  currentCategoryName: string | null;
+  categoryVersion: number | null;
+  categoryEnabled: boolean | null;
+  description: string;
+  location: string;
+  result: string;
+  reportedAt: string | null;
+  archivedAt: string | null;
+  elapsedSeconds: number | null;
+  limitHours: number | null;
+  limitStatus: "over" | "within" | null;
+  shared: boolean;
+  version: number;
+  changedAt: string | null;
+};
+
+type Change = {
+  action: "share" | "withdraw";
+  version: number;
+  sourceVersion: number | null;
+  changedAt: string;
+  role: Role;
+  note: string;
+};
+
+function duration(seconds: number | null) {
+  if (seconds == null) return "未记录";
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const rest = seconds % 60;
+  return [hours && `${hours} 小时`, minutes && `${minutes} 分`, (rest || !seconds) && `${rest} 秒`]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function recorded(at: string | null) {
+  return at && /(?:Z|[+-]\d{2}:\d{2})$/.test(at) && Number.isFinite(Date.parse(at)) ? timestamp(at) : "未记录";
+}
+
+export function sourceLabel(row: KnowledgeCase) {
+  if (row.source === "example") return "独立虚构案例";
+  return row.sourceVersion == null ? "已归档缺陷" : `已归档缺陷 V${row.sourceVersion}`;
+}
+
+export function Timing({ row }: { row: KnowledgeCase }) {
+  const labels = { over: "超过时限", within: "时限内" };
+  return (
+    <div className="space-y-0.5 tabular-nums">
+      <div>
+        {duration(row.elapsedSeconds)}
+        {row.limitStatus && (
+          <span className={row.limitStatus === "over" ? "text-destructive ml-2" : "ml-2 text-(--series-secondary)"}>
+            {labels[row.limitStatus]}
+          </span>
+        )}
+      </div>
+      <div className="text-muted-foreground text-xs">
+        当前时限 {row.limitHours == null ? "未记录" : `${row.limitHours} 小时`}
+        {row.categoryEnabled === false && " · 类别已停用"}
+      </div>
+    </div>
+  );
+}
+
+function ShareHistory({ id }: { id: string }) {
+  const { station, role } = useStation();
+  const history = useResource<Change[]>(
+    role,
+    stationPath(station.id, `knowledge/shares/${encodeURIComponent(id)}/history`),
+  );
+  return (
+    <section className="min-w-0 space-y-2 border-t pt-3">
+      <h3 className="text-sm font-semibold">共享记录</h3>
+      {!history.data && <Pending {...history} />}
+      {history.data?.length === 0 && <p className="text-muted-foreground text-xs">暂无可追溯的共享操作。</p>}
+      <ol className="divide-y text-xs">
+        {history.data?.map((change) => (
+          <li key={change.version} className="space-y-1 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className="font-medium">
+                {change.action === "share" ? "共享" : "取消共享"} · V{change.version}
+              </span>
+              <time className="text-muted-foreground tabular-nums">{recorded(change.changedAt)}</time>
+            </div>
+            <div className="text-muted-foreground">
+              {roles[change.role].name}
+              {change.sourceVersion != null && ` · 工单 V${change.sourceVersion}`}
+            </div>
+            {change.note && <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{change.note}</p>}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+export function CaseDetail({ id, manage, close }: { id: string; manage: boolean; close: () => void }) {
+  const { station, role } = useStation();
+  const prefix = manage ? "knowledge/shares/" : "knowledge/";
+  const detail = useResource<KnowledgeCase>(role, stationPath(station.id, prefix + encodeURIComponent(id)));
+  const row = detail.data;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
+        <DialogHeader className="min-w-0 pr-6">
+          <DialogTitle className="leading-snug [overflow-wrap:anywhere]">
+            {row ? `${row.deviceName} · ${row.categoryName}` : "案例详情"}
+          </DialogTitle>
+          <DialogDescription>
+            {station.name}
+            {row && ` · ${sourceLabel(row)}`}
+          </DialogDescription>
+        </DialogHeader>
+        {!row && <Pending {...detail} />}
+        {row && (
+          <>
+            <dl className="grid min-w-0 gap-3 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere]">
+              {[
+                ["案例编号", row.id],
+                ["设备类型", row.deviceType],
+                ["设备编号", row.deviceId],
+                ["站内位置", row.location || "未登记"],
+                ["故障描述", row.description || "未记录"],
+                ["处理结果", row.result || "未记录"],
+                ["报缺时间", recorded(row.reportedAt)],
+                ["归档时间", recorded(row.archivedAt)],
+                [
+                  "当前类别",
+                  (row.currentCategoryName ?? "未记录") +
+                    (row.categoryVersion == null ? "" : ` · V${row.categoryVersion}`),
+                ],
+              ].map(([name, value]) => (
+                <div key={name} className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2">
+                  <dt className="text-muted-foreground">{name}</dt>
+                  <dd className="whitespace-pre-wrap tabular-nums">{value}</dd>
+                </div>
+              ))}
+              <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2">
+                <dt className="text-muted-foreground">消缺耗时</dt>
+                <dd>
+                  <Timing row={row} />
+                  <p className="text-muted-foreground text-xs">报缺至归档，含审核用时。</p>
+                </dd>
+              </div>
+              <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2">
+                <dt className="text-muted-foreground">共享状态</dt>
+                <dd>
+                  {row.shared ? "本站已共享" : "未共享"} · V{row.version}
+                  {row.changedAt && <p className="text-muted-foreground text-xs">最近变更 {recorded(row.changedAt)}</p>}
+                </dd>
+              </div>
+            </dl>
+            {manage && <ShareHistory id={row.id} />}
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

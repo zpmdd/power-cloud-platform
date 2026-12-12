@@ -37,6 +37,11 @@ def change(shared, *rows):
     return dict(shared=shared, items=[dict(id=r["id"], version=r["version"]) for r in rows])
 
 
+def versioned(shared, *rows):
+    keys = ("id", "version", "sourceVersion", "categoryVersion")
+    return dict(shared=shared, items=[{key: row[key] for key in keys} for row in rows])
+
+
 class KnowledgeTest(unittest.TestCase):
     def setUp(self):
         self.db = connect()
@@ -181,6 +186,150 @@ class KnowledgeTest(unittest.TestCase):
         self.reject(404, "", valid)
         self.assertEqual(self.call(item["id"]), item)
 
+    def test_location_duration_and_missing_values(self):
+        item = self.call("?deviceType=逆变器&categoryId=INV-COMM&location=方阵一区")[0]
+        self.assertEqual((item["limitHours"], item["elapsedSeconds"], item["limitStatus"]),
+                         (4, 5100, "within"))
+        self.assertIsNone(item["sourceVersion"])
+        self.assertEqual(self.call("?location=方阵一"), [])
+        self.assertEqual(self.call("?location=方阵二区", role="manager"), [])
+        self.reject(400, "?location=甲&location=乙")
+        self.reject(400, "?location=")
+        for end, seconds, status in (
+                ("2026-11-06T08:15:00+08:00", 0, "within"),
+                ("2026-11-06T12:15:00+08:00", 14400, "within"),
+                ("2026-11-06T12:15:01+08:00", 14401, "over"),
+                ("2026-11-06T08:14:59+08:00", None, None),
+                ("2026-11-06T09:00:00", None, None), ("无效时间", None, None), (None, None, None)):
+            with self.db:
+                self.db.execute("UPDATE knowledge_examples SET archivedAt=? WHERE stationId=? AND id=?",
+                                (end, "S1", item["id"]))
+            row = self.call(item["id"])
+            self.assertEqual((row["elapsedSeconds"], row["limitStatus"]), (seconds, status))
+        with self.db:
+            self.db.execute("UPDATE knowledge_examples SET categoryId=?, archivedAt=? WHERE id=?",
+                            ("unknown", item["archivedAt"], item["id"]))
+        row = self.call(item["id"])
+        self.assertEqual(row["elapsedSeconds"], 5100)
+        for key in ("currentCategoryName", "categoryVersion", "categoryEnabled", "limitHours", "limitStatus"):
+            self.assertIsNone(row[key])
+
+    def test_preview_rechecks_versions_and_records_withdrawal(self):
+        original = self.archive()
+        other = self.archive("虚构样例 · 另一台设备")
+        ids = [original["id"], other["id"]]
+        cases = [self.call("shares/" + key) for key in ids]
+        payload = versioned(True, *cases)
+        before = self.db.total_changes
+        preview = self.call("shares/preview", payload)
+        self.assertEqual(self.db.total_changes, before)
+        self.assertEqual(preview["items"], cases)
+        self.assertEqual(cases[0]["sourceVersion"], original["version"])
+        self.assertEqual(cases[0]["elapsedSeconds"], 90)
+        for field in ("sourceVersion", "categoryVersion"):
+            bad = versioned(True, *cases)
+            bad["items"][1][field] = 999
+            self.reject(409, "shares/preview", bad)
+            self.reject(409, "shares", bad)
+            bad["items"][1][field] = True
+            self.reject(400, "shares", bad)
+        for key in ids:
+            self.assertEqual(self.call("shares/" + key + "/history"), [])
+        self.call("shares", versioned(True, *preview["items"]))
+        self.reject(409, "shares", payload)
+        published = [self.call(key) for key in ids]
+        cancel = versioned(False, *published)
+        self.assertEqual(self.call("shares/preview", cancel)["items"], published)
+        self.reject(400, "shares", dict(cancel, note="文" * 1001))
+        canceled = self.call("shares", dict(cancel, note="  虚构复核说明  "))
+        for key in ids:
+            self.reject(404, key)
+            log = self.call("shares/" + key + "/history", role="reviewer")
+            self.assertEqual([r["action"] for r in log], ["withdraw", "share"])
+            self.assertEqual([r["version"] for r in log], [2, 1])
+            self.assertEqual(log[0], dict(action="withdraw", role="operator", version=2,
+                                          sourceVersion=3, note="虚构复核说明",
+                                          changedAt=canceled["changedAt"]))
+            self.assertEqual(log[1]["note"], "")
+        self.assertEqual(self.call(ids[0], module=defects), original)
+
+    def test_preview_permissions_and_history_scope(self):
+        local = self.call()[0]
+        other = self.call(role="manager", sid="S2")[0]
+        payload = versioned(False, local)
+        for role in ("reviewer", "manager"):
+            self.reject(403, "shares/preview", payload, role)
+        self.reject(403, "shares/preview", payload, sid="S2")
+        self.reject(404, "shares/preview", versioned(False, local, other))
+        self.reject(404, "shares/" + other["id"] + "/history", role="manager")
+        self.reject(409, "shares/preview", change(True, dict(id="demo-S1-D3", version=0)))
+        self.reject(400, "shares/preview?stationId=S2", payload)
+        self.reject(400, "shares/" + local["id"] + "/history?stationId=S2")
+        self.assertEqual(self.call(local["id"]), local)
+
+    def test_missing_archive_event_is_not_a_publishable_source(self):
+        # 仅在内存夹具模拟归档事件缺失的历史工单。
+        with patch.object(defects, "_event"):
+            record = self.archive()
+        self.assertEqual(record["status"], "archived")
+        self.reject(404, "shares/" + record["id"])
+        payload = change(True, dict(id=record["id"], version=0))
+        for path in ("shares/preview", "shares"):
+            self.reject(409, path, payload)
+        self.assertEqual(self.call("shares?shared=false"), [])
+
+    def test_changed_category_requires_new_preview_and_retains_original_name(self):
+        row = self.call("example-S1-D1")
+        before = self.call("shares/preview", versioned(False, row))
+        with self.db:
+            current = defects.handle(self.db, "PUT", "S1", ["categories", row["categoryId"]], {},
+                                     "operator", dict(name="虚构新类别名", limitHours=1, enabled=False,
+                                                      version=row["categoryVersion"], reason="虚构调整"))
+        self.assertEqual(self.call("categories/manage?enabled=false"), [current])
+        self.assertNotIn(row["categoryId"], {c["id"] for c in self.call("categories")})
+        self.reject(409, "shares", versioned(False, *before["items"]))
+        case = self.call(row["id"])
+        self.assertEqual(case["categoryName"], row["categoryName"])
+        self.assertEqual(case["currentCategoryName"], current["name"])
+        self.assertEqual((case["categoryEnabled"], case["limitHours"], case["limitStatus"]),
+                         (False, 1, "over"))
+        self.assertEqual(self.call("shares/" + row["id"] + "/history"), [])
+        self.call("shares", versioned(False, case))
+
+    def test_publication_does_not_follow_a_different_source_version(self):
+        did = self.archive()["id"]
+        case = self.call("shares/" + did)
+        self.call("shares", versioned(True, case))
+        # 在隔离的共享记录中模拟来源工单已换版本，原工单不变。
+        with self.db:
+            self.db.execute("UPDATE knowledge_share_history SET sourceVersion=? WHERE caseId=?",
+                            (case["sourceVersion"] - 1, did))
+        self.reject(404, did)
+        current = self.call("shares/" + did)
+        self.assertFalse(current["shared"])
+        self.assertEqual(current["version"], 1)
+        self.call("shares", versioned(True, current))
+        self.assertEqual(self.call(did)["version"], 2)
+
+    def test_existing_share_keeps_state_without_fabricated_history(self):
+        with closing(connect()) as old:
+            with old:
+                defects.initialize(old)
+                old.execute("""CREATE TABLE knowledge_shares (
+                    stationId TEXT, caseId TEXT, shared INTEGER, version INTEGER, changedAt TEXT,
+                    PRIMARY KEY (stationId,caseId))""")
+                old.execute("INSERT INTO knowledge_shares VALUES (?,?,?,?,?)",
+                            ("S1", "example-S1-D1", 0, 6, "2026-11-20T10:00:00+08:00"))
+                knowledge.initialize(old)
+            path = "shares/example-S1-D1"
+            row = request(old, path)
+            self.assertEqual((row["shared"], row["version"]), (False, 6))
+            self.assertEqual(request(old, path + "/history"), [])
+            request(old, "shares", change(True, row))
+            with old:
+                knowledge.initialize(old)
+            self.assertEqual([e["version"] for e in request(old, path + "/history")], [7])
+
     def test_rollback_and_idempotent_initialization(self):
         item = self.call()[0]
         self.db.execute("BEGIN IMMEDIATE")
@@ -188,6 +337,7 @@ class KnowledgeTest(unittest.TestCase):
         knowledge.initialize(self.db)
         self.db.rollback()
         self.assertEqual(self.call(item["id"]), item)
+        self.assertEqual(self.call("shares/" + item["id"] + "/history"), [])
         self.call("shares", change(False, item))
         current = self.call("shares")
         with self.db:
@@ -224,6 +374,8 @@ class KnowledgeTest(unittest.TestCase):
                     knowledge.initialize(db)
                 result = request(db, "shares/" + row["id"])
                 self.assertEqual((result["shared"], result["version"]), (False, 2))
+                history = request(db, "shares/" + row["id"] + "/history")
+                self.assertEqual([e["version"] for e in history], [2])
 
 
 if __name__ == "__main__":

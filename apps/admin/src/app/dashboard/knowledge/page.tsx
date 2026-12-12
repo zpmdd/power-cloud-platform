@@ -17,7 +17,7 @@ import { CaseSearch, type Category } from "./case-search";
 
 export default function Page() {
   const { role, station } = useStation();
-  const categories = useResource<Category[]>(role, stationPath(station.id, "knowledge/categories"));
+  const categories = useResource<Category[]>(role, stationPath(station.id, "knowledge/categories/manage"));
   const [view, setView] = useState("library");
   const [deviceType, setDeviceType] = useState("");
   const [categoryId, setCategoryId] = useState("");
@@ -128,7 +128,9 @@ function CategoryTable({ choices, findCases }: { choices: Category[]; findCases:
     <section className="panel overflow-hidden">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3.5 @xl:px-5">
         <h2 className="panel-title">缺陷故障类别</h2>
-        <span className="text-muted-foreground text-xs">共 {choices.length} 类 · 来自本站报缺清单，时限为虚构样例</span>
+        <span className="text-muted-foreground text-xs">
+          共 {choices.length} 类 · 停用类别保留历史案例，时限为虚构样例
+        </span>
       </div>
       <div className="overflow-x-auto">
         <table className="data-table" aria-label="本站故障类别与消缺时限">
@@ -146,10 +148,13 @@ function CategoryTable({ choices, findCases }: { choices: Category[]; findCases:
               <tr key={c.id}>
                 <td>{c.deviceType}</td>
                 <td className="font-medium">
-                  {c.name}
-                  <div className="text-muted-foreground text-xs">{c.id}</div>
+                  <div className="max-w-64 [overflow-wrap:anywhere] whitespace-normal">{c.name}</div>
+                  <div className="text-muted-foreground text-xs">
+                    {c.id}
+                    {c.version != null && ` · V${c.version}`}
+                  </div>
                 </td>
-                <td>{c.limitHours} 小时</td>
+                <td>{c.limitHours == null ? "未记录" : `${c.limitHours} 小时`}</td>
                 <td className={c.enabled ? "text-(--series-secondary)" : "text-muted-foreground"}>
                   {c.enabled ? "启用" : "停用"}
                 </td>
