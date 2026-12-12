@@ -14,31 +14,30 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { ApiError, errorMessage, fetchFile, stationPath } from "@/lib/api";
+import type { Role } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { maxPhotoBytes, type Photo, supportedImage } from "./photo-files";
 
-function Preview({ taskId, photo }: { taskId: string; photo: Photo }) {
-  const { role, station } = useStation();
+type Owner = { taskId: string; defectId?: never } | { defectId: string; taskId?: never };
+
+function Preview({ role, basePath, label, photo }: { role: Role; basePath: string; label: string; photo: Photo }) {
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState("");
   const src = "id" in photo ? url : photo.dataUrl;
+  const path = "id" in photo ? `${basePath}/${encodeURIComponent(photo.id)}` : undefined;
+  const mime = "id" in photo ? photo.mime : undefined;
+  const size = photo.size;
 
   useEffect(() => {
-    if (!("id" in photo) || error) return;
-    const path = stationPath(station.id, `evidence/${encodeURIComponent(taskId)}/${encodeURIComponent(photo.id)}`);
+    if (!path || error) return;
     const controller = new AbortController();
     const { signal } = controller;
     let objectUrl: string | undefined;
     void fetchFile(role, path, signal)
       .then((blob) => {
         if (signal.aborted) return;
-        if (
-          !supportedImage(blob.type) ||
-          blob.type !== photo.mime ||
-          blob.size !== photo.size ||
-          blob.size > maxPhotoBytes
-        )
+        if (!supportedImage(blob.type) || blob.type !== mime || blob.size !== size || blob.size > maxPhotoBytes)
           throw new ApiError("照片格式或大小与记录不符。", 400);
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
@@ -50,7 +49,7 @@ function Preview({ taskId, photo }: { taskId: string; photo: Photo }) {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [role, station.id, taskId, photo, error]);
+  }, [role, path, mime, size, error]);
 
   if (error) {
     return (
@@ -97,7 +96,9 @@ function Preview({ taskId, photo }: { taskId: string; photo: Photo }) {
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
         <DialogHeader className="min-w-0 pr-7">
           <DialogTitle className="leading-normal [overflow-wrap:anywhere]">{photo.name}</DialogTitle>
-          <DialogDescription>巡检照片 · 虚构样例 · {Math.ceil(photo.size / 1024)} KiB</DialogDescription>
+          <DialogDescription>
+            {label} · 虚构样例 · {Math.ceil(size / 1024)} KiB
+          </DialogDescription>
         </DialogHeader>
         <div className="bg-muted relative h-[min(65dvh,42rem)] rounded-lg">
           <Image unoptimized fill src={src} alt={photo.name} className="object-contain" onError={failed} />
@@ -109,20 +110,37 @@ function Preview({ taskId, photo }: { taskId: string; photo: Photo }) {
 
 export function PhotoGallery({
   taskId,
+  defectId,
   photos,
   remove,
   disabled,
-}: {
-  taskId: string;
+}: Owner & {
   photos: Photo[];
   remove?: (photo: Photo) => void;
   disabled?: boolean;
 }) {
+  const { role, station } = useStation();
+  const id = defectId ?? taskId;
+  if (!id?.trim() || (defectId !== undefined && taskId !== undefined))
+    return (
+      <p role="alert" className="text-destructive text-xs">
+        照片所属单据无效，请重新加载。
+      </p>
+    );
+
+  const resource = defectId ? `defects/${encodeURIComponent(id)}/photos` : `evidence/${encodeURIComponent(id)}`;
+  const basePath = stationPath(station.id, resource);
+  const label = defectId ? "缺陷照片" : "巡检照片";
+
+  // 切换角色、站点或单据时一并卸载大图和缩略图，即使新旧照片编号相同。
   return (
-    <ul className="flex flex-wrap gap-2">
+    <ul key={`${role}:${basePath}`} className="flex flex-wrap gap-2">
       {photos.map((photo) => (
-        <li key={"id" in photo ? photo.id : photo.name} className="w-40 max-w-full space-y-1 rounded-lg border p-1.5">
-          <Preview taskId={taskId} photo={photo} />
+        <li
+          key={"id" in photo ? `stored:${photo.id}` : `new:${photo.name}`}
+          className="w-40 max-w-full space-y-1 rounded-lg border p-1.5"
+        >
+          <Preview role={role} basePath={basePath} label={label} photo={photo} />
           <p className="truncate text-xs" title={photo.name}>
             {photo.name}
           </p>
