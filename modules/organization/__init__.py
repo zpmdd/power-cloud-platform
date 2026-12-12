@@ -1,10 +1,12 @@
 """电力云平台虚构组织档案和站点授权草案。请求角色与档案角色相互独立。"""
 import json
+import re
+from datetime import date
 
 from domain import STATIONS, Problem, check, now, verify_version
 
-from . import catalog
-from .preview import lineage, memberships, preview
+from . import catalog, history
+from .preview import lineage, memberships, preview, profile_preview
 
 
 def initialize(db):
@@ -15,6 +17,7 @@ def initialize(db):
             profiles TEXT NOT NULL, draft TEXT, saved_at TEXT
         )
     """)
+    history.initialize(db)
     for station in STATIONS:
         sid = station["id"]
         db.execute("INSERT OR IGNORE INTO organization_state(station,version,profiles) VALUES(?,1,?)",
@@ -25,6 +28,7 @@ def _read(db, sid):
     row = db.execute("SELECT * FROM organization_state WHERE station=?", (sid,)).fetchone()
     check(row, 404, "本站暂无组织档案")
     roles = catalog.roles(sid)
+    history.apply_settings(db, sid, roles)
     baseline = dict(departmentIds=[f"{sid}-PRD"],
                     roleIds=[r["id"] for r in roles if "station.read" in r["permissions"]],
                     userIds=[])
@@ -45,23 +49,56 @@ def _item(items, key):
     return item
 
 
-def _get(data, tail, query):
-    if tail == ["users"] and set(query) == {"departmentId"}:
-        values = query["departmentId"]
-        check(len(values) == 1 and values[0])
-        dept = _item(data["departments"], values[0])
+def _filter(data, group, query):
+    fields = {"users": {"name", "departmentId", "roleId", "enabled"},
+              "roles": {"name", "code", "assignable", "createdFrom", "createdTo"},
+              "departments": {"name", "code", "kind", "enabled"},
+              "menus": {"roleId"}}
+    check(set(query) <= fields[group] and all(len(v) == 1 and v[0].strip() for v in query.values()),
+          400, "查询参数无效")
+    params = {k: v[0].strip() for k, v in query.items()}
+    items = data[group]
+    for field in ("name", "code"):
+        if field in params:
+            items = [x for x in items if params[field].casefold() in x[field].casefold()]
+    for field in ("enabled", "assignable"):
+        if field in params:
+            check(params[field] in ("true", "false"), 400, "状态无效")
+            items = [x for x in items if x[field] == (params[field] == "true")]
+    if "kind" in params:
+        items = [x for x in items if x["kind"] == params["kind"]]
+    if "createdFrom" in params or "createdTo" in params:
+        start, end = params.get("createdFrom", "0001-01-01"), params.get("createdTo", "9999-12-31")
+        check(all(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) for value in (start, end)),
+              400, "创建日期格式无效")
+        try:
+            check(date.fromisoformat(start) <= date.fromisoformat(end), 400, "结束日期不能早于起始日期")
+        except ValueError:
+            raise Problem(400, "创建日期格式无效") from None
+        items = [x for x in items if start <= x["createdAt"][:10] <= end]
+    if "departmentId" in params:
+        dept = _item(data["departments"], params["departmentId"])
         paths = lineage(data["departments"])
-        return [u for u in data["users"] if any(dept["id"] in paths[d] for d in memberships(u))]
-    if tail == ["menus"] and set(query) == {"roleId"}:
-        values = query["roleId"]
-        check(len(values) == 1 and values[0])
-        role = _item(data["roles"], values[0])
-        return catalog.menus(role["permissions"])
+        items = [u for u in items if any(dept["id"] in paths[d] for d in memberships(u))]
+    if "roleId" in params:
+        role = _item(data["roles"], params["roleId"])
+        if group == "menus":
+            return catalog.menus(role["permissions"])
+        items = [u for u in items if role["id"] in u["roleIds"]]
+    return items
+
+
+def _get(db, data, tail, query):
+    if len(tail) == 1 and tail[0] in ("departments", "users", "roles", "menus"):
+        return _filter(data, tail[0], query)
     check(not query, 400, "查询参数无效")
+    if tail == ["history"]:
+        return history.read(db, data["stationId"])
+    if len(tail) == 3 and tail[0] in ("users", "roles") and tail[2] == "history":
+        subject = _item(data[tail[0]], tail[1])
+        return history.read(db, data["stationId"], subject["id"])
     if not tail:
         return _snapshot(data)
-    if len(tail) == 1 and tail[0] in ("departments", "users", "roles", "menus"):
-        return data[tail[0]]
     if len(tail) == 2 and tail[0] in ("users", "roles"):
         return _item(data[tail[0]], tail[1])
     if tail == ["preview"]:
@@ -89,37 +126,82 @@ def _plan(data, body):
     return plan
 
 
-def _edit(data, uid, body):
-    user = _item(data["users"], uid)
-    check(set(body) == {"version", "enabled", "roleIds"} and type(body["enabled"]) is bool)
+def _name(value):
+    check(isinstance(value, str) and value.isprintable() and 1 <= len(value.strip()) <= 24,
+          400, "虚构名称须为 1 至 24 个可见字符")
+    return value.strip()
+
+
+def _edit_profile(data, user, body):
+    required = {"version", "enabled", "roleIds"}
+    optional = {"name", "primaryDepartmentId", "otherDepartmentIds"}
+    check(required <= set(body) <= required | optional and type(body["enabled"]) is bool)
     selected = _ids(body, "roleIds", data["roles"])
     new_ids = set(selected) - set(user["roleIds"])
     check(all(r["assignable"] for r in data["roles"] if r["id"] in new_ids),
           400, "停用角色只能保留或撤销")
-    check(user["enabled"] != body["enabled"] or user["roleIds"] != selected, 400, "档案无变更")
-    user.update(enabled=body["enabled"], roleIds=selected)
+    primary = body.get("primaryDepartmentId", user["primaryDepartmentId"])
+    check(isinstance(primary, str) and primary, 400, "请选择主部门")
+    _item(data["departments"], primary)
+    extras = _ids({**user, **body}, "otherDepartmentIds", data["departments"])
+    check(primary not in extras, 400, "主部门不能同时选为兼职部门")
+    paths = lineage(data["departments"])
+    check(paths[primary] and all(paths[item] for item in extras), 400, "不能选择停用部门")
+    user.update(name=_name(body.get("name", user["name"])), enabled=body["enabled"],
+                roleIds=selected, primaryDepartmentId=primary, otherDepartmentIds=extras)
+
+
+def _edit_role(data, item, body):
+    # 仅修改目录中的展示字段和新分配开关。稳定编号、动作与数据范围固定。
+    check(set(body) == {"version", "name", "code", "assignable"} and type(body["assignable"]) is bool)
+    name = _name(body["name"])
+    code = body["code"]
+    check(isinstance(code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}", code),
+          400, "权限字符以英文字母开头，限 32 位字母、数字、下划线或短横线")
+    for other in data["roles"]:
+        if item["id"] != other["id"]:
+            check(name.casefold() != other["name"].casefold(), 400, "本站角色名称已存在")
+            check(code.upper() != other["code"], 400, "本站权限字符已存在")
+    item.update(name=name, code=code.upper(), assignable=body["assignable"])
 
 
 def handle(db, method, sid, tail, query, role, body):
     """站点鉴权与事务由统一入口负责。只有运行员能维护虚构档案和拟定草案。"""
     check(role in ("operator", "reviewer", "manager"), 403, "角色无效")
     if method == "GET":
-        return _get(_read(db, sid), tail, query)
-    check(role == "operator", 403, "当前模拟角色只读")
+        return _get(db, _read(db, sid), tail, query)
+    check(role == "operator", 403, "当前角色只读")
     check(not query and isinstance(body, dict))
     data = _read(db, sid)
-    if method == "PUT" and len(tail) == 2 and tail[0] == "users":
+    impact = None
+    at = now()
+    if ((method == "PUT" and len(tail) == 2 and tail[0] == "users") or
+            (method == "POST" and len(tail) == 3 and tail[0] == "users" and tail[2] == "preview")):
         verify_version(body, data["version"])
-        _edit(data, tail[1], body)
+        kind = "user"
+        after = _item(data["users"], tail[1])
+        before = dict(after)
+        _edit_profile(data, after, body)
+        impact = profile_preview(data, before, after)
+        if method == "POST":
+            return impact
+    elif method == "PUT" and len(tail) == 2 and tail[0] == "roles":
+        verify_version(body, data["version"])
+        kind = "role"
+        after = _item(data["roles"], tail[1])
+        before = dict(after)
+        _edit_role(data, after, body)
     elif (method == "POST" and tail == ["preview"]) or (method == "PUT" and tail == ["draft"]):
         verify_version(body, data["version"])
-        plan = _plan(data, body)
+        kind = "draft"
+        before = data["draft"]
+        after = _plan(data, body)
         if method == "POST":
-            return preview(data, plan)
-        check(plan != data["draft"], 400, "草案无变更")
-        data.update(draft=plan, savedAt=now())
+            return preview(data, after)
+        data.update(draft=after, savedAt=at)
     else:
         raise Problem(404, "组织资源不存在")
+    check(before != after, 400, "没有需要保存的调整")
     changed = db.execute("""
         UPDATE organization_state SET profiles=?, draft=?, saved_at=?, version=version+1
         WHERE station=? AND version=?
@@ -127,4 +209,5 @@ def handle(db, method, sid, tail, query, role, body):
           data["savedAt"], sid, data["version"])).rowcount
     check(changed == 1, 409, "记录已变更，请刷新")
     data["version"] += 1
+    history.record(db, data, at, kind, before, after, impact)
     return _snapshot(data)

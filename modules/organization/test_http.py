@@ -9,9 +9,10 @@ from contextlib import closing
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import server
+from domain import Problem
 from modules import organization
 
 
@@ -26,10 +27,6 @@ class OrganizationHttpTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "organization.sqlite"
         self.initialize()
-        # 挂载仅限本测试进程，与统一入口使用同一个处理器和事务边界。
-        registry = patch.dict(server.REGISTRY, organization=organization)
-        registry.start()
-        self.addCleanup(registry.stop)
         http = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
         self.addCleanup(http.server_close)
         http.db_path = self.path
@@ -81,6 +78,35 @@ class OrganizationHttpTest(unittest.TestCase):
         winner = next(data for status, data in results if status == 200)
         self.assertEqual(2, winner["version"])
         self.assertEqual((200, winner), self.request())
+        code, entries = self.request("/history")
+        self.assertEqual(200, code)
+        self.assertEqual([winner["version"]], [entry["version"] for entry in entries])
+
+    def test_history_and_station_intersection_at_business_boundary(self):
+        # 只用统一入口提供的角色和额外站点范围，无需连接身份服务。
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.row_factory = sqlite3.Row
+            path = "/api/stations/S1/organization"
+            body = dict(version=1, name="样例晨星", enabled=False, roleIds=[])
+            for actor, allowed, method, suffix in (
+                    ("manager", ["S2"], "GET", "/history"),
+                    ("operator", ["S2"], "PUT", "/users/S1-U01"),
+                    ("reviewer", ["S1"], "PUT", "/users/S1-U01"),
+                    ("manager", ["S1"], "PUT", "/users/S1-U01")):
+                with self.assertRaises(Problem) as exc:
+                    server.route(db, method, urlsplit(path + suffix), actor, body, allowed)
+                self.assertEqual(403, exc.exception.status)
+            saved = server.route(db, "PUT", urlsplit(path + "/users/S1-U01"), "operator", body, ["S1"])
+            self.assertEqual(2, saved["version"])
+        self.assertEqual((200, []), self.request("/history", role="manager", sid="S2"))
+        code, records = self.request("/users/S1-U01/history", role="reviewer")
+        self.assertEqual(200, code)
+        self.assertEqual(1, len(records))
+        self.assertEqual("样例晨星", records[0]["after"]["name"])
+        self.assertEqual(403, self.request("/history", sid="S2")[0])
+        self.assertEqual(404, self.request("/users/S2-U01/history")[0])
+        self.assertEqual((200, []), self.request("/users?enabled=true&roleId=S1-R-OPS"))
+        self.assertEqual(400, self.request("/roles?createdFrom=bad")[0])
 
 
 if __name__ == "__main__":

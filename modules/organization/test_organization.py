@@ -183,6 +183,128 @@ class OrganizationTest(unittest.TestCase):
         self.reject(400, "roles", query={"id": ["unknown"]})
         self.assertEqual(self.initial, self.call())
 
+    def test_combined_filters_and_empty_result(self):
+        query = dict(name=["禾"], enabled=["true"], departmentId=["S1-PRD"], roleId=["S1-R-DATA"])
+        self.assertEqual([self.call("users/S1-U04")], self.call("users", query=query))
+        self.assertEqual([], self.call("users", query=dict(query, enabled=["false"])))
+        query = dict(name=["导出"], code=["dat"], assignable=["true"],
+                     createdFrom=["2026-10-04"], createdTo=["2026-10-04"])
+        self.assertEqual([self.call("roles/S1-R-DATA")], self.call("roles", query=query))
+        self.reject(400, "roles", query=dict(query, createdTo=["2026-10-03"]))
+        self.reject(400, "roles", query=dict(query, createdFrom=["2026-02-30"]))
+        self.reject(400, "roles", query=dict(query, assignable=["1"]))
+        self.reject(404, "users", query={"roleId": ["S2-R-OPS"]})
+        query = dict(kind=["班组"], enabled=["false"], code=["prep"], name=["筹备"])
+        self.assertEqual(["S1-PREP"], [x["id"] for x in self.call("departments", query=query)])
+
+    def test_profile_trial_history_and_reopen(self):
+        path = "users/S1-U01"
+        original = self.call(path)
+        body = dict(version=1, name=" 小朵 ", enabled=True, roleIds=["S1-R-OPS"],
+                    primaryDepartmentId="S1-DATA", otherDepartmentIds=[])
+        preview = self.call(path + "/preview", "POST", body)
+        self.assertEqual("removed", preview["change"])
+        self.assertEqual([], self.call("history"))
+        self.assertEqual(self.initial, self.call())
+        restored = self.call(path + "/preview", "POST", dict(body, otherDepartmentIds=["S1-RUN"]))
+        self.assertEqual("unchanged", restored["change"])
+        updated = self.call(path, "PUT", body)
+        self.assertEqual("小朵", updated["users"][0]["name"])
+        self.assertEqual(preview["after"], updated["preview"]["users"][0]["after"])
+        self.reject(409, path + "/preview", "POST", body)
+        self.reject(409, path, "PUT", body)
+        # 旧客户端只传角色和状态，不丢掉新字段。
+        self.call(path, "PUT", dict(version=2, enabled=False, roleIds=[]))
+        self.assertEqual("S1-DATA", self.call(path)["primaryDepartmentId"])
+        self.assertEqual("小朵", self.call(path)["name"])
+        self.call("draft", "PUT", dict(self.plan, version=3, userIds=["S1-U01"]))
+        organization.initialize(self.db)
+        entries = self.call("history", role="reviewer")
+        self.assertEqual([4, 3, 2], [x["version"] for x in entries])
+        self.assertEqual("小朵", entries[0]["labels"]["S1-U01"])
+        self.assertEqual(original, entries[-1]["before"])
+        self.assertEqual(preview, entries[-1]["impact"])
+        self.assertEqual(entries[1:], self.call(path + "/history"))
+        self.assertEqual([], self.call("history", role="manager", sid="S2"))
+        self.reject(404, "users/S2-U01/history")
+
+    def test_role_fields_do_not_change_actions_or_existing_assignments(self):
+        path = "roles/S1-R-OPS"
+        before = self.call(path)
+        edit = dict(version=1, code="daily", name="样例填报岗", assignable=False)
+        updated = self.call(path, "PUT", edit)
+        self.assertEqual(dict(before, code="DAILY", name="样例填报岗", assignable=False), self.call(path))
+        self.assertEqual(self.initial["preview"]["users"], updated["preview"]["users"])
+        self.assertEqual(self.initial["baseline"], updated["baseline"])
+        self.reject(400, "users/S1-U03", "PUT", dict(version=2, enabled=True, roleIds=["S1-R-OPS"]))
+        self.reject(409, path, "PUT", edit)
+        self.reject(400, path, "PUT", dict(edit, version=2, code="data"))
+        self.reject(400, path, "PUT", dict(edit, version=2, name="运行观察员"))
+        self.reject(400, path, "PUT", dict(edit, version=2, permissions=[]))
+        self.reject(400, path, "PUT", dict(edit, version=2, code=" BAD"))
+        self.reject(404, "roles/S2-R-OPS", "PUT", dict(edit, version=2))
+        organization.initialize(self.db)
+        self.assertEqual(updated, self.call())
+        self.assertEqual("OPS", self.call("roles/S2-R-OPS", sid="S2", role="manager")["code"])
+        self.call(path, "PUT", dict(edit, version=2, assignable=True))
+        self.assertEqual(2, len(self.call(path + "/history")))
+        self.call("users/S1-U03", "PUT", dict(version=3, enabled=True, roleIds=["S1-R-OPS"]))
+
+    def test_foreign_inactive_duplicate_departments_and_rejected_fields(self):
+        body = dict(version=1, enabled=True, roleIds=[], name="小沐")
+        for fields, status in ((dict(name="   "), 400), (dict(name="样" * 25), 400),
+                               (dict(name="虚构\n名称"), 400), (dict(primaryDepartmentId="S2-RUN"), 404),
+                               (dict(otherDepartmentIds=["S2-DATA"]), 404),
+                               (dict(primaryDepartmentId="S1-PREP"), 400),
+                               (dict(otherDepartmentIds=["S1-PREP"]), 400),
+                               (dict(otherDepartmentIds=["S1-RUN"]), 400),
+                               (dict(otherDepartmentIds=["S1-DATA"] * 2), 400),
+                               (dict(permissions=[]), 400)):
+            self.reject(status, "users/S1-U01", "PUT", dict(body, **fields))
+            self.reject(status, "users/S1-U01/preview", "POST", dict(body, **fields))
+        for role in ("reviewer", "manager"):
+            self.reject(403, "users/S1-U01/preview", "POST", body, role=role)
+            self.reject(403, "roles/S1-R-OPS", "PUT", dict(version=1, code="OPS", name="样例", assignable=False),
+                        role=role)
+        self.assertEqual(self.initial, self.call())
+        self.assertEqual([], self.call("history"))
+
+    def test_upgrade_original_database_without_rewriting_profiles_or_backdating_history(self):
+        legacy = sqlite3.connect(":memory:")
+        self.addCleanup(legacy.close)
+        legacy.row_factory = sqlite3.Row
+        legacy.execute("""CREATE TABLE organization_state(
+            station TEXT PRIMARY KEY, version INTEGER NOT NULL,
+            profiles TEXT NOT NULL, draft TEXT, saved_at TEXT)""")
+        users = self.initial["users"]
+        users[0].update(enabled=False, roleIds=[])
+        draft = dict(self.initial["baseline"], departmentIds=["S1-HQ"])
+        row = ("S1", 17, json.dumps(users), json.dumps(draft), "2026-10-08T09:00:00+08:00")
+        legacy.execute("INSERT INTO organization_state VALUES(?,?,?,?,?)", row)
+        organization.initialize(legacy)
+        organization.initialize(legacy)
+        self.assertEqual(row, tuple(legacy.execute("SELECT * FROM organization_state WHERE station='S1'").fetchone()))
+        self.assertEqual([], organization.handle(legacy, "GET", "S1", ["history"], {}, "manager", {}))
+        response = organization.handle(legacy, "PUT", "S1", ["users", "S1-U01"], {}, "operator",
+                                       dict(version=17, enabled=True, roleIds=["S1-R-VIEW"]))
+        self.assertEqual(draft, response["draft"])
+        self.assertEqual(18, response["version"])
+        self.assertEqual([18], [r[0] for r in legacy.execute("SELECT version FROM organization_history")])
+
+    def test_historical_labels_survive_rename_and_duplicate_profile_names(self):
+        self.call("draft", "PUT", dict(self.plan, userIds=["S1-U01", "S1-U02"]))
+        self.call("users/S1-U01", "PUT", dict(version=2, name="小澈", enabled=True, roleIds=["S1-R-VIEW"]))
+        original = self.call("history")
+        self.call("roles/S1-R-OPS", "PUT", dict(version=3, code="DAILY", name="样例填报岗", assignable=False))
+        self.call("draft", "PUT", dict(self.plan, version=4, userIds=["S1-U02"]))
+        saved = self.call("history")
+        self.assertEqual(original, saved[2:])
+        self.assertEqual("日报填报员", saved[2]["labels"]["S1-R-OPS"])
+        self.assertEqual("小满", saved[3]["labels"]["S1-U01"])
+        self.assertEqual("小澈", saved[0]["labels"]["S1-U01"])
+        self.assertEqual("小澈", saved[0]["labels"]["S1-U02"])
+        self.assertNotEqual(saved[0]["before"]["userIds"], saved[0]["after"]["userIds"])
+
 
 if __name__ == "__main__":
     unittest.main()

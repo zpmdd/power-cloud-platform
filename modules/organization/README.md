@@ -1,27 +1,38 @@
 # 电力云平台 · 组织与授权
 
-本地虚构样例。人员均为业务档案，没有登录身份。修改状态、分配角色、保存草案都只写本站的 `organization_state`。所有预览均标注 `applied: false`，不会改变请求角色、站点范围、应用导航、下载权或导出权。
+本地虚构样例。人员均为业务档案，没有登录身份。修改档案、分配角色和保存草案只写本站组织模块的数据。所有预览均标注 `applied: false`，不会改变请求角色、站点范围、应用导航、下载权或导出权。
 
 ## 接口
 
-前缀为 `/api/stations/{sid}/organization`。沿用统一入口的站点限制、JSON 和事务。请求头 `X-Demo-Role` 使用 `operator`、`reviewer` 或 `manager`。后两者在本模块只读，可查看已保存的预览。仅 `operator` 能修改档案、试算及保存草案。主接口与两个 PUT 返回相同结构的快照，供前端整体替换。
+前缀为 `/api/stations/{sid}/organization`。沿用统一入口的站点限制、JSON 和事务。演示模式由 `X-Demo-Role` 提供请求角色，独立身份模式由统一入口解析角色并限制站点。审核员和管理者只读。仅 `operator` 能修改虚构档案和角色、试算及保存草案。主接口与三个 PUT 返回相同结构的快照，供前端整体替换。
 
 | 方法和后缀 | 请求与响应 |
 | --- | --- |
 | GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview |
-| GET /departments | 部门数组。id、parentId、name、code、kind、enabled。按父子顺序排列，根的 parentId 为 null |
-| GET /users | 档案数组。可传 departmentId，将主部门或兼职命中该部门及其下级的人员去重返回 |
+| GET /departments | 部门数组。id、parentId、name、code、kind、enabled。按父子顺序排列，根的 parentId 为 null。可传 name、code、kind、enabled |
+| GET /users | 档案数组。可传 name、enabled、departmentId、roleId。部门按主部门或兼职命中该部门及其下级去重 |
 | GET /users/{id} | id、name、enabled、primaryDepartmentId、otherDepartmentIds、roleIds |
-| GET /roles 或 /roles/{id} | 角色数组或单项。id、code、name、scope、departmentIds、assignable、createdAt、permissions |
-| GET /menus | 树形目录的有序节点数组。id、parentId、name、sort、component、actions。actions 为动作标识到中文名称的映射。可传 roleId，仅保留角色的动作和上级目录 |
-| PUT /users/{id} | version、enabled 布尔值、roleIds 字符串数组。整体替换状态与角色分配。空数组撤销全部角色。停用角色可保留或撤销，不能新分配 |
+| GET /roles 或 /roles/{id} | 角色数组或单项。id、code、name、scope、departmentIds、assignable、createdAt、permissions。列表可传 name、code、assignable、createdFrom、createdTo |
+| GET /menus | 树形目录的有序节点数组。id、parentId、name、sort、component、actions。actions 为动作标识到中文名称的映射。可传 roleId，仅保留角色的动作和上级目录。页面同级排序不改变目录 |
+| PUT /users/{id} | version、enabled 布尔值、roleIds 字符串数组。整体替换状态与角色分配。空数组撤销全部角色。停用角色可保留或撤销，不能新分配。可附 name、primaryDepartmentId、otherDepartmentIds，缺省时沿用原值 |
+| POST /users/{id}/preview | 与用户 PUT 同体。只按已存方案比较该档案调整前后的动作、来源及原因，返回 userId、before、after、change、pending、addedPermissions、removedPermissions、stationId、version 和 applied |
+| PUT /roles/{id} | version、name、code、assignable 布尔值。名称和权限字符在本站分别唯一。权限字符以英文字母开头，可含数字、下划线和短横线，限 32 位，转大写。仅作展示查询，不修改角色编号、动作或范围 |
+| GET /history | 本站调整历史，按 version 倒序。可用 /users/{id}/history、/roles/{id}/history 查询单个站内对象 |
 | GET /preview | 返回本站已存草案的影响，无草案时使用样例基准 |
 | POST /preview | 传版本和完整方案，试算后返回预览，不写库 |
 | PUT /draft | 传版本和完整方案，覆盖本站唯一草案。仅保存，不发布 |
 
-方案含三个字符串数组。departmentIds 选定直接授权部门，roleIds 选定允许纳入本站的业务角色，userIds 仅记录个人直授提议。空数组有效。baseline 是固定的虚构基准，draft、savedAt 首次保存前均为 null。时间含东八区偏移。version 是本站档案和草案共用的整数版本。保存后加一，预览后其他人修改了档案也会造成提交冲突。
+查询参数均可选，多条件取交集。name 和 code 忽略大小写按包含匹配，kind 为精确类型，布尔参数用 true 或 false。角色创建时间按东八区起止日期 YYYY-MM-DD 查询，含首尾两天。重复、空值和非法参数返回 400，无匹配返回空数组。
 
-错误返回 `{"error":"原因"}`。400 表示字段、停用对象、重复项或无变更等问题，403 表示模拟角色无权操作，404 表示站内对象或路径不存在，409 表示版本冲突，请重新读取快照并复核。
+用户与角色名称限 1 至 24 个可见字符，请仅填写虚构名称。用户必须有一个本站启用的主部门，兼职部门不得重复、停用或与主部门重合。
+
+方案含三个字符串数组。departmentIds 选定直接授权部门，roleIds 选定允许纳入本站的业务角色，userIds 仅记录个人直授提议。空数组有效。baseline 是固定的虚构基准，draft、savedAt 首次保存前均为 null。时间含东八区偏移。version 是本站档案、角色和草案共用的整数版本。保存后加一，预览后其他人修改了档案也会造成提交冲突。
+
+错误返回 `{"error":"原因"}`。400 表示字段、停用对象、重复项或无变更等问题，403 表示请求角色无权操作，404 表示站内对象或路径不存在，409 表示版本冲突，请重新读取快照并复核。
+
+## 历史与升级
+
+沿用原表 `organization_state`。初始化仅增建 `organization_role_settings` 和 `organization_history`，不覆盖旧档案、版本和已存草案，不补造历史。每次保存和历史写入共用同一事务。试算、冲突和失败不新增记录。历史记录含 stationId、version、at、kind（user、role 或 draft）、subjectId、before、after、labels、impact、applied。首次保存草案时 before 为空。labels 保留当时的角色、用户或部门名称。档案的 impact 记录按修改前版本试算的影响。
 
 ## 如何解读影响
 
@@ -32,7 +43,7 @@
 
 ## 复验
 
-在仓库根目录使用 Python 3.9 标准库运行下列命令。HTTP 测试在测试进程内挂载模块，使用随机回环端口与独立临时库。
+在仓库根目录使用 Python 3.9 标准库运行下列命令。HTTP 测试复用统一入口，使用随机回环端口与独立临时库。
 
 ```sh
 PYTHONPATH=services/api:. python3 -m unittest discover -s modules/organization -v
@@ -52,4 +63,11 @@ PYTHONPATH=services/api:. python3 -m unittest discover -s modules/organization -
 1. 对 `/preview` 发 POST。试算中小岚拟新增本站动作，小禾拟减少日报和月报导出但仍能查看。小宁已停用，个人提议待确认。再次读取快照，draft 仍为 null。
 2. 对 `/draft` 发 PUT。保存后版本为 2，重新读取及重复初始化后仍可见草案。重复提交版本 1 应返回 409。
 3. 对 `/users/S1-U01` 发 PUT，传 `{"version":2,"enabled":false,"roleIds":["S1-R-OPS"]}`。预览按停用后的档案重算，版本为 3。换为管理者写入应返回 403。
-4. 运行员读取 S2 仍返回 403。管理者可以读取 S2，其独立草案仍为 null。真实身份接入、跨站统一人员库、目录编辑和正式授权发布均不在本模块内。
+4. 运行员读取 S2 仍返回 403。管理者可以读取 S2，其独立草案仍为 null。真实身份接入、跨站统一人员库、部门与菜单维护和正式授权发布均不在本模块内。
+
+
+再用全新样例库核对调岗与历史。
+
+1. 向 `/users/S1-U01/preview` 发 POST，传 `{"version":1,"name":"小朵","primaryDepartmentId":"S1-DATA","otherDepartmentIds":[],"enabled":true,"roleIds":["S1-R-OPS"]}`。期望 change 为 removed，GET /history 仍为空数组。
+2. 将同一请求体 PUT 至 `/users/S1-U01`，期望版本 2。查询 `/users?name=小朵&departmentId=S1-DATA&roleId=S1-R-OPS&enabled=true` 命中一人。旧版本重试应返回 409。
+3. PUT `/roles/S1-R-OPS`，传 `{"version":2,"name":"样例填报岗","code":"DAILY","assignable":false}`。原分配保留，新分配失败。GET /history 应为两条，用户调整中的角色名称仍是变更前的“日报填报员”。

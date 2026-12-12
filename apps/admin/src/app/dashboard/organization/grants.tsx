@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { ArrowRight, Save, ScanEye } from "lucide-react";
+import { ArrowRight, Save } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ import {
   scopes,
   toggle,
 } from "./organization";
+import { PreviewStatus, usePreview } from "./use-preview";
 
 function identical(a: Plan, b: Plan) {
   return same(a.departmentIds, b.departmentIds) && same(a.roleIds, b.roleIds) && same(a.userIds, b.userIds);
@@ -41,23 +42,18 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
   const { busy, execute, failure } = useOperation();
   const [kind, setKind] = useState<keyof Plan>("departmentIds");
   const [changeset, setChangeset] = useState<Plan | undefined>(undefined);
-  const [trial, setTrial] = useState<Preview | undefined>(undefined);
   const stored = data.draft ?? data.baseline;
   const plan = changeset ?? stored;
   const editable = role === "operator";
   const locked = !editable || busy || Boolean(failure?.conflict);
-  const preview = changeset ? trial : data.preview;
-  const result = preview?.version === data.version ? preview : undefined;
   const path = stationPath(station.id, "organization");
   const body = { ...plan, version: data.version };
+  const trial = usePreview<Preview>("organization/preview", changeset ? body : null);
+  const result = changeset ? trial.data : data.preview;
   function edit(next: Plan) {
     const changed = !identical(stored, next);
     setChangeset(changed ? next : undefined);
-    setTrial(undefined);
     onEdit(changed);
-  }
-  function calculate() {
-    void execute((signal) => jsonRequest<Preview>(role, `${path}/preview`, signal, { method: "POST", body }), setTrial);
   }
   function persist() {
     if (!result || !changeset || locked) return;
@@ -66,7 +62,6 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
       (next) => {
         save(next);
         setChangeset(undefined);
-        setTrial(undefined);
         onEdit(false);
         toast.success("本站授权草案已保存", { description: "仅更新虚构方案，实际访问权限保持不变。" });
       },
@@ -98,7 +93,7 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
     return data.users.map((item) => ({
       id: item.id,
       name: item.name,
-      description: names(data.departments, [item.primaryDepartmentId]) + (item.enabled ? "" : " · 已停用"),
+      description: `${item.id} · ${names(data.departments, [item.primaryDepartmentId])}${item.enabled ? "" : " · 已停用"}`,
       disabled: false,
       depth: 0,
     }));
@@ -110,7 +105,7 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
         <div className="space-y-1">
           <h2 className="panel-title">{station.name} · 授权草案</h2>
           <p className="text-muted-foreground text-xs">
-            管理部门为{names(data.departments, [data.ownerDepartmentId])} · 当前模拟身份可访问{" "}
+            管理部门为{names(data.departments, [data.ownerDepartmentId])} · 当前身份可访问{" "}
             {stations.map((site) => site.id).join("、")} ·{" "}
             {data.savedAt ? `上次保存于 ${timestamp(data.savedAt)}` : "尚未保存，默认展示样例基准"}
           </p>
@@ -126,10 +121,6 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
             </Button>
             <Button variant="outline" disabled={locked || !changeset} onClick={() => edit(stored)}>
               撤销修改
-            </Button>
-            <Button variant="outline" disabled={locked || !changeset || Boolean(result)} onClick={calculate}>
-              <ScanEye />
-              预览影响
             </Button>
             <Button disabled={locked || !changeset || !result} onClick={persist}>
               <Save />
@@ -194,16 +185,20 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
             <h2 className="panel-title">相对样例基准的影响</h2>
             <p className="text-muted-foreground text-xs leading-5">
               {plan.departmentIds.length} 个直接授权部门 · {plan.roleIds.length} 个候选角色 · {plan.userIds.length}{" "}
-              条个人提议 · 仅预览
+              条个人提议 · 自动预览，保存不生效
             </p>
           </div>
+          {(trial.pending || trial.failure) && (
+            <div className="px-4 pb-4">
+              <PreviewStatus {...trial} refresh={refresh} />
+            </div>
+          )}
           {busy && (
             <p role="status" className="px-4 pb-4 text-sm">
-              {result ? "正在保存草案…" : "正在计算影响…"}
+              正在保存草案…
             </p>
           )}
           {result && <ImpactList data={data} result={result} />}
-          {!result && !busy && <Empty>选择已变更，请先预览影响。确认结果后可保存草案。</Empty>}
         </section>
       </div>
     </div>
@@ -248,6 +243,7 @@ function ImpactRow({ row, data }: { row: Impact; data: Directory }) {
         <span className="ml-1 inline-flex w-[calc(100%-1.5rem)] flex-wrap items-center justify-between gap-2 align-middle">
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <strong>{names(data.users, [row.userId])}</strong>
+            <span className="text-muted-foreground text-xs">{row.userId}</span>
             <span
               className={row.change === "unchanged" ? "text-muted-foreground" : "font-medium text-(--series-primary)"}
             >

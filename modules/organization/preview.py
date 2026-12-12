@@ -59,26 +59,39 @@ def evaluate(data, plan, paths):
     return sources, results
 
 
+def impact(uid, before, after, plan):
+    old, new = set(before["permissions"]), set(after["permissions"])
+    if not old and new:
+        change = "added"
+    elif old and not new:
+        change = "removed"
+    elif old != new:
+        change = "changed"
+    else:
+        change = "unchanged"
+    return dict(userId=uid, before=before, after=after, change=change,
+                addedPermissions=sorted(new - old), removedPermissions=sorted(old - new),
+                pending=uid in plan["userIds"])
+
+
+def profile_preview(data, original, updated):
+    # 比较同一份已存方案下的档案变更。与草案相对基准的比较分开。
+    plan = data["draft"] or data["baseline"]
+    paths = lineage(data["departments"])
+    uid = original["id"]
+    before = evaluate(dict(data, users=[original]), plan, paths)[1][uid]
+    after = evaluate(dict(data, users=[updated]), plan, paths)[1][uid]
+    return dict(stationId=data["stationId"], version=data["version"], applied=False,
+                **impact(uid, before, after, plan))
+
+
 def preview(data, plan):
     paths = lineage(data["departments"])
     _, baseline = evaluate(data, data["baseline"], paths)
     sources, proposed = evaluate(data, plan, paths)
-    users = []
+    users = [impact(uid, baseline[uid], after, plan) for uid, after in proposed.items()]
     counts = dict(added=0, removed=0, changed=0, unchanged=0)
-    for uid, after in proposed.items():
-        before = baseline[uid]
-        old, new = set(before["permissions"]), set(after["permissions"])
-        if not old and new:
-            change = "added"
-        elif old and not new:
-            change = "removed"
-        elif old != new:
-            change = "changed"
-        else:
-            change = "unchanged"
-        counts[change] += 1
-        users.append(dict(userId=uid, before=before, after=after, change=change,
-                          addedPermissions=sorted(new - old), removedPermissions=sorted(old - new),
-                          pending=uid in plan["userIds"]))
+    for user in users:
+        counts[user["change"]] += 1
     return dict(stationId=data["stationId"], version=data["version"], applied=False,
                 departmentSources=sources, users=users, counts=counts)

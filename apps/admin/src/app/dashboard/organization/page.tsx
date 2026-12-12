@@ -12,6 +12,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Departments, Menus, Roles } from "./catalog";
 import { Grants } from "./grants";
+import { History } from "./history";
 import type { Directory } from "./organization";
 import { Users } from "./users";
 
@@ -34,7 +35,7 @@ export default function Page() {
         reload={refresh}
         detail={
           <>
-            {station.name} · 模拟请求身份为{roles[role].name}
+            {station.name} · 当前角色为{roles[role].name}
             {role !== "operator" && "（只读）"} · 虚构档案与草案不改变实际访问权限
           </>
         }
@@ -54,6 +55,7 @@ export default function Page() {
               <TabsTrigger value="grants">
                 电站授权{drafting && <span className="text-xs text-(--series-primary)">未保存</span>}
               </TabsTrigger>
+              <TabsTrigger value="history">调整历史</TabsTrigger>
             </TabsList>
           </div>
           <TabsContent value="users" className="min-w-0">
@@ -62,6 +64,8 @@ export default function Page() {
           <TabsContent value="roles" className="min-w-0">
             <Roles
               data={data}
+              save={replace}
+              refresh={refresh}
               inspect={(id) => {
                 setMenuRole(id);
                 setTab("menus");
@@ -82,6 +86,9 @@ export default function Page() {
           </TabsContent>
           <TabsContent value="grants" forceMount className="min-w-0 data-[state=inactive]:hidden">
             <Grants data={data} save={replace} refresh={refresh} onEdit={setDrafting} />
+          </TabsContent>
+          <TabsContent value="history" className="min-w-0">
+            <History key={data.version} data={data} />
           </TabsContent>
         </Tabs>
       )}
