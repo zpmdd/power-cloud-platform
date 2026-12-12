@@ -11,7 +11,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError } from "@/lib/api";
 
@@ -29,49 +28,69 @@ import {
 } from "./production";
 import { ScheduleFields } from "./schedule-fields";
 
-type Row = { key: number; plan: Plan; dates: Schedule };
+type Row = { key: number; plan: Plan; dates: Schedule; checked: boolean; extra?: boolean };
 type Preview = { items: DispatchItem[]; tasks: ProductionTask[] };
 type Props = {
   plan: Plan;
   plans: Plan[];
+  currentProject?: string;
   batch: boolean;
   close: () => void;
   refresh: () => void;
   issued: (tasks: ProductionTask[]) => void;
 };
 
-export function DispatchDialog({ plan, plans, batch, close, refresh, issued }: Props) {
+export function DispatchDialog({ plan, plans, currentProject, batch, close, refresh, issued }: Props) {
   const { role, station, month } = useStation();
   const { busy, failure, execute } = useOperation();
-  const [rows, setRows] = useState<Row[]>(() => [{ key: 1, plan, dates: datesFor(month) }]);
-  const nextKey = useRef(2);
+  const [rows, setRows] = useState<Row[]>(() => {
+    const others = batch ? plans.filter((item) => item.id !== plan.id && item.stationId === station.id) : [];
+    return [plan, ...others].map((item, key) => ({
+      key,
+      plan: item,
+      dates: datesFor(month),
+      checked: key === 0 && !!item.items.length,
+    }));
+  });
+  const nextKey = useRef(rows.length);
   const [preview, setPreview] = useState<Preview>();
   const [retryId, setRetryId] = useState("");
   const legacy = plan.version === undefined;
   const blocked = busy || Boolean(failure?.conflict);
   const frozen = blocked || Boolean(retryId);
-  const missing = plans.filter((item) => !rows.some((row) => row.plan.id === item.id));
+  const available = rows.filter((row) => row.plan.items.length);
+  const selected = rows.filter((row) => row.checked);
+  const all = selected.length > 0 && selected.length === available.length;
   const duplicate =
-    new Set(rows.map(({ plan, dates }) => [plan.id, dates.startDate, dates.endDate].join("/"))).size !== rows.length;
-  const invalid = duplicate || rows.some((row) => !row.plan.items.length || scheduleError(row.dates, row.plan.months));
+    new Set(selected.map(({ plan, dates }) => [plan.id, dates.startDate, dates.endDate].join("/"))).size !==
+    selected.length;
+  const project = preview ? preview.tasks[0].project : undefined;
+  const mismatch = Boolean(project && currentProject && project !== currentProject);
+  const invalid =
+    !selected.length ||
+    duplicate ||
+    mismatch ||
+    selected.some(
+      (row) => row.plan.stationId !== station.id || !row.plan.items.length || scheduleError(row.dates, row.plan.months),
+    );
   const needsPreview = batch && !preview;
 
-  function add(entries: Plan[]) {
-    const added = entries.map((item) => ({ key: nextKey.current++, plan: item, dates: datesFor(month) }));
-    setRows([...rows, ...added]);
+  function repeat(row: Row, index: number) {
+    const extra = { ...row, key: nextKey.current++, dates: datesFor(month), extra: true };
+    setRows([...rows.slice(0, index + 1), extra, ...rows.slice(index + 1)]);
   }
 
-  function change(key: number, patch: Partial<Pick<Row, "dates" | "plan">>) {
+  function change(key: number, patch: Partial<Pick<Row, "dates" | "checked">>) {
     setRows(rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
   }
 
   function submit() {
     if (role !== "operator" || invalid || blocked || (legacy && retryId)) return;
     if (needsPreview) {
-      const items = rows.flatMap(({ plan, dates }) =>
+      const items = selected.flatMap(({ plan, dates }) =>
         plan.version === undefined ? [] : [{ planId: plan.id, planVersion: plan.version, ...dates }],
       );
-      if (items.length !== rows.length) return;
+      if (items.length !== selected.length) return;
       void execute(
         (signal) => dispatch(signal, role, station.id, items, { preview: true }),
         ({ tasks }) => setPreview({ items, tasks }),
@@ -84,7 +103,8 @@ export function DispatchDialog({ plan, plans, batch, close, refresh, issued }: P
       const requestId = retryId || crypto.randomUUID();
       try {
         if (preview)
-          return (await dispatch(signal, role, station.id, preview.items, { preview: false, requestId })).tasks;
+          return (await dispatch(signal, role, station.id, preview.items, { preview: false, requestId, project }))
+            .tasks;
         return [await assignTask(signal, role, plan, rows[0].dates, requestId)];
       } catch (error) {
         if (!signal.aborted && (!(error instanceof ApiError) || error.status === 408 || error.status >= 500))
@@ -108,7 +128,7 @@ export function DispatchDialog({ plan, plans, batch, close, refresh, issued }: P
         <DialogHeader>
           <DialogTitle>{batch ? "批量下达生产任务" : "下达生产任务"}</DialogTitle>
           <DialogDescription>
-            {station.name} · 直接下达，不走可选执行前预审。{preview ? "确认后才创建工单。" : "不自动排期。"}
+            直接下达，不走可选执行前预审。{preview ? "确认后才创建工单。" : "不自动排期。"}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -119,6 +139,19 @@ export function DispatchDialog({ plan, plans, batch, close, refresh, issued }: P
             submit();
           }}
         >
+          <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
+            <p>
+              电站　{station.name} · {station.id}
+            </p>
+            <p>所属项目部　{currentProject ?? project ?? "本站档案暂未提供"}</p>
+            {preview && !project && <p className="text-muted-foreground text-xs">当前服务的预览未记录项目部。</p>}
+          </div>
+          {mismatch && (
+            <Failure
+              failure={{ message: "预览的项目部与本站档案不符，请刷新后核对。", conflict: true }}
+              onRefresh={refresh}
+            />
+          )}
           {preview ? (
             <ol className="divide-y border-y">
               {preview.tasks.map((task) => (
@@ -131,92 +164,90 @@ export function DispatchDialog({ plan, plans, batch, close, refresh, issued }: P
                     {task.startDate} 至 {task.endDate}
                   </p>
                   <p className="text-muted-foreground text-xs">
-                    {task.planName} · V{task.planVersion} · {task.items.map((item) => item.label).join("、")}
+                    {task.planName} · V{task.planVersion} · {task.cycle} ·{" "}
+                    {task.items.map((item) => item.label).join("、")}
                   </p>
                 </li>
               ))}
             </ol>
           ) : (
             <>
-              {rows.map((row, index) => (
-                <fieldset className="min-w-0 space-y-3 border-b pb-4" key={row.key} disabled={frozen}>
-                  <div className="flex items-center gap-2">
-                    {batch ? (
-                      <>
-                        <span className="text-muted-foreground text-xs tabular-nums">{index + 1}</span>
-                        <Select
-                          disabled={frozen}
-                          value={row.plan.id}
-                          onValueChange={(id) => {
-                            const match = plans.find((item) => item.id === id);
-                            if (match) change(row.key, { plan: match });
-                          }}
-                        >
-                          <SelectTrigger className="min-w-0 flex-1" aria-label={`第 ${index + 1} 条生产方案`}>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
-                            {plans.map((item) => (
-                              <SelectItem key={item.id} value={item.id} className="[overflow-wrap:anywhere]">
-                                {item.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          disabled={rows.length === 1 || frozen}
-                          aria-label={`移除第 ${index + 1} 条`}
-                          onClick={() => setRows(rows.filter((entry) => entry.key !== row.key))}
-                        >
-                          <Trash2 />
-                        </Button>
-                      </>
-                    ) : (
-                      <span className="font-medium [overflow-wrap:anywhere]">{plan.name}</span>
-                    )}
-                  </div>
-                  <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
-                    {row.plan.title} · {row.plan.items.length} 个执行项{row.plan.version && ` · V${row.plan.version}`}
-                  </p>
-                  {row.plan.description && (
-                    <p className="text-muted-foreground text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
-                      方案说明　{row.plan.description}
-                    </p>
-                  )}
-                  {!row.plan.items.length && (
-                    <p role="alert" className="text-destructive text-xs">
-                      方案缺少执行项，请选择其他方案。
-                    </p>
-                  )}
-                  <ScheduleFields
-                    value={row.dates}
-                    disabled={frozen}
-                    months={row.plan.months}
-                    change={(dates) => change(row.key, { dates })}
-                  />
-                </fieldset>
-              ))}
               {batch && (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                  <span role="status" className="text-sm font-medium tabular-nums">
+                    电站任务 · 已选 {selected.length} / {available.length} 条
+                  </span>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={frozen}
-                    onClick={() => add([missing[0] ?? plan])}
+                    disabled={frozen || !available.length}
+                    onClick={() => setRows(rows.map((row) => ({ ...row, checked: !all && !!row.plan.items.length })))}
                   >
-                    <Plus />
-                    添加任务
+                    {all ? "取消全选" : "全选本站任务"}
                   </Button>
-                  {missing.length > 0 && (
-                    <Button type="button" variant="ghost" size="sm" disabled={frozen} onClick={() => add(missing)}>
-                      加入其余 {missing.length} 个方案
-                    </Button>
-                  )}
                 </div>
+              )}
+              {rows.map((row, index) => (
+                <fieldset className="min-w-0 space-y-2 border-b pb-3" key={row.key} disabled={frozen}>
+                  <div className="flex items-center justify-between gap-2">
+                    {batch ? (
+                      <label className="flex min-w-0 items-center gap-2 font-medium [overflow-wrap:anywhere]">
+                        <input
+                          type="checkbox"
+                          className="accent-primary size-4 shrink-0"
+                          aria-label={`选择第 ${index + 1} 条任务 ${row.plan.name} · ${row.plan.title}`}
+                          disabled={frozen || !row.plan.items.length}
+                          checked={row.checked}
+                          onChange={(event) => change(row.key, { checked: event.target.checked })}
+                        />
+                        {row.plan.name}
+                      </label>
+                    ) : (
+                      <span className="font-medium [overflow-wrap:anywhere]">{row.plan.name}</span>
+                    )}
+                    {batch && row.extra && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`移除第 ${index + 1} 条任务`}
+                        onClick={() => setRows(rows.filter((entry) => entry.key !== row.key))}
+                      >
+                        <Trash2 />
+                      </Button>
+                    )}
+                    {batch && row.checked && !row.extra && (
+                      <Button type="button" variant="ghost" size="sm" onClick={() => repeat(row, index)}>
+                        <Plus />
+                        另加日期
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
+                    {row.plan.title} · {row.plan.cycle} · {row.plan.items.length} 个执行项
+                    {row.plan.version && ` · V${row.plan.version}`}
+                  </p>
+                  {!row.plan.items.length && <p className="text-destructive text-xs">方案缺少执行项，暂不能下达。</p>}
+                  {row.checked && row.plan.description && (
+                    <p className="text-muted-foreground text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
+                      方案说明　{row.plan.description}
+                    </p>
+                  )}
+                  {row.checked && (
+                    <ScheduleFields
+                      value={row.dates}
+                      disabled={frozen}
+                      months={row.plan.months}
+                      change={(dates) => change(row.key, { dates })}
+                    />
+                  )}
+                </fieldset>
+              ))}
+              {!selected.length && (
+                <p role="status" className="text-sm">
+                  请至少选择一条本站任务。
+                </p>
               )}
               {duplicate && (
                 <p role="alert" className="text-destructive text-xs">

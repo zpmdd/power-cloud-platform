@@ -16,7 +16,7 @@ import { Pending } from "../_components/state";
 import { ImportReceipt } from "./import-receipt";
 import { PlanPanel } from "./plan-panel";
 import { type ApprovalRequest, requestPath } from "./preapproval";
-import { type Production, type ProductionTask, taskLabel, taskTab, versionedPlans } from "./production";
+import { type Production, type ProductionTask, projectName, taskLabel, taskTab, versionedPlans } from "./production";
 import { RecordLink, type RecordTarget } from "./record-link";
 import { RequestPanel } from "./request-panel";
 import { TaskList } from "./task-list";
@@ -31,24 +31,36 @@ const feedback = {
 export default function Page() {
   const { station, role } = useStation();
   const resource = useResource<Production>(role, stationPath(station.id, "production"));
+  const profile = useResource<{ stationId: string; project?: string }>(role, stationPath(station.id, "sites"));
+  const currentProject = profile.data?.stationId === station.id ? profile.data.project : undefined;
   const [tab, setTab] = useState("");
   const [locatedId, setLocatedId] = useState("");
   const [record, setRecord] = useState<RecordTarget | undefined>(undefined);
   const [importIds, setImportIds] = useState<string[]>([]);
   const [planId, setPlanId] = useState("");
-  const data = resource.data;
+  const overview = resource.data;
+  const mismatch =
+    (!!overview && overview.stationId !== station.id) || (!!profile.data && profile.data.stationId !== station.id);
+  const data =
+    overview && !mismatch
+      ? {
+          ...overview,
+          plans: overview.plans.filter((plan) => plan.stationId === station.id),
+          tasks: overview.tasks.filter((task) => task.stationId === station.id),
+        }
+      : undefined;
   const versioned = data && versionedPlans(data.plans);
   const approvals = useResource<ApprovalRequest[]>(role, versioned ? requestPath(station.id) : null);
   const requests = approvals.data?.filter((row) => row.stationId === station.id);
   const focusStatus = role === "operator" ? "returned" : "pending";
   const requestLabel = { operator: "可修改", reviewer: "可预审", manager: "本站待审" };
-  const tasks = data?.tasks.filter((task) => task.stationId === station.id) ?? [];
+  const tasks = data?.tasks ?? [];
   const execution = tasks.filter((task) => taskTab(task) === "execute");
   const review = tasks.filter((task) => taskTab(task) === "review");
   const initial = { operator: execution.length ? "execute" : "plans", reviewer: "review", manager: "history" };
   const current = tab && (tab !== "requests" || versioned) ? tab : initial[role];
   const view = record ? "history" : current;
-  const missing = record && data && (data.stationId !== station.id || !tasks.some((task) => task.id === record.id));
+  const missing = record && data && !tasks.some((task) => task.id === record.id);
   const linkError = record?.error ?? (missing ? "本站未找到该生产工单，请在站内记录核对编号。" : "");
 
   function show(next: string, id = "") {
@@ -60,6 +72,7 @@ export default function Page() {
   function refresh() {
     resource.reload();
     approvals.reload();
+    profile.reload();
   }
 
   function requestSaved(request: ApprovalRequest) {
@@ -77,7 +90,7 @@ export default function Page() {
     show("execute");
     resource.reload();
     toast.success(`已下达 ${tasks.length} 条生产任务`, {
-      description: tasks.length === 1 ? taskLabel(tasks[0]) : station.name,
+      description: tasks.length === 1 ? taskLabel(tasks[0]) : `${station.name} · 项目部 ${projectName(tasks[0])}`,
     });
   }
 
@@ -111,6 +124,14 @@ export default function Page() {
           </Button>
         )}
       </PageHeading>
+      {data && !record && profile.error && (view === "plans" || view === "requests") && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
+          <span>暂时无法读取本站档案，已有记录仍显示各自保存的项目部。</span>
+          <Button variant="outline" size="sm" onClick={profile.reload}>
+            重试读取档案
+          </Button>
+        </div>
+      )}
       {linkError && (
         <div className="panel flex flex-wrap items-center gap-3 p-4" role="alert">
           <span className="text-destructive text-sm">{linkError}</span>
@@ -119,7 +140,9 @@ export default function Page() {
           </Button>
         </div>
       )}
-      {!data && !linkError && <Pending {...resource} />}
+      {!data && !linkError && (
+        <Pending error={mismatch ? "站点信息不符，请刷新本站数据。" : resource.error} reload={refresh} />
+      )}
       {data && !linkError && (
         <Tabs value={view} onValueChange={show} className="min-w-0 gap-4">
           <div className="overflow-x-auto border-b">
@@ -153,6 +176,8 @@ export default function Page() {
           <TabsContent value="plans">
             <PlanPanel
               plans={data.plans}
+              tasks={tasks}
+              currentProject={currentProject}
               initialId={planId}
               issued={issued}
               imported={(batch) => {
@@ -173,6 +198,7 @@ export default function Page() {
             {requests ? (
               <RequestPanel
                 requests={requests}
+                currentProject={currentProject}
                 production={data}
                 locatedId={locatedId}
                 clearLocation={() => setLocatedId("")}
@@ -206,6 +232,7 @@ export default function Page() {
                 clearLocation={() => show(mode)}
                 locateRequest={!record && requests ? (id) => show("requests", id) : undefined}
                 mode={mode}
+                currentProject={currentProject}
                 data={data}
                 rows={{ execute: execution, review, history: tasks }[mode]}
                 saved={saved}

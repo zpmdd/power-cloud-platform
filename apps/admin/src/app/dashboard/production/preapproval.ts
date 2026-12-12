@@ -8,6 +8,7 @@ export const requestActions = { submit: "提请预审", return: "预审退回", 
 
 type RecordFields = DispatchItem &
   Pick<Plan, "title" | "category" | "cycle" | "items" | "description"> & {
+    project?: string;
     planName: string;
     status: keyof typeof requestStates;
     version: number;

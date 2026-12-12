@@ -114,6 +114,7 @@ export function PreviewRows({ report }: { report: ImportReport }) {
 }
 
 type Props = {
+  currentProject?: string;
   close: () => void;
   refresh: () => void;
   imported: (tasks: ProductionTask[]) => void;
@@ -132,6 +133,7 @@ export function ImportDialog(props: Props) {
 }
 
 function ImportStep({
+  currentProject,
   file,
   choose,
   close,
@@ -145,7 +147,9 @@ function ImportStep({
   const [retryId, setRetryId] = useState("");
   const { busy, failure, execute } = useOperation();
   const blocked = busy || Boolean(failure?.conflict);
-  const allowed = checked && canImport(checked.report, station.id);
+  const project = checked ? checked.report.project : undefined;
+  const mismatch = project && currentProject && project !== currentProject;
+  const allowed = checked && !mismatch && canImport(checked.report, station.id);
   const uncertain = Boolean(retryId);
   const refreshOnClose = uncertain || failure?.conflict;
   const quit = refreshOnClose ? refresh : close;
@@ -182,7 +186,8 @@ function ImportStep({
         <DialogHeader className="pr-6">
           <DialogTitle>导入生产任务 CSV</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
-            {station.name} · {station.id} · 仅限本站虚构演示
+            {station.name} · {station.id} · 所属项目部 {currentProject ?? project ?? "本站档案暂未提供"} ·
+            仅限本站虚构演示
           </DialogDescription>
         </DialogHeader>
         <p className="rounded-lg bg-amber-500/10 p-3 text-sm font-medium text-amber-900 dark:text-amber-200">
@@ -230,13 +235,19 @@ function ImportStep({
               {file?.name} · {failure?.conflict ? "预检已失效，以下为上次结果" : "预检记录"}
             </p>
             <PreviewRows report={checked.report} />
+            {!project && <p className="text-muted-foreground text-xs">当前服务的预检未记录项目部。</p>}
             {allowed && !blocked && !uncertain && (
               <p id={noticeId} role="status" className="text-sm leading-6">
                 预检通过，确认时将再次检查方案版本。预检仅在本文件内查重，未比对已有工单。
                 <strong className="font-medium">重新导入同一文件并确认，可能再次下达。</strong>请先核对本站工单。
               </p>
             )}
-            {!allowed && !checked.report.invalid && (
+            {mismatch && (
+              <p role="alert" className="text-destructive text-sm">
+                预检项目部与本站档案不符，请关闭并刷新。
+              </p>
+            )}
+            {!allowed && !mismatch && !checked.report.invalid && (
               <p role="alert" className="text-destructive text-sm">
                 预检信息不完整，请重新预检。
               </p>

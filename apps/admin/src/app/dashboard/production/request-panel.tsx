@@ -7,9 +7,10 @@ import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
-import { Filter, LocatedNumber, SearchField } from "./filters";
+import { Filter, LocatedNumber, ProjectFilter, SearchField } from "./filters";
+import { ListExport } from "./list-export";
 import { type ApprovalRequest, availableActions, requestStates } from "./preapproval";
-import { type Production, type ProductionTask, taskLabel, taskTab } from "./production";
+import { type Production, type ProductionTask, projectName, taskLabel, taskTab } from "./production";
 import { RequestDialog } from "./request-dialog";
 import { TaskDialog } from "./task-dialog";
 
@@ -21,6 +22,7 @@ const tones = {
 
 type Props = {
   requests: ApprovalRequest[];
+  currentProject?: string;
   production: Production;
   locatedId: string;
   clearLocation: () => void;
@@ -39,6 +41,7 @@ const destinations = { execute: "任务执行", review: "结果审核", history:
 
 export function RequestPanel({
   requests,
+  currentProject,
   production,
   locatedId,
   clearLocation,
@@ -50,6 +53,7 @@ export function RequestPanel({
   const { station, role } = useStation();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
+  const [project, setProject] = useState("");
   const [selected, setSelected] = useState<ApprovalRequest>();
   const [task, setTask] = useState<ProductionTask>();
   const needle = query.trim().replace(/^#/, "").toLowerCase();
@@ -58,6 +62,7 @@ export function RequestPanel({
     : requests.filter(
         (row) =>
           (!status || row.status === status) &&
+          (!project || projectName(row) === project) &&
           [row.title, row.planName, row.id, row.taskId].some((text) => text?.toLowerCase().includes(needle)),
       );
   const tasks = new Map(
@@ -73,8 +78,9 @@ export function RequestPanel({
           <span role="status" className="text-muted-foreground text-xs tabular-nums">
             本站共 {requests.length} 条 · 待预审 {pending} · 已退回 {returned} · 已通过{" "}
             {requests.length - pending - returned}
-            {(locatedId || status || needle) && ` · 当前显示 ${rows.length} 条`}
+            {(locatedId || status || project || needle) && ` · 当前显示 ${rows.length} 条`}
           </span>
+          <ListExport title="执行前预审" rows={rows} />
         </div>
         <p className="text-muted-foreground text-xs leading-5">
           {scopeNotes[role]} · 本机试用。仅统计选择预审的计划，通过后生成一张生产工单。
@@ -85,6 +91,7 @@ export function RequestPanel({
           requests.length > 0 && (
             <div className="flex flex-wrap gap-2">
               <SearchField value={query} change={setQuery} placeholder="方案、任务、申请编号或工单编号" />
+              <ProjectFilter current={currentProject} rows={requests} value={project} change={setProject} />
               <Filter label="预审状态" value={status} change={setStatus} options={requestStates} />
             </div>
           )
@@ -101,6 +108,7 @@ export function RequestPanel({
                 size="sm"
                 onClick={() => {
                   setStatus("");
+                  setProject("");
                   setQuery("");
                 }}
               >
@@ -144,6 +152,7 @@ export function RequestPanel({
                       <p className="text-muted-foreground mt-1 text-xs">
                         {row.planName} · 方案 V{row.planVersion}
                       </p>
+                      <p className="text-muted-foreground mt-1 text-xs">项目部　{projectName(row)}</p>
                       <p className="text-muted-foreground mt-1 text-xs" title={row.id}>
                         申请 #{row.id.slice(-10)} · V{row.version}
                       </p>
@@ -212,6 +221,7 @@ export function RequestPanel({
       {selected && (
         <RequestDialog
           source={selected}
+          currentProject={currentProject}
           plans={production.plans}
           saved={saved}
           close={() => setSelected(undefined)}

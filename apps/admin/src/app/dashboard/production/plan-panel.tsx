@@ -14,6 +14,7 @@ import { DispatchDialog } from "./dispatch-dialog";
 import { Filter, SearchField } from "./filters";
 import { ImportDialog } from "./import-dialog";
 import { PlanEditor } from "./plan-editor";
+import { PlanWorkItems } from "./plan-work-items";
 import type { ApprovalRequest } from "./preapproval";
 import {
   instruction,
@@ -29,6 +30,8 @@ import { RequestDialog } from "./request-dialog";
 
 type Props = {
   plans: Plan[];
+  tasks: ProductionTask[];
+  currentProject?: string;
   initialId: string;
   refresh: () => void;
   issued: (tasks: ProductionTask[]) => void;
@@ -41,7 +44,17 @@ function monthsOf(plan: Plan) {
   return plan.months.length === 12 ? "每月" : `${plan.months.join("、")} 月`;
 }
 
-export function PlanPanel({ plans, initialId, issued, imported, planSaved, requestSaved, refresh }: Props) {
+export function PlanPanel({
+  plans,
+  tasks,
+  currentProject,
+  initialId,
+  issued,
+  imported,
+  planSaved,
+  requestSaved,
+  refresh,
+}: Props) {
   const { role, station } = useStation();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
@@ -73,6 +86,9 @@ export function PlanPanel({ plans, initialId, issued, imported, planSaved, reque
               </Button>
             )}
           </div>
+          {currentProject && (
+            <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">本站档案项目部　{currentProject}</p>
+          )}
           <div className="flex flex-wrap gap-2">
             <SearchField
               value={query}
@@ -205,29 +221,23 @@ export function PlanPanel({ plans, initialId, issued, imported, planSaved, reque
               可直接下达，也可提请执行前预审。预审通过后才生成工单。
             </p>
           )}
-          <div>
-            <h3 className="mb-2 text-sm font-medium">工作任务执行项</h3>
-            <ol className="divide-y border-y">
-              {plan.items.map((item, index) => (
-                <li key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3 [overflow-wrap:anywhere]">
-                  <span className="text-muted-foreground text-xs tabular-nums">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <span>{item.label}</span>
-                  <span className="text-muted-foreground ml-auto text-xs">{instruction(item)}</span>
-                </li>
-              ))}
-            </ol>
-            {!plan.items.length && <Empty>方案缺少执行项，暂时无法下达。</Empty>}
-          </div>
+          <PlanWorkItems plan={plan} tasks={tasks} />
           {dialog === "history" && <PlanHistory plan={plan} close={close} />}
           {editable && requestSaved && dialog === "request" && (
-            <RequestDialog source={plan} plans={plans} close={close} refresh={refresh} saved={requestSaved} />
+            <RequestDialog
+              source={plan}
+              plans={plans}
+              currentProject={currentProject}
+              close={close}
+              refresh={refresh}
+              saved={requestSaved}
+            />
           )}
           {(dialog === "assign" || dialog === "batch") && role === "operator" && (
             <DispatchDialog
               plan={plan}
               plans={plans}
+              currentProject={currentProject}
               batch={dialog === "batch"}
               issued={issued}
               close={close}
@@ -236,7 +246,9 @@ export function PlanPanel({ plans, initialId, issued, imported, planSaved, reque
           )}
         </section>
       )}
-      {editable && dialog === "import" && <ImportDialog close={close} refresh={refresh} imported={imported} />}
+      {editable && dialog === "import" && (
+        <ImportDialog currentProject={currentProject} close={close} refresh={refresh} imported={imported} />
+      )}
       {editable && (dialog === "new" || dialog === "edit") && (
         <PlanEditor
           plan={dialog === "edit" ? plan : undefined}

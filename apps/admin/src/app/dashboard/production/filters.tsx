@@ -4,6 +4,30 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
+import { noProject, projectName } from "./production";
+
+export function ProjectFilter({
+  current,
+  rows,
+  value,
+  change,
+}: {
+  current?: string;
+  rows: { project?: string }[];
+  value: string;
+  change: (project: string) => void;
+}) {
+  const names = new Set([...(current ? [current] : []), ...rows.map(projectName), noProject]);
+  return (
+    <Filter
+      label="项目部"
+      options={Array.from(names, (name): [string, string] => [name, name])}
+      value={value}
+      change={change}
+    />
+  );
+}
+
 export function LocatedNumber({ kind, id, clear }: { kind: "申请" | "工单"; id: string; clear: () => void }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md bg-(--series-primary)/5 px-2 text-xs">

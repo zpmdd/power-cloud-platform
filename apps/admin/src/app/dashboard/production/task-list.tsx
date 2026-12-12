@@ -10,11 +10,13 @@ import { allowedActions, statusNames, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
-import { Filter, LocatedNumber, SearchField } from "./filters";
+import { Filter, LocatedNumber, ProjectFilter, SearchField } from "./filters";
+import { ListExport } from "./list-export";
 import {
   type Criteria,
   type Production,
   type ProductionTask,
+  projectName,
   type Review,
   taskLabel,
   taskPath,
@@ -31,7 +33,7 @@ const tones = {
   returned: "bg-red-500/10 text-red-700 dark:text-red-300",
   archived: "bg-teal-500/10 text-(--series-secondary)",
 };
-const clear: Criteria = { q: "", category: "", year: "", month: "", planId: "", status: "" };
+const clear: Criteria = { q: "", project: "", category: "", year: "", month: "", planId: "", status: "" };
 const months: [string, string][] = Array.from({ length: 12 }, (_, index) => [
   String(index + 1).padStart(2, "0"),
   `${index + 1} 月`,
@@ -44,6 +46,7 @@ type Props = {
   clearLocation: () => void;
   locateRequest?: (id: string) => void;
   data: Production;
+  currentProject?: string;
   rows: ProductionTask[];
   refresh: () => void;
   saved: (task: ProductionTask) => void;
@@ -52,6 +55,7 @@ type Props = {
 export function TaskList({
   mode,
   data,
+  currentProject,
   rows,
   fromRecord,
   locatedId,
@@ -69,13 +73,16 @@ export function TaskList({
       : undefined,
   );
   const [adjusting, setAdjusting] = useState<ProductionTask>();
-  const [checked, setChecked] = useState<ProductionTask[]>([]);
+  const [selection, setChecked] = useState<ProductionTask[]>([]);
   const [decision, setDecision] = useState<Review["action"]>();
   const maintenance = mode === "history";
   const enhanced = versionedPlans(data.plans);
   const batch = enhanced && mode === "review" && role === "reviewer";
   const canAdjust = enhanced && !fromRecord && mode !== "review" && role === "operator";
-  const query = taskQuery(filters);
+  const query = taskQuery(
+    filters,
+    data.tasks.some((task) => !!task.project),
+  );
   const remote = useResource<ProductionTask[]>(role, maintenance && query ? `${taskPath(station.id)}?${query}` : null);
   const years = [month.slice(0, 4), ...data.tasks.map((task) => task.startDate.slice(0, 4))];
   const plans = Object.fromEntries([
@@ -95,16 +102,22 @@ export function TaskList({
         );
 
   const needle = number.trim().replace(/^#/, "").toLowerCase();
+  const filtering = query || filters.project || needle;
   const shown = matching?.filter((task) => {
-    if (task.stationId !== station.id) return false;
+    if (task.stationId !== station.id || (filters.project && projectName(task) !== filters.project)) return false;
     if (locatedId) return task.id === locatedId;
     return task.id.toLowerCase().includes(needle) || task.approvalRequestId?.toLowerCase().includes(needle);
   });
   const canAct = (mode === "execute" && role === "operator") || (mode === "review" && role === "reviewer");
+  const versions = new Map(selection.map((task) => [task.id, task.version]));
+  const checked = batch
+    ? (shown?.filter((task) => task.status === "submitted" && versions.get(task.id) === task.version) ?? [])
+    : [];
   const checkedIds = new Set(checked.map((task) => task.id));
 
   function change(patch: Partial<Criteria>) {
     setChecked([]);
+    setDecision(undefined);
     setFilters((current) => ({ ...current, ...patch }));
   }
 
@@ -114,12 +127,13 @@ export function TaskList({
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="panel-title">{titles[mode]}</h2>
           <span role="status" className="text-muted-foreground text-xs tabular-nums">
-            本站共 {rows.length} 条{shown && (query || needle || locatedId) && ` · 当前显示 ${shown.length} 条`}
+            本站共 {rows.length} 条{shown && (filtering || locatedId) && ` · 当前显示 ${shown.length} 条`}
             {mode === "execute" && canAct && " · 运行员可填报或补充"}
             {mode === "review" && canAct && " · 审核员可退回或归档"}
             {!canAct && !canAdjust && " · 本页只读"}
             {!locatedId && " · 按计划开始日期筛选"}
           </span>
+          {!fromRecord && <ListExport title={titles[mode]} rows={shown ?? []} />}
         </div>
         {locatedId && <LocatedNumber kind="工单" id={locatedId} clear={clearLocation} />}
         <div className={locatedId ? "hidden" : "flex flex-wrap gap-2"}>
@@ -133,7 +147,14 @@ export function TaskList({
             onChange={(event) => {
               setNumber(event.target.value);
               setChecked([]);
+              setDecision(undefined);
             }}
+          />
+          <ProjectFilter
+            current={currentProject}
+            rows={data.tasks}
+            value={filters.project}
+            change={(project) => change({ project })}
           />
           <Filter label="方案" options={plans} value={filters.planId} change={(planId) => change({ planId })} />
           <Filter
@@ -163,7 +184,7 @@ export function TaskList({
               change={(status) => change({ status })}
             />
           )}
-          {(query || number) && (
+          {(filtering || number) && (
             <Button
               variant="outline"
               onClick={() => {
@@ -194,8 +215,7 @@ export function TaskList({
       {shown && !shown.length && (
         <Empty>
           {locatedId && "本页未找到该工单，请刷新后在维护查询中按编号核对。"}
-          {!locatedId &&
-            (query || needle ? "没有符合筛选条件的生产任务" : `暂无${maintenance ? "生产任务" : titles[mode]}`)}
+          {!locatedId && (filtering ? "没有符合筛选条件的生产任务" : `暂无${maintenance ? "生产任务" : titles[mode]}`)}
         </Empty>
       )}
       {shown && shown.length > 0 && (
@@ -257,6 +277,9 @@ export function TaskList({
                         className="text-muted-foreground mt-1 text-xs [overflow-wrap:anywhere] whitespace-normal"
                       >
                         <span className="whitespace-nowrap">工单 #{task.id.slice(-10)}</span> · {task.category}
+                      </p>
+                      <p className="text-muted-foreground mt-1 text-xs [overflow-wrap:anywhere] whitespace-normal">
+                        项目部　{projectName(task)}
                       </p>
                       {requestId && !locateRequest && (
                         <p className="text-muted-foreground mt-1 text-xs" title={requestId}>
@@ -324,7 +347,7 @@ export function TaskList({
           </table>
         </div>
       )}
-      {batch && decision && (
+      {batch && decision && checked.length > 0 && (
         <ReviewDialog action={decision} tasks={checked} close={() => setDecision(undefined)} refresh={refresh} />
       )}
       {canAdjust && adjusting && (

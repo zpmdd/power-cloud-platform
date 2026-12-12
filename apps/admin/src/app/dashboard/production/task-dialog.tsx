@@ -26,6 +26,7 @@ import {
   type Decision,
   type Item,
   type ProductionTask,
+  projectName,
   type Results,
   readItem,
   taskPath,
@@ -257,7 +258,7 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
         <DialogHeader className="pr-6">
           <DialogTitle className="[overflow-wrap:anywhere]">{task.title}</DialogTitle>
           <DialogDescription>
-            {station.name} · {statusNames[task.status]} · V{task.version}
+            {station.name} · 项目部 {projectName(task)} · {statusNames[task.status]} · V{task.version}
             {readOnly && " · 只读"}
           </DialogDescription>
         </DialogHeader>

@@ -29,12 +29,13 @@ import {
   requestStates,
   submitRequest,
 } from "./preapproval";
-import { datesFor, instruction, type Plan, type Schedule, scheduleError } from "./production";
+import { datesFor, instruction, type Plan, projectName, type Schedule, scheduleError } from "./production";
 import { ScheduleFields } from "./schedule-fields";
 
 type Props = {
   source: Plan | ApprovalRequest;
   plans: Plan[];
+  currentProject?: string;
   close: () => void;
   refresh: () => void;
   saved: (request: ApprovalRequest) => void;
@@ -50,6 +51,7 @@ function PlanItems({ plan }: { plan: Plan | ApprovalRequest }) {
         {plan.title} · {plan.category} · {plan.cycle}
       </p>
       {plan.description && <p className="whitespace-pre-wrap">方案说明　{plan.description}</p>}
+      {"planId" in plan && <p>送审项目部　{projectName(plan)}</p>}
       {"planId" in plan && (
         <p className="tabular-nums">
           {plan.startDate} 至 {plan.endDate}
@@ -87,7 +89,8 @@ function RequestHistory({ request }: { request: ApprovalRequest }) {
             </div>
             <p className="whitespace-pre-wrap">{entry.note || "未填写意见"}</p>
             <p className="text-muted-foreground text-xs tabular-nums">
-              {entry.planName} · 方案 V{entry.planVersion} · {entry.startDate} 至 {entry.endDate}
+              {entry.planName} · 方案 V{entry.planVersion} · {entry.startDate} 至 {entry.endDate} · 项目部{" "}
+              {projectName(entry)}
             </p>
             {(entry.action === "submit" || entry.action === "resubmit") && (
               <details className="text-muted-foreground text-xs">
@@ -149,7 +152,7 @@ export function RequestDialog(props: Props) {
   return <RequestContent {...props} source={detail.data} />;
 }
 
-function RequestContent({ source, plans, close, refresh, saved }: Props) {
+function RequestContent({ source, plans, currentProject, close, refresh, saved }: Props) {
   const { role, station, month } = useStation();
   const request = "planId" in source ? source : undefined;
   const access = request && availableActions(role, station.id, request, plans);
@@ -209,12 +212,15 @@ function RequestContent({ source, plans, close, refresh, saved }: Props) {
         <DialogHeader className="pr-6">
           <DialogTitle>{editing ? formTitle : "执行前预审"}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
-            {station.name} ·{" "}
+            {station.name} · {station.id} ·{" "}
             {request
               ? `${requestStates[request.status]} · 申请 V${request.version}`
               : "可选本机试用，预审通过后才下达任务"}
           </DialogDescription>
         </DialogHeader>
+        {(editing || access?.review) && (
+          <p className="text-sm [overflow-wrap:anywhere]">本站档案项目部　{currentProject ?? "暂未提供"}</p>
+        )}
         {request && (
           <div className="min-w-0 space-y-2 text-[0.8125rem] [overflow-wrap:anywhere]">
             <p className="text-muted-foreground text-xs">申请编号　{request.id}</p>
@@ -290,7 +296,9 @@ function RequestContent({ source, plans, close, refresh, saved }: Props) {
         {busy && access?.review && <p role="status">正在保存预审结果…</p>}
         <Failure failure={failure} onRefresh={refresh} />
         {retryId && <p role="alert">尚未收到申请回执。重试将沿用本次申请，关闭后请先核对预审记录。</p>}
-        {confirm && <p role="status">确认通过这份计划并下达一张生产工单？执行后还需审核结果。</p>}
+        {confirm && (
+          <p role="status">确认向{station.name}下达一张生产工单？下达时按本站档案确定项目部，执行后还需审核结果。</p>
+        )}
         <DialogFooter>
           {confirm ? (
             <>

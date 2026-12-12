@@ -1,4 +1,4 @@
-import { jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, TaskAction, TaskStatus } from "@/lib/power";
 
 export type Item = { id: string; label: string } & (
@@ -25,6 +25,7 @@ export type Results = Record<string, string | number>;
 
 export type ProductionTask = Work &
   Schedule & {
+    project?: string;
     planId: string;
     planName: string;
     planVersion?: number | null;
@@ -44,6 +45,12 @@ export type ProductionTask = Work &
   };
 
 export type Production = { stationId: string; plans: Plan[]; tasks: ProductionTask[] };
+
+export const noProject = "未记录";
+
+export function projectName(row: { project?: string }) {
+  return row.project ?? noProject;
+}
 
 export function instruction(item: Item) {
   if (item.type === "integer") return `整数 · ${item.min} 至 ${item.max}`;
@@ -98,17 +105,45 @@ export function scheduleError({ startDate, endDate }: Schedule, months?: number[
   return "";
 }
 
-export function dispatch(
+export async function dispatch(
   signal: AbortSignal,
   role: Role,
   stationId: string,
   items: DispatchItem[],
-  mode: { preview: true } | { preview: false; requestId: string },
+  mode: { preview: true } | { preview: false; requestId: string; project?: string },
 ) {
-  return jsonRequest<{ tasks: ProductionTask[] }>(role, stationPath(stationId, "production/dispatch"), signal, {
-    method: "POST",
-    body: { items, ...mode },
-  });
+  const { tasks } = await jsonRequest<{ tasks: ProductionTask[] }>(
+    role,
+    stationPath(stationId, "production/dispatch"),
+    signal,
+    {
+      method: "POST",
+      body: { items, ...mode },
+    },
+  );
+  if (
+    !Array.isArray(tasks) ||
+    tasks.length !== items.length ||
+    new Set(tasks.map((task) => task.id)).size !== items.length ||
+    tasks.some((task, index) => {
+      const item = items[index];
+      return (
+        task.stationId !== stationId ||
+        task.planId !== item.planId ||
+        task.planVersion !== item.planVersion ||
+        task.startDate !== item.startDate ||
+        task.endDate !== item.endDate ||
+        task.project !== tasks[0].project ||
+        (!mode.preview && mode.project !== undefined && task.project !== mode.project)
+      );
+    })
+  ) {
+    throw new ApiError(
+      mode.preview ? "预览与所选电站或任务不符，请刷新后核对。" : "下达回执与预览不符，请核对本站工单。",
+      mode.preview ? 409 : 502,
+    );
+  }
+  return { tasks };
 }
 
 export function reschedule(signal: AbortSignal, role: Role, task: ProductionTask, dates: Schedule, reason: string) {
@@ -134,8 +169,8 @@ export function reviewTasks(
   });
 }
 
-export function assignTask(signal: AbortSignal, role: Role, plan: Plan, dates: Schedule, requestId: string) {
-  return jsonRequest<ProductionTask>(role, taskPath(plan.stationId), signal, {
+export async function assignTask(signal: AbortSignal, role: Role, plan: Plan, dates: Schedule, requestId: string) {
+  const task = await jsonRequest<ProductionTask>(role, taskPath(plan.stationId), signal, {
     method: "POST",
     body: {
       planId: plan.id,
@@ -144,10 +179,20 @@ export function assignTask(signal: AbortSignal, role: Role, plan: Plan, dates: S
       ...(plan.version !== undefined && { planVersion: plan.version, requestId }),
     },
   });
+  if (
+    task.stationId !== plan.stationId ||
+    task.planId !== plan.id ||
+    task.startDate !== dates.startDate ||
+    task.endDate !== dates.endDate ||
+    (plan.version !== undefined && task.planVersion !== plan.version)
+  ) {
+    throw new ApiError("下达回执与所选电站或任务不符，请核对本站工单。", 502);
+  }
+  return task;
 }
 
 export function taskLabel(task: ProductionTask) {
-  return `工单 #${task.id.slice(-10)} · ${task.startDate} 至 ${task.endDate}`;
+  return `工单 #${task.id.slice(-10)} · ${task.startDate} 至 ${task.endDate} · 项目部 ${projectName(task)}`;
 }
 
 export function taskTab(task: ProductionTask) {
@@ -184,12 +229,22 @@ export function changeTask(signal: AbortSignal, role: Role, task: ProductionTask
   return jsonRequest<ProductionTask>(role, path, signal, { method: "POST", body });
 }
 
-export type Criteria = { planId: string; category: string; year: string; month: string; status: string; q: string };
+export type Criteria = {
+  planId: string;
+  project: string;
+  category: string;
+  year: string;
+  month: string;
+  status: string;
+  q: string;
+};
 
-export function taskQuery(filters: Criteria) {
+export function taskQuery(filters: Criteria, hasProjects: boolean) {
   const query = new URLSearchParams();
   const { year, month } = filters;
   for (const [key, value] of Object.entries(filters)) {
+    // Older services reject unknown query fields. Missing snapshots are filtered locally.
+    if (key === "project" && (!hasProjects || value === noProject)) continue;
     if (key !== "month" && value.trim()) query.set(key, value.trim());
   }
   if (year && month) query.set("month", `${year}-${month}`);

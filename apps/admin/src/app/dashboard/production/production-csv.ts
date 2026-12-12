@@ -5,6 +5,7 @@ import { type ProductionTask, planPath, type Schedule } from "./production";
 
 export type ImportReport = {
   stationId: string;
+  project?: string;
   total: number;
   valid: number;
   invalid: number;
@@ -94,7 +95,7 @@ export async function confirmImport(
   if (!canImport(report, stationId)) throw new ApiError("请先通过本站全部任务的预检。", 400);
   const { tasks } = await jsonRequest<{ tasks: ProductionTask[] }>(role, importPath(stationId), signal, {
     method: "POST",
-    body: { csv, preview: false, previewId: report.previewId, requestId },
+    body: { csv, preview: false, previewId: report.previewId, requestId, project: report.project },
   });
   if (
     tasks.length !== report.total ||
@@ -103,6 +104,7 @@ export async function confirmImport(
       const row = report.rows[index];
       return (
         task.stationId !== stationId ||
+        (report.project !== undefined && task.project !== report.project) ||
         task.planId !== row.planId ||
         task.planVersion !== row.planVersion ||
         task.startDate !== row.startDate ||
