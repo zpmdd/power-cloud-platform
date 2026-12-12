@@ -21,7 +21,7 @@ export function Choice<T extends string>({
   id: string;
   label: string;
   value: T;
-  options: [T, string][];
+  options: [key: T, label: string, textValue?: string][];
   change: (value: T) => void;
 }) {
   return (
@@ -36,12 +36,18 @@ export function Choice<T extends string>({
           if (selected) change(selected[0]);
         }}
       >
-        <SelectTrigger id={id} className="w-full" title={options.find(([key]) => key === value)?.[1]}>
+        <SelectTrigger id={id} className="w-full whitespace-pre" title={options.find(([key]) => key === value)?.[1]}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent position="popper" className="max-w-[min(28rem,90vw)]">
-          {options.map(([key, name]) => (
-            <SelectItem key={key} value={key} className="[overflow-wrap:anywhere] whitespace-normal">
+          {options.map(([key, name, textValue = name]) => (
+            <SelectItem
+              key={key}
+              value={key}
+              textValue={textValue}
+              title={name}
+              className="[overflow-wrap:anywhere] whitespace-pre-wrap"
+            >
               {name}
             </SelectItem>
           ))}
@@ -128,7 +134,7 @@ export function InspectionFilters({
             value={draft.planId}
             options={[
               ["all", "全部方案"],
-              ...plans.map((plan): [string, string] => [plan.id, `「${plan.name}」`]),
+              ...plans.map((plan): [string, string, string] => [plan.id, `「${plan.name}」`, plan.name]),
               ...historical.map((id): [string, string] => [id, `历史编号 ${id}（目录缺失）`]),
             ]}
             change={(planId) => setDraft({ ...draft, planId })}
