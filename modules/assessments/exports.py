@@ -1,4 +1,4 @@
-"""本机虚构台账的明细与年度汇总导出。"""
+"""本机虚构台账的明细与所选时段汇总导出。"""
 
 import csv
 import io
@@ -25,9 +25,16 @@ def _file(filename, rows):
     return filename, "text/csv", "\ufeff" + stream.getvalue()
 
 
+def _period(report, separator="_to_"):
+    if report["periodType"] == "range":
+        year = report["year"]
+        return f"{year}-{report['startMonth']:02}{separator}{year}-{report['endMonth']:02}"
+    return report.get("month") or report["year"]
+
+
 def records_csv(report):
     sid = report["stationId"]
-    period = report.get("month") or report["year"]
+    period = _period(report)
     kinds = {"reward": "奖励", "penalty": "惩罚"}
     statuses = {"pending": "待处理", "confirmed": "已确认"}
 
@@ -43,15 +50,17 @@ def records_csv(report):
 
 
 def annual_csv(report, group):
-    sid, year = report["stationId"], report["year"]
+    sid = report["stationId"]
+    ranged = report["periodType"] == "range"
+    period = _period(report, " 至 ")
     label = "考核月份" if group == "month" else "考核单位"
 
     def rows():
-        yield ("站点编号（本机虚构台账）", "年度", label, "奖励笔数", "奖励金额（元）",
+        yield ("站点编号（本机虚构台账）", "月份范围" if ranged else "年度", label, "奖励笔数", "奖励金额（元）",
                "惩罚笔数", "惩罚金额（元）", "待处理笔数", "已确认笔数", "合计笔数")
         for row in [*report[group + "s"], report["total"]]:
-            yield (sid, year, row.get(group, "全年合计"), row["rewardCount"],
+            yield (sid, period, row.get(group, "区间合计" if ranged else "全年合计"), row["rewardCount"],
                    _yuan(row["rewardFen"]), row["penaltyCount"], _yuan(row["penaltyFen"]),
                    row["pendingCount"], row["confirmedCount"], row["count"])
 
-    return _file(f"{sid}-assessments-{year}-{group}.csv", rows())
+    return _file(f"{sid}-assessments-{_period(report)}-{group}.csv", rows())

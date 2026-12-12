@@ -38,8 +38,8 @@ export function YearPicker() {
 type Drill = (filters: Filters, month?: string) => void;
 type Row = Summary & { month?: string; unit?: string };
 
-function SummaryRow({ row, drill }: { row: Row; drill: Drill }) {
-  const label = row.month ? `${Number(row.month.slice(5))} 月` : (row.unit ?? "全年合计");
+function SummaryRow({ row, drill, totalLabel = "全年合计" }: { row: Row; drill: Drill; totalLabel?: string }) {
+  const label = row.month ? `${Number(row.month.slice(5))} 月` : (row.unit ?? totalLabel);
   const cells: { name: string; count: number; amount?: number; filter: Filters }[] = [
     { name: "奖励", count: row.rewardCount, amount: row.rewardFen, filter: { kind: "reward" } },
     { name: "惩罚", count: row.penaltyCount, amount: row.penaltyFen, filter: { kind: "penalty" } },
@@ -78,7 +78,17 @@ function SummaryRow({ row, drill }: { row: Row; drill: Drill }) {
   );
 }
 
-export function AnnualTable({ report, group, drill }: { report: AnnualReport; group: "month" | "unit"; drill: Drill }) {
+export function AnnualTable({
+  report,
+  periodLabel,
+  group,
+  drill,
+}: {
+  report: AnnualReport;
+  periodLabel: string;
+  group: "month" | "unit";
+  drill: Drill;
+}) {
   const byMonth = group === "month";
   const rows: Row[] = byMonth ? report.months : report.units;
   const title = byMonth ? "各月奖惩" : "按考核单位汇总";
@@ -86,7 +96,7 @@ export function AnnualTable({ report, group, drill }: { report: AnnualReport; gr
     <section className="panel overflow-hidden">
       <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 py-3.5 @xl:px-5">
         <h2 className="panel-title">
-          {report.year} 年{title}
+          {periodLabel} · {title}
         </h2>
         <span className="text-muted-foreground text-xs">点击笔数查看明细 · 金额单位为元</span>
       </div>
@@ -109,12 +119,16 @@ export function AnnualTable({ report, group, drill }: { report: AnnualReport; gr
               ))}
             </tbody>
             <tfoot className="bg-muted/40 border-t font-semibold">
-              <SummaryRow row={report.total} drill={drill} />
+              <SummaryRow
+                row={report.total}
+                drill={drill}
+                totalLabel={report.periodType === "range" ? "区间合计" : "全年合计"}
+              />
             </tfoot>
           </table>
         </div>
       ) : (
-        <Empty>该站本年度暂无考核记录。</Empty>
+        <Empty>该站所选时段暂无考核记录。</Empty>
       )}
     </section>
   );

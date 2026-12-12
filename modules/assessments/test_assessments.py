@@ -114,6 +114,77 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(self.export("year=2027&group=unit", annual=True)[0][3:7],
                          ["1", "0.29", "2", "10000000.00"])
 
+    def test_range_keeps_empty_months_and_reconciles_both_groups(self):
+        # 两端都有记录，中间空一个月。相邻月份及下一年的同月均在范围外。
+        for month in ("2027-01", "2027-05", "2028-02"):
+            self.call(method="POST", body=dict(self.entry, month=month))
+        for month, fen in (("2027-02", 1), ("2027-04", 999999999)):
+            self.call(method="POST", body=dict(self.entry, month=month, itemId="S1-I1",
+                                               kind="reward", amountFen=fen))
+        penalty = self.call(method="POST", body=dict(self.entry, month="2027-04", amountFen=20705))
+        query = "year=2027&startMonth=02&endMonth=4"
+        before = self.call("annual", query=query)
+        self.assertEqual(before["total"]["pendingCount"], 3)
+        self.call(penalty["id"] + "/confirm", method="POST", role="reviewer", body=self.approval)
+        report = self.call("annual", query=query)
+        details = self.call(query=query)
+        for result in (report, details):
+            self.assertEqual((result["periodType"], result["year"], result["startMonth"], result["endMonth"]),
+                             ("range", "2027", 2, 4))
+        self.assertEqual([(row["month"], row["count"]) for row in report["months"]],
+                         [("2027-02", 1), ("2027-03", 0), ("2027-04", 2)])
+        self.assertEqual({row["unit"] for row in report["units"]}, {"次", "分钟"})
+        self.assertEqual(report["total"], dict(count=3, rewardCount=2, rewardFen=1000000000,
+                                               penaltyCount=1, penaltyFen=20705, pendingCount=2, confirmedCount=1))
+        self.assertEqual((details["rewardFen"], details["penaltyFen"]), (1000000000, 20705))
+        for group in ("month", "unit"):
+            groups = report[group + "s"]
+            for key, value in report["total"].items():
+                self.assertEqual(sum(row[key] for row in groups), value)
+            exported = self.export(query + "&group=" + group, annual=True)
+            self.assertEqual(len(exported), len(groups) + 1)
+            self.assertEqual(exported[-1], ["S1", "2027-02 至 2027-04", "区间合计", "2", "10000000.00",
+                                            "1", "207.05", "2", "1", "3"])
+        filtered = query + "&" + urlencode(dict(unit="分钟", status="confirmed", kind="penalty"))
+        self.assertEqual([row["id"] for row in self.call(query=filtered)["records"]], [penalty["id"]])
+        self.assertEqual(self.export(filtered)[0][-2:], ["2", penalty["id"]])
+        self.assertEqual(self.call("export", query=filtered)[0], "S1-assessments-2027-02_to_2027-04.csv")
+        self.assertEqual(self.call("annual/export", query=query + "&group=unit")[0],
+                         "S1-assessments-2027-02_to_2027-04-unit.csv")
+
+    def test_explicit_ranges_stay_distinct_from_month_and_year(self):
+        single = "year=2026&startMonth=11&endMonth=11"
+        full = "year=2026&startMonth=1&endMonth=12"
+        for original, ranged, mode in (("month=2026-11", single, "month"), ("year=2026", full, "year")):
+            self.assertEqual(self.call(query=original)["periodType"], mode)
+            self.assertEqual(self.call(query=ranged)["periodType"], "range")
+            self.assertEqual(self.call(query=original)["records"], self.call(query=ranged)["records"])
+            self.assertEqual(self.export(original), self.export(ranged))
+            self.assertNotEqual(self.call("export", query=original)[0], self.call("export", query=ranged)[0])
+        self.assertEqual(len(self.call("annual", query=single)["months"]), 1)
+        self.assertEqual(self.call("annual", query=full)["total"], self.call("annual")["total"])
+        self.assertEqual(self.export(full, annual=True)[-1][2], "区间合计")
+        empty = "year=2026&startMonth=3&endMonth=5"
+        report = self.call("annual", query=empty)
+        self.assertEqual([m["count"] for m in report["months"]], [0, 0, 0])
+        self.assertEqual(report["units"], [])
+        self.assertFalse(any(report["total"].values()))
+        self.assertEqual(self.export(empty), [])
+        self.assertEqual(self.export(empty + "&group=unit", annual=True)[0][-1], "0")
+
+    def test_reject_ambiguous_and_invalid_ranges_on_all_exports_and_queries(self):
+        base = "year=2026&startMonth=2&endMonth=4"
+        invalid = ["startMonth=2&endMonth=4", "year=2026&startMonth=2", "year=2026&endMonth=4",
+                   "year=2026&startMonth=4&endMonth=2", "year=0000&startMonth=1&endMonth=2",
+                   base + "&month=2026-02", base + "&startMonth=2", base + "&endMonth=4"]
+        for value in ("", "0", "00", "13", "-1", "002", "2.0", "2026-02", "2027-01", "+2"):
+            invalid.extend([f"year=2026&startMonth={value}&endMonth=12",
+                            f"year=2026&startMonth=1&endMonth={value}"])
+        for path in ("", "export", "annual", "annual/export"):
+            for query in invalid:
+                with self.subTest(path=path, query=query):
+                    self.reject(400, path, query=query)
+
     def test_snapshot_unit_and_csv_cell_safety(self):
         row = self.call(method="POST", body=self.entry)
         self.db.execute("UPDATE assessments_records SET unit=?, itemName=? WHERE stationId=? AND id=?",
@@ -124,6 +195,9 @@ class AssessmentTests(unittest.TestCase):
         query = "month=2027-01&" + urlencode({"unit": "旧单位"})
         self.assertIn("旧单位", self.call(query=query)["availableUnits"])
         self.assertEqual(self.export(query)[0][2:4], ["'  ＝示例,字段", "旧单位"])
+        period = "year=2027&startMonth=1&endMonth=3"
+        self.assertEqual(self.call("annual", query=period)["units"], historical["units"])
+        self.assertEqual(self.export(period + "&" + urlencode({"unit": "旧单位"})), self.export(query))
         self.assertEqual(self.call(row["id"])["itemName"], "  ＝示例,字段")
         self.reject(400, query=query, role="manager", sid="S2")
 

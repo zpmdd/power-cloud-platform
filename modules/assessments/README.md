@@ -9,17 +9,25 @@
 | 方法与相对路径 | 权限 | 请求与响应 |
 | --- | --- | --- |
 | `GET ?month=2026-11&status=pending` | 可读本站 | 单月明细，未传入时段时默认 2026-11。 |
-| `GET ?year=2026&kind=penalty&unit=分钟` | 可读本站 | 全年明细。年度与月份互斥。两种时段均可按单位、奖惩类型和状态筛选。 |
+| `GET ?year=2026&kind=penalty&unit=分钟` | 可读本站 | 全年明细。单月、全年和月份范围均可按单位、奖惩类型和状态筛选。 |
+| `GET ?year=2026&startMonth=9&endMonth=11` | 可读本站 | 9 至 11 月明细，包含起止月份。 |
 | `GET /annual?year=2026` | 可读本站 | 同一年度的分月、分考核单位汇总及全年合计，默认 2026 年。 |
+| `GET /annual?year=2026&startMonth=9&endMonth=11` | 可读本站 | 仅汇总所选月份，包含各月、各考核单位及区间合计。 |
 | `GET /export?year=2026&unit=分钟&status=pending` | 可读本站 | 明细 CSV，与明细列表共用筛选条件和排序。 |
-| `GET /annual/export?year=2026&group=month` | 可读本站 | 年度汇总 CSV。按月用 `month`（默认），按考核单位用 `unit`。 |
+| `GET /annual/export?year=2026&startMonth=9&endMonth=11&group=unit` | 可读本站 | 汇总 CSV。按月用 `month`（默认），按考核单位用 `unit`。不传起止月份时导出全年。 |
 | `GET /{id}` | 可读本站 | 返回单条记录、样例提示 `notice` 与按版本升序的 `history`。 |
 | `POST` | 仅运行员 | 登记一条奖惩，返回 `pending`（待处理）状态的明细，版本为 1。 |
 | `POST /{id}/confirm` | 仅审核员 | 填写意见并确认，返回 `confirmed`（已确认）状态的明细，版本为 2。每条记录只能确认一次。 |
 
-列表字段如下。
+### 查询时段
 
-- `stationId`、`notice` 表示电站和样例提示。单月查询返回 `month`（YYYY-MM），全年查询返回 `year`（YYYY）。
+明细与明细导出可用 `month=YYYY-MM` 指定单月。四个查询和下载接口均可用四位 `year` 指定全年，或同时提交 `year`、`startMonth`、`endMonth` 指定同一年内的连续月份。两个边界均为 1 至 12 的整数，1 至 9 月允许补一个前导零。缺少任一项、月份倒序、混用 `month`、参数重复或格式错误均返回 400。
+
+列表与汇总返回 `periodType`。单月为 `month`，同时返回 `month`。全年为 `year`，同时返回 `year`。月份范围为 `range`，同时返回 `year` 及整数 `startMonth`、`endMonth`。明确传入相同起止月或 1 至 12 月时仍标记为范围查询。
+
+### 明细字段
+
+- `stationId`、`notice` 表示电站和样例提示。
 - `items` 为本站可选考核项数组，每项含 `id`、`name`、`unit`。无记录的月份仍返回考核项。`availableUnits` 同时保留本站历史记录中的计量单位。
 - `records` 为按登记时间倒序排列的记录数组。每条含 `id`、`stationId`、`month`、`itemId`、`itemName`、`unit`、`value`、`kind`、`amountFen`、`status`、`version`、`registeredAt`。名称和单位为登记时的快照。
 - `rewardFen` 和 `penaltyFen` 分别为筛选结果的奖励、惩罚合计，单位均为分。无记录时 `records` 为空数组，两项合计为 0。
@@ -40,14 +48,14 @@
 
 明细中的 `history` 每项包含 `action`（`register` 或 `confirm`）、`version`、`role`、`at` 和 `note`。时间和状态由服务端写入，时间为带东八区偏移的 ISO 8601 字符串。失败响应为 `{"error":"说明"}`，无效参数返回 400，登录失效返回 401，越权返回 403，未知或错站对象返回 404，版本过期或重复确认返回 409。
 
-## 年度核对
+## 全年及月份范围核对
 
 统计按登记的考核月份归年。每笔记录只计一次。考核单位取自该笔的 `unit` 快照（次、分钟、项等），不同单位的考核值不相加。确认只改变处理状态分布，奖惩方向和金额保持原值。
 
-- `months` 按自然顺序给出 12 个包含 `month` 的分组。空月的笔数与金额均为零，页面标为暂无记录。`units` 按实际出现的 `unit` 分组，空年为空数组。`total` 为全年合计。
-- 每组含 `count`、`rewardCount`、`rewardFen`、`penaltyCount`、`penaltyFen`、`pendingCount`、`confirmedCount`。两个分组视图分别与全年合计核对。
-- 在年度表选择笔数时，月份行按 `month` 查明细，单位行按 `year` 和 `unit` 查明细。奖励、惩罚列附加 `kind`，待处理、已确认列附加 `status`。合计列保留该行全部明细。明细页可继续组合筛选。
-- CSV 为带 BOM 的 UTF-8。明细按导出时的筛选条件重新读取，含记录编号和版本。汇总按所选维度列出各组和全年合计。金额以元展示，直接从整数分拆出两位小数，公式前缀按文本处理。
+- `months` 按自然顺序列出所选时段内的每个月。空月的笔数与金额均为零，页面标为暂无记录。`units` 按时段内实际出现的 `unit` 分组，无记录时为空数组。`total` 为时段合计。
+- 每组含 `count`、`rewardCount`、`rewardFen`、`penaltyCount`、`penaltyFen`、`pendingCount`、`confirmedCount`。两个分组视图分别与时段合计核对。
+- 在汇总表选择笔数时，月份行按 `month` 查当月明细，单位行和合计行保留所选时段，单位行附加 `unit`。奖励、惩罚列附加 `kind`，待处理、已确认列附加 `status`。明细页可继续组合筛选。
+- CSV 为带 BOM 的 UTF-8。明细按导出时的筛选条件重新读取，含考核月份、记录编号和版本。范围下载的文件名含首尾月份，如 `S1-assessments-2026-09_to_2026-11.csv`。范围汇总另标明月份范围与区间合计。金额以元展示，直接从整数分拆出两位小数，公式前缀按文本处理。
 
 ## 验证
 
@@ -64,3 +72,4 @@ PYTHONPATH=services/api:. python3 -m unittest discover -s modules/assessments -v
 3. 另登记一条记录，对它并发提交两次版本 1 的确认，只有一次成功，另一次返回 409。重新打开样例库后应仍只有一条确认记录。
 4. 管理者在 S2 下读取 S1 记录时应返回 404，提交登记时应返回 403。
 5. S1 的 2026 年虚构样例共 9 笔，奖励 6 笔 4951.50 元、惩罚 3 笔 509.30 元。1 至 9 月没有记录。按考核单位选择“分钟”的待处理笔数，应得到 10 至 12 月的 3 笔，导出金额依次为 122.00、207.05、180.25 元。
+6. 在新样例库选 S1 的 2026 年 9 至 11 月，9 月为空，10 月和 11 月各 3 笔，奖励 3301.00 元、惩罚 387.30 元。“分钟”的待处理笔数为 2，点击后明细和导出应只含 10 月和 11 月。

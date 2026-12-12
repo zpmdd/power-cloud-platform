@@ -8,6 +8,7 @@ from domain import SCOPES, STATIONS, Problem, check, note, now, verify_version
 from .exports import annual_csv, records_csv
 
 NOTICE = "本机虚构台账，金额仅供核对，不参与结算"
+YEAR_FIELDS = {"year", "startMonth", "endMonth"}
 
 
 def _items(sid):
@@ -70,16 +71,33 @@ def _year(value):
     return value
 
 
-def _list(db, sid, query):
-    filters = _filters(query, {"month", "year", "status", "unit", "kind"})
-    check(not ("year" in filters and "month" in filters), 400, "请选择年度或月份之一")
-    if "year" in filters:
+def _month_number(value, label):
+    check(isinstance(value, str) and re.fullmatch(r"0?[1-9]|1[0-2]", value),
+          400, f"{label}应为 1 至 12 月")
+    return int(value)
+
+
+def _period(filters, *, annual=False):
+    """明细、汇总和下载共用同一对闭区间边界，保留旧入口的默认月份与年度。"""
+    if "month" in filters or (not annual and not YEAR_FIELDS.intersection(filters)):
+        check(not YEAR_FIELDS.intersection(filters), 400, "单月不能与年度或月份范围同时查询")
+        month = _month(filters.get("month", "2026-11"))
+        return dict(periodType="month", month=month), month, month
+    if "startMonth" in filters or "endMonth" in filters:
+        check(YEAR_FIELDS.issubset(filters), 400, "月份范围须同时指定年度、起始月份和截止月份")
         year = _year(filters["year"])
-        period = dict(year=year)
-        start, end = year + "-01", year + "-12"
-    else:
-        start = end = _month(filters.get("month", "2026-11"))
-        period = dict(month=start)
+        start = _month_number(filters["startMonth"], "起始月份")
+        end = _month_number(filters["endMonth"], "截止月份")
+        check(start <= end, 400, "起始月份不能晚于截止月份")
+        period = dict(periodType="range", year=year, startMonth=start, endMonth=end)
+        return period, f"{year}-{start:02}", f"{year}-{end:02}"
+    year = _year(filters.get("year", "2026"))
+    return dict(periodType="year", year=year), year + "-01", year + "-12"
+
+
+def _list(db, sid, query):
+    filters = _filters(query, YEAR_FIELDS | {"month", "status", "unit", "kind"})
+    period, start, end = _period(filters)
     items = _items(sid)
     # 已登记的单位取自记录快照，考核项调整后仍可筛选历史单位。
     units = {item["unit"] for item in items}
@@ -105,14 +123,17 @@ def _empty_summary(**dimensions):
                 penaltyFen=0, pendingCount=0, confirmedCount=0)
 
 
-def _annual(db, sid, year):
-    months = {f"{year}-{i:02}": _empty_summary(month=f"{year}-{i:02}") for i in range(1, 13)}
+def _annual(db, sid, filters):
+    period, start, end = _period(filters, annual=True)
+    year = period["year"]
+    months = {f"{year}-{i:02}": _empty_summary(month=f"{year}-{i:02}")
+              for i in range(period.get("startMonth", 1), period.get("endMonth", 12) + 1)}
     units = {}
     total = _empty_summary()
     groups = db.execute("""
         SELECT month, unit, kind, status, count(*) AS n, sum(amountFen) AS fen
         FROM assessments_records WHERE stationId=? AND month BETWEEN ? AND ?
-        GROUP BY month, unit, kind, status""", (sid, year + "-01", year + "-12"))
+        GROUP BY month, unit, kind, status""", (sid, start, end))
     for row in groups:
         unit = row["unit"]
         if unit not in units:
@@ -122,7 +143,7 @@ def _annual(db, sid, year):
             group[row["kind"] + "Count"] += row["n"]
             group[row["kind"] + "Fen"] += row["fen"]
             group[row["status"] + "Count"] += row["n"]
-    return dict(stationId=sid, year=year, notice=NOTICE, total=total,
+    return dict(stationId=sid, **period, notice=NOTICE, total=total,
                 months=list(months.values()), units=[units[key] for key in sorted(units)])
 
 
@@ -189,10 +210,10 @@ def handle(db, method, sid, tail, query, role, body):
         return records_csv(report) if tail else report
     if method == "GET" and tail in (["annual"], ["annual", "export"]):
         export = len(tail) == 2
-        filters = _filters(query, {"year", "group"} if export else {"year"})
+        filters = _filters(query, YEAR_FIELDS | {"group"} if export else YEAR_FIELDS)
         group = filters.get("group", "month")
         check(group in ("month", "unit"), 400, "汇总方式无效")
-        annual = _annual(db, sid, _year(filters.get("year", "2026")))
+        annual = _annual(db, sid, filters)
         return annual_csv(annual, group) if export else annual
     check(not query, 400, "该操作不接受筛选项")
     if method == "GET" and len(tail) == 1:

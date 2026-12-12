@@ -18,6 +18,8 @@ import { AssessmentDialog, type Selection } from "./assessment-dialog";
 import { type AnnualReport, type Filters, kinds, type Report, statuses, yuan } from "./assessments";
 
 const views = { details: "奖惩明细", month: "年度分月", unit: "按考核单位" } as const;
+const periods = { year: "全年", range: "月份范围" };
+const months = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, `${i + 1} 月`]));
 
 function Choice({
   label,
@@ -49,32 +51,49 @@ function Choice({
 export default function Page() {
   const { station, role, month, update } = useStation();
   const [view, setView] = useState<keyof typeof views>("details");
-  const [wholeYear, setWholeYear] = useState(false);
+  const [singleMonth, setSingleMonth] = useState(true);
+  const [summaryPeriod, setSummaryPeriod] = useState<keyof typeof periods>("year");
+  const [startMonth, setStartMonth] = useState("1");
+  const [endMonth, setEndMonth] = useState("12");
   const [filters, setFilters] = useState<Filters>({});
   const [selection, setSelection] = useState<Selection>();
   const year = month.slice(0, 4);
   const annual = view !== "details";
-  const byYear = annual || wholeYear;
-  const query = new URLSearchParams(byYear ? { year } : { month });
+  const period = !annual && singleMonth ? "month" : summaryPeriod;
+  const ranged = period === "range";
+  const invalid = ranged && Number(startMonth) > Number(endMonth);
+  const query = new URLSearchParams(period === "month" ? { month } : { year });
+  let periodKey = period === "month" ? month : year;
+  let periodLabel = period === "month" ? monthLabel(month) : `${year} 年`;
+  if (ranged) {
+    query.set("startMonth", startMonth);
+    query.set("endMonth", endMonth);
+    periodKey = `${year}-${startMonth.padStart(2, "0")}_to_${year}-${endMonth.padStart(2, "0")}`;
+    periodLabel = `${year} 年 ${startMonth} 月至 ${endMonth} 月`;
+  }
   if (!annual) {
     for (const [key, value] of Object.entries(filters)) {
       if (value) query.set(key, value);
     }
   }
   const base = stationPath(station.id, annual ? "assessments/annual" : "assessments");
-  const report = useResource<Report | AnnualReport>(role, `${base}?${query}`);
+  const report = useResource<Report | AnnualReport>(role, invalid ? null : `${base}?${query}`);
   const data = report.data && "records" in report.data ? report.data : undefined;
   const summary = report.data && "months" in report.data ? report.data : undefined;
   const exportPath = `${base}/export?${query}${annual ? `&group=${view}` : ""}`;
-  const filename = `${station.id}-assessments-${byYear ? year : month}${annual ? `-${view}` : ""}.csv`;
+  const filename = `${station.id}-assessments-${periodKey}${annual ? `-${view}` : ""}.csv`;
   const filtered = Object.values(filters).some(Boolean);
   const units = data?.availableUnits ?? (filters.unit ? [filters.unit] : []);
+  function changePeriod(value: string) {
+    setSingleMonth(value === "month");
+    if (value === "year" || value === "range") setSummaryPeriod(value);
+  }
   function changeFilter(key: keyof Filters, value: string) {
     setFilters({ ...filters, [key]: value === "all" ? undefined : value });
   }
   function showRecords(next: Filters, selectedMonth?: string) {
     if (selectedMonth) update({ month: selectedMonth });
-    setWholeYear(!selectedMonth);
+    setSingleMonth(Boolean(selectedMonth));
     setFilters(next);
     setView("details");
   }
@@ -89,16 +108,29 @@ export default function Page() {
             {role === "manager" && " · 只读"}
           </>
         }
-        reload={report.reload}
+        reload={invalid ? undefined : report.reload}
       >
-        {byYear ? <YearPicker /> : <MonthSelect />}
+        <Choice
+          label={annual ? "汇总时间范围" : "明细时间范围"}
+          value={period}
+          options={annual ? periods : { month: "按月查看", ...periods }}
+          change={changePeriod}
+        />
+        {period === "month" ? <MonthSelect /> : <YearPicker />}
+        {ranged && (
+          <div className="flex items-center gap-2 text-sm">
+            <Choice label="起始月份" value={startMonth} options={months} change={setStartMonth} />
+            至
+            <Choice label="截止月份" value={endMonth} options={months} change={setEndMonth} />
+          </div>
+        )}
         <FileButton
           key={exportPath}
           path={exportPath}
           filename={filename}
           disabled={annual ? !summary?.total.count : !data?.records.length}
         />
-        {!byYear && role === "operator" && (
+        {period === "month" && role === "operator" && (
           <Button disabled={!data?.items.length} onClick={() => data && setSelection({ items: data.items })}>
             <Plus />
             登记奖惩
@@ -116,30 +148,34 @@ export default function Page() {
             className="aria-pressed:bg-background aria-pressed:shadow-sm"
             onClick={() => setView(name)}
           >
-            {views[name]}
+            {name === "month" && summaryPeriod === "range" ? "分月汇总" : views[name]}
           </Button>
         ))}
       </fieldset>
-      {annual &&
-        (summary ? <AnnualTable report={summary} group={view} drill={showRecords} /> : <Pending {...report} />)}
-      {!annual && (
+      {invalid && (
+        <p role="alert" className="text-destructive text-sm">
+          起始月份不能晚于截止月份，请调整月份范围。
+        </p>
+      )}
+      {!invalid &&
+        annual &&
+        (summary ? (
+          <AnnualTable report={summary} periodLabel={periodLabel} group={view} drill={showRecords} />
+        ) : (
+          <Pending {...report} />
+        ))}
+      {!invalid && !annual && (
         <section className="panel overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 @xl:px-5">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <h2 className="panel-title">奖惩记录</h2>
               {data && (
                 <span className="text-muted-foreground text-xs tabular-nums">
-                  {wholeYear ? `${year} 年` : monthLabel(month)} · 共 {data.records.length} 笔
+                  {periodLabel} · 共 {data.records.length} 笔
                 </span>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Choice
-                label="明细时间范围"
-                value={wholeYear ? "year" : "month"}
-                options={{ month: "按月查看", year: "全年明细" }}
-                change={(value) => setWholeYear(value === "year")}
-              />
               <Choice
                 label="筛选考核单位"
                 value={filters.unit ?? "all"}
@@ -191,7 +227,7 @@ export default function Page() {
                 })}
               </dl>
               <div className="overflow-x-auto">
-                <table className="data-table" aria-label={wholeYear ? "全年奖惩记录" : "月度奖惩记录"}>
+                <table className="data-table" aria-label={`${periodLabel}奖惩记录`}>
                   <thead>
                     <tr>
                       <th>考核项</th>
@@ -210,7 +246,9 @@ export default function Page() {
                         <tr key={row.id}>
                           <td className="font-medium">
                             {row.itemName}
-                            {wholeYear && <div className="text-muted-foreground mt-1 text-xs">{row.month}</div>}
+                            {period !== "month" && (
+                              <div className="text-muted-foreground mt-1 text-xs">{row.month}</div>
+                            )}
                             <div className="text-muted-foreground mt-1 text-xs @lg:hidden">
                               {kinds[row.kind]} · {statuses[row.status]}
                             </div>

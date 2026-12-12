@@ -19,7 +19,11 @@ export type Assessment = {
   registeredAt: string;
 };
 
-export type Report = {
+type YearPeriod =
+  | { periodType: "year"; year: string }
+  | { periodType: "range"; year: string; startMonth: number; endMonth: number };
+
+export type Report = (YearPeriod | { periodType: "month"; month: string }) & {
   notice: string;
   stationId: string;
   availableUnits: string[];
@@ -40,10 +44,9 @@ export type Summary = {
   confirmedCount: number;
 };
 
-export type AnnualReport = {
+export type AnnualReport = YearPeriod & {
   notice: string;
   stationId: string;
-  year: string;
   months: (Summary & { month: string })[];
   units: (Summary & { unit: string })[];
   total: Summary;
