@@ -60,8 +60,8 @@ const roleHints = {
   manager: "授权站点只读",
 };
 
-// Only remember the ID. The active role must still receive the record in its own station list.
-function useSelection(stationId: string | null, sourceId?: string) {
+// 演示仅记住本站手选单号。站内记录的临时定位随工作台切站、换角色而清除。
+function useSelection(stationId: string | null) {
   const key = stationId && !localIdentity ? `power-cloud.defects.${stationId}` : null;
   const [id, select] = useState(() => {
     if (!key) return "";
@@ -71,16 +71,15 @@ function useSelection(stationId: string | null, sourceId?: string) {
       return "";
     }
   });
-  const currentId = sourceId ?? id;
   useEffect(() => {
     if (!key) return;
     try {
-      if (currentId) sessionStorage.setItem(key, currentId);
+      if (id) sessionStorage.setItem(key, id);
       else sessionStorage.removeItem(key);
     } catch {
       // Selection still works in memory when storage is unavailable.
     }
-  }, [currentId, key]);
+  }, [id, key]);
   return [id, select] as const;
 }
 
@@ -151,7 +150,7 @@ function StationDefects({
   const filters = readOnly ? { ...criteria.filters, deviceId: reportDevice } : criteria.filters;
   const [expanded, setExpanded] = useState(readOnly);
   const sourceId = readOnly ? undefined : recordDefectId;
-  const [selectedId, select] = useSelection(readOnly ? null : station.id, sourceId);
+  const [selectedId, select] = useSelection(readOnly ? null : station.id);
   function setSelected(id: string) {
     if (sourceId !== undefined) update({ recordDefectId: undefined });
     select(id);
@@ -228,7 +227,7 @@ function StationDefects({
       if (next.status !== "submitted") setTarget(null);
       if (readOnly) setReportDevice(next.deviceId);
       criteria.setFilters(readOnly ? { ...next, deviceId: "" } : next);
-      if (clearSelection) select("");
+      if (clearSelection && sourceId === undefined) select("");
     });
   }
 
@@ -246,7 +245,7 @@ function StationDefects({
     setReportDevice("");
     criteria.setFilters(defaults);
     setPeriod({ mode: "all" });
-    select("");
+    if (sourceId === undefined) select("");
   }
 
   return (
@@ -469,7 +468,7 @@ function StationDefects({
           locate={(next) => {
             const result = next ? findReview(data.items, station.id, next.id) : ordinarySelection;
             const locate = () => {
-              if (next && sourceId !== undefined) setSelected(sourceId);
+              if (next && sourceId !== undefined) update({ recordDefectId: undefined });
               setTarget(next);
             };
             if (result === selected) locate();
@@ -520,7 +519,7 @@ function StationDefects({
               reviewVersion={target ? selected.version : undefined}
               currentCategory={managed?.find((item) => item.id === selected.categoryId)}
               refresh={() => {
-                if (!target) select(selected.id);
+                if (!target && sourceId === undefined) select(selected.id);
                 report.reload();
               }}
             />
@@ -556,7 +555,7 @@ function StationDefects({
               deviceId: type === category.deviceType ? filters.deviceId : "",
               categoryId: category.id,
             });
-            select("");
+            if (sourceId === undefined) select("");
             setDialog(undefined);
           }}
         />
