@@ -91,7 +91,9 @@ export function Picker({
         title={typeof selected === "object" ? selected.label : undefined}
         className="w-full min-w-0"
       >
-        <SelectValue placeholder={label} />
+        <SelectValue placeholder={label}>
+          {typeof selected === "object" ? <span className="truncate whitespace-pre">{selected.label}</span> : undefined}
+        </SelectValue>
       </SelectTrigger>
       <SelectContent position="popper" className="max-w-[min(26rem,90vw)]">
         {Object.entries(options).map(([key, option]) => {
