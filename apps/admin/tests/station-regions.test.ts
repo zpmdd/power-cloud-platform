@@ -1,6 +1,6 @@
 import { groupStations } from "../src/app/dashboard/assets/station-regions";
 import type { Station } from "../src/lib/power";
-import { regionLabels, stationOptions } from "../src/lib/station-options";
+import { authorizedStations, regionLabels, stationOptions } from "../src/lib/station-options";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -12,6 +12,33 @@ function site(id: string, province: string, city: string): Station {
     region: { province: { id: province, name: "虚构甲省" }, city: { id: city, name: "虚构一市" } },
   };
 }
+
+test("不完整的授权回执可重读，不能把无效站号混入授权或推断为空授权", () => {
+  const a = site("A", "P", "X");
+  const b = site("B", "P", "Y");
+  for (const bad of [
+    null,
+    {},
+    [],
+    1,
+    { id: 0 },
+    { ...b, id: " " },
+    { ...b, id: "B\u200b" },
+    { ...b, capacityMW: {} },
+  ]) {
+    assert.equal(authorizedStations([a, bad]), null);
+    assert.equal(authorizedStations([a, bad], ["A", "B"]), null);
+  }
+  for (const bad of [null, {}, 1, "站点"]) assert.equal(authorizedStations(bad), null);
+  assert.deepEqual(authorizedStations([]), []);
+  assert.deepEqual(authorizedStations([a, b], []), []);
+  assert.deepEqual(authorizedStations([a, b], ["B"]), [b]);
+  const rows = authorizedStations([a, b, { ...a, name: null }], ["A", "B"]);
+  assert.ok(rows);
+  assert.equal(groupStations(rows).kind, "conflict");
+  assert.deepEqual(stationOptions(rows).sites, [a, b]);
+  assert.equal(stationOptions(rows).selectable("A"), false);
+});
 
 test("仅按已有授权站点成树，按站号去重，同名不同号分别展示", () => {
   const [a, b, c, d] = [site("A", "P", "X"), site("B", "P", "Y"), site("C", "Q", "X"), site("D", "P", "X")];

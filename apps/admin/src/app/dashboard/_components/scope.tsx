@@ -18,7 +18,7 @@ import { useSidebar } from "@/components/ui/sidebar";
 import { useResource } from "@/hooks/use-resource";
 import { type Account, checkExpiry, identityState, localIdentity } from "@/lib/api";
 import { type Role, roles, type Station } from "@/lib/power";
-import { validNode } from "@/lib/station-options";
+import { authorizedStations, validNode } from "@/lib/station-options";
 
 import { useBeforeUnload } from "./discard-changes";
 import { Login } from "./login";
@@ -188,10 +188,10 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
     return () => setGuards((current) => current.filter((item) => item !== guard));
   }, []);
   const selection = selected ?? { ...defaults, role: account?.role ?? defaults.role };
-  const { data, error, reload } = useResource<Station[]>(selection.role, selected ? "/stations" : null);
+  const { data, error, reload } = useResource<unknown>(selection.role, selected ? "/stations" : null);
   // 仅切换月份或工单时，授权列表没有变化，无需让统计页重读各站档案。
   const stations = useMemo(
-    () => (account ? data?.filter((site) => account.stations.includes(site.id)) : data),
+    () => (data === undefined ? undefined : authorizedStations(data, account?.stations)),
     [account, data],
   );
   const station = stations?.find((site) => site.id === selection.stationId) ?? stations?.[0];
@@ -256,7 +256,7 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
         station,
         stations: stations ?? [],
         empty: stations?.length === 0,
-        error,
+        error: stations === null ? "授权站点清单不完整，请重新读取。" : error,
         reload,
         stationId: station?.id ?? "",
       }}

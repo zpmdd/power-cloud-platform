@@ -1,5 +1,19 @@
 import type { RegionNode, Station } from "./power";
 
+// 授权响应须先有可核对的站号。保留重号供地区树核对，保留缺名站供用户识别和重试。
+export function authorizedStations(value: unknown, allowed?: string[]): Station[] | null {
+  if (!Array.isArray(value)) return null;
+  const result: Station[] = [];
+  for (const item of value) {
+    if (!item || typeof item.id !== "string" || !item.id.trim() || item.id !== item.id.trim() || /\p{C}/u.test(item.id))
+      return null;
+    if (allowed && !allowed.includes(item.id)) continue;
+    if (!Number.isFinite(item.capacityMW)) return null;
+    result.push(item);
+  }
+  return result;
+}
+
 export function validNode(value?: RegionNode) {
   return [value?.id, value?.name].every(
     (s) => typeof s === "string" && s.trim() !== "" && s === s.trim() && !/\p{C}/u.test(s),
@@ -27,7 +41,7 @@ export function stationOptions(stations: Station[]) {
   const first = new Map<string, Station>();
   const blocked = new Set<string>();
   for (const site of stations) {
-    if (typeof site?.id !== "string" || !site.id.trim()) continue;
+    if (typeof site.id !== "string" || !site.id.trim()) continue;
     const prior = first.get(site.id);
     if (!validNode(site) || (prior && (prior.name !== site.name || prior.capacityMW !== site.capacityMW))) {
       blocked.add(site.id);

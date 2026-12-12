@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useSidebar } from "@/components/ui/sidebar";
 import { logout } from "@/lib/api";
 import { type Role, roles } from "@/lib/power";
+import { stationOptions } from "@/lib/station-options";
 
 import { useScope } from "../scope";
 import styles from "../sidebar/sidebar.module.css";
@@ -19,6 +20,7 @@ const icons = { operator: HardHat, reviewer: ClipboardCheck, manager: UsersRound
 
 export function RoleMenu({ sidebar = false }: { sidebar?: boolean }) {
   const { username, actorId, role, stations, update } = useScope();
+  const stationCount = stationOptions(stations).sites.length;
   const { setOpenMobile } = useSidebar();
   const [open, setOpen] = useState(false);
   const Icon = icons[role];
@@ -43,7 +45,7 @@ export function RoleMenu({ sidebar = false }: { sidebar?: boolean }) {
             <span className={styles.identity}>
               <span className="truncate">{username ?? roles[role].name}</span>
               <span className="text-muted-foreground truncate text-xs">
-                {username && `${roles[role].name} · `}已授权 {stations.length} 站
+                {username && `${roles[role].name} · `}已授权 {stationCount} 站
               </span>
             </span>
           ) : (
@@ -66,7 +68,7 @@ export function RoleMenu({ sidebar = false }: { sidebar?: boolean }) {
             <div className="border-b px-2 py-2">
               <p className="text-sm font-medium break-all">{username}</p>
               <p className="text-muted-foreground mt-1 text-xs">
-                本机账号 · {roles[role].name} · 已授权 {stations.length} 站
+                本机账号 · {roles[role].name} · 已授权 {stationCount} 站
               </p>
               {actorId && (
                 <details className="group mt-2 text-xs">
