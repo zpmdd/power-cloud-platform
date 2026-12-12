@@ -39,12 +39,21 @@ export function bindingReceipt(value: Detail | null, device: Detail, change: Bin
     value.id === device.id &&
     value.name === device.name &&
     value.type === device.type &&
+    value.status === device.status &&
+    value.bayCode === device.bayCode &&
     value.model === device.model &&
     value.manufacturer === device.manufacturer &&
     value.attachmentId === device.attachmentId &&
     value.areaId === device.areaId &&
+    value.areaName === device.areaName &&
+    Array.isArray(value.areaPath) &&
+    Array.isArray(device.areaPath) &&
+    value.areaPath.length === device.areaPath.length &&
+    value.areaPath.every((id, index) => id === device.areaPath[index]) &&
+    value.componentCount === device.componentCount &&
     value.locked === device.locked &&
     value.version === device.version &&
+    value.updatedAt === device.updatedAt &&
     value.marked === device.marked &&
     (value.position === null) === (device.position === null) &&
     value.position?.x === device.position?.x &&

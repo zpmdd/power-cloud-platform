@@ -5,6 +5,7 @@ import { number } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
 import { type Area, flattenAreas, type ModelClass, type Stats } from "./assets";
+import { classLabels } from "./class-catalog";
 
 function Distribution({
   label,
@@ -44,6 +45,7 @@ function Distribution({
 
 export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area; classes: ModelClass[] }) {
   const { station } = useStation();
+  const display = classLabels(classes);
   const metrics = [
     { label: "设备总数", count: stats.total, detail: `${Object.keys(stats.byType).length} 类设备`, icon: Cpu },
     { label: "告警设备", count: stats.byStatus.warning, detail: `${stats.byStatus.normal} 台正常`, icon: CircleAlert },
@@ -98,7 +100,10 @@ export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area;
               label="直属模型分类"
               counts={stats.byModelClass}
               total={stats.total}
-              labels={classes.map((item) => (item.custom ? { ...item, name: `${item.type} / ${item.name}` } : item))}
+              labels={classes.map((item) => ({
+                id: item.id,
+                name: item.custom ? `${item.type} / ${display(item)}` : display(item),
+              }))}
             />
           )}
           <Distribution label="设备型号" counts={stats.byModel} total={stats.total} />

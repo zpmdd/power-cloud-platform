@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 
 import { useStation } from "../_components/scope";
-import type { ClassNode } from "./class-catalog";
+import { type ClassNode, classLabels } from "./class-catalog";
 import { ClassEditor } from "./class-editor";
 import { ClassHistory } from "./class-history";
 
@@ -34,7 +34,8 @@ export function ClassControls({
   const [mode, setMode] = useState<"create" | "rename" | "history">();
   const current = rows.find((item) => item.id === selected);
   const parentId = current?.parentId ?? current?.id ?? "";
-  const label = current?.parentId ? `${current.type} / ${current.name}` : current?.name;
+  const name = current && classLabels(rows)(current);
+  const label = current?.parentId ? `${current.type} / ${name}` : name;
   const editable = role === "operator";
   function close(refresh = false) {
     setMode(undefined);
@@ -44,7 +45,7 @@ export function ClassControls({
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2 border-t px-4 py-2 text-xs">
       <div className="mr-auto min-w-0 [overflow-wrap:anywhere]">
-        <span className="font-medium">{label ?? "全部模型分类"}</span>
+        <span className="font-medium whitespace-pre-wrap">{label ?? "全部模型分类"}</span>
         <span className="text-muted-foreground">
           {current?.custom && ` · 自建组 V${current.version}`}
           {current?.parentId && !current.custom && " · 预置分类"}

@@ -5,7 +5,6 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
@@ -16,7 +15,8 @@ import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import type { Binding, BindingEntry, Detail, ModelClass } from "./assets";
 import { bindingChange, bindingClass, bindingReceipt, validBindingHistory } from "./class-binding";
-import { validCatalog } from "./class-catalog";
+import { classLabels, validCatalog } from "./class-catalog";
+import { ClassPicker } from "./class-picker";
 
 export function BindingPanel({
   device,
@@ -45,6 +45,7 @@ export function BindingPanel({
   const fresh = useResource<Detail | null>(role, review ? devicePath : null);
   const directory = useResource<ModelClass[]>(role, review ? stationPath(station.id, "assets/model-classes") : null);
   const current = bindingClass(classes, device);
+  const display = classLabels(classes);
   const options = classes.filter((item) => item.type === device.type && item.id !== binding.modelClassId);
   const editable = role === "operator" && device.stationId === station.id && !!current;
   const disabled = busy || review;
@@ -60,6 +61,7 @@ export function BindingPanel({
     latest?.stationId === station.id &&
     latest.id === device.id &&
     latest.type === device.type &&
+    (latest.status === "warning" || latest.status === "normal") &&
     (!review ||
       validCatalog(
         rows,
@@ -100,7 +102,7 @@ export function BindingPanel({
         throw new ApiError("分类归属变更结果未确认，请核对最新设备与绑定历史，避免重复提交。", 409);
       },
       (updated) => {
-        toast.success(`${device.name} 已绑定至${next.name}`);
+        toast.success(`${device.name} 已绑定至${display(next)}`);
         saved(updated);
       },
     );
@@ -113,7 +115,8 @@ export function BindingPanel({
           {device.name} · {device.type}
         </h3>
         <p>
-          {review ? "提交前分类" : "当前分类"}　{current?.name ?? binding.modelClassId} · 绑定 V{binding.version}
+          {review ? "提交前分类" : "当前分类"}　{current ? display(current) : binding.modelClassId} · 绑定 V
+          {binding.version}
           {current?.catalogVersion !== undefined && ` · 目录 V${current.catalogVersion}`}
         </p>
         {device.locked && <p className="text-muted-foreground text-xs">位置已锁定，变更分类不影响位置和锁定状态。</p>}
@@ -135,18 +138,16 @@ export function BindingPanel({
         >
           <div className="space-y-1.5">
             <Label htmlFor="asset-target">目标分类</Label>
-            <Select value={target} onValueChange={setTarget} disabled={disabled || preview}>
-              <SelectTrigger id="asset-target" className="w-full">
-                <SelectValue placeholder={`选择其他${device.type}分类`} />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                {options.map((item) => (
-                  <SelectItem key={item.id} value={item.id} className="[overflow-wrap:anywhere] whitespace-normal">
-                    {item.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ClassPicker
+              id="asset-target"
+              label="目标分类"
+              catalog={classes}
+              options={options}
+              value={target}
+              change={setTarget}
+              disabled={disabled || preview}
+              placeholder={`选择其他${device.type}分类`}
+            />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="asset-reason">变更原因</Label>
@@ -161,10 +162,16 @@ export function BindingPanel({
             />
           </div>
           {preview && next && (
-            <div className="bg-muted/50 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
-              <p className="font-medium">
+            <div className="bg-muted/50 space-y-1 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
+              <p className="font-medium whitespace-pre-wrap">
                 {device.id} · {current.name} → {next.name}
               </p>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-xs">
+                <dt className="text-muted-foreground">原分类编号</dt>
+                <dd>{current.id}</dd>
+                <dt className="text-muted-foreground">目标分类编号</dt>
+                <dd>{next.id}</dd>
+              </dl>
               <p className="text-muted-foreground text-xs">
                 仅调整本台设备的分类归属和对应统计，型号、位置和锁定状态不变。
               </p>
@@ -234,9 +241,16 @@ export function BindingPanel({
         )}
         {review && checked && (
           <div className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
-            <span>
-              只读核对 · 最新分类　{bindingClass(rows, latest)?.name} · 绑定 V{latest.binding?.version}
-            </span>
+            <div className="min-w-0 space-y-1">
+              <p>
+                只读核对 · 最新分类　{bindingClass(rows, latest)?.name} · 绑定 V{latest.binding?.version}
+              </p>
+              <p className="text-xs">分类编号　{latest.binding?.modelClassId}</p>
+              <p className="text-xs">
+                间隔编码　{latest.bayCode ?? "未提供"} · 运行状态　
+                {latest.status === "warning" ? "告警" : "正常"}
+              </p>
+            </div>
             <Button
               size="sm"
               variant="outline"

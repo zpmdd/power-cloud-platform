@@ -26,6 +26,7 @@ import {
 } from "./assets";
 import { BindingPanel } from "./binding-panel";
 import { bindingClass } from "./class-binding";
+import { classLabels } from "./class-catalog";
 import { DeviceDefects } from "./device-defects";
 import { registrationFor, type SettingsResource } from "./model-registration";
 import { ModelSettingsPanel } from "./model-settings-panel";
@@ -211,9 +212,10 @@ function DeviceDetails({
     .slice(1)
     .map((id) => areas.find((item) => item.id === id)?.name ?? id)
     .join(" / ");
+  const category = bindingClass(classes, device);
   const fields = [
     ["间隔编码", device.bayCode ?? "—"],
-    ["模型分类", bindingClass(classes, device)?.name ?? device.binding?.modelClassId ?? "—"],
+    ["模型分类", category ? classLabels(classes)(category) : (device.binding?.modelClassId ?? "—")],
     ["设备类型", device.type],
     ["所属区域", path || root.name],
     ["设备厂家", device.manufacturer],

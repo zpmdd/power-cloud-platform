@@ -4,6 +4,7 @@ import {
   type ClassNode,
   type ClassRevision,
   classBody,
+  classLabels,
   classReceipt,
   classText,
   sameClassName,
@@ -170,16 +171,82 @@ test("旧服务绑定仅三字段，新版目录零版本也须提交，不能�
   assert.equal(bindingChange(preset, { ...device, stationId: "sample-west" }, root.id, reason), undefined);
 });
 
+test("同类名称视觉重合时保留原文并显示完整编号，其他类型及普通名称保持简短", () => {
+  const single = { ...group, name: "虚构 空白组", catalogVersion: 3 };
+  const repeated = { ...single, name: "虚构  空白组", id: "sample-east-MC-C-second" };
+  const wide = { ...single, name: "虚构　　空白组", id: "sample-east-MC-C-wide" };
+  const other = { ...single, type: "箱变", id: "sample-east-MC-C-other" };
+  const display = classLabels([single, repeated, wide, other, ...preset]);
+  for (const row of [single, repeated, wide]) assert.equal(display(row), `${row.name} · ${row.id}`);
+  assert.equal(display(other), other.name);
+  assert.equal(display(root), root.name);
+  assert.equal(repeated.name, "虚构  空白组");
+  assert.equal(sameClassName([single], type, repeated.name), undefined);
+  const catalog = [
+    ...preset.map((node) => ({ ...node, catalogVersion: 2 })),
+    { ...single, catalogVersion: 2 },
+    { ...repeated, catalogVersion: 2 },
+  ];
+  assert.ok(validCatalog(catalog, stationId, [root]));
+  const bound = { ...device, binding: { modelClassId: single.id, version: 2 } };
+  assert.deepEqual(bindingChange(catalog, bound, repeated.id, reason), {
+    modelClassId: repeated.id,
+    reason,
+    version: 2,
+    catalogVersion: 2,
+  });
+  const afterRename = classLabels([single, { ...repeated, name: "虚构新名称" }]);
+  assert.equal(afterRename(single), single.name);
+});
+
+const before: Detail = {
+  ...device,
+  name: "虚构逆变器",
+  status: "warning",
+  bayCode: "sample-bay",
+  areaName: "虚构发电区",
+  areaPath: [stationId, "sample-area"],
+  manufacturer: "示例电气（虚构）",
+  attachmentId: "sample-attachment",
+  componentCount: 1,
+  updatedAt: first.at,
+  position: { x: 0.12, y: 0.67 },
+  marked: true,
+  locked: true,
+  version: 4,
+  model: "虚构甲型",
+  areaId: "sample-area",
+};
+
+test("回执仅一项稳定资料错误也应留稿，两端都未提供可选间隔编码时仍兼容", () => {
+  const target = { modelClassId: group.id, version: 1 };
+  const after = { ...before, binding: { ...target, version: 2 } };
+  const mutations: Partial<Detail>[] = [
+    { status: "normal" },
+    { status: undefined },
+    { bayCode: "sample-other" },
+    { bayCode: undefined },
+    { name: "虚构另一台" },
+    { type: "箱变" },
+    { model: "虚构乙型" },
+    { manufacturer: "另一虚构厂家" },
+    { attachmentId: "other" },
+    { areaId: "other" },
+    { areaName: "另一个虚构区域" },
+    { areaPath: ["other", before.areaId] },
+    { areaPath: [stationId] },
+    { componentCount: 0 },
+    { updatedAt: null },
+    { marked: false },
+    { position: { x: 0.12, y: 0.67000001 } },
+  ];
+  for (const patch of mutations) assert.equal(bindingReceipt({ ...after, ...patch }, before, target), false);
+  const legacy = { ...before, bayCode: undefined };
+  assert.ok(bindingReceipt({ ...after, bayCode: undefined }, legacy, target));
+  assert.ok(!bindingReceipt(after, legacy, target));
+});
+
 test("设备归属核对原位置与锁、设备和绑定版本，历史按稳定编号验证", () => {
-  const before = {
-    ...device,
-    position: { x: 0.12, y: 0.67 },
-    marked: true,
-    locked: true,
-    version: 4,
-    model: "虚构甲型",
-    areaId: "sample-area",
-  } as Detail;
   const target = { modelClassId: group.id, version: 1 };
   const after = { ...before, binding: { ...target, version: 2 } };
   assert.ok(bindingReceipt(after, before, target));

@@ -25,6 +25,27 @@ export function classText(value: string, limit: number) {
 // 服务端仍做完整 Unicode 大小写折叠判重。
 const nameKey = (name: string) => name.normalize("NFKC").toLowerCase().replaceAll("ß", "ss").replaceAll("ς", "σ");
 
+// 按本站完整目录识别易混名称。筛掉当前绑定或零设备组后，剩下的选项仍需要编号。
+// 仅用于展示，既不改变原名，也不改变服务的判重规则。
+export function classLabels(rows: ModelClass[]) {
+  const first = new Map<string, string>();
+  const ambiguous = new Set<string>();
+  for (const row of rows) {
+    const visible = nameKey(row.name)
+      .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+      .replace(/\s+/gu, " ")
+      .trim();
+    const key = JSON.stringify([row.type, visible]);
+    const id = first.get(key);
+    if (id === undefined) first.set(key, row.id);
+    else {
+      ambiguous.add(id);
+      ambiguous.add(row.id);
+    }
+  }
+  return (row: ModelClass) => (ambiguous.has(row.id) ? `${row.name} · ${row.id}` : row.name);
+}
+
 export function sameClassName(rows: ModelClass[], type: string, name: string, except?: string) {
   return rows.find((row) => row.type === type && row.id !== except && nameKey(row.name) === nameKey(name));
 }

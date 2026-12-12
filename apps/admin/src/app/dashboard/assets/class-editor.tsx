@@ -13,7 +13,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
@@ -36,6 +35,7 @@ import {
   versioned,
 } from "./class-catalog";
 import { ClassReview } from "./class-history";
+import { ClassPicker } from "./class-picker";
 
 type SaveResult = { kind: "saved"; rows: ClassNode[]; id: string } | { kind: "conflict" | "unknown"; message: string };
 
@@ -181,18 +181,16 @@ export function ClassEditor({
         <div className="min-w-0 space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="class-root">上级通用分类</Label>
-            <Select value={root} onValueChange={setRoot} disabled={!!renameId || preview}>
-              <SelectTrigger id="class-root" className="w-full">
-                <SelectValue placeholder="选择设备类型根分类" />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                {roots.map((item) => (
-                  <SelectItem key={item.id} value={item.id}>
-                    {item.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ClassPicker
+              id="class-root"
+              label="上级通用分类"
+              catalog={catalog}
+              options={roots}
+              value={root}
+              change={setRoot}
+              disabled={!!renameId || preview}
+              placeholder="选择设备类型根分类"
+            />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="class-name">分组名称</Label>
@@ -228,7 +226,7 @@ export function ClassEditor({
           </div>
           {preview && change && (
             <div className="bg-muted/50 space-y-1 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
-              <p className="font-medium">
+              <p className="font-medium whitespace-pre-wrap">
                 {change.parent.name} · {original ? `${original.name} → ${label}` : `新增「${label}」`}
               </p>
               <p>

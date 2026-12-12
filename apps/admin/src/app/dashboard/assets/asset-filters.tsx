@@ -8,6 +8,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 import { useStation } from "../_components/scope";
 import { type Area, type AssetType, emptyFilters, type Filters, flattenAreas, type ModelClass } from "./assets";
+import { classLabels } from "./class-catalog";
+import { ClassPicker } from "./class-picker";
 
 type AreaProps = { root: Area; selected: string; choose: (id: string) => void };
 
@@ -159,6 +161,7 @@ export function ClassTree({
   choose: (id: string) => void;
 }) {
   const active = classes.find((item) => item.id === selected);
+  const display = classLabels(classes);
   const branch = active?.parentId ?? active?.id;
   const row =
     "flex w-full items-center gap-1.5 rounded-md px-2 py-2 text-left text-[0.8125rem] hover:bg-muted aria-pressed:bg-(--series-primary)/10 aria-pressed:font-medium aria-pressed:text-(--series-primary)";
@@ -184,7 +187,7 @@ export function ClassTree({
                 onClick={() => choose(root.id === selected ? "" : root.id)}
               >
                 <ChevronRight className={branch === root.id ? "size-3.5 rotate-90" : "size-3.5"} />
-                {root.name}
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap">{display(root)}</span>
               </button>
               {branch === root.id && (
                 <ul className="ml-4 space-y-0.5 border-l pl-1.5">
@@ -198,7 +201,9 @@ export function ClassTree({
                           aria-pressed={selected === child.id}
                           onClick={() => choose(child.id)}
                         >
-                          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{child.name}</span>
+                          <span className="min-w-0 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap">
+                            {display(child)}
+                          </span>
                           {child.custom && (
                             <span className="text-muted-foreground shrink-0 text-[0.6875rem]">自建</span>
                           )}
@@ -283,11 +288,12 @@ export function AssetFilters({
         change={(q) => change({ ...filters, q })}
       />
       {classes.length > 0 && (
-        <div className="@5xl/assets:hidden">
-          <Choice
+        <div className="max-w-full min-w-0 @5xl/assets:hidden">
+          <ClassPicker
             label="模型分类"
             value={filters.modelClassId}
-            options={classes.map((item) => [item.id, item.parentId ? `${item.type} / ${item.name}` : item.name])}
+            filter
+            catalog={classes}
             change={(modelClassId) => change({ ...filters, modelClassId })}
           />
         </div>

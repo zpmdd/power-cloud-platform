@@ -20,6 +20,7 @@ import { Empty, Pending } from "../_components/state";
 import { Choice, Keyword } from "./asset-filters";
 import { type Asset, type Model, type ModelClass, type OpenDevice, type Part, positionLabel } from "./assets";
 import { bindingClass } from "./class-binding";
+import { classLabels } from "./class-catalog";
 import { ModelDeviceList, type ModelListing, matchModelDevices } from "./model-device-list";
 import { registrationFor, type SettingsResource } from "./model-registration";
 import { RegistrationLabel, SettingsUnavailable } from "./model-settings-panel";
@@ -55,6 +56,7 @@ export function DeviceTable({
   binding: (id: string) => void;
 }) {
   if (!devices.length) return <Empty>该区域没有符合筛选条件的设备</Empty>;
+  const display = classLabels(classes);
   return (
     <div className="overflow-x-auto">
       <table aria-label="设备清单" className="data-table @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2">
@@ -121,11 +123,12 @@ export function DeviceTable({
                     {device.binding ? (
                       <button
                         type="button"
-                        className="max-w-44 text-left [overflow-wrap:anywhere] whitespace-normal text-(--series-primary) hover:underline"
+                        className="max-w-44 text-left [overflow-wrap:anywhere] whitespace-pre-wrap text-(--series-primary) hover:underline"
                         aria-label={`${device.name} 分类绑定与历史`}
+                        aria-description={category ? display(category) : device.binding.modelClassId}
                         onClick={() => binding(device.id)}
                       >
-                        {category?.name ?? device.binding.modelClassId}
+                        {category ? display(category) : device.binding.modelClassId}
                         <span className="mt-0.5 block text-xs">分类绑定</span>
                       </button>
                     ) : (

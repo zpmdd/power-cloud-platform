@@ -3,7 +3,6 @@ import { useState } from "react";
 import { RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { roles, timestamp } from "@/lib/power";
@@ -15,11 +14,13 @@ import {
   type ClassChange,
   type ClassNode,
   type ClassRevision,
+  classLabels,
   sameClassName,
   validCatalog,
   validClassHistory,
   versioned,
 } from "./class-catalog";
+import { ClassPicker } from "./class-picker";
 
 export function ClassHistory({ group }: { group: ClassNode }) {
   const { role, station } = useStation();
@@ -31,12 +32,12 @@ export function ClassHistory({ group }: { group: ClassNode }) {
     return <Pending error="分组历史与当前目录或版本不符，请重新读取目录和历史。" reload={history.reload} />;
   return (
     <section className="min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]">
-      <h3 className="panel-title">分组历史 · {group.name}</h3>
+      <h3 className="panel-title whitespace-pre-wrap">分组历史 · {group.name}</h3>
       <p className="text-muted-foreground text-xs">编号　{group.id}</p>
       <ol className="divide-y">
         {rows.map((entry) => (
           <li key={entry.version} className="space-y-1 py-3">
-            <p className="font-medium">
+            <p className="font-medium whitespace-pre-wrap">
               V{entry.version} · {entry.previousName ? `${entry.previousName} → ${entry.name}` : `新增 ${entry.name}`}
             </p>
             <p className="whitespace-pre-wrap">{entry.reason}</p>
@@ -88,23 +89,18 @@ export function ClassReview({
           重读目录
         </Button>
       </div>
-      {duplicate && <p>本站同类型下已存在「{duplicate.name}」。</p>}
+      {duplicate && <p>本站同类型下已存在「{classLabels(rows)(duplicate)}」。</p>}
       {!original && (
         <p className="text-muted-foreground text-xs">核对该类型下新出现的分组及原因。仅凭同名无法确认本次提交。</p>
       )}
       {!original && candidates.length > 1 && (
-        <Select value={current?.id} onValueChange={setChosen}>
-          <SelectTrigger aria-label="核对分组" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper">
-            {candidates.map((row) => (
-              <SelectItem key={row.id} value={row.id}>
-                {row.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <ClassPicker
+          label="核对分组"
+          catalog={rows}
+          options={candidates}
+          value={current?.id ?? ""}
+          change={setChosen}
+        />
       )}
       {current ? (
         <ClassHistory key={current.id} group={current} />
