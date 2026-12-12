@@ -12,18 +12,40 @@
 | PUT /inspections/{id} | 操作员修订尚未执行的检查计划 |
 | POST /inspections/{id}/actions | 操作员执行 `execute`，复查人归档 `archive` |
 | POST /hazards | 操作员独立上报或关联检查登记、指定责任人和期限 |
+| GET /hazards/import | 下载本站独立隐患登记虚构样表 |
+| POST /hazards/import | 本站运行员预检或整批登记独立隐患 |
 | PUT /hazards/{id} | 操作员调整待整改或已退回隐患的责任人和期限 |
 | POST /hazards/{id}/actions | 操作员提交整改 `submit`，复查人退回 `return` 或验收销号 `archive` |
 
 列表可传 `status`、`project`（项目部精确匹配）、`q`（编号、项目部、检查单位、检查人、内容、结果、位置、责任人或整改说明，子串匹配）、`month=2026-11` 或 `week=2026-W45`。时间筛选按实际检查日，待执行时按计划日，隐患按发现日。隐患可传 `inspectionId` 查询某次检查下的所有隐患，如 `GET /hazards?inspectionId=S1-I1&status=registered`。
 
-写入成功返回处理后的单条记录，字段和列表项、详情一致。
+单条写入成功返回处理后的记录，字段和列表项、详情一致。
 
 - 共有字段为字符串 `id,stationId,project,status`、整数 `version`、归档时间 `archivedAt`（未归档为 null）以及按版本递增的 `history:[{action,role,at,note}]`。时间带 `+08:00`。每次动作版本加一，最新版本等于历史条数。
 - 检查另有 `unit,content,plannedDate,checkedDate,result`。初始 `checkedDate` 为 null、`result` 为空串。状态从 `planned` 到 `executed` 再到 `archived`。
 - 隐患另有 `inspectionId,location,description,owner,foundDate,dueDate,rectification`。独立上报的 `inspectionId` 为 null。`rectification` 初始为空串，提交后保留最新整改说明。状态从 `registered` 到 `submitted`，复查通过后为 `archived`。退回变为 `returned`，再次提交方可复查。
 - 日期用 `YYYY-MM-DD`，检查日与发现日不能晚于今天，期限不能早于发现日。文本去除首尾空白，输入上限 1000 个字符。项目部可省，归档时说明可省。其余动作说明必填。
 - 参数错误返回 400，越权 403，资源不存在或编号属于另一站 404，版本过期、动作顺序错误或关联隐患未全部销号时归档检查返回 409。冲突后重新获取详情。
+
+## 独立隐患 CSV 导入
+
+本站有查询权限的角色可下载样表。仅本站 `operator` 可预检和确认。两个请求都使用 `/hazards/import`，不带查询参数。以下是虚构演示格式。
+
+```csv
+站点编号,项目部,隐患位置,隐患内容,整改责任人,发现日期,整改期限
+S1,示例一部（虚构）,示例区A（虚构）,标识字迹模糊（虚构）,示例组A（虚构）,2026-11-30,2026-12-05
+S1,示例一部（虚构）,示例区B（虚构）,资料标签缺失（虚构）,示例组B（虚构）,2026-12-01,2026-12-06
+```
+
+- UTF-8，可带 BOM。文件原文含 BOM 最多 16384 字节，固定首行和列序，1 至 20 条非空数据行。七列均必填，站点编号须与请求站点相同。发现日期不得晚于东八区今天，整改期限不得早于发现日期。
+- 仅使用虚构信息。隐患位置、整改责任人分别限 `示例区<代号>（虚构）`、`示例组<代号>（虚构）`，代号为 1 至 12 位大写英文字母或数字。无效位置及责任人不会回显。项目部和内容为自由文本，请勿填写真实姓名、地址或现场资料。
+- 本站同项目部、位置、内容和发现日期视为同一隐患。比较时忽略首尾空白及换行符格式差异。文件内重复行全部标错，已有独立或关联隐患均参与查重，改派、延期或销号后仍然有效。
+
+1. 用 POST 发送 `{csv,preview:true}`，返回 `{stationId,total,valid,invalid,rows,previewId}`。每行含 `line,stationId,project,location,description,owner,foundDate,dueDate,errors`，行号按记录起始物理行计算。预检不写库。空文件、空表、表头不符、CSV 解析失败或超限返回 400。行错误返回 200，`previewId` 为 null，修正后重新预检。
+2. 全部通过后用 POST 发送 `{csv,preview:false,previewId,requestId}`。保留原文、BOM 和换行，`requestId` 为 1 至 128 位英文字母、数字、短横线或下划线。同站同号同内容重试返回首次成功的快照。文件或站点与预检不符、请求号已用于其他文件、预检后出现重复等冲突返回 409，整批不写入。
+3. 成功返回 `{stationId,imported,hazards}`。按文件顺序返回完整记录，初始状态 `registered`、版本 1、`inspectionId` 为 null。通过 `GET /hazards/{id}` 获取最新进展。原检查关联保持不变。以上样表在空白业务时段会使 2026-W49 发现数增加 2，11 月和 12 月各增加 1，检查、整改提交、退回和销号次数不变。
+
+初始化只为导入增建模块回执表 `safety_hazard_imports`，保留同站请求号、摘要及登记结果，不保存原文件。确认在服务写事务中复核并保存整批隐患和回执，单行失败会撤销整批，旧版安全记录沿用原结构。
 
 ## 计划修订与隐患改派
 

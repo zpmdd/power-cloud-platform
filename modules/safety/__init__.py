@@ -115,6 +115,9 @@ def initialize(db):
         inspectionId TEXT, data TEXT NOT NULL, PRIMARY KEY (station, kind, id))""")
     db.execute("CREATE INDEX IF NOT EXISTS safety_links "
                "ON safety_records(station, kind, inspectionId)")
+    db.execute("""CREATE TABLE IF NOT EXISTS safety_hazard_imports (
+        station TEXT NOT NULL, requestId TEXT NOT NULL, digest TEXT NOT NULL,
+        response TEXT NOT NULL, PRIMARY KEY (station, requestId))""")
     for sid, project in (("S1", "示例一部（虚构）"), ("S2", "示例二部（虚构）")):
         inspection = _plan(sid, f"{sid}-I1", dict(
             project=project, unit="检查组（虚构）", content="标识清晰度检查（虚构）",
@@ -273,6 +276,9 @@ def _list(db, sid, kind, query):
 def handle(db, method, sid, tail, query, role, body):
     """调用方已校验站点范围，并在写操作前开启 BEGIN IMMEDIATE。"""
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    if tail == ["hazards", "import"]:
+        from .imports import handle_import
+        return handle_import(db, method, sid, query, role, body, now())
     if tail == ["overview"]:
         check(method == "GET", 403, "本站概览仅供查询")
         filters = _filters(query, {"from", "to"})
