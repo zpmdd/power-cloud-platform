@@ -1,5 +1,5 @@
 import { amount, rate } from './data.js';
-import { readOperations } from './operations.js';
+import { monthAlignment, readOperations } from './operations.js';
 
 const byId = id => document.getElementById(id);
 
@@ -48,7 +48,7 @@ const sections = {
   defects: ['缺陷统计', defects]
 };
 
-export function mountDrawer() {
+export function mountDrawer(refresh) {
   const drawer = byId('operations');
   const trigger = /** @type {HTMLButtonElement} */ (byId('open-operations'));
   const closeButton = byId('close-operations');
@@ -58,20 +58,26 @@ export function mountDrawer() {
   let month;
   let reading;
   let previous;
+  retry.lastChild.textContent = '联合刷新';
+  retry.title = '重新读取月度发电和运营概况';
 
   function close() {
     reading?.abort();
+    previous = null;
+    for (const id of Object.keys(sections)) byId('ops-' + id).replaceChildren();
     drawer.hidden = true;
     trigger.setAttribute('aria-expanded', 'false');
     document.body.classList.remove('show-operations');
     trigger.focus({ preventScroll: true });
   }
 
-  async function load() {
-    if (drawer.hidden || !site) return;
+  function start(station, period, signal) {
+    site = station;
+    month = period;
+    trigger.disabled = false;
+    if (drawer.hidden) return null;
     reading?.abort();
     reading = new AbortController();
-    const { signal } = reading;
     const year = month.slice(0, 4);
     const number = Number(month.slice(5));
     const key = site.id + '/' + month;
@@ -82,39 +88,62 @@ export function mountDrawer() {
       for (const id of Object.keys(sections)) byId('ops-' + id).textContent = '读取中';
       drawer.scrollTop = 0;
     }
-    retry.disabled = true;
-    status.textContent = '正在更新';
-    try {
-      const data = await readOperations(site.id, month, signal);
-      if (signal.aborted) return;
-      let failed = false;
-      for (const [id, [name, render]] of Object.entries(sections)) {
-        const block = byId('ops-' + id);
-        if (data[id]) block.innerHTML = render(data[id], number, year);
-        else {
-          failed = true;
-          block.textContent = name + '读取失败';
-        }
-        block.classList.toggle('ops-error', !data[id]);
-      }
-      status.textContent = failed ? '部分指标未更新，请重试' : '虚构数据 · 东八区';
-    } catch {
-      if (!signal.aborted) status.textContent = '更新失败，请重试';
-    } finally {
-      if (!signal.aborted) retry.disabled = false;
-    }
+    busy();
+    return readOperations(site.id, month, AbortSignal.any([signal, reading.signal])).catch(() => null);
   }
 
-  trigger.disabled = true;
-  trigger.onclick = () => {
-    if (!drawer.hidden) return close();
+  function busy() {
+    retry.disabled = true;
+    status.classList.remove('ops-error');
+    status.textContent = '正在更新月报和概况';
+  }
+
+  function finish(message) {
+    status.textContent = message || '虚构数据 · 东八区';
+    status.classList.toggle('ops-error', Boolean(message));
+    retry.disabled = false;
+    return message;
+  }
+
+  function renderOverview(data, monthly) {
+    if (drawer.hidden) return '';
+    const alignment = monthAlignment(data?.annual, monthly);
+    let message = '';
+    if (alignment === 'mismatch') message = '月报与年报不一致';
+    else if (!monthly) message = '月报未更新，累计待核对';
+    else if (alignment === 'legacy') message = '缺少明细，累计未核对';
+    let failed = false;
+    for (const [id, [name, render]] of Object.entries(sections)) {
+      const block = byId('ops-' + id);
+      const mismatch = id === 'annual' && (alignment === 'mismatch' || !monthly);
+      if (mismatch) block.textContent = message + '，请联合刷新。';
+      else if (data?.[id]) {
+        block.innerHTML = render(data[id], Number(month.slice(5)), month.slice(0, 4));
+        if (id === 'annual' && alignment === 'legacy') {
+          block.querySelector('p').prepend('旧报表缺少当月核对字段，累计值仅供参考。');
+        }
+      } else {
+        failed = true;
+        block.textContent = name + (data?.errors?.[id] ?? '读取失败');
+      }
+      block.classList.toggle('ops-error', mismatch || !data?.[id]);
+    }
+    return finish(message || (failed ? '部分指标未更新，请重试' : ''));
+  }
+
+  function open() {
     drawer.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
     document.body.classList.add('show-operations');
     closeButton.focus({ preventScroll: true });
-    load();
+  }
+  trigger.disabled = true;
+  trigger.onclick = () => {
+    if (!drawer.hidden) return close();
+    open();
+    return refresh();
   };
-  retry.onclick = load;
+  retry.onclick = refresh;
   closeButton.onclick = close;
   function clear() {
     reading?.abort();
@@ -127,16 +156,10 @@ export function mountDrawer() {
   }
   return {
     isOpen: () => !drawer.hidden,
-    close,
+    open, close, start, clear, finish, renderOverview,
     prepare(station, period) {
       if (site?.id !== station?.id || month !== period) clear();
-    },
-    update(station, period) {
-      if (!station) return clear();
-      site = station;
-      month = period;
-      trigger.disabled = false;
-      load();
+      if (!drawer.hidden) busy();
     }
   };
 }

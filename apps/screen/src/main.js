@@ -23,7 +23,7 @@ document.querySelectorAll('[data-icon]').forEach(el => { icon(el, el.getAttribut
 
 const station = /** @type {HTMLSelectElement} */ (byId('station'));
 const month = /** @type {HTMLInputElement} */ (byId('month'));
-const drawer = mountDrawer();
+const drawer = mountDrawer(refresh);
 const region = mountRegion(enterSite, () => {
   if (drawer.isOpen()) drawer.close();
   detailRequest?.abort();
@@ -91,7 +91,7 @@ function restorePage(scope) {
   if (saved.tagsHidden) byId('tags').click();
   if (saved.wide) byId('panels').click();
   if (saved.regional && history.state?.screenRegion == null && !region.isOpen()) region.open(false);
-  if (saved.overview && !region.isOpen()) byId('open-operations').click();
+  if (saved.overview && !region.isOpen()) drawer.open();
   forButtons('view', button => pressed(button, !pendingDevice && button.dataset.view === activeView));
   applyCamera();
 }
@@ -338,7 +338,7 @@ function clearScope(message, choices = []) {
   sites = choices;
   if (region.isOpen()) region.close(false);
   if (drawer.isOpen()) drawer.close();
-  drawer.update(null, month.value);
+  drawer.clear();
   resetSite(null);
   const prompt = new Option(choices.length ? '请选择电站' : message, '');
   prompt.disabled = true;
@@ -372,6 +372,7 @@ async function refresh() {
       if (!report) renderReport(null, '站点读取失败，请刷新');
       if (!list.length) renderDevices(null, '站点读取失败，请刷新');
       if (drawer.isOpen() && buttonById('open-operations').disabled) drawer.close();
+      if (drawer.isOpen()) drawer.finish('电站读取失败，请联合刷新');
       region.clear('站点读取失败，请刷新');
       setSync('error', '同步失败 · 数据未更新');
     }
@@ -395,7 +396,6 @@ async function refresh() {
     site = next;
     text('capacity', site.capacityMW ?? '—');
   }
-  drawer.update(site, month.value);
   station.disabled = false;
   station.value = site.id;
   if (scope.deviceWarning) linkWarning(scope.deviceWarning);
@@ -408,12 +408,14 @@ async function refresh() {
   updateLink();
   const request = readStation(site.id, month.value, signal);
   const regionReady = region.update(sites, month.value, signal, site.id, request);
-  const { monthly, assets, denied, conflict } = await request;
-  const allAvailable = await regionReady;
+  // Commit the monthly panel and the open drawer together after the same refresh.
+  const [{ monthly, assets, denied, conflict }, allAvailable, overview] = await Promise.all([
+    request, regionReady, drawer.start(site, month.value, signal)
+  ]);
   if (signal.aborted) return;
   if (denied) {
     if (drawer.isOpen()) drawer.close();
-    drawer.update(null, month.value);
+    drawer.clear();
     if (selected || pendingDevice) {
       clearSelection();
       updateLink();
@@ -431,10 +433,12 @@ async function refresh() {
   } else if (!report) renderReport(null, '月报读取失败，请刷新');
   if (assets.status === 'fulfilled') renderDevices(assets.value);
   else if (!list.length) renderDevices(null, '设备读取失败，请刷新');
+  const issue = drawer.renderOverview(overview, monthly.status === 'fulfilled' ? monthly.value : null);
   const kept = (monthly.status === 'rejected' && report) || (assets.status === 'rejected' && list.length);
   if (conflict) setSync('error', '版本冲突，请刷新');
   else if (!ok) setSync('error', kept ? '同步失败 · 部分数据未更新' : '同步失败');
   else if (!allAvailable) setSync('error', '部分站点未更新');
+  else if (issue) setSync('error', issue);
   else setSync('ready', `${syncedAt.format(new Date())} 已同步`);
 }
 

@@ -309,7 +309,10 @@ body.needs-station { height: 100dvh; overflow: hidden; background: radial-gradie
 .defect-numbers>div:not(:first-child) { padding-left: 1em; border-left: var(--hair) }
 .defect-numbers strong { display: block; font-size: 1.92em; margin-top: .12em }
 .defect-numbers>div:nth-child(2) strong, .ops-error { color: var(--amber) }
-.ops-foot { padding-block: .7em }
+.ops-foot {
+  position: sticky; bottom: 0; padding: .65em var(--pad); margin-inline: calc(-1 * var(--pad));
+  background: #10293b; border-top: var(--hair)
+}
 #retry-operations { color: var(--mint); padding: .55em .42em }
 .show-operations .assets { visibility: hidden }
 @media (max-width: 920px), (max-height: 520px) {

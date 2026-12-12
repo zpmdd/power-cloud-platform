@@ -1,7 +1,9 @@
 import { read, isMonth, percentage, generationAmounts } from './data.js';
 
+class InvalidReport extends Error {}
+
 function check(condition) {
-  if (!condition) throw new Error('运营数据与查询范围或口径不符');
+  if (!condition) throw new InvalidReport('运营数据与查询范围或口径不符');
 }
 const count = value => Number.isSafeInteger(value) && value >= 0;
 
@@ -35,13 +37,32 @@ export function annualSummary(report, site, month) {
   check(entry?.cumulative);
   const period = annualValues(entry.cumulative);
   const fullYear = annualValues(report.total);
+  const scope = { stationId: site, current: entry };
   // Legacy summaries can omit monthly details. Do not infer a month count.
-  if (months.every(row => row.dayCount == null)) return { period, year: fullYear };
+  if (months.some(row => row.dayCount == null || row.actualKwh == null || row.planKwh == null)) {
+    return { ...scope, period, year: fullYear };
+  }
   const rows = months.map(row => ({ month: row.month, ...annualValues(row) }));
   return {
+    ...scope,
     period: comparableMonths(period, rows.filter(row => row.month <= month)),
     year: comparableMonths(fullYear, rows)
   };
+}
+
+// Compare the selected month's row, never its year-to-date cumulative amount.
+export function monthAlignment(annual, monthly) {
+  if (!annual || !monthly) return 'unavailable';
+  const row = annual.current;
+  if (annual.stationId !== monthly.stationId || row.month !== monthly.month) return 'mismatch';
+  const fields = ['planKwh', 'actualKwh', 'hasPlan', 'hasData', 'dayCount'];
+  const values = { ...monthly, dayCount: monthly.days.length };
+  let incomplete = false;
+  for (const key of fields) {
+    if (row[key] == null || (key === 'hasPlan' && !monthly.planKnown)) incomplete = true;
+    else if (row[key] !== values[key]) return 'mismatch';
+  }
+  return incomplete ? 'legacy' : 'match';
 }
 
 function totals(total, archived) {
@@ -110,8 +131,16 @@ export async function readOperations(site, month, signal) {
     summarize(await read(base + path, signal), site, month)
   ));
   signal.throwIfAborted();
-  return Object.fromEntries(entries.map(([key], index) => {
+  const errors = {};
+  const data = Object.fromEntries(entries.map(([key], index) => {
     const result = results[index];
-    return [key, result.status === 'fulfilled' ? result.value : null];
+    if (result.status === 'fulfilled') return [key, result.value];
+    const status = result.reason?.status;
+    if (status === 401 || status === 403) errors[key] = '无访问权限';
+    else if (status === 409) errors[key] = '版本冲突，请联合刷新';
+    else if (result.reason instanceof InvalidReport) errors[key] = '数据不一致，请联合刷新';
+    else errors[key] = '读取失败';
+    return [key, null];
   }));
+  return { ...data, errors };
 }

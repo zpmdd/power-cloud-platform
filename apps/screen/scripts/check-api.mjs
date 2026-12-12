@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { stations, energy, devices, deviceInfo, read, linkedScope, reconcileDevices } from '../src/data.js';
 import { regionData } from '../src/region-data.js';
-import { readOperations } from '../src/operations.js';
+import { monthAlignment, readOperations } from '../src/operations.js';
 import { matchDevices } from '../src/layout.js';
 
 const port = Number(process.argv[2] ?? 5173);
@@ -71,6 +71,7 @@ for (const { id } of sites) {
     const overview = await readOperations(id, month, signal);
     assert.ok(Object.values(overview).every(Boolean));
     const { annual, inspections, production, defects } = overview;
+    assert.equal(monthAlignment(annual, report), 'match');
     if (days) {
       actual += report.actualKwh;
       plan += report.planKwh;

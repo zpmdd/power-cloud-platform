@@ -79,7 +79,7 @@ export function generationAmounts({ planKwh, hasPlan = planKwh > 0, actualKwh, h
   return { plan: hasPlan ? planKwh : null, actual: hasData ? actualKwh : null };
 }
 
-export function summarize({ month, planKwh, hasPlan, actualKwh, days }) {
+export function summarize({ stationId, month, planKwh, hasPlan, actualKwh, days }) {
   if (!isMonth(month)) throw new Error('月份无效');
   const [year, number] = month.split('-').map(Number);
   const lastDay = new Date(Date.UTC(year, number, 0)).getUTCDate();
@@ -97,7 +97,8 @@ export function summarize({ month, planKwh, hasPlan, actualKwh, days }) {
   const hasData = data.length > 0;
   const { plan, actual } = generationAmounts({ planKwh, hasPlan, actualKwh, hasData });
   return {
-    month, planKwh, actualKwh, hasPlan: plan != null, hasData, days: data, cumulative,
+    stationId, month, planKwh, actualKwh, hasPlan: plan != null, hasData, days: data, cumulative,
+    planKnown: hasPlan !== undefined || planKwh > 0,
     plan, actual,
     completion: actual != null && plan > 0 ? percentage(actual, plan) : null,
     average: hasData ? actualKwh / data.length : null
