@@ -111,6 +111,8 @@ function Fields({ record }: { record: RecordDetail }) {
 const actions = {
   assign: "下达任务",
   report: "设备报缺",
+  start: "开始处理",
+  progress: "记录进展",
   submit: "提交结果",
   return: "退回补充",
   archive: "审核归档",
@@ -138,7 +140,8 @@ export function RecordBody({ record }: { record: RecordDetail }) {
       <ol className="space-y-4">
         {record.history.map((event, index) => {
           const step = index + 1;
-          const resubmitted = event.action === "submit" && record.history[index - 1]?.action === "return";
+          const resubmitted =
+            event.action === "submit" && record.history.some((past, i) => i < index && past.action === "return");
           return (
             <li key={step} className="space-y-1.5 border-l-2 pl-3">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

@@ -1,0 +1,246 @@
+import { useEffect, useState } from "react";
+
+import { RefreshCw } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ApiError, errorMessage, jsonRequest, stationPath } from "@/lib/api";
+import { type Role, roles, timestamp } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Empty, Pending } from "../_components/state";
+
+const resources = {
+  task: "巡检任务",
+  production: "生产任务与方案",
+  request: "生产预审",
+  energy: "发电日报",
+  plan: "发电月计划",
+  asset: "设备登记",
+  organization: "组织档案与草案",
+  site: "站点档案",
+  defect: "缺陷与消缺",
+};
+
+type Activity = {
+  id: number;
+  stationId: string;
+  at: string;
+  role: Role;
+  actorId?: string | null;
+  resource: keyof typeof resources;
+  action: string;
+  subjectId: string;
+  version: number | null;
+};
+type ActivityPage = { items: Activity[]; nextBefore: number | null };
+type Query = { resource: string; cursors: number[] };
+const pageSize = 50;
+
+function matchesQuery(page: unknown, stationId: string, query: Query): page is ActivityPage {
+  if (!page || typeof page !== "object" || !("items" in page) || !("nextBefore" in page)) return false;
+  const { items, nextBefore } = page;
+  if (!Array.isArray(items) || items.length > pageSize) return false;
+  if (nextBefore !== null && (!Number.isSafeInteger(nextBefore) || nextBefore !== items.at(-1)?.id)) return false;
+  let before = query.cursors.at(-1) ?? Infinity;
+  for (const item of items) {
+    if (
+      item?.stationId !== stationId ||
+      !Number.isSafeInteger(item.id) ||
+      item.id <= 0 ||
+      item.id >= before ||
+      typeof item.resource !== "string" ||
+      !Object.hasOwn(resources, item.resource) ||
+      (query.resource !== "all" && query.resource !== item.resource) ||
+      typeof item.role !== "string" ||
+      !Object.hasOwn(roles, item.role) ||
+      (item.actorId !== null &&
+        item.actorId !== undefined &&
+        (typeof item.actorId !== "string" || !/^[0-9a-f]{32}$/.test(item.actorId))) ||
+      typeof item.action !== "string" ||
+      !item.action.trim() ||
+      typeof item.subjectId !== "string" ||
+      !item.subjectId.trim() ||
+      typeof item.at !== "string" ||
+      !Number.isFinite(Date.parse(item.at)) ||
+      (item.version !== null && (!Number.isSafeInteger(item.version) || item.version < 0))
+    )
+      return false;
+    before = item.id;
+  }
+  return true;
+}
+
+function activityError(error: unknown) {
+  if (!(error instanceof ApiError)) return errorMessage(error);
+  if (error.status === 404) return "当前服务未提供本站操作记录，其他记录仍可查看。";
+  if (error.status === 403) return "无权查看本站操作记录，请核对角色和授权站点。";
+  if (error.status === 401) return "登录已失效，请重新登录。";
+  return "无法读取本站操作记录，请重试。";
+}
+
+function ActorNumber({ id }: { id: string | null }) {
+  if (id === null) return <span className="text-muted-foreground">演示角色</span>;
+  const short = `${id.slice(0, 6)}…${id.slice(-4)}`;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          size="xs"
+          variant="link"
+          className="px-0 font-mono underline decoration-dotted"
+          aria-label={`查看操作人完整业务编号，${short}`}
+        >
+          {short}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" aria-label="操作人完整业务编号">
+        <p className="text-muted-foreground text-xs">操作人业务编号</p>
+        <code className="text-sm break-all select-all">{id}</code>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function ActivityTable({ items }: { items: Activity[] }) {
+  return (
+    <div className="max-h-[60vh] overflow-auto">
+      <table className="data-table @max-4xl:[&_td]:px-2 @max-4xl:[&_th]:px-2" aria-label="本站操作记录">
+        <thead className="bg-card sticky top-0 z-10">
+          <tr>
+            <th>操作时间</th>
+            <th>业务</th>
+            <th>操作</th>
+            <th>对象编号或日期</th>
+            <th>变更后版本</th>
+            <th>角色</th>
+            <th>操作人业务编号</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => (
+            <tr key={item.id}>
+              <td>
+                <time dateTime={item.at}>{timestamp(item.at)}</time>
+              </td>
+              <td>{resources[item.resource]}</td>
+              <td className="max-w-48 min-w-24 font-medium whitespace-normal">{item.action}</td>
+              <td className="max-w-64 min-w-32 [overflow-wrap:anywhere] whitespace-normal select-all">
+                {item.subjectId}
+              </td>
+              <td>{item.version ?? "—"}</td>
+              <td>{roles[item.role].name}</td>
+              <td>
+                <ActorNumber id={item.actorId ?? null} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function StationActivity() {
+  const { station, role } = useStation();
+  const [query, setQuery] = useState<Query>({ resource: "all", cursors: [] });
+  const [result, setResult] = useState<{ query: Query; data?: ActivityPage; error?: string } | undefined>(undefined);
+  const { resource, cursors } = query;
+  const current = result?.query === query ? result : undefined;
+  const data = current?.data;
+  const next = data?.nextBefore;
+
+  useEffect(() => {
+    if (role !== "manager") return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const params = new URLSearchParams({ limit: String(pageSize) });
+    if (query.resource !== "all") params.set("resource", query.resource);
+    const before = query.cursors.at(-1);
+    if (before !== undefined) params.set("before", String(before));
+    const path = stationPath(station.id, `activity?${params}`);
+    void jsonRequest<unknown>(role, path, signal).then(
+      (page) => {
+        if (signal.aborted) return;
+        if (matchesQuery(page, station.id, query)) setResult({ query, data: page });
+        else setResult({ query, error: "操作记录与本站或查询条件不符，请重新加载。" });
+      },
+      (error) => {
+        if (!signal.aborted) setResult({ query, error: activityError(error) });
+      },
+    );
+    return () => controller.abort();
+  }, [role, station.id, query]);
+
+  return (
+    <section className="panel overflow-hidden">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b p-4 @xl:px-5">
+        <div>
+          <h2 className="panel-title">本站业务变更</h2>
+          <p className="text-muted-foreground mt-1 text-xs">
+            仅展示启用记录后的成功变更，最新在前。操作人业务编号仅区分虚构账号，点击可查看全号。
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value={resource} onValueChange={(value) => setQuery({ resource: value, cursors: [] })}>
+            <SelectTrigger size="sm" aria-label="按业务分类筛选">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              <SelectItem value="all">全部业务</SelectItem>
+              {Object.entries(resources).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button size="sm" variant="outline" onClick={() => setQuery({ resource, cursors: [] })}>
+            <RefreshCw />
+            刷新到最新
+          </Button>
+        </div>
+      </header>
+      {!data && <Pending error={current?.error} reload={() => setQuery({ ...query })} />}
+      {data &&
+        (data.items.length ? (
+          <ActivityTable items={data.items} />
+        ) : (
+          <Empty>
+            {resource === "all" ? "本站暂无操作记录" : "此业务暂无操作记录"}
+            {resource !== "all" && (
+              <Button size="sm" variant="outline" onClick={() => setQuery({ resource: "all", cursors: [] })}>
+                查看全部业务
+              </Button>
+            )}
+          </Empty>
+        ))}
+      {(data !== undefined || cursors.length > 0) && (
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 @xl:px-5">
+          <span className="text-muted-foreground text-xs tabular-nums" aria-live="polite">
+            第 {cursors.length + 1} 页{data && ` · 本页 ${data.items.length} 条`}
+          </span>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!cursors.length}
+              onClick={() => setQuery({ resource, cursors: cursors.slice(0, -1) })}
+            >
+              上一页
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!next}
+              onClick={() => next && setQuery({ resource, cursors: [...cursors, next] })}
+            >
+              下一页
+            </Button>
+          </div>
+        </footer>
+      )}
+    </section>
+  );
+}

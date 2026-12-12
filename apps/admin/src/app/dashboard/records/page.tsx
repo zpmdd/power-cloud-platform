@@ -18,6 +18,7 @@ import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { statuses as defectStatuses } from "../defects/defects";
+import { StationActivity } from "./activity";
 import { RecordSheet } from "./record-sheet";
 import { annualRows, names, type Section, type Source, type Status, sections, summarize } from "./records";
 
@@ -197,30 +198,34 @@ function Rows({
 
 export default function Page() {
   const { station, role, month } = useStation();
-  const [section, setSection] = useState<Section>("production");
+  const [tab, setTab] = useState<Section | "activity">("production");
   const [year, setYear] = useState(month.slice(0, 4));
-  const view = sections[section];
+  const section = tab === "activity" && role !== "manager" ? "production" : tab;
+  const view = section === "activity" ? null : sections[section];
   const url = {
     production: `production/tasks?year=${year}`,
     inspections: `inspections?year=${year}`,
     defects: "defects",
+    activity: null,
   }[section];
-  const response = useResource<Source>(role, stationPath(station.id, url));
+  const response = useResource<Source>(role, url && stationPath(station.id, url));
   return (
     <div className="space-y-5">
       <PageHeading
         title="站内记录"
-        detail={`${station.name} · 虚构演示 · 东八区日期，状态以查询时为准`}
-        reload={response.reload}
+        detail={`${station.name} · 虚构演示 · ${view ? "东八区日期，状态以查询时为准" : "东八区时间，管理者只读"}`}
+        reload={view ? response.reload : undefined}
       >
-        <Button variant="outline" asChild>
-          <Link href={view.href}>
-            {view.link}
-            <ArrowUpRight />
-          </Link>
-        </Button>
+        {view && (
+          <Button variant="outline" asChild>
+            <Link href={view.href}>
+              {view.link}
+              <ArrowUpRight />
+            </Link>
+          </Button>
+        )}
       </PageHeading>
-      <Tabs value={section} onValueChange={(value) => setSection(value as Section)} className="min-w-0 gap-4">
+      <Tabs value={section} onValueChange={(value) => setTab(value as typeof tab)} className="min-w-0 gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 overflow-x-auto">
             <TabsList aria-label="站内记录类型">
@@ -229,30 +234,37 @@ export default function Page() {
                   {sections[k].label}
                 </TabsTrigger>
               ))}
+              {role === "manager" && <TabsTrigger value="activity">本站操作记录</TabsTrigger>}
             </TabsList>
           </div>
-          <div className="flex items-center gap-2 text-sm">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={year === "1000"}
-              onClick={() => setYear(String(Number(year) - 1))}
-            >
-              上一年
-            </Button>
-            <span className="font-medium tabular-nums">{year} 年</span>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={year === "9999"}
-              onClick={() => setYear(String(Number(year) + 1))}
-            >
-              下一年
-            </Button>
-          </div>
+          {view && (
+            <div className="flex items-center gap-2 text-sm">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={year === "1000"}
+                onClick={() => setYear(String(Number(year) - 1))}
+              >
+                上一年
+              </Button>
+              <span className="font-medium tabular-nums">{year} 年</span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={year === "9999"}
+                onClick={() => setYear(String(Number(year) + 1))}
+              >
+                下一年
+              </Button>
+            </div>
+          )}
         </div>
         <TabsContent value={section} className="min-w-0">
-          <Rows key={section + year} section={section} year={year} {...response} />
+          {section === "activity" ? (
+            <StationActivity key={station.id} />
+          ) : (
+            <Rows key={section + year} section={section} year={year} {...response} />
+          )}
         </TabsContent>
       </Tabs>
     </div>
