@@ -15,8 +15,8 @@
 
 | 方法和路径 | 说明 |
 | --- | --- |
-| `GET ?month=2026-11` | 默认 2026-11，返回 `stationId`、当月指标和 `days`。 |
-| `GET /daily?startDate=2026-11-30&endDate=2026-12-01` | 本站按日报日期查询，返回 `stationId, startDate, endDate, days`。可选 `curtailed=true`、`false` 或 `null`。 |
+| `GET ?month=2026-11` | 默认 2026-11，返回 `stationId`、当月指标、`days` 和 `snapshot`。 |
+| `GET /daily?startDate=2026-11-30&endDate=2026-12-01` | 本站按日报日期查询，返回 `stationId, startDate, endDate, days, snapshot`。可选 `curtailed=true`、`false` 或 `null`。 |
 | `GET /daily/2026-11-01` | 返回 `stationId, day, sources`。同一个只读事务中查询当前读数和两份历史。日期非法返回 400，双方均无日报返回 404。 |
 | `GET /daily/export?startDate=2026-11-30&endDate=2026-12-01&curtailed=false&unit=wan` | 本站按同样的日期和限电条件导出 CSV，可省略限电条件和单位。 |
 | `GET /daily/export?month=2026-11&unit=wan` | 本站整月合并日报 CSV。默认月份 2026-11，默认单位 `kwh` 为整数 kWh，`wan` 为四位小数的万 kWh。 |
@@ -24,6 +24,16 @@
 | `POST /plans/2027-01`、`PUT /plans/2026-11` | 新增、修订上网月计划，提交 `kwh, version, reason`。 |
 | `POST /daily/2027-01-01`、`PUT /daily/2026-11-01` | 新增、修订独立日报，提交 `version, reason` 和至少一个可写字段。 |
 | `GET /plans/2026-11/history`、`GET /daily/2026-11-01/history` | 按版本升序返回 `[{before,after,version,reason,role,at}]`。前后值为完整可写字段对象，新增时 `before` 为 null。虚构种子不计入操作历史。 |
+
+### 核对查询和下载版本
+
+整月及区间查询返回的 `snapshot` 是 64 位小写十六进制摘要。调用 `GET /daily/export` 时沿用同一站点和查询条件，将该值作为 `snapshot` 参数传入。整月摘要包含月报指标与每日记录，区间摘要包含起止日期、限电筛选和筛选前的全部日报。两者都保留缺报、实报零和两类日报各自的版本，即使修订后数值改回也需重新查询。切换 `unit` 可沿用原摘要。
+
+摘要格式无效或重复传入返回 400，数据或条件变化返回 409，请刷新后再导出。兼容旧客户端，省略摘要时直接下载最新数据。查询和下载各自校验站点权限。
+
+汇总模块可在授权后的同一只读事务内调用 `metering.period_versions(db, sid, first, last)`。起止月格式均为 `YYYY-MM`，含首尾月。结果按日期升序列出 `date, generationVersion, version`，后两项为发电与独立日报当前版本，单侧缺报为 null，双方均缺报的日期不列出。
+
+### 指标与示例
 
 月指标含 `month, calendarDays, exportPlanVersion, metrics, analysis`。区间合计含 `calendarDays, metrics, analysis`。月报一次返回四种口径，切换时可使用同一份数据。每项的 `actualKwh`、`dayCount` 分别是已报合计和有值天数。
 

@@ -7,7 +7,7 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from random import Random
 
-from domain import SCOPES, Problem, check, now
+from domain import SCOPES, Problem, check, check_snapshot, now, report_snapshot
 
 YEAR = r"[1-9][0-9]{3}"
 MONTH = YEAR + r"-(?:0[1-9]|1[0-2])"
@@ -162,6 +162,14 @@ def _daily_rows(db, sid, start, end):
             version=reading["version"] if reading else None, **_values("daily", reading))
 
 
+def period_versions(db, sid, first, last):
+    """读取已授权站点在起止月（含首尾）的日报版本，按日期排列，缺报的一侧保留空值。"""
+    check(all(isinstance(m, str) and re.fullmatch(MONTH, m) for m in (first, last)) and first <= last,
+          400, "请提供有效的起止月份")
+    return [dict(date=row["date"], generationVersion=row["generationVersion"], version=row["version"])
+            for row in _daily_rows(db, sid, first + "-01", last + "-31")]
+
+
 def _daily_detail(db, sid, day):
     record = next(_daily_rows(db, sid, day, day), None)
     check(record, 404, "该日暂无生产日报")
@@ -253,12 +261,18 @@ def _report_date(value):
         raise Problem(400, "日报日期无效") from None
 
 
-def _daily_range(db, sid, query, *, export):
-    allowed = {"startDate", "endDate", "curtailed"}
-    if export:
-        allowed.add("unit")
+def _monthly(db, sid, query):
+    check(set(query) <= {"month"})
+    month = _param(query, "month", "2026-11", MONTH)
+    rows, grouped = _month_data(db, sid, [month])
+    report = dict(stationId=sid, **rows[0], days=grouped[month])
+    report["snapshot"] = report_snapshot(report)
+    return report
+
+
+def _daily_range(db, sid, query):
     check("month" not in query, 400, "日报区间查询和限电筛选不能与月份混用")
-    check(set(query) <= allowed, 400, "日报区间查询参数无效")
+    check(set(query) <= {"startDate", "endDate", "curtailed"}, 400, "日报区间查询参数无效")
     check(len(query.get("startDate", ())) == len(query.get("endDate", ())) == 1,
           400, "请各提供一次起止日报日期 startDate 和 endDate")
     start, end = query["startDate"][0], query["endDate"][0]
@@ -267,29 +281,25 @@ def _daily_range(db, sid, query, *, export):
     check(count > 0, 400, "起始日报日期不能晚于结束日期")
     check(count <= MAX_DAILY_DAYS, 400, f"本机单次最多查询 {MAX_DAILY_DAYS} 个自然日（含起止日期）")
 
-    rows = _daily_rows(db, sid, start, end)
     flag = "all"
     if "curtailed" in query:
         values = query["curtailed"]
         check(len(values) == 1 and values[0] in LIMITED_FILTERS,
               400, "限电筛选 curtailed 仅接受 true、false 或 null")
         flag = values[0]
-        limited = LIMITED_FILTERS[flag]
-        rows = (row for row in rows if row["limited"] is limited)
-    if export:
-        unit = _param(query, "unit", "kwh", r"kwh|wan")
-        return _daily_export(sid, rows, f"{start}-{end}-daily-{flag}", unit)
-    return dict(stationId=sid, startDate=start, endDate=end, days=list(rows))
+    # 先绑定整个日期区间，限电状态改动后又改回也会留下新版本。
+    report = dict(stationId=sid, startDate=start, endDate=end, days=list(_daily_rows(db, sid, start, end)))
+    report["snapshot"] = report_snapshot(dict(report, curtailed=flag))
+    if flag != "all":
+        report["days"] = [row for row in report["days"] if row["limited"] is LIMITED_FILTERS[flag]]
+    return report
 
 
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
     if not tail:
         check(method == "GET", 405, "月报仅支持查询")
-        check(set(query) <= {"month"})
-        month = _param(query, "month", "2026-11", MONTH)
-        rows, grouped = _month_data(db, sid, [month])
-        return dict(stationId=sid, **rows[0], days=grouped[month])
+        return _monthly(db, sid, query)
     if tail == ["annual"]:
         check(method == "GET", 405, "年报仅支持查询")
         check(set(query) <= {"year", "startMonth", "endMonth"})
@@ -302,13 +312,21 @@ def handle(db, method, sid, tail, query, role, body):
         return dict(stationId=sid, year=year, months=rows, total=_total(rows))
     if tail in (["daily"], ["daily", "export"]):
         check(method == "GET", 405, "合并日报仅支持查询和导出")
-        export = tail == ["daily", "export"]
-        if export and set(query) <= {"month", "unit"}:
-            month = _param(query, "month", "2026-11", MONTH)
-            unit = _param(query, "unit", "kwh", r"kwh|wan")
-            rows = _daily_rows(db, sid, month + "-01", month + "-31")
-            return _daily_export(sid, rows, f"{month}-daily", unit)
-        return _daily_range(db, sid, query, export=export)
+        if tail == ["daily"]:
+            return _daily_range(db, sid, query)
+        filters = query.copy()
+        requested = filters.pop("snapshot", None)
+        unit = _param(filters, "unit", "kwh", r"kwh|wan")
+        filters.pop("unit", None)
+        if set(filters) <= {"month"}:
+            report = _monthly(db, sid, filters)
+            label = f"{report['month']}-daily"
+        else:
+            report = _daily_range(db, sid, filters)
+            flag = filters.get("curtailed", ["all"])[0]
+            label = f"{report['startDate']}-{report['endDate']}-daily-{flag}"
+        check_snapshot(requested, report["snapshot"])
+        return _daily_export(sid, report["days"], label, unit)
     if tail[0] in FIELDS and (len(tail) == 2 or tail[2:] == ["history"]):
         check(not query)
         kind, period = tail[:2]

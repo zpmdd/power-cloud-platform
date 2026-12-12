@@ -137,8 +137,9 @@ class MeteringTest(unittest.TestCase):
         self.request(daily + "/" + start, "PUT", dict(version=2, exportKwh=1, reason="虚构上网复核"))
         self.db.execute("PRAGMA query_only = ON")
         expected = [self.request()["days"][-1], self.request("metering?month=2026-12")["days"][0]]
-        self.assertEqual(self.request(daily + query, role="reviewer"),
-                         dict(stationId="S1", startDate=start, endDate=end, days=expected))
+        report = self.request(daily + query, role="reviewer")
+        self.assertRegex(report.pop("snapshot"), r"^[0-9a-f]{64}$")
+        self.assertEqual(report, dict(stationId="S1", startDate=start, endDate=end, days=expected))
         self.assertEqual(self.request(daily + query, role="manager", sid="S2"), other)
         self.assertEqual([d["date"] for d in other["days"]], [start, end])
         self.assertNotEqual(expected[0]["generationKwh"], other["days"][0]["generationKwh"])
@@ -196,6 +197,115 @@ class MeteringTest(unittest.TestCase):
         self.assertEqual([d["date"] for d in year["days"]], ["2028-02-29"])
         self.assertEqual(one["days"], year["days"])
 
+    def test_snapshot_ties_download_to_station_and_selection_not_units(self):
+        month = "month=2026-11"
+        dates = "startDate=2026-11-01&endDate=2026-11-30"
+        export = "metering/daily/export?"
+        monthly = self.request(role="manager")
+        span = self.request("metering/daily?" + dates)
+        self.assertEqual(monthly["days"], span["days"])
+        self.assertNotEqual(monthly["snapshot"], span["snapshot"])
+        self.assertEqual(monthly, self.request("metering?" + month, role="reviewer"))
+        self.assertEqual(span, self.request("metering/daily?endDate=2026-11-30&startDate=2026-11-01"))
+        self.assertEqual(self.request(export + "snapshot=" + monthly["snapshot"]), self.request(export + month))
+        self.assertNotIn("snapshot", self.request("metering/annual"))
+        self.assertNotIn("snapshot", self.request("metering/daily/2026-11-09"))
+        self.db.execute("PRAGMA query_only = ON")
+        for params, report, other in ((month, monthly, span), (dates, span, monthly)):
+            base = export + params
+            token = report["snapshot"]
+            checked = base + "&snapshot=" + token
+            for unit in ("wan", "kwh"):
+                self.assertEqual(self.request(checked + "&unit=" + unit, role="reviewer"),
+                                 self.request(base + "&unit=" + unit))
+            self.reject(409, base + "&snapshot=" + other["snapshot"])
+            self.reject(409, checked, sid="S2", role="manager")
+            self.reject(403, checked, sid="S2")
+            self.reject(403, base + "&snapshot=bad", sid="S2", role="reviewer")
+            for invalid in ("", "0" * 63, "0" * 65, "A" * 64, "g" * 64, token + "&snapshot=" + token):
+                self.reject(400, base + "&snapshot=" + invalid)
+            with self.assertRaises(domain.Problem) as denied:
+                server.route(self.db, "GET", urlsplit("/api/stations/S1/" + checked), "manager", {}, ["S2"])
+            self.assertEqual(denied.exception.status, 403)
+        for path in ("metering?", "metering/annual?", "metering/daily?" + dates + "&"):
+            self.reject(400, path + "snapshot=" + monthly["snapshot"])
+
+    def test_download_rejects_both_revisions_even_after_values_are_restored(self):
+        date = "2026-11-09"
+        dates = f"startDate={date}&endDate={date}&curtailed=false"
+        queries = (("metering", "month=2026-11"), ("metering/daily?" + dates, dates))
+        export = "metering/daily/export?"
+        other = self.request("metering?month=2026-12")
+        outside = self.request("metering/daily?startDate=2026-11-10&endDate=2026-11-30")
+        previous = [self.request(path, role="manager") for path, _ in queries]
+        original = previous[1]["days"][0]
+        for path, version, patch in (
+            ("energy/", 1, dict(kwh=0)), ("energy/", 2, dict(kwh=original["generationKwh"])),
+            ("metering/daily/", 1, dict(limited=True, auxiliaryKwh=0)),
+            ("metering/daily/", 2, dict(limited=False, auxiliaryKwh=None)),
+        ):
+            if version == 1:
+                before_change = [report["snapshot"] for report in previous]
+            self.request(path + date, "PUT", dict(version=version, reason="虚构日报复核", **patch))
+            for i, (query, params) in enumerate(queries):
+                checked = export + params + "&snapshot="
+                self.reject(409, checked + previous[i]["snapshot"], role="manager")
+                if version == 2:
+                    self.reject(409, checked + before_change[i], role="manager")
+                current = self.request(query, role="manager")
+                self.assertNotEqual(previous[i]["snapshot"], current["snapshot"])
+                self.assertEqual(self.request(checked + current["snapshot"]), self.request(export + params))
+                previous[i] = current
+            self.assertEqual(len(previous[1]["days"]), 0 if patch.get("limited") else 1)
+        self.assertEqual(previous[1]["days"], [dict(original, generationVersion=3, version=3)])
+        self.assertEqual(previous[0]["days"][8], previous[1]["days"][0])
+        self.assertEqual(other, self.request("metering?month=2026-12"))
+        self.assertEqual(outside, self.request("metering/daily?startDate=2026-11-10&endDate=2026-11-30"))
+
+    def test_empty_snapshots_and_missing_sides_are_distinct_from_zero(self):
+        daily = "metering/daily"
+        dates = "startDate=2028-02-29&endDate=2028-02-29"
+        flags = ("", "&curtailed=null", "&curtailed=false", "&curtailed=true")
+        snapshots = [self.request(daily + "?" + dates + flag)["snapshot"] for flag in flags]
+        self.assertEqual(len(set(snapshots)), len(flags))
+        empty = self.request("metering?month=2028-02")["snapshot"]
+        self.assertNotEqual(empty, self.request("metering?month=2028-03")["snapshot"])
+        self.assertNotEqual(empty, self.request("metering?month=2028-02", sid="S2", role="manager")["snapshot"])
+        checked = daily + "/export?" + dates + "&snapshot=" + snapshots[0]
+        self.assertEqual(len(self.request(checked)[2].splitlines()), 1)
+        self.reject(409, checked + "&curtailed=null")
+        self.reject(409, checked.replace("startDate=2028-02-29", "startDate=2028-02-28"))
+        self.reject(409, daily + "/export?month=2028-03&snapshot=" + empty)
+        self.request(daily + "/2028-02-29", "POST", dict(version=0, importKwh=0, reason="虚构实报零"))
+        self.reject(409, checked)
+        self.reject(409, daily + "/export?month=2028-02&snapshot=" + empty)
+        # 此日限电状态仍未知，原筛选与当前均无命中，区间内已有新报的读数。
+        self.reject(409, daily + "/export?" + dates + "&curtailed=false&snapshot=" + snapshots[2])
+        row = self.request(daily + "?" + dates + "&curtailed=null")["days"][0]
+        self.assertEqual((row["generationKwh"], row["generationVersion"], row["importKwh"], row["version"]),
+                         (None, None, 0, 1))
+
+    def test_period_versions_keep_only_current_versions_in_order_and_in_scope(self):
+        self.request("metering/daily/2027-01-31", "POST", dict(version=0, importKwh=0, reason="虚构实报零"))
+        self.db.execute("INSERT INTO daily VALUES ('S1', '2027-01-01', 0, 1)")
+        self.request("energy/2026-12-31", "PUT", dict(version=1, kwh=0, reason="虚构发电修订"))
+        self.request("metering/daily/2026-12-31", "PUT", dict(version=1, exportKwh=0, reason="虚构上网修订"))
+        self.db.execute("PRAGMA query_only = ON")
+        rows = metering.period_versions(self.db, "S1", "2026-12", "2027-01")
+        self.assertEqual(rows, json.loads(json.dumps(rows)))
+        self.assertEqual(len(rows), 33)
+        self.assertEqual(rows[0], dict(date="2026-12-01", generationVersion=1, version=1))
+        self.assertEqual(rows[-3:], [
+            dict(date="2026-12-31", generationVersion=2, version=2),
+            dict(date="2027-01-01", generationVersion=1, version=None),
+            dict(date="2027-01-31", generationVersion=None, version=1)])
+        self.assertEqual(metering.period_versions(self.db, "S1", "2027-01", "2027-01"), rows[-2:])
+        self.assertEqual(metering.period_versions(self.db, "S2", "2027-01", "2027-01"), [])
+        for first, last in (("2026-13", "2027-01"), ("2027-01", "2026-12"), ("2026-1", "2026-02")):
+            with self.assertRaises(domain.Problem) as invalid:
+                metering.period_versions(self.db, "S1", first, last)
+            self.assertEqual(invalid.exception.status, 400)
+
     def test_daily_range_rejects_mixed_or_invalid_queries_and_wrong_scope(self):
         query = "startDate=2026-11-30&endDate=2026-12-01"
         for path in ("metering/daily?", "metering/daily/export?"):
@@ -230,6 +340,7 @@ class MeteringTest(unittest.TestCase):
                 month = f"2026-{index+1:02}"
                 self.assertEqual(row["month"], month)
                 result = self.request("metering?month=" + month, role="manager", sid=sid)
+                self.assertRegex(result.pop("snapshot"), r"^[0-9a-f]{64}$")
                 self.assertEqual(row, {k: v for k, v in result.items() if k not in ("stationId", "days")})
                 energy = self.request("energy?month=" + month, role="manager", sid=sid)
                 self.assertEqual(energy["days"], [
@@ -272,7 +383,7 @@ class MeteringTest(unittest.TestCase):
             deviationKwh=3894728, completionRate=93.50))
         for kind in ("generation", "import", "auxiliary"):
             self.assertEqual(annual["total"]["metrics"][kind], before["total"]["metrics"][kind])
-        self.assertEqual(annual, self.request("reports/grid"))
+        self.assertEqual(annual, {k: v for k, v in self.request("reports/grid").items() if k != "snapshot"})
 
     def test_annual_rates_pair_months_by_metric_and_keep_reported_zero(self):
         self.db.executemany("INSERT INTO plans VALUES ('S1', ?, ?)",
@@ -291,7 +402,7 @@ class MeteringTest(unittest.TestCase):
             planKwh=42, actualKwh=14, dayCount=4, deviationKwh=None, completionRate=3.13))
         self.assertEqual(totals["export"], dict(
             planKwh=5, actualKwh=8, dayCount=2, deviationKwh=None, completionRate=120))
-        self.assertEqual(annual, self.request("reports/grid?year=2028"))
+        self.assertEqual(annual, {k: v for k, v in self.request("reports/grid?year=2028").items() if k != "snapshot"})
         zero = self.request(path + "&startMonth=2&endMonth=2")
         self.assertEqual(zero["total"]["metrics"]["generation"]["completionRate"], 0)
         missing = self.request(path + "&startMonth=3&endMonth=5")
