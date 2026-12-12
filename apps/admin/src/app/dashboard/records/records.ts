@@ -4,6 +4,7 @@ import { statusNames, type Task, type TaskStatus } from "@/lib/power";
 import { type Defect, type Detail as DefectDetail, statuses as defectStatuses, detailPath } from "../defects/defects";
 import type { Inspection, InspectionList } from "../inspections/inspection";
 import { type ProductionTask, taskPath } from "../production/production";
+import { overlapsPeriod, startYear } from "../tasks/_components/plan-period";
 
 export const sections = {
   production: { label: "年度生产任务", date: "计划开始日", href: "/dashboard/production", link: "生产任务" },
@@ -34,10 +35,38 @@ export type Row = Pick<Inspection, "id" | "version" | "title" | "result"> & {
   status: Status;
 };
 
-// 仅使用派单时保存的内容，旧单缺项不从当前方案或派单日补齐。
-export function savedInspectionPlan(item: Inspection) {
+function validDay(day: string) {
+  if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const date = new Date(day);
+  return date.getUTCFullYear() > 0 && date.toISOString().slice(0, 10) === day;
+}
+
+// 单日任务只保存开始日。旧单缺项不从当前方案或派单日补齐。
+function savedPeriod(plannedDate?: string, plannedEndDate?: string) {
+  if (!plannedDate && !plannedEndDate) return { label: "未记录" };
+  if (!plannedDate || !validDay(plannedDate)) return { label: "日期异常" };
+  if (plannedEndDate !== undefined && (!validDay(plannedEndDate) || plannedEndDate < plannedDate)) {
+    return { label: "日期异常" };
+  }
+  const label = plannedEndDate && plannedEndDate !== plannedDate ? `${plannedDate} 至 ${plannedEndDate}` : plannedDate;
+  return { plannedDate, plannedEndDate, label };
+}
+
+export function savedInspectionPlan(item: Inspection & { plannedEndDate?: string }) {
   const text = (value?: string) => (typeof value === "string" && value.trim() ? value : "未记录");
-  return { plannedDate: text(item.plannedDate), workPlan: text(item.workPlan), cycle: text(item.cycle) };
+  return {
+    period: savedPeriod(item.plannedDate, item.plannedEndDate),
+    workPlan: text(item.workPlan),
+    cycle: text(item.cycle),
+  };
+}
+
+export const allPlans = { year: "all", from: "", to: "" };
+
+function rangeError({ from, to }: typeof allPlans) {
+  if ((from && !validDay(from)) || (to && !validDay(to))) return "请选择有效的计划查询日期。";
+  if (to && from > to) return "计划查询结束日不能早于起始日。";
+  return "";
 }
 
 export function recordPath(station: string, section: Section, id: string) {
@@ -80,9 +109,11 @@ export function annualRows(data: Source, station: string, section: Section, year
   return rows.filter((item) => item.day.startsWith(`${year}-`)).sort((a, b) => b.day.localeCompare(a.day));
 }
 
-export function summarize(items: Row[], month: number, status: string, query: string) {
+export function summarize(items: Row[], month: number, status: string, query: string, plan = allPlans) {
   const id = query.trim().replace(/^#/, "").toLowerCase();
+  const planError = rangeError(plan);
   const counts = Array<number>(12).fill(0);
+  const planYears = new Set<string>();
   const byStatus: Partial<Record<Status, number>> = {};
   const selected: Row[] = [];
   let archived = 0;
@@ -91,11 +122,16 @@ export function summarize(items: Row[], month: number, status: string, query: st
     const index = Number(item.day.slice(5, 7));
     counts[index - 1]++;
     if (item.status === "archived") archived++;
+    const period = item.inspectionPlan?.period;
+    const year = period && startYear(period);
+    if (year) planYears.add(year);
     if (month && month !== index) continue;
+    if (planError || (plan.year !== "all" && plan.year !== year)) continue;
+    if (period && !overlapsPeriod(period, plan.from, plan.to)) continue;
     if (!item.id.toLowerCase().includes(id)) continue;
     inMonth++;
     byStatus[item.status] = (byStatus[item.status] ?? 0) + 1;
     if (status === "all" || status === item.status) selected.push(item);
   }
-  return { counts, archived, inMonth, byStatus, selected };
+  return { counts, archived, inMonth, byStatus, selected, planYears: [...planYears].sort().reverse(), planError };
 }

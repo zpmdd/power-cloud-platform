@@ -136,7 +136,7 @@ function Fields({ record }: { record: RecordDetail }) {
       </h3>
       <p>派单时间 · {timestamp(record.assignedAt)}</p>
       <p>
-        计划日期 · {plan.plannedDate}　巡检周期 · {plan.cycle}
+        计划日期 · {plan.period.label}　巡检周期 · {plan.cycle}
       </p>
       <p>工作计划 · {plan.workPlan}</p>
       {record.inspectionItems?.length ? (

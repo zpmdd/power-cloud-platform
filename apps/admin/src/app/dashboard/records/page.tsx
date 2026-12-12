@@ -20,7 +20,7 @@ import { Empty, Pending } from "../_components/state";
 import { statuses as defectStatuses } from "../defects/defects";
 import { StationActivity } from "./activity";
 import { RecordSheet } from "./record-sheet";
-import { annualRows, names, type Section, type Source, type Status, sections, summarize } from "./records";
+import { allPlans, annualRows, names, type Section, type Source, type Status, sections, summarize } from "./records";
 
 function Rows({
   data,
@@ -39,19 +39,28 @@ function Rows({
   const [bucket, setBucket] = useState(0);
   const [status, setStatus] = useState("all");
   const [query, setQuery] = useState("");
+  const [plan, setPlan] = useState(allPlans);
   const view = sections[section];
   const options = section === "defects" ? defectStatuses : statusNames;
   if (!data) return <Pending error={error} reload={reload} />;
   const items = annualRows(data, station.id, section, year);
   if (!items) return <Pending error="记录与当前站点或业务类型不符，请重新加载。" reload={reload} />;
-  const { counts, archived, inMonth, byStatus, selected } = summarize(items, bucket, status, query);
+  const { counts, archived, inMonth, byStatus, selected, planYears, planError } = summarize(
+    items,
+    bucket,
+    status,
+    query,
+    plan,
+  );
   const peak = Math.max(1, ...counts);
-  const filtered = bucket > 0 || status !== "all" || Boolean(query);
+  const planFiltered = plan.year !== "all" || Boolean(plan.from || plan.to);
+  const filtered = bucket > 0 || status !== "all" || Boolean(query) || planFiltered;
 
   function reset() {
     setBucket(0);
     setStatus("all");
     setQuery("");
+    setPlan(allPlans);
   }
 
   return (
@@ -62,8 +71,8 @@ function Rows({
             {year} 年共 {items.length} 条，已归档 {archived} 条
           </h2>
           <p className="text-muted-foreground mt-1 text-xs">
-            按{view.date}统计。{section === "inspections" && "计划日期仅供核对。"}
-            点击月份查看明细，状态和编号筛选仅影响下方列表。
+            按{view.date}统计。{section === "inspections" && "跨日巡检只计一单。"}
+            点击月份查看明细，筛选仅影响下方列表。
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => setBucket(0)} disabled={!bucket}>
@@ -96,13 +105,56 @@ function Rows({
           })}
         </fieldset>
       </div>
+      {section === "inspections" && (
+        <fieldset aria-label="在当前派单年度内筛选巡检计划" className="min-w-0 space-y-2 px-4 pt-3 text-xs @xl:px-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={plan.year} onValueChange={(year) => setPlan({ ...plan, year })}>
+              <SelectTrigger size="sm" aria-label="按计划开始年度筛选">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem value="all">全部计划年度</SelectItem>
+                {planYears.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    计划年度 {value} 年
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {(["from", "to"] as const).map((key) => (
+              <label key={key} htmlFor={`records-plan-${key}`} className="flex items-center gap-2">
+                {key === "from" ? "计划查询起始日" : "计划查询结束日"}
+                <Input
+                  id={`records-plan-${key}`}
+                  type="date"
+                  max="9999-12-31"
+                  className="h-8 w-auto text-xs tabular-nums"
+                  value={plan[key]}
+                  aria-invalid={Boolean(planError)}
+                  onChange={(event) => setPlan({ ...plan, [key]: event.target.value })}
+                />
+              </label>
+            ))}
+          </div>
+          <p className="text-muted-foreground">
+            仅查 {year} 年派单。计划年度按开始日归属，日期范围按交集筛选，含首尾两日。
+            {planFiltered && "未记录计划日期或日期异常的任务不参与本次筛选。"}
+          </p>
+        </fieldset>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 @xl:px-5">
-        <h3 className="text-sm font-medium tabular-nums" aria-live="polite">
-          {bucket ? `${bucket} 月` : "全年"}明细 · {selected.length} 条
-          <span className="text-muted-foreground ml-2 text-xs font-normal">
-            已归档 {selected.filter((item) => item.status === "archived").length} 条
-          </span>
-        </h3>
+        {planError ? (
+          <p role="alert" className="text-destructive text-sm">
+            {planError}
+          </p>
+        ) : (
+          <h3 className="text-sm font-medium tabular-nums" aria-live="polite">
+            {bucket ? `${bucket} 月` : "全年"}明细 · {selected.length} 条
+            <span className="text-muted-foreground ml-2 text-xs font-normal">
+              已归档 {selected.filter((item) => item.status === "archived").length} 条
+            </span>
+          </h3>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-0 flex-[1_1_13rem]">
             <Search className="text-muted-foreground pointer-events-none absolute top-1.5 left-2 size-4" />
@@ -172,7 +224,7 @@ function Rows({
                     {item.inspectionPlan && (
                       <div className="text-muted-foreground mt-1 text-xs leading-relaxed">
                         <p>
-                          计划日期 {item.inspectionPlan.plannedDate} · 周期 {item.inspectionPlan.cycle}
+                          计划日期 {item.inspectionPlan.period.label} · 周期 {item.inspectionPlan.cycle}
                         </p>
                         <p>工作计划 {item.inspectionPlan.workPlan}</p>
                       </div>
@@ -193,14 +245,16 @@ function Rows({
           </table>
         </div>
       ) : (
-        <Empty>
-          {items.length ? "没有符合月份、状态和编号的记录" : `本站 ${year} 年暂无相关记录`}
-          {filtered && (
-            <Button variant="outline" size="sm" onClick={reset}>
-              清除筛选
-            </Button>
-          )}
-        </Empty>
+        !planError && (
+          <Empty>
+            {items.length ? "没有符合当前筛选条件的记录" : `本站 ${year} 年暂无相关记录`}
+            {filtered && (
+              <Button variant="outline" size="sm" onClick={reset}>
+                清除筛选
+              </Button>
+            )}
+          </Empty>
+        )
       )}
     </section>
   );
@@ -257,7 +311,10 @@ export default function Page() {
               >
                 上一年
               </Button>
-              <span className="font-medium tabular-nums">{year} 年</span>
+              <span className="font-medium tabular-nums">
+                {section === "inspections" && "派单年度 "}
+                {year} 年
+              </span>
               <Button
                 size="sm"
                 variant="outline"
