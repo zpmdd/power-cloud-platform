@@ -53,6 +53,8 @@ python3 services/api/server.py --port 8101 --accounts "$ACCOUNT_DB" --db local/i
 
 ## 按版本派发巡检
 
+巡检任务从派单开始，每次实际流转增加一个版本。服务核对记录条数、动作顺序、岗位、时间和当前状态。若历史缺失或与版本不符，`GET /tasks` 仅对该单返回 `historyIncomplete: true` 及空的 `history`，不改库中原值。该单只供核对，提交、退回或归档返回 409。批审包含此类记录时整批回滚。旧文字工单不需要补齐新版的方案、照片或计划起止字段。
+
 从 `GET /api/stations/S1/standards/plans/S1-P1` 读取当前方案和项目。向站点的 `POST /tasks` 发送 `planId`、本次预览的整数 `planVersion`，还可指定 `plannedDate`，缺省取东八区当天。派单和读取版本在一个写事务中执行。若方案已停用或版本变更，返回 409。原有只传 `planId` 的客户端继续使用文字填报，同样禁止用停用方案新派单。
 
 按版本生成的任务在 `inspectionItems` 保留项目编号、标准编号和版本、项目名称、对象、标准、方法、填报类型与选项。以后修订、停用方案均不改写这份快照。审核与填报针对原任务版本。每次提交除原有 `action`、`version`、`note` 外，需带 `answers` 数组，每项形如 `{"itemId":"项目编号","value":"选项或填写值"}`，所有项目各出现一次。多选值为不重复的选项数组，数字传十进制字符串，整数最多 12 位、小数最多 6 位，文本最多 300 字。退回或归档仅写审核意见。任务的 `answers` 与历次提交的 `history[].answers` 分别记录最新结果和当次结果。巡检任务与缺陷工单的单笔动作请求（`POST .../tasks/{id}/actions` 及 `POST .../defects/{id}/actions`）最大 4 MiB，其余接口最大 64 KiB。

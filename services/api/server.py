@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from domain import (Problem, SCOPES, STATIONS, change_task, check, devices,
-                    initialize, monthly, plans, revise)
+                    initialize, monthly, plans, revise, task_summary)
 from identity import Identity
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -89,7 +89,7 @@ def route(db, method, url, role, body, allowed_stations=None):
         if resource == "plans" and not tail:
             return plans(sid, db)
         if resource == "tasks" and not tail:
-            return [json.loads(r[0]) for r in db.execute(
+            return [task_summary(json.loads(r[0])) for r in db.execute(
                 "SELECT data FROM tasks WHERE station=? ORDER BY rowid DESC", (sid,))]
     if method == "PUT" and resource == "energy" and len(tail) == 1:
         return revise(db, sid, tail[0], role, body)

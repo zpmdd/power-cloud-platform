@@ -164,6 +164,44 @@ def _answers(items, submitted):
     return results
 
 
+def valid_task_history(task):
+    """从派单顺序核对实际状态。旧版没有方案快照和照片也可继续流转。"""
+    history, version = task.get("history"), task.get("version")
+    if type(version) is not int or not isinstance(history, list) or not history or len(history) != version:
+        return False
+    state = None
+    for event in history:
+        if not isinstance(event, dict) or not isinstance(event.get("note"), str):
+            return False
+        at = event.get("at")
+        if not isinstance(at, str) or len(at) < 16:
+            return False
+        try:
+            datetime.fromisoformat(at.removesuffix("Z"))
+        except ValueError:
+            return False
+        action = event.get("action")
+        if state is None:
+            if action != "assign" or event.get("role") != "operator":
+                return False
+            state = "assigned"
+        else:
+            if not isinstance(action, str) or action not in TRANSITIONS:
+                return False
+            role, allowed, target = TRANSITIONS[action]
+            if event.get("role") != role or state not in allowed:
+                return False
+            state = target
+    return state == task.get("status")
+
+
+def task_summary(task):
+    if valid_task_history(task):
+        return task
+    # 不向客户端提供可被误读为完整流程的局部事件，也不改动数据库中的原始值。
+    return {**task, "history": [], "historyIncomplete": True}
+
+
 def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None):
     details = {}
     if tid is None:
@@ -182,7 +220,8 @@ def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None):
         row = db.execute("SELECT data FROM tasks WHERE station=? AND id=?", (sid, tid)).fetchone()
         check(row, 404, "任务不存在")
         task = json.loads(row[0])
-        verify_version(body, task["version"])
+        verify_version(body, task.get("version"))
+        check(valid_task_history(task), 409, "巡检流转资料不完整或与当前版本不符，仅可查看，请核实")
         check(task["status"] in allowed, 409, "当前状态不允许此操作")
         remark = note(body, required=action != "archive")
         if action == "submit" and task.get("inspectionItems"):
