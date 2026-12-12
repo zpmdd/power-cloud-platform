@@ -253,6 +253,80 @@ class TrainingProjectHTTPTests(unittest.TestCase):
     def test_training_period_with_local_accounts(self):
         self.check_period(local=True)
 
+    def check_title(self, local):
+        call = self.connect(local)
+        base = "stations/S1/training/records"
+        fields = dict(date="2024-02-29", project="虚构项目部", title="虚构专题 & 回顾",
+                      owner="虚构讲师", content="虚构课堂", attendees=3)
+        title, project = fields["title"], fields["project"]
+        other = title + "续篇"
+        first = call(base, "operator", method="POST", body=fields)
+        march = dict(fields, date="2024-03-01", attendees=0)
+        planned = call(base, "operator", method="POST", body=march)
+        call(base, "operator", method="POST", body=dict(march, title=other, attendees=5))
+        call(base, "operator", method="POST", body=dict(march, project=project + "二组", title="虚构组会"))
+        period = dict(dateFrom=fields["date"], dateTo=march["date"], projectExact=project)
+        query = dict(period, titleExact=title, title="专题", content="课堂", keyword="讲师")
+        path = base + "?" + urlencode(query)
+        report = call(path)
+        self.assertEqual(report["titles"], [title, other])
+        self.assertEqual((report["records"], report["attendees"]), ([planned, first], 3))
+        self.assertEqual(call(path, "operator"), report)
+        self.assertEqual(call(base + "?" + urlencode(dict(period, title=title)))["attendees"], 8)
+        day = dict(period, dateTo=fields["date"])
+        self.assertEqual(call(base + "?" + urlencode(day))["titles"], [title])
+        self.assertEqual(call(base + "?month=2024-04")["titles"], [])
+        self.assertEqual(call(path.replace("/S1/", "/S2/"), "manager")["titles"], [])
+        # 两站同日均有样例培训，额外写入的全称只在本站候选中出现。
+        date = "2026-11-06"
+        unique = call(base, "operator", method="POST", body=dict(fields, date=date))
+        single = base + "?" + urlencode(dict(dateFrom=date, dateTo=date, titleExact=title))
+        station = call(single)
+        second = call(single.replace("/S1/", "/S2/"), "manager")
+        self.assertEqual(station["records"], [unique])
+        self.assertTrue(second["titles"])
+        self.assertNotIn(title, second["titles"])
+        self.assertEqual(second["records"], [])
+        self.assertEqual(call(single), station)
+        download = base + "/export?" + urlencode(dict(query, snapshot=report["snapshot"]))
+        contents = call(download)
+        rows = list(csv.DictReader(io.StringIO(contents)))
+        self.assertEqual([r["记录编号"] for r in rows], [planned["id"], first["id"]])
+        self.assertEqual([r["状态"] for r in rows], ["待签到", "待评估"])
+        self.assertEqual(sum(int(r["签到人数"]) for r in rows), report["attendees"])
+        for row, record in zip(rows, report["records"]):
+            detail = call(base + "/" + record["id"])
+            self.assertEqual({k: detail[k] for k in record}, record)
+            self.assertEqual([row[k] for k in ("培训日期", "培训项目", "项目部", "培训内容", "版本")],
+                             [record["date"], title, project, record["content"], str(record["version"])])
+        self.assertEqual(call(download, "operator"), contents)
+        foreign = download.replace("/S1/", "/S2/")
+        call(foreign, "operator", 403)
+        call(foreign, "reviewer", 403)
+        call(foreign, "manager", 409)
+        if local:
+            self.request(download, status=401)
+            call(download, "manager", 403)
+        else:
+            self.assertEqual(call(download, "manager"), contents)
+        change = dict(fields, version=1, title=other)
+        url = base + "/" + first["id"]
+        call(url, status=403, method="PUT", body=change)
+        call(url, "operator", method="PUT", body=change)
+        call(url, "operator", 409, method="PUT", body=change)
+        call(download, status=409)
+        revised = call(path)
+        self.assertEqual((revised["records"], revised["attendees"]), ([planned], 0))
+        self.assertEqual(call(base + "?" + urlencode(day))["titles"], [other])
+        fresh = call(base + "/export?" + urlencode(dict(query, snapshot=revised["snapshot"])))
+        self.assertEqual(list(csv.DictReader(io.StringIO(fresh))), rows[:1])
+
+    def test_training_title_and_export_with_demo_roles(self):
+        self.check_title(local=False)
+
+    def test_training_title_and_export_with_local_accounts(self):
+        self.check_title(local=True)
+
 
 if __name__ == "__main__":
     unittest.main()

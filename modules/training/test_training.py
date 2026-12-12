@@ -117,6 +117,54 @@ class TrainingTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.rejects(400, "records", **bad)
 
+    def test_title_candidates_follow_period_and_project_only(self):
+        title = "虚构A组_% & 交流"
+        base = dict(RECORD, date="2024-02-29", project="虚构甲部", title=title, attendees=3)
+        first = self.call("records", "POST", base)
+        self.call("records", "POST", dict(base, title=title.lower(), attendees=4))
+        self.call("records", "POST", dict(base, title=title + "续篇", attendees=5))
+        self.call("records", "POST", dict(base, title="虚构外组", project="虚构甲部二组"))
+        self.call("records", "POST", dict(base, date="2024-03-01", title="虚构下期"))
+        scope = dict(month="2024-02", projectExact=base["project"])
+        titles = sorted([title, title.lower(), title + "续篇"])
+        result = self.call(**scope, titleExact=" " + title + " ")
+        self.assertEqual((result["titles"], result["records"], result["attendees"]), (titles, [first], 3))
+        self.assertEqual(result["projects"], ["虚构甲部", "虚构甲部二组"])
+        self.assertEqual(self.call("records", **scope, titleExact=title), result)
+        self.assertEqual(self.call(**scope, title=title)["attendees"], 12)
+        self.assertEqual(self.call(month="2024-02", project="虚构甲部")["titles"], sorted(titles + ["虚构外组"]))
+        self.assertEqual(self.call(month="2024-03")["titles"], ["虚构下期"])
+        for filters in (dict(titleExact="虚构甲部"), dict(titleExact=title, title="续篇"),
+                        dict(content="虚构空内容"), dict(keyword="虚构空关键词")):
+            empty = self.call(**scope, **filters)
+            self.assertEqual((empty["titles"], empty["records"], empty["attendees"]), (titles, [], 0))
+        self.assertEqual(self.call(month="2024-02", projectExact="虚构甲")["titles"], [])
+        self.assertEqual(self.call(**scope, role="manager", sid="S2")["titles"], [])
+        for value in (" ", "甲" * 101, [title, title]):
+            for path in ("records", "records/export"):
+                self.rejects(400, path, **scope, titleExact=value)
+
+    def test_training_export_checks_filters_versions_and_safe_text(self):
+        body = dict(RECORD, title="=虚构练习", project="+虚构小组", owner="@虚构讲师",
+                    content='-虚构第一行,\n"第二行"', attendees=5, assessment="＝虚构评价")
+        item = self.call("records", "POST", body)
+        query = dict(month="2026-11", titleExact=item["title"])
+        key = self.call(**query)["snapshot"]
+        name, mime, text = self.call("records/export", snapshot=key, **query)
+        self.assertEqual((name, mime, text[0]), ("S1-training-2026-11.csv", "text/csv", "\ufeff"))
+        header, row = list(csv.reader(io.StringIO(text[1:])))
+        self.assertEqual(len(header), len(row))
+        self.assertEqual(row[2:6], ["'" + body[k] for k in ("title", "content", "project", "owner")])
+        self.assertEqual(row[6:], ["5", "已评估", "'" + body["assessment"], item["id"], "1", item["updatedAt"]])
+        self.assertEqual(len(self.call("records/export", month="2024-03")[2].splitlines()), 1)
+        self.rejects(409, "records/export", snapshot=key, title="练习", **query)
+        self.rejects(409, "records/export", sid="S2", role="manager", snapshot=key, **query)
+        self.rejects(400, "records/export", snapshot=[key, key], **query)
+        self.call("records", "POST", RECORD)
+        self.assertEqual(self.call("records/export", snapshot=key, **query)[2], text)
+        self.call("records", "POST", body)
+        self.rejects(409, "records/export", snapshot=key, **query)
+
     def test_initialize_respects_caller_transaction(self):
         self.db.rollback()
         self.db.execute("BEGIN")

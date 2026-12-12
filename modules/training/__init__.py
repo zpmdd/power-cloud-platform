@@ -17,7 +17,7 @@ RECORD = ("date", "project", "title", "owner", "content", "attendees", "assessme
 CERTIFICATE = ("personId", "person", "department", "project", "category", "number", "reviewDate")
 FIELDS = {"records": RECORD, "certificates": CERTIFICATE}
 STATUS = {"valid": "有效", "due": "即将到期", "expired": "已过期"}
-RECORD_QUERY = {"month", "dateFrom", "dateTo", "project", "projectExact", "title", "content", "keyword"}
+RECORD_QUERY = {"month", "dateFrom", "dateTo", "project", "projectExact", "titleExact", "title", "content", "keyword"}
 CERT_QUERY = {"asOf", "person", "personId", "department", "project", "category", "status",
               "reviewFrom", "reviewTo", "urgent", "snapshot"}
 GROUPS = {"category": ("category",), "department": ("department",),
@@ -243,8 +243,9 @@ def _record_period(params):
     return start, f"{month}-{last}", dict(month=month)
 
 
-def _records(db, sid, query):
-    params = _params(query, RECORD_QUERY)
+def _records(db, sid, query, export=False):
+    params = _params(query, RECORD_QUERY | {"snapshot"} if export else RECORD_QUERY)
+    requested = params.pop("snapshot", None)
     start, end, period = _record_period(params)
     exact = params.get("projectExact")
     check(exact is None or "project" not in params, 400, "项目部全称和项目部关键词只能选择一种")
@@ -254,21 +255,30 @@ def _records(db, sid, query):
     fields = {k: params[k].casefold() for k in ("title", "content") if k in params}
     rows = db.execute("SELECT * FROM training_records WHERE stationId=? AND date BETWEEN ? AND ? "
                       "ORDER BY date DESC,id", (sid, start, end))
-    # 候选来自本站所选期间，切换筛选条件时仍可改选其他项目部。
-    projects, items = set(), []
+    projects, titles, items = set(), set(), []
     for row in rows:
         projects.add(row["project"])
         if exact is not None and row["project"] != exact:
             continue
         if project and project not in row["project"].casefold():
             continue
+        # 培训项目候选仅受本站、培训日期和项目部约束，选中后仍能改选同范围的其他项目。
+        titles.add(row["title"])
+        if "titleExact" in params and row["title"] != params["titleExact"]:
+            continue
         if any(value not in row[key].casefold() for key, value in fields.items()):
             continue
         if keyword and not any(keyword in row[key].casefold() for key in ("title", "owner", "content")):
             continue
         items.append(_describe("records", row, None))
-    return dict(stationId=sid, **period, projects=sorted(projects), records=items,
-                attendees=sum(item["attendees"] for item in items))
+    source = json.dumps([sid, {**params, **period}, [(r["id"], r["version"]) for r in items]], sort_keys=True)
+    snapshot = hashlib.sha256(source.encode()).hexdigest()
+    check(requested is None or requested == snapshot, 409, "培训记录或筛选条件已变更，请刷新后重试")
+    if export:
+        label = period["month"] or f"{period['dateFrom'] or 'start'}_{period['dateTo'] or 'end'}"
+        return _records_csv(sid, label, items)
+    return dict(stationId=sid, **period, projects=sorted(projects), titles=sorted(titles), snapshot=snapshot,
+                records=items, attendees=sum(item["attendees"] for item in items))
 
 
 def _totals(items):
@@ -329,6 +339,19 @@ def _safe(value):
     return value
 
 
+def _records_csv(sid, period, items):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    stages = {"planned": "待签到", "held": "待评估", "evaluated": "已评估"}
+    writer.writerow(["电站（虚构样例）", "培训日期", "培训项目", "培训内容", "项目部", "负责人",
+                     "签到人数", "状态", "效果评估", "记录编号", "版本", "更新时间"])
+    for item in items:
+        writer.writerow([sid, item["date"], *(_safe(item[k]) for k in ("title", "content", "project", "owner")),
+                         item["attendees"], stages[item["status"]], _safe(item["assessment"]),
+                         item["id"], item["version"], item["updatedAt"]])
+    return f"{sid}-training-{period}.csv", "text/csv", "\ufeff" + output.getvalue()
+
+
 def _summary_csv(sid, as_of, items, group):
     output = io.StringIO(newline="")
     writer = csv.writer(output)
@@ -362,8 +385,8 @@ def _csv(sid, as_of, items):
 
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
-    if method == "GET" and (not tail or tail == ["records"]):
-        return _records(db, sid, query)
+    if method == "GET" and (not tail or tail in (["records"], ["records", "export"])):
+        return _records(db, sid, query, len(tail) == 2)
     if method == "GET" and tail in (["certificates"], ["certificates", "export"]):
         return _certificates(db, sid, query, len(tail) == 2)
     if method == "GET" and tail == ["certificates", "voided"]:

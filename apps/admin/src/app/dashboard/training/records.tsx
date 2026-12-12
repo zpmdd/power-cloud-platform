@@ -6,13 +6,14 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TabsContent } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { monthLabel, timestamp } from "@/lib/power";
 
-import { MonthSelect } from "../_components/controls";
+import { FileButton, MonthSelect } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { type Attachment, Materials } from "./materials";
@@ -20,6 +21,7 @@ import { Editor, type Entry, Field, Heading } from "./shared";
 
 const stages = { planned: "待签到", held: "待评估", evaluated: "已评估" };
 type Lesson = Entry & {
+  stationId: string;
   date: string;
   title: string;
   owner: string;
@@ -30,33 +32,44 @@ type Lesson = Entry & {
   status: keyof typeof stages;
 };
 type LessonDetail = Lesson & { attachments: [Attachment, Attachment] };
-type TrainingReport = { records: Lesson[]; attendees: number; projects?: string[] };
+type TrainingReport = {
+  stationId: string;
+  records: Lesson[];
+  attendees: number;
+  projects?: string[];
+  titles?: string[];
+  snapshot?: string;
+};
 const projectModes = { projectExact: "项目部全称", project: "项目部关键词" };
 type ProjectMode = keyof typeof projectModes;
-const emptyFilters = { project: "", keyword: "", dateFrom: "", dateTo: "", title: "", content: "" };
+const emptyFilters = { project: "", keyword: "", dateFrom: "", dateTo: "", titleExact: "", title: "", content: "" };
 type Filters = typeof emptyFilters;
 const searchLabels = { title: "培训项目名称", content: "培训内容" };
 
-function useTrainingReport(mode: ProjectMode, filters: Filters, invalidRange: boolean) {
-  const { station, role, month } = useStation();
-  const path = stationPath(station.id, "training/records");
+function trainingQuery(month: string, mode: ProjectMode, filters: Filters) {
   const project = filters.project.trim();
   const range = Boolean(filters.dateFrom || filters.dateTo);
   const query = new URLSearchParams(range ? {} : { month });
-  for (const key of ["dateFrom", "dateTo", "title", "content", "keyword"] as const) {
+  for (const key of ["dateFrom", "dateTo", "titleExact", "title", "content", "keyword"] as const) {
     const value = filters[key].trim();
     if (value) query.set(key, value);
   }
   if (project) query.set(mode, project);
+  return query;
+}
+
+function useTrainingReport(path: string, query: URLSearchParams, invalidRange: boolean) {
+  const { role } = useStation();
   const report = useResource<TrainingReport>(role, invalidRange ? null : `${path}?${query}`);
 
   // 只为旧版按月全称查询使用候选列表。日期范围和分列条件不能在降级时丢失。
   const unsupported = report.error === "不支持该筛选条件";
-  const advanced = range || query.has("title") || query.has("content");
-  const legacy = unsupported && !advanced && query.has("projectExact");
+  const advanced = !query.has("month") || query.has("titleExact") || query.has("title") || query.has("content");
+  const project = query.get("projectExact");
+  const legacy = unsupported && !advanced && project !== null;
   const fallbackQuery = new URLSearchParams(query);
   fallbackQuery.delete("projectExact");
-  fallbackQuery.set("project", project);
+  if (project) fallbackQuery.set("project", project);
   const fallback = useResource<TrainingReport>(role, legacy ? `${path}?${fallbackQuery}` : null);
   if (unsupported && advanced) {
     return { ...report, error: "当前服务不支持日期范围或分列查询，请重置筛选后按月和综合关键词查找。" };
@@ -66,34 +79,56 @@ function useTrainingReport(mode: ProjectMode, filters: Filters, invalidRange: bo
   const records = fallback.data.records.filter((item) => item.project === project);
   return {
     ...fallback,
-    data: { ...fallback.data, records, attendees: records.reduce((n, row) => n + row.attendees, 0) },
+    data: {
+      ...fallback.data,
+      records,
+      snapshot: undefined,
+      attendees: records.reduce((n, row) => n + row.attendees, 0),
+    },
   };
 }
 
 export function Records() {
-  const { role, month } = useStation();
+  const { role, month, station } = useStation();
   const editable = role === "operator";
   const [mode, setMode] = useState<ProjectMode>("projectExact");
   const [filters, setFilters] = useState(emptyFilters);
   const [editor, setEditor] = useState<{ entry?: Lesson }>();
-  const [detailId, setDetailId] = useState("");
-  const { project, keyword, dateFrom, dateTo } = filters;
+  const [detail, setDetail] = useState<Lesson>();
+  const { project, keyword, dateFrom, dateTo, titleExact } = filters;
   const range = Boolean(dateFrom || dateTo);
   const invalidRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
-  const report = useTrainingReport(mode, filters, invalidRange);
-  const data = report.data;
+  const path = stationPath(station.id, "training/records");
+  const query = trainingQuery(month, mode, filters);
+  const report = useTrainingReport(path, query, invalidRange);
+  const mismatch =
+    report.data &&
+    (report.data.stationId !== station.id ||
+      report.data.records.some((row) => row.stationId !== station.id || (titleExact && row.title !== titleExact)));
+  const data = mismatch ? undefined : report.data;
+  const titles = data?.titles;
+  const missingTitle = Boolean(data && titleExact && !titles?.includes(titleExact));
+  let titleLabel = titleExact || "全部培训项目";
+  if (missingTitle) titleLabel = "所选项目已失效";
+  else if (invalidRange || report.error || mismatch) titleLabel = "暂不可选";
+  else if (!data) titleLabel = titleExact || "读取中…";
+  else if (!titles) titleLabel = "当前服务不支持";
+  else if (!titles.length) titleLabel = "暂无可选项目";
+  const exportQuery = new URLSearchParams(query);
+  if (data?.snapshot) exportQuery.set("snapshot", data.snapshot);
   const exact = mode === "projectExact";
   const projects = data?.projects ?? [...new Set(data?.records.map((row) => row.project))];
   const filtered = Object.values(filters).some((value) => value.trim());
   function change(key: keyof Filters, value: string) {
-    setFilters((current) => ({ ...current, [key]: value }));
+    const scopeChanged = key === "project" || key === "dateFrom" || key === "dateTo";
+    setFilters((current) => ({ ...current, titleExact: scopeChanged ? "" : current.titleExact, [key]: value }));
   }
   function reset() {
     setMode("projectExact");
     setFilters(emptyFilters);
   }
   function refresh() {
-    setDetailId("");
+    setDetail(undefined);
     setEditor(undefined);
     report.reload();
   }
@@ -109,12 +144,21 @@ export function Records() {
     <>
       <Heading reload={refresh}>
         {range ? (
-          <Button variant="outline" onClick={() => setFilters({ ...filters, dateFrom: "", dateTo: "" })}>
+          <Button
+            variant="outline"
+            onClick={() => setFilters({ ...filters, dateFrom: "", dateTo: "", titleExact: "" })}
+          >
             返回{monthLabel(month)}
           </Button>
         ) : (
           <MonthSelect />
         )}
+        <FileButton
+          key={exportQuery.toString()}
+          path={`${path}/export?${exportQuery}`}
+          filename={`${station.id}-training-${range ? `${dateFrom || "start"}_${dateTo || "end"}` : month}.csv`}
+          disabled={!data?.snapshot || !data.records.length || missingTitle}
+        />
         {editable && (
           <Button disabled={invalidRange} onClick={() => setEditor({})}>
             <Plus />
@@ -133,7 +177,7 @@ export function Records() {
               </span>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-3 @2xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 @4xl:grid-cols-5">
             <div className="grid min-w-0 gap-2">
               <Label htmlFor="training-date-from">培训日期起</Label>
               <Input
@@ -158,9 +202,38 @@ export function Records() {
                 onChange={(event) => change("dateTo", event.target.value)}
               />
             </div>
+            <div className="grid min-w-0 gap-2">
+              <Label htmlFor="training-filter-title-exact">培训项目全称</Label>
+              <Select
+                value={`v${titleExact}`}
+                onValueChange={(value) => change("titleExact", value.slice(1))}
+                disabled={!data || (!titles?.length && !titleExact)}
+              >
+                <SelectTrigger
+                  id="training-filter-title-exact"
+                  className="w-full min-w-0 *:data-[slot=select-value]:min-w-0"
+                  title={titleLabel}
+                >
+                  <SelectValue>
+                    <span className="truncate">{titleLabel}</span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
+                  <SelectItem value="v">全部培训项目</SelectItem>
+                  {titles?.map((name) => (
+                    <SelectItem key={name} value={`v${name}`} className="wrap-anywhere">
+                      {name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             {(Object.keys(searchLabels) as (keyof typeof searchLabels)[]).map((key) => (
-              <div key={key} className="grid min-w-0 gap-2">
-                <Label htmlFor={`training-filter-${key}`}>{searchLabels[key]}</Label>
+              <div
+                key={key}
+                className={key === "content" ? "col-span-2 grid min-w-0 gap-2 @4xl:col-span-1" : "grid min-w-0 gap-2"}
+              >
+                <Label htmlFor={`training-filter-${key}`}>{searchLabels[key]}关键词</Label>
                 <Input
                   id={`training-filter-${key}`}
                   type="search"
@@ -182,7 +255,10 @@ export function Records() {
                   variant={mode === key ? "outline" : "ghost"}
                   size="sm"
                   aria-pressed={mode === key}
-                  onClick={() => setMode(key)}
+                  onClick={() => {
+                    if (mode !== key && project.trim()) change("titleExact", "");
+                    setMode(key);
+                  }}
                 >
                   {projectModes[key]}
                 </Button>
@@ -220,15 +296,30 @@ export function Records() {
           <p id="training-project-help" className="text-muted-foreground text-xs leading-relaxed">
             日期都留空时按月查询。填写任一日期即可跨月查询，含起止日。
             {exact ? "项目部全称精确匹配。" : "项目部名称包含该关键词的记录都会计入合计。"}
-            多个条件须同时满足。
+            培训项目按所选日期和项目部提供全称，多个条件须同时满足。
           </p>
+          {data && !titles && (
+            <p role="status" className="text-muted-foreground text-xs">
+              当前服务未提供培训项目候选，可按月和综合关键词查找。{!data.snapshot && "暂不支持导出培训记录。"}
+            </p>
+          )}
+          {missingTitle && (
+            <p role="alert" className="text-destructive text-sm">
+              所选培训项目已不在当前范围，请重选培训项目或重置筛选。
+            </p>
+          )}
         </div>
         {invalidRange && (
           <p role="alert" className="text-destructive px-4 pb-4 text-sm">
             培训起始日期不能晚于结束日期，请调整日期范围。
           </p>
         )}
-        {!invalidRange && !data && <Pending {...report} />}
+        {!invalidRange && !data && (
+          <Pending
+            error={mismatch ? "培训数据与当前站点或项目不符，请重新读取。" : report.error}
+            reload={report.reload}
+          />
+        )}
         {data && !data.records.length && <Empty>{filtered ? "未找到匹配的培训记录" : "该站本月暂无培训记录"}</Empty>}
         {data && data.records.length > 0 && (
           <div className="overflow-x-auto">
@@ -271,7 +362,7 @@ export function Records() {
                         variant="ghost"
                         size="sm"
                         className="text-(--series-primary)"
-                        onClick={() => setDetailId(item.id)}
+                        onClick={() => setDetail(item)}
                       >
                         <FileImage />
                         图文详情
@@ -289,7 +380,7 @@ export function Records() {
           </div>
         )}
       </TabsContent>
-      {detailId && <RecordDetail id={detailId} close={() => setDetailId("")} />}
+      {detail && <RecordDetail record={detail} close={() => setDetail(undefined)} refresh={refresh} />}
       {editable && editor && (
         <Editor
           kind="records"
@@ -351,10 +442,13 @@ export function Records() {
   );
 }
 
-function RecordDetail({ id, close }: { id: string; close: () => void }) {
+function RecordDetail({ record, close, refresh }: { record: Lesson; close: () => void; refresh: () => void }) {
   const { station, role } = useStation();
-  const report = useResource<LessonDetail>(role, stationPath(station.id, `training/records/${id}`));
-  const item = report.data;
+  const report = useResource<LessonDetail>(role, stationPath(station.id, `training/records/${record.id}`));
+  const current = report.data;
+  const changed =
+    current && (current.stationId !== station.id || current.id !== record.id || current.version !== record.version);
+  const item = changed ? undefined : current;
   return (
     <Dialog
       open
@@ -367,7 +461,8 @@ function RecordDetail({ id, close }: { id: string; close: () => void }) {
           <DialogTitle className="pr-6 leading-snug wrap-anywhere">{item?.title ?? "培训详情"}</DialogTitle>
           <DialogDescription>{station.name} · 培训图文详情</DialogDescription>
         </DialogHeader>
-        {!item && <Pending {...report} />}
+        {changed && <Pending error="培训详情与所选记录版本不符，请刷新列表后重新查看。" reload={refresh} />}
+        {!current && <Pending {...report} />}
         {item && (
           <div className="min-w-0 space-y-4 wrap-anywhere">
             <div className="text-muted-foreground text-xs">
