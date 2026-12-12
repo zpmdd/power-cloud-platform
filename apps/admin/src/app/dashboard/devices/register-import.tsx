@@ -17,7 +17,8 @@ import { Label } from "@/components/ui/label";
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError, download, jsonRequest, stationPath } from "@/lib/api";
 
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { type Batch, RegisterBatches } from "./register-batches";
 
@@ -142,7 +143,7 @@ type ImportProps = {
   disabled: boolean;
   close: (refresh: boolean) => void;
   reset: () => void;
-  showBatches: (id?: string) => void;
+  showBatches: (id: string) => void;
 };
 
 function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
@@ -150,9 +151,19 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
   const { busy, failure, execute } = useOperation();
   const [file, setFile] = useState<File | undefined>(undefined);
   const [checked, setChecked] = useState<{ csv: string; report: Preview } | undefined>(undefined);
+  const [reviewing, setReviewing] = useState(false);
   const path = stationPath(station.id, "assets/register/import");
   const report = checked?.report;
-  const dismiss = () => close(Boolean(report && failure));
+  const needsReview = Boolean(report && failure);
+  const dirty = Boolean(file || checked);
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    dirty,
+    needsReview
+      ? "请先核对导入记录。继续将清除本次预检和待核对提示，不会撤销已写入的资料。"
+      : "继续将清除本次文件选择和预检结果，原 CSV 文件不受影响。",
+  );
+  const notice = needsReview ? "请先核对导入记录，避免重复导入。" : "请先完成台账导入或取消本次选择。";
+  useScopeChangeNotice(dirty || busy ? notice : undefined, { navigation: true });
   const canConfirm =
     role === "operator" &&
     !busy &&
@@ -162,6 +173,14 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
     !report.invalid &&
     report.changed > 0 &&
     report.valid === report.total;
+
+  function dismiss() {
+    if (!busy) confirmDiscard(() => close(needsReview));
+  }
+
+  function reselect() {
+    if (!busy) confirmDiscard(reset);
+  }
 
   function preview() {
     if (role !== "operator" || !file || busy || checked) return;
@@ -189,11 +208,24 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
           method: "POST",
           body: { preview: false, csv: checked.csv, previewId: report.previewId },
         });
+        const expected = new Map(report.rows.filter((row) => row.changed).map((row) => [row.line, row]));
         if (
           result.stationId !== station.id ||
           !result.id ||
           result.imported !== report.changed ||
-          result.total !== report.total
+          result.total !== report.total ||
+          !Array.isArray(result.rows) ||
+          result.rows.length !== report.changed ||
+          new Set(result.rows.map((row) => row.line)).size !== report.changed ||
+          result.rows.some((row) => {
+            const original = expected.get(row.line);
+            return (
+              row.stationId !== station.id ||
+              !original ||
+              row.id !== original.id ||
+              row.assetCode !== original.assetCode
+            );
+          })
         ) {
           throw new ApiError("导入结果无法核对，请查询导入记录。", 409);
         }
@@ -210,7 +242,7 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) dismiss();
+        if (!open) dismiss();
       }}
     >
       <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-2xl" showCloseButton={!busy}>
@@ -220,10 +252,10 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
             {station.name} · {report ? file?.name : "预检不会写入台账。确认后只更新有变更的行。"}
           </DialogDescription>
         </DialogHeader>
-        <Failure failure={failure} onRefresh={report ? undefined : reset} />
-        {report && failure && <p>请先核对导入记录，避免重复提交。如仍需修改，请下载最新样表并重新预检。</p>}
+        <Failure failure={failure} onRefresh={report ? undefined : reselect} />
+        {needsReview && <p>请先核对导入记录，避免重复提交。如仍需修改，请下载最新样表并重新预检。</p>}
         {report ? (
-          <PreviewTable report={report} previous={Boolean(failure)} />
+          <PreviewTable report={report} previous={needsReview} />
         ) : (
           <div className="space-y-3">
             <div className="bg-muted/50 flex flex-wrap items-center gap-3 rounded-lg p-3">
@@ -242,7 +274,7 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
               id="register-csv"
               type="file"
               accept=".csv,text/csv"
-              disabled={busy}
+              disabled={busy || Boolean(file)}
               onChange={(event) => setFile(event.target.files?.[0])}
             />
           </div>
@@ -251,12 +283,12 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
           <Button variant="outline" disabled={busy} onClick={dismiss}>
             取消
           </Button>
-          {report && (
-            <Button variant="outline" disabled={busy} onClick={reset}>
+          {file && (
+            <Button variant="outline" disabled={busy} onClick={reselect}>
               重选文件
             </Button>
           )}
-          {report && failure && <Button onClick={() => showBatches()}>核对导入记录</Button>}
+          {needsReview && <Button onClick={() => setReviewing(true)}>核对导入记录</Button>}
           {report && !failure && (
             <Button disabled={!canConfirm} onClick={confirmImport}>
               {busy ? "正在导入…" : "确认整批导入"}
@@ -269,6 +301,8 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
           )}
         </DialogFooter>
       </DialogContent>
+      {reviewing && <RegisterBatches close={() => setReviewing(false)} />}
+      {discardDialog}
     </Dialog>
   );
 }

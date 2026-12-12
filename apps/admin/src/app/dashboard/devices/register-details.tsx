@@ -19,7 +19,8 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { type Role, roles, timestamp } from "@/lib/power";
 
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 
 export type RegisterRow = {
@@ -81,7 +82,17 @@ function RevisionHistory({ id }: { id: string }) {
   );
 }
 
-function EditForm({ row, close, reload }: { row: RegisterRow; close: () => void; reload: () => void }) {
+function EditForm({
+  row,
+  close,
+  reload,
+  review,
+}: {
+  row: RegisterRow;
+  close: () => void;
+  reload: () => void;
+  review: () => void;
+}) {
   const { station, role } = useStation();
   const { busy, failure, execute } = useOperation();
   const [assetCode, setCode] = useState(row.assetCode);
@@ -98,32 +109,52 @@ function EditForm({ row, close, reload }: { row: RegisterRow; close: () => void;
     note: note.trim(),
   };
   const changed = (Object.keys(body) as (keyof typeof body)[]).some((key) => body[key] !== row[key]);
+  const needsReview = Boolean(failure?.conflict);
+  const dirty = changed || needsReview;
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    dirty,
+    needsReview
+      ? "请先核对修订记录。继续将放弃本次输入并重新读取台账，不会撤销已写入的资料。"
+      : `将放弃设备 ${row.id} 尚未保存的台账修改。`,
+  );
+  useScopeChangeNotice(dirty || busy ? "请先完成台账修订或取消本次修改。" : undefined, { navigation: true });
   const canSave =
-    role === "operator" && row.stationId === station.id && changed && body.assetCode && !busy && !failure?.conflict;
+    role === "operator" && row.stationId === station.id && changed && body.assetCode && !busy && !needsReview;
   const refresh = () => {
     close();
     reload();
   };
-  const dismiss = failure?.conflict ? refresh : close;
+  function dismiss() {
+    if (!busy) confirmDiscard(needsReview ? refresh : close);
+  }
 
   async function save(signal: AbortSignal) {
-    const updated = await jsonRequest<RegisterRow>(
-      role,
-      stationPath(station.id, `assets/register/${encodeURIComponent(row.id)}`),
-      signal,
-      { method: "PUT", body },
-    );
-    if (updated.stationId !== station.id || updated.id !== row.id || updated.version !== row.version + 1) {
-      throw new ApiError("修订结果无法核对，请重新加载台账。", 409);
+    try {
+      const updated = await jsonRequest<RegisterRow | null>(
+        role,
+        stationPath(station.id, `assets/register/${encodeURIComponent(row.id)}`),
+        signal,
+        { method: "PUT", body },
+      );
+      if (updated?.stationId === station.id && updated.id === row.id && updated.version === row.version + 1) {
+        return updated;
+      }
+    } catch (error) {
+      if (
+        signal.aborted ||
+        (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408)
+      )
+        throw error;
     }
-    return updated;
+    // 请求中断时无法判断服务是否已写入，与回执不匹配一样，核对后再重新加载。
+    throw new ApiError("无法确认修订结果，请先核对修订记录，避免重复保存。", 409);
   }
 
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) dismiss();
+        if (!open) dismiss();
       }}
     >
       <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
@@ -144,7 +175,7 @@ function EditForm({ row, close, reload }: { row: RegisterRow; close: () => void;
             });
           }}
         >
-          <fieldset disabled={busy || failure?.conflict} className="grid min-w-0 gap-4 sm:grid-cols-2">
+          <fieldset disabled={busy || needsReview} className="grid min-w-0 gap-4 sm:grid-cols-2">
             <div className="space-y-2 sm:col-span-2">
               <Label htmlFor="asset-code">内部资产编号（必填）</Label>
               <Input
@@ -198,8 +229,13 @@ function EditForm({ row, close, reload }: { row: RegisterRow; close: () => void;
             </div>
           </fieldset>
         </form>
-        <Failure failure={failure} onRefresh={refresh} />
+        <Failure failure={failure} onRefresh={dismiss} />
         <DialogFooter>
+          {needsReview && (
+            <Button type="button" variant="outline" onClick={review}>
+              核对修订记录
+            </Button>
+          )}
           <Button variant="outline" disabled={busy} onClick={dismiss}>
             取消
           </Button>
@@ -208,6 +244,7 @@ function EditForm({ row, close, reload }: { row: RegisterRow; close: () => void;
           </Button>
         </DialogFooter>
       </DialogContent>
+      {discardDialog}
     </Dialog>
   );
 }
@@ -257,7 +294,9 @@ export function RegisterDetails({
           修订记录
         </Button>
       </div>
-      {editing && <EditForm row={row} close={() => setEditing(false)} reload={reload} />}
+      {editing && (
+        <EditForm row={row} close={() => setEditing(false)} reload={reload} review={() => setHistory(true)} />
+      )}
       <Dialog open={history} onOpenChange={setHistory}>
         <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg">
           <DialogHeader>
