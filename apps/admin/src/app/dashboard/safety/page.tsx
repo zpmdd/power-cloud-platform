@@ -36,6 +36,8 @@ const scopeHints = {
   manager: "跨站查阅 · 只读",
 };
 
+const projectLabel = (name: string) => (name ? `「${name}」` : "全部项目部");
+
 export default function SafetyPage() {
   const { station, role, month, update } = useStation();
   const [tab, setTab] = useState(role === "reviewer" ? "hazards" : "inspections");
@@ -58,7 +60,7 @@ export default function SafetyPage() {
     ...new Set(
       [
         project,
-        ...(inspections.data ?? []).map((row) => row.project),
+        ...(inspections.data ?? []).filter((row) => row.stationId === station.id).map((row) => row.project),
         ...(hazards.data ?? []).filter((row) => row.stationId === station.id).map((row) => row.project),
       ].filter(Boolean),
     ),
@@ -95,14 +97,28 @@ export default function SafetyPage() {
           value={project ? `#${project}` : "*"}
           onValueChange={(value) => setProject(value === "*" ? "" : value.slice(1))}
         >
-          <SelectTrigger className="max-w-48" aria-label="按项目部筛选台账和统计">
-            <SelectValue />
+          <SelectTrigger
+            className="max-w-48 *:data-[slot=select-value]:min-w-0"
+            aria-label="按项目部筛选台账和统计"
+            title={projectLabel(project)}
+          >
+            <SelectValue>
+              <span className="truncate whitespace-pre">{projectLabel(project)}</span>
+            </SelectValue>
           </SelectTrigger>
-          <SelectContent position="popper">
-            <SelectItem value="*">全部项目部</SelectItem>
+          <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
+            <SelectItem value="*" title="全部项目部">
+              全部项目部
+            </SelectItem>
             {projects.map((name) => (
-              <SelectItem key={name} value={`#${name}`}>
-                <span className="block max-w-56 truncate">{name}</span>
+              <SelectItem
+                key={name}
+                value={`#${name}`}
+                textValue={name}
+                title={projectLabel(name)}
+                className="wrap-anywhere whitespace-pre-wrap"
+              >
+                {projectLabel(name)}
               </SelectItem>
             ))}
           </SelectContent>
