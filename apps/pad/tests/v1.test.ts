@@ -8,16 +8,11 @@ import { loadBoard, submitTask } from '../src/tasks'
 
 // 独立随机端口和一次性虚构数据，测试不连接开发库。
 const serve = `
-import sqlite3, sys
+import sys
+from pathlib import Path
 sys.path.insert(0, "../../services/api")
-from server import Handler, REGISTRY, ThreadingHTTPServer, initialize
-with sqlite3.connect(sys.argv[1]) as db:
-    initialize(db)
-    for module in REGISTRY.values():
-        module.initialize(db)
-db.close()
-with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as service:
-    service.db_path = sys.argv[1]
+from server import create_server
+with create_server(Path(sys.argv[1])) as service:
     print(service.server_port, flush=True)
     service.serve_forever()
 `

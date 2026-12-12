@@ -26,3 +26,21 @@
 | POST | /tasks/{id}/actions | action 为 submit、return 或 archive，提供 version 和 note，归档时 note 可省略 |
 
 运行 `python3 -m unittest discover -s services/api -v` 验证并发修订。
+
+## 可选本机账号模式
+
+[交互建号和会话说明](identity/README.md)提供虚构账号创建命令。请先在同一终端设置好 `ACCOUNT_DB` 并建号。启动只监听回环地址的第二个服务。
+
+```sh
+python3 services/api/server.py --port 8101 --accounts "$ACCOUNT_DB" --db local/identity-business.sqlite
+```
+
+账号库、账号业务库和演示业务库使用三个独立文件。账号模式只允许本机后台端口 3100 或 3101。辅助大屏和 PAD 使用原演示服务，无法访问账号模式的数据。未配置正式身份源或生产所需的组织授权同步。
+
+| 方法 | 地址 | 用途 |
+|---|---|---|
+| POST | `/api/login` | JSON 字段 username 和 password。成功返回当前用户、角色、站点、到期时间和本次会话令牌。 |
+| GET、PUT、POST | `/api/stations` 及其子资源 | 以 Authorization Bearer 会话指定的角色和账号站点交集为准。列表、详情、下载和操作在同一入口校验。 |
+| POST | `/api/logout` | 携带同一会话，提交空 JSON 对象，注销会话。 |
+
+账号模式不接受 X-Demo-Role，演示模式不接受 Authorization。未登录或会话失效返回 401，超出角色或站点授权返回 403。仅供使用虚构数据的本机联调。业务历史中的角色字段仍是角色级记录。

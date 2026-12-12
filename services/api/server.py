@@ -1,4 +1,4 @@
-"""仅供本机开发，角色由演示界面选择。"""
+"""电力云平台本机服务，可在独立业务库上启用本机账号。"""
 import argparse
 import json
 import sqlite3
@@ -10,17 +10,23 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from domain import (Problem, SCOPES, STATIONS, change_task, check, devices,
                     initialize, monthly, plans, revise)
+from identity import Identity
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from modules import REGISTRY
 
 ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
            for port in (3100, 5173, 5180)}
+ACCOUNT_ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
+                   for port in (3100, 3101)}
+ACCOUNT_DATA_ID = 0x50434131
 
 
-def route(db, method, url, role, body):
+def route(db, method, url, role, body, allowed_stations=None):
     scope = SCOPES.get(role)
     check(scope, 403, "角色无效")
+    if allowed_stations is not None:
+        scope = scope.intersection(allowed_stations)
     path = url.path.rstrip("/").split("/")
     if method == "GET" and path == ["", "api", "stations"]:
         return [s for s in STATIONS if s["id"] in scope]
@@ -67,6 +73,14 @@ def route(db, method, url, role, body):
 
 
 class Handler(BaseHTTPRequestHandler):
+    @property
+    def identity(self):
+        return getattr(self.server, "identity", None)
+
+    @property
+    def origins(self):
+        return ACCOUNT_ORIGINS if self.identity else ORIGINS
+
     def reply(self, status, data):
         if isinstance(data, tuple):
             name, mime, content = data
@@ -76,9 +90,10 @@ class Handler(BaseHTTPRequestHandler):
             payload = b"" if status == 204 else json.dumps(data).encode()
         self.send_response(status)
         origin = self.headers.get("Origin")
-        if origin in ORIGINS:
+        if origin in self.origins:
             self.send_header("Access-Control-Allow-Origin", origin)
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Demo-Role")
+            credential = "Authorization" if self.identity else "X-Demo-Role"
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, " + credential)
             self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
             self.send_header("Access-Control-Expose-Headers", "Content-Disposition")
         if name:
@@ -98,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch(self):
         try:
             origin = self.headers.get("Origin")
-            check(not origin or origin in ORIGINS, 403, "仅允许本机演示页面")
+            check(not origin or origin in self.origins, 403, "仅允许本机页面")
             if self.command == "OPTIONS":
                 return self.reply(204, None)
             body = {}
@@ -107,11 +122,25 @@ class Handler(BaseHTTPRequestHandler):
                 check(0 < size <= 65536)
                 body = json.loads(self.rfile.read(size))
                 check(isinstance(body, dict))
+            url = urlsplit(self.path)
+            stations = None
+            if self.identity:
+                check("X-Demo-Role" not in self.headers, 403, "账号模式不接受演示角色")
+                authorization = self.headers.get("Authorization")
+                if self.command == "POST" and url.path == "/api/login":
+                    return self.reply(200, self.identity.login(body))
+                if self.command == "POST" and url.path == "/api/logout":
+                    self.identity.logout(authorization)
+                    return self.reply(200, {"ok": True})
+                account = self.identity.current(authorization)
+                role, stations = account["role"], account["stations"]
+            else:
+                check("Authorization" not in self.headers, 403, "请连接账号服务")
+                role = self.headers.get("X-Demo-Role", "operator")
             with closing(sqlite3.connect(self.server.db_path)) as db, db:
                 db.row_factory = sqlite3.Row
                 db.execute("BEGIN" if self.command == "GET" else "BEGIN IMMEDIATE")
-                data = route(db, self.command, urlsplit(self.path),
-                             self.headers.get("X-Demo-Role", "operator"), body)
+                data = route(db, self.command, url, role, body, stations)
             self.reply(200, data)
         except Problem as exc:
             self.reply(exc.status, {"error": str(exc)})
@@ -123,17 +152,48 @@ class Handler(BaseHTTPRequestHandler):
     do_OPTIONS = do_GET = do_POST = do_PUT = dispatch
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, default=8100)
-    parser.add_argument("--db", type=Path, default=Path("local/demo.sqlite"))
-    args = parser.parse_args()
-    args.db.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(args.db)) as conn, conn:
+def create_server(db_path: Path, port=0, accounts_path=None):
+    """CLI 和各端集成测试共用初始化。账号、演示业务、账号业务各用独立库。"""
+    db_path = db_path.resolve()
+    identity = None
+    if accounts_path is not None:
+        accounts_path = accounts_path.resolve()
+        check(db_path != accounts_path and not (
+            db_path.exists() and accounts_path.exists() and db_path.samefile(accounts_path)
+        ), 400, "账号库须与业务库分开")
+        identity = Identity(accounts_path)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         conn.row_factory = sqlite3.Row
+        kind = conn.execute("PRAGMA application_id").fetchone()[0]
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        check("identity_accounts" not in tables, 400, "账号库不能作为业务库")
+        if identity:
+            check(kind == ACCOUNT_DATA_ID or (not tables and kind == 0),
+                  400, "账号模式请指定独立的空业务库或已有账号模式业务库")
+            conn.execute(f"PRAGMA application_id = {ACCOUNT_DATA_ID}")
+        else:
+            check(kind == 0, 400, "演示模式请使用独立演示业务库")
         initialize(conn)
         for module in REGISTRY.values():
             module.initialize(conn)
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
-        server.db_path = args.db
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.db_path = db_path
+    server.identity = identity
+    return server
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8100)
+    parser.add_argument("--db", type=Path, help="业务数据库")
+    parser.add_argument("--accounts", type=Path, help="启用本机账号模式，指定独立账号库")
+    args = parser.parse_args()
+    if args.accounts and not args.db:
+        parser.error("账号模式须用 --db 指定独立业务库")
+    try:
+        service = create_server(args.db or Path("local/demo.sqlite"), args.port, args.accounts)
+    except Problem as exc:
+        parser.error(str(exc))
+    with service as server:
         server.serve_forever()

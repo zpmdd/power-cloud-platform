@@ -1,29 +1,21 @@
 """Exercise the admin client against the local API with disposable, fictitious data."""
 import os
-import sqlite3
 import subprocess
 import sys
 import threading
-from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ADMIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ADMIN.parents[1] / "services" / "api"))
 
-from server import Handler, REGISTRY, ThreadingHTTPServer, initialize
+from server import create_server
 
 
 def run():
     with TemporaryDirectory(dir=ADMIN) as folder:
         database = Path(folder) / "demo.sqlite"
-        with closing(sqlite3.connect(database)) as db, db:
-            db.row_factory = sqlite3.Row
-            initialize(db)
-            for module in REGISTRY.values():
-                module.initialize(db)
-        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-            server.db_path = database
+        with create_server(database) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
