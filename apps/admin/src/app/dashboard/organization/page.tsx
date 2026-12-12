@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
@@ -11,6 +11,7 @@ import { PageHeading } from "../_components/controls";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { MenuDestination } from "../_components/workspace/menu-application";
 import { Departments, Roles } from "./catalog";
 import { validTree } from "./department-model";
 import { type DraftState, Grants } from "./grants";
@@ -128,6 +129,13 @@ export default function Page() {
   }
   return (
     <div className="space-y-5">
+      <Suspense fallback={null}>
+        <MenuDestination
+          section="organization"
+          current={tab}
+          onSelect={(entry) => !departmentEditor && !menuBusy && setTab(entry)}
+        />
+      </Suspense>
       <PageHeading
         title="组织与授权"
         reload={saving || departmentEditor || menuBusy ? undefined : refresh}

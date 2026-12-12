@@ -1,0 +1,164 @@
+import { ClipboardCheck, FolderTree, ListTree, ShieldCheck, UserCog } from "lucide-react";
+
+import type { Role } from "@/lib/power";
+
+import { isMenuLayout, isMenuNavigation, type MenuLayout, menuProjection } from "../../organization/menu-navigation";
+import type { Directory } from "../../organization/organization";
+import {
+  defaultGroups,
+  organizationTopics,
+  type Page,
+  type PageGroup,
+  pageFor,
+  pages,
+  pathOf,
+  type WorkspaceState,
+} from "./navigation";
+
+// 只使用已注册的工作台路由。服务的组件标识不是 URL，组编号也可能与其他页面同名。
+const destinations = new Map<string, { route: string; section?: string; icon?: Page["icon"]; short?: string }>([
+  ["organization/users", { route: "organization", section: "users", short: "用户" }],
+  ["organization/roles", { route: "organization", section: "roles", short: "角色", icon: UserCog }],
+  ["organization/menus", { route: "organization", section: "menus", short: "菜单", icon: ListTree }],
+  ["organization/departments", { route: "organization", section: "departments", short: "部门", icon: FolderTree }],
+  ["organization/grants", { route: "organization", section: "grants", short: "授权", icon: ShieldCheck }],
+  ["production/requests", { route: "production", section: "requests", short: "预审", icon: ClipboardCheck }],
+  ["production/tasks", { route: "production", section: "tasks" }],
+  ["stations", { route: "stations" }],
+  ["assets", { route: "assets", short: "台账" }],
+  ["devices", { route: "devices", short: "登记" }],
+  ["daily", { route: "daily" }],
+  ["reports", { route: "reports", short: "月报" }],
+  ["plans", { route: "plans" }],
+  ["tasks", { route: "tasks", short: "巡审" }],
+]);
+
+function entry(component: string, title: string, group: string): Page | undefined {
+  const target = destinations.get(component);
+  if (!target) return;
+  const page = pages.find(({ id }) => id === target.route);
+  if (!page) return;
+  // 共享路由只索引本入口的主题，防止已停用的同页分栏通过别名重新出现。
+  let topics = page.topics;
+  const section = organizationTopics.get(component);
+  if (section) topics = [section.split(" ")];
+  else if (component === "production/requests") topics = [["执行前预审", "生产预审", "生产申请"]];
+  else if (component === "devices") {
+    // 应用后的“设备台账”由 assets 承接，登记页只保留资料及附件主题。
+    topics = topics.map((words) => words.filter((word) => !/^设备台[账帐]/.test(word)));
+  } else if (page.title !== title) topics = [[page.title], ...topics];
+  return {
+    ...page,
+    id: component,
+    group,
+    title,
+    short: target.short ?? page.short,
+    icon: target.icon ?? page.icon,
+    topics,
+    keywords: topics.flat().join(" "),
+    url: target.section ? `${page.url}?menu=${target.section}` : page.url,
+  };
+}
+
+export function workspaceGroups(layout: MenuLayout): PageGroup[] {
+  const managed = new Set(
+    layout.nodes.flatMap(({ component }) => {
+      const target = component && destinations.get(component);
+      return target ? [target.route] : [];
+    }),
+  );
+  const groups: PageGroup[] = [];
+  for (const item of menuProjection(layout.nodes)) {
+    if (item.parentId === null) {
+      groups.push({ id: `menu-${item.id}`, label: item.name, items: [] });
+      continue;
+    }
+    const parent = groups.at(-1);
+    if (parent && item.component) {
+      const page = entry(item.component, item.name, parent.label);
+      if (page) parent.items.push(page);
+    }
+  }
+  for (const group of defaultGroups) {
+    const remaining = group.items.filter((item) => !managed.has(item.id));
+    if (!remaining.length) continue;
+    const label = group.id === "power" && managed.has("reports") ? "其他电量业务" : group.label;
+    groups.push({ ...group, label, items: remaining.map((page) => ({ ...page, group: label })) });
+  }
+  return groups.filter((group) => group.items.length);
+}
+
+export function menuScope(station: string, role: Role, local: boolean, actorId?: string) {
+  if (!station.trim() || (local && !actorId?.trim())) return;
+  return `power-cloud.menu.v1.${JSON.stringify([station, role, local ? actorId : null])}`;
+}
+
+// 仅保存版本及固定目录的定位信息。永不从本机存储读取链接、人员信息或权限。
+export function menuMarker(key: string, layout: MenuLayout) {
+  if (layout.version <= 1 || !layout.savedAt) return;
+  return JSON.stringify([
+    key,
+    layout.stationId,
+    layout.version,
+    layout.savedAt,
+    layout.nodes.map(({ id, component, parentId, sort, enabled }) => [id, component, parentId, sort, enabled]),
+  ]);
+}
+
+export class MenuMismatch extends Error {}
+
+export async function verifyMenu(
+  station: string,
+  key: string,
+  marker: string,
+  read: (resource: string) => Promise<unknown>,
+): Promise<MenuLayout> {
+  const directory = (await read("organization")) as Directory | undefined;
+  if (directory?.stationId !== station || !Array.isArray(directory.menus))
+    throw new MenuMismatch("菜单目录与当前站点不符。");
+  if (directory.menuLayoutEditing !== true) throw new MenuMismatch("当前服务不支持菜单方案。");
+  const components = new Set<string>();
+  for (const node of directory.menus) {
+    if (!node || typeof node.name !== "string" || !node.name.trim())
+      throw new MenuMismatch("菜单名称不完整，无法应用。");
+    if (node.parentId === null && node.component === null) continue;
+    if (typeof node.component !== "string" || !node.component || components.has(node.component))
+      throw new MenuMismatch("菜单组件缺失或重复，无法应用。");
+    components.add(node.component);
+  }
+  const layout = await read("organization/menu-layout");
+  if (!isMenuLayout(layout, directory) || menuMarker(key, layout) !== marker)
+    throw new MenuMismatch("本站菜单方案已过期或内容不符，请重读菜单方案后再应用。");
+  const navigation = await read("organization/menu-layout/navigation");
+  if (!isMenuNavigation(navigation, layout))
+    throw new MenuMismatch("导航的站点、版本或入口不符，请重读菜单方案后再应用。");
+  return layout;
+}
+
+export type Selections = Record<string, string>;
+const initialEntries: Selections = {
+  "/dashboard/organization": "/dashboard/organization?menu=users",
+  "/dashboard/production": "/dashboard/production?menu=tasks",
+};
+
+// 工作台按页面保留一个标签。临时隐藏入口时保留原固定、关闭和访问记录，恢复后仍可使用。
+export function visibleWorkspace(state: WorkspaceState & { path: string }, available: Page[], selections: Selections) {
+  if (available === pages) return { ...state, current: pageFor(state.path) };
+  const resolve = (href: string) => {
+    const target = selections[href] ?? initialEntries[href] ?? href;
+    return pageFor(target, available) ?? (!selections[href] ? pageFor(href, available) : undefined);
+  };
+  const visible = (list: string[]) =>
+    list.flatMap((href) => {
+      const page = resolve(href);
+      return page ? [page.url] : [];
+    });
+  return {
+    current: resolve(state.path),
+    tabs: visible(state.tabs),
+    recent: visible(state.recent),
+    closed: visible(state.closed),
+    pinned: state.pinned.filter((href) => resolve(pathOf(href))),
+    folded: state.folded,
+  };
+}

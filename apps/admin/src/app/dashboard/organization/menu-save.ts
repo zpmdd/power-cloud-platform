@@ -98,7 +98,7 @@ export function useMenuSave({ data, layout, report, reload, replace }: MenuEdito
         replace(latest);
         const current =
           latest.version === expected
-            ? "实际工作台导航与登录权限不变。"
+            ? "如需调整本机导航，请单独应用。登录权限不变。"
             : `后续还有调整，当前为菜单 V${latest.version}。`;
         toast.success(`已核对菜单 V${expected}，虚构导航未发布`, {
           description: unconfirmed

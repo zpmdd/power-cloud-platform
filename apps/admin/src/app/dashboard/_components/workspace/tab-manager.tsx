@@ -9,16 +9,16 @@ import { Button } from "@/components/ui/button";
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
+import { useMenuWorkspace } from "./menu-application";
 import { pageFor, pathOf, tabGroups } from "./navigation";
-import { useWorkspace } from "./workspace";
 
 function normalize(text: string) {
   return text.toLowerCase().replace(/\s+/g, "");
 }
 
 export function TabManager({ onNavigate }: { onNavigate: (href: string) => void }) {
-  const workspace = useWorkspace();
-  const { tabs, pinned, path, closed, closeTabs, togglePin, searchOpen } = workspace;
+  const workspace = useMenuWorkspace();
+  const { tabs, pinned, path, closed, closeTabs, togglePin, searchOpen, available } = workspace;
   const [open, setOpen] = useState(false);
   const [history, setHistory] = useState(false);
   const [query, setQuery] = useState("");
@@ -37,7 +37,7 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
     ? groups.map(({ label, items }) => ({
         label,
         items: items.flatMap((href) => {
-          const page = pageFor(href);
+          const page = pageFor(href, available);
           if (!page) return [];
           const detail = page.group;
           const text = [page.title, page.short, page.id, page.keywords, detail].join(" ");
@@ -107,7 +107,7 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
           if (searchOpen) event.preventDefault();
           if (pending.current === "") return;
           event.preventDefault();
-          onNavigate(pending.current);
+          if (pageFor(pending.current, available)) onNavigate(pending.current);
           pending.current = "";
         }}
       >
@@ -178,7 +178,7 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
                 items.length > 0 && (
                   <CommandGroup key={label} heading={label}>
                     {items.map(({ page, href, detail }) => {
-                      const active = page.url === path;
+                      const active = pathOf(page.url) === path;
                       const Icon = page.icon;
                       return (
                         <CommandItem
@@ -195,7 +195,7 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
                           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                             <span className="flex items-center gap-1.5">
                               {page.title}
-                              {pinned.includes(page.url) && (
+                              {pinned.includes(pathOf(page.url)) && (
                                 <Pin aria-label="已固定" className="size-3.5 text-(--series-primary)" />
                               )}
                             </span>
@@ -251,7 +251,7 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
                 variant="ghost"
                 className="gap-1 px-1.5 text-xs"
                 aria-label="重新打开已关闭的标签"
-                title={closed.length ? `恢复 ${pageFor(closed[0])?.title}` : "没有可恢复的标签"}
+                title={closed.length ? `恢复 ${pageFor(closed[0], available)?.title}` : "没有可恢复的标签"}
                 disabled={!closed.length}
                 onClick={() => navigate(closed[0])}
               >

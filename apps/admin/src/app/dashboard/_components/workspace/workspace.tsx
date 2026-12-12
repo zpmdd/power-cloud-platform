@@ -22,7 +22,7 @@ import { distinctTabs, initialWorkspace, pathOf, readWorkspace, visit, type Work
 type Workspace = WorkspaceState & {
   path: string;
   togglePin: (path: string) => void;
-  closeTabs: (paths: string[]) => string | undefined;
+  closeTabs: (paths: string[], visible?: string[]) => string | undefined;
   toggleGroup: (id: string) => void;
   searchOpen: boolean;
   setSearchOpen: Dispatch<SetStateAction<boolean>>;
@@ -67,12 +67,14 @@ function WorkspaceSession({ children }: { children: ReactNode }) {
 
   const ws = state ?? visit(initialWorkspace, path);
 
-  function closeTabs(paths: string[]) {
+  function closeTabs(paths: string[], visible = ws.tabs) {
     const remove = ws.tabs.filter((tab) => paths.includes(pathOf(tab)) && !ws.pinned.includes(pathOf(tab)));
     const tabs = ws.tabs.filter((tab) => !remove.includes(tab));
-    if (!tabs.length || !remove.length) return;
-    const index = ws.tabs.findIndex((tab) => pathOf(tab) === path);
-    const next = tabs.find((tab) => pathOf(tab) === path) ?? tabs[Math.max(0, Math.min(index, tabs.length - 1))];
+    const remaining = visible.filter((tab) => tabs.includes(pathOf(tab)));
+    if (!remaining.length || !remove.length) return;
+    const index = visible.findIndex((tab) => pathOf(tab) === path);
+    const next =
+      remaining.find((tab) => pathOf(tab) === path) ?? remaining[Math.max(0, Math.min(index, remaining.length - 1))];
     const recent = ws.recent.filter((tab) => remove.includes(tab));
     const closed = distinctTabs([...recent, ...remove.reverse(), ...ws.closed]);
     setState({ ...ws, tabs, closed });

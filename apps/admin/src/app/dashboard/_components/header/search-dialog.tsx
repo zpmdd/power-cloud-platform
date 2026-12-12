@@ -17,20 +17,21 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { useSidebar } from "@/components/ui/sidebar";
 
 import { useScope } from "../scope";
+import { useMenuWorkspace } from "../workspace/menu-application";
 import { searchGroups } from "../workspace/navigation";
 import { useWorkspace } from "../workspace/workspace";
 
 function SearchMenu() {
-  const { setSearchOpen, recent, path } = useWorkspace();
+  const { setSearchOpen, recent, path, available } = useMenuWorkspace();
   const { mayLeave } = useScope();
   const router = useRouter();
   const [query, setQuery] = useState("");
-  const groups = searchGroups(query, recent);
+  const groups = searchGroups(query, recent, available);
   return (
     <Command loop shouldFilter={false} label="搜索功能">
       <CommandInput value={query} onValueChange={setQuery} placeholder="搜索功能、报表或操作…" />
       <CommandList className="max-h-[min(70vh,24rem)]">
-        <CommandEmpty>未找到匹配的功能，请换个关键词试试</CommandEmpty>
+        <CommandEmpty>{available.length ? "未找到匹配的功能，请换个关键词试试" : "正在核对本机导航…"}</CommandEmpty>
         {groups.map(({ title, links }) => (
           <CommandGroup key={title} heading={title}>
             {links.map(({ page, topic }) => (

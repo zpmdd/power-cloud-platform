@@ -7,12 +7,11 @@ import { ChevronDown } from "lucide-react";
 
 import { useSidebar } from "@/components/ui/sidebar";
 
-import { sidebarItems } from "../workspace/navigation";
-import { useWorkspace } from "../workspace/workspace";
+import { useMenuWorkspace } from "../workspace/menu-application";
 import styles from "./sidebar.module.css";
 
 export function NavMain() {
-  const { path, folded, toggleGroup } = useWorkspace();
+  const { current, groups, folded, toggleGroup } = useMenuWorkspace();
   const { setOpenMobile } = useSidebar();
   const menu = useRef<HTMLElement>(null);
   const marker = useRef<HTMLDivElement>(null);
@@ -22,7 +21,7 @@ export function NavMain() {
     const nav = menu.current;
     const mark = marker.current;
     if (!nav || !mark) return;
-    const group = sidebarItems.find(({ items }) => items.some(({ id }) => path === `/dashboard/${id}`));
+    const group = groups.find(({ items }) => current && items.includes(current));
     const collapsed = group && folded.includes(group.id);
     const target = nav.querySelector<HTMLElement>(
       collapsed ? 'button[data-selected="true"]' : 'div[data-selected="true"]',
@@ -50,14 +49,19 @@ export function NavMain() {
       if (box.top < top || box.bottom > bottom) scroller.scrollTop += box.top - top - scroller.clientHeight / 2;
     }
     return () => observer.disconnect();
-  }, [path, folded]);
+  }, [current, groups, folded]);
 
   return (
     <nav ref={menu} className={styles.menu} aria-label="工作台导航">
       <div ref={marker} aria-hidden="true" className={styles.marker} hidden />
-      {sidebarItems.map(({ id, label, items }) => {
+      {!groups.length && (
+        <span role="status" className="text-muted-foreground block p-2 text-xs [overflow-wrap:anywhere]">
+          正在核对本机导航…
+        </span>
+      )}
+      {groups.map(({ id, label, items }) => {
         const open = !folded.includes(id);
-        const active = items.some((item) => path === `/dashboard/${item.id}`);
+        const active = current && items.includes(current);
         return (
           <div key={id} className={styles.group}>
             <button
@@ -76,14 +80,13 @@ export function NavMain() {
               </span>
             </button>
             {open &&
-              items.map(({ id, title, short, icon: Icon }) => {
-                const url = `/dashboard/${id}`;
+              items.map(({ id, url, title, short, icon: Icon }) => {
                 return (
-                  <div key={id} className={styles.row} data-selected={url === path}>
+                  <div key={id} className={styles.row} data-selected={url === current?.url}>
                     <Link
                       href={url}
                       className={styles.target}
-                      aria-current={url === path ? "page" : undefined}
+                      aria-current={url === current?.url ? "page" : undefined}
                       aria-label={title}
                       title={title}
                       onClick={() => setOpenMobile(false)}

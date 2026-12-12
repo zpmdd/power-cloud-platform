@@ -1,0 +1,290 @@
+import {
+  menuMarker,
+  menuScope,
+  verifyMenu,
+  visibleWorkspace,
+  workspaceGroups,
+} from "../src/app/dashboard/_components/workspace/menu-apply";
+import {
+  defaultGroups,
+  initialWorkspace,
+  pageFor,
+  pages,
+  searchGroups,
+  tabGroups,
+} from "../src/app/dashboard/_components/workspace/navigation";
+import { type LayoutNode, type MenuLayout, menuProjection } from "../src/app/dashboard/organization/menu-navigation";
+import assert from "node:assert/strict";
+import test from "node:test";
+
+// 虚构站的已保存方案。日报已从电量组移至巡检组，月报保留原开关但父组停用。
+function group(id: string, name: string, sort: number, enabled = true): LayoutNode {
+  return { id, name, sort, parentId: null, enabled, component: null, actions: {} };
+}
+function entry(
+  parentId: string,
+  id: string,
+  component: string,
+  name: string,
+  sort: number,
+  enabled = true,
+): LayoutNode {
+  return { id, name, sort, parentId, enabled, component, actions: { [`${id}.read`]: "查看" } };
+}
+const nodes = [
+  group("work", "巡检管理", 1),
+  entry("work", "tasks", "tasks", "巡检审核", 1),
+  entry("work", "daily", "daily", "生产日报", 2),
+  entry("work", "plans", "plans", "巡检方案", 3, false),
+  group("energy", "电量管理", 2, false),
+  entry("energy", "monthly", "reports", "生产月报", 1),
+  group("system", "组织与授权", 3),
+  entry("system", "users", "organization/users", "用户管理", 1, false),
+  entry("system", "roles", "organization/roles", "角色管理", 2),
+  entry("system", "menus", "organization/menus", "菜单管理", 3, false),
+  entry("system", "grants", "organization/grants", "电站授权", 4),
+  entry("system", "departments", "organization/departments", "部门管理", 5),
+  group("production", "生产计划任务", 4),
+  entry("production", "production-requests", "production/requests", "执行前预审", 1),
+  entry("production", "production-tasks", "production/tasks", "生产任务", 2, false),
+  group("resources", "站点与设备", 5),
+  entry("resources", "register", "devices", "设备登记资料", 1),
+  entry("resources", "stations", "stations", "站点列表", 2),
+  entry("resources", "assets", "assets", "设备台账", 3),
+];
+const layout: MenuLayout = {
+  stationId: "S1",
+  fictional: true,
+  applied: false,
+  version: 2,
+  savedAt: "2026-12-01T01:02:03+08:00",
+  nodes,
+};
+const groups = workspaceGroups(layout);
+const visible = groups.flatMap((g) => g.items);
+const urls = visible.map((page) => page.url);
+const organization = "/dashboard/organization";
+const production = "/dashboard/production";
+const key = menuScope("S1", "operator", false) as string;
+const marker = menuMarker(key, layout) as string;
+
+test("已保存的层级和顺序映射到注册页面，组编号不会替代组件标识", () => {
+  assert.deepEqual(
+    groups.slice(0, 4).map((g) => [g.label, g.items.map((p) => p.id)]),
+    [
+      ["巡检管理", ["tasks", "daily"]],
+      ["组织与授权", ["organization/roles", "organization/grants", "organization/departments"]],
+      ["生产计划任务", ["production/requests"]],
+      ["站点与设备", ["devices", "stations", "assets"]],
+    ],
+  );
+  assert.equal(new Set(urls).size, urls.length);
+  assert.ok(urls.every((url) => pageFor(url)));
+  assert.equal(pageFor("/dashboard/daily", visible)?.group, "巡检管理");
+  assert.equal(pageFor("/dashboard/energy", visible)?.title, "月度对账");
+  assert.equal(pageFor("/dashboard/devices", visible)?.title, "设备登记资料");
+  assert.equal(pageFor("/dashboard/assets", visible)?.title, "设备台账");
+  assert.ok(!groups.some((g) => g.label === "电量管理"));
+  const enabled = workspaceGroups({ ...layout, nodes: nodes.map((item) => ({ ...item, enabled: true })) });
+  assert.equal(enabled[1].items[0].url, "/dashboard/reports");
+  assert.ok(enabled.flatMap((group) => group.items).every((item) => pageFor(item.url)));
+});
+
+test("停用上级、单项、共享页面的子项均不出现在搜索和最近入口", () => {
+  const recent = [
+    "/dashboard/reports",
+    "/dashboard/plans",
+    `${organization}?menu=menus`,
+    `${production}?menu=tasks`,
+    "/dashboard/daily",
+    "/dashboard/energy",
+    "/dashboard/records",
+    "/dashboard/defects",
+  ];
+  const [last, all] = searchGroups("", recent, visible);
+  assert.deepEqual(
+    last.links.map(({ page }) => page.url),
+    recent.slice(4, 7),
+  );
+  assert.deepEqual(
+    all.links.map(({ page }) => page.url),
+    urls,
+  );
+  for (const phrase of ["生产月报", "生产电量年度统计", "菜单管理", "权限标识", "用户名称", "生产任务执行"]) {
+    assert.deepEqual(searchGroups(phrase, recent, visible), [], phrase);
+  }
+  // 巡检标准仍可配置方案，不能因为停用巡检方案入口而屏蔽另一项业务。
+  assert.deepEqual(
+    searchGroups("巡检方案", recent, visible)[0].links.map(({ page }) => page.url),
+    ["/dashboard/standards"],
+  );
+  for (const [query, url] of [
+    ["角色 权限", `${organization}?menu=roles`],
+    ["预审", `${production}?menu=requests`],
+    ["发电日报", "/dashboard/daily"],
+    ["设备台账", "/dashboard/assets"],
+  ]) {
+    assert.equal(searchGroups(query, [], visible)[0].links[0].page.url, url, query);
+  }
+});
+
+test("隐藏已打开、已固定、最近关闭的目标，恢复后不丢原始标签、别名及顺序", () => {
+  const tabs = ["/dashboard/reports", organization, production, "/dashboard/daily", "/dashboard/defects"];
+  const state = {
+    ...initialWorkspace,
+    path: organization,
+    tabs,
+    pinned: tabs.slice(0, 2),
+    recent: [...tabs].reverse(),
+    closed: ["/dashboard/plans", "/dashboard/records"],
+  };
+  const original = structuredClone(state);
+  const selections = { [organization]: `${organization}?menu=roles`, [production]: `${production}?menu=tasks` };
+  const result = visibleWorkspace(state, visible, selections);
+  assert.equal(result.current?.title, "角色管理");
+  assert.deepEqual(result.tabs, [selections[organization], ...tabs.slice(3)]);
+  assert.deepEqual(result.pinned, [organization]);
+  assert.deepEqual(result.closed, ["/dashboard/records"]);
+  assert.deepEqual(
+    tabGroups(result, state.path).flatMap((group) => group.items),
+    [selections[organization], "/dashboard/defects", "/dashboard/daily"],
+  );
+  assert.equal(visibleWorkspace(state, visible, { [organization]: `${organization}?menu=menus` }).current, undefined);
+  assert.deepEqual(state, original);
+  const restored = visibleWorkspace(state, pages, selections);
+  assert.equal(restored.current?.title, "组织与授权");
+  assert.deepEqual(restored.tabs, original.tabs);
+  assert.deepEqual(restored.closed, original.closed);
+  assert.equal(searchGroups("权限标识", [])[0].links[0].page.url, organization);
+  assert.deepEqual(
+    defaultGroups.flatMap((group) => group.items),
+    pages,
+  );
+});
+
+test("全停用仍保留未映射业务，陌生组件不能拼成链接", () => {
+  const future = [group("future", "虚构扩展", 6), entry("future", "other", "/dashboard/energy", "同名扩展", 1)];
+  const retained = workspaceGroups({
+    ...layout,
+    nodes: [...nodes.map((item) => ({ ...item, enabled: false })), ...future],
+  });
+  const links = retained.flatMap((g) => g.items.map((item) => item.url));
+  assert.deepEqual(
+    links,
+    pages
+      .filter(
+        (item) =>
+          ![
+            "daily",
+            "reports",
+            "stations",
+            "assets",
+            "devices",
+            "production",
+            "organization",
+            "plans",
+            "tasks",
+          ].includes(item.id),
+      )
+      .map((item) => item.url),
+  );
+  assert.ok(links.includes("/dashboard/energy"));
+  assert.ok(links.includes("/dashboard/records"));
+  assert.ok(retained.every((g) => g.items.length > 0));
+});
+
+const directory = {
+  stationId: "S1",
+  menuLayoutEditing: true,
+  menus: nodes.map(({ enabled: _enabled, ...node }) => node),
+};
+const navigation = { ...layout, roleId: null, nodes: menuProjection(nodes) };
+function reader(changes: Record<string, unknown> = {}, reads: string[] = []) {
+  const replies: Record<string, unknown> = {
+    organization: directory,
+    "organization/menu-layout": layout,
+    "organization/menu-layout/navigation": navigation,
+    ...changes,
+  };
+  return async (path: string) => {
+    reads.push(path);
+    assert.ok(Object.hasOwn(replies, path));
+    return replies[path];
+  };
+}
+
+test("演示角色、账号稳定标识与站点分别隔离，初始方案不应用，重读只接受当前范围保存的版本", async () => {
+  const scopes = [
+    key,
+    menuScope("S1", "manager", false),
+    menuScope("S1", "reviewer", false),
+    menuScope("S1", "operator", true, "a".repeat(32)),
+    menuScope("S1", "operator", true, "b".repeat(32)),
+    menuScope("S1", "reviewer", true, "a".repeat(32)),
+  ];
+  assert.equal(new Set(scopes).size, scopes.length);
+  assert.ok(!scopes.includes(menuScope("S2", "manager", false)));
+  assert.equal(menuScope("S1", "operator", true), undefined);
+  assert.equal(menuScope("", "manager", false), undefined);
+  assert.equal(menuMarker(key, { ...layout, version: 1, savedAt: null }), undefined);
+  for (const scope of scopes) {
+    assert.ok(scope);
+    const own = menuMarker(scope, layout);
+    assert.ok(own);
+    assert.equal(await verifyMenu("S1", scope, own, reader()), layout);
+    if (scope !== key) await assert.rejects(verifyMenu("S1", scope, marker, reader()), /过期/);
+  }
+  assert.ok(!marker.includes("用户管理") && !marker.includes("查看"));
+  await assert.rejects(verifyMenu("S2", key, marker, reader()), /站点/);
+});
+
+test("旧服务无方案读写，错站、错版、同版异内容和岗位预览均不能替换工作台", async () => {
+  const reads: string[] = [];
+  await assert.rejects(
+    verifyMenu("S1", key, marker, reader({ organization: { ...directory, menuLayoutEditing: undefined } }, reads)),
+    /不支持/,
+  );
+  assert.deepEqual(reads, ["organization"]);
+  const repeated = directory.menus.map((node) => (node.id === "daily" ? { ...node, component: "tasks" } : node));
+  await assert.rejects(
+    verifyMenu("S1", key, marker, reader({ organization: { ...directory, menus: repeated } })),
+    /组件/,
+  );
+  const incomplete = directory.menus.map((node) => (node.id === "daily" ? { ...node, name: null } : node));
+  await assert.rejects(
+    verifyMenu("S1", key, marker, reader({ organization: { ...directory, menus: incomplete } })),
+    /名称/,
+  );
+  for (const patch of [
+    { stationId: "S2" },
+    { version: 3 },
+    { savedAt: "2026-12-02T01:02:03+08:00" },
+    { applied: true },
+    { fictional: false },
+    { nodes: nodes.slice(1) },
+    { nodes: nodes.map((item) => (item.id === "monthly" ? { ...item, enabled: false } : item)) },
+  ]) {
+    await assert.rejects(
+      verifyMenu("S1", key, marker, reader({ "organization/menu-layout": { ...layout, ...patch } })),
+      /过期/,
+    );
+  }
+  for (const patch of [
+    { stationId: "S2" },
+    { version: 3 },
+    { roleId: "preview" },
+    { nodes: [] },
+    { nodes: [...navigation.nodes].reverse() },
+  ]) {
+    await assert.rejects(
+      verifyMenu("S1", key, marker, reader({ "organization/menu-layout/navigation": { ...navigation, ...patch } })),
+      /导航/,
+    );
+  }
+  await assert.rejects(
+    verifyMenu("S1", key, marker, async () => {
+      throw new Error("读取失败");
+    }),
+    /读取失败/,
+  );
+});

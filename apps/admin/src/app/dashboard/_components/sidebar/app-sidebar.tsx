@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { Search, X, Zap } from "lucide-react";
+import { RotateCcw, Search, X, Zap } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
 import { NavigationSidebar } from "@/components/navigation-sidebar";
@@ -11,6 +11,7 @@ import { SidebarContent, SidebarFooter, SidebarHeader, useSidebar } from "@/comp
 import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
 import { RoleMenu } from "../header/role-menu";
+import { useMenuApplication } from "../workspace/menu-application";
 import { useWorkspace } from "../workspace/workspace";
 import { NavMain } from "./nav-main";
 import { ResizeHandle } from "./resize-handle";
@@ -25,6 +26,7 @@ export function AppSidebar() {
   );
   const { isMobile, setOpenMobile } = useSidebar();
   const { setSearchOpen } = useWorkspace();
+  const menu = useMenuApplication();
 
   return (
     <NavigationSidebar label="电力云平台导航" variant={variant} collapsible={collapsible}>
@@ -75,6 +77,21 @@ export function AppSidebar() {
         <NavMain />
       </SidebarContent>
       <SidebarFooter className={`${styles.section} border-t p-0`}>
+        {menu?.status?.stored && (
+          <Button
+            variant="ghost"
+            className={`${styles.find} mt-2`}
+            aria-label="恢复默认导航"
+            title={`${menu.status.error ?? "只影响本站当前身份的本机导航"} 恢复默认导航`}
+            onClick={menu.restore}
+          >
+            <RotateCcw />
+            <span className={styles.long}>
+              {menu.status.layout ? `本机 V${menu.status.layout.version} · 恢复默认` : "清除本机导航设置"}
+            </span>
+            <span className={styles.short}>恢复</span>
+          </Button>
+        )}
         <RoleMenu sidebar />
       </SidebarFooter>
       <ResizeHandle />

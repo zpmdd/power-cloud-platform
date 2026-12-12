@@ -30,6 +30,14 @@ function topics(...phrases: string[]) {
   return { keywords: phrases.join(" "), topics: phrases.map((phrase) => phrase.split(" ")) };
 }
 
+export const organizationTopics = new Map([
+  ["organization/users", "用户管理 用户名称 分配角色 用户状态"],
+  ["organization/roles", "角色管理 角色名称 权限字符"],
+  ["organization/menus", "菜单管理 菜单树 菜单排序 权限标识 组件"],
+  ["organization/departments", "部门管理 部门树 类别编码 部门类型"],
+  ["organization/grants", "电站授权 站点授权 授权预览 调整历史"],
+]);
+
 export const sidebarItems = [
   {
     id: "power",
@@ -304,37 +312,38 @@ export const sidebarItems = [
         title: "组织与授权",
         short: "授权",
         icon: UsersRound,
-        ...topics(
-          "用户管理 用户名称 分配角色 用户状态",
-          "角色管理 角色名称 权限字符",
-          "菜单管理 菜单树 菜单排序 权限标识 组件",
-          "部门管理 部门树 类别编码 部门类型",
-          "电站授权 站点授权 授权预览 调整历史",
-        ),
+        ...topics(...organizationTopics.values()),
       },
     ],
   },
 ];
 
-export const pages = sidebarItems.flatMap((group) =>
-  group.items.map((item) => ({ ...item, url: `/dashboard/${item.id}`, group: group.label })),
-);
+export const defaultGroups = sidebarItems.map((group) => ({
+  ...group,
+  items: group.items.map((item) => ({ ...item, url: `/dashboard/${item.id}`, group: group.label })),
+}));
+export const pages = defaultGroups.flatMap((group) => group.items);
+export type Page = (typeof pages)[number];
+export type PageGroup = (typeof defaultGroups)[number];
 
 export const pathOf = (href: string) => href.split("?")[0];
-export const pageFor = (href: string) => pages.find((page) => page.url === pathOf(href));
+export const pageFor = (href: string, available = pages) =>
+  available.find((page) => page.url === (available === pages ? pathOf(href) : href));
 
-type Page = (typeof pages)[number];
 type SearchLink = { page: Page; topic: string };
 
 const normalize = (text: string) => text.normalize("NFKC").trim().toLowerCase();
-const catalog = pages.map((page) => ({
-  page,
-  context: [page.title, page.group, page.id].map(normalize),
-  entries: [[page.title, page.short, page.id], ...page.topics, [page.group]].map((terms) => ({
-    topic: terms[0],
-    words: terms.map(normalize),
-  })),
-}));
+function catalogFor(available: Page[]) {
+  return available.map((page) => ({
+    page,
+    context: [page.title, page.group, page.id].map(normalize),
+    entries: [[page.title, page.short, page.id], ...page.topics, [page.group]].map((terms) => ({
+      topic: terms[0],
+      words: terms.map(normalize),
+    })),
+  }));
+}
+const catalog = catalogFor(pages);
 
 function relevance(words: string[], query: string, parts: string[]) {
   if (words[0] === query) return 0;
@@ -345,23 +354,29 @@ function relevance(words: string[], query: string, parts: string[]) {
   return Infinity;
 }
 
-export function searchGroups(input: string, recent: string[]): { title: string; links: SearchLink[] }[] {
+export function searchGroups(
+  input: string,
+  recent: string[],
+  available = pages,
+): { title: string; links: SearchLink[] }[] {
   const parts = normalize(input).split(/\s+/);
   const query = parts.join("");
   if (!query) {
-    const visited = recent.slice(0, 3).flatMap((href) => {
-      const page = pageFor(href);
-      return page ? [{ page, topic: page.title }] : [];
-    });
+    const visited = recent
+      .flatMap((href) => {
+        const page = pageFor(href, available);
+        return page ? [{ page, topic: page.title }] : [];
+      })
+      .slice(0, 3);
     return [
       { title: "最近访问", links: visited },
-      { title: "全部功能", links: pages.map((page) => ({ page, topic: page.title })) },
+      { title: "全部功能", links: available.map((page) => ({ page, topic: page.title })) },
     ].filter((group) => group.links.length);
   }
 
   // Each route has a single keyboard target. Keep sidebar order for equal matches.
   const matches: (SearchLink & { rank: number })[] = [];
-  for (const { page, context, entries } of catalog) {
+  for (const { page, context, entries } of available === pages ? catalog : catalogFor(available)) {
     const terms = parts.length > 1 ? parts.filter((part) => !context.includes(part)) : [];
     let rank = Infinity;
     let topic = "";

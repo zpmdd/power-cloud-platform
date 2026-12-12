@@ -9,6 +9,7 @@ import { timestamp } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { type MenuProps, Menus } from "./catalog";
+import { LocalMenu } from "./menu-apply";
 import { isMenuLayout } from "./menu-navigation";
 import { MenuHistory, MenuPreview } from "./menu-review";
 import { type MenuEditorProps, type MenuState, useMenuSave } from "./menu-save";
@@ -46,10 +47,10 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
-          <h2 className="panel-title">虚构导航预览，未发布</h2>
+          <h2 className="panel-title">虚构菜单方案</h2>
           <p className="text-muted-foreground text-xs leading-5">
             菜单版本 V{layout.version} · {layout.savedAt ? timestamp(layout.savedAt) : "初始方案"}
-            {role !== "operator" && " · 当前角色只读"} · 菜单方案独立保存，实际侧栏、岗位权限与电站授权不变。
+            {role !== "operator" && " · 当前角色对方案只读"} · 保存后需单独应用，岗位权限与电站授权不变。
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -68,6 +69,7 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps) {
           )}
         </div>
       </div>
+      <LocalMenu key={layout.version} layout={layout} blocked={!!draft || busy || !!locked} />
       {unconfirmed && (
         <div role="alert" className="bg-muted flex flex-wrap items-center justify-between gap-2 rounded-lg p-3 text-sm">
           <span>

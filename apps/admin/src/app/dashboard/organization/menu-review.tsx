@@ -157,7 +157,7 @@ export function MenuPreview({
               <DialogTitle>确认保存菜单方案？</DialogTitle>
               <DialogDescription>
                 {station.name} · 菜单 V{layout.version} → V{layout.version + 1}
-                。保存本站完整方案，含其它岗位和自动顺移的节点。只影响虚构导航预览，不发布到真实工作台。
+                。保存本站完整方案，含其它岗位和自动顺移的节点。不会自动应用。已应用的旧版本在核对后将恢复为默认导航。
               </DialogDescription>
             </DialogHeader>
             <MenuChanges before={layout.nodes} after={draft} />

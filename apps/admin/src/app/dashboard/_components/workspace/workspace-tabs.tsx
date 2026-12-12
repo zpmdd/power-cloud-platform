@@ -10,9 +10,9 @@ import { Pin, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 import { useScope } from "../scope";
+import { useMenuWorkspace } from "./menu-application";
 import { pageFor, pathOf } from "./navigation";
 import { TabManager } from "./tab-manager";
-import { useWorkspace } from "./workspace";
 
 function showEdges(strip: HTMLElement) {
   strip.toggleAttribute("data-start", strip.scrollLeft > 1);
@@ -38,7 +38,7 @@ function focusTab(strip: HTMLElement, page: string) {
 }
 
 export function WorkspaceTabs() {
-  const { tabs, pinned, path, closeTabs } = useWorkspace();
+  const { tabs, pinned, path, closeTabs, available, current } = useMenuWorkspace();
   const { mayLeave } = useScope();
   const router = useRouter();
   const track = useRef<HTMLDivElement>(null);
@@ -117,11 +117,12 @@ export function WorkspaceTabs() {
           }
         }}
       >
-        {tabs.map((href) => {
-          const page = pageFor(href);
+        {tabs.map((href, index) => {
+          const page = pageFor(href, available);
           if (!page) return null;
-          const active = page.url === path;
-          const fixed = pinned.includes(page.url);
+          const route = pathOf(page.url);
+          const active = route === path;
+          const fixed = pinned.includes(route);
           const Icon = fixed ? Pin : page.icon;
           return (
             <div
@@ -134,16 +135,16 @@ export function WorkspaceTabs() {
                 href={href}
                 aria-current={active ? "page" : undefined}
                 aria-keyshortcuts={fixed || tabs.length === 1 ? undefined : "Delete"}
-                tabIndex={active ? 0 : -1}
+                tabIndex={active || (!current && index === 0) ? 0 : -1}
                 onFocus={(event) => {
                   const item = event.currentTarget.parentElement;
                   if (track.current && item) reveal(track.current, item);
                 }}
-                onKeyDown={(event) => move(event, page.url)}
+                onKeyDown={(event) => move(event, route)}
                 onAuxClick={(event) => {
                   if (event.button === 1) {
                     event.preventDefault();
-                    close(page.url, active);
+                    close(route, active);
                   }
                 }}
                 className="focus-visible:ring-ring flex h-full min-w-0 items-center gap-1.5 rounded-md px-2 whitespace-nowrap focus-visible:ring-2 focus-visible:ring-inset"
@@ -159,7 +160,7 @@ export function WorkspaceTabs() {
                   className="text-muted-foreground hover:bg-muted-foreground/15 size-7 shrink-0 max-md:h-10 max-md:w-9 pointer-coarse:size-10"
                   aria-label={`关闭标签 ${page.title}`}
                   tabIndex={active ? 0 : -1}
-                  onClick={() => close(page.url, true)}
+                  onClick={() => close(route, true)}
                 >
                   <X />
                 </Button>
