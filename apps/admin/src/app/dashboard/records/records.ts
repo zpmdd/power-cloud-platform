@@ -30,18 +30,21 @@ export type RecordDetail = ProductionDetail | (Task & Inspection) | DefectDetail
 export type Row = Pick<Inspection, "id" | "version" | "title" | "result"> & {
   day: string;
   endDate?: string;
+  inspectionPlan?: ReturnType<typeof savedInspectionPlan>;
   status: Status;
 };
+
+// 仅使用派单时保存的内容，旧单缺项不从当前方案或派单日补齐。
+export function savedInspectionPlan(item: Inspection) {
+  const text = (value?: string) => (typeof value === "string" && value.trim() ? value : "未记录");
+  return { plannedDate: text(item.plannedDate), workPlan: text(item.workPlan), cycle: text(item.cycle) };
+}
 
 export function recordPath(station: string, section: Section, id: string) {
   if (section === "defects") return detailPath(station, id);
   const key = encodeURIComponent(id);
   if (section === "production") return `${taskPath(station)}/${key}`;
   return stationPath(station, `inspections/${key}/history`);
-}
-
-export function shortId(section: Section, id: string) {
-  return section === "production" ? id.slice(-8) : id.slice(0, 8);
 }
 
 function kind(item: ProductionDetail | Inspection | Defect): Section {
@@ -66,7 +69,12 @@ export function annualRows(data: Source, station: string, section: Section, year
     } else if ("startDate" in item) {
       rows.push({ ...fields, day: item.startDate, endDate: item.endDate, title: item.title });
     } else {
-      rows.push({ ...fields, day: item.assignedAt.slice(0, 10), title: item.title });
+      rows.push({
+        ...fields,
+        day: item.assignedAt.slice(0, 10),
+        title: item.title,
+        inspectionPlan: savedInspectionPlan(item),
+      });
     }
   }
   return rows.filter((item) => item.day.startsWith(`${year}-`)).sort((a, b) => b.day.localeCompare(a.day));

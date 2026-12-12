@@ -18,13 +18,15 @@ import { localIdentity } from "@/lib/api";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { RecordBody } from "./record-detail";
-import { matches, type RecordDetail, type Row, recordPath, type Section, sections, shortId } from "./records";
+import { matches, type RecordDetail, type Row, recordPath, type Section, sections } from "./records";
 
 type Props = { section: Section; item: Row; reload: () => void };
 
 function BusinessLink({ section, id }: { section: Section; id: string }) {
   const { station, update } = useStation();
   const view = sections[section];
+  const href =
+    section === "production" ? { pathname: view.href, query: { taskId: id, station: station.id } } : view.href;
 
   function select() {
     if (section === "inspections") update({ taskId: id });
@@ -41,16 +43,14 @@ function BusinessLink({ section, id }: { section: Section; id: string }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
       <Button variant="outline" size="sm" asChild>
-        <Link href={view.href} onNavigate={select}>
+        <Link href={href} onNavigate={select}>
           前往{view.link}
+          {section === "production" && "维护详情"}
           <ArrowUpRight />
         </Link>
       </Button>
-      {section === "production" && (
-        <span className="text-muted-foreground text-xs">在「维护查询」核对尾号 #{shortId(section, id)}</span>
-      )}
       {section === "defects" && (
-        <span className="text-muted-foreground text-xs">在缺陷列表核对编号 #{shortId(section, id)}</span>
+        <span className="text-muted-foreground text-xs">在缺陷列表核对编号 #{id.slice(0, 8)}</span>
       )}
     </div>
   );

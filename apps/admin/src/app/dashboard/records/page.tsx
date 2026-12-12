@@ -62,7 +62,8 @@ function Rows({
             {year} 年共 {items.length} 条，已归档 {archived} 条
           </h2>
           <p className="text-muted-foreground mt-1 text-xs">
-            按{view.date}统计。点击月份查看明细，状态和编号筛选仅影响下方列表。
+            按{view.date}统计。{section === "inspections" && "计划日期仅供核对。"}
+            点击月份查看明细，状态和编号筛选仅影响下方列表。
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => setBucket(0)} disabled={!bucket}>
@@ -160,6 +161,7 @@ function Rows({
                     <p className="line-clamp-2 font-medium">{item.title}</p>
                     <p className="text-muted-foreground mt-1 text-xs tabular-nums select-all">#{item.id}</p>
                     <p className="text-muted-foreground mt-1 text-xs tabular-nums @2xl:hidden">
+                      {item.inspectionPlan && "派单日 "}
                       <time dateTime={item.day}>{item.day}</time>
                       {item.endDate && (
                         <span className="block">
@@ -167,6 +169,14 @@ function Rows({
                         </span>
                       )}
                     </p>
+                    {item.inspectionPlan && (
+                      <div className="text-muted-foreground mt-1 text-xs leading-relaxed">
+                        <p>
+                          计划日期 {item.inspectionPlan.plannedDate} · 周期 {item.inspectionPlan.cycle}
+                        </p>
+                        <p>工作计划 {item.inspectionPlan.workPlan}</p>
+                      </div>
+                    )}
                   </td>
                   <td className={item.status === "archived" ? "text-(--series-secondary)" : "font-medium"}>
                     {names[item.status]}

@@ -1,8 +1,47 @@
-import { type Answer, type InspectionItem, number, roles, timestamp } from "@/lib/power";
+import { useState } from "react";
+
+import { type Answer, type InspectionItem, number, type PhotoRef, roles, timestamp } from "@/lib/power";
 
 import { levels } from "../defects/defects";
 import type { Item, Results } from "../production/production";
-import { names, type RecordDetail } from "./records";
+import { maxPhotoBytes, maxPhotos, supportedImage } from "../tasks/_components/photo-files";
+import { PhotoGallery } from "../tasks/_components/photo-gallery";
+import { names, type RecordDetail, savedInspectionPlan } from "./records";
+
+function validPhoto(photo: PhotoRef | null) {
+  return (
+    photo !== null &&
+    typeof photo.id === "string" &&
+    /^[\w-]+$/.test(photo.id) &&
+    typeof photo.name === "string" &&
+    photo.name.trim().length > 0 &&
+    supportedImage(photo.mime) &&
+    Number.isSafeInteger(photo.size) &&
+    photo.size > 0 &&
+    photo.size <= maxPhotoBytes
+  );
+}
+
+function SubmissionPhotos({ taskId, round, photos }: { taskId: string; round: number; photos?: PhotoRef[] }) {
+  const [open, setOpen] = useState(false);
+  if (photos === undefined) return <p className="text-muted-foreground text-xs">第 {round} 次填报 · 无照片记录</p>;
+  if (!Array.isArray(photos) || photos.length > maxPhotos || !photos.every(validPhoto)) {
+    return <p className="text-destructive text-xs">第 {round} 次填报 · 照片信息异常，无法预览</p>;
+  }
+  if (!photos.length) return <p className="text-muted-foreground text-xs">第 {round} 次填报 · 未附照片</p>;
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-(--series-primary)">
+        第 {round} 次填报 · 巡检照片（{photos.length} 张）
+      </summary>
+      {open && (
+        <div className="mt-2">
+          <PhotoGallery taskId={taskId} photos={photos} />
+        </div>
+      )}
+    </details>
+  );
+}
 
 function ProductionItems({ items, results }: { items: Item[]; results: Results }) {
   return (
@@ -88,6 +127,7 @@ function Fields({ record }: { record: RecordDetail }) {
       </>
     );
   }
+  const plan = savedInspectionPlan(record);
   return (
     <>
       <h3 className="font-medium">
@@ -95,7 +135,10 @@ function Fields({ record }: { record: RecordDetail }) {
         {version}
       </h3>
       <p>派单时间 · {timestamp(record.assignedAt)}</p>
-      {record.plannedDate && <p>计划日期 · {record.plannedDate}</p>}
+      <p>
+        计划日期 · {plan.plannedDate}　巡检周期 · {plan.cycle}
+      </p>
+      <p>工作计划 · {plan.workPlan}</p>
       {record.inspectionItems?.length ? (
         <>
           <h4 className="border-t pt-3 font-medium">巡检项目与最近填报</h4>
@@ -121,6 +164,7 @@ const actions = {
 
 export function RecordBody({ record }: { record: RecordDetail }) {
   const defect = "reportedAt" in record;
+  let round = 0;
   return (
     <div className="space-y-4 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] tabular-nums">
       <div className="flex flex-wrap items-center gap-2">
@@ -140,6 +184,7 @@ export function RecordBody({ record }: { record: RecordDetail }) {
       <ol className="space-y-4">
         {record.history.map((event, index) => {
           const step = index + 1;
+          if (event.action === "submit") round++;
           const resubmitted =
             event.action === "submit" && record.history.some((past, i) => i < index && past.action === "return");
           return (
@@ -174,6 +219,13 @@ export function RecordBody({ record }: { record: RecordDetail }) {
                   <InspectionItems items={record.inspectionItems} answers={event.answers} />
                 </details>
               ) : null}
+              {"assignedAt" in record && event.action === "submit" && (
+                <SubmissionPhotos
+                  taskId={record.id}
+                  round={round}
+                  photos={"photos" in event ? event.photos : undefined}
+                />
+              )}
             </li>
           );
         })}
