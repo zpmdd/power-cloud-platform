@@ -33,6 +33,10 @@ def _lookup(db, actor, request_id, scope, signature=None):
     return receipt
 
 
+def _plan_version(value):
+    return type(value) is int and value > 0
+
+
 def read_receipt(db, request_id, signature, raw, scope=None):
     """回查和封存按下达时的冻结内容核对。已派发但回执异常时不可回到新建。"""
     message = "派发回执与下达记录不符，请保留原请求号，核实后再办理"
@@ -63,7 +67,10 @@ def read_receipt(db, request_id, signature, raw, scope=None):
             dates = next((e["before"] for e in history if e["action"] == "reschedule"), saved)
             first = dict(action="assign", role="operator", note=task["planName"], at=history[0]["at"],
                          project=task["project"], planVersion=task["planVersion"], description=task["description"])
-            require(task["history"] == history[:1] == [first]
+            # JSON 的 true、1.0 和 1 在 Python 中相等，不能只比较容器。
+            require(_plan_version(task["planVersion"]) and _plan_version(task["history"][0]["planVersion"])
+                    and _plan_version(history[0]["planVersion"])
+                    and task["history"] == history[:1] == [first]
                     and all(task[k] == dates[k] for k in ("startDate", "endDate")))
             drafts.append(dict(task, id=f"preview-{index}", version=0, history=[]))
             items.append({k: task[k] for k in ("stationId", "planId", "planVersion", "startDate", "endDate")})
@@ -93,7 +100,7 @@ def _validate(body, scope):
     seen = set()
     for row in items:
         check(isinstance(row, dict) and row.keys() == {"stationId", "planId", "planVersion", "startDate", "endDate"}
-              and type(row["planVersion"]) is int and row["planVersion"] > 0
+              and _plan_version(row["planVersion"])
               and all(isinstance(row[k], str) for k in ("stationId", "planId", "startDate", "endDate")),
               400, "请逐站指定方案、版本和日期")
         sid = row["stationId"]

@@ -171,6 +171,39 @@ class ProjectDispatch(unittest.TestCase):
         self.assertEqual(self.send(path), receipt)
         self.assertEqual(self.send(self.base, body), receipt)
 
+    def test_first_plan_version_must_remain_an_integer_in_both_histories(self):
+        self.start(local=False)
+        draft = self.draft("S1")
+        body = self.confirm(self.send(self.base, draft), draft)
+        receipt = self.send(self.base, body)
+        path = self.base + "/" + body["requestId"]
+        initial = receipt["tasks"][0]
+        with closing(sqlite3.connect(self.demo)) as db:
+            db.row_factory = sqlite3.Row
+            for value in (True, 1.0, 2):
+                for location in ("receipt", "record", "both"):
+                    with self.subTest(value=repr(value), location=location):
+                        copy = json.loads(json.dumps(receipt))
+                        copy["tasks"][0]["history"][0]["planVersion"] = value
+                        evidence = receipt if location == "record" else copy
+                        history = initial["history"] if location == "receipt" else copy["tasks"][0]["history"]
+                        with db:
+                            db.execute("UPDATE production_project_batches SET receipt=?", (json.dumps(evidence),))
+                            db.execute("UPDATE production_tasks SET history=? WHERE id=?",
+                                       (json.dumps(history), initial["id"]))
+                        self.send(path, code=503)
+                        self.send(self.base, body, code=503)
+                        with self.assertRaises(Mismatch):
+                            check_project_records(db)
+                        self.assertEqual(len(self.tasks("S1")), 1)
+            with db:
+                db.execute("UPDATE production_project_batches SET receipt=?", (json.dumps(receipt),))
+                db.execute("UPDATE production_tasks SET history=? WHERE id=?",
+                           (json.dumps(initial["history"]), initial["id"]))
+            check_project_records(db)
+            self.assertEqual(self.send(path), receipt)
+            self.assertEqual(self.send(self.base, body), receipt)
+
     def test_original_receipt_after_reschedule_and_missing_evidence(self):
         self.setup_stations()
         draft = self.draft("S1", self.sid)
