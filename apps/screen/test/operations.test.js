@@ -32,13 +32,13 @@ const defects = {
   byStatus: { reported: 1, returned: 2, submitted: 3, archived: 4 }
 };
 
-test('深链接允许可见站点和合法月份，保留独立参数并规范 HTML 分隔符', () => {
+test('深链接允许可见站点和合法月份，清除多余参数并规范 HTML 分隔符', () => {
   const scope = linkedScope('?station=S2&amp;month=2026-12', sites);
   assert.deepEqual(scope, { site: sites[1], month: '2026-12', warning: '' });
   assert.equal(linkedScope('?station=S2&month=2027-01', sites).month, '2027-01');
   const next = scopeURL('https://example.invalid/?v=1&station=S1&amp;month=2026-11#overview', 'S2', '2026-12');
-  assert.equal(next.search, '?v=1&station=S2&month=2026-12');
-  assert.equal(next.hash, '#overview');
+  assert.equal(next.search, '?station=S2&month=2026-12');
+  assert.equal(next.hash, '');
 });
 
 test('拒绝隐藏站点、未识别或重复参数值，不将无效链接传给接口', () => {

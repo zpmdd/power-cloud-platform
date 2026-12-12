@@ -1,7 +1,8 @@
 import '@fontsource/barlow-semi-condensed/latin-600.css';
 import {
-  amount, integer, rate, isMonth, shiftMonth, stations, deviceInfo, DeviceMismatch, linkedScope, scopeURL, reconcileDevices
+  amount, integer, rate, isMonth, shiftMonth, stations, deviceInfo, DeviceMismatch, reconcileDevices
 } from './data.js';
+import { readAddress, writeAddress } from './navigation.js';
 import { loadOnReload, saveOnReload } from './session.js';
 import { mountDrawer } from './drawer.js';
 import { mountRegion } from './region.js';
@@ -25,6 +26,8 @@ const month = /** @type {HTMLInputElement} */ (byId('month'));
 const drawer = mountDrawer();
 const region = mountRegion(enterSite, () => {
   if (drawer.isOpen()) drawer.close();
+  detailRequest?.abort();
+  updateLink(true);
   refresh();
 });
 const chart = mountChart(byId('chart'), selectDay);
@@ -52,6 +55,8 @@ function linkWarning(message = '') {
 }
 
 window.addEventListener('pagehide', () => {
+  reading?.abort();
+  detailRequest?.abort();
   if (!site) return;
   saveOnReload({
     site: site.id, month: month.value, filter, view: activeView, pose: scene?.pose(),
@@ -85,8 +90,8 @@ function restorePage(scope) {
   if (saved.cumulative) byId('total').click();
   if (saved.tagsHidden) byId('tags').click();
   if (saved.wide) byId('panels').click();
-  if (saved.regional) region.open(false);
-  else if (saved.overview) byId('open-operations').click();
+  if (saved.regional && history.state?.screenRegion == null && !region.isOpen()) region.open(false);
+  if (saved.overview && !region.isOpen()) byId('open-operations').click();
   forButtons('view', button => pressed(button, !pendingDevice && button.dataset.view === activeView));
   applyCamera();
 }
@@ -171,11 +176,11 @@ function displaySelection(scroll = false) {
 
 function chooseDevice(id) {
   const device = list.find(item => item.id === id);
-  if (!device) return;
+  if (!device || region.isOpen()) return;
   pendingPose = pendingDevice = null;
   selected = device;
   linkWarning();
-  updateLink();
+  updateLink(true);
   if (filter !== 'all' && filter !== device.status) setFilter('all');
   displaySelection(true);
   forButtons('view', button => pressed(button, false));
@@ -185,22 +190,26 @@ function chooseDevice(id) {
 }
 
 async function readDetail(device, loading = false) {
+  if (!device || !site || selected?.id !== device.id || region.isOpen()) return;
   detailRequest?.abort();
   detailRequest = new AbortController();
   const { signal } = detailRequest;
+  const stationId = site.id;
+  const stale = () => signal.aborted || stationId !== site?.id || selected?.id !== device.id || region.isOpen();
   if (loading) {
     byId('retry-detail').hidden = true;
     text('selected-model', '读取中');
   }
   try {
-    const info = await deviceInfo(site.id, device.id, signal);
-    if (signal.aborted) return;
+    const info = await deviceInfo(stationId, device.id, signal);
+    if (stale()) return;
     text('selected-model', info.model);
     byId('retry-detail').hidden = true;
   } catch (error) {
-    if (signal.aborted) return;
+    if (stale()) return;
     if (accessDenied(error) || error.status === 404 || error instanceof DeviceMismatch) {
-      showView();
+      clearSelection();
+      updateLink();
       linkWarning(accessDenied(error) ? '无权查看该设备，已取消选择' : '本站未找到匹配的设备详情，已取消选择');
       return;
     }
@@ -209,29 +218,40 @@ async function readDetail(device, loading = false) {
   }
 }
 
-function showView(view = 'all') {
+function clearSelection(view = 'all') {
   activeView = view;
   pendingPose = pendingDevice = null;
   detailRequest?.abort();
   selected = null;
-  updateLink();
   displaySelection();
   forButtons('view', button => pressed(button, button.dataset.view === view));
   scene?.view(view);
+}
+
+function showView(view = 'all') {
+  clearSelection(view);
+  updateLink(true);
+}
+
+function syncDevice(deviceId) {
+  if ((selected?.id ?? pendingDevice ?? null) === (deviceId ?? null)) return;
+  clearSelection();
+  pendingDevice = deviceId;
 }
 
 function renderDevices(items, message = '本站暂无设备') {
   const container = byId('devices');
   const locating = Boolean(pendingDevice);
   const { current, changed, selectionLost } = reconcileDevices(list, items, selected?.id ?? pendingDevice);
-  if (current) readDetail(current, locating);
   if (items) pendingDevice = null;
-  if (!changed && list.length) return;
   if (selectionLost && (selected || items)) {
-    showView();
+    clearSelection();
+    updateLink();
     if (items) linkWarning('本站设备清单中没有该编号，未定位设备');
   }
   selected = current;
+  if (current) readDetail(current, locating || !byId('selected-model').textContent);
+  if (!changed && list.length && !locating) return;
   const scrollTop = container.scrollTop;
   list = items ?? [];
   container.replaceChildren();
@@ -256,7 +276,7 @@ function renderDevices(items, message = '本站暂无设备') {
     container.append(row);
   }
   scene?.setDevices(list, selected?.id);
-  setFilter(filter);
+  setFilter(locating && current && current.status !== filter ? 'all' : filter);
   container.scrollTop = scrollTop;
   const located = locating && Boolean(current);
   displaySelection(located && !matchMedia('(max-width: 920px), (max-height: 520px)').matches);
@@ -276,19 +296,20 @@ function setSync(state, message) {
   buttonById('refresh').disabled = state === 'busy';
 }
 
-function updateLink() {
-  if (!site) return;
-  const next = scopeURL(location.href, site.id, month.value, selected?.id ?? pendingDevice);
-  if (next.href !== location.href) history.replaceState(history.state, '', next);
+function updateLink(push = false) {
+  writeAddress(window, {
+    station: site?.id, month: month.value, device: selected?.id ?? pendingDevice, regional: region.isOpen()
+  }, push);
 }
 
 function resetSite(next) {
   linkWarning();
+  detailRequest?.abort();
+  selected = null;
   pendingDay = pendingDevice = pendingPose = null;
   activeView = 'all';
   site = next;
   setFilter('all');
-  detailRequest?.abort();
   renderDevices(null, '读取设备中');
   renderReport(null, '读取月报中');
   text('capacity', site?.capacityMW ?? '—');
@@ -299,12 +320,12 @@ function resetSite(next) {
 function enterSite(id) {
   const next = sites.find(candidate => candidate.id === id);
   if (!next) return;
-  if (region.isOpen()) region.close();
+  if (region.isOpen()) region.close(false);
   if (site?.id !== id) {
     resetSite(next);
     station.value = id;
-    updateLink();
   }
+  updateLink(true);
   refresh();
 }
 
@@ -353,7 +374,8 @@ async function refresh() {
   }
   if (signal.aborted) return;
   if (!visible.length) return clearScope('暂无可见电站');
-  const scope = linkedScope(location.search, visible);
+  const scope = readAddress(window, visible);
+  if (month.value !== scope.month) displayMonth(scope.month);
   if (!scope.site) {
     clearScope(scope.deviceWarning, visible);
     linkWarning(scope.deviceWarning);
@@ -378,7 +400,7 @@ async function refresh() {
   if (initial) {
     initial = false;
     restorePage(scope);
-  }
+  } else syncDevice(scope.device);
   updateLink();
   const request = readStation(site.id, month.value, signal);
   const regionReady = region.update(sites, month.value, signal, site.id, request);
@@ -389,7 +411,8 @@ async function refresh() {
     if (drawer.isOpen()) drawer.close();
     drawer.update(null, month.value);
     if (selected || pendingDevice) {
-      showView();
+      clearSelection();
+      updateLink();
       linkWarning('无权查看本站设备，已取消选择');
     }
     renderDevices(null, '无访问权限');
@@ -411,24 +434,47 @@ async function refresh() {
   else setSync('ready', `${syncedAt.format(new Date())} 已同步`);
 }
 
+function displayMonth(value) {
+  month.defaultValue = month.value = value;
+  text('display-month', value.replace('-', ' 年 ') + ' 月');
+}
+
 function setMonth(value) {
-  if (isMonth(value)) {
-    if (region.isOpen()) region.clear('正在读取区域数据');
-    month.value = value;
-    text('display-month', value.replace('-', ' 年 ') + ' 月');
-    updateLink();
-    refresh();
-  } else {
+  if (!isMonth(value)) {
     month.value = month.defaultValue;
+    return;
   }
-  month.defaultValue = month.value;
+  if (region.isOpen()) region.clear('正在读取区域数据');
+  displayMonth(value);
+  updateLink(true);
+  refresh();
+}
+
+function followAddress() {
+  detailRequest?.abort();
+  linkWarning();
+  const scope = readAddress(window, sites);
+  if (drawer.isOpen() && (scope.regional || site?.id !== scope.site?.id)) drawer.close();
+  displayMonth(scope.month);
+  if (site && site.id !== scope.site?.id) {
+    resetSite(null);
+    station.value = '';
+    station.disabled = true;
+  } else if (site) syncDevice(scope.device);
+  if (scope.regional) region.open(false);
+  else if (region.isOpen()) region.close(false);
+  refresh();
 }
 
 month.onchange = () => setMonth(month.value);
 byId('prev-month').onclick = () => setMonth(shiftMonth(month.value, -1));
 byId('next-month').onclick = () => setMonth(shiftMonth(month.value, 1));
 byId('refresh').onclick = refresh;
-setMonth(linkedScope(location.search, []).month);
+window.addEventListener('popstate', followAddress);
+window.addEventListener('pageshow', event => {
+  if (event.persisted) followAddress();
+});
+followAddress();
 setInterval(() => {
   if (!document.hidden && !buttonById('refresh').disabled) refresh();
 }, 30000);

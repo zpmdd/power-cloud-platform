@@ -59,7 +59,7 @@ function card(row, current) {
   return button;
 }
 
-export function mountRegion(onEnter, onOpen) {
+export function mountRegion(onEnter, onToggle) {
   const main = document.querySelector('main');
   const trigger = document.createElement('button');
   trigger.id = 'open-region';
@@ -104,7 +104,7 @@ export function mountRegion(onEnter, onOpen) {
     message.hidden = false;
   }
 
-  function close() {
+  function close(notify = true) {
     version++;
     section.hidden = true;
     main.inert = false;
@@ -112,9 +112,10 @@ export function mountRegion(onEnter, onOpen) {
     trigger.setAttribute('aria-expanded', 'false');
     trigger.focus({ preventScroll: true });
     clear('');
+    if (notify) onToggle();
   }
 
-  function open(reload = true) {
+  function open(notify = true) {
     if (!map.querySelector('svg')) map.insertAdjacentHTML('afterbegin', relief());
     clear('正在读取区域数据');
     section.hidden = false;
@@ -122,7 +123,7 @@ export function mountRegion(onEnter, onOpen) {
     document.body.classList.add('regional');
     trigger.setAttribute('aria-expanded', 'true');
     closeButton.focus({ preventScroll: true });
-    if (reload) onOpen();
+    if (notify) onToggle();
   }
 
   async function update(sites, month, signal, current, currentRequest) {
@@ -143,10 +144,7 @@ export function mountRegion(onEnter, onOpen) {
     const active = document.activeElement?.closest('.region-marker')?.getAttribute('data-site');
     const buttons = totals.rows.map(row => {
       const button = card(row, current);
-      button.onclick = () => {
-        close();
-        onEnter(row.id);
-      };
+      button.onclick = () => onEnter(row.id);
       return button;
     });
     message.hidden = true;
@@ -162,6 +160,6 @@ export function mountRegion(onEnter, onOpen) {
   }
 
   trigger.onclick = () => open();
-  closeButton.onclick = close;
+  closeButton.onclick = () => close();
   return { open, close, clear, update, isOpen: () => !section.hidden };
 }

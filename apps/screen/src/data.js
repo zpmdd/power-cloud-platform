@@ -147,13 +147,11 @@ export function linkedScope(search, sites) {
 
 export function scopeURL(href, stationId, month, deviceId = null) {
   const url = new URL(href);
-  url.searchParams.delete('amp;month');
-  url.searchParams.delete('amp;station');
-  url.searchParams.delete('amp;device');
+  url.search = '';
+  url.hash = '';
   url.searchParams.set('station', stationId);
   url.searchParams.set('month', month);
   if (inStation(stationId, deviceId)) url.searchParams.set('device', deviceId);
-  else url.searchParams.delete('device');
   return url;
 }
 

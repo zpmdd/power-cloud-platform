@@ -70,14 +70,13 @@ test('只认完整编号，未命中、设备被移除或切站后不沿用同�
   }
 });
 
-test('切月保留当前设备，关闭、切站和复制新链接时消除旧编号及 HTML 旧参数', () => {
-  const href = 'https://example.invalid/' + link + '&amp;device=S1-D1&v=1#view';
+test('切月保留当前设备，关闭、切站和复制新链接时移除旧编号及无关参数', () => {
+  const href = 'https://example.invalid/demo/screen/' + link + '&amp;device=S1-D1&v=1&taskId=fiction&role=example&view=custom#view';
   const updated = scopeURL(href, 'S2', '2026-12', device.id);
   assert.deepEqual(updated.searchParams.getAll('device'), [device.id]);
   assert.equal(updated.searchParams.has('amp;device'), false);
   assert.equal(updated.searchParams.get('month'), '2026-12');
-  assert.equal(updated.searchParams.get('v'), '1');
-  assert.equal(updated.hash, '#view');
+  assert.equal(updated.href, 'https://example.invalid/demo/screen/?station=S2&month=2026-12&device=S2-D5');
   const changed = scopeURL(updated, 'S2', month, 'S2-D6');
   assert.equal(linkedScope(changed.search, sites).device, 'S2-D6');
   for (const url of [scopeURL(changed, 'S2', month), scopeURL(changed, 'S1', month, device.id)]) {
