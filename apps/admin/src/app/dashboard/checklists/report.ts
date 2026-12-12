@@ -4,6 +4,7 @@ export type Report = Omit<Summary, "status" | "id" | "updatedAt"> & {
   stationId: string;
   id: string | null;
   status: Summary["status"] | "pending";
+  createdAt?: string | null;
   updatedAt: string | null;
   submittedAt: string | null;
   items: Item[];
@@ -11,7 +12,21 @@ export type Report = Omit<Summary, "status" | "id" | "updatedAt"> & {
 
 const positive = (value: number) => Number.isSafeInteger(value) && value > 0;
 const present = (value: string | null) => typeof value === "string" && value.trim().length > 0;
-const dated = (value: string | null) => typeof value === "string" && Number.isFinite(Date.parse(value));
+// 月检服务使用带时区的 ISO 时间。按时刻比较，兼容相同时间的 UTC 表达。
+function instant(value: string | null | undefined) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value))
+    return Number.NaN;
+  // Date.parse 会把部分不存在的日期移到下月，不能据此认定两个回执相同。
+  const date = value.slice(0, 10);
+  const day = new Date(`${date}T00:00:00Z`);
+  if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== date || value.slice(11, 13) === "24")
+    return Number.NaN;
+  return Date.parse(value);
+}
+
+export function sameSavedRecord(receipt: Report, current: Report) {
+  return !!receipt.id && receipt.id === current.id && instant(receipt.updatedAt) === instant(current.updatedAt);
+}
 
 export function matchesReport(
   data: Report | null | undefined,
@@ -57,15 +72,21 @@ export function matchesReport(
     return (
       data.id === null &&
       data.version === 0 &&
+      data.createdAt == null &&
       data.updatedAt === null &&
       data.submittedAt === null &&
       filled === 0 &&
       data.items.every((item) => !item.note)
     );
   }
-  if (!data.total || !present(data.id) || !positive(data.version) || !dated(data.updatedAt)) return false;
+  const updated = instant(data.updatedAt);
+  if (!data.total || !present(data.id) || !positive(data.version) || !Number.isFinite(updated)) return false;
+  if (data.createdAt !== undefined) {
+    const created = instant(data.createdAt);
+    if (!Number.isFinite(created) || created > updated || (data.version === 1 && created !== updated)) return false;
+  }
   if (data.status === "draft") return data.submittedAt === null;
-  return data.status === "submitted" && filled === data.total && data.submittedAt === data.updatedAt;
+  return data.status === "submitted" && filled === data.total && instant(data.submittedAt) === updated;
 }
 
 // 与服务端 str.strip() 保持一致，例如保留正文起始的字节序标记。
@@ -78,6 +99,8 @@ export function matchesReceipt(data: Report, before: Report, items: Item[], acti
     !matchesReport(data, before.stationId, { month: before.month, reportId: before.id ?? undefined }) ||
     data.status !== (action === "submit" ? "submitted" : "draft") ||
     data.version !== before.version + 1 ||
+    (before.id && instant(data.updatedAt) < instant(before.updatedAt)) ||
+    (before.createdAt && data.createdAt !== undefined && instant(before.createdAt) !== instant(data.createdAt)) ||
     data.project !== before.project ||
     data.templateVersion !== before.templateVersion ||
     data.total !== items.length

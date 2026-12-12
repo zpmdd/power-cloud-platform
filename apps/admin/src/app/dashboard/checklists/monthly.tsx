@@ -33,7 +33,7 @@ import {
   Status,
   useHistory,
 } from "./history";
-import { matchesReceipt, matchesReport, type Report } from "./report";
+import { matchesReceipt, matchesReport, type Report, sameSavedRecord } from "./report";
 
 function useReport(target: Match | { month: string } | null) {
   const { station, role } = useStation();
@@ -119,7 +119,7 @@ function ReportDialog({
   const { confirmDiscard, discardDialog } = useDiscardChanges(
     dirty || unverified,
     unverified
-      ? "重新加载将清除当前输入，请先记下检查结果与备注。重读后核对本月填报记录。"
+      ? "重新加载将清除当前输入，请先记下检查结果与备注。重读后核对原月份的填报记录。"
       : "重新加载将放弃本次尚未保存的检查结果和备注。",
   );
   let notice: string | undefined;
@@ -183,7 +183,7 @@ function ReportDialog({
           stationPath(station.id, `checklists/form?month=${report.month}`),
           signal,
         );
-        if (!current || !matchesReceipt(current, report, items, action) || current.id !== receipt.id)
+        if (!current || !matchesReceipt(current, report, items, action) || !sameSavedRecord(receipt, current))
           throw new Error("新建月检记录尚未核实");
         return current;
       } catch (error) {
@@ -250,7 +250,9 @@ function ReportDialog({
               )}
             </div>
             {!editing && report.status === "submitted" && (
-              <p className="text-muted-foreground text-xs">已锁定提交时的结果和模板，导出包含本月全部项目。</p>
+              <p className="text-muted-foreground text-xs">
+                已锁定提交时的结果和模板，导出包含{monthLabel(report.month)}的全部项目。
+              </p>
             )}
             {editing ? (
               <div className="min-h-24 min-w-0 divide-y overflow-y-auto border-y px-1">
@@ -326,7 +328,7 @@ function ReportDialog({
               <p role="status" className="text-muted-foreground text-[0.8125rem]">
                 {!confirmation && "可先保存草稿。全部项目填写后才能提交。"}
                 {confirmation === "submit" &&
-                  `本月共 ${items.length} 项，异常 ${issues} 项。提交后不能修改，确认提交吗？`}
+                  `${monthLabel(report.month)}共 ${items.length} 项，异常 ${issues} 项。提交后不能修改，确认提交吗？`}
                 {confirmation === "discard" && "本次修改尚未保存，确认放弃吗？"}
               </p>
             )}

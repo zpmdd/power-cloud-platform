@@ -1,4 +1,4 @@
-import { matchesReceipt, matchesReport, type Report } from "../src/app/dashboard/checklists/report";
+import { matchesReceipt, matchesReport, type Report, sameSavedRecord } from "../src/app/dashboard/checklists/report";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -57,6 +57,25 @@ test("月检按本站月份和所选单号识别，待填表不能携带历史�
   assert.ok(!matchesReport({ ...template, items: draft.items, filled: 1, issues: 1 }, "S1", query));
   assert.ok(!matchesReport({ ...template, items: [item, item] }, "S1", query));
   assert.ok(!matchesReport(null, "S1", query));
+});
+
+test("首存回执与按月重读必须是同一单号和时刻，旧服务可省略创建时间", () => {
+  const utc = "2026-11-03T04:30:00Z";
+  const earlier = "2001-01-01T12:00:00+08:00";
+  const original = { ...draft, createdAt: at };
+  assert.ok(sameSavedRecord(original, { ...draft, updatedAt: utc }));
+  assert.ok(!sameSavedRecord(original, { ...draft, updatedAt: earlier }));
+  assert.ok(!sameSavedRecord(original, { ...draft, id: "another" }));
+  assert.ok(matchesReceipt({ ...draft, createdAt: utc }, template, draft.items, "save"));
+  assert.ok(!matchesReceipt({ ...original, updatedAt: earlier }, template, draft.items, "save"));
+  assert.ok(!matchesReceipt({ ...draft, createdAt: earlier }, template, draft.items, "save"));
+  assert.ok(!matchesReceipt({ ...draft, updatedAt: "2026-11-03" }, template, draft.items, "save"));
+  assert.ok(!matchesReceipt({ ...draft, updatedAt: "2026-02-30T10:00:00Z" }, template, draft.items, "save"));
+  assert.ok(!matchesReceipt({ ...submitted, createdAt: earlier }, original, submitted.items, "submit"));
+  assert.ok(
+    !matchesReceipt({ ...submitted, updatedAt: earlier, submittedAt: earlier }, draft, submitted.items, "submit"),
+  );
+  assert.ok(matchesReceipt({ ...submitted, submittedAt: utc }, draft, submitted.items, "submit"));
 });
 
 test("首次保存核对项目、版本、状态、汇总和服务端去除首尾空白后的备注", () => {
