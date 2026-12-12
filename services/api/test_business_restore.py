@@ -1,0 +1,132 @@
+"""只在隔离的虚构业务副本上测试同版恢复核对。"""
+import io
+import os
+import sqlite3
+import unittest
+from contextlib import closing, redirect_stderr, redirect_stdout
+from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
+
+import check_business_restore as audit
+from identity import test_business
+from modules.evidence.test_evidence import png, upload
+from server import create_server
+
+
+class BusinessRestoreTest(unittest.TestCase):
+    setUp = test_business.BusinessTest.setUp
+    service = test_business.BusinessTest.service
+    request = test_business.BusinessTest.request
+
+    def backup(self, source, statement=None, values=()):
+        target = source.with_name("独立恢复件 #1 ?.sqlite")
+        with closing(sqlite3.connect(source)) as before, closing(sqlite3.connect(target)) as after:
+            before.backup(after)
+            if statement:
+                with after:
+                    self.assertNotEqual(after.execute(statement, values).rowcount, 0)
+        return target
+
+    def compare(self, left, right, status, message):
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            self.assertEqual(audit.main([str(left), str(right)]), status, output.getvalue())
+        text = output.getvalue()
+        self.assertIn(message, text)
+        for hidden in (str(left), str(right), "虚构月检", "虚构申报", "S1-PP1", "S1-T1106"):
+            self.assertNotIn(hidden, text)
+
+    def test_http_receipts_reviews_photos_and_restart(self):
+        base = "/stations/S1/"
+        for demo in (True, False):
+            with self.service(demo=demo):
+                requests = base + "production/requests"
+                applications = [self.request("operator", requests, dict(
+                    planId=plan, planVersion=1, requestId="apply-" + plan,
+                    startDate="2026-11-19", endDate="2026-11-21", note="虚构申报",
+                )) for plan in ("S1-PP1", "S1-PP2")]
+                batch = dict(action="approve", note="虚构通过", requestId="test-pair",
+                             items=[dict(id=row["id"], version=1) for row in applications])
+                receipt = self.request("reviewer", requests + "/review", batch)
+                self.assertEqual(self.request("reviewer", requests + "/review", batch), receipt)
+                original = self.request("operator", base + "checklists/form?month=2026-10")
+                self.request("reviewer", base + "checklists/reports/" + original["id"] + "/review",
+                             dict(action="return", version=0, note="虚构月检", requestId=uuid4().hex,
+                                  sourceDigest=original["review"]["sourceDigest"], reportVersion=original["version"]))
+                self.request("operator", base + "training/records/S1-T1106/photos",
+                             dict(version=1, photos=[upload(png())]))
+
+            source = self.demo if demo else self.business
+            target = self.backup(source)
+            with create_server(target, accounts_path=None if demo else self.accounts):
+                pass
+
+            def files():
+                return {p.name: sha256(p.read_bytes()).digest() for p in source.parent.iterdir()}
+
+            before = files()
+            self.compare(source, target, 0, "结构和内容一致")
+            self.assertEqual(before, files())
+            for change, label in (
+                ("DELETE FROM production_approval_batches", "production_approval_batches"),
+                ("UPDATE production_approval_batches SET response=replace(response,'S1-PP2','S1-PP1')",
+                 "production_approval_batches"),
+                ("UPDATE checklists_reviews SET note='虚构复核'", "checklists_reviews"),
+                ("UPDATE training_photos SET content=zeroblob(length(content))", "training_photos"),
+                ("UPDATE training_photos SET recordId='none'", "外键"),
+                ("UPDATE sqlite_sequence SET seq=seq+1", "sqlite_sequence"),
+                ("DELETE FROM activity_records", "activity_records"),
+                ("UPDATE daily SET kwh=kwh+1 WHERE station='S2' AND day='2026-11-01'", "daily"),
+            ):
+                with self.subTest(demo=demo, table=label):
+                    self.compare(source, self.backup(source, change), 1, label)
+
+    def test_order_statistics_and_version_marker(self):
+        with create_server(self.demo):
+            pass
+        target = self.backup(self.demo)
+        with closing(sqlite3.connect(target)) as db, db:
+            db.executescript("""
+                CREATE TEMP TABLE reversed AS SELECT * FROM daily ORDER BY station DESC, day DESC;
+                DELETE FROM daily;
+                INSERT INTO daily SELECT * FROM reversed;
+                ANALYZE;
+            """)
+        self.compare(self.demo, target, 0, "结构和内容一致")
+        with closing(sqlite3.connect(target)) as db, db:
+            db.execute("PRAGMA user_version=7")
+        self.compare(self.demo, target, 1, "版本标记")
+
+    def test_structure_and_keys_checked_even_if_both_copies_match(self):
+        with create_server(self.demo):
+            pass
+        for change, label in (
+            ("DROP TABLE checklists_reviews", "结构"),
+            ("DROP TRIGGER organization_department_version", "结构"),
+            ("CREATE INDEX unrelated ON tasks(station)", "结构"),
+            ("INSERT INTO daily VALUES(NULL,'2026-11-06',100,1)", "空键"),
+        ):
+            altered = self.backup(self.demo, change)
+            twin = altered.with_name("第二份.sqlite")
+            twin.write_bytes(altered.read_bytes())
+            self.compare(altered, twin, 1, label)
+
+    def test_reject_alias_sidecars_invalid_files_and_mixed_modes(self):
+        with create_server(self.business, accounts_path=self.accounts), create_server(self.demo):
+            pass
+        target = self.backup(self.business)
+        self.compare(self.business, self.demo, 1, "身份模式")
+        self.compare(self.accounts, target, 1, "账号库")
+        self.compare(self.business, target.with_name("不存在.sqlite"), 1, "无法核对")
+        self.assertFalse(target.with_name("不存在.sqlite").exists())
+        alias = target.with_name("同一文件.sqlite")
+        os.link(target, alias)
+        self.compare(alias, target, 1, "独立恢复件")
+        for suffix in ("-journal", "-wal", "-shm"):
+            extra = Path(str(target) + suffix)
+            extra.touch()
+            self.compare(self.business, target, 1, "伴随文件")
+            extra.unlink()
+        target.write_bytes(b"unreadable")
+        self.compare(self.business, target, 1, "无法核对")

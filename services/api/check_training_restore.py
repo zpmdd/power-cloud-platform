@@ -4,21 +4,11 @@ import hashlib
 import json
 import sqlite3
 import sys
-from contextlib import closing
 from pathlib import Path
 
 from domain import Problem
-from server import ACCOUNT_DATA_ID
+from restore_support import Mismatch, independent, require, snapshot
 from modules.training import photos
-
-
-class Mismatch(Exception):
-    """仅返回检查项目，不在终端输出业务内容。"""
-
-
-def require(ok, message):
-    if not ok:
-        raise Mismatch(message)
 
 
 def summarize(rows):
@@ -43,17 +33,7 @@ def checked_images(db):
 
 
 def inspect(path):
-    require(path.is_file(), "请指定已存在的业务库备份副本")
-    # 只允许已独立备份的单文件快照，避免漏读仍在日志中的更改。
-    require(not any(Path(str(path) + suffix).exists() for suffix in ("-wal", "-shm", "-journal")),
-            "发现数据库伴随文件，请停止写入，用 SQLite 备份功能另存独立副本")
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
-        db.row_factory = sqlite3.Row
-        kind = db.execute("PRAGMA application_id").fetchone()[0]
-        names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        require(kind in (0, ACCOUNT_DATA_ID) and "identity_accounts" not in names
-                and {"training_records", "activity_records"} <= names, "需要配套的业务库，不能使用账号库")
-        require([r[0] for r in db.execute("PRAGMA integrity_check")] == ["ok"], "数据库完整性检查未通过")
+    with snapshot(path) as (db, kind, names):
         records = summarize(db.execute("""SELECT stationId,id,version,updatedAt,date,project,title,
             owner,content,attendees,assessment FROM training_records ORDER BY stationId,id"""))
         changes = summarize(db.execute("""SELECT id,stationId,at,role,actorId,action,subjectId,version
@@ -79,8 +59,7 @@ def inspect(path):
 
 
 def compare(reference, restored):
-    left, right = reference.resolve(strict=True), restored.resolve(strict=True)
-    require(not left.samefile(right), "请分别提供基准备份与独立恢复件")
+    left, right = independent(reference, restored)
     before, after = inspect(left), inspect(right)
     require(before[0] == after[0], "两份业务库的身份模式不一致")
     require(after[4], "恢复件缺少培训图片表，请先在独立副本上完成升级")

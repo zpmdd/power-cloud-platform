@@ -220,6 +220,14 @@ class Handler(BaseHTTPRequestHandler):
     do_OPTIONS = do_GET = do_POST = do_PUT = dispatch
 
 
+def initialize_business(conn):
+    """本机服务和恢复核对的内存基准使用相同的业务表结构。"""
+    initialize(conn)
+    for module in REGISTRY.values():
+        module.initialize(conn)
+    task_batch.initialize(conn)
+
+
 def create_server(db_path: Path, port=0, accounts_path=None):
     """CLI 和各端集成测试共用初始化。账号、演示业务、账号业务各用独立库。"""
     db_path = db_path.resolve()
@@ -242,10 +250,7 @@ def create_server(db_path: Path, port=0, accounts_path=None):
             conn.execute(f"PRAGMA application_id = {ACCOUNT_DATA_ID}")
         else:
             check(kind == 0, 400, "演示模式请使用独立演示业务库")
-        initialize(conn)
-        for module in REGISTRY.values():
-            module.initialize(conn)
-        task_batch.initialize(conn)
+        initialize_business(conn)
     server = LocalServer(("127.0.0.1", port), Handler)
     server.report_slots = BoundedSemaphore(2)
     server.db_path = db_path
