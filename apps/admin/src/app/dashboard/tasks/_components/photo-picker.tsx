@@ -8,13 +8,14 @@ import type { Task } from "@/lib/power";
 import { maxPhotos, type Photo, preparePhoto } from "./photo-files";
 import { PhotoGallery } from "./photo-gallery";
 
-export type PhotoSelection = { photos: Photo[]; confirmed: boolean; preparing: boolean };
+export type PhotoSelection = { photos: Photo[]; confirmed: boolean; preparing: boolean; sequence: number };
 
 export function initialPhotos(task: Task): PhotoSelection {
   return {
     photos: task.status === "returned" ? (task.photos ?? []) : [],
     confirmed: false,
     preparing: false,
+    sequence: (task.version - 1) * maxPhotos,
   };
 }
 
@@ -31,13 +32,13 @@ export function PhotoPicker({
 }) {
   const { photos, confirmed, preparing } = selection;
   const chooser = useRef<HTMLInputElement>(null);
-  const sequence = useRef((task.version - 1) * maxPhotos);
+  const sequence = useRef(selection.sequence);
   const [error, setError] = useState("");
   const full = photos.length >= maxPhotos;
 
   function replace(next: Photo[]) {
     setError("");
-    update({ photos: next, confirmed: false, preparing: false });
+    update({ photos: next, confirmed: false, preparing: false, sequence: sequence.current });
   }
 
   async function add(files: (File | undefined)[]) {

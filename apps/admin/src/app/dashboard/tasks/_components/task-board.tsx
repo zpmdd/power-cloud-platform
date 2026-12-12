@@ -18,7 +18,8 @@ import { PageHeading } from "../../_components/controls";
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { BatchReview } from "./batch-review";
-import { TaskDetail } from "./task-detail";
+import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
+import { TaskDetail, type TaskDraft } from "./task-detail";
 
 const tones = {
   assigned: "bg-blue-500/10 text-(--series-primary)",
@@ -74,20 +75,27 @@ function PlanFilter({
 export function TaskBoard() {
   const { station, role, taskId, update } = useStation();
   const tasks = useResource<Task[]>(role, stationPath(station.id, "tasks"));
+  // Filtering reuses task objects. A reload, new version or new station gets fresh drafts.
+  const [drafts] = useState(() => new WeakMap<Task, TaskDraft>());
   const [status, setStatus] = useState("all");
   const [year, setYear] = useState("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [workPlan, setWorkPlan] = useState("all");
   const [query, setQuery] = useState("");
   const wrongStation = tasks.data?.some((task) => task.stationId !== station.id);
   const all = wrongStation ? [] : (tasks.data ?? []);
-  const years = [...new Set(all.map((task) => task.plannedDate?.slice(0, 4) ?? "").filter(Boolean))].sort().reverse();
+  const years = [...new Set(all.map(startYear).filter(Boolean))].sort().reverse();
   const plans = [...new Set(all.map((task) => task.workPlan?.trim() ?? "").filter(Boolean))].sort((a, b) =>
     a.localeCompare(b, "zh-CN"),
   );
   const keyword = query.trim().toLowerCase();
+  const reversed = !!from && !!to && from > to;
   const matching = all.filter(
     (task) =>
-      (year === "all" || planValue(task.plannedDate?.slice(0, 4)) === year) &&
+      !reversed &&
+      (year === "all" || planValue(startYear(task)) === year) &&
+      overlapsPeriod(task, from, to) &&
       (workPlan === "all" || planValue(task.workPlan) === workPlan) &&
       [task.title, task.id, task.planId].some((value) => value.toLowerCase().includes(keyword)),
   );
@@ -96,13 +104,14 @@ export function TaskBoard() {
   function clear() {
     setStatus("all");
     setYear("all");
+    setFrom("");
+    setTo("");
     setWorkPlan("all");
     setQuery("");
   }
   function saved(next: Task) {
     tasks.replace(all.map((task) => (task.id === next.id ? next : task)));
     update({ taskId: next.id });
-    clear();
   }
   return (
     <div className="space-y-5">
@@ -113,7 +122,7 @@ export function TaskBoard() {
       >
         {role === "reviewer" && tasks.data && !wrongStation && (
           <BatchReview
-            key={JSON.stringify([station.id, status, year, workPlan, query])}
+            key={JSON.stringify([station.id, status, year, from, to, workPlan, query])}
             tasks={filtered.filter((task) => task.status === "submitted")}
             refresh={tasks.reload}
           />
@@ -170,9 +179,44 @@ export function TaskBoard() {
                 </Select>
               </div>
               <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
-                <PlanFilter label="计划年度" value={year} options={years} change={setYear} />
+                <PlanFilter label="计划开始年度" value={year} options={years} change={setYear} />
                 <PlanFilter label="工作计划" value={workPlan} options={plans} change={setWorkPlan} />
               </div>
+              <details className="space-y-2 text-xs">
+                <summary className="cursor-pointer text-(--series-primary)">
+                  {from || to ? `计划期筛选 · ${from || "不限"} 至 ${to || "不限"}` : "按计划期筛选"}
+                </summary>
+                <label htmlFor="task-period-from" className="flex items-center gap-2">
+                  <span className="shrink-0">查询开始日</span>
+                  <Input
+                    id="task-period-from"
+                    type="date"
+                    className="min-w-0 flex-1"
+                    value={from}
+                    aria-invalid={reversed}
+                    aria-describedby={reversed ? "task-period-error" : undefined}
+                    onChange={(event) => setFrom(event.target.value)}
+                  />
+                </label>
+                <label htmlFor="task-period-to" className="flex items-center gap-2">
+                  <span className="shrink-0">查询结束日</span>
+                  <Input
+                    id="task-period-to"
+                    type="date"
+                    className="min-w-0 flex-1"
+                    value={to}
+                    aria-invalid={reversed}
+                    aria-describedby={reversed ? "task-period-error" : undefined}
+                    onChange={(event) => setTo(event.target.value)}
+                  />
+                </label>
+                <p className="text-muted-foreground">含起止日。与计划期重叠的任务只列一次。</p>
+              </details>
+              {reversed && (
+                <p id="task-period-error" role="alert" className="text-destructive text-xs">
+                  查询结束日不能早于开始日。
+                </p>
+              )}
               <div className="flex items-center gap-1">
                 <div className="relative min-w-0 flex-1">
                   <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
@@ -189,7 +233,7 @@ export function TaskBoard() {
                   variant="ghost"
                   size="xs"
                   onClick={clear}
-                  disabled={status === "all" && year === "all" && workPlan === "all" && !query}
+                  disabled={status === "all" && year === "all" && workPlan === "all" && !query && !from && !to}
                 >
                   清除筛选
                 </Button>
@@ -210,7 +254,7 @@ export function TaskBoard() {
                   </span>
                   <span className="text-muted-foreground flex flex-wrap justify-between gap-1 text-xs tabular-nums">
                     <span>#{task.id.slice(0, 8)}</span>
-                    <span>计划日期 {task.plannedDate ?? "未记录"}</span>
+                    <PlanPeriod task={task} />
                     {!task.plannedDate && task.history[0] && (
                       <span>派单 {timestamp(task.history[0].at).slice(0, 16)}</span>
                     )}
@@ -220,7 +264,7 @@ export function TaskBoard() {
                   </span>
                 </button>
               ))}
-              {!filtered.length && <Empty>没有符合条件的任务</Empty>}
+              {!filtered.length && !reversed && <Empty>没有符合条件的任务</Empty>}
             </div>
           </section>
           {selected && (
@@ -234,14 +278,7 @@ export function TaskBoard() {
                   任务编号 {selected.id} · V{selected.version}
                 </p>
                 <div className="flex flex-wrap gap-x-5 gap-y-1 pt-1 text-[0.8125rem] [overflow-wrap:anywhere] tabular-nums">
-                  <span>
-                    计划日期{" "}
-                    {selected.plannedDate ? (
-                      <time dateTime={selected.plannedDate}>{selected.plannedDate}</time>
-                    ) : (
-                      "未记录"
-                    )}
-                  </span>
+                  <PlanPeriod task={selected} />
                   <span>执行周期 {selected.cycle?.trim() || "未记录"}</span>
                   {selected.planVersion !== undefined && <span>方案版本 V{selected.planVersion}</span>}
                   <span className="basis-full">工作计划 {selected.workPlan?.trim() || "未记录"}</span>
@@ -250,6 +287,7 @@ export function TaskBoard() {
               <TaskDetail
                 key={`${selected.id}:${selected.version}`}
                 task={selected}
+                drafts={drafts}
                 saved={saved}
                 refresh={tasks.reload}
               />

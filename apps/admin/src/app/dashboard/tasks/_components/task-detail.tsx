@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 
 import { Archive, ArrowLeft, ClipboardPlus, CornerUpLeft, Send } from "lucide-react";
 import { toast } from "sonner";
@@ -24,7 +24,8 @@ import { answerText, answerValues, checkItems, type Value } from "./answers";
 import { InspectionItems } from "./inspection-items";
 import { photoPayload } from "./photo-files";
 import { PhotoGallery } from "./photo-gallery";
-import { initialPhotos, PhotoPicker } from "./photo-picker";
+import { initialPhotos, PhotoPicker, type PhotoSelection } from "./photo-picker";
+import { PlanPeriod, samePeriod } from "./plan-period";
 
 const actions = {
   assign: { name: "生成任务", icon: ClipboardPlus },
@@ -111,20 +112,45 @@ export const Timeline = memo(function Timeline({ task }: { task: Task }) {
 
 const resultText = { submit: "巡检结果已提交", return: "已退回，等待补充", archive: "任务已归档" };
 
-export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task: Task) => void; refresh: () => void }) {
+export type TaskDraft = {
+  note: string;
+  values: Map<string, Value>;
+  selection: PhotoSelection;
+  conflict?: { message: string; conflict: boolean };
+};
+
+type DetailProps = {
+  task: Task;
+  drafts: WeakMap<Task, TaskDraft>;
+  saved: (task: Task) => void;
+  refresh: () => void;
+};
+
+export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
   const { role, station } = useStation();
   const available = allowedActions(role, task.status);
   const submitting = available.includes("submit");
   const reviewing = available.includes("archive");
-  const [note, setNote] = useState(submitting ? task.result : "");
-  const [selection, setSelection] = useState(() => initialPhotos(task));
-  const [values, setValues] = useState(() => answerValues(task.answers));
+  const [draft] = useState(() => drafts.get(task));
+  const [note, setNote] = useState(draft?.note ?? (submitting ? task.result : ""));
+  const [selection, setSelection] = useState(() => draft?.selection ?? initialPhotos(task));
+  const [values, setValues] = useState(() => draft?.values ?? answerValues(task.answers));
   const change = useCallback((id: string, value: Value) => {
     setValues((previous) => new Map(previous).set(id, value));
   }, []);
   const inspection = useMemo(() => checkItems(task.inspectionItems, values), [task.inspectionItems, values]);
   const [confirming, setConfirming] = useState(false);
-  const { busy, failure, execute } = useOperation();
+  const { busy, failure: requestFailure, execute } = useOperation();
+  const failure = requestFailure ?? draft?.conflict;
+  useEffect(() => {
+    if (!submitting && !reviewing) return;
+    drafts.set(task, {
+      note,
+      values,
+      selection: selection.preparing ? { ...selection, preparing: false } : selection,
+      conflict: failure?.conflict ? failure : undefined,
+    });
+  }, [drafts, task, submitting, reviewing, note, values, selection, failure]);
   const blocked = busy || Boolean(failure?.conflict);
   const noteLength = Array.from(note.trim()).length;
   const waiting = task.status === "submitted" ? "等待审核员处理。" : "等待运行员填报巡检结果。";
@@ -162,6 +188,8 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
         );
         if (next.stationId !== station.id || next.id !== task.id)
           throw new ApiError("返回的任务与当前任务不符，请重新加载后核对。", 409);
+        if (next.version !== task.version + 1 || !samePeriod(task, next))
+          throw new ApiError("返回的任务版本或计划期与预期不符，请重新加载后核对。", 409);
         if (action === "submit" && (next.photos?.length ?? 0) !== selection.photos.length)
           throw new ApiError("任务可能已提交，但返回的照片数量不符，请重新加载后核对。", 409);
         return next;
@@ -233,7 +261,10 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
               )}
             </div>
             <Failure failure={failure} onRefresh={refresh} />
-            <div className="flex flex-wrap justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <span className="text-muted-foreground mr-auto text-xs">
+                <PlanPeriod task={task} />
+              </span>
               {submitting && (
                 <Button disabled={!canPerform("submit")} onClick={() => perform("submit")}>
                   <Send />
@@ -254,8 +285,12 @@ export function TaskDetail({ task, saved, refresh }: { task: Task; saved: (task:
                     <DialogContent>
                       <DialogHeader>
                         <DialogTitle>确认归档这条巡检任务？</DialogTitle>
-                        <DialogDescription>
-                          {task.title} · #{task.id.slice(0, 8)} 归档后将保留全部处理记录，无法再次退回。
+                        <DialogDescription className="[overflow-wrap:anywhere]">
+                          {task.title} · #{task.id} · V{task.version}
+                          <span className="my-1 block">
+                            <PlanPeriod task={task} />
+                          </span>
+                          归档后将保留全部处理记录，无法再次退回。
                         </DialogDescription>
                       </DialogHeader>
                       <DialogFooter>

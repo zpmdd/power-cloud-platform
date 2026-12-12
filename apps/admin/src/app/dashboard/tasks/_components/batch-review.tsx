@@ -23,6 +23,7 @@ import type { Role, Task } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { Empty, Failure } from "../../_components/state";
+import { PlanPeriod, samePeriod } from "./plan-period";
 import { Timeline } from "./task-detail";
 
 const limit = 20;
@@ -61,6 +62,7 @@ async function reviewTasks(role: Role, stationId: string, decision: Decision, no
         task?.stationId !== stationId ||
         task.id !== items[index].id ||
         task.version !== items[index].version + 1 ||
+        !samePeriod(decision.tasks[index], task) ||
         task.status !== expectedStatus,
     )
   )
@@ -108,7 +110,7 @@ function ReviewRow({
           <span className="space-y-1">
             <span className="block font-medium">{task.title}</span>
             <span className="text-muted-foreground block text-xs">
-              {task.id} · V{task.version} · 计划日期 {task.plannedDate ?? "未记录"}
+              {task.id} · V{task.version} · <PlanPeriod task={task} />
             </span>
             <span className="text-muted-foreground block text-xs">
               工作计划 {task.workPlan?.trim() || "未记录"} · 执行周期 {task.cycle?.trim() || "未记录"}
@@ -298,7 +300,7 @@ function ReviewPanel({ tasks, refresh, close }: ReviewProps & { close: () => voi
                     {task.id} · V{task.version}
                   </p>
                   <p className="text-muted-foreground text-xs">
-                    {task.title} · 计划日期 {task.plannedDate ?? "未记录"}
+                    {task.title} · <PlanPeriod task={task} />
                   </p>
                 </div>
               </li>
