@@ -15,6 +15,12 @@ import { type PhotoDetail, photoLimit, prepareOriginal, type SelectedPhoto } fro
 type PendingPhoto = SelectedPhoto & { key: string };
 type Step = "edit" | "confirm" | "unknown" | "conflict";
 
+const blockedReason: Partial<Record<number, string>> = {
+  403: "当前身份无权追加",
+  404: "本站未找到该培训记录",
+  409: "培训记录已变更",
+};
+
 export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDetail) => void) {
   const { role, station } = useStation();
   const [session] = useState(() => photoSession(role, station.id));
@@ -101,7 +107,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
         setStep("edit");
         setBatch(undefined);
         saved(next);
-        if (check) toast.info("本站该版本的图片与所选内容一致，未再次提交。请在操作记录中核对提交人。");
+        if (check) toast.info("该版本的图片与所选内容一致，未再次提交。账号模式下，管理者可查站内操作记录。");
         else toast.success(`已追加 ${files.length} 张培训原图，并核对新版清单。`);
       } catch (error) {
         if (!session.current(signal)) return;
@@ -110,9 +116,9 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
           setStep("edit");
           setBatch(undefined);
           setFailure(errorMessage(error));
-        } else if (!check && [403, 404, 409].includes(status)) {
+        } else if (!check && blockedReason[status]) {
           setStep("conflict");
-          setFailure(`${errorMessage(error)} 请关闭详情并刷新列表，重新核对站点、权限和版本。`);
+          setFailure(`${blockedReason[status]}，本次未追加图片。关闭详情后列表会自动刷新，请核对后再选图。`);
         } else {
           setStep("unknown");
           const reason = error instanceof ApiError ? error.message : "未收到可核实的服务响应。";
