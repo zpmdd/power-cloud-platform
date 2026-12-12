@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
+import { AccountTrial, useAccountTrial } from "./account-trial";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import {
   actionNames,
@@ -36,7 +37,7 @@ import { PreviewStatus } from "./use-preview";
 type UsersProps = EditorProps & { department: string; select: (id: string) => void };
 
 export function Users({ data, department, select, save, refresh, readOnly }: UsersProps) {
-  const { role, station } = useStation();
+  const { role, station, actorId } = useStation();
   const editable = role === "operator" && !readOnly;
   const [keyword, setKeyword] = useState("");
   const [state, setState] = useState("all");
@@ -45,6 +46,7 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [current, setCurrent] = useState<Profile | "new">();
   const [createdId, setCreatedId] = useState<string>();
+  const trial = useAccountTrial(data);
   if (data.stationId !== station.id) {
     return (
       <Failure failure={{ message: "人员档案与当前站点不符，请重新加载。", conflict: true }} onRefresh={refresh} />
@@ -75,6 +77,15 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
   );
   return (
     <div className="grid items-start gap-4 @3xl:grid-cols-[14rem_minmax(0,1fr)]">
+      {trial && (
+        <AccountTrial
+          key={`${actorId}-${data.version}`}
+          data={data}
+          trial={trial}
+          refresh={refresh}
+          readOnly={readOnly}
+        />
+      )}
       <aside className="panel @container overflow-hidden">
         <div className="flex items-center gap-2 px-4 pt-3.5">
           <FolderTree className="text-muted-foreground size-4" />
@@ -243,6 +254,7 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
           key={current === "new" ? current : current.id}
           data={data}
           user={current === "new" ? undefined : current}
+          linked={current !== "new" && trial?.list?.accounts.some((entry) => entry.binding.profileId === current.id)}
           readOnly={readOnly}
           refresh={refresh}
           save={save}
@@ -262,7 +274,7 @@ const newProfile: Omit<Profile, "id"> = {
   roleIds: [],
 };
 
-function ProfileDialog(props: ProfileProps) {
+function ProfileDialog(props: ProfileProps & { linked?: boolean }) {
   const { data, user } = props;
   const { station, role } = useStation();
   const initial = user ?? newProfile;
@@ -312,7 +324,10 @@ function ProfileDialog(props: ProfileProps) {
             {user ? `${user.name} · ${editable ? "档案与角色" : "虚构档案"}` : "新增虚构人员档案"}
           </DialogTitle>
           <DialogDescription>
-            {station.name} · {user ? user.id : "仅在本站建档"} · 请填写虚构资料，不创建登录账号，不改变实际权限。
+            {station.name} · {user ? user.id : "仅在本站建档"} ·{" "}
+            {props.linked
+              ? "此档案已绑定本机虚构账号。主职和兼职可能影响一站访问，停用后该账号将无法登录。档案角色仅供试算。"
+              : "请填写虚构资料，不创建登录账号，不改变实际权限。"}
           </DialogDescription>
         </DialogHeader>
         {/* 试算和同名提示随输入更新，固定表单起点，避免复选框在点击时移动。 */}
