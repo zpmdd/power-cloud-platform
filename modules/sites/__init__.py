@@ -17,6 +17,12 @@ _SEEDS = {
 }
 
 
+def station_attributes(sid):
+    """设备统计与档案使用相同的只读业主和能源类型，不受展示别名影响。"""
+    check(sid in _PROFILES, 404, "本站暂无演示档案")
+    return {key: _PROFILES[sid][key] for key in ("owner", "energyType")}
+
+
 def initialize(db):
     db.execute("""
         CREATE TABLE IF NOT EXISTS sites_versions(

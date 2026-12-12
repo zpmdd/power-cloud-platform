@@ -50,7 +50,7 @@
 ```json
 {
   "stationId": "S1", "capacityMW": 48, "total": 1, "componentCount": 2,
-  "stationName": "晴川光伏一站（虚构）", "energyType": "光伏", "owner": "示例业主甲（虚构）",
+  "stationName": "晴川光伏一站（虚构）", "energyType": "光伏", "owner": "示例能源甲方（虚构）",
   "marked": 1, "unmarked": 0, "locked": 0,
   "byStatus": {"normal": 0, "warning": 1}, "byArea": {"S1-A12": 1},
   "byType": {"逆变器": 1}, "byModel": {"DEMO-03": 1}, "byModelClass": {"S1-MC-INV-B": 1}

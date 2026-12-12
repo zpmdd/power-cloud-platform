@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 
 from domain import Problem, SCOPES, STATIONS, check, devices, now, verify_version
+from modules.sites import station_attributes
 
 from . import catalog, register
 
@@ -33,7 +34,6 @@ _CATALOG = {
     "气象站": ("示例仪表丙（虚构）", (("辐照计", "IR"), ("风速仪", "WS"))),
     "SVG": ("示例电气甲（虚构）", (("功率单元", "PU"), ("控制板", "CB"))),
 }
-_OWNERS = {"S1": "示例业主甲（虚构）", "S2": "示例业主乙（虚构）"}
 
 
 def initialize(db):
@@ -179,7 +179,7 @@ def _stats(station, rows):
 
     marked = sum(row["marked"] for row in rows)
     return dict(stationId=station["id"], capacityMW=station["capacityMW"], total=len(rows),
-                stationName=station["name"], energyType="光伏", owner=_OWNERS[station["id"]],
+                stationName=station["name"], **station_attributes(station["id"]),
                 componentCount=sum(row["componentCount"] for row in rows),
                 marked=marked, unmarked=len(rows) - marked, locked=sum(row["locked"] for row in rows),
                 byStatus={"normal": 0, "warning": 0, **counts("status")},
