@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useResource } from "@/hooks/use-resource";
-import { stationPath } from "@/lib/api";
+import { localIdentity, stationPath } from "@/lib/api";
 import { type Device, timestamp } from "@/lib/power";
 
 import { MonthSelect, PageHeading } from "../_components/controls";
@@ -33,6 +33,7 @@ const roleHints = {
 function useSelection(stationId: string) {
   const key = `power-cloud.defects.${stationId}`;
   const [id, select] = useState(() => {
+    if (localIdentity) return "";
     try {
       return sessionStorage.getItem(key) ?? "";
     } catch {
@@ -40,6 +41,7 @@ function useSelection(stationId: string) {
     }
   });
   useEffect(() => {
+    if (localIdentity) return;
     try {
       if (id) sessionStorage.setItem(key, id);
       else sessionStorage.removeItem(key);

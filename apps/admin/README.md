@@ -34,3 +34,15 @@ npm run dev
 ## 开源许可
 
 工作台基于 Studio Admin 中文版适配，包含侧栏、标签管理、偏好设置、主题和 UI 组件。原作者 Mohammed Arham Khan 的 [MIT 许可](LICENSE.studio-admin) 随源码保留。字体由 npm 包本地提供。许可文件包括 [Geist](public/licenses/geist.txt)、[Noto Sans SC 和 Noto Serif SC](public/licenses/noto-sans-and-serif-sc.txt)、[霞鹜文楷屏幕版](public/licenses/lxgw-wenkai-screen.txt) 和 [文楷 Webfont 包](public/licenses/lxgw-wenkai-webfont.txt)。
+
+## 独立账号登录
+
+按[本机账号模式](../../services/api/README.md)创建虚构用户并启用第二个 API。确认 3100 未运行其他后台实例后，在本目录执行
+
+```sh
+NEXT_PUBLIC_IDENTITY_MODE=local NEXT_PUBLIC_API_BASE=http://127.0.0.1:8101/api npm run dev
+```
+
+登录页只接受本机 API 地址。已登录时，右上角显示当前账号和受限站点数，角色由服务端确定。点击退出登录后会话注销。刷新或重启后需要重新登录。工作台标签、站点、月份、任务和缺陷选择不跨账号保留，外观偏好由同一浏览器共享。站点授权预览只展示组织规则草案，不修改本机账号。
+
+在标准端口的演示模式下，管理者可在站点档案打开当前站月的电站大屏，运行员可从巡检任务打开 PAD 现场填报。两个应用需要另外启动，仅使用 8100 上的演示数据。账号模式不显示这两个入口。

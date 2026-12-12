@@ -2,11 +2,11 @@
 
 import { useRouter } from "next/navigation";
 
-import { ArrowRight, Factory } from "lucide-react";
+import { ArrowRight, Factory, Monitor } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
-import { stationPath } from "@/lib/api";
+import { localIdentity, stationPath } from "@/lib/api";
 import { type Energy, number, reconcile, roles, type Station } from "@/lib/power";
 
 import { ExportButton, MonthSelect, PageHeading } from "../_components/controls";
@@ -80,6 +80,19 @@ function StationCard({ site }: { site: Station }) {
         <Button variant="ghost" onClick={() => go("/dashboard/energy")}>
           月度对账
         </Button>
+        {role === "manager" && !localIdentity && (
+          <Button asChild variant="outline">
+            <a
+              href={`http://127.0.0.1:5173/?station=${encodeURIComponent(site.id)}&month=${encodeURIComponent(month)}`}
+              rel="noopener noreferrer"
+              target="_blank"
+              aria-label={`打开${site.name}大屏`}
+            >
+              <Monitor />
+              电站大屏
+            </a>
+          </Button>
+        )}
         <div className="ml-auto">
           <ExportButton site={site.id} disabled={!data?.days.length} />
         </div>

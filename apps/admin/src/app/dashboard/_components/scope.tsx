@@ -2,10 +2,17 @@
 
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 
+import { toast } from "sonner";
+import { useStore } from "zustand";
+
+import { useSidebar } from "@/components/ui/sidebar";
 import { useResource } from "@/hooks/use-resource";
+import { type Account, checkExpiry, identityState, localIdentity } from "@/lib/api";
 import { type Role, roles, type Station } from "@/lib/power";
 
+import { Login } from "./login";
 import { Empty, Pending } from "./state";
+import { useWorkspace } from "./workspace/workspace";
 
 const storageKey = "power-cloud.scope.v1";
 type Selection = { role: Role; stationId: string; month: string; taskId: string };
@@ -32,6 +39,7 @@ function readSelection(): Selection {
 }
 
 type Scope = Selection & {
+  username?: string;
   update: (patch: Partial<Selection>) => void;
   station?: Station;
   stations: Station[];
@@ -54,32 +62,80 @@ export function useStation() {
 }
 
 export function ScopeProvider({ children }: { children: ReactNode }) {
+  if (!localIdentity) return <DashboardScope>{children}</DashboardScope>;
+  return <AccountScope>{children}</AccountScope>;
+}
+
+function AccountScope({ children }: { children: ReactNode }) {
+  const { account, notice } = useStore(identityState);
+  const { setOpenMobile } = useSidebar();
+  const { setSearchOpen } = useWorkspace();
+  useEffect(() => {
+    if (!account) {
+      setOpenMobile(false);
+      setSearchOpen(false);
+      toast.dismiss();
+      return;
+    }
+    const timeout = window.setTimeout(checkExpiry, account.expiresAt - Date.now());
+    window.addEventListener("pageshow", checkExpiry);
+    document.addEventListener("visibilitychange", checkExpiry);
+    return () => {
+      window.clearTimeout(timeout);
+      window.removeEventListener("pageshow", checkExpiry);
+      document.removeEventListener("visibilitychange", checkExpiry);
+    };
+  }, [account, setOpenMobile, setSearchOpen]);
+  if (!account) return <Login notice={notice} />;
+  return (
+    <DashboardScope key={account.username} account={account}>
+      {children}
+    </DashboardScope>
+  );
+}
+
+function DashboardScope({ account, children }: { account?: Account; children: ReactNode }) {
   const [selected, setSelected] = useState<Selection | null>(null);
-  const selection = selected ?? defaults;
-  const { data: stations, error, reload } = useResource<Station[]>(selection.role, selected ? "/stations" : null);
+  const selection = selected ?? { ...defaults, role: account?.role ?? defaults.role };
+  const { data, error, reload } = useResource<Station[]>(selection.role, selected ? "/stations" : null);
+  const stations = account ? data?.filter((site) => account.stations.includes(site.id)) : data;
   const station = stations?.find((site) => site.id === selection.stationId) ?? stations?.[0];
 
   const taskId = selection.stationId === station?.id ? selection.taskId : "";
 
-  useEffect(() => setSelected(readSelection()), []);
   useEffect(() => {
-    if (!selected || !station) return;
+    if (!account) {
+      setSelected(readSelection());
+      return;
+    }
+    setSelected({ ...defaults, role: account.role });
+  }, [account]);
+  useEffect(() => {
+    if (account || !selected || !station) return;
     try {
       sessionStorage.setItem(storageKey, JSON.stringify({ ...selected, stationId: station.id, taskId }));
     } catch {
       // Keep the current tab usable even if persistence is disabled.
     }
-  }, [selected, station, taskId]);
+  }, [account, selected, station, taskId]);
 
   function update(patch: Partial<Selection>) {
     const stationId = patch.stationId ?? station?.id ?? "";
-    setSelected({ ...selection, stationId, taskId: stationId === station?.id ? taskId : "", ...patch });
+    if (account && stationId && !account.stations.includes(stationId)) return;
+    setSelected({
+      ...selection,
+      stationId,
+      taskId: stationId === station?.id ? taskId : "",
+      ...patch,
+      role: account?.role ?? patch.role ?? selection.role,
+    });
   }
 
   return (
     <ScopeContext.Provider
       value={{
         ...selection,
+        username: account?.username,
         taskId,
         update,
         station,

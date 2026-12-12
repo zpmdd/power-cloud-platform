@@ -1,6 +1,28 @@
-import type { Role } from "./power";
+import { createStore } from "zustand/vanilla";
 
-const base = process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8100/api";
+import { type Role, roles } from "./power";
+
+export const localIdentity = process.env.NEXT_PUBLIC_IDENTITY_MODE === "local";
+const configuredBase = process.env.NEXT_PUBLIC_API_BASE;
+
+function apiBase() {
+  if (!localIdentity) return configuredBase ?? "http://127.0.0.1:8100/api";
+  if (configuredBase && URL.canParse(configuredBase)) {
+    const url = new URL(configuredBase);
+    if (
+      ["http:", "https:"].includes(url.protocol) &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      /^\/api\/?$/.test(url.pathname)
+    ) {
+      return `${url.origin}/api`;
+    }
+  }
+  throw new ApiError("请先配置本机账号服务地址。", 0);
+}
 
 export const stationPath = (id: string, resource: string) => `/stations/${encodeURIComponent(id)}/${resource}`;
 
@@ -21,31 +43,119 @@ export function errorMessage(error: unknown) {
 
 type Change = { method: "POST" | "PUT"; body: Record<string, unknown> };
 
-async function request(role: Role, path: string, signal: AbortSignal, change?: Change) {
-  const headers = new Headers({ "X-Demo-Role": role });
+export type Account = { username: string; role: Role; stations: string[]; expiresAt: number };
+type Identity = { account?: Account; notice?: string };
+const identity = createStore<Identity>(() => ({}));
+export const identityState: Pick<typeof identity, "getState" | "getInitialState" | "subscribe"> = identity;
+
+// The credential never enters the UI store or a persisted dashboard selection.
+let active: { token: string; controller: AbortController } | undefined;
+const expired = "登录已失效，请重新登录。";
+
+function clearSession(notice?: string) {
+  const session = active;
+  active = undefined;
+  session?.controller.abort();
+  identity.setState({ notice }, true);
+}
+
+export function checkExpiry() {
+  const { account } = identity.getState();
+  if (account && account.expiresAt <= Date.now()) clearSession(expired);
+}
+
+function send(path: string, headers: Headers, signal: AbortSignal, change?: Change) {
   if (change) headers.set("Content-Type", "application/json");
-  const response = await fetch(base + path, {
+  return fetch(apiBase() + path, {
+    ...(localIdentity && { credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" }),
     method: change?.method ?? "GET",
     cache: "no-store",
     headers,
     body: change ? JSON.stringify(change.body) : undefined,
     signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   });
+}
+
+export async function login(username: string, password: string, signal: AbortSignal) {
+  if (!localIdentity || active) throw new ApiError("当前无法登录。", 400);
+  const response = await send("/login", new Headers(), signal, { method: "POST", body: { username, password } });
+  if (!response.ok) {
+    const message = [400, 401, 403].includes(response.status)
+      ? "账号或密码有误，请重新输入。"
+      : "本机登录服务暂不可用，请稍后重试。";
+    throw new ApiError(message, response.status);
+  }
+  const data = await response.json().catch(() => null);
+  signal.throwIfAborted();
+  if (
+    typeof data?.token !== "string" ||
+    !/^[a-zA-Z0-9._~+/-]+=*$/.test(data.token) ||
+    typeof data.username !== "string" ||
+    !data.username.trim() ||
+    typeof data.role !== "string" ||
+    !Object.hasOwn(roles, data.role) ||
+    !Array.isArray(data.stations) ||
+    !data.stations.every((id: unknown) => typeof id === "string" && id.length > 0) ||
+    typeof data.expiresAt !== "string" ||
+    !(Date.parse(data.expiresAt) > Date.now())
+  ) {
+    throw new ApiError("登录信息无效，请重新登录。", 401);
+  }
+  const { token, username: name, role, stations, expiresAt } = data;
+  active = { token, controller: new AbortController() };
+  identity.setState({ account: { username: name, role, stations, expiresAt: Date.parse(expiresAt) } }, true);
+}
+
+function bearer(token: string) {
+  return new Headers({ Authorization: `Bearer ${token}` });
+}
+
+export async function logout() {
+  if (!active) return;
+  const headers = bearer(active.token);
+  clearSession();
+  const signedOut = identity.getState();
+  try {
+    const response = await send("/logout", headers, new AbortController().signal, { method: "POST", body: {} });
+    if (response.status === 401 || (response.ok && (await response.json()).ok === true)) return;
+  } catch {
+    // Local logout is final even if the account service cannot confirm revocation.
+  }
+  if (identity.getState() === signedOut) identity.setState({ notice: "本页已退出，服务端注销结果未确认。" });
+}
+
+async function request(role: Role, path: string, signal: AbortSignal, change?: Change) {
+  checkExpiry();
+  const session = active;
+  if (localIdentity && !session) throw new ApiError(expired, 401);
+  const headers = session ? bearer(session.token) : new Headers({ "X-Demo-Role": role });
+  const lifetime = session ? AbortSignal.any([signal, session.controller.signal]) : signal;
+  const response = await send(path, headers, lifetime, change);
+  lifetime.throwIfAborted();
+  if (session && response.status === 401) {
+    clearSession(expired);
+    throw new ApiError(expired, 401);
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
+    lifetime.throwIfAborted();
     throw new ApiError(body?.error ?? `请求失败（${response.status}）`, response.status);
   }
-  return response;
+  return { response, lifetime };
 }
 
 export async function jsonRequest<T>(role: Role, path: string, signal: AbortSignal, change?: Change): Promise<T> {
-  const response = await request(role, path, signal, change);
-  return response.json();
+  const { response, lifetime } = await request(role, path, signal, change);
+  const data = await response.json();
+  lifetime.throwIfAborted();
+  return data;
 }
 
 export async function fetchFile(role: Role, path: string, signal: AbortSignal) {
-  const response = await request(role, path, signal);
-  return response.blob();
+  const { response, lifetime } = await request(role, path, signal);
+  const file = await response.blob();
+  lifetime.throwIfAborted();
+  return file;
 }
 
 export async function download(role: Role, path: string, signal: AbortSignal, filename: string) {

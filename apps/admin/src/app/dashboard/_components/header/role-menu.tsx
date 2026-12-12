@@ -3,12 +3,13 @@
 import { useState } from "react";
 
 import { cn } from "cn";
-import { Check, ChevronsUpDown, ClipboardCheck, HardHat, UsersRound } from "lucide-react";
+import { Check, ChevronsUpDown, ClipboardCheck, HardHat, LogOut, UsersRound } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useSidebar } from "@/components/ui/sidebar";
+import { logout } from "@/lib/api";
 import { type Role, roles } from "@/lib/power";
 
 import { useScope } from "../scope";
@@ -17,17 +18,18 @@ import styles from "../sidebar/sidebar.module.css";
 const icons = { operator: HardHat, reviewer: ClipboardCheck, manager: UsersRound };
 
 export function RoleMenu({ sidebar = false }: { sidebar?: boolean }) {
-  const { role, stations, update } = useScope();
+  const { username, role, stations, update } = useScope();
   const { setOpenMobile } = useSidebar();
   const [open, setOpen] = useState(false);
   const Icon = icons[role];
+  const label = username ? `当前账号 ${username}，${roles[role].name}，账号菜单` : `切换角色，当前${roles[role].name}`;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
           className={sidebar ? styles.account : "gap-1.5 px-1.5 text-[0.8125rem]"}
-          aria-label={`${sidebar ? "侧栏切换角色" : "切换角色"}，当前${roles[role].name}`}
+          aria-label={sidebar ? `侧栏${label}` : label}
         >
           <span
             className={cn(
@@ -39,11 +41,16 @@ export function RoleMenu({ sidebar = false }: { sidebar?: boolean }) {
           </span>
           {sidebar ? (
             <span className={styles.identity}>
-              <span>{roles[role].name}</span>
-              <span className="text-muted-foreground text-xs">已授权 {stations.length} 站</span>
+              <span className="truncate">{username ?? roles[role].name}</span>
+              <span className="text-muted-foreground truncate text-xs">
+                {username && `${roles[role].name} · `}已授权 {stations.length} 站
+              </span>
             </span>
           ) : (
-            <span>{roles[role].name}</span>
+            <>
+              {username && <span className="hidden max-w-28 truncate lg:block">{username}</span>}
+              <span>{roles[role].name}</span>
+            </>
           )}
           <ChevronsUpDown className={cn("text-muted-foreground size-3.5", sidebar && `${styles.long} ml-auto`)} />
         </Button>
@@ -52,35 +59,63 @@ export function RoleMenu({ sidebar = false }: { sidebar?: boolean }) {
         align={sidebar ? "start" : "end"}
         collisionPadding={8}
         className="w-72 max-w-[calc(100vw-1rem)] gap-1 p-1.5"
-        aria-label="切换演示角色"
+        aria-label={username ? "当前账号" : "切换演示角色"}
       >
-        <div className="text-muted-foreground px-2 py-1.5 text-xs font-medium">演示角色 · 仅限本机模拟</div>
-        {(Object.keys(roles) as Role[]).map((key) => {
-          const Icon = icons[key];
-          return (
-            <button
+        {username ? (
+          <>
+            <div className="border-b px-2 py-2">
+              <p className="text-sm font-medium break-all">{username}</p>
+              <p className="text-muted-foreground mt-1 text-xs">
+                本机账号 · {roles[role].name} · 已授权 {stations.length} 站
+              </p>
+            </div>
+            <Button
               type="button"
-              key={key}
-              className="hover:bg-muted flex items-center gap-3 rounded-lg p-2 text-left text-sm aria-pressed:bg-blue-500/10 aria-pressed:text-(--series-primary)"
-              aria-pressed={role === key}
+              variant="ghost"
+              className="justify-start"
               onClick={() => {
                 setOpen(false);
                 setOpenMobile(false);
-                if (key !== role) {
-                  toast.dismiss();
-                  update({ role: key });
-                }
+                void logout();
               }}
             >
-              <Icon className="size-5 shrink-0" />
-              <span className="flex-1 font-medium">
-                {roles[key].name}
-                <span className="text-muted-foreground mt-0.5 block text-xs font-normal">{roles[key].description}</span>
-              </span>
-              {role === key && <Check className="size-4 shrink-0" />}
-            </button>
-          );
-        })}
+              <LogOut />
+              退出登录
+            </Button>
+          </>
+        ) : (
+          <>
+            <div className="text-muted-foreground px-2 py-1.5 text-xs font-medium">演示角色 · 仅限本机模拟</div>
+            {(Object.keys(roles) as Role[]).map((key) => {
+              const Icon = icons[key];
+              return (
+                <button
+                  type="button"
+                  key={key}
+                  className="hover:bg-muted flex items-center gap-3 rounded-lg p-2 text-left text-sm aria-pressed:bg-blue-500/10 aria-pressed:text-(--series-primary)"
+                  aria-pressed={role === key}
+                  onClick={() => {
+                    setOpen(false);
+                    setOpenMobile(false);
+                    if (key !== role) {
+                      toast.dismiss();
+                      update({ role: key });
+                    }
+                  }}
+                >
+                  <Icon className="size-5 shrink-0" />
+                  <span className="flex-1 font-medium">
+                    {roles[key].name}
+                    <span className="text-muted-foreground mt-0.5 block text-xs font-normal">
+                      {roles[key].description}
+                    </span>
+                  </span>
+                  {role === key && <Check className="size-4 shrink-0" />}
+                </button>
+              );
+            })}
+          </>
+        )}
       </PopoverContent>
     </Popover>
   );

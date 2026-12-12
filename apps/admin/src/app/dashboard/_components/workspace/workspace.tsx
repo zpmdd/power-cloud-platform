@@ -13,6 +13,10 @@ import {
 
 import { usePathname, useRouter } from "next/navigation";
 
+import { useStore } from "zustand";
+
+import { identityState, localIdentity } from "@/lib/api";
+
 import { distinctTabs, initialWorkspace, pathOf, readWorkspace, visit, type WorkspaceState } from "./navigation";
 
 type Workspace = WorkspaceState & {
@@ -39,16 +43,21 @@ function toggle(list: string[], value: string) {
 const storageKey = "power-cloud.workspace.v1";
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const account = useStore(identityState, (state) => state.account);
+  return <WorkspaceSession key={account ? "signed-in" : "guest"}>{children}</WorkspaceSession>;
+}
+
+function WorkspaceSession({ children }: { children: ReactNode }) {
   const router = useRouter();
   const path = usePathname();
   const [state, setState] = useState<WorkspaceState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   useLayoutEffect(() => {
-    setState((previous) => visit(previous ?? readWorkspace(storageKey), path));
+    setState((previous) => visit(previous ?? (localIdentity ? initialWorkspace : readWorkspace(storageKey)), path));
   }, [path]);
 
   useEffect(() => {
-    if (!state) return;
+    if (!state || localIdentity) return;
     try {
       localStorage.setItem(storageKey, JSON.stringify(state));
     } catch {

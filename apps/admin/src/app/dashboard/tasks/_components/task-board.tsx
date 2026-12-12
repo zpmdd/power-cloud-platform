@@ -5,13 +5,13 @@ import { useState } from "react";
 import Link from "next/link";
 
 import { cn } from "cn";
-import { BookOpenCheck, Search } from "lucide-react";
+import { BookOpenCheck, Search, Tablet } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useResource } from "@/hooks/use-resource";
-import { stationPath } from "@/lib/api";
+import { localIdentity, stationPath } from "@/lib/api";
 import { statusNames, type Task, type TaskStatus, timestamp } from "@/lib/power";
 
 import { PageHeading } from "../../_components/controls";
@@ -62,6 +62,14 @@ export function TaskBoard() {
         detail={`${station.name} · ${role === "manager" ? "只读" : "按任务追溯填报和审核记录"}`}
         reload={tasks.reload}
       >
+        {role === "operator" && !localIdentity && (
+          <Button asChild variant="outline">
+            <a href="http://127.0.0.1:5180/" target="_blank" rel="noopener noreferrer">
+              <Tablet />
+              PAD 现场填报
+            </a>
+          </Button>
+        )}
         <Button asChild variant={role === "operator" ? "default" : "outline"}>
           <Link href="/dashboard/plans">
             <BookOpenCheck />
