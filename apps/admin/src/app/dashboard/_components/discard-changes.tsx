@@ -26,8 +26,8 @@ export function useBeforeUnload(dirty: boolean) {
 
 /** 仅在可能丢失编辑内容时调用。正常保存完成后由表单直接关闭。 */
 export function useDiscardChanges(dirty: boolean, message = "继续操作会丢失尚未保存的修改。") {
-  const action = useRef<(() => void) | null>(null);
-  const [pending, setPending] = useState(false);
+  const action = useRef<{ proceed: () => void } | null>(null);
+  const [pending, setPending] = useState<{ proceed: () => void } | null>(null);
   useBeforeUnload(dirty);
   const confirmDiscard = useCallback(
     (proceed: () => void) => {
@@ -36,21 +36,23 @@ export function useDiscardChanges(dirty: boolean, message = "继续操作会丢�
         proceed();
         return;
       }
-      action.current = proceed;
-      setPending(true);
+      const request = { proceed };
+      action.current = request;
+      setPending(request);
     },
     [dirty],
   );
   function cancel() {
+    if (action.current !== pending) return;
     action.current = null;
-    setPending(false);
+    setPending(null);
   }
 
   function discard() {
-    // 在弹窗卸载前也只能执行一次，取消后到达的确认事件无效。
-    const proceed = action.current;
+    // 旧弹窗的迟到事件不能代替下一次操作确认。
+    if (!pending || action.current !== pending) return;
     cancel();
-    proceed?.();
+    pending.proceed();
   }
 
   const discardDialog = pending && (
