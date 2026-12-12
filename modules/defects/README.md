@@ -18,9 +18,9 @@
 | GET | `/{id}/history` | 时间线数组，按版本升序 |
 | GET | `/stats` | 当前筛选范围内的条数和分组统计 |
 | POST | 根路径 | 运行员报缺，返回含时间线的详情 |
-| POST | `/{id}/actions` | 提交处理结果、退回或归档，返回含时间线的最新详情 |
+| POST | `/{id}/actions` | 记录开始处理、进展、提交结果、退回或归档，返回含时间线的最新详情 |
 
-列表和统计共用可选参数 `deviceId`、`deviceType`、`categoryId`、`level`、`status`、`month`、`keyword`、`shutdown`、`elapsed`，多个条件同时满足才匹配。未选的参数请省略，空值和同名重复参数返回 400。月份用东八区报缺时间的 `YYYY-MM`，省略时查询所有月份。关键词按字面查找设备名称、缺陷描述、工单保存的类别名称或位置。待审列表用 `?status=submitted`。
+列表和统计共用可选参数 `deviceId`、`deviceType`、`categoryId`、`level`、`status`、`month`、`keyword`、`shutdown`、`elapsed`、`recovery`，多个条件同时满足才匹配。未选的参数请省略，空值和同名重复参数返回 400。月份用东八区报缺登记时间的 `YYYY-MM`，省略时查询所有月份。关键词按字面查找设备名称、缺陷描述、工单保存的类别名称或位置。待审列表用 `?status=submitted`。
 
 ### 维护站内分类
 
@@ -65,7 +65,11 @@
   "level": "major",
   "shutdown": false,
   "lostKwh": 0,
+  "discoveredAt": null,
   "reportedAt": "2026-11-17T10:30:00+08:00",
+  "startedAt": null,
+  "recoveredAt": null,
+  "recoverySeconds": null,
   "archivedAt": null,
   "elapsedSeconds": null,
   "status": "reported",
@@ -78,6 +82,7 @@
       "status": "reported",
       "role": "operator",
       "at": "2026-11-17T10:30:00+08:00",
+      "discoveredAt": null,
       "note": "虚构样例 · 通信告警"
     }
   ]
@@ -110,9 +115,30 @@
   "byDevice": {"S1-D1": 1},
   "byShutdown": {"true": 0, "false": 1},
   "byElapsed": {"lt1h": 1, "1to24h": 0, "gte24h": 0, "unknown": 0},
-  "averageElapsedSeconds": 900
+  "averageElapsedSeconds": 900,
+  "byRecovery": {"lt1h": 0, "1to24h": 0, "gte24h": 0, "unknown": 1},
+  "averageRecoverySeconds": null
 }
 ```
+
+### 记录发现、处理进展和恢复时刻
+
+以下为另一个虚构补报示例。原有直接提交方式仍可用。时间传东八区 `YYYY-MM-DDTHH:mm`，可带秒和 `+08:00`，服务统一按带秒的东八区时间返回。选填时间留空时省略字段或传 `null`。只接受有效日期，发现不能晚于登记，恢复不能晚于提交。填有发现时间时，恢复可与发现同秒，不得更早。允许事后登记。未填发现时间也可记录恢复，历时为未知。
+
+运行员在原报缺请求中增加 `"discoveredAt":"2026-11-12T08:15"`。服务另记登记时间 `reportedAt`，不接受客户端代填。按实际返回的 ID 和版本依次调用 `POST /{id}/actions`。
+
+| 角色 | JSON 请求体 | 核对结果 |
+| --- | --- | --- |
+| operator | `{"action":"start","version":1}` | 服务记录 `startedAt`，状态仍为待消缺 |
+| operator | `{"action":"progress","version":2,"note":"核对虚构测点记录"}` | 进展追加至时间线 |
+| operator | `{"action":"submit","version":3,"note":"初报","recoveredAt":"2026-11-12T08:45"}` | 待审核，发现至记录恢复为 1800 秒 |
+| reviewer | `{"action":"return","version":4,"note":"请复核时间"}` | 已退回，当前恢复时刻及历时清空，初报留在历史中 |
+| operator | `{"action":"submit","version":5,"note":"复核更正","recoveredAt":"2026-11-12T09:15"}` | 待审核，修订后历时 3600 秒 |
+| reviewer | `{"action":"archive","version":6}` | 保留第二次提交的恢复时刻，另记 `archivedAt` |
+
+运行员在待消缺或已退回时可选用 `start` 和 `progress`，两者均不改变审核状态或处理结果。开始处理每单只记一次，说明可省略。进展可多次记录，说明必填，不依赖开始动作。所有成功动作均追加历史并更新版本。
+
+详情和 `GET /{id}/history` 的 `report` 行保留 `discoveredAt`，各次 `submit` 行各自保留结果 `note`、`recoveredAt` 和 `recoverySeconds`。每次提交单独记录恢复时刻。若上例重报时未填写，即使归档，当前恢复时刻与历时也保持 `null`。开始处理、时间线和审核均不操作设备，停机标志只取报缺时的填报值。
 
 ### 从统计查明细
 
@@ -126,8 +152,11 @@
 | `byDevice` | `deviceId` | 本站设备 ID |
 | `byShutdown` | `shutdown` | `true` 已停机，`false` 未停机 |
 | `byElapsed` | `elapsed` | `lt1h` 不足 1 小时，`1to24h` 1 小时至不足 24 小时，`gte24h` 至少 24 小时，`unknown` 未知 |
+| `byRecovery` | `recovery` | 同上四个区间，按发现至记录恢复的历时筛选 |
 
 `elapsedSeconds` 是报缺至归档的流程用时，含审核及退回重报时间。仅取同站同工单当前归档版本的归档时间 `archivedAt` 与 `reportedAt` 的差，按整秒计。未归档、时间缺失或无效、先后顺序错误时返回 `null`，实际 0 秒保留。不要将流程用时当作停机时长。`elapsed=known` 可查看参与计算平均值的工单。`averageElapsedSeconds` 四舍五入至秒，没有有效样本时为 `null`。
+
+`recoverySeconds` 只计算明确记录的发现至恢复历时。当前待审或已归档的工单若两端时间齐全，则每单按最新提交计一次，含零秒。其余计入 `unknown`。`averageRecoverySeconds` 仅对已知值取平均并四舍五入至秒，无样本为 `null`。用 `?status=archived&recovery=known` 查看归档样本。记录的历时不能用于推断设备是否停机或停机多久。
 
 错误响应为 `{"error":"说明"}`。无效字段或类型返回 400，角色或站点越权返回 403，当前站点无对应对象返回 404。重复提交旧版本或对已归档缺陷操作返回 409，请重新读取详情。失败的操作不追加时间线。
 
@@ -139,4 +168,4 @@
 PYTHONPATH=services/api:. python3 -m unittest discover -s modules/defects -v
 ```
 
-HTTP 服务通过 `modules.REGISTRY` 注册 `defects` 后调用 `initialize(db)`，再将站内请求交给 `handle(db, method, sid, tail, query, role, body)`。连接使用 `sqlite3.Row`，站点鉴权和写事务由服务统一处理。旧库初始化时新增 `defects_category_versions`，按站点、类别和版本保存快照，既有工单表和时间线表无需迁移。内置 `CATEGORIES` 仍供虚构样例初始化使用。
+HTTP 服务通过 `modules.REGISTRY` 注册 `defects` 后调用 `initialize(db)`，再将站内请求交给 `handle(db, method, sid, tail, query, role, body)`。连接使用 `sqlite3.Row`，站点鉴权和写事务由服务统一处理。初始化按需创建分类快照表 `defects_category_versions` 和按站点、工单及动作版本关联的时间记录表 `defects_event_times`。既有工单表和时间线表结构保持不变，未填时间不回填。内置 `CATEGORIES` 仍供虚构样例初始化使用。

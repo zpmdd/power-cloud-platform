@@ -22,6 +22,8 @@ LEVELS = ("general", "major", "critical")
 STATUSES = ("reported", "submitted", "returned", "archived")
 ELAPSED_GROUPS = ("lt1h", "1to24h", "gte24h", "unknown")
 TRANSITIONS = {
+    "start": ("operator", {"reported", "returned"}, None),
+    "progress": ("operator", {"reported", "returned"}, None),
     "submit": ("operator", {"reported", "returned"}, "submitted"),
     "return": ("reviewer", {"submitted"}, "returned"),
     "archive": ("reviewer", {"submitted"}, "archived"),
@@ -43,6 +45,13 @@ def initialize(db):
             status TEXT, role TEXT, at TEXT, note TEXT,
             PRIMARY KEY (stationId, defectId, version),
             FOREIGN KEY (stationId, defectId) REFERENCES defects_records(stationId, id))""")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS defects_event_times (
+            stationId TEXT NOT NULL, defectId TEXT NOT NULL, version INTEGER NOT NULL,
+            observedAt TEXT NOT NULL,
+            PRIMARY KEY (stationId, defectId, version),
+            FOREIGN KEY (stationId, defectId, version)
+                REFERENCES defects_history(stationId, defectId, version))""")
     for site in STATIONS:
         sid = site["id"]
         enabled = {c["id"] for c in categories.current(db, sid) if c["enabled"]}
@@ -63,14 +72,31 @@ def _device(sid, device_id):
     return device
 
 
-def _event(db, sid, did, version, action, status, role, at, remark):
+def _observed_at(value, label, recorded_at):
+    if value is None:
+        return None
+    check(isinstance(value, str) and re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:\+08:00)?", value),
+        400, f"{label}请使用东八区日期和时间")
+    try:
+        observed = datetime.fromisoformat(value.removesuffix("+08:00") + "+08:00")
+    except ValueError:
+        raise Problem(400, f"{label}无效") from None
+    check(observed <= datetime.fromisoformat(recorded_at), 400, f"{label}不能晚于本次记录时间")
+    return observed.isoformat(timespec="seconds")
+
+
+def _event(db, sid, did, version, action, status, role, at, remark, observed_at=None):
     db.execute("INSERT INTO defects_history VALUES (?,?,?,?,?,?,?,?)",
                (sid, did, version, action, status, role, at, remark))
+    if observed_at is not None:
+        db.execute("INSERT INTO defects_event_times VALUES (?,?,?,?)",
+                   (sid, did, version, observed_at))
 
 
 def _report(db, sid, body, did, at):
     check(body.keys() <= {"deviceId", "categoryId", "description", "location",
-                          "level", "shutdown", "lostKwh"})
+                          "level", "shutdown", "lostKwh", "discoveredAt"})
     device = _device(sid, body.get("deviceId"))
     category_id = body.get("categoryId")
     check(isinstance(category_id, str) and category_id.strip(), 400, "请选择缺陷类别")
@@ -78,6 +104,7 @@ def _report(db, sid, body, did, at):
     check(category["enabled"], 409, "该缺陷类别已停用，请重新选择")
     check(category["deviceType"] == device["type"], 400, "该类别不适用于所选设备")
     description = note(body, "description")
+    discovered = _observed_at(body.get("discoveredAt"), "发现时间", at)
     location = note(body, "location", required=False)
     level = body.get("level", "general")
     shutdown = body.get("shutdown", False)
@@ -93,14 +120,26 @@ def _report(db, sid, body, did, at):
         (sid, did, device["id"], device["type"], device["name"], category_id,
          category["name"], description, location, level, shutdown, lost, at))
     if inserted.rowcount:
-        _event(db, sid, did, 1, "report", "reported", "operator", at, description)
+        _event(db, sid, did, 1, "report", "reported", "operator", at, description, discovered)
 
 
+# 只看当前提交版本。退回后或重报时留空，不回退到早先的恢复记录。
 _RECORDS = """
-    SELECT d.*, h.at AS archivedAt FROM defects_records d
+    SELECT d.*, h.at AS archivedAt, discovery.observedAt AS discoveredAt,
+           recovery.observedAt AS recoveredAt,
+           (SELECT s.at FROM defects_history s
+            WHERE s.stationId=d.stationId AND s.defectId=d.id AND s.version<=d.version
+                AND s.action='start' ORDER BY s.version LIMIT 1) AS startedAt
+    FROM defects_records d
     LEFT JOIN defects_history h ON h.stationId=d.stationId AND h.defectId=d.id
         AND h.version=d.version AND h.action='archive' AND h.status='archived'
-        AND d.status='archived'"""
+        AND d.status='archived'
+    LEFT JOIN defects_event_times discovery ON discovery.stationId=d.stationId
+        AND discovery.defectId=d.id AND discovery.version=1
+    LEFT JOIN defects_event_times recovery ON recovery.stationId=d.stationId
+        AND recovery.defectId=d.id AND recovery.version>1
+        AND recovery.version=CASE WHEN d.status='submitted' THEN d.version
+                                  WHEN h.version IS NOT NULL THEN h.version-1 END"""
 
 
 def _elapsed(start, end):
@@ -123,8 +162,15 @@ def _elapsed_group(seconds):
     return "1to24h" if seconds < 86400 else "gte24h"
 
 
+def _matches_time(seconds, group):
+    if group == "known":
+        return seconds is not None
+    return group is None or group == _elapsed_group(seconds)
+
+
 def _item(row):
     return dict(row, shutdown=bool(row["shutdown"]),
+                recoverySeconds=_elapsed(row["discoveredAt"], row["recoveredAt"]),
                 elapsedSeconds=_elapsed(row["reportedAt"], row["archivedAt"]))
 
 
@@ -136,10 +182,22 @@ def _record(db, sid, did):
 
 def _detail(db, sid, did):
     item = _record(db, sid, did)
-    item["history"] = [dict(row) for row in db.execute("""
-        SELECT version,action,status,role,at,note FROM defects_history
-        WHERE stationId=? AND defectId=? AND version<=? ORDER BY version""",
-        (sid, did, item["version"]))]
+    item["history"] = []
+    rows = db.execute("""
+        SELECT h.version,h.action,h.status,h.role,h.at,h.note,t.observedAt
+        FROM defects_history h LEFT JOIN defects_event_times t
+            ON t.stationId=h.stationId AND t.defectId=h.defectId AND t.version=h.version
+        WHERE h.stationId=? AND h.defectId=? AND h.version<=? ORDER BY h.version""",
+        (sid, did, item["version"]))
+    for row in rows:
+        event = dict(row)
+        observed = event.pop("observedAt")
+        if event["action"] == "report":
+            event["discoveredAt"] = observed
+        elif event["action"] == "submit":
+            event["recoveredAt"] = observed
+            event["recoverySeconds"] = _elapsed(item["discoveredAt"], observed)
+        item["history"].append(event)
     return item
 
 
@@ -148,18 +206,29 @@ def _change(db, sid, did, role, body):
     check(isinstance(action, str) and action in TRANSITIONS, 400, "操作无效")
     actor, allowed, dest = TRANSITIONS[action]
     check(role == actor, 403, "无操作权限")
-    check(body.keys() <= {"action", "version", "note"})
+    fields = {"action", "version", "note"}
+    if action == "submit":
+        fields.add("recoveredAt")
+    check(body.keys() <= fields, 400, "当前操作不支持该字段")
     item = _record(db, sid, did)
     verify_version(body, item["version"])
     check(item["status"] in allowed, 409, "当前状态不允许此操作")
-    remark = note(body, required=action != "archive")
+    if action == "start":
+        check(item["startedAt"] is None, 409, "已记录开始处理，请直接填写进展")
+    if dest is None:
+        dest = item["status"]
+    remark = note(body, required=action not in ("start", "archive"))
+    at = now()
+    recovered = _observed_at(body.get("recoveredAt"), "恢复时间", at)
+    if recovered and item["discoveredAt"]:
+        check(recovered >= item["discoveredAt"], 400, "恢复时间不能早于发现时间")
     result = remark if action == "submit" else item["result"]
     changed = db.execute("""
         UPDATE defects_records SET status=?,result=?,version=version+1
         WHERE stationId=? AND id=? AND version=?""",
         (dest, result, sid, did, item["version"]))
     check(changed.rowcount == 1, 409, "记录已变更，请刷新")
-    _event(db, sid, did, item["version"] + 1, action, dest, role, now(), remark)
+    _event(db, sid, did, item["version"] + 1, action, dest, role, at, remark, recovered)
 
 
 def _filters(query, allowed):
@@ -195,14 +264,16 @@ def _categories(db, sid, query, manage):
 
 def _matching(db, sid, query):
     fields = ("deviceId", "deviceType", "categoryId", "status", "level")
-    filters = _filters(query, set(fields) | {"keyword", "month", "shutdown", "elapsed"})
+    filters = _filters(query, set(fields) | {"keyword", "month", "shutdown", "elapsed", "recovery"})
     if "status" in filters:
         check(filters["status"] in STATUSES, 400, "缺陷状态无效")
     if "level" in filters:
         check(filters["level"] in LEVELS, 400, "缺陷等级无效")
     clauses = ["d.stationId=:stationId"]
     elapsed = filters.pop("elapsed", None)
-    check(elapsed is None or elapsed in ELAPSED_GROUPS or elapsed == "known", 400, "耗时区间无效")
+    recovery = filters.pop("recovery", None)
+    for group in (elapsed, recovery):
+        check(group is None or group in ELAPSED_GROUPS or group == "known", 400, "耗时区间无效")
     if "shutdown" in filters:
         check(filters["shutdown"] in ("true", "false"), 400, "停机状态无效")
         filters["shutdown"] = filters["shutdown"] == "true"
@@ -220,9 +291,13 @@ def _matching(db, sid, query):
     sql = _RECORDS + " WHERE " + " AND ".join(clauses) + " ORDER BY d.rowid DESC"
     for row in db.execute(sql, dict(filters, stationId=sid)):
         item = _item(row)
-        seconds = item["elapsedSeconds"]
-        if elapsed is None or elapsed == _elapsed_group(seconds) or (elapsed == "known" and seconds is not None):
+        if (_matches_time(item["elapsedSeconds"], elapsed)
+                and _matches_time(item["recoverySeconds"], recovery)):
             yield item
+
+
+def _average(seconds, count):
+    return (seconds + count // 2) // count if count else None
 
 
 def _stats(sid, records):
@@ -232,7 +307,8 @@ def _stats(sid, records):
     by_device = Counter()
     by_shutdown = {"true": 0, "false": 0}
     by_elapsed = dict.fromkeys(ELAPSED_GROUPS, 0)
-    seconds = 0
+    by_recovery = dict.fromkeys(ELAPSED_GROUPS, 0)
+    elapsed_seconds = recovery_seconds = 0
     for item in records:
         by_status[item["status"]] += 1
         by_category[item["categoryId"]] += 1
@@ -240,14 +316,18 @@ def _stats(sid, records):
         by_device[item["deviceId"]] += 1
         by_shutdown["true" if item["shutdown"] else "false"] += 1
         by_elapsed[_elapsed_group(item["elapsedSeconds"])] += 1
+        by_recovery[_elapsed_group(item["recoverySeconds"])] += 1
         if item["elapsedSeconds"] is not None:
-            seconds += item["elapsedSeconds"]
+            elapsed_seconds += item["elapsedSeconds"]
+        if item["recoverySeconds"] is not None:
+            recovery_seconds += item["recoverySeconds"]
     total = sum(by_status.values())
-    known = total - by_elapsed["unknown"]
     return dict(stationId=sid, total=total, open=total - by_status["archived"],
                 byStatus=by_status, byCategory=dict(by_category), byDeviceType=dict(by_type),
                 byDevice=dict(by_device), byShutdown=by_shutdown, byElapsed=by_elapsed,
-                averageElapsedSeconds=(seconds + known // 2) // known if known else None)
+                averageElapsedSeconds=_average(elapsed_seconds, total - by_elapsed["unknown"]),
+                byRecovery=by_recovery,
+                averageRecoverySeconds=_average(recovery_seconds, total - by_recovery["unknown"]))
 
 
 def handle(db, method, sid, tail, query, role, body):
