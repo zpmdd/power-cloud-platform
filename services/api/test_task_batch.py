@@ -203,6 +203,7 @@ class TaskBatchTest(unittest.TestCase):
         good, original = receipt["tasks"]
         with self.db:
             # 模拟早期已有完整回执、尚未为单张任务保留摘要的归档格式。
+            self.db.execute("DELETE FROM task_item_snapshots")
             for task in (good, original):
                 task.pop("inspectionSnapshot")
                 self.db.execute("UPDATE tasks SET data=? WHERE id=?", (json.dumps(task), task["id"]))
@@ -349,6 +350,7 @@ class TaskBatchTest(unittest.TestCase):
                            BEGIN SELECT RAISE(ABORT, '虚构回执保存失败'); END""")
         self.assertIn("回执", self.reject(503, body))
         self.assertFalse(self.tasks())
+        self.assertEqual(domain.imported_forms(self.db, "S1"), {})
         self.db.execute("DROP TRIGGER stop_receipt")
         self.db.execute("BEGIN IMMEDIATE")
         task_batch.initialize(self.db)
@@ -356,6 +358,7 @@ class TaskBatchTest(unittest.TestCase):
         self.assertEqual(self.tasks(), result["tasks"])
         self.db.rollback()
         self.assertFalse(self.tasks())
+        self.assertEqual(domain.imported_forms(self.db, "S1"), {})
         self.assertEqual(self.db.execute("SELECT count(*) FROM task_imports").fetchone()[0], 0)
 
     def test_failure_on_second_write_rolls_back_both_batches(self):

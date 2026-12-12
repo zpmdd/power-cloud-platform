@@ -63,6 +63,9 @@ def initialize(db):
             PRIMARY KEY(station, day, version));
         CREATE TABLE IF NOT EXISTS tasks(
             station TEXT, id TEXT PRIMARY KEY, data TEXT);
+        CREATE TABLE IF NOT EXISTS task_item_snapshots(
+            station TEXT NOT NULL, task TEXT NOT NULL, digest TEXT NOT NULL,
+            PRIMARY KEY(station, task));
         CREATE TABLE IF NOT EXISTS inspection_plan_names(
             station TEXT NOT NULL, id TEXT PRIMARY KEY, name TEXT NOT NULL, normalized TEXT NOT NULL,
             UNIQUE(station, normalized));
@@ -218,14 +221,18 @@ def _inspection_snapshot(task):
 
 
 def imported_forms(db, sid, tid=None):
-    """按站点核对批量派单时存下的原件。列表、批审一次读取，单审只取含该编号的回执。"""
+    """按站点和完整工单号合并独立留存的摘要与首次批派回执。列表与批审共用整站查询。"""
+    sql, args = "SELECT task,digest FROM task_item_snapshots WHERE station=?", (sid,)
+    if tid is not None:
+        sql += " AND task=?"
+        args = (sid, tid)
+    forms = dict(db.execute(sql, args))
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_imports'").fetchone():
-        return {}
+        return forms
     sql, args = "SELECT result FROM task_imports WHERE station=?", (sid,)
     if tid is not None:
         sql += " AND instr(result, ?) > 0"
         args = (sid, tid)
-    forms = {}
     for (raw,) in db.execute(sql, args):
         try:
             receipt = json.loads(raw)
@@ -301,13 +308,20 @@ def valid_task_items(task, original=None):
     return _consistent_answers(task, items)
 
 
+def _item_notice(task, original):
+    # 历次答案只能揭示矛盾，不能证明当初派了哪些项目。提示仅随响应返回。
+    if task.get("inspectionItems") and original is None and "inspectionSnapshot" not in task:
+        return {**task, "itemsUnverified": True}
+    return task
+
+
 def task_summary(task, original=None):
     if not valid_task_history(task):
         # 不向客户端提供可被误读为完整流程的局部事件，也不改动数据库中的原始值。
         task = {**task, "history": [], "historyIncomplete": True}
     if not valid_task_items(task, original):
-        task = {**task, "inspectionItems": [], "itemsIncomplete": True}
-    return task
+        return {**task, "inspectionItems": [], "itemsIncomplete": True}
+    return _item_notice(task, original)
 
 
 def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, forms=None):
@@ -334,7 +348,8 @@ def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, fo
         check(valid_task_history(task), 409, "巡检流转资料不完整或与当前版本不符，仅可查看，请核实")
         if forms is None:
             forms = imported_forms(db, sid, tid)
-        check(valid_task_items(task, forms.get(tid)), 409, "派单时的巡检项目不完整，仅可查看，请核实原方案记录")
+        original = forms.get(tid)
+        check(valid_task_items(task, original), 409, "派单时的巡检项目不完整，仅可查看，请核实原方案记录")
         check(task["status"] in allowed, 409, "当前状态不允许此操作")
         remark = note(body, required=action != "archive")
         if action == "submit" and task.get("inspectionItems"):
@@ -357,6 +372,9 @@ def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, fo
     task["history"].append(dict(action=action, note=remark, role=role, at=now(), **details))
     if tid is None:
         db.execute("INSERT INTO tasks VALUES(?,?,?)", (sid, task["id"], json.dumps(task)))
-    else:
-        db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?", (json.dumps(task), sid, tid))
-    return task
+        if task.get("inspectionItems"):
+            db.execute("INSERT INTO task_item_snapshots(station,task,digest) VALUES(?,?,?)",
+                       (sid, task["id"], task["inspectionSnapshot"]))
+        return task
+    db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?", (json.dumps(task), sid, tid))
+    return _item_notice(task, original)
