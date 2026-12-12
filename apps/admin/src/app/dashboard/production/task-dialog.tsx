@@ -26,6 +26,7 @@ import {
   changeTask,
   collectResults,
   type Decision,
+  hasTaskFlow,
   hasTaskHistory,
   type Item,
   type ProductionTask,
@@ -34,6 +35,8 @@ import {
   readItem,
   taskPath,
 } from "./production";
+import { photoIssue, retainsPhotos } from "./production-photos";
+import { SubmissionPhotos } from "./production-photos-view";
 
 const actionNames = {
   assign: "下达任务",
@@ -128,9 +131,23 @@ export function Report({ items, values, note }: { items: Item[]; values: Results
   );
 }
 
-function HistoryList({ task, expanded }: { task: ProductionTask; expanded: boolean }) {
+function HistoryList({
+  task,
+  expanded,
+  disabled,
+  block,
+}: {
+  task: ProductionTask;
+  expanded: boolean;
+  disabled: boolean;
+  block: (key: string, blocked: boolean) => void;
+}) {
+  const { station, role } = useStation();
+  const submissions = task.history.filter((event) => event.action === "submit");
+  const unavailable = !!photoIssue(task);
+  let round = 0;
   return (
-    <details open={expanded} className="border-t pt-3">
+    <details open={expanded} className="min-w-0 border-t pt-3">
       <summary className="cursor-pointer text-[0.8125rem] font-medium">
         <History className="mr-1 inline size-3.5" />
         流转记录（{task.history.length}）<span className="text-muted-foreground text-xs font-normal">东八区</span>
@@ -138,11 +155,12 @@ function HistoryList({ task, expanded }: { task: ProductionTask; expanded: boole
       <ol className="mt-3 space-y-3">
         {task.history.map((entry, index) => {
           const version = task.version - (task.history.length - index - 1);
-          const resubmitted = entry.action === "submit" && task.history[index - 1]?.action === "return";
+          if (entry.action === "submit") round++;
+          const label = entry.action === "submit" && round > 1 ? "重新提交" : actionNames[entry.action];
           return (
-            <li key={version} className="space-y-1 border-l-2 pl-3 text-[0.8125rem]">
+            <li key={version} className="min-w-0 space-y-1 border-l-2 pl-3 text-[0.8125rem]">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <span className="font-medium">{resubmitted ? "重新提交" : actionNames[entry.action]}</span>
+                <span className="font-medium">{label}</span>
                 <span className="text-muted-foreground text-xs">
                   V{version} · {roles[entry.role].name}
                 </span>
@@ -164,6 +182,19 @@ function HistoryList({ task, expanded }: { task: ProductionTask; expanded: boole
                 <Report items={task.items} values={entry.itemResults} note={entry.note} />
               ) : (
                 entry.note && <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{entry.note}</p>
+              )}
+              {entry.action === "submit" && (
+                <SubmissionPhotos
+                  task={task}
+                  stationId={station.id}
+                  role={role}
+                  version={version}
+                  round={round}
+                  previous={submissions[round - 2]?.photos}
+                  disabled={disabled}
+                  unavailable={unavailable}
+                  block={block}
+                />
               )}
             </li>
           );
@@ -245,6 +276,9 @@ export function checkTaskReceipt(
     updated.id !== task.id ||
     updated.version !== task.version + 1 ||
     !hasTaskHistory(updated) ||
+    !retainsPhotos(task, updated) ||
+    // 后台填报走无图入口，本轮不能凭空出现新的附图。
+    (action === "submit" && updated.history.at(-1)?.photos !== undefined) ||
     updated.history.at(-1)?.action !== action
   )
     throw new ApiError("工单回执与提交内容不符。", 502);
@@ -253,8 +287,14 @@ export function checkTaskReceipt(
 
 export function TaskDialog({ task, readOnly, close, refresh, saved }: Props) {
   const { role, station } = useStation();
-  const detail = useResource<ProductionTask>(role, `${taskPath(station.id)}/${encodeURIComponent(task.id)}`);
-  const mismatch = detail.data && (detail.data.stationId !== station.id || detail.data.id !== task.id);
+  const wrongStation = task.stationId !== station.id;
+  const detail = useResource<ProductionTask>(
+    role,
+    wrongStation ? null : `${taskPath(station.id)}/${encodeURIComponent(task.id)}`,
+    String(task.version),
+  );
+  const mismatch =
+    wrongStation || (detail.data && (detail.data.stationId !== station.id || detail.data.id !== task.id));
   if (!detail.data || mismatch)
     return (
       <Dialog
@@ -270,16 +310,19 @@ export function TaskDialog({ task, readOnly, close, refresh, saved }: Props) {
           </DialogHeader>
           <Pending
             error={mismatch ? "工单编号或站点与所选记录不符，请重新加载。" : detail.error}
-            reload={detail.reload}
+            reload={wrongStation ? refresh : detail.reload}
           />
         </DialogContent>
       </Dialog>
     );
   const complete = hasTaskHistory(detail.data);
-  const changed = detail.data.version !== task.version || complete !== hasTaskHistory(task);
+  const changed =
+    detail.data.version !== task.version ||
+    complete !== hasTaskHistory(task) ||
+    (complete && !retainsPhotos(task, detail.data));
   return (
     <TaskContent
-      key={`${detail.data.id}:${detail.data.version}`}
+      key={`${station.id}:${role}:${detail.data.id}:${detail.data.version}`}
       task={detail.data}
       readOnly={readOnly || changed || !complete}
       close={changed ? refresh : close}
@@ -304,7 +347,20 @@ function TaskContent({
   const actions = readOnly ? [] : allowedActions(role, task.status);
   const editing = actions.includes("submit");
   const reviewing = actions.includes("archive");
-  const latest = hasTaskHistory(task) ? task.history.at(-1) : undefined;
+  const latest = hasTaskFlow(task) ? task.history.at(-1) : undefined;
+  const issue = photoIssue(task);
+  const hasPhotos = !!latest && task.history.some((entry) => entry.photos?.length);
+  const reviewProgress = hasPhotos ? "正在核对原图并提交审核结果…" : "正在保存审核结果…";
+  const [unchecked, setUnchecked] = useState<Set<string>>(new Set());
+  function block(key: string, blocked: boolean) {
+    setUnchecked((current) => {
+      const next = new Set(current);
+      if (blocked) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }
+  const photoBlocked = unchecked.size > 0;
   const [confirm, setConfirm] = useState(false);
   const [initial] = useState<Record<string, string>>(() =>
     Object.fromEntries(
@@ -328,7 +384,7 @@ function TaskContent({
   const description = editing && singleText ? input[task.items[0].id] : note;
 
   function send(decision: Decision) {
-    if (blocked || !actions.includes(decision.action)) return;
+    if (blocked || photoBlocked || !actions.includes(decision.action)) return;
     if (decision.action !== "archive" && !decision.note.trim()) return;
     setConfirm(false);
     form.submit(
@@ -344,7 +400,10 @@ function TaskContent({
         if (!open) form.requestClose();
       }}
     >
-      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent
+        showCloseButton={!busy}
+        className="max-h-[90dvh] min-w-0 overflow-y-auto [overflow-wrap:anywhere] sm:max-w-lg"
+      >
         <DialogHeader className="pr-6">
           <DialogTitle className="[overflow-wrap:anywhere]">{task.title}</DialogTitle>
           <DialogDescription>
@@ -410,11 +469,32 @@ function TaskContent({
             />
           </div>
         )}
+        {issue && (
+          <p role="alert" className="text-destructive text-sm">
+            {issue}工单仅可查看，请刷新列表后核实。
+          </p>
+        )}
+        {hasPhotos && reviewing && (
+          <p className="text-muted-foreground text-xs">可在流转记录中逐次查看原图。归档或退回前将重新核对全部原图。</p>
+        )}
+        {hasPhotos && editing && (
+          <p className="text-muted-foreground text-xs">历史附图保留在原提交中。此处仅提交文字结果，本次不附图。</p>
+        )}
         {latest ? (
-          <HistoryList task={task} expanded={!editing && !reviewing} />
+          <HistoryList
+            task={task}
+            expanded={hasPhotos || !!issue || (!editing && !reviewing)}
+            disabled={busy || confirm}
+            block={block}
+          />
         ) : (
           <p role="alert" className="text-destructive text-sm">
             工单流转资料不完整，仅可查看。请刷新后核对。
+          </p>
+        )}
+        {photoBlocked && (reviewing || editing) && (
+          <p role="status" className="text-destructive text-sm">
+            {Array.from(unchecked).join("、")} 原图尚未核实，请等待读取完成或重新核对。
           </p>
         )}
         {confirm && (
@@ -425,7 +505,7 @@ function TaskContent({
         {busy && (
           <p role="status" className="text-muted-foreground flex items-center gap-2 text-xs">
             <LoaderCircle className="size-4 motion-safe:animate-spin" />
-            {editing ? "正在提交填报…" : "正在保存审核结果…"}
+            {editing ? "正在提交填报…" : reviewProgress}
           </p>
         )}
         {form.error}
@@ -435,7 +515,9 @@ function TaskContent({
               <Button variant="outline" onClick={() => setConfirm(false)}>
                 取消归档
               </Button>
-              <Button onClick={() => send({ action: "archive", note })}>确认归档</Button>
+              <Button disabled={blocked || photoBlocked} onClick={() => send({ action: "archive", note })}>
+                确认归档
+              </Button>
             </>
           ) : (
             <>
@@ -444,7 +526,7 @@ function TaskContent({
               </Button>
               {editing && (
                 <Button
-                  disabled={blocked || !results || !description.trim()}
+                  disabled={blocked || photoBlocked || !results || !description.trim()}
                   onClick={() => {
                     if (results) send({ action: "submit", note: description, itemResults: results });
                   }}
@@ -456,14 +538,14 @@ function TaskContent({
               {reviewing && (
                 <>
                   <Button
-                    disabled={blocked || !note.trim()}
+                    disabled={blocked || photoBlocked || !note.trim()}
                     variant="outline"
                     onClick={() => send({ action: "return", note })}
                   >
                     <CornerUpLeft />
                     退回补充
                   </Button>
-                  <Button disabled={blocked} onClick={() => setConfirm(true)}>
+                  <Button disabled={blocked || photoBlocked} onClick={() => setConfirm(true)}>
                     <Archive />
                     审核归档
                   </Button>

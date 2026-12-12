@@ -1,6 +1,8 @@
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { allowedActions, type Role, type TaskAction, type TaskStatus } from "@/lib/power";
 
+import { type ProductionPhoto, photoIssue, withVerifiedPhotos } from "./production-photos";
+
 export type Item = { id: string; label: string } & (
   | { type: "text" }
   | { type: "integer"; min: number; max: number }
@@ -34,10 +36,12 @@ export type ProductionTask = Work &
     result: string;
     itemResults: Results;
     version: number;
+    photosUnavailable?: boolean;
     history: ({
       role: Role;
       at: string;
       note: string;
+      photos?: ProductionPhoto[];
     } & (
       | {
           action: "assign" | TaskAction;
@@ -64,7 +68,7 @@ export type PlanFilters = typeof emptyPlanFilters;
 
 const afterAction: Record<TaskAction, TaskStatus> = { submit: "submitted", return: "returned", archive: "archived" };
 type HistorySource = Schedule &
-  Pick<ProductionTask, "status" | "version"> & {
+  Pick<ProductionTask, "status" | "version" | "photosUnavailable"> & {
     history?: (ProductionTask["history"][number] | null)[] | null;
   };
 
@@ -89,7 +93,7 @@ function sameSchedule(a: Schedule, b: Schedule) {
 }
 
 // 与服务端一致，每版恰有一次流转。旧单无需项目部、方案版本或预审编号。
-export function hasTaskHistory(task: HistorySource) {
+export function hasTaskFlow(task: HistorySource) {
   const { history } = task;
   if (!Array.isArray(history) || !history.length || history.length !== task.version) return false;
   let state: TaskStatus | undefined;
@@ -114,8 +118,14 @@ export function hasTaskHistory(task: HistorySource) {
   return state === task.status && (!schedule || sameSchedule(schedule, task));
 }
 
+export function hasTaskHistory(task: HistorySource) {
+  return hasTaskFlow(task) && !photoIssue(task);
+}
+
 function requireHistory(task: ProductionTask) {
-  if (!hasTaskHistory(task)) throw new ApiError("工单流转资料不完整，仅可查看。请刷新后核对。", 409);
+  if (!hasTaskFlow(task)) throw new ApiError("工单流转资料不完整，仅可查看。请刷新后核对。", 409);
+  const issue = photoIssue(task);
+  if (issue) throw new ApiError(`工单 ${task.id} · ${issue}仅可查看，请刷新后核对。`, 409);
 }
 
 export const noProject = "未记录";
@@ -237,10 +247,12 @@ export function reviewTasks(
 ) {
   tasks.forEach(requireHistory);
   const items = tasks.map(({ id, version }) => ({ id, version }));
-  return jsonRequest<{ tasks: ProductionTask[] }>(role, stationPath(stationId, "production/review"), signal, {
-    method: "POST",
-    body: { items, action: review.action, note: review.note.trim() },
-  });
+  return withVerifiedPhotos(signal, role, stationId, tasks, () =>
+    jsonRequest<{ tasks: ProductionTask[] }>(role, stationPath(stationId, "production/review"), signal, {
+      method: "POST",
+      body: { items, action: review.action, note: review.note.trim() },
+    }),
+  );
 }
 
 export async function assignTask(signal: AbortSignal, role: Role, plan: Plan, dates: Schedule, requestId: string) {
@@ -301,7 +313,8 @@ export function changeTask(signal: AbortSignal, role: Role, task: ProductionTask
   requireHistory(task);
   const path = `${taskPath(task.stationId)}/${encodeURIComponent(task.id)}/actions`;
   const body = { ...decision, version: task.version, note: decision.note.trim() };
-  return jsonRequest<ProductionTask>(role, path, signal, { method: "POST", body });
+  const send = () => jsonRequest<ProductionTask>(role, path, signal, { method: "POST", body });
+  return decision.action === "submit" ? send() : withVerifiedPhotos(signal, role, task.stationId, [task], send);
 }
 
 export type Criteria = {
