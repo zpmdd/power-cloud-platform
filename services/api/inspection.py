@@ -12,7 +12,8 @@ def assignment(db, sid, role, body):
     check(any(p["id"] == key for p in plans(sid)), 400, "方案无效")
     plan = standards.handle(db, "GET", sid, ["plans", key], {}, role, {})
     check(plan["enabled"], 409, "巡检方案已停用，请刷新后选择其他方案")
-    check("answers" not in body and "inspectionItems" not in body, 400, "派单时不能传入填报内容")
+    check(body.keys() <= {"planId", "planVersion", "plannedDate"}, 400,
+          "派单仅接受 planId、planVersion 和 plannedDate，请核对字段名")
     if "planVersion" not in body:
         check("plannedDate" not in body, 400, "指定计划日期时需传入方案版本")
         return {}  # 保留旧客户端的文字工单格式。

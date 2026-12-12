@@ -68,6 +68,17 @@ class InspectionFormTest(unittest.TestCase):
         self.start_server()
         self.assertEqual(self.get(self.tasks), [newer, archived])
 
+    def test_typo_never_changes_assignment_mode_or_day(self):
+        for fields in ({"planVerison": 1}, {"planVersion": 1, "plannedData": "2028-02-29"},
+                       {"plannedDate": "2028-02-29"}, {"answers": []}, {"photos": []}):
+            self.request("POST", self.tasks, dict(planId="S1-P1", **fields), status=400)
+        self.assertEqual(self.get(self.tasks), [])
+        legacy = self.request("POST", self.tasks, {"planId": "S1-P1"})
+        current = self.request("POST", self.tasks, {"planId": "S1-P1", "planVersion": 1})
+        self.assertNotIn("inspectionItems", legacy)
+        self.assertTrue(current["inspectionItems"])
+        self.assertEqual(current["plannedDate"], current["history"][0]["at"][:10])
+
     def test_disabled_and_stale_plans(self):
         task = self.assign()
         plan = self.get(self.plan)
