@@ -1,5 +1,7 @@
 import { Button } from "@/components/ui/button";
 
+import { choiceLabel } from "./shared";
+
 type Counts = {
   total: number;
   people: number;
@@ -33,14 +35,14 @@ function breakdown(ledger: Summary, group: Group): (Drill & { detail: string; co
   }
   if (group === "byDepartment") {
     return ledger.byDepartment.map((row) => ({
-      label: row.department,
+      label: choiceLabel(row.department),
       criteria: { department: row.department },
       detail: "",
       counts: row,
     }));
   }
   return ledger.byCategory.map((row) => ({
-    label: row.category,
+    label: choiceLabel(row.category),
     criteria: { category: row.category },
     detail: "",
     counts: row,
@@ -97,7 +99,7 @@ export function Statistics({
               const share = (100 * counts.total) / total.total;
               return (
                 <tr key={label}>
-                  <td className="font-medium">
+                  <td className="font-medium whitespace-pre-wrap">
                     {label}
                     {detail && <p className="text-muted-foreground text-xs font-normal">{detail}</p>}
                   </td>

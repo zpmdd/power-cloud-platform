@@ -23,6 +23,11 @@ import { Failure } from "../_components/state";
 
 export type Entry = { id: string; version: number; updatedAt: string };
 
+// 只在与系统选项或合计并列时标出原名，原名已有引号也保留。查询始终用原值。
+export function choiceLabel(name: string) {
+  return `「${name}」`;
+}
+
 export function Heading({ children, reload }: { children: ReactNode; reload: () => void }) {
   const { station, role } = useStation();
   return (

@@ -17,7 +17,7 @@ import { FileButton, MonthSelect } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { type Attachment, Materials } from "./materials";
-import { Editor, type Entry, Field, Heading } from "./shared";
+import { choiceLabel, Editor, type Entry, Field, Heading } from "./shared";
 
 const stages = { planned: "待签到", held: "待评估", evaluated: "已评估" };
 type Lesson = Entry & {
@@ -45,6 +45,7 @@ type ProjectMode = keyof typeof projectModes;
 const emptyFilters = { project: "", keyword: "", dateFrom: "", dateTo: "", titleExact: "", title: "", content: "" };
 type Filters = typeof emptyFilters;
 const searchLabels = { title: "培训项目名称", content: "培训内容" };
+const allTitles = "全部培训项目";
 
 function trainingQuery(month: string, mode: ProjectMode, filters: Filters) {
   const project = filters.project.trim();
@@ -108,10 +109,11 @@ export function Records() {
   const data = mismatch ? undefined : report.data;
   const titles = data?.titles;
   const missingTitle = Boolean(data && titleExact && !titles?.includes(titleExact));
-  let titleLabel = titleExact || "全部培训项目";
+  const selectedTitle = titleExact && choiceLabel(titleExact);
+  let titleLabel = selectedTitle || allTitles;
   if (missingTitle) titleLabel = "所选项目已失效";
   else if (invalidRange || report.error || mismatch) titleLabel = "暂不可选";
-  else if (!data) titleLabel = titleExact || "读取中…";
+  else if (!data) titleLabel = selectedTitle || "读取中…";
   else if (!titles) titleLabel = "当前服务不支持";
   else if (!titles.length) titleLabel = "暂无可选项目";
   const exportQuery = new URLSearchParams(query);
@@ -215,16 +217,27 @@ export function Records() {
                   title={titleLabel}
                 >
                   <SelectValue>
-                    <span className="truncate">{titleLabel}</span>
+                    <span className="truncate whitespace-pre">{titleLabel}</span>
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
-                  <SelectItem value="v">全部培训项目</SelectItem>
-                  {titles?.map((name) => (
-                    <SelectItem key={name} value={`v${name}`} className="wrap-anywhere">
-                      {name}
-                    </SelectItem>
-                  ))}
+                  <SelectItem value="v" title={allTitles}>
+                    {allTitles}
+                  </SelectItem>
+                  {titles?.map((name) => {
+                    const label = choiceLabel(name);
+                    return (
+                      <SelectItem
+                        key={name}
+                        value={`v${name}`}
+                        textValue={name}
+                        title={label}
+                        className="wrap-anywhere whitespace-pre-wrap"
+                      >
+                        {label}
+                      </SelectItem>
+                    );
+                  })}
                 </SelectContent>
               </Select>
             </div>
