@@ -180,7 +180,7 @@ sys.exit(dev.main())
     def test_invalid_choices(self):
         for args in (("unknown",), ("api", "--api-port", "65536"), ("pad", "--temp-db"),
                      ("api", "admin", "--api-port", str(self.ports["admin"])),
-                     ("pad", "--api-port", str(self.custom_api_port)),
+                     ("pad", "--api-port", str(self.ports["pad"])),
                      ("screen", "--api-port", str(self.ports["admin"]))):
             with self.subTest(args=args):
                 self.run_cli("check", *args, success=False)
@@ -195,6 +195,8 @@ sys.exit(dev.main())
         account = ("--accounts", "local/accounts.sqlite")
         self.assertEqual(ports("start"), dict(api=8100, admin=3100, screen=5173))
         self.assertEqual(ports("start", "--with-pad"), dict(api=8100, admin=3100, screen=5173, pad=5180))
+        self.assertEqual(ports("start", "api", "admin", "pad", "--api-port", "18100"),
+                         dict(api=18100, admin=3100, pad=5180))
         self.assertEqual(ports("start", *account), dict(api=8100, admin=3100))
         self.assertEqual(ports("check", *account, "--with-pad"), dict(api=8100, admin=3100, pad=3101))
         self.assertEqual(ports("start", "api", "admin", "pad", *account, "--api-port", "8101"),
@@ -347,6 +349,20 @@ sys.exit(dev.main())
         self.assertIn("启动超时 screen", error)
         self.assertFalse(list(self.state.glob("demo-*")))
         self.assert_released("api", "screen")
+
+    def test_isolated_demo_pad_and_admin_follow_same_api(self):
+        self.frontends()
+        port = str(self.custom_api_port)
+        self.env.update(VITE_IDENTITY_MODE="local", VITE_API_BASE="stale")
+        process = self.start("api", "admin", "pad", "--api-port", port, "--temp-db",
+                             names=("api", "admin", "pad"))
+        expected = f"http://{dev.HOST}:{port}/api"
+        _, env = self.launched("pad")
+        self.assertEqual((env["VITE_IDENTITY_MODE"], env["VITE_API_BASE"]), ("demo", expected))
+        self.assertEqual(self.launched("admin")[1]["NEXT_PUBLIC_API_BASE"], expected)
+        self.run_cli("stop")
+        self.assertEqual(process.wait(timeout=10), 0)
+        self.assertFalse(list(self.state.glob("demo-*")))
 
     def test_independent_launchers_and_api_port(self):
         self.frontends()

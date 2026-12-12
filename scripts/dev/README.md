@@ -38,10 +38,10 @@ python3 scripts/dev/dev.py
 | 已有本机 API，只启后台与大屏 | `python3 scripts/dev/dev.py start admin screen` |
 | 只启 PAD | `python3 scripts/dev/dev.py start pad` |
 | 仅启 API，使用独立端口和临时库 | `python3 scripts/dev/dev.py start api --api-port 18100 --temp-db` |
-| 在另一个终端启动后台连接上述 API | `python3 scripts/dev/dev.py start admin --api-port 18100` |
+| 在另一个终端启动后台和演示 PAD 连接上述 API | `python3 scripts/dev/dev.py start admin pad --api-port 18100` |
 | 只停止大屏和 PAD | `python3 scripts/dev/dev.py stop screen pad` |
 
-大屏和演示 PAD 使用默认 API 端口 8100。后台和账号 PAD 支持 `--api-port`，该端口不能与所选前端冲突。前端端口与 [API 允许的本机来源](../../services/api/README.md) 一致。
+大屏使用默认 API 端口 8100。后台和两种模式的 PAD 支持 `--api-port`，该端口不能与所选前端冲突。需要隔离演练时可同时使用 `start api admin pad --api-port 18100 --temp-db`。前端端口与 [API 允许的本机来源](../../services/api/README.md) 一致。
 
 ## 本机账号与演示角色分开使用
 

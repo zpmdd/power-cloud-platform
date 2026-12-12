@@ -1,11 +1,12 @@
+import { demoDraftPrefix } from './api-base'
 import { type Report, sameAnswers, validDraftAnswers } from './inspection'
 import { MAX_PHOTOS, photoReceiptMatches, samePhoto } from './photos'
 import { editable, isTask, LIMIT, ROLE, STATION, samePeriod, type Task } from './tasks'
 
-const prefix = `power-cloud-platform:pad:v1:${ROLE}:${STATION}:`
-
 function draftPrefix(scope?: string) {
-  return scope === undefined ? prefix : `power-cloud-platform:pad:account:v1:${encodeURIComponent(scope)}:`
+  return scope === undefined
+    ? `power-cloud-platform:pad:v1:${demoDraftPrefix()}${ROLE}:${STATION}:`
+    : `power-cloud-platform:pad:account:v1:${encodeURIComponent(scope)}:`
 }
 
 function storage(scope?: string) {
@@ -176,7 +177,7 @@ export function syncDemoNotice(task: Task, draft: Draft): Draft {
     return draft
   const updated = { ...draft, task: { ...draft.task, itemsUnverified: task.itemsUnverified } }
   try {
-    const raw = localStorage.getItem(prefix + task.id)
+    const raw = localStorage.getItem(draftPrefix() + task.id)
     if (!raw || JSON.parse(raw).savedAt !== draft.savedAt) return draft
   } catch {
     return { ...updated, temporary: true }

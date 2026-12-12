@@ -113,6 +113,7 @@ afterEach(async () => {
   sessionStorage.clear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 async function start() {
   const previous = requests.mock.calls.length
@@ -137,6 +138,24 @@ async function typeReport() {
   await fill('input[aria-label=虚构份数]', entry.values.count)
   await act(() => q<HTMLInputElement>('input[value=齐全]').click())
 }
+
+it('演示生产与巡检始终请求同一配置，原服务同号生产草稿不会串到独立库', async () => {
+  vi.stubEnv('VITE_IDENTITY_MODE', 'demo')
+  vi.stubEnv('VITE_API_BASE', base)
+  new ProductionDrafts().save(rows[0], entry)
+  const isolated = 'http://127.0.0.1:8101/api'
+  vi.stubEnv('VITE_API_BASE', isolated + '/')
+  await list()
+  expect(requests.mock.calls.map(([url]) => url)).toContain(isolated + path)
+  expect(requests.mock.calls.every(([url]) => url.startsWith(isolated + '/stations'))).toBe(true)
+  expect(new ProductionDrafts().read(rows[0])).toBeUndefined()
+  new ProductionDrafts().save(rows[0], { ...entry, note: '虚构异端口' })
+  await unmount()
+  vi.stubEnv('VITE_API_BASE', isolated)
+  expect(new ProductionDrafts().read(rows[0])?.note).toBe('虚构异端口')
+  vi.stubEnv('VITE_API_BASE', undefined)
+  expect(new ProductionDrafts().read(rows[0])?.note).toBe(entry.note)
+})
 
 it('执行项以工单快照为准，整数字符串按闭区间转换，不以说明代填文本', () => {
   for (const count of ['', ' ', '-2', '1', '6', '2.0', '2e0', '2元', '2\n3']) {

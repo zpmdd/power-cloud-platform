@@ -137,6 +137,42 @@ it('默认演示直接载入原列表和本机草稿，非法账号配置不尝�
   expect(send).not.toHaveBeenCalled()
 })
 
+it('隔离演示显式选用本机端口，同号巡检草稿互不覆盖，返回旧端口仍可续填', async () => {
+  vi.stubEnv('VITE_IDENTITY_MODE', 'demo')
+  for (const [api, previous, next] of [
+    [undefined, '', '原演示草稿'],
+    [base + '/', '', '独立演示草稿'],
+    [base, '独立演示草稿', ''],
+    ['http://127.0.0.1:8100/api', '原演示草稿', ''],
+  ] as const) {
+    vi.stubEnv('VITE_API_BASE', api)
+    send.mockClear()
+    await mount()
+    await wait(original.title)
+    await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThanOrEqual(2))
+    for (const [url, init] of send.mock.calls) {
+      expect(url.startsWith((api?.replace(/\/$/, '') ?? 'http://127.0.0.1:8100/api') + '/stations')).toBe(true)
+      expect(init).toMatchObject({ credentials: 'omit', redirect: 'error', headers: { 'X-Demo-Role': 'operator' } })
+    }
+    expect(editor().value).toBe(previous)
+    if (next) await write(editor(), next)
+    await unmount()
+  }
+  expect(localStorage.length).toBe(2)
+  expect(sessionStorage.length).toBe(0)
+})
+
+it('显式演示地址无效时停在配置提示，不请求其他服务', async () => {
+  vi.stubEnv('VITE_IDENTITY_MODE', 'demo')
+  for (const value of ['', '/api', 'http://127.0.0.1:65536/api', 'https://example.invalid/api', base + '?q=1']) {
+    vi.stubEnv('VITE_API_BASE', value)
+    await mount()
+    expect(text()).toContain('请配置本机演示服务地址')
+    await unmount()
+  }
+  expect(send).not.toHaveBeenCalled()
+})
+
 it('登录失败、角色或站点受限均回到清空的表单，不能显示原始错误或任务', async () => {
   await mount()
   expect(send).not.toHaveBeenCalled()

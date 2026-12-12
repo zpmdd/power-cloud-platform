@@ -1,3 +1,4 @@
+import { accountBase, demoBase } from './api-base'
 import { AccessDenied, ROLE, STATION, taskClient } from './tasks'
 
 export type PadAccount = {
@@ -18,17 +19,12 @@ const options: RequestInit = {
 const expired = '登录已失效，请重新登录。'
 const denied = '现场巡检仅限获得本站授权的运行员。'
 
-function accountBase() {
-  const raw = import.meta.env.VITE_API_BASE
-  if (typeof raw === 'string' && /^http:\/\/(?:127\.0\.0\.1|localhost)(?::[1-9]\d{0,4})?\/api\/?$/.test(raw)) {
-    if (URL.canParse(raw)) return `${new URL(raw).origin}/api`
-  }
-  throw new Error('请配置本机账号服务地址后重新启动。')
-}
-
 export function accountMode(): 'demo' | 'local' {
   const mode = import.meta.env.VITE_IDENTITY_MODE
-  if (mode === 'demo' || mode === undefined || mode === '') return 'demo'
+  if (mode === 'demo' || mode === undefined || mode === '') {
+    demoBase()
+    return 'demo'
+  }
   if (mode !== 'local') throw new Error('无法识别现场巡检的登录模式。')
   accountBase()
   return 'local'

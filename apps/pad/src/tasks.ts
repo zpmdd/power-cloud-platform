@@ -1,3 +1,4 @@
+import { demoBase } from './api-base'
 import {
   type Answer,
   answerError,
@@ -462,5 +463,9 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
   return { loadBoard, submitTask, readPhoto, verifyNewPhotos, productionRequest }
 }
 
-export const { loadBoard, submitTask, readPhoto, verifyNewPhotos, productionRequest } =
-  taskClient('http://127.0.0.1:8100/api')
+// 进入演示后才解析配置，非法值由入口提示，不在模块加载时抛错或改用另一套库。
+export const { loadBoard, submitTask, readPhoto, verifyNewPhotos, productionRequest } = taskClient(
+  '',
+  undefined,
+  (path, init) => fetch(demoBase() + path, { ...init, credentials: 'omit', redirect: 'error' }),
+)

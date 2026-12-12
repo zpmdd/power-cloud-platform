@@ -51,9 +51,8 @@ def options():
         parser.error("--temp-db 需与 api 一起启动或检查")
     if not 1 <= args.api_port <= 65535:
         parser.error("API 端口应在 1 到 65535 之间")
-    if args.api_port != PORTS["api"] and (
-            args.action == "stop" or "screen" in names or ("pad" in names and not args.accounts)):
-        parser.error("--api-port 只用于启动或检查。大屏与演示 PAD 使用默认 API 端口")
+    if args.api_port != PORTS["api"] and (args.action == "stop" or "screen" in names):
+        parser.error("--api-port 只用于启动或检查。大屏使用默认 API 端口")
     ports = dict(PORTS, api=args.api_port)
     if args.accounts:
         ports["pad"] = ACCOUNT_PAD_PORT

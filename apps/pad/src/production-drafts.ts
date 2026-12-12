@@ -1,3 +1,4 @@
+import { demoDraftPrefix } from './api-base'
 import { MAX_PHOTOS } from './photos'
 import { type Execution, type ProductionTask, taskKey } from './production'
 import { ROLE, STATION } from './tasks'
@@ -89,7 +90,8 @@ export class ProductionDrafts {
   constructor(private scope?: string) {}
 
   private key(id: string) {
-    const scope = this.scope === undefined ? `demo:${ROLE}:${STATION}` : `account:${encodeURIComponent(this.scope)}`
+    const scope =
+      this.scope === undefined ? `demo:${demoDraftPrefix()}${ROLE}:${STATION}` : `account:${encodeURIComponent(this.scope)}`
     return `power-cloud-platform:pad:production:v1:${scope}:${id}`
   }
   private storage() {
