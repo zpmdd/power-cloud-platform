@@ -7,6 +7,15 @@ from domain import check, check_snapshot, report_snapshot
 
 
 ITEM_FILTERS = ("categoryId", "itemId", "q")
+REVIEW_STATUSES = ("pending", "returned", "confirmed")
+
+
+def matches_review(report, filters):
+    if "reviewStatus" not in filters:
+        return True
+    review = report.get("review")
+    return (report["status"] == "submitted" and isinstance(review, dict)
+            and review.get("status") == filters["reviewStatus"])
 
 
 def matching_items(report, filters):
@@ -33,6 +42,7 @@ def _options(reports, months):
             if group_id not in entry["categoryIds"]:
                 entry["categoryIds"].append(group_id)
     return dict(projects=sorted({r["project"] for r in reports}), months=months,
+                reviewStatuses=list(REVIEW_STATUSES),
                 categories=list(groups.values()), items=list(entries.values()))
 
 
@@ -54,14 +64,20 @@ def _finish(counts):
 
 
 def _snapshot(sid, filters, submitted):
-    """只核对实际导出的原值。未命中项目、草稿及筛选候选项不参与。"""
+    """按复核阶段查询时另核当时的复核版本。一般查询仍只核对原表。"""
     normalized = filters.copy()
     if "q" in normalized:
         normalized["q"] = normalized["q"].casefold()
-    records = [dict(id=report["id"], month=report["month"], project=report["project"],
-                    submittedAt=report["submittedAt"], version=report["version"],
-                    templateVersion=report["templateVersion"], items=items)
-               for report, items in submitted if items]
+    records = []
+    for report, items in submitted:
+        if not items:
+            continue
+        row = dict(id=report["id"], month=report["month"], project=report["project"],
+                   submittedAt=report["submittedAt"], version=report["version"],
+                   templateVersion=report["templateVersion"], items=items)
+        if "reviewStatus" in filters:
+            row["reviewVersion"] = report["review"]["version"]
+        records.append(row)
     return report_snapshot(dict(stationId=sid, filters=normalized, records=records))
 
 
@@ -72,6 +88,8 @@ def history_view(sid, reports, filters):
     compare = any(key in filters for key in ITEM_FILTERS)
     for report in reports:
         if any(key in filters and filters[key] != report[key] for key in ("project", "status")):
+            continue
+        if not matches_review(report, filters):
             continue
         items = matching_items(report, filters)
         if not items:

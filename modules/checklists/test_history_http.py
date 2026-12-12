@@ -50,7 +50,7 @@ class ChecklistHistoryHttpTests(unittest.TestCase):
 
     def request(self, path, body=None, *, role="operator", site="S1", status=200):
         url = path if role is None else f"/api/stations/{site}/checklists/{path}"
-        method = "GET" if body is None else "PUT" if role and "/" in path else "POST"
+        method = "GET" if body is None else "PUT" if role and path.count("/") == 1 else "POST"
         data = json.dumps(body).encode() if body is not None else None
         headers = {"Content-Type": "application/json", **self.headers.get(role, {})}
         with closing(HTTPConnection(*self.http.server_address, timeout=5)) as conn:
@@ -81,6 +81,35 @@ class ChecklistHistoryHttpTests(unittest.TestCase):
         self.request("export", role="limited", status=403)
         self.request("export?snapshot=" + self.request("history")["snapshot"], role="limited", status=403)
         self.assertEqual(self.request("history", role="limited", site="S2")["stationId"], "S2")
+
+    def test_stage_filtered_history_and_export(self):
+        for accounts in (False, True):
+            with self.subTest(accounts=accounts):
+                self.start(accounts=accounts)
+                form = self.request("form?month=2026-10")
+                review = "reports/" + form["id"] + "/review"
+                query = "?month=2026-10&itemId=S1-CKI2&reviewStatus="
+                initial = self.request("history" + query + "pending")
+                download = "export" + query + "pending&snapshot=" + initial["snapshot"]
+                csv_rows = self.request(download, role="manager")
+                self.assertEqual(len(csv_rows), 1)
+                self.assertEqual(csv_rows[0]["项目编号"], "S1-CKI2")
+                self.request(download, site="S2", status=403)
+                self.request(download, site="S2", role="manager", status=409)
+                if accounts:
+                    self.request(download, role="limited", status=403)
+                for n, (action, role, stage) in enumerate((
+                    ("return", "reviewer", "returned"), ("supplement", "operator", "pending"),
+                    ("confirm", "reviewer", "confirmed")
+                )):
+                    self.request(review, dict(action=action, requestId=secrets.token_hex(16), version=n,
+                                              reportVersion=form["version"], sourceDigest=form["review"]["sourceDigest"],
+                                              note="虚构复核说明"), role=role)
+                    current = self.request("history" + query + stage, role="manager")
+                    self.assertEqual(current["reports"][0]["review"]["version"], n + 1)
+                    self.assertEqual(current["summary"]["total"], 1)
+                    self.request(download, status=409)
+                    self.assertEqual(self.request("export" + query + stage + "&snapshot=" + current["snapshot"]), csv_rows)
 
     def compare_months(self):
         get = self.request

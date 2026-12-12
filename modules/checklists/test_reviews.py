@@ -157,9 +157,80 @@ class MonthlyReviewTest(unittest.TestCase):
         self.db.execute("UPDATE checklists_reports SET project=? WHERE id=?", ("其他示例部", self.original["id"]))
         self.assertIsNone(self.call(self.path)["review"])
         self.assertIsNone(self.call("reports")[0]["review"])
+        for stage in ("pending", "returned", "confirmed"):
+            query = "?reviewStatus=" + stage
+            self.assertEqual(self.call("reports" + query), [])
+            self.assertEqual(self.call("history" + query)["reports"], [])
+            self.rejected(404, "export" + query)
         self.rejected(409, self.review)
         self.rejected(409, self.review, self.command("supplement", 1))
         self.assertIn("其他示例部", self.call(self.path + "/export")[2])
+
+    def test_review_filter_preserves_original_export_and_detects_a_new_round(self):
+        raw = self.call("history")
+        original_csv = self.call("export?snapshot=" + raw["snapshot"])
+        pending = "?reviewStatus=pending"
+        first = self.call("history" + pending)
+        url = "export" + pending + "&snapshot=" + first["snapshot"]
+        self.assertNotEqual(raw["snapshot"], first["snapshot"])
+        self.assertEqual(self.call(url), original_csv)
+        self.rejected(409, "export?snapshot=" + first["snapshot"])
+        self.call(self.review, self.command(), "reviewer")
+        self.rejected(409, url)
+        self.assertEqual(self.call("history" + pending)["reports"], [])
+        self.call(self.review, self.command("supplement", 1))
+        again = self.call("history" + pending)
+        self.assertEqual(again["reports"][0]["review"]["version"], 2)
+        self.assertNotEqual(first["snapshot"], again["snapshot"])
+        self.rejected(409, url)
+        self.assertEqual(self.call("export" + pending + "&snapshot=" + again["snapshot"]), original_csv)
+        self.assertEqual(self.call("export?snapshot=" + raw["snapshot"]), original_csv)
+        self.assertEqual(self.call("history")["summary"], raw["summary"])
+
+    def test_invalid_last_review_is_never_pending(self):
+        self.call(self.review, self.command(), "reviewer")
+        for action, role in (("return", "operator"), ("supplement", "operator"), ("unknown", "reviewer")):
+            self.db.execute("UPDATE checklists_reviews SET action=?, role=?", (action, role))
+            self.assertIsNone(self.call(self.form)["review"])
+            self.assertIsNone(self.call("history")["reports"][0]["review"])
+            self.assertEqual(self.call("reports?reviewStatus=pending"), [])
+            self.assertEqual(self.call("history?reviewStatus=returned")["reports"], [])
+            self.rejected(404, "export?reviewStatus=pending")
+
+    def test_review_filter_combines_with_status_month_and_matching_items(self):
+        self.call(self.review, self.command(), "reviewer")
+        saved = self.call("reports", self.create(action="submit", answers=self.answers(self.call())))
+        self.call("reports/" + saved["id"] + "/review",
+                  dict(self.command("confirm"), reportVersion=saved["version"],
+                       sourceDigest=saved["review"]["sourceDigest"]), "reviewer")
+        self.call("reports", self.create(month="2026-12", action="submit", answers=self.answers(self.call())))
+        self.call("reports", self.create(month="2027-01"))
+        changes = self.db.total_changes
+        all_rows = self.call("history")
+        self.assertEqual(len(all_rows["reports"]), 4)
+        self.assertEqual(all_rows["summary"]["reportCount"], 3)
+        self.assertEqual(all_rows["options"]["reviewStatuses"], ["pending", "returned", "confirmed"])
+        for month, stage in (("2026-10", "returned"), ("2026-11", "confirmed"), ("2026-12", "pending")):
+            query = "?reviewStatus=" + stage + "&itemId=S1-CKI2&status=submitted"
+            result = self.call("history" + query)
+            self.assertEqual(result["options"]["months"], [month])
+            self.assertEqual([r["month"] for r in result["reports"]], [month])
+            self.assertEqual([r["month"] for r in self.call("reports" + query)], [month])
+            self.assertEqual(result["summary"]["reportCount"], 1)
+            self.assertEqual(result["summary"]["total"], 1)
+            self.assertEqual(result["summary"]["categories"][0]["total"], 1)
+            rows = self.call("export" + query + "&snapshot=" + result["snapshot"])[2].splitlines()
+            self.assertEqual(len(rows), 2)
+            self.assertIn(month, rows[1])
+            self.assertIn("S1-CKI2", rows[1])
+            self.assertEqual(self.call("history" + query + "&month=2027-01")["reports"], [])
+            self.assertEqual(self.call("history" + query.replace("submitted", "draft"))["reports"], [])
+        self.assertEqual(self.db.total_changes, changes)
+        for base in ("reports", "history", "export"):
+            for value in ("", "unknown", "all", "pending&reviewStatus=returned"):
+                self.rejected(400, base + "?reviewStatus=" + value)
+            self.rejected(403, base + "?reviewStatus=pending", sid="S2")
+        self.rejected(409, "export?status=draft&reviewStatus=returned")
 
 
 if __name__ == "__main__":

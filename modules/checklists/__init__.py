@@ -6,7 +6,7 @@ from uuid import uuid4
 from domain import SCOPES, Problem, check, now, verify_version
 
 from . import reviews
-from .history import ITEM_FILTERS, export_csv, history_view, matching_items
+from .history import ITEM_FILTERS, REVIEW_STATUSES, export_csv, history_view, matches_review, matching_items
 
 
 _PROJECTS = {"S1": "示例一部（虚构）", "S2": "示例二部（虚构）"}
@@ -186,11 +186,13 @@ def _report(row):
 
 
 def _report_filters(query):
-    filters = _filters(query, "month", "status", "project", *ITEM_FILTERS)
+    filters = _filters(query, "month", "status", "reviewStatus", "project", *ITEM_FILTERS)
     if "month" in filters:
         _month(filters["month"])
     if "status" in filters:
         check(filters["status"] in ("draft", "submitted"), 400, "填报状态无效")
+    if "reviewStatus" in filters:
+        check(filters["reviewStatus"] in REVIEW_STATUSES, 400, "复核阶段无效")
     return filters
 
 
@@ -211,6 +213,8 @@ def _reports(db, sid, filters, detail=False, include_reviews=True):
             continue
         if include_reviews:
             reviews.describe(db, record, last_by_id)
+        if not matches_review(record, filters):
+            continue
         if not detail:
             record.pop("items", None)
         records.append(record)
@@ -300,7 +304,7 @@ def handle(db, method, sid, tail, query, role, body):
             filters = _report_filters(params)
             # 保留用户原选条件，只有取数时才限定已提交，避免混淆未筛状态与显式筛选。
             reports = [] if filters.get("status") == "draft" else _reports(
-                db, sid, dict(filters, status="submitted"), detail=True, include_reviews=False)
+                db, sid, dict(filters, status="submitted"), detail=True, include_reviews="reviewStatus" in filters)
             return export_csv(sid, reports, filters, requested)
         if len(tail) == 3 and tail[0] == "reports" and tail[2] == "export":
             check(not query)

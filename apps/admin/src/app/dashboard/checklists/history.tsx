@@ -123,16 +123,17 @@ type Archive = {
   options: {
     projects: string[];
     months: string[];
+    reviewStatuses?: string[];
     categories: HistoricalName[];
     items: (HistoricalName & { categoryIds: string[] })[];
   };
   reports: (Summary & { stationId: string; matched: Totals; matchingItems?: Item[] })[];
-  summary: Totals & {
+  summary?: Totals & {
     reportCount: number;
     categories: (Totals & { categoryId: string; category: string; reports: { id: string; month: string }[] })[];
   };
 };
-type Filters = Partial<Record<"project" | "month" | "status" | "categoryId" | "itemId" | "q", string>>;
+type Filters = Partial<Record<"project" | "month" | "status" | "reviewStatus" | "categoryId" | "itemId" | "q", string>>;
 export type HistoryLink = { field: "categoryId" | "itemId"; id: string; name: string };
 export type Match = {
   reportId: string;
@@ -143,16 +144,25 @@ export type Match = {
   origin?: ReviewOrigin;
 };
 
-function matchesHistory(data: Archive | null, stationId: string, filters: Filters) {
+const stages = Object.entries(reviewStages);
+function supportsStages(options?: Archive["options"]) {
+  const available = options?.reviewStatuses;
+  return Array.isArray(available) && stages.every(([key]) => available.includes(key));
+}
+
+export function matchesHistory(data: Archive | null, stationId: string, filters: Filters) {
   return (
     data?.stationId === stationId &&
     Array.isArray(data.reports) &&
+    (!filters.reviewStatus || (supportsStages(data.options) && data.summary?.reportCount === data.reports.length)) &&
     data.reports.every(
       (row: Archive["reports"][number] | null) =>
         row?.stationId === stationId &&
         (!filters.month || row.month === filters.month) &&
         (!filters.project || row.project === filters.project) &&
-        (!filters.status || row.status === filters.status),
+        (!filters.status || row.status === filters.status) &&
+        (!filters.reviewStatus ||
+          (row.status === "submitted" && isReviewSummary(row.review) && row.review.status === filters.reviewStatus)),
     )
   );
 }
@@ -257,6 +267,9 @@ function Submitted({
           <p className="text-muted-foreground text-xs">
             演示规则 · 按快照中的类别编号和名称分组，正常和异常均算已填。导出仅含匹配的已提交项目。
           </p>
+          {history.filters.reviewStatus && (
+            <p className="text-muted-foreground text-xs">已按复核阶段筛选。清单保留原填报结果，不含复核意见。</p>
+          )}
           {!verified && (
             <p role="status" className="text-muted-foreground text-xs">
               {snapshot === undefined
@@ -438,6 +451,14 @@ export function HistoryPanel({
                   ["submitted", "已提交"],
                 ]}
               />
+              {supportsStages(options) && (
+                <Choice
+                  label="复核阶段"
+                  value={filters.reviewStatus ?? "all"}
+                  onChange={pick("reviewStatus")}
+                  options={[["all", "全部复核阶段"], ...stages]}
+                />
+              )}
               <Choice
                 label="历史检查类别"
                 value={filters.categoryId ?? "all"}
@@ -451,6 +472,9 @@ export function HistoryPanel({
                 options={choices.items}
               />
             </div>
+          )}
+          {options && !supportsStages(options) && (
+            <p className="text-muted-foreground text-xs">当前服务不支持按复核阶段筛选。</p>
           )}
         </div>
         {scoped && data && (
@@ -525,7 +549,11 @@ export function HistoryPanel({
               </table>
             </div>
           ) : (
-            <Empty>暂无符合条件的填报记录。</Empty>
+            <Empty>
+              {filters.status === "draft" && filters.reviewStatus
+                ? "草稿没有复核阶段。选择「全部复核阶段」可查看草稿。"
+                : "暂无符合条件的填报记录。"}
+            </Empty>
           ))}
       </section>
       {data && filters.status !== "draft" && <Submitted history={history} open={open} pendingQuery={pendingQuery} />}

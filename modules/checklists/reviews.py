@@ -25,7 +25,7 @@ def initialize(db):
 def latest(db, sid):
     """列表只取每份月检的末次操作，不逐份读取历史或意见。"""
     rows = db.execute("""
-        SELECT r.reportId,r.version,r.action,r.reportVersion,r.sourceDigest
+        SELECT r.reportId,r.version,r.action,r.role,r.reportVersion,r.sourceDigest
         FROM checklists_reviews AS r JOIN (
             SELECT stationId,reportId,MAX(version) AS version FROM checklists_reviews
             WHERE stationId=? GROUP BY stationId,reportId
@@ -40,18 +40,20 @@ def describe(db, report, last_by_id=None):
         last = last_by_id.get(report["id"])
     else:
         last = db.execute("""
-            SELECT version,action,reportVersion,sourceDigest FROM checklists_reviews
+            SELECT version,action,role,reportVersion,sourceDigest FROM checklists_reviews
             WHERE stationId=? AND reportId=? ORDER BY version DESC LIMIT 1""",
             (report["stationId"], report["id"])).fetchone()
     digest = report_snapshot(report)
     if not last:
         report["review"] = dict(version=0, status="pending", sourceDigest=digest)
     elif (last["reportVersion"] == report["version"] and last["sourceDigest"] == digest
-          and last["action"] in _RULES):
+          and type(last["version"]) is int and last["version"] > 0
+          and last["action"] in _RULES and last["role"] == _RULES[last["action"]][0]
+          and (last["version"] % 2 == 0) == (last["action"] == "supplement")):
         report["review"] = dict(version=last["version"], status=_RULES[last["action"]][2],
                                 sourceDigest=digest)
     else:
-        # 不把与原件不符的历史当作未复核。原表仍可独立查看、导出。
+        # 原件或末次操作异常时不推断阶段。原表仍可独立查看、导出。
         report["review"] = None
     return report
 

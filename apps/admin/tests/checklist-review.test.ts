@@ -2,6 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { matchesHistory } from "../src/app/dashboard/checklists/history";
 import type { Report } from "../src/app/dashboard/checklists/report";
 import {
   isReviewSummary,
@@ -50,6 +51,32 @@ const report = {
   status: "submitted",
   review: { version: 0, status: "pending", sourceDigest: digest },
 } satisfies Report;
+
+test("历史查询只展示当前站点、复核阶段和已提交份数一致的结果", () => {
+  const matched = { total: 1, filled: 1, ok: 0, issues: 1, unfilled: 0, completionRate: 100 };
+  const row = { ...report, matched };
+  const options = {
+    projects: [report.project],
+    months: [report.month],
+    categories: [],
+    items: [],
+    reviewStatuses: ["pending", "returned", "confirmed"],
+  };
+  const data = { stationId: "S1", reports: [row], summary: { ...matched, categories: [], reportCount: 1 }, options };
+  const query = { status: "submitted", reviewStatus: "pending", month: report.month };
+  assert.ok(matchesHistory(data, "S1", query));
+  assert.ok(!matchesHistory(data, "S2", query));
+  assert.ok(!matchesHistory(data, "S1", { ...query, reviewStatus: "returned" }));
+  assert.ok(!matchesHistory({ ...data, summary: undefined }, "S1", query));
+  assert.ok(!matchesHistory({ ...data, reports: [] }, "S1", query));
+  for (const review of [undefined, null, { ...report.review, version: 1 }, { ...report.review, sourceDigest: "" }]) {
+    assert.ok(!matchesHistory({ ...data, reports: [{ ...row, review }] }, "S1", query));
+  }
+  assert.ok(!matchesHistory({ ...data, reports: [{ ...row, status: "draft" }] }, "S1", { reviewStatus: "pending" }));
+  const old = { ...data, options: { ...options, reviewStatuses: undefined } };
+  assert.ok(matchesHistory(old, "S1", {}));
+  assert.ok(!matchesHistory(old, "S1", query));
+});
 
 const history: Timeline["history"] = [
   {
