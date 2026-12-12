@@ -93,6 +93,17 @@ class ServiceTest(CommandTest):
             self.request("operator", url, dict(entry, requestId=uuid4().hex), 409)
             self.request("operator", "/stations/S1/training/records/S1-T1106/photos",
                          dict(version=1, photos=[upload(png())]))
+            path = "/production/dispatch"
+            batch = dict(preview=True, projectId="PROJECT-S1", items=[
+                dict(stationId="S1", planId="S1-PP1", planVersion=1,
+                     startDate="2026-11-03", endDate="2026-11-08")])
+            preview = self.request("operator", path, batch)
+            order = self.request("operator", path, dict(
+                batch, preview=False, requestId=uuid4().hex, snapshot=preview["snapshot"]))
+            task = "/stations/S1/production/tasks/" + order["tasks"][0]["id"]
+            submitted = self.request("operator", task + "/submissions", dict(
+                version=1, action="submit", note="虚构提交", itemResults={"summary": "已整理"},
+                photos=[upload(png())]))
         backup(source, added)
         # 删除场景选用临时插入的日期，服务重启会补回内置的示例日期。
         with closing(sqlite3.connect(added)) as db, db:
@@ -142,12 +153,29 @@ class ServiceTest(CommandTest):
             with patch.object(self, "demo" if demo else "business", runtime), \
                     patch.object(self, "accounts", runtime_accounts), self.service(demo=demo):
                 self.assertEqual(self.request("reviewer", url)["items"], [receipt] if i else [])
+                if i:
+                    self.assertEqual(self.request("operator", path + "/" + order["requestId"]), order)
+                    self.assertEqual(self.request("reviewer", task), submitted)
+                else:
+                    self.request("operator", path + "/" + order["requestId"], status=404)
                 days = self.request("operator", "/stations/S1/energy?month=2024-02")["days"]
                 self.assertEqual([day["kwh"] for day in days], [27] if i == 1 else [])
                 other = self.request("manager", "/stations/S2/energy?month=2026-11")
                 self.assertEqual(other["days"][0]["kwh"], updated if i == 2 else updated - 1)
         self.assertEqual(artifacts, {p: fingerprint(p) for p in artifacts})
         self.check_twins(added, manifests[1])
+        for index, (statement, reason) in enumerate((
+                ("UPDATE production_photos SET content=zeroblob(size)", "生产附图"),
+                ("DELETE FROM production_photo_refs", "生产附图"),
+                ("DELETE FROM production_project_batches", "项目派发回执"),
+                ("DELETE FROM checklists_project_months", "月检项目部"))):
+            damaged = folder / f"damaged-{index}"
+            backup(added, damaged)
+            with closing(sqlite3.connect(damaged)) as db, db:
+                self.assertGreater(db.execute(statement).rowcount, 0)
+            output = folder / "invalid.json"
+            self.command("manifest", damaged, "-o", output, error=reason)
+            self.assertFalse(output.exists())
         self.assertEqual(originals, {p: fingerprint(p) for p in originals})
         sizes = [p.stat().st_size for p in (full, one, two, result, manifests[2])]
         print(f"虚构{folder.name} {tables} 表 {rows} 行，全量、两段增量、恢复、末清单字节 {sizes}，"

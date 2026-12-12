@@ -1,16 +1,19 @@
 """只读比对同一时点、同一版本的两份独立业务库，包含原图和批次回执。"""
 import argparse
+import json
 import sqlite3
 import sys
 from contextlib import closing
 from itertools import zip_longest
 from pathlib import Path
 
-from domain import Problem
+from domain import Problem, report_snapshot
 from restore_support import Mismatch, independent, require, snapshot
 from server import initialize_business
-from changes import REGISTER_ATTACHMENT_ACTION
+from changes import PROJECT_DISPATCH_ACTION, REGISTER_ATTACHMENT_ACTION
+from modules import sites
 from modules.assets import register_attachments
+from modules.production import photos
 
 
 def schema(db):
@@ -45,6 +48,59 @@ def check_register_attachments(db):
         raise Mismatch("设备台账资料无法按登记版本、附件序号和文件号核验") from None
 
 
+def check_project_records(db):
+    """两份库相同也不代表关联完备。另核月检、原件、派单快照与操作记录。"""
+    try:
+        registrations = {(sites.project_code(db, sid), month, sid, key)
+                         for sid, month, key in db.execute("SELECT stationId,month,id FROM checklists_reports")}
+        require(registrations == {tuple(row) for row in db.execute(
+            "SELECT projectId,month,stationId,reportId FROM checklists_project_months")}, "月检项目部登记不完整")
+        for sid, key, raw in db.execute("SELECT stationId,id,history FROM production_tasks"):
+            history = json.loads(raw)
+            require(isinstance(history, list) and history, "生产工单流转记录不完整")
+            photos.require_available(db, dict(stationId=sid, id=key, history=history))
+        _check_batches(db)
+    except Problem:
+        raise Mismatch("生产附图或项目归属与原记录不符") from None
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
+        raise Mismatch("项目派发回执或生产记录无法解析") from None
+
+
+def _check_batches(db):
+    message = "项目派发回执与工单或操作记录不一致"
+    actions = sorted((sid, key, actor or "demo") for sid, key, actor in db.execute(
+        "SELECT stationId,subjectId,actorId FROM activity_records "
+        "WHERE resource='production' AND action=? AND role='operator' AND version=1",
+        (PROJECT_DISPATCH_ACTION,)))
+    linked = []
+    for actor, request_id, signature, raw in db.execute(
+            "SELECT actor,requestId,signature,receipt FROM production_project_batches"):
+        receipt = json.loads(raw)
+        tasks, project = receipt["tasks"], receipt["projectId"]
+        require(receipt["requestId"] == request_id and receipt["preview"] is False
+                and isinstance(tasks, list) and 1 <= len(tasks) <= 20, message)
+        drafts, items = [], []
+        for index, task in enumerate(tasks, 1):
+            sid, key = task["stationId"], task["id"]
+            saved = db.execute("SELECT * FROM production_tasks WHERE stationId=? AND id=?", (sid, key)).fetchone()
+            require(saved and sites.project_code(db, sid) == project and task["version"] == 1
+                    and task["status"] == "assigned" and task["result"] == "" and task["itemResults"] == {}
+                    and all(task[k] == saved[k] for k in ("planId", "planName", "title", "category", "cycle"))
+                    and task["items"] == json.loads(saved["items"]), message)
+            history = json.loads(saved["history"])
+            # 调期后按第一次调期之前的日期核对原派发回执，不能用最新日期替代。
+            dates = next((e["before"] for e in history if e["action"] == "reschedule"), saved)
+            require(task["history"] == history[:1] and history[0]["action"] == "assign"
+                    and all(task[k] == dates[k] for k in ("startDate", "endDate")), message)
+            linked.append((sid, key, actor))
+            drafts.append(dict(task, id=f"preview-{index}", version=0, history=[]))
+            items.append({k: task[k] for k in ("stationId", "planId", "planVersion", "startDate", "endDate")})
+        digest = report_snapshot([project, drafts])
+        request = dict(preview=False, projectId=project, items=items, snapshot=digest, requestId=request_id)
+        require(receipt["snapshot"] == digest and signature == report_snapshot(request), message)
+    require(sorted(linked) == actions, message)
+
+
 def compare(reference, restored):
     left, right = independent(reference, restored)
     with snapshot(left) as (before, source_mode, _), snapshot(right) as (after, target_mode, _), \
@@ -74,6 +130,7 @@ def compare(reference, restored):
             tables += 1
         # 已逐字段核对两份副本相同，恢复件只需额外校验一次。
         check_register_attachments(after)
+        check_project_records(after)
         return tables, rows
 
 

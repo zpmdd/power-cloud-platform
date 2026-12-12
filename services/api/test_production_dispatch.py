@@ -7,6 +7,8 @@ import unittest
 
 import test_accounts_http
 import test_trial_stations
+from check_business_restore import check_project_records
+from restore_support import Mismatch
 
 
 class ProjectDispatch(unittest.TestCase):
@@ -135,3 +137,25 @@ class ProjectDispatch(unittest.TestCase):
         self.request(path, beta, status=404)
         self.assertEqual(self.request(path, alpha), saved)
         self.assertEqual(self.request(self.base, alpha, method="POST", body=body), saved)
+
+    def test_original_receipt_after_reschedule_and_missing_evidence(self):
+        self.setup_stations()
+        draft = self.draft("S1", self.sid)
+        receipt = self.send(self.base, self.confirm(self.send(self.base, draft), draft))
+        first = receipt["tasks"][0]
+        path = "stations/S1/production/tasks/" + first["id"]
+        self.send(path, dict(startDate="2026-11-14", endDate="2026-11-19", version=1, reason="调整日期"), put=True)
+        with closing(sqlite3.connect(self.demo)) as db:
+            db.row_factory = sqlite3.Row
+            check_project_records(db)
+            for statement in ("DELETE FROM production_project_batches",
+                              "UPDATE production_project_batches SET signature='changed'",
+                              "DELETE FROM activity_records WHERE resource='production'",
+                              "UPDATE production_tasks SET planName='改名'",
+                              "UPDATE checklists_project_months SET projectId='moved' WHERE stationId='S1'"):
+                with self.subTest(statement=statement):
+                    self.assertGreater(db.execute(statement).rowcount, 0)
+                    with self.assertRaises(Mismatch):
+                        check_project_records(db)
+                    db.rollback()
+            check_project_records(db)

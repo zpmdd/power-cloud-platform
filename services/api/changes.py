@@ -3,6 +3,7 @@ from modules import activity
 
 
 REGISTER_ATTACHMENT_ACTION = "追加设备台账资料"
+PROJECT_DISPATCH_ACTION = "按项目部批量下达"
 _TASK = {"assign": "巡检派单", "submit": "提交巡检结果", "return": "退回巡检结果", "archive": "巡检归档"}
 _PRODUCTION = {"assign": "下达生产任务", "reschedule": "调整生产任务日期",
                "submit": "提交生产结果", "return": "退回生产结果", "archive": "生产任务归档"}
@@ -217,7 +218,7 @@ def record_changes(db, segments, role, actor_id, result):
     if segments == ["", "api", "production", "dispatch"]:
         for task in result["tasks"]:
             activity.append(db, task["stationId"], role, actor_id, "production",
-                            "按项目部批量下达", task["id"], task["version"])
+                            PROJECT_DISPATCH_ACTION, task["id"], task["version"])
         return
     sid, resource, *tail = segments[3:]
     for event in _changes(sid, resource, tail, result):
