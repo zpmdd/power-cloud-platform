@@ -298,8 +298,11 @@ function ProfileDialog(props: ProfileProps) {
         if (!open) form.requestClose();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" showCloseButton={!busy}>
-        <DialogHeader>
+      <DialogContent
+        className="h-[min(90dvh,60rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-3 overflow-y-auto sm:max-w-2xl"
+        showCloseButton={!busy}
+      >
+        <DialogHeader className="pr-6">
           <DialogTitle>
             {user ? `${user.name} · ${editable ? "档案与角色" : "虚构档案"}` : "新增虚构人员档案"}
           </DialogTitle>
@@ -307,7 +310,8 @@ function ProfileDialog(props: ProfileProps) {
             {station.name} · {user ? user.id : "仅在本站建档"} · 请填写虚构资料，不创建登录账号，不改变实际权限。
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3">
+        {/* 试算和同名提示随输入更新，固定表单起点，避免复选框在点击时移动。 */}
+        <div className="min-h-0 [scrollbar-gutter:stable] space-y-3 overflow-y-auto overscroll-contain px-1 py-1">
           <div className="grid gap-3 sm:grid-cols-2">
             <label htmlFor="org-profile-name" className="space-y-1.5">
               <span className="font-medium">用户名称</span>
@@ -402,12 +406,6 @@ function ProfileDialog(props: ProfileProps) {
           ) && <p className="text-destructive text-xs">将撤销已停用的角色，保存后无法重新分配。</p>}
           <section className="rounded-lg border p-3 text-xs leading-5" aria-live="polite">
             <h3 className="text-sm font-medium">草案预计 · 按{data.draft ? "已存草案" : "样例基准"}计算</h3>
-            {duplicates.length > 0 && (
-              <p className="text-foreground mt-1 font-medium [overflow-wrap:anywhere]">
-                本站已有同名档案 {duplicates.map((item) => item.id).join("、")}。
-                {user ? "请按档案号核对。" : "确认新增会另建档案，请避免重复建档。"}
-              </p>
-            )}
             <PreviewStatus {...form.trial} refresh={form.requestRefresh} />
             {(!body.name || !primaryDepartmentId) && <p>填写名称并选择主部门后自动试算。</p>}
             {!user && proposed && (
@@ -447,23 +445,34 @@ function ProfileDialog(props: ProfileProps) {
               );
             })}
           </details>
-          {form.error}
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={form.requestClose} disabled={busy}>
-            {form.unconfirmed ? "关闭并刷新" : closeLabel}
-          </Button>
-          {form.unconfirmed ? (
-            <Button onClick={form.verify} disabled={busy}>
-              {busy ? "正在核对…" : "重读调整历史"}
+        <DialogFooter className="flex-col sm:flex-col">
+          {form.error}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {duplicates.length > 0 && (
+              <p
+                role="status"
+                className="max-h-[12dvh] w-full overflow-y-auto text-xs leading-5 font-medium [overflow-wrap:anywhere] sm:min-w-0 sm:flex-1"
+              >
+                本站已有同名档案 {duplicates.map((item) => item.id).join("、")}。
+                {user ? "请按档案号核对。" : "确认新增会另建档案，请避免重复建档。"}
+              </p>
+            )}
+            <Button variant="outline" onClick={form.requestClose} disabled={busy}>
+              {form.unconfirmed ? "关闭并刷新" : closeLabel}
             </Button>
-          ) : (
-            editable && (
-              <Button onClick={form.submit} disabled={locked || !proposed}>
-                {busy ? "正在保存…" : saveLabel}
+            {form.unconfirmed ? (
+              <Button onClick={form.verify} disabled={busy}>
+                {busy ? "正在核对…" : "重读调整历史"}
               </Button>
-            )
-          )}
+            ) : (
+              editable && (
+                <Button onClick={form.submit} disabled={locked || !proposed}>
+                  {busy ? "正在保存…" : saveLabel}
+                </Button>
+              )
+            )}
+          </div>
         </DialogFooter>
       </DialogContent>
       {form.discardDialog}
