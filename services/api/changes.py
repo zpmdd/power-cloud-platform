@@ -158,7 +158,10 @@ def _changes(sid, resource, tail, result):
         yield from _checklist(tail, result)
     elif resource == "training":
         if tail[0] == "records":
-            action = "新增培训记录" if len(tail) == 1 else "修订培训记录"
+            if len(tail) == 3 and tail[2] == "photos":
+                action = "追加培训图片"
+            else:
+                action = "新增培训记录" if len(tail) == 1 else "修订培训记录"
             yield "training", action, result["id"], result["version"]
         elif tail[0] == "certificates":
             action = "新增证件" if len(tail) == 1 else "修订证件"

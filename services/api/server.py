@@ -28,10 +28,12 @@ ACCOUNT_DATA_ID = 0x50434131
 
 
 def request_limit(method, parts):
-    """仅巡检填报和消缺处置随动作提交图片。"""
-    if (method == "POST" and len(parts) == 7 and parts[:3] == ["", "api", "stations"]
-            and parts[3] and parts[4] in ("tasks", "defects") and parts[5] and parts[6] == "actions"):
-        return 4 * 1024 * 1024
+    """巡检、消缺随动作提交图片，培训单独追加。普通表单仍用原上限。"""
+    if method == "POST" and len(parts) >= 7 and parts[:3] == ["", "api", "stations"] and parts[3]:
+        if len(parts) == 7 and parts[4] in ("tasks", "defects") and parts[5] and parts[6] == "actions":
+            return 4 * 1024 * 1024
+        if len(parts) == 8 and parts[4:6] == ["training", "records"] and parts[6] and parts[7] == "photos":
+            return 4 * 1024 * 1024
     return 64 * 1024
 
 
