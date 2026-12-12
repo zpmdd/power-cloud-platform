@@ -256,7 +256,15 @@ function StepGallery({ defectId, photos }: { defectId: string; photos: PhotoRef[
   );
 }
 
-export function DefectPhotos({ defectId, photos = [] }: { defectId: string; photos: StoredStepImage[] }) {
+export function DefectPhotos({
+  defectId,
+  photos = [],
+  inline = false,
+}: {
+  defectId: string;
+  photos: StoredStepImage[];
+  inline?: boolean;
+}) {
   if (Array.isArray(photos) && !photos.length) return null;
   if (
     !defectId.trim() ||
@@ -271,6 +279,7 @@ export function DefectPhotos({ defectId, photos = [] }: { defectId: string; phot
       </p>
     );
   }
+  if (inline) return <PhotoGallery defectId={defectId} photos={photos} />;
   return (
     <StepGallery
       key={JSON.stringify([defectId, photos.map((photo) => photo.id)])}

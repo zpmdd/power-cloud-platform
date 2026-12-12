@@ -143,7 +143,8 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="panel-title">{manage ? "缺陷共享管理" : "缺陷知识中心"}</h2>
           <span className="text-muted-foreground text-xs">
-            {manage ? "已归档缺陷和独立虚构案例" : "本站已共享案例"} · 消缺耗时按报缺至归档计算，对照当前类别时限
+            {manage ? "已归档缺陷和独立虚构案例" : "本站已共享案例"} ·
+            恢复用时按记录的发现和恢复时刻计算，流程时限仅对照报缺至归档
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">

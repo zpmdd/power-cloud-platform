@@ -113,7 +113,7 @@ export function CaseTable({ rows, manage, refresh, filters }: TableProps) {
               )}
               <th>设备与位置</th>
               <th className="hidden @2xl:table-cell">故障类别与描述</th>
-              <th className="hidden @5xl:table-cell">消缺耗时与时限</th>
+              <th className="hidden @5xl:table-cell">恢复用时与消缺流程</th>
               {manage && <th className="hidden @3xl:table-cell">共享状态</th>}
               <th className="text-right">操作</th>
             </tr>
@@ -138,7 +138,12 @@ export function CaseTable({ rows, manage, refresh, filters }: TableProps) {
                   </td>
                 )}
                 <td>
-                  <div className="font-medium">{row.deviceName}</div>
+                  <div className="flex flex-wrap items-baseline gap-x-2 font-medium">
+                    {row.deviceName}
+                    <span className="text-muted-foreground text-xs font-normal" title={row.id}>
+                      {row.source === "defect" ? `#${row.id.slice(0, 8)}` : "独立示例"}
+                    </span>
+                  </div>
                   <div className="text-muted-foreground max-w-44 truncate text-xs">{row.location || "位置未登记"}</div>
                   {manage && (
                     <div className="text-muted-foreground mt-1 flex flex-wrap gap-x-1 text-xs tabular-nums">
@@ -182,7 +187,7 @@ export function CaseTable({ rows, manage, refresh, filters }: TableProps) {
                       variant="ghost"
                       size="sm"
                       className="text-(--series-primary)"
-                      aria-label={`${row.deviceName} ${row.categoryName} 详情`}
+                      aria-label={`${row.deviceName} ${row.categoryName} 详情 ${row.id}`}
                       disabled={busy}
                       onClick={() => setDetail(row.id)}
                     >
@@ -300,13 +305,13 @@ function ShareDialog({ action, close, refresh }: { action: Action; close: () => 
               <p className="text-muted-foreground text-xs">案例编号 {row.id}</p>
               <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
                 <span>发现 {recorded(row.discoveredAt, "未知")}</span>
+                <span>恢复 {recorded(row.recoveredAt)}</span>
                 <span>报缺 {recorded(row.reportedAt)}</span>
                 <span>归档 {recorded(row.archivedAt)}</span>
               </div>
               <p className="whitespace-pre-wrap">{row.description || "描述未记录"}</p>
               <p className="whitespace-pre-wrap">处理结果 · {row.result || "未记录"}</p>
-              <div className="flex flex-wrap gap-2 text-xs">
-                <span className="text-muted-foreground">报缺至归档</span>
+              <div className="text-xs">
                 <Timing row={row} />
               </div>
             </li>

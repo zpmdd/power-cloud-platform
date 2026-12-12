@@ -5,9 +5,12 @@ import { type Role, roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { CasePhotos } from "./case-photos";
+import { duration, matchesCase } from "./case-source";
 
 export type KnowledgeCase = {
   id: string;
+  stationId: string;
   source: "example" | "defect";
   sourceVersion: number | null;
   deviceId: string;
@@ -21,6 +24,8 @@ export type KnowledgeCase = {
   location: string;
   result: string;
   discoveredAt?: string | null;
+  recoveredAt?: string | null;
+  recoverySeconds?: number | null;
   reportedAt: string | null;
   archivedAt: string | null;
   elapsedSeconds: number | null;
@@ -40,16 +45,6 @@ type Change = {
   note: string;
 };
 
-function duration(seconds: number | null) {
-  if (seconds == null) return "未记录";
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor(seconds / 60) % 60;
-  const rest = seconds % 60;
-  return [hours && `${hours} 小时`, minutes && `${minutes} 分`, (rest || !seconds) && `${rest} 秒`]
-    .filter(Boolean)
-    .join(" ");
-}
-
 export function recorded(at: string | null | undefined, missing = "未记录") {
   return at && /(?:Z|[+-]\d{2}:\d{2})$/.test(at) && Number.isFinite(Date.parse(at)) ? timestamp(at) : missing;
 }
@@ -59,11 +54,18 @@ export function sourceLabel(row: KnowledgeCase) {
   return row.sourceVersion == null ? "已归档缺陷" : `已归档缺陷 V${row.sourceVersion}`;
 }
 
-export function Timing({ row }: { row: KnowledgeCase }) {
+export function Timing({ row, detail = false }: { row: KnowledgeCase; detail?: boolean }) {
   const labels = { over: "超过时限", within: "时限内" };
   return (
     <div className="space-y-0.5 tabular-nums">
+      {!detail && (
+        <div>
+          <span className="text-muted-foreground mr-2 text-xs">发现至恢复</span>
+          {duration(row.recoverySeconds)}
+        </div>
+      )}
       <div>
+        {!detail && <span className="text-muted-foreground mr-2 text-xs">报缺至归档</span>}
         {duration(row.elapsedSeconds)}
         {row.limitStatus && (
           <span className={row.limitStatus === "over" ? "text-destructive ml-2" : "ml-2 text-(--series-secondary)"}>
@@ -72,7 +74,7 @@ export function Timing({ row }: { row: KnowledgeCase }) {
         )}
       </div>
       <div className="text-muted-foreground text-xs">
-        当前时限 {row.limitHours == null ? "未记录" : `${row.limitHours} 小时`}
+        流程时限 {row.limitHours == null ? "未记录" : `${row.limitHours} 小时`}
         {row.categoryEnabled === false && " · 类别已停用"}
       </div>
     </div>
@@ -114,8 +116,9 @@ function ShareHistory({ id }: { id: string }) {
 export function CaseDetail({ id, manage, close }: { id: string; manage: boolean; close: () => void }) {
   const { station, role } = useStation();
   const prefix = manage ? "knowledge/shares/" : "knowledge/";
-  const detail = useResource<KnowledgeCase>(role, stationPath(station.id, prefix + encodeURIComponent(id)));
-  const row = detail.data;
+  const path = stationPath(station.id, prefix + encodeURIComponent(id));
+  const detail = useResource<KnowledgeCase>(role, path);
+  const row = detail.data && matchesCase(detail.data, station.id, id, manage) ? detail.data : undefined;
   return (
     <Dialog
       open
@@ -133,7 +136,12 @@ export function CaseDetail({ id, manage, close }: { id: string; manage: boolean;
             {row && ` · ${sourceLabel(row)}`}
           </DialogDescription>
         </DialogHeader>
-        {!row && <Pending {...detail} />}
+        {!row && (
+          <Pending
+            reload={detail.reload}
+            error={detail.data ? "案例与本站记录不符或已取消共享，请重新加载。" : detail.error}
+          />
+        )}
         {row && (
           <>
             <dl className="grid min-w-0 gap-3 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere]">
@@ -145,6 +153,8 @@ export function CaseDetail({ id, manage, close }: { id: string; manage: boolean;
                 ["故障描述", row.description || "未记录"],
                 ["处理结果", row.result || "未记录"],
                 ["发现时间", recorded(row.discoveredAt, "未知")],
+                ["恢复时间", recorded(row.recoveredAt)],
+                ["发现至恢复", duration(row.recoverySeconds)],
                 ["报缺时间", recorded(row.reportedAt)],
                 ["归档时间", recorded(row.archivedAt)],
                 [
@@ -161,7 +171,7 @@ export function CaseDetail({ id, manage, close }: { id: string; manage: boolean;
               <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2">
                 <dt className="text-muted-foreground">消缺耗时</dt>
                 <dd>
-                  <Timing row={row} />
+                  <Timing row={row} detail />
                   <p className="text-muted-foreground text-xs">报缺至归档，含审核用时。</p>
                 </dd>
               </div>
@@ -173,6 +183,14 @@ export function CaseDetail({ id, manage, close }: { id: string; manage: boolean;
                 </dd>
               </div>
             </dl>
+            {row.source === "defect" && (
+              <CasePhotos
+                key={JSON.stringify([role, path, row.version, row.sourceVersion])}
+                row={row}
+                path={path}
+                manage={manage}
+              />
+            )}
             {manage && <ShareHistory id={row.id} />}
           </>
         )}
