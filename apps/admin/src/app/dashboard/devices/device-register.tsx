@@ -21,7 +21,7 @@ import { RegisterDetails, type RegisterRow } from "./register-details";
 import { RegisterActions } from "./register-import";
 
 type ListedDevice = Device & { stationId?: string; model?: string };
-type CatalogEntry = { id: string; stationId: string; model?: string; manufacturer?: string } | null;
+type CatalogEntry = { id: string; stationId: string; model?: string; manufacturer?: string; type?: string } | null;
 
 function withCatalog(stationId: string, devices: ListedDevice[], catalog?: CatalogEntry[]) {
   const entries = new Map<string, CatalogEntry>();
@@ -38,7 +38,8 @@ function withCatalog(stationId: string, devices: ListedDevice[], catalog?: Catal
     const assetModel = typeof entry?.model === "string" ? entry.model.trim() : "";
     const consistent = !model || !assetModel || model === assetModel;
     const manufacturer = consistent && typeof entry?.manufacturer === "string" ? entry.manufacturer.trim() : "";
-    return { ...device, model: model || assetModel, manufacturer };
+    const matched = Boolean(model && model === assetModel && entry?.type === device.type && manufacturer);
+    return { ...device, model: model || assetModel, manufacturer, matched };
   });
 }
 
@@ -62,7 +63,7 @@ function DevicePanel({
   children,
 }: {
   selected: { id: string; model: string; manufacturer: string };
-  children: ReactNode;
+  children: (detail: DeviceDetail) => ReactNode;
 }) {
   const { role, station, month } = useStation();
   const { id, model, manufacturer } = selected;
@@ -127,7 +128,7 @@ function DevicePanel({
           ))}
         </dl>
       </div>
-      {children}
+      {children(device)}
       <div className="space-y-3 p-4 @xl:p-5">
         <h3 className="text-sm font-medium">设备附件</h3>
         {device.attachmentId ? (
@@ -137,7 +138,7 @@ function DevicePanel({
               {device.attachmentId}.txt
             </div>
             <p className="text-muted-foreground text-xs leading-relaxed">
-              附件仅含站点编号和所选设备的名称、型号。本站全部登记现值见 CSV 样表。
+              附件仅含站点编号和所选设备的名称、型号。CSV 样表仅列七项导入字段，型号确认见台账修订记录。
             </p>
             <FileButton
               attachment
@@ -370,8 +371,28 @@ export function DeviceRegister() {
           {waiting && <Pending {...register} />}
           {current && (
             <DevicePanel key={current.id} selected={current}>
-              {record && <RegisterDetails key={record.version} row={record} select={setId} reload={register.reload} />}
-              {!register.data && !register.error && <Pending {...register} />}
+              {(detail) => (
+                <>
+                  {record && (
+                    <RegisterDetails
+                      key={record.version}
+                      row={record}
+                      device={{
+                        id: detail.id,
+                        type: detail.type,
+                        model: detail.model,
+                        manufacturer:
+                          current.matched && detail.type === current.type && detail.model === current.model
+                            ? current.manufacturer
+                            : "",
+                      }}
+                      select={setId}
+                      reload={register.reload}
+                    />
+                  )}
+                  {!register.data && !register.error && <Pending {...register} />}
+                </>
+              )}
             </DevicePanel>
           )}
         </div>

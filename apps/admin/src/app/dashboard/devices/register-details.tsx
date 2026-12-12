@@ -19,24 +19,19 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { type Role, roles, timestamp } from "@/lib/power";
 
+import { type CatalogDevice, validConfirmation } from "../_components/asset-model";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
+import { RegisterModel } from "./register-model";
+import { type RegisterRow, sameConfirmation } from "./registration";
 
-export type RegisterRow = {
-  id: string;
-  stationId: string;
-  version: number;
-  assetCode: string;
-  commissionedAt: string | null;
-  registeredAt: string | null;
-  organization: string;
-  note: string;
-};
+export type { RegisterRow } from "./registration";
 
 type Revision = RegisterRow & { at: string; role: Role; batchId: string | null };
 
 export function RegisterFields({ row }: { row: RegisterRow }) {
+  const saved = row.modelConfirmation;
   return (
     <dl className="space-y-2 text-[0.8125rem]">
       {[
@@ -51,8 +46,38 @@ export function RegisterFields({ row }: { row: RegisterRow }) {
           <dd className="text-right [overflow-wrap:anywhere] whitespace-pre-wrap">{value ? value : "—"}</dd>
         </div>
       ))}
+      {saved !== undefined && (
+        <div className="flex justify-between gap-3">
+          <dt className="text-muted-foreground shrink-0">已登记型号</dt>
+          <dd className="min-w-0 text-right [overflow-wrap:anywhere]">
+            {validConfirmation(saved, row.version) ? (
+              <>
+                <span className="font-medium">
+                  {saved.model} · {saved.type}
+                </span>
+                <p>{saved.manufacturer}</p>
+                <p className="text-muted-foreground text-xs leading-5">
+                  设置 V{saved.settingVersion} · 台账 V{saved.registerVersion} 确认
+                  <br />
+                  {timestamp(saved.at)} · {roles[saved.role].name}
+                </p>
+              </>
+            ) : (
+              "记录不完整，请核对历史"
+            )}
+          </dd>
+        </div>
+      )}
     </dl>
   );
+}
+
+function revisionSource(entry: Revision) {
+  if (entry.batchId) return "批量导入";
+  const saved = entry.modelConfirmation;
+  return validConfirmation(saved, entry.version) && saved.registerVersion === entry.version
+    ? "确认登记型号"
+    : "单笔修订";
 }
 
 function RevisionHistory({ id }: { id: string }) {
@@ -72,7 +97,7 @@ function RevisionHistory({ id }: { id: string }) {
         <li key={entry.version} className="space-y-3 py-3 first:pt-0">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold text-(--series-primary)">V{entry.version}</span>
-            {timestamp(entry.at)} · {roles[entry.role].name} · {entry.batchId ? "批量导入" : "单笔修订"}
+            {timestamp(entry.at)} · {roles[entry.role].name} · {revisionSource(entry)}
           </div>
           {entry.batchId && <p className="text-muted-foreground text-xs break-all">批次 {entry.batchId}</p>}
           <RegisterFields row={entry} />
@@ -144,7 +169,8 @@ function EditForm({
         updated.commissionedAt === body.commissionedAt &&
         updated.registeredAt === body.registeredAt &&
         updated.organization === body.organization &&
-        updated.note === body.note
+        updated.note === body.note &&
+        sameConfirmation(row, updated)
       ) {
         return updated;
       }
@@ -260,10 +286,12 @@ function EditForm({
 
 export function RegisterDetails({
   row,
+  device,
   select,
   reload,
 }: {
   row: RegisterRow;
+  device: CatalogDevice;
   select: (id: string) => void;
   reload: () => void;
 }) {
@@ -277,6 +305,13 @@ export function RegisterDetails({
         <span className="text-muted-foreground text-xs">V{row.version}</span>
       </div>
       <RegisterFields row={row} />
+      <RegisterModel
+        row={row}
+        device={device}
+        select={() => select(row.id)}
+        reload={reload}
+        review={() => setHistory(true)}
+      />
       <div className="flex flex-wrap gap-2">
         {role === "operator" && (
           <Button
