@@ -2,6 +2,7 @@
 from modules import activity
 
 
+REGISTER_ATTACHMENT_ACTION = "追加设备台账资料"
 _TASK = {"assign": "巡检派单", "submit": "提交巡检结果", "return": "退回巡检结果", "archive": "巡检归档"}
 _PRODUCTION = {"assign": "下达生产任务", "reschedule": "调整生产任务日期",
                "submit": "提交生产结果", "return": "退回生产结果", "archive": "生产任务归档"}
@@ -92,7 +93,7 @@ def _asset(tail, result):
     elif len(tail) == 3 and tail[0] == "register" and tail[2] == "model":
         yield "asset", "确认台账登记型号", result["id"], result["version"]
     elif len(tail) == 3 and tail[0] == "register" and tail[2] == "attachments":
-        yield "asset", "追加设备台账资料", result["deviceId"], result["version"]
+        yield "asset", REGISTER_ATTACHMENT_ACTION, result["deviceId"], result["version"]
     elif tail == ["register", "import"]:
         for row in result["rows"]:
             yield "asset", "导入设备台账资料", row["id"], row["version"]

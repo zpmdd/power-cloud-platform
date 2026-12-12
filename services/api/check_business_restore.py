@@ -6,8 +6,11 @@ from contextlib import closing
 from itertools import zip_longest
 from pathlib import Path
 
+from domain import Problem
 from restore_support import Mismatch, independent, require, snapshot
 from server import initialize_business
+from changes import REGISTER_ATTACHMENT_ACTION
+from modules.assets import register_attachments
 
 
 def schema(db):
@@ -27,6 +30,19 @@ def keyed_rows(db, name, keys):
         require(None not in key and key != previous, f"{name} 存在空键或重复键")
         previous = key
         yield tuple(row)
+
+
+def check_register_attachments(db):
+    # 每次成功追加只写一条操作。即使两份副本都少最后一件，也能从记录发现遗漏。
+    operations = db.execute("""
+        SELECT stationId, subjectId, version, role FROM activity_records
+        WHERE resource='asset' AND action=? ORDER BY stationId, subjectId, id
+    """, (REGISTER_ATTACHMENT_ACTION,))
+    try:
+        for ref, event in zip_longest(register_attachments.verified_references(db), operations):
+            require(event is not None and ref == tuple(event), "设备台账资料与追加记录不一致")
+    except Problem:
+        raise Mismatch("设备台账资料无法按登记版本、附件序号和文件号核验") from None
 
 
 def compare(reference, restored):
@@ -56,6 +72,8 @@ def compare(reference, restored):
                 require(a == b and all(type(x) is type(y) for x, y in zip(a, b)), f"{name} 记录内容不同")
                 rows += 1
             tables += 1
+        # 已逐字段核对两份副本相同，恢复件只需额外校验一次。
+        check_register_attachments(after)
         return tables, rows
 
 

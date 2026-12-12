@@ -2,6 +2,8 @@
 import io
 import os
 import sqlite3
+import subprocess
+import sys
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
 from hashlib import sha256
@@ -34,7 +36,7 @@ class BusinessRestoreTest(unittest.TestCase):
             self.assertEqual(audit.main([str(left), str(right)]), status, output.getvalue())
         text = output.getvalue()
         self.assertIn(message, text)
-        for hidden in (str(left), str(right), "虚构月检", "虚构申报", "S1-PP1", "S1-T1106"):
+        for hidden in (str(left), str(right), "虚构月检", "虚构申报", "S1-PP1", "S1-T1106", "S1-D1", "虚构资料"):
             self.assertNotIn(hidden, text)
 
     def test_http_receipts_reviews_photos_and_restart(self):
@@ -116,6 +118,42 @@ class BusinessRestoreTest(unittest.TestCase):
             twin = altered.with_name("第二份.sqlite")
             twin.write_bytes(altered.read_bytes())
             self.compare(altered, twin, 1, label)
+
+    def test_register_attachments_checked_against_operations_even_when_copies_match(self):
+        # 同名原件，两个设备交错追加，每个设备从 1 独立编号。
+        with self.service(demo=True):
+            for device, version in (("S1-D2", 0), ("S1-D1", 0), ("S1-D2", 1), ("S1-D1", 1)):
+                path = f"/stations/S1/assets/register/{device}/attachments"
+                body = dict(upload(png()), name="虚构资料.png", version=version,
+                            registerVersion=1, requestId=uuid4().hex)
+                receipt = self.request("operator", path, body)
+                self.assertEqual(receipt, self.request("operator", path, body))
+        restored = self.backup(self.demo)
+        self.compare(self.demo, restored, 0, "结构和内容一致")
+        # 实际恢复时从命令行直接运行，不能依赖测试套件配置的模块路径。
+        command = [sys.executable, "-E", "-B", Path(audit.__file__).resolve(), self.demo, restored]
+        result = subprocess.run(command, capture_output=True, text=True, cwd=self.demo.parent, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("结构和内容一致", result.stdout)
+        for change, label in (
+            ("DELETE FROM assets_register_attachments WHERE deviceId='S1-D1' AND version=2", "追加记录"),
+            ("DELETE FROM assets_register_attachments WHERE deviceId='S1-D2'", "追加记录"),
+            ("DELETE FROM activity_records WHERE subjectId='S1-D1' AND version=2", "追加记录"),
+            ("UPDATE activity_records SET subjectId='S1-D2' WHERE subjectId='S1-D1'", "追加记录"),
+            ("UPDATE activity_records SET role='reviewer' WHERE subjectId='S1-D2'", "追加记录"),
+            ("UPDATE activity_records SET version=1 WHERE subjectId='S1-D1'", "追加记录"),
+            ("DELETE FROM assets_register_attachments WHERE deviceId='S1-D1' AND version=1", "台账资料"),
+            ("UPDATE assets_register_attachments SET content=zeroblob(length(content))", "台账资料"),
+            ("UPDATE assets_register_attachments SET role='manager'", "台账资料"),
+            ("UPDATE assets_register SET active=0 WHERE device='S1-D1'", "台账资料"),
+        ):
+            with self.subTest(change=change):
+                altered = self.backup(self.demo, change)
+                twin = altered.with_name("另一份业务副本.sqlite")
+                twin.write_bytes(altered.read_bytes())
+                before = [sha256(p.read_bytes()).digest() for p in (altered, twin)]
+                self.compare(altered, twin, 1, label)
+                self.assertEqual(before, [sha256(p.read_bytes()).digest() for p in (altered, twin)])
 
     def test_reject_alias_sidecars_invalid_files_and_mixed_modes(self):
         with create_server(self.business, accounts_path=self.accounts), create_server(self.demo):

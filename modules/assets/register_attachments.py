@@ -108,6 +108,22 @@ def _download(db, sid, did, key):
     return f"电力云平台-设备资料-{key}{_SUFFIXES[mime][0]}", mime, content
 
 
+def verified_references(db):
+    """恢复核对按设备、附件序号回读。只返回操作引用，逐件校验原始字节。"""
+    groups = db.execute("""
+        SELECT DISTINCT a.stationId, a.deviceId, r.version
+        FROM assets_register_attachments a LEFT JOIN assets_register r
+          ON r.station=a.stationId AND r.device=a.deviceId AND r.active=1
+        ORDER BY a.stationId, a.deviceId
+    """)
+    for sid, did, current in groups:
+        check(type(current) is int and any(d["id"] == did for d in devices(sid)), 409, _DAMAGED)
+        for item in _manifest(db, sid, did, current)["items"]:
+            check(item["role"] == "operator" and _identifier(item["requestId"]), 409, _DAMAGED)
+            _download(db, sid, did, item["id"])
+            yield sid, did, item["version"], item["role"]
+
+
 def _append(db, sid, did, current, body, role):
     check(isinstance(body, dict) and body.keys() == {"registerVersion", "version", "requestId", "name", "dataUrl"},
           400, "请提供登记版本、附件序号、请求号、文件名和原件")
