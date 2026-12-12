@@ -41,3 +41,11 @@ class RequestLimitTest(unittest.TestCase):
                       path.removesuffix("/attachments"), "/api/stations/S1/assets/register/import"):
             with self.subTest(path=other):
                 self.assertEqual(request_limit("POST", other.split("/")), 64 * 1024)
+
+    def test_workbook_limit_does_not_change_csv_or_other_paths(self):
+        path = "/api/stations/S1/assets/register/import.xlsx"
+        self.assertEqual(request_limit("POST", path.split("/")), 384 * 1024)
+        self.assertEqual(request_limit("PUT", path.split("/")), 64 * 1024)
+        for other in (path[:-5], path.replace("S1", ""), path.replace("register", "models"),
+                      path.replace("import", "export"), path + "/extra"):
+            self.assertEqual(request_limit("POST", other.split("/")), 64 * 1024)

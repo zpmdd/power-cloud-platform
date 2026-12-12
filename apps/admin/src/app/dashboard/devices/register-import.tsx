@@ -21,60 +21,55 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { type Batch, RegisterBatches } from "./register-batches";
+import { checkPreview, type ImportSource, type Preview, readSample } from "./register-import-file";
 
-type Preview = {
-  stationId: string;
-  total: number;
-  valid: number;
-  invalid: number;
-  changed: number;
-  unchanged: number;
-  previewId: string | null;
-  rows: { line: number; id: string; assetCode: string; changed: boolean; errors: string[] }[];
-};
-
-function TemplateButton({ disabled, describedBy }: { disabled: boolean; describedBy: string }) {
-  const { station, role } = useStation();
-  const { busy, failure, execute } = useOperation();
-  useEffect(() => {
-    if (failure) toast.error(failure.message);
-  }, [failure]);
-  return (
-    <Button
-      variant="outline"
-      aria-describedby={describedBy}
-      disabled={disabled || busy}
-      onClick={() =>
-        void execute(
-          (signal) =>
-            download(
-              role,
-              stationPath(station.id, "assets/register/export"),
-              signal,
-              `设备台账-${station.id}（虚构样表）.csv`,
-            ),
-          () => toast.success("已请求下载本站最新台账样表"),
-        )
-      }
-    >
-      <Download />
-      {busy ? "下载中…" : "下载 CSV 样表（含本站现值）"}
-    </Button>
-  );
-}
-
-async function readCSV(file: File) {
-  if (!file.name.toLowerCase().endsWith(".csv")) throw new ApiError("请选择 CSV 文件。", 400);
-  if (!file.size) throw new ApiError("文件为空，请选择已填写的 CSV 样表。", 400);
-  if (file.size > 24 * 1024) throw new ApiError("文件超过 24 KiB，请拆分后再预检。", 400);
+async function withFormatHint<T>(excel: boolean, work: () => Promise<T>): Promise<T> {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
-  } catch {
-    throw new ApiError("文件读取失败，请确认文件可读并保存为 UTF-8 编码。", 400);
+    return await work();
+  } catch (error) {
+    if (excel && error instanceof ApiError && error.status === 404)
+      throw new ApiError("当前服务未提供 Excel 台账功能，仍可下载和导入 CSV 样表。", 404);
+    throw error;
   }
 }
 
-function PreviewTable({ report, previous }: { report: Preview; previous: boolean }) {
+function TemplateButton({ disabled, describedBy }: { disabled: boolean; describedBy: string }) {
+  const { station, role } = useStation();
+  const { busy, failure, execute } = useOperation({ readOnly: true });
+  useEffect(() => {
+    if (failure) toast.error(failure.message);
+  }, [failure]);
+  function getTemplate(excel: boolean) {
+    const type = excel ? "Excel" : "CSV";
+    const path = stationPath(station.id, excel ? "assets/register/export.xlsx" : "assets/register/export");
+    const filename = `电力云平台-设备台账-${station.id}（虚构样表）.${excel ? "xlsx" : "csv"}`;
+    void execute(
+      (signal) => withFormatHint(excel, () => download(role, path, signal, filename)),
+      () => toast.success(`已请求下载本站最新 ${type} 样表`),
+    );
+  }
+  return (
+    <fieldset aria-label="下载本站台账样表" className="inline-flex max-w-full -space-x-px">
+      {(["Excel", "CSV"] as const).map((type) => (
+        <Button
+          key={type}
+          type="button"
+          variant="outline"
+          className="relative first:rounded-r-none last:rounded-l-none focus-visible:z-10"
+          aria-describedby={describedBy}
+          aria-label={`下载 ${type} 样表（含本站现值）`}
+          disabled={disabled || busy}
+          onClick={() => getTemplate(type === "Excel")}
+        >
+          <Download />
+          {type} 样表
+        </Button>
+      ))}
+    </fieldset>
+  );
+}
+
+function PreviewTable({ report, previous, excel }: { report: Preview; previous: boolean; excel: boolean }) {
   const [errorsOnly, setErrorsOnly] = useState(report.invalid > 0);
   const rows = errorsOnly ? report.rows.filter((row) => row.errors.length > 0) : report.rows;
   return (
@@ -92,7 +87,9 @@ function PreviewTable({ report, previous }: { report: Preview; previous: boolean
       </div>
       {report.invalid > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-muted-foreground text-xs">表头为第 1 行，跨行备注按该条记录的起始行定位。</p>
+          <p className="text-muted-foreground text-xs">
+            {excel ? "行号与 Excel 工作表一致，包含空行。" : "表头为第 1 行，跨行备注按该条记录的起始行定位。"}
+          </p>
           {report.valid > 0 && (
             <Button size="sm" variant="outline" onClick={() => setErrorsOnly(!errorsOnly)}>
               {errorsOnly ? `查看全部 ${report.total} 行` : `只看错误 ${report.invalid} 行`}
@@ -150,9 +147,9 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
   const [file, setFile] = useState<File | undefined>(undefined);
-  const [checked, setChecked] = useState<{ csv: string; report: Preview } | undefined>(undefined);
+  const [checked, setChecked] = useState<{ source: ImportSource; report: Preview } | undefined>(undefined);
   const [reviewing, setReviewing] = useState(false);
-  const path = stationPath(station.id, "assets/register/import");
+
   const report = checked?.report;
   const needsReview = Boolean(report && failure);
   const dirty = Boolean(file || checked);
@@ -160,7 +157,7 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
     dirty,
     needsReview
       ? "请先核对导入记录。继续将清除本次预检和待核对提示，不会撤销已写入的资料。"
-      : "继续将清除本次文件选择和预检结果，原 CSV 文件不受影响。",
+      : "继续将清除本次文件选择和预检结果，原文件不受影响。",
   );
   const notice = needsReview ? "请先核对导入记录，避免重复导入。" : "请先完成台账导入或取消本次选择。";
   useScopeChangeNotice(dirty || busy ? notice : undefined, { navigation: true });
@@ -185,18 +182,14 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
   function preview() {
     if (role !== "operator" || !file || busy || checked) return;
     void execute(async (signal) => {
-      const csv = await readCSV(file);
-      signal.throwIfAborted();
-      const result = await jsonRequest<Preview>(role, path, signal, { method: "POST", body: { preview: true, csv } });
-      if (
-        result.stationId !== station.id ||
-        result.total !== result.rows.length ||
-        result.invalid !== result.rows.filter((row) => row.errors.length > 0).length ||
-        result.changed !== result.rows.filter((row) => row.changed).length
-      ) {
-        throw new ApiError("无法核对本站预检结果，请重新选择样表。", 400);
-      }
-      return { csv, report: result };
+      const source = await readSample(file, station.id, signal);
+      const result = await withFormatHint("xlsx" in source.content, () =>
+        jsonRequest<Preview>(role, stationPath(station.id, source.path), signal, {
+          method: "POST",
+          body: { preview: true, ...source.content },
+        }),
+      );
+      return { source, report: checkPreview(result, station.id, source.digest) };
     }, setChecked);
   }
 
@@ -204,15 +197,20 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
     if (!canConfirm || !checked || !report) return;
     void execute(
       async (signal) => {
-        const result = await jsonRequest<Batch>(role, path, signal, {
-          method: "POST",
-          body: { preview: false, csv: checked.csv, previewId: report.previewId },
-        });
+        const { source } = checked;
+        const result = await withFormatHint("xlsx" in source.content, () =>
+          jsonRequest<Batch>(role, stationPath(station.id, source.path), signal, {
+            method: "POST",
+            body: { preview: false, ...source.content, previewId: report.previewId },
+          }),
+        );
         const expected = new Map(report.rows.filter((row) => row.changed).map((row) => [row.line, row]));
         if (
           result.stationId !== station.id ||
           !result.id ||
+          result.role !== "operator" ||
           result.imported !== report.changed ||
+          result.unchanged !== report.unchanged ||
           result.total !== report.total ||
           !Array.isArray(result.rows) ||
           result.rows.length !== report.changed ||
@@ -255,25 +253,32 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
         <Failure failure={failure} onRefresh={report ? undefined : reselect} />
         {needsReview && <p>请先核对导入记录，避免重复提交。如仍需修改，请下载最新样表并重新预检。</p>}
         {report ? (
-          <PreviewTable report={report} previous={needsReview} />
+          <PreviewTable report={report} previous={needsReview} excel={!!checked && "xlsx" in checked.source.content} />
         ) : (
           <div className="space-y-3">
             <div className="bg-muted/50 flex flex-wrap items-center gap-3 rounded-lg p-3">
               <p id="import-scope" className="min-w-0 flex-1 basis-56 text-sm leading-relaxed">
-                样表含本站全部设备的当前登记值，只能更新已有设备。请填写虚构资料。
+                样表含本站全部设备的当前登记值。请只填写虚构资料。
               </p>
               <TemplateButton disabled={disabled || busy} describedBy="import-scope" />
             </div>
             <ol className="list-decimal space-y-1.5 pl-5 leading-relaxed">
-              <li>可删除无需修改的行。保留原表头和 7 列顺序，不改设备编号和版本。每台设备只留一行。</li>
-              <li>资产编号必填，最多 64 字，本站唯一，不区分大小写。运维单位最多 80 字，备注最多 300 字。</li>
+              <li>每台设备只留一行。可删除无需修改的行，保留 7 列表头、设备编号和版本。</li>
+              <li>资产编号按文本填写，最多 64 字，本站唯一，忽略大小写。运维单位最多 80 字，备注最多 300 字。</li>
               <li>投运日期和登记日期用 YYYY-MM-DD。日期、运维单位和备注留空会清除原值。</li>
             </ol>
-            <Label htmlFor="register-csv">CSV 样表 · UTF-8 · 最多 100 行数据、24 KiB</Label>
+            <div className="space-y-1">
+              <Label htmlFor="register-sample">选择 Excel 或 CSV 样表</Label>
+              <p className="text-muted-foreground text-xs leading-relaxed" id="sample-format">
+                Excel（.xlsx）限 256 KiB，只留一张工作表，使用纯值，去掉公式和合并单元格。CSV 请用 UTF-8
+                编码。两种格式均限 100 行数据，七列按 CSV 计不超过 24 KiB。
+              </p>
+            </div>
             <Input
-              id="register-csv"
+              id="register-sample"
+              aria-describedby="sample-format"
               type="file"
-              accept=".csv,text/csv"
+              accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               disabled={busy || Boolean(file)}
               onChange={(event) => setFile(event.target.files?.[0])}
             />
@@ -322,7 +327,7 @@ export function RegisterActions({ disabled, reload }: { disabled: boolean; reloa
       {role === "operator" && (
         <Button disabled={disabled} onClick={() => setUpload(true)}>
           <FileUp />
-          导入 CSV
+          导入台账
         </Button>
       )}
       {upload && role === "operator" && (

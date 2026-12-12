@@ -138,7 +138,7 @@ function DevicePanel({
               {device.attachmentId}.txt
             </div>
             <p className="text-muted-foreground text-xs leading-relaxed">
-              附件仅含站点编号和所选设备的名称、型号。CSV 样表仅列七项导入字段，型号确认见台账修订记录。
+              附件仅含站点编号和所选设备的名称、型号。Excel 与 CSV 样表仅列七项导入字段，型号确认见台账修订记录。
             </p>
             <FileButton
               attachment
@@ -231,7 +231,7 @@ export function DeviceRegister() {
       </PageHeading>
       <div id="register-scope" className="text-muted-foreground space-y-1 text-sm leading-relaxed">
         <p>
-          <strong className="text-foreground font-medium">CSV 样表含本站全部设备的当前登记值</strong>
+          <strong className="text-foreground font-medium">Excel 与 CSV 样表均含本站全部设备的当前登记值</strong>
           ，不受列表筛选影响。仅维护已有设备的虚构资料，不新增设备，不改变三维展示、告警或装机容量。
         </p>
         {role !== "operator" && <p>{roles[role].name}只读，可下载样表和查看历史记录，不能修订、预检或导入台账。</p>}

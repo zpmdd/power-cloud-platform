@@ -1,5 +1,7 @@
 """电力云平台 · 仅维护已有虚构设备的登记资料，不扩充设备目录。"""
 
+import base64
+import binascii
 import csv
 import hashlib
 import io
@@ -13,11 +15,12 @@ from uuid import uuid4
 
 from domain import Problem, check, devices, now, verify_version
 
-from . import register_attachments
+from . import register_attachments, register_xlsx
 
 
 _HEADER = ("设备编号", "版本", "资产编号", "投运日期", "登记日期", "运维单位", "备注")
 _FIELDS = ("id", "version", "assetCode", "commissionedAt", "registeredAt", "organization", "note")
+_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _DATES = {
     "S1-D1": ("2025-06-01", "2025-06-03"),
     "S1-D3": ("2025-09-12", None),
@@ -186,13 +189,20 @@ def confirm_model(db, sid, did, version, setting, role):
     return _save(db, sid, [(None, row)], role, at=confirmation["at"])
 
 
-def _export(sid, records):
+def _csv(rows):
     out = io.StringIO(newline="")
     writer = csv.writer(out)
     writer.writerow(_HEADER)
-    for row in records.values():
-        writer.writerow([row[key] for key in _FIELDS])
-    return (f"设备台账-{sid}（虚构样表）.csv", "text/csv", "\ufeff" + out.getvalue())
+    writer.writerows(rows)
+    return out.getvalue()
+
+
+def _export(sid, records, workbook):
+    rows = ([row[key] for key in _FIELDS] for row in records.values())
+    name = f"设备台账-{sid}（虚构样表）"
+    if workbook:
+        return "电力云平台-" + name + ".xlsx", _XLSX_MIME, register_xlsx.write(_HEADER, rows)
+    return name + ".csv", "text/csv", "\ufeff" + _csv(rows)
 
 
 def _read_csv(text):
@@ -216,8 +226,7 @@ def _read_csv(text):
     return rows
 
 
-def _inspect(records, text):
-    rows = _read_csv(text)
+def _inspect(records, rows):
     ids = Counter(cells[0] for _, cells in rows)
     codes = Counter(_key(cells[2]) for _, cells in rows if len(cells) > 2 and cells[2])
     report = []
@@ -263,12 +272,7 @@ def _inspect(records, text):
     return report, changes
 
 
-def _import(db, sid, records, body, role):
-    preview = body.get("preview")
-    check(type(preview) is bool, 400, "请指定预检或确认操作")
-    fields = {"preview", "csv"} if preview else {"preview", "csv", "previewId"}
-    check(body.keys() == fields, 400, "请按样表预检后再确认")
-    text = body["csv"]
+def _csv_bytes(text):
     check(isinstance(text, str) and text.strip(), 400, "请选择非空 CSV 文件")
     try:
         raw = text.encode("utf-8")
@@ -276,11 +280,41 @@ def _import(db, sid, records, body, role):
         raise Problem(400, "请使用 UTF-8 编码的 CSV 文件") from None
     check(len(raw) <= 24 * 1024, 400, "CSV 文件不能超过 24 KiB")
     check("\ufffd" not in text, 400, "请检查 CSV 文件的 UTF-8 编码")
-    digest = hashlib.sha256(sid.encode() + b"\0" + raw).hexdigest()
+    return raw
+
+
+def _workbook_bytes(encoded):
+    check(isinstance(encoded, str) and encoded, 400, "请选择非空 Excel 样表")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error):
+        raise Problem(400, "Excel 样表编码错误，请重新选择文件") from None
+    check(base64.b64encode(raw).decode("ascii") == encoded, 400, "Excel 样表编码错误，请重新选择文件")
+    check(0 < len(raw) <= 256 * 1024, 400, "Excel 样表不能为空或超过 256 KiB")
+    return raw
+
+
+def _import(db, sid, records, body, role, workbook):
+    preview = body.get("preview")
+    check(type(preview) is bool, 400, "请指定预检或确认操作")
+    fields = {"preview", "xlsx" if workbook else "csv"}
+    if not preview:
+        fields.add("previewId")
+    check(body.keys() == fields, 400, "请按所选样表的格式预检后再确认")
+    raw = _workbook_bytes(body["xlsx"]) if workbook else _csv_bytes(body["csv"])
+    # 预检绑定本站、格式与整份原件。沿用旧版 CSV 的摘要算法。
+    digest = hashlib.sha256(sid.encode() + (b"\0xlsx\0" if workbook else b"\0") + raw).hexdigest()
     if not preview:
         check(isinstance(body["previewId"], str) and body["previewId"], 400, "请先通过预检")
         check(body["previewId"] == digest, 409, "文件或站点发生变化，请重新预检")
-    rows, changes = _inspect(records, text)
+    if workbook:
+        values = register_xlsx.read(raw, _HEADER)
+        # 保留工作表原行号。备注中出现换行时，不能按 CSV 物理行重新编号。
+        text = _csv(cells for _, cells in values)
+        check(len(text.encode("utf-8")) <= 24 * 1024, 400, "七列数据超过 24 KiB，请拆分后预检")
+    else:
+        values = _read_csv(body["csv"])
+    rows, changes = _inspect(records, values)
     invalid = sum(bool(row["errors"]) for row in rows)
     valid = len(rows) - invalid
     if preview:
@@ -301,8 +335,8 @@ def handle(db, method, sid, tail, query, role, body):
     if method == "GET":
         if not tail:
             return list(records.values())
-        if tail == ["export"]:
-            return _export(sid, records)
+        if tail in (["export"], ["export.xlsx"]):
+            return _export(sid, records, workbook=tail[0] == "export.xlsx")
         if len(tail) == 1 or (len(tail) == 2 and tail[1] == "history"):
             check(tail[0] in records, 404, "本站没有该设备")
             return records[tail[0]] if len(tail) == 1 else _history(db, sid, tail[0])
@@ -313,7 +347,7 @@ def handle(db, method, sid, tail, query, role, body):
         row = _validated(old, body)
         check(row != old, 400, "登记资料未修改")
         return _save(db, sid, [(None, row)], role)
-    if method == "POST" and tail == ["import"]:
+    if method == "POST" and tail in (["import"], ["import.xlsx"]):
         check(role == "operator", 403, "仅运行员可预检或导入设备台账")
-        return _import(db, sid, records, body, role)
+        return _import(db, sid, records, body, role, workbook=tail[0] == "import.xlsx")
     raise Problem(404, "登记资料路径不存在")

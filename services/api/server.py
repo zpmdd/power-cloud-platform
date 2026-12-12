@@ -29,7 +29,7 @@ ACCOUNT_DATA_ID = 0x50434131
 
 
 def request_limit(method, parts):
-    """巡检、消缺、培训和台账附件单独限长。普通表单仍用原上限。"""
+    """图片、台账附件和 Excel 工作簿单独限长。普通表单仍用原上限。"""
     if method == "POST" and len(parts) >= 7 and parts[:3] == ["", "api", "stations"] and parts[3]:
         if len(parts) == 7 and parts[4] in ("tasks", "defects") and parts[5] and parts[6] == "actions":
             return 4 * 1024 * 1024
@@ -37,6 +37,8 @@ def request_limit(method, parts):
             return 4 * 1024 * 1024
         if len(parts) == 8 and parts[4:6] == ["assets", "register"] and parts[6] and parts[7] == "attachments":
             return 1024 * 1024  # 单份 512 KiB 原件经过 Base64 编码，外加文件名与版本等字段。
+        if parts[4:] == ["assets", "register", "import.xlsx"]:
+            return 384 * 1024  # 256 KiB 工作簿编码后加预检标识。
     return 64 * 1024
 
 
@@ -146,12 +148,11 @@ class Handler(BaseHTTPRequestHandler):
         return ACCOUNT_ORIGINS if self.identity else ORIGINS
 
     def reply(self, status, data):
-        original_text = False
+        binary = False
         if isinstance(data, tuple):
             name, mime, content = data
-            # 台账文本原件按存入的字节核对。原有演示设备说明是即时拼出的字符串。
-            original_text = mime == "text/plain" and isinstance(content, bytes)
-            payload = content if isinstance(content, bytes) else content.encode("utf-8")
+            binary = isinstance(content, bytes)
+            payload = content if binary else content.encode("utf-8")
         else:
             name, mime = None, "application/json"
             payload = b"" if status == 204 else json.dumps(data).encode()
@@ -165,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Expose-Headers", "Content-Disposition, Content-Digest")
         if name:
             self.send_header("Content-Disposition", content_disposition(name, mime))
-        if original_text or mime in ("text/csv", "image/png", "image/jpeg"):
+        if binary or mime in ("text/csv", "image/png", "image/jpeg"):
             digest = base64.b64encode(sha256(payload).digest()).decode("ascii")
             self.send_header("Content-Digest", f"sha-256=:{digest}:")
         self.send_header("Cache-Control", "no-store")

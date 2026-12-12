@@ -53,6 +53,8 @@ python3 -B services/api/check_business_restore.py local/backups/reference.sqlite
 
 首次启动会创建空表 `assets_register_attachments`。每件资料保留原始字节、SHA-256、所属站点、设备编号和上传时的台账登记版本。原台账修订或导入不会重写原件。请用同一时点的业务库核对附件、登记历史及操作记录。恢复后按站点和设备重开清单，按附件编号下载，逐件比较大小和摘要。同名资料也要分开核对。
 
+本站 [七列台账样表](../../modules/assets/README.md#整批导入与回查) 的 Excel 下载带 `Content-Digest`。独立的 `POST /assets/register/import.xlsx` 请求体最多 384 KiB，工作簿原件最多 256 KiB。原 CSV 路径及其 64 KiB 请求体、24 KiB 文件限制不变。两种格式共用登记历史、导入批次和操作记录。恢复后按批次核对原行号及资料版本。
+
 单件最多 512 KiB，只有追加路径接受最多 1 MiB 的 JSON 请求体。PNG、JPEG 和 UTF-8 文本原件均提供 `Content-Digest`。原有虚构设备说明仍由程序生成，内容和下载方式保持不变。
 
 ### 核对月检复核记录

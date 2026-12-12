@@ -94,7 +94,7 @@ def _asset(tail, result):
         yield "asset", "确认台账登记型号", result["id"], result["version"]
     elif len(tail) == 3 and tail[0] == "register" and tail[2] == "attachments":
         yield "asset", REGISTER_ATTACHMENT_ACTION, result["deviceId"], result["version"]
-    elif tail == ["register", "import"]:
+    elif tail in (["register", "import"], ["register", "import.xlsx"]):
         for row in result["rows"]:
             yield "asset", "导入设备台账资料", row["id"], row["version"]
     elif tail[:1] == ["register"]:
