@@ -25,9 +25,10 @@ import { useStation } from "../../_components/scope";
 import { Empty, Failure } from "../../_components/state";
 import { PlanPeriod, samePeriod } from "./plan-period";
 import { Timeline } from "./task-detail";
+import { hasTaskHistory } from "./task-history";
 
 const limit = 20;
-type ReviewProps = { tasks: Task[]; refresh: () => void };
+type ReviewProps = { tasks: Task[]; excluded: number; refresh: () => void };
 type Decision = { action: "return" | "archive"; tasks: Task[] };
 
 async function reviewTasks(role: Role, stationId: string, decision: Decision, note: string, signal: AbortSignal) {
@@ -67,19 +68,22 @@ async function reviewTasks(role: Role, stationId: string, decision: Decision, no
     )
   )
     throw new ApiError("返回的审核结果与确认清单不符，请重新加载后核对。", 409);
+  if (result.tasks.some((task) => task && !hasTaskHistory(task)))
+    throw new ApiError("审核可能已生效，但返回的流转记录不完整，请重新加载后核对。", 409);
 }
 
-export function BatchReview({ tasks, refresh }: ReviewProps) {
+export function BatchReview({ tasks, excluded, refresh }: ReviewProps) {
   const [open, setOpen] = useState(false);
+  const emptyReason = excluded ? "待审任务的流转记录均不完整，仅可查看" : "当前筛选下没有待审任务";
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button disabled={!tasks.length} title={tasks.length ? undefined : "当前筛选下没有待审任务"}>
+        <Button disabled={!tasks.length} title={tasks.length ? undefined : emptyReason}>
           <ListChecks />
           批量审核（{tasks.length}）
         </Button>
       </DialogTrigger>
-      {open && <ReviewPanel tasks={tasks} refresh={refresh} close={() => setOpen(false)} />}
+      {open && <ReviewPanel tasks={tasks} excluded={excluded} refresh={refresh} close={() => setOpen(false)} />}
     </Dialog>
   );
 }
@@ -137,7 +141,7 @@ function ReviewRow({
   );
 }
 
-function ReviewPanel({ tasks, refresh, close }: ReviewProps & { close: () => void }) {
+function ReviewPanel({ tasks, excluded, refresh, close }: ReviewProps & { close: () => void }) {
   const { role, station } = useStation();
   const heading = useRef<HTMLHeadingElement>(null);
   const [query, setQuery] = useState("");
@@ -154,10 +158,15 @@ function ReviewPanel({ tasks, refresh, close }: ReviewProps & { close: () => voi
     new Set(selected.map((task) => task.id)).size !== selected.length ||
     (decision !== null &&
       (decision.tasks.length !== checked.size ||
-        decision.tasks.some((task) => checked.get(task.id) !== task.version))) ||
+        decision.tasks.some((task) => checked.get(task.id) !== task.version || !hasTaskHistory(task)))) ||
     selected.some(
-      (task) => task.stationId !== station.id || task.status !== "submitted" || task.version !== checked.get(task.id),
+      (task) =>
+        task.stationId !== station.id ||
+        task.status !== "submitted" ||
+        task.version !== checked.get(task.id) ||
+        !hasTaskHistory(task),
     );
+  const canSelectAll = !stale && visible.length > checked.size && visible.length <= limit;
   const canReview = !stale && selected.length > 0 && selected.length <= limit;
   const returning = decision?.action === "return";
   const actionName = returning ? "退回" : "归档";
@@ -219,14 +228,18 @@ function ReviewPanel({ tasks, refresh, close }: ReviewProps & { close: () => voi
               意见将写入每张任务。任一任务未通过校验，整批不生效。
             </>
           ) : (
-            "仅列出当前筛选内的待审任务。请逐张核对，修改筛选将清空勾选。"
+            <>
+              可审 {tasks.length} 张{keyword && `，当前匹配 ${visible.length} 张`}。
+              {excluded > 0 && `已排除 ${excluded} 张流转记录不完整的待审任务。`}
+              请逐张核对，修改筛选将清空勾选。
+            </>
           )}
         </DialogDescription>
         {!decision && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Input
               type="search"
-              className="min-w-0 flex-1"
+              className="min-w-0 flex-1 basis-36"
               aria-label="筛选待审任务"
               placeholder="任务名称或编号"
               value={query}
@@ -238,13 +251,27 @@ function ReviewPanel({ tasks, refresh, close }: ReviewProps & { close: () => voi
             <span role="status" className="text-sm tabular-nums">
               已选 {checked.size} / {limit}
             </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!canSelectAll}
+              aria-label="全选当前筛选的可审任务"
+              onClick={() => setChecked(new Map(visible.map((task) => [task.id, task.version])))}
+            >
+              全选
+            </Button>
             <Button variant="ghost" size="sm" disabled={!checked.size} onClick={() => setChecked(new Map())}>
               清空
             </Button>
           </div>
         )}
+        {!decision && visible.length > limit && checked.size < limit && (
+          <p className="text-muted-foreground text-xs">
+            匹配 {visible.length} 张任务，每批最多 {limit} 张。请逐张勾选或缩小筛选范围后全选。
+          </p>
+        )}
         {!decision && checked.size === limit && (
-          <p className="text-muted-foreground text-xs">已选满 20 张，取消勾选后可更换任务。</p>
+          <p className="text-muted-foreground text-xs">已选满 {limit} 张，取消勾选后可更换任务。</p>
         )}
         <Failure
           failure={stale ? { message: "待审任务已变更，请重新加载后重选。", conflict: true } : failure}

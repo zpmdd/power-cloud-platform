@@ -26,6 +26,7 @@ import { photoPayload } from "./photo-files";
 import { PhotoGallery } from "./photo-gallery";
 import { initialPhotos, PhotoPicker, type PhotoSelection } from "./photo-picker";
 import { PlanPeriod, samePeriod } from "./plan-period";
+import { hasTaskHistory } from "./task-history";
 
 const actions = {
   assign: { name: "生成任务", icon: ClipboardPlus },
@@ -67,13 +68,13 @@ function SubmissionDetails({ task, entry }: { task: Task; entry: Task["history"]
 }
 
 export const Timeline = memo(function Timeline({ task }: { task: Task }) {
+  if (!hasTaskHistory(task)) return null;
   return (
     <details open className="space-y-4 p-4 @xl:p-5">
       <summary className="panel-title cursor-pointer">
         处理记录{" "}
         <span className="text-muted-foreground ml-1 text-xs font-normal">{task.history.length} 条 · 东八区</span>
       </summary>
-      {!task.history.length && <p className="text-muted-foreground text-sm">暂无处理记录</p>}
       <ol className="space-y-0">
         {task.history.map((entry, index) => {
           const { name, icon: Icon } = actions[entry.action];
@@ -128,10 +129,11 @@ type DetailProps = {
 
 export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
   const { role, station } = useStation();
-  const available = allowedActions(role, task.status);
+  const complete = hasTaskHistory(task);
+  const available = complete ? allowedActions(role, task.status) : [];
   const submitting = available.includes("submit");
   const reviewing = available.includes("archive");
-  const [draft] = useState(() => drafts.get(task));
+  const [draft] = useState(() => (complete ? drafts.get(task) : undefined));
   const [note, setNote] = useState(draft?.note ?? (submitting ? task.result : ""));
   const [selection, setSelection] = useState(() => draft?.selection ?? initialPhotos(task));
   const [values, setValues] = useState(() => draft?.values ?? answerValues(task.answers));
@@ -154,7 +156,7 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
   const blocked = busy || Boolean(failure?.conflict);
   const noteLength = Array.from(note.trim()).length;
   const waiting = task.status === "submitted" ? "等待审核员处理。" : "等待运行员填报巡检结果。";
-  const last = task.history[task.history.length - 1];
+  const last = complete ? task.history.at(-1) : undefined;
 
   function canPerform(action: TaskAction) {
     if (blocked || !available.includes(action) || task.stationId !== station.id) return false;
@@ -190,6 +192,8 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
           throw new ApiError("返回的任务与当前任务不符，请重新加载后核对。", 409);
         if (next.version !== task.version + 1 || !samePeriod(task, next))
           throw new ApiError("返回的任务版本或计划期与预期不符，请重新加载后核对。", 409);
+        if (!hasTaskHistory(next))
+          throw new ApiError("操作可能已生效，但返回的流转记录不完整，请重新加载后核对。", 409);
         if (action === "submit" && (next.photos?.length ?? 0) !== selection.photos.length)
           throw new ApiError("任务可能已提交，但返回的照片数量不符，请重新加载后核对。", 409);
         return next;
@@ -203,6 +207,11 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
   return (
     <>
       <div className="space-y-4 border-b p-4 text-sm @xl:p-5">
+        {!complete && (
+          <p role="alert" className="rounded-lg bg-amber-500/10 p-3 leading-relaxed text-amber-900 dark:text-amber-200">
+            流转记录不完整，仅可查看现有资料，无法填报或审核。请核实原始记录后刷新数据。
+          </p>
+        )}
         {last?.action === "return" && (
           <div className="space-y-1 rounded-lg bg-red-500/5 p-3 text-red-700 dark:text-red-300">
             <p className="flex items-center gap-2 font-medium">
@@ -228,10 +237,10 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
             <PhotoGallery taskId={task.id} photos={task.photos} />
           </div>
         )}
-        {!submitting && task.status !== "assigned" && !task.photos?.length && (
+        {complete && !submitting && task.status !== "assigned" && !task.photos?.length && (
           <p className="text-muted-foreground text-xs">本次未附照片。</p>
         )}
-        {available.length > 0 ? (
+        {available.length > 0 && (
           <>
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -307,7 +316,8 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
               )}
             </div>
           </>
-        ) : (
+        )}
+        {complete && !available.length && (
           <p className="text-muted-foreground text-[0.8125rem]">
             {task.status === "archived" ? "任务已归档，处理记录只读。" : waiting}
           </p>

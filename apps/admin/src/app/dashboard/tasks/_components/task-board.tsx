@@ -20,6 +20,7 @@ import { Empty, Pending } from "../../_components/state";
 import { BatchReview } from "./batch-review";
 import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
 import { TaskDetail, type TaskDraft } from "./task-detail";
+import { hasTaskHistory } from "./task-history";
 
 const tones = {
   assigned: "bg-blue-500/10 text-(--series-primary)",
@@ -100,6 +101,10 @@ export function TaskBoard() {
       [task.title, task.id, task.planId].some((value) => value.toLowerCase().includes(keyword)),
   );
   const filtered = matching.filter((task) => status === "all" || task.status === status);
+  const incomplete = new Set(filtered.filter((task) => !hasTaskHistory(task)));
+  const pending = filtered.filter((task) => task.status === "submitted");
+  const reviewable = pending.filter((task) => !incomplete.has(task));
+  const excluded = pending.length - reviewable.length;
   const selected = filtered.find((task) => task.id === taskId) ?? filtered[0];
   function clear() {
     setStatus("all");
@@ -123,7 +128,8 @@ export function TaskBoard() {
         {role === "reviewer" && tasks.data && !wrongStation && (
           <BatchReview
             key={JSON.stringify([station.id, status, year, from, to, workPlan, query])}
-            tasks={filtered.filter((task) => task.status === "submitted")}
+            tasks={reviewable}
+            excluded={excluded}
             refresh={tasks.reload}
           />
         )}
@@ -178,6 +184,17 @@ export function TaskBoard() {
                   </SelectContent>
                 </Select>
               </div>
+              {incomplete.size > 0 && (
+                <p
+                  role="status"
+                  className="rounded-md bg-amber-500/10 p-2 text-xs leading-relaxed text-amber-900 dark:text-amber-200"
+                >
+                  当前筛选中 {incomplete.size} 张任务流转记录不完整，仅可查看。
+                  {role === "reviewer" &&
+                    excluded > 0 &&
+                    `待审任务已排除 ${excluded} 张，可批审 ${reviewable.length} 张。`}
+                </p>
+              )}
               <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
                 <PlanFilter label="计划开始年度" value={year} options={years} change={setYear} />
                 <PlanFilter label="工作计划" value={workPlan} options={plans} change={setWorkPlan} />
@@ -255,13 +272,18 @@ export function TaskBoard() {
                   <span className="text-muted-foreground flex flex-wrap justify-between gap-1 text-xs tabular-nums">
                     <span>#{task.id.slice(0, 8)}</span>
                     <PlanPeriod task={task} />
-                    {!task.plannedDate && task.history[0] && (
+                    {!task.plannedDate && !incomplete.has(task) && (
                       <span>派单 {timestamp(task.history[0].at).slice(0, 16)}</span>
                     )}
                   </span>
                   <span className="text-muted-foreground block truncate text-xs" title={task.workPlan}>
                     工作计划 {task.workPlan?.trim() || "未记录"}
                   </span>
+                  {incomplete.has(task) && (
+                    <span className="block text-xs font-medium text-amber-800 dark:text-amber-300">
+                      流转记录不完整 · 只读
+                    </span>
+                  )}
                 </button>
               ))}
               {!filtered.length && !reversed && <Empty>没有符合条件的任务</Empty>}
