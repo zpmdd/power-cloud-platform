@@ -25,6 +25,14 @@ ACCOUNT_ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1"
 ACCOUNT_DATA_ID = 0x50434131
 
 
+def request_limit(method, parts):
+    """仅巡检填报和消缺处置随动作提交图片。"""
+    if (method == "POST" and len(parts) == 7 and parts[:3] == ["", "api", "stations"]
+            and parts[3] and parts[4] in ("tasks", "defects") and parts[5] and parts[6] == "actions"):
+        return 4 * 1024 * 1024
+    return 64 * 1024
+
+
 def route(db, method, url, role, body, allowed_stations=None):
     scope = SCOPES.get(role)
     check(scope, 403, "角色无效")
@@ -129,10 +137,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.command != "GET":
                 size = int(self.headers.get("Content-Length", "0"))
                 segments = url.path.rstrip("/").split("/")
-                form = (self.command == "POST" and len(segments) == 7
-                        and segments[:3] == ["", "api", "stations"] and segments[3]
-                        and segments[4] == "tasks" and segments[5] and segments[6] == "actions")
-                limit = 4 * 1024 * 1024 if form else 64 * 1024
+                limit = request_limit(self.command, segments)
                 check(0 < size <= limit, 400, "请求长度无效或超出限制")
                 body = json.loads(self.rfile.read(size))
                 check(isinstance(body, dict))

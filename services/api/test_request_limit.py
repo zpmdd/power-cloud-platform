@@ -1,0 +1,21 @@
+"""带图动作与普通表单沿用不同的请求体上限。"""
+import unittest
+
+from server import request_limit
+
+
+class RequestLimitTest(unittest.TestCase):
+    def test_photo_actions(self):
+        for resource in ("tasks", "defects"):
+            parts = f"/api/stations/S1/{resource}/example/actions".split("/")
+            with self.subTest(resource=resource):
+                self.assertEqual(request_limit("POST", parts), 4 * 1024 * 1024)
+                self.assertEqual(request_limit("PUT", parts), 64 * 1024)
+
+    def test_regular_forms(self):
+        for path in ("/api/login", "/api/stations/S1/defects", "/api/stations/S1/defects/example",
+                     "/api/stations/S1/defects//actions", "/api/stations//tasks/example/actions",
+                     "/api/stations/S1/production/tasks/example/actions", "/api/stations/S1/tasks/import",
+                     "/api/stations/S1/defects/example/photos/image", "/api/stations/S1/events/example/actions"):
+            with self.subTest(path=path):
+                self.assertEqual(request_limit("POST", path.split("/")), 64 * 1024)
