@@ -46,7 +46,9 @@ export type Asset = DeviceDetail & {
   position: Point | null;
   updatedAt: string | null;
 };
-export type Detail = Asset & Specifications & { components: Part[] };
+export type Detail = Asset & Specifications & { components?: Part[] };
+export type DeviceSection = "components" | "parameters" | "maintenance";
+export type OpenDevice = (id: string, section?: DeviceSection) => void;
 export type Stats = {
   stationId: string;
   stationName?: string;

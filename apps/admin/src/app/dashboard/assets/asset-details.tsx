@@ -16,16 +16,21 @@ import { PartTable, RunState } from "./asset-tables";
 import {
   type Area,
   type Detail,
+  type DeviceSection,
   flattenAreas,
   type Model,
   type ModelClass,
+  type OpenDevice,
   positionLabel,
   type Specifications,
 } from "./assets";
 import { BindingPanel } from "./binding-panel";
 import { DeviceDefects } from "./device-defects";
 
-export type Selection = { kind: "device" | "binding"; id: string } | { kind: "model"; id: string; row: Model };
+export type Selection =
+  | { kind: "device"; id: string; section?: DeviceSection }
+  | { kind: "binding"; id: string }
+  | { kind: "model"; id: string; row: Model };
 
 function matchesModel(row: Model, detail: Model) {
   // The list may be filtered to one area. Details include all devices of this model at the station.
@@ -41,7 +46,9 @@ function matchesModel(row: Model, detail: Model) {
     detail.deviceCount === associated.size &&
     detail.deviceIds.every((id) => typeof id === "string" && id.trim().length > 0) &&
     row.deviceIds.every((id) => associated.has(id)) &&
-    !detail.maintenanceRecords?.some((entry) => !associated.has(entry.deviceId))
+    (detail.maintenanceRecords == null ||
+      (Array.isArray(detail.maintenanceRecords) &&
+        detail.maintenanceRecords.every((entry) => associated.has(entry.deviceId))))
   );
 }
 
@@ -51,61 +58,68 @@ function stationDevices(root: Area) {
   return new Set(areas.flatMap((area) => area.deviceIds ?? []));
 }
 
-function SpecificationsView({ parameters, maintenanceRecords }: Specifications) {
+function Parameters({ parameters }: Pick<Specifications, "parameters">) {
+  if (!parameters?.length) {
+    return <p className="text-muted-foreground">{parameters ? "暂无型号参数" : "当前服务未提供型号参数"}</p>;
+  }
   return (
-    <>
-      <section className="min-w-0 space-y-2">
-        <h3 className="panel-title">型号参数</h3>
-        {parameters?.length ? (
-          <div className="overflow-x-auto rounded-lg border">
-            <table aria-label="型号参数" className="data-table">
-              <thead>
-                <tr>
-                  <th>参数名称</th>
-                  <th className="text-right">数值</th>
-                  <th>单位</th>
-                </tr>
-              </thead>
-              <tbody>
-                {parameters.map((parameter) => (
-                  <tr key={parameter.name}>
-                    <td>{parameter.name}</td>
-                    <td className="text-right">{parameter.value}</td>
-                    <td>{parameter.unit || "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="text-muted-foreground">{parameters ? "暂无型号参数" : "当前服务未提供型号参数"}</p>
-        )}
-      </section>
-      <section className="min-w-0 space-y-2">
-        <h3 className="panel-title">维护记录</h3>
-        {maintenanceRecords?.length ? (
-          <ol className="divide-y rounded-lg border px-3">
-            {maintenanceRecords.map((entry) => (
-              <li key={entry.id} className="space-y-1 py-2 [overflow-wrap:anywhere]">
-                <div className="flex flex-wrap items-center justify-between gap-1">
-                  <span className="font-medium">{entry.title}</span>
-                  <span className="text-muted-foreground text-xs">
-                    {entry.deviceId} · {timestamp(entry.at)}
-                  </span>
-                </div>
-                <p className="text-muted-foreground">{entry.result}</p>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="text-muted-foreground">{maintenanceRecords ? "暂无维护记录" : "当前服务未提供维护记录"}</p>
-        )}
-      </section>
-    </>
+    <div className="overflow-x-auto rounded-lg border">
+      <table aria-label="型号参数" className="data-table">
+        <thead>
+          <tr>
+            <th>参数名称</th>
+            <th className="text-right">数值</th>
+            <th>单位</th>
+          </tr>
+        </thead>
+        <tbody>
+          {parameters.map((parameter) => (
+            <tr key={parameter.name}>
+              <td>{parameter.name}</td>
+              <td className="text-right">{parameter.value}</td>
+              <td>{parameter.unit || "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
-function ModelDetails({ model, open }: { model: Model; open: (id: string) => void }) {
+function Maintenance({ maintenanceRecords, open }: Pick<Specifications, "maintenanceRecords"> & { open?: OpenDevice }) {
+  if (!maintenanceRecords?.length) {
+    return <p className="text-muted-foreground">{maintenanceRecords ? "暂无维护记录" : "当前服务未提供维护记录"}</p>;
+  }
+  return (
+    <ol className="divide-y rounded-lg border px-3">
+      {maintenanceRecords.map((entry) => (
+        <li key={entry.id} className="space-y-1 py-2 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <span className="font-medium">{entry.title}</span>
+            <time dateTime={entry.at} className="text-muted-foreground text-xs">
+              {timestamp(entry.at)}
+            </time>
+          </div>
+          <p className="text-muted-foreground">{entry.result}</p>
+          <div className="text-muted-foreground flex flex-wrap justify-between gap-1 text-xs">
+            <span>记录编号 · {entry.id}</span>
+            {open && (
+              <button
+                type="button"
+                className="text-(--series-primary) hover:underline"
+                onClick={() => open(entry.deviceId, "maintenance")}
+              >
+                查看 {entry.deviceId} 维修记录
+              </button>
+            )}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function ModelDetails({ model, open }: { model: Model; open: OpenDevice }) {
   return (
     <div className="space-y-4">
       <div className="space-y-1">
@@ -114,7 +128,14 @@ function ModelDetails({ model, open }: { model: Model; open: (id: string) => voi
         </h3>
         <p>{model.manufacturer}</p>
       </div>
-      <SpecificationsView {...model} />
+      <section className="min-w-0 space-y-2">
+        <h3 className="panel-title">型号参数</h3>
+        <Parameters parameters={model.parameters} />
+      </section>
+      <section className="min-w-0 space-y-2">
+        <h3 className="panel-title">维护记录</h3>
+        <Maintenance maintenanceRecords={model.maintenanceRecords} open={open} />
+      </section>
       <h3 className="panel-title border-t pt-4">全站关联设备 · {model.deviceCount} 台</h3>
       <div className="flex flex-wrap gap-2">
         {model.deviceIds.map((id) => (
@@ -123,6 +144,32 @@ function ModelDetails({ model, open }: { model: Model; open: (id: string) => voi
           </Button>
         ))}
       </div>
+    </div>
+  );
+}
+
+function ownsRecords(deviceId: string, rows?: { id: string; deviceId: string }[]) {
+  return (
+    rows == null ||
+    (Array.isArray(rows) &&
+      rows.every((row) => row.id && row.deviceId === deviceId) &&
+      new Set(rows.map((row) => row.id)).size === rows.length)
+  );
+}
+
+function DeviceParts({ device, reload }: { device: Detail; reload: () => void }) {
+  const parts = device.components;
+  if (parts == null) return <p className="text-muted-foreground">当前服务未提供部件明细</p>;
+  if (
+    !ownsRecords(device.id, parts) ||
+    (Number.isSafeInteger(device.componentCount) && parts.length !== device.componentCount)
+  ) {
+    return <Pending error="部件归属或数量与当前设备不一致" reload={reload} />;
+  }
+  if (!parts.length) return <p className="text-muted-foreground">该设备暂无部件</p>;
+  return (
+    <div className="overflow-hidden rounded-lg border">
+      <PartTable parts={parts} />
     </div>
   );
 }
@@ -153,7 +200,6 @@ function DeviceDetails({
       classes.find((item) => item.id === device.binding?.modelClassId)?.name ?? device.binding?.modelClassId ?? "—",
     ],
     ["设备类型", device.type],
-    ["设备型号", device.model],
     ["所属区域", path || root.name],
     ["设备厂家", device.manufacturer],
     ["站内相对位置", device.marked ? positionLabel(device) + (device.locked ? " · 已锁定" : " · 未锁定") : "未标注"],
@@ -161,12 +207,6 @@ function DeviceDetails({
   ];
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-y py-3">
-        <h3 className="panel-title">
-          {device.name} · {device.id}
-        </h3>
-        <RunState status={device.status} />
-      </div>
       <dl className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
         {fields.map(([label, value]) => (
           <div key={label} className="space-y-1">
@@ -194,13 +234,6 @@ function DeviceDetails({
           />
         )}
       </div>
-      <section className="min-w-0 space-y-2">
-        <h3 className="panel-title">设备部件 · {device.componentCount} 件</h3>
-        <div className="overflow-hidden rounded-lg border">
-          <PartTable parts={device.components} />
-        </div>
-      </section>
-      <SpecificationsView {...device} />
     </>
   );
 }
@@ -217,7 +250,7 @@ export function AssetDetails({
 }: {
   selection: Selection;
   root: Area;
-  open: (id: string) => void;
+  open: OpenDevice;
   close: () => void;
   locate: (device: Detail) => void;
   binding: (id: string) => void;
@@ -228,7 +261,7 @@ export function AssetDetails({
   const [saving, setSaving] = useState(false);
   const titles = { model: "设备型号详情", device: "设备台账详情", binding: "模型分类绑定" };
   const isModel = selection.kind === "model";
-  const station = { ...site, deviceIds: isModel ? stationDevices(root) : undefined };
+  const station = { ...site, deviceIds: stationDevices(root) };
   const path = stationPath(station.id, `assets/${isModel ? "models/" : ""}${encodeURIComponent(selection.id)}`);
   const detail = useResource<Model | Detail>(role, path);
   const classes = catalog.data ?? [];
@@ -240,7 +273,10 @@ export function AssetDetails({
         data.model === selection.id &&
         matchesModel(selection.row, data) &&
         data.deviceIds.every((id) => station.deviceIds?.has(id) ?? id.startsWith(`${station.id}-`))
-      : !isModel && data.stationId === station.id && data.id === selection.id);
+      : !isModel &&
+        data.stationId === station.id &&
+        data.id === selection.id &&
+        (station.deviceIds?.has(data.id) ?? true));
   return (
     <Dialog
       open
@@ -258,14 +294,39 @@ export function AssetDetails({
         {!data && <Pending {...detail} />}
         {data && !matched && <Pending error="详情与当前站点或所选记录不匹配" reload={detail.reload} />}
         {data && matched && "deviceIds" in data && <ModelDetails model={data} open={open} />}
-        {data && matched && "components" in data && selection.kind === "device" && (
-          <Tabs defaultValue="record" className="min-w-0 gap-4">
-            <TabsList aria-label="设备台账详情">
+        {data && matched && !("deviceIds" in data) && selection.kind === "device" && (
+          <Tabs defaultValue={selection.section ?? "record"} className="@container/details min-w-0 gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="panel-title">
+                {data.name} · 型号 {data.model}
+              </h3>
+              <RunState status={data.status} />
+            </div>
+            <TabsList
+              aria-label="设备台账详情"
+              className="grid w-full grid-cols-3 gap-1 group-data-horizontal/tabs:h-auto @sm/details:grid-cols-5"
+            >
               <TabsTrigger value="record">台账资料</TabsTrigger>
+              <TabsTrigger value="components">设备部件</TabsTrigger>
+              <TabsTrigger value="parameters">型号参数</TabsTrigger>
+              <TabsTrigger value="maintenance">维修记录</TabsTrigger>
               <TabsTrigger value="defects">缺陷记录</TabsTrigger>
             </TabsList>
             <TabsContent value="record" className="grid min-w-0 grid-cols-1 gap-4">
               <DeviceDetails device={data} root={root} locate={locate} classes={classes} binding={binding} />
+            </TabsContent>
+            <TabsContent value="components" className="min-w-0">
+              <DeviceParts device={data} reload={detail.reload} />
+            </TabsContent>
+            <TabsContent value="parameters" className="min-w-0">
+              <Parameters parameters={data.parameters} />
+            </TabsContent>
+            <TabsContent value="maintenance" className="min-w-0">
+              {ownsRecords(data.id, data.maintenanceRecords) ? (
+                <Maintenance maintenanceRecords={data.maintenanceRecords} />
+              ) : (
+                <Pending error="维护记录与当前设备不匹配或存在重复编号" reload={detail.reload} />
+              )}
             </TabsContent>
             <TabsContent value="defects" className="min-w-0">
               <DeviceDefects key={data.id} device={data} />
@@ -273,7 +334,7 @@ export function AssetDetails({
           </Tabs>
         )}
         {selection.kind === "binding" && !catalog.data && <Pending error={catalog.error} reload={catalog.reload} />}
-        {data && matched && "components" in data && selection.kind === "binding" && catalog.data && (
+        {data && matched && !("deviceIds" in data) && selection.kind === "binding" && catalog.data && (
           <>
             {data.binding ? (
               <BindingPanel

@@ -18,9 +18,7 @@ import { stationPath } from "@/lib/api";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Choice, Keyword } from "./asset-filters";
-import { type Asset, type Model, type ModelClass, type Part, positionLabel } from "./assets";
-
-type OpenDevice = (id: string) => void;
+import { type Asset, type Model, type ModelClass, type OpenDevice, type Part, positionLabel } from "./assets";
 
 export function RunState({ status }: { status: Asset["status"] }) {
   const warning = status === "warning";
@@ -48,9 +46,9 @@ export function DeviceTable({
 }: {
   devices: Asset[];
   open: OpenDevice;
-  locate: OpenDevice;
+  locate: (id: string) => void;
   classes: ModelClass[];
-  binding: OpenDevice;
+  binding: (id: string) => void;
 }) {
   if (!devices.length) return <Empty>该区域没有符合筛选条件的设备</Empty>;
   return (
@@ -91,10 +89,24 @@ export function DeviceTable({
                 <td className="hidden @lg:table-cell">
                   {device.type}
                   <div className="text-muted-foreground mt-0.5 text-xs">{device.areaName}</div>
-                  <div className="text-muted-foreground text-xs">{device.componentCount} 个部件</div>
+                  <button
+                    type="button"
+                    className="text-xs text-(--series-primary) hover:underline"
+                    aria-label={`${device.id} 设备部件 · ${device.componentCount} 件`}
+                    onClick={() => open(device.id, "components")}
+                  >
+                    {device.componentCount} 个部件
+                  </button>
                 </td>
                 <td className="hidden @2xl:table-cell">
-                  {device.model}
+                  <button
+                    type="button"
+                    className="text-(--series-primary) hover:underline"
+                    aria-label={`${device.id} 型号参数 · ${device.model}`}
+                    onClick={() => open(device.id, "parameters")}
+                  >
+                    {device.model}
+                  </button>
                   <div className="text-muted-foreground mt-0.5 text-xs">{device.manufacturer}</div>
                 </td>
                 <td>
@@ -269,7 +281,7 @@ export function PartTable({ parts, open }: { parts: Part[]; open?: OpenDevice })
                   <button
                     type="button"
                     className="text-(--series-primary) hover:underline"
-                    onClick={() => open(part.deviceId)}
+                    onClick={() => open(part.deviceId, "components")}
                   >
                     {part.deviceId}
                   </button>
@@ -320,7 +332,7 @@ export function Parts({ areaId, devices, open }: { areaId: string; devices: Asse
         <>
           <PartTable parts={parts.data} open={open} />
           <p className="text-muted-foreground border-t px-4 py-2.5 text-xs">
-            共 {parts.data.length} 件 · 选择设备编号查看台账
+            共 {parts.data.length} 件 · 选择设备编号查看该设备的全部部件
           </p>
         </>
       ) : (

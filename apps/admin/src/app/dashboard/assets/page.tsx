@@ -22,6 +22,7 @@ import {
   type Asset,
   type AssetType,
   assetQuery,
+  type DeviceSection,
   emptyFilters,
   type Filters,
   type ModelClass,
@@ -95,8 +96,8 @@ export default function AssetsPage() {
     setAreaId(id);
   }
 
-  function open(id: string) {
-    setDialog({ kind: "device", id });
+  function open(id: string, section?: DeviceSection) {
+    setDialog({ kind: "device", id, section });
   }
 
   function locate(id: string) {
@@ -242,7 +243,7 @@ export default function AssetsPage() {
           </Tabs>
           {dialog && (
             <AssetDetails
-              key={`${dialog.kind}:${dialog.id}`}
+              key={JSON.stringify([station.id, dialog.kind, dialog.id, dialog.kind === "device" && dialog.section])}
               selection={dialog}
               root={root}
               catalog={catalog}
