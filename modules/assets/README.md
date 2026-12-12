@@ -19,6 +19,7 @@
 |GET `/components`，GET `/components/{componentId}`|部件数组或单个部件，含 `id, stationId, deviceId, name, model, serialNumber`|
 |GET `/stats`|筛选后的设备与部件数量，字段见下方示例|
 |PUT `/{deviceId}/position`|修改示意图位置或锁定状态，返回更新后的完整设备详情|
+|GET `/register`|查询现有设备的[登记资料及 CSV 样表](#设备登记资料及-csv-样表)|
 
 设备列表、`/types`、`/models`、`/stats` 共用以下可选参数。多个条件同时生效。每项只能传一次，省略未选条件，参数去除首尾空格后长度为 1 到 100。中文请用 `URLSearchParams` 等进行编码。
 
@@ -88,6 +89,50 @@ Content-Type: application/json
 
 已标注设备可单独提交 `locked` 和 `version` 锁定或解锁。锁定后必须先独立解锁才可移动或清除。每次成功版本加一，`updatedAt` 从初始的 `null` 变为东八区 ISO 8601 时间。参数错误返回 400，无权限返回 403，本站找不到对象返回 404。版本过期或点位已锁定时移动、清除返回 409，需刷新详情后再操作。
 
+## 设备登记资料及 CSV 样表
+
+只补齐本站已有设备的资料。设备编号来自 `devices(sid)`，不会通过登记或导入新增设备、改变归属或改写设备型号、告警、容量和示意图位置。以下均为虚构样例。operator 可在授权站点修订、预检和确认。reviewer 与 manager 仅可在各自的授权站点查看、下载和回查。
+
+下表路径相对 `/api/stations/{sid}/assets/register`。
+
+|方法和路径|用途|
+|---|---|
+|GET 基址，GET `/{id}`|按设备目录顺序返回资料数组，或返回单台设备的资料|
+|PUT `/{id}`|提交资料版本及下列五个字段，返回该设备的新版本资料|
+|GET `/{id}/history`|返回每次修改后的资料，附加 `at, role, batchId`，按版本倒序。单笔修改的批次 ID 为 `null`。无修订返回 `[]`|
+|GET `/export`|下载包含本站当前值及版本的 UTF-8 CSV 样表，带 BOM|
+|POST `/import`|先预检，再使用同一份 CSV 全文确认|
+|GET `/imports`，GET `/imports/{batchId}`|成功批次摘要数组，最新在前，无记录返回 `[]`。单个批次另含变更行快照|
+
+例如，在新库中用 `PUT /api/stations/S1/assets/register/S1-D2` 提交下列资料。响应还含 `id` 和 `stationId`，版本从 1 加至 2。台账版本独立于位置和模型分类版本。
+
+```json
+{
+  "version": 1,
+  "assetCode": "DEMO-INV-02",
+  "commissionedAt": null,
+  "registeredAt": "2026-11-05",
+  "organization": "示例运维单位（虚构）",
+  "note": "虚构台账资料复核"
+}
+```
+
+日期按 `YYYY-MM-DD` 校验，两项都可单独留空。JSON 可传 `null` 或空串，响应中空日期为 `null`。资产编号必填，最多 64 字，本站内按 Unicode 兼容规范化后忽略大小写判重。运维单位和备注可为空，分别最多 80 字、300 字。文本去除首尾空白，禁止以 `=`、`+`、`-`、`@` 等公式符号开头。
+
+### 整批导入与回查
+
+1. 下载最新样表。可只保留待修改的设备行，保留原表头、设备编号和版本。文件最多 24 KiB、100 条数据，可带 BOM，跳过空行。备注含逗号、双引号或换行时按 CSV 规则引用。下例适用于新库中的两台虚构设备。
+
+   ```csv
+   设备编号,版本,资产编号,投运日期,登记日期,运维单位,备注
+   S1-D1,1,DEMO-INV-01,2025-06-01,2025-06-03,示例运维单位（虚构）,虚构登记示例
+   S1-D3,1,DEMO-INV-03,2025-09-12,,示例运维单位（虚构）,虚构登记示例
+   ```
+
+2. 预检发送 `{"preview":true,"csv":"样表全文"}`，不写入数据。返回 `stationId, total, valid, invalid, changed, unchanged, previewId, rows`。每行含 `line, id, assetCode, changed, errors`，行号按文件中的起始物理行计算。版本过期、字段不合规、重复设备、重复资产编号和非本站设备都会标记。文件不可解析返回 400，可解析的错误行在 200 的预检结果中逐行列出。存在错误或全部未变时 `previewId` 为空，不能确认。
+3. 确认发送 `{"preview":false,"csv":"同一份样表全文","previewId":"预检返回值"}`。按站点核对文件并在写事务内重验所有行。按最终编号判重，同一批内可互换资产编号。只更新发生变化的行，每行版本加一。文件变化、版本冲突、编号被占用或重复确认返回 409，整批无写入，需重新预检。无权限返回 403，读取未知设备或批次返回 404。
+4. 确认成功返回批次详情 `id, stationId, at, role, total, imported, unchanged, rows`。用 `/imports/{batchId}` 回查，`rows` 保留本批变更后的字段及原始 `line`。后续单笔修订不会改写快照。仅保存版本、批次和文件摘要，不保存原文件。
+
 ## 验收
 
 在仓库根目录运行 `PYTHONPATH=services/api:. python3 -m unittest discover -s modules/assets -v`。测试使用独立 SQLite 内存库，依赖 Python 3.9 标准库。服务注册后可用新建演示库复核。
@@ -97,3 +142,4 @@ Content-Type: application/json
 3. 按表标注并锁定 S1-D7，确认标注总数为 7。重试旧版本、在锁定状态下移动，均应返回 409。解锁并移动，重启服务后确认位置保留，再清除点位。
 4. 用 manager 查询 S2，告警设备应为 S2-D5。查询 S2 下的 S1-D3 应返回 404。用 operator 访问 S2、用 manager 或 reviewer 修改 S1 点位，均应返回 403。
 5. 核对 S1-D3 和 DEMO-03 的参数与单位一致。选中逆变器通用分类，按锁定状态筛选。按示例变更分类并核对历史与分类数量，再用旧版本重试应返回 409。改用当前版本提交箱变分类应返回 400，历史仍仅有一条。
+6. 在登记样表中填入两个相同资产编号，确认预检标出两行且资料不变。改为不同编号后整批确认。复查批次详情、设备修订历史和原设备统计。重试原确认请求应返回 409，重启后仍只有一个成功批次。

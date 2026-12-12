@@ -1,0 +1,296 @@
+"""电力云平台 · 仅维护已有虚构设备的登记资料，不扩充设备目录。"""
+
+import csv
+import hashlib
+import io
+import json
+import re
+import sqlite3
+import unicodedata
+from collections import Counter
+from datetime import date
+from uuid import uuid4
+
+from domain import Problem, check, devices, now, verify_version
+
+
+_HEADER = ("设备编号", "版本", "资产编号", "投运日期", "登记日期", "运维单位", "备注")
+_FIELDS = ("id", "version", "assetCode", "commissionedAt", "registeredAt", "organization", "note")
+_DATES = {
+    "S1-D1": ("2025-06-01", "2025-06-03"),
+    "S1-D3": ("2025-09-12", None),
+    "S2-D5": ("2025-11-20", "2025-11-20"),
+}
+
+
+def initialize(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS assets_register_imports(
+            station TEXT NOT NULL, id TEXT NOT NULL, preview TEXT NOT NULL,
+            at TEXT NOT NULL, role TEXT NOT NULL, total INTEGER NOT NULL, imported INTEGER NOT NULL,
+            PRIMARY KEY(station, id), UNIQUE(station, preview))
+    """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS assets_register(
+            station TEXT NOT NULL, device TEXT NOT NULL, version INTEGER NOT NULL,
+            active INTEGER NOT NULL DEFAULT 1, code_key TEXT NOT NULL, data TEXT NOT NULL,
+            at TEXT, role TEXT, batch TEXT, line INTEGER,
+            PRIMARY KEY(station, device, version),
+            FOREIGN KEY(station, device) REFERENCES assets_positions(station, device),
+            FOREIGN KEY(station, batch) REFERENCES assets_register_imports(station, id))
+    """)
+    db.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS assets_register_device
+        ON assets_register(station, device) WHERE active=1
+    """)
+    db.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS assets_register_code
+        ON assets_register(station, code_key) WHERE active=1
+    """)
+    db.execute("""
+        CREATE INDEX IF NOT EXISTS assets_register_batch
+        ON assets_register(station, batch, line) WHERE batch IS NOT NULL
+    """)
+
+
+def _key(value):
+    return unicodedata.normalize("NFKC", value).casefold()
+
+
+def seed(db, dev):
+    sid, did = dev["stationId"], dev["id"]
+    commissioned, registered = _DATES.get(did, (None, None))
+    code = f"DEMO-{did}"
+    row = dict(id=did, stationId=sid, version=1, assetCode=code, commissionedAt=commissioned,
+               registeredAt=registered, organization=f"示例运维单位 {sid}（虚构）", note="")
+    db.execute("""
+        INSERT INTO assets_register(station, device, version, code_key, data)
+        VALUES(?,?,1,?,?) ON CONFLICT(station, device, version) DO NOTHING
+    """, (sid, did, _key(code), json.dumps(row)))
+
+
+def _records(db, sid):
+    saved = {r["device"]: json.loads(r["data"]) for r in db.execute(
+        "SELECT device, data FROM assets_register WHERE station=? AND active=1", (sid,))}
+    return {dev["id"]: saved[dev["id"]] for dev in devices(sid)}
+
+
+def _history(db, sid, did):
+    return [dict(json.loads(r["data"]), at=r["at"], role=r["role"], batchId=r["batch"])
+            for r in db.execute("""
+                SELECT data, at, role, batch FROM assets_register
+                WHERE station=? AND device=? AND version>1 ORDER BY version DESC
+            """, (sid, did))]
+
+
+def _batches(db, sid, batch_id=None):
+    sql = """SELECT id, station AS stationId, at, role, total, imported,
+                    total-imported AS unchanged FROM assets_register_imports WHERE station=?"""
+    if batch_id is None:
+        return [dict(r) for r in db.execute(sql + " ORDER BY rowid DESC", (sid,))]
+    item = db.execute(sql + " AND id=?", (sid, batch_id)).fetchone()
+    check(item, 404, "本站没有该导入批次")
+    rows = [dict(json.loads(r["data"]), line=r["line"]) for r in db.execute(
+        "SELECT line, data FROM assets_register WHERE station=? AND batch=? ORDER BY line",
+        (sid, batch_id))]
+    return dict(item, rows=rows)
+
+
+def _text(value, name, limit, required=False):
+    check(isinstance(value, str), 400, f"{name}应为文本")
+    value = value.strip()
+    check(value or not required, 400, f"请填写{name}")
+    check(len(value) <= limit, 400, f"{name}不能超过 {limit} 字")
+    check("\ufffd" not in value and all(ch.isprintable() or (name == "备注" and ch in "\r\n")
+                                      for ch in value),
+          400, f"{name}包含不可显示字符")
+    check(not _key(value).startswith(("=", "+", "-", "@")), 400, f"{name}不能以公式符号开头")
+    return value
+
+
+def _day(value, name):
+    if value is None or value == "":
+        return None
+    try:
+        check(isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value),
+              400, f"{name}须为 YYYY-MM-DD 或留空")
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        raise Problem(400, f"{name}不是有效日期") from None
+
+
+def _validated(old, body):
+    check(body.keys() == set(_FIELDS[1:]), 400, "请提交台账版本和完整登记字段")
+    verify_version(body, old["version"])
+    return dict(old, assetCode=_text(body["assetCode"], "资产编号", 64, required=True),
+                commissionedAt=_day(body["commissionedAt"], "投运日期"),
+                registeredAt=_day(body["registeredAt"], "登记日期"),
+                organization=_text(body["organization"], "运维单位", 80),
+                note=_text(body["note"], "备注", 300))
+
+
+def _save(db, sid, changes, role, preview=None, total=None):
+    """先释放本批旧编号，再写新版本，整批交换编号也不会留下半次修改。"""
+    at = now()
+    batch = uuid4().hex if preview else None
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    db.execute("SAVEPOINT assets_register_save")
+    try:
+        if batch:
+            db.execute("""
+                INSERT INTO assets_register_imports(station,id,preview,at,role,total,imported)
+                VALUES(?,?,?,?,?,?,?)
+            """, (sid, batch, preview, at, role, total, len(changes)))
+        for _, row in changes:
+            result = db.execute("""
+                UPDATE assets_register SET active=0
+                WHERE station=? AND device=? AND version=? AND active=1
+            """, (sid, row["id"], row["version"]))
+            check(result.rowcount == 1, 409, "设备台账已变更，请刷新")
+        for line, row in changes:
+            updated = dict(row, version=row["version"] + 1)
+            db.execute("""
+                INSERT INTO assets_register(station,device,version,code_key,data,at,role,batch,line)
+                VALUES(?,?,?,?,?,?,?,?,?)
+            """, (sid, row["id"], updated["version"], _key(row["assetCode"]),
+                  json.dumps(updated), at, role, batch, line))
+    except Exception as exc:
+        db.execute("ROLLBACK TO assets_register_save")
+        if isinstance(exc, sqlite3.IntegrityError):
+            raise Problem(409, "台账编号或版本冲突，未写入任何变更，请刷新后重试") from exc
+        raise
+    finally:
+        db.execute("RELEASE assets_register_save")
+    return _batches(db, sid, batch) if batch else updated
+
+
+def _export(sid, records):
+    out = io.StringIO(newline="")
+    writer = csv.writer(out)
+    writer.writerow(_HEADER)
+    for row in records.values():
+        writer.writerow([row[key] for key in _FIELDS])
+    return (f"设备台账-{sid}（虚构样表）.csv", "text/csv", "\ufeff" + out.getvalue())
+
+
+def _read_csv(text):
+    reader = csv.reader(io.StringIO(text.removeprefix("\ufeff"), newline=""), strict=True)
+    line = 1
+    rows = []
+    try:
+        check(next(reader, None) == list(_HEADER), 400, "第 1 行表头不符，请保留样表列名和顺序")
+        while True:
+            line = reader.line_num + 1
+            cells = next(reader, None)
+            if cells is None:
+                break
+            if not cells:
+                continue
+            check(len(rows) < 100, 400, "每次最多导入 100 行设备资料")
+            rows.append((line, [cell.strip() for cell in cells]))
+    except csv.Error:
+        raise Problem(400, f"第 {line} 行 CSV 格式错误，请检查引号和分隔符") from None
+    check(rows, 400, "样表中没有设备资料")
+    return rows
+
+
+def _inspect(records, text):
+    rows = _read_csv(text)
+    ids = Counter(cells[0] for _, cells in rows)
+    codes = Counter(_key(cells[2]) for _, cells in rows if len(cells) > 2 and cells[2])
+    report = []
+    candidates = {}
+    for line, cells in rows:
+        did = cells[0]
+        code = cells[2] if len(cells) > 2 else ""
+        errors = []
+        report.append(dict(line=line, id=did, assetCode=code, changed=False, errors=errors))
+        if did not in records:
+            errors.append("请填写本站已有的设备编号")
+        if did and ids[did] > 1:
+            errors.append("文件内设备编号重复")
+        if code and codes[_key(code)] > 1:
+            errors.append("文件内资产编号重复")
+        if len(cells) != len(_HEADER):
+            errors.append(f"应有 {len(_HEADER)} 列，实际 {len(cells)} 列")
+        elif not re.fullmatch(r"[1-9][0-9]{0,17}", cells[1]):
+            errors.append("版本须为正整数")
+        elif did in records:
+            values = dict(zip(_FIELDS[1:], cells[1:]))
+            values["version"] = int(cells[1])
+            try:
+                row = _validated(records[did], values)
+                if not errors:
+                    candidates[did] = row
+            except Problem as exc:
+                errors.append(str(exc))
+
+    # 部分行导入时，未参与本批的设备仍保留原编号。
+    occupied = {_key(row["assetCode"]) for did, row in records.items() if did not in candidates}
+    changes = []
+    for item in report:
+        did = item["id"]
+        if item["errors"]:
+            continue
+        row = candidates[did]
+        if _key(row["assetCode"]) in occupied:
+            item["errors"].append("资产编号已被本站其他设备占用")
+        elif row != records[did]:
+            item["changed"] = True
+            changes.append((item["line"], row))
+    return report, changes
+
+
+def _import(db, sid, records, body, role):
+    preview = body.get("preview")
+    check(type(preview) is bool, 400, "请指定预检或确认操作")
+    fields = {"preview", "csv"} if preview else {"preview", "csv", "previewId"}
+    check(body.keys() == fields, 400, "请按样表预检后再确认")
+    text = body["csv"]
+    check(isinstance(text, str) and text.strip(), 400, "请选择非空 CSV 文件")
+    try:
+        raw = text.encode("utf-8")
+    except UnicodeError:
+        raise Problem(400, "请使用 UTF-8 编码的 CSV 文件") from None
+    check(len(raw) <= 24 * 1024, 400, "CSV 文件不能超过 24 KiB")
+    check("\ufffd" not in text, 400, "请检查 CSV 文件的 UTF-8 编码")
+    digest = hashlib.sha256(sid.encode() + b"\0" + raw).hexdigest()
+    if not preview:
+        check(isinstance(body["previewId"], str) and body["previewId"], 400, "请先通过预检")
+        check(body["previewId"] == digest, 409, "文件或站点发生变化，请重新预检")
+    rows, changes = _inspect(records, text)
+    invalid = sum(bool(row["errors"]) for row in rows)
+    valid = len(rows) - invalid
+    if preview:
+        return dict(stationId=sid, total=len(rows), valid=valid, invalid=invalid,
+                    changed=len(changes), unchanged=valid - len(changes), rows=rows,
+                    previewId=digest if changes and not invalid else None)
+    check(not invalid and changes, 409, "文件已导入或本站台账已变化，请重新预检")
+    return _save(db, sid, changes, role, preview=digest, total=len(rows))
+
+
+def handle(db, method, sid, tail, query, role, body):
+    check(not query, 400, "登记资料接口不支持查询参数")
+    if method == "GET" and tail[:1] == ["imports"] and len(tail) <= 2:
+        return _batches(db, sid, tail[1] if len(tail) == 2 else None)
+    records = _records(db, sid)
+    if method == "GET":
+        if not tail:
+            return list(records.values())
+        if tail == ["export"]:
+            return _export(sid, records)
+        if len(tail) == 1 or (len(tail) == 2 and tail[1] == "history"):
+            check(tail[0] in records, 404, "本站没有该设备")
+            return records[tail[0]] if len(tail) == 1 else _history(db, sid, tail[0])
+    if method == "PUT" and len(tail) == 1:
+        check(role == "operator", 403, "仅运行员可修订设备台账")
+        check(tail[0] in records, 404, "本站没有该设备")
+        old = records[tail[0]]
+        row = _validated(old, body)
+        check(row != old, 400, "登记资料未修改")
+        return _save(db, sid, [(None, row)], role)
+    if method == "POST" and tail == ["import"]:
+        check(role == "operator", 403, "仅运行员可预检或导入设备台账")
+        return _import(db, sid, records, body, role)
+    raise Problem(404, "登记资料路径不存在")

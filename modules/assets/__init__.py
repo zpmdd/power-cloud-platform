@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 
 from domain import Problem, SCOPES, STATIONS, check, devices, now, verify_version
 
-from . import catalog
+from . import catalog, register
 
 
 # 虚构区域按父节点在前排列。所有点都相对同一张站内示意图。
@@ -54,6 +54,7 @@ def initialize(db):
             FOREIGN KEY(station, device) REFERENCES assets_positions(station, device))
     """)
     catalog.initialize(db)
+    register.initialize(db)
     for station in STATIONS:
         sid = station["id"]
         for dev in devices(sid):
@@ -64,6 +65,7 @@ def initialize(db):
                 VALUES(?,?,?,?,?) ON CONFLICT(station, device) DO NOTHING
             """, (sid, did, f"{sid}-{area}" if area else sid, x, y))
             catalog.seed_binding(db, dev)
+            register.seed(db, dev)
             for i, (name, code) in enumerate(_CATALOG.get(dev["type"], ("", ()))[1], 1):
                 cid = f"{did}-C{i}"
                 db.execute("""
@@ -236,6 +238,8 @@ def _detail(dev):
 
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    if tail[:1] == ["register"]:
+        return register.handle(db, method, sid, tail[1:], query, role, body)
     if method == "GET" and tail == ["model-classes"]:
         check(not query, 400, "此路径不支持筛选")
         return list(catalog.model_classes(sid).values())
