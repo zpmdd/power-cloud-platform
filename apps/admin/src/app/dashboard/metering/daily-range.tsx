@@ -1,0 +1,213 @@
+import { type ReactNode, useState } from "react";
+
+import { Download, Search } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useOperation, useResource } from "@/hooks/use-resource";
+import { download, stationPath } from "@/lib/api";
+
+import { useStation } from "../_components/scope";
+import { Empty, Failure, Pending } from "../_components/state";
+import { Choice } from "./controls";
+import { DailyTable } from "./daily-range-table";
+import type { Reading, Target, Unit } from "./metering";
+
+export const limitOptions = { all: "全部限电状态", true: "限电", false: "未限电", null: "未填状态" };
+type Limit = keyof typeof limitOptions;
+type Filters = { startDate: string; endDate: string; limit: Limit };
+type DailyResult = { stationId: string; startDate: string; endDate: string; days: Reading[] };
+
+function calendarDay(value: string) {
+  if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return null;
+  const day = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(day.getTime()) && day.toISOString().startsWith(value) ? day.getTime() : null;
+}
+
+function rangeError({ startDate, endDate }: Filters): string | null {
+  if (!startDate || !endDate) return "请同时填写起始和结束日报日期。";
+  const start = calendarDay(startDate);
+  const end = calendarDay(endDate);
+  if (start === null || end === null) return "请填写有效日期，年份限 1000 至 9999。";
+  if (start > end) return "起始日期不能晚于结束日期。";
+  if ((end - start) / 86400000 + 1 > 366) return "本机单次查询最多 366 个自然日，含起止两天。";
+  return null;
+}
+
+function queryFor({ startDate, endDate, limit }: Filters) {
+  const params = new URLSearchParams({ startDate, endDate });
+  if (limit !== "all") params.set("curtailed", limit);
+  return params.toString();
+}
+
+function matches(result: DailyResult | null, stationId: string, { startDate, endDate, limit }: Filters) {
+  return (
+    result?.stationId === stationId &&
+    result.startDate === startDate &&
+    result.endDate === endDate &&
+    Array.isArray(result.days) &&
+    result.days.every(
+      (day, index, days) =>
+        calendarDay(day.date) !== null &&
+        day.date >= startDate &&
+        day.date <= endDate &&
+        (index === 0 || day.date > days[index - 1].date) &&
+        (limit === "all" || String(day.limited) === limit),
+    )
+  );
+}
+
+function RangeExport({ filters, query, unit, empty }: { filters: Filters; query: string; unit: Unit; empty: boolean }) {
+  const { station, role } = useStation();
+  const { busy, failure, execute } = useOperation();
+  function save() {
+    const scale = unit === "万 kWh" ? "wan" : "kwh";
+    const path = stationPath(station.id, `metering/daily/export?${query}&unit=${scale}`);
+    const filename = `电力云平台-${station.id}-生产日报-${filters.startDate}至${filters.endDate}-${limitOptions[filters.limit]}-${unit}.csv`;
+    void execute(
+      (signal) => download(role, path, signal, filename),
+      () => toast.success(`已请求下载 ${filename}`),
+    );
+  }
+  const label = empty ? "导出空表 CSV" : "导出区间 CSV";
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" variant="outline" onClick={save} disabled={busy}>
+        <Download />
+        {busy ? "正在导出…" : label}
+      </Button>
+      <Failure failure={failure} />
+    </div>
+  );
+}
+
+type Props = {
+  heading: ReactNode;
+  month: string;
+  calendarDays: number;
+  unit: Unit;
+  open: (target: Target) => void;
+};
+
+export function DailyRange({ heading, month, calendarDays, unit, open }: Props) {
+  const { station, role } = useStation();
+  const initial: Filters = { startDate: `${month}-01`, endDate: `${month}-${calendarDays}`, limit: "all" };
+  const [filters, setFilters] = useState(initial);
+  const [submitted, setSubmitted] = useState(true);
+  const error = rangeError(filters);
+  const query = submitted && !error ? queryFor(filters) : "";
+  const result = useResource<DailyResult | null>(
+    role,
+    query ? stationPath(station.id, `metering/daily?${query}`) : null,
+  );
+  const mismatch = result.data !== undefined && !matches(result.data, station.id, filters);
+  const days = mismatch ? undefined : result.data?.days;
+  function change(patch: Partial<Filters>) {
+    setFilters({ ...filters, ...patch });
+    setSubmitted(false);
+  }
+  function search() {
+    if (error) return;
+    setSubmitted(true);
+    result.reload();
+  }
+  return (
+    <section className="panel overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 @xl:px-5">
+        {heading}
+        <span className="text-muted-foreground text-xs">
+          按北京时间的日报日期查询，可跨月、跨年，含首尾最多 366 天。
+        </span>
+      </div>
+      <form
+        className="flex flex-wrap items-end gap-3 border-t px-4 py-3 @xl:px-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          search();
+        }}
+      >
+        {(["startDate", "endDate"] as const).map((key) => (
+          <div key={key} className="min-w-0 space-y-1.5">
+            <Label htmlFor={`daily-${key}`}>{key === "startDate" ? "起始日期" : "结束日期"}</Label>
+            <Input
+              id={`daily-${key}`}
+              type="date"
+              min="1000-01-01"
+              max="9999-12-31"
+              required
+              value={filters[key]}
+              onChange={(event) => change({ [key]: event.target.value })}
+              aria-invalid={Boolean(error)}
+              aria-describedby={error ? "daily-range-error" : undefined}
+            />
+          </div>
+        ))}
+        <div className="space-y-1.5">
+          <span className="block text-sm font-medium">限电状态</span>
+          <Choice
+            label="筛选区间限电状态"
+            options={limitOptions}
+            value={filters.limit}
+            change={(value) => change({ limit: value as Limit })}
+          />
+        </div>
+        <Button type="submit" disabled={Boolean(error)}>
+          <Search />
+          查询
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => {
+            setFilters(initial);
+            setSubmitted(true);
+            result.reload();
+          }}
+        >
+          重置为当月
+        </Button>
+      </form>
+      {error && (
+        <p id="daily-range-error" role="alert" className="text-destructive px-4 pb-3 text-sm @xl:px-5">
+          {error}
+        </p>
+      )}
+      {!error && !submitted && <Empty>条件已修改，请点击查询查看区间日报。</Empty>}
+      {query && !days && (
+        <Pending
+          error={
+            mismatch
+              ? "返回的站点、日期或限电状态与查询不符，请重新加载。"
+              : result.error && `${result.error} 可重试或切回当月查看。`
+          }
+          reload={result.reload}
+        />
+      )}
+      {days && (
+        <>
+          <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-xs @xl:px-5">
+            <div className="space-y-1">
+              <p className="text-foreground font-medium tabular-nums">
+                {filters.startDate} 至 {filters.endDate} · {limitOptions[filters.limit]} · {days.length} 条 · {unit}
+              </p>
+              <p>缺报显示为“—”，实报零值保留。两种日报都未报的日期不列出，限电状态按填报值筛选。</p>
+              {role === "operator" && days.length > 0 && (
+                <p>补录和修订以行内日期为准，保存后返回 {month} 的日报列表。</p>
+              )}
+            </div>
+            <RangeExport key={query + unit} filters={filters} query={query} unit={unit} empty={!days.length} />
+          </div>
+          {days.length ? (
+            <DailyTable rows={days} unit={unit} open={open} refresh={result.reload} />
+          ) : (
+            <Empty>
+              {filters.limit === "all" ? "该站在此区间暂无日报" : "没有符合当前限电状态的日报"}，导出仅含表头。
+            </Empty>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
