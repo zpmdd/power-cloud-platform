@@ -303,7 +303,7 @@ body.needs-station { height: 100dvh; overflow: hidden; background: radial-gradie
 #operations td { color: #edf9ff; font: 600 1.25em/1.1 var(--num); overflow-wrap: anywhere }
 #operations td:nth-child(2), #operations thead th:nth-child(2) { color: var(--mint); background-color: #4dd9bb0b }
 #operations td:nth-child(2) { font-size: 1.34em }
-#ops-production { margin-top: .55em }
+#ops-production { margin-top: .85em; border-top: var(--hair); padding-top: .65em }
 .ops-note { line-height: 1.55; margin-top: .55em }
 .defect-numbers { display: grid; grid-template-columns: repeat(3,1fr); padding: .25em 0 }
 .defect-numbers>div:not(:first-child) { padding-left: 1em; border-left: var(--hair) }
@@ -324,4 +324,10 @@ body.needs-station { height: 100dvh; overflow: hidden; background: radial-gradie
 @media (max-width: 450px) {
   #operations { --inset: 8px; --pad: 12px; --small: 11px; width: calc(100% - 16px) }
   #operations td, #operations th { padding-inline: .34em }
+  #operations h3 { flex-wrap: wrap }
+  #retry-operations { flex: none }
+}
+@media (max-height: 410px) {
+  .ops-head, .ops-foot { padding-block: .3em }
+  #operations { max-height: calc(100dvh - var(--head) - var(--gutter)) }
 }

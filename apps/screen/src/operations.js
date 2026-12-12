@@ -70,6 +70,39 @@ function totals(total, archived) {
   return { total, archived, rate: percentage(archived, total) };
 }
 
+function executionCounts(row, site) {
+  check(row && (row.stationId == null || row.stationId === site) && row.byStatus);
+  const { total, executedCount: executed, byStatus } = row;
+  const { assigned, submitted, returned, archived } = byStatus;
+  check([total, executed, assigned, submitted, returned, archived].every(count));
+  check(assigned + submitted + returned + archived === total);
+  // A returned task has been submitted. Multiple submissions still count as one task.
+  check(executed >= submitted + returned + archived && executed <= total);
+  return { ...totals(total, archived), executed, executionRate: percentage(executed, total) };
+}
+
+export function executionSummary(report, site, month) {
+  const year = month.slice(0, 4);
+  check(report.stationId === site && report.year === year && report.startMonth === 1 &&
+    report.endMonth === 12 && report.taskType === 'all' && Array.isArray(report.groups) && report.groups.length === 2);
+  function summary(type, dateField) {
+    const group = report.groups.find(item => item.taskType === type);
+    check(group?.dateField === dateField && (group.stationId == null || group.stationId === site));
+    check(Array.isArray(group.byMonth) && group.byMonth.length === 12);
+    const months = new Map();
+    for (const row of group.byMonth) {
+      check(isMonth(row.month) && row.month.startsWith(year + '-') && !months.has(row.month));
+      months.set(row.month, executionCounts(row, site));
+    }
+    const fullYear = executionCounts(group.summary, site);
+    for (const key of ['total', 'executed', 'archived']) {
+      check(fullYear[key] === [...months.values()].reduce((sum, row) => sum + row[key], 0));
+    }
+    return { period: months.get(month), year: fullYear };
+  }
+  return { inspections: summary('inspection', 'assignedAt'), production: summary('production', 'startDate') };
+}
+
 export function inspectionSummary(report, site, month) {
   check(report.stationId === site && Array.isArray(report.byMonth));
   const year = month.slice(0, 4);
@@ -119,20 +152,32 @@ export async function readOperations(site, month, signal) {
   check(isMonth(month));
   const base = '/' + encodeURIComponent(site);
   const year = month.slice(0, 4);
-  /** @type {Array<[string, string, (data: object, site: string, month: string) => object]>} */
-  const entries = [
-    ['annual', '/reports/annual?year=' + year, annualSummary],
-    ['inspections', '/inspections/report?year=' + year, inspectionSummary],
-    ['production', '/production/tasks?year=' + year, productionSummary],
-    ['defects', '/defects/stats?month=' + month, defectSummary]
-  ];
+  const load = async (path, summarize) => summarize(await read(base + path, signal), site, month);
+  const annual = load('/reports/annual?year=' + year, annualSummary);
+  const execution = load('/inspections/execution?year=' + year + '&startMonth=1&endMonth=12&taskType=all',
+    executionSummary).catch(error => {
+      signal.throwIfAborted();
+      // Only an absent endpoint permits the older, archive-only views.
+      if (error.status === 404 || error.status === 405) return null;
+      throw error;
+    });
+  async function tasks(key, path, summarize) {
+    const result = await execution;
+    if (result) return result[key];
+    signal.throwIfAborted();
+    return { ...await load(path + year, summarize), legacy: true };
+  }
+  const requests = {
+    annual,
+    inspections: tasks('inspections', '/inspections/report?year=', inspectionSummary),
+    production: tasks('production', '/production/tasks?year=', productionSummary),
+    defects: load('/defects/stats?month=' + month, defectSummary)
+  };
   // A failed section is unavailable, never a zero count and never another site's data.
-  const results = await Promise.allSettled(entries.map(async ([, path, summarize]) =>
-    summarize(await read(base + path, signal), site, month)
-  ));
+  const results = await Promise.allSettled(Object.values(requests));
   signal.throwIfAborted();
   const errors = {};
-  const data = Object.fromEntries(entries.map(([key], index) => {
+  const data = Object.fromEntries(Object.keys(requests).map((key, index) => {
     const result = results[index];
     if (result.status === 'fulfilled') return [key, result.value];
     const status = result.reason?.status;

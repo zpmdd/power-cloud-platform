@@ -155,24 +155,29 @@ test('拒绝跨站、跨年和不完整的对应数据', () => {
   assert.throws(() => defectSummary(defects, 'S2'));
 });
 
-test('四组独立只读请求，缺陷只传月，某项不可用时保留其余指标', async t => {
+test('旧服务缺少统一执行接口时只保留可用归档指标，缺陷只传月', async t => {
   const paths = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(options.headers['X-Demo-Role'], 'manager');
     assert.equal(options.method ?? 'GET', 'GET');
     paths.push(url);
     if (url.includes('reports/')) return Response.json(annual);
+    if (url.includes('inspections/execution')) return new Response('', { status: 404 });
     if (url.includes('inspections/')) return Response.json(inspections);
     if (url.includes('defects/')) return Response.json(defects);
     return new Response('', { status: 503 });
   });
   const data = await readOperations(site, month, new AbortController().signal);
   assert.deepEqual(paths, [
-    '/api/stations/S1/reports/annual?year=2026', '/api/stations/S1/inspections/report?year=2026',
-    '/api/stations/S1/production/tasks?year=2026', '/api/stations/S1/defects/stats?month=2026-11'
+    '/api/stations/S1/reports/annual?year=2026',
+    '/api/stations/S1/inspections/execution?year=2026&startMonth=1&endMonth=12&taskType=all',
+    '/api/stations/S1/defects/stats?month=2026-11', '/api/stations/S1/inspections/report?year=2026',
+    '/api/stations/S1/production/tasks?year=2026'
   ]);
   assert.equal(data.annual.year.actual, 210);
   assert.equal(data.inspections.year.total, 3);
+  assert.equal(data.inspections.legacy, true);
+  assert.equal(data.inspections.year.executed, undefined);
   assert.equal(data.production, null);
   assert.equal(data.defects.open, 6);
 });

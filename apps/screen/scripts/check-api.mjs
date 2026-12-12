@@ -90,6 +90,18 @@ for (const { id } of sites) {
     assert.equal(inspections.period.archived, monthlyChecks.summary.byStatus.archived);
     assert.equal(production.period.total, monthlyPlans.length);
     assert.equal(production.period.archived, monthlyPlans.filter(t => t.status === 'archived').length);
+    if (!inspections.legacy) {
+      assert.equal(inspections.period.executed, monthlyChecks.summary.executedCount);
+      const number = Number(month.slice(5));
+      const execution = await get('/inspections/execution?year=' + month.slice(0, 4) +
+        '&startMonth=' + number + '&endMonth=' + number);
+      for (const group of execution.groups) {
+        const item = group.taskType === 'production' ? production : inspections;
+        assert.equal(item.period.executed, group.summary.executedCount);
+        assert.equal(item.period.executionRate, group.summary.executionRate);
+        assert.equal(item.period.rate, group.summary.archiveRate);
+      }
+    }
     assert.equal(defects.total, (await get('/defects?month=' + month)).length);
     console.log(id, month, '日报', days, '实绩/计划', report.actual ?? '—', report.plan ?? '—', 'kWh',
       '截至当月/全年', annual.period.actual, annual.year.actual, '巡检', inspections.period.total,

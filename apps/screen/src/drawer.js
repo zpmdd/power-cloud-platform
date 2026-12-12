@@ -27,10 +27,16 @@ function annual(data, month, year) {
 }
 
 function tasks(label, data, month, year) {
-  return comparison(label, month + ' 月', year, data, [
-    ['已归档 / 总数', item => `${amount(item.archived)} / ${amount(item.total)}`],
+  const table = comparison(label, month + ' 月', year, data, [
+    ['任务总数', item => amount(item.total)],
+    ...(!data.legacy ? [
+      ['已执行', item => amount(item.executed)],
+      ['执行率', item => rate(item.executionRate)]
+    ] : []),
+    ['已归档', item => amount(item.archived)],
     ['归档率', item => rate(item.rate)]
   ]);
+  return data.legacy ? table + '<p class="ops-note">旧服务未提供统一执行统计，仅展示总数和归档情况。</p>' : table;
 }
 
 function defects(data) {
@@ -54,6 +60,11 @@ export function mountDrawer(refresh) {
   const closeButton = byId('close-operations');
   const retry = /** @type {HTMLButtonElement} */ (byId('retry-operations'));
   const status = byId('ops-state');
+  const taskSection = byId('ops-inspections').closest('section');
+  taskSection.querySelector('h3').firstChild.textContent = '任务执行与归档 ';
+  taskSection.querySelector('h3 span').textContent = '曾提交即计执行';
+  taskSection.querySelector('.ops-note').textContent =
+    '巡检按派单日，生产按计划开始日。退回重提只算一次执行。两项比率分别按已执行、已归档数除以任务总数，无任务时显示「—」。';
   let site;
   let month;
   let reading;
@@ -128,7 +139,9 @@ export function mountDrawer(refresh) {
       }
       block.classList.toggle('ops-error', mismatch || !data?.[id]);
     }
-    return finish(message || (failed ? '部分指标未更新，请重试' : ''));
+    const legacy = data?.inspections?.legacy || data?.production?.legacy;
+    if (failed) return finish(message || '部分指标未更新，请重试');
+    return finish(message || (legacy ? '旧服务未提供执行统计' : ''));
   }
 
   function open() {
