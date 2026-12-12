@@ -19,6 +19,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Choice, Keyword } from "./asset-filters";
 import { type Asset, type Model, type ModelClass, type OpenDevice, type Part, positionLabel } from "./assets";
+import { ModelDeviceList, type ModelListing, matchModelDevices } from "./model-device-list";
 
 export function RunState({ status }: { status: Asset["status"] }) {
   const warning = status === "warning";
@@ -167,29 +168,39 @@ const modelsPerPage = 4;
 
 export function Models({
   path,
+  devices,
   open,
   showDevices,
 }: {
   path: string;
+  devices: { data?: Asset[]; error?: string; reload: () => void };
   open: (row: Model) => void;
   showDevices: (code: string) => void;
 }) {
-  const { role } = useStation();
-  const models = useResource<Model[]>(role, path);
+  const { role, station } = useStation();
+  const models = useResource<ModelListing[]>(role, path);
   const [page, setPage] = useState(1);
-  if (!models.data) return <Pending {...models} />;
-  if (!models.data.length) return <Empty>该区域没有符合筛选条件的型号</Empty>;
-  const total = models.data.length;
+  function reload() {
+    models.reload();
+    devices.reload();
+  }
+  if (models.data === undefined || devices.data === undefined)
+    return <Pending error={models.error ?? devices.error} reload={reload} />;
+  const matched = matchModelDevices(models.data, devices.data, station.id);
+  if (!matched) return <Pending error="型号与当前筛选的设备清单不一致，请重新读取。" reload={reload} />;
+  if (!matched.length) return <Empty>该区域没有符合筛选条件的型号</Empty>;
+  const total = matched.length;
   const pages = Math.ceil(total / modelsPerPage);
   const current = Math.min(page, pages);
   const start = (current - 1) * modelsPerPage;
-  const rows = models.data.slice(start, start + modelsPerPage);
+  const rows = matched.slice(start, start + modelsPerPage);
   return (
     <div className="overflow-x-auto">
       <table aria-label="设备型号" className="data-table @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2">
         <thead>
           <tr>
             <th>设备型号</th>
+            <th>匹配设备名称 / 编号</th>
             <th className="hidden @lg:table-cell">设备类型</th>
             <th className="hidden @md:table-cell">厂家</th>
             <th className="text-right">设备数</th>
@@ -197,7 +208,7 @@ export function Models({
           </tr>
         </thead>
         <tbody>
-          {rows.map((model) => (
+          {rows.map(({ model, members }) => (
             <tr key={model.model}>
               <td>
                 <button
@@ -210,6 +221,9 @@ export function Models({
                   {model.model}
                 </button>
                 <div className="text-muted-foreground text-xs @lg:hidden">{model.type}</div>
+              </td>
+              <td className="min-w-32 whitespace-normal">
+                <ModelDeviceList members={members} />
               </td>
               <td className="hidden @lg:table-cell">{model.type}</td>
               <td className="hidden @md:table-cell">{model.manufacturer}</td>

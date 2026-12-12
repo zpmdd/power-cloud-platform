@@ -62,7 +62,7 @@ export default function AssetsPage() {
   const areas = useResource<Area>(role, `${base}/areas`);
   const types = useResource<AssetType[]>(role, `${base}/types`);
   const query = assetQuery(areaId, view === "parts" ? emptyFilters : filters);
-  const list = useResource<Asset[]>(role, view === "models" || view === "stats" ? null : base + query);
+  const list = useResource<Asset[]>(role, view === "stats" ? null : base + query);
   // Keep the saved area outline stable when a device filter hides some or all of its points.
   const areaQuery = assetQuery(areaId, emptyFilters);
   const unfiltered = useResource<Asset[]>(role, view === "positions" && query !== areaQuery ? base + areaQuery : null);
@@ -208,6 +208,7 @@ export default function AssetsPage() {
               <Models
                 key={`${modelRevision}:${query}`}
                 path={`${base}/models${query}`}
+                devices={list}
                 open={(row) => setDialog({ kind: "model", id: row.model, row })}
                 showDevices={(model) => {
                   filter({ ...filters, model });
