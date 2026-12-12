@@ -1,5 +1,6 @@
 """电力云平台 · 非巡检生产任务。方案和执行项均为虚构样例。"""
 import json
+import math
 import re
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -58,16 +59,22 @@ def seed_plans(db, stations):
     templates.initialize(db)
 
 
+def _finite_number(value):
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
 def _decode_task(row):
     data = dict(row)
-    for key in ("items", "itemResults"):
-        data[key] = json.loads(data[key])
-    try:
-        history = json.loads(data["history"])
-    except (TypeError, ValueError):
-        # 无法解析的流转记录仅在响应中标作缺失，不改写存量数据。
-        history = None
-    data["history"] = history
+    for key in ("items", "itemResults", "history"):
+        try:
+            data[key] = json.loads(data[key], parse_float=_finite_number, parse_constant=_finite_number)
+        except (TypeError, ValueError, RecursionError):
+            # 只将出错的字段标为缺失，不补写原记录，也不让单张坏单打断本站清单。
+            data[key] = None
+    if not isinstance(data["result"], str):
+        data["result"] = None
+    history = data["history"]
     # 只还原首次下达的快照，旧工单不从当前档案或方案补写。
     if (isinstance(history, list) and history and isinstance(history[0], dict)
             and history[0].get("action") == "assign"):
@@ -76,6 +83,12 @@ def _decode_task(row):
             if key in assigned:
                 data[key] = assigned[key]
     return data
+
+
+def _item_notice(task):
+    if not valid_task_items(task) and valid_task_history(task):
+        task["itemsIncomplete"] = True
+    return task
 
 
 def _task(db, sid, key):
@@ -108,7 +121,7 @@ def _tasks(db, sid, query):
         params.extend([value, value] if key == "q" else [value])
     sql = f"SELECT * FROM production_tasks WHERE {' AND '.join(where)} ORDER BY rowid DESC"
     tasks = (_decode_task(row) for row in db.execute(sql, params))
-    selected = [task for task in tasks if project is None or task.get("project") == project]
+    selected = [_item_notice(task) for task in tasks if project is None or task.get("project") == project]
     return photos.inspect_list(db, sid, selected)
 
 
@@ -137,7 +150,7 @@ def _snapshot(plan, body, project):
     if "planVersion" in body:
         check(type(body["planVersion"]) is int, 400, "方案版本须为整数")
         check(body["planVersion"] == version, 409, "方案已变更，请刷新后核对最新方案")
-    check(plan["items"], 400, "生产方案缺少执行项")
+    check(templates.valid_items(plan["items"]), 400, "生产方案缺少执行项或执行项定义无效")
     start, end = _dates(body)
     check(start.month in plan["months"], 400, "计划开始日期不在方案执行月份内")
     return dict(planId=plan["id"], planName=plan["name"], description=plan["description"],
@@ -175,6 +188,7 @@ def _issue(db, role, task, *, approval_id=None):
         event["approvalRequestId"] = approval_id
     event["project"] = task["project"]
     task["history"].append(event)
+    check(valid_task_items(task), 409, "下达时的生产执行项不完整，请核实方案")
     # 下达时保存工作内容及执行项，后续查询不依赖模板现值。
     db.execute("""
         INSERT INTO production_tasks(
@@ -274,7 +288,10 @@ def _text(value, required=True):
 def _results(items, body, note):
     if len(items) == 1 and items[0]["type"] == "text" and "itemResults" not in body:
         return {items[0]["id"]: note}
-    values = body.get("itemResults")
+    return _item_values(items, body.get("itemResults"))
+
+
+def _item_values(items, values):
     check(items and isinstance(values, dict) and values.keys() == {item["id"] for item in items},
           400, "请按方案逐项填报")
     results = {}
@@ -292,6 +309,36 @@ def _results(items, body, note):
             raise Problem(400, "执行项类型无效")
         results[key] = value
     return results
+
+
+def valid_task_items(task):
+    """仅核对工单冻结项及填报值，不查当前方案，不替代流转或原件核对。"""
+    if not isinstance(task, dict) or not templates.valid_items(task.get("items")):
+        return False
+    items, history = task["items"], task.get("history")
+    if not isinstance(history, list) or not history:
+        return False
+    current, last = task.get("itemResults"), None
+    try:
+        for event in history:
+            if not isinstance(event, dict):
+                return False
+            if event.get("action") != "submit":
+                if "itemResults" in event:
+                    return False
+                continue
+            # 旧单单文本项只在接收请求时可省略答案，实际提交记录一直保存逐项值。
+            note, values = event.get("note"), event.get("itemResults")
+            if _text(note) != note or _item_values(items, values) != values:
+                return False
+            last = event
+        if last is None:
+            return task.get("result") == "" and current == {}
+        # 顶层另验类型，避免 Python 把布尔值或浮点数当作同值整数。
+        return (task.get("result") == last["note"]
+                and _item_values(items, current) == current == last["itemResults"])
+    except Problem:
+        return False
 
 
 def valid_task_history(task):
@@ -351,6 +398,7 @@ def _current_task(db, sid, task_id, body):
     check(type(body.get("version")) is int, 400, "任务版本须为整数")
     check(body["version"] == task["version"], 409, "记录已变更，请刷新")
     check(valid_task_history(task), 409, "工单流转资料不完整或与当前版本不符，仅可查看，请核实")
+    check(valid_task_items(task), 409, "生产工单执行项或历次填报结果不完整或不一致，仅可查看，请核实")
     photos.require_available(db, task)
     return task
 
@@ -483,7 +531,7 @@ def handle(db, method, sid, tail, query, role, body):
                 return _tasks(db, sid, query)
             if len(tail) == 2:
                 check(not query)
-                return photos.inspect(db, _task(db, sid, tail[1]))
+                return photos.inspect(db, _item_notice(_task(db, sid, tail[1])))
     if method in ("POST", "PUT"):
         check(not query and isinstance(body, dict))
         with _atomic(db):

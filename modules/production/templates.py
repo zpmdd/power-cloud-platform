@@ -3,7 +3,7 @@ import json
 import re
 from uuid import uuid4
 
-from domain import check, check_snapshot, now, report_snapshot
+from domain import Problem, check, check_snapshot, now, report_snapshot
 
 
 _FIELDS = {"name", "title", "category", "cycle", "months", "items"}
@@ -162,6 +162,14 @@ def _items(items):
         check(item.keys() == field.keys(), 400, label + "字段与填报类型不匹配")
         result.append(field)
     return result
+
+
+def valid_items(items):
+    """冻结项须已符合保存时的全部约束，不能靠重新整理名称或选项让异常记录通过。"""
+    try:
+        return _items(items) == items
+    except Problem:
+        return False
 
 
 def _check_fields(body, editing):
