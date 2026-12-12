@@ -85,6 +85,105 @@ class InspectionIntegrityTest(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
         self.unchanged()
 
+    def legacy_assignment(self):
+        # 只去掉旧版未保存的摘要，仍用原有项目、版本和流转走实际提交接口。
+        task = self.assign(planVersion=1)
+        task.pop("inspectionSnapshot", None)
+        self.store(task)
+        return task
+
+    def test_new_assignment_snapshot_blocks_partial_submission(self):
+        for demo in (True, False):
+            with self.subTest(demo=demo), self.station(demo):
+                self.storage = self.demo if demo else self.business
+                pending = self.assign(planVersion=1)
+                self.assertRegex(pending.get("inspectionSnapshot", ""), r"^[a-f0-9]{64}$")
+                self.assertEqual((pending["version"], pending["answers"]), (1, []))
+                items = pending["inspectionItems"]
+                self.assertGreater(len(items), 1)
+                self.verify(self.snapshot(), pending)
+                for changed in (items[:-1], items[::-1]):
+                    damaged = dict(pending, inspectionItems=changed)
+                    self.store(damaged)
+                    before = self.snapshot()
+                    # 按剩下的项目逐项填写，不能靠答案条数或类型不符来拒绝。
+                    body = submission(damaged, 3)
+                    self.send(actions(pending), body, 403, role=self.reader)
+                    error = self.send(actions(pending), body, 409)["error"]
+                    self.assertIn("巡检项目", error)
+                    self.verify(before, dict(pending, inspectionItems=[], itemsIncomplete=True))
+                    self.assertEqual(before[1], [])
+
+    def test_partial_legacy_items_reject_single_and_mixed_review(self):
+        for demo in (True, False):
+            with self.subTest(demo=demo), self.station(demo):
+                self.storage = self.demo if demo else self.business
+                good = self.submit(self.assign(planVersion=1), 2)
+                old = self.submit(self.legacy_assignment(), 3)
+                self.assertNotIn("inspectionSnapshot", old)
+                self.assertEqual((old["version"], len(old["answers"])), (2, 3))
+                self.assertEqual(old["history"][-1]["answers"], old["answers"])
+                # 仅删除末项，顶层和历史仍保留三条答案及原图。
+                self.store(dict(old, inspectionItems=old["inspectionItems"][:-1]))
+                blocked = dict(old, inspectionItems=[], itemsIncomplete=True)
+                before = self.snapshot()
+                self.verify(before, good, blocked)
+                stale = dict(action="archive", version=1)
+                self.assertIn("已变更", self.send(actions(old), stale, 409, role="reviewer")["error"])
+                for action, rows, line in (("archive", [good, old], 2), ("return", [old, good], 1)):
+                    body = review(action, rows)
+                    single = dict(action=action, version=old["version"], note=body["note"])
+                    error = self.send(actions(old), single, 409, role="reviewer")["error"]
+                    self.assertIn("巡检项目", error)
+                    self.verify(before, good, blocked)
+                    error = self.send("tasks/review", body, 409, role="reviewer")["error"]
+                    self.assertIn(f"第 {line} 行", error)
+                    self.assertIn(old["id"], error)
+                    self.assertIn("巡检项目", error)
+                    self.verify(before, good, blocked)
+                    self.verify_photo(good, 2)
+                    self.verify_photo(old, 3)
+
+    def test_legacy_resubmission_checks_each_submission_and_latest_answers(self):
+        for demo in (True, False):
+            with self.subTest(demo=demo), self.station(demo):
+                self.storage = self.demo if demo else self.business
+                first = self.submit(self.legacy_assignment(), 2)
+                # 旧单答案按项目编号核对，顶层展示顺序可以不同。
+                self.store(dict(first, answers=first["answers"][::-1]))
+                returned = self.send(actions(first), dict(action="return", version=2, note="虚构补录"),
+                                     role="reviewer")
+                self.changed("task", ("退回巡检结果", first["id"], 3, "reviewer"))
+                self.assertEqual((returned["status"], returned["version"]), ("returned", 3))
+                again = self.submit(returned, 4)
+                self.assertNotIn("inspectionSnapshot", again)
+                self.assertEqual((again["status"], again["version"]), ("submitted", 4))
+                self.assertEqual(again["history"][:2], first["history"])
+                self.assertEqual(again["history"][:-1], returned["history"])
+                self.assertNotEqual(again["answers"], first["answers"])
+                self.assertEqual(again["answers"], again["history"][-1]["answers"])
+                self.assertEqual(again["photos"], again["history"][-1]["photos"])
+                ids = [item["id"] for item in again["inspectionItems"]]
+                for event in (first, again):
+                    self.assertEqual([a["itemId"] for a in event["answers"]], ids)
+                self.verify(self.snapshot(), again)
+
+                # 总数不变，分别只改首次提交的编号、顶层编号或顶层值。
+                def wrong_id(answers):
+                    return [dict(answers[0], itemId="other-item"), *answers[1:]]
+
+                history = list(again["history"])
+                history[1] = dict(history[1], answers=wrong_id(first["answers"]))
+                for damaged in (dict(again, history=history), dict(again, answers=wrong_id(again["answers"])),
+                                dict(again, answers=first["answers"])):
+                    self.store(damaged)
+                    before = self.snapshot()
+                    error = self.send("tasks/review", review("archive", [again]), 409, role="reviewer")["error"]
+                    self.assertIn("巡检项目", error)
+                    self.verify(before, dict(damaged, inspectionItems=[], itemsIncomplete=True))
+                    self.verify_photo(first, 2)
+                    self.verify_photo(again, 4)
+
     def test_mixed_review_rejects_in_either_order(self):
         for demo in (True, False):
             with self.subTest(demo=demo), self.station(demo):
@@ -171,6 +270,7 @@ class InspectionIntegrityTest(unittest.TestCase):
                 with self.station(demo):
                     text = self.assign()
                     old = self.assign(planVersion=1, plannedDate="2028-02-29")
+                    old.pop("inspectionSnapshot", None)
                     for key in ("workPlan", "cycle"):
                         del old[key]
                     self.store(old)
@@ -192,6 +292,7 @@ class InspectionIntegrityTest(unittest.TestCase):
                         self.assertFalse({"historyIncomplete", "plannedEndDate", "workPlan", "cycle"} & task.keys())
                     self.assertFalse({"plannedDate", "planVersion", "answers", "photos"} & archived[0].keys())
                     self.assertEqual(archived[1]["plannedDate"], old["plannedDate"])
+                    self.assertNotIn("inspectionSnapshot", archived[1])
                     self.assertEqual(archived[1]["answers"], filled["answers"])
                     self.assertEqual(archived[1]["photos"], filled["photos"])
                     self.assertCountEqual(self.send("tasks", role="reviewer"), [*archived, isolated(bad)])
