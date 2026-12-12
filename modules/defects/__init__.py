@@ -2,9 +2,12 @@
 
 import re
 from collections import Counter
+from datetime import datetime
 from uuid import uuid4
 
 from domain import SCOPES, STATIONS, Problem, check, devices, note, now, verify_version
+
+from . import categories
 
 
 CATEGORIES = (
@@ -17,6 +20,7 @@ CATEGORIES = (
 )
 LEVELS = ("general", "major", "critical")
 STATUSES = ("reported", "submitted", "returned", "archived")
+ELAPSED_GROUPS = ("lt1h", "1to24h", "gte24h", "unknown")
 TRANSITIONS = {
     "submit": ("operator", {"reported", "returned"}, "submitted"),
     "return": ("reviewer", {"submitted"}, "returned"),
@@ -25,6 +29,7 @@ TRANSITIONS = {
 
 
 def initialize(db):
+    categories.initialize(db, CATEGORIES)
     db.execute("""
         CREATE TABLE IF NOT EXISTS defects_records (
             stationId TEXT, id TEXT, deviceId TEXT, deviceType TEXT, deviceName TEXT,
@@ -40,11 +45,12 @@ def initialize(db):
             FOREIGN KEY (stationId, defectId) REFERENCES defects_records(stationId, id))""")
     for site in STATIONS:
         sid = site["id"]
+        enabled = {c["id"] for c in categories.current(db, sid) if c["enabled"]}
         for device in devices(sid):
             if device["status"] != "warning":
                 continue
             category = next((c for c in CATEGORIES if c["deviceType"] == device["type"]), None)
-            if category:
+            if category and category["id"] in enabled:
                 sample = dict(deviceId=device["id"], categoryId=category["id"],
                               description=f"虚构样例 · {device['name']} {category['name']}")
                 _report(db, sid, sample, "demo-" + device["id"], "2026-11-16T09:00:00+08:00")
@@ -68,8 +74,8 @@ def _report(db, sid, body, did, at):
     device = _device(sid, body.get("deviceId"))
     category_id = body.get("categoryId")
     check(isinstance(category_id, str) and category_id.strip(), 400, "请选择缺陷类别")
-    category = next((c for c in CATEGORIES if c["id"] == category_id), None)
-    check(category, 404, "缺陷类别不存在")
+    category = categories.get(db, sid, category_id)
+    check(category["enabled"], 409, "该缺陷类别已停用，请重新选择")
     check(category["deviceType"] == device["type"], 400, "该类别不适用于所选设备")
     description = note(body, "description")
     location = note(body, "location", required=False)
@@ -90,11 +96,42 @@ def _report(db, sid, body, did, at):
         _event(db, sid, did, 1, "report", "reported", "operator", at, description)
 
 
+_RECORDS = """
+    SELECT d.*, h.at AS archivedAt FROM defects_records d
+    LEFT JOIN defects_history h ON h.stationId=d.stationId AND h.defectId=d.id
+        AND h.version=d.version AND h.action='archive' AND h.status='archived'
+        AND d.status='archived'"""
+
+
+def _elapsed(start, end):
+    if not start or not end:
+        return None
+    try:
+        begin, finish = datetime.fromisoformat(start), datetime.fromisoformat(end)
+    except (ValueError, TypeError):
+        return None
+    if begin.tzinfo is None or finish.tzinfo is None or finish < begin:
+        return None
+    return int((finish - begin).total_seconds())
+
+
+def _elapsed_group(seconds):
+    if seconds is None:
+        return "unknown"
+    if seconds < 3600:
+        return "lt1h"
+    return "1to24h" if seconds < 86400 else "gte24h"
+
+
+def _item(row):
+    return dict(row, shutdown=bool(row["shutdown"]),
+                elapsedSeconds=_elapsed(row["reportedAt"], row["archivedAt"]))
+
+
 def _record(db, sid, did):
-    row = db.execute("SELECT * FROM defects_records WHERE stationId=? AND id=?",
-                     (sid, did)).fetchone()
+    row = db.execute(_RECORDS + " WHERE d.stationId=? AND d.id=?", (sid, did)).fetchone()
     check(row, 404, "缺陷不存在")
-    return dict(row, shutdown=bool(row["shutdown"]))
+    return _item(row)
 
 
 def _detail(db, sid, did):
@@ -134,29 +171,45 @@ def _filters(query, allowed):
     return filters
 
 
-def _categories(sid, query):
-    filters = _filters(query, {"deviceId", "deviceType", "keyword"})
+def _categories(db, sid, query, manage):
+    allowed = {"deviceId", "deviceType", "keyword"}
+    if manage:
+        allowed.add("enabled")
+    filters = _filters(query, allowed)
+    if "enabled" in filters:
+        check(filters["enabled"] in ("true", "false"), 400, "启用状态无效")
     kinds = {d["type"] for d in devices(sid)}
     if "deviceId" in filters:
         kinds &= {_device(sid, filters["deviceId"])["type"]}
     if "deviceType" in filters:
         kinds &= {filters["deviceType"]}
     keyword = filters.get("keyword", "").casefold()
-    return [dict(c) for c in CATEGORIES if c["deviceType"] in kinds
-            and keyword in c["name"].casefold()]
+    choices = [c for c in categories.current(db, sid) if c["deviceType"] in kinds
+               and keyword in c["name"].casefold()]
+    if manage:
+        return [c for c in choices if "enabled" not in filters
+                or c["enabled"] == (filters["enabled"] == "true")]
+    return [{key: c[key] for key in ("id", "deviceType", "name", "limitHours")}
+            for c in choices if c["enabled"]]
 
 
 def _matching(db, sid, query):
     fields = ("deviceId", "deviceType", "categoryId", "status", "level")
-    filters = _filters(query, set(fields) | {"keyword", "month"})
+    filters = _filters(query, set(fields) | {"keyword", "month", "shutdown", "elapsed"})
     if "status" in filters:
         check(filters["status"] in STATUSES, 400, "缺陷状态无效")
     if "level" in filters:
         check(filters["level"] in LEVELS, 400, "缺陷等级无效")
-    clauses = ["stationId=:stationId"]
+    clauses = ["d.stationId=:stationId"]
+    elapsed = filters.pop("elapsed", None)
+    check(elapsed is None or elapsed in ELAPSED_GROUPS or elapsed == "known", 400, "耗时区间无效")
+    if "shutdown" in filters:
+        check(filters["shutdown"] in ("true", "false"), 400, "停机状态无效")
+        filters["shutdown"] = filters["shutdown"] == "true"
+        clauses.append("d.shutdown=:shutdown")
     for key in fields:
         if key in filters:
-            clauses.append(f"{key}=:{key}")
+            clauses.append(f"d.{key}=:{key}")
     if "month" in filters:
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", filters["month"]))
         clauses.append("substr(reportedAt,1,7)=:month")
@@ -164,29 +217,52 @@ def _matching(db, sid, query):
         clauses.append("(" + " OR ".join(
             f"instr(lower({field}),lower(:keyword))>0"
             for field in ("deviceName", "description", "categoryName", "location")) + ")")
-    sql = "SELECT * FROM defects_records WHERE " + " AND ".join(clauses) + " ORDER BY rowid DESC"
+    sql = _RECORDS + " WHERE " + " AND ".join(clauses) + " ORDER BY d.rowid DESC"
     for row in db.execute(sql, dict(filters, stationId=sid)):
-        yield dict(row, shutdown=bool(row["shutdown"]))
+        item = _item(row)
+        seconds = item["elapsedSeconds"]
+        if elapsed is None or elapsed == _elapsed_group(seconds) or (elapsed == "known" and seconds is not None):
+            yield item
 
 
 def _stats(sid, records):
     by_status = dict.fromkeys(STATUSES, 0)
     by_category = Counter()
     by_type = Counter()
+    by_device = Counter()
+    by_shutdown = {"true": 0, "false": 0}
+    by_elapsed = dict.fromkeys(ELAPSED_GROUPS, 0)
+    seconds = 0
     for item in records:
         by_status[item["status"]] += 1
         by_category[item["categoryId"]] += 1
         by_type[item["deviceType"]] += 1
+        by_device[item["deviceId"]] += 1
+        by_shutdown["true" if item["shutdown"] else "false"] += 1
+        by_elapsed[_elapsed_group(item["elapsedSeconds"])] += 1
+        if item["elapsedSeconds"] is not None:
+            seconds += item["elapsedSeconds"]
     total = sum(by_status.values())
+    known = total - by_elapsed["unknown"]
     return dict(stationId=sid, total=total, open=total - by_status["archived"],
-                byStatus=by_status, byCategory=dict(by_category), byDeviceType=dict(by_type))
+                byStatus=by_status, byCategory=dict(by_category), byDeviceType=dict(by_type),
+                byDevice=dict(by_device), byShutdown=by_shutdown, byElapsed=by_elapsed,
+                averageElapsedSeconds=(seconds + known // 2) // known if known else None)
 
 
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    if tail[:1] == ["categories"]:
+        if method == "GET" and tail[1:] in ([], ["manage"]):
+            return _categories(db, sid, query, len(tail) == 2)
+        if method == "GET" and len(tail) == 3 and tail[2] == "history":
+            check(not query, 400, "分类历史不接受筛选项")
+            return categories.history(db, sid, tail[1])
+        if (method == "POST" and len(tail) == 1) or (method == "PUT" and len(tail) == 2):
+            check(not query, 400, "分类维护不接受查询参数")
+            return categories.save(db, sid, tail[1] if method == "PUT" else None, role, body)
+        raise Problem(404, "分类资源不存在")
     if method == "GET":
-        if tail == ["categories"]:
-            return _categories(sid, query)
         if not tail:
             return list(_matching(db, sid, query))
         if tail == ["stats"]:
