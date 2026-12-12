@@ -1,0 +1,82 @@
+import type { Item, Plan, ProductionTask } from "./production";
+
+export type PlanWorkRow = {
+  key: string;
+  title: string;
+  cycle: string;
+  months: string;
+  planVersion?: number | null;
+  items: Item[];
+  order?: { id: string; version: number; currentMonth?: string };
+};
+
+function allowedMonths(months: number[]) {
+  if (!months.length) return "未记录";
+  return months.length === 12 ? "每月" : `${months.join("、")} 月`;
+}
+
+function monthOf(date?: string) {
+  return date && /^[1-9]\d{3}-(0[1-9]|1[0-2])-\d{2}$/.test(date) ? date.slice(0, 7) : "未记录";
+}
+
+function issuedRow(task: ProductionTask): PlanWorkRow {
+  // 工单上的日期会随调期更新，首次调期前的开始日才对应下达时的计划月。
+  const history = Array.isArray(task.history) ? task.history : [];
+  const change = history.find((event) => event.action === "reschedule");
+  const current = monthOf(task.startDate);
+  let original = "未记录";
+  if (change) original = monthOf(change.before.startDate);
+  else if (task.version === 1 || history[0]?.action === "assign") original = current;
+  return {
+    key: `order:${task.id}`,
+    title: task.title || "任务标题未记录",
+    cycle: task.cycle || "周期未记录",
+    months: original,
+    planVersion: task.planVersion,
+    items: Array.isArray(task.items) ? task.items : [],
+    order: { id: task.id, version: task.version, currentMonth: original === current ? undefined : current },
+  };
+}
+
+export function planWorkRows(plan: Plan, tasks: ProductionTask[]) {
+  const rows: PlanWorkRow[] = [
+    {
+      key: `template:${plan.id}`,
+      title: plan.title,
+      cycle: plan.cycle,
+      months: allowedMonths(plan.months),
+      planVersion: plan.version,
+      items: plan.items,
+    },
+  ];
+  const orders = new Map<string, ProductionTask | null>();
+  let incomplete = false;
+  for (const task of tasks) {
+    if (task.planId !== plan.id || task.stationId !== plan.stationId) continue;
+    if (!task.id || task.id.startsWith("preview-") || !Number.isSafeInteger(task.version) || task.version < 1) {
+      incomplete = true;
+      continue;
+    }
+    if (orders.has(task.id)) {
+      incomplete = true;
+      orders.set(task.id, null);
+    } else {
+      orders.set(task.id, task);
+    }
+  }
+  for (const task of orders.values()) {
+    if (task) rows.push(issuedRow(task));
+  }
+  return { rows, incomplete };
+}
+
+export function searchPlanWork(rows: PlanWorkRow[], query: string) {
+  const keyword = query.trim().toLowerCase();
+  if (!keyword) return rows;
+  return rows.filter(
+    (row) =>
+      row.title.toLowerCase().includes(keyword) ||
+      row.order?.id.toLowerCase().includes(keyword) ||
+      row.items.some((item) => item.label.toLowerCase().includes(keyword)),
+  );
+}
