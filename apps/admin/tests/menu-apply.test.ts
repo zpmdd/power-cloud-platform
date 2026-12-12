@@ -1,4 +1,5 @@
 import {
+  accountGroups,
   menuMarker,
   menuScope,
   menuSelection,
@@ -70,6 +71,34 @@ const organization = "/dashboard/organization";
 const production = "/dashboard/production";
 const key = menuScope("S1", "operator", false) as string;
 const marker = menuMarker(key, layout) as string;
+
+test("账号菜单选择同时过滤默认和本站导航，同页分栏、最近、已固定和搜索结果全程一致", () => {
+  const applied = workspaceGroups({ ...layout, nodes: nodes.map((row) => ({ ...row, enabled: true })) });
+  for (const base of [defaultGroups, applied]) {
+    assert.equal(accountGroups(base), base);
+    assert.equal(accountGroups(base, []), base);
+    const filtered = accountGroups(base, ["daily", "production", "tasks", "plans"]);
+    const available = filtered.flatMap((g) => g.items);
+    assert.ok(filtered.every((g) => g.items.length));
+    assert.ok(base.flatMap((g) => g.items).some((p) => p.url.startsWith(production)));
+    assert.ok(!available.some((p) => p.url.startsWith(production) || p.url === "/dashboard/daily"));
+    const tabs = ["/dashboard/daily", production, "/dashboard/energy"];
+    const state = { ...initialWorkspace, path: production, tabs, pinned: tabs, closed: tabs, recent: tabs };
+    const view = visibleWorkspace(state, available, { [production]: `${production}?menu=requests` });
+    for (const list of [view.tabs, view.pinned, view.closed, view.recent]) assert.deepEqual(list, [tabs[2]]);
+    assert.equal(view.current, undefined);
+    assert.deepEqual(searchGroups("执行前预审", tabs, available), []);
+    assert.deepEqual(searchGroups("日报录入", tabs, available), []);
+    assert.equal(state.tabs.length, 3);
+  }
+  assert.deepEqual(
+    accountGroups(
+      defaultGroups,
+      pages.map((p) => p.id),
+    ).flatMap((g) => g.items.map((p) => p.id)),
+    ["energy", "organization"],
+  );
+});
 
 test("已保存的层级和顺序映射到注册页面，组编号不会替代组件标识", () => {
   assert.deepEqual(

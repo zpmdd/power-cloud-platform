@@ -88,6 +88,19 @@ export function workspaceGroups(layout: MenuLayout): PageGroup[] {
   return groups.filter((group) => group.items.length);
 }
 
+// 先按站点生成分组，再按登录时选择的页面过滤同一路由的所有分栏。只调整入口显示。
+export function accountGroups(groups: PageGroup[], hiddenPages?: string[]): PageGroup[] {
+  if (!hiddenPages?.length) return groups;
+  const hidden = new Set(
+    pages
+      .filter(({ id }) => id !== "energy" && id !== "organization" && hiddenPages.includes(id))
+      .map(({ url }) => url),
+  );
+  return groups
+    .map((group) => ({ ...group, items: group.items.filter(({ url }) => !hidden.has(pathOf(url))) }))
+    .filter((group) => group.items.length);
+}
+
 export function menuScope(station: string, role: Role, local: boolean, actorId?: string) {
   if (!station.trim() || (local && !actorId?.trim())) return;
   return `power-cloud.menu.v1.${JSON.stringify([station, role, local ? actorId : null])}`;

@@ -57,6 +57,47 @@ class AccessTrial(unittest.TestCase):
         return dict(version=version, accountVersion=1, organizationVersion=1,
                     profileId=profile, departmentIds=list(departments))
 
+    def test_menu_change_follows_the_same_account_and_version(self):
+        server = self.start()
+        before = self.login(self.body)
+        self.assertNotIn("hiddenPages", before)
+        choices = self.request(self.root, self.editor)["menuPageIds"]
+        self.assertEqual(len(set(choices)), 21)
+        self.assertTrue({"daily", "production"} <= set(choices))
+        self.assertFalse({"energy", "organization"} & set(choices))
+        settings = dict(version=1, enabled=True, role="operator", stations=["S1"])
+        for bad in (None, "daily", {}, [False], [[]], ["energy"], ["organization"], ["daily", "daily"]):
+            self.put(self.update, dict(settings, hiddenPages=bad), 400)
+        self.request("stations/S2/devices", before["token"])
+        change = dict(settings, hiddenPages=["production", "daily"])
+        updated = self.put(self.update, change)
+        self.assertEqual(updated["version"], 2)
+        self.assertEqual(updated["hiddenPages"], ["daily", "production"])
+        self.put(self.update, change, 409)
+        self.put(self.update, dict(change, version=2), 400)
+        self.request("stations", before["token"], status=401)
+        after = self.login(self.body)
+        self.assertEqual((after["role"], after["stations"], after["actorId"]), ("operator", ["S1"], self.target))
+        self.assertEqual(after["hiddenPages"], updated["hiddenPages"])
+        # 导航显示独立于已授权资源的读取。
+        self.request("stations/S1/production/tasks", after["token"])
+        self.request("stations/S2/devices", after["token"], status=403)
+        self.request("stations/S1/devices", self.control)
+        self.assertNotIn("hiddenPages", self.login(self.other_body))
+        server.shutdown()
+        self.start()
+        changed = self.put(self.update, dict(settings, version=2, role="manager", stations=["S2"]))
+        self.assertEqual(changed["hiddenPages"], updated["hiddenPages"])
+        login = self.login(self.body)
+        self.assertEqual((login["stations"], login["hiddenPages"]), (["S2"], updated["hiddenPages"]))
+        cleared = self.put(self.update, dict(settings, version=3, role="manager", stations=["S2"], hiddenPages=[]))
+        self.assertNotIn("hiddenPages", cleared)
+        self.request("stations", login["token"], status=401)
+        self.assertNotIn("hiddenPages", self.login(self.body))
+        history = self.request(self.root + "/history/" + self.target, self.editor)["accounts"]
+        self.assertEqual([(h["version"], h.get("hiddenPages")) for h in history],
+                         [(4, None), (3, updated["hiddenPages"]), (2, updated["hiddenPages"]), (1, None)])
+
     def test_union_revocation_and_contrast_after_restart_without_management(self):
         server = self.start()
         initial = self.login(self.body)

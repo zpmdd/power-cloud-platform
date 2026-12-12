@@ -53,7 +53,14 @@ function diagnostic(message: string, response: Response) {
 
 type Change = { method: "POST" | "PUT"; body: Record<string, unknown> };
 
-export type Account = { username: string; role: Role; stations: string[]; expiresAt: number; actorId?: string };
+export type Account = {
+  username: string;
+  role: Role;
+  stations: string[];
+  expiresAt: number;
+  actorId?: string;
+  hiddenPages?: string[];
+};
 type Identity = { account?: Account; notice?: string };
 const identity = createStore<Identity>(() => ({}));
 export const identityState: Pick<typeof identity, "getState" | "getInitialState" | "subscribe"> = identity;
@@ -106,6 +113,10 @@ export async function login(username: string, password: string, signal: AbortSig
     !Object.hasOwn(roles, data.role) ||
     !Array.isArray(data.stations) ||
     !data.stations.every((id: unknown) => typeof id === "string" && id.length > 0) ||
+    (data.hiddenPages !== undefined &&
+      (!Array.isArray(data.hiddenPages) ||
+        !data.hiddenPages.every((id: unknown) => typeof id === "string" && /^[a-z]+$/.test(id)) ||
+        new Set(data.hiddenPages).size !== data.hiddenPages.length)) ||
     typeof data.expiresAt !== "string" ||
     !(Date.parse(data.expiresAt) > Date.now())
   ) {
@@ -115,6 +126,7 @@ export async function login(username: string, password: string, signal: AbortSig
   const account: Account = { username: name, role, stations, expiresAt: Date.parse(expiresAt) };
   // Used only to match the account to activity records. Older services omit this field.
   if (typeof data.actorId === "string" && /^[0-9a-f]{32}$/.test(data.actorId)) account.actorId = data.actorId;
+  if (data.hiddenPages?.length) account.hiddenPages = data.hiddenPages;
   active = { token, controller: new AbortController() };
   identity.setState({ account }, true);
 }

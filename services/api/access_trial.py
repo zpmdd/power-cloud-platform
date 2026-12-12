@@ -2,6 +2,7 @@
 import json
 
 from domain import check, now
+from identity import MENU_PAGE_IDS
 from modules import organization
 from modules.organization.preview import lineage, memberships
 
@@ -99,7 +100,7 @@ def handle(db, method, tail, body, account, admin):
     if method == "GET" and not tail:
         accounts = [_entry(db, data, row) for row in directory.list() if row["actorId"] != actor]
         return dict(available=True, stationId="S1", actorId=actor,
-                    organizationVersion=data["version"], accounts=accounts)
+                    organizationVersion=data["version"], accounts=accounts, menuPageIds=list(MENU_PAGE_IDS))
     check(len(tail) == 2, 404, "演练路径不存在")
     group, target = tail
     check(target != actor, 403, "不能通过演练入口变更自身设置")
@@ -110,8 +111,12 @@ def handle(db, method, tail, body, account, admin):
                                    changedAt=r["changed_at"]) for r in rows])
     check(method == "PUT" and group in ("accounts", "bindings"), 405, "不支持该演练操作")
     if group == "accounts":
-        check(body.keys() == {"version", "enabled", "role", "stations"}, 400, "请提交完整账号设置")
-        account = directory.update(target, **body)
+        check(body.keys() - {"hiddenPages"} == {"version", "enabled", "role", "stations"},
+              400, "请提交完整账号设置")
+        settings = dict(body)
+        if "hiddenPages" in settings:
+            settings["hidden_pages"] = settings.pop("hiddenPages")
+        account = directory.update(target, **settings)
     else:
         account = directory.get(target)
         _apply(db, data, actor, account, body)

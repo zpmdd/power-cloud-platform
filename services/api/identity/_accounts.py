@@ -15,6 +15,28 @@ _ITERATIONS = 600_000
 _UNAVAILABLE = "本机账号库不可用"
 _DENIED = "用户名或口令错误"
 
+# 工作台按页面设置入口。保留对账起始页和组织管理，不改变服务的站点和操作授权。
+MENU_PAGE_IDS = (
+    "daily", "metering", "reports", "assessments", "production", "standards",
+    "plans", "tasks", "inspections", "stations", "assets", "devices",
+    "records", "terminals", "defects", "knowledge", "safety", "equipment",
+    "tickets", "checklists", "training",
+)
+
+
+def menu_exclusions(pages):
+    check(isinstance(pages, list) and len(pages) <= len(MENU_PAGE_IDS)
+          and all(isinstance(p, str) and p in MENU_PAGE_IDS for p in pages)
+          and len(set(pages)) == len(pages), 400, "请选择有效且不重复的工作台菜单")
+    return [p for p in MENU_PAGE_IDS if p in pages]
+
+
+def read_menu(row):
+    try:
+        return [] if row["hidden_pages"] is None else menu_exclusions(json.loads(row["hidden_pages"]))
+    except (Problem, TypeError, ValueError, RecursionError):
+        raise Problem(503, "账号菜单设置无效") from None
+
 
 @contextmanager
 def _connect(path, mode):
@@ -65,6 +87,8 @@ def prepare(path: Path, *, existing=False) -> Path:
         check(not existing or "identity_accounts" in tables, 400, "请指定已有的本机账号库")
         if "identity_versions" in tables:
             check({"identity_accounts", "identity_actors"} <= tables, 503, _UNAVAILABLE)
+            if "hidden_pages" not in {r["name"] for r in db.execute("PRAGMA table_info(identity_versions)")}:
+                db.execute("ALTER TABLE identity_versions ADD COLUMN hidden_pages TEXT")
             return path
         db.execute("""
             CREATE TABLE IF NOT EXISTS identity_accounts(
@@ -92,7 +116,7 @@ def prepare(path: Path, *, existing=False) -> Path:
                 actor_id TEXT NOT NULL REFERENCES identity_actors(actor_id),
                 version INTEGER NOT NULL CHECK(version > 0),
                 enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
-                role TEXT NOT NULL, stations TEXT NOT NULL, changed_at TEXT,
+                role TEXT NOT NULL, stations TEXT NOT NULL, changed_at TEXT, hidden_pages TEXT,
                 PRIMARY KEY(actor_id,version)) WITHOUT ROWID
         """)
         db.execute("""
@@ -123,11 +147,12 @@ def _scope(role, stations):
     return tuple(sorted(set(stations)))
 
 
-def append_version(db, actor_id, version, enabled, role, stations):
+def append_version(db, actor_id, version, enabled, role, stations, hidden_pages=()):
     db.execute("""
-        INSERT INTO identity_versions(actor_id,version,enabled,role,stations,changed_at)
-        VALUES(?,?,?,?,?,?)
-    """, (actor_id, version, enabled, role, json.dumps(stations), now()))
+        INSERT INTO identity_versions(actor_id,version,enabled,role,stations,changed_at,hidden_pages)
+        VALUES(?,?,?,?,?,?,?)
+    """, (actor_id, version, enabled, role, json.dumps(stations), now(),
+          json.dumps(hidden_pages) if hidden_pages else None))
 
 
 def active_version(path, actor_id, version):
@@ -164,7 +189,7 @@ def authenticate(path, body):
     encoded = _credentials(username, body["password"])
     with _connect(path, "ro") as db:
         row = db.execute("""
-            SELECT v.role,v.stations,v.enabled,v.version,v.actor_id,salt,iterations,password_hash
+            SELECT v.role,v.stations,v.enabled,v.version,v.actor_id,v.hidden_pages,salt,iterations,password_hash
             FROM identity_accounts JOIN identity_actors USING(username)
             JOIN identity_versions v USING(actor_id)
             WHERE username=? ORDER BY v.version DESC LIMIT 1
@@ -183,4 +208,4 @@ def authenticate(path, body):
         stations = _scope(row["role"], json.loads(row["stations"]))
     except (Problem, TypeError, ValueError, RecursionError):
         raise Problem(401, _DENIED) from None
-    return username, row["role"], stations, row["actor_id"], row["version"]
+    return username, row["role"], stations, row["actor_id"], row["version"], read_menu(row)

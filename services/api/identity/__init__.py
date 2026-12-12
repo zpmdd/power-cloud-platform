@@ -10,10 +10,10 @@ from time import monotonic
 
 from domain import check
 from . import _accounts
-from ._accounts import create_account
+from ._accounts import MENU_PAGE_IDS, create_account
 from .lifecycle import AccountDirectory
 
-__all__ = ["Identity", "create_account", "AccountDirectory"]
+__all__ = ["Identity", "create_account", "AccountDirectory", "MENU_PAGE_IDS"]
 
 _LIFETIME = timedelta(hours=1)
 _ZONE = timezone(timedelta(hours=8))
@@ -54,7 +54,7 @@ class Identity:
         self._sessions = {}
 
     def login(self, body, *, restrict=None):
-        username, role, stations, actor_id, version = _accounts.authenticate(self._path, body)
+        username, role, stations, actor_id, version, hidden = _accounts.authenticate(self._path, body)
         access_version = None
         if restrict:
             selected, access_version = restrict(actor_id, stations)
@@ -69,7 +69,10 @@ class Identity:
             session = _Session(username, role, stations, actor_id, version, expires_at,
                                elapsed + _LIFETIME.total_seconds(), access_version)
             self._sessions[_key(token)] = session
-        return dict(session.public(), token=token)
+        result = dict(session.public(), token=token)
+        if hidden:
+            result["hiddenPages"] = hidden
+        return result
 
     def _session(self, authorization, *, revoke=False):
         match = isinstance(authorization, str) and _BEARER.fullmatch(authorization)

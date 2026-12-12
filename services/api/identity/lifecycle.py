@@ -4,10 +4,10 @@ import re
 from pathlib import Path
 
 from domain import Problem, check
-from ._accounts import _connect, _scope, append_version, prepare
+from ._accounts import _connect, _scope, append_version, menu_exclusions, prepare, read_menu
 
 _UNSET = object()
-_FIELDS = "actor_id,version,enabled,role,stations,changed_at"
+_FIELDS = "actor_id,version,enabled,role,stations,changed_at,hidden_pages"
 
 
 def _actor(actor_id):
@@ -21,8 +21,11 @@ def _public(row):
         stations = _scope(row["role"], json.loads(row["stations"]))
     except (Problem, TypeError, ValueError, RecursionError):
         raise Problem(503, "账号的岗位或站点配置无效") from None
-    return dict(actorId=row["actor_id"], enabled=bool(row["enabled"]), role=row["role"],
-                stations=list(stations), version=row["version"])
+    record = dict(actorId=row["actor_id"], enabled=bool(row["enabled"]), role=row["role"],
+                  stations=list(stations), version=row["version"])
+    if pages := read_menu(row):
+        record["hiddenPages"] = pages
+    return record
 
 
 def _current(db, actor_id):
@@ -62,7 +65,7 @@ class AccountDirectory:
         check(result, 404, "未找到本机账号")
         return result
 
-    def update(self, actor_id, version, *, enabled=_UNSET, role=_UNSET, stations=_UNSET):
+    def update(self, actor_id, version, *, enabled=_UNSET, role=_UNSET, stations=_UNSET, hidden_pages=_UNSET):
         """启停可单独修改。变更授权时必须同时指定岗位与完整站点集合。"""
         _actor(actor_id)
         check(type(version) is int and version > 0, 400, "请提供有效的账号版本")
@@ -70,6 +73,8 @@ class AccountDirectory:
         check((role is _UNSET) == (stations is _UNSET), 400, "请同时指定岗位与授权站点")
         if role is not _UNSET:
             stations = list(_scope(role, stations))
+        if hidden_pages is not _UNSET:
+            hidden_pages = menu_exclusions(hidden_pages)
         with _connect(self._path, "rw") as db:
             db.execute("BEGIN IMMEDIATE")
             old = _current(db, actor_id)
@@ -78,7 +83,10 @@ class AccountDirectory:
                 enabled = old["enabled"]
             if role is _UNSET:
                 role, stations = old["role"], old["stations"]
-            check((enabled, role, stations) != (old["enabled"], old["role"], old["stations"]),
+            previous = old.get("hiddenPages", [])
+            if hidden_pages is _UNSET:
+                hidden_pages = previous
+            check((enabled, role, stations, hidden_pages) != (old["enabled"], old["role"], old["stations"], previous),
                   400, "账号设置未变化")
-            append_version(db, actor_id, version + 1, enabled, role, stations)
+            append_version(db, actor_id, version + 1, enabled, role, stations, hidden_pages)
             return _current(db, actor_id)

@@ -21,6 +21,7 @@ import { ApiError, errorMessage, jsonRequest, localIdentity, stationPath } from 
 import { type MenuLayout, sameLayout } from "../../organization/menu-navigation";
 import { useScope } from "../scope";
 import {
+  accountGroups,
   MenuMismatch,
   menuMarker,
   menuScope,
@@ -61,7 +62,7 @@ export function useMenuApplication() {
 }
 
 export function MenuApplicationProvider({ children }: { children: ReactNode }) {
-  const { station, role, actorId } = useScope();
+  const { station, role, actorId, hiddenPages } = useScope();
   const stationId = station?.id;
   const key = stationId && menuScope(stationId, role, localIdentity, actorId);
   const [state, setState] = useState<Status | undefined>(undefined);
@@ -167,9 +168,11 @@ export function MenuApplicationProvider({ children }: { children: ReactNode }) {
   const loading = !!status?.stored && !!status.checking && !layout;
   const groups = useMemo(() => {
     if (loading) return [];
-    if (!layout) return defaultGroups;
-    return workspaceGroups(layout).map((group) => ({ ...group, id: `${key}.${group.id}` }));
-  }, [layout, loading, key]);
+    const base = layout
+      ? workspaceGroups(layout).map((group) => ({ ...group, id: `${key}.${group.id}` }))
+      : defaultGroups;
+    return accountGroups(base, hiddenPages);
+  }, [layout, loading, key, hiddenPages]);
   const available = useMemo(
     () => (groups === defaultGroups ? pages : groups.flatMap((group) => group.items)),
     [groups],

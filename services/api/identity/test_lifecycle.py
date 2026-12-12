@@ -103,6 +103,24 @@ class DirectoryTest(unittest.TestCase):
         self.assertEqual(len(directory.history(actor)), 1)
         self.assertEqual(auth.current(header(login))["role"], "operator")
 
+    def test_upgrade_previous_version_table_keeps_history_and_default_menu(self):
+        create_account(self.path, **self.body, role="operator", stations=["S1"])
+        actor = Identity(self.path).login(self.body)["actorId"]
+        directory = AccountDirectory(self.path)
+        directory.update(actor, 1, role="manager", stations=["S2"])
+        before = directory.history(actor)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("ALTER TABLE identity_versions RENAME TO original")
+            db.execute("""CREATE TABLE identity_versions AS
+                          SELECT actor_id,version,enabled,role,stations,changed_at FROM original""")
+            db.execute("DROP TABLE original")
+        upgraded = AccountDirectory(self.path)
+        self.assertEqual(upgraded.history(actor), before)
+        self.assertNotIn("hiddenPages", Identity(self.path).login(self.body))
+        upgraded.update(actor, 2, hidden_pages=["tickets"])
+        self.assertEqual(Identity(self.path).login(self.body)["hiddenPages"], ["tickets"])
+        self.assertEqual(AccountDirectory(self.path).history(actor)[1:], before)
+
     def test_two_writers_with_same_version(self):
         create_account(self.path, **self.body, role="operator", stations=["S1"])
         actor = Identity(self.path).login(self.body)["actorId"]

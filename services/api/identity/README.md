@@ -51,11 +51,18 @@ PYTHONPATH=services/api python3 -m identity --db "$ACCOUNT_DB" --role manager --
 | `directory.get(actor_id)` | 按 `actorId` 读取一条当前设置。 |
 | `directory.update(actor_id, version, enabled=False)` | 按读取到的当前版本停用。恢复时先读最新版本，再传 `enabled=True`。 |
 | `directory.update(actor_id, version, role="manager", stations=["S2"])` | 设置内置岗位和完整站点集合。两项必须同时传入，可同时指定启停。 |
+| `directory.update(actor_id, version, hidden_pages=["daily"])` | 将生产日报从该账号的工作台导航中隐藏。传空列表清除选择，省略则保留。 |
 | `directory.history(actor_id)` | 按版本倒序返回历次设置，每版额外含东八区时间 `changedAt`。 |
 
-列表、单查和更新结果仅含 `actorId`、`enabled`、`role`、`stations`、`version`。不要用登录名或人员档案姓名指定变更对象。站点不得超出角色范围，顺序和重复项不计为变更。参数无效或没有实质变化返回 400，编号不存在返回 404，并发旧版本返回 409。冲突后请重新读取并核对目标设置。
+列表、单查和更新结果包含 `actorId`、`enabled`、`role`、`stations`、`version`，以及可选的 `hiddenPages`。不要用登录名或人员档案姓名指定变更对象。站点不得超出角色范围，顺序和重复项不计为变更。参数无效或没有实质变化返回 400，编号不存在返回 404，并发旧版本返回 409。冲突后请重新读取并核对目标设置。
 
-变更成功会追加一版。服务在下一次常规业务请求核对该编号的最新版本，之前的所有登录状态失效，其他账号不受影响。已进入处理的请求不会被回溯撤销。停用后无法登录。恢复或换岗后需使用原口令重新登录，`actorId` 不变。登录响应和当前身份不额外返回管理字段。
+变更成功会追加一版。服务在下一次常规业务请求核对该编号的最新版本，之前的所有登录状态失效，其他账号不受影响。已进入处理的请求不会被回溯撤销。停用后无法登录。恢复或换岗后需使用原口令重新登录，`actorId` 不变。
+
+## 工作台菜单选择
+
+显式启用本机演练管理后，管理人在调整其他账号岗位时可一起选择隐藏哪些业务页面。`GET /api/trial-access` 的 `menuPageIds` 列出可选页面，对账起始页和组织管理保留。`PUT /api/trial-access/accounts/{actorId}` 允许在完整设置中附带 `hiddenPages`。岗位、站点、启停和菜单共用同一账号版本。旧账号库首次打开时补充可空列，默认保留原导航。
+
+非空选择随该账号的版本历史、管理回读和登录结果返回。重新登录后，工作台从默认导航或本站已应用的菜单中移除对应入口。同一岗位的其他账号不受影响。入口显示不改变业务读写、导出、直接访问页面或站点授权。
 
 ## 独立验证
 
