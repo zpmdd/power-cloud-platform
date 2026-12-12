@@ -40,6 +40,7 @@ function defects(data) {
     <p class="ops-note">未归档含待消缺 ${amount(data.reported)} 项、待审核 ${amount(data.submitted)} 项、已退回 ${amount(data.returned)} 项。</p>`;
 }
 
+/** @type {Record<string, [string, (data: object, month: number, year: string) => string]>} */
 const sections = {
   annual: ['年度发电', annual],
   inspections: ['巡检任务', (...args) => tasks('巡检任务', ...args)],
@@ -49,9 +50,9 @@ const sections = {
 
 export function mountDrawer() {
   const drawer = byId('operations');
-  const trigger = byId('open-operations');
+  const trigger = /** @type {HTMLButtonElement} */ (byId('open-operations'));
   const closeButton = byId('close-operations');
-  const retry = byId('retry-operations');
+  const retry = /** @type {HTMLButtonElement} */ (byId('retry-operations'));
   const status = byId('ops-state');
   let site;
   let month;
@@ -115,13 +116,26 @@ export function mountDrawer() {
   };
   retry.onclick = load;
   closeButton.onclick = close;
+  function clear() {
+    reading?.abort();
+    previous = site = null;
+    trigger.disabled = retry.disabled = true;
+    status.textContent = '等待电站清单';
+    byId('ops-period').textContent = '';
+    byId('defect-period').textContent = '';
+    for (const id of Object.keys(sections)) byId('ops-' + id).replaceChildren();
+  }
   return {
     isOpen: () => !drawer.hidden,
     close,
+    prepare(station, period) {
+      if (site?.id !== station?.id || month !== period) clear();
+    },
     update(station, period) {
+      if (!station) return clear();
       site = station;
       month = period;
-      trigger.disabled = !site;
+      trigger.disabled = false;
       load();
     }
   };

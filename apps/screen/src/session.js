@@ -13,7 +13,8 @@ export function loadOnReload(site, month) {
   try {
     const saved = sessionStorage.getItem(key);
     sessionStorage.removeItem(key);
-    if (!saved || performance.getEntriesByType('navigation')[0]?.type !== 'reload') return null;
+    const navigation = /** @type {PerformanceNavigationTiming} */ (performance.getEntriesByType('navigation')[0]);
+    if (!saved || navigation?.type !== 'reload') return null;
     return validateState(JSON.parse(saved), site, month);
   } catch {
     return null;

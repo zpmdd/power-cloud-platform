@@ -1,5 +1,4 @@
 import * as T from 'three';
-import { placements } from './layout.js';
 import { makeMaterials, seededRandom } from './materials.js';
 
 // Group identical shapes by material so the panel supports, doors and insulators
@@ -19,7 +18,7 @@ function batches(scene, materials) {
     if (!groups.has(key)) groups.set(key, { shape, material, instances: [] });
     transform.position.set(x, y, z);
     transform.scale.set(w, h, d);
-    if (rotation.isQuaternion) transform.quaternion.copy(rotation);
+    if (typeof rotation !== 'number') transform.quaternion.copy(rotation);
     else transform.rotation.set(rotation, 0, 0);
     transform.updateMatrix();
     groups.get(key).instances.push({ matrix: transform.matrix.clone(), color: new T.Color(color), deviceCode });
@@ -61,9 +60,9 @@ const frost = 0xe6ebed;
 const slate = 0x465866;
 const gold = 0xf1b64a;
 
-function makeLandscape(scene, b, m, random) {
+function makeLandscape(scene, b, m, random, site) {
   const { box, cylinder, foliage } = b;
-  box(m.grass, 0x869353, 0, -.35, 0, 880, .62, 880);
+  box(m.grass, site.pond ? 0x758e6e : 0x869353, 0, -.35, 0, 880, .62, 880);
   // Uneven ridges around the plateau remain visible when orbiting at cabinet height.
   const land = new T.PlaneGeometry(1150, 1150, 160, 160).rotateX(-Math.PI / 2);
   const vertices = land.getAttribute('position');
@@ -105,7 +104,7 @@ function makeLandscape(scene, b, m, random) {
   for (let z = -36; z < 37; z += 6) tree(49, z, 3 + random() * 2.5);
 }
 
-function makeFields(b, m) {
+function makeFields(b, m, site) {
   const tilt = .39;
   function table(x, z, detailed) {
     b.box(m.metal, 0xdfe5ed, x, 1.69, z, 19.2, .14, 4.85, tilt);
@@ -122,17 +121,24 @@ function makeFields(b, m) {
     }
   }
   for (let x = -99; x <= -11; x += 22) {
-    for (const z of [-33, -26, -5, 2, 9, 26, 33]) table(x, z, true);
+    for (const z of site.rows) {
+      if (site.pond && x < -55 && z > 0) continue;
+      const offset = site.pond && z > 0 ? -4 : 0;
+      table(x + offset, z, true);
+    }
   }
   for (let x = -99; x < 100; x += 22) {
     for (let row = 0; row < 8; row++) {
       if (Math.hypot(x, 51 + row * 7) > 123) continue;
-      for (const side of [-1, 1]) table(x, side * (51 + row * 7), row < 2);
+      for (const side of [-1, 1]) {
+        if (site.pond && side > 0 && x >= -55 && x <= 55 && row < 4) continue;
+        table(x, side * (51 + row * 7), row < 2);
+      }
     }
   }
 }
 
-function makeRoads(b, m) {
+function makeRoads(b, m, site) {
   const { box, rod } = b;
   function road(x, z, length, vertical = false) {
     const width = 5.8;
@@ -146,7 +152,8 @@ function makeRoads(b, m) {
     for (let d = -length / 2 + 2; d < length / 2 - 1; d += 5) line(d, 0, .105, .085, 2.55, gold);
   }
   for (const z of [-39, 39]) road(0, z, 221);
-  for (const z of [-10, 20]) road(-55, z, 110);
+  for (const z of site.lanes) road(-55, z, 110);
+  if (site.pond) road(-70, 23, 25, true);
   road(.8, 0, 76, true);
   road(44, 0, 76, true);
   road(22, 2, 37);
@@ -326,17 +333,38 @@ function makePylons(b, m) {
   }
 }
 
-export function makeStation(scene, materials = makeMaterials()) {
+// Two shallow retention basins, a divider and service walkways in front of the
+// staggered arrays. Reflective water uses the same generated sky as the glass.
+function makeBasins(b, m) {
+  const edge = 0xb4beb9;
+  for (const x of [-26, 26]) {
+    b.box(m.gravel, edge, x, .09, 62, 50, .26, 25);
+    b.box(m.water, 0xc3effa, x, .24, 62, 48, .08, 23);
+    for (const side of [-1, 1]) {
+      b.box(m.matte, edge, x, .46, 62 + side * 11.7, 49, .57, .42);
+      b.box(m.matte, edge, x + side * 24.25, .46, 62, .5, .57, 23.5);
+    }
+  }
+  b.box(m.gravel, 0x8e998f, 0, .05, 62, 2.2, .26, 29);
+  for (let z = 51; z < 74; z += 2) {
+    b.box(m.metal, steel, .92, .87, z, .078, 1.36, .078);
+  }
+  for (const y of [.9, 1.5]) b.rod(m.metal, steel, [.92, y, 51], [.92, y, 73], .071);
+}
+
+export function makeStation(scene, site, materials = makeMaterials()) {
   const b = batches(scene, materials);
-  makeLandscape(scene, b, materials, seededRandom(360));
-  makeFields(b, materials);
-  makeRoads(b, materials);
+  makeLandscape(scene, b, materials, seededRandom(site.seed), site);
+  makeFields(b, materials, site);
+  makeRoads(b, materials, site);
+  if (site.pond) makeBasins(b, materials);
   makeSubstation(b, materials);
   makePylons(b, materials);
-  for (const item of placements) {
+  for (const item of site.placements) {
     b.setDevice(item.code);
-    makeDevice(b, materials, item);
+    makeDevice(b, materials, { ...item, x: item.x * site.side });
   }
   b.finish();
-  return materials;
+  scene.scale.x = site.side;
+  scene.updateMatrixWorld(true);
 }

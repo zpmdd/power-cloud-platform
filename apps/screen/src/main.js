@@ -1,13 +1,16 @@
 import '@fontsource/barlow-semi-condensed/latin-600.css';
 import {
-  integer, isMonth, shiftMonth, stations, devices, deviceInfo, energy, linkedScope, scopeURL, reconcileDevices
+  integer, isMonth, shiftMonth, stations, deviceInfo, linkedScope, scopeURL, reconcileDevices
 } from './data.js';
 import { loadOnReload, saveOnReload } from './session.js';
 import { mountDrawer } from './drawer.js';
+import { mountRegion } from './region.js';
+import { accessDenied, readStation } from './region-data.js';
 import { mountChart } from './charts.js';
 import { icon } from './icons.js';
 
 const byId = id => document.getElementById(id);
+const buttonById = id => /** @type {HTMLButtonElement} */ (byId(id));
 const text = (id, value) => { byId(id).textContent = value; };
 const pressed = (button, value) => button.setAttribute('aria-pressed', String(value));
 const forButtons = (attr, fn) => document.querySelectorAll(`button[data-${attr}]`).forEach(fn);
@@ -15,13 +18,18 @@ const statusLabel = status => status === 'warning' ? '告警' : '正常';
 const syncedAt = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', second: '2-digit'
 });
-document.querySelectorAll('[data-icon]').forEach(el => icon(el, el.dataset.icon));
+document.querySelectorAll('[data-icon]').forEach(el => { icon(el, el.getAttribute('data-icon')); });
 
-const station = byId('station');
-const month = byId('month');
+const station = /** @type {HTMLSelectElement} */ (byId('station'));
+const month = /** @type {HTMLInputElement} */ (byId('month'));
 const drawer = mountDrawer();
+const region = mountRegion(enterSite, () => {
+  if (drawer.isOpen()) drawer.close();
+  refresh();
+});
 const chart = mountChart(byId('chart'), selectDay);
 let site;
+let sites = [];
 let scene;
 let report;
 let activeDay = -1;
@@ -42,7 +50,7 @@ window.addEventListener('pagehide', () => {
     day: report?.days[activeDay]?.date, device: selected?.id, cumulative,
     night: byId('light').getAttribute('aria-pressed') === 'true',
     tagsHidden: byId('labels').hidden, wide: document.body.classList.contains('wide'),
-    overview: drawer.isOpen()
+    overview: drawer.isOpen(), regional: region.isOpen()
   });
 });
 
@@ -67,7 +75,8 @@ function restorePage() {
   if (saved.cumulative) byId('total').click();
   if (saved.tagsHidden) byId('tags').click();
   if (saved.wide) byId('panels').click();
-  if (saved.overview) byId('open-operations').click();
+  if (saved.regional) region.open(false);
+  else if (saved.overview) byId('open-operations').click();
   forButtons('view', button => pressed(button, !pendingDevice && button.dataset.view === activeView));
   applyCamera();
 }
@@ -80,8 +89,8 @@ function selectDay(index) {
   text('day-date', day?.date.slice(5).replace('-', '/') ?? '—');
   text('day-value', day ? integer(value) : '—');
   text('version', day ? (cumulative ? '累计' : `v${day.version}`) : '');
-  byId('prev-day').disabled = activeDay < 1;
-  byId('next-day').disabled = !day || activeDay === days.length - 1;
+  buttonById('prev-day').disabled = activeDay < 1;
+  buttonById('next-day').disabled = !day || activeDay === days.length - 1;
   chart(report, cumulative, activeDay);
 }
 
@@ -119,7 +128,7 @@ function setFilter(next) {
   filter = next;
   forButtons('filter', button => pressed(button, button.dataset.filter === filter));
   let visible = 0;
-  for (const row of byId('devices').children) {
+  for (const row of byId('devices').querySelectorAll('button')) {
     row.hidden = filter !== 'all' && filter !== row.dataset.status;
     if (!row.hidden) visible++;
   }
@@ -130,7 +139,7 @@ function setFilter(next) {
 }
 
 function displaySelection(scroll = false) {
-  for (const row of byId('devices').children) {
+  for (const row of byId('devices').querySelectorAll('button')) {
     const active = selected?.id === row.dataset.id;
     pressed(row, active);
     if (scroll && active) row.scrollIntoView({ block: 'nearest' });
@@ -170,9 +179,9 @@ async function readDetail(device, loading = false) {
     if (signal.aborted) return;
     text('selected-model', info.model);
     byId('retry-detail').hidden = true;
-  } catch {
+  } catch (error) {
     if (signal.aborted) return;
-    text('selected-model', '读取失败');
+    text('selected-model', accessDenied(error) ? '无访问权限' : '读取失败');
     byId('retry-detail').hidden = false;
   }
 }
@@ -231,7 +240,7 @@ byId('close').onclick = () => showView();
 function setSync(state, message) {
   byId('sync').dataset.state = state;
   text('sync', message);
-  byId('refresh').disabled = state === 'busy';
+  buttonById('refresh').disabled = state === 'busy';
 }
 
 function updateLink() {
@@ -240,58 +249,112 @@ function updateLink() {
   if (next.href !== location.href) history.replaceState(history.state, '', next);
 }
 
+function resetSite(next) {
+  pendingDay = pendingDevice = pendingPose = null;
+  activeView = 'all';
+  site = next;
+  setFilter('all');
+  detailRequest?.abort();
+  renderDevices(null, '读取设备中');
+  renderReport(null, '读取月报中');
+  text('capacity', site?.capacityMW ?? '—');
+  scene?.setStation(site?.id);
+  forButtons('view', button => pressed(button, button.dataset.view === 'all'));
+}
+
+function enterSite(id) {
+  const next = sites.find(candidate => candidate.id === id);
+  if (!next) return;
+  if (region.isOpen()) region.close();
+  if (site?.id !== id) {
+    resetSite(next);
+    station.value = id;
+    updateLink();
+  }
+  refresh();
+}
+
+station.onchange = () => enterSite(station.value);
+
+function clearScope(message) {
+  sites = [];
+  if (drawer.isOpen()) drawer.close();
+  drawer.update(null, month.value);
+  resetSite(null);
+  station.replaceChildren(new Option(message, ''));
+  station.disabled = true;
+  renderReport(null, message);
+  renderDevices(null, message);
+  region.clear(message);
+  setSync('error', message);
+}
+
 async function refresh() {
   reading?.abort();
   reading = new AbortController();
   const { signal } = reading;
   setSync('busy', '读取中');
-  if (!site) {
-    renderReport(null, '读取月报中');
-    renderDevices(null, '读取设备中');
-    try {
-      const sites = await stations(signal);
-      if (signal.aborted) return;
-      if (!sites.length) throw new Error('没有可见电站');
-      const scope = linkedScope(location.search, sites);
-      site = scope.site;
-      if (scope.warning) {
-        text('link-warning', `链接中的${scope.warning}不可用，已采用默认值`);
-        byId('link-warning').hidden = false;
-        setTimeout(() => { byId('link-warning').hidden = true; }, 6500);
-      }
-      station.replaceChildren(...sites.map(s => new Option(s.name, s.id)));
-      station.value = site.id;
-      updateLink();
-      station.disabled = false;
-      station.onchange = () => {
-        site = sites.find(s => s.id === station.value);
-        pendingDay = pendingDevice = null;
-        setFilter('all');
-        renderDevices(null, '读取设备中');
-        renderReport(null, '读取月报中');
-        updateLink();
-        refresh();
-      };
-    } catch {
-      if (signal.aborted) return;
-      station.replaceChildren(new Option('电站读取失败', ''));
-      renderReport(null, '请检查本地接口并刷新');
-      renderDevices(null, '请检查本地接口并刷新');
-      setSync('error', '连接失败');
-      return;
+  if (report?.month !== month.value) renderReport(null, '读取月报中');
+  drawer.prepare(site, month.value);
+  // Re-check scope before requesting any site's data. Never carry a revoked station
+  // or a stale station option into the region overview.
+  let visible;
+  try {
+    visible = await stations(signal);
+  } catch (error) {
+    if (signal.aborted) return;
+    if (accessDenied(error)) clearScope('无访问权限');
+    else if (!site) clearScope('电站读取失败');
+    else {
+      if (!report) renderReport(null, '站点读取失败，请刷新');
+      if (!list.length) renderDevices(null, '站点读取失败，请刷新');
+      if (drawer.isOpen() && buttonById('open-operations').disabled) drawer.close();
+      region.clear('站点读取失败，请刷新');
+      setSync('error', '同步失败 · 数据未更新');
     }
+    return;
   }
-  text('capacity', site.capacityMW);
+  if (signal.aborted) return;
+  if (!visible.length) return clearScope('暂无可见电站');
+  const scope = linkedScope(location.search, visible);
+  if (scope.warning) {
+    text('link-warning', `链接中的${scope.warning}不可用，已采用默认值`);
+    byId('link-warning').hidden = false;
+    setTimeout(() => { byId('link-warning').hidden = true; }, 6500);
+  }
+  if (JSON.stringify(visible) !== JSON.stringify(sites)) {
+    sites = visible;
+    station.replaceChildren(...sites.map(s => new Option(s.name, s.id)));
+  }
+  const next = sites.find(s => s.id === scope.site.id);
+  if (site?.id !== next.id) {
+    resetSite(next);
+  } else {
+    site = next;
+    text('capacity', site.capacityMW ?? '—');
+  }
   drawer.update(site, month.value);
+  station.disabled = false;
+  station.value = site.id;
+  updateLink();
   if (initial) {
     initial = false;
     restorePage();
   }
-  if (report?.month !== month.value) renderReport(null, '读取月报中');
-  const [monthly, assets] = await Promise.allSettled([
-    energy(site.id, month.value, signal), devices(site.id, signal)
-  ]);
+  const request = readStation(site.id, month.value, signal);
+  const regionReady = region.update(sites, month.value, signal, site.id, request);
+  const { monthly, assets, denied, conflict } = await request;
+  const allAvailable = await regionReady;
   if (signal.aborted) return;
+  if (denied) {
+    if (drawer.isOpen()) drawer.close();
+    drawer.update(null, month.value);
+    renderDevices(null, '无访问权限');
+    renderReport(null, '无访问权限');
+    text('capacity', '—');
+    setSync('error', '无访问权限');
+    return;
+  }
   const ok = monthly.status === 'fulfilled' && assets.status === 'fulfilled';
   if (monthly.status === 'fulfilled') {
     if (JSON.stringify(report) !== JSON.stringify(monthly.value)) renderReport(monthly.value);
@@ -299,12 +362,15 @@ async function refresh() {
   if (assets.status === 'fulfilled') renderDevices(assets.value);
   else if (!list.length) renderDevices(null, '设备读取失败，请刷新');
   const kept = (monthly.status === 'rejected' && report) || (assets.status === 'rejected' && list.length);
-  const error = kept ? '同步失败 · 部分数据未更新' : '同步失败';
-  setSync(ok ? 'ready' : 'error', ok ? `${syncedAt.format(new Date())} 已同步` : error);
+  if (conflict) setSync('error', '版本冲突，请刷新');
+  else if (!ok) setSync('error', kept ? '同步失败 · 部分数据未更新' : '同步失败');
+  else if (!allAvailable) setSync('error', '部分站点未更新');
+  else setSync('ready', `${syncedAt.format(new Date())} 已同步`);
 }
 
 function setMonth(value) {
   if (isMonth(value)) {
+    if (region.isOpen()) region.clear('正在读取区域数据');
     month.value = value;
     text('display-month', value.replace('-', ' 年 ') + ' 月');
     updateLink();
@@ -321,7 +387,7 @@ byId('next-month').onclick = () => setMonth(shiftMonth(month.value, 1));
 byId('refresh').onclick = refresh;
 setMonth(linkedScope(location.search, []).month);
 setInterval(() => {
-  if (!document.hidden && !byId('refresh').disabled) refresh();
+  if (!document.hidden && !buttonById('refresh').disabled) refresh();
 }, 30000);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refresh();
@@ -353,7 +419,8 @@ byId('panels').onclick = () => {
 };
 window.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
-  if (drawer.isOpen()) drawer.close();
+  if (region.isOpen()) region.close();
+  else if (drawer.isOpen()) drawer.close();
   else if (!document.fullscreenElement) showView();
 });
 
@@ -368,6 +435,7 @@ async function initScene() {
   try {
     const { createScene } = await import('./scene.js');
     scene = createScene(byId('viewport'), byId('labels'), chooseDevice, showView, sceneState);
+    scene.setStation(site?.id);
     scene.setDevices(list, selected?.id);
     applyCamera();
     sceneState('');

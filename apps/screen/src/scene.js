@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { fov, matchDevices, viewpoint } from './layout.js';
-import { makeSky } from './materials.js';
+import { fov, matchDevices, stationLayout, viewpoint } from './layout.js';
+import { makeMaterials, makeSky } from './materials.js';
 import { makeStation } from './model.js';
 
 function lighting(scene, renderer, materials) {
@@ -22,12 +22,14 @@ function lighting(scene, renderer, materials) {
     map: materials.pool.map, transparent: true, depthWrite: false, toneMapped: false,
     blending: T.AdditiveBlending, opacity: .64
   });
+  const fixtures = new T.Group();
+  scene.add(fixtures);
   for (const z of [-23, 5, 30]) {
     for (const x of [-.8, 38.6]) {
       const lamp = new T.Sprite(glow);
       lamp.scale.setScalar(3.8);
       lamp.position.set(x, 6.36, z);
-      scene.add(lamp);
+      fixtures.add(lamp);
     }
   }
   const sky = makeSky();
@@ -35,10 +37,11 @@ function lighting(scene, renderer, materials) {
   const lamps = [[-20, 7, -12], [20, 7, -8], [10, 8, 18]].map(position => {
     const lamp = new T.PointLight(0xffd896, 0, 32, 2);
     lamp.position.set(...position);
-    scene.add(lamp);
+    fixtures.add(lamp);
     return lamp;
   });
-  return night => {
+  return (night, side = 1) => {
+    fixtures.scale.x = side;
     scene.background = night ? new T.Color(0x091832) : sky;
     scene.fog = new T.Fog(night ? 0x0c1b38 : 0xc0d6df);
     scene.environmentIntensity = night ? .08 : .52;
@@ -76,7 +79,9 @@ export function createScene(host, layer, onSelect, onClear, onState) {
   controls.maxDistance = 255;
   controls.minPolarAngle = .12;
   controls.maxPolarAngle = Math.PI / 2 - .09;
-  const materials = makeStation(scene);
+  const materials = makeMaterials();
+  const models = new Map();
+  let site, model;
   const setLighting = lighting(scene, renderer, materials);
   setLighting(false);
 
@@ -172,13 +177,34 @@ export function createScene(host, layer, onSelect, onClear, onState) {
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(Math.min(devicePixelRatio, Math.sqrt(2700000 / (width * height))));
     renderer.setSize(width, height, false);
-    if (shot) move(viewpoint(shot, bounds.width, height), false);
+    if (shot) move(viewpoint(shot, bounds.width, height, site), false);
     else schedule();
+  }
+
+  function setStation(stationId) {
+    const next = stationLayout(stationId);
+    if (next === site) return;
+    if (model) scene.remove(model);
+    site = next;
+    model = null;
+    if (site) {
+      if (!models.has(site.id)) {
+        const root = new T.Group();
+        makeStation(root, site, materials);
+        models.set(site.id, root);
+      }
+      model = models.get(site.id);
+      scene.add(model);
+    }
+    setLighting(night, site?.side);
+    setDevices([]);
+    shot = 'all';
+    move(viewpoint(shot, bounds.width, height, site), false);
   }
 
   function setDevices(devices, selection) {
     layer.replaceChildren();
-    const slots = matchDevices(devices);
+    const slots = matchDevices(devices, site?.id);
     markers = [];
     for (const device of devices) {
       const placement = slots.get(device.id);
@@ -214,7 +240,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
 
   function focus(id) {
     shot = highlight(id)?.placement ?? 'all';
-    move(viewpoint(shot, bounds.width, height), true);
+    move(viewpoint(shot, bounds.width, height, site), true);
   }
 
   const zoom = factor => {
@@ -241,7 +267,10 @@ export function createScene(host, layer, onSelect, onClear, onState) {
       (event.clientX - rect.left) / rect.width * 2 - 1,
       1 - (event.clientY - rect.top) / rect.height * 2
     ), camera);
-    const hit = ray.intersectObjects(scene.children, false).find(item => item.object.material.visible && !item.object.material.transparent && item.object !== ring);
+    if (!model) return;
+    const hit = ray.intersectObjects(model.children, false).find(item =>
+      item.object.material.visible && !item.object.material.transparent
+    );
     const code = hit?.object.userData.deviceCodes?.[hit.instanceId];
     const marker = markers.find(m => m.placement.code === code);
     if (marker) onSelect(marker.device.id);
@@ -257,7 +286,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
   });
   canvas.addEventListener('webglcontextrestored', () => {
     lost = false;
-    setLighting(night);
+    setLighting(night, site?.side);
     onState('');
     resize();
   });
@@ -267,7 +296,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
   observer.observe(center);
   resize();
   return {
-    setDevices, focus, resize, zoom,
+    setStation, setDevices, focus, resize, zoom,
     pose() {
       const { eye, target } = flight?.to ?? { eye: camera.position, target: controls.target };
       return { eye: eye.toArray(), target: target.toArray() };
@@ -285,7 +314,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
     },
     toggleLight() {
       night = !night;
-      setLighting(night);
+      setLighting(night, site?.side);
       schedule();
       return night;
     }

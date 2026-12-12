@@ -15,11 +15,17 @@ export async function read(path, signal) {
     cache: 'no-store',
     signal: AbortSignal.any([signal, AbortSignal.timeout(10000)])
   });
-  if (!response.ok) throw new Error(`接口返回 ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(`接口返回 ${response.status}`), { status: response.status });
   return response.json();
 }
 
-export const stations = signal => read('', signal);
+export async function stations(signal) {
+  const list = await read('', signal);
+  if (!Array.isArray(list) || !list.every(item => typeof item?.id === 'string' && item.id &&
+    typeof item.name === 'string' && (item.capacityMW == null || (Number.isFinite(item.capacityMW) && item.capacityMW >= 0))) ||
+    new Set(list.map(item => item.id)).size !== list.length) throw new Error('站点清单无效');
+  return list;
+}
 
 function validDevice(device) {
   return typeof device?.id === 'string' && typeof device.name === 'string' &&
@@ -28,7 +34,9 @@ function validDevice(device) {
 
 export async function devices(stationId, signal) {
   const list = await read(`/${encodeURIComponent(stationId)}/devices`, signal);
-  if (!Array.isArray(list) || !list.every(validDevice) || new Set(list.map(d => d.id)).size !== list.length) {
+  if (!Array.isArray(list) || !list.every(item => validDevice(item) &&
+      (item.stationId == null || item.stationId === stationId) && item.id.startsWith(stationId + '-')) ||
+      new Set(list.map(d => d.id)).size !== list.length) {
     throw new Error('设备列表无效');
   }
   return list;

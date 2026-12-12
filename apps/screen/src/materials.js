@@ -93,7 +93,8 @@ export function makeMaterials() {
   const contact = new T.MeshBasicMaterial({
     map: halo, color: 0x000000, opacity: .58, transparent: true, depthWrite: false
   });
-  return { matte, metal, solar, glass, light, gravel, grass, pool, contact };
+  const water = new T.MeshStandardMaterial({ color: 0x3199a1, metalness: .55, roughness: .16 });
+  return { matte, metal, solar, glass, light, gravel, grass, pool, contact, water };
 }
 
 export function makeSky() {

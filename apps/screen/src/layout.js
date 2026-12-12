@@ -1,22 +1,44 @@
 import { Vector3 } from 'three';
 
-// Local coordinates of the fictional model. These are not survey or map coordinates.
-export const placements = [
-  ['D1', '逆变器', -33, -15, 5, 3.2, 3.2],
-  ['D2', '逆变器', -11, -15, 5, 3.2, 3.2],
-  ['D3', '逆变器', -33, 15, 5, 3.2, 3.2],
-  ['D4', '逆变器', -11, 15, 5, 3.2, 3.2],
-  ['D5', '箱变', 11, -11, 7, 3.5, 4.5],
-  ['D6', '主变', 30, -11, 10, 7.4, 7],
-  ['D7', '气象站', 8, 22, 3, 9.3, 3],
-  ['D8', 'SVG', 26, 14, 9, 3.7, 4.5]
-].map(([code, type, x, z, width, height, depth]) => ({ code, type, x, z, width, height, depth }));
+// Fictional sites use model units only. World-space positions are shared by
+// the labels, camera and selection ring, while the mesh builder uses local X.
+const equipment = [
+  ['D1', '逆变器', 5, 3.2, 3.2],
+  ['D2', '逆变器', 5, 3.2, 3.2],
+  ['D3', '逆变器', 5, 3.2, 3.2],
+  ['D4', '逆变器', 5, 3.2, 3.2],
+  ['D5', '箱变', 7, 3.5, 4.5],
+  ['D6', '主变', 10, 7.4, 7],
+  ['D7', '气象站', 3, 9.3, 3],
+  ['D8', 'SVG', 9, 3.7, 4.5]
+];
 
-export function matchDevices(devices) {
+function layout(id, side, points, rows, lanes, seed, pond) {
+  const placements = equipment.map(([code, type, width, height, depth], index) => {
+    const [x, z] = points[index];
+    return { code, type, width, height, depth, x, z };
+  });
+  return { id, side, placements, rows, lanes, seed, pond };
+}
+
+const sites = new Map([
+  ['S1', layout('S1', 1,
+    [[-33, -15], [-11, -15], [-33, 15], [-11, 15], [11, -11], [30, -11], [8, 22], [26, 14]],
+    [-33, -26, -5, 2, 9, 26, 33], [-10, 20], 360, false)],
+  ['S2', layout('S2', -1,
+    [[10, -19], [32, -19], [14, 10], [35, 10], [-13, -10], [-30, -11], [-7, 24], [-23, 14]],
+    [-32, -25, -7, 0, 21, 28, 34], [-14, 15], 594, true)]
+]);
+
+export const stationLayout = id => sites.get(id);
+
+export function matchDevices(devices, stationId) {
   const entries = new Map();
+  const site = stationLayout(stationId);
+  if (!site) return entries;
   for (const item of devices) {
-    const code = item.id.split('-').at(-1);
-    const placement = placements.find(p => p.code === code && p.type === item.type);
+    if (item.stationId != null && item.stationId !== stationId) continue;
+    const placement = site.placements.find(p => item.id === `${stationId}-${p.code}` && p.type === item.type);
     if (placement) entries.set(item.id, placement);
   }
   return entries;
@@ -29,8 +51,10 @@ const presets = {
 };
 
 export const fov = 44;
-export function viewpoint(view, usableWidth, canvasHeight) {
-  const shot = typeof view === 'string' ? presets[view] : {
+export function viewpoint(view, usableWidth, canvasHeight, site) {
+  const side = site?.side ?? 1;
+  const preset = typeof view === 'string';
+  const shot = preset ? presets[view] : {
     center: [view.x, view.height * .23, view.z],
     width: Math.max(view.width * 2.35, view.height * 1.65),
     height: Math.max(view.height * 2.45, view.width * 1.95),
@@ -38,8 +62,9 @@ export function viewpoint(view, usableWidth, canvasHeight) {
     yaw: .52
   };
   const target = new Vector3(...shot.center);
+  if (preset) target.x *= side;
   const span = Math.max(shot.height, shot.width * canvasHeight / Math.max(1, usableWidth));
   const distance = span / (2 * Math.tan(fov * Math.PI / 360));
-  const eye = new Vector3().setFromSphericalCoords(distance, Math.PI / 2 - shot.pitch, shot.yaw);
+  const eye = new Vector3().setFromSphericalCoords(distance, Math.PI / 2 - shot.pitch, shot.yaw * side);
   return { target, eye: eye.add(target) };
 }

@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PerspectiveCamera, Raycaster, Vector3, Scene, MeshStandardMaterial } from 'three';
-import { fov, matchDevices, placements, viewpoint } from '../src/layout.js';
+import { PerspectiveCamera, Raycaster, Vector3, Group, MeshStandardMaterial } from 'three';
+import { fov, matchDevices, stationLayout, viewpoint } from '../src/layout.js';
 import { makeStation } from '../src/model.js';
 
-function cameraAt(view, width, height, usableWidth) {
-  const { eye, target } = viewpoint(view, usableWidth, height);
+function cameraAt(site, view, width, height, usableWidth) {
+  const { eye, target } = viewpoint(view, usableWidth, height, site);
   const camera = new PerspectiveCamera(fov, width / height, .22, 1100);
   camera.position.copy(eye);
   camera.lookAt(target);
@@ -13,42 +13,72 @@ function cameraAt(view, width, height, usableWidth) {
   return camera;
 }
 
-test('两站虚构设备按编号和类型定位，重排不会错位，未知编号不会误指', () => {
-  for (const sid of ['S1', 'S2']) {
-    const devices = placements.map(p => ({ id: sid + '-' + p.code, type: p.type })).reverse();
-    const map = matchDevices(devices);
-    assert.equal(map.size, 8);
-    for (const p of placements) assert.equal(map.get(sid + '-' + p.code), p);
-  }
-  assert.equal(matchDevices([{ id: 'S1-D2', type: '箱变' }, { id: 'S1-D9', type: '主变' }]).size, 0);
-});
-
-test('总览设备锚点位于两侧面板之间，兼顾窄屏', () => {
-  for (const [w, h, usable] of [[1920, 1080, 1044], [1280, 800, 684], [1024, 768, 486], [390, 447, 374]]) {
-    const camera = cameraAt('all', w, h, usable);
-    for (const p of placements) {
-      const point = new Vector3(p.x, p.height, p.z).project(camera);
-      assert.ok(Math.abs(point.x) * w / 2 < usable / 2 - 44, `${w} ${p.code}`);
-      assert.ok(Math.abs(point.y) < .65 && Math.abs(point.z) <= 1);
-    }
-  }
-});
-
-test('使用实际模型和 Three.js 射线检查 8 台设备在总览及近景的首个命中面', () => {
-  const scene = new Scene();
-  const keys = ['metal', 'solar', 'matte', 'glass', 'grass', 'gravel', 'light', 'pool', 'contact'];
+function build(site) {
+  const root = new Group();
+  const keys = ['metal', 'solar', 'matte', 'glass', 'grass', 'gravel', 'light', 'pool', 'contact', 'water'];
   const materials = Object.fromEntries(keys.map(key => [key, new MeshStandardMaterial()]));
-  materials.pool.visible = false;
-  makeStation(scene, materials);
-  scene.updateMatrixWorld();
-  const ray = new Raycaster();
-  for (const p of placements) {
-    for (const view of ['all', p]) {
-      const camera = cameraAt(view, 1440, 900, 780);
-      const point = new Vector3(p.x, p.height * .63, p.z).project(camera);
-      ray.setFromCamera(point, camera);
-      const hit = ray.intersectObjects(scene.children, false).find(item => item.object.material.visible);
-      assert.equal(hit?.object.userData.deviceCodes?.[hit.instanceId], p.code);
+  materials.pool.transparent = materials.contact.transparent = true;
+  makeStation(root, site, materials);
+  return { root, materials };
+}
+
+const sites = ['S1', 'S2'].map(stationLayout);
+test('虚构站区使用不同模型和对应设备，不能把同号的其他站设备绑定进来', () => {
+  for (const site of sites) {
+    const other = sites.find(entry => entry !== site);
+    const devices = site.placements.map(p => ({ id: site.id + '-' + p.code, type: p.type })).reverse();
+    const map = matchDevices(devices, site.id);
+    assert.equal(map.size, 8);
+    assert.equal(matchDevices(devices, other.id).size, 0);
+    assert.equal(matchDevices(devices, 'unknown').size, 0);
+    assert.equal(matchDevices([{ ...devices[0], stationId: other.id }], site.id).size, 0);
+    for (const p of site.placements) {
+      assert.equal(map.get(site.id + '-' + p.code), p);
+      assert.notEqual(p.x, other.placements.find(entry => entry.code === p.code).x);
     }
   }
+  assert.equal(matchDevices([{ id: 'S1-D2', type: '箱变' }, { id: 'S1-D9', type: '主变' }], 'S1').size, 0);
 });
+
+test('站区方阵数量、通道和蓄水池有实物差异，分区镜头与站点朝向一致', () => {
+  const summary = sites.map(site => {
+    const { root, materials } = build(site);
+    const count = material => root.children.find(mesh => mesh.material === material)?.count ?? 0;
+    for (const view of ['arrays', 'grid']) {
+      const { target } = viewpoint(view, 780, 900, site);
+      assert.equal(Math.sign(target.x), view === 'grid' ? site.side : -site.side);
+    }
+    return { panels: count(materials.solar), basins: count(materials.water), lanes: site.lanes };
+  });
+  assert.notEqual(summary[0].panels, summary[1].panels);
+  assert.notDeepEqual(summary[0].lanes, summary[1].lanes);
+  assert.deepEqual(summary.map(item => item.basins), [0, 2]);
+});
+
+for (const site of sites) {
+  test(`${site.id} 总览设备锚点都位于面板之间，兼顾窄屏`, () => {
+    for (const [w, h, usable] of [[1920, 1080, 1044], [1280, 800, 684], [1024, 768, 486], [390, 447, 374]]) {
+      const camera = cameraAt(site, 'all', w, h, usable);
+      for (const p of site.placements) {
+        const point = new Vector3(p.x, p.height, p.z).project(camera);
+        assert.ok(Math.abs(point.x) * w / 2 < usable / 2 - 44, `${w} ${p.code}`);
+        assert.ok(Math.abs(point.y) < .65 && Math.abs(point.z) <= 1);
+      }
+    }
+  });
+
+  test(`${site.id} 使用实模检查 8 台设备在总览、分区和近景的首个命中面`, () => {
+    const { root } = build(site);
+    const ray = new Raycaster();
+    for (const p of site.placements) {
+      for (const view of ['all', p.type === '逆变器' ? 'arrays' : 'grid', p]) {
+        const camera = cameraAt(site, view, 1440, 900, 780);
+        const point = new Vector3(p.x, p.height * .63, p.z).project(camera);
+        assert.ok(Math.abs(point.x) < 1 && Math.abs(point.y) < 1);
+        ray.setFromCamera(point, camera);
+        const hit = ray.intersectObjects(root.children, false).find(item => !item.object.material.transparent);
+        assert.equal(hit?.object.userData.deviceCodes?.[hit.instanceId], p.code, p.code + ' ' + view);
+      }
+    }
+  });
+}

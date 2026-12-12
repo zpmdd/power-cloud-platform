@@ -80,6 +80,7 @@ export async function readOperations(site, month, signal) {
   check(isMonth(month));
   const base = '/' + encodeURIComponent(site);
   const year = month.slice(0, 4);
+  /** @type {Array<[string, string, (data: object, site: string, month: string) => object]>} */
   const entries = [
     ['annual', '/reports/annual?year=' + year, annualSummary],
     ['inspections', '/inspections/report?year=' + year, inspectionSummary],
@@ -91,5 +92,8 @@ export async function readOperations(site, month, signal) {
     summarize(await read(base + path, signal), site, month)
   ));
   signal.throwIfAborted();
-  return Object.fromEntries(entries.map(([key], index) => [key, results[index].value ?? null]));
+  return Object.fromEntries(entries.map(([key], index) => {
+    const result = results[index];
+    return [key, result.status === 'fulfilled' ? result.value : null];
+  }));
 }
