@@ -144,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Expose-Headers", "Content-Disposition, Content-Digest")
         if name:
             self.send_header("Content-Disposition", content_disposition(name, mime))
-        if mime == "text/csv":
+        if mime in ("text/csv", "image/png", "image/jpeg"):
             digest = base64.b64encode(sha256(payload).digest()).decode("ascii")
             self.send_header("Content-Digest", f"sha-256=:{digest}:")
         self.send_header("Cache-Control", "no-store")
