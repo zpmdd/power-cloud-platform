@@ -56,6 +56,10 @@ def route(db, method, url, role, body, allowed_stations=None):
     path = url.path.rstrip("/").split("/")
     if method == "GET" and path == ["", "api", "stations"]:
         return [s for s in STATIONS if s["id"] in scope]
+    if path == ["", "api", "reports", "comparison"]:
+        check(method == "GET", 405, "电量对照仅支持查询")
+        # 多站表必须共用本次读事务，且按账号与角色的交集逐站核对。
+        return REGISTRY["reports"].comparison(db, parse_qs(url.query, keep_blank_values=True), role, scope)
     check(len(path) >= 5 and path[:3] == ["", "api", "stations"], 404, "路径不存在")
     sid, resource, *tail = path[3:]
     check(sid in scope, 403, "无该站权限")
