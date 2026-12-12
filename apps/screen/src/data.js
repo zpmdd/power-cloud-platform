@@ -31,7 +31,7 @@ export async function stations(signal) {
 
 function validDevice(device) {
   return typeof device?.id === 'string' && typeof device.name === 'string' &&
-    typeof device.type === 'string' && ['normal', 'warning'].includes(device.status);
+    typeof device.type === 'string' && device.type.trim() !== '' && ['normal', 'warning'].includes(device.status);
 }
 
 export async function devices(stationId, signal) {
@@ -42,6 +42,17 @@ export async function devices(stationId, signal) {
     throw new Error('设备列表无效');
   }
   return list;
+}
+
+// Count the same validated station list used for the rows, including devices without a 3D slot.
+export function deviceTypeCounts(list) {
+  const counts = new Map();
+  for (const { type } of list) counts.set(type, (counts.get(type) ?? 0) + 1);
+  return counts;
+}
+
+export function deviceMatches(device, status, type) {
+  return type != null ? device.type === type : status === 'all' || device.status === status;
 }
 
 export class DeviceMismatch extends Error {

@@ -27,6 +27,8 @@ export function validateState(state, site, month, deviceId = null) {
   if ((state.device ?? null) !== deviceId) return null;
   if (!['all', 'arrays', 'grid'].includes(state.view) ||
       !['all', 'normal', 'warning'].includes(state.filter)) return null;
+  if (state.typeFilter != null && (typeof state.typeFilter !== 'string' || !state.typeFilter.trim() ||
+      state.filter !== 'all')) return null;
   const vector = value => Array.isArray(value) && value.length === 3 &&
     value.every(v => Number.isFinite(v) && Math.abs(v) <= 350);
   if (state.pose && !(vector(state.pose.eye) && vector(state.pose.target))) return null;

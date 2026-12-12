@@ -175,13 +175,25 @@ h2 i { color: var(--mint); font-size: .93em }
 #day-date { font-size: 1.07em }
 #version { margin-right: auto }
 .assets { grid-column: 3 }
+.assets .stale { color: var(--amber); text-align: right }
 .filters { padding: clamp(10px, 1.8vh, 28px) 0; gap: .6em; font-size: var(--small) }
 .filters button { flex: 1; color: #c2d5e2; flex-direction: column; padding: .5em .2em .6em; background: #b5e6ff09; gap: .25em }
 .filters button[aria-pressed=true] { box-shadow: inset 0 0 0 1px #b8dcef40; background: #a3d6f117 }
 .filters strong { font-size: clamp(22px, 1.86vw, 40px) }
 [data-filter=normal] strong { color: var(--mint) }
 [data-filter=warning] strong { color: var(--amber) }
-#devices { display: grid; flex: 1; grid-template-rows: repeat(8,minmax(43px,1fr)); grid-auto-rows: 48px; overflow: auto; scrollbar-width: thin; scrollbar-color: #527382 transparent }
+.device-types {
+  flex: none; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .4em;
+  align-items: center; max-height: 8.8em; margin-bottom: .8em; overflow-y: auto;
+  color: var(--muted); font-size: var(--small); text-align: center; scrollbar-width: thin
+}
+.device-types:empty { display: none }
+.device-types [data-type] { min-height: 2.6em; padding-inline: .4em; background: #91c8de0d; color: #c2d5e2 }
+.device-types button:focus-visible { outline-offset: -2px }
+.device-types button[aria-pressed=true] { color: var(--mint); background: #69efd118; box-shadow: inset 0 0 0 1px #69efd18c }
+.device-types button span { overflow: hidden; text-overflow: ellipsis }
+.device-types strong { font-size: 1.3em; color: inherit }
+#devices { display: grid; flex: 1; grid-auto-rows: max(43px,12.5%); overflow: auto; scrollbar-width: thin; scrollbar-color: #527382 transparent }
 #devices:empty { display: none }
 #assets-state { flex: 1 }
 #devices button { justify-content: flex-start; border-top: var(--hair); border-radius: 0; gap: .8em; padding: 0 .5em; min-width: 0 }
@@ -233,6 +245,7 @@ footer { height: var(--foot); padding: 0 var(--inset); color: #e2edf4; font-size
   .metrics { grid-template-rows: 305px 340px }
   .heading { height: 50px }
   .assets { grid-column: 2 }
+  .device-types [data-type] { min-height: 36px }
   .gestures, #panels { display: none }
   .wide .metrics { display: grid }
   .wide .assets { display: flex }

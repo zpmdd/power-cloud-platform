@@ -1,6 +1,8 @@
 // Read-only integration check against the running local demonstration.
 import assert from 'node:assert/strict';
-import { stations, energy, devices, deviceInfo, read, linkedScope, reconcileDevices } from '../src/data.js';
+import {
+  stations, energy, devices, deviceInfo, read, linkedScope, reconcileDevices, deviceTypeCounts, deviceMatches
+} from '../src/data.js';
 import { regionData } from '../src/region-data.js';
 import { monthAlignment, readOperations } from '../src/operations.js';
 import { matchDevices } from '../src/layout.js';
@@ -33,6 +35,17 @@ for (const { id } of sites) {
   assert.equal(stats.total, marker.devices);
   assert.equal(stats.byStatus.normal, marker.normal);
   assert.equal(stats.byStatus.warning, marker.warnings);
+  const counts = deviceTypeCounts(list);
+  assert.deepEqual(Object.fromEntries(counts), stats.byType);
+  const classified = [];
+  for (const [type, count] of counts) {
+    const items = list.filter(device => deviceMatches(device, 'all', type));
+    assert.equal(items.length, count);
+    classified.push(...items.map(item => item.id));
+  }
+  assert.equal(classified.length, stats.total);
+  assert.deepEqual(classified.sort(), list.map(item => item.id).sort());
+  console.log(id, '各类型台数', Object.fromEntries(counts), '合计', classified.length);
   const layout = matchDevices(list, id);
   assert.equal(layout.size, 8);
   for (const item of list) {
