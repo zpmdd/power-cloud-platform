@@ -74,7 +74,8 @@ function BatchDetail({ id, report }: { id: string; report?: Preview }) {
     batch.id !== id ||
     batch.stationId !== station.id ||
     !Array.isArray(batch.rows) ||
-    batch.rows.some((row) => row?.stationId !== station.id)
+    !batch.rows.every(Boolean) ||
+    batch.rows.some((row) => row.stationId !== station.id)
   ) {
     return <Pending error="批次明细与当前站点或批次不匹配" reload={result.reload} />;
   }

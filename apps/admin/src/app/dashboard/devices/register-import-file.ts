@@ -107,7 +107,10 @@ export function checkPreview(report: Preview | null, stationId: string, digest: 
 }
 
 // 旧服务只提供 CSV，未返回预期版本。预检后读取最新台账，不使用开窗时可能已过期的列表。
-export function legacyPreview(report: Preview, records: Pick<RegisterRow, "id" | "stationId" | "version">[]): Preview {
+export function legacyPreview(
+  report: Preview,
+  records: (Pick<RegisterRow, "id" | "stationId" | "version"> | null)[],
+): Preview {
   const invalid = new ApiError("无法核对台账版本，请刷新并重新预检。", 409);
   if (!Array.isArray(records)) throw invalid;
   const versions = new Map<string, number>();
@@ -131,7 +134,7 @@ export function legacyPreview(report: Preview, records: Pick<RegisterRow, "id" |
 }
 
 // 即使设备、资产编号与原行号相同，只修改备注也会写入新的登记版本。
-export function matchesPreview(batch: Batch, report: Preview): boolean {
+export function matchesPreview(batch: Batch | null, report: Preview): boolean {
   if (
     !report.previewId ||
     report.invalid ||
@@ -149,11 +152,12 @@ export function matchesPreview(batch: Batch, report: Preview): boolean {
     return false;
   const expected = report.rows.filter((row) => row.changed);
   // 服务按原行号升序返回，精确核对每一条，不允许缺行、错行或重复。
-  return batch.rows.every((row, index) => {
-    const item = expected[index];
+  if (expected.length !== batch.rows.length) return false;
+  return expected.every((item, index) => {
+    const row = batch.rows[index];
     return (
       row?.stationId === report.stationId &&
-      item?.line === row.line &&
+      item.line === row.line &&
       item.id === row.id &&
       item.assetCode === row.assetCode &&
       item.nextVersion !== undefined &&

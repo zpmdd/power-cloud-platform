@@ -125,6 +125,9 @@ test("同一行只改备注时核对写入版本，整份旧回执不能指向�
     rows: [{ ...saved, version: 2, note: "虚构第一版补记" }],
   };
   assert.ok(matchesPreview(receipt, preview));
+  assert.equal(matchesPreview(null, preview), false);
+  assert.equal(matchesPreview({ ...receipt, rows: Array(1) }, preview), false);
+  assert.equal(matchesPreview({ ...receipt, rows: JSON.parse("[null]") }, preview), false);
   assert.equal(matchesPreview(previous, preview), false);
   for (const override of [{ line: 3 }, { stationId: "S2" }, { id: "S1-D1" }, { assetCode: "12" }, { version: 4 }]) {
     assert.equal(matchesPreview({ ...receipt, rows: [{ ...saved, ...override }] }, preview), false);
@@ -133,7 +136,13 @@ test("同一行只改备注时核对写入版本，整份旧回执不能指向�
   assert.equal(matchesPreview(receipt, older), false);
   const current = { stationId: station, id: target.id, version: 2 };
   assert.deepEqual(legacyPreview(older, [current]), preview);
-  for (const rows of [[], [current, current], [{ ...current, stationId: "S2" }], [{ ...current, version: 0 }]]) {
+  for (const rows of [
+    [],
+    [null],
+    [current, current],
+    [{ ...current, stationId: "S2" }],
+    [{ ...current, version: 0 }],
+  ]) {
     assert.throws(() => legacyPreview(older, rows), /台账版本/);
   }
 });

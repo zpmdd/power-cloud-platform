@@ -106,7 +106,7 @@ function PreviewTable({ report, previous, excel }: { report: Preview; previous: 
         </div>
       )}
       <div className="@container max-h-[40dvh] overflow-auto rounded-lg border">
-        <table className="data-table @max-lg:block @max-lg:[&_tbody]:block @max-lg:[&_tr]:grid @max-lg:[&_tr]:grid-cols-[3rem_minmax(0,1fr)_minmax(0,1fr)] @max-lg:[&_th]:px-2 @max-lg:[&_td]:px-2 @max-lg:[&_td]:py-1.5">
+        <table className="data-table @max-lg:block @max-lg:[&_tbody]:block @max-lg:[&_td]:px-2 @max-lg:[&_td]:py-1.5 @max-lg:[&_th]:px-2 @max-lg:[&_tr]:grid @max-lg:[&_tr]:grid-cols-[3rem_minmax(0,1fr)_minmax(0,1fr)]">
           <caption className="sr-only">{errorsOnly ? "预检错误行" : "全部预检结果"}</caption>
           <thead className="bg-background sticky top-0 z-10 @max-lg:block">
             <tr>
