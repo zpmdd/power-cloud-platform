@@ -7,6 +7,11 @@ import type { DispatchItem, Plan } from "./production";
 export const requestStates = { pending: "待预审", returned: "已退回", approved: "已通过" };
 export const requestActions = { submit: "提请预审", return: "预审退回", resubmit: "修改重送", approve: "通过并下达" };
 
+export function displayApprovalNote(value?: string) {
+  if (!value) return "未填写意见";
+  return trimFormText(value) ? value : "原记录仅含不可见字符";
+}
+
 type RecordFields = DispatchItem &
   Pick<Plan, "title" | "category" | "cycle" | "description"> & {
     items?: Plan["items"];

@@ -25,7 +25,7 @@ import {
   reviewApprovalBatch,
   validBatchNote,
 } from "./approval-batch";
-import type { ApprovalRequest } from "./preapproval";
+import { type ApprovalRequest, displayApprovalNote } from "./preapproval";
 import type { Production } from "./production";
 import { PlanItems } from "./request-dialog";
 
@@ -40,7 +40,7 @@ export function ApprovalBatchResult({ receipt }: { receipt: ApprovalBatch }) {
       </summary>
       <div className="text-muted-foreground mt-2 space-y-1 text-xs">
         <p>批次号　{receipt.requestId} · 以下为办理时的结果，最新状态见申请列表。</p>
-        {receipt.note && <p className="whitespace-pre-wrap">统一意见　{receipt.note}</p>}
+        {receipt.note && <p className="whitespace-pre-wrap">统一意见　{displayApprovalNote(receipt.note)}</p>}
         {receipt.requests.map((row, i) => (
           <p key={row.id}>
             {i + 1}. 申请 #{row.id} · V{row.version}
@@ -134,7 +134,7 @@ export function ApprovalBatchDialog({ production, requests, action, saved, close
                 第 {i + 1} 项　申请 #{row.id} · 申请版本 V{row.version}
               </p>
               <PlanItems plan={row} />
-              <p className="whitespace-pre-wrap">送审说明　{row.note}</p>
+              <p className="whitespace-pre-wrap">送审说明　{displayApprovalNote(row.note)}</p>
               {!canIssue(row, production.plans) && (
                 <p className="text-destructive text-xs">送审方案与当前目录不一致，请退回后重新提请。</p>
               )}

@@ -14,6 +14,7 @@ import { ListExport } from "./list-export";
 import {
   type ApprovalRequest,
   availableActions,
+  displayApprovalNote,
   requestDates,
   requestPlanLabel,
   requestPlanNumber,
@@ -356,7 +357,7 @@ export function RequestPanel({
                     </td>
                     <td className="hidden max-w-52 @4xl:table-cell">
                       <p className="line-clamp-2 [overflow-wrap:anywhere] whitespace-normal">
-                        {latest?.note || "未填写意见"}
+                        {displayApprovalNote(latest?.note)}
                       </p>
                       {latest && (
                         <time className="text-muted-foreground mt-1 block text-xs" dateTime={latest.at}>

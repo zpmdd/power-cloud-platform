@@ -26,6 +26,7 @@ import {
   type ApprovalRequest,
   actOnRequest,
   availableActions,
+  displayApprovalNote,
   requestActions,
   requestDates,
   requestPath,
@@ -96,7 +97,7 @@ function RequestHistory({ request }: { request: ApprovalRequest }) {
                 {timestamp(entry.at)}
               </time>
             </div>
-            <p className="whitespace-pre-wrap">{entry.note || "未填写意见"}</p>
+            <p className="whitespace-pre-wrap">{displayApprovalNote(entry.note)}</p>
             <p className="text-muted-foreground text-xs tabular-nums">
               {requestPlanTitle(entry)} · {requestDates(entry)} · 项目部 {projectName(entry)}
             </p>
@@ -269,10 +270,10 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
             <p className="text-muted-foreground text-xs">申请编号　{request.id}</p>
             {editing && <h3 className="font-medium">上次送审计划</h3>}
             <PlanItems plan={request} />
-            <p className="whitespace-pre-wrap">申请说明　{request.note}</p>
+            <p className="whitespace-pre-wrap">申请说明　{displayApprovalNote(request.note)}</p>
             {latest?.action === "return" && (
               <p className="rounded-lg bg-red-500/5 p-3 whitespace-pre-wrap text-red-700 dark:text-red-300">
-                退回意见　{latest.note}
+                退回意见　{displayApprovalNote(latest.note)}
               </p>
             )}
             {request.taskId && <p>工单编号　{request.taskId}</p>}

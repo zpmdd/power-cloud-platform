@@ -8,7 +8,7 @@ import {
   reviewApprovalBatch,
   validBatchNote,
 } from "../src/app/dashboard/production/approval-batch";
-import type { ApprovalRequest } from "../src/app/dashboard/production/preapproval";
+import { type ApprovalRequest, displayApprovalNote } from "../src/app/dashboard/production/preapproval";
 import type { Plan, Production, ProductionTask } from "../src/app/dashboard/production/production";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -185,6 +185,20 @@ test("批量意见按服务端去首尾空白，核对保留正文和字节序�
     assert.equal(validBatchNote("approve", edge + "字".repeat(1000)), false);
   }
   assert.ok(matchesBatch({ ...batch, note: "\u0085" }, completed(batch, "")));
+});
+
+test("保留单笔历史中仅有字节序标记的退回意见，重送仍能预审，新退回仍拦截", () => {
+  const back = completed({ ...batch, action: "return" }, "\uFEFF").requests[0];
+  assert.ok(back.history);
+  const retry = { ...back.history[0], action: "resubmit", version: 3 } as const;
+  const current = { ...a, version: 3, history: [...back.history, retry] };
+  assert.ok(pendingApproval(current, stationId));
+  assert.equal(validBatchNote("return", "\uFEFF"), false);
+  assert.equal(displayApprovalNote("\uFEFF"), "原记录仅含不可见字符");
+  assert.equal(displayApprovalNote("\uFEFF虚构原因"), "\uFEFF虚构原因");
+  assert.equal(displayApprovalNote(""), "未填写意见");
+  const changed = current.history.map((e) => (e.version === 2 ? { ...e, note: "\u0085" } : e));
+  assert.equal(pendingApproval({ ...current, history: changed }, stationId), false);
 });
 
 test("旧申请没有项目部和方案说明时沿用原始内容，工单持有派发时项目部，调期后可回查", () => {

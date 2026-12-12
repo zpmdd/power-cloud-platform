@@ -1,4 +1,4 @@
-import { trimFormText } from "@/lib/service-text";
+import { stripServiceText, trimFormText } from "@/lib/service-text";
 
 import type { ApprovalRequest } from "./preapproval";
 import { type Item, validHistoryTime, validSchedule } from "./production";
@@ -7,6 +7,11 @@ type HistoryEntry = NonNullable<ApprovalRequest["history"]>[number];
 
 export function filled(value: unknown): value is string {
   return typeof value === "string" && Boolean(trimFormText(value));
+}
+
+// 单笔历史可能已有服务端认可的 U+FEFF。核对旧记录时保留原文，新退回仍要求实际内容。
+function recordedNote(value: unknown) {
+  return typeof value === "string" && Boolean(stripServiceText(value));
 }
 
 export function validItem(item: Item | null) {
@@ -90,7 +95,7 @@ export function hasApprovalHistory(request: ApprovalRequest, initial?: { snapsho
         event.role !== "operator" ||
         event.status !== "pending" ||
         event.taskId !== null ||
-        !filled(event.note) ||
+        !recordedNote(event.note) ||
         !filled(event.planId) ||
         !Number.isSafeInteger(event.planVersion) ||
         event.planVersion < 1 ||
@@ -122,7 +127,7 @@ export function hasApprovalHistory(request: ApprovalRequest, initial?: { snapsho
         event.action !== "return" ||
         event.status !== "returned" ||
         event.taskId !== null ||
-        !filled(event.note)
+        !recordedNote(event.note)
       )
         return false;
     }
