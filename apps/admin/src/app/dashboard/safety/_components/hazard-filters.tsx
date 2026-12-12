@@ -10,7 +10,10 @@ type Props = {
   change: (patch: Partial<HazardFilters>) => void;
 };
 
+const ownerLabel = (name: string) => (name ? `「${name}」` : "全部责任人");
+
 export function HazardConditions({ filters, owners, change }: Props) {
+  const selectedOwner = ownerLabel(filters.owner);
   return (
     <div
       id="hazard-conditions"
@@ -34,21 +37,28 @@ export function HazardConditions({ filters, owners, change }: Props) {
           onValueChange={(value) => change({ owner: value === "*" ? "" : value.slice(1) })}
         >
           <SelectTrigger
-            className="w-full min-w-0"
+            className="w-full min-w-0 *:data-[slot=select-value]:min-w-0"
             id="hazard-owner"
             aria-label="当前责任人"
-            title={filters.owner || "全部责任人"}
+            title={selectedOwner}
           >
-            <SelectValue />
+            <SelectValue>
+              <span className="truncate whitespace-pre">{selectedOwner}</span>
+            </SelectValue>
           </SelectTrigger>
           <SelectContent position="popper" className="max-w-[min(26rem,90vw)]">
-            <SelectItem value="*">全部责任人</SelectItem>
+            <SelectItem value="*" title="全部责任人">
+              全部责任人
+            </SelectItem>
             {owners.map((owner) => (
-              <SelectItem key={owner} value={`#${owner}`} textValue={owner}>
-                <span className="wrap-anywhere whitespace-pre-wrap">
-                  {owner}
-                  {owner === "全部责任人" && "（责任人全名）"}
-                </span>
+              <SelectItem
+                key={owner}
+                value={`#${owner}`}
+                textValue={owner}
+                title={ownerLabel(owner)}
+                className="wrap-anywhere whitespace-pre-wrap"
+              >
+                {ownerLabel(owner)}
               </SelectItem>
             ))}
           </SelectContent>
