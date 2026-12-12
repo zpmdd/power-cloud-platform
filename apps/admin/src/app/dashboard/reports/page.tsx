@@ -1,20 +1,30 @@
 "use client";
 
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import Link from "next/link";
 
 import { ArrowRight, Download, Gauge, Scale, Target, Zap } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { monthLabel } from "@/lib/power";
 
-import { MonthSelect, PageHeading } from "../_components/controls";
+import { FileButton, MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { AnnualTable } from "./annual-table";
+import {
+  GridFilters,
+  type GridReport,
+  GridResults,
+  GridYear,
+  gridPeriod,
+  hasGridData,
+  initialFilters,
+} from "./grid-report";
 import {
   type AnnualReport,
   daysInMonth,
@@ -85,10 +95,26 @@ function MonthSummary({ report, cumulative }: { report: MonthlyReport; cumulativ
 }
 
 export default function ReportsPage() {
-  const { station, role, month } = useStation();
+  const { station, role, month, update } = useStation();
+  const [view, setView] = useState("generation");
+  const [filters, setFilters] = useState(initialFilters);
+  const generation = view === "generation";
+  const gridYear = view === "grid-year";
   const year = month.slice(0, 4);
-  const monthly = useResource<MonthlyReport>(role, stationPath(station.id, `reports?month=${month}`));
-  const annual = useResource<AnnualReport>(role, stationPath(station.id, `reports/annual?year=${year}`));
+  const monthly = useResource<MonthlyReport>(
+    role,
+    generation ? stationPath(station.id, `reports?month=${month}`) : null,
+  );
+  const annual = useResource<AnnualReport>(
+    role,
+    generation ? stationPath(station.id, `reports/annual?year=${year}`) : null,
+  );
+  const period = gridPeriod(month, gridYear, filters);
+  const grid = useResource<GridReport>(
+    role,
+    !generation && period.valid ? stationPath(station.id, `reports/grid?${period.query}`) : null,
+  );
+  const gridMismatch = grid.data !== undefined && (grid.data.stationId !== station.id || grid.data.year !== year);
   const report = monthly.data;
   const row = annual.data?.months.find((item) => item.month === month);
   const sharedStatus = !report && !annual.data && monthly.error === annual.error;
@@ -96,6 +122,12 @@ export default function ReportsPage() {
   function refresh() {
     monthly.reload();
     annual.reload();
+    grid.reload();
+  }
+
+  function switchView(next: string) {
+    setView(next);
+    refresh();
   }
 
   const onVisibilityChange = useEffectEvent(() => {
@@ -117,40 +149,94 @@ export default function ReportsPage() {
       report.hasData !== row.hasData);
 
   return (
-    <div className="space-y-5">
-      <PageHeading title="电量报表" detail={<>{station.name} · 发电量统计（kWh）</>} reload={refresh}>
-        <MonthSelect />
-        {report && (report.hasPlan || report.hasData) && !mismatch ? (
-          <Button asChild>
-            <a href={monthlyCsv(report)} download={`${station.id}-${month}-月报-虚构.csv`}>
+    <Tabs value={view} onValueChange={switchView} className="min-w-0 gap-4">
+      <PageHeading
+        title="电量报表"
+        detail={
+          <>
+            {station.name} · {generation ? "发电量统计（kWh）" : "上网与下网电量统计"}
+          </>
+        }
+        reload={refresh}
+      >
+        {gridYear ? <GridYear /> : <MonthSelect />}
+        {!generation && (
+          <FileButton
+            key={`${station.id}-${period.query}`}
+            path={stationPath(station.id, `reports/grid/export?${period.query}`)}
+            filename={`${station.id}-${period.filename}`}
+            disabled={!grid.data || gridMismatch || !grid.data.months.length || !hasGridData(grid.data.total)}
+          />
+        )}
+        {generation &&
+          (report && (report.hasPlan || report.hasData) && !mismatch ? (
+            <Button asChild>
+              <a href={monthlyCsv(report)} download={`${station.id}-${month}-月报-虚构.csv`}>
+                <Download />
+                导出月报
+              </a>
+            </Button>
+          ) : (
+            <Button disabled>
               <Download />
               导出月报
-            </a>
-          </Button>
-        ) : (
-          <Button disabled>
-            <Download />
-            导出月报
-          </Button>
-        )}
+            </Button>
+          ))}
       </PageHeading>
-      {mismatch ? (
-        <Pending error="月报与年报的当月数据不一致，请重新读取报表。" reload={refresh} />
-      ) : (
-        <>
-          {report && <MonthSummary report={report} cumulative={row?.cumulative} />}
-          {!report && !sharedStatus && <Pending {...monthly} />}
-          <AnnualTable
-            key={year}
-            report={annual.data}
-            error={annual.error}
-            reload={sharedStatus ? refresh : annual.reload}
-          />
-        </>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <TabsList aria-label="电量报表类型">
+          <TabsTrigger value="generation">发电量报表</TabsTrigger>
+          <TabsTrigger value="grid-month">上网月报</TabsTrigger>
+          <TabsTrigger value="grid-year">上网年报</TabsTrigger>
+        </TabsList>
+        {!generation && <GridFilters annual={gridYear} value={filters} change={setFilters} />}
+      </div>
+      <TabsContent value="generation" className="min-w-0 space-y-5">
+        {mismatch ? (
+          <Pending error="月报与年报的当月数据不一致，请重新读取报表。" reload={refresh} />
+        ) : (
+          <>
+            {report && <MonthSummary report={report} cumulative={row?.cumulative} />}
+            {!report && !sharedStatus && <Pending {...monthly} />}
+            <AnnualTable
+              key={year}
+              report={annual.data}
+              error={annual.error}
+              reload={sharedStatus ? refresh : annual.reload}
+            />
+          </>
+        )}
+        <p className="text-muted-foreground text-xs leading-5">
+          发电量按虚构样例的生产日报汇总，修订后可刷新核对。上网月报和年报使用独立的上网计划与读数。
+        </p>
+      </TabsContent>
+      {!generation && (
+        <TabsContent value={view} className="min-w-0">
+          {!period.valid && (
+            <div role="alert" className="panel flex flex-wrap items-center justify-center gap-2 p-6">
+              起始月不能晚于结束月。
+              <Button variant="outline" size="sm" onClick={() => setFilters({ ...filters, start: 1, end: 12 })}>
+                重置为全年
+              </Button>
+            </div>
+          )}
+          {period.valid && !grid.data && <Pending {...grid} />}
+          {gridMismatch && <Pending error="报表与当前站点或年度不一致，请重新读取。" reload={grid.reload} />}
+          {grid.data && !gridMismatch && (
+            <GridResults
+              report={grid.data}
+              label={period.label}
+              annual={gridYear}
+              filters={filters}
+              reset={() => setFilters({ ...filters, status: "all" })}
+              visit={(periodMonth) => {
+                update({ month: periodMonth });
+                switchView("grid-month");
+              }}
+            />
+          )}
+        </TabsContent>
       )}
-      <p className="text-muted-foreground text-xs leading-5">
-        本报表仅统计虚构样例的发电量，未分列上网、限电和故障损失。实际电量按当前日报汇总，修订后可刷新核对。
-      </p>
-    </div>
+    </Tabs>
   );
 }
