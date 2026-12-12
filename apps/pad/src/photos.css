@@ -25,6 +25,11 @@
   color: var(--ink);
 }
 
+.photo-name .photo-order {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
 .photo-picker h3 small,
 .photo-picker > p,
 .photo-name {

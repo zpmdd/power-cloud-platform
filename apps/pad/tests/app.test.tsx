@@ -1822,6 +1822,36 @@ it('切换任务时撤销仍在读取的旧图正文，迟到的同号图不能�
   expect(field('.picture-open img').getAttribute('src')).toBe('blob:current')
 })
 
+it('倒序保留旧图并选新图，原轮位置不变，本次序号与提交顺序一致', async () => {
+  const first = withPhotos(assigned(), [originalPhoto, similarPhoto])
+  tasks = [transition(first, 'return', '虚构补图')]
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sample')
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  request.mockImplementation(async (url, init) => (url.includes('/evidence/') ? photoResponse() : fallback(url, init)))
+  await mount()
+  const keep = [...root.querySelectorAll<HTMLButtonElement>('.photo-picker button[aria-pressed]')]
+  const order = () => [...root.querySelectorAll('.photo-picker .photo-order')].map(el => el.textContent)
+  expect(order()).toEqual([])
+  await act(() => keep[1].click())
+  await act(() => keep[0].click())
+  expect(order()).toEqual(['本次第 2 张，共 2 张', '本次第 1 张，共 2 张'])
+  await pickFile(localInput(), sampleFile(jpeg))
+  await contains('已选 3 / 3')
+  expect(order()).toEqual(['本次第 2 张，共 3 张', '本次第 1 张，共 3 张', '本次第 3 张，共 3 张'])
+  expect(keep[1].getAttribute('aria-label')).toContain('第 1 次填报 · 第 2 张，共 2 张 · 本次第 1 张，共 3 张')
+  await act(() => keep[1].click())
+  expect(order()).toEqual(['本次第 1 张，共 2 张', '本次第 2 张，共 2 张'])
+  await act(() => keep[1].click())
+  expect(order()).toEqual(['本次第 1 张，共 3 张', '本次第 3 张，共 3 张', '本次第 2 张，共 3 张'])
+  await act(() => localTiles()[1].closest('button')?.click())
+  expect(field('dialog[open] strong').textContent).toContain('本次第 3 张，共 3 张')
+  await act(() => field<HTMLButtonElement>('dialog[open] button').click())
+  request.mockRejectedValueOnce(new TypeError('offline'))
+  await click('重新提交')
+  expect(JSON.parse(String(posts()[0][1].body)).photos).toEqual([{ id: 'first' }, jpeg, { id: 'second' }])
+})
+
 it('同名和空格差异的历史照片按填报轮次、组内序号区分，重提回执顺序冲突先留稿再手动确认', async () => {
   const first = withPhotos(assigned(), [originalPhoto, similarPhoto])
   const second = withPhotos(transition(first, 'return', '虚构意见'), [similarPhoto, originalPhoto])

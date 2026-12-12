@@ -21,17 +21,22 @@ interface TileProps {
   task: Task
   photo: PhotoRef | NewPhoto
   caption: string
+  order?: string
   children?: ComponentChildren
 }
 
-function PhotoTile({ task, photo, caption, children }: TileProps) {
+function photoLabel(name: string, caption: string, order?: string) {
+  return [name, caption, order].filter(Boolean).join(' · ')
+}
+
+function PhotoTile({ task, photo, caption, order, children }: TileProps) {
   const loadPhoto = useContext(PhotoReader)
   const dialog = useRef<HTMLDialogElement>(null)
   const [preview, setPreview] = useState('')
   const [error, setError] = useState('')
   const local = 'dataUrl' in photo
   const url = local ? photo.dataUrl : preview
-  const label = `${photo.name} · ${caption}`
+  const label = photoLabel(photo.name, caption, order)
 
   useLayoutEffect(() => {
     if ('dataUrl' in photo || error) return
@@ -88,6 +93,7 @@ function PhotoTile({ task, photo, caption, children }: TileProps) {
       <p class="photo-name">
         {photo.name}
         <small>{caption}</small>
+        {order && <small class="photo-order">{order}</small>}
       </p>
       {children}
       <dialog ref={dialog} class="lightbox" aria-label={`照片预览 ${label}`}>
@@ -159,7 +165,13 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
   const fresh = photos.filter((photo): photo is NewPhoto => 'dataUrl' in photo)
   const round = task.history.filter(event => event.action === 'submit').length
   const previousLabels = captions(previous, `第 ${round} 次填报`)
-  const freshLabels = captions(fresh, `第 ${round + 1} 次填报 · 新图`)
+  const freshSource = `第 ${round + 1} 次填报 · 新图`
+  const freshLabels = captions(fresh, freshSource)
+  // 上轮照片按原顺序陈列，提交顺序由本次保留与新选的先后共同决定。
+  function orderOf(photo?: PhotoInput) {
+    if (!photo || fresh.length === photos.length) return
+    return `本次第 ${photos.indexOf(photo) + 1} 张，共 ${photos.length} 张`
+  }
 
   function add(photo: PhotoInput) {
     setError('')
@@ -228,15 +240,16 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
       )}
       {previous.length > 0 && (
         <>
-          <p>上次提交的照片需点「保留此图」才会随本次提交，未选的仍可从历史查看。</p>
+          <p>点「保留此图」复用上次的照片，未选的仍可从历史查看。新旧照片一起按本次选择顺序提交。</p>
           <div class="photo-grid">
             {previous.map((photo, index) => {
               const retained = photos.find(entry => 'id' in entry && entry.id === photo.id)
+              const order = orderOf(retained)
               return (
-                <PhotoTile key={photo.id} task={task} photo={photo} caption={previousLabels[index]}>
+                <PhotoTile key={photo.id} task={task} photo={photo} caption={previousLabels[index]} order={order}>
                   <button
                     type="button"
-                    aria-label={`${retained ? '移除' : '保留此图'} ${photo.name} · ${previousLabels[index]}`}
+                    aria-label={`${retained ? '移除' : '保留此图'} ${photoLabel(photo.name, previousLabels[index], order)}`}
                     aria-pressed={!!retained}
                     disabled={locked || (!retained && full)}
                     onClick={() => (retained ? remove(retained) : add({ id: photo.id }))}
@@ -295,18 +308,22 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
       )}
       {fresh.length > 0 && (
         <div class="photo-grid">
-          {fresh.map((photo, index) => (
-            <PhotoTile key={selections.get(photo)?.key} task={task} photo={photo} caption={freshLabels[index]}>
-              <button
-                type="button"
-                aria-label={`移除 ${photo.name} · ${freshLabels[index]}`}
-                disabled={locked}
-                onClick={() => remove(photo)}
-              >
-                移除
-              </button>
-            </PhotoTile>
-          ))}
+          {fresh.map((photo, index) => {
+            const order = orderOf(photo)
+            const caption = order ? freshSource : freshLabels[index]
+            return (
+              <PhotoTile key={selections.get(photo)?.key} task={task} photo={photo} caption={caption} order={order}>
+                <button
+                  type="button"
+                  aria-label={`移除 ${photoLabel(photo.name, caption, order)}`}
+                  disabled={locked}
+                  onClick={() => remove(photo)}
+                >
+                  移除
+                </button>
+              </PhotoTile>
+            )
+          })}
         </div>
       )}
     </section>
