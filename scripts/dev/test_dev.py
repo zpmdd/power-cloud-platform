@@ -1,11 +1,12 @@
 """在临时仓库中运行真实虚构 API 和替身前端，不接触开发端口。"""
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 import http.client
 import json
 import os
 from pathlib import Path
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -25,7 +26,8 @@ from pathlib import Path
 if sys.argv[1] == "--version":
     print(os.environ.get("TEST_NODE", "v22.12.0"))
     sys.exit(0)
-Path("launch.json").write_text(json.dumps([sys.argv[1:], os.getenv("NEXT_PUBLIC_API_BASE")]))
+Path("launch.json").write_text(json.dumps([
+    sys.argv[1:], os.getenv("NEXT_PUBLIC_API_BASE"), os.getenv("NEXT_PUBLIC_IDENTITY_MODE")]))
 if os.getenv("TEST_HANG") == Path.cwd().name:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     time.sleep(30)
@@ -106,12 +108,12 @@ sys.exit(dev.main())
             process.terminate()
             process.wait(timeout=12)
 
-    def api(self, path="/api/stations", body=None):
-        conn = http.client.HTTPConnection(dev.HOST, self.ports["api"], timeout=2)
+    def api(self, path="/api/stations", body=None, *, status=200, port=None):
+        conn = http.client.HTTPConnection(dev.HOST, port or self.ports["api"], timeout=2)
         try:
             conn.request("POST" if body else "GET", path, body)
             response = conn.getresponse()
-            self.assertEqual(response.status, 200)
+            self.assertEqual(response.status, status)
             return json.load(response)
         finally:
             conn.close()
@@ -184,9 +186,11 @@ sys.exit(dev.main())
 
     def test_stop_selected_and_idempotent(self):
         self.frontends()
+        self.env["NEXT_PUBLIC_IDENTITY_MODE"] = "local"
         process = self.start("--with-pad", "--temp-db", names=self.ports)
         for name in ("admin", "screen", "pad"):
-            command, base = json.loads((self.root / "apps" / name / "launch.json").read_text())
+            command, base, mode = json.loads((self.root / "apps" / name / "launch.json").read_text())
+            self.assertIsNone(mode)
             self.assertIn(dev.HOST, command)
             self.assertIn(str(self.ports[name]), command)
             if name == "admin":
@@ -232,7 +236,8 @@ sys.exit(dev.main())
         self.assertIn("已由本仓库", self.run_cli("start", "api", "--temp-db", success=False))
         self.log = self.root / "admin.log"
         admin = self.start("admin", "--api-port", custom, names=("admin",))
-        _, base = json.loads((self.root / "apps/admin/launch.json").read_text())
+        _, base, mode = json.loads((self.root / "apps/admin/launch.json").read_text())
+        self.assertIsNone(mode)
         self.assertEqual(base, f"http://{dev.HOST}:{custom}/api")
         self.run_cli("stop", "admin")
         self.assertEqual(admin.wait(timeout=10), 0, self.log.read_text())
@@ -241,6 +246,90 @@ sys.exit(dev.main())
         self.assertEqual(api.wait(timeout=10), 0)
         self.assertFalse(list(self.state.glob("demo-*")))
         self.assert_released("pad", "admin")
+
+    def test_accounts_and_demo_use_separate_databases_and_modes(self):
+        self.frontends()
+        account = Path(".secrets/虚构 账号.sqlite")
+        business = self.root / "local/identity-business.sqlite"
+        demo = self.root / "local/demo.sqlite"
+        port = self.ports["pad"]  # 借用预留的临时端口，未选择 PAD。
+        args = ("--accounts", account, "--api-port", str(port))
+        self.run_cli("check", "api", "admin", *args)
+        self.assertFalse((self.root / account).exists())
+        self.assertFalse(business.exists())
+        process = self.start("api", "admin", *args, names=("api", "admin"))
+        command, base, mode = json.loads((self.root / "apps/admin/launch.json").read_text())
+        self.assertNotIn(str(account), " ".join(command))
+        self.assertEqual(mode, "local")
+        self.assertEqual(base, f"http://{dev.HOST}:{port}/api")
+        self.assertIn("error", self.api(status=401, port=port))
+        self.assertFalse(dev.ready("/api/stations", port))
+        self.assertFalse(demo.exists())
+        self.run_cli("stop", "api", "admin")
+        self.assertEqual(process.wait(timeout=10), 0, self.log.read_text())
+        # 只核对表名，不读取账号内容。账号服务启动时无需创建任何用户。
+        for path, expected, absent in ((self.root / account, "identity_accounts", "daily"),
+                                       (business, "daily", "identity_accounts")):
+            self.assertTrue(path.is_file())
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+                tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertIn(expected, tables)
+            self.assertNotIn(absent, tables)
+        self.env["NEXT_PUBLIC_IDENTITY_MODE"] = "local"
+        process = self.start("api", "admin", names=("api", "admin"))
+        _, base, mode = json.loads((self.root / "apps/admin/launch.json").read_text())
+        self.assertIsNone(mode)
+        self.assertEqual(base, f"http://{dev.HOST}:{self.ports['api']}/api")
+        self.assertTrue(demo.is_file())
+        self.assertTrue(self.api())
+        self.assertFalse(dev.ready("/api/stations", self.ports["api"], account_mode=True))
+        self.run_cli("stop")
+        self.assertEqual(process.wait(timeout=10), 0, self.log.read_text())
+
+    def test_independent_account_api_and_admin_with_temporary_business_db(self):
+        account = self.root / ".secrets/accounts.sqlite"
+        api = self.start("api", "--accounts", account, "--temp-db")
+        self.assertIn("error", self.api(status=401))
+        self.assertTrue(account.is_file())
+        self.assertEqual(len(list(self.state.glob("identity-*/identity-business.sqlite"))), 1)
+        self.assertFalse((self.root / "local/identity-business.sqlite").exists())
+        self.frontends()
+        self.log = self.root / "admin.log"
+        admin = self.start("admin", "--accounts", account, names=("admin",))
+        _, base, mode = json.loads((self.root / "apps/admin/launch.json").read_text())
+        self.assertEqual((base, mode), (f"http://{dev.HOST}:{self.ports['api']}/api", "local"))
+        self.run_cli("stop", "api")
+        self.assertEqual(api.wait(timeout=10), 0)
+        self.assertFalse(list(self.state.glob("identity-*")))
+        self.assertTrue(account.is_file())
+        self.assertIsNone(admin.poll())
+        self.run_cli("stop", "admin")
+        self.assertEqual(admin.wait(timeout=10), 0)
+
+    def test_account_module_and_database_conflicts(self):
+        self.frontends()
+        self.assertNotIn("screen=", self.run_cli("check", "--accounts", "local/accounts.sqlite"))
+        for args in (("api", "screen"), ("admin", "pad"), ("api", "--with-pad")):
+            with self.subTest(args=args):
+                self.assertIn("--accounts", self.run_cli("start", *args, "--accounts",
+                                                        "local/accounts.sqlite", success=False))
+        self.assertFalse((self.root / "local").exists())
+        business = self.root / "local/identity-business.sqlite"
+        business.parent.mkdir()
+        business.touch()
+        alias = business.with_name("alias.sqlite")
+        alias.symlink_to(business)
+        hardlink = business.with_name("same.sqlite")
+        os.link(business, hardlink)
+        for path in (business, "local/../local/identity-business.sqlite", "local/demo.sqlite", alias, hardlink):
+            with self.subTest(path=path):
+                error = self.run_cli("start", "api", "--accounts", path, success=False)
+                self.assertIn("账号库须与业务库分开", error)
+        self.assertIn("锁文件", self.run_cli("check", "api", "--accounts", "local/dev/api.lock", success=False))
+        (business.parent / "demo.sqlite").symlink_to(business)
+        self.assertIn("独立业务库", self.run_cli("check", "api", success=False))
+        self.assertFalse(self.state.exists())
+        self.assertEqual(business.stat().st_size, 0)
 
 
 if __name__ == "__main__":

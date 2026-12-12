@@ -32,15 +32,20 @@ def options():
     parser.add_argument("modules", metavar="模块", nargs="*",
                         help="按需指定 api admin screen pad，默认启动前三项，stop 默认全部")
     parser.add_argument("--with-pad", action="store_true", help="同时启动或检查 pad")
-    parser.add_argument("--temp-db", action="store_true", help="使用退出即清理的独立演示库")
+    parser.add_argument("--accounts", type=Path, metavar="PATH",
+                        help="本机账号库，默认且仅支持 api 和 admin，可分别启动")
+    parser.add_argument("--temp-db", action="store_true", help="使用退出即清理的独立业务库，保留账号库")
     parser.add_argument("--api-port", type=int, default=PORTS["api"], help="指定 API 端口")
     args = parser.parse_intermixed_args()
-    names = args.modules or list(PORTS if args.action == "stop" else DEFAULT)
+    default = ("api", "admin") if args.accounts else DEFAULT
+    names = args.modules or list(PORTS if args.action == "stop" else default)
     if args.with_pad:
         names.append("pad")
     unknown = set(names) - PORTS.keys()
     if unknown:
         parser.error("未知模块 " + ", ".join(sorted(unknown)))
+    if args.accounts and (args.action == "stop" or {"screen", "pad"} & set(names)):
+        parser.error("--accounts 仅适用于启动或检查 api、admin，不能同时选择 screen 或 pad")
     if args.temp_db and ("api" not in names or args.action == "stop"):
         parser.error("--temp-db 需与 api 一起启动或检查")
     if not 1 <= args.api_port <= 65535:
@@ -52,6 +57,36 @@ def options():
     if "admin" in names and args.api_port == PORTS["admin"]:
         parser.error("后台和 API 不能使用相同端口")
     return args
+
+
+def same_file(left, right):
+    # 同时识别尚未创建的文件、符号链接、硬链接。
+    return left.resolve() == right.resolve() or (
+        left.exists() and right.exists() and left.samefile(right))
+
+
+def check_databases(args):
+    demo = ROOT / "local/demo.sqlite"
+    business = ROOT / "local/identity-business.sqlite"
+    args.db = business if args.accounts else demo
+    if "api" not in args.ports:
+        return
+    if not args.temp_db and same_file(demo, business):
+        raise RuntimeError("账号模式与演示模式须使用独立业务库")
+    if not args.accounts:
+        return
+    path = (ROOT / args.accounts.expanduser()).resolve()
+    if path.exists() and not path.is_file():
+        raise RuntimeError("--accounts 需要独立的账号库文件")
+    if ROOT in path.parents:
+        dirs = path.relative_to(ROOT).parts[:-1]
+        if not dirs or (dirs[0] not in ("local", "private") and ".secrets" not in dirs):
+            raise RuntimeError("账号库请放在 local/、private/、.secrets/ 或仓库外")
+    if same_file(path, demo) or same_file(path, business):
+        raise RuntimeError("账号库须与业务库分开")
+    if any(same_file(path, STATE / f"{name}.lock") for name in PORTS):
+        raise RuntimeError("账号库不能使用启动器的锁文件")
+    args.accounts = path
 
 
 def check_dependencies(names):
@@ -144,15 +179,20 @@ def request_stop(names):
                 time.sleep(0.1)
 
 
-def launch(name, port, api_port, db):
+def launch(name, port, api_port, db, accounts=None):
     cwd = ROOT
     env = os.environ.copy()
+    env.pop("NEXT_PUBLIC_IDENTITY_MODE", None)
     if name == "api":
         cmd = API_COMMAND + ["--port", str(port), "--db", str(db)]
+        if accounts:
+            cmd.extend(["--accounts", str(accounts)])
     else:
         cwd = ROOT / "apps" / name
         if name == "admin":
             env["NEXT_PUBLIC_API_BASE"] = f"http://{HOST}:{api_port}/api"
+            if accounts:
+                env["NEXT_PUBLIC_IDENTITY_MODE"] = "local"
             cmd = ["node", "node_modules/.bin/next", "dev", "--hostname", HOST, "--port", str(port)]
         else:
             cmd = ["node", "node_modules/.bin/vite", "--host", HOST, "--port", str(port), "--strictPort"]
@@ -190,12 +230,18 @@ def terminate(children):
         child.wait(timeout=2)
 
 
-def ready(path, port):
+def ready(path, port, account_mode=False):
     conn = http.client.HTTPConnection(HOST, port, timeout=0.5)
     try:
         conn.request("GET", path)
         response = conn.getresponse()
         if path == "/api/stations":
+            if account_mode:
+                # 未登录的账号服务应返回 401。就绪探测不需要创建账号或登录。
+                if response.status != 401:
+                    return False
+                error = json.load(response)
+                return isinstance(error, dict) and isinstance(error.get("error"), str)
             return response.status == 200 and isinstance(json.load(response), list)
         return 200 <= response.status < 400
     except (OSError, http.client.HTTPException, ValueError):
@@ -217,17 +263,18 @@ def supervise(args):
     STATE.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         locks = {name: reserve(stack, name) for name in args.ports}
-        db = ROOT / "local" / "demo.sqlite"
+        db = args.db
         if args.temp_db:
-            temporary = tempfile.TemporaryDirectory(prefix="demo-", dir=STATE)
+            prefix = "identity-" if args.accounts else "demo-"
+            temporary = tempfile.TemporaryDirectory(prefix=prefix, dir=STATE)
             stack.callback(temporary.cleanup)
-            db = Path(temporary.name) / "demo.sqlite"
+            db = Path(temporary.name) / db.name
         children = {}
         stack.callback(terminate, children.values())
         for name, port in args.ports.items():
             if stopping:
                 return
-            children[name] = launch(name, port, args.api_port, db)
+            children[name] = launch(name, port, args.api_port, db, args.accounts)
         deadline = time.monotonic() + START_TIMEOUT
         waiting = set(children)
         while children and not stopping:
@@ -244,7 +291,7 @@ def supervise(args):
                 if child.poll() is not None:
                     raise RuntimeError(f"{name} 意外退出（{child.returncode}），正在清理本次启动的服务")
                 path = "/api/stations" if name == "api" else "/"
-                if name in waiting and ready(path, args.ports[name]):
+                if name in waiting and ready(path, args.ports[name], bool(args.accounts)):
                     waiting.remove(name)
                     print(f"{name} 就绪 http://{HOST}:{args.ports[name]}{path}", flush=True)
             if waiting and time.monotonic() >= deadline:
@@ -260,12 +307,14 @@ def main():
         if args.action == "stop":
             request_stop(args.ports)
         else:
+            check_databases(args)
             check_dependencies(args.ports)
             check_ports(args.ports)
-            print("检查通过 " + " ".join(f"{key}={port}" for key, port in args.ports.items()), flush=True)
+            mode = "本机账号" if args.accounts else "演示角色"
+            print(f"{mode}模式检查通过 " + " ".join(f"{key}={port}" for key, port in args.ports.items()), flush=True)
             if args.action == "start":
                 if "api" in args.ports:
-                    print("虚构演示数据，使用" + ("临时库，停止后清理" if args.temp_db else " local/demo.sqlite"))
+                    print("虚构演示数据，使用" + ("临时业务库，停止后清理" if args.temp_db else f" local/{args.db.name}"))
                 print("按 Ctrl+C 停止本次启动的服务。", flush=True)
                 supervise(args)
     except KeyboardInterrupt:
