@@ -162,6 +162,7 @@ function DeviceParts({ device, reload }: { device: Detail; reload: () => void })
   if (parts == null) return <p className="text-muted-foreground">当前服务未提供部件明细</p>;
   if (
     !ownsRecords(device.id, parts) ||
+    parts.some((part) => part.stationId !== undefined && part.stationId !== device.stationId) ||
     (Number.isSafeInteger(device.componentCount) && parts.length !== device.componentCount)
   ) {
     return <Pending error="部件归属或数量与当前设备不一致" reload={reload} />;

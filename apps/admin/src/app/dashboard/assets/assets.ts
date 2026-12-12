@@ -30,7 +30,14 @@ export type Model = Specifications & {
   deviceCount: number;
   deviceIds: string[];
 };
-export type Part = { id: string; deviceId: string; name: string; model: string; serialNumber: string };
+export type Part = {
+  id: string;
+  stationId?: string;
+  deviceId: string;
+  name: string;
+  model: string;
+  serialNumber: string;
+};
 export type Point = { x: number; y: number };
 export type Asset = DeviceDetail & {
   bayCode?: string;
