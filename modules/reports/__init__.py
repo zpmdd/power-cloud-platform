@@ -1,0 +1,73 @@
+"""电力云平台电量报表。只读站点的月计划和当前日报。"""
+import re
+from decimal import Decimal, ROUND_HALF_UP
+
+from domain import Problem, check
+
+
+def initialize(db):
+    """复用已有计划和日报，无需额外建表或填充数据。"""
+
+
+def _read_months(db, sid, first, last):
+    # 同一条查询读取两个来源，避免按日报条数重复累加月计划，保留单边缺报月份。
+    rows = db.execute("""
+        SELECT month, SUM(plan) AS plan, SUM(actual) AS actual, COUNT(actual) AS days
+        FROM (
+            SELECT month, kwh AS plan, NULL AS actual
+            FROM plans
+            WHERE station = :sid AND month BETWEEN :first AND :last
+            UNION ALL
+            SELECT substr(day, 1, 7), NULL, kwh
+            FROM daily
+            WHERE station = :sid AND day BETWEEN :first || '-01' AND :last || '-31'
+        )
+        GROUP BY month
+    """, dict(sid=sid, first=first, last=last))
+    return {row["month"]: row for row in rows}
+
+
+def _summary(rows):
+    plan = sum(row["plan"] or 0 for row in rows)
+    actual = sum(row["actual"] or 0 for row in rows)
+    days = sum(row["days"] for row in rows)
+    # 两边都空的月份不参与汇总。缺任意一边时仍展示各自合计，不跨月错配。
+    comparable = bool(rows) and all(row["plan"] is not None and row["days"] for row in rows)
+    rate = None
+    if comparable and plan > 0:
+        percent = Decimal(actual) * 100 / plan
+        rate = float(percent.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    return dict(planKwh=plan, actualKwh=actual, dayCount=days,
+                hasPlan=any(row["plan"] is not None for row in rows),
+                hasData=days > 0, deviationKwh=actual - plan if comparable else None,
+                completionRate=rate)
+
+
+def _annual(db, sid, year):
+    data = _read_months(db, sid, year + "-01", year + "-12")
+    months, seen = [], []
+    for n in range(1, 13):
+        month = f"{year}-{n:02d}"
+        current = [data[month]] if month in data else []
+        seen.extend(current)
+        months.append(dict(month=month, **_summary(current), cumulative=_summary(seen)))
+    return dict(stationId=sid, year=year, months=months, total=months[-1]["cumulative"])
+
+
+def _period(query, name, default, pattern):
+    values = query.get(name, [default])
+    check(set(query) <= {name} and len(values) == 1 and re.fullmatch(pattern, values[0]),
+          400, f"请传入单个有效的 {name} 参数")
+    return values[0]
+
+
+def handle(db, method, sid, tail, query, role, body):
+    check(method == "GET", 405, "报表仅支持查询")
+    if not tail:
+        month = _period(query, "month", "2026-11", r"[1-9][0-9]{3}-(0[1-9]|1[0-2])")
+        data = _read_months(db, sid, month, month)
+        return dict(stationId=sid, month=month, **_summary(data.values()))
+    if tail == ["annual"]:
+        year = _period(query, "year", "2026", r"[1-9][0-9]{3}")
+        return _annual(db, sid, year)
+    raise Problem(404, "报表不存在")
