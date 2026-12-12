@@ -134,22 +134,27 @@ def _name(value):
     return value.strip()
 
 
-def _edit_profile(data, user, body):
+def _edit_profile(data, user, body, *, creating=False):
     required = {"version", "enabled", "roleIds"}
     optional = {"name", "primaryDepartmentId", "otherDepartmentIds"}
-    check(required <= set(body) <= required | optional and type(body["enabled"]) is bool)
+    if creating:
+        check(set(body) == required | optional, 400, "新增档案仅接受版本、姓名、启用状态、主部门、兼职部门和角色，均须提供")
+    else:
+        check(required <= set(body) <= required | optional)
+    check(type(body["enabled"]) is bool, 400, "档案启用状态须为布尔值")
     selected = _ids(body, "roleIds", data["roles"])
-    new_ids = set(selected) - set(user["roleIds"])
+    new_ids = set(selected) - set(user.get("roleIds", []))
     check(all(r["assignable"] for r in data["roles"] if r["id"] in new_ids),
           400, "停用角色只能保留或撤销")
-    primary = body.get("primaryDepartmentId", user["primaryDepartmentId"])
+    fields = {**user, **body}
+    primary = fields["primaryDepartmentId"]
     check(isinstance(primary, str) and primary, 400, "请选择主部门")
     _item(data["departments"], primary)
-    extras = _ids({**user, **body}, "otherDepartmentIds", data["departments"])
+    extras = _ids(fields, "otherDepartmentIds", data["departments"])
     check(primary not in extras, 400, "主部门不能同时选为兼职部门")
     paths = lineage(data["departments"])
     check(paths[primary] and all(paths[item] for item in extras), 400, "不能选择停用部门")
-    user.update(name=_name(body.get("name", user["name"])), enabled=body["enabled"],
+    user.update(name=_name(fields["name"]), enabled=body["enabled"],
                 roleIds=selected, primaryDepartmentId=primary, otherDepartmentIds=extras)
 
 
@@ -177,16 +182,24 @@ def handle(db, method, sid, tail, query, role, body):
     data = _read(db, sid)
     impact = None
     at = now()
-    if ((method == "PUT" and len(tail) == 2 and tail[0] == "users") or
+    creating = method == "POST" and tail in (["users"], ["users", "preview"])
+    if (creating or (method == "PUT" and len(tail) == 2 and tail[0] == "users") or
             (method == "POST" and len(tail) == 3 and tail[0] == "users" and tail[2] == "preview")):
         verify_version(body, data["version"])
         kind = "user"
-        after = _item(data["users"], tail[1])
-        before = dict(after)
-        _edit_profile(data, after, body)
+        if creating:
+            uid = f"{sid}-PV{data['version'] + 1}"
+            check(all(user["id"] != uid for user in data["users"]), 409, "预计档案编号已存在，请刷新并核实")
+            before, after = None, dict(id=uid)
+        else:
+            after = _item(data["users"], tail[1])
+            before = dict(after)
+        _edit_profile(data, after, body, creating=creating)
         impact = profile_preview(data, before, after)
-        if method == "POST":
+        if method == "POST" and tail[-1] == "preview":
             return impact
+        if creating:
+            data["users"].append(after)
     elif method == "PUT" and len(tail) == 2 and tail[0] == "roles":
         verify_version(body, data["version"])
         kind = "role"
@@ -213,4 +226,6 @@ def handle(db, method, sid, tail, query, role, body):
     data["version"] += 1
     snapshot = _snapshot(data)
     history.record(db, snapshot, at, kind, before, after, impact)
+    if creating:
+        snapshot["createdUserId"] = after["id"]
     return snapshot

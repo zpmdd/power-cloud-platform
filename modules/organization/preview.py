@@ -78,11 +78,17 @@ def profile_preview(data, original, updated):
     # 比较同一份已存方案下的档案变更。与草案相对基准的比较分开。
     plan = data["draft"] or data["baseline"]
     paths = lineage(data["departments"])
-    uid = original["id"]
-    before = evaluate(dict(data, users=[original]), plan, paths)[1][uid]
+    uid = updated["id"]
+    if original is None:
+        before = dict(sourceIds=[], roleIds=[], permissions=[], reason="未建档")
+    else:
+        before = evaluate(dict(data, users=[original]), plan, paths)[1][uid]
     after = evaluate(dict(data, users=[updated]), plan, paths)[1][uid]
-    return dict(stationId=data["stationId"], version=data["version"], applied=False,
-                **impact(uid, before, after, plan))
+    result = dict(stationId=data["stationId"], version=data["version"], applied=False,
+                  **impact(uid, before, after, plan))
+    if original is None:
+        result["created"] = True
+    return result
 
 
 def preview(data, plan):

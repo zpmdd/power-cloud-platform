@@ -66,6 +66,8 @@ def record(db, data, at, kind, before, after, impact=None):
         ids = set((before or {}).get(field, [])) | set(after.get(field, []))
         labels.update({item["id"]: item["name"] for item in data[group] if item["id"] in ids})
     detail = dict(before=before, after=after, labels=labels, impact=impact)
+    if kind == "user" and before is None:
+        detail["created"] = True
     if kind == "draft":
         # 保存时冻结每份档案的预计动作。后续调岗、改名或目录扩充不得重算这份历史。
         names = {user["id"]: user["name"] for user in data["users"]}
@@ -86,5 +88,11 @@ def read(db, sid, subject=None):
         sql += " AND subject=?"
         args.append(subject)
     rows = db.execute(sql + " ORDER BY version DESC", args)
-    return [dict(stationId=sid, version=row["version"], kind=row["kind"], subjectId=row["subject"],
-                 at=row["at"], applied=False, **json.loads(row["detail"])) for row in rows]
+    entries = [dict(stationId=sid, version=row["version"], kind=row["kind"], subjectId=row["subject"],
+                    at=row["at"], applied=False, **json.loads(row["detail"])) for row in rows]
+    for entry in entries:
+        if entry["kind"] == "user" and entry.get("created") and entry["before"] is None:
+            # 旧界面会直接读取调整前的部门和角色。只在返回时提供占位值，历史原件保留 null。
+            entry["before"] = dict(exists=False, id=entry["subjectId"], name="未建档", enabled=False,
+                                   primaryDepartmentId="", otherDepartmentIds=[], roleIds=[])
+    return entries

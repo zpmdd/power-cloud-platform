@@ -11,6 +11,8 @@
 | GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
 | GET /departments | 部门数组。id、parentId、name、code、kind、enabled。按父子顺序排列，根的 parentId 为 null。可传 name、code、kind、enabled |
 | GET /users | 档案数组。可传 name、enabled、departmentId、roleId。部门按主部门或兼职命中该部门及其下级去重 |
+| POST /users/preview | 试算新建虚构档案。返回与档案修改试算相同的字段，另有 `created: true`。userId 是预计编号，version 为当前站内版本 |
+| POST /users | 确认新建，返回保存后的本站完整快照及 `createdUserId`。该编号仅随本次创建回执返回 |
 | GET /users/{id} | id、name、enabled、primaryDepartmentId、otherDepartmentIds、roleIds |
 | GET /roles 或 /roles/{id} | 角色数组或单项。id、code、name、scope、departmentIds、assignable、createdAt、permissions。列表可传 name、code、assignable、createdFrom、createdTo |
 | GET /menus | 树形目录的有序节点数组。id、parentId、name、sort、component、actions。actions 为动作标识到中文名称的映射。可传 roleId，仅保留角色的动作和上级目录。页面同级排序不改变目录 |
@@ -29,6 +31,25 @@
 方案含三个字符串数组。departmentIds 选定直接授权部门，roleIds 选定允许纳入本站的业务角色，userIds 仅记录个人直授提议。空数组有效。baseline 是固定的虚构基准，draft、savedAt 首次保存前均为 null。时间含东八区偏移。version 是本站档案、角色和草案共用的整数版本。保存后加一，预览后其他人修改了档案也会造成提交冲突。
 
 错误返回 `{"error":"原因"}`。400 表示字段、停用对象、重复项或无变更等问题，403 表示请求角色无权操作，404 表示站内对象或路径不存在，409 表示版本冲突，请重新读取快照并复核。
+
+### 新增本站虚构人员档案
+
+仅运行员可试算和确认。两次 POST 均只接受以下六项，全部必填。示例使用虚构名称和部门。允许同名，按本站档案编号区分。新分配的角色必须可选。兼职部门和角色均可为空数组，返回顺序以目录为准。
+
+```json
+{
+  "version": 1,
+  "name": "虚构示例甲",
+  "enabled": false,
+  "primaryDepartmentId": "S1-RUN",
+  "otherDepartmentIds": [],
+  "roleIds": []
+}
+```
+
+试算不保存、不占号。按已存草案或样例基准计算新档案的预计动作，`before.reason` 为“未建档”，此前的部门来源、角色和动作均为空。确认后站内版本加一，编号为站号、`-PV` 和保存后的版本，例如 `S1-PV2`。版本过期或预计编号已存在均返回 409。档案启停和角色只参与模拟，不创建登录身份，不发布授权。
+
+核对回执时检查站点、保存后的版本、`createdUserId` 与预览的 `userId`，再按编号核对姓名、启停、主兼职部门及角色。没有收到回执时先读本站历史和目录。按预期版本、编号及 `after` 内容确认是否已创建，避免用新版号重复新建同名档案。
 
 ## 按部门试选电站
 
@@ -65,6 +86,8 @@
 草案使用虚构岗位。资产管理员可预览设备资料维护、导入和导出。运行观察员可预览设备导出与生产查询。生产任务执行员可预览生产下达、调期、提请和执行，生产任务审核员可预览执行前预审与执行后审核。两个新岗位都可查看生产申请及工单，默认未分配。分配、停用或改名都不会绑定登录角色。多个虚构岗位可合并试算，不能据此推断登录身份能兼任多个角色。
 
 ## 历史与升级
+
+新建历史沿用 `kind: "user"`，另有 `created: true`，`subjectId` 为分配的编号。数据库中的 `before` 为 `null`。为兼容原界面，查询时返回占位对象，含 `exists: false`、同一编号、名称“未建档”、`enabled: false`、空主部门和两个空数组，表示此前没有档案。后续修订保留真实的前后值，不带创建标记。
 
 沿用 `organization_state`、`organization_role_settings` 和 `organization_history`。初始化保留旧档案、版本和已存草案，不补造历史。若新增岗位的默认名称或权限字符与旧库自定义值重复，只给新岗位的冲突字段加后缀并记住该值。草案按稳定编号匹配，不自动勾选新增岗位。当前预览按最新目录计算，已选的资产管理员和运行观察员可显示新增动作。
 
