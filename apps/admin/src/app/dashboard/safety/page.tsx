@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { ClipboardPlus, Plus } from "lucide-react";
+import { ClipboardPlus, FileUp, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { CreateDialog } from "./_components/create-dialog";
 import { DetailDialog } from "./_components/detail-dialog";
+import { HazardImportDialog, HazardTemplate } from "./_components/hazard-import";
 import { Records } from "./_components/records";
 import { SafetyReport } from "./_components/report";
 import {
@@ -36,7 +37,7 @@ const scopeHints = {
 };
 
 export default function SafetyPage() {
-  const { station, role, month } = useStation();
+  const { station, role, month, update } = useStation();
   const [tab, setTab] = useState(role === "reviewer" ? "hazards" : "inspections");
   const [project, setProject] = useState("");
   const [selectedWeek, setSelectedWeek] = useState("");
@@ -106,17 +107,23 @@ export default function SafetyPage() {
             ))}
           </SelectContent>
         </Select>
-        {role === "operator" && (
+        {role === "operator" ? (
           <>
             <Button variant="outline" onClick={() => setDialog({ type: "create", kind: "inspections" })}>
               <ClipboardPlus />
               新建检查
+            </Button>
+            <Button variant="outline" onClick={() => setDialog({ type: "import" })}>
+              <FileUp />
+              导入隐患 CSV
             </Button>
             <Button onClick={() => setDialog({ type: "create", kind: "hazards" })}>
               <Plus />
               登记隐患
             </Button>
           </>
+        ) : (
+          <HazardTemplate />
         )}
       </PageHeading>
 
@@ -151,6 +158,23 @@ export default function SafetyPage() {
         })}
       </Tabs>
 
+      {dialog?.type === "import" && role === "operator" && (
+        <HazardImportDialog
+          close={dialogProps.close}
+          refresh={refresh}
+          imported={(rows) => {
+            if (project && rows.some((row) => row.project !== project)) setProject("");
+            setTab("hazards");
+            refresh();
+          }}
+          openRecord={(id) => setDialog({ type: "detail", kind: "hazards", id })}
+          openReport={(period, selected) => {
+            update({ month: period });
+            setSelectedWeek(selected);
+            setDialog(undefined);
+          }}
+        />
+      )}
       {dialog?.type === "create" && role === "operator" && (
         <CreateDialog
           {...dialogProps}

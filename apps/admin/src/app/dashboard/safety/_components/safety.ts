@@ -144,6 +144,7 @@ export function reportQuery(month: string, week: string, project: string) {
 
 export type RecordKey = { kind: Kind; id: string };
 export type DialogState =
+  | { type: "import" }
   | { type: "create"; kind: Kind; inspectionId?: string }
   | ({ type: "detail"; edit?: boolean } & RecordKey);
 
