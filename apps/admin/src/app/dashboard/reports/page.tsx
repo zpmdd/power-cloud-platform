@@ -17,6 +17,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { AnnualTable } from "./annual-table";
 import { GridComparison } from "./grid-comparison-table";
+import { GridReconciliation } from "./grid-reconciliation-panel";
 import {
   GridFilters,
   type GridReport,
@@ -345,6 +346,15 @@ export default function ReportsPage() {
                 update({ month: periodMonth });
                 switchView("grid-month");
               }}
+            />
+          )}
+          {view === "grid-month" && (
+            <GridReconciliation
+              key={`${role}:${station.id}:${month}:${period.query}`}
+              report={gridMismatch ? undefined : grid.data}
+              query={period.query}
+              unit={filters.unit}
+              refresh={refresh}
             />
           )}
         </TabsContent>

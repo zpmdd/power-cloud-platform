@@ -1,0 +1,304 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import type { Metric, Monthly, Reading } from "../src/app/dashboard/metering/metering";
+import {
+  type GenerationPlan,
+  readReconciliation,
+  reconcileMonth,
+  type TicketReport,
+} from "../src/app/dashboard/reports/grid-reconciliation";
+import { ReconciliationDetails } from "../src/app/dashboard/reports/grid-reconciliation-panel";
+import type { GridReport } from "../src/app/dashboard/reports/grid-report";
+import { ApiError } from "../src/lib/api";
+import assert from "node:assert/strict";
+import test from "node:test";
+
+function sample(stationId = "S1") {
+  const month = "2028-02";
+  const empty: Metric = { planKwh: null, actualKwh: null, dayCount: 0, deviationKwh: null, completionRate: null };
+  const generation: GenerationPlan = {
+    stationId,
+    month,
+    planKwh: 100,
+    planVersion: 3,
+    missingDates: Array.from({ length: 28 }, (_, i) => `${month}-${String(i + 2).padStart(2, "0")}`),
+  };
+  const reading: Reading = {
+    date: "2028-02-01",
+    generationKwh: 81,
+    generationVersion: 2,
+    exportKwh: 70,
+    version: 4,
+    limited: true,
+    curtailedKwh: 8,
+    faultLossKwh: 5,
+    importKwh: null,
+    auxiliaryKwh: null,
+  };
+  const row = {
+    month,
+    calendarDays: 29,
+    exportPlanVersion: 2,
+    metrics: {
+      generation: { planKwh: 100, actualKwh: 81, dayCount: 1, deviationKwh: -19, completionRate: 81 },
+      export: { planKwh: 80, actualKwh: 70, dayCount: 1, deviationKwh: -10, completionRate: 87.5 },
+      import: empty,
+      auxiliary: empty,
+    },
+    analysis: { limitedDays: 1, flagDays: 1, curtailedKwh: 8, curtailedDays: 1, faultLossKwh: 5, faultLossDays: 1 },
+  };
+  const meter: Monthly = { stationId, ...structuredClone(row), days: [reading], snapshot: "b".repeat(64) };
+  const grid: GridReport = {
+    stationId,
+    year: "2028",
+    months: [row],
+    total: structuredClone(row),
+    snapshot: "a".repeat(64),
+  };
+  const defects: TicketReport = {
+    stationId,
+    stats: { stationId, total: 1 },
+    snapshot: "c".repeat(64),
+    items: [{ stationId, id: "DEMO-01", reportedAt: "2028-01-31T16:00:00Z", version: 2, lostKwh: 3 }],
+  };
+  return { stationId, month, grid, meter, generation, defects };
+}
+
+test("虚构闰月逐日对照，发电与上网用各自的正计划，工单归东八区报缺日，损失不加回", () => {
+  const data = reconcileMonth(sample());
+  assert.deepEqual(data.issues, []);
+  assert.deepEqual(
+    data.plans.map((p) => [p.version, p.planKwh, p.actualKwh, p.completionRate]),
+    [
+      [3, 100, 81, 81],
+      [2, 80, 70, 87.5],
+    ],
+  );
+  assert.equal(data.days.length, 29);
+  assert.equal(data.days[28].date, "2028-02-29");
+  assert.equal(data.missing, 28);
+  const first = data.days[0];
+  assert.deepEqual([first.generationVersion, first.meterVersion, first.tickets?.[0].version], [2, 4, 2]);
+  assert.deepEqual(
+    [data.overlap, data.sharedLoss, first.fault, first.ticketLoss, first.delta, data.lossDelta],
+    [1, 1, 5, 3, 2, 2],
+  );
+  assert.equal(data.days[1].delta, null);
+  assert.deepEqual(
+    data.checks.map((c) => [c.value, c.delta]),
+    [
+      [81, 0],
+      [70, 0],
+      [8, 0],
+      [5, 0],
+      [1, 0],
+    ],
+  );
+});
+
+test("仅填限电量零的独立日报保留零，缺失发电、标记、损失和未知工单均不能补零", () => {
+  const x = sample();
+  Object.assign(x.meter.days[0], {
+    generationKwh: null,
+    generationVersion: null,
+    exportKwh: null,
+    limited: null,
+    curtailedKwh: 0,
+    faultLossKwh: null,
+  });
+  x.defects.items[0].lostKwh = null;
+  const data = reconcileMonth(x);
+  assert.deepEqual(
+    data.checks.map((c) => [c.value, c.count]),
+    [
+      [null, 0],
+      [null, 0],
+      [0, 1],
+      [null, 0],
+      [null, 0],
+    ],
+  );
+  assert.equal(data.ticketLoss, null);
+  assert.equal(data.lossDelta, null);
+  assert.equal(data.overlap, null);
+  assert.equal(data.plans[0].completionRate, null);
+  assert.equal(data.plans[0].deviationKwh, null);
+  assert.equal(data.days[0].hasMeter, true);
+  assert.equal(data.days[1].hasMeter, false);
+  assert.equal(data.knownCount, 0);
+});
+
+test("零计划与未建计划不同，实绩零可比，损失两边实报零也有可比日", () => {
+  const x = sample();
+  Object.assign(x.meter.days[0], { generationKwh: 0, exportKwh: 0, limited: false, curtailedKwh: 0, faultLossKwh: 0 });
+  x.defects.items[0].lostKwh = 0;
+  x.meter.metrics.export.planKwh = 0;
+  const data = reconcileMonth(x);
+  assert.deepEqual(
+    data.plans.map((p) => [p.planKwh, p.actualKwh, p.completionRate, p.deviationKwh]),
+    [
+      [100, 0, 0, -100],
+      [0, 0, null, 0],
+    ],
+  );
+  assert.deepEqual([data.paired, data.lossDelta, data.overlap, data.sharedLoss], [1, 0, 0, 0]);
+  x.generation.planKwh = null;
+  x.generation.planVersion = 0;
+  const absent = reconcileMonth(x).plans[0];
+  assert.deepEqual([absent.planKwh, absent.deviationKwh, absent.completionRate], [null, null, null]);
+});
+
+test("同日多张单有一笔未知时只列已填合计，不算该日差额，不以无工单补零", () => {
+  const x = sample();
+  x.defects.items.push({ ...x.defects.items[0], id: "DEMO-02", lostKwh: null });
+  x.defects.stats.total++;
+  const partial = reconcileMonth(x);
+  assert.deepEqual(
+    [partial.knownCount, partial.ticketCount, partial.ticketLoss, partial.paired, partial.lossDelta],
+    [1, 2, 3, 0, null],
+  );
+  x.defects.items[1].lostKwh = 4;
+  const all = reconcileMonth(x);
+  assert.deepEqual([all.ticketLoss, all.lossDelta, all.sharedLoss], [7, -2, 1]);
+  x.defects.items = [];
+  x.defects.stats.total = 0;
+  const none = reconcileMonth(x);
+  assert.deepEqual([none.ticketCount, none.ticketLoss, none.lossDelta], [0, null, null]);
+});
+
+test("两站分开核算，拒绝混站、混月、无时区、重复日报与重复工单", () => {
+  const y = sample("S2");
+  y.meter.days[0].exportKwh = 10;
+  assert.equal(reconcileMonth(y).plans[1].completionRate, 12.5);
+  assert.equal(reconcileMonth(sample()).plans[1].completionRate, 87.5);
+  for (const change of [
+    (x: typeof y) => {
+      x.meter = y.meter;
+    },
+    (x: typeof y) => {
+      x.grid = y.grid;
+    },
+    (x: typeof y) => {
+      x.generation = y.generation;
+    },
+    (x: typeof y) => {
+      x.defects = y.defects;
+    },
+    (x: typeof y) => {
+      x.defects.items = y.defects.items;
+    },
+    (x: typeof y) => {
+      x.meter.month = "2028-03";
+    },
+    (x: typeof y) => {
+      x.meter.days[0].date = "2028-02-30";
+    },
+    (x: typeof y) => {
+      x.meter.days.push(x.meter.days[0]);
+    },
+    (x: typeof y) => {
+      x.defects.items.push(x.defects.items[0]);
+      x.defects.stats.total++;
+    },
+    (x: typeof y) => {
+      x.defects.items[0].reportedAt = "2028-02-29T16:00:00Z";
+    },
+    (x: typeof y) => {
+      x.defects.items[0].reportedAt = "2028-02-01T00:00:00";
+    },
+    (x: typeof y) => {
+      x.meter.days[0].faultLossKwh = -1;
+    },
+  ]) {
+    const x = sample();
+    change(x);
+    assert.throws(() => reconcileMonth(x), ApiError);
+  }
+});
+
+test("月报差额和缺失天数单列，旧快照与版本未核", () => {
+  const x = sample();
+  delete x.grid.snapshot;
+  delete x.grid.months[0].analysis.curtailedDays;
+  x.meter.days[0].version = null;
+  x.grid.months[0].metrics.export.planKwh = 75;
+  x.grid.months[0].analysis.faultLossKwh = 7;
+  const data = reconcileMonth(x);
+  assert.equal(data.checks[2].reportedDays, null);
+  assert.equal(data.checks[2].mismatch, true);
+  assert.equal(data.checks[3].delta, -2);
+  assert.equal(data.plans[1].planDelta, 5);
+  assert.equal(data.days[0].unverified, true);
+  assert.match(data.issues.join(""), /快照/);
+});
+
+test("同站同月修订后即使读数相同也须重读，复查保留原筛选，独立来源失败不当作零", async () => {
+  const x = sample();
+  const query = "year=2028&startMonth=2&endMonth=2&status=behind";
+  let latest = { ...x.grid, snapshot: "d".repeat(64) };
+  const fetchCheck = () =>
+    readReconciliation(x.stationId, x.month, x.grid, query, async <T>(path: string) => {
+      if (path === "metering?month=2028-02") return x.meter as T;
+      if (path === "generation?month=2028-02") throw new ApiError("旧服务缺少计划", 404);
+      if (path === "defects/stats/report?month=2028-02") throw new ApiError("无该站权限", 403);
+      assert.equal(path, `reports/grid?${query}`);
+      return latest as T;
+    });
+  await assert.rejects(fetchCheck(), /重新核对/);
+  latest = { ...x.grid, snapshot: x.grid.snapshot ?? "" };
+  const result = await fetchCheck();
+  assert.match(result.issues.join(""), /无该站权限/);
+  assert.equal(result.plans[0].available, false);
+  assert.equal(result.ticketCount, undefined);
+  assert.equal(result.ticketLoss, null);
+  assert.equal(result.sharedLoss, null);
+});
+
+test("核对面板展示各自版本、完整工单号、核对范围和换版提示，不把同日记录合并", () => {
+  const render = (x: ReturnType<typeof sample>) =>
+    renderToStaticMarkup(createElement(ReconciliationDetails, { data: reconcileMonth(x), unit: "kWh", changed: true }))
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ");
+  const x = sample();
+  const output = render(x);
+  for (const label of [
+    "同月来源版本已变化",
+    "81.00%",
+    "87.50%",
+    "V2",
+    "V3",
+    "V4",
+    "2028-02-01",
+    "DEMO-01",
+    "限电与故障同日 1 天",
+    "日报和工单均报损 1 天",
+    "日报减工单 2",
+    "未报",
+    "无工单",
+    "不合并损失",
+  ])
+    assert.ok(output.includes(label), label);
+  x.meter.metrics.export.planKwh = 0;
+  x.meter.days[0].faultLossKwh = null;
+  x.meter.days[0].version = null;
+  const incomplete = render(x);
+  for (const label of ["零计划，无完成率", "版本未核", "日报减工单 —", "待核"])
+    assert.ok(incomplete.includes(label), label);
+});
+
+test("空月不产生零电量或同日损失结论，月报小计与当月不符要提示", () => {
+  const x = sample();
+  x.meter.days = [];
+  x.defects.items = [];
+  x.defects.stats.total = 0;
+  x.grid.total.metrics.export.actualKwh = 999;
+  const data = reconcileMonth(x);
+  assert.equal(data.missing, 29);
+  assert.equal(data.overlap, null);
+  assert.equal(data.sharedLoss, null);
+  assert.equal(data.lossDelta, null);
+  assert.ok(data.checks.every((row) => row.value === null && row.delta === null));
+  assert.match(data.issues.join(""), /小计与当月明细不一致/);
+});

@@ -1,0 +1,286 @@
+import { useEffect, useState } from "react";
+
+import { RefreshCw } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { errorMessage, jsonRequest, stationPath } from "@/lib/api";
+import { monthLabel } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Pending } from "../_components/state";
+import { amount, flag, rate, type Unit } from "../metering/metering";
+import { type Reconciliation, type ReconciliationDay, readReconciliation } from "./grid-reconciliation";
+import type { GridReport } from "./grid-report";
+
+function version(value: number | null | undefined) {
+  return value != null && Number.isSafeInteger(value) && value > 0 ? `V${value}` : "版本未核";
+}
+
+function reportedAmount(value: number | null, unit: Unit) {
+  return value === null ? "未报" : amount(value, unit);
+}
+
+function planNote(plan: Reconciliation["plans"][number]) {
+  if (!plan.available) return "计划未核";
+  if (plan.planKwh === null) return "未建计划";
+  if (plan.planKwh === 0) return "零计划，无完成率";
+  if (plan.actualKwh === null) return "实绩未报";
+  return "";
+}
+
+function PlanChecks({ data, unit }: { data: Reconciliation; unit: Unit }) {
+  return (
+    <dl className="grid gap-4 border-b px-4 py-3 @xl:px-5 @3xl:grid-cols-2">
+      {data.plans.map((plan) => {
+        const available = plan.available && plan.planKwh !== null;
+        const reason = planNote(plan);
+        return (
+          <div key={plan.name} className="space-y-1">
+            <dt className="text-sm font-medium">
+              {plan.name}完成率 · {rate(plan.completionRate)}
+            </dt>
+            <dd className="text-sm tabular-nums">
+              实绩 {reportedAmount(plan.actualKwh, unit)} / 计划 {amount(plan.planKwh, unit)}{" "}
+              {available && version(plan.version)}
+              {reason && ` · ${reason}`}
+            </dd>
+            <dd className="text-muted-foreground text-xs leading-5 tabular-nums">
+              已报 {plan.count}/{data.days.length} 天 · 实绩减计划 {amount(plan.deviationKwh, unit)}
+              {plan.available && plan.mismatch && (
+                <span className="text-destructive">
+                  {" "}
+                  · 月报计划 {amount(plan.reportedPlan, unit)} · 计划差 {amount(plan.planDelta, unit)}
+                </span>
+              )}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+function MonthChecks({ data, unit }: { data: Reconciliation; unit: Unit }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="data-table text-right tabular-nums" aria-label="日报合计与月报核对">
+        <thead>
+          <tr>
+            <th className="text-left">指标</th>
+            <th className="text-right">已报 / 应报天数</th>
+            <th className="text-right">月报已报天数</th>
+            <th className="text-right">日报合计</th>
+            <th className="text-right">月报值</th>
+            <th className="text-right">日报减月报</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.checks.map((row) => {
+            const format = (n: number | null) => (row.isDays ? String(n ?? "—") : amount(n, unit));
+            return (
+              <tr key={row.key}>
+                <td className="text-left font-medium">
+                  {row.key} {row.mismatch && <span className="text-destructive">待核</span>}
+                </td>
+                <td>
+                  {row.count} / {data.days.length}
+                </td>
+                <td>{row.reportedDays ?? "未核"}</td>
+                <td>{row.value === null ? "未报" : format(row.value)}</td>
+                <td>{format(row.reported)}</td>
+                <td>{format(row.delta)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function TicketLoss({ day, unit }: { day: ReconciliationDay; unit: Unit }) {
+  if (!day.tickets) return "未核";
+  if (!day.tickets.length) return "无工单";
+  return (
+    <details>
+      <summary className="cursor-pointer text-(--series-primary)">
+        {reportedAmount(day.ticketLoss, unit)} · 已填 {day.known}/{day.tickets.length} 单
+      </summary>
+      {day.tickets.map((ticket) => (
+        <p className="mt-1 text-xs" key={ticket.id}>
+          {ticket.id} · {version(ticket.version)} · {reportedAmount(ticket.lostKwh ?? null, unit)}
+        </p>
+      ))}
+    </details>
+  );
+}
+
+function DailyChecks({ data, unit }: { data: Reconciliation; unit: Unit }) {
+  const [attention, setAttention] = useState(false);
+  const review = data.days.filter((day) => day.missing || day.notes.length);
+  const rows = attention ? review : data.days;
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-y px-4 py-3 @xl:px-5">
+        <h3 className="text-sm font-medium">逐日来源 · {rows.length} 天</h3>
+        <Button size="sm" variant="outline" aria-pressed={attention} onClick={() => setAttention(!attention)}>
+          {attention ? "查看全部日期" : `只看缺项或待核（${review.length}）`}
+        </Button>
+      </div>
+      <div className="max-h-96 overflow-auto">
+        <table className="data-table text-right tabular-nums" aria-label="逐日发电、独立日报和缺陷工单">
+          <thead className="bg-card sticky top-0 z-10">
+            <tr>
+              <th className="bg-card sticky left-0 text-left">日期</th>
+              <th className="text-right">发电量 / 版本</th>
+              <th className="text-right">独立日报</th>
+              <th className="text-right">上网电量</th>
+              <th className="text-right">限电标记</th>
+              <th className="text-right">限电量</th>
+              <th className="text-right">日报故障损失</th>
+              <th className="text-right">工单损失 / 明细</th>
+              <th className="text-right">日报减工单</th>
+              <th className="text-left">核对提示</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((day) => (
+              <tr key={day.date}>
+                <td className="bg-card sticky left-0 text-left font-medium">{day.date}</td>
+                <td>
+                  {reportedAmount(day.generation, unit)} {day.generation !== null && version(day.generationVersion)}
+                </td>
+                <td>{day.hasMeter ? version(day.meterVersion) : "未报"}</td>
+                <td>{reportedAmount(day.supplied, unit)}</td>
+                <td>{day.limited === null ? "未报" : flag(day.limited)}</td>
+                <td>{reportedAmount(day.curtailed, unit)}</td>
+                <td>{reportedAmount(day.fault, unit)}</td>
+                <td>
+                  <TicketLoss day={day} unit={unit} />
+                </td>
+                <td>{amount(day.delta, unit)}</td>
+                <td className="text-left text-xs">
+                  {day.missing && <p>有缺项</p>}
+                  {day.notes.map((note) => (
+                    <p key={note} className="text-(--series-primary)">
+                      {note}
+                    </p>
+                  ))}
+                  {!day.missing && !day.notes.length && "—"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!rows.length && <p className="text-muted-foreground p-4 text-sm">没有缺项或需逐日核对的记录。</p>}
+      </div>
+    </>
+  );
+}
+
+type Result = { report: GridReport; data?: Reconciliation; error?: string; changed?: boolean };
+
+export function GridReconciliation({
+  report,
+  query,
+  unit,
+  refresh,
+}: {
+  report?: GridReport;
+  query: string;
+  unit: Unit;
+  refresh: () => void;
+}) {
+  const { station, role, month } = useStation();
+  const [result, setResult] = useState<Result | undefined>(undefined);
+  useEffect(() => {
+    if (!report?.months.length) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void readReconciliation(station.id, month, report, query, (path) =>
+      jsonRequest(role, stationPath(station.id, path), signal),
+    ).then(
+      (data) => {
+        if (signal.aborted) return;
+        setResult((previous) => ({
+          report,
+          data,
+          changed: previous?.data?.sources.some((value, index) => value !== data.sources[index]),
+        }));
+      },
+      (error) => {
+        if (!signal.aborted) setResult({ report, error: errorMessage(error) });
+      },
+    );
+    return () => controller.abort();
+  }, [station.id, role, month, report, query]);
+  if (!report?.months.length) return null;
+  const current = result?.report === report ? result : undefined;
+  const data = current?.data;
+  return (
+    <section className="panel min-w-0 overflow-hidden" aria-label="月度电量分析与逐日核对">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 @xl:px-5">
+        <h2 className="panel-title">{monthLabel(month)} · 月度分析与逐日核对</h2>
+        <div className="flex items-center gap-3">
+          <span className="text-muted-foreground text-xs">虚构样例 · {unit}</span>
+          <Button size="sm" variant="outline" disabled={!current} onClick={refresh}>
+            <RefreshCw />
+            重新核对
+          </Button>
+        </div>
+      </div>
+      {!data && <Pending error={current?.error} reload={refresh} />}
+      {data && <ReconciliationDetails data={data} unit={unit} changed={current.changed} />}
+    </section>
+  );
+}
+
+export function ReconciliationDetails({
+  data,
+  unit,
+  changed,
+}: {
+  data: Reconciliation;
+  unit: Unit;
+  changed?: boolean;
+}) {
+  return (
+    <>
+      <div className="text-muted-foreground space-y-1 px-4 pt-3 text-xs leading-5 @xl:px-5">
+        {changed && (
+          <p role="status" className="text-(--series-primary)">
+            同月来源版本已变化，以下为重新读取的结果，请核对明细。
+          </p>
+        )}
+        {data.issues.length > 0 && (
+          <p role="alert" className="text-destructive">
+            {data.issues.join(" ")}
+          </p>
+        )}
+        <p>
+          按各自已报实绩除以当月正计划计算，未报不补零。
+          {data.missing > 0 && `有 ${data.missing} 天缺项或未核，合计只含已填值。`}
+        </p>
+      </div>
+      <PlanChecks data={data} unit={unit} />
+      <MonthChecks data={data} unit={unit} />
+      <div className="space-y-1.5 px-4 py-3 text-sm leading-6 tabular-nums @xl:px-5">
+        <p>
+          已报记录中，限电与故障同日 {data.overlap ?? "—"} 天 · 日报和工单均报损 {data.sharedLoss ?? "—"} 天
+        </p>
+        {data.ticketCount === undefined ? (
+          <p>工单损失未核</p>
+        ) : (
+          <p>
+            已填损失 {data.knownCount}/{data.ticketCount} 单 · 工单已填合计 {amount(data.ticketLoss, unit)} · 可逐日比较{" "}
+            {data.paired} 天 · 日报减工单 {amount(data.lossDelta, unit)}
+          </p>
+        )}
+        <p className="text-muted-foreground text-xs leading-5">
+          工单按东八区报缺日列示，可展开查看编号和版本。仅当日报有值且当日所有工单都填有损失量时计算差额。限电标记为是或限电量为正，且同日任一来源报损大于零时提示同日。各来源独立读取，同日不代表同一事件。未核定去重、跨月归属、限电率分母和外因，不合并损失或加回实绩。
+        </p>
+      </div>
+      <DailyChecks data={data} unit={unit} />
+    </>
+  );
+}
