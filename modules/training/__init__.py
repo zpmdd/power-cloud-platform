@@ -1,0 +1,246 @@
+"""电力云平台 · 分站安全培训与持证台账。所有样例均为虚构。"""
+import csv
+import io
+import re
+from collections import defaultdict
+from datetime import date, timedelta
+from uuid import uuid4
+
+from domain import Problem, SCOPES, STATIONS, check, now, verify_version
+from .materials import materials
+
+
+RECORD = ("date", "project", "title", "owner", "content", "attendees", "assessment")
+CERTIFICATE = ("personId", "person", "department", "project", "category", "number", "reviewDate")
+FIELDS = {"records": RECORD, "certificates": CERTIFICATE}
+STATUS = {"valid": "有效", "due": "即将到期", "expired": "已过期"}
+RECORD_QUERY = {"month", "project", "keyword"}
+CERT_QUERY = {"asOf", "person", "department", "project", "category", "status", "reviewFrom", "reviewTo"}
+
+
+def initialize(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS training_records (
+        stationId TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL, updatedAt TEXT NOT NULL,
+        date TEXT NOT NULL, project TEXT NOT NULL, title TEXT NOT NULL, owner TEXT NOT NULL,
+        content TEXT NOT NULL, attendees INTEGER NOT NULL, assessment TEXT NOT NULL,
+        PRIMARY KEY(stationId, id))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS training_certificates (
+        stationId TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL, updatedAt TEXT NOT NULL,
+        personId TEXT NOT NULL, person TEXT NOT NULL, department TEXT NOT NULL, project TEXT NOT NULL,
+        category TEXT NOT NULL, number TEXT NOT NULL, reviewDate TEXT NOT NULL,
+        PRIMARY KEY(stationId, id), UNIQUE(stationId, number))""")
+    at = now()
+    today = date.fromisoformat(at[:10])
+    for station in STATIONS:
+        sid = station["id"]
+        project = "示例一部（虚构）" if sid == "S1" else "示例二部（虚构）"
+        for month in (10, 11, 12):
+            for day, title, content, count, result in (
+                (6, "班组安全交流", "分组讨论虚构交接记录，整理待确认问题与反馈。", 12, "已完成分组回顾。"),
+                (18, "台账填报练习", "辨认样例档案中的必填项，对比两份虚构表单的差异。", 8, ""),
+                (26, "月度案例研讨", "计划回顾本月培训，汇总下一期讨论主题。", 0, ""),
+            ):
+                day_text = f"2026-{month}-{day:02d}"
+                db.execute("INSERT OR IGNORE INTO training_records VALUES (?,?,1,?,?,?,?,?,?,?,?)",
+                           (sid, f"{sid}-T{month}{day:02d}", at, day_text, project, title + "（虚构）",
+                            "讲师甲（虚构）", content, count, result))
+        # 首次建库确定复审日。重启不移动日期，也不覆盖已编辑的样例。
+        for i, (code, name, dept, category, days) in enumerate((
+            ("01", "学员甲", "运行部", "电工证", 6),
+            ("01", "学员甲", "运行部", "安全员证", 90),
+            ("02", "学员乙", "检修部", "电工证", 23),
+            ("03", "学员丙", "检修部", "高处作业证", -2),
+            ("04", "学员丁", "运行部", "高处作业证", 120),
+        ), 1):
+            review = (today + timedelta(days=days)).isoformat()
+            db.execute("INSERT OR IGNORE INTO training_certificates VALUES (?,?,1,?,?,?,?,?,?,?,?)",
+                       (sid, f"{sid}-C{i}", at, sid + "-" + code, name + "（虚构）", dept,
+                        project, category, f"DEMO-{sid}-{i:03d}", review))
+
+
+def _text(value, limit=60, required=True, multiline=False):
+    check(isinstance(value, str) and len(value) <= limit, 400, f"文本长度不能超过 {limit} 个字符")
+    check(not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]", value)
+          and (multiline or not re.search(r"[\t\r\n]", value)), 400, "文本含无效字符")
+    check(not required or value.strip(), 400, "请完整填写必填项")
+    return value.strip()
+
+
+def _day(value):
+    check(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}", value),
+          400, "日期格式应为 YYYY-MM-DD")
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise Problem(400, "日期不存在") from None
+    return value
+
+
+def _params(query, allowed):
+    check(query.keys() <= allowed, 400, "不支持该筛选条件")
+    params = {}
+    for key, values in query.items():
+        check(isinstance(values, list) and len(values) == 1, 400, "筛选条件不能重复")
+        params[key] = _text(values[0], 100)
+    return params
+
+
+def _record_fields(body):
+    count = body.get("attendees")
+    check(type(count) is int and 0 <= count <= 9999, 400, "签到人数应为 0 至 9999 的整数")
+    result = _text(body.get("assessment", ""), 500, False, True)
+    check(count or not result, 400, "完成签到后才能填写评估")
+    return dict(date=_day(body.get("date")), project=_text(body.get("project")),
+                title=_text(body.get("title"), 100), owner=_text(body.get("owner")),
+                content=_text(body.get("content"), 2000, multiline=True),
+                attendees=count, assessment=result)
+
+
+def _certificate_fields(db, sid, ident, body):
+    data = {key: _text(body.get(key)) for key in CERTIFICATE}
+    _day(data["reviewDate"])
+    for key in ("personId", "number"):
+        check(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,59}", data[key]),
+              400, "编号需以字母或数字开头，可包含点、短横线、下划线")
+        data[key] = data[key].upper()
+    duplicate = db.execute(
+        "SELECT 1 FROM training_certificates WHERE stationId=? AND number=? AND id<>?",
+        (sid, data["number"], ident)).fetchone()
+    check(not duplicate, 400, "本站已有此证件编号")
+    other = db.execute(
+        "SELECT person,department,project FROM training_certificates "
+        "WHERE stationId=? AND personId=? AND id<>?", (sid, data["personId"], ident)).fetchone()
+    if other:
+        check(all(data[key] == other[key] for key in other.keys()), 400,
+              "该人员编号已有其他证件，请核对姓名、部门和项目部")
+    return data
+
+
+def _describe(kind, row, as_of):
+    item = dict(row)
+    if kind == "records":
+        item["status"] = "evaluated" if item["assessment"] else ("held" if item["attendees"] else "planned")
+    else:
+        days = (date.fromisoformat(item["reviewDate"]) - date.fromisoformat(as_of)).days
+        item.update(asOf=as_of, daysToReview=days, urgent=0 <= days <= 7,
+                    status="expired" if days < 0 else ("due" if days <= 30 else "valid"))
+    return item
+
+
+def _get(db, sid, kind, ident, as_of):
+    row = db.execute(f"SELECT * FROM training_{kind} WHERE stationId=? AND id=?", (sid, ident)).fetchone()
+    check(row, 404, "本站无此记录")
+    return _describe(kind, row, as_of)
+
+
+def _save(db, sid, kind, ident, body):
+    at = now()
+    fields = FIELDS[kind]
+    check(body.keys() <= set(fields) | ({"version"} if ident else set()), 400, "存在不可写字段")
+    if ident:
+        current = _get(db, sid, kind, ident, at[:10])
+        verify_version(body, current["version"])
+    data = _record_fields(body) if kind == "records" else _certificate_fields(db, sid, ident or "", body)
+    values = [data[key] for key in fields]
+    # 表名与列名仅取自 FIELDS。外层请求事务持有写锁。
+    if ident:
+        assignments = ", ".join(f"{key}=?" for key in fields)
+        result = db.execute(f"UPDATE training_{kind} SET {assignments},updatedAt=?,version=version+1 "
+                            "WHERE stationId=? AND id=? AND version=?",
+                            (*values, at, sid, ident, body["version"]))
+        check(result.rowcount == 1, 409, "记录已变更，请刷新")
+    else:
+        ident = uuid4().hex
+        marks = ",".join("?" for _ in fields)
+        db.execute(f"INSERT INTO training_{kind}(stationId,id,version,updatedAt,{','.join(fields)}) "
+                   f"VALUES(?,?,1,?,{marks})", (sid, ident, at, *values))
+    return _get(db, sid, kind, ident, at[:10])
+
+
+def _records(db, sid, query):
+    params = _params(query, RECORD_QUERY)
+    month = params.get("month", "2026-11")
+    _day(month + "-01")
+    keyword = params.get("keyword", "").casefold()
+    project = params.get("project", "").casefold()
+    rows = db.execute("SELECT * FROM training_records WHERE stationId=? AND date LIKE ? ORDER BY date DESC,id",
+                      (sid, month + "-%"))
+    items = [_describe("records", row, None) for row in rows
+             if project in row["project"].casefold()
+             and any(keyword in row[key].casefold() for key in ("title", "owner", "content"))]
+    return dict(stationId=sid, month=month, records=items, attendees=sum(item["attendees"] for item in items))
+
+
+def _totals(items):
+    return dict(total=len(items), people=len({c["personId"] for c in items}),
+                urgent=sum(c["urgent"] for c in items),
+                **{key: sum(c["status"] == key for c in items) for key in STATUS})
+
+
+def _groups(items, *keys):
+    groups = defaultdict(list)
+    for item in items:
+        groups[tuple(item[key] for key in keys)].append(item)
+    return [{**dict(zip(keys, key)), **_totals(group)} for key, group in sorted(groups.items())]
+
+
+def _certificates(db, sid, query, export):
+    params = _params(query, CERT_QUERY)
+    as_of = _day(params.get("asOf", now()[:10]))
+    start = _day(params.get("reviewFrom", "1000-01-01"))
+    end = _day(params.get("reviewTo", "9999-12-31"))
+    check(start <= end, 400, "复审起始日期不能晚于结束日期")
+    check("status" not in params or params["status"] in STATUS, 400, "复审状态无效")
+    person = params.get("person", "").casefold()
+    rows = db.execute("SELECT * FROM training_certificates WHERE stationId=? "
+                      "AND reviewDate BETWEEN ? AND ? ORDER BY reviewDate,number", (sid, start, end))
+    items = []
+    for row in rows:
+        item = _describe("certificates", row, as_of)
+        if any(key in params and params[key] != item[key] for key in ("department", "project", "category", "status")):
+            continue
+        if person in item["person"].casefold() or person in item["personId"].casefold():
+            items.append(item)
+    if export:
+        return _csv(sid, as_of, items)
+    options = db.execute("SELECT DISTINCT department,project,category FROM training_certificates "
+                         "WHERE stationId=?", (sid,)).fetchall()
+    filters = {key: sorted({row[key] for row in options}) for key in ("department", "project", "category")}
+    return dict(stationId=sid, asOf=as_of, certificates=items, filters=filters, summary=_totals(items),
+                byCategory=_groups(items, "category"), byDepartment=_groups(items, "department"),
+                byPerson=_groups(items, "personId", "person", "department", "project"))
+
+
+def _csv(sid, as_of, items):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["电站（虚构样例）", "人员编号", "姓名", "部门", "项目部", "证件类别", "证件编号",
+                     "复审日期", "统计日期", "剩余天数", "状态", "7天内复审"])
+    for item in items:
+        fields = [item[key] for key in CERTIFICATE]
+        safe = ["'" + value if value.lstrip("\ufeff ").startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠"))
+                else value for value in fields]
+        writer.writerow([sid, *safe, as_of, item["daysToReview"], STATUS[item["status"]],
+                         "是" if item["urgent"] else "否"])
+    return f"{sid}-certificates-{as_of}.csv", "text/csv", "\ufeff" + output.getvalue()
+
+
+def handle(db, method, sid, tail, query, role, body):
+    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    if method == "GET" and (not tail or tail == ["records"]):
+        return _records(db, sid, query)
+    if method == "GET" and tail in (["certificates"], ["certificates", "export"]):
+        return _certificates(db, sid, query, len(tail) == 2)
+    if tail and tail[0] in FIELDS:
+        kind = tail[0]
+        if method == "GET" and len(tail) == 2:
+            check(not query)
+            item = _get(db, sid, kind, tail[1], now()[:10])
+            if kind == "records":
+                item["attachments"] = materials(item)
+            return item
+        if (method == "POST" and len(tail) == 1) or (method == "PUT" and len(tail) == 2 and tail[1]):
+            check(role == "operator", 403, "仅运行员可录入和修改")
+            check(not query and isinstance(body, dict))
+            return _save(db, sid, kind, tail[1] if len(tail) == 2 else None, body)
+    raise Problem(404, "培训或持证资源不存在")

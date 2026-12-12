@@ -1,0 +1,95 @@
+# 电力云平台 · 安全培训与持证
+
+仅用于本地演示。人员、编号、项目部、培训及全部附件均为虚构样例，请勿填入真实资料。页面展示复审时间提示，不能作为资质认定或上岗依据。
+
+## 接入
+
+Python 3.9 标准库，使用统一站点服务的 SQLite 连接和事务。注册站点资源 `training`，初始化时调用 `initialize(db)`，请求由 `handle(db, method, sid, tail, query, role, body)` 处理。仅维护 `training_records`、`training_certificates`。重复初始化保留已有修改及最初设定的复审日。
+
+以下路径相对于 `/api/stations/{sid}/training`。请求使用 `X-Demo-Role` 选择演示角色。运行员 `operator` 可在 S1 读写，审核员 `reviewer` 只读 S1，管理者 `manager` 可读 S1 和 S2。演示角色不提供正式身份验证。所有可读角色均可预览材料及导出本站证件。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| GET / 或 /records | 按月查询培训，返回 `{stationId, month, attendees, records}`。支持 `month`、`project`、`keyword`。 |
+| GET /records/{id} | 单条培训记录，增加 `attachments` 数组。 |
+| POST /records | 新增，返回保存后的单条记录。 |
+| PUT /records/{id} | 完整更新培训字段，需传当前 `version`。 |
+| GET /certificates | 按复审日期、证件编号升序返回证件台账、筛选项和统计，结构见下文。 |
+| GET /certificates/{id} | 单条证件及基于东八区当天的复审状态。 |
+| GET /certificates/export | 使用台账相同的筛选和排序，返回带 UTF-8 BOM 的 CSV 明细。 |
+| POST /certificates | 新增，返回单条证件。 |
+| PUT /certificates/{id} | 完整更新证件字段，需传当前 `version`。 |
+
+成功直接返回 JSON 或 CSV。两类单条记录均有字符串 `id`、`stationId`、整数 `version`（从 1 递增）和东八区 `updatedAt`。新增只提交业务字段，更新在业务字段外增加 `version`，服务端计算字段不可回传。失败返回 `{"error":"说明"}`，参数错误 400、越权 403、本站无此对象 404、版本冲突 409。筛选条件可省略，空值、重复项和未知参数会被拒绝。
+
+## 月度培训
+
+`GET /records?month=2026-11&keyword=交接` 在培训项目、内容或负责人中查找关键词。项目部 `project` 支持部分匹配。默认月份为 2026-11，样例月份为 2026-10 至 2026-12。列表的 `attendees` 是筛选范围内的签到人次之和。
+
+`POST /records` 虚构请求示例
+
+```json
+{
+  "date": "2026-11-21",
+  "project": "示例一部（虚构）",
+  "title": "档案复盘（虚构）",
+  "owner": "讲师乙（虚构）",
+  "content": "核对两组虚构档案，整理交流记录。",
+  "attendees": 6,
+  "assessment": "已完成交流。"
+}
+```
+
+日期使用 YYYY-MM-DD。项目部、负责人各 1 至 60 字，标题最多 100 字，内容最多 2000 字，签到人数为 0 至 9999 的整数，评估选填且最多 500 字。返回以上字段及 `status`。演示状态按录入内容推算，零人签到为 `planned`，签到后为 `held`，签到并填写评估为 `evaluated`。零人签到时不可填评估。
+
+`GET /records/S1-T1106` 的 `attachments` 依次为 SVG 进度图与单页 PDF 摘要，每项为 `{name, mime, base64}`。按当前版本即时生成，下载前按 Base64 解码。PDF 长字段以省略号截断，全文保留在记录内。PDF 阅读器需支持中文字体替代。未提供文件上传、个人签到凭据、正式发布或归档审批。
+
+## 证件与统计
+
+`POST /certificates` 虚构请求示例
+
+```json
+{
+  "personId": "DEMO-08",
+  "person": "学员戊（虚构）",
+  "department": "运行部",
+  "project": "示例一部（虚构）",
+  "category": "电工证",
+  "number": "DEMO-C08",
+  "reviewDate": "2026-12-08"
+}
+```
+
+七项必填。文本各最多 60 字。人员编号和证件编号以英文字母或数字开头，允许点、短横线、下划线，保存时转大写。证件编号站内唯一，同一站内同一人员编号须对应一致的姓名、部门和项目部。姓名相同而编号不同按不同人员统计。
+
+`GET /certificates?asOf=2026-12-01&status=due&person=DEMO-08` 在上述新增后返回一张剩余 7 天的证件。所有筛选条件取交集。
+
+| 参数 | 规则 |
+| --- | --- |
+| department / project / category | 部门、项目部、证件类别，分别精确匹配 |
+| person | 姓名或人员编号，部分匹配 |
+| reviewFrom / reviewTo | 复审日期起止，YYYY-MM-DD，含两端，可只给一端 |
+| asOf | 计算状态的日期，默认东八区当天。使用当前台账，不回溯历史版本 |
+| status | `valid` 有效、`due` 即将到期、`expired` 已过期 |
+
+每条证件增加 `asOf`、`daysToReview`（复审日期减计算日期）、`status` 和布尔值 `urgent`。剩余大于 30 天为有效，0 至 30 天为即将到期，其中 0 至 7 天标记紧急，负数为已过期。状态在读取时计算，没有外发通知。
+
+列表返回 `stationId`、`asOf`、`certificates` 和以下字段。
+
+- `filters` 提供本站全部 `department`、`project`、`category` 候选数组。
+- `summary` 为 `{total, people, valid, due, urgent, expired}`。证件总数等于有效、即将到期与已过期之和，紧急数已包含在即将到期中。人数按站内人员编号去重，含仅有过期证件者。
+- `byCategory`、`byDepartment`、`byPerson` 分别在相同统计字段上增加 `category`、`department`、`personId/person/department/project`。一人多类证件时各类人数之和可能大于总人数。
+- 空筛选结果返回空明细、空分组及零合计。CSV 使用相同条件和 `asOf`，有公式前缀的文本添加单引号保护。
+
+## 本地验收
+
+从仓库根执行，无需先启动服务。测试使用内存库或自动清理的临时库，HTTP 测试由系统分配本机端口。
+
+```sh
+PYTHONPATH=services/api:. python3 -m unittest discover -s modules/training -v
+```
+
+1. 新库的 S1 查询 2026-11，应有 3 场、20 人次。打开图文详情，查看进度图、预览 PDF 并下载。切至无样例月份核对空状态。
+2. 新增上述培训，再修改人数并刷新，核对月合计和图文版本。重复提交旧版本应收到 409。
+3. 新库的 S1 初始有 5 证、4 人。新增上述证件，按人员筛选并核对类别、部门、人员三个视图和 CSV。修改复审日，核对状态随之变化。
+4. 切换只读角色，确认不能录入。管理者切至 S2 后查 S1 对象应为 404，运行员访问 S2 应为 403。
