@@ -13,7 +13,7 @@ from modules import equipment, safety, standards, tickets
 from server import route
 
 
-class ReportTest(unittest.TestCase):
+class ReportFixture(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
@@ -50,6 +50,8 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(set(actual) <= counts.keys())
         return counts, details
 
+
+class ReportTest(ReportFixture):
     def test_old_database_without_external_tables_stays_readonly(self):
         self.db.execute("PRAGMA query_only=ON")
         path = "overview?from=2026-11-01&to=2026-11-30"
@@ -305,7 +307,11 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(len(self.get(overview)["inspections"]), 2)
         self.assertEqual(self.exported("week=2026-W49")[0]["巡检派发"], 2)
         project = "project=示例一部（虚构）"
+        token = self.get("stats?week=2026-W49&includeSnapshot=1")["snapshot"]
+        selected = self.get("stats?week=2026-W49&includeSnapshot=1&" + project)["snapshot"]
         independent = ("stats?month=2026-11", "stats?week=2026-W49&" + project,
+                       "stats?week=2026-W49&includeSnapshot=1&" + project,
+                       f"export?week=2026-W49&{project}&snapshot={selected}",
                        "stats/details?month=2026-11&metric=hazardCount&" + project,
                        "export?month=2026-11&includeTicketDetails=1&" + project,
                        "export?week=2026-W49&" + project)
@@ -322,6 +328,8 @@ class ReportTest(unittest.TestCase):
                 original = json.dumps(dict(task, **changes))
                 self.db.execute("UPDATE tasks SET data=? WHERE id=?", (original, task["id"]))
                 self.assert_patrol_conflict(overview, overview + "&includeTicketDetails=1",
+                                            "stats?week=2026-W49&includeSnapshot=1",
+                                            "export?week=2026-W49&includeTicketDetails=1&snapshot=" + token,
                                             "export?week=2026-W49", "export?month=2026-11&includeTicketDetails=1",
                                             "overview?from=2026-12-07&to=2026-12-07", "export?month=2025-01")
                 self.assertEqual([self.get(path) for path in independent], baseline)
@@ -333,7 +341,7 @@ class ReportTest(unittest.TestCase):
         for unreadable in (None, "null", "[", "[]"):
             with self.subTest(data=unreadable):
                 self.db.execute("UPDATE tasks SET data=? WHERE id=?", (unreadable, task["id"]))
-                self.assert_patrol_conflict(overview, "export?month=2026-11")
+                self.assert_patrol_conflict(overview, "export?month=2026-11", "stats?month=2026-11&includeSnapshot=1")
                 self.assertEqual([self.get(path) for path in independent], baseline)
 
     def test_broken_patrol_flow_only_blocks_its_known_dispatch_period(self):
@@ -345,13 +353,16 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(self.exported("week=2026-W49")[0]["巡检派发"], 2)
         self.assertEqual(self.exported("month=2026-11")[0]["巡检派发"], 1)
         december = self.get("export?month=2026-12")
+        report = self.get("stats?month=2026-12&includeSnapshot=1")
         for changes in (dict(history=[first, archived]), dict(history=[first, None, archived]),
                         dict(history=[first, sent, dict(archived, action="return")]),
                         dict(version=4), dict(status="submitted")):
             with self.subTest(changes=changes):
                 self.db.execute("UPDATE tasks SET data=? WHERE id=?", (json.dumps(dict(task, **changes)), task["id"]))
                 self.assert_patrol_conflict("overview?from=2026-11-30&to=2026-11-30",
+                                            "stats?month=2026-11&includeSnapshot=1",
                                             "export?month=2026-11", "export?week=2026-W49&includeTicketDetails=1")
+                self.assertEqual(self.get("stats?month=2026-12&includeSnapshot=1"), report)
                 result = self.get("overview?from=2026-12-01&to=2026-12-31&includeTicketDetails=1")
                 self.assertEqual(result["inspections"], [dict(id=next_month["id"], title=next_month["title"],
                                                               date="2026-12-01", status="assigned")])

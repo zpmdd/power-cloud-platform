@@ -34,7 +34,7 @@ def _dispatch_day(task):
     raise Problem(409, UNKNOWN_DISPATCH)
 
 
-def overview(db, sid, start, end, *, include_project=False, include_ticket_details=False):
+def overview(db, sid, start, end, *, include_project=False, include_ticket_details=False, versions=None):
     # 历史库可只含部分台账。读取时不建表、不补种子。
     tables = {row[0] for row in db.execute(
         "SELECT name FROM sqlite_master WHERE type='table' "
@@ -50,6 +50,8 @@ def overview(db, sid, start, end, *, include_project=False, include_ticket_detai
                 item = dict(id=ident, title=event["description"], date=day, status=event["status"])
                 if include_project:
                     item["project"] = event.get("project") or ""
+                if versions is not None:
+                    versions.setdefault("events", {})[ident] = event.get("version")
                 events.append(item)
         events.sort(key=lambda item: item["date"], reverse=True)
     if "tickets_archive" in tables:
@@ -60,6 +62,8 @@ def overview(db, sid, start, end, *, include_project=False, include_ticket_detai
             item = dict(id=row["id"], title=row["title"], date=row["archivedOn"], type=row["type"])
             if include_ticket_details:
                 item.update(project=row["project"], status=row["status"], completedAt=row["completedAt"])
+            if versions is not None and "version" in row:
+                versions.setdefault("tickets", {})[row["id"]] = row["version"]
             tickets.append(item)
     if "tasks" in tables:
         rows = db.execute("SELECT id, data FROM tasks WHERE station=? ORDER BY id", (sid,))
@@ -75,6 +79,8 @@ def overview(db, sid, start, end, *, include_project=False, include_ticket_detai
             if start <= day <= end:
                 check(valid_task_history(task), 409,
                       "巡检工单流转资料不完整或与当前版本不符，无法统计本期巡检派发，请核实后重试")
+                if versions is not None:
+                    versions.setdefault("patrols", {})[ident] = task["version"]
                 inspections.append(dict(id=ident, title=task["title"], date=day, status=task["status"]))
         inspections.sort(key=lambda item: item["date"], reverse=True)
     return {"stationId": sid, "from": start, "to": end, "events": events,

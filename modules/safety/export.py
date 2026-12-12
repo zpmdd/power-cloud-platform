@@ -3,8 +3,8 @@ import csv
 import io
 import unicodedata
 
-from .overview import overview
-from .reports import METRICS, period, report_rows
+from domain import check_snapshot
+from .reports import METRICS, report_data
 
 
 STATION_METRICS = {
@@ -35,18 +35,15 @@ def _cell(value):
     return text
 
 
-def export_report(db, sid, filters, *, include_ticket_details=False):
-    dates = period(filters)
+def export_report(db, sid, filters, *, include_ticket_details=False, requested=None):
     project = filters.get("project")
     extended = include_ticket_details and not project
-    start, end = dates["startDate"], dates["endDate"]
+    report, groups, station = report_data(db, sid, filters, include_ticket_details=extended,
+                                          with_snapshot=requested is not None)
+    check_snapshot(requested, report.get("snapshot"))
+    start, end = report["startDate"], report["endDate"]
     metrics = METRICS.copy()
-    groups = {key: [] for key in metrics}
-    for key, item in report_rows(db, sid, dates, project):
-        groups[key].append(item)
-
-    if not project:
-        station = overview(db, sid, start, end, include_project=True, include_ticket_details=extended)
+    if station is not None:
         metrics.update(STATION_METRICS)
         groups["events"] = station["events"]
         groups["patrols"] = station["inspections"]
@@ -63,7 +60,7 @@ def export_report(db, sid, filters, *, include_ticket_details=False):
                "行类型", "指标", "统计依据", "数量", "业务日期", "编号", "标题", "当前状态",
                "版本", "记录项目部"), "票据完成时间（东八区）")
     scope = "项目部（不含本站概览）" if project else "本站全部"
-    common = (sid, dates["period"], start, end, scope, _cell(project or ""))
+    common = (sid, report["period"], start, end, scope, _cell(project or ""))
     for key, (label, basis) in metrics.items():
         write_row((*common, "汇总", label, basis, len(groups[key]), "", "", "", "", "", ""))
     for key, (label, basis) in metrics.items():
@@ -76,4 +73,4 @@ def export_report(db, sid, filters, *, include_ticket_details=False):
             write_row((*common, "明细", label, basis, "", item["date"], _cell(item["id"]),
                        _cell(item["title"]), _cell(label_map.get(status, status)),
                        _cell(item.get("version", "")), _cell(name)), completed)
-    return f"{sid}-safety-{dates['period']}.csv", "text/csv", "\ufeff" + output.getvalue()
+    return f"{sid}-safety-{report['period']}.csv", "text/csv", "\ufeff" + output.getvalue()

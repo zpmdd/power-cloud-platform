@@ -4,7 +4,8 @@ import json
 import re
 from datetime import date, timedelta
 
-from domain import Problem, check
+from domain import Problem, check, report_snapshot
+from .overview import overview
 
 METRICS = {
     "inspectionCount": ("安全生产检查", "实际检查日"),
@@ -61,7 +62,7 @@ def _matches(kind, entry, start, end):
             yield metric, day, version
 
 
-def report_rows(db, sid, dates, project):
+def report_rows(db, sid, dates, project, *, versions=None):
     """汇总、下钻和导出按相同的逐条记录计数。"""
     rows = db.execute("SELECT kind, data FROM safety_records WHERE station=? ORDER BY rowid DESC",
                       (sid,))
@@ -71,12 +72,48 @@ def report_rows(db, sid, dates, project):
         if project and name != project:
             continue
         for metric, day, version in _matches(kind, entry, dates["startDate"], dates["endDate"]):
+            if versions is not None:
+                # 整改等明细使用动作发生时的版本，另保留来源单据的当前版本。
+                versions.setdefault(kind, {})[entry["id"]] = entry.get("version")
             yield metric, dict(kind=kind, id=entry["id"], date=day, version=version,
                                title=entry["content" if kind == "inspections" else "description"],
                                status=entry["status"], project=name)
 
 
-def statistics(db, sid, filters):
+def report_data(db, sid, filters, *, include_ticket_details, with_snapshot):
+    """在调用方的读事务内只取一次明细，统计和导出共用相同的来源与范围。"""
+    dates = period(filters)
+    project = filters.get("project")
+    versions = {} if with_snapshot else None
+    groups = {key: [] for key in METRICS}
+    for key, row in report_rows(db, sid, dates, project, versions=versions):
+        groups[key].append(row)
+
+    station = None
+    if not project:
+        station = overview(db, sid, dates["startDate"], dates["endDate"], include_project=True,
+                           include_ticket_details=include_ticket_details, versions=versions)
+    report = dict(dates, stationId=sid)
+    report.update({key: len(rows) for key, rows in groups.items()})
+    if with_snapshot:
+        report["snapshot"] = report_snapshot(dict(stationId=sid, dates=dates, project=project,
+                                                  includeTicketDetails=include_ticket_details,
+                                                  rows=groups, overview=station, versions=versions))
+    return report, groups, station
+
+
+def statistics(db, sid, filters, *, include_snapshot=False):
+    if include_snapshot:
+        report, _, station = report_data(db, sid, filters, include_ticket_details=not filters.get("project"),
+                                         with_snapshot=True)
+        if station is not None:
+            # 事件项目部用于 CSV 和快照，原概览接口只公开事件的四个字段。
+            for event in station["events"]:
+                del event["project"]
+            report["overview"] = station
+        return report
+
+    # 旧统计只累计七项，不依赖概览来源或保留全部明细。
     report = period(filters)
     report["stationId"] = sid
     report.update(dict.fromkeys(METRICS, 0))

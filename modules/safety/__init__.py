@@ -346,13 +346,18 @@ def handle(db, method, sid, tail, query, role, body):
         return overview(db, sid, start, end, include_ticket_details=ticket_details)
     allowed = {"month", "week", "project"}
     if method == "GET" and (not tail or tail == ["stats"]):
-        return statistics(db, sid, _filters(query, allowed))
+        filters = query.copy()
+        option = filters.pop("includeSnapshot", ["0"]) if tail else ["0"]
+        check(option in (["0"], ["1"]), 400, "报表快照选项须为单个 0 或 1")
+        return statistics(db, sid, _filters(filters, allowed), include_snapshot=option == ["1"])
     if tail in (["stats", "details"], ["export"]):
         check(method == "GET", 403, "安全报表仅供查询")
         if tail == ["stats", "details"]:
             return details(db, sid, _filters(query, allowed | {"metric"}))
-        filters, ticket_details = _report_filters(query, allowed)
-        return export_report(db, sid, filters, include_ticket_details=ticket_details)
+        filters = query.copy()
+        requested = filters.pop("snapshot", None)
+        filters, ticket_details = _report_filters(filters, allowed)
+        return export_report(db, sid, filters, include_ticket_details=ticket_details, requested=requested)
     check(tail and tail[0] in TRANSITIONS, 404, "资源不存在")
     kind = tail[0]
     if method == "GET":
