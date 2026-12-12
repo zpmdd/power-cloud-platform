@@ -34,15 +34,16 @@ export function App() {
   const [busy, setBusy] = useState<'load' | 'submit' | null>(null)
   const locked = useRef(false)
   const [selection, select] = useState('')
+  const [unavailable, setUnavailable] = useState('')
   const [tab, setTab] = useState<Tab>('全部')
   const [query, setQuery] = useState('')
   const [detail, showDetail] = useState(false)
 
   const tasks = denied ? [] : prioritize(board?.tasks ?? Array.from(drafts.values(), draft => draft.task))
   const visible = filterTasks(tasks, tab, query)
-  const current = visible.find(task => task.id === selection) ?? visible[0]
-  const view = useRef({ id: current?.id, tab })
-  view.current = { id: current?.id, tab }
+  const current = unavailable ? undefined : (visible.find(task => task.id === selection) ?? visible[0])
+  const view = useRef({ id: current?.id, tab, query })
+  view.current = { id: current?.id, tab, query }
   const next = tasks.find(editable)
   const loading = busy === 'load'
   const sending = busy === 'submit'
@@ -70,12 +71,17 @@ export function App() {
     setBusy('load')
     try {
       const latest = await loadBoard()
-      // 刷新期间仍可切单。按回执到达时正在看的任务定位，避免新派单或状态变化导致跳单。
-      const active = latest.tasks.find(task => task.id === view.current.id)
-      if (active) {
-        const hidden = !inTab(active, view.current.tab)
-        select(id => (hidden || !id ? active.id : id))
-        if (hidden) setTab('全部')
+      // 筛选可能隐藏上次点选的任务，以响应到达时实际显示的完整编号为准。
+      const shown = view.current
+      if (shown.id) {
+        const active = filterTasks(latest.tasks, '全部', shown.query).find(task => task.id === shown.id)
+        if (active) {
+          select(active.id)
+          if (!inTab(active, shown.tab)) setTab('全部')
+        } else {
+          setUnavailable(shown.id)
+          showDetail(false)
+        }
       }
       setBoard(latest)
       setIssue('')
@@ -141,6 +147,7 @@ export function App() {
   }
 
   function open(id: string) {
+    setUnavailable('')
     select(id)
     showDetail(true)
   }
@@ -185,6 +192,19 @@ export function App() {
           {warning}
         </div>
       )}
+      {unavailable && !denied && (
+        <div class="notice" role="alert">
+          <AlertTriangle size={20} />
+          <p>
+            刷新后，任务 #{unavailable} 已不在当前查询结果中。{drafts.has(unavailable) && '草稿已保留。'}
+            {visible.length
+              ? '请重新选择任务。'
+              : tasks.length
+                ? '请调整筛选后重新选择任务。'
+                : '请刷新列表后重新选择任务。'}
+          </p>
+        </div>
+      )}
 
       {tasks.length ? (
         <main class={`workspace${detail && current ? ' selected' : ''}`}>
@@ -224,7 +244,7 @@ export function App() {
               }
             />
           ) : (
-            <div class="no-selection">没有符合条件的巡检任务</div>
+            <div class="no-selection">{visible.length ? '请从列表中选择任务' : '没有符合条件的巡检任务'}</div>
           )}
         </main>
       ) : (

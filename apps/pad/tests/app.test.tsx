@@ -28,6 +28,10 @@ function structured(): Task {
   return { ...assigned(), planVersion: 5, plannedDate: '2026-11-25', inspectionItems: items, answers: [] }
 }
 
+function dailyTask(letter: string, plannedDate: string): Task {
+  return { ...structured(), id: `abcde123${letter.repeat(24)}`, plannedDate }
+}
+
 function transition(task: Task, action: 'submit' | 'return' | 'archive', note: string, entries?: Answer[]): Task {
   return {
     ...task,
@@ -196,6 +200,129 @@ it('未主动点选时刷新收到同名新单，当前详情不跟随首行切�
   await click('刷新')
   await contains('计划 2026-11-26')
   expect(field('.schedule').textContent).toContain('计划日期 2026-11-25')
+})
+
+it('计划日筛选隐藏已选单后，刷新插入同日同短号任务仍显示筛选出的原单', async () => {
+  const shown = dailyTask('b', '2027-01-01')
+  tasks = [shown, dailyTask('a', '2026-12-31')]
+  await mount()
+  await click('计划 2026-12-31')
+  await type('2027-01-01', field<HTMLInputElement>('.search input'))
+  expect(field('.task-head code').textContent).toBe(`#${shown.id}`)
+  tasks.unshift(dailyTask('c', '2027-01-01'))
+  await click('刷新')
+  await contains('已连接')
+  expect(root.querySelectorAll('.row')).toHaveLength(2)
+  expect(field('.task-head code').textContent).toBe(`#${shown.id}`)
+  expect(posts()).toHaveLength(0)
+})
+
+it('待处理页签隐藏已选待审单后，刷新插入次日待办仍显示原先看到的待办', async () => {
+  const shown = dailyTask('b', '2026-12-31')
+  tasks = [shown, transition(dailyTask('a', '2026-12-30'), 'submit', '虚构记录', answers)]
+  await mount()
+  await click('计划 2026-12-30')
+  await click('待处理')
+  expect(field('.task-head code').textContent).toBe(`#${shown.id}`)
+  tasks.unshift(dailyTask('c', '2027-01-01'))
+  await click('刷新')
+  await contains('计划 2027-01-01')
+  expect(field('.task-head code').textContent).toBe(`#${shown.id}`)
+  expect(button('待处理').getAttribute('aria-pressed')).toBe('true')
+  expect(posts()).toHaveLength(0)
+})
+
+it('刷新等待时改用日期筛选，保留刚显示的完整任务号和该单的草稿、照片', async () => {
+  const shown = dailyTask('b', '2027-01-01')
+  tasks = [shown, dailyTask('a', '2026-12-31')]
+  virtualCanvas()
+  await mount()
+  await type('乙单摘录', remark())
+  await click('设备铭牌')
+  await click('计划 2026-12-31')
+  await type('甲单摘录', remark())
+  await click('光伏阵列')
+  const finish = delayStations()
+  await click('刷新')
+  await type('2027-01-01', field<HTMLInputElement>('.search input'))
+  tasks.unshift(dailyTask('c', '2027-01-01'))
+  finish()
+  await contains('已连接')
+  expect(field('.task-head code').textContent).toBe(`#${shown.id}`)
+  expect(remark().value).toBe('乙单摘录')
+  expect(field('.photo-name').textContent).toContain('设备铭牌')
+  expect(posts()).toHaveLength(0)
+})
+
+it('刷新后原单缺失时提示重选，不能自动打开另一张单，原稿及图片保留', async () => {
+  const original = dailyTask('a', '2026-12-31')
+  tasks = [original, dailyTask('b', '2027-01-01')]
+  virtualCanvas()
+  await mount()
+  await type('甲单草稿')
+  await click('设备铭牌')
+  tasks.shift()
+  await click('刷新')
+  await contains('已连接')
+  expect(field('[role="alert"]').textContent).toContain(original.id)
+  expect(text()).toContain('请重新选择任务')
+  expect(root.querySelector('.sheet, .row[aria-current="true"]')).toBeNull()
+  expect(readDrafts().drafts.get(original.id)?.note).toBe('甲单草稿')
+  await click('计划 2027-01-01')
+  expect(editor()?.value).toBe('')
+  expect(root.querySelector('.photo-name, [role="alert"]')).toBeNull()
+  tasks.unshift(original)
+  await click('刷新')
+  await contains('计划 2026-12-31')
+  await click('计划 2026-12-31')
+  expect(editor()?.value).toBe('甲单草稿')
+  expect(field('.photo-name').textContent).toContain('设备铭牌')
+  expect(posts()).toHaveLength(0)
+})
+
+it('刷新后同号改期不再匹配，清空搜索后须重选，旧日期的草稿仅可核对', async () => {
+  const original = dailyTask('a', '2026-12-31')
+  tasks = [original]
+  await mount()
+  await type('2026-12-31', field<HTMLInputElement>('.search input'))
+  await type('旧日期的虚构摘要')
+  tasks = [{ ...original, plannedDate: '2027-01-01' }, dailyTask('b', '2026-12-31')]
+  await click('刷新')
+  await contains('已连接')
+  expect(text()).toContain('请重新选择任务')
+  expect(editor()).toBeNull()
+  await type('', field<HTMLInputElement>('.search input'))
+  expect(editor()).toBeNull()
+  await click('计划 2027-01-01')
+  expect(field('.old-draft').textContent).toContain('计划日期已变更')
+  expect(text()).not.toContain('采用草稿')
+  expect(editor()?.readOnly).toBe(true)
+  expect(button('提交审核').disabled).toBe(true)
+  expect(posts()).toHaveLength(0)
+})
+
+it('刷新至空列表后保留本机草稿，失去权限隐藏任务号，恢复列表仍须重选', async () => {
+  const original = dailyTask('a', '2026-12-31')
+  tasks = [original]
+  await mount()
+  await type('虚构待核对摘要')
+  tasks = []
+  await click('刷新')
+  await contains('暂无巡检任务')
+  expect(text()).toContain('草稿已保留')
+  expect(editor()).toBeNull()
+  request.mockResolvedValueOnce(json({}, 403))
+  await click('刷新任务')
+  await contains('当前身份无本站巡检权限')
+  expect(text()).not.toContain(original.id)
+  expect(text()).not.toContain('虚构待核对摘要')
+  tasks = [original]
+  await click('手动重试')
+  await contains('计划 2026-12-31')
+  expect(editor()).toBeNull()
+  await click('计划 2026-12-31')
+  expect(editor()?.value).toBe('虚构待核对摘要')
+  expect(posts()).toHaveLength(0)
 })
 
 it('待处理的当前单发生版本冲突，刷新后核对原单和草稿，不跳到同名待办', async () => {

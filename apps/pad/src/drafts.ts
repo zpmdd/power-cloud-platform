@@ -15,6 +15,7 @@ export function compatibleDraft(task: Task, draft: Draft) {
   const saved = draft.task.inspectionItems ?? []
   return (
     task.id === draft.task.id &&
+    task.plannedDate === draft.task.plannedDate &&
     task.planId === draft.task.planId &&
     task.planVersion === draft.task.planVersion &&
     items.length === saved.length &&

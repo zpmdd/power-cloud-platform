@@ -163,7 +163,11 @@ export function TaskSheet(props: SheetProps) {
               {draft.task.inspectionItems?.length ? (
                 <AnswerSummary items={draft.task.inspectionItems} answers={draft.answers} />
               ) : null}
-              {!compatible && <p>巡检项目已变更，旧草稿仅供核对。</p>}
+              {!compatible && (
+                <p>
+                  {draft.task.plannedDate !== task.plannedDate ? '计划日期已变更' : '巡检项目已变更'}，旧草稿仅供核对。
+                </p>
+              )}
               <div class="line">
                 {canEdit && compatible && (
                   <button type="button" class="outline" onClick={() => onChange(adoptReport(task, draft))}>
