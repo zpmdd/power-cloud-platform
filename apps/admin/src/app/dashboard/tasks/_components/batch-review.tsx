@@ -1,0 +1,328 @@
+import { useState } from "react";
+
+import { Archive, CornerUpLeft, ListChecks } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useOperation } from "@/hooks/use-resource";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import type { Role, Task } from "@/lib/power";
+
+import { useStation } from "../../_components/scope";
+import { Empty, Failure } from "../../_components/state";
+import { Timeline } from "./task-detail";
+
+const limit = 20;
+type ReviewProps = { tasks: Task[]; refresh: () => void };
+type Decision = { action: "return" | "archive"; tasks: Task[] };
+
+async function reviewTasks(role: Role, stationId: string, decision: Decision, note: string, signal: AbortSignal) {
+  const items = decision.tasks.map(({ id, version }) => ({ id, version }));
+  const result = await jsonRequest<{ tasks: (Task | null)[] } | null>(
+    role,
+    stationPath(stationId, "tasks/review"),
+    signal,
+    {
+      method: "POST",
+      body: { action: decision.action, note: note.trim(), items },
+    },
+  ).catch((error: unknown) => {
+    if (error instanceof ApiError) {
+      // A missing task also returns 404, with its row number and task ID.
+      const missingRoute =
+        error.status === 404 && ["资源不存在", "路径不存在", "请求失败（404）"].includes(error.message);
+      if (missingRoute || [405, 501].includes(error.status)) {
+        throw new ApiError("当前服务不支持批量审核，请关闭后逐单审核。", error.status);
+      }
+      if (error.status < 500) throw error;
+      throw new ApiError(`${error.message} 请重新加载后核对。`, 409);
+    }
+    throw new ApiError("未能确认批量审核结果，请重新加载后核对每张任务。", 409);
+  });
+  const expectedStatus = decision.action === "return" ? "returned" : "archived";
+  if (
+    !Array.isArray(result?.tasks) ||
+    result.tasks.length !== items.length ||
+    result.tasks.some(
+      (task, index) =>
+        task?.stationId !== stationId ||
+        task.id !== items[index].id ||
+        task.version !== items[index].version + 1 ||
+        task.status !== expectedStatus,
+    )
+  )
+    throw new ApiError("返回的审核结果与确认清单不符，请重新加载后核对。", 409);
+}
+
+export function BatchReview({ tasks, refresh }: ReviewProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        disabled={!tasks.length}
+        title={tasks.length ? undefined : "当前筛选下没有待审任务"}
+        onClick={() => setOpen(true)}
+      >
+        <ListChecks />
+        批量审核（{tasks.length}）
+      </Button>
+      {open && <ReviewPanel tasks={tasks} refresh={refresh} close={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function ReviewRow({
+  task,
+  checked,
+  disabled,
+  toggle,
+}: {
+  task: Task;
+  checked: boolean;
+  disabled: boolean;
+  toggle: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <li className="space-y-2 p-3 has-checked:bg-blue-500/5">
+      <div className="flex flex-wrap items-start gap-2">
+        <label className="flex min-w-0 grow basis-56 items-start gap-2">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 shrink-0 accent-(--series-primary)"
+            checked={checked}
+            disabled={disabled}
+            onChange={toggle}
+          />
+          <span className="space-y-1">
+            <span className="block font-medium">{task.title}</span>
+            <span className="text-muted-foreground block text-xs">
+              {task.id} · V{task.version}
+              {task.plannedDate && ` · 计划 ${task.plannedDate}`}
+            </span>
+          </span>
+        </label>
+        <Button variant="outline" size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "收起记录" : "查看记录与照片"}
+        </Button>
+      </div>
+      <div className="text-muted-foreground space-y-1 pl-6 text-xs">
+        <p>
+          最新提交{task.answers?.length ? ` · 填报 ${task.answers.length} 项` : ""}
+          {task.photos?.length ? ` · 照片 ${task.photos.length} 张` : " · 未附照片"}
+        </p>
+        {task.result && <p className="line-clamp-2 whitespace-pre-wrap">{task.result}</p>}
+      </div>
+      {expanded && (
+        <div className="bg-background rounded-lg border">
+          <Timeline task={task} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+function ReviewPanel({ tasks, refresh, close }: ReviewProps & { close: () => void }) {
+  const { role, station } = useStation();
+  const [query, setQuery] = useState("");
+  const [checked, setChecked] = useState(() => new Map<string, number>());
+  const [decision, setDecision] = useState<Decision | null>(null);
+  const [note, setNote] = useState("");
+  const { busy, failure, execute } = useOperation();
+  const keyword = query.trim().toLowerCase();
+  const visible = tasks.filter((task) => [task.title, task.id].some((value) => value.toLowerCase().includes(keyword)));
+  const selected = visible.filter((task) => checked.has(task.id));
+  const stale =
+    role !== "reviewer" ||
+    selected.length !== checked.size ||
+    new Set(selected.map((task) => task.id)).size !== selected.length ||
+    (decision !== null &&
+      (decision.tasks.length !== checked.size ||
+        decision.tasks.some((task) => checked.get(task.id) !== task.version))) ||
+    selected.some(
+      (task) => task.stationId !== station.id || task.status !== "submitted" || task.version !== checked.get(task.id),
+    );
+  const canReview = !stale && selected.length > 0 && selected.length <= limit;
+  const returning = decision?.action === "return";
+  const actionName = returning ? "退回" : "归档";
+  const length = Array.from(note.trim()).length;
+  const invalid = length > 1000 || (returning && !length);
+
+  function toggle(task: Task) {
+    setChecked((current) => {
+      const next = new Map(current);
+      if (next.has(task.id)) next.delete(task.id);
+      else if (next.size < limit) next.set(task.id, task.version);
+      return next;
+    });
+  }
+
+  function confirm() {
+    if (!decision || !canReview || invalid || busy || failure) return;
+    void execute(
+      (signal) => reviewTasks(role, station.id, decision, note, signal),
+      () => {
+        toast.success(`已${actionName} ${decision.tasks.length} 张巡检任务`);
+        close();
+        refresh();
+      },
+    );
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogContent
+        showCloseButton={!busy}
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto [overflow-wrap:anywhere] sm:max-w-2xl"
+      >
+        {stale && (
+          <Failure failure={{ message: "待审任务已变更，请重新加载后重选。", conflict: true }} onRefresh={refresh} />
+        )}
+        {decision ? (
+          <>
+            <DialogHeader className="pr-6">
+              <DialogTitle>
+                确认批量{actionName} {decision.tasks.length} 张任务
+              </DialogTitle>
+              <DialogDescription>
+                {station.name} · {returning ? "运行员须按退回意见补充后重新提交。" : "归档后任务将只读。"}
+                意见将写入每张任务。任一任务未通过校验，整批不生效。
+              </DialogDescription>
+            </DialogHeader>
+            <ol className="max-h-[34dvh] divide-y overflow-y-auto rounded-lg border">
+              {decision.tasks.map((task, index) => (
+                <li key={task.id} className="flex items-start gap-3 p-2.5">
+                  <span className="text-muted-foreground w-5 shrink-0 text-right tabular-nums">{index + 1}</span>
+                  <div>
+                    <p className="font-medium">
+                      {task.id} · V{task.version}
+                    </p>
+                    <p className="text-muted-foreground text-xs">{task.title}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="batch-note">{returning ? "退回意见（必填）" : "归档意见（选填）"}</Label>
+                <span className="text-muted-foreground text-xs tabular-nums">{length} / 1000</span>
+              </div>
+              <Textarea
+                id="batch-note"
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                disabled={busy || !!failure}
+                required={returning}
+                aria-invalid={invalid}
+              />
+              {invalid && (
+                <p className="text-destructive text-xs">{length ? "审核意见最多 1000 字。" : "请填写退回意见。"}</p>
+              )}
+            </div>
+            <Failure failure={failure} onRefresh={refresh} />
+            <DialogFooter>
+              {failure ? (
+                <Button variant="outline" onClick={close}>
+                  关闭
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    setDecision(null);
+                    setNote("");
+                  }}
+                >
+                  返回重选
+                </Button>
+              )}
+              <Button disabled={busy || !!failure || !canReview || invalid} onClick={confirm}>
+                {busy ? "正在审核…" : `确认${actionName}`}
+              </Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+            <DialogHeader className="pr-6">
+              <DialogTitle>批量审核巡检任务</DialogTitle>
+              <DialogDescription>
+                {station.name} · 仅列出当前筛选内的待审任务。请逐张核对，修改筛选将清空勾选。
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                type="search"
+                className="min-w-0 grow basis-48"
+                aria-label="筛选待审任务"
+                placeholder="任务名称或编号"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setChecked(new Map());
+                }}
+              />
+              <span role="status" className="text-sm tabular-nums">
+                已选 {checked.size} / {limit}
+              </span>
+              <Button variant="ghost" size="sm" disabled={!checked.size} onClick={() => setChecked(new Map())}>
+                清空
+              </Button>
+            </div>
+            {checked.size === limit && (
+              <p className="text-muted-foreground text-xs">已选满 20 张，取消勾选后可更换任务。</p>
+            )}
+            {visible.length ? (
+              <ul className="max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
+                {visible.map((task) => (
+                  <ReviewRow
+                    key={task.id}
+                    task={task}
+                    checked={checked.has(task.id)}
+                    disabled={checked.size === limit && !checked.has(task.id)}
+                    toggle={() => toggle(task)}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <Empty>当前筛选下没有待审任务</Empty>
+            )}
+            <DialogFooter>
+              <Button variant="outline" onClick={close}>
+                取消
+              </Button>
+              <Button
+                variant="outline"
+                disabled={!canReview}
+                onClick={() => setDecision({ action: "return", tasks: selected })}
+              >
+                <CornerUpLeft />
+                批量退回
+              </Button>
+              <Button disabled={!canReview} onClick={() => setDecision({ action: "archive", tasks: selected })}>
+                <Archive />
+                批量归档
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

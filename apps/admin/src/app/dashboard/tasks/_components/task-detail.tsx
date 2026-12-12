@@ -65,7 +65,7 @@ function SubmissionDetails({ task, entry }: { task: Task; entry: Task["history"]
   );
 }
 
-const Timeline = memo(function Timeline({ task }: { task: Task }) {
+export const Timeline = memo(function Timeline({ task }: { task: Task }) {
   return (
     <details open className="space-y-4 p-4 @xl:p-5">
       <summary className="panel-title cursor-pointer">

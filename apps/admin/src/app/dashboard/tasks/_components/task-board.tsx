@@ -17,6 +17,7 @@ import { statusNames, type Task, type TaskStatus, timestamp } from "@/lib/power"
 import { PageHeading } from "../../_components/controls";
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
+import { BatchReview } from "./batch-review";
 import { TaskDetail } from "./task-detail";
 
 const tones = {
@@ -63,6 +64,13 @@ export function TaskBoard() {
         detail={`${station.name} · ${role === "manager" ? "只读" : "按任务追溯填报和审核记录"}`}
         reload={tasks.reload}
       >
+        {role === "reviewer" && tasks.data && !wrongStation && (
+          <BatchReview
+            key={JSON.stringify([station.id, status, query])}
+            tasks={filtered.filter((task) => task.status === "submitted")}
+            refresh={tasks.reload}
+          />
+        )}
         {role === "operator" && !localIdentity && (
           <Button asChild variant="outline">
             <a href="http://127.0.0.1:5180/" target="_blank" rel="noopener noreferrer">
