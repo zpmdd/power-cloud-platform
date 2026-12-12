@@ -233,6 +233,110 @@ it('巡检同号草稿切站前可取消，切回保留本站文字与选图，�
   expect(posts()).toHaveLength(0)
 })
 
+it.each(['初次建站', '停用后重新启用'])('一站生产待办直接刷新能发现试建站（%s），原单与图稿隔离', async state => {
+  const resume = state === '停用后重新启用'
+  catalog = resume ? [first, trial] : [first]
+  await mount()
+  await click('生产待办')
+  await wait(`虚构生产-${first.id}`)
+  if (resume) {
+    await switchTo(trial.id)
+    await openProduction(trial.id)
+    await fill('虚构停用前原稿', note)
+    await click('光伏阵列')
+    catalog = [first]
+    await click('刷新')
+    await wait('试建站已停用')
+    expect(root.querySelector('.row,.sheet,.picture-open')).toBeNull()
+    await click('返回一站')
+    await click('确认切站')
+  }
+  await openProduction(first.id)
+  expect(root.querySelector('select[aria-label=作业站点],.picture-open')).toBeNull()
+  expect(input(note).value).toBe('')
+  await fill('一站虚构草稿', note)
+  catalog = [first, trial]
+  const before = send.mock.calls.length
+  await click('刷新')
+  await wait('已连接')
+  expect(send.mock.calls.slice(before).map(([url]) => url)).toEqual([
+    `${base}/stations`,
+    `${base}/stations/S1/production/tasks`,
+    `${base}/stations/S1/production/tasks/${same}`,
+  ])
+  expect([...picker().options].map(option => option.value)).toEqual([first.id, trial.id])
+  expect(input(note).value).toBe('一站虚构草稿')
+  await switchTo(trial.id)
+  await openProduction(trial.id)
+  expect(input(note).value).toBe(resume ? '虚构停用前原稿' : '')
+  if (resume) expect(field('.picture-open img').getAttribute('src')).toBe(png.dataUrl)
+  expect(posts()).toHaveLength(0)
+})
+
+it('一站生产刷新抢先选单后，迟到的试建站清单不能重开停用站或覆盖新清单', async () => {
+  await mount()
+  await click('生产待办')
+  await wait(`虚构生产-${first.id}`)
+  const slow = pause()
+  const before = send.mock.calls.length
+  send.mockReturnValueOnce(slow.pending)
+  await click('刷新')
+  const signal = send.mock.calls.at(-1)?.[1].signal
+  catalog = [first, other]
+  await openProduction(first.id)
+  expect(signal?.aborted).toBe(true)
+  await act(async () => {
+    slow.finish(Response.json([first, trial]))
+    await slow.pending
+  })
+  expect([...picker().options].map(option => option.value)).toEqual([first.id, other.id])
+  expect(send.mock.calls.slice(before).map(([url]) => url)).toEqual([
+    `${base}/stations`,
+    `${base}/stations`,
+    `${base}/stations/S1/production/tasks`,
+    `${base}/stations/S1/production/tasks/${same}`,
+  ])
+})
+
+it('一站生产刷新失去站点授权后只查站点并隐藏表单，重读恢复生产稿', async () => {
+  await mount()
+  await click('生产待办')
+  await openProduction(first.id)
+  await fill('虚构重读原稿', note)
+  for (const denied of [Response.json({}, { status: 403 }), Response.json([trial])]) {
+    const before = send.mock.calls.length
+    send.mockResolvedValueOnce(denied)
+    await click('刷新')
+    await wait('当前身份无本站生产任务权限')
+    expect(send.mock.calls.slice(before).map(([url]) => url)).toEqual([`${base}/stations`])
+    expect(root.querySelector('.row,.sheet,select[aria-label=作业站点]')).toBeNull()
+    await click('重新读取')
+    await openProduction(first.id)
+    expect(input(note).value).toBe('虚构重读原稿')
+  }
+  expect(posts()).toHaveLength(0)
+})
+
+it('多站生产最终提交弹窗按本次清单区分同名站的完整站号，取消不写入', async () => {
+  await mount()
+  const name = '虚构同名生产站'
+  catalog = [first, trial].map(site => ({ ...site, name }))
+  await click('生产待办')
+  for (const site of [first, trial]) {
+    if (site === trial) await switchTo(site.id)
+    await openProduction(site.id)
+    await fill('同名站虚构填报', note)
+    await fill('虚构填写', '[aria-label=虚构执行项]')
+    await click('提交执行结果')
+    const dialog = field('dialog.execution-confirm[open]')
+    expect(dialog.textContent).toContain(name)
+    expect(dialog.querySelector('.execution-site')?.textContent).toContain(site.id)
+    expect(dialog.textContent).toContain(same)
+    await click('取消')
+  }
+  expect(posts()).toHaveLength(0)
+})
+
 it('生产同号单切站时卸载详情，原稿、执行项与新图按站保留，试建站失效后可以只读重查', async () => {
   await mount()
   await click('生产待办')

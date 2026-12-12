@@ -20,6 +20,7 @@ import { LIMIT, stamp } from './tasks'
 
 interface SheetProps {
   task: ProductionTask
+  stationName?: string
   source: ProductionSource
   fileSelection: FileSelection
   draft?: ProductionDraft
@@ -197,6 +198,7 @@ function ExecutionFields({
 
 export function ProductionSheet({
   task,
+  stationName,
   source,
   fileSelection,
   draft,
@@ -421,6 +423,13 @@ export function ProductionSheet({
           <h2>
             {confirm === 'submit' ? '确认本次执行结果' : clearingCopy ? '确认清除对照稿？' : '确认舍弃本机草稿？'}
           </h2>
+          {confirm === 'submit' && stationName && (
+            <p class="execution-site">
+              <strong>
+                作业站点 <bdi>{stationName}</bdi> · <bdi>{task.stationId}</bdi>
+              </strong>
+            </p>
+          )}
           <p>
             {task.title} · 第 {confirm === 'submit' ? task.version : confirm} 版
           </p>

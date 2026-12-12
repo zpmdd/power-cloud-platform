@@ -291,7 +291,7 @@ function stationChoices(rows: unknown, demo: boolean): Station[] {
     allowed.set(id, { id, name: row.name.trim() })
   }
   const first = allowed.get(STATION)
-  if (!first) throw new AccessDenied('当前身份无本站巡检权限。')
+  if (!first) return []
   allowed.delete(STATION)
   return [first, ...allowed.values()]
 }
@@ -320,9 +320,11 @@ function stationClient(
   onStations?: (stations: Station[]) => void,
 ) {
   const trial = stationId !== STATION
+  const trialDenied = '当前试建站已停用或无权访问，请重新读取站点。'
+  const inspectionDenied = trial ? trialDenied : '当前身份无本站巡检权限。'
+  const productionDenied = trial ? trialDenied : '当前身份无本站生产任务权限。'
   const tasksPath = `/${stationId}/tasks`
   let authorized = !trial
-  let choices: Station[] | undefined
   const identity: Record<string, string> =
     token === undefined ? { 'X-Demo-Role': ROLE } : { Authorization: `Bearer ${token}` }
 
@@ -339,7 +341,7 @@ function stationClient(
     throw new AccessDenied(message)
   }
 
-  async function request(path: string, body?: string, signal?: AbortSignal) {
+  async function request(path: string, body?: string, signal?: AbortSignal, denied = inspectionDenied) {
     if (path && !authorized) throw new AccessDenied('请先重新核对站点。')
     const active = deadline(signal)
     active.throwIfAborted()
@@ -362,14 +364,7 @@ function stationClient(
       throw new VersionConflict('任务版本已变更，请刷新后核对最新记录。')
     }
     if (response.status === 401) revoke('登录已失效，请重新登录。')
-    if (response.status === 403)
-      revoke(
-        trial
-          ? '当前试建站已停用或无权访问，请重新读取站点。'
-          : path.includes('/production/')
-            ? '当前身份无本站生产任务权限。'
-            : '当前身份无本站巡检权限。',
-      )
+    if (response.status === 403) revoke(denied)
     if (path.includes('/production/') && [404, 405].includes(response.status)) {
       if (path.endsWith('/submissions'))
         throw new UnsupportedPhotos('该服务未提供生产照片提交或工单已变更。请先只读回查，原稿和本页选图已保留。')
@@ -386,22 +381,21 @@ function stationClient(
     return data
   }
 
-  async function checkStation(signal?: AbortSignal) {
+  async function checkStation(signal?: AbortSignal, denied = inspectionDenied) {
     try {
-      const rows = await request('', undefined, signal)
+      const rows = await request('', undefined, signal, denied)
       signal?.throwIfAborted()
-      choices = stationChoices(rows, token === undefined)
+      const choices = stationChoices(rows, token === undefined)
       const station = choices.find(item => item.id === stationId)
-      if (!station) throw new AccessDenied('当前试建站已停用或无权访问，请重新读取站点。')
+      if (!station) throw new AccessDenied(denied)
       authorized = true
       onStations?.(choices)
       return station
     } catch (error) {
       signal?.throwIfAborted()
+      onStations?.([])
       if (trial || error instanceof AccessDenied || error instanceof SyntaxError) {
         authorized = !trial
-        choices = undefined
-        onStations?.([])
         if (!(error instanceof AccessDenied)) throw new AccessDenied('未能核实站点清单，请重新读取。')
       }
       throw error
@@ -552,11 +546,10 @@ function stationClient(
     body?: string,
     photo?: ProductionPhoto,
   ): Promise<unknown> {
-    if (onStations && ((route === 'tasks' && (trial || choices?.length !== 1)) || (trial && body))) {
-      await checkStation(signal)
-    }
+    // 即使上次只有一站，也要在读取演示生产清单时发现新建、停用或重新启用的站点。
+    if (onStations && (route === 'tasks' || (trial && body))) await checkStation(signal, productionDenied)
     if (photo) return downloadPhoto(`production/${route}`, photo, signal, photo.sha256)
-    return request(`/${stationId}/production/${route}`, body, signal)
+    return request(`/${stationId}/production/${route}`, body, signal, productionDenied)
   }
   // 清单、详情、回执和原图依据请求客户端绑定的站号核对，不从回包反推目标站。
   const bound: typeof productionRequest & { readonly stationId?: string } = Object.freeze(

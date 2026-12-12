@@ -463,6 +463,7 @@ export function ProductionBoard({ request, session, station, sites, drafts, onEx
           <ProductionSheet
             key={`${current.id}:${current.version}`}
             task={current}
+            stationName={sites?.choices.find(site => site.id === current.stationId)?.name}
             source={source}
             fileSelection={fileSelection}
             draft={draft}

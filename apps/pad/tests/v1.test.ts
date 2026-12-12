@@ -294,7 +294,15 @@ it('演示试建站跨站下达后独立巡检和生产附图、退回补交、�
       await expect(api.submitTask(returned, '虚构停用填报')).rejects.toThrow('停用')
       await expect(submitExecution(request, revise, fields, signal)).rejects.toThrow('停用')
       expect(sent.slice(count)).toEqual(Array(4).fill('/stations'))
+      // 一站只刷新生产待办，两次均应先重读站点，无需回到巡检或重建客户端。
+      const homeRefresh = sent.length
+      expect(await productionList(home.productionRequest, signal)).toEqual([one])
+      expect(choices.map(site => site.id)).toEqual(['S1'])
       await change('active', 2)
+      expect(await productionList(home.productionRequest, signal)).toEqual([one])
+      expect(choices.map(site => site.id)).toEqual(['S1', id])
+      const requests = ['/stations', '/stations/S1/production/tasks']
+      expect(sent.slice(homeRefresh)).toEqual([...requests, ...requests])
       expect((await api.loadBoard()).tasks).toEqual([returned])
       expect(await productionList(request, signal)).toEqual([revise])
       const second = await api.submitTask(returned, '虚构巡检补报', [], [{ id: inspectPhoto.id }])

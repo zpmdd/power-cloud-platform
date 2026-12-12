@@ -94,11 +94,15 @@ const requests = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()
 const writes = () => requests.mock.calls.filter(([, init]) => init.method === 'POST')
 let rows: ProductionTask[]
 const json = (data: unknown, status = 200) => Response.json(data, { status })
+const sites = () => json([{ id: 'S1', name: '虚构一站' }])
+function nextProductionList(response: Response | Promise<Response>) {
+  requests.mockResolvedValueOnce(sites()).mockReturnValueOnce(Promise.resolve(response))
+}
 beforeEach(() => {
   rows = [task(), task('prod-identical-2')]
   requests.mockReset().mockImplementation(async url => {
     const endpoint = url.slice(base.length)
-    if (endpoint === '/stations') return json([{ id: 'S1', name: '虚构一站' }])
+    if (endpoint === '/stations') return sites()
     if (endpoint === '/stations/S1/tasks') return json([])
     if (endpoint === path) return json(rows)
     for (const row of rows) if (endpoint === `${path}/${row.id}`) return json(row)
@@ -253,7 +257,7 @@ it('刷新遇到当前单异常或消失，撤下表单，保留对应草稿，�
   await click('刷新')
   await wait('已隔离 1 张异常工单')
   expect(root.querySelector('.sheet, [aria-current=true]')).toBeNull()
-  expect(requests.mock.calls.slice(before).map(([url]) => url)).toEqual([base + path])
+  expect(requests.mock.calls.slice(before).map(([url]) => url)).toEqual([`${base}/stations`, base + path])
   expect(new ProductionDrafts().read(first)).toEqual(saved)
   await click('待执行')
   await fill('input[type=search]', first.id)
@@ -293,8 +297,9 @@ it('清单慢刷新时改选，须重新核对目标，迟到的旧清单不能�
   await open()
   await typeReport()
   const slow = pending()
-  requests.mockReturnValueOnce(slow.result)
+  nextProductionList(slow.result)
   await click('刷新')
+  await vi.waitFor(() => expect(requests.mock.calls.at(-1)?.[0]).toBe(base + path), { interval: 5 })
   const signal = requests.mock.calls.at(-1)?.[1].signal
   const before = requests.mock.calls.length
   const previous = rows
@@ -306,7 +311,7 @@ it('清单慢刷新时改选，须重新核对目标，迟到的旧清单不能�
     slow.finish(json(previous))
     await slow.result
   })
-  expect(requests.mock.calls.slice(before).map(([url]) => url)).toEqual([base + path])
+  expect(requests.mock.calls.slice(before).map(([url]) => url)).toEqual([`${base}/stations`, base + path])
   expect(root.querySelectorAll('.row')).toHaveLength(1)
   expect(root.querySelector('.sheet, [aria-current=true]')).toBeNull()
   expect(q('.production-issues').textContent).toContain(rows[1].id)
@@ -325,9 +330,7 @@ it.each(['跨站', '重复', '缺号', '错误格式', '无法解析'])(
     const damaged = { ...task('bad'), items: [] }
     const invalid =
       kind === '跨站' ? { ...damaged, stationId: 'S2' } : { ...damaged, id: kind === '重复' ? rows[0].id : '' }
-    requests.mockResolvedValueOnce(
-      kind === '无法解析' ? new Response('[') : json(kind === '错误格式' ? {} : [...rows, invalid]),
-    )
+    nextProductionList(kind === '无法解析' ? new Response('[') : json(kind === '错误格式' ? {} : [...rows, invalid]))
     await click('刷新')
     await wait('重新读取')
     expect(root.querySelector('.sheet, .row, .production-issues')).toBeNull()
@@ -406,7 +409,7 @@ it('预审核实申请、工单与原日期，调期后仍能对应，待批及�
 
 it.each([403, 404])('生产列表响应 %i 清楚提示，旧服务和无权限均不影响巡检', async status => {
   await start()
-  requests.mockResolvedValueOnce(json({}, status))
+  nextProductionList(json({}, status))
   await click('生产待办')
   await wait(status === 403 ? '无本站生产任务权限' : '未提供生产任务')
   expect(root.querySelector('.row')).toBeNull()
@@ -597,7 +600,7 @@ it('异站无权限时撤下工单，重新核准后可按站和完整工单号�
   await list()
   await open()
   await typeReport()
-  requests.mockResolvedValueOnce(json({}, 403))
+  nextProductionList(json({}, 403))
   await click('刷新')
   await wait('无本站生产任务权限')
   expect(root.querySelector('.sheet, .row')).toBeNull()
