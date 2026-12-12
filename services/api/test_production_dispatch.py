@@ -1,0 +1,137 @@
+"""虚构项目部跨站下达，实测请求重放、作用域与整批事务。"""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from secrets import token_hex
+import sqlite3
+import unittest
+
+import test_accounts_http
+import test_trial_stations
+
+
+class ProjectDispatch(unittest.TestCase):
+    setUp = test_accounts_http.AccountServerTest.setUp
+    start = test_accounts_http.AccountServerTest.start
+    request = test_accounts_http.AccountServerTest.request
+    login = test_accounts_http.AccountServerTest.login
+    send = test_trial_stations.TrialStations.send
+    new = test_trial_stations.TrialStations.new
+    trials = test_trial_stations.TrialStations.catalog
+    base = "production/dispatch"
+
+    def setup_stations(self):
+        self.start(local=False)
+        self.sid = self.send(self.trials, self.new())["stationId"]
+        self.other = self.send(self.trials, self.new(name="青池", projectMode="own"))["stationId"]
+
+    def draft(self, *ids):
+        return dict(preview=True, projectId="PROJECT-S1", items=[
+            dict(stationId=sid, planId=sid + "-PP1", planVersion=1,
+                 startDate="2026-11-10", endDate="2026-11-15") for sid in ids])
+
+    def confirm(self, preview, draft):
+        return dict(draft, preview=False, snapshot=preview["snapshot"], requestId=token_hex(16))
+
+    def tasks(self, sid):
+        return self.send(f"stations/{sid}/production/tasks")
+
+    def test_selected_only_and_concurrent_retries(self):
+        self.setup_stations()
+        projects = self.send(self.base)["stations"]
+        self.assertEqual([(s["stationId"], s["projectId"]) for s in projects if s["projectId"] == "PROJECT-S1"],
+                         [("S1", "PROJECT-S1"), (self.sid, "PROJECT-S1")])
+        self.assertTrue(all(p["stationId"] == s["stationId"] and p["version"] == 1
+                            for s in projects for p in s["plans"]))
+        only = self.draft("S1")
+        first = self.send(self.base, self.confirm(self.send(self.base, only), only))["tasks"][0]
+        self.assertEqual((self.tasks("S1"), self.tasks(self.sid)), ([first], []))
+        draft = self.draft("S1", self.sid)
+        preview = self.send(self.base, draft)
+        self.assertEqual([t["id"] for t in preview["tasks"]], ["preview-1", "preview-2"])
+        self.assertEqual(self.tasks("S1"), [first])
+        body = self.confirm(preview, draft)
+        path = self.base + "/" + body["requestId"]
+        self.send(path, code=404)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(lambda _: self.send(self.base, body), range(3)))
+        receipt = self.send(path)
+        self.assertEqual(results, [receipt] * 3)
+        self.assertEqual(receipt["snapshot"], preview["snapshot"])
+        self.assertFalse(receipt["preview"])
+        self.assertEqual([t["stationId"] for t in receipt["tasks"]], ["S1", self.sid])
+        for i, task in enumerate(receipt["tasks"]):
+            sid = task["stationId"]
+            self.assertEqual(self.tasks(sid), [task] if i else [task, first])
+            audit = self.send(f"stations/{sid}/activity?resource=production", role="manager")["items"]
+            self.assertEqual([(a["subjectId"], a["action"]) for a in audit if a["subjectId"] == task["id"]],
+                             [(task["id"], "按项目部批量下达")])
+        self.send(self.base, dict(body, items=body["items"][::-1]), 409)
+        self.assertEqual(self.tasks(self.other), [])
+
+    def test_recheck_scope_and_plan_revision(self):
+        self.setup_stations()
+        draft = self.draft("S1", self.sid)
+        body = self.confirm(self.send(self.base, draft), draft)
+        saved = self.send(self.base, body)
+        path = self.base + "/" + body["requestId"]
+        plan = next(s["plans"][0] for s in self.send(self.base)["stations"] if s["stationId"] == self.sid)
+        plan_id = plan.pop("id")
+        plan.pop("stationId")
+        self.send(f"stations/{self.sid}/production/plans/{plan_id}",
+                  dict(plan, reason="虚构调整", description="变更范围"), put=True)
+        self.send(self.base, dict(body, requestId=token_hex(16)), 409)
+        self.assertEqual(self.send(self.base, body), saved)
+        self.assertEqual(self.tasks("S1"), saved["tasks"][:1])
+        update = dict(version=1, ownerAlias="临时（虚构）", description="测试暂停", status="inactive")
+        self.send(self.trials + "/" + self.sid, update, put=True)
+        self.send(path, code=403)
+        self.send(self.base, body, 403)
+        self.send(self.base, draft, 403)
+        self.assertNotIn(self.sid, [s["stationId"] for s in self.send(self.base)["stations"]])
+        self.send(self.trials + "/" + self.sid, dict(update, version=2, status="active"), put=True)
+        self.assertEqual(self.send(path), saved)
+
+    def test_batch_scope_dates_snapshot_and_atomic_audit(self):
+        self.setup_stations()
+        for role in ("manager", "reviewer"):
+            self.send(self.base, code=403, role=role)
+            self.send(self.base, self.draft("S1"), 403, role)
+        self.send(self.base + "?station=S1", code=400)
+        for ids, code in [((), 400), (("S1", "S1"), 400), (("S1", "S2"), 403),
+                          (("S1", self.other), 409), (("S1", "no-site"), 403)]:
+            self.send(self.base, self.draft(*ids), code)
+        draft = self.draft("S1", self.sid)
+        body = self.confirm(self.send(self.base, draft), draft)
+        for field, value, code in [("planVersion", True, 400), ("planId", "S1-PP1", 404),
+                                   ("planVersion", 8, 409), ("startDate", "2026-11-16", 400),
+                                   ("endDate", "2026-11-18", 409), ("stationId", [], 400)]:
+            changed = dict(body, items=[body["items"][0], dict(body["items"][1], **{field: value})])
+            self.send(self.base, changed, code)
+        self.send(self.base, dict(body, requestId=""), 400)
+        self.send(self.base, dict(body, snapshot="0" * 64), 409)
+        self.send(self.base, dict(body, preview=True), 400)
+        with closing(sqlite3.connect(self.demo)) as db, db:
+            db.execute("""CREATE TRIGGER stop_batch BEFORE INSERT ON activity_records
+                          WHEN NEW.stationId != 'S1' BEGIN SELECT RAISE(ABORT,'rollback'); END""")
+        self.send(self.base, body, 503)
+        self.send(self.base + "/" + body["requestId"], code=404)
+        for sid in ("S1", self.sid):
+            self.assertEqual(self.tasks(sid), [])
+            self.assertEqual(self.send(f"stations/{sid}/activity?resource=production", role="manager")["items"], [])
+        with closing(sqlite3.connect(self.demo)) as db, db:
+            db.execute("DROP TRIGGER stop_batch")
+        self.assertEqual(len(self.send(self.base, body)["tasks"]), 2)
+
+    def test_local_actors_have_separate_receipts_and_original_scope(self):
+        self.start()
+        alpha = self.login("operator", "S1")
+        beta = self.login("operator", "S1")
+        self.assertEqual([s["stationId"] for s in self.request(self.base, alpha)["stations"]], ["S1"])
+        self.request(self.base, beta, method="POST", body=self.draft("S1", "S2"), status=403)
+        draft = self.draft("S1")
+        body = self.confirm(self.request(self.base, alpha, method="POST", body=draft), draft)
+        saved = self.request(self.base, alpha, method="POST", body=body)
+        path = self.base + "/" + body["requestId"]
+        self.request(path, beta, status=404)
+        self.assertEqual(self.request(path, alpha), saved)
+        self.assertEqual(self.request(self.base, alpha, method="POST", body=body), saved)

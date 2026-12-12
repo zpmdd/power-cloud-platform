@@ -23,6 +23,8 @@ def resource_group(parts, modules):
         return "identity"
     if parts == ["", "api", "reports", "comparison"]:
         return "reports"
+    if parts[:4] == ["", "api", "production", "dispatch"]:
+        return "production"
     if parts == ["", "api", "stations"]:
         return "stations"
     if len(parts) >= 5 and parts[:3] == ["", "api", "stations"]:

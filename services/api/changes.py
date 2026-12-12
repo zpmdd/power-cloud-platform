@@ -214,6 +214,11 @@ def _changes(sid, resource, tail, result):
 
 
 def record_changes(db, segments, role, actor_id, result):
+    if segments == ["", "api", "production", "dispatch"]:
+        for task in result["tasks"]:
+            activity.append(db, task["stationId"], role, actor_id, "production",
+                            "按项目部批量下达", task["id"], task["version"])
+        return
     sid, resource, *tail = segments[3:]
     for event in _changes(sid, resource, tail, result):
         activity.append(db, sid, role, actor_id, *event)

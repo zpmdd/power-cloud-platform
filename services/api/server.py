@@ -25,6 +25,7 @@ from modules.assets.register import XLSX_MIME
 from modules.sites import trials
 from changes import record_changes
 from inspection import assignment
+import production_dispatch
 import task_batch
 
 ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
@@ -64,21 +65,25 @@ def content_disposition(name, mime):
     return "; ".join(parts)
 
 
-def route(db, method, url, role, body, allowed_stations=None):
+def route(db, method, url, role, body, allowed_stations=None, actor_id=None):
     scope = SCOPES.get(role)
     check(scope, 403, "角色无效")
     path = url.path.rstrip("/").split("/")
+    dispatch = path[:4] == ["", "api", "production", "dispatch"]
     extra = []
     if allowed_stations is not None:
         scope = scope.intersection(allowed_stations)
     elif "S1" in scope and (
-            path == ["", "api", "stations"] or len(path) >= 4 and path[3].startswith("T")
+            dispatch or path == ["", "api", "stations"] or len(path) >= 4 and path[3].startswith("T")
             or path == ["", "api", "reports", "comparison"] and any(
                 sid.startswith("T") for sid in parse_qs(url.query).get("station", []))):
         extra = trial_sites(db)
         scope = scope.union(site["id"] for site in extra)
     if method == "GET" and path == ["", "api", "stations"]:
         return [s for s in STATIONS + extra if s["id"] in scope]
+    if dispatch:
+        check(not url.query, 400, "多站下达不接受查询参数")
+        return production_dispatch.handle(db, method, path[4:], body, role, actor_id, scope)
     if path == ["", "api", "reports", "comparison"]:
         check(method == "GET", 405, "电量对照仅支持查询")
         # 多站表必须共用本次读事务，且按账号与角色的交集逐站核对。
@@ -265,7 +270,7 @@ class Handler(BaseHTTPRequestHandler):
                     db.row_factory = sqlite3.Row
                     db.execute("BEGIN" if self.command == "GET" else "BEGIN IMMEDIATE")
                     before = db.total_changes
-                    data = route(db, self.command, url, role, body, stations)
+                    data = route(db, self.command, url, role, body, stations, actor_id)
                     # 仅记录本次事务的实际写入。预览与相同请求重试都没有新增业务变更。
                     if self.command != "GET" and db.total_changes > before:
                         record_changes(db, segments, role, actor_id, data)
@@ -291,6 +296,7 @@ def initialize_business(conn):
     for module in REGISTRY.values():
         module.initialize(conn)
     task_batch.initialize(conn)
+    production_dispatch.initialize(conn)
 
 
 def create_server(db_path: Path, port=0, accounts_path=None, *, runtime_dir=None):
