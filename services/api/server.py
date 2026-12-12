@@ -4,10 +4,11 @@ import base64
 import json
 import sqlite3
 import sys
-from contextlib import closing
+from contextlib import closing, nullcontext
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import BoundedSemaphore
 from urllib.parse import parse_qs, quote, urlsplit
 
 from domain import (Problem, SCOPES, STATIONS, change_task, check, check_snapshot, devices,
@@ -120,6 +121,19 @@ def route(db, method, url, role, body, allowed_stations=None):
     raise Problem(404, "资源不存在")
 
 
+class LocalServer(ThreadingHTTPServer):
+    # 兼容默认监听队列较短的 Python 版本，多个工作台同时打开时避免建连重试。
+    request_queue_size = max(ThreadingHTTPServer.request_queue_size, 128)
+
+
+def report_slot(server, method, parts):
+    # 仅约束并行生成的电量报表。排队时不占数据库事务，发送响应时已归还名额。
+    station_report = parts[:3] == ["", "api", "stations"] and parts[4:5] == ["reports"]
+    if method == "GET" and (station_report or parts == ["", "api", "reports", "comparison"]):
+        return getattr(server, "report_slots", None) or nullcontext()
+    return nullcontext()
+
+
 class Handler(BaseHTTPRequestHandler):
     @property
     def identity(self):
@@ -164,36 +178,37 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "OPTIONS":
                 return self.reply(204, None)
             url = urlsplit(self.path)
+            segments = url.path.rstrip("/").split("/")
             body = {}
             if self.command != "GET":
                 size = int(self.headers.get("Content-Length", "0"))
-                segments = url.path.rstrip("/").split("/")
                 limit = request_limit(self.command, segments)
                 check(0 < size <= limit, 400, "请求长度无效或超出限制")
                 body = json.loads(self.rfile.read(size))
                 check(isinstance(body, dict))
-            stations = actor_id = None
-            if self.identity:
-                check("X-Demo-Role" not in self.headers, 403, "账号模式不接受演示角色")
-                authorization = self.headers.get("Authorization")
-                if self.command == "POST" and url.path == "/api/login":
-                    return self.reply(200, self.identity.login(body))
-                if self.command == "POST" and url.path == "/api/logout":
-                    self.identity.logout(authorization)
-                    return self.reply(200, {"ok": True})
-                account = self.identity.current(authorization)
-                role, stations, actor_id = account["role"], account["stations"], account["actorId"]
-            else:
-                check("Authorization" not in self.headers, 403, "请连接账号服务")
-                role = self.headers.get("X-Demo-Role", "operator")
-            with closing(sqlite3.connect(self.server.db_path)) as db, db:
-                db.row_factory = sqlite3.Row
-                db.execute("BEGIN" if self.command == "GET" else "BEGIN IMMEDIATE")
-                before = db.total_changes
-                data = route(db, self.command, url, role, body, stations)
-                # 仅记录本次事务的实际写入。预览与相同请求重试都没有新增业务变更。
-                if self.command != "GET" and db.total_changes > before:
-                    record_changes(db, segments, role, actor_id, data)
+            with report_slot(self.server, self.command, segments):
+                stations = actor_id = None
+                if self.identity:
+                    check("X-Demo-Role" not in self.headers, 403, "账号模式不接受演示角色")
+                    authorization = self.headers.get("Authorization")
+                    if self.command == "POST" and url.path == "/api/login":
+                        return self.reply(200, self.identity.login(body))
+                    if self.command == "POST" and url.path == "/api/logout":
+                        self.identity.logout(authorization)
+                        return self.reply(200, {"ok": True})
+                    account = self.identity.current(authorization)
+                    role, stations, actor_id = account["role"], account["stations"], account["actorId"]
+                else:
+                    check("Authorization" not in self.headers, 403, "请连接账号服务")
+                    role = self.headers.get("X-Demo-Role", "operator")
+                with closing(sqlite3.connect(self.server.db_path)) as db, db:
+                    db.row_factory = sqlite3.Row
+                    db.execute("BEGIN" if self.command == "GET" else "BEGIN IMMEDIATE")
+                    before = db.total_changes
+                    data = route(db, self.command, url, role, body, stations)
+                    # 仅记录本次事务的实际写入。预览与相同请求重试都没有新增业务变更。
+                    if self.command != "GET" and db.total_changes > before:
+                        record_changes(db, segments, role, actor_id, data)
             self.reply(200, data)
         except Problem as exc:
             self.reply(exc.status, {"error": str(exc)})
@@ -231,7 +246,8 @@ def create_server(db_path: Path, port=0, accounts_path=None):
         for module in REGISTRY.values():
             module.initialize(conn)
         task_batch.initialize(conn)
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = LocalServer(("127.0.0.1", port), Handler)
+    server.report_slots = BoundedSemaphore(2)
     server.db_path = db_path
     server.identity = identity
     return server
