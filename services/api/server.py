@@ -37,6 +37,9 @@ def request_limit(method, parts):
     if method == "POST" and len(parts) >= 7 and parts[:3] == ["", "api", "stations"] and parts[3]:
         if len(parts) == 7 and parts[4] in ("tasks", "defects") and parts[5] and parts[6] == "actions":
             return 4 * 1024 * 1024
+        if (len(parts) == 8 and parts[4:6] == ["production", "tasks"] and parts[6]
+                and parts[7] == "submissions"):
+            return 4 * 1024 * 1024
         if len(parts) == 8 and parts[4:6] == ["training", "records"] and parts[6] and parts[7] == "photos":
             return 4 * 1024 * 1024
         if len(parts) == 8 and parts[4:6] == ["assets", "register"] and parts[6] and parts[7] == "attachments":

@@ -20,6 +20,16 @@ class RequestLimitTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(request_limit("POST", path.split("/")), 64 * 1024)
 
+    def test_production_submission_with_photos_has_a_dedicated_route(self):
+        path = "/api/stations/S1/production/tasks/example/submissions"
+        self.assertEqual(request_limit("POST", path.split("/")), 4 * 1024 * 1024)
+        for method in ("GET", "PUT"):
+            self.assertEqual(request_limit(method, path.split("/")), 64 * 1024)
+        for other in (path.replace("/S1/", "//"), path.replace("/example/", "//"), path + "/extra",
+                      path.replace("tasks", "requests"), path.replace("submissions", "actions"),
+                      path.replace("/production/", "/"), path.replace("/api/", "/")):
+            self.assertEqual(request_limit("POST", other.split("/")), 64 * 1024)
+
     def test_training_photos_only_for_an_existing_record_path(self):
         path = "/api/stations/S1/training/records/example/photos"
         self.assertEqual(request_limit("POST", path.split("/")), 4 * 1024 * 1024)
