@@ -88,9 +88,9 @@ export function samePeriod(a: Task, b: Task) {
 
 type IncomingTask = Omit<Task, 'history'> & { history?: Task['history'] | null }
 
-function validTaskFields(t: IncomingTask) {
+function validTaskFields(t: IncomingTask, stationId: string) {
   return (
-    t.stationId === STATION &&
+    t.stationId === stationId &&
     typeof t.id === 'string' &&
     t.id.trim().length > 0 &&
     typeof t.planId === 'string' &&
@@ -173,9 +173,9 @@ const transitions: Record<keyof typeof actions, Transition> = {
   archive: { role: 'reviewer', from: ['submitted'], to: 'archived' },
 }
 
-function checkTask(task: IncomingTask | null) {
+function checkTask(task: IncomingTask | null, stationId: string) {
   // 先核实站点和关键字段，不能用异常标记掩盖错站、非法答案或格式错误。
-  if (!task || !validTaskFields(task)) return 'invalid'
+  if (!task || !validTaskFields(task, stationId)) return 'invalid'
   const { valid, incomplete } = checkItems(task)
   if (!valid && !incomplete) return 'invalid'
   const items = valid ? (task.inspectionItems ?? []) : []
@@ -209,8 +209,12 @@ function checkTask(task: IncomingTask | null) {
   return incomplete ? 'items' : 'complete'
 }
 
+export function isStationTask(t: IncomingTask | null, stationId: string): t is Task {
+  return checkTask(t, stationId) === 'complete'
+}
+
 export function isTask(t: IncomingTask | null): t is Task {
-  return checkTask(t) === 'complete'
+  return isStationTask(t, STATION)
 }
 
 export function editable(task: Task) {
@@ -248,8 +252,6 @@ export function dispatchDate(task: Task) {
   return localDate.format(new Date(task.history[0].at)).replaceAll('/', '-')
 }
 
-const tasksPath = `/${STATION}/tasks`
-
 export class VersionConflict extends Error {}
 export class PhotoCheckFailed extends VersionConflict {
   constructor(readonly taskId: string) {
@@ -260,9 +262,67 @@ export class AccessDenied extends Error {}
 export class InvalidTaskList extends Error {}
 export class UnsupportedPhotos extends Error {}
 
+export interface Station {
+  id: string
+  name: string
+}
+
+// 只认当前服务明确授予的启用站。重号记录不能用于选站，也不能用试建标记开放预置二站。
+function stationChoices(rows: unknown, demo: boolean): Station[] {
+  if (!Array.isArray(rows)) throw new AccessDenied('无法核实本站权限，请重新读取站点清单。')
+  const ids = new Set<string>()
+  const allowed = new Map<string, Station>()
+  for (const row of rows) {
+    const id = row?.id
+    if (typeof id !== 'string' || (id !== STATION && !(demo && /^T[a-f0-9]{12}$/.test(id)))) continue
+    if (ids.has(id)) {
+      allowed.delete(id)
+      continue
+    }
+    ids.add(id)
+    if (
+      (id === STATION ? row.trial !== undefined && row.trial !== false : row.trial !== true) ||
+      (row.status !== undefined && row.status !== 'active') ||
+      (row.enabled !== undefined && row.enabled !== true) ||
+      typeof row.name !== 'string' ||
+      !row.name.trim()
+    )
+      continue
+    allowed.set(id, { id, name: row.name.trim() })
+  }
+  const first = allowed.get(STATION)
+  if (!first) throw new AccessDenied('当前身份无本站巡检权限。')
+  allowed.delete(STATION)
+  return [first, ...allowed.values()]
+}
+
 // 两种模式复用任务契约，身份由调用端提供，互不降级。
 type Transport = (url: string, init: RequestInit) => Promise<Response>
 export function taskClient(base: string, token?: string, send: Transport = (url, init) => fetch(url, init)) {
+  return stationClient(base, token, send, STATION)
+}
+
+export function demoClient(stationId: string, onStations: (stations: Station[]) => void) {
+  return stationClient(
+    demoBase(),
+    undefined,
+    (url, init) => fetch(url, { ...init, credentials: 'omit', redirect: 'error' }),
+    stationId,
+    onStations,
+  )
+}
+
+function stationClient(
+  base: string,
+  token: string | undefined,
+  send: Transport,
+  stationId: string,
+  onStations?: (stations: Station[]) => void,
+) {
+  const trial = stationId !== STATION
+  const tasksPath = `/${stationId}/tasks`
+  let authorized = !trial
+  let choices: Station[] | undefined
   const identity: Record<string, string> =
     token === undefined ? { 'X-Demo-Role': ROLE } : { Authorization: `Bearer ${token}` }
 
@@ -271,7 +331,16 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     return signal ? AbortSignal.any([signal, limit]) : limit
   }
 
+  function revoke(message: string): never {
+    if (trial) {
+      authorized = false
+      onStations?.([])
+    }
+    throw new AccessDenied(message)
+  }
+
   async function request(path: string, body?: string, signal?: AbortSignal) {
+    if (path && !authorized) throw new AccessDenied('请先重新核对站点。')
     const active = deadline(signal)
     active.throwIfAborted()
     const response = await send(`${base}/stations${path}`, {
@@ -292,10 +361,14 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
       }
       throw new VersionConflict('任务版本已变更，请刷新后核对最新记录。')
     }
-    if (response.status === 401) throw new AccessDenied('登录已失效，请重新登录。')
+    if (response.status === 401) revoke('登录已失效，请重新登录。')
     if (response.status === 403)
-      throw new AccessDenied(
-        path.includes('/production/') ? '当前身份无本站生产任务权限。' : '当前身份无本站巡检权限。',
+      revoke(
+        trial
+          ? '当前试建站已停用或无权访问，请重新读取站点。'
+          : path.includes('/production/')
+            ? '当前身份无本站生产任务权限。'
+            : '当前身份无本站巡检权限。',
       )
     if (path.includes('/production/') && [404, 405].includes(response.status)) {
       if (path.endsWith('/submissions'))
@@ -313,10 +386,30 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     return data
   }
 
+  async function checkStation(signal?: AbortSignal) {
+    try {
+      const rows = await request('', undefined, signal)
+      signal?.throwIfAborted()
+      choices = stationChoices(rows, token === undefined)
+      const station = choices.find(item => item.id === stationId)
+      if (!station) throw new AccessDenied('当前试建站已停用或无权访问，请重新读取站点。')
+      authorized = true
+      onStations?.(choices)
+      return station
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (trial || error instanceof AccessDenied || error instanceof SyntaxError) {
+        authorized = !trial
+        choices = undefined
+        onStations?.([])
+        if (!(error instanceof AccessDenied)) throw new AccessDenied('未能核实站点清单，请重新读取。')
+      }
+      throw error
+    }
+  }
+
   async function loadBoard(signal?: AbortSignal): Promise<Board> {
-    const stations: { id: string; name: string }[] = await request('', undefined, signal)
-    const station = stations.find(item => item.id === STATION)
-    if (!station) throw new AccessDenied('当前身份无本站巡检权限。')
+    const station = await checkStation(signal)
     const records = await request(tasksPath, undefined, signal)
     const invalid = '任务列表格式异常，请刷新。'
     if (!Array.isArray(records)) throw new InvalidTaskList(invalid)
@@ -324,7 +417,7 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     const itemIssues: Board['itemIssues'] = []
     const ids = new Set<string>()
     for (const task of records) {
-      const result = checkTask(task)
+      const result = checkTask(task, stationId)
       if (result === 'invalid' || ids.has(task.id)) throw new InvalidTaskList(invalid)
       ids.add(task.id)
       if (result === 'complete') tasks.push(task)
@@ -336,8 +429,8 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
   }
 
   async function readPhoto(task: Task, photo: PhotoRef, signal?: AbortSignal) {
-    if (task.stationId !== STATION) throw new AccessDenied('不能查看其他站点的照片。')
-    if (!isTask(task)) throw new Error('任务资料不完整，无法查看照片。')
+    if (task.stationId !== stationId) throw new AccessDenied('不能查看其他站点的照片。')
+    if (!isStationTask(task, stationId)) throw new Error('任务资料不完整，无法查看照片。')
     const matches = (ref: PhotoRef) => samePhoto(ref, photo)
     if (!task.photos?.some(matches) && !task.history.some(event => event.photos?.some(matches))) {
       throw new Error('该照片不属于本任务。')
@@ -348,13 +441,14 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
   async function downloadPhoto(path: string, photo: PhotoRef, signal?: AbortSignal, sha256?: string) {
     const active = deadline(signal)
     active.throwIfAborted()
-    const response = await send(`${base}/stations/${STATION}/${path}`, {
+    if (!authorized) throw new AccessDenied('请先重新核对站点。')
+    const response = await send(`${base}/stations/${stationId}/${path}`, {
       headers: identity,
       signal: active,
       cache: 'no-store',
     })
     active.throwIfAborted()
-    if (response.status === 401 || response.status === 403) throw new AccessDenied('当前身份无权查看照片。')
+    if (response.status === 401 || response.status === 403) revoke('当前身份无权查看照片。')
     if (!response.ok) throw new Error('照片暂不可用。')
     const blob = await response.blob()
     active.throwIfAborted()
@@ -412,8 +506,8 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     photos: PhotoInput[] = [],
     signal?: AbortSignal,
   ): Promise<Task> {
-    if (task.stationId !== STATION) throw new AccessDenied('无法提交其他站点的任务。')
-    if (!isTask(task)) throw new Error('任务资料不完整，无法提交，请刷新核对。')
+    if (task.stationId !== stationId) throw new AccessDenied('无法提交其他站点的任务。')
+    if (!isStationTask(task, stationId)) throw new Error('任务资料不完整，无法提交，请刷新核对。')
     if (!editable(task)) throw new Error('当前任务只读。')
     const text = note.trim()
     if (!text || [...text].length > LIMIT) throw new Error('巡检结果需填写 1 至 1000 字。')
@@ -430,9 +524,10 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     if (new TextEncoder().encode(body).length > 4 * 1024 * 1024) {
       throw new Error('填报内容过大，请联系派单人拆分方案。')
     }
+    if (trial) await checkStation(signal)
     const result = await request(`${tasksPath}/${encodeURIComponent(task.id)}/actions`, body, signal)
     if (
-      !isTask(result) ||
+      !isStationTask(result, stationId) ||
       result.id !== task.id ||
       result.planId !== task.planId ||
       result.planVersion !== task.planVersion ||
@@ -451,16 +546,23 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     return result
   }
   // 与巡检使用同一身份和请求时限，不在生产页面另存登录信息。
-  function productionRequest(
+  async function productionRequest(
     route: 'tasks' | `tasks/${string}` | `requests/${string}`,
     signal: AbortSignal,
     body?: string,
     photo?: ProductionPhoto,
   ): Promise<unknown> {
+    if (onStations && ((route === 'tasks' && (trial || choices?.length !== 1)) || (trial && body))) {
+      await checkStation(signal)
+    }
     if (photo) return downloadPhoto(`production/${route}`, photo, signal, photo.sha256)
-    return request(`/${STATION}/production/${route}`, body, signal)
+    return request(`/${stationId}/production/${route}`, body, signal)
   }
-  return { loadBoard, submitTask, readPhoto, verifyNewPhotos, productionRequest }
+  // 清单、详情、回执和原图依据请求客户端绑定的站号核对，不从回包反推目标站。
+  const bound: typeof productionRequest & { readonly stationId?: string } = Object.freeze(
+    Object.assign(productionRequest, { stationId }),
+  )
+  return { loadBoard, submitTask, readPhoto, verifyNewPhotos, productionRequest: bound }
 }
 
 // 进入演示后才解析配置，非法值由入口提示，不在模块加载时抛错或改用另一套库。

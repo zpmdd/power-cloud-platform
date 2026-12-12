@@ -141,7 +141,7 @@ it('隔离演示显式选用本机端口，同号巡检草稿互不覆盖，返�
   vi.stubEnv('VITE_IDENTITY_MODE', 'demo')
   for (const [api, previous, next] of [
     [undefined, '', '原演示草稿'],
-    [base + '/', '', '独立演示草稿'],
+    [`${base}/`, '', '独立演示草稿'],
     [base, '独立演示草稿', ''],
     ['http://127.0.0.1:8100/api', '原演示草稿', ''],
   ] as const) {
@@ -151,7 +151,7 @@ it('隔离演示显式选用本机端口，同号巡检草稿互不覆盖，返�
     await wait(original.title)
     await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThanOrEqual(2))
     for (const [url, init] of send.mock.calls) {
-      expect(url.startsWith((api?.replace(/\/$/, '') ?? 'http://127.0.0.1:8100/api') + '/stations')).toBe(true)
+      expect(url.startsWith(`${api?.replace(/\/$/, '') ?? 'http://127.0.0.1:8100/api'}/stations`)).toBe(true)
       expect(init).toMatchObject({ credentials: 'omit', redirect: 'error', headers: { 'X-Demo-Role': 'operator' } })
     }
     expect(editor().value).toBe(previous)
@@ -164,13 +164,32 @@ it('隔离演示显式选用本机端口，同号巡检草稿互不覆盖，返�
 
 it('显式演示地址无效时停在配置提示，不请求其他服务', async () => {
   vi.stubEnv('VITE_IDENTITY_MODE', 'demo')
-  for (const value of ['', '/api', 'http://127.0.0.1:65536/api', 'https://example.invalid/api', base + '?q=1']) {
+  for (const value of ['', '/api', 'http://127.0.0.1:65536/api', 'https://example.invalid/api', `${base}?q=1`]) {
     vi.stubEnv('VITE_API_BASE', value)
     await mount()
     expect(text()).toContain('请配置本机演示服务地址')
     await unmount()
   }
   expect(send).not.toHaveBeenCalled()
+})
+
+it('本机账号即使收到额外试建站与二站也只显示一站，巡检和生产不提供选站', async () => {
+  const trial = { id: 'T0123456789ab', trial: true, name: '虚构试建站' }
+  send
+    .mockResolvedValueOnce(ticket(first, { stations: ['S1', trial.id] }))
+    .mockResolvedValueOnce(reply([trial, { id: 'S2', name: '虚构二站' }, { id: 'S1', name: '虚构一站' }]))
+  await mount()
+  await enter()
+  expect(root.querySelector('select[aria-label=作业站点]')).toBeNull()
+  expect(text()).not.toContain(trial.name)
+  send.mockResolvedValueOnce(reply([]))
+  await click('生产待办')
+  await wait('暂无已下达的生产任务')
+  expect(root.querySelector('select[aria-label=作业站点]')).toBeNull()
+  expect(send.mock.calls.filter(([url]) => url.includes('/stations/')).map(([url]) => url)).toEqual([
+    base + route,
+    `${base}/stations/S1/production/tasks`,
+  ])
 })
 
 it('登录失败、角色或站点受限均回到清空的表单，不能显示原始错误或任务', async () => {

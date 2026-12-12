@@ -17,7 +17,16 @@ import {
 } from '../src/production'
 import { lastPhotos, readOriginal } from '../src/production-photos'
 import { filterTasks } from '../src/TaskList'
-import { AccessDenied, loadBoard, submitTask, type Task, taskClient, UnsupportedPhotos } from '../src/tasks'
+import {
+  AccessDenied,
+  demoClient,
+  loadBoard,
+  type Station,
+  submitTask,
+  type Task,
+  taskClient,
+  UnsupportedPhotos,
+} from '../src/tasks'
 import { colorBlocks, jpeg, png } from './photo-samples'
 
 // 独立随机端口和一次性虚构数据，测试不连接开发库。
@@ -184,6 +193,132 @@ it('v1 实际服务支持 PAD 来源、旧任务派发、填报、退回重填�
     expect(withPhoto.answers).toBeUndefined()
   })
 })
+
+it('演示试建站跨站下达后独立巡检和生产附图、退回补交、停复用和归档回查', async () => {
+  await withService([], async host => {
+    const base = `${host}/api`
+    const http = globalThis.fetch
+    const catalog = '/stations/S1/sites/trials'
+    async function office(path: string, body?: object, method = body ? 'POST' : 'GET', role = 'operator') {
+      const response = await http(base + path, {
+        method,
+        headers: { 'X-Demo-Role': role, 'Content-Type': 'application/json' },
+        body: body && JSON.stringify(body),
+      })
+      expect(response.status, path).toBe(200)
+      return response.json()
+    }
+    const trial = await office(catalog, {
+      name: '晨露样例',
+      capacityMW: 2,
+      projectMode: 'shared',
+      requestId: randomUUID(),
+    })
+    const id = trial.stationId
+    expect(id).toMatch(/^T[0-9a-f]{12}$/)
+    const site = `/stations/${id}`
+    const tasks = `${site}/tasks`
+    const jobs = `${site}/production/tasks`
+    const change = (status: string, version: number) =>
+      office(`${catalog}/${id}`, { status, version, ownerAlias: '虚构业主', description: '虚构演练' }, 'PUT')
+    const draft = {
+      preview: true,
+      projectId: trial.projectId,
+      items: ['S1', id].map(stationId => ({
+        stationId,
+        planId: `${stationId}-PP1`,
+        planVersion: 1,
+        startDate: '2027-05-01',
+        endDate: '2027-05-02',
+      })),
+    }
+    const dispatch = '/production/dispatch'
+    const { snapshot } = await office(dispatch, draft)
+    const {
+      tasks: [one, job],
+    } = await office(dispatch, { ...draft, preview: false, snapshot, requestId: randomUUID() })
+    const inspection = await office(tasks, { planId: `${id}-P1` })
+    const signal = new AbortController().signal
+    const sent: string[] = []
+    vi.stubEnv('VITE_API_BASE', base)
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      expect(url.startsWith(`${base}/stations`)).toBe(true)
+      expect(init.headers).toMatchObject({ 'X-Demo-Role': 'operator' })
+      sent.push(url.slice(base.length))
+      return http(url, init)
+    })
+    try {
+      let choices: Station[] = []
+      const home = demoClient('S1', list => {
+        choices = list
+      })
+      expect((await home.loadBoard()).tasks).toEqual([])
+      expect(choices.map(row => row.id)).toEqual(['S1', id])
+      const api = demoClient(choices[1].id, list => {
+        choices = list
+      })
+      const request = api.productionRequest
+      const [original] = (await api.loadBoard()).tasks
+      expect(original).toEqual(inspection)
+      expect(await productionList(request, signal)).toEqual([job])
+      const marked = await api.submitTask(original, '虚构巡检初报', [], [png])
+      const fields = { note: '虚构生产初报', values: { summary: '虚构记录' }, photos: [jpeg] }
+      const saved = await submitExecution(request, job, fields, signal)
+      expect([marked.version, saved.version]).toEqual([2, 2])
+      const inspectPhoto = marked.photos?.[0]
+      const photo = lastPhotos(saved)[0]
+      if (!inspectPhoto || !photo) throw Error('临时站附图缺失')
+      expect(sent).toContain(`${site}/evidence/${marked.id}/${inspectPhoto.id}`)
+      expect(sent).toContain(`${jobs}/${job.id}/photos/${photo.id}`)
+      const before = sent.length
+      await expect(home.submitTask(original, '虚构错误站点')).rejects.toThrow('其他站点')
+      await expect(home.readPhoto(marked, inspectPhoto)).rejects.toThrow('其他站点')
+      await expect(readOriginal(home.productionRequest, saved, photo, signal)).rejects.toThrow('其他站点')
+      await expect(submitExecution(request, one, fields, signal)).rejects.toThrow('不符')
+      expect(sent).toHaveLength(before)
+      await expect(submitExecution(request, job, fields, signal)).rejects.toThrow('版本已变更')
+      const review = async (action: 'return' | 'archive', version: number) => {
+        for (const path of [`${tasks}/${marked.id}`, `${jobs}/${job.id}`]) {
+          await office(`${path}/actions`, { action, version, note: '虚构审核意见' }, 'POST', 'reviewer')
+        }
+      }
+      await review('return', 2)
+      const [returned] = (await api.loadBoard()).tasks
+      const revise = await productionDetail(request, job.id, signal)
+      expect([returned.status, revise.status]).toEqual(['returned', 'returned'])
+      await change('inactive', 1)
+      const count = sent.length
+      await expect(api.loadBoard()).rejects.toThrow('停用')
+      expect(choices).toEqual([])
+      await expect(productionList(request, signal)).rejects.toThrow('停用')
+      await expect(api.submitTask(returned, '虚构停用填报')).rejects.toThrow('停用')
+      await expect(submitExecution(request, revise, fields, signal)).rejects.toThrow('停用')
+      expect(sent.slice(count)).toEqual(Array(4).fill('/stations'))
+      await change('active', 2)
+      expect((await api.loadBoard()).tasks).toEqual([returned])
+      expect(await productionList(request, signal)).toEqual([revise])
+      const second = await api.submitTask(returned, '虚构巡检补报', [], [{ id: inspectPhoto.id }])
+      const resubmitted = await submitExecution(
+        request,
+        revise,
+        { ...fields, note: '虚构生产补报', photos: [{ id: photo.id }] },
+        signal,
+      )
+      expect(second.photos).toEqual([inspectPhoto])
+      expect(lastPhotos(resubmitted)).toEqual([photo])
+      await review('archive', 4)
+      const [archived] = (await api.loadBoard()).tasks
+      const closed = await productionDetail(request, job.id, signal)
+      for (const row of [archived, closed]) expect(row).toMatchObject({ stationId: id, version: 5, status: 'archived' })
+      expect((await api.readPhoto(archived, inspectPhoto)).size).toBe(inspectPhoto.size)
+      expect((await readOriginal(request, closed, photo, signal)).size).toBe(photo.size)
+      expect(await office('/stations/S1/production/tasks')).toEqual([one])
+      expect(await office('/stations/S1/tasks')).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+}, 15000)
 
 const roles = ['operator', 'reviewer', 'manager'] as const
 type Role = (typeof roles)[number]

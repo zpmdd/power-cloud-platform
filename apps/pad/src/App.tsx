@@ -8,22 +8,22 @@ import { PadHeader, type Session } from './PadHeader'
 import { PhotoReader } from './PhotoPanel'
 import { ProductionBoard } from './ProductionBoard'
 import { ProductionDrafts } from './production-drafts'
+import type { StationSwitch } from './StationPicker'
 import { filterTasks, inTab, type Tab, TaskList } from './TaskList'
 import { TaskSheet } from './TaskSheet'
 import {
   AccessDenied,
   type Board,
+  demoClient,
   editable,
   InvalidTaskList,
-  loadBoard,
   PhotoCheckFailed,
   prioritize,
-  productionRequest,
-  readPhoto,
-  submitTask,
+  type readPhoto,
+  STATION,
+  type Station,
   type Task,
   VersionConflict,
-  verifyNewPhotos,
 } from './tasks'
 
 function message(error: unknown, writing: boolean) {
@@ -35,18 +35,61 @@ function message(error: unknown, writing: boolean) {
   return error instanceof Error ? error.message : '操作失败，请稍后重试。'
 }
 
-const demo = { loadBoard, submitTask, readPhoto, verifyNewPhotos, productionRequest }
-
 type Operation = 'load' | 'submit' | 'file'
 
+type LocalWork = {
+  inspections: Map<string, Draft>
+  production: ProductionDrafts
+}
+
 export function App({ session }: { session?: Session }) {
-  const client = session ? session.account.client : demo
+  const work = useRef(new Map<string, LocalWork>())
+  const [active, setActive] = useState<{ id: string; production: boolean }>()
+  const id = session ? STATION : (active?.id ?? STATION)
+  let local = work.current.get(id)
+  if (!local) {
+    local = { inspections: new Map(), production: new ProductionDrafts(session?.account.draftScope, id) }
+    work.current.set(id, local)
+  }
+  return (
+    <StationWork
+      key={id}
+      stationId={id}
+      session={session}
+      local={local}
+      startInProduction={active?.production ?? false}
+      verifyFirst={!!session || !!active}
+      change={(next, production) => setActive({ id: next, production })}
+    />
+  )
+}
+
+// 切站卸载旧表单、图片和请求。只保留当前页面内按站存放的输入，不沿用旧清单及选中状态。
+function StationWork({
+  stationId,
+  session,
+  local,
+  startInProduction,
+  verifyFirst,
+  change,
+}: {
+  stationId: string
+  session?: Session
+  local: LocalWork
+  startInProduction: boolean
+  verifyFirst: boolean
+  change: (id: string, production: boolean) => void
+}) {
+  const trial = stationId !== STATION
+  const [stations, setStations] = useState<Station[]>([])
+  const [client] = useState(() => session?.account.client ?? demoClient(stationId, setStations))
   const scope = session?.account.draftScope
-  const [production, setProduction] = useState(false)
-  const [productionDrafts] = useState(() => new ProductionDrafts(scope))
+  const [production, setProduction] = useState(startInProduction)
+  const productionDrafts = local.production
   const [board, setBoard] = useState<Board>()
+  // 只有直接打开演示一站时可以离线续填。切站（包括切回一站）先确认站点及任务。
   const [{ drafts, warning }, setLocal] = useState(() =>
-    session ? { drafts: new Map<string, Draft>(), warning: '' } : readDrafts(),
+    verifyFirst ? { drafts: local.inspections, warning: '' } : readDrafts(),
   )
   const latestDrafts = useRef(drafts)
   latestDrafts.current = drafts
@@ -65,7 +108,7 @@ export function App({ session }: { session?: Session }) {
 
   const tasks = denied
     ? []
-    : prioritize(board?.tasks ?? (session ? [] : Array.from(drafts.values(), draft => draft.task)))
+    : prioritize(board?.tasks ?? (verifyFirst ? [] : Array.from(drafts.values(), draft => draft.task)))
   const visible = filterTasks(tasks, tab, query, day)
   const current = unavailable ? undefined : (visible.find(task => task.id === selection) ?? visible[0])
   const view = useRef({ id: current?.id, tab, query, day })
@@ -74,7 +117,7 @@ export function App({ session }: { session?: Session }) {
   const loading = busy === 'load' || busy === 'check'
   const sending = busy === 'submit'
   const problem = offline
-    ? session && !board
+    ? verifyFirst && !board
       ? '网络已断开。请联网后手动重试，核对本站任务。'
       : '网络已断开。可继续填写，联网后请手动重试。'
     : issue
@@ -149,7 +192,7 @@ export function App({ session }: { session?: Session }) {
 
   function discard(id: string, expected?: Draft) {
     if (session?.signal.aborted) return
-    const removed = removeDraft(id, scope, expected)
+    const removed = removeDraft(id, scope, expected, stationId)
     setLocal(prev => {
       const remaining = new Map(prev.drafts)
       remaining.delete(id)
@@ -192,17 +235,17 @@ export function App({ session }: { session?: Session }) {
       setIssue('')
       setDenied(false)
       setConflict('')
-      let local = latestDrafts.current
-      if (session) {
-        const saved = readDrafts({ scope: session.account.draftScope, tasks: latest.tasks })
+      let working = latestDrafts.current
+      if (verifyFirst) {
+        const saved = readDrafts({ scope, stationId, tasks: latest.tasks })
         // 当前页内的草稿更新更晚，还可能含有未提交的新照片。
-        for (const [id, draft] of local) saved.drafts.set(id, draft)
-        local = saved.drafts
+        for (const [id, draft] of working) saved.drafts.set(id, draft)
+        working = saved.drafts
         setLocal(saved)
       }
       // 回执可能丢失。只确认原版本的下一次提交，并与刷新期间仍可编辑的最新草稿核对。
       for (const task of latest.tasks) {
-        const draft = local.get(task.id)
+        const draft = working.get(task.id)
         if (!draft) continue
         if (confirmed(task, draft) && (!draft.photos?.some(photo => 'dataUrl' in photo) || verified.has(draft)))
           discard(task.id, draft)
@@ -243,9 +286,14 @@ export function App({ session }: { session?: Session }) {
     window.addEventListener('offline', disconnect)
     window.addEventListener('online', reconnect)
     window.addEventListener('pagehide', leave)
-    void refresh()
+    if (!startInProduction) void refresh()
     return () => {
       pending.current?.controller.abort()
+      local.inspections = new Map(
+        [...latestDrafts.current].filter(
+          ([, draft]) => draft.temporary || draft.photos?.some(photo => 'dataUrl' in photo),
+        ),
+      )
       window.removeEventListener('offline', disconnect)
       window.removeEventListener('online', reconnect)
       window.removeEventListener('pagehide', leave)
@@ -302,14 +350,37 @@ export function App({ session }: { session?: Session }) {
     setDay(date)
   }
 
+  const sites: StationSwitch | undefined =
+    !session && (trial || stations.length > 1)
+      ? {
+          current: stationId,
+          choices: stations,
+          disabled: sending || busy === 'file' || offline,
+          hasDrafts: () => latestDrafts.current.size > 0 || productionDrafts.hasDrafts(),
+          onPick: id => {
+            if (id !== STATION && !stations.some(item => item.id === id)) return
+            if (pending.current?.action === 'file' || pending.current?.action === 'submit') return
+            change(id, production)
+          },
+        }
+      : undefined
+
   if (production)
     return (
       <ProductionBoard
         request={client.productionRequest}
         session={session}
         station={board?.station}
+        sites={sites}
         drafts={productionDrafts}
-        onExit={() => setProduction(false)}
+        onExit={() => {
+          setProduction(false)
+          if (trial || !board) {
+            setBoard(undefined)
+            setDenied(trial)
+            void refresh()
+          }
+        }}
       />
     )
 
@@ -317,6 +388,7 @@ export function App({ session }: { session?: Session }) {
     <div class="app">
       <PadHeader
         session={session}
+        sites={sites}
         station={board?.station}
         locked={!!busy}
         problem={!!problem}
@@ -343,7 +415,7 @@ export function App({ session }: { session?: Session }) {
           <AlertTriangle size={20} />
           <span>
             {problem}
-            {!denied && !board && drafts.size > 0 && ' 当前仅显示有本机草稿的任务。'}
+            {!verifyFirst && !denied && !board && drafts.size > 0 && ' 当前仅显示有本机草稿的任务。'}
           </span>
           <button type="button" class="outline" disabled={offline || !!busy} onClick={refresh}>
             <RefreshCw class={loading ? 'spin' : ''} size={17} />

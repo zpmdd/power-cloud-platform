@@ -23,6 +23,7 @@ import {
 } from './production'
 import { type ProductionDraft, type ProductionDrafts, splitDraft } from './production-drafts'
 import { lastPhotos, readOriginal, verifyOriginals } from './production-photos'
+import type { StationSwitch } from './StationPicker'
 import { AccessDenied, STATION, UnsupportedPhotos, VersionConflict } from './tasks'
 import './production.css'
 
@@ -30,6 +31,7 @@ interface Props {
   request: ProductionRequest
   session?: Session
   station?: string
+  sites?: StationSwitch
   drafts: ProductionDrafts
   onExit: () => void
 }
@@ -50,7 +52,7 @@ function priority(task: ProductionTask) {
   return (canExecute(task) ? 0 : 4) + (task.approvalRequestId ? 0 : 2) + (task.status === 'returned' ? 0 : 1)
 }
 
-export function ProductionBoard({ request, session, station, drafts, onExit }: Props) {
+export function ProductionBoard({ request, session, station, sites, drafts, onExit }: Props) {
   const [rows, setRows] = useState<ProductionTask[]>([])
   const [isolated, setIsolated] = useState<ProductionIssue[]>([])
   const photoIssues = rows.filter(row => row.photosUnavailable).length
@@ -340,6 +342,7 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
     <div class="app production">
       <PadHeader
         production
+        sites={sites && { ...sites, disabled: writing || offline }}
         station={station ?? STATION}
         session={session}
         locked={writing}

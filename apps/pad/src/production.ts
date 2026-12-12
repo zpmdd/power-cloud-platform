@@ -194,8 +194,8 @@ function equalResults(items: Item[], a: Results, b: Results) {
   return items.every(item => a[item.id] === b[item.id])
 }
 
-function located(task: ProductionTask) {
-  return record(task) && id(task.id) && task.stationId === STATION
+function located(task: ProductionTask, request: ProductionRequest) {
+  return record(task) && id(task.id) && task.stationId === (request.stationId ?? STATION)
 }
 
 // 已核对站点与工单号。只使用工单快照，不从现行方案推断旧单缺少的项目部、说明和版本。
@@ -284,9 +284,9 @@ export function withoutPhotos(task: ProductionTask): ProductionTask {
   return { ...task, photosUnavailable: true, history: task.history.map(event => ({ ...event, photos: undefined })) }
 }
 
-function parseTask(data: unknown, expected?: string) {
+function parseTask(request: ProductionRequest, data: unknown, expected?: string) {
   const task = data as ProductionTask
-  if (!located(task) || (expected && task.id !== expected) || taskProblem(task))
+  if (!located(task, request) || (expected && task.id !== expected) || taskProblem(task))
     throw new Error('生产工单的站点、编号、执行项或流转记录不符，请刷新核对。')
   return task.photosUnavailable ? withoutPhotos(task) : task
 }
@@ -416,7 +416,7 @@ export async function productionList(
   // 包含异常单在内，整批都能唯一定位后才允许展示任何本站工单或读取对应草稿。
   const ids = new Set<string>()
   for (const row of data) {
-    if (!located(row)) throw new InvalidProductionList('生产工单站点或编号不符，请刷新核对。')
+    if (!located(row, request)) throw new InvalidProductionList('生产工单站点或编号不符，请刷新核对。')
     if (ids.has(row.id)) throw new InvalidProductionList('生产工单编号重复，请刷新核对。')
     ids.add(row.id)
   }
@@ -433,7 +433,7 @@ export async function productionList(
 
 export async function productionDetail(request: ProductionRequest, taskId: string, signal: AbortSignal) {
   if (!id(taskId)) throw new Error('无效的生产工单编号。')
-  const task = parseTask(await request(`tasks/${encodeURIComponent(taskId)}`, signal), taskId)
+  const task = parseTask(request, await request(`tasks/${encodeURIComponent(taskId)}`, signal), taskId)
   if (task.approvalRequestId) {
     verifyApproval(task, await request(`requests/${encodeURIComponent(task.approvalRequestId)}`, signal))
   }
@@ -447,10 +447,11 @@ export async function submitExecution(
   signal: AbortSignal,
   onReceipt?: (key: string) => void,
 ) {
-  const body = submission(parseTask(task), input)
+  const body = submission(parseTask(request, task), input)
   if (!body) throw new Error('请检查工单状态、各项结果和执行说明。')
   const route = body.photos ? 'submissions' : 'actions'
   const receipt = parseTask(
+    request,
     await request(`tasks/${encodeURIComponent(task.id)}/${route}`, signal, JSON.stringify(body)),
     task.id,
   )

@@ -1,11 +1,13 @@
 import { ClipboardCheck, ListChecks, LogOut, MapPin, UserRound, Wifi, WifiOff } from 'lucide-preact'
 import type { PadAccount } from './account'
+import { StationPicker, type StationSwitch } from './StationPicker'
 
 export type Session = { account: PadAccount; signal: AbortSignal; logout: () => void }
 
 interface HeaderProps {
   session?: Session
   station?: string
+  sites?: StationSwitch
   connection: string
   problem: boolean
   production?: boolean
@@ -16,6 +18,7 @@ interface HeaderProps {
 export function PadHeader({
   session,
   station,
+  sites,
   connection,
   problem,
   production = false,
@@ -32,7 +35,7 @@ export function PadHeader({
         <span class="section-title">{production ? '生产执行' : '现场巡检'}</span>
         <span class="station">
           <MapPin size={18} />
-          {station ?? (session ? '核对站点' : '虚构样例')}
+          {!session && sites ? <StationPicker sites={sites} /> : (station ?? (session ? '核对站点' : '虚构样例'))}
         </span>
         <span class={`connection${problem ? ' interrupted' : ''}`} role="status">
           {problem ? <WifiOff size={19} /> : <Wifi size={19} />}

@@ -32,12 +32,12 @@ function textCopy(copy: DraftCopy) {
   }
 }
 
-function valid(draft: DraftCopy, id: string) {
+function valid(draft: DraftCopy, id: string, stationId: string) {
   const { photos = [], missingPhotos = 0 } = draft ?? {}
   const ids = new Set<string>()
   return (
     draft?.id === id &&
-    draft.stationId === STATION &&
+    draft.stationId === stationId &&
     Number.isSafeInteger(draft.version) &&
     draft.version > 0 &&
     Number.isInteger(missingPhotos) &&
@@ -87,11 +87,21 @@ export function splitDraft(task?: ProductionTask, saved?: ProductionDraft) {
 // 仅在本站单号及预审资料均已核准后恢复。存储不可用时，页内切回巡检也保留本次输入。
 export class ProductionDrafts {
   private memory = new Map<string, ProductionDraft>()
-  constructor(private scope?: string) {}
+  private edited = new Set<string>()
+  constructor(
+    private scope?: string,
+    private stationId: string = STATION,
+  ) {}
+
+  hasDrafts() {
+    return this.edited.size > 0
+  }
 
   private key(id: string) {
     const scope =
-      this.scope === undefined ? `demo:${demoDraftPrefix()}${ROLE}:${STATION}` : `account:${encodeURIComponent(this.scope)}`
+      this.scope === undefined
+        ? `demo:${demoDraftPrefix()}${ROLE}:${this.stationId}`
+        : `account:${encodeURIComponent(this.scope)}`
     return `power-cloud-platform:pad:production:v1:${scope}:${id}`
   }
   private storage() {
@@ -108,6 +118,7 @@ export class ProductionDrafts {
   }
 
   read(task: ProductionTask): ProductionDraft | undefined {
+    if (task.stationId !== this.stationId) return
     const local = this.memory.get(task.id)
     if (local?.temporary) return local
     let raw: string | null
@@ -118,25 +129,35 @@ export class ProductionDrafts {
     }
     if (raw === null) {
       this.memory.delete(task.id)
+      this.edited.delete(task.id)
       return
     }
     const draft: ProductionDraft = JSON.parse(raw)
     if (
-      !valid(draft, task.id) ||
+      !valid(draft, task.id, this.stationId) ||
       (draft.retained !== undefined &&
         (!Array.isArray(draft.retained) ||
           !draft.retained.every(
             (copy, i, all) =>
-              valid(copy, task.id) && copy.version < draft.version && (i === 0 || copy.version > all[i - 1].version),
+              valid(copy, task.id, this.stationId) &&
+              copy.version < draft.version &&
+              (i === 0 || copy.version > all[i - 1].version),
           )))
     )
       throw new Error('生产草稿资料不完整，请核对本机存储。')
+    this.edited.add(task.id)
     if (draft.revision === local?.revision) return local
     this.memory.delete(task.id)
     return draft
   }
 
   save(task: ProductionTask, input: Execution, previous?: ProductionDraft, pending = false, receiptKey?: string) {
+    if (
+      task.stationId !== this.stationId ||
+      (previous && (previous.stationId !== this.stationId || previous.id !== task.id))
+    )
+      throw new Error('不能沿用其他站点或工单的草稿。')
+    this.edited.add(task.id)
     const { retained } = splitDraft(task, previous)
     const draft: ProductionDraft = {
       stationId: task.stationId,
@@ -169,6 +190,7 @@ export class ProductionDrafts {
 
   // 按版本移除，确认本轮或舍弃某一份对照稿都不影响其他轮次。
   remove(draft: ProductionDraft, version = draft.version) {
+    if (draft.stationId !== this.stationId) return false
     const { retained = [], ...current } = draft
     const remaining = [...retained, current].filter(copy => copy.version !== version)
     if (remaining.length === retained.length + 1) return false
@@ -176,7 +198,10 @@ export class ProductionDrafts {
     const next = latest && { ...latest, retained: remaining, revision: crypto.randomUUID() }
     if (draft.temporary && this.memory.get(draft.id) === draft) {
       if (next) this.memory.set(draft.id, { ...next, temporary: true })
-      else this.memory.delete(draft.id)
+      else {
+        this.memory.delete(draft.id)
+        this.edited.delete(draft.id)
+      }
       return true
     }
     try {
@@ -188,6 +213,7 @@ export class ProductionDrafts {
       else {
         storage.removeItem(key)
         this.memory.delete(draft.id)
+        this.edited.delete(draft.id)
       }
       return true
     } catch {

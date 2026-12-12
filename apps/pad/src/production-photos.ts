@@ -83,7 +83,7 @@ export async function readOriginal(
   ref: PhotoRef,
   signal: AbortSignal,
 ) {
-  if (task.stationId !== STATION) throw new AccessDenied('不能查看其他站点的照片。')
+  if (task.stationId !== (request.stationId ?? STATION)) throw new AccessDenied('不能查看其他站点的照片。')
   if (task.photosUnavailable || !/^[a-zA-Z0-9_-]+$/.test(task.id) || !validProductionPhotos(task))
     throw new Error('工单照片资料不完整。')
   const saved = task.history.flatMap(event => event.photos ?? []).find(photo => samePhoto(photo, ref))

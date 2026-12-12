@@ -1,11 +1,11 @@
 import { demoDraftPrefix } from './api-base'
 import { type Report, sameAnswers, validDraftAnswers } from './inspection'
 import { MAX_PHOTOS, photoReceiptMatches, samePhoto } from './photos'
-import { editable, isTask, LIMIT, ROLE, STATION, samePeriod, type Task } from './tasks'
+import { editable, isStationTask, LIMIT, ROLE, STATION, samePeriod, type Task } from './tasks'
 
-function draftPrefix(scope?: string) {
+function draftPrefix(scope?: string, stationId: string = STATION) {
   return scope === undefined
-    ? `power-cloud-platform:pad:v1:${demoDraftPrefix()}${ROLE}:${STATION}:`
+    ? `power-cloud-platform:pad:v1:${demoDraftPrefix()}${ROLE}:${stationId}:`
     : `power-cloud-platform:pad:account:v1:${encodeURIComponent(scope)}:`
 }
 
@@ -63,6 +63,7 @@ export function compatibleDraft(task: Task, draft: Draft) {
   const items = task.inspectionItems ?? []
   const saved = draft.task.inspectionItems ?? []
   return (
+    task.stationId === draft.task.stationId &&
     task.id === draft.task.id &&
     samePeriod(task, draft.task) &&
     task.planId === draft.task.planId &&
@@ -121,15 +122,16 @@ function validSavedPhotos(draft: Draft) {
 }
 
 // 仅缓存实际编辑过的任务，可在页面已加载但 API 暂不可用时继续填写。
-export function readDrafts(account?: { scope: string; tasks: Task[] }) {
+export function readDrafts(verified?: { scope?: string; stationId?: string; tasks: Task[] }) {
   const drafts = new Map<string, Draft>()
   let warning = ''
   try {
-    const store = storage(account?.scope)
-    const base = draftPrefix(account?.scope)
-    // 登录后只按本站已核实的完整任务号读取，避免枚举或离线展示其他账号、其他任务的缓存。
-    const keys = account
-      ? account.tasks.filter(task => task.stationId === STATION).map(task => base + task.id)
+    const stationId = verified?.scope === undefined ? (verified?.stationId ?? STATION) : STATION
+    const store = storage(verified?.scope)
+    const base = draftPrefix(verified?.scope, stationId)
+    // 账号和演示试建站只按本站已核实的完整任务号读取。
+    const keys = verified
+      ? verified.tasks.filter(task => task.stationId === stationId).map(task => base + task.id)
       : Array.from({ length: store.length }, (_, index) => store.key(index))
     for (const key of keys) {
       if (!key?.startsWith(base)) continue
@@ -138,7 +140,7 @@ export function readDrafts(account?: { scope: string; tasks: Task[] }) {
         if (raw === null) continue
         const value: Draft = JSON.parse(raw)
         if (
-          isTask(value?.task) &&
+          isStationTask(value?.task, stationId) &&
           editable(value.task) &&
           key === base + value.task.id &&
           typeof value.note === 'string' &&
@@ -177,7 +179,7 @@ export function syncDemoNotice(task: Task, draft: Draft): Draft {
     return draft
   const updated = { ...draft, task: { ...draft.task, itemsUnverified: task.itemsUnverified } }
   try {
-    const raw = localStorage.getItem(draftPrefix() + task.id)
+    const raw = localStorage.getItem(draftPrefix(undefined, task.stationId) + task.id)
     if (!raw || JSON.parse(raw).savedAt !== draft.savedAt) return draft
   } catch {
     return { ...updated, temporary: true }
@@ -192,7 +194,7 @@ function saveDraft(draft: Draft, scope?: string): Draft {
   const stored = { ...draft, photos: selected, missingPhotos: missingPhotos + photos.length - selected.length }
   try {
     storage(scope).setItem(
-      draftPrefix(scope) + task.id,
+      draftPrefix(scope, task.stationId) + task.id,
       JSON.stringify(stored, scope === undefined ? undefined : draftFields),
     )
     return draft
@@ -201,10 +203,11 @@ function saveDraft(draft: Draft, scope?: string): Draft {
   }
 }
 
-export function removeDraft(id: string, scope?: string, expected?: Draft): boolean {
+export function removeDraft(id: string, scope?: string, expected?: Draft, stationId: string = STATION): boolean {
   try {
+    if (expected && expected.task.stationId !== stationId) return false
     const store = storage(scope)
-    const key = draftPrefix(scope) + id
+    const key = draftPrefix(scope, stationId) + id
     if (expected) {
       const raw = store.getItem(key)
       if (raw && JSON.parse(raw)?.savedAt !== expected.savedAt) return false
