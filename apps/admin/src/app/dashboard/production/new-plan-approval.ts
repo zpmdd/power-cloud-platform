@@ -255,11 +255,27 @@ export function matchesReceipt(stationId: string, input: Submission, receipt: Re
   );
 }
 
+export type ApprovalAnchor = Pick<ApprovalRequest, "stationId" | "id" | "requestId" | "version">;
+
+// 申请号和首次提交的请求号应一一对应。重载时允许同一申请继续流转。
+export function matchesLocation(rows: ApprovalRequest[], anchor: ApprovalAnchor) {
+  const matches = rows.filter((row) => row.id === anchor.id || row.requestId === anchor.requestId);
+  const row = matches[0];
+  return (
+    matches.length === 1 &&
+    row.stationId === anchor.stationId &&
+    row.id === anchor.id &&
+    row.requestId === anchor.requestId &&
+    Number.isSafeInteger(row.version) &&
+    row.version >= anchor.version
+  );
+}
+
 async function readOriginal(signal: AbortSignal, role: Role, stationId: string, input: Submission): Promise<Receipt> {
   const rows = await jsonRequest<ApprovalRequest[]>(role, requestPath(stationId), signal);
   const found = rows.filter((row) => row.stationId === stationId && row.requestId === input.requestId);
   const first = found[0]?.history?.[0];
-  if (found.length !== 1 || first?.createdPlan !== true || !filled(first.planId)) {
+  if (found.length !== 1 || first?.createdPlan !== true || !filled(first.planId) || !matchesLocation(rows, found[0])) {
     throw new ApiError("尚未查到唯一对应的本站申请。请稍后再次核对或重试原申请。", 502);
   }
   const versions = await jsonRequest<PlanRevision[]>(role, `${planPath(stationId, first.planId)}/history`, signal);
@@ -303,8 +319,7 @@ export async function sendWithPlan(
   } as const;
   if (!matchesReceipt(stationId, input, receipt)) return mismatch;
   const { plan, request } = receipt;
-  if (action === "check") return { kind: "saved", request };
-  // 申请号在提交前未知，按完整编号核实。回读期间允许审核或重送继续推进。
+  // 列表也可能把请求号配给另一张同名申请。只读恢复与写入回执都要按完整编号核实。
   try {
     const current = await jsonRequest<ApprovalRequest>(role, requestPath(stationId, request.id), signal);
     if (

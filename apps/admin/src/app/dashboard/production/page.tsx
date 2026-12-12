@@ -15,7 +15,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { CreateByPlanButton } from "./dispatch-dialog";
 import { ImportReceipt } from "./import-receipt";
-import { canCreateAndSubmit, readablePlan } from "./new-plan-approval";
+import { type ApprovalAnchor, canCreateAndSubmit, matchesLocation, readablePlan } from "./new-plan-approval";
 import { NewPlanApprovalButton } from "./plan-editor";
 import { PlanPanel } from "./plan-panel";
 import { type ApprovalRequest, requestPath } from "./preapproval";
@@ -50,6 +50,7 @@ export default function Page() {
       : undefined;
   const [tab, setTab] = useState("");
   const [locatedId, setLocatedId] = useState("");
+  const [approvalAnchor, setApprovalAnchor] = useState<ApprovalAnchor>();
   const [record, setRecord] = useState<RecordTarget | undefined>(undefined);
   const [importIds, setImportIds] = useState<string[]>([]);
   const [planId, setPlanId] = useState("");
@@ -80,6 +81,10 @@ export default function Page() {
   const requests = Array.isArray(approvals.data)
     ? approvals.data.filter((row) => row?.stationId === station.id)
     : undefined;
+  const locationMismatch = requests && approvalAnchor && !matchesLocation(requests, approvalAnchor);
+  const requestError = locationMismatch
+    ? "预审列表与已核实的申请编号、请求号或版本不符，请重新读取。"
+    : "预审列表格式异常，请刷新重试。";
   const focusStatus = role === "operator" ? "returned" : "pending";
   const requestLabel = { operator: "可修改", reviewer: "可预审", manager: "本站待审" };
   const tasks = data?.tasks ?? [];
@@ -91,11 +96,12 @@ export default function Page() {
   const missing = record && data && !tasks.some((task) => task.id === record.id);
   const linkError = record?.error ?? (missing ? "本站未找到该生产工单，请在站内记录核对编号。" : "");
 
-  function show(next: string, id = "") {
+  function show(next: string, id = "", anchor?: ApprovalAnchor) {
     setPlanFilters(emptyPlanFilters);
     setRecord(undefined);
     setTab(next);
     setLocatedId(id);
+    setApprovalAnchor(anchor);
   }
 
   function reloadData() {
@@ -110,7 +116,8 @@ export default function Page() {
   }
 
   function requestSaved(request: ApprovalRequest) {
-    show("requests", request.id);
+    const { id, requestId, stationId, version } = request;
+    show("requests", id, requestId ? { id, requestId, stationId, version } : undefined);
     setPlanId(request.planId);
     reloadData();
     const message = { pending: "已提请执行前预审", returned: "预审已退回，等待修改", approved: "预审已通过并下达工单" };
@@ -258,13 +265,13 @@ export default function Page() {
             />
           </TabsContent>
           <TabsContent value="requests" className="min-w-0">
-            {requests ? (
+            {requests && !locationMismatch ? (
               <RequestPanel
                 requests={requests}
                 currentProject={currentProject}
                 production={data}
                 locatedId={locatedId}
-                clearLocation={() => setLocatedId("")}
+                clearLocation={() => show("requests")}
                 showPlans={() => show("plans")}
                 locateTask={(task) => show(taskTab(task), task.id)}
                 saved={requestSaved}
@@ -274,7 +281,7 @@ export default function Page() {
               <div className="panel space-y-3 p-4">
                 {approvals.error && <p>执行前预审暂不可用。运行员仍可直接下达，审核员可按原流程审核执行结果。</p>}
                 <Pending
-                  error={approvals.data !== undefined ? "预审列表格式异常，请刷新重试。" : approvals.error}
+                  error={approvals.data !== undefined ? requestError : approvals.error}
                   reload={approvals.reload}
                 />
               </div>

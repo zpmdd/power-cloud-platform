@@ -1,5 +1,6 @@
 import {
   canCreateAndSubmit,
+  matchesLocation,
   matchesReceipt,
   prepareSubmission,
   type SubmitAction,
@@ -225,7 +226,7 @@ test("错号或缺少唯一申请时留待核对，只读恢复读取原始版�
         { version: 1, plan },
         { version: 2, plan: { ...plan, version: 2 } },
       ]);
-    return Response.json({ ...request, id: "other" });
+    return Response.json(rows.length ? current : { ...request, id: "other" });
   });
   assert.equal((await send("submit")).kind, "uncertain");
   assert.deepEqual(calls.splice(0), ["POST", "GET"]);
@@ -233,5 +234,34 @@ test("错号或缺少唯一申请时留待核对，只读恢复读取原始版�
     assert.equal((await send("check")).kind, "uncertain");
   rows = [current];
   assert.deepEqual(await send("check"), { kind: "saved", request: current });
-  assert.deepEqual(calls, Array(5).fill("GET"));
+  assert.deepEqual(calls, Array(6).fill("GET"));
+});
+
+test("同名申请号被调换时只读核对仍查单条详情，不会把另一张已通过申请当成原单", async (t) => {
+  const peer = { ...approvedAfterReturn(), id: "demo-peer", requestId: "peer-request" };
+  const swapped = [
+    { ...request, id: peer.id },
+    { ...peer, id: request.id },
+  ];
+  const paths: string[] = [];
+  let rows = swapped;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(init.method, "GET");
+    paths.push(url);
+    if (url.endsWith("/requests")) return Response.json(rows);
+    if (url.endsWith(`/plans/${plan.id}/history`)) return Response.json([{ version: 1, plan }]);
+    if (url.endsWith(`/requests/${peer.id}`)) return Response.json(peer);
+    return Response.json(approvedAfterReturn());
+  });
+  assert.equal((await send("check")).kind, "uncertain");
+  assert.ok(paths.at(-1)?.endsWith(`/requests/${peer.id}`));
+  assert.ok(!matchesLocation(swapped, request));
+  assert.ok(!matchesLocation([request, { ...peer, id: request.id }], request));
+  assert.ok(!matchesLocation([request, { ...peer, requestId: request.requestId }], request));
+  assert.ok(!matchesLocation([request], approvedAfterReturn()));
+  assert.ok(!matchesLocation([{ ...request, stationId: "S2" }], request));
+  rows = [request, peer];
+  assert.ok(matchesLocation([peer, approvedAfterReturn()], request));
+  assert.deepEqual(await send("check"), { kind: "saved", request: approvedAfterReturn() });
+  assert.ok(paths.at(-1)?.endsWith(`/requests/${request.id}`));
 });
