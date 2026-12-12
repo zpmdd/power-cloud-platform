@@ -301,7 +301,11 @@ footer { height: var(--foot); padding: 0 var(--inset); color: #e2edf4; font-size
 }
 @media (max-width: 510px) {
   .utilities { gap: .45em }
-  #sync { max-width: 8em; white-space: normal; line-height: 1.3 }
+  .brand h1 { padding-bottom: 14px }
+  #sync {
+    position: absolute; top: 32px; left: calc(var(--inset) + 30px + .45rem);
+    max-width: none; white-space: nowrap; line-height: 1.3
+  }
   #open-layout { padding-inline: .5em }
   .editing-layout { --layout-height: 108px }
   #layout-editor { flex-wrap: wrap; gap: .2em }
@@ -320,7 +324,7 @@ footer { height: var(--foot); padding: 0 var(--inset); color: #e2edf4; font-size
   .extras { padding: 12px 0 }
 }
 @media (max-width: 380px) {
-  #sync { display: none }
+  #sync[data-state=error]::before { display: none }
   .scope { font-size: 11px; gap: .4em }
   .picker select { padding-left: .65em; padding-right: 2em }
   .picker i:first-child, .cameras nav i { display: none }
