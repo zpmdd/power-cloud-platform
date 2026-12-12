@@ -103,6 +103,61 @@ export function archiveQuery(filters: Filters, month: string): { query?: string;
   return { query: params.toString() };
 }
 
+// FNV-1a 64 位短标识仅用于区分筛选，不把查询原文放进文件名或通知。
+function filterCode(value: string) {
+  let hash = BigInt("0xcbf29ce484222325");
+  const prime = BigInt("0x100000001b3");
+  for (const byte of new TextEncoder().encode(value)) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * prime);
+  }
+  return hash.toString(36).padStart(13, "0");
+}
+
+function dateLabel(value: string | null) {
+  if (!value) return "";
+  if (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(value)) return "日期未定";
+  return value.replace("T", "_").replace(":", "-");
+}
+
+function periodLabel(params: URLSearchParams) {
+  const month = params.get("month");
+  if (month && /^\d{4}-\d{2}$/.test(month)) return `归档月${month}`;
+  const number = params.get("number");
+  if (number) return `跨月编号回查-${filterCode(number)}`;
+  const completed = params.has("completedFrom") || params.has("completedTo");
+  const basis = completed ? "完成时间" : "归档日";
+  const start = dateLabel(params.get(completed ? "completedFrom" : "startDate"));
+  const end = dateLabel(params.get(completed ? "completedTo" : "endDate"));
+  if (start && end) return `${basis}${start}至${end}`;
+  if (start) return `${basis}自${start}起`;
+  if (end) return `${basis}截至${end}`;
+  return "待选范围";
+}
+
+// 只读取本次已生效的查询项。站号和周期限格式，变长文本用等长标识，保留完整日期和扩展名。
+export function ticketCsvName(
+  stationId: string,
+  params: URLSearchParams,
+  { legacy = false, reportPeriod }: { legacy?: boolean; reportPeriod?: string } = {},
+) {
+  const site = /^[A-Za-z0-9_-]{1,16}$/.test(stationId) ? stationId : `站点${filterCode(stationId)}`;
+  const type = params.get("type");
+  const status = params.get("status");
+  const project = params.get("project");
+  const keyword = params.get("q");
+  const parts = ["电力云平台", site, reportPeriod ? "两票核对" : "两票档案"];
+  if (reportPeriod && /^\d{4}-W?\d{2}$/.test(reportPeriod)) parts.push(reportPeriod);
+  parts.push(
+    reportPeriod ? `按${periodLabel(params)}` : periodLabel(params),
+    type === "work" || type === "operation" ? types[type] : "全部票种",
+    status === "archived" || status === "voided" ? statuses[status] : "全部状态",
+    project ? `项目部${filterCode(project)}` : "全站",
+  );
+  if (keyword) parts.push(`关键词${filterCode(keyword)}`);
+  if (legacy) parts.push("旧版8列");
+  return `${parts.join("-")}-虚构.csv`;
+}
+
 function CompletionBound({
   label,
   value,

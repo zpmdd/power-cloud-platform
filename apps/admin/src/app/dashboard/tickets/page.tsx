@@ -20,6 +20,7 @@ import {
   matchesArchive,
   statuses,
   type Ticket,
+  ticketCsvName,
   types,
 } from "./archive-filters";
 import { AttachmentPreview, type TicketAttachment } from "./attachment-preview";
@@ -238,12 +239,17 @@ function TicketArchive() {
         <FileButton
           key={canExport ? exportPath : "disabled"}
           path={exportPath}
-          filename={`${station.id}-tickets.csv`}
+          filename={ticketCsvName(station.id, params, { legacy })}
           disabled={!canExport}
         />
       </PageHeading>
       <section className="panel overflow-hidden">
         <ArchiveFilters filters={filters} projects={projects.data} legacy={legacy} change={setFilters} reset={reset} />
+        {canExport && (params.has("project") || params.has("q") || params.has("number")) && (
+          <p className="text-muted-foreground px-3 pb-3 text-xs @xl:px-5">
+            文件名用短标识区分项目部、编号和关键词，不显示这些筛选内容的原文。
+          </p>
+        )}
         {legacy && (
           <p role="status" className="text-muted-foreground px-3 pb-3 text-sm @xl:px-5">
             旧版服务不支持按项目部或完成时间查询。

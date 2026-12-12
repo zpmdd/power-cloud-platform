@@ -17,7 +17,7 @@ import { stationPath } from "@/lib/api";
 import { FileButton } from "../../_components/controls";
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
-import { types } from "../../tickets/archive-filters";
+import { ticketCsvName, types } from "../../tickets/archive-filters";
 import {
   completionTime,
   type TicketArchive,
@@ -168,7 +168,7 @@ function CompletionDetails({ report }: { report: Report }) {
           <FileButton
             key={rows ? query.toString() : "disabled"}
             path={`${path}/export?includeDetails=1&${query}`}
-            filename={`电力云平台-${station.id}-${report.period}-按完成时间-${filters[type]}-虚构.csv`}
+            filename={ticketCsvName(station.id, query, { reportPeriod: report.period })}
             disabled={!rows}
           />
         </div>
