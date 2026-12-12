@@ -11,13 +11,17 @@ import verify
 
 
 class VerifyTest(unittest.TestCase):
-    def cli(self, *args, failures=None, node="v22.12.0", licenses=True):
+    def cli(self, *args, failures=None, node="v22.12.0", licenses=True, self_tests=False):
         self.started = []
         output = io.StringIO()
 
         def snapshot(work, options, env):
             self.work = work
             source = work / "source"
+            if self_tests:
+                test = source / "scripts/verify/test_verify.py"
+                test.parent.mkdir(parents=True)
+                test.touch()
             if licenses:
                 script = source / "apps/admin/scripts/check-licenses.mjs"
                 script.parent.mkdir(parents=True)
@@ -100,6 +104,17 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual(self.cli("--keep-going", failures={"services/api": KeyboardInterrupt()}), 130)
         self.assertEqual(self.started, ["services/api"])
         self.assertIn("验证已中断", self.output)
+
+    def test_snapshot_self_tests_run_once_only_with_python_suites(self):
+        self.assertEqual(self.cli("--backend-only", "--keep-going", self_tests=True), 0)
+        self.assertEqual(self.started, [*verify.SUITES, "scripts/verify"])
+        self.assertIn("通过 5 项", self.output)
+        failures = {"scripts/verify": RuntimeError("自测失败")}
+        self.assertEqual(self.cli("--keep-going", self_tests=True, failures=failures), 1)
+        self.assertEqual(self.started.count("scripts/verify"), 1)
+        self.assertIn("screen 生产构建", self.started)
+        self.assertEqual(self.cli("--frontend-only", self_tests=True), 0)
+        self.assertNotIn("scripts/verify", self.started)
 
 
 if __name__ == "__main__":

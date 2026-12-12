@@ -13,7 +13,7 @@ python3 -B scripts/verify/verify.py
 | 用途 | 命令 |
 | --- | --- |
 | 按指定版本完整验证 | `python3 -B scripts/verify/verify.py HEAD~1` |
-| 仅服务端与启动器 | `python3 -B scripts/verify/verify.py --backend-only` |
+| 仅服务端、启动器与验证器自测 | `python3 -B scripts/verify/verify.py --backend-only` |
 | 仅前端检查、测试与构建 | `python3 -B scripts/verify/verify.py --frontend-only` |
 | 失败后继续其余独立步骤并汇总 | `python3 -B scripts/verify/verify.py HEAD --keep-going` |
 | 仅使用已有 npm 缓存并显示完整输出 | `python3 -B scripts/verify/verify.py HEAD --offline --verbose` |
@@ -23,6 +23,7 @@ python3 -B scripts/verify/verify.py
 ## 检查内容
 
 - **服务端**按顺序在 `services/api`、`modules`、`tests/api`、`scripts/dev` 执行 `unittest discover`，包含本机账号、业务模块、HTTP 联调和开发启动器测试。`--server-only` 是 `--backend-only` 的别名。
+- **验证器自测**在完整验证和 `--backend-only` 中作为第五组 Python 测试运行。测试和被测脚本均来自指定提交的 `scripts/verify` 快照。自测替换了快照准备和命令执行，不会递归启动验证。没有 `test_verify.py` 的旧提交保留原四组测试。`--frontend-only` 不运行自测。
 - **管理后台**执行 `biome check src tests`、`tsc --noEmit --incremental false`、`npm run test:api`、`npm test` 和 `npm run build`。提交中包含 `scripts/check-licenses.mjs` 时，加上 `--media` 只读核对依赖声明和构建字体。
 - **PAD**执行 `npm test` 和 `npm run build`，包括临时 API 联调和类型检查。
 - **大屏**执行 `npm test`、`scripts/check-api.mjs` 和 `npm run build`。`screen.py` 只在该检查的 Node 进程内将原本发往大屏开发代理的 API 请求送到独立的随机端口。它覆盖大屏客户端与实际 API 的数据核对，Vite 代理和浏览器渲染仍需另验。
@@ -39,7 +40,7 @@ python3 -B scripts/verify/verify.py
 
 默认在首个失败步骤退出。加 `--keep-going` 后，脚本按原顺序继续执行独立步骤，最后按**步骤**列出通过、失败、跳过及跳过原因。汇总只包含所选范围，单个测试套件的用例数仍在对应步骤中显示。可与范围选项、`--offline` 和 `--verbose` 组合使用。
 
-- 四个 Python 测试目录各自运行。某个目录失败后，其他目录及已选的前端验证继续执行。
+- 各个 Python 测试目录独立运行。某个目录失败后，其他目录及已选的前端验证继续执行。
 - 前端运行环境检查包括 Node.js 版本和 npm 缓存位置。此项失败会跳过三端命令。单个应用安装依赖失败只跳过该应用后续检查、测试和构建。
 - 安装成功后，静态检查、联调、自动化测试和构建分别执行。后台的依赖声明与字体核对需要构建产物，构建失败时跳过。
 - 无法准备快照或收到中断信号时仍立即停止。任何步骤失败都不会返回成功。
@@ -53,4 +54,4 @@ python3 -B scripts/verify/verify.py
 
 终端会显示失败详情和失败子命令的退出码。使用 `-v` 或 `--verbose` 查看完整输出。复验时可在同一提交号后加对应的范围选项。
 
-修改验证脚本后，可单独执行 `python3 -B -m unittest discover -s scripts/verify -v` 离线检查流程和退出码。这组测试不安装依赖、不启动服务或构建。
+修改验证脚本后，可单独执行 `python3 -B -m unittest discover -s scripts/verify -v` 离线检查工作区中的流程和退出码。这组测试不安装依赖、不启动服务或构建。
