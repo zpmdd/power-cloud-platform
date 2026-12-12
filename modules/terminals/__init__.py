@@ -7,7 +7,7 @@ import sqlite3
 import unicodedata
 from uuid import uuid4
 
-from domain import Problem, SCOPES, STATIONS, check, now, verify_version
+from domain import Problem, SCOPES, STATIONS, check, check_snapshot, now, report_snapshot, verify_version
 
 
 _TASKS = {"inspection": "巡检任务", "production": "生产任务"}
@@ -118,15 +118,19 @@ def _detail(db, sid, tid):
     return item
 
 
-def _listing(db, sid, query):
+def _filters(query):
     check(query.keys() <= _FIELDS | {"status"}, 400, "筛选字段无效")
     filters = {}
     for key, values in query.items():
         check(len(values) == 1 and 0 < len(values[0].strip()) <= 60, 400, "筛选值为空、重复或过长")
         filters[key] = values[0].strip()
+    check("taskType" not in filters or filters["taskType"] in _TASKS, 400, "任务类型无效")
+    check("status" not in filters or filters["status"] in _STATES, 400, "台账状态无效")
+    return filters
+
+
+def _listing(db, sid, filters):
     kind, status = filters.get("taskType"), filters.get("status")
-    check(not kind or kind in _TASKS, 400, "任务类型无效")
-    check(not status or status in _STATES, 400, "台账状态无效")
     records = db.execute(_RECORDS + """
            AND instr(lower(code), lower(?)) AND instr(lower(name), lower(?))
            AND (? IS NULL OR taskType=?) AND (? IS NULL OR status=?)
@@ -247,7 +251,18 @@ def _change(db, record, body, binding):
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
     if method == "GET" and (not tail or tail == ["export"]):
-        records = _listing(db, sid, query)
+        params = query.copy()
+        requested = params.pop("snapshot", None) if tail else None
+        option = params.pop("includeSnapshot", ["0"]) if not tail else ["0"]
+        check(option in (["0"], ["1"]), 400, "清单快照选项须为单个 0 或 1")
+        filters = _filters(params)
+        records = _listing(db, sid, filters)
+        if option == ["1"] or requested is not None:
+            # 校验完整列表行，包括未写入 CSV 的档案 ID、当前绑定和重号提示。
+            snapshot = report_snapshot(dict(stationId=sid, filters=filters, items=records))
+            if not tail:
+                return dict(stationId=sid, items=records, snapshot=snapshot)
+            check_snapshot(requested, snapshot)
         return _export(sid, records) if tail else records
     check(not query, 400, "该操作不接受筛选条件")
     if method == "GET" and tail == ["people"]:

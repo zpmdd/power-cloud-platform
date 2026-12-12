@@ -9,10 +9,75 @@ from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
 from threading import Thread
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import server
+import test_accounts_http
 from domain import Problem
+from modules import terminals
+
+
+class TerminalSnapshotTests(unittest.TestCase):
+    setUp = test_accounts_http.AccountServerTest.setUp
+    start = test_accounts_http.AccountServerTest.start
+    login = test_accounts_http.AccountServerTest.login
+    request = test_accounts_http.AccountServerTest.request
+
+    def test_rename_restore_and_status_membership_in_both_modes(self):
+        base = "stations/S1/terminals"
+        other = "stations/S2/terminals"
+        fields = dict(code="DEMO-PAD", name="虚构点检甲", taskType="inspection")
+        disabled = "?code=DEMO-PAD&status=disabled"
+        enabled = "?code=DEMO-PAD&status=enabled"
+        for local in (False, True):
+            with self.subTest(local=local), patch.object(terminals, "now", return_value="2026-12-01T10:00:00+08:00"):
+                self.start(local=local)
+                access = {role: (dict(token=self.login(role, "S1")) if local else dict(headers={"X-Demo-Role": role}))
+                          for role in ("operator", "manager")}
+
+                def read(query):
+                    return self.request(base + query + "&includeSnapshot=1", **access["manager"])
+
+                def download(query, report, status=200):
+                    path = base + "/export" + query + "&snapshot=" + report["snapshot"]
+                    result = self.request(path, **access["manager"], status=status)
+                    if status == 409:
+                        self.assertIn("刷新", result["error"])
+                    return result
+
+                def put(path, body):
+                    return self.request(base + "/" + row["id"] + path, method="PUT", body=body, **access["operator"])
+
+                row = self.request(base, method="POST", body=fields, **access["operator"])
+                initial = read(disabled)
+                empty = read(enabled)
+                self.assertEqual(empty["items"], [])
+                self.assertIn(fields["name"], download(disabled, initial))
+                self.assertEqual(len(download(enabled, empty).splitlines()), 1)
+                signed = "/export" + disabled + "&snapshot=" + initial["snapshot"]
+                self.request(other + signed, **access["operator"], status=403)
+                if local:
+                    self.request(base + signed, status=401)
+                    self.request(other + signed, **access["manager"], status=403)
+
+                put("", dict(fields, name="虚构点检乙", version=1))
+                download(disabled, initial, 409)
+                self.assertIn("虚构点检乙", self.request(base + "/export" + disabled, **access["manager"]))
+                put("", dict(fields, version=2))
+                restored = read(disabled)
+                self.assertEqual(restored["items"], [dict(initial["items"][0], version=3)])
+                download(disabled, initial, 409)
+                self.assertIn(fields["name"], download(disabled, restored))
+                self.assertEqual(read(enabled), empty)
+
+                put("/status", dict(status="enabled", version=3, confirmed=True))
+                download(disabled, restored, 409)
+                download(enabled, empty, 409)
+                self.assertEqual(read(disabled)["items"], [])
+                current = read(enabled)
+                self.assertEqual([r["id"] for r in current["items"]], [row["id"]])
+                self.assertIn(fields["name"], download(enabled, current))
 
 
 class TerminalHttpTests(unittest.TestCase):

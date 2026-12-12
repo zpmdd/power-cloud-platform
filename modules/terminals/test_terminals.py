@@ -4,6 +4,7 @@ import csv
 import io
 import sqlite3
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs
 
 from domain import Problem
@@ -27,6 +28,62 @@ class TerminalTests(unittest.TestCase):
         with self.assertRaises(Problem) as exc:
             self.call(*args, **kwargs)
         self.assertEqual(exc.exception.status, status)
+
+    def report(self, query, **scope):
+        result = self.call(query="includeSnapshot=1&" + query, **scope)
+        self.assertEqual(set(result), {"stationId", "items", "snapshot"})
+        self.assertEqual(result["stationId"], scope.get("sid", "S1"))
+        self.assertEqual(result["items"], self.call(query=query, **scope))
+        self.assertRegex(result["snapshot"], r"^[0-9a-f]{64}$")
+        return result
+
+    def test_snapshot_binds_station_and_filters_including_empty_results(self):
+        self.db.execute("PRAGMA query_only=ON")
+        for query in ("", "code=pad-01", "name=未找到"):
+            report = self.report(query)
+            self.assertEqual(self.call(query="includeSnapshot=0&" + query), report["items"])
+            checked = "snapshot=" + report["snapshot"] + "&" + query
+            for role in ("manager", "reviewer", "operator"):
+                self.assertEqual(self.call(path="export", query=checked, role=role),
+                                 self.call(path="export", query=query))
+            self.reject(409, path="export", query=checked, sid="S2", role="manager")
+            self.reject(403, path="export", query=checked, sid="S2")
+        original = self.report("code=pad-01")
+        for query in ("code=01", "code=pad-01&name=巡检", "code=pad-01&taskType=inspection",
+                      "code=pad-01&status=enabled"):
+            self.assertEqual(self.call(query=query), original["items"])
+            self.reject(409, path="export", query=query + "&snapshot=" + original["snapshot"])
+        empty = self.report("name=未找到")
+        self.reject(409, path="export", query="name=也没有&snapshot=" + empty["snapshot"])
+        self.assertEqual(self.report("code=+pad-01+&status=enabled"),
+                         self.report("status=enabled&code=pad-01"))
+
+    def test_snapshot_options_are_strict_and_only_apply_to_their_endpoints(self):
+        snapshot = self.report("")["snapshot"]
+        for value in ("", "2", "true", "01", "+1", "1&includeSnapshot=1"):
+            self.reject(400, query="includeSnapshot=" + value)
+        for value in ("", "A" * 64, "g" * 64, "a" * 63, "a" * 65, snapshot + "&snapshot=" + snapshot):
+            self.reject(400, path="export", query="snapshot=" + value)
+        self.reject(400, query="snapshot=" + snapshot)
+        self.reject(400, path="export", query="includeSnapshot=1")
+        for path in ("people", "S1-T1"):
+            self.reject(400, path=path, query="includeSnapshot=1")
+        self.reject(400, "POST", body=self.fields, query="includeSnapshot=1")
+
+    def test_same_name_new_code_and_reused_code_new_record(self):
+        query = "code=pad-30"
+        with patch.object(terminals, "now", return_value="2026-12-01T10:00:00+08:00"):
+            created = self.call("POST", body=self.fields)
+            by_name = self.report("name=虚构备用终端")
+            by_code = self.report(query)
+            original_csv = self.call(path="export", query=query)
+            self.call("PUT", created["id"], dict(self.fields, version=1, code="PAD-31"))
+            self.reject(409, path="export", query="name=虚构备用终端&snapshot=" + by_name["snapshot"])
+            replacement = self.call("POST", body=self.fields)
+        # 原编号重新登记。名称、编号、版本和 CSV 字节都相同，档案 ID 不同。
+        self.assertNotEqual(replacement["id"], created["id"])
+        self.assertEqual(self.call(path="export", query=query), original_csv)
+        self.reject(409, path="export", query=query + "&snapshot=" + by_code["snapshot"])
 
     def test_initialize_is_repeatable_and_caller_owns_transaction(self):
         original = self.call()
@@ -152,6 +209,7 @@ class TerminalTests(unittest.TestCase):
         listed = self.call(query="code=shared")
         self.assertEqual(len(listed), 1)
         self.assertIs(listed[0]["codeConflict"], True)
+        other = self.report("code=shared", sid="S2", role="manager")
         self.assertNotIn("S2", str(self.call(path="S1-T1")))
         self.reject(400, "PUT", "S1-T1", dict(self.fields, code="shared", version=7))
         self.reject(409, "PUT", "S1-T1/binding", dict(personId="S1-W1", version=7, confirmed=True))
@@ -166,6 +224,9 @@ class TerminalTests(unittest.TestCase):
         terminals.initialize(self.db)
         self.assertEqual(original_rows()[1], before[1])
         self.assertFalse(self.call(path="S2-T1", sid="S2", role="manager")["codeConflict"])
+        # 另一站的档案行与版本都没改，列表中的历史重号提示已经消失。
+        self.reject(409, path="export", query="code=shared&snapshot=" + other["snapshot"],
+                    sid="S2", role="manager")
         self.reject(400, "POST", body=dict(self.fields, code="SHARED"))
 
     def test_binding_lifecycle_and_history_survive_restart(self):
@@ -178,10 +239,16 @@ class TerminalTests(unittest.TestCase):
         self.assertEqual(self.call(path="S1-T1")["bindingHistory"], [])
         bound = bind(first, 1)
         self.assertEqual(bound["boundPerson"], first)
-        self.assertEqual(self.call(query="code=S1-PAD-01")[0]["boundPerson"], first)
+        report = self.report("code=S1-PAD-01")
+        self.assertEqual(report["items"][0]["boundPerson"], first)
         self.assertNotIn(first["name"], self.call(path="export")[2])
         changed = bind(second, 2)
         self.assertEqual(changed["boundPerson"], second)
+        self.reject(409, path="export", query="code=S1-PAD-01&snapshot=" + report["snapshot"])
+        latest = self.report("code=S1-PAD-01")
+        self.assertEqual(latest["items"][0]["boundPerson"], second)
+        downloaded = self.call(path="export", query="code=S1-PAD-01&snapshot=" + latest["snapshot"])
+        self.assertNotIn(second["name"], downloaded[2])
         new, old = changed["bindingHistory"]
         self.assertEqual((old["endReason"], old["endVersion"], old["endedAt"]),
                          ("replaced", new["boundVersion"], new["boundAt"]))
