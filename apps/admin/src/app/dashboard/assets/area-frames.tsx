@@ -22,18 +22,19 @@ function outline(points: Point[], children: Frame[]): Bounds | undefined {
   };
 }
 
-export function validPositions(root: Area, selected: Area, devices: Asset[]) {
+export function validPositions(root: Area, selected: Area, devices: (Asset | null)[]) {
   const branch = new Map(flattenAreas(selected).map((area) => [area.id, area]));
   return (
     Array.isArray(devices) &&
-    new Set(devices.map((item) => item.id)).size === devices.length &&
+    new Set(devices.map((item) => item?.id)).size === devices.length &&
     devices.every((item) => {
-      if (!item.id) return false;
+      if (!item?.id || !Number.isSafeInteger(item.version) || item.version < 1 || typeof item.locked !== "boolean")
+        return false;
       const area = branch.get(item.areaId);
       if (item.stationId !== root.id || !area || (area.deviceIds && !area.deviceIds.includes(item.id))) return false;
       const point = item.position;
-      if (!point) return !item.marked;
-      return item.marked && [point.x, point.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1);
+      if (!point) return point === null && item.marked === false && !item.locked;
+      return item.marked === true && [point.x, point.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1);
     })
   );
 }
@@ -46,8 +47,11 @@ export function buildAreaFrames(root: Area, selected: Area, saved: Asset[], devi
       const record = byId.get(item.id);
       return (
         !record ||
+        record.stationId !== item.stationId ||
         record.areaId !== item.areaId ||
         record.version !== item.version ||
+        record.marked !== item.marked ||
+        record.locked !== item.locked ||
         record.position?.x !== item.position?.x ||
         record.position?.y !== item.position?.y
       );
@@ -139,7 +143,7 @@ export function AreaKey({ frames, focus, change }: { frames: Frame[]; focus: str
           <button
             key={area.id}
             type="button"
-            disabled={!count || !multiple}
+            disabled={!count}
             aria-pressed={focus === area.id}
             onClick={() => change(focus === area.id ? "" : area.id)}
             className="enabled:hover:bg-muted aria-pressed:bg-muted aria-pressed:border-foreground/30 flex max-w-full items-center gap-1 rounded border border-transparent px-1.5 py-1 disabled:cursor-default"
@@ -160,7 +164,7 @@ export function AreaKey({ frames, focus, change }: { frames: Frame[]; focus: str
       </div>
       <p className="text-muted-foreground leading-relaxed">
         {frames.length === 0 && "当前区域没有下级区域。"}
-        {multiple && "点选区域名可单看一个框，再点恢复。"}
+        {multiple ? "点区域名定位并单看该框，再点恢复全图。" : "有标注时可点区域名定位，再点恢复全图。"}
         标注台数包含下级。示意框按已保存的点位和下级框向外留出网格宽高的
         {asPercent(margin)}%，到图边为止。无标注不画框。筛选设备或预览位置不改变示意范围。
       </p>

@@ -33,16 +33,21 @@ import {
 } from "./assets";
 import { validCatalog, versioned } from "./class-catalog";
 import { ClassControls } from "./class-controls";
-import { PositionEditor } from "./position-editor";
+import { initialDisplay, PositionEditor } from "./position-editor";
 import { StationComparison } from "./station-comparison";
 
 const views = [
   ["devices", "设备清单"],
+  ["map", "业务地图"],
   ["models", "设备型号"],
   ["parts", "部件台账"],
   ["positions", "位置标注"],
   ["stats", "台账统计"],
 ];
+
+function stationList(rows: (Asset | null)[] | null, stationId: string): rows is Asset[] {
+  return Array.isArray(rows) && rows.every((row) => row?.stationId === stationId && !!row.id);
+}
 
 export default function AssetsPage() {
   const { role, station, stations, username } = useStation();
@@ -54,7 +59,7 @@ export default function AssetsPage() {
   const [selected, setSelected] = useState("");
   const [dialog, setDialog] = useState<Selection | undefined>(undefined);
   const [modelRevision, setModelRevision] = useState(0);
-  const [display, setDisplay] = useState({ zoom: 100, markers: true, areas: true });
+  const [display, setDisplay] = useState(initialDisplay);
   const [hasCatalog, setHasCatalog] = useState(false);
   const [positionNotice, setPositionNotice] = useState<string>();
   const bindingNotice =
@@ -69,10 +74,11 @@ export default function AssetsPage() {
   const list = useResource<Asset[]>(role, view === "stats" ? null : base + query);
   // Keep the saved area outline stable when a device filter hides some or all of its points.
   const areaQuery = assetQuery(areaId, emptyFilters);
-  const unfiltered = useResource<Asset[]>(role, view === "positions" && query !== areaQuery ? base + areaQuery : null);
+  const showsMap = view === "positions" || view === "map";
+  const unfiltered = useResource<Asset[]>(role, showsMap && query !== areaQuery ? base + areaQuery : null);
   const positions = query === areaQuery ? list : unfiltered;
   const stats = useResource<Stats>(role, view === "stats" ? `${base}/stats${query}` : null);
-  const devices = list.data;
+  const devices = list.data && stationList(list.data, station.id) ? list.data : undefined;
   const current = selected ? devices?.find((item) => item.id === selected) : devices?.[0];
 
   // Older station services have no classification endpoint. Keep the tree available across empty filters.
@@ -141,10 +147,12 @@ export default function AssetsPage() {
     setDialog({ kind: "device", id, section });
   }
 
-  function locate(id: string) {
+  function locate(id: string, target: "map" | "positions" = "positions") {
+    if (!canLeavePosition()) return;
     setDialog(undefined);
     setSelected(id);
-    setView("positions");
+    setDisplay((previous) => ({ ...previous, markers: true }));
+    setView(target);
   }
 
   const root = areas.data;
@@ -161,7 +169,7 @@ export default function AssetsPage() {
     (root && (root.id !== station.id || !matchesStationName(station.name, root.name))) ||
     (stats.data &&
       (stats.data.stationId !== station.id || !matchesStationName(station.name, stats.data.stationName))) ||
-    devices?.some((item) => item.stationId !== station.id)
+    (list.data !== undefined && !devices)
   ) {
     return <Pending error="台账数据与当前站点不匹配" reload={refresh} />;
   }
@@ -207,7 +215,11 @@ export default function AssetsPage() {
             className="panel @container gap-0 overflow-hidden"
           >
             <div className="overflow-x-auto border-b px-3 pt-2 pb-1">
-              <TabsList variant="line" aria-label="设备台账视图">
+              <TabsList
+                variant="line"
+                aria-label="设备台账视图"
+                className="@max-xl:w-full @max-xl:flex-wrap @max-xl:gap-y-3 @max-xl:group-data-horizontal/tabs:h-auto"
+              >
                 {views.map(([key, label]) => (
                   <TabsTrigger key={key} value={key} className="@xl:px-3">
                     {label}
@@ -239,6 +251,7 @@ export default function AssetsPage() {
                     devices={devices}
                     open={open}
                     locate={locate}
+                    onMap={(id) => locate(id, "map")}
                     classes={classes}
                     binding={(id) => setDialog({ kind: "binding", id })}
                   />
@@ -268,46 +281,50 @@ export default function AssetsPage() {
             <TabsContent value="parts">
               {devices ? <Parts key={areaId} devices={devices} areaId={areaId} open={open} /> : <Pending {...list} />}
             </TabsContent>
-            <TabsContent value="positions">
-              {!devices && <Pending {...list} />}
-              {devices && !current && !selected && <Empty>该区域没有符合筛选条件的设备</Empty>}
-              {devices && !current && selected && (
-                <Empty>
-                  {selected} 已不在当前筛选结果中。
-                  <div className="flex flex-wrap justify-center gap-2">
-                    {devices[0] && (
-                      <Button size="sm" variant="outline" onClick={() => setSelected(devices[0].id)}>
-                        继续处理 {devices[0].name}
+            {(["map", "positions"] as const).map((mode) => (
+              <TabsContent key={mode} value={mode}>
+                {!devices && <Pending {...list} />}
+                {devices && !current && !selected && <Empty>该区域没有符合筛选条件的设备</Empty>}
+                {devices && !current && selected && (
+                  <Empty>
+                    {selected} 已不在当前筛选结果中。
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {devices[0] && (
+                        <Button size="sm" variant="outline" onClick={() => setSelected(devices[0].id)}>
+                          继续处理 {devices[0].name}
+                        </Button>
+                      )}
+                      <Button size="sm" variant="outline" onClick={() => setFilters(emptyFilters)}>
+                        清除筛选
                       </Button>
-                    )}
-                    <Button size="sm" variant="outline" onClick={() => setFilters(emptyFilters)}>
-                      清除筛选
-                    </Button>
-                  </div>
-                </Empty>
-              )}
-              {devices && (
-                <PositionEditor
-                  key={current ? `${current.id}:${current.version}` : areaId}
-                  asset={current}
-                  devices={devices}
-                  root={root}
-                  areaId={areaId}
-                  positions={{ data: positions.data, error: positions.error, reload: refresh }}
-                  display={display}
-                  update={(patch) => setDisplay((previous) => ({ ...previous, ...patch }))}
-                  select={setSelected}
-                  reportEdit={setPositionNotice}
-                  open={open}
-                  refresh={() => {
-                    setSelected(current?.id ?? "");
-                    list.reload();
-                    unfiltered.reload();
-                    stats.reload();
-                  }}
-                />
-              )}
-            </TabsContent>
+                    </div>
+                  </Empty>
+                )}
+                {devices && (
+                  <PositionEditor
+                    key={JSON.stringify([station.id, areaId, current?.id, current?.version])}
+                    mode={mode}
+                    asset={current}
+                    devices={devices}
+                    root={root}
+                    areaId={areaId}
+                    positions={{ data: positions.data, error: positions.error, reload: refresh }}
+                    display={display}
+                    update={(patch) => setDisplay((previous) => ({ ...previous, ...patch }))}
+                    select={setSelected}
+                    switchMap={(id) => locate(id, mode === "map" ? "positions" : "map")}
+                    reportEdit={setPositionNotice}
+                    open={open}
+                    refresh={() => {
+                      setSelected(current?.id ?? "");
+                      list.reload();
+                      unfiltered.reload();
+                      stats.reload();
+                    }}
+                  />
+                )}
+              </TabsContent>
+            ))}
             <TabsContent value="stats">
               {stats.data ? <AssetStats stats={stats.data} root={root} classes={classes} /> : <Pending {...stats} />}
             </TabsContent>

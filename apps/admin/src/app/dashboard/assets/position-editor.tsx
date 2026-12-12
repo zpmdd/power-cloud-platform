@@ -1,7 +1,17 @@
 import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { Eye, EyeOff, LockKeyhole, LockKeyholeOpen, MapPin, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  LocateFixed,
+  LockKeyhole,
+  LockKeyholeOpen,
+  MapPin,
+  RotateCcw,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -12,6 +22,8 @@ import { useOperation } from "@/hooks/use-resource";
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { AreaFrames, AreaKey, buildAreaFrames, validPositions } from "./area-frames";
+import { boundaryRelation, type Control, frameView, pickedPoint, stationOutline } from "./asset-map";
+import { type Probe, ReferenceKey, ReferenceLayer } from "./asset-map-layer";
 import { RunState } from "./asset-tables";
 import {
   type Area,
@@ -25,8 +37,10 @@ import {
   savePosition,
 } from "./assets";
 
-type Display = { zoom: number; markers: boolean; areas: boolean };
+export const initialDisplay = { zoom: 100, markers: true, areas: true, boundary: true, controls: true };
+type Display = typeof initialDisplay;
 type GridProps = {
+  mode: "map" | "positions";
   asset?: Asset;
   devices: Asset[];
   select: (id: string) => void;
@@ -38,18 +52,28 @@ type GridProps = {
 };
 type Actions = {
   open: (id: string) => void;
+  switchMap: (id: string) => void;
   refresh: () => void;
   reportEdit: (notice?: string) => void;
 };
 
+function centerGrid(frame: HTMLDivElement | null, plane: HTMLDivElement | null, zoom: number, point?: Point | null) {
+  if (!frame || !plane) return;
+  frame.scrollLeft =
+    zoom === 100 ? 0 : plane.offsetLeft + (point?.x ?? 0.5) * plane.clientWidth - frame.clientWidth / 2;
+  frame.scrollTop =
+    zoom === 100 ? 0 : plane.offsetTop + (point?.y ?? 0.5) * plane.clientHeight - frame.clientHeight / 2;
+}
+
 function StationGrid({
+  mode,
   asset,
   devices,
   select,
-  preview = null,
+  preview = asset?.position ?? null,
   disabled = false,
   place,
-  display: { zoom, markers: visible, areas },
+  display: { zoom, markers: visible, areas, boundary, controls },
   update,
   root,
   selectedArea,
@@ -60,15 +84,35 @@ function StationGrid({
   place?: (point: Point) => void;
 }) {
   const [isolated, isolate] = useState("");
+  const [probe, setProbe] = useState<Probe | undefined>(undefined);
+  const points = stationOutline(root.id);
+  const reading = mode === "map";
+  const moving = preview && (asset?.position?.x !== preview.x || asset?.position?.y !== preview.y);
   const frames = positions.data && buildAreaFrames(root, selectedArea, positions.data, devices);
   const frameError = positions.error ?? (positions.data && !frames ? "区域与已保存点位不一致，请重新读取区域资料" : "");
   const [size, setSize] = useState({ width: 0, height: 0 });
   const viewport = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const focus = useRef<Point | null>(null);
-  function resize(next: number) {
-    focus.current = preview;
-    update({ zoom: next });
+  function resize(next: number, point = probe ?? preview) {
+    if (zoom === next) centerGrid(viewport.current, grid.current, zoom, point);
+    else {
+      focus.current = point;
+      update({ zoom: next });
+    }
+  }
+  function locate(point: Control) {
+    setProbe(point);
+    resize(Math.max(zoom, 200), point);
+  }
+  const reference = { points, boundary, controls, probe, locate };
+  function focusArea(id: string) {
+    const bounds = frames?.find((row) => row.area.id === id)?.bounds;
+    isolate(id);
+    setProbe(undefined);
+    if (!bounds) return resize(100);
+    const view = frameView(bounds);
+    resize(view.zoom, view.point);
   }
   useLayoutEffect(() => {
     const plane = grid.current;
@@ -80,12 +124,7 @@ function StationGrid({
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {
-    const frame = viewport.current;
-    const plane = grid.current;
-    if (!frame || !plane) return;
-    const point = focus.current ?? asset?.position ?? { x: 0.5, y: 0.5 };
-    frame.scrollLeft = zoom === 100 ? 0 : plane.offsetLeft + point.x * plane.clientWidth - frame.clientWidth / 2;
-    frame.scrollTop = zoom === 100 ? 0 : plane.offsetTop + point.y * plane.clientHeight - frame.clientHeight / 2;
+    centerGrid(viewport.current, grid.current, zoom, focus.current ?? asset?.position);
     focus.current = null;
   }, [zoom, asset?.position]);
 
@@ -104,20 +143,48 @@ function StationGrid({
   );
 
   function pick(event: MouseEvent<HTMLButtonElement>) {
-    if (!place) return;
-    const box = event.currentTarget.getBoundingClientRect();
-    const ratio = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 1000) / 1000;
-    if (event.detail === 0) place({ x: 0.5, y: 0.5 });
-    else place({ x: ratio((event.clientX - box.left) / box.width), y: ratio((event.clientY - box.top) / box.height) });
+    const point =
+      event.detail === 0
+        ? { x: 0.5, y: 0.5 }
+        : pickedPoint(event.currentTarget.getBoundingClientRect(), event.clientX, event.clientY);
+    if (!point) return;
+    if (reading) setProbe(point);
+    else {
+      setProbe(undefined);
+      place?.(point);
+    }
   }
   return (
     <div className="bg-muted/20 min-w-0 rounded-lg border p-3">
       <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
         <span className="text-foreground flex min-w-0 items-center gap-1.5 font-medium">
           <MapPin className="size-4" />
-          虚构站内示意图 · {selectedArea === root ? "全站" : selectedArea.name}
+          虚构站内示意图 · {root.id} · {selectedArea === root ? "全站" : selectedArea.name}
         </span>
         <div className="flex flex-wrap items-center gap-1">
+          {points && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-pressed={boundary}
+                onClick={() => update({ boundary: !boundary })}
+              >
+                {boundary ? "隐藏边界" : "显示边界"}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-pressed={controls}
+                onClick={() => {
+                  if (probe?.label) setProbe(undefined);
+                  update({ controls: !controls });
+                }}
+              >
+                {controls ? "隐藏控制点" : "显示控制点"}
+              </Button>
+            </>
+          )}
           <Button variant="outline" size="sm" aria-pressed={areas} onClick={() => update({ areas: !areas })}>
             {areas ? <EyeOff /> : <Eye />}
             {areas ? "隐藏区域" : "显示区域"}
@@ -125,6 +192,19 @@ function StationGrid({
           <Button variant="outline" size="sm" aria-pressed={visible} onClick={() => update({ markers: !visible })}>
             {visible ? <EyeOff /> : <Eye />}
             {visible ? "隐藏设备" : "显示设备"}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!preview}
+            onClick={() => {
+              setProbe(undefined);
+              update({ markers: true });
+              resize(Math.max(zoom, 200), preview);
+            }}
+          >
+            <LocateFixed />
+            {moving ? "定位预览" : "定位设备"}
           </Button>
           <div className="flex items-center">
             <Button
@@ -188,15 +268,23 @@ function StationGrid({
               frames={frames}
               focus={isolated}
               size={size}
-              points={visible ? markers.map(({ point }) => point) : []}
+              points={[...(visible ? markers.map(({ point }) => point) : []), ...(controls && points ? points : [])]}
             />
           )}
-          {place && visible && (
+          {(reading || (place && visible)) && (
             <button
               type="button"
-              aria-label="点击网格预览位置，按回车预览中心点"
+              aria-label={reading ? "点击网格读取相对位置，按回车读取中心点" : "点击网格预览位置，按回车预览中心点"}
               onClick={pick}
               className="focus-visible:ring-ring absolute inset-0 size-full cursor-crosshair! focus-visible:ring-2"
+            />
+          )}
+          <ReferenceLayer {...reference} />
+          {visible && moving && asset?.position && (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute size-8 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-dashed border-(--series-primary)"
+              style={{ left: `${asPercent(asset.position.x)}%`, top: `${asPercent(asset.position.y)}%` }}
             />
           )}
           {visible &&
@@ -218,6 +306,8 @@ function StationGrid({
                     selected &&
                       "z-10 border-(--series-primary) bg-(--series-primary) text-white ring-4 ring-(--series-primary)/20 dark:text-black",
                   )}
+                  data-device-id={device.id}
+                  data-position-version={selected && moving ? undefined : device.version}
                   style={{ left: `${asPercent(point.x)}%`, top: `${asPercent(point.y)}%` }}
                 >
                   {device.id.replace(`${device.stationId}-`, "")}
@@ -258,7 +348,8 @@ function StationGrid({
           {preview && (
             <span className="flex items-center gap-1.5">
               <span className="size-2.5 rounded-full bg-(--series-primary)" />
-              当前设备
+              {moving ? "待保存预览" : "当前设备"}
+              {moving && asset?.position && " · 虚线圈为原位"}
             </span>
           )}
           <RunState status="normal" />
@@ -267,10 +358,22 @@ function StationGrid({
         </div>
       ) : (
         <p role="status" className="text-muted-foreground text-center text-xs">
-          {visible ? "当前筛选范围内没有可显示的设备标记。" : "已隐藏全部标记，显示后可在图上选择设备或预览位置。"}
+          {visible ? "当前筛选范围内没有可显示的设备标记。" : "已隐藏设备标记，显示后可在图上选择设备。"}
         </p>
       )}
-      {areas && frames && <AreaKey frames={frames} focus={isolated} change={isolate} />}
+      <ReferenceKey
+        {...reference}
+        clear={() => setProbe(undefined)}
+        gridWidth={size.width}
+        place={
+          place &&
+          ((point) => {
+            update({ markers: true });
+            place(point);
+          })
+        }
+      />
+      {areas && frames && <AreaKey frames={frames} focus={isolated} change={focusArea} />}
       {areas && frameError && <Pending error={frameError} reload={positions.reload} />}
       {areas && !frameError && !frames && (
         <p role="status" className="mt-2 text-xs">
@@ -281,14 +384,70 @@ function StationGrid({
   );
 }
 
+function relation(stationId: string, point: Point | null) {
+  const points = stationOutline(stationId);
+  return points && point ? ` · ${boundaryRelation(points, point)}` : "";
+}
+
+function DeviceBar({
+  mode,
+  asset,
+  devices,
+  select,
+  open,
+  switchMap,
+  disabled = false,
+}: Pick<GridProps, "mode" | "devices" | "select"> &
+  Pick<Actions, "open" | "switchMap"> & { asset: Asset; disabled?: boolean }) {
+  const reading = mode === "map";
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-3">
+        <Select value={asset.id} onValueChange={select} disabled={disabled}>
+          <SelectTrigger aria-label={reading ? "选择地图设备" : "选择标注设备"} className="max-w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" collisionPadding={8} className="max-w-[calc(100vw-2rem)]">
+            {devices.map((item) => (
+              <SelectItem key={item.id} value={item.id}>
+                {item.name} · {item.id}
+                {!item.marked && " · 未标注"}
+                {item.locked && " · 已锁定"}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <RunState status={asset.status} />
+        <Button size="sm" variant="outline" disabled={disabled} onClick={() => switchMap(asset.id)}>
+          {reading ? "查看位置标注" : "在业务地图查看"}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={disabled} onClick={() => open(asset.id)}>
+          台账详情
+        </Button>
+      </div>
+      {reading && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <p className="font-medium [overflow-wrap:anywhere] tabular-nums">
+            {asset.id} · {asset.areaName} · 已保存 V{asset.version} · {positionLabel(asset)}
+            {relation(asset.stationId, asset.position)}
+            {asset.locked && " · 已锁定"}
+          </p>
+          <p className="text-muted-foreground">只读地图 · 点设备查看位置，点空白处读取相对坐标。</p>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function PositionEditor({ areaId, ...props }: Omit<GridProps, "selectedArea"> & Actions & { areaId: string }) {
   const selectedArea = flattenAreas(props.root).find((node) => node.id === areaId);
   if (!selectedArea || !validPositions(props.root, selectedArea, props.devices)) {
     return <Pending error="区域或标注点无效，请重新读取" reload={props.positions.reload} />;
   }
-  if (!props.asset)
+  if (!props.asset || props.mode === "map")
     return (
-      <div className="p-4">
+      <div className="space-y-3 border-t p-4">
+        {props.asset && <DeviceBar {...props} asset={props.asset} />}
         <StationGrid {...props} selectedArea={selectedArea} />
       </div>
     );
@@ -300,6 +459,7 @@ function DeviceEditor({
   devices,
   select,
   open,
+  switchMap,
   refresh,
   reportEdit,
   ...grid
@@ -344,27 +504,16 @@ function DeviceEditor({
 
   return (
     <section className="space-y-3 border-t p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <Select value={asset.id} onValueChange={select} disabled={busy || dirty}>
-          <SelectTrigger aria-label="选择标注设备" className="max-w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper" collisionPadding={8}>
-            {devices.map((item) => (
-              <SelectItem key={item.id} value={item.id}>
-                {item.name} · {item.id}
-                {!item.marked && " · 未标注"}
-                {item.locked && " · 已锁定"}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <RunState status={asset.status} />
-        <Button size="sm" variant="ghost" disabled={busy || dirty} onClick={() => open(asset.id)}>
-          台账详情
-        </Button>
-      </div>
-      <div className="grid gap-4 @3xl:grid-cols-[minmax(0,1fr)_15rem]">
+      <DeviceBar
+        mode={grid.mode}
+        asset={asset}
+        devices={devices}
+        select={select}
+        open={open}
+        switchMap={switchMap}
+        disabled={busy || dirty}
+      />
+      <div className="grid min-w-0 grid-cols-1 gap-4 @3xl:grid-cols-[minmax(0,1fr)_15rem]">
         <StationGrid
           asset={asset}
           devices={devices}
@@ -374,14 +523,17 @@ function DeviceEditor({
           preview={clearing ? null : (point ?? asset.position)}
           place={editable ? place : undefined}
         />
-        <div className="space-y-3 text-[0.8125rem]">
+        <div className="min-w-0 space-y-3 text-[0.8125rem]">
           <h3 className="panel-title">位置标注 · {asset.areaName}</h3>
           <div className="space-y-1">
             <p className="text-muted-foreground">
-              当前位置 · V{asset.version}
+              {asset.id} · 当前位置 · V{asset.version}
               {asset.locked && " · 已锁定"}
             </p>
-            <p className="font-medium tabular-nums">{positionLabel(asset)}</p>
+            <p className="font-medium tabular-nums">
+              {positionLabel(asset)}
+              {relation(asset.stationId, asset.position)}
+            </p>
           </div>
           <p className="text-muted-foreground text-xs leading-relaxed">
             以图左上角为原点，X 向右，Y 向下。只保存相对百分比，不改变所属区域。
@@ -436,7 +588,7 @@ function DeviceEditor({
               )}
               {dirty && point && !clearing && (
                 <p role="status" className="text-xs text-(--series-primary)">
-                  预览尚未保存，请先保存或撤销再切换站点、页签或筛选。
+                  预览尚未保存{relation(asset.stationId, point)}。请先保存或撤销再切换站点、页签或筛选。
                 </p>
               )}
               {clearing && (

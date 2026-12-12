@@ -46,12 +46,14 @@ export function DeviceTable({
   devices,
   open,
   locate,
+  onMap,
   classes,
   binding,
 }: {
   devices: Asset[];
   open: OpenDevice;
   locate: (id: string) => void;
+  onMap: (id: string) => void;
   classes: ModelClass[];
   binding: (id: string) => void;
 }) {
@@ -147,6 +149,16 @@ export function DeviceTable({
                     {label}
                   </button>
                   <div className="text-muted-foreground text-xs">{device.locked ? "已锁定" : "未锁定"}</div>
+                  {device.position && (
+                    <button
+                      type="button"
+                      className="block text-xs text-(--series-primary) hover:underline"
+                      aria-label={`在业务地图定位 ${device.id}`}
+                      onClick={() => onMap(device.id)}
+                    >
+                      地图定位
+                    </button>
+                  )}
                   {device.position && (
                     <div className="text-muted-foreground hidden text-xs @4xl:block">{positionLabel(device)}</div>
                   )}

@@ -121,24 +121,31 @@ export function pointFromPercent(x: string, y: string, saved?: Point | null): Po
   return { x: axis(x, saved?.x), y: axis(y, saved?.y) };
 }
 
+export function pointLabel(point: Point) {
+  return `X ${asPercent(point.x)}% · Y ${asPercent(point.y)}%`;
+}
+
 export function positionLabel(asset: Asset) {
-  if (!asset.position) return "未标注";
-  return `X ${asPercent(asset.position.x)}% · Y ${asPercent(asset.position.y)}%`;
+  return asset.position ? pointLabel(asset.position) : "未标注";
 }
 
 export type PositionChange = Point | { locked: boolean } | { x: null; y: null };
 
 export async function savePosition(role: Role, asset: Asset, change: PositionChange, signal: AbortSignal) {
+  if (role !== "operator") throw new ApiError("当前角色只读，不能修改位置。", 403);
+  if (asset.locked && "x" in change) throw new ApiError("位置已锁定，请先解锁。", 409);
   const path = stationPath(asset.stationId, `assets/${encodeURIComponent(asset.id)}/position`);
-  const saved = await jsonRequest<Detail>(role, path, signal, {
+  const saved = await jsonRequest<Detail | null>(role, path, signal, {
     method: "PUT",
     body: { ...change, version: asset.version },
   });
   let expected = asset.position;
   if ("x" in change) expected = change.x === null ? null : change;
   if (
+    !saved ||
     saved.stationId !== asset.stationId ||
     saved.id !== asset.id ||
+    saved.areaId !== asset.areaId ||
     saved.version !== asset.version + 1 ||
     saved.locked !== ("locked" in change ? change.locked : asset.locked) ||
     saved.marked !== (expected !== null) ||
