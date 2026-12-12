@@ -256,6 +256,124 @@ test("同站同月修订后即使读数相同也须重读，复查保留原筛�
   assert.equal(result.sharedLoss, null);
 });
 
+// 月报首读由页面提供。每次请求取得独立副本，便于在某个响应尚未交付时修订另一来源。
+function reconciliationReader(
+  x: ReturnType<typeof sample>,
+  intercept?: (source: string, count: number) => Promise<void>,
+) {
+  const query = "year=2028&startMonth=2&endMonth=2&status=all";
+  const paths = {
+    grid: `reports/grid?${query}`,
+    meter: `metering?month=${x.month}`,
+    generation: `generation?month=${x.month}`,
+    defects: `defects/stats/report?month=${x.month}`,
+  };
+  const counts = { grid: 0, meter: 0, generation: 0, defects: 0 };
+  const run = () =>
+    readReconciliation(x.stationId, x.month, structuredClone(x.grid), query, async <T>(path: string) => {
+      const source = (Object.keys(paths) as (keyof typeof paths)[]).find((key) => paths[key] === path);
+      assert.ok(source, path);
+      const count = ++counts[source];
+      await intercept?.(source, count);
+      return structuredClone(x[source]) as T;
+    });
+  return { run, counts };
+}
+
+test("计量迟到时同月新增工单，停止显示旧差额，人工重新核对才取新值", async () => {
+  const x = sample();
+  x.meter.days[0].faultLossKwh = 8;
+  for (const report of [x.meter, x.grid.months[0], x.grid.total]) report.analysis.faultLossKwh = 8;
+  x.defects.items[0].lostKwh = 4;
+  const old = await reconciliationReader(x).run();
+  assert.deepEqual([old.ticketLoss, old.lossDelta], [4, 4]);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { run, counts } = reconciliationReader(x, async (source, count) => {
+    if (source === "meter" && count === 1) await held;
+  });
+  const pending = run();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(counts, { grid: 0, meter: 1, generation: 1, defects: 1 });
+  x.defects.items.push({ ...x.defects.items[0], id: "DEMO-02", version: 1, lostKwh: 7 });
+  x.defects.stats.total++;
+  x.defects.snapshot = "d".repeat(64);
+  release();
+  await assert.rejects(pending, /工单.*版本已变化.*重新核对/);
+  assert.deepEqual(counts, { grid: 1, meter: 2, generation: 1, defects: 2 });
+  const fresh = await reconciliationReader(x).run();
+  assert.deepEqual([fresh.ticketCount, fresh.ticketLoss, fresh.lossDelta], [2, 11, -3]);
+  assert.equal(fresh.sources[2], x.defects.snapshot);
+});
+
+test("工单同值换版和独立日报换版都停止本次核对，另一站仍可正常核对", async () => {
+  for (const target of ["defects", "meter"] as const) {
+    const x = sample();
+    const { run, counts } = reconciliationReader(x, async (source, count) => {
+      if (source !== target || count !== 2) return;
+      x[target].snapshot = "e".repeat(64);
+      if (target === "defects") x.defects.items[0].version++;
+      else x.meter.days[0].version = 5;
+    });
+    await assert.rejects(run(), target === "defects" ? /工单.*版本已变化/ : /日报.*版本已变化/);
+    assert.equal(counts[target], 2);
+    const other = await reconciliationReader(sample("S2")).run();
+    assert.equal(other.days[0].tickets?.[0].stationId, "S2");
+    assert.deepEqual(other.issues, []);
+    const fresh = await reconciliationReader(x).run();
+    assert.equal(fresh.lossDelta, other.lossDelta);
+    assert.notDeepEqual(fresh.sources, other.sources);
+  }
+});
+
+test("空清单也核工单版本，无单不补零，出现首单后需重新核对", async () => {
+  const x = sample();
+  const [ticket] = x.defects.items.splice(0);
+  x.defects.stats.total = 0;
+  const empty = await reconciliationReader(x).run();
+  assert.deepEqual([empty.ticketCount, empty.ticketLoss, empty.lossDelta], [0, null, null]);
+  const { run } = reconciliationReader(x, async (source, count) => {
+    if (source !== "defects" || count !== 2) return;
+    x.defects.items.push({ ...ticket, lostKwh: 0 });
+    x.defects.stats.total = 1;
+    x.defects.snapshot = "d".repeat(64);
+  });
+  await assert.rejects(run(), /工单.*重新核对/);
+  const fresh = await reconciliationReader(x).run();
+  assert.deepEqual([fresh.ticketCount, fresh.ticketLoss, fresh.lossDelta], [1, 0, 5]);
+});
+
+test("复核出现异站、异月、缺失快照或权限变化时停止显示，旧版初读仍可查并标明未核", async () => {
+  for (const [fault, message] of [
+    ["station", /工单.*本站.*重新核对/],
+    ["month", /日报.*月份不符.*重新核对/],
+    ["snapshot", /工单.*有效快照.*重新核对/],
+    ["denied", /无该站权限.*重新核对/],
+  ] as const) {
+    const x = sample();
+    const { run } = reconciliationReader(x, async (source, count) => {
+      if (count !== 2) return;
+      if (source === "meter" && fault === "month") x.meter.month = "2028-01";
+      if (source !== "defects") return;
+      if (fault === "station") x.defects.stationId = "S2";
+      if (fault === "snapshot") delete x.defects.snapshot;
+      if (fault === "denied") throw new ApiError("无该站权限", 403);
+    });
+    await assert.rejects(run(), message);
+  }
+  const legacy = sample();
+  delete legacy.grid.snapshot;
+  delete legacy.meter.snapshot;
+  delete legacy.defects.snapshot;
+  const { run, counts } = reconciliationReader(legacy);
+  const result = await run();
+  assert.match(result.issues.join(""), /电量快照.*未核.*工单清单版本未核/);
+  assert.equal(result.lossDelta, 2);
+  assert.deepEqual(counts, { grid: 0, meter: 1, generation: 1, defects: 1 });
+});
+
 test("核对面板展示各自版本、完整工单号、核对范围和换版提示，不把同日记录合并", () => {
   const render = (x: ReturnType<typeof sample>) =>
     renderToStaticMarkup(createElement(ReconciliationDetails, { data: reconcileMonth(x), unit: "kWh", changed: true }))

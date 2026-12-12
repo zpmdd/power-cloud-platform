@@ -308,24 +308,58 @@ export async function readReconciliation(
   query: string,
   read: <T>(path: string) => Promise<T>,
 ) {
+  const meterPath = `metering?month=${month}`;
+  const ticketsPath = `defects/stats/report?month=${month}`;
   const [meter, generation, defects] = await Promise.all([
-    read<Monthly | null>(`metering?month=${month}`),
+    read<Monthly | null>(meterPath),
     read<GenerationPlan>(`generation?month=${month}`).then(
       (value) => ({ value }),
       (error) => ({ error: errorMessage(error) }),
     ),
-    read<TicketReport>(`defects/stats/report?month=${month}`).then(
+    read<TicketReport>(ticketsPath).then(
       (value) => ({ value }),
       (error) => ({ error: errorMessage(error) }),
     ),
   ]);
-  // 同月读数可改回原值，单看合计无法识别。用相同条件在读取前后核对整月版本。
-  if (isSnapshot(grid.snapshot)) {
-    const latest = await read<GridReport | null>(`reports/grid?${query}`);
+  const tickets = "value" in defects ? defects.value : undefined;
+  async function reread<T extends { stationId: string; snapshot?: string }>(path: string, source: string) {
+    let latest: T | null;
+    try {
+      latest = await read<T | null>(path);
+    } catch (error) {
+      throw new ApiError(
+        `${source}版本复查失败。${errorMessage(error)} 请重新核对。`,
+        error instanceof ApiError ? error.status : 0,
+      );
+    }
     requireSource(
-      latest?.stationId === stationId && latest.months?.[0]?.month === month && latest.snapshot === grid.snapshot,
-      "核对期间月报或日报版本已变化，请重新核对。",
+      latest?.stationId === stationId && isSnapshot(latest.snapshot),
+      `${source}复查未返回本站的有效快照，请重新核对。`,
     );
+    return latest;
+  }
+
+  // 三份快照范围各异。等初读都返回后按原条件各复查一次，工单放在电量复查之后。
+  if (isSnapshot(grid.snapshot)) {
+    const latest = await reread<GridReport>(`reports/grid?${query}`, "月报");
+    requireSource(latest.snapshot === grid.snapshot, "核对期间月报或日报版本已变化，请重新核对。");
+    requireSource(
+      latest.year === grid.year &&
+        Array.isArray(latest.months) &&
+        latest.months.length === 1 &&
+        latest.months[0]?.month === month,
+      "月报复查月份不符，请重新核对。",
+    );
+  }
+  if (meter && isSnapshot(meter.snapshot)) {
+    const latest = await reread<Monthly>(meterPath, "计量日报");
+    requireSource(latest.month === month, "计量日报复查月份不符，请重新核对。");
+    requireSource(latest.snapshot === meter.snapshot, "核对期间计量日报版本已变化，请重新核对。");
+  }
+  if (tickets && isSnapshot(tickets.snapshot)) {
+    const latest = await reread<TicketReport>(ticketsPath, "工单");
+    requireSource(latest.snapshot === tickets.snapshot, "核对期间工单版本已变化，请重新核对。");
+    ticketsByDate(latest, stationId, month);
   }
   const result = reconcileMonth({
     stationId,
@@ -333,7 +367,7 @@ export async function readReconciliation(
     grid,
     meter,
     generation: "value" in generation ? generation.value : undefined,
-    defects: "value" in defects ? defects.value : undefined,
+    defects: tickets,
   });
   if ("error" in generation || !generation.value)
     result.issues.push(`发电计划未核。${"error" in generation ? generation.error : "计划数据未返回。"}`);

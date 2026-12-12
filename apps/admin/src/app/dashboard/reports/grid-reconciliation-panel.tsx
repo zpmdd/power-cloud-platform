@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { RefreshCw } from "lucide-react";
 
@@ -193,6 +193,8 @@ export function GridReconciliation({
 }) {
   const { station, role, month } = useStation();
   const [result, setResult] = useState<Result | undefined>(undefined);
+  // 复查失败时撤下明细，保留同一查询上次成功的版本，供手动重读后比较。
+  const lastSources = useRef<Reconciliation["sources"] | undefined>(undefined);
   useEffect(() => {
     if (!report?.months.length) return;
     const controller = new AbortController();
@@ -202,11 +204,9 @@ export function GridReconciliation({
     ).then(
       (data) => {
         if (signal.aborted) return;
-        setResult((previous) => ({
-          report,
-          data,
-          changed: previous?.data?.sources.some((value, index) => value !== data.sources[index]),
-        }));
+        const changed = lastSources.current?.some((value, index) => value !== data.sources[index]);
+        lastSources.current = data.sources;
+        setResult({ report, data, changed });
       },
       (error) => {
         if (!signal.aborted) setResult({ report, error: errorMessage(error) });
