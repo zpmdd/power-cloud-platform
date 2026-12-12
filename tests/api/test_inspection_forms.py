@@ -36,6 +36,8 @@ class InspectionFormTest(unittest.TestCase):
         self.assertEqual(submitted["answers"], answers)
 
         plan = self.get(self.plan)
+        self.assertEqual(original["workPlan"], plan["workPlan"])
+        self.assertEqual(original["cycle"], plan["cycle"])
         standard = plan["standards"][0]
         body = {k: standard[k] for k in ["version", "name", "items", "deviceType", "sortOrder", "inspectionType"]}
         body["items"][0]["name"] = "变更后的样例项目"
@@ -44,10 +46,12 @@ class InspectionFormTest(unittest.TestCase):
         self.assertEqual(new["version"], 2)
         edit = {k: plan[k] for k in ["version", "enabled", "bindings", "cycle", "workPlan"]}
         edit["bindings"][0]["version"] = 2
+        edit.update(workPlan="虚构季度资料复核", cycle="每季")
         edit["reason"] = "采用新版"
         self.request("PUT", self.plan, edit)
         self.assign(status=409)
         newer = self.assign(version=2)
+        self.assertEqual((newer["workPlan"], newer["cycle"]), (edit["workPlan"], edit["cycle"]))
         self.assertEqual(newer["inspectionItems"][0]["name"], body["items"][0]["name"])
         self.assertEqual(newer["inspectionItems"][0]["standardVersion"], 2)
         self.assertNotEqual(newer["inspectionItems"], items)
@@ -61,6 +65,7 @@ class InspectionFormTest(unittest.TestCase):
         archived = self.action(amended, "archive")
         self.assertEqual((archived["version"], archived["status"]), (5, "archived"))
         self.assertEqual(archived["inspectionItems"], items)
+        self.assertEqual((archived["workPlan"], archived["cycle"]), (plan["workPlan"], plan["cycle"]))
         self.assertEqual(archived["history"][1]["answers"], answers)
         self.assertEqual(archived["history"][3]["answers"], revised)
         self.action(archived, "submit", status=409, answers=answers)
@@ -76,6 +81,8 @@ class InspectionFormTest(unittest.TestCase):
         legacy = self.request("POST", self.tasks, {"planId": "S1-P1"})
         current = self.request("POST", self.tasks, {"planId": "S1-P1", "planVersion": 1})
         self.assertNotIn("inspectionItems", legacy)
+        self.assertNotIn("workPlan", legacy)
+        self.assertNotIn("cycle", legacy)
         self.assertTrue(current["inspectionItems"])
         self.assertEqual(current["plannedDate"], current["history"][0]["at"][:10])
 

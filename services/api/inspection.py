@@ -33,4 +33,5 @@ def assignment(db, sid, role, body):
                               standardId=standard["id"], standardVersion=standard["version"],
                               standardName=standard["name"]))
     check(items, 409, "巡检方案没有可用项目，请先配置标准")
-    return dict(planVersion=version, plannedDate=day, inspectionItems=items, answers=[])
+    return dict(planVersion=version, plannedDate=day, workPlan=plan["workPlan"],
+                cycle=plan["cycle"], inspectionItems=items, answers=[])

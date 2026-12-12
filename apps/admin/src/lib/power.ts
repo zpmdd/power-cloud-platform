@@ -49,6 +49,8 @@ export type PhotoRef = { id: string; name: string; mime: "image/png" | "image/jp
 export type Task = {
   plannedDate?: string;
   planVersion?: number;
+  workPlan?: string;
+  cycle?: string;
   inspectionItems?: InspectionItem[];
   answers?: Answer[];
   photos?: PhotoRef[];
