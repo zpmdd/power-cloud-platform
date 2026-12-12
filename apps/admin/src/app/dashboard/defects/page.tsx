@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { ListTree, Plus, RotateCcw, Search } from "lucide-react";
+import { ClipboardCheck, ListTree, Plus, RotateCcw, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,7 @@ import {
   type Stats,
   shutdownStates,
   statuses,
+  timeText,
 } from "./defects";
 import { Choice, optionsFor, StatusLabel } from "./fields";
 import { ReportDialog } from "./report-dialog";
@@ -42,12 +43,13 @@ const defaults = {
   status: "",
   shutdown: "",
   elapsed: "",
+  recovery: "",
   keyword: "",
 };
 
 const roleHints = {
-  operator: "维护类别、报缺及提交处理结果",
-  reviewer: "审核消缺结果，可退回补充或归档",
+  operator: "维护类别、报缺、记录进展及提交处理结果",
+  reviewer: "查阅历次提交，可退回补充或归档",
   manager: "授权站点只读",
 };
 
@@ -98,6 +100,9 @@ export default function DefectsPage() {
     .filter((category) => !type || category.deviceType === type)
     .map((category) => ({ id: category.id, name: categoryLabel(category, !type) }));
   const selected = records.data?.find((record) => record.id === selectedId) ?? records.data?.[0];
+  const hasRecovery = Boolean(stats.data?.byRecovery ?? (selected && "recoveredAt" in selected));
+  const pendingReview = filters.status === "submitted";
+  const emptyText = query ? "没有符合条件的缺陷记录。" : "本站暂无缺陷记录。";
 
   function drill(field: DrillField, value: string) {
     setFilters((current) => ({ ...current, [field]: current[field] === value ? "" : value }));
@@ -130,6 +135,16 @@ export default function DefectsPage() {
           <ListTree />
           {role === "operator" && catalog.data ? "缺陷类别管理" : "缺陷类别"}
         </Button>
+        {role === "reviewer" && (
+          <Button
+            variant={pendingReview ? "default" : "outline"}
+            aria-pressed={pendingReview}
+            onClick={() => drill("status", "submitted")}
+          >
+            <ClipboardCheck />
+            只看待审核
+          </Button>
+        )}
         {role === "operator" && (
           <Button disabled={!allDevices.length} onClick={() => setDialog("report")}>
             <Plus />
@@ -209,6 +224,17 @@ export default function DefectsPage() {
               </div>
             </>
           )}
+          {(hasRecovery || filters.recovery || (!stats.data && !stats.error)) && (
+            <div className="w-48">
+              <Choice
+                label="发现至恢复历时"
+                value={filters.recovery}
+                disabled={!hasRecovery && !filters.recovery}
+                options={optionsFor(elapsedRanges).map(({ id, name }) => ({ id, name: `恢复历时 · ${name}` }))}
+                onChange={(recovery) => setFilters({ ...filters, recovery })}
+              />
+            </div>
+          )}
           <label className="flex h-8 items-center gap-1.5 px-1 text-[0.8125rem]">
             <input
               type="checkbox"
@@ -245,7 +271,7 @@ export default function DefectsPage() {
       {records.data && !selected && (
         <div className="panel">
           <Empty>
-            {query ? "没有符合条件的缺陷记录。" : "本站暂无缺陷记录。"}
+            {pendingReview ? "当前筛选范围内没有待审核的缺陷。" : emptyText}
             {query && (
               <Button variant="outline" size="sm" onClick={reset}>
                 清除筛选
@@ -279,13 +305,16 @@ export default function DefectsPage() {
                     {item.description}
                   </span>
                   <span className="text-muted-foreground block text-xs">
-                    {item.shutdown ? "已停机" : "未停机"} · 流程耗时 {elapsedText(item.elapsedSeconds)}
+                    报缺时{item.shutdown ? "已停机" : "未停机"} ·{" "}
+                    {item.status === "submitted" && "recoveredAt" in item
+                      ? `本次恢复时刻 ${timeText(item.recoveredAt)}`
+                      : `流程耗时 ${elapsedText(item.elapsedSeconds)}`}
                   </span>
                   <span className="text-muted-foreground flex flex-wrap justify-between gap-x-2 text-xs tabular-nums">
                     <span>
                       {levels[item.level]} · #{item.id.slice(0, 8)}
                     </span>
-                    <time dateTime={item.reportedAt}>{timestamp(item.reportedAt).slice(0, 16)}</time>
+                    <time dateTime={item.reportedAt}>报缺 {timestamp(item.reportedAt).slice(0, 16)}</time>
                   </span>
                 </button>
               ))}
@@ -323,6 +352,7 @@ export default function DefectsPage() {
         <ReportDialog
           devices={allDevices}
           initialDevice={filters.deviceId}
+          allowDiscovery={hasRecovery}
           refreshCatalog={catalog.reload}
           close={() => setDialog(undefined)}
           saved={(item) => {

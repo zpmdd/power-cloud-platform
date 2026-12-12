@@ -1,5 +1,5 @@
 import { jsonRequest, stationPath } from "@/lib/api";
-import type { Role } from "@/lib/power";
+import { type Role, timestamp } from "@/lib/power";
 
 export const levels = { general: "一般", major: "重大", critical: "紧急" };
 export const statuses = { reported: "待消缺", submitted: "待审核", returned: "已退回", archived: "已归档" };
@@ -11,9 +11,9 @@ export const elapsedRanges = {
   unknown: "耗时未知",
   known: "耗时已知",
 };
-export type DrillField = "status" | "categoryId" | "deviceType" | "deviceId" | "shutdown" | "elapsed";
+export type DrillField = "status" | "categoryId" | "deviceType" | "deviceId" | "shutdown" | "elapsed" | "recovery";
 export type Status = keyof typeof statuses;
-export type Action = "submit" | "return" | "archive";
+export type Action = "start" | "progress" | "submit" | "return" | "archive";
 export type Category = { id: string; deviceType: string; name: string; limitHours: number };
 export type ManagedCategory = Category & { enabled: boolean; version: number };
 export type CategoryRevision = ManagedCategory & {
@@ -36,6 +36,10 @@ export type Defect = {
   shutdown: boolean;
   lostKwh: number | null;
   reportedAt: string;
+  discoveredAt?: string | null;
+  startedAt?: string | null;
+  recoveredAt?: string | null;
+  recoverySeconds?: number | null;
   archivedAt?: string | null;
   elapsedSeconds?: number | null;
   status: Status;
@@ -43,8 +47,14 @@ export type Defect = {
   result: string;
 };
 export type Detail = Defect & {
-  history: { version: number; action: "report" | Action; status: Status; role: Role; at: string; note: string }[];
+  history: (Pick<Defect, "version" | "status" | "discoveredAt" | "recoveredAt" | "recoverySeconds"> & {
+    action: "report" | Action;
+    role: Role;
+    at: string;
+    note: string;
+  })[];
 };
+type DurationCounts = Record<Exclude<keyof typeof elapsedRanges, "known">, number>;
 export type Stats = {
   stationId: string;
   total: number;
@@ -54,9 +64,15 @@ export type Stats = {
   byDeviceType: Record<string, number>;
   byDevice?: Record<string, number>;
   byShutdown?: Record<keyof typeof shutdownStates, number>;
-  byElapsed?: Record<Exclude<keyof typeof elapsedRanges, "known">, number>;
+  byElapsed?: DurationCounts;
   averageElapsedSeconds?: number | null;
+  byRecovery?: DurationCounts;
+  averageRecoverySeconds?: number | null;
 };
+
+export function timeText(at?: string | null) {
+  return at && Number.isFinite(Date.parse(at)) ? timestamp(at) : "未记录";
+}
 
 export function elapsedText(seconds?: number | null) {
   if (seconds == null || !Number.isSafeInteger(seconds) || seconds < 0) return "未知";
@@ -113,15 +129,28 @@ export const detailPath = (stationId: string, id: string) =>
 
 type Report = Pick<Defect, "deviceId" | "categoryId" | "description" | "location" | "level" | "shutdown"> & {
   lostKwh?: number;
+  discoveredAt?: string;
 };
 
 export function reportDefect(role: Role, stationId: string, signal: AbortSignal, report: Report) {
   return jsonRequest<Detail>(role, stationPath(stationId, "defects"), signal, { method: "POST", body: report });
 }
 
-export function changeDefect(role: Role, item: Detail, signal: AbortSignal, action: Action, note: string) {
+export function changeDefect(
+  role: Role,
+  item: Detail,
+  signal: AbortSignal,
+  action: Action,
+  note: string,
+  recoveredAt?: string,
+) {
   return jsonRequest<Detail>(role, `${detailPath(item.stationId, item.id)}/actions`, signal, {
     method: "POST",
-    body: { action, note: note.trim(), version: item.version },
+    body: {
+      action,
+      note: note.trim(),
+      version: item.version,
+      ...(action === "submit" && recoveredAt ? { recoveredAt } : {}),
+    },
   });
 }

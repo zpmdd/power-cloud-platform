@@ -24,12 +24,14 @@ import { Choice, optionsFor } from "./fields";
 export function ReportDialog({
   devices,
   initialDevice,
+  allowDiscovery,
   refreshCatalog,
   close,
   saved,
 }: {
   devices: Device[];
   initialDevice: string;
+  allowDiscovery: boolean;
   refreshCatalog: () => void;
   close: () => void;
   saved: (item: Detail) => void;
@@ -39,6 +41,7 @@ export function ReportDialog({
   const [categoryId, setCategory] = useState("");
   const [level, setLevel] = useState<keyof typeof levels>("general");
   const [description, setDescription] = useState("");
+  const [discoveredAt, setDiscoveredAt] = useState("");
   const [location, setLocation] = useState("");
   const [shutdown, setShutdown] = useState(false);
   const [loss, setLoss] = useState("");
@@ -80,6 +83,7 @@ export function ReportDialog({
                     shutdown,
                     description: description.trim(),
                     location: location.trim(),
+                    ...(allowDiscovery && discoveredAt ? { discoveredAt } : {}),
                     ...(loss === "" ? {} : { lostKwh: Number(loss) }),
                   });
                 } catch (error) {
@@ -146,6 +150,20 @@ export function ReportDialog({
               )}
             </div>
           </div>
+          {allowDiscovery && (
+            <div className="space-y-2">
+              <Label htmlFor="report-discovered">发现时间（选填，东八区）</Label>
+              <Input
+                id="report-discovered"
+                type="datetime-local"
+                step={1}
+                value={discoveredAt}
+                disabled={busy}
+                onChange={(event) => setDiscoveredAt(event.target.value)}
+              />
+              <p className="text-muted-foreground text-xs">可补录此前发现的缺陷。时间不明请留空，报缺时刻单独记录。</p>
+            </div>
+          )}
           <div className="space-y-2">
             <Label htmlFor="report-description">缺陷描述</Label>
             <Textarea

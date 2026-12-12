@@ -37,7 +37,7 @@ function Breakdown({
   names?: Map<string, string>;
 }) {
   const rows = Object.entries(counts);
-  if (field !== "elapsed" && field !== "shutdown") rows.sort((a, b) => b[1] - a[1]);
+  if (field !== "elapsed" && field !== "recovery" && field !== "shutdown") rows.sort((a, b) => b[1] - a[1]);
   return (
     <div className="min-w-0 space-y-1.5">
       <h3 className="text-sm font-medium">{title}</h3>
@@ -73,6 +73,52 @@ function Breakdown({
   );
 }
 
+function DurationBreakdown({
+  field,
+  counts,
+  average,
+  ...common
+}: DrillProps & {
+  field: "elapsed" | "recovery";
+  total: number;
+  counts: NonNullable<Stats["byElapsed"]>;
+  average?: number | null;
+}) {
+  const recovery = field === "recovery";
+  const known = counts.lt1h + counts["1to24h"] + counts.gte24h;
+  return (
+    <>
+      <Breakdown
+        {...common}
+        field={field}
+        title={recovery ? "按发现至恢复历时" : "按流程耗时"}
+        counts={counts}
+        names={new Map(Object.entries(elapsedRanges))}
+      />
+      <div className="space-y-2">
+        <h3 className="text-sm font-medium">{recovery ? "发现至记录恢复" : "报缺至归档"}</h3>
+        <button
+          type="button"
+          disabled={!known && common.filters[field] !== "known"}
+          onClick={() => common.drill(field, "known")}
+          aria-pressed={common.filters[field] === "known"}
+          className="hover:bg-muted/60 flex w-full flex-wrap items-center justify-between gap-2 rounded-md p-2 text-left text-sm aria-pressed:bg-blue-500/10"
+        >
+          <span className="text-(--series-primary)">
+            {recovery ? "历时" : "耗时"}已知 {number(known)} 条
+          </span>
+          <span className="font-medium tabular-nums">平均 {elapsedText(average)}</span>
+        </button>
+        <p className="text-muted-foreground text-xs leading-relaxed">
+          {recovery
+            ? "仅统计待审核和已归档工单的本次提交。缺少发现或恢复时刻的记录列为未知，不计入平均值。"
+            : "流程耗时从报缺算到归档。未归档或缺少有效时间的记录列为未知，不计入平均值。"}
+        </p>
+      </div>
+    </>
+  );
+}
+
 export function Statistics({
   stats,
   categories,
@@ -87,7 +133,6 @@ export function Statistics({
   const common = { total: stats.total, filters, drill };
   const names = new Map(categories.map((category) => [category.id, categoryLabel(category)]));
   const equipment = new Map(devices.map((device) => [device.id, device.name]));
-  const known = stats.byElapsed && stats.byElapsed.lt1h + stats.byElapsed["1to24h"] + stats.byElapsed.gte24h;
   return (
     <section className="panel" aria-label="缺陷统计">
       <div className="grid grid-cols-2 @3xl:grid-cols-4">
@@ -119,6 +164,7 @@ export function Statistics({
           <span className="text-muted-foreground text-xs tabular-nums">
             当前筛选共 {number(stats.total)} 条 · 未归档 {number(stats.open)} 条
             {stats.byElapsed && <> · 平均流程耗时 {elapsedText(stats.averageElapsedSeconds)}</>}
+            {stats.byRecovery && <> · 发现至记录恢复平均 {elapsedText(stats.averageRecoverySeconds)}</>}
           </span>
           <span className="ml-auto inline-flex items-center gap-1 text-xs text-(--series-primary)">
             查看分组明细
@@ -130,7 +176,7 @@ export function Statistics({
         ) : (
           <div className="grid gap-x-6 gap-y-3 p-4 pt-1 @xl:px-5 @2xl:grid-cols-2">
             <p className="text-muted-foreground text-xs @2xl:col-span-2">
-              按东八区报缺月份和当前状态统计，退回重报不重复计数。点击分组可叠加筛选，再次点击可取消。
+              按东八区报缺月份和当前状态统计，退回重报不重复计数。不能据此推断设备停机时长。点击分组可叠加筛选，再次点击可取消。
             </p>
             <Breakdown {...common} field="deviceType" title="按设备类型" counts={stats.byDeviceType} />
             <Breakdown {...common} field="categoryId" title="按缺陷类别" counts={stats.byCategory} names={names} />
@@ -141,37 +187,26 @@ export function Statistics({
               <Breakdown
                 {...common}
                 field="shutdown"
-                title="按停机情况"
+                title="按报缺时停机情况"
                 counts={stats.byShutdown}
                 names={new Map(Object.entries(shutdownStates))}
               />
             )}
-            {stats.byElapsed && known !== undefined && (
-              <>
-                <Breakdown
-                  {...common}
-                  field="elapsed"
-                  title="按流程耗时"
-                  counts={stats.byElapsed}
-                  names={new Map(Object.entries(elapsedRanges))}
-                />
-                <div className="space-y-2">
-                  <h3 className="text-sm font-medium">报缺至归档</h3>
-                  <button
-                    type="button"
-                    disabled={!known}
-                    onClick={() => drill("elapsed", "known")}
-                    aria-pressed={filters.elapsed === "known"}
-                    className="hover:bg-muted/60 flex w-full flex-wrap items-center justify-between gap-2 rounded-md p-2 text-left text-sm aria-pressed:bg-blue-500/10"
-                  >
-                    <span className="text-(--series-primary)">耗时已知 {number(known)} 条</span>
-                    <span className="font-medium tabular-nums">平均 {elapsedText(stats.averageElapsedSeconds)}</span>
-                  </button>
-                  <p className="text-muted-foreground text-xs leading-relaxed">
-                    流程耗时从报缺算到归档，与设备停机时长无关。未归档或缺少有效时间的记录列为未知，不计入平均值。
-                  </p>
-                </div>
-              </>
+            {stats.byElapsed && (
+              <DurationBreakdown
+                {...common}
+                field="elapsed"
+                counts={stats.byElapsed}
+                average={stats.averageElapsedSeconds}
+              />
+            )}
+            {stats.byRecovery && (
+              <DurationBreakdown
+                {...common}
+                field="recovery"
+                counts={stats.byRecovery}
+                average={stats.averageRecoverySeconds}
+              />
             )}
           </div>
         )}
