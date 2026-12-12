@@ -1,19 +1,22 @@
 import { useState } from "react";
 
-import { ChevronRight, ClipboardCheck, History, Layers, PencilLine, Plus, Send } from "lucide-react";
+import { ChevronRight, ClipboardCheck, FileUp, History, Layers, PencilLine, Plus, Send } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
 import { roles, timestamp } from "@/lib/power";
 
+import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { DispatchDialog } from "./dispatch-dialog";
 import { Filter, SearchField } from "./filters";
+import { ImportDialog } from "./import-dialog";
 import { PlanEditor } from "./plan-editor";
 import type { ApprovalRequest } from "./preapproval";
 import { instruction, type Plan, type PlanRevision, type ProductionTask, planPath, versionedPlans } from "./production";
+import { planExportPath } from "./production-csv";
 import { RequestDialog } from "./request-dialog";
 
 type Props = {
@@ -21,6 +24,7 @@ type Props = {
   initialId: string;
   refresh: () => void;
   issued: (tasks: ProductionTask[]) => void;
+  imported: (tasks: ProductionTask[]) => void;
   planSaved: (plan: Plan) => void;
   requestSaved?: (request: ApprovalRequest) => void;
 };
@@ -29,14 +33,18 @@ function monthsOf(plan: Plan) {
   return plan.months.length === 12 ? "每月" : `${plan.months.join("、")} 月`;
 }
 
-export function PlanPanel({ plans, initialId, issued, planSaved, requestSaved, refresh }: Props) {
-  const { role } = useStation();
+export function PlanPanel({ plans, initialId, issued, imported, planSaved, requestSaved, refresh }: Props) {
+  const { role, station } = useStation();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [selected, setSelected] = useState(initialId);
-  const [dialog, setDialog] = useState<"new" | "edit" | "history" | "assign" | "batch" | "request" | null>(null);
+  const [dialog, setDialog] = useState<"new" | "edit" | "history" | "assign" | "batch" | "request" | "import" | null>(
+    null,
+  );
   const close = () => setDialog(null);
-  const editable = role === "operator" && versionedPlans(plans);
+  const versioned = versionedPlans(plans);
+  const editable = role === "operator" && versioned;
+  const hasImportPlan = plans.some((item) => item.stationId === station.id && item.items.length > 0);
   const matches = plans.filter(
     (plan) =>
       (!category || plan.category === category) &&
@@ -65,6 +73,26 @@ export function PlanPanel({ plans, initialId, issued, planSaved, requestSaved, r
               options={Object.fromEntries(plans.map((row) => [row.category, row.category]))}
             />
           </div>
+          {versioned && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-muted-foreground text-xs">当前筛选 {matches.length} 个方案</span>
+              <FileButton
+                path={planExportPath(station.id, query, category)}
+                filename={`生产方案清单-${station.id}（虚构）.csv`}
+              />
+            </div>
+          )}
+          {editable && (
+            <div className="space-y-1.5 border-t pt-3">
+              <Button variant="outline" disabled={!hasImportPlan} onClick={() => setDialog("import")}>
+                <FileUp />
+                导入生产任务 CSV
+              </Button>
+              <p className="text-muted-foreground text-xs">
+                {hasImportPlan ? "直接下达，不走可选执行前预审。" : "请先在本站维护含执行项的生产方案。"}
+              </p>
+            </div>
+          )}
         </div>
         <div className="max-h-56 divide-y overflow-y-auto border-t @3xl:max-h-[calc(100dvh-24rem)] @3xl:min-h-48">
           {matches.map((row) => (
@@ -111,6 +139,7 @@ export function PlanPanel({ plans, initialId, issued, planSaved, requestSaved, r
                 {plan.name}
                 {plan.version && ` · V${plan.version}`} · {plan.cycle} · {monthsOf(plan)}执行
               </p>
+              {versioned && <p className="text-muted-foreground text-xs">方案编号　{plan.id}</p>}
             </div>
             {plan.version !== undefined && (
               <Button size="sm" variant="ghost" onClick={() => setDialog("history")}>
@@ -181,6 +210,7 @@ export function PlanPanel({ plans, initialId, issued, planSaved, requestSaved, r
           )}
         </section>
       )}
+      {editable && dialog === "import" && <ImportDialog close={close} refresh={refresh} imported={imported} />}
       {editable && (dialog === "new" || dialog === "edit") && (
         <PlanEditor
           plan={dialog === "edit" ? plan : undefined}

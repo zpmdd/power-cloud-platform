@@ -108,7 +108,7 @@ export function DispatchDialog({ plan, plans, batch, close, refresh, issued }: P
         <DialogHeader>
           <DialogTitle>{batch ? "批量下达生产任务" : "下达生产任务"}</DialogTitle>
           <DialogDescription>
-            {station.name} · {preview ? "下达预览，确认后才创建工单" : "手动下达，不自动排期"}
+            {station.name} · 直接下达，不走可选执行前预审。{preview ? "确认后才创建工单。" : "不自动排期。"}
           </DialogDescription>
         </DialogHeader>
         <form

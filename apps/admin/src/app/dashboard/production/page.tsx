@@ -13,6 +13,7 @@ import { stationPath } from "@/lib/api";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { ImportReceipt } from "./import-receipt";
 import { PlanPanel } from "./plan-panel";
 import { type ApprovalRequest, requestPath } from "./preapproval";
 import { type Production, type ProductionTask, taskLabel, taskTab, versionedPlans } from "./production";
@@ -31,6 +32,7 @@ export default function Page() {
   const resource = useResource<Production>(role, stationPath(station.id, "production"));
   const [tab, setTab] = useState("");
   const [locatedId, setLocatedId] = useState("");
+  const [importIds, setImportIds] = useState<string[]>([]);
   const [planId, setPlanId] = useState("");
   const data = resource.data;
   const versioned = data && versionedPlans(data.plans);
@@ -137,6 +139,10 @@ export default function Page() {
               plans={data.plans}
               initialId={planId}
               issued={issued}
+              imported={(batch) => {
+                setImportIds(batch.map((task) => task.id));
+                issued(batch);
+              }}
               requestSaved={requests ? requestSaved : undefined}
               refresh={refresh}
               planSaved={(plan) => {
@@ -166,6 +172,15 @@ export default function Page() {
               </div>
             )}
           </TabsContent>
+          {role === "operator" && importIds.length > 0 && view !== "plans" && view !== "requests" && (
+            <ImportReceipt
+              ids={importIds}
+              tasks={tasks}
+              locate={(task) => show(taskTab(task), task.id)}
+              dismiss={() => setImportIds([])}
+              refresh={refresh}
+            />
+          )}
           {(["execute", "review", "history"] as const).map((mode) => (
             <TabsContent key={mode} value={mode} className="min-w-0">
               <TaskList
