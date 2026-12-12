@@ -20,6 +20,28 @@ import { Empty, Pending } from "../_components/state";
 import { RegisterDetails, type RegisterRow } from "./register-details";
 import { RegisterActions } from "./register-import";
 
+type ListedDevice = Device & { stationId?: string; model?: string };
+type CatalogEntry = { id: string; stationId: string; model?: string; manufacturer?: string } | null;
+
+function withCatalog(stationId: string, devices: ListedDevice[], catalog?: CatalogEntry[]) {
+  const entries = new Map<string, CatalogEntry>();
+  if (Array.isArray(catalog)) {
+    for (const entry of catalog) {
+      if (entry?.stationId !== stationId) continue;
+      // 重复编号无法唯一关联，保留基础设备，跳过该条补充资料。
+      entries.set(entry.id, entries.has(entry.id) ? null : entry);
+    }
+  }
+  return devices.map((device) => {
+    const entry = entries.get(device.id);
+    const model = typeof device.model === "string" ? device.model.trim() : "";
+    const assetModel = typeof entry?.model === "string" ? entry.model.trim() : "";
+    const consistent = !model || !assetModel || model === assetModel;
+    const manufacturer = consistent && typeof entry?.manufacturer === "string" ? entry.manufacturer.trim() : "";
+    return { ...device, model: model || assetModel, manufacturer };
+  });
+}
+
 function DeviceStatus({ status }: Pick<Device, "status">) {
   const warning = status === "warning";
   return (
@@ -35,8 +57,15 @@ function DeviceStatus({ status }: Pick<Device, "status">) {
   );
 }
 
-function DevicePanel({ id, children }: { id: string; children: ReactNode }) {
+function DevicePanel({
+  selected,
+  children,
+}: {
+  selected: { id: string; model: string; manufacturer: string };
+  children: ReactNode;
+}) {
   const { role, station, month } = useStation();
+  const { id, model, manufacturer } = selected;
   const details = useResource<DeviceDetail>(role, stationPath(station.id, `devices/${encodeURIComponent(id)}`));
   const device = details.data;
   if (!device)
@@ -48,12 +77,18 @@ function DevicePanel({ id, children }: { id: string; children: ReactNode }) {
   if (device.stationId !== station.id || device.id !== id) {
     return <Pending error="设备与当前站点不匹配" reload={details.reload} />;
   }
+  const canLocate =
+    role === "manager" &&
+    !localIdentity &&
+    id.startsWith(`${station.id}-`) &&
+    id.length > station.id.length + 1 &&
+    !/\s/.test(id);
   return (
     <section className="panel" aria-label="设备详情">
       <div className="space-y-4 border-b p-4 @xl:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="panel-title">设备详情</h2>
-          {role === "manager" && !localIdentity && device.id.startsWith(`${station.id}-`) && (
+          {canLocate && (
             <Button asChild size="sm" variant="outline">
               <a
                 href={`http://127.0.0.1:5173/?${new URLSearchParams({ station: station.id, month, device: device.id })}`}
@@ -82,7 +117,8 @@ function DevicePanel({ id, children }: { id: string; children: ReactNode }) {
             ["设备编号", device.id],
             ["所属站点", station.name],
             ["设备类型", device.type],
-            ["型号", device.model],
+            ["型号", device.model || model || "未记录"],
+            ["厂家", manufacturer || "暂无资料"],
           ].map(([term, value]) => (
             <div key={term} className="flex justify-between gap-3">
               <dt className="text-muted-foreground shrink-0">{term}</dt>
@@ -119,13 +155,23 @@ function DevicePanel({ id, children }: { id: string; children: ReactNode }) {
 
 export function DeviceRegister() {
   const { station, role } = useStation();
-  const list = useResource<(Device & { stationId?: string })[]>(role, stationPath(station.id, "devices"));
+  const list = useResource<ListedDevice[]>(role, stationPath(station.id, "devices"));
+  const catalog = useResource<CatalogEntry[]>(role, stationPath(station.id, "assets"));
   const register = useResource<RegisterRow[]>(role, stationPath(station.id, "assets/register"));
   const [id, setId] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [type, setType] = useState("all");
-  const devices = list.data ?? [];
+  const source = list.data ?? [];
+  if (
+    source.some((device) => !device.id || (device.stationId && device.stationId !== station.id)) ||
+    new Set(source.map((device) => device.id)).size !== source.length
+  ) {
+    return <Pending error="设备编号缺失、重复或与当前站点不匹配" reload={list.reload} />;
+  }
+  const devices = withCatalog(station.id, source, catalog.data);
+  const missingManufacturers = devices.filter((device) => !device.manufacturer).length;
+  const loadingCatalog = catalog.data === undefined && !catalog.error;
   const records = new Map(register.data?.map((row) => [row.id, row]));
   const matched =
     register.data?.every((row) => row.stationId === station.id) &&
@@ -139,16 +185,25 @@ export function DeviceRegister() {
     return (
       (status === "all" || device.status === status) &&
       (type === "all" || device.type === type) &&
-      [device.id, device.name, device.type, record?.assetCode, record?.organization].some((value) =>
-        value?.toLowerCase().includes(keyword),
-      )
+      [
+        device.id,
+        device.name,
+        device.type,
+        device.model,
+        device.manufacturer,
+        record?.assetCode,
+        record?.organization,
+      ].some((value) => value?.toLowerCase().includes(keyword))
     );
   });
   const current = filtered.find((device) => device.id === id) ?? filtered[0];
   const record = current && matched ? records.get(current.id) : undefined;
 
-  if (devices.some((device) => device.stationId && device.stationId !== station.id)) {
-    return <Pending error="设备清单与当前站点不匹配" reload={list.reload} />;
+  function clearFilters() {
+    setStatus("all");
+    setType("all");
+    setQuery("");
+    setId("");
   }
 
   return (
@@ -158,6 +213,7 @@ export function DeviceRegister() {
         detail={station.name + (list.data ? ` · ${devices.length} 台设备 · ${warnings} 台告警` : "")}
         reload={() => {
           list.reload();
+          catalog.reload();
           register.reload();
         }}
       >
@@ -177,6 +233,14 @@ export function DeviceRegister() {
         {role !== "operator" && <p>{roles[role].name}只读，可下载样表和查看历史记录，不能修订、预检或导入台账。</p>}
       </div>
       {!list.data && <Pending {...list} />}
+      {devices.length > 0 && catalog.error && (
+        <Pending error={`厂家资料暂不可用（${catalog.error}），仍可查询基础设备。`} reload={catalog.reload} />
+      )}
+      {!loadingCatalog && !catalog.error && missingManufacturers > 0 && (
+        <p role="status" className="text-muted-foreground text-sm">
+          有 {missingManufacturers} 台设备缺少可核对的厂家资料，仍可按其他字段查询。
+        </p>
+      )}
       {list.data && (register.error ?? (register.data && !matched)) && (
         <Pending
           error={
@@ -191,12 +255,12 @@ export function DeviceRegister() {
         <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,1fr)_minmax(17rem,30%)]">
           <section className="panel overflow-hidden">
             <div className="flex flex-wrap items-center gap-2 p-4">
-              <div className="relative min-w-32 flex-1">
+              <div className="relative min-w-32 flex-1 basis-72">
                 <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
                 <Input
                   aria-label="搜索设备"
                   type="search"
-                  placeholder="设备、资产编号或运维单位"
+                  placeholder="设备、型号、厂家、资产编号或运维单位"
                   className="pl-8"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
@@ -226,6 +290,17 @@ export function DeviceRegister() {
                 </SelectContent>
               </Select>
             </div>
+            <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 px-4 pb-3 text-xs">
+              <span aria-live="polite">
+                当前显示 {filtered.length} / {devices.length} 台
+                {loadingCatalog && devices.length > 0 && " · 正在加载厂家资料…"}
+              </span>
+              {(query || status !== "all" || type !== "all") && (
+                <Button variant="ghost" size="sm" onClick={clearFilters}>
+                  清除筛选
+                </Button>
+              )}
+            </div>
             <div className="max-h-60 overflow-auto @4xl:max-h-none">
               <table className="data-table daily-table">
                 <thead>
@@ -251,6 +326,9 @@ export function DeviceRegister() {
                           {device.name}
                         </button>
                         <div className="text-muted-foreground text-xs @sm:hidden">{device.id}</div>
+                        <div className="text-muted-foreground max-w-32 truncate text-xs @5xl:max-w-48">
+                          {[device.model, device.manufacturer].filter(Boolean).join(" · ")}
+                        </div>
                       </td>
                       <td className="text-muted-foreground hidden @sm:table-cell">{device.id}</td>
                       {matched && (
@@ -282,25 +360,10 @@ export function DeviceRegister() {
               </table>
             </div>
             {!devices.length && <Empty>本站暂无设备</Empty>}
-            {!!devices.length && !filtered.length && (
-              <Empty>
-                没有符合条件的设备
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setStatus("all");
-                    setType("all");
-                    setQuery("");
-                  }}
-                >
-                  清除筛选
-                </Button>
-              </Empty>
-            )}
+            {!!devices.length && !filtered.length && !(keyword && loadingCatalog) && <Empty>没有符合条件的设备</Empty>}
           </section>
           {current && (
-            <DevicePanel key={current.id} id={current.id}>
+            <DevicePanel key={current.id} selected={current}>
               {record && <RegisterDetails row={record} reload={register.reload} />}
               {!register.data && !register.error && <Pending {...register} />}
             </DevicePanel>
