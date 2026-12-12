@@ -1,0 +1,103 @@
+import { useState } from "react";
+
+import { ChevronDown, History, PencilLine, Plus } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { type Energy, number, reconcile } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { GenerationEditor, GenerationHistory, type GenerationMonth } from "./generation-dialog";
+
+export function matchesMonth(data: GenerationMonth, energy: Energy) {
+  const missing = new Set(data.missingDates);
+  return (
+    data.stationId === energy.stationId &&
+    data.month === energy.month &&
+    (data.planKwh === null ? data.planVersion === 0 : data.planVersion > 0) &&
+    (energy.hasPlan === undefined || energy.hasPlan === (data.planKwh !== null)) &&
+    (data.planKwh ?? 0) === energy.planKwh &&
+    missing.size === data.missingDates.length &&
+    missing.size + energy.days.length === reconcile(energy).daysInMonth &&
+    energy.days.every((day) => !missing.has(day.date))
+  );
+}
+
+function MissingDates({ dates }: { dates: string[] }) {
+  if (!dates.length) return <span className="text-xs text-(--series-secondary)">日报已齐</span>;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button size="sm" variant="ghost">
+          缺报 {dates.length} 天<ChevronDown />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-64 gap-2 p-3" aria-label="缺报日期">
+        <h3 className="text-sm font-medium">{dates[0].slice(0, 7)} 缺报日期</h3>
+        <p className="text-sm leading-6 tabular-nums">{dates.map((date) => date.slice(-2)).join("、")} 日</p>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function GenerationControls({
+  data,
+  showAmount,
+  refresh,
+}: {
+  data: GenerationMonth;
+  showAmount: boolean;
+  refresh: () => void;
+}) {
+  const { role } = useStation();
+  const [action, setAction] = useState<"plan" | "fill" | "history">();
+  const close = () => setAction(undefined);
+  const canWrite = role === "operator";
+  const exists = data.planKwh !== null;
+
+  return (
+    <section
+      className="panel flex flex-wrap items-center justify-between gap-2 px-4 py-3 @xl:px-5"
+      aria-label="发电计划与缺报"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h2 className="panel-title">发电计划</h2>
+        {data.planKwh === null ? (
+          <span className="text-muted-foreground text-sm">未建立</span>
+        ) : (
+          <span className="flex flex-wrap items-baseline gap-2 tabular-nums">
+            {showAmount && <strong className="text-sm font-semibold">{number(data.planKwh)} kWh</strong>}
+            <span className="text-muted-foreground text-xs">V{data.planVersion}</span>
+          </span>
+        )}
+        {exists && (
+          <Button size="sm" variant="ghost" onClick={() => setAction("history")}>
+            <History />
+            计划历史
+          </Button>
+        )}
+        {canWrite && (
+          <Button size="sm" variant="outline" onClick={() => setAction("plan")}>
+            {exists ? <PencilLine /> : <Plus />}
+            {exists ? "修订计划" : "新建发电计划"}
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <MissingDates dates={data.missingDates} />
+        {canWrite && data.missingDates.length > 0 && (
+          <Button size="sm" onClick={() => setAction("fill")}>
+            <Plus />
+            补录日报
+          </Button>
+        )}
+      </div>
+      {action === "history" && (
+        <GenerationHistory data={data} close={close} refresh={refresh} edit={() => setAction("plan")} />
+      )}
+      {(action === "plan" || action === "fill") && (
+        <GenerationEditor data={data} fill={action === "fill"} close={close} refresh={refresh} />
+      )}
+    </section>
+  );
+}

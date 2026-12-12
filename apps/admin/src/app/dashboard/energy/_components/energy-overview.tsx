@@ -17,17 +17,33 @@ import { GenerationChart } from "./generation-chart";
 
 export function EnergyOverview({ energy, open }: { energy: Energy; open: (day: Day, view: DayView) => void }) {
   const { daysInMonth, sum, difference, rate, delta, dailyTarget, revised } = reconcile(energy);
+  const hasRecords = energy.days.length > 0;
+  const comparable = energy.hasPlan && hasRecords;
   const complete = energy.days.length === daysInMonth;
-  const matches = difference === 0 && complete;
+  const matches = difference === 0;
   const State = matches ? CircleCheck : CircleAlert;
   const Delta = delta < 0 ? ArrowDownRight : ArrowUpRight;
-  const result = matches ? "核对一致" : "汇总有差异";
+  const matchLabel = complete ? "核对一致" : "已报记录合计一致";
   const summary = [
-    { label: "实际发电量", value: number(energy.actualKwh), icon: Zap, tone: "text-(--series-primary)" },
-    { label: "月发电计划", value: number(energy.planKwh), icon: Target },
-    { label: "计划完成率", value: rate === null ? "—" : rate.toFixed(2), icon: Gauge, unit: "%" },
-    { label: "较计划差额", value: signed(delta), icon: delta === 0 ? ChartNoAxesCombined : Delta },
+    {
+      label: "实际发电量",
+      value: hasRecords ? number(energy.actualKwh) : null,
+      icon: Zap,
+      tone: "text-(--series-primary)",
+    },
+    { label: "月发电计划", value: energy.hasPlan ? number(energy.planKwh) : null, icon: Target },
+    { label: "计划完成率", value: comparable && rate !== null ? rate.toFixed(2) : null, icon: Gauge, unit: "%" },
+    {
+      label: "较计划差额",
+      value: comparable ? signed(delta) : null,
+      icon: comparable && delta !== 0 ? Delta : ChartNoAxesCombined,
+    },
   ];
+  const readings = new Map(energy.days.map((day) => [day.date, day]));
+  const calendar = Array.from({ length: daysInMonth }, (_, i) => {
+    const date = `${energy.month}-${String(i + 1).padStart(2, "0")}`;
+    return { date, day: readings.get(date) };
+  });
   return (
     <>
       <section aria-label="月度发电指标" className="panel grid grid-cols-2 overflow-hidden @4xl:grid-cols-4">
@@ -47,69 +63,80 @@ export function EnergyOverview({ energy, open }: { energy: Energy; open: (day: D
                   tone,
                 )}
               >
-                {value}
+                {value ?? "—"}
               </span>
-              <span className="text-muted-foreground text-xs">{unit}</span>
+              {value !== null && <span className="text-muted-foreground text-xs">{unit}</span>}
             </div>
           </div>
         ))}
       </section>
-      <div className="grid items-stretch gap-4 @4xl:grid-cols-[minmax(0,1fr)_minmax(16rem,27%)]">
-        <GenerationChart energy={energy} dailyTarget={dailyTarget} open={open} />
-        <section className="panel flex flex-col gap-4 p-4 @xl:p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="panel-title">日报与月报核对</h2>
-            <span className="text-muted-foreground text-xs">kWh</span>
-          </div>
-          <div
-            className={
-              matches
-                ? "flex items-center gap-2 text-sm font-semibold text-(--series-secondary)"
-                : "text-destructive flex items-center gap-2 text-sm font-semibold"
-            }
-          >
-            <State className="size-5" />
-            {!complete ? "日报天数不足" : result}
-          </div>
-          <dl className="space-y-3 text-[0.8125rem]">
-            {[
-              ["日报合计", number(sum)],
-              ["月报实绩", number(energy.actualKwh)],
-              ["对账差额", signed(difference)],
-            ].map(([name, value]) => (
-              <div key={name} className="flex flex-wrap justify-between gap-x-2 last:border-t last:pt-3">
-                <dt className="text-muted-foreground">{name}</dt>
-                <dd className="font-medium tabular-nums">{value}</dd>
+      {hasRecords && (
+        <div className="grid items-stretch gap-4 @4xl:grid-cols-[minmax(0,1fr)_minmax(16rem,27%)]">
+          <GenerationChart
+            days={energy.days}
+            calendar={calendar}
+            dailyTarget={energy.hasPlan ? dailyTarget : null}
+            open={open}
+          />
+          <section className="panel flex flex-col gap-4 p-4 @xl:p-5">
+            <div className="flex items-center justify-between">
+              <h2 className="panel-title">日报与月报核对</h2>
+              <span className="text-muted-foreground text-xs">kWh</span>
+            </div>
+            <div
+              className={
+                matches
+                  ? "flex items-center gap-2 text-sm font-semibold text-(--series-secondary)"
+                  : "text-destructive flex items-center gap-2 text-sm font-semibold"
+              }
+            >
+              <State className="size-5" />
+              {matches ? matchLabel : "汇总有差异"}
+            </div>
+            <dl className="space-y-3 text-[0.8125rem]">
+              {[
+                ["已报合计", number(sum)],
+                ["月报实绩", number(energy.actualKwh)],
+                ["对账差额", signed(difference)],
+              ].map(([name, value]) => (
+                <div key={name} className="flex flex-wrap justify-between gap-x-2 last:border-t last:pt-3">
+                  <dt className="text-muted-foreground">{name}</dt>
+                  <dd className="font-medium tabular-nums">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="mt-auto space-y-2 pt-2">
+              <div className="text-muted-foreground flex flex-wrap justify-between gap-2 text-xs tabular-nums">
+                <span>
+                  已报 {energy.days.length} / {daysInMonth} 天
+                </span>
+                <span>已修订 {revised} 天</span>
               </div>
-            ))}
-          </dl>
-          <div className="mt-auto space-y-2 pt-2">
-            <div className="text-muted-foreground flex flex-wrap justify-between gap-2 text-xs tabular-nums">
-              <span>
-                日报 {energy.days.length} / {daysInMonth} 天
-              </span>
-              <span>已修订 {revised} 天</span>
+              <div className="flex h-3 gap-0.5" aria-hidden>
+                {calendar.map(({ date, day }) => {
+                  if (!day) return <span key={date} className="bg-muted flex-1 rounded-xs" />;
+                  return (
+                    <span
+                      key={date}
+                      className={
+                        day.version > 1
+                          ? "flex-1 rounded-xs bg-(--series-primary)"
+                          : "flex-1 rounded-xs bg-(--series-secondary)/55"
+                      }
+                    />
+                  );
+                })}
+              </div>
+              {!complete && (
+                <p className="text-muted-foreground text-xs leading-relaxed">
+                  尚缺 {daysInMonth - energy.days.length} 天，实绩仅含已报日期。
+                  {energy.hasPlan && "较计划差额按整月发电计划计算。"}
+                </p>
+              )}
             </div>
-            <div className="flex h-3 gap-0.5" aria-hidden>
-              {Array.from({ length: daysInMonth }, (_, i) => {
-                const date = `${energy.month}-${String(i + 1).padStart(2, "0")}`;
-                const day = energy.days.find((item) => item.date === date);
-                if (!day) return <span key={date} className="bg-muted flex-1 rounded-xs" />;
-                return (
-                  <span
-                    key={date}
-                    className={
-                      day.version > 1
-                        ? "flex-1 rounded-xs bg-(--series-primary)"
-                        : "flex-1 rounded-xs bg-(--series-secondary)/55"
-                    }
-                  />
-                );
-              })}
-            </div>
-          </div>
-        </section>
-      </div>
+          </section>
+        </div>
+      )}
     </>
   );
 }

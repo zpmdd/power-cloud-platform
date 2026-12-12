@@ -4,7 +4,7 @@ import { cn } from "cn";
 import { History, PencilLine } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { type Day, type Energy, number } from "@/lib/power";
+import { type Day, number } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import type { DayView } from "./energy-report";
@@ -16,20 +16,23 @@ function scaleStep(peak: number) {
 }
 
 export function GenerationChart({
-  energy,
+  days,
+  calendar,
   dailyTarget,
   open,
 }: {
-  energy: Energy;
-  dailyTarget: number;
+  days: Day[];
+  calendar: { date: string; day?: Day }[];
+  dailyTarget: number | null;
   open: (day: Day, view: DayView) => void;
 }) {
   const { role } = useStation();
-  const [date, setDate] = useState(energy.days[energy.days.length - 1].date);
-  const [hover, setHover] = useState<Day | undefined>(undefined);
-  const selected = energy.days.find((day) => day.date === date) ?? energy.days[0];
-  const visible = hover ?? selected;
-  const step = scaleStep(Math.max(dailyTarget, ...energy.days.map((day) => day.kwh)));
+  const [date, setDate] = useState(days.at(-1)?.date);
+  const [hover, setHover] = useState<string>();
+  const selected = days.find((day) => day.date === date) ?? days[0];
+  if (!selected) return null;
+  const visible = days.find((day) => day.date === hover) ?? selected;
+  const step = scaleStep(Math.max(dailyTarget ?? 0, ...days.map((day) => day.kwh)));
   const asPercent = (kwh: number) => `${(kwh / (4 * step)) * 100}%`;
 
   return (
@@ -43,10 +46,18 @@ export function GenerationChart({
             <span className="size-2.5 rounded-sm bg-blue-500" />
             实际发电
           </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-4 border-t-2 border-dashed border-(--series-secondary)" />
-            日均计划 {number(dailyTarget)}
-          </span>
+          {days.length < calendar.length && (
+            <span className="flex items-center gap-1.5">
+              <span className="bg-muted-foreground/50 h-0.5 w-2" />
+              缺报
+            </span>
+          )}
+          {dailyTarget !== null && (
+            <span className="flex items-center gap-1.5">
+              <span className="w-4 border-t-2 border-dashed border-(--series-secondary)" />
+              日均计划 {number(dailyTarget)}
+            </span>
+          )}
         </div>
       </div>
       <div className="text-muted-foreground grid min-h-44 grow grid-cols-[auto_minmax(0,1fr)] gap-2 pt-2 pb-5 text-[0.6875rem] tabular-nums">
@@ -65,20 +76,36 @@ export function GenerationChart({
               className="pointer-events-none absolute inset-x-0 border-t border-dashed last-of-type:border-solid"
             />
           ))}
-          <div
-            style={{ bottom: asPercent(dailyTarget) }}
-            className="pointer-events-none absolute inset-x-0 z-10 border-t border-dashed border-(--series-secondary)"
-          />
-          {energy.days.map((day, i) => {
-            const text = day.date.slice(-2);
-            const showLabel =
-              i === 0 || i === energy.days.length - 1 || ((i + 1) % 5 === 0 && i < energy.days.length - 3);
+          {dailyTarget !== null && (
+            <div
+              style={{ bottom: asPercent(dailyTarget) }}
+              className="pointer-events-none absolute inset-x-0 z-10 border-t border-dashed border-(--series-secondary)"
+            />
+          )}
+          {calendar.map(({ date, day }, i) => {
+            const showLabel = i === 0 || i === calendar.length - 1 || ((i + 1) % 5 === 0 && i < calendar.length - 3);
+            const label = showLabel && (
+              <span className="absolute top-full mt-1.5 text-[0.6875rem]">{date.slice(-2)}</span>
+            );
+            if (!day)
+              return (
+                <span
+                  key={date}
+                  className="relative flex min-w-0 flex-1 items-end justify-center"
+                  title={`${date} 缺报`}
+                  onPointerEnter={() => setHover(undefined)}
+                >
+                  <span className="sr-only">{date} 缺报</span>
+                  <span className="bg-muted-foreground/50 mb-0.5 h-0.5 w-2/3 max-w-2" />
+                  {label}
+                </span>
+              );
             return (
               <button
                 key={day.date}
                 type="button"
                 onPointerEnter={(event) => {
-                  if (event.pointerType === "mouse") setHover(day);
+                  if (event.pointerType === "mouse") setHover(day.date);
                 }}
                 onClick={() => {
                   setDate(day.date);
@@ -90,13 +117,16 @@ export function GenerationChart({
                 className="group hover:bg-muted/70 relative flex min-w-0 flex-1 items-end justify-center rounded-sm"
               >
                 <span
-                  style={{ height: asPercent(day.kwh) }}
+                  style={day.kwh === 0 ? undefined : { height: asPercent(day.kwh) }}
                   className={cn(
-                    "min-h-px w-[66%] max-w-7 rounded-t-[3px] bg-blue-500/80 transition-colors dark:bg-blue-400/75",
+                    "bg-blue-500/80 transition-colors dark:bg-blue-400/75",
+                    day.kwh === 0
+                      ? "z-20 size-1.5 translate-y-1/2 rounded-full"
+                      : "min-h-px w-[66%] max-w-7 rounded-t-[3px]",
                     day.date === visible.date && "bg-blue-700 dark:bg-blue-300",
                   )}
                 />
-                {showLabel && <span className="absolute top-full mt-1.5 text-[0.6875rem]">{text}</span>}
+                {label}
               </button>
             );
           })}

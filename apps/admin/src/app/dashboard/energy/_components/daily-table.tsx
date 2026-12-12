@@ -22,7 +22,7 @@ export function DailyTable({
   open: (day: Day, view: DayView) => void;
 }) {
   const { role } = useStation();
-  const { sum, revised, dailyTarget } = reconcile(energy);
+  const { sum, revised, dailyTarget, daysInMonth } = reconcile(energy);
   const [ascending, setAscending] = useState(false);
   const [filter, setFilter] = useState("all");
   const arrow = ascending ? "升序" : "降序";
@@ -42,7 +42,7 @@ export function DailyTable({
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="panel-title">{daily ? "日报明细" : "生产日报"}</h2>
           <span className="text-muted-foreground text-xs tabular-nums">
-            {energy.days.length} 天 · 合计 {number(sum)} kWh
+            本月已报 {energy.days.length} / {daysInMonth} 天 · 已报合计 {number(sum)} kWh
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -95,8 +95,8 @@ export function DailyTable({
               <th className="text-right">
                 发电量 <span className="hidden @md:inline">(kWh)</span>
               </th>
-              <th className="hidden text-right @3xl:table-cell">较日均计划 (kWh)</th>
-              <th className="hidden text-right @2xl:table-cell">本月累计 (kWh)</th>
+              {energy.hasPlan && <th className="hidden text-right @3xl:table-cell">较日均计划 (kWh)</th>}
+              <th className="hidden text-right @2xl:table-cell">已报累计 (kWh)</th>
               <th className="hidden text-center @md:table-cell">版本</th>
               <th className="text-right">操作</th>
             </tr>
@@ -112,9 +112,11 @@ export function DailyTable({
                   )}
                 </td>
                 <td className="text-right font-medium">{number(day.kwh)}</td>
-                <td className="text-muted-foreground hidden text-right @3xl:table-cell">
-                  {signed(day.kwh - dailyTarget)}
-                </td>
+                {energy.hasPlan && (
+                  <td className="text-muted-foreground hidden text-right @3xl:table-cell">
+                    {signed(day.kwh - dailyTarget)}
+                  </td>
+                )}
                 <td className="hidden text-right @2xl:table-cell">{number(cumulative)}</td>
                 <td className="hidden text-center @md:table-cell">
                   <span className={day.version > 1 ? "font-medium text-(--series-primary)" : "text-muted-foreground"}>
