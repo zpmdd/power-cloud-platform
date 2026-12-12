@@ -10,7 +10,7 @@ import { Empty, Pending } from "../_components/state";
 import { DepartmentEditor } from "./department-editor";
 import { canEditDepartments, departmentMembers, namedId } from "./department-model";
 import { Branch, Filter, SearchBox, State } from "./filters";
-import { menuCatalog } from "./menu-layout";
+import { menuCatalog, menuRows } from "./menu-layout";
 import type { LayoutNode } from "./menu-navigation";
 import { MenuPosition } from "./menu-position";
 import {
@@ -390,6 +390,7 @@ export function Menus({
   const [keyword, setKeyword] = useState("");
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [moving, setMoving] = useState<LayoutNode>();
+  const [status, setStatus] = useState("all");
   const query =
     nodes || selected === "all"
       ? null
@@ -400,21 +401,10 @@ export function Menus({
   const legacy = selected === "all" ? data.menus : filtered.data;
   const menus = nodes ? menuCatalog(nodes, profile) : legacy;
   const byId = new Map(nodes?.map((node) => [node.id, node]));
-  const q = keyword.trim().toLowerCase();
+  const scope = nodes ? status : "all";
+  const filtering = Boolean(keyword.trim()) || scope !== "all";
   const groups = menus?.filter((m) => !m.parentId).map((m) => m.id) ?? [];
-  const bySort = (a: Menu, b: Menu) => (descending ? b.sort - a.sort : a.sort - b.sort);
-  const matches = (item: Menu) =>
-    [item.name, item.id, item.component, ...Object.entries(item.actions).flat()].join(" ").toLowerCase().includes(q);
-  const rows = menus
-    ?.filter((item) => !item.parentId)
-    .sort(bySort)
-    .flatMap((group) => {
-      const children = menus
-        .filter((item) => item.parentId === group.id && (matches(group) || matches(item)))
-        .sort(bySort);
-      if (!children.length && !matches(group)) return [];
-      return !q && collapsed.includes(group.id) ? [group] : [group, ...children];
-    });
+  const rows = menus && menuRows(menus, byId, { keyword, status: scope, collapsed, descending });
   if (selected !== "all" && !profile) {
     return <Pending error="岗位已不在本站目录中，请重新选择。" reload={() => select("all")} />;
   }
@@ -432,7 +422,20 @@ export function Menus({
           }}
         />
         <SearchBox value={keyword} change={setKeyword} label="搜索菜单、组件或权限标识" />
-        {groups.length > 0 && !q && (
+        {nodes && <Filter label="全部菜单状态" value={status} change={setStatus} />}
+        {filtering && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setKeyword("");
+              setStatus("all");
+            }}
+          >
+            清除筛选
+          </Button>
+        )}
+        {groups.length > 0 && !filtering && (
           <Button size="sm" variant="outline" onClick={() => setCollapsed(collapsed.length ? [] : groups)}>
             {collapsed.length ? "全部展开" : "全部收起"}
           </Button>
@@ -441,6 +444,7 @@ export function Menus({
       {nodes && (
         <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
           目录保留{profile ? "所选岗位的" : "全部"}动作，含已停用入口。点击排序只改变列表显示。
+          {scope !== "all" && "按节点自身状态筛选，保留匹配项的上级路径。"}
           {change && "启停和位置调整作用于本站完整方案，预览确认后才保存。"}
           {profile && !profile.assignable && "该岗位已停止新分配。"}
         </p>
@@ -466,12 +470,12 @@ export function Menus({
               </tr>
             </thead>
             <tbody>
-              {rows.map((item) => {
+              {rows.map(({ item, pathOnly }) => {
                 const node = byId.get(item.id);
                 return (
                   <tr key={item.id}>
                     <td>
-                      {!item.parentId && !q ? (
+                      {!item.parentId && !filtering ? (
                         <div className="flex items-center gap-1 font-medium">
                           <Branch
                             name={item.name}
@@ -481,7 +485,10 @@ export function Menus({
                           {item.name}
                         </div>
                       ) : (
-                        <span className={item.parentId ? "pl-8" : "font-medium"}>{item.name}</span>
+                        <span className={item.parentId ? "pl-8" : "font-medium"}>
+                          {item.name}
+                          {pathOnly && <span className="text-muted-foreground ml-2 text-xs font-normal">上级路径</span>}
+                        </span>
                       )}
                     </td>
                     <td>{item.sort}</td>
@@ -504,7 +511,8 @@ export function Menus({
                         ))}
                       </div>
                     </td>
-                    {change && nodes && node && (
+                    {change && nodes && node && pathOnly && <td />}
+                    {change && nodes && node && !pathOnly && (
                       <td className="text-right">
                         <Button
                           size="sm"

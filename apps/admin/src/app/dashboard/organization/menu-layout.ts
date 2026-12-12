@@ -6,7 +6,7 @@ import {
   menuProjection,
   sameLayout,
 } from "./menu-navigation";
-import type { Directory, ProfileRole } from "./organization";
+import type { Directory, Menu, ProfileRole } from "./organization";
 
 // 排序操作只使用完整方案；查询结果可能倒序，或缺少停用、折叠及其它岗位的节点。
 export function moveMenu(nodes: LayoutNode[], id: string, parentId: string | null, sort: number) {
@@ -32,6 +32,44 @@ export function menuCatalog(nodes: LayoutNode[], role?: ProfileRole) {
     nodes.map((item) => ({ ...item, enabled: true })),
     role,
   );
+}
+
+// menus 已按当前岗位裁剪动作。完整方案仅用来查各节点自身的启停状态。
+export function menuRows(
+  menus: Menu[],
+  byId: ReadonlyMap<string, LayoutNode>,
+  {
+    keyword,
+    status,
+    collapsed,
+    descending,
+  }: {
+    keyword: string;
+    status: string;
+    collapsed: string[];
+    descending: boolean;
+  },
+) {
+  const q = keyword.trim().toLowerCase();
+  const bySort = (a: Menu, b: Menu) => (descending ? b.sort - a.sort : a.sort - b.sort);
+  const matches = (item: Menu) =>
+    [item.name, item.id, item.component, ...Object.entries(item.actions).flat()].join(" ").toLowerCase().includes(q);
+  const inState = (item: Menu) => status === "all" || byId.get(item.id)?.enabled === (status === "enabled");
+  const rows = menus
+    .filter((item) => !item.parentId)
+    .sort(bySort)
+    .flatMap((group) => {
+      const groupMatch = matches(group);
+      const pathOnly = !groupMatch || !inState(group);
+      const children = menus
+        .filter((item) => item.parentId === group.id && inState(item) && (groupMatch || matches(item)))
+        .sort(bySort);
+      if (!children.length && pathOnly) return [];
+      const parent = { item: group, pathOnly };
+      if (!q && status === "all" && collapsed.includes(group.id)) return [parent];
+      return [parent, ...children.map((item) => ({ item, pathOnly: false }))];
+    });
+  return rows;
 }
 
 export function layoutChanges(before: LayoutNode[], after: LayoutNode[]) {

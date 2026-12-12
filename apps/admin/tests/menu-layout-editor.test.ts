@@ -3,6 +3,7 @@ import {
   matchesMenuReadback,
   matchesMenuSave,
   menuCatalog,
+  menuRows,
   moveMenu,
 } from "../src/app/dashboard/organization/menu-layout";
 import {
@@ -38,6 +39,76 @@ const tasks = { ...group("tasks", 1), parentId: work.id, component: "tasks", act
 const initial = [energy, daily, monthly, work, tasks];
 const data = { stationId: "S1", menus: initial.map(({ enabled: _state, ...menu }) => menu), version: 19 } as Directory;
 const role = { id: "S1-R-OPS", permissions: ["daily.read", "daily.edit", "monthly.read"] } as ProfileRole;
+
+test("停用只命中停用节点和上级路径，与岗位、名称、动作标识相交", () => {
+  const nodes = initial.map((item) => ({ ...item, enabled: !["monthly", "tasks"].includes(item.id) }));
+  const before = structuredClone(nodes);
+  const map = new Map(nodes.map((node) => [node.id, node]));
+  const select = (keyword: string, status = "disabled", descending = false) => {
+    const menus = menuCatalog(nodes, role);
+    return menuRows(menus, map, { keyword, status, descending, collapsed: ["energy"] });
+  };
+  const wanted = [
+    ["energy", true],
+    ["monthly", false],
+  ];
+  for (const keyword of ["", "月报", "monthly.READ", " reports ", "ENERGY"]) {
+    assert.deepEqual(
+      select(keyword).map(({ item, pathOnly }) => [item.id, pathOnly]),
+      wanted,
+    );
+  }
+  for (const keyword of ["日报", "daily.export", "inspection.read", "tasks"]) {
+    assert.deepEqual(select(keyword), []);
+  }
+  assert.deepEqual(select("查看月报", "enabled"), []);
+  assert.deepEqual(
+    select("", "enabled").map(({ item }) => item.id),
+    ["energy", "daily"],
+  );
+  assert.deepEqual(
+    select("", "all").map(({ item }) => item.id),
+    ["energy"],
+  );
+  assert.deepEqual(
+    select("energy", "all", true).map(({ item }) => item.id),
+    ["energy", "monthly", "daily"],
+  );
+  assert.deepEqual(nodes, before);
+});
+
+test("节点启用与上级停用可以同时存在，预览和目录各自按原规则核算", () => {
+  const nodes = initial.map((item) => ({ ...item, enabled: item.id !== "energy" }));
+  const map = new Map(nodes.map((node) => [node.id, node]));
+  const choices = { keyword: "", status: "enabled", descending: true, collapsed: ["energy"] };
+  const visible = menuRows(menuCatalog(nodes, role), map, choices);
+  assert.deepEqual(
+    visible.map(({ item, pathOnly }) => [item.id, pathOnly]),
+    [
+      ["energy", true],
+      ["monthly", false],
+      ["daily", false],
+    ],
+  );
+  assert.equal("daily.export" in visible[2].item.actions, false);
+  assert.deepEqual(menuProjection(nodes, role), []);
+  assert.deepEqual(
+    menuRows(nodes, map, { ...choices, status: "disabled" }).map(({ item }) => item.id),
+    ["energy"],
+  );
+});
+
+test("旧目录缺少状态时保留名称查找，不能推定启用或停用", () => {
+  const options = { keyword: "日报", collapsed: [], descending: false };
+  const legacy = data.menus;
+  const filtered = (status: string) => menuRows(legacy, new Map(), { ...options, status });
+  assert.deepEqual(
+    filtered("all").map(({ item }) => item.id),
+    ["energy", "daily"],
+  );
+  assert.deepEqual(filtered("disabled"), []);
+  assert.deepEqual(filtered("enabled"), []);
+});
 const moved = moveMenu(initial, daily.id, work.id, 1);
 const draft = moved.map((node) => (node.id === energy.id ? { ...node, enabled: false } : node));
 const first: MenuLayout = {
