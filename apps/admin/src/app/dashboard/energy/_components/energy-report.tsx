@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
-import { stationPath } from "@/lib/api";
+import { isSnapshot, stationPath } from "@/lib/api";
 import { type Day, type Energy, number, reconcile, signed } from "@/lib/power";
 
 import { ExportButton, MonthSelect, PageHeading } from "../../_components/controls";
@@ -19,6 +19,7 @@ import { EnergyOverview } from "./energy-overview";
 import { RevisionDialog } from "./revision-dialog";
 
 export type DayView = "edit" | "history";
+type MonthlyReport = Energy & { generation?: GenerationMonth | null };
 
 export function EnergyReport({ daily = false }: { daily?: boolean }) {
   const { month } = useStation();
@@ -27,26 +28,37 @@ export function EnergyReport({ daily = false }: { daily?: boolean }) {
 
 function ReportMonth({ daily }: { daily: boolean }) {
   const { month, role, station, update } = useStation();
-  const report = useResource<Energy>(role, stationPath(station.id, `energy?month=${month}`));
-  const generation = useResource<GenerationMonth>(role, stationPath(station.id, `generation?month=${month}`));
+  const report = useResource<MonthlyReport>(role, stationPath(station.id, `energy?month=${month}&includeGeneration=1`));
   const [dialog, setDialog] = useState<{ day: Day; view: DayView }>();
-  const state = generation.data;
   const raw = report.data;
-  const mismatch = raw && (raw.stationId !== station.id || raw.month !== month || (state && !matchesMonth(state, raw)));
+  const inScope =
+    raw?.stationId === station.id &&
+    raw.month === month &&
+    Number.isSafeInteger(raw.actualKwh) &&
+    Number.isSafeInteger(raw.planKwh) &&
+    Array.isArray(raw.days) &&
+    raw.days.every((day) => day && typeof day.date === "string" && Number.isSafeInteger(day.kwh));
+  // 只有已收到的本站月报缺少内嵌计划时，才单独读取旧接口。两次读取无法共用导出版本。
+  const legacy = inScope && !Object.hasOwn(raw, "generation");
+  const fallback = useResource<GenerationMonth>(
+    role,
+    legacy ? stationPath(station.id, `generation?month=${month}`) : null,
+  );
+  const state = legacy ? fallback.data : raw?.generation;
+  const mismatch = raw !== undefined && (!inScope || (state !== undefined && !matchesMonth(state, raw)));
   // 旧月报对无计划也返回零。没有存在标记时，优先查月计划，最后才使用旧服务的正值。
-  const energy = raw && {
-    ...raw,
-    hasPlan: raw.hasPlan ?? (state ? state.planKwh !== null : raw.planKwh > 0),
-  };
+  const energy =
+    raw && !mismatch && (state || fallback.error)
+      ? { ...raw, hasPlan: raw.hasPlan ?? (state ? state.planKwh !== null : raw.planKwh > 0) }
+      : undefined;
   const hasRecords = Boolean(energy?.days.length);
-  const ready = !mismatch && Boolean(state ?? generation.error);
+  const snapshot = !legacy && isSnapshot(energy?.snapshot) ? energy.snapshot : undefined;
   function open(day: Day, view: DayView) {
     setDialog({ day, view });
   }
   function refresh() {
     setDialog(undefined);
     report.reload();
-    generation.reload();
   }
 
   return (
@@ -61,15 +73,20 @@ function ReportMonth({ daily }: { daily: boolean }) {
         reload={refresh}
       >
         <MonthSelect />
-        <ExportButton disabled={!hasRecords || mismatch} />
+        <ExportButton disabled={!hasRecords || !snapshot} snapshot={snapshot} />
       </PageHeading>
-      {(!energy || !ready) && (
+      {!energy && (
         <Pending error={mismatch ? "计划或日报已变化，请重新读取本月数据。" : report.error} reload={refresh} />
       )}
-      {energy && generation.error && <Pending error={`计划与补录信息暂不可用，${generation.error}`} reload={refresh} />}
-      {energy && state && !mismatch && <GenerationControls data={state} showAmount={daily} refresh={refresh} />}
-      {energy && ready && !daily && <EnergyOverview energy={energy} open={open} />}
-      {energy && ready && !hasRecords && (
+      {energy && !snapshot && (
+        <p role="status" className="text-muted-foreground text-sm">
+          无法核对本月数据版本，暂不能导出 CSV。请刷新数据或更新服务后重试。
+        </p>
+      )}
+      {energy && fallback.error && <Pending error={`计划与补录信息暂不可用，${fallback.error}`} reload={refresh} />}
+      {energy && state && <GenerationControls data={state} showAmount={daily} refresh={refresh} />}
+      {energy && !daily && <EnergyOverview energy={energy} open={open} />}
+      {energy && !hasRecords && (
         <div className="panel">
           <Empty>
             该站本月暂无发电日报，已报 0 / {reconcile(energy).daysInMonth} 天，暂不计算完成率和偏差。
@@ -79,7 +96,7 @@ function ReportMonth({ daily }: { daily: boolean }) {
           </Empty>
         </div>
       )}
-      {energy && ready && hasRecords && (
+      {energy && hasRecords && (
         <>
           <DailyTable energy={energy} daily={daily} open={open} />
           {dialog && dialog.view === "history" && state && (
@@ -99,10 +116,9 @@ function ReportMonth({ daily }: { daily: boolean }) {
               close={() => setDialog(undefined)}
               refresh={refresh}
               saved={(next) => {
-                report.replace(next);
-                if (!state || !matchesMonth(state, next)) generation.reload();
-                setDialog(undefined);
-                toast.success("日报已修订，月报已更新", {
+                // 修订回执只有基础月报，必须重新读取包含计划和导出版本的整月数据。
+                refresh();
+                toast.success("日报已修订，正在更新月报", {
                   description: `${dialog.day.date} · 月发电量变化 ${signed(next.actualKwh - energy.actualKwh)} kWh`,
                 });
               }}

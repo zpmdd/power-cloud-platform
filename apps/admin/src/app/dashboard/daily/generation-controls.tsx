@@ -9,17 +9,21 @@ import { type Energy, number, reconcile } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { GenerationEditor, GenerationHistory, type GenerationMonth } from "./generation-dialog";
 
-export function matchesMonth(data: GenerationMonth, energy: Energy) {
-  const missing = new Set(data.missingDates);
+export function matchesMonth(data: GenerationMonth | null, energy: Energy) {
+  if (!data || !Array.isArray(data.missingDates) || !Number.isSafeInteger(data.planVersion)) return false;
+  const { daysInMonth } = reconcile(energy);
+  const remaining = new Set(
+    Array.from({ length: daysInMonth }, (_, i) => `${energy.month}-${String(i + 1).padStart(2, "0")}`),
+  );
   return (
     data.stationId === energy.stationId &&
     data.month === energy.month &&
     (data.planKwh === null ? data.planVersion === 0 : data.planVersion > 0) &&
     (energy.hasPlan === undefined || energy.hasPlan === (data.planKwh !== null)) &&
     (data.planKwh ?? 0) === energy.planKwh &&
-    missing.size === data.missingDates.length &&
-    missing.size + energy.days.length === reconcile(energy).daysInMonth &&
-    energy.days.every((day) => !missing.has(day.date))
+    energy.days.every((day) => remaining.delete(day.date)) &&
+    data.missingDates.every((date) => remaining.delete(date)) &&
+    remaining.size === 0
   );
 }
 
