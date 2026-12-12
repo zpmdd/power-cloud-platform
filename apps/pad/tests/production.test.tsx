@@ -144,10 +144,10 @@ it('演示生产与巡检始终请求同一配置，原服务同号生产草稿�
   vi.stubEnv('VITE_API_BASE', base)
   new ProductionDrafts().save(rows[0], entry)
   const isolated = 'http://127.0.0.1:8101/api'
-  vi.stubEnv('VITE_API_BASE', isolated + '/')
+  vi.stubEnv('VITE_API_BASE', `${isolated}/`)
   await list()
   expect(requests.mock.calls.map(([url]) => url)).toContain(isolated + path)
-  expect(requests.mock.calls.every(([url]) => url.startsWith(isolated + '/stations'))).toBe(true)
+  expect(requests.mock.calls.every(([url]) => url.startsWith(`${isolated}/stations`))).toBe(true)
   expect(new ProductionDrafts().read(rows[0])).toBeUndefined()
   new ProductionDrafts().save(rows[0], { ...entry, note: '虚构异端口' })
   await unmount()
@@ -197,22 +197,149 @@ it('执行说明和文本项按服务空白规则处理，保留首尾字节序�
   expect(button('提交执行结果').disabled).toBe(true)
 })
 
-it('错站、错号、重复工单和错误流转均拦截，不能提交到巡检路径', async () => {
+it('无法唯一定位的工单整批拒收，详情和提交严格核对当前单', async () => {
   const signal = new AbortController().signal
-  for (const row of [
-    { ...task(), stationId: 'S2' },
-    { ...task(), history: null },
-    { ...task(), version: 2 },
-    { ...task(), items: [] },
-  ]) {
-    await expect(productionList(async () => [row], signal)).rejects.toThrow('不符')
+  const bad = { ...task('bad'), items: [] }
+  for (const row of [null, {}, { ...bad, stationId: 'S2' }, { ...bad, id: '' }, { ...bad, id: '../wrong' }]) {
+    await expect(productionList(async () => [task(), row], signal)).rejects.toThrow('不符')
   }
   await expect(productionList(async () => [task(), task()], signal)).rejects.toThrow('重复')
+  await expect(productionList(async () => [bad, task(bad.id)], signal)).rejects.toThrow('重复')
+  await expect(productionList(async () => [bad, bad], signal)).rejects.toThrow('重复')
   await expect(productionDetail(async () => task('other'), task().id, signal)).rejects.toThrow('不符')
   const call = vi.fn<ProductionRequest>()
   await expect(submitExecution(call, { ...task(), stationId: 'S2' }, entry, signal)).rejects.toThrow('不符')
+  await expect(submitExecution(call, bad, entry, signal)).rejects.toThrow('不符')
   expect(call).not.toHaveBeenCalled()
 })
+
+it('本站逐条核对执行项、流转和逐轮结果，旧单不依赖新字段，详情仍拒绝坏单', async () => {
+  const signal = new AbortController().signal
+  const old = task('old')
+  const sent = submitted()
+  const again = submitted(reviewed(sent, 'return'))
+  for (const bad of [
+    { ...task(), history: null },
+    { ...task(), version: 2 },
+    { ...task(), itemsIncomplete: true },
+    { ...task(), itemsIncomplete: 'false' },
+    { ...task(), items: [] },
+    { ...task(), startDate: '2026-11-31' },
+    { ...task(), items: [{ ...task().items[0], min: 0 }] },
+    { ...task(), items: [{ ...task().items[0], label: ' 虚构摘录 ' }] },
+    { ...task(), history: [{ ...task().history[0], itemResults: {} }] },
+    { ...sent, itemResults: { ...result, count: false } },
+    { ...sent, itemResults: { ...result, count: 4 } },
+    { ...sent, result: '虚构矛盾' },
+    {
+      ...again,
+      history: again.history.map((e, i) => (i === 1 ? { ...e, itemResults: { ...result, note: ' 多余空白' } } : e)),
+    },
+  ]) {
+    expect(await productionList(async () => [bad, old], signal)).toEqual([old])
+    await expect(productionDetail(async () => bad, bad.id, signal)).rejects.toThrow('不符')
+  }
+  expect(submission({ ...old, itemsIncomplete: true }, entry)).toBeUndefined()
+})
+
+it('刷新遇到当前单异常或消失，撤下表单，保留对应草稿，恢复后须重选', async () => {
+  await list()
+  await open()
+  await typeReport()
+  const [first, second] = rows
+  const saved = new ProductionDrafts().read(first)
+  const before = requests.mock.calls.length
+  rows = [{ ...first, items: [] }, second]
+  await click('刷新')
+  await wait('已隔离 1 张异常工单')
+  expect(root.querySelector('.sheet, [aria-current=true]')).toBeNull()
+  expect(requests.mock.calls.slice(before).map(([url]) => url)).toEqual([base + path])
+  expect(new ProductionDrafts().read(first)).toEqual(saved)
+  await click('待执行')
+  await fill('input[type=search]', first.id)
+  expect(root.querySelector('.row')).toBeNull()
+  await act(() => q<HTMLButtonElement>('[aria-label=清空生产搜索]').click())
+  await act(() => q<HTMLButtonElement>('.row').click())
+  await wait('执行说明')
+  expect(current().value).toBe('')
+  await fill('textarea[aria-label=执行说明]', '虚构乙稿')
+  rows = [first]
+  await click('刷新')
+  await wait('原稿仍保留')
+  expect(root.querySelector('.sheet, [aria-current=true], .production-issues')).toBeNull()
+  await open()
+  expect(current().value).toBe(entry.note)
+  expect(new ProductionDrafts().read(second)?.note).toBe('虚构乙稿')
+  expect(writes()).toHaveLength(0)
+})
+
+it('全是异常单时展示实际数量与原因，重新读取恢复正常', async () => {
+  const healthy = rows
+  rows = rows.map(t => ({ ...t, history: [] }))
+  await list()
+  await wait('已隔离 2 张异常工单')
+  expect(root.textContent).toContain('流转')
+  expect(root.textContent).not.toContain('暂无已下达')
+  expect(root.querySelector('.row, .sheet')).toBeNull()
+  rows = healthy
+  await click('刷新')
+  await wait(healthy[0].title)
+  expect(root.querySelector('.production-issues')).toBeNull()
+  await open()
+})
+
+it('清单慢刷新时改选，须重新核对目标，迟到的旧清单不能恢复失效选择', async () => {
+  await list()
+  await open()
+  await typeReport()
+  const slow = pending()
+  requests.mockReturnValueOnce(slow.result)
+  await click('刷新')
+  const signal = requests.mock.calls.at(-1)?.[1].signal
+  const before = requests.mock.calls.length
+  const previous = rows
+  rows = [rows[0], { ...rows[1], itemsIncomplete: true }]
+  await act(() => root.querySelectorAll<HTMLButtonElement>('.row')[1].click())
+  await wait('已隔离 1 张异常工单')
+  expect(signal?.aborted).toBe(true)
+  await act(async () => {
+    slow.finish(json(previous))
+    await slow.result
+  })
+  expect(requests.mock.calls.slice(before).map(([url]) => url)).toEqual([base + path])
+  expect(root.querySelectorAll('.row')).toHaveLength(1)
+  expect(root.querySelector('.sheet, [aria-current=true]')).toBeNull()
+  expect(q('.production-issues').textContent).toContain(rows[1].id)
+  await open()
+  expect(current().value).toBe(entry.note)
+  expect(button('提交执行结果').disabled).toBe(false)
+  expect(writes()).toHaveLength(0)
+})
+
+it.each(['跨站', '重复', '缺号', '错误格式', '无法解析'])(
+  '清单刷新%s时整批撤下，不留可选行，重新核实后可续填',
+  async kind => {
+    await list()
+    await open()
+    await typeReport()
+    const damaged = { ...task('bad'), items: [] }
+    const invalid =
+      kind === '跨站' ? { ...damaged, stationId: 'S2' } : { ...damaged, id: kind === '重复' ? rows[0].id : '' }
+    requests.mockResolvedValueOnce(
+      kind === '无法解析' ? new Response('[') : json(kind === '错误格式' ? {} : [...rows, invalid]),
+    )
+    await click('刷新')
+    await wait('重新读取')
+    expect(root.querySelector('.sheet, .row, .production-issues')).toBeNull()
+    expect(root.textContent).not.toContain(rows[0].title)
+    await click('重新读取')
+    await wait(rows[0].title)
+    expect(root.querySelector('.sheet, [aria-current=true]')).toBeNull()
+    await open()
+    expect(current().value).toBe(entry.note)
+    expect(writes()).toHaveLength(0)
+  },
+)
 
 it('预审核实申请、工单与原日期，调期后仍能对应，待批及互换关联号均拒绝', async () => {
   const signal = new AbortController().signal

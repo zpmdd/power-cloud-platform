@@ -43,6 +43,7 @@ export interface ProductionTask extends Dates {
   description?: string
   approvalRequestId?: string
   items: Item[]
+  itemsIncomplete?: boolean
   status: 'assigned' | 'returned' | 'submitted' | 'archived'
   photosUnavailable?: boolean
   version: number
@@ -67,7 +68,7 @@ export const steps = {
 }
 
 export function canExecute(task: ProductionTask) {
-  return !task.photosUnavailable && (task.status === 'assigned' || task.status === 'returned')
+  return !task.itemsIncomplete && !task.photosUnavailable && (task.status === 'assigned' || task.status === 'returned')
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -81,6 +82,9 @@ function strip(value: string) {
 }
 export function validProductionText(value: unknown): value is string {
   return typeof value === 'string' && Array.from(value).length <= LIMIT && !!strip(value)
+}
+function savedText(value: unknown) {
+  return validProductionText(value) && strip(value) === value
 }
 function id(value: unknown): value is string {
   return validProductionText(value) && /^[a-zA-Z0-9_-]+$/.test(value)
@@ -105,18 +109,26 @@ function validItems(items: unknown): items is Item[] {
       !id(item.id) ||
       !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(item.id) ||
       ids.has(item.id) ||
-      !validProductionText(item.label)
+      !savedText(item.label)
     )
       return false
     ids.add(item.id)
-    if (item.type === 'text') return true
+    const fields = Object.keys(item).length
+    if (item.type === 'text') return fields === 3
     if (item.type === 'integer')
-      return Number.isSafeInteger(item.min) && item.min >= 0 && Number.isSafeInteger(item.max) && item.max >= item.min
+      return (
+        fields === 5 &&
+        Number.isSafeInteger(item.min) &&
+        item.min >= 0 &&
+        Number.isSafeInteger(item.max) &&
+        item.max >= item.min
+      )
     return (
       item.type === 'choice' &&
+      fields === 4 &&
       Array.isArray(item.options) &&
       !!item.options.length &&
-      item.options.every(validProductionText) &&
+      item.options.every(savedText) &&
       new Set(item.options).size === item.options.length
     )
   })
@@ -170,6 +182,7 @@ function validResults(items: Item[], data: unknown): data is Results {
     Object.keys(data).length === items.length &&
     items.every(item => {
       const value = data[item.id]
+      if (item.type === 'text') return savedText(value)
       return (
         (item.type === 'integer' ? typeof value === 'number' : typeof value === 'string') &&
         !fieldError(item, String(value))
@@ -181,38 +194,40 @@ function equalResults(items: Item[], a: Results, b: Results) {
   return items.every(item => a[item.id] === b[item.id])
 }
 
-// 只使用工单快照。老工单缺少的项目部、方案说明和版本不从现行方案推断。
-function validTask(task: ProductionTask) {
+function located(task: ProductionTask) {
+  return record(task) && id(task.id) && task.stationId === STATION
+}
+
+// 已核对站点与工单号。只使用工单快照，不从现行方案推断旧单缺少的项目部、说明和版本。
+function taskProblem(task: ProductionTask) {
   if (
-    !record(task) ||
-    !id(task.id) ||
-    task.stationId !== STATION ||
     !id(task.planId) ||
     ![task.planName, task.title, task.category, task.cycle].every(validProductionText) ||
     (task.project !== undefined && !validProductionText(task.project)) ||
     (task.description !== undefined && typeof task.description !== 'string') ||
     (task.planVersion !== undefined && !version(task.planVersion)) ||
-    (task.approvalRequestId !== undefined && !id(task.approvalRequestId)) ||
-    (task.photosUnavailable !== undefined && typeof task.photosUnavailable !== 'boolean') ||
-    !datesValid(task) ||
-    !validItems(task.items) ||
-    !version(task.version) ||
-    !Array.isArray(task.history) ||
-    task.version !== task.history.length ||
-    !record(task.itemResults)
+    (task.approvalRequestId !== undefined && !id(task.approvalRequestId))
   )
-    return false
+    return '工单或方案信息不完整'
+  if (!datesValid(task)) return '计划日期异常'
+  if (!validItems(task.items)) return '执行项缺失或格式异常'
+  if (!version(task.version) || !Array.isArray(task.history) || task.version !== task.history.length)
+    return '流转记录缺失或与版本不符'
+  if (!record(task.itemResults)) return '执行结果格式异常'
   let status: ProductionTask['status'] = 'assigned'
   let last: Event | undefined
   let dates: Dates | undefined
   for (const [index, event] of task.history.entries()) {
     if (
-      !event ||
+      !record(event) ||
       typeof event.at !== 'string' ||
+      event.at.length <= 10 ||
+      !isDay(event.at.slice(0, 10)) ||
       !Number.isFinite(Date.parse(event.at)) ||
       typeof event.note !== 'string'
     )
-      return false
+      return '流转记录格式异常'
+    if (event.action !== 'submit' && event.itemResults !== undefined) return '未提交的流转记录中含执行结果'
     if (index === 0) {
       if (
         event.action !== 'assign' ||
@@ -222,7 +237,7 @@ function validTask(task: ProductionTask) {
         event.description !== task.description ||
         event.approvalRequestId !== task.approvalRequestId
       )
-        return false
+        return '下达记录与工单不符'
     } else if (event.action === 'reschedule') {
       if (
         status !== 'assigned' ||
@@ -232,35 +247,36 @@ function validTask(task: ProductionTask) {
         sameDates(event.before, event.after) ||
         (dates && !sameDates(dates, event.before))
       )
-        return false
+        return '调期记录异常'
       dates = event.after
     } else if (event.action === 'submit') {
-      if (
-        (status !== 'assigned' && status !== 'returned') ||
-        event.role !== 'operator' ||
-        !validProductionText(event.note) ||
-        !validResults(task.items, event.itemResults)
-      )
-        return false
+      if ((status !== 'assigned' && status !== 'returned') || event.role !== 'operator') return '提交流转异常'
+      if (!savedText(event.note) || !validResults(task.items, event.itemResults)) return '提交说明或逐项结果异常'
       last = event
       status = 'submitted'
     } else if (status === 'submitted' && event.role === 'reviewer') {
       if (event.action === 'return' && validProductionText(event.note)) status = 'returned'
       else if (event.action === 'archive') status = 'archived'
-      else return false
-    } else return false
+      else return '审核流转异常'
+    } else return '流转顺序或角色异常'
   }
+  if (status !== task.status) return '当前状态与流转记录不符'
+  if (dates && !sameDates(task, dates)) return '当前日期与调期记录不符'
   if (
-    status !== task.status ||
-    (dates && !sameDates(task, dates)) ||
+    (task.photosUnavailable !== undefined && typeof task.photosUnavailable !== 'boolean') ||
     (!task.photosUnavailable && !validProductionPhotos(task))
   )
-    return false
-  return last?.itemResults
-    ? last.note === task.result &&
-        validResults(task.items, task.itemResults) &&
-        equalResults(task.items, last.itemResults, task.itemResults)
-    : task.result === '' && !Object.keys(task.itemResults).length
+    return '照片引用或状态异常'
+  if (last?.itemResults) {
+    if (
+      last.note !== task.result ||
+      !validResults(task.items, task.itemResults) ||
+      !equalResults(task.items, last.itemResults, task.itemResults)
+    )
+      return '执行结果与末次提交不符'
+  } else if (task.result !== '' || Object.keys(task.itemResults).length) return '未提交却已有执行结果'
+  // JSON 解析后可能无法区分整数和等值浮点数，服务明确标记的异常仍须拦截。
+  if (task.itemsIncomplete !== undefined && task.itemsIncomplete !== false) return '执行项或历次填报未通过服务核对'
 }
 
 // 服务已判定这一单的原件或引用损坏，仍校验其他工单字段，只展示文字流转。
@@ -270,7 +286,7 @@ export function withoutPhotos(task: ProductionTask): ProductionTask {
 
 function parseTask(data: unknown, expected?: string) {
   const task = data as ProductionTask
-  if (!validTask(task) || (expected && task.id !== expected))
+  if (!located(task) || (expected && task.id !== expected) || taskProblem(task))
     throw new Error('生产工单的站点、编号、执行项或流转记录不符，请刷新核对。')
   return task.photosUnavailable ? withoutPhotos(task) : task
 }
@@ -383,11 +399,35 @@ export function confirmedExecution(task: ProductionTask, previous: number, key: 
   )
 }
 
-export async function productionList(request: ProductionRequest, signal: AbortSignal) {
-  const data = await request('tasks', signal)
-  if (!Array.isArray(data)) throw new Error('生产任务列表格式异常，请重试。')
-  const tasks = data.map(row => parseTask(row))
-  if (new Set(tasks.map(task => task.id)).size !== tasks.length) throw new Error('生产工单编号重复，请刷新核对。')
+export class InvalidProductionList extends Error {}
+export type ProductionIssue = { id: string; reason: string }
+
+export async function productionList(
+  request: ProductionRequest,
+  signal: AbortSignal,
+  report?: (issues: ProductionIssue[]) => void,
+) {
+  const data = await request('tasks', signal).catch(error => {
+    if (error instanceof SyntaxError) throw new InvalidProductionList('生产任务列表格式异常，请重试。')
+    throw error
+  })
+  signal.throwIfAborted()
+  if (!Array.isArray(data)) throw new InvalidProductionList('生产任务列表格式异常，请重试。')
+  // 包含异常单在内，整批都能唯一定位后才允许展示任何本站工单或读取对应草稿。
+  const ids = new Set<string>()
+  for (const row of data) {
+    if (!located(row)) throw new InvalidProductionList('生产工单站点或编号不符，请刷新核对。')
+    if (ids.has(row.id)) throw new InvalidProductionList('生产工单编号重复，请刷新核对。')
+    ids.add(row.id)
+  }
+  const tasks: ProductionTask[] = []
+  const issues: ProductionIssue[] = []
+  for (const row of data) {
+    const reason = taskProblem(row)
+    if (reason) issues.push({ id: row.id, reason })
+    else tasks.push(row.photosUnavailable ? withoutPhotos(row) : row)
+  }
+  report?.(issues)
   return tasks
 }
 

@@ -8,7 +8,9 @@ import {
   canExecute,
   confirmedExecution,
   type Execution,
+  InvalidProductionList,
   initialValues,
+  type ProductionIssue,
   type ProductionRequest,
   type ProductionTask,
   productionDetail,
@@ -50,6 +52,8 @@ function priority(task: ProductionTask) {
 
 export function ProductionBoard({ request, session, station, drafts, onExit }: Props) {
   const [rows, setRows] = useState<ProductionTask[]>([])
+  const [isolated, setIsolated] = useState<ProductionIssue[]>([])
+  const photoIssues = rows.filter(row => row.photosUnavailable).length
   const [target, setTarget] = useState('')
   const [current, setCurrent] = useState<ProductionTask>()
   const [stored, setStored] = useState<ProductionDraft>()
@@ -69,16 +73,21 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
     operation.current = undefined
     setBusy(null)
   }, [])
-  const deny = useCallback(
-    (error: AccessDenied) => {
+  const clearSelection = useCallback(() => {
+    setTarget('')
+    setCurrent(undefined)
+    setStored(undefined)
+    setNotice('')
+  }, [])
+  const rejectBoard = useCallback(
+    (error: Error) => {
       cancel()
       setRows([])
-      setCurrent(undefined)
-      setStored(undefined)
-      setTarget('')
+      setIsolated([])
+      clearSelection()
       setProblem(error.message)
     },
-    [cancel],
+    [cancel, clearSelection],
   )
   const source = useMemo<ProductionSource | undefined>(
     () =>
@@ -92,12 +101,12 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
           try {
             return await readOriginal(request, current, photo, signal)
           } catch (error) {
-            if (!signal.aborted && !session?.signal.aborted && error instanceof AccessDenied) deny(error)
+            if (!signal.aborted && !session?.signal.aborted && error instanceof AccessDenied) rejectBoard(error)
             throw error
           }
         },
       },
-    [current, request, session, deny],
+    [current, request, session, rejectBoard],
   )
 
   const fileSelection: FileSelection = {
@@ -130,11 +139,8 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
   function close() {
     if (operation.current?.writing) return
     cancel()
-    setTarget('')
-    setCurrent(undefined)
-    setStored(undefined)
+    clearSelection()
     setProblem('')
-    setNotice('')
   }
   function filter(nextTab: Tab, value: string) {
     if (operation.current?.writing) return
@@ -156,8 +162,8 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
       await work(signal)
     } catch (error) {
       if (signal.aborted) return
-      if (error instanceof AccessDenied) {
-        deny(error)
+      if (error instanceof AccessDenied || error instanceof InvalidProductionList) {
+        rejectBoard(error)
       } else if (error instanceof UnsupportedPhotos) {
         setProblem(error.message)
       } else if (write) {
@@ -228,12 +234,22 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
     }
     setTarget(id)
     void run(false, async signal => {
-      const list = refresh ? await productionList(request, signal) : rows
+      // 刷新未完成就改选时，新选择也须经过新一轮清单核对。
+      const reload = refresh || busy === 'read'
+      const list = reload ? await productionList(request, signal, setIsolated) : rows
       signal.throwIfAborted()
-      if (refresh) setRows(list)
+      if (reload) setRows(list)
       if (!id) return
       const row = list.find(task => task.id === id)
-      if (!row) throw new Error(`工单 #${id} 已不在本站清单中，请返回列表。原稿仍保留。`)
+      if (!row) {
+        clearSelection()
+        setProblem(`工单 #${id} 已不在可打开的清单中，已关闭详情。原稿仍保留。`)
+        return
+      }
+      if (row.photosUnavailable && !current?.photosUnavailable) {
+        setCurrent(undefined)
+        setStored(undefined)
+      }
       const task = await productionDetail(request, id, signal)
       signal.throwIfAborted()
       if (
@@ -352,7 +368,7 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
           <div class="list-tools">
             <div class="list-heading">
               <h1>
-                生产任务 <span>{rows.length}</span>
+                生产任务 <span>{rows.length + isolated.length}</span>
               </h1>
               <button type="button" disabled={!!busy || offline} onClick={() => load()}>
                 <RefreshCw size={18} />
@@ -389,6 +405,17 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
               ))}
             </fieldset>
           </div>
+          {(isolated.length > 0 || photoIssues > 0) && (
+            <div class="production-issues" role="status">
+              {isolated.length > 0 && <strong>已隔离 {isolated.length} 张异常工单，不能填报</strong>}
+              {photoIssues > 0 && <strong>{photoIssues} 张工单照片异常，仅可查看</strong>}
+              {isolated.map(issue => (
+                <p key={issue.id}>
+                  <code>#{issue.id}</code> · {issue.reason}
+                </p>
+              ))}
+            </div>
+          )}
           <ul>
             {visible.map(task => (
               <li key={task.id}>
@@ -418,11 +445,13 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
               <li class="no-match">
                 {busy
                   ? '正在读取生产任务…'
-                  : problem
-                    ? '暂未取得生产任务'
-                    : rows.length
-                      ? '没有符合条件的生产任务'
-                      : '暂无已下达的生产任务'}
+                  : !rows.length && isolated.length
+                    ? '本次没有可打开的工单，请核实后刷新'
+                    : problem && !rows.length
+                      ? '暂未取得生产任务'
+                      : rows.length
+                        ? '没有符合条件的生产任务'
+                        : '暂无已下达的生产任务'}
               </li>
             )}
           </ul>
@@ -448,7 +477,13 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
           />
         ) : (
           <div class="no-selection">
-            <p>{busy ? '正在核对本站工单…' : '打开工单即可查看执行详情，无需另行领取。'}</p>
+            <p>
+              {busy
+                ? '正在核对本站工单…'
+                : !rows.length && isolated.length
+                  ? '异常工单已隔离，请核实后刷新清单。'
+                  : '打开工单即可查看执行详情，无需另行领取。'}
+            </p>
           </div>
         )}
       </main>

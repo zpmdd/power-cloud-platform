@@ -40,6 +40,7 @@ function assigned(): ProductionTask {
   }
 }
 let row: ProductionTask
+let neighbors: ProductionTask[]
 const originals = new Map<string, NewPhoto>()
 function meta(photo: NewPhoto): ProductionPhoto {
   const id = randomBytes(16).toString('hex')
@@ -131,6 +132,7 @@ let onRead: ((photo: NewPhoto) => Response | Promise<Response>) | undefined
 let reject = 0
 beforeEach(() => {
   row = assigned()
+  neighbors = []
   onPost = undefined
   onRead = undefined
   reject = 0
@@ -144,7 +146,7 @@ beforeEach(() => {
     if (endpoint === '/logout') return Response.json({ ok: true })
     if (endpoint === '/stations') return Response.json([{ id: 'S1', name: '虚构站' }])
     if (endpoint === '/stations/S1/tasks') return Response.json([])
-    if (endpoint === path) return Response.json([row])
+    if (endpoint === path) return Response.json([...neighbors, row])
     const task = `${path}/${row.id}`
     if (endpoint === task) return Response.json(row)
     if (endpoint.startsWith(`${task}/photos/`)) {
@@ -198,6 +200,36 @@ async function send() {
   await click(row.status === 'returned' ? '重新提交' : '提交执行结果')
   await click('确认提交')
 }
+
+it.each(['demo', 'local'])('生产清单 %s 逐单隔离异常，正常待办可以附图提交', async mode => {
+  write([png])
+  const damaged = { ...row, title: '虚构异常标题' }
+  neighbors = [
+    { ...damaged, id: 'wrong-results', itemResults: { summary: '虚构矛盾结果' } },
+    { ...damaged, id: 'no-items', items: [] },
+    { ...damaged, id: 'wrong-flow', history: [{ ...damaged.history[0], role: 'reviewer' }, damaged.history[1]] },
+  ]
+  row = assigned()
+  await mount(mode)
+  const issues = query('.production-issues')
+  expect(issues.textContent).toContain('已隔离 3 张异常工单')
+  for (const bad of neighbors) expect(issues.textContent).toContain(`#${bad.id}`)
+  for (const reason of ['末次提交', '执行项', '下达记录']) expect(issues.textContent).toContain(reason)
+  expect(root.textContent).not.toContain(damaged.title)
+  expect(root.querySelectorAll('.production .row')).toHaveLength(1)
+  expect(issues.querySelector('button')).toBeNull()
+  expect(photoReads()).toHaveLength(0)
+  await fill()
+  await click('光伏阵列')
+  await click('刷新')
+  await vi.waitFor(() => expect(button('提交执行结果').disabled).toBe(false))
+  await send()
+  await wait('已核对本次提交')
+  expect(posts()).toHaveLength(1)
+  expect(posts()[0][0]).toBe(`${base}${path}/${row.id}/submissions`)
+  expect(lastPhotos(row)).toHaveLength(1)
+  expect(sender.mock.calls.some(([url]) => neighbors.some(bad => url.includes(bad.id)))).toBe(false)
+})
 
 it.each(['demo', 'local'])('生产执行 %s 图卡、文件、排序、退回混选、原件与归档分轮查看', async mode => {
   await mount(mode)
@@ -444,7 +476,8 @@ it('错站、错任务、跨轮回借、重复引用、历史摘要或照片编�
   expect(submission(row, { ...fields, photos: [{ id: old.id }] })).toBeUndefined()
   write()
   row.history[row.history.length - 1].photos = [old]
-  await expect(productionList(async () => [row], signal)).rejects.toThrow('不符')
+  await expect(productionList(async () => [row], signal)).resolves.toEqual([])
+  await expect(productionDetail(async () => row, row.id, signal)).rejects.toThrow('不符')
 })
 
 it('服务标记原件损坏时只读文字，保留原稿，正常邻单可办，原件修复后恢复', async () => {
@@ -466,6 +499,7 @@ it('服务标记原件损坏时只读文字，保留原稿，正常邻单可办�
   await expect(productionList(async () => [{ ...row, stationId: 'S2' }, neighbor], signal)).rejects.toThrow('不符')
   await click('刷新')
   await wait('照片原件缺失')
+  expect(query('.production-issues').textContent).toContain('1 张工单照片异常')
   expect(root.querySelector('.photo-tile,.production-fields,.primary')).toBeNull()
   expect(query('.readback').textContent).toContain(fields.note)
   expect(localStorage.getItem(localStorage.key(0) ?? '')).toBe(previous)
