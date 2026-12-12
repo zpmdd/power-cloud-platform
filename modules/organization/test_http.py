@@ -7,11 +7,11 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import server
+import test_accounts_http
 from domain import Problem
 from modules import organization
 
@@ -26,10 +26,9 @@ class OrganizationHttpTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "organization.sqlite"
-        self.initialize()
-        http = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
+        http = server.create_server(self.path)
+        http.RequestHandlerClass = QuietHandler
         self.addCleanup(http.server_close)
-        http.db_path = self.path
         self.address = http.server_address
         thread = threading.Thread(target=http.serve_forever, args=(0.02,), daemon=True)
         thread.start()
@@ -107,6 +106,84 @@ class OrganizationHttpTest(unittest.TestCase):
         self.assertEqual(404, self.request("/users/S2-U01/history")[0])
         self.assertEqual((200, []), self.request("/users?enabled=true&roleId=S1-R-OPS"))
         self.assertEqual(400, self.request("/roles?createdFrom=bad")[0])
+
+
+class LoginActionsTest(unittest.TestCase):
+    """空草案下，展示的台账与生产动作仍应和本站各登录角色的正常业务一致。"""
+    setUp = test_accounts_http.AccountServerTest.setUp
+    start = test_accounts_http.AccountServerTest.start
+    login = test_accounts_http.AccountServerTest.login
+    request = test_accounts_http.AccountServerTest.request
+
+    def exercise(self, local):
+        self.start(local)
+        roles = ("operator", "reviewer", "manager")
+        identities = {role: self.login(role, "S1") for role in roles} if local else {}
+
+        def call(role, path, method="GET", body=None, status=200, sid="S1"):
+            result = self.request(f"stations/{sid}/{path}", identities.get(role), method=method, body=body,
+                                  headers={} if local else {"X-Demo-Role": role}, status=status)
+            if status >= 400:
+                self.assertTrue(result["error"].strip())
+            return result
+
+        snapshot = call("operator", "organization")
+        matrix = snapshot["loginActions"]
+        plan = dict(version=snapshot["version"], departmentIds=[], roleIds=[], userIds=[])
+        saved = call("operator", "organization/draft", "PUT", plan)
+        self.assertFalse(saved["applied"])
+        self.assertFalse(any(row["after"]["permissions"] for row in saved["preview"]["users"]))
+        self.assertEqual(saved["loginActions"], matrix)
+        call("operator", "organization/draft", "PUT", plan, 409)
+        call("operator", "organization", status=403, sid="S2")
+        if local:
+            call("manager", "organization", status=403, sid="S2")
+
+        def change(code, path, body, method="POST"):
+            actor, = [role for role in roles if code in matrix[role]]
+            for role in roles:
+                if role != actor:
+                    call(role, path, method, body, 403)
+            return call(actor, path, method, body)
+
+        register = "assets/register"
+        record = call("operator", register)[0]
+        path = register + "/" + record.pop("id")
+        del record["stationId"]
+        change("device.update", path, dict(record, note="虚构登记调整"), "PUT")
+        csv = call("operator", register + "/export")
+        for role in roles:
+            self.assertIn("device.export", matrix[role])
+            self.assertEqual(call(role, register + "/export"), csv)
+        text = csv.replace("虚构登记调整", "虚构导入调整")
+        trial = change("device.import", register + "/import", dict(csv=text, preview=True))
+        change("device.import", register + "/import", dict(csv=text, preview=False, previewId=trial["previewId"]))
+        self.assertEqual(call("reviewer", path)["note"], "虚构导入调整")
+
+        direct = change("production.assign", "production/tasks", dict(planId="S1-PP1"))
+        adjusted = change("production.reschedule", f"production/tasks/{direct['id']}",
+                          dict(version=direct["version"], startDate="2026-11-03", endDate="2026-11-08",
+                               reason="虚构调期"), "PUT")
+        self.assertEqual(adjusted["startDate"], "2026-11-03")
+        proposal = dict(planId="S1-PP1", planVersion=1, startDate="2026-11-01", endDate="2026-11-02",
+                        requestId="fictional-plan", note="虚构申请")
+        request = change("production.request", "production/requests", proposal)
+        approved = change("production.preapprove", f"production/requests/{request['id']}/actions",
+                          dict(action="approve", version=request["version"], note="虚构意见"))
+        task = f"production/tasks/{approved['taskId']}"
+        sent = change("production.execute", task + "/actions", dict(action="submit", version=1, note="虚构结果"))
+        change("production.review", task + "/actions", dict(action="archive", version=sent["version"], note=""))
+        self.assertEqual(call("reviewer", "tasks"), [])
+        for role in roles:
+            self.assertEqual(call(role, task)["status"], "archived")
+            self.assertEqual(call(role, "organization"), saved)
+            self.assertEqual(len(call(role, "organization/history")), 1)
+
+    def test_demo(self):
+        self.exercise(False)
+
+    def test_independent_accounts(self):
+        self.exercise(True)
 
 
 if __name__ == "__main__":

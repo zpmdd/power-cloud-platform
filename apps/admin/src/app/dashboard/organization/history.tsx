@@ -17,6 +17,7 @@ import {
   type ProfileRole,
 } from "./organization";
 
+type Forecast = { userId: string; name: string; permissions: string[]; reason: string };
 type Adjustment = {
   version: number;
   at: string;
@@ -25,7 +26,7 @@ type Adjustment = {
 } & (
   | { kind: "user"; before: Profile; after: Profile; impact: Impact }
   | { kind: "role"; before: ProfileRole; after: ProfileRole }
-  | { kind: "draft"; before: Plan | null; after: Plan }
+  | { kind: "draft"; before: Plan | null; after: Plan; forecast?: Forecast[] }
 );
 const kinds = { user: "用户档案", role: "角色信息", draft: "授权草案" };
 const choices = Object.entries(kinds).map(([id, name]) => ({ id, name }));
@@ -134,6 +135,19 @@ export function History({ data }: { data: Directory }) {
                   </tbody>
                 </table>
               </div>
+              {entry.kind === "draft" &&
+                (entry.forecast ? (
+                  <div className="mt-3 space-y-1 text-xs leading-5">
+                    <h3 className="font-medium">保存时的草案预计 · 未生效</h3>
+                    {entry.forecast.map((row) => (
+                      <p key={row.userId}>
+                        {row.name}（{row.userId}） · {row.reason || actionNames(data, row.permissions)}
+                      </p>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-muted-foreground mt-3 text-xs">早期草案仅保留当时的选择，未记录预计动作。</p>
+                ))}
             </details>
           );
         })}

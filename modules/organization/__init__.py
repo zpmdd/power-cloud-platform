@@ -22,6 +22,7 @@ def initialize(db):
         sid = station["id"]
         db.execute("INSERT OR IGNORE INTO organization_state(station,version,profiles) VALUES(?,1,?)",
                    (sid, json.dumps(catalog.profiles(sid))))
+        history.reserve_defaults(db, sid, catalog.roles(sid))
 
 
 def _read(db, sid):
@@ -40,7 +41,8 @@ def _read(db, sid):
 
 
 def _snapshot(data):
-    return dict(data, preview=preview(data, data["draft"] or data["baseline"]))
+    return dict(data, loginActions=catalog.login_actions(),
+                preview=preview(data, data["draft"] or data["baseline"]))
 
 
 def _item(items, key):
@@ -209,5 +211,6 @@ def handle(db, method, sid, tail, query, role, body):
           data["savedAt"], sid, data["version"])).rowcount
     check(changed == 1, 409, "记录已变更，请刷新")
     data["version"] += 1
-    history.record(db, data, at, kind, before, after, impact)
-    return _snapshot(data)
+    snapshot = _snapshot(data)
+    history.record(db, snapshot, at, kind, before, after, impact)
+    return snapshot

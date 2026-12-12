@@ -18,6 +18,34 @@ def initialize(db):
     """)
 
 
+def reserve_defaults(db, sid, roles):
+    # 旧库允许自定义名称和字符。遇到重名，仅给新增角色的默认值加后缀并固定下来。
+    entries = db.execute("SELECT id,name,code FROM organization_role_settings WHERE station=?", (sid,)).fetchall()
+    if not entries:
+        return
+    saved = {key for key, _, _ in entries}
+    names = {name.casefold() for _, name, _ in entries}
+    codes = {code.casefold() for _, _, code in entries}
+
+    def unique(value, used):
+        candidate = value
+        suffix = 2
+        while candidate.casefold() in used:
+            candidate = f"{value}-{suffix}"
+            suffix += 1
+        used.add(candidate.casefold())
+        return candidate
+
+    for role in roles:
+        if role["id"] in saved:
+            continue
+        name = unique(role["name"], names)
+        code = unique(role["code"], codes)
+        if (name, code) != (role["name"], role["code"]):
+            db.execute("INSERT INTO organization_role_settings(station,id,name,code,assignable) VALUES(?,?,?,?,?)",
+                       (sid, role["id"], name, code, role["assignable"]))
+
+
 def apply_settings(db, sid, roles):
     rows = db.execute("SELECT * FROM organization_role_settings WHERE station=?", (sid,))
     settings = {row["id"]: row for row in rows}
@@ -38,6 +66,14 @@ def record(db, data, at, kind, before, after, impact=None):
         ids = set((before or {}).get(field, [])) | set(after.get(field, []))
         labels.update({item["id"]: item["name"] for item in data[group] if item["id"] in ids})
     detail = dict(before=before, after=after, labels=labels, impact=impact)
+    if kind == "draft":
+        # 保存时冻结每份档案的预计动作。后续调岗、改名或目录扩充不得重算这份历史。
+        names = {user["id"]: user["name"] for user in data["users"]}
+        detail["forecast"] = [
+            dict(userId=row["userId"], name=names[row["userId"]],
+                 permissions=row["after"]["permissions"], reason=row["after"]["reason"])
+            for row in data["preview"]["users"]
+        ]
     db.execute("""INSERT INTO organization_history(station,version,kind,subject,at,detail)
                   VALUES(?,?,?,?,?,?)""",
                (sid, data["version"], kind, after.get("id"), at, json.dumps(detail)))

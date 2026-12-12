@@ -68,6 +68,87 @@ class OrganizationTest(unittest.TestCase):
         self.assertEqual(["S1-DATA"], users["S1-U04"]["after"]["sourceIds"])
         self.assertEqual(self.initial, self.call())
 
+    def test_register_and_production_actions_match_each_login_role_without_reusing_inspection(self):
+        all_codes = [code for menu in self.call("menus") for code in menu["actions"]]
+        self.assertEqual(len(all_codes), len(set(all_codes)))
+        common = {"device.list", "device.read", "device.export", "production.read"}
+        edit = {"device.update", "device.import"}
+        run = {"production.assign", "production.request", "production.reschedule", "production.execute"}
+        review = {"production.preapprove", "production.review"}
+        matrix = self.initial["loginActions"]
+        self.assertCountEqual(matrix["operator"], common | edit | run)
+        self.assertCountEqual(matrix["reviewer"], common | review)
+        self.assertCountEqual(matrix["manager"], common)
+        self.assertEqual({code for code in all_codes if code.startswith(("production.", "device."))},
+                         common | edit | run | review)
+        roles = {r["code"]: set(r["permissions"]) for r in self.call("roles")}
+        self.assertTrue(edit | {"device.export"} <= roles["ASSET"])
+        self.assertFalse(edit & roles["VIEW"])
+        self.assertTrue(common <= roles["VIEW"])
+        self.assertEqual(roles["PROD"], run | {"station.read", "production.read"})
+        self.assertEqual(roles["PROD_REVIEW"], review | {"station.read", "production.read"})
+        self.assertFalse((run | review) & (roles["REVIEW"] | roles["LEAD"] | roles["OPS"]))
+        self.assertTrue({"inspection.archive", "inspection.return"} <= roles["REVIEW"])
+
+    def test_production_assignment_and_saved_forecast_survive_later_changes(self):
+        path = "users/S1-U01"
+        edit = dict(version=1, enabled=True, roleIds=["S1-R-ASSET", "S1-R-PROD"])
+        trial = self.call(path + "/preview", "POST", edit)
+        self.assertTrue(set(self.initial["loginActions"]["operator"]) <= set(trial["after"]["permissions"]))
+        self.assertFalse(trial["applied"])
+        self.assertEqual([], self.call("history"))
+        self.call(path, "PUT", edit)
+        draft = dict(self.plan, version=2, roleIds=["S1-R-PROD", "S1-R-PROD_REVIEW"])
+        saved = self.call("draft", "PUT", draft)
+        self.assertFalse(saved["applied"])
+        row = saved["preview"]["users"][0]
+        self.assertIn("device.import", row["removedPermissions"])
+        self.assertIn("production.request", row["after"]["permissions"])
+        self.assertNotIn("production.preapprove", row["after"]["permissions"])
+        history = self.call("history")
+        self.assertEqual(history[1]["impact"], trial)
+        self.assertEqual(history[0]["forecast"][0]["permissions"], row["after"]["permissions"])
+        self.assertEqual(history[0]["forecast"][0]["name"], self.initial["users"][0]["name"])
+        self.assertEqual(history[0]["forecast"][6]["reason"], "档案已停用")
+        new = dict(version=3, name="虚构审核岗", enabled=True, roleIds=["S1-R-PROD_REVIEW"])
+        updated = self.call(path, "PUT", new)
+        self.assertEqual(updated["loginActions"], self.initial["loginActions"])
+        current = updated["preview"]["users"][0]["after"]["permissions"]
+        self.assertCountEqual(current, ["station.read", "production.read", "production.preapprove", "production.review"])
+        self.reject(409, "draft", "PUT", draft)
+        self.reject(404, "draft", "PUT", dict(draft, version=4, roleIds=["S2-R-PROD"]))
+        organization.initialize(self.db)
+        self.assertEqual(history, self.call("history", role="reviewer")[1:])
+        self.assertEqual([], self.call("history", role="manager", sid="S2"))
+
+    def test_legacy_draft_and_custom_codes_do_not_adopt_new_roles(self):
+        draft = dict(departmentIds=["S1-PRD"], roleIds=["S1-R-OPS"], userIds=[])
+        at = "2026-10-08T09:00:00+08:00"
+        self.db.execute("UPDATE organization_state SET version=3, draft=?, saved_at=? WHERE station='S1'",
+                        (json.dumps(draft), at))
+        self.db.execute("INSERT INTO organization_role_settings VALUES('S1','S1-R-OPS','生产任务执行员','PROD',1)")
+        detail = dict(before=None, after=draft, labels={"S1-R-OPS": "生产任务执行员"}, impact=None)
+        self.db.execute("INSERT INTO organization_history VALUES('S1',3,'draft',NULL,?,?)", (at, json.dumps(detail)))
+        old = self.call("history")
+        organization.initialize(self.db)
+        organization.initialize(self.db)
+        data = self.call()
+        self.assertEqual((data["draft"], data["savedAt"], data["version"]), (draft, at, 3))
+        self.assertEqual(self.call("history"), old)
+        self.assertNotIn("forecast", old[0])
+        self.assertEqual(self.call("roles/S1-R-OPS")["code"], "PROD")
+        self.assertNotIn("production.execute", data["preview"]["users"][0]["after"]["permissions"])
+        self.assertEqual(self.call("roles/S1-R-PROD")["code"], "PROD-2")
+        self.assertEqual(self.call("roles/S1-R-PROD")["name"], "生产任务执行员-2")
+        self.assertEqual(self.call("roles/S2-R-PROD", sid="S2", role="manager")["code"], "PROD")
+        edit = dict(version=3, enabled=True, roleIds=["S1-R-PROD"])
+        trial = self.call("users/S1-U01/preview", "POST", edit)
+        self.assertEqual(trial["after"]["reason"], "角色未列入本站")
+        self.call("users/S1-U01", "PUT", edit)
+        saved = self.call("draft", "PUT", dict(draft, version=4, roleIds=["S1-R-PROD"]))
+        self.assertIn("production.execute", saved["preview"]["users"][0]["after"]["permissions"])
+        self.assertEqual(old, self.call("history")[2:])
+
     def test_scope_evaluated_per_role_and_state(self):
         users = self.preview(departmentIds=["S1-HQ"])
         self.assertEqual(["S1-R-OPS"], users["S1-U01"]["after"]["roleIds"])

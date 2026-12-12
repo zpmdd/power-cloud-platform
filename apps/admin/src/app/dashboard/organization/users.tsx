@@ -332,7 +332,7 @@ function ProfileDialog({ data, user, save, refresh, close }: EditorProps & { use
             (id) => !roleIds.includes(id) && data.roles.some((item) => item.id === id && !item.assignable),
           ) && <p className="text-destructive text-xs">将撤销已停用的角色，保存后无法重新分配。</p>}
           <section className="rounded-lg border p-3 text-xs leading-5" aria-live="polite">
-            <h3 className="text-sm font-medium">本站动作预览 · 按{data.draft ? "已存草案" : "样例基准"}计算</h3>
+            <h3 className="text-sm font-medium">草案预计 · 按{data.draft ? "已存草案" : "样例基准"}计算</h3>
             <PreviewStatus {...trial} refresh={refresh} />
             {!name.trim() && <p>补全名称后自动试算。</p>}
             {proposed && (

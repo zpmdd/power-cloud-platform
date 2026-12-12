@@ -33,12 +33,12 @@ function identical(a: Plan, b: Plan) {
 
 const hints = {
   departmentIds: "勾选直接授权部门。下级继承上级，兼职与主部门的范围合并。",
-  roleIds: "勾选允许纳入本站的业务角色。各角色仍需满足部门授权和数据范围。",
+  roleIds: "选择本站候选角色。未分配的岗位可在用户管理中先试算。预览还需匹配部门和数据范围。",
   userIds: "个人直授规则待确认。此处仅记录提议，不计入预览权限。",
 };
 
 export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: (editing: boolean) => void }) {
-  const { station, stations, role } = useStation();
+  const { station, role } = useStation();
   const { busy, execute, failure } = useOperation();
   const [kind, setKind] = useState<keyof Plan>("departmentIds");
   const [changeset, setChangeset] = useState<Plan | undefined>(undefined);
@@ -86,7 +86,9 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
         .map((item) => ({
           id: item.id,
           name: item.name,
-          description: scopes[item.scope] + (item.assignable ? "" : " · 仅原有分配"),
+          description:
+            `${scopes[item.scope]} · 已分配 ${data.users.filter((u) => u.roleIds.includes(item.id)).length} 人` +
+            (item.assignable ? "" : " · 仅原有分配"),
           disabled: false,
           depth: 0,
         }));
@@ -105,8 +107,7 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
         <div className="space-y-1">
           <h2 className="panel-title">{station.name} · 授权草案</h2>
           <p className="text-muted-foreground text-xs">
-            管理部门为{names(data.departments, [data.ownerDepartmentId])} · 当前身份可访问{" "}
-            {stations.map((site) => site.id).join("、")} ·{" "}
+            管理部门为{names(data.departments, [data.ownerDepartmentId])} ·{" "}
             {data.savedAt ? `上次保存于 ${timestamp(data.savedAt)}` : "尚未保存，默认展示样例基准"}
           </p>
         </div>
@@ -182,7 +183,7 @@ export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: 
         </section>
         <section className="panel overflow-hidden">
           <div className="space-y-1 p-4">
-            <h2 className="panel-title">相对样例基准的影响</h2>
+            <h2 className="panel-title">草案预计 · 相对样例基准的变化</h2>
             <p className="text-muted-foreground text-xs leading-5">
               {plan.departmentIds.length} 个直接授权部门 · {plan.roleIds.length} 个候选角色 · {plan.userIds.length}{" "}
               条个人提议 · 自动预览，保存不生效
@@ -265,7 +266,7 @@ function ImpactRow({ row, data }: { row: Impact; data: Directory }) {
         <div className="grid gap-3 @2xl:grid-cols-2">
           {[
             { title: "样例基准", value: before },
-            { title: "拟定方案", value: after },
+            { title: "草案预计", value: after },
           ].map(({ title, value }) => (
             <div key={title}>
               <h3 className="font-medium">{title}</h3>

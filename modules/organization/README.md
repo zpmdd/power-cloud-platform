@@ -1,6 +1,6 @@
 # 电力云平台 · 组织与授权
 
-本地虚构样例。人员均为业务档案，没有登录身份。修改档案、分配角色和保存草案只写本站组织模块的数据。所有预览均标注 `applied: false`，不会改变请求角色、站点范围、应用导航、下载权或导出权。
+本地虚构样例。人员均为业务档案，没有登录身份。修改档案、分配角色和保存草案仅调整本站虚构目录，服务可另行记录操作。所有预览均标注 `applied: false`，不会改变请求角色、站点范围、应用导航、下载权或导出权。
 
 ## 接口
 
@@ -8,7 +8,7 @@
 
 | 方法和后缀 | 请求与响应 |
 | --- | --- |
-| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview |
+| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions |
 | GET /departments | 部门数组。id、parentId、name、code、kind、enabled。按父子顺序排列，根的 parentId 为 null。可传 name、code、kind、enabled |
 | GET /users | 档案数组。可传 name、enabled、departmentId、roleId。部门按主部门或兼职命中该部门及其下级去重 |
 | GET /users/{id} | id、name、enabled、primaryDepartmentId、otherDepartmentIds、roleIds |
@@ -30,9 +30,30 @@
 
 错误返回 `{"error":"原因"}`。400 表示字段、停用对象、重复项或无变更等问题，403 表示请求角色无权操作，404 表示站内对象或路径不存在，409 表示版本冲突，请重新读取快照并复核。
 
+## 当前登录权限与草案预计
+
+`loginActions` 是按 `operator`、`reviewer`、`manager` 分组的动作标识数组，仅说明已获授权站点内的设备登记和生产任务操作。同站三种角色读取相同的说明，后台按当前请求角色显示，站点列表取自工作台。旧服务缺少此字段时，后台提示到业务页核对。业务接口仍会检查身份、站点、单据状态及版本，不使用组织快照进行鉴权。
+
+| 业务动作 | 运行员 | 审核员 | 管理者 |
+| --- | --- | --- | --- |
+| 查询台账、查看详情、导出本站登记现值 `device.list`、`device.read`、`device.export` | 可 | 可 | 可 |
+| 修订、预检及导入已有设备资料 `device.update`、`device.import` | 可 | — | — |
+| 查看生产预审申请和工单 `production.read` | 可 | 可 | 可 |
+| 直接下达、调整未执行工单日期 `production.assign`、`production.reschedule` | 可 | — | — |
+| 提请执行前预审、退回后重提 `production.request` | 可 | — | — |
+| 执行前预审通过或退回 `production.preapprove` | — | 可 | — |
+| 执行填报、退回后补交 `production.execute` | 可 | — | — |
+| 执行后审核归档或退回 `production.review` | — | 可 | — |
+
+设备样表包含本站登记现值，下载和附件下载分开。生产预审为可选流程，通过后生成工单。执行后审核处理已提交的结果。二者均与巡检的 `inspection.return`、`inspection.archive` 独立。
+
+草案使用虚构岗位。资产管理员可预览设备资料维护、导入和导出。运行观察员可预览设备导出与生产查询。生产任务执行员可预览生产下达、调期、提请和执行，生产任务审核员可预览执行前预审与执行后审核。两个新岗位都可查看生产申请及工单，默认未分配。分配、停用或改名都不会绑定登录角色。多个虚构岗位可合并试算，不能据此推断登录身份能兼任多个角色。
+
 ## 历史与升级
 
-沿用原表 `organization_state`。初始化仅增建 `organization_role_settings` 和 `organization_history`，不覆盖旧档案、版本和已存草案，不补造历史。每次保存和历史写入共用同一事务。试算、冲突和失败不新增记录。历史记录含 stationId、version、at、kind（user、role 或 draft）、subjectId、before、after、labels、impact、applied。首次保存草案时 before 为空。labels 保留当时的角色、用户或部门名称。档案的 impact 记录按修改前版本试算的影响。
+沿用 `organization_state`、`organization_role_settings` 和 `organization_history`。初始化保留旧档案、版本和已存草案，不补造历史。若新增岗位的默认名称或权限字符与旧库自定义值重复，只给新岗位的冲突字段加后缀并记住该值。草案按稳定编号匹配，不自动勾选新增岗位。当前预览按最新目录计算，已选的资产管理员和运行观察员可显示新增动作。
+
+每次保存和历史写入共用同一事务。试算、冲突和失败不新增记录。历史记录含 stationId、version、at、kind（user、role 或 draft）、subjectId、before、after、labels、impact、applied。首次保存草案时 before 为空。labels 保留当时的角色、用户或部门名称。档案的 impact 记录按修改前版本试算的影响。新保存的草案另含 `forecast` 数组，每项冻结当时的 userId、name、permissions、reason。后续改名或调岗不会改写旧记录，缺少 forecast 的历史仍按原选择回看。
 
 ## 如何解读影响
 
@@ -71,3 +92,5 @@ PYTHONPATH=services/api:. python3 -m unittest discover -s modules/organization -
 1. 向 `/users/S1-U01/preview` 发 POST，传 `{"version":1,"name":"小朵","primaryDepartmentId":"S1-DATA","otherDepartmentIds":[],"enabled":true,"roleIds":["S1-R-OPS"]}`。期望 change 为 removed，GET /history 仍为空数组。
 2. 将同一请求体 PUT 至 `/users/S1-U01`，期望版本 2。查询 `/users?name=小朵&departmentId=S1-DATA&roleId=S1-R-OPS&enabled=true` 命中一人。旧版本重试应返回 409。
 3. PUT `/roles/S1-R-OPS`，传 `{"version":2,"name":"样例填报岗","code":"DAILY","assignable":false}`。原分配保留，新分配失败。GET /history 应为两条，用户调整中的角色名称仍是变更前的“日报填报员”。
+
+在全新样例库中打开用户管理，给运行一组的虚构档案试选资产管理员和生产任务执行员，核对草案预计中的设备导入、生产预审申请和执行。换成生产任务审核员时，预计动作改为查看生产申请和工单、执行前预审、执行后审核及查看电站。保存档案后到电站授权取消该岗位的勾选，确认预计动作消失。保存草案，核对调整历史和当前登录权限。若沿用旧草案，先将新增岗位加入候选角色并保存后再试算。

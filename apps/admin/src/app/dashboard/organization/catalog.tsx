@@ -9,6 +9,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import {
+  actionNames,
   ancestry,
   type Directory,
   type EditorProps,
@@ -151,7 +152,7 @@ export function Roles({ data, inspect, save, refresh }: ListProps & EditorProps)
       (state === "all" || item.assignable === (state === "enabled")) &&
       (!start || start <= date) &&
       (!end || date <= end) &&
-      [item.name, ...item.permissions].join(" ").toLowerCase().includes(q) &&
+      [item.name, ...item.permissions, actionNames(data, item.permissions)].join(" ").toLowerCase().includes(q) &&
       item.code.toLowerCase().includes(code.trim().toLowerCase())
     );
   });
@@ -250,7 +251,7 @@ export function Roles({ data, inspect, save, refresh }: ListProps & EditorProps)
       </div>
       {!rows.length && <Empty>{start && end && start > end ? "结束日期不能早于起始日期" : "没有匹配的角色"}</Empty>}
       <p className="text-muted-foreground border-t px-4 py-3 text-xs">
-        停用角色停止新分配。已分配的角色保留至手动撤销。
+        虚构岗位仅用于草案预览。停用角色停止新分配，已有分配保留至手动撤销。
       </p>
       {editing && (
         <RoleEditor data={data} item={editing} save={save} refresh={refresh} close={() => setEditing(undefined)} />
@@ -317,7 +318,7 @@ export function Menus({ data, selected, select }: { data: Directory; selected: s
                 </th>
                 <th>节点标识</th>
                 <th>组件标识</th>
-                <th>动作与权限标识</th>
+                <th>虚构岗位动作与权限标识</th>
               </tr>
             </thead>
             <tbody>

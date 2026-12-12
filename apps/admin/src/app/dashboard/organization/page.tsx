@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
-import { stationPath } from "@/lib/api";
+import { localIdentity, stationPath } from "@/lib/api";
 import { roles } from "@/lib/power";
 
 import { PageHeading } from "../_components/controls";
@@ -13,8 +13,33 @@ import { Empty, Pending } from "../_components/state";
 import { Departments, Menus, Roles } from "./catalog";
 import { Grants } from "./grants";
 import { History } from "./history";
-import type { Directory } from "./organization";
+import { actionNames, type Directory } from "./organization";
 import { Users } from "./users";
+
+function LoginActions({ data }: { data: Directory }) {
+  const { role, stations } = useStation();
+  const actions = data.loginActions?.[role];
+  const describe = (prefix: string) => actionNames(data, actions?.filter((code) => code.startsWith(prefix)) ?? []);
+  return (
+    <section className="bg-muted/40 space-y-1 rounded-lg border px-4 py-3 text-xs leading-5">
+      <div className="flex flex-wrap items-center gap-x-3">
+        <h2 className="text-sm font-medium">当前登录权限 · {roles[role].name}</h2>
+        <span className="text-muted-foreground">
+          {localIdentity ? "本机账号" : "演示角色"} · 可访问 {stations.map((site) => site.id).join("、")}
+        </span>
+      </div>
+      {actions ? (
+        <>
+          <p>设备台账 · {describe("device.")}</p>
+          <p>生产任务 · {describe("production.")}</p>
+          <p className="text-muted-foreground">预审为可选流程。具体操作还取决于单据状态，保存草案不改变登录权限。</p>
+        </>
+      ) : (
+        <p>当前服务未提供台账与生产任务的权限说明，请在业务页面查看。</p>
+      )}
+    </section>
+  );
+}
 
 export default function Page() {
   const { station, role } = useStation();
@@ -36,7 +61,7 @@ export default function Page() {
         detail={
           <>
             {station.name} · 当前角色为{roles[role].name}
-            {role !== "operator" && "（只读）"} · 虚构档案与草案不改变实际访问权限
+            {role !== "operator" && "（组织目录只读）"} · 虚构档案与草案不改变实际访问权限
           </>
         }
       >
@@ -58,6 +83,7 @@ export default function Page() {
               <TabsTrigger value="history">调整历史</TabsTrigger>
             </TabsList>
           </div>
+          {(tab === "grants" || tab === "menus") && <LoginActions data={data} />}
           <TabsContent value="users" className="min-w-0">
             <Users data={data} save={replace} refresh={refresh} department={department} select={setDepartment} />
           </TabsContent>

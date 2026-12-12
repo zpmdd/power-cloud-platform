@@ -1,5 +1,21 @@
 """虚构站内组织与岗位目录。编号用于关联业务档案，不是登录身份。"""
 
+# 只描述已获授权站点内的设备登记与生产任务。业务接口独立校验角色、状态和版本。
+_DEVICE_VIEW = "device.list device.read device.export"
+_DEVICE_EDIT = "device.update device.import"
+_PRODUCTION_VIEW = "production.read"
+_PRODUCTION_RUN = "production.assign production.request production.reschedule production.execute"
+_PRODUCTION_REVIEW = "production.preapprove production.review"
+
+
+def login_actions():
+    """供界面按当前请求角色显示，不读取草案、档案或可修改的角色字符。"""
+    return dict(
+        operator=f"{_DEVICE_VIEW} {_DEVICE_EDIT} {_PRODUCTION_VIEW} {_PRODUCTION_RUN}".split(),
+        reviewer=f"{_DEVICE_VIEW} {_PRODUCTION_VIEW} {_PRODUCTION_REVIEW}".split(),
+        manager=f"{_DEVICE_VIEW} {_PRODUCTION_VIEW}".split(),
+    )
+
 
 def departments(sid):
     def department(code, parent, name, kind, enabled=True):
@@ -29,16 +45,20 @@ def roles(sid):
         role("LEAD", "巡检主管", "SUBTREE", 2,
              "station.read device.list device.read inspection.assign inspection.read"),
         role("VIEW", "运行观察员", "ALL", 3,
-             "station.read device.list device.read daily.read monthly.read inspection.read"),
+             f"station.read {_DEVICE_VIEW} daily.read monthly.read inspection.read {_PRODUCTION_VIEW}"),
         role("DATA", "报表导出员", "CUSTOM", 4,
              "station.read daily.read daily.export monthly.read monthly.export", custom=("RUN",)),
         role("REVIEW", "巡检审核员", "SELF", 5,
              "station.read device.list device.read inspection.read inspection.return inspection.archive"),
         role("ASSET", "资产管理员", "ALL", 6,
-             "station.read device.list device.read file.preview file.download"),
+             f"station.read {_DEVICE_VIEW} file.preview file.download {_DEVICE_EDIT}"),
         role("SYS", "组织维护员", "ALL", 7,
              "user.read user.write user.roles role.read menu.read dept.read grant.read grant.dept grant.role"),
         role("LEGACY", "原值守岗", "ALL", 8, "station.read daily.read", assignable=False),
+        role("PROD", "生产任务执行员", "ALL", 9,
+             f"station.read {_PRODUCTION_VIEW} {_PRODUCTION_RUN}"),
+        role("PROD_REVIEW", "生产任务审核员", "ALL", 10,
+             f"station.read {_PRODUCTION_VIEW} {_PRODUCTION_REVIEW}"),
     ]
 
 
@@ -58,6 +78,9 @@ MENUS = [
         ("assets", "设备台账", "assets",
          {"device.list": "查询台账", "device.read": "查看详情",
           "file.preview": "预览附件", "file.download": "下载附件"}),
+        ("register", "设备登记资料", "devices",
+         {"device.update": "维护已有设备资料", "device.import": "预检并导入设备资料",
+          "device.export": "导出本站设备登记现值"}),
     ]),
     ("energy", "电量管理", [
         ("daily", "生产日报", "daily",
@@ -67,7 +90,15 @@ MENUS = [
     ("work", "巡检管理", [
         ("plans", "巡检方案", "plans", {"inspection.assign": "下达巡检"}),
         ("tasks", "巡检审核", "tasks",
-         {"inspection.read": "查看巡检", "inspection.return": "退回", "inspection.archive": "归档"}),
+         {"inspection.read": "查看巡检", "inspection.return": "退回巡检", "inspection.archive": "归档巡检"}),
+    ]),
+    ("production", "生产计划任务", [
+        ("production-requests", "执行前预审", "production/requests",
+         {"production.request": "提请或重提生产任务预审", "production.preapprove": "生产任务执行前预审（通过或退回）"}),
+        ("production-tasks", "生产任务", "production/tasks",
+         {"production.read": "查看生产申请和工单", "production.assign": "直接下达生产任务",
+          "production.reschedule": "调整未执行工单日期", "production.execute": "提交或补交生产执行结果",
+          "production.review": "生产任务执行后审核（归档或退回）"}),
     ]),
 ]
 

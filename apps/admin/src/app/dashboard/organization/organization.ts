@@ -1,3 +1,5 @@
+import type { Role } from "@/lib/power";
+
 export type Named = { id: string; name: string };
 type TreeItem = Named & { parentId: string | null };
 export type Department = TreeItem & { code: string; kind: string; enabled: boolean };
@@ -43,6 +45,7 @@ export type Directory = {
   users: Profile[];
   roles: ProfileRole[];
   menus: Menu[];
+  loginActions?: Partial<Record<Role, string[]>>;
   baseline: Plan;
   draft: Plan | null;
   savedAt: string | null;
