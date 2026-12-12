@@ -121,7 +121,11 @@ export function ProfileDialog({
       method: "PUT",
       body,
     }).catch((error: unknown) => {
-      if (signal.aborted || (error instanceof ApiError && error.status >= 400 && error.status < 500)) throw error;
+      if (
+        signal.aborted ||
+        (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408)
+      )
+        throw error;
       return undefined;
     });
     // 卡片可以是工作台当前站以外的授权站。回执必须与打开的档案和本次提交一致。
