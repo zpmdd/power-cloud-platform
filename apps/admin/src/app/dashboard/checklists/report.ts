@@ -13,7 +13,7 @@ export type Report = Omit<Summary, "status" | "id" | "updatedAt"> & {
 const positive = (value: number) => Number.isSafeInteger(value) && value > 0;
 const present = (value: string | null) => typeof value === "string" && value.trim().length > 0;
 // 月检服务使用带时区的 ISO 时间。按时刻比较，兼容相同时间的 UTC 表达。
-function instant(value: string | null | undefined) {
+export function instant(value: string | null | undefined) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value))
     return Number.NaN;
   // Date.parse 会把部分不存在的日期移到下月，不能据此认定两个回执相同。
@@ -90,7 +90,7 @@ export function matchesReport(
 }
 
 // 与服务端 str.strip() 保持一致，例如保留正文起始的字节序标记。
-const trimNote = (text: string) =>
+export const trimNote = (text: string) =>
   // biome-ignore lint/suspicious/noControlCharactersInRegex: Python 还会去除 U+001C 到 U+001F 四种分隔符。
   text.replace(/^[\p{White_Space}\u001c-\u001f]+|[\p{White_Space}\u001c-\u001f]+$/gu, "");
 

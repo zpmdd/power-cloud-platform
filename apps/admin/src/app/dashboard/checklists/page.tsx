@@ -13,6 +13,11 @@ import type { HistoryLink } from "./history";
 import { Monthly } from "./monthly";
 
 export default function Page() {
+  const { station, role, username, actorId } = useStation();
+  return <Checklists key={JSON.stringify([station.id, role, username, actorId])} />;
+}
+
+function Checklists() {
   const { station, role, mayLeave } = useStation();
   const [tab, setTab] = useState("monthly");
   const [initial, setInitial] = useState<HistoryLink>();
@@ -31,7 +36,8 @@ export default function Page() {
         title="检查项与月度填报"
         detail={
           <>
-            {station.name} · 自定义月度检查，独立于安全生产检查与隐患治理{role !== "operator" && " · 只读"}
+            {station.name} · 自定义月度检查，独立于安全生产检查与隐患治理
+            {(role === "manager" || (role === "reviewer" && tab === "catalog")) && " · 只读"}
           </>
         }
         reload={() => {

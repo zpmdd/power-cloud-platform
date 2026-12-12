@@ -29,15 +29,18 @@ import {
   type Item,
   ItemResult,
   type Match,
+  ReviewStage,
   SnapshotIds,
   Status,
   useHistory,
 } from "./history";
 import { matchesReceipt, matchesReport, type Report, sameSavedRecord } from "./report";
+import { ReviewPanel, useReview } from "./review-panel";
 
 function useReport(target: Match | { month: string } | null) {
   const { station, role } = useStation();
-  const path = target && ("reportId" in target ? `reports/${target.reportId}` : `form?month=${target.month}`);
+  const path =
+    target && ("reportId" in target ? `reports/${encodeURIComponent(target.reportId)}` : `form?month=${target.month}`);
   const result = useResource<Report>(role, path && stationPath(station.id, `checklists/${path}`));
   if (target && result.data !== undefined && !matchesReport(result.data, station.id, target)) {
     return { ...result, data: undefined, error: "检查表与所选电站、月份或记录不符，或内容不完整，请重新读取。" };
@@ -96,16 +99,19 @@ function ReportDialog({
   source,
   close,
   refresh,
+  reviewed,
   saved,
 }: {
   source: Match | Report;
   close: () => void;
   refresh: () => void;
+  reviewed: () => void;
   saved: (next: Report) => void;
 }) {
   const { role, station } = useStation();
   const detail = useReport("reportId" in source ? source : null);
   const report = "reportId" in source ? detail.data : source;
+  const review = useReview(report, "reportId" in source ? source.origin : undefined, reviewed);
   const [editRequested, setEditRequested] = useState(!("reportId" in source));
   const editing = editRequested && role === "operator" && (report?.status === "pending" || report?.status === "draft");
   const [confirmation, setConfirmation] = useState<"submit" | "discard" | null>(null);
@@ -116,17 +122,20 @@ function ReportDialog({
   const [unverified, setUnverified] = useState(false);
   const lock = busy || unverified || Boolean(failure?.conflict);
   const dirty = editing && Object.keys(changes).length > 0;
+  let discardMessage = "重新加载将放弃本次尚未保存的检查结果和备注。";
+  if (review.uncertain)
+    discardMessage = "本次复核结果尚未确认。离开后将丢失输入和请求号，已生效的操作不会撤销。建议先按请求号核对。";
+  else if (review.dirty) discardMessage = "离开将放弃尚未提交的月检复核内容。";
+  else if (unverified) discardMessage = "重新加载将清除当前输入，请先记下检查结果与备注。重读后核对原月份的填报记录。";
   const { confirmDiscard, discardDialog } = useDiscardChanges(
-    dirty || unverified,
-    unverified
-      ? "重新加载将清除当前输入，请先记下检查结果与备注。重读后核对原月份的填报记录。"
-      : "重新加载将放弃本次尚未保存的检查结果和备注。",
+    dirty || unverified || review.dirty || review.busy,
+    discardMessage,
   );
   let notice: string | undefined;
   if (busy) notice = "正在保存月检记录，请等待处理完成。";
   else if (unverified) notice = "月检保存结果未确认，请先重新加载并核对填报记录。";
   else if (dirty) notice = "月检记录有未保存的修改，请先保存或取消填写。";
-  useScopeChangeNotice(notice, { month: true, navigation: true });
+  useScopeChangeNotice(review.notice ?? notice, { month: true, navigation: true });
   const items = report?.items.map((item) => ({ ...item, ...changes[item.id] })) ?? [];
   const filled = items.filter((item) => item.result).length;
   const issues = items.filter((item) => item.result === "issue").length;
@@ -154,7 +163,8 @@ function ReportDialog({
   }
 
   function dismiss() {
-    if (busy) return;
+    if (busy || review.busy) return;
+    if (review.dirty || review.failure?.conflict) return confirmDiscard(refresh);
     if (unverified || failure?.conflict) return confirmDiscard(refresh);
     if (dirty) setConfirmation("discard");
     else close();
@@ -201,16 +211,20 @@ function ReportDialog({
         if (!open) dismiss();
       }}
     >
-      <DialogContent className="flex max-h-[90dvh] flex-col overflow-y-auto sm:max-w-3xl" showCloseButton={!busy}>
+      <DialogContent
+        className="flex max-h-[90dvh] min-w-0 flex-col overflow-y-auto sm:max-w-3xl"
+        showCloseButton={!busy && !review.busy}
+      >
         <DialogHeader>
           <DialogTitle>{editing ? "月度检查填报" : "月度检查详情"}</DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="[overflow-wrap:anywhere]">
             {station.name}
             {report && (
               <>
                 {" "}
                 · {monthLabel(report.month)} · {report.project} · 模板 V{report.templateVersion}
                 {report.id && ` · 记录 V${report.version}`}
+                {report.id && <span className="mt-1 block text-xs">报告编号 {report.id}</span>}
               </>
             )}
           </DialogDescription>
@@ -250,9 +264,7 @@ function ReportDialog({
               )}
             </div>
             {!editing && report.status === "submitted" && (
-              <p className="text-muted-foreground text-xs">
-                已锁定提交时的结果和模板，导出包含{monthLabel(report.month)}的全部项目。
-              </p>
+              <p className="text-muted-foreground text-xs">提交时的模板和结果已锁定，导出包含当月全部项目。</p>
             )}
             {editing ? (
               <div className="min-h-24 min-w-0 divide-y overflow-y-auto border-y px-1">
@@ -311,7 +323,12 @@ function ReportDialog({
                 ))}
               </div>
             ) : (
-              <Results items={items} match={"reportId" in source ? source : undefined} />
+              <div className="min-w-0 shrink-0">
+                <Results items={items} match={"reportId" in source ? source : undefined} />
+              </div>
+            )}
+            {report.status === "submitted" && (
+              <ReviewPanel role={role} report={report} review={review} refresh={() => confirmDiscard(refresh)} />
             )}
             <Failure
               failure={
@@ -350,7 +367,7 @@ function ReportDialog({
                 </>
               ) : (
                 <>
-                  <Button variant="outline" disabled={busy} onClick={dismiss}>
+                  <Button variant="outline" disabled={busy || review.busy} onClick={dismiss}>
                     {editing ? "取消" : "关闭"}
                   </Button>
                   {report.status === "submitted" && <SnapshotExport report={report} />}
@@ -394,15 +411,24 @@ function SnapshotExport({ report }: { report: Report }) {
 
 export function Monthly({ manage, initial }: { manage: () => void; initial?: HistoryLink }) {
   const { role, month } = useStation();
-  const [source, setSource] = useState<Report | Match>();
+  const [selection, setSelection] = useState<{ month: string; source?: Report | Match }>({ month });
+  if (selection.month !== month) setSelection({ month });
+  const { source } = selection;
+  function setSource(next?: Report | Match) {
+    setSelection({ month, source: next });
+  }
   const form = useReport({ month });
   const history = useHistory(initial);
   const current = form.data;
 
-  function refresh() {
-    setSource(undefined);
+  function reviewed() {
     form.reload();
     history.reload();
+  }
+
+  function refresh() {
+    setSource();
+    reviewed();
   }
 
   function saved(next: Report) {
@@ -423,6 +449,7 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
                 <div className="flex flex-wrap items-center gap-3">
                   <h2 className="panel-title">{monthLabel(month)}检查表</h2>
                   <Status value={current.status} />
+                  {current.status === "submitted" && <ReviewStage review={current.review} />}
                 </div>
                 <p className="text-muted-foreground text-xs">
                   {current.project} · {current.id ? "模板快照" : "当前模板"} V{current.templateVersion}
@@ -449,6 +476,17 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
                   </div>
                 )}
                 <SnapshotExport report={current} />
+                {current.status === "submitted" && current.id && (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      if (current.id)
+                        setSource({ reportId: current.id, month, origin: { ...current, id: current.id } });
+                    }}
+                  >
+                    {current.review ? "查看详情与复核" : "查看详情"}
+                  </Button>
+                )}
                 {current.total > 0 && current.status !== "submitted" && role === "operator" && (
                   <Button onClick={() => setSource(current)}>
                     <FilePenLine />
@@ -479,7 +517,9 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
       </section>
 
       <HistoryPanel history={history} open={setSource} initial={initial} />
-      {source && <ReportDialog source={source} close={() => setSource(undefined)} refresh={refresh} saved={saved} />}
+      {source && (
+        <ReportDialog source={source} close={() => setSource()} refresh={refresh} reviewed={reviewed} saved={saved} />
+      )}
     </div>
   );
 }

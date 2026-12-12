@@ -12,6 +12,7 @@ import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Choice, type ChoiceOption } from "./choice";
+import { isReviewSummary, type ReviewOrigin, type ReviewSummary, reviewStages } from "./review";
 
 export type Summary = {
   id: string;
@@ -24,7 +25,27 @@ export type Summary = {
   filled: number;
   issues: number;
   updatedAt: string;
+  review?: ReviewSummary | null;
 };
+
+export function ReviewStage({ review }: { review?: ReviewSummary | null }) {
+  if (!isReviewSummary(review)) {
+    return (
+      <span className="text-muted-foreground text-xs">{review === undefined ? "暂不支持复核" : "复核记录待核实"}</span>
+    );
+  }
+  const color = {
+    pending: "text-(--series-primary) bg-(--series-primary)/10",
+    returned: "text-destructive bg-destructive/10",
+    confirmed: "text-(--series-secondary) bg-(--series-secondary)/10",
+  }[review.status];
+  return (
+    <span className={`inline-flex rounded-md px-2 py-1 text-xs font-medium ${color}`}>
+      {reviewStages[review.status]}
+    </span>
+  );
+}
+
 export function Status({ value }: { value: Summary["status"] | "pending" }) {
   const label = { pending: "待填报", draft: "草稿", submitted: "已提交" }[value];
   const Icon = value === "submitted" ? CircleCheck : CircleDashed;
@@ -113,7 +134,14 @@ type Archive = {
 };
 type Filters = Partial<Record<"project" | "month" | "status" | "categoryId" | "itemId" | "q", string>>;
 export type HistoryLink = { field: "categoryId" | "itemId"; id: string; name: string };
-export type Match = { reportId: string; month?: string; categoryId?: string; itemId?: string; itemIds?: string[] };
+export type Match = {
+  reportId: string;
+  month?: string;
+  categoryId?: string;
+  itemId?: string;
+  itemIds?: string[];
+  origin?: ReviewOrigin;
+};
 
 function matchesHistory(data: Archive | null, stationId: string, filters: Filters) {
   return (
@@ -144,6 +172,7 @@ export function useHistory(initial?: HistoryLink) {
     return {
       reportId,
       month: record?.month,
+      origin: record,
       categoryId,
       itemId: filters.itemId,
       itemIds: record?.matchingItems?.map((item) => item.id),
@@ -461,8 +490,11 @@ export function HistoryPanel({
                       <td className="font-medium">{record.month}</td>
                       <td>{record.project}</td>
                       <td>
-                        <Status value={record.status} />
-                        <span className="text-muted-foreground ml-2 text-xs tabular-nums">记录 V{record.version}</span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Status value={record.status} />
+                          <span className="text-muted-foreground text-xs tabular-nums">记录 V{record.version}</span>
+                          {record.status === "submitted" && <ReviewStage review={record.review} />}
+                        </div>
                       </td>
                       {compare && (
                         <td>
