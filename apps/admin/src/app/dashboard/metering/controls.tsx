@@ -82,13 +82,21 @@ export function CsvButton({
   );
 }
 
-export function PlanActions({ row, open }: { row: PlanRow; open: (target: Target) => void }) {
+export function PlanActions({
+  row,
+  open,
+  showHistory = true,
+}: {
+  row: PlanRow;
+  open: (target: Target) => void;
+  showHistory?: boolean;
+}) {
   const { role } = useStation();
   const exists = row.exportPlanVersion !== null;
   const action = exists ? "修订上网计划" : "新增上网计划";
   return (
     <>
-      {exists && (
+      {exists && showHistory && (
         <Button
           variant="ghost"
           size="sm"

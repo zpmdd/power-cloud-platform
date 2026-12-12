@@ -14,18 +14,21 @@ import {
   types,
   type Unit,
 } from "./metering";
+import { PlanDetail } from "./plan-detail";
 
 export function YearReport({
   data,
   unit,
   kind,
   open,
+  refresh,
   visit,
 }: {
   data: Annual;
   unit: Unit;
   kind: Kind;
   open: (target: Target) => void;
+  refresh: () => void;
   visit: (month: string) => void;
 }) {
   const hasPlan = kind === "generation" || kind === "export";
@@ -116,7 +119,7 @@ export function YearReport({
         <table className="data-table" aria-label={`${data.year} 年${title}逐月对比`}>
           <thead>
             <tr>
-              <th>月份</th>
+              <th>月份与计划</th>
               <th>
                 <div className="flex items-center gap-1.5">
                   {hasPlan && (
@@ -152,15 +155,18 @@ export function YearReport({
               return (
                 <tr key={row.month}>
                   <td>
-                    <Button
-                      variant="link"
-                      size="sm"
-                      className="h-auto px-0 text-(--series-primary)"
-                      aria-label={`查看 ${row.month} 月报`}
-                      onClick={() => visit(row.month)}
-                    >
-                      {Number(row.month.slice(-2))} 月
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="link"
+                        size="sm"
+                        className="h-auto w-9 justify-start px-0 text-(--series-primary)"
+                        aria-label={`查看 ${row.month} 月报`}
+                        onClick={() => visit(row.month)}
+                      >
+                        {Number(row.month.slice(-2))} 月
+                      </Button>
+                      <PlanDetail row={row} unit={unit} refresh={refresh} />
+                    </div>
                   </td>
                   <td className="min-w-36">
                     <div aria-hidden className="space-y-1">
@@ -179,10 +185,10 @@ export function YearReport({
                   {cells(row)}
                   {kind === "export" && (
                     <td className="text-right">
-                      {row.exportPlanVersion && (
-                        <span className="text-muted-foreground mr-1 text-xs">V{row.exportPlanVersion}</span>
-                      )}
-                      <PlanActions row={row} open={open} />
+                      <span className="text-muted-foreground mr-1 text-xs">
+                        {row.exportPlanVersion === null ? "未建" : `V${row.exportPlanVersion}`}
+                      </span>
+                      <PlanActions row={row} open={open} showHistory={false} />
                     </td>
                   )}
                 </tr>
@@ -199,7 +205,8 @@ export function YearReport({
         </table>
       </div>
       <p className="text-muted-foreground px-4 py-3 text-xs @xl:px-5">
-        点击月份查看月报。{hasPlan && "计划和实绩分别合计。任一月只有计划或只有实绩时，区间偏差显示“—”。"}
+        点击月份查看月报，计划详情可查看同月发电和上网计划的版本与变更原因。
+        {hasPlan && "计划和实绩分别合计。任一月只有计划或只有实绩时，区间偏差显示“—”。"}
       </p>
     </section>
   );

@@ -9,6 +9,7 @@ import { stationPath } from "@/lib/api";
 import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { GridYear } from "../reports/grid-report";
 import { YearReport } from "./annual";
 import { Choice, Overview } from "./controls";
 import { Daily } from "./daily";
@@ -30,12 +31,18 @@ export default function Page() {
   const year = month.slice(0, 4);
   const isAnnual = view === "annual";
   const monthly = useResource<Monthly>(role, isAnnual ? null : stationPath(station.id, `metering?month=${month}`));
-  const annual = useResource<Annual>(
+  const annual = useResource<Annual & { stationId: string }>(
     role,
     isAnnual ? stationPath(station.id, `metering/annual?year=${year}&startMonth=${start}&endMonth=${end}`) : null,
   );
-  const current = isAnnual ? annual : monthly;
-  const summary = isAnnual ? annual.data?.total : monthly.data;
+  const report = annual.data;
+  const mismatch =
+    report &&
+    (report.stationId !== station.id ||
+      report.year !== year ||
+      report.months.length !== Number(end) - Number(start) + 1 ||
+      report.months.some((row, i) => row.month !== `${year}-${String(Number(start) + i).padStart(2, "0")}`));
+  const summary = isAnnual ? report?.total : monthly.data;
 
   function refresh() {
     setTarget(undefined);
@@ -53,7 +60,7 @@ export default function Page() {
         }
         reload={refresh}
       >
-        <MonthSelect />
+        {isAnnual ? <GridYear /> : <MonthSelect />}
         <Choice label="电量单位" value={unit} options={units} change={(value) => setUnit(value as Unit)} />
       </PageHeading>
       <Tabs className="min-w-0 gap-4" value={view} onValueChange={setView}>
@@ -67,7 +74,7 @@ export default function Page() {
             <div className="flex flex-wrap items-center gap-2">
               {isAnnual && (
                 <>
-                  <span className="text-sm font-medium">{year} 年</span>
+                  <span className="text-muted-foreground text-xs">月份范围</span>
                   <Choice
                     label="起始月"
                     value={start}
@@ -87,8 +94,9 @@ export default function Page() {
             </div>
           )}
         </div>
-        {!current.data && <Pending error={current.error} reload={refresh} />}
-        {summary && view !== "daily" && <Overview summary={summary} kind={kind} unit={unit} />}
+        {mismatch && <Pending error="年报的电站或月份范围与当前选择不符，请重新加载。" reload={refresh} />}
+        {!summary && <Pending error={isAnnual ? annual.error : monthly.error} reload={refresh} />}
+        {!mismatch && summary && view !== "daily" && <Overview summary={summary} kind={kind} unit={unit} />}
         {monthly.data && (
           <>
             <TabsContent value="month" className="space-y-4">
@@ -107,12 +115,13 @@ export default function Page() {
             </TabsContent>
           </>
         )}
-        {annual.data && (
+        {report && !mismatch && (
           <TabsContent value="annual">
             <YearReport
-              data={annual.data}
+              data={report}
               unit={unit}
               kind={kind}
+              refresh={refresh}
               open={setTarget}
               visit={(period) => {
                 update({ month: period });
