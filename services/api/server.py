@@ -2,6 +2,7 @@
 import argparse
 import json
 import sqlite3
+import sys
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -10,8 +11,11 @@ from urllib.parse import parse_qs, urlsplit
 from domain import (Problem, SCOPES, STATIONS, change_task, check, devices,
                     initialize, monthly, plans, revise)
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from modules import REGISTRY
+
 ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
-           for port in (3100, 5173)}
+           for port in (3100, 5173, 5180)}
 
 
 def route(db, method, url, role, body):
@@ -23,6 +27,9 @@ def route(db, method, url, role, body):
     check(len(path) >= 5 and path[:3] == ["", "api", "stations"], 404, "路径不存在")
     sid, resource, *tail = path[3:]
     check(sid in scope, 403, "无该站权限")
+    if resource in REGISTRY:
+        query = parse_qs(url.query, keep_blank_values=True)
+        return REGISTRY[resource].handle(db, method, sid, tail, query, role, body)
     if method == "GET":
         if resource == "devices" and not tail:
             return list(devices(sid))
@@ -119,6 +126,8 @@ if __name__ == "__main__":
     args.db.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(args.db)) as conn, conn:
         initialize(conn)
+        for module in REGISTRY.values():
+            module.initialize(conn)
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.db_path = args.db
         server.serve_forever()

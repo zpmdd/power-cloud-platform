@@ -2,7 +2,7 @@
 
 在仓库根目录用 Python 3.9 或以上运行 `python3 services/api/server.py`。服务只监听 127.0.0.1，默认端口 8100，首次启动创建 SQLite 数据库 `local/demo.sqlite`。可用 `--db` 指定新的演示库，用 `--port` 指定端口。所有示例均为虚构数据。
 
-仅用于本机功能演示。客户端可自行选择 X-Demo-Role，不能据此确认身份或开放网络部署。operator 负责 S1 填报、派单和修订，reviewer 负责 S1 审核，manager 只读 S1 和 S2。省略角色时模拟 operator。允许来自本机 3100、5173 端口的前端请求。
+仅用于本机功能演示。客户端可自行选择 X-Demo-Role，不能据此确认身份或开放网络部署。operator 负责 S1 填报、派单和修订，reviewer 负责 S1 审核，manager 只读 S1 和 S2。省略角色时模拟 operator。允许来自本机 3100、5173、5180 端口的前端请求。
 
 ## 模型与规则
 
