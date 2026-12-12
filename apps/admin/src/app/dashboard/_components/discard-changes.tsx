@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -26,19 +26,33 @@ export function useBeforeUnload(dirty: boolean) {
 
 /** 仅在可能丢失编辑内容时调用。正常保存完成后由表单直接关闭。 */
 export function useDiscardChanges(dirty: boolean, message = "继续操作会丢失尚未保存的修改。") {
-  const [pending, setPending] = useState<{ proceed: () => void } | null>(null);
+  const action = useRef<(() => void) | null>(null);
+  const [pending, setPending] = useState(false);
   useBeforeUnload(dirty);
   const confirmDiscard = useCallback(
     (proceed: () => void) => {
+      if (action.current) return;
       if (!dirty) {
         proceed();
         return;
       }
-      setPending((action) => action ?? { proceed });
+      action.current = proceed;
+      setPending(true);
     },
     [dirty],
   );
-  const cancel = () => setPending(null);
+  function cancel() {
+    action.current = null;
+    setPending(false);
+  }
+
+  function discard() {
+    // 在弹窗卸载前也只能执行一次，取消后到达的确认事件无效。
+    const proceed = action.current;
+    cancel();
+    proceed?.();
+  }
+
   const discardDialog = pending && (
     <Dialog open onOpenChange={(open) => !open && cancel()}>
       <DialogContent showCloseButton={false}>
@@ -50,14 +64,7 @@ export function useDiscardChanges(dirty: boolean, message = "继续操作会丢�
           <Button type="button" variant="outline" onClick={cancel}>
             继续编辑
           </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => {
-              cancel();
-              pending.proceed();
-            }}
-          >
+          <Button type="button" variant="destructive" onClick={discard}>
             放弃并继续
           </Button>
         </DialogFooter>

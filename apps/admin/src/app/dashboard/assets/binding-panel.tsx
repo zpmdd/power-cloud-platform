@@ -11,7 +11,7 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { roles, timestamp } from "@/lib/power";
 
-import { useStation } from "../_components/scope";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import type { Binding, BindingEntry, Detail, ModelClass } from "./assets";
 
@@ -44,6 +44,9 @@ export function BindingPanel({
   const invalid = !editable || disabled || !next || !reason.trim() || reason.length > 1000;
   const wrongDevice = history.data?.some((row) => row.deviceId !== device.id);
   const dirty = Boolean(target || reason);
+  useScopeChangeNotice(dirty || busy ? "请先完成分类绑定或撤销更改，再离开当前页面。" : undefined, {
+    navigation: true,
+  });
 
   useLayoutEffect(() => {
     if (!dirty && !busy) return;

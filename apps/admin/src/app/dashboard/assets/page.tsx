@@ -57,7 +57,7 @@ export default function AssetsPage() {
   const bindingNotice =
     role === "operator" ? "请先完成或撤销分类绑定并关闭弹窗，再切换站点。" : "请先关闭分类绑定详情，再切换站点。";
   const switchNotice = dialog?.kind === "binding" ? bindingNotice : positionNotice;
-  useScopeChangeNotice(switchNotice);
+  useScopeChangeNotice(switchNotice, { navigation: Boolean(positionNotice) });
 
   const areas = useResource<Area>(role, `${base}/areas`);
   const types = useResource<AssetType[]>(role, `${base}/types`);
