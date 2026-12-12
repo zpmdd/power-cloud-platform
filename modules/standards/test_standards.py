@@ -1,0 +1,279 @@
+"""巡检配置与现有任务的隔离回归，仅使用虚构数据。"""
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlencode
+
+import domain
+import server
+from modules import standards
+
+
+def draft(**changes):
+    base = dict(name="虚构卡片核对", sortOrder=5, inspectionType="专项巡检", deviceType="逆变器")
+    return dict(base, **changes)
+
+
+def item(**changes):
+    base = dict(target="卡片", name="检查标记", standard="两处标记相同", method="对照示意图",
+                inputType="choice", options=["一致", "不同"], example="一致")
+    return dict(base, **changes)
+
+
+def config(**changes):
+    base = dict(version=1, workPlan="虚构月计划", cycle="每月", enabled=True,
+                bindings=[dict(id="S1-STD1", version=1)], reason="调整周期")
+    return dict(base, **changes)
+
+
+class StandardsTest(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        domain.initialize(self.db)
+        standards.initialize(self.db)
+
+    def call(self, path="", method="GET", body=None, role="operator", sid="S1", **query):
+        return standards.handle(self.db, method, sid, path.split("/") if path else [],
+                                parse_qs(urlencode(query, doseq=True), keep_blank_values=True),
+                                role, {} if body is None else body)
+
+    def rejects(self, status, *args, **kwargs):
+        with self.assertRaises(domain.Problem) as exc:
+            self.call(*args, **kwargs)
+        self.assertEqual(status, exc.exception.status)
+
+    def test_initialize_is_repeatable_and_respects_caller_transaction(self):
+        self.db.execute("SAVEPOINT changes")
+        before = self.call()
+        standards.initialize(self.db)
+        self.assertEqual(before, self.call())
+        self.assertEqual([s["deviceType"] for s in before["items"]], ["逆变器", "箱变"])
+        self.assertEqual(before["deviceTypes"], list(dict.fromkeys(d["type"] for d in domain.devices("S1"))))
+        self.call(method="POST", body=draft())
+        self.db.execute("ROLLBACK TO changes")
+        self.assertEqual(self.call(), before)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 0)
+
+    def test_framework_edit_copy_reorder_history_and_conflict(self):
+        created = self.call(method="POST", body=draft())
+        key = created["id"]
+        self.assertEqual(created["items"], [])
+        self.assertEqual(self.call()["items"][0]["id"], key)
+        self.rejects(400, "plans/S1-P2", "PUT", config(bindings=[dict(id=key, version=1)]))
+        pair = [item(), item(name="标记数", inputType="number", options=[], example="2.5")]
+        edit = draft(version=1, reason="补充项目", items=pair)
+        second = self.call(key, "PUT", edit)
+        self.rejects(409, key, "PUT", edit)
+        third = self.call(key, "PUT", dict(edit, version=2, reason="调整顺序", items=pair[::-1]))
+        self.assertEqual(third["items"], pair[::-1])
+        self.assertEqual(third["role"], "operator")
+        self.assertTrue(third["at"].endswith("+08:00"))
+        self.assertEqual(self.call(key + "/history"), [third, second, created])
+        self.assertEqual(self.call(key, version=2), second)
+        copy = self.call(method="POST", body=draft(name="虚构副本", items=second["items"]))
+        self.assertNotEqual(copy["id"], key)
+        self.assertEqual(copy["items"], pair)
+        self.assertEqual(copy["version"], 1)
+        standards.initialize(self.db)
+        self.assertEqual(self.call(key), third)
+
+    def test_filters_and_authoritative_plan_catalog(self):
+        data = self.call(q="资料", deviceType="逆变器", planId="S1-P1")
+        self.assertEqual([row["id"] for row in data["items"]], ["S1-STD1"])
+        self.assertEqual(data["items"][0]["itemCount"], 3)
+        self.assertEqual(self.call(q="s1-std1")["items"], data["items"])
+        self.assertEqual(self.call(planId="S1-P2", deviceType="逆变器")["items"], [])
+        self.assertEqual(self.call(deviceType="主变")["items"], [])
+        self.assertEqual([(p["id"], p["name"]) for p in data["plans"]],
+                         [(p["id"], p["name"]) for p in domain.plans("S1")])
+        with patch.object(standards, "plans", return_value=[dict(id="S1-new", name="新虚构方案")]):
+            self.assertEqual(self.call("plans/S1-new")["version"], 0)
+            result = self.call("plans/S1-new", "PUT", config(version=0))
+            self.assertEqual(result["name"], "新虚构方案")
+            self.rejects(404, "plans/S1-P1")
+
+    def test_rejected_queries_do_not_fall_back_to_all_rows(self):
+        for query in (dict(q=" "), dict(q=["a", "b"]), dict(deviceType="外站类型"),
+                      dict(planId="S2-P1"), dict(month="2026-11")):
+            self.rejects(400, **query)
+        for query in (dict(enabled="1"), dict(month="2026-13"), dict(month=""), dict(unknown="x")):
+            self.rejects(400, "plans", **query)
+        self.rejects(400, "S1-STD1", version="0")
+        self.rejects(400, "S1-STD1/history", version=1)
+        self.rejects(404, "S1-STD1", version=99)
+        self.rejects(404, "S1-STD1/other")
+        self.rejects(404, "plans/S1-P1/history/other")
+        self.rejects(400, "", "POST", draft(), q="a")
+
+    def test_station_and_role_isolation(self):
+        for sid in ("S1", "S2"):
+            self.assertTrue(all(row["stationId"] == sid for row in self.call(role="manager", sid=sid)["items"]))
+            self.assertEqual(self.call("plans/" + sid + "-P1", role="manager", sid=sid)["standards"][0]["stationId"], sid)
+        for role in ("reviewer", "manager"):
+            self.call("S1-STD1/history", role=role)
+            self.rejects(403, "", "POST", draft(), role=role)
+            self.rejects(403, "S1-STD1", "PUT", {}, role=role)
+            self.rejects(403, "plans/S1-P1", "PUT", config(), role=role)
+        for role in ("operator", "reviewer", "unknown"):
+            self.rejects(403, sid="S2", role=role)
+        for path in ("S2-STD1", "S2-STD1/history", "plans/S2-P1", "plans/S2-P1/history"):
+            self.rejects(404, path, role="manager")
+        self.rejects(404, "S2-STD1", "PUT", draft())
+        self.rejects(404, "plans/S2-P1", "PUT", config())
+        self.rejects(404, "plans/S1-P1", "PUT", config(bindings=[dict(id="S2-STD1", version=1)]))
+        self.assertEqual(len(self.call("plans/S1-P1/history")), 1)
+
+    def test_invalid_standard_or_item_never_creates_a_revision(self):
+        invalid = [
+            dict(name=" "), dict(name="逆变器资料核对（虚构）"), dict(sortOrder=True),
+            dict(sortOrder=-1), dict(inspectionType=""), dict(deviceType="其他"),
+            dict(items={}), dict(items=[None]), dict(items=[item(), item()]), dict(unknown="x"),
+            dict(items=[item()] * 31), dict(items=[item(target=[])]), dict(items=[item(standard=" ")]),
+            dict(items=[item(method="")]), dict(items=[item(name="")]), dict(items=[item(inputType={})]),
+            dict(items=[item(options=["一致", " 一致 "])]), dict(items=[item(options=["一致"])]),
+            dict(items=[item(options=["一致", ""])]), dict(items=[item(options=[1, 2])]),
+            dict(items=[item(example="其他")]), dict(items=[item(inputType="text")]),
+            dict(items=[item(inputType="multiChoice", example="一致、一致")]),
+            dict(items=[item(inputType="number", options=[], example="NaN")]),
+            dict(items=[item(inputType="number", options=[], example="1.5k")]),
+        ]
+        before = self.call()
+        for changes in invalid:
+            with self.subTest(changes=changes):
+                self.rejects(400, "", "POST", draft(**changes))
+        for changes in (dict(version=True), dict(reason=" "), dict(items=None)):
+            body = dict(draft(version=1, reason="虚构修改", items=[]), **changes)
+            self.rejects(400, "S1-STD1", "PUT", body)
+        self.rejects(400, "S1-STD1", "PUT", draft(version=1, reason="缺少明细"))
+        self.assertEqual(before, self.call())
+
+    def test_plan_keeps_order_and_pinned_versions_after_standard_changes(self):
+        original = self.call("plans/S1-P1")
+        old = original["standards"][0]
+        changed = self.call("S1-STD1", "PUT", draft(version=1, reason="修改卡片", items=[item()]))
+        self.assertEqual(self.call("plans/S1-P1"), original)
+        refs = [dict(id="S1-STD2", version=1), dict(id="S1-STD1", version=2)]
+        body = config(bindings=refs, enabled=False)
+        saved = self.call("plans/S1-P1", "PUT", body)
+        self.rejects(409, "plans/S1-P1", "PUT", body)
+        self.assertEqual(self.call("plans/S1-P1", version=1), original)
+        self.assertEqual(self.call("plans/S1-P1")["standards"], [self.call("S1-STD2"), changed])
+        self.assertEqual(self.call("S1-STD1", version=1), old)
+        self.assertEqual(self.call("plans/S1-P1/history")[0]["bindings"], refs)
+        self.assertEqual(self.call("plans", enabled="false", q="月计划")["items"][0]["version"], saved["version"])
+        self.assertEqual(self.call("plans", enabled="true", q="逆变器")["items"], [])
+        self.assertEqual(len(self.call(planId="S1-P1")["items"]), 2)
+        self.assertEqual(self.call("plans/S1-P2")["version"], 1)
+        self.assertEqual(self.call("plans/S2-P1", role="manager", sid="S2")["version"], 1)
+
+    def test_plan_rejects_bad_bindings_and_missing_fields(self):
+        path = "plans/S1-P1"
+        before = self.call(path)
+        for changes in (dict(version=False), dict(enabled=1), dict(workPlan=" "), dict(reason=""),
+                        dict(cycle="有时"), dict(bindings=[]), dict(bindings=[None]),
+                        dict(bindings=[dict(id="S1-STD1", version=True)]), dict(bindings="S1-STD1"),
+                        dict(bindings=[dict(id="S1-STD1", version=1)] * 2),
+                        dict(bindings=[dict(id="S1-STD1", version=1, name="额外字段")])):
+            self.rejects(400, path, "PUT", config(**changes))
+        self.rejects(404, path, "PUT", config(bindings=[dict(id="S1-STD1", version=100)]))
+        self.rejects(400, path, "PUT", {"version": 1})
+        self.assertEqual(self.call(path), before)
+
+    def test_read_only_execution_counts_and_unchanged_tasks(self):
+        def assign():
+            return domain.change_task(self.db, "S1", None, "operator", {"planId": "S1-P1"})
+
+        def action(task, role, name):
+            return domain.change_task(self.db, "S1", task["id"], role,
+                                      dict(action=name, version=task["version"], note="虚构结果"))
+
+        def stored_tasks():
+            return [tuple(row) for row in self.db.execute("SELECT * FROM tasks ORDER BY id")]
+
+        with patch.object(domain, "now", return_value="2026-11-30T23:59:59+08:00"):
+            first = assign()
+            assign()
+        with patch.object(domain, "now", return_value="2026-12-01T00:00:01+08:00"):
+            first = action(first, "operator", "submit")
+            first = action(first, "reviewer", "return")
+            first = action(first, "operator", "submit")
+            action(first, "reviewer", "archive")
+            assign()
+        snapshot = stored_tasks()
+        self.call("S1-STD1", "PUT", draft(version=1, reason="修改", items=[item()]))
+        self.call("plans/S1-P1", "PUT", config(enabled=False, bindings=[dict(id="S1-STD1", version=2)]))
+        for month, expected in [("2026-11", (2, 1)), ("2026-12", (1, 0)), ("2026-10", (0, 0))]:
+            plan = self.call("plans", month=month)["items"][0]
+            self.assertEqual((plan["taskCount"], plan["executedCount"]), expected)
+        self.assertEqual(self.call("plans", role="manager", sid="S2")["items"][0]["taskCount"], 0)
+        self.assertEqual(snapshot, stored_tasks())
+        self.assertEqual(assign()["status"], "assigned")
+
+
+class QuietHandler(server.Handler):
+    def log_message(self, *args):
+        pass
+
+
+class StandardsHttpTest(unittest.TestCase):
+    def test_http_role_filter_and_two_concurrent_writers(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(server.REGISTRY, standards=standards):
+            path = Path(folder) / "sample.sqlite"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.row_factory = sqlite3.Row
+                domain.initialize(db)
+                standards.initialize(db)
+            with ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler) as http:
+                http.db_path = path
+
+                def request(suffix, method="GET", body=None, role="operator"):
+                    with closing(HTTPConnection(*http.server_address, timeout=5)) as conn:
+                        payload = None if body is None else json.dumps(body)
+                        conn.request(method, "/api/stations/S1/standards" + suffix, payload,
+                                     headers={"X-Demo-Role": role, "Content-Type": "application/json"})
+                        response = conn.getresponse()
+                        return response.status, json.loads(response.read())
+
+                worker = threading.Thread(target=http.serve_forever, kwargs={"poll_interval": 0.02})
+                worker.start()
+                try:
+                    status, result = request("?" + urlencode({"deviceType": "箱变"}))
+                    self.assertEqual(status, 200)
+                    self.assertEqual(len(result["items"]), 1)
+                    self.assertEqual(request("", "POST", draft(), "manager")[0], 403)
+                    self.assertEqual(request("/plans/S1-P1", "PUT", config(), "reviewer")[0], 403)
+                    status, created = request("", "POST", draft())
+                    self.assertEqual(status, 200)
+                    suffix = "/" + created["id"]
+
+                    def save(label):
+                        return request(suffix, "PUT", draft(version=1, reason=label, items=[item(name=label)]))[0]
+
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        self.assertEqual(sorted(pool.map(save, ["项目甲", "项目乙"])), [200, 409])
+                    self.assertEqual(len(request(suffix + "/history")[1]), 2)
+                    plan = config(bindings=[dict(id=created["id"], version=2)])
+                    self.assertEqual(request("/plans/S1-P1", "PUT", plan)[0], 200)
+                    self.assertEqual(request("/plans/S1-P1")[1]["standards"][0], request(suffix)[1])
+                finally:
+                    http.shutdown()
+                    worker.join()
+            with closing(sqlite3.connect(path)) as db:
+                db.row_factory = sqlite3.Row
+                standards.initialize(db)
+                row = standards.handle(db, "GET", "S1", ["plans", "S1-P1"], {}, "operator", {})
+                self.assertEqual(row["bindings"], plan["bindings"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,296 @@
+"""电力云平台 · 虚构巡检配置。方案只引用标准快照，任务只读。"""
+import json
+import re
+from uuid import uuid4
+
+from domain import Problem, SCOPES, STATIONS, check, devices, now, plans, verify_version
+
+
+def initialize(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS standards_versions(
+            station TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
+            version INTEGER NOT NULL, data TEXT NOT NULL,
+            PRIMARY KEY(station, kind, id, version))""")
+    for site in STATIONS:
+        sid = site["id"]
+        for index, (device, cycle, items) in enumerate(_examples(), 1):
+            key = f"{sid}-STD{index}"
+            data = dict(name=f"{device}资料核对（虚构）", deviceType=device,
+                        inspectionType="日常巡检", sortOrder=index * 10, items=items)
+            _append(db, sid, "standard", key, 1, data, "seed", "虚构标准样例")
+            pid = f"{sid}-P{index}"
+            if any(plan["id"] == pid for plan in plans(sid)):
+                config = dict(workPlan="设备资料巡检（虚构）", cycle=cycle,
+                              enabled=True, bindings=[dict(id=key, version=1)])
+                _append(db, sid, "plan", pid, 1, config, "seed", "虚构方案配置")
+
+
+def _examples():
+    # 仅演示虚构台账与示意图的填写方式。
+    return [
+        ("逆变器", "每日", [
+            dict(target="设备卡片", name="编号一致性", standard="卡片编号与示意图标记一致",
+                 method="比对两处样例编号", inputType="choice",
+                 options=["一致", "不一致", "无法辨认"], example="一致"),
+            dict(target="示意图", name="标记数量", standard="计入图中全部逆变器标记",
+                 method="按图例统计标记个数", inputType="number", options=[], example="4"),
+            dict(target="设备卡片", name="备注", standard="注明样例编号及备注内容",
+                 method="摘录卡片文字", inputType="text", options=[], example="示例 01，标记清晰"),
+        ]),
+        ("箱变", "每周", [
+            dict(target="设备卡片", name="资料完整性", standard="核对样例中可辨认的字段",
+                 method="勾选图中已有字段", inputType="multiChoice",
+                 options=["编号", "型号", "名称"], example="编号、名称"),
+            dict(target="外观示意图", name="图例说明", standard="记录图例中的外观描述",
+                 method="摘录示意图文字", inputType="text", options=[], example="蓝色标记"),
+        ]),
+    ]
+
+
+def _append(db, sid, kind, key, version, data, role, reason):
+    record = dict(data, stationId=sid, id=key, version=version, role=role, reason=reason, at=now())
+    inserted = db.execute("""
+        INSERT INTO standards_versions(station,kind,id,version,data) VALUES(?,?,?,?,?)
+        ON CONFLICT(station,kind,id,version) DO NOTHING""",
+        (sid, kind, key, version, json.dumps(record, ensure_ascii=False)))
+    check(inserted.rowcount == 1 or role == "seed", 409, "版本已更新，请重新加载")
+    return record
+
+
+def _versions(db, sid, kind, key, version=None, history=False):
+    sql = "SELECT data FROM standards_versions WHERE station=? AND kind=? AND id=?"
+    args = [sid, kind, key]
+    if version is not None:
+        sql += " AND version=?"
+        args.append(version)
+    sql += " ORDER BY version DESC"
+    if not history:
+        sql += " LIMIT 1"
+    rows = [json.loads(row[0]) for row in db.execute(sql, args)]
+    check(rows, 404, "配置或版本不存在")
+    return rows if history else rows[0]
+
+
+def _current(db, sid, kind):
+    rows = db.execute("""
+        SELECT v.data FROM standards_versions v
+        WHERE v.station=? AND v.kind=? AND v.version=(
+            SELECT MAX(s.version) FROM standards_versions s
+            WHERE s.station=v.station AND s.kind=v.kind AND s.id=v.id)""", (sid, kind))
+    return [json.loads(row[0]) for row in rows]
+
+
+def _types(sid):
+    return list(dict.fromkeys(device["type"] for device in devices(sid)))
+
+
+def _text(value, label, limit=80, optional=False):
+    check(isinstance(value, str) and len(value) <= limit and (optional or value.strip()),
+          400, f"{label}须填写有效文本，最多 {limit} 字")
+    check(not re.search(r"[\x00-\x1f\ud800-\udfff]", value.strip()), 400, f"{label}须为单行文本")
+    return value.strip()
+
+
+def _item(raw, index):
+    prefix = f"第 {index} 项"
+    fields = {"target", "name", "standard", "method", "inputType", "options", "example"}
+    check(isinstance(raw, dict) and raw.keys() <= fields, 400, prefix + "字段无效")
+    kind = raw.get("inputType")
+    check(kind in ("choice", "multiChoice", "number", "text"), 400, prefix + "填报类型无效")
+    options = raw.get("options", [])
+    check(isinstance(options, list), 400, prefix + "选项必须为数组")
+    example = _text(raw.get("example", ""), prefix + "填写示例", 160, optional=True)
+    if kind in ("choice", "multiChoice"):
+        check(2 <= len(options) <= 12, 400, prefix + "须有 2 至 12 个选项")
+        options = [_text(option, prefix + "选项", 32) for option in options]
+        check(len(set(options)) == len(options) and not any("、" in opt for opt in options),
+              400, prefix + "选项不能重复或含顿号")
+        if example:
+            values = example.split("、") if kind == "multiChoice" else [example]
+            check(len(set(values)) == len(values) and set(values) <= set(options),
+                  400, prefix + "填写示例须从选项中选择，多选用顿号分隔")
+    else:
+        check(not options, 400, prefix + "文本或数值填报不应有选项")
+        if kind == "number" and example:
+            check(re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", example), 400, prefix + "填写示例应为数字")
+    return dict(target=_text(raw.get("target"), prefix + "巡视对象"),
+                name=_text(raw.get("name"), prefix + "巡视项目"),
+                standard=_text(raw.get("standard"), prefix + "巡视标准", 300),
+                method=_text(raw.get("method"), prefix + "检查方法", 300),
+                inputType=kind, options=options, example=example)
+
+
+def _save_standard(db, sid, key, body, role):
+    fields = {"name", "sortOrder", "inspectionType", "deviceType", "items", "reason"}
+    version = 1
+    if key is not None:
+        fields.add("version")
+        previous = _versions(db, sid, "standard", key)
+        verify_version(body, previous["version"])
+        version = previous["version"] + 1
+        check("items" in body, 400, "请提供完整巡视项目列表")
+    check(body.keys() <= fields, 400, "标准字段无效")
+    name = _text(body.get("name"), "标准名称")
+    order = body.get("sortOrder")
+    check(type(order) is int and 0 <= order <= 9999, 400, "排序号须为 0 至 9999 的整数")
+    check(body.get("deviceType") in _types(sid), 400, "请选择本站设备类型")
+    raw = body.get("items", [])
+    check(isinstance(raw, list) and len(raw) <= 30, 400, "巡视项目须为列表且最多 30 项")
+    items = [_item(item, i) for i, item in enumerate(raw, 1)]
+    check(len({(item["target"], item["name"]) for item in items}) == len(items),
+          400, "同一巡视对象的项目名称不能重复")
+    data = dict(name=name, deviceType=body["deviceType"], sortOrder=order, items=items,
+                inspectionType=_text(body.get("inspectionType"), "巡检类型", 32))
+    reason = _text(body.get("reason", "" if key else "新建标准"), "变更说明", 200)
+    for other in _current(db, sid, "standard"):
+        if other["id"] != key:
+            check(name.casefold() != other["name"].casefold(), 400, "本站已有同名标准")
+    if key is not None:
+        check(any(previous[k] != v for k, v in data.items()), 400, "标准内容未变更")
+    return _append(db, sid, "standard", key or (sid + "-" + uuid4().hex), version, data, role, reason)
+
+
+def _plans(db, sid):
+    configured = {row["id"]: row for row in _current(db, sid, "plan")}
+    result = []
+    for plan in plans(sid):
+        current = configured.get(plan["id"], dict(stationId=sid, version=0, enabled=False,
+                                                  cycle="每日", workPlan="", bindings=[]))
+        result.append(dict(current, **plan))
+    return result
+
+
+def _bound(db, sid, bindings):
+    check(isinstance(bindings, list) and 1 <= len(bindings) <= 12, 400, "请选择 1 至 12 个巡检标准")
+    seen = set()
+    result = []
+    for ref in bindings:
+        check(isinstance(ref, dict) and ref.keys() == {"id", "version"}
+              and isinstance(ref["id"], str) and type(ref["version"]) is int
+              and 1 <= ref["version"] <= 2147483647, 400, "标准引用无效")
+        check(_text(ref["id"], "标准编号") == ref["id"], 400, "标准编号无效")
+        check(ref["id"] not in seen, 400, "请勿重复引用同一标准")
+        seen.add(ref["id"])
+        standard = _versions(db, sid, "standard", ref["id"], ref["version"])
+        check(standard["items"], 400, "不可引用没有巡视项目的标准版本")
+        result.append(standard)
+    return result
+
+
+def _save_plan(db, sid, current, body, role):
+    verify_version(body, current["version"])
+    check(body.keys() == {"version", "workPlan", "cycle", "enabled", "bindings", "reason"},
+          400, "请提交完整方案配置")
+    check(type(body["enabled"]) is bool, 400, "方案启用状态无效")
+    check(body["cycle"] in ("每日", "每周", "每月", "每季", "每年"), 400, "请选择执行周期")
+    _bound(db, sid, body["bindings"])
+    data = dict(bindings=body["bindings"], enabled=body["enabled"], cycle=body["cycle"],
+                workPlan=_text(body["workPlan"], "生产工作计划"))
+    check(any(current[k] != v for k, v in data.items()), 400, "方案配置未变更")
+    saved = _append(db, sid, "plan", current["id"], current["version"] + 1,
+                    data, role, _text(body["reason"], "变更说明", 200))
+    return dict(saved, name=current["name"])
+
+
+def _filters(query, allowed):
+    check(query.keys() <= allowed, 400, "不支持该查询条件")
+    result = {}
+    for key, values in query.items():
+        check(len(values) == 1, 400, "每项查询条件只能填写一次")
+        result[key] = _text(values[0], "查询条件")
+    return result
+
+
+def _catalog(db, sid, query):
+    params = _filters(query, {"q", "deviceType", "planId"})
+    types = _types(sid)
+    configs = _plans(db, sid)
+    if "deviceType" in params:
+        check(params["deviceType"] in types, 400, "本站无此设备类型")
+    refs = None
+    if "planId" in params:
+        plan = next((p for p in configs if p["id"] == params["planId"]), None)
+        check(plan, 400, "本站无此方案")
+        refs = {ref["id"] for ref in plan["bindings"]}
+    word = params.get("q", "").casefold()
+    rows = []
+    for row in _current(db, sid, "standard"):
+        if refs is not None and row["id"] not in refs:
+            continue
+        if "deviceType" in params and row["deviceType"] != params["deviceType"]:
+            continue
+        if word not in row["name"].casefold() and word not in row["id"].casefold():
+            continue
+        row["itemCount"] = len(row.pop("items"))
+        rows.append(row)
+    rows.sort(key=lambda s: (s["sortOrder"], s["name"], s["id"]))
+    return dict(stationId=sid, deviceTypes=types, plans=configs, items=rows)
+
+
+def _plan_list(db, sid, query):
+    params = _filters(query, {"month", "enabled", "q"})
+    month = params.get("month")
+    if month:
+        check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", month), 400, "月份无效")
+    if "enabled" in params:
+        check(params["enabled"] in ("true", "false"), 400, "启用状态无效")
+    word = params.get("q", "").casefold()
+    rows = {}
+    for plan in _plans(db, sid):
+        if "enabled" in params and plan["enabled"] != (params["enabled"] == "true"):
+            continue
+        if word not in plan["name"].casefold() and word not in plan["workPlan"].casefold():
+            continue
+        rows[plan["id"]] = dict(plan, taskCount=0, executedCount=0)
+    for record in db.execute("SELECT data FROM tasks WHERE station=?", (sid,)):
+        task = json.loads(record[0])
+        plan = rows.get(task["planId"])
+        history = task["history"]
+        if plan is None or (month and history[0]["at"][:7] != month):
+            continue
+        plan["taskCount"] += 1
+        plan["executedCount"] += int(any(event["action"] == "submit" for event in history))
+    return dict(stationId=sid, month=month, items=list(rows.values()))
+
+
+def handle(db, method, sid, tail, query, role, body):
+    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    if method != "GET":
+        check(role == "operator", 403, "仅运行员可维护巡检配置")
+        check(not query and isinstance(body, dict), 400, "写入参数无效")
+    is_plan = tail[:1] == ["plans"]
+    path = tail[1:] if is_plan else tail
+    if not path:
+        if method == "GET":
+            return _plan_list(db, sid, query) if is_plan else _catalog(db, sid, query)
+        if not is_plan and method == "POST":
+            return _save_standard(db, sid, None, body, role)
+        raise Problem(404, "资源不存在")
+    check(len(path) == 1 or path[1:] == ["history"], 404, "路径不存在")
+    key = path[0]
+    kind = "plan" if is_plan else "standard"
+    if is_plan:
+        plan = next((p for p in _plans(db, sid) if p["id"] == key), None)
+        check(plan, 404, "巡检方案不存在")
+    if method == "PUT" and len(path) == 1:
+        if is_plan:
+            return _save_plan(db, sid, plan, body, role)
+        return _save_standard(db, sid, key, body, role)
+    check(method == "GET", 404, "资源不存在")
+    if len(path) == 2:
+        check(not query, 400, "版本历史不接受查询条件")
+        if is_plan and not plan["version"]:
+            return []
+        return _versions(db, sid, kind, key, history=True)
+    value = _filters(query, {"version"}).get("version")
+    if value:
+        check(re.fullmatch(r"[1-9][0-9]{0,9}", value), 400, "版本号无效")
+    if is_plan and not value:
+        row = plan
+    else:
+        row = _versions(db, sid, kind, key, int(value) if value else None)
+    if is_plan:
+        standards = _bound(db, sid, row["bindings"]) if row["bindings"] else []
+        return dict(row, name=plan["name"], standards=standards)
+    return row
