@@ -28,6 +28,7 @@ import {
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { PhotoGallery } from "../tasks/_components/photo-gallery";
+import { PlanPeriod } from "../tasks/_components/plan-period";
 import { type Inspection, statusColor } from "./inspection";
 
 const actions = { assign: "派单", submit: "提交结果", return: "退回补充", archive: "审核归档" };
@@ -127,7 +128,7 @@ function Timeline({ task }: { task: Task & Inspection }) {
           <span>退回 {number(task.returnCount)} 次</span>
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 border-t pt-2 tabular-nums">
-          <span>计划日期 {task.plannedDate ?? "未记录"}</span>
+          <PlanPeriod task={task} />
           <span>方案版本 {task.planVersion ? `V${task.planVersion}` : "未记录"}</span>
           <span>{items.length ? `巡检项目 ${items.length} 项` : "文字填报"}</span>
           <span>执行周期 {task.cycle ?? "未记录"}</span>

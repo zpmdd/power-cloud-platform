@@ -166,6 +166,50 @@ class InspectionsTest(unittest.TestCase):
             self.assertEqual(detail.get("plannedDate"), task.get("plannedDate"))
         self.assertNotIn("plannedDate", self.request(legacy["id"] + "/history"))
 
+    def test_overlapping_periods_use_start_year_and_count_each_task_once(self):
+        standards.initialize(self.db)
+
+        def issue(start, end=None):
+            body = dict(planId="S1-P1", planVersion=1, plannedDate=start)
+            if end:
+                body["plannedEndDate"] = end
+            snapshot = assignment(self.db, "S1", "operator", body)
+            with patch("domain.now", return_value="2026-11-30T23:59:59+08:00"):
+                return domain.change_task(self.db, "S1", None, "operator", body, snapshot=snapshot)
+
+        legacy = self.assign()
+        span = issue("2026-12-30", "2027-01-03")
+        single = issue("2027-01-03")
+        nested = issue("2027-01-01", "2027-01-02")
+        self.db.execute("PRAGMA query_only=ON")
+        for params, expected in (
+                ("plannedEndDate=2026-12-29", []),
+                ("plannedEndDate=2026-12-30", [span]),
+                ("plannedStartDate=2027-01-01&plannedEndDate=2027-01-01", [nested, span]),
+                ("plannedStartDate=2027-01-03", [single, span]),
+                ("plannedStartDate=2027-01-04", []),
+                ("plannedStartDate=2026-12-01&plannedEndDate=2027-02-01", [nested, single, span]),
+                ("plannedYear=2026&plannedStartDate=2027-01-01", [span]),
+                ("plannedYear=2027&plannedEndDate=2027-01-02", [nested]),
+                ("plannedYear=2027&month=2026-11", [nested, single]),
+                ("plannedYear=2027&year=2027", []),
+                ("year=2026", [nested, single, span, legacy])):
+            with self.subTest(params=params):
+                listing = self.request("?" + params)
+                report = self.request("report?" + params)
+                self.assertEqual([row["id"] for row in listing["items"]], [row["id"] for row in expected])
+                self.assertEqual(listing["summary"], report["summary"])
+                self.assertEqual(report["summary"]["total"], len(expected))
+                self.assertEqual(report["byPlan"][0]["total"], len(expected))
+                self.assertEqual(report["byMonth"], [dict(month="2026-11", **report["summary"])] if expected else [])
+        self.assertEqual(self.request(span["id"] + "/history")["plannedEndDate"], "2027-01-03")
+        for task in (legacy, single):
+            self.assertNotIn("plannedEndDate", self.request(task["id"] + "/history"))
+        group, = self.request("execution?taskType=inspection&year=2026")["groups"]
+        self.assertEqual(group["byMonth"][10]["total"], 4)
+        self.assertEqual(group["byMonth"][11]["total"], 0)
+        self.assertEqual(self.request("execution?taskType=inspection&year=2027")["groups"][0]["summary"]["total"], 0)
+
     def test_exact_historical_work_plan_and_station_options(self):
         standards.initialize(self.db)
         path = ["plans", "S1-P1"]
@@ -236,6 +280,58 @@ class InspectionsTest(unittest.TestCase):
         self.assertEqual(report["byPlan"][-1]["executedCount"], 1)
         self.assertEqual(self.request("report" + query)["summary"], self.request(query)["summary"])
 
+    def test_missing_catalog_groups_by_saved_id_without_registering_plans(self):
+        first = domain.register_plan(self.db, "S1", "虚构档案甲")["id"]
+        second = domain.register_plan(self.db, "S1", "虚构档案乙")["id"]
+        other = domain.register_plan(self.db, "S2", "虚构档案甲")["id"]
+        self.assign()
+        self.assign(first)
+        submitted = self.act(self.assign(first), "submit")
+        self.assign(second)
+        self.assign(other)
+        # 只在本用例的内存库中模拟历史任务完整、目录记录缺失的状态。
+        self.db.execute("DELETE FROM inspection_plan_names")
+        changes = self.db.total_changes
+        self.db.execute("PRAGMA query_only=ON")
+        for role in ("operator", "reviewer", "manager"):
+            listing = self.request(role=role)
+            report = self.request("report", role=role)
+            self.assertEqual(listing["historicalPlanIds"], sorted([first, second]))
+            self.assertEqual(report["historicalPlanIds"], listing["historicalPlanIds"])
+            self.assertEqual(listing["summary"], report["summary"])
+            self.assertEqual(sum(row["total"] for row in report["byPlan"]), 4)
+            groups = {row["planId"]: row for row in report["byPlan"]}
+            self.assertEqual(set(groups), {"S1-P1", "S1-P2", first, second})
+            self.assertEqual((groups[first]["total"], groups[second]["total"]), (2, 1))
+            for pid in (first, second):
+                self.assertIn(pid, groups[pid]["planName"])
+                self.assertIn("目录缺失", groups[pid]["planName"])
+            params = "?planId=" + first + "&status=submitted"
+            item, = self.request(params, role=role)["items"]
+            self.assertEqual(item["id"], submitted["id"])
+            selected, = self.request("report" + params, role=role)["byPlan"]
+            self.assertEqual((selected["planId"], selected["total"]), (first, 1))
+            self.rejected(400, "report?planId=" + other, role=role)
+        self.assertEqual(self.request("report", "S2", "manager")["historicalPlanIds"], [other])
+        self.assertEqual(domain.plans("S1", self.db), domain.plans("S1"))
+        with self.assertRaises(domain.Problem) as unavailable:
+            assignment(self.db, "S1", "operator", dict(planId=first))
+        self.assertEqual(unavailable.exception.status, 400)
+        self.assertEqual(self.db.total_changes, changes)
+
+    def test_read_only_legacy_database_without_directory_table(self):
+        pid = domain.register_plan(self.db, "S1", "虚构历史巡检")["id"]
+        self.assign(pid)
+        old = sqlite3.connect(":memory:")
+        self.addCleanup(old.close)
+        old.row_factory = sqlite3.Row
+        old.execute(self.db.execute("SELECT sql FROM sqlite_master WHERE name='tasks'").fetchone()[0])
+        old.executemany("INSERT INTO tasks VALUES(?,?,?)", self.db.execute("SELECT * FROM tasks"))
+        old.execute("PRAGMA query_only=ON")
+        report = inspections.handle(old, "GET", "S1", ["report"], {"planId": [pid]}, "manager", {})
+        self.assertEqual(report["historicalPlanIds"], [pid])
+        self.assertEqual(report["byPlan"][0]["total"], 1)
+
     def test_roles_stations_and_read_only_routes(self):
         first = self.assign()
         # 独立库直接构造另一站的虚构历史，用于验证同一查看角色的站内边界。
@@ -262,6 +358,7 @@ class InspectionsTest(unittest.TestCase):
                       "month=2026-1", "startDate=2026-02-29", "endDate=20261201",
                       "startDate=2026-12-01&endDate=2026-11-30", "year=2026&month=2026-11",
                       "month=2026-11&startDate=2026-11-01", "year=2026&year=2026", "other=1",
+                      "plannedYear=26", "plannedYear=", "plannedYear=2026&plannedYear=2027",
                       "plannedStartDate=2026-02-29", "plannedEndDate=20261201",
                       "plannedStartDate=2027-01-01&plannedEndDate=2026-12-31",
                       "plannedStartDate=", "plannedEndDate=2026-01-01&plannedEndDate=2026-01-01",

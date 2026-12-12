@@ -39,9 +39,9 @@ export function Choice<T extends string>({
         <SelectTrigger id={id} className="w-full">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent position="popper">
+        <SelectContent position="popper" className="max-w-[min(28rem,90vw)]">
           {options.map(([key, name]) => (
-            <SelectItem key={key} value={key}>
+            <SelectItem key={key} value={key} className="[overflow-wrap:anywhere] whitespace-normal">
               {name}
             </SelectItem>
           ))}
@@ -85,11 +85,13 @@ function DateRange({
 
 export function InspectionFilters({
   plans,
+  historicalPlanIds = [],
   workPlans,
   applied,
   apply,
 }: {
   plans: Plan[];
+  historicalPlanIds?: string[];
   workPlans?: string[];
   applied: Filters;
   apply: (next: Filters) => void;
@@ -101,6 +103,7 @@ export function InspectionFilters({
   const invalidRange = period === "range" && Boolean(endDate) && startDate > endDate;
   const invalidPlan = Boolean(plannedEndDate) && plannedStartDate > plannedEndDate;
   const invalid = invalidRange || invalidPlan;
+  const historical = historicalPlanIds.filter((id) => !plans.some((plan) => plan.id === id));
 
   function reset() {
     const next = defaultFilters(month);
@@ -123,7 +126,11 @@ export function InspectionFilters({
             id="inspection-plan"
             label="巡检方案"
             value={draft.planId}
-            options={[["all", "全部方案"], ...plans.map((plan): [string, string] => [plan.id, plan.name])]}
+            options={[
+              ["all", "全部方案"],
+              ...plans.map((plan): [string, string] => [plan.id, plan.name]),
+              ...historical.map((id): [string, string] => [id, `历史编号 ${id}（目录缺失）`]),
+            ]}
             change={(planId) => setDraft({ ...draft, planId })}
           />
         </div>
@@ -137,6 +144,22 @@ export function InspectionFilters({
               ...statuses.map((status): [Filters["status"], string] => [status, statusNames[status]]),
             ]}
             change={(status) => setDraft({ ...draft, status })}
+          />
+        </div>
+        <div className="min-w-0 flex-[1_1_9rem] space-y-2">
+          <Label className="text-muted-foreground text-xs" htmlFor="inspection-planned-year">
+            计划年度（开始年）
+          </Label>
+          <Input
+            id="inspection-planned-year"
+            inputMode="numeric"
+            pattern="[1-9][0-9]{3}"
+            maxLength={4}
+            title="请输入四位计划开始年度"
+            placeholder="不限"
+            className="tabular-nums"
+            value={draft.plannedYear}
+            onChange={(event) => setDraft({ ...draft, plannedYear: event.target.value })}
           />
         </div>
         <div className="min-w-0 flex-[2_1_14rem] space-y-2">
@@ -222,10 +245,17 @@ export function InspectionFilters({
         </div>
       ) : (
         <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs leading-relaxed" role="status">
-          <span>日期范围含首尾，可只填一端。派单日期和计划日期同时填写时取交集。</span>
-          {(plannedStartDate || plannedEndDate) && <span>未记录计划日期的任务不计入本次筛选。</span>}
+          <span>日期范围含首尾，可只填一端。计划期与查询日期有重叠即匹配，每单计一次。派单与计划条件取交集。</span>
+          {(draft.plannedYear || plannedStartDate || plannedEndDate) && (
+            <span>未记录计划日期的任务不计入本次筛选。</span>
+          )}
           {changed && <span className="text-(--series-primary)">筛选条件已修改，点击查询后更新下方结果。</span>}
         </div>
+      )}
+      {historical.length > 0 && (
+        <p className="text-muted-foreground text-xs leading-relaxed">
+          本站有 {historical.length} 个历史方案编号缺少目录记录，已单独列出，仅供查询。
+        </p>
       )}
     </form>
   );

@@ -116,7 +116,7 @@ function Breakdown({ monthly, rows }: { monthly: boolean; rows: Report["byPlan"]
             <tbody>
               {rows.map((row) => (
                 <tr key={"month" in row ? row.month : row.planId}>
-                  <td className="bg-card sticky left-0 text-left font-medium">
+                  <td className="bg-card sticky left-0 max-w-56 text-left font-medium [overflow-wrap:anywhere] whitespace-normal">
                     {"month" in row ? monthLabel(row.month) : row.planName}
                   </td>
                   <td>{number(row.total)}</td>
@@ -138,8 +138,15 @@ function Breakdown({ monthly, rows }: { monthly: boolean; rows: Report["byPlan"]
 }
 
 export function ExecutionReport({ report }: { report: Report }) {
+  const grouped = report.byPlan.reduce((sum, row) => sum + row.total, 0);
   return (
     <div className="space-y-4">
+      {grouped !== report.summary.total && (
+        <p role="alert" className="text-destructive text-sm">
+          巡检任务共 {number(report.summary.total)} 项，按方案合计 {number(grouped)}{" "}
+          项。请核对服务版本和方案目录后再使用分组数据。
+        </p>
+      )}
       <Breakdown monthly={false} rows={report.byPlan} />
       <Breakdown monthly rows={report.byMonth} />
     </div>

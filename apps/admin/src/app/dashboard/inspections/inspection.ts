@@ -17,7 +17,7 @@ export type Summary = {
   archiveRate: number | null;
 };
 
-type Result = { stationId: string; summary: Summary; workPlans?: string[] };
+type Result = { stationId: string; summary: Summary; workPlans?: string[]; historicalPlanIds?: string[] };
 export type InspectionList = Result & { items: Inspection[] };
 export type Report = Result & {
   byPlan: (Summary & { planId: string; planName: string })[];
@@ -40,6 +40,7 @@ export type Filters = {
   month: string;
   startDate: string;
   endDate: string;
+  plannedYear: string;
   plannedStartDate: string;
   plannedEndDate: string;
   workPlan: string;
@@ -54,13 +55,14 @@ export function defaultFilters(month: string): Filters {
     month,
     startDate: "",
     endDate: "",
+    plannedYear: "",
     plannedStartDate: "",
     plannedEndDate: "",
     workPlan: "",
   };
 }
 
-// 计划日期与选用的派单时间条件独立，两种范围均允许只填一端。
+// 计划年度按开始日归属，计划日期按期间相交，与派单时间条件取交集。
 export function inspectionQuery(filters: Filters) {
   const { planId, status, period, year, month, startDate, endDate } = filters;
   const params = new URLSearchParams();
@@ -72,6 +74,7 @@ export function inspectionQuery(filters: Filters) {
     if (startDate) params.set("startDate", startDate);
     if (endDate) params.set("endDate", endDate);
   }
+  if (filters.plannedYear) params.set("plannedYear", filters.plannedYear);
   if (filters.plannedStartDate) params.set("plannedStartDate", filters.plannedStartDate);
   if (filters.plannedEndDate) params.set("plannedEndDate", filters.plannedEndDate);
   if (filters.workPlan.trim()) params.set("workPlan", filters.workPlan.trim());

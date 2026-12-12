@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { number, statusNames, timestamp } from "@/lib/power";
 
+import { PlanPeriod } from "../tasks/_components/plan-period";
 import { HistorySheet } from "./history";
 import { type Inspection, statusColor } from "./inspection";
 
@@ -41,13 +42,12 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
             {rows.map((item) => (
               <tr key={item.id}>
                 <td>
-                  <div className="font-medium">{item.title}</div>
+                  <div className="max-w-72 font-medium [overflow-wrap:anywhere] whitespace-normal">{item.title}</div>
                   <div className="text-muted-foreground mt-0.5 text-xs" title={item.id}>
                     #{item.id.slice(0, 8)} · 任务 V{item.version}
                   </div>
-                  <div className="text-muted-foreground mt-0.5 text-xs">
-                    计划日期 {item.plannedDate ?? "未记录"} ·{" "}
-                    {item.planVersion ? `方案 V${item.planVersion}` : "方案版本未记录"}
+                  <div className="text-muted-foreground mt-0.5 max-w-72 text-xs whitespace-normal">
+                    <PlanPeriod task={item} /> · {item.planVersion ? `方案 V${item.planVersion}` : "方案版本未记录"}
                   </div>
                   <div className="text-muted-foreground mt-0.5 max-w-56 text-xs [overflow-wrap:anywhere] whitespace-normal @4xl:hidden">
                     工作计划 {item.workPlan ?? "未记录"} · 周期 {item.cycle ?? "未记录"}

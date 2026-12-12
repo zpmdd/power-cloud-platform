@@ -76,6 +76,7 @@ export default function InspectionsPage() {
           <InspectionFilters
             key={query}
             plans={plans.data}
+            historicalPlanIds={wrongStation ? [] : data?.historicalPlanIds}
             workPlans={wrongStation ? [] : data?.workPlans}
             applied={filters}
             apply={apply}
