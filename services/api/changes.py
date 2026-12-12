@@ -70,6 +70,22 @@ def _changes(sid, resource, tail, result):
             yield _event("task", _TASK, result)
     elif resource == "production":
         yield from _production(tail, result)
+    elif resource == "standards":
+        if tail[:1] == ["plans"]:
+            if tail[-1] == "references":
+                label = "更新巡检方案标准引用"
+            else:
+                label = "新增巡检方案" if len(tail) == 1 else "修订巡检方案"
+            yield "inspectionPlan", label, result["id"], result["version"]
+        else:
+            label = "修订巡检标准" if tail else "新增巡检标准"
+            yield "standard", label, result["id"], result["version"]
+    elif resource == "metering":
+        version = result["version"]
+        if tail[0] == "plans":
+            yield "gridPlan", "新建上网计划" if version == 1 else "修订上网计划", result["period"], version
+        elif tail[0] == "daily":
+            yield "reading", "新增独立计量日报" if version == 1 else "修订独立计量日报", result["period"], version
     elif resource == "safety":
         yield from _safety(tail, result)
     elif resource == "equipment":

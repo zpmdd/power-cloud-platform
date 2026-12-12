@@ -13,10 +13,14 @@ import { Empty, Pending } from "../_components/state";
 
 const resources = {
   task: "巡检任务",
+  inspectionPlan: "巡检方案",
+  standard: "巡检标准",
   production: "生产任务与方案",
   request: "生产预审",
   energy: "发电日报",
   plan: "发电月计划",
+  gridPlan: "上网月计划",
+  reading: "独立计量日报",
   asset: "设备登记",
   organization: "组织档案与草案",
   site: "站点档案",

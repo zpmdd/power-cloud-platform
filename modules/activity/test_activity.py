@@ -145,7 +145,9 @@ class ActivityTest(unittest.TestCase):
                                   ("energy", "2026-11-10"), ("plan", "2026-11"), ("asset", "S1-D1"),
                                   ("organization", "S1-U02"), ("site", "S1"), ("defect", "d-1"),
                                   ("safety", "check-1"), ("hazard", "hazard-1"),
-                                  ("event", "event-1"), ("tool", "tool-1")):
+                                  ("event", "event-1"), ("tool", "tool-1"),
+                                  ("inspectionPlan", "S1-P1"), ("standard", "S1-STD1"),
+                                  ("gridPlan", "2026-11"), ("reading", "2026-11-01")):
             with self.subTest(resource=resource):
                 self.assertEqual(self.read("resource=" + resource), dict(items=[], nextBefore=None))
                 event = activity.append(self.db, "S1", "operator", None, resource, "保存", subject, 1)

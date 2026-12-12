@@ -14,6 +14,8 @@
 
 分类包括 `task` 巡检、`production` 生产任务及方案、`request` 生产预审、`energy` 日报、`plan` 发电计划、`asset` 设备登记、`organization` 组织草案、`site` 站点档案、`defect` 缺陷、`safety` 安全检查、`hazard` 隐患治理、`event` 不安全事件和 `tool` 安全工器具。
 
+配置与计量另有四类记录。按 `standard` 查看巡检标准，按 `inspectionPlan` 查看巡检方案及引用调整。发电月计划与上网月计划分别用 `plan` 和 `gridPlan`，发电日报与独立计量日报分别用 `energy` 和 `reading`。同一业务日期可能存在两种不同的日报版本。
+
 批量下达、导入与审核按每个实际变更的业务对象记录。查询工单或台账时，可用记录中的 `subjectId` 对照原对象，`version` 对应该次保存的版本。导入时记录各行生成的业务编号，文件名与表格内容不进入操作记录。
 
 以下是虚构演示角色查询 `/api/stations/S1/activity?limit=1&resource=energy` 的响应示例。

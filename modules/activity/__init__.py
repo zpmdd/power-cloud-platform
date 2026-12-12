@@ -5,7 +5,8 @@ from domain import SCOPES, check, now
 
 
 RESOURCES = ("task", "production", "request", "energy", "plan", "asset",
-             "organization", "site", "defect", "safety", "hazard", "event", "tool")
+             "organization", "site", "defect", "safety", "hazard", "event", "tool",
+             "standard", "inspectionPlan", "gridPlan", "reading")
 _MAX_INTEGER = 2**63 - 1
 _COLUMNS = ("id", "stationId", "at", "role", "actorId", "resource", "action", "subjectId", "version")
 

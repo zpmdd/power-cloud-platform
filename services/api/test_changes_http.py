@@ -60,6 +60,58 @@ class StationActivityTest(unittest.TestCase):
         self.assertEqual(len(self.request(tasks, reader)), 1)
         self.assertEqual(self.request(log, reader)["items"], events)
 
+    def test_configuration_and_metering_records_have_independent_versions(self):
+        self.start()
+        writer, operator = self.account("operator")
+        reader, _ = self.account("manager")
+        path = self.base + "standards/plans/S1-P1"
+        plan = self.request(path, writer)
+        standard = plan["standards"][0]
+        edit = {k: standard[k] for k in ("version", "name", "items", "deviceType", "sortOrder", "inspectionType")}
+        edit.update(reason="虚构标准修订", sortOrder=91)
+        self.request(self.base + "standards/" + standard["id"], writer, method="PUT", body=edit)
+        refs = dict(version=1, reason="虚构引用调整", bindings=[dict(id=standard["id"], version=2)])
+        self.request(path + "/references", writer, method="PUT", body=refs)
+        self.request(path + "/references", writer, method="PUT", body=refs, status=409)
+        self.request(path + "/impact", reader)
+        for slug, values in (("plans/2026-11", {"kwh": 0}), ("daily/2026-11-01", {"exportKwh": 0})):
+            change = dict(version=1, reason="虚构读数修订", **values)
+            self.request(self.base + "metering/" + slug, writer, method="PUT", body=change)
+            self.request(self.base + "metering/" + slug, writer, method="PUT", body=change, status=409)
+        log = self.base + "activity"
+        events = self.request(log, reader)["items"]
+        self.assertEqual([(r["resource"], r["subjectId"]) for r in events],
+                         [("reading", "2026-11-01"), ("gridPlan", "2026-11"),
+                          ("inspectionPlan", "S1-P1"), ("standard", standard["id"])])
+        for event in events:
+            self.assertEqual((event["actorId"], event["version"]), (operator, 2))
+            self.assertEqual(self.request(log + "?resource=" + event["resource"], reader)["items"], [event])
+        self.assertNotIn("虚构", json.dumps(events, ensure_ascii=False))
+
+    def test_created_plan_and_status_changes_are_recorded_once(self):
+        self.start()
+        writer, operator = self.account("operator")
+        reader, _ = self.account("manager")
+        collection = self.base + "standards/plans"
+        config = dict(workPlan="虚构站内周检", cycle="每周", enabled=False,
+                      bindings=[dict(id="S1-STD1", version=1)], reason="虚构检查")
+        body = dict(config, name="虚构新增方案")
+        created = self.request(collection, writer, method="POST", body=body)
+        self.request(collection, writer, method="POST", body=body, status=409)
+        self.request(collection, reader, method="POST", body=body, status=403)
+        subject = created["id"]
+        task = dict(planId=subject, planVersion=1)
+        self.request(self.base + "tasks", writer, method="POST", body=task, status=409)
+        self.request(collection + "/" + subject, writer, method="PUT",
+                     body=dict(config, version=1, enabled=True))
+        saved = self.request(self.base + "tasks", writer, method="POST", body=dict(task, planVersion=2))
+        events = self.request(self.base + "activity", reader)["items"]
+        self.assertEqual([(e["resource"], e["subjectId"], e["version"]) for e in events],
+                         [("task", saved["id"], 1), ("inspectionPlan", subject, 2),
+                          ("inspectionPlan", subject, 1)])
+        self.assertTrue(all(e["actorId"] == operator for e in events))
+        self.assertNotIn(body["name"], json.dumps(events, ensure_ascii=False))
+
     def test_approval_dispatch_and_previews(self):
         self.start(local=False)
 
