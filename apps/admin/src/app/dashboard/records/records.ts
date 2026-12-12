@@ -48,6 +48,11 @@ function savedName(name?: string) {
   return typeof name === "string" && name.trim() ? name : undefined;
 }
 
+// 原名可能就是“全部工作计划”或“全部生产方案”。引号只用于展示，匹配始终用未经修改的原名。
+export function planChoice(name: string) {
+  return `「${name}」`;
+}
+
 // 单日任务只保存开始日。旧单缺项不从当前方案或派单日补齐。
 function savedPeriod(plannedDate?: string, plannedEndDate?: string) {
   if (!plannedDate && !plannedEndDate) return { label: "未记录" };

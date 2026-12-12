@@ -1,7 +1,7 @@
 import type { Defect } from "../src/app/dashboard/defects/defects";
 import type { InspectionList } from "../src/app/dashboard/inspections/inspection";
 import type { ProductionTask } from "../src/app/dashboard/production/production";
-import { allPlans, annualRows, summarize } from "../src/app/dashboard/records/records";
+import { allPlans, annualRows, planChoice, summarize } from "../src/app/dashboard/records/records";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -9,6 +9,13 @@ const stationId = "S1";
 const first = "a0123456789abc0000abcdef9876543f";
 const second = "a0123456789abc1111abcdef9876543f";
 const at = "2026-12-28T10:00:00+08:00";
+
+test("名称候选与全部范围分开，保留空白、特殊前缀与长名称原文", () => {
+  for (const name of ["全部工作计划", "全部生产方案", "虚构  计划", "「全部工作计划」", "#原文", "生产".repeat(80)]) {
+    assert.equal(planChoice(name), `「${name}」`);
+    assert.ok(!["全部工作计划", "全部生产方案"].includes(planChoice(name)));
+  }
+});
 const common = {
   id: first,
   stationId,

@@ -20,7 +20,17 @@ import { Empty, Pending } from "../_components/state";
 import { statuses as defectStatuses } from "../defects/defects";
 import { StationActivity } from "./activity";
 import { RecordSheet } from "./record-sheet";
-import { allPlans, annualRows, names, type Section, type Source, type Status, sections, summarize } from "./records";
+import {
+  allPlans,
+  annualRows,
+  names,
+  planChoice,
+  type Section,
+  type Source,
+  type Status,
+  sections,
+  summarize,
+} from "./records";
 
 function Rows({
   data,
@@ -166,14 +176,24 @@ function Rows({
               value={planName ? `name:${planName}` : "all"}
               onValueChange={(value) => setPlanName(value === "all" ? "" : value.slice(5))}
             >
-              <SelectTrigger size="sm" aria-label={`按${planLabel}名称筛选`} className="max-w-full min-w-0 sm:max-w-56">
-                <SelectValue />
+              <SelectTrigger
+                size="sm"
+                aria-label={`按${planLabel}名称筛选`}
+                title={planName ? planChoice(planName) : undefined}
+                className="max-w-full min-w-0 sm:max-w-56"
+              >
+                <SelectValue>
+                  <span className="truncate whitespace-pre">
+                    {planName ? planChoice(planName) : `全部${planLabel}`}
+                    {planName && !planNames.includes(planName) && "（本年度无记录）"}
+                  </span>
+                </SelectValue>
               </SelectTrigger>
               <SelectContent position="popper" collisionPadding={8} className="max-w-[min(26rem,90vw)]">
                 <SelectItem value="all">全部{planLabel}</SelectItem>
                 {planName && !planNames.includes(planName) && (
                   <SelectItem disabled value={`name:${planName}`}>
-                    {planName}（本年度无记录）
+                    {planChoice(planName)}（本年度无记录）
                   </SelectItem>
                 )}
                 {planNames.map((name) => (
@@ -182,7 +202,7 @@ function Rows({
                     value={`name:${name}`}
                     className="[overflow-wrap:anywhere] whitespace-pre-wrap"
                   >
-                    {name}
+                    {planChoice(name)}
                   </SelectItem>
                 ))}
               </SelectContent>
