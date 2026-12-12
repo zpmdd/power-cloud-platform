@@ -38,26 +38,43 @@ function Filter({
   label,
   value,
   options,
+  userNamed = false,
   change,
 }: {
   label: string;
   value: string;
   options: Record<string, string>;
+  userNamed?: boolean;
   change: (value: string) => void;
 }) {
-  const selected = Object.hasOwn(options, value) ? options[value] : value;
+  const all = `全部${label}`;
+  const display = (name: string) => (userNamed ? `「${name}」` : name);
+  const selected = value ? display(Object.hasOwn(options, value) ? options[value] : value) : all;
   return (
     <Select value={`v${value}`} onValueChange={(next) => change(next.slice(1))}>
-      <SelectTrigger className="max-w-48" aria-label={label}>
-        <SelectValue>{value ? selected : `全部${label}`}</SelectValue>
+      <SelectTrigger className="max-w-48 *:data-[slot=select-value]:min-w-0" aria-label={label} title={selected}>
+        <SelectValue>
+          <span className="truncate whitespace-pre">{selected}</span>
+        </SelectValue>
       </SelectTrigger>
-      <SelectContent position="popper">
-        <SelectItem value="v">全部{label}</SelectItem>
-        {Object.entries(options).map(([key, text]) => (
-          <SelectItem key={key} value={`v${key}`}>
-            {text}
-          </SelectItem>
-        ))}
+      <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
+        <SelectItem value="v" title={all}>
+          {all}
+        </SelectItem>
+        {Object.entries(options).map(([key, name]) => {
+          const text = display(name);
+          return (
+            <SelectItem
+              key={key}
+              value={`v${key}`}
+              textValue={name}
+              title={text}
+              className="wrap-anywhere whitespace-pre-wrap"
+            >
+              {text}
+            </SelectItem>
+          );
+        })}
       </SelectContent>
     </Select>
   );
@@ -270,6 +287,7 @@ export default function EquipmentPage() {
           <div className="flex flex-wrap items-center gap-2 px-4 py-3.5 @xl:px-5">
             <Filter
               label="项目部"
+              userNamed
               options={projects}
               value={current.project}
               change={(project) => filter({ project })}

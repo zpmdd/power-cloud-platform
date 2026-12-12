@@ -254,7 +254,7 @@ function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; do
             disabled={busy}
             onClick={() =>
               void execute(
-                (signal) => download(role, `${path}/template`, signal, `${labels[kind]}虚构样表.csv`),
+                (signal) => download(role, `${path}/template`, signal, `${station.id}-${labels[kind]}虚构样表.csv`),
                 () => toast.success(`已请求下载${labels[kind]} CSV 样表`, { description: sampleWarning }),
               )
             }
