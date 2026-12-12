@@ -1,8 +1,11 @@
 "use client";
 
+import { useState } from "react";
+
 import { useRouter } from "next/navigation";
 
-import { ArrowRight, Factory, Monitor } from "lucide-react";
+import { ArrowRight, ChevronRight, Factory, Monitor } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
@@ -12,19 +15,78 @@ import { type Energy, number, reconcile, roles, type Station } from "@/lib/power
 import { ExportButton, MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { capacityError, defaultFilters, type Filters, matches, type SiteProfile, statusNames } from "./profile";
+import { ProfileDialog } from "./profile-dialog";
+import { StationFilters } from "./station-filters";
 
-function StationCard({ site }: { site: Station }) {
+function ProfileSummary({ profile, open }: { profile: SiteProfile; open: () => void }) {
+  const facts = [
+    ["项目部", profile.project],
+    ["业主别名", profile.ownerAlias],
+    ["并网日期", profile.gridDate],
+    ["设备数量", `${profile.deviceCount} 台`],
+  ];
+  return (
+    <div className="min-w-0 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span
+            className={profile.status === "active" ? "font-medium text-(--series-secondary)" : "text-muted-foreground"}
+          >
+            档案{statusNames[profile.status]}
+          </span>
+          <span className="text-muted-foreground text-xs">
+            {profile.energyType} · V{profile.version}
+          </span>
+        </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="text-(--series-primary)"
+          onClick={open}
+          aria-label={`查看${profile.name}档案详情`}
+        >
+          档案详情 <ChevronRight />
+        </Button>
+      </div>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+        {facts.map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-muted-foreground text-xs">{label}</dt>
+            <dd className="mt-1 truncate tabular-nums" title={value}>
+              {value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+function StationCard({ site, filters }: { site: Station; filters: Filters }) {
   const { role, station, month, update } = useStation();
+  const profile = useResource<SiteProfile>(role, stationPath(site.id, "sites"));
   const { data, error, reload } = useResource<Energy>(role, stationPath(site.id, `energy?month=${month}`));
+  const [open, setOpen] = useState(false);
   const selected = station.id === site.id;
   const router = useRouter();
   function go(path: string) {
     update({ stationId: site.id });
     router.push(path);
   }
+  if (
+    (filters.min && site.capacityMW < Number(filters.min)) ||
+    (filters.max && site.capacityMW > Number(filters.max))
+  ) {
+    return null;
+  }
+  const pending = (
+    <Pending error={profile.error && `${site.name}档案加载失败，${profile.error}`} reload={profile.reload} />
+  );
+  if (!matches(site, profile.data, filters)) return profile.data ? null : pending;
   const rate = data ? reconcile(data).rate : null;
   return (
-    <section className="panel flex flex-col" aria-label={site.name}>
+    <section className="panel @container/card flex flex-col" aria-label={site.name}>
       <div className="flex items-center gap-3 border-b p-4 @xl:px-5">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-(--series-primary)">
           <Factory className="size-5" />
@@ -41,37 +103,42 @@ function StationCard({ site }: { site: Station }) {
           </span>
         )}
       </div>
-      <div className="grow p-4 @xl:px-5">
-        {!data && <Pending error={error} reload={reload} />}
-        {data && !data.days.length && <Empty>本月暂无生产日报</Empty>}
-        {data && data.days.length > 0 && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap justify-between gap-2">
-              <div>
-                <div className="text-muted-foreground text-xs">月发电量 (kWh)</div>
-                <div className="mt-1 text-xl font-semibold tabular-nums">{number(data.actualKwh)}</div>
+      <div className="grid grow @2xl/card:grid-cols-2">
+        <div className="min-w-0 border-b p-4 @xl/card:px-5 @2xl/card:border-r @2xl/card:border-b-0">
+          {profile.data ? <ProfileSummary profile={profile.data} open={() => setOpen(true)} /> : pending}
+        </div>
+        <div className="min-w-0 self-center p-4 @xl/card:px-5">
+          {!data && <Pending error={error} reload={reload} />}
+          {data && !data.days.length && <Empty>本月暂无生产日报</Empty>}
+          {data && data.days.length > 0 && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap justify-between gap-2">
+                <div>
+                  <div className="text-muted-foreground text-xs">月发电量 (kWh)</div>
+                  <div className="mt-1 text-xl font-semibold tabular-nums">{number(data.actualKwh)}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-muted-foreground text-xs">计划完成率</div>
+                  <div className="mt-1 text-xl font-semibold text-(--series-primary) tabular-nums">
+                    {rate === null ? "—" : `${rate.toFixed(2)}%`}
+                  </div>
+                </div>
               </div>
-              <div className="text-right">
-                <div className="text-muted-foreground text-xs">计划完成率</div>
-                <div className="mt-1 text-xl font-semibold text-(--series-primary) tabular-nums">
-                  {rate === null ? "—" : `${rate.toFixed(2)}%`}
+              <div className="space-y-2">
+                <div className="bg-muted h-1.5 overflow-hidden rounded-full">
+                  <div
+                    className="h-full rounded-full bg-(--series-primary)"
+                    style={{ width: `${Math.min(rate ?? 0, 100)}%` }}
+                  />
+                </div>
+                <div className="text-muted-foreground flex flex-wrap justify-between gap-2 text-xs">
+                  <span>{data.days.length} 份日报</span>
+                  <span>计划 {number(data.planKwh)} kWh</span>
                 </div>
               </div>
             </div>
-            <div className="space-y-2">
-              <div className="bg-muted h-1.5 overflow-hidden rounded-full">
-                <div
-                  className="h-full rounded-full bg-(--series-primary)"
-                  style={{ width: `${Math.min(rate ?? 0, 100)}%` }}
-                />
-              </div>
-              <div className="text-muted-foreground flex flex-wrap justify-between gap-2 text-xs">
-                <span>{data.days.length} 份日报</span>
-                <span>计划 {number(data.planKwh)} kWh</span>
-              </div>
-            </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 border-t p-4 @xl:px-5">
         <Button variant="outline" onClick={() => go("/dashboard/devices")}>
@@ -97,27 +164,58 @@ function StationCard({ site }: { site: Station }) {
           <ExportButton site={site.id} disabled={!data?.days.length} />
         </div>
       </div>
+      {open && profile.data && (
+        <ProfileDialog
+          profile={profile.data}
+          close={() => setOpen(false)}
+          saved={(next) => {
+            profile.replace(next);
+            setOpen(false);
+            toast.success(`${site.name}档案已保存 · V${next.version}`);
+          }}
+          refresh={() => {
+            setOpen(false);
+            profile.reload();
+          }}
+        />
+      )}
     </section>
   );
 }
 
 export function StationList() {
   const { stations, role, reload } = useStation();
+  const [filters, setFilters] = useState(defaultFilters);
+  const error = capacityError(filters);
   const total = stations.reduce((sum, site) => sum + site.capacityMW, 0);
   return (
     <div className="space-y-5">
       <PageHeading
         title="站点档案"
-        detail={`${roles[role].name} · 已授权 ${stations.length} 站 · 总装机 ${number(total)} MW`}
+        detail={`${roles[role].name}${role === "operator" ? "" : "（只读）"} · 已授权 ${stations.length} 站 · 总装机 ${number(total)} MW`}
         reload={reload}
       >
         <MonthSelect />
       </PageHeading>
-      <div className="grid gap-4 @3xl:grid-cols-2">
-        {stations.map((site) => (
-          <StationCard key={site.id} site={site} />
-        ))}
-      </div>
+      <StationFilters filters={filters} change={setFilters} error={error} />
+      {!error && (
+        <div className={stations.length > 1 ? "grid gap-4 @4xl:grid-cols-2" : "grid gap-4"}>
+          {stations.map((site) => (
+            <StationCard key={site.id} site={site} filters={filters} />
+          ))}
+          <div className="panel col-span-full hidden only:block">
+            <Empty>
+              没有符合条件的授权站点
+              <Button variant="outline" size="sm" onClick={() => setFilters(defaultFilters)}>
+                清空筛选
+              </Button>
+            </Empty>
+          </div>
+        </div>
+      )}
+      <p className="text-muted-foreground text-xs leading-relaxed">
+        仅展示已授权的虚构站点，暂不支持新增。档案启停不影响站点访问和月度数据。
+      </p>
     </div>
   );
 }

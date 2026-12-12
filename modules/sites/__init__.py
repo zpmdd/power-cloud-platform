@@ -1,0 +1,88 @@
+"""电力云平台 · 站点演示档案。全部资料为虚构样例。"""
+import re
+
+from domain import Problem, SCOPES, STATIONS, check, devices, now, verify_version
+
+
+# 只补充演示资料。站名、装机容量、设备和访问范围沿用主档。
+_PROFILES = {
+    "S1": dict(energyType="光伏", project="示例一部（虚构）", owner="示例能源甲方（虚构）",
+               constructionDate="2023-04-12", gridDate="2023-11-06", operationDate="2023-12-01"),
+    "S2": dict(energyType="光伏", project="示例二部（虚构）", owner="示例能源乙方（虚构）",
+               constructionDate="2024-03-08", gridDate="2024-09-18", operationDate="2024-10-01"),
+}
+_SEEDS = {
+    "S1": ("示例业主甲", "集中式光伏发电示例，按月汇总发电量并跟踪站内巡检记录。", "active"),
+    "S2": ("示例业主乙", "光伏发电对照样例，供跨站查阅设备台账和月度生产日报。", "inactive"),
+}
+
+
+def initialize(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS sites_versions(
+            station TEXT NOT NULL, version INTEGER NOT NULL, owner_alias TEXT NOT NULL,
+            description TEXT NOT NULL, status TEXT NOT NULL, role TEXT NOT NULL, at TEXT NOT NULL,
+            PRIMARY KEY(station, version))""")
+    for site in STATIONS:
+        sid = site["id"]
+        if sid in _SEEDS:
+            db.execute("""
+                INSERT INTO sites_versions(station,version,owner_alias,description,status,role,at)
+                VALUES (?,1,?,?,?,'seed',?) ON CONFLICT(station,version) DO NOTHING""",
+                       (sid, *_SEEDS[sid], now()))
+
+
+_VERSIONS = """
+    SELECT station AS stationId, version, owner_alias AS ownerAlias, description, status, role, at
+    FROM sites_versions WHERE station=? ORDER BY version DESC"""
+
+
+def _current(db, sid):
+    row = db.execute(_VERSIONS + " LIMIT 1", (sid,)).fetchone()
+    check(row, 404, "本站暂无演示档案")
+    return dict(row)
+
+
+def _text(value, label, limit, multiline=False):
+    check(isinstance(value, str), 400, f"{label}须为文本")
+    text = value.replace("\r\n", "\n").strip()
+    check(0 < len(text) <= limit, 400, f"{label}须填写 1 至 {limit} 字")
+    checked = text.replace("\n", "") if multiline else text
+    check(not re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", checked), 400, f"{label}包含无效字符")
+    return text
+
+
+def _update(db, sid, role, body):
+    check(role == "operator", 403, "仅运行员可维护演示档案")
+    check(isinstance(body, dict) and body.keys() == {"version", "ownerAlias", "description", "status"},
+          400, "请仅提交版本、业主别名、业务简介和档案状态")
+    current = _current(db, sid)
+    verify_version(body, current["version"])
+    alias = _text(body["ownerAlias"], "业主别名", 40)
+    description = _text(body["description"], "业务简介", 500, multiline=True)
+    status = body["status"]
+    check(status in ("active", "inactive"), 400, "档案状态须为启用或停用")
+    check((alias, description, status) != (current["ownerAlias"], current["description"], current["status"]),
+          400, "档案内容未变更")
+    saved = db.execute("""
+        INSERT INTO sites_versions(station,version,owner_alias,description,status,role,at)
+        VALUES (?,?,?,?,?,?,?) ON CONFLICT(station,version) DO NOTHING""",
+                       (sid, current["version"] + 1, alias, description, status, role, now()))
+    check(saved.rowcount == 1, 409, "档案已变更，请刷新")
+
+
+def handle(db, method, sid, tail, query, role, body):
+    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    site = next((item for item in STATIONS if item["id"] == sid), None)
+    check(site and sid in _PROFILES, 404, "本站暂无演示档案")
+    check(not query, 400, "档案接口不接受查询参数")
+    if method == "GET" and tail == ["history"]:
+        return [dict(row) for row in db.execute(_VERSIONS, (sid,))]
+    if not tail and method in ("GET", "PUT"):
+        if method == "PUT":
+            _update(db, sid, role, body)
+        return dict(_current(db, sid), **_PROFILES[sid], name=site["name"],
+                    capacityMW=site["capacityMW"], deviceCount=sum(1 for _ in devices(sid)))
+    if not tail and method == "POST":
+        raise Problem(405, "演示档案暂不支持新增站点")
+    raise Problem(404, "档案资源不存在")

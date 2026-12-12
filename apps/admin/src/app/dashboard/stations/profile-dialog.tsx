@@ -1,0 +1,240 @@
+import { useState } from "react";
+
+import { ArrowLeft, History } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { useOperation, useResource } from "@/hooks/use-resource";
+import { jsonRequest, stationPath } from "@/lib/api";
+import { number, roles, timestamp } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Empty, Failure, Pending } from "../_components/state";
+import { type ProfileVersion, type SiteProfile, statusNames } from "./profile";
+
+function ProfileHistory({ stationId }: { stationId: string }) {
+  const { role } = useStation();
+  const history = useResource<ProfileVersion[]>(role, stationPath(stationId, "sites/history"));
+  if (!history.data) return <Pending {...history} />;
+  if (!history.data.length) return <Empty>本站暂无档案版本</Empty>;
+  return (
+    <ol className="min-w-0 divide-y">
+      {history.data.map((entry) => (
+        <li key={entry.version} className="space-y-1.5 py-3 first:pt-0 last:pb-0">
+          <div className="flex flex-wrap items-center gap-2 tabular-nums">
+            <span className="font-semibold text-(--series-primary)">V{entry.version}</span>
+            <span>档案{statusNames[entry.status]}</span>
+            <span className="text-muted-foreground text-xs">
+              {entry.role === "seed" ? "初始样例" : roles[entry.role].name} · {timestamp(entry.at)}
+            </span>
+          </div>
+          <p className="[overflow-wrap:anywhere]">
+            <span className="text-muted-foreground">业主别名　</span>
+            {entry.ownerAlias}
+          </p>
+          <p className="leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">{entry.description}</p>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function ProfileFacts({ profile }: { profile: SiteProfile }) {
+  const facts = [
+    ["能源类型", profile.energyType],
+    ["项目部", profile.project],
+    ["业主", profile.owner],
+    ["开工日期", profile.constructionDate],
+    ["并网日期", profile.gridDate],
+    ["投产日期", profile.operationDate],
+  ];
+  return (
+    <dl className="bg-muted/50 grid grid-cols-2 gap-3 rounded-lg p-3 sm:grid-cols-3">
+      {facts.map(([label, value]) => (
+        <div key={label}>
+          <dt className="text-muted-foreground text-xs">{label}</dt>
+          <dd className="mt-1 [overflow-wrap:anywhere] tabular-nums">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function ProfileDialog({
+  profile,
+  close,
+  saved,
+  refresh,
+}: {
+  profile: SiteProfile;
+  close: () => void;
+  saved: (profile: SiteProfile) => void;
+  refresh: () => void;
+}) {
+  const { role } = useStation();
+  const [history, setHistory] = useState(false);
+  const [alias, setAlias] = useState(profile.ownerAlias);
+  const [description, setDescription] = useState(profile.description);
+  const [status, setStatus] = useState<string>(profile.status);
+  const { busy, failure, execute } = useOperation();
+  const editable = role === "operator";
+  const changed =
+    status !== profile.status || alias.trim() !== profile.ownerAlias || description.trim() !== profile.description;
+  const valid = Boolean(alias.trim() && description.trim());
+  const canSave = editable && valid && changed && !busy && !failure?.conflict;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
+        <DialogHeader className="pr-6">
+          <DialogTitle className="leading-snug">
+            {profile.name} · {history ? "版本历史" : "档案详情"}
+          </DialogTitle>
+          <DialogDescription>
+            {profile.stationId} · 装机 {number(profile.capacityMW)} MW · 设备 {profile.deviceCount} 台
+            {!history && ` · V${profile.version}`}
+            {!editable && " · 只读"}
+          </DialogDescription>
+        </DialogHeader>
+        {history ? (
+          <ProfileHistory stationId={profile.stationId} />
+        ) : (
+          <div className="min-w-0 space-y-4">
+            <ProfileFacts profile={profile} />
+            {editable ? (
+              <form
+                id="site-profile"
+                className="space-y-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!canSave) return;
+                  void execute(
+                    (signal) =>
+                      jsonRequest<SiteProfile>(role, stationPath(profile.stationId, "sites"), signal, {
+                        method: "PUT",
+                        body: {
+                          version: profile.version,
+                          status,
+                          ownerAlias: alias.trim(),
+                          description: description.trim(),
+                        },
+                      }),
+                    saved,
+                  );
+                }}
+              >
+                <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
+                  <div className="space-y-2">
+                    <Label htmlFor="site-alias">本站业主别名</Label>
+                    <Input
+                      id="site-alias"
+                      value={alias}
+                      required
+                      maxLength={40}
+                      aria-invalid={!alias.trim()}
+                      disabled={busy}
+                      onChange={(event) => setAlias(event.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="site-status">演示档案状态</Label>
+                    <Select value={status} onValueChange={setStatus} disabled={busy}>
+                      <SelectTrigger id="site-status" className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent position="popper">
+                        {Object.entries(statusNames).map(([value, name]) => (
+                          <SelectItem key={value} value={value}>
+                            {name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="site-description">业务简介</Label>
+                    <span className="text-muted-foreground text-xs tabular-nums">{description.length} / 500</span>
+                  </div>
+                  <Textarea
+                    id="site-description"
+                    value={description}
+                    maxLength={500}
+                    required
+                    className="min-h-24"
+                    disabled={busy}
+                    aria-invalid={!description.trim()}
+                    onChange={(event) => setDescription(event.target.value)}
+                  />
+                </div>
+                {!valid && (
+                  <p role="alert" className="text-destructive text-sm">
+                    请填写业主别名和业务简介，不能仅含空格。
+                  </p>
+                )}
+                <Failure failure={failure} onRefresh={refresh} />
+                {failure?.conflict && (
+                  <p className="text-muted-foreground text-xs">
+                    可在版本历史中核对最新内容。重新加载会关闭详情并清除本次未保存的修改。
+                  </p>
+                )}
+              </form>
+            ) : (
+              <dl className="space-y-3">
+                <div>
+                  <dt className="text-muted-foreground text-xs">本站业主别名 · 档案{statusNames[profile.status]}</dt>
+                  <dd className="mt-1 [overflow-wrap:anywhere]">{profile.ownerAlias}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground text-xs">业务简介</dt>
+                  <dd className="mt-1 leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">
+                    {profile.description}
+                  </dd>
+                </div>
+              </dl>
+            )}
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              {editable && "请仅填写虚构资料。"}档案启停不改变站点授权、设备状态或生产业务。
+            </p>
+          </div>
+        )}
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={busy}
+            className="sm:mr-auto"
+            onClick={() => setHistory(!history)}
+          >
+            {history ? <ArrowLeft /> : <History />}
+            {history ? "返回档案" : "版本历史"}
+          </Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={close}>
+            关闭
+          </Button>
+          {editable && !history && (
+            <Button type="submit" form="site-profile" disabled={!canSave}>
+              {busy ? "正在保存…" : "保存档案"}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
