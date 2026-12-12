@@ -13,6 +13,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { TrialEditor } from "./account-trial-editor";
 import {
+  menuNames,
   type TrialDraft,
   type TrialEntry,
   type TrialHistory,
@@ -98,6 +99,7 @@ export function AccountTrial({ data, trial, refresh, readOnly }: Props) {
                   基本站点 {row.stations.join("、")} ·{" "}
                   <strong>有效站点 {row.effectiveStations.join("、") || "无"}</strong>
                 </p>
+                {!!list.menuPageIds?.length && <p>不显示的菜单 · {menuNames(row.hiddenPages)}</p>}
               </div>
               <div className="space-y-1">
                 <p className="font-medium">
@@ -139,7 +141,9 @@ export function AccountTrial({ data, trial, refresh, readOnly }: Props) {
           );
         })}
       </ul>
-      {selection?.mode === "history" && <History row={selection.row} data={data} close={close} refresh={refresh} />}
+      {selection?.mode === "history" && (
+        <History row={selection.row} data={data} menuPageIds={list.menuPageIds} close={close} refresh={refresh} />
+      )}
       {selection && selection.mode !== "history" && (
         <TrialEditor
           data={data}
@@ -163,11 +167,13 @@ export function AccountTrial({ data, trial, refresh, readOnly }: Props) {
 function History({
   row,
   data,
+  menuPageIds,
   close,
   refresh,
 }: {
   row: TrialEntry;
   data: TrialOrganization;
+  menuPageIds?: string[];
   close: () => void;
   refresh: () => void;
 }) {
@@ -184,7 +190,7 @@ function History({
         </DialogHeader>
         {history === undefined && <Pending {...log} />}
         {history !== undefined &&
-          (validTrialHistory(history, row, data.version) ? (
+          (validTrialHistory(history, row, data.version, menuPageIds) ? (
             <>
               <section>
                 <h3 className="font-medium">账号设置</h3>
@@ -193,6 +199,7 @@ function History({
                     <li className="py-2" key={item.version}>
                       V{item.version} · {roles[item.role].name} · {item.enabled ? "启用" : "停用"} · 基本站点{" "}
                       {item.stations.join("、")}
+                      {!!menuPageIds?.length && <p>不显示的菜单 · {menuNames(item.hiddenPages)}</p>}
                       <p className="text-muted-foreground">{when(item.changedAt)}</p>
                     </li>
                   ))}

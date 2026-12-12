@@ -1,5 +1,7 @@
+import { pages } from "../src/app/dashboard/_components/workspace/navigation";
 import {
   matchesTrial,
+  menuNames,
   roleStations,
   type TrialDraft,
   type TrialEntry,
@@ -77,6 +79,123 @@ function plan(draft: TrialDraft, initial = row) {
   assert(result && typeof result !== "string");
   return result;
 }
+
+const menuPageIds = ["tasks", "daily", "reports"];
+const menuList = (entry = row) => ({ ...roster(entry), menuPageIds });
+function settings(entry: TrialEntry) {
+  const draft = trialDraft(entry, "accounts");
+  assert(draft.kind === "accounts");
+  return draft;
+}
+function changeMenu(entry: TrialEntry, hiddenPages: string[]) {
+  const change = trialChange(data, menuList(entry), entry, { ...settings(entry), hiddenPages });
+  assert(change && typeof change !== "string");
+  return change;
+}
+
+test("账号菜单只列可选业务页，按服务顺序去重，恢复原选择不升版", () => {
+  const business = pages.filter((p) => p.id !== "energy" && p.id !== "organization");
+  assert(validTrial({ ...roster(row), menuPageIds: business.map((p) => p.id) }, admin, data));
+  assert.equal(menuNames(business.map((p) => p.id)), business.map((p) => p.title).join("、"));
+  const change = changeMenu(row, ["daily", "tasks", "daily"]);
+  const hiddenPages = ["tasks", "daily"];
+  assert.deepEqual(change.body, { version: 1, enabled: true, role: row.role, stations: row.stations, hiddenPages });
+  assert.equal(menuNames(change.expected.hiddenPages), "巡检任务、生产日报");
+  assert.deepEqual(change.expected, { ...row, version: 2, hiddenPages });
+  const saved = change.expected;
+  const restored = { ...settings(saved), hiddenPages: ["daily", "tasks"] };
+  assert.equal(trialChange(data, menuList(saved), saved, restored), null);
+  const cleared = changeMenu(saved, []);
+  assert.deepEqual(cleared.body.hiddenPages, []);
+  assert(matchesTrial({ ...row, version: 3 }, cleared.expected));
+  assert.equal(menuNames(), "无");
+});
+
+test("同号换岗原菜单不变时沿用四字段，改菜单可同时换岗，绑定不会清空原选择", () => {
+  const saved = { ...row, hiddenPages: ["daily"] };
+  const next: TrialDraft = { kind: "accounts", enabled: true, role: "reviewer", stations: ["S1"] };
+  const four = { version: 1, enabled: true, role: "reviewer", stations: ["S1"] };
+  const cases: [TrialEntry, TrialList][] = [
+    [row, roster(row)],
+    [row, { ...roster(row), menuPageIds: [] }],
+    [saved, menuList(saved)],
+  ];
+  for (const [entry, list] of cases) {
+    const change = trialChange(data, list, entry, { ...settings(entry), ...next });
+    assert(change && typeof change !== "string");
+    assert.deepEqual(change.body, four);
+    assert.deepEqual(change.expected.hiddenPages, entry.hiddenPages);
+  }
+  const changed = trialChange(data, menuList(saved), saved, { ...next, hiddenPages: ["reports"] });
+  assert(changed && typeof changed !== "string");
+  assert.deepEqual(changed.body, { ...four, hiddenPages: ["reports"] });
+  assert.equal(changed.expected.actorId, target);
+  const bound = trialChange(data, menuList(saved), saved, link([]));
+  assert(bound && typeof bound !== "string");
+  assert(!("hiddenPages" in bound.body));
+  assert.deepEqual(bound.expected.hiddenPages, saved.hiddenPages);
+});
+
+test("未知菜单、保留入口、重复项、错序与无能力服务不得误写", () => {
+  for (const ids of [["energy"], ["organization"], ["unknown"], ["daily", "daily"], null, "tasks"]) {
+    assert(!validTrial({ ...roster(row), menuPageIds: ids } as TrialList, admin, data));
+    assert(!validTrial(menuList({ ...row, hiddenPages: ids } as TrialEntry), admin, data));
+  }
+  assert(!validTrial(menuList({ ...row, hiddenPages: ["daily", "tasks"] }), admin, data));
+  for (const id of ["organization", "energy", "devices", "unknown"]) {
+    assert.equal(typeof trialChange(data, menuList(), row, { ...settings(row), hiddenPages: [id] }), "string");
+  }
+  assert.equal(typeof trialChange(data, roster(row), row, { ...settings(row), hiddenPages: ["daily"] }), "string");
+});
+
+test("历史兼容初版无菜单字段，拒绝同版菜单矛盾和不支持的历史值", () => {
+  const current = changeMenu(row, ["tasks"]).expected;
+  const latest = { ...current, changedAt: "2026-11-18T02:03:04+08:00" };
+  const initial = { ...row, changedAt: null };
+  const log = { actorId: target, accounts: [latest, initial], bindings: [] };
+  assert(validTrialHistory(log, current, data.version, menuPageIds));
+  for (const accounts of [
+    [{ ...latest, hiddenPages: undefined }, initial],
+    [{ ...latest, hiddenPages: ["daily"] }, initial],
+    [latest, { ...initial, hiddenPages: ["organization"] }],
+  ]) {
+    assert(!validTrialHistory({ ...log, accounts }, current, data.version, menuPageIds));
+  }
+});
+
+test("写前能力或菜单变化阻止保存，写后回执和重读均须一致，核对不重复写", async (t) => {
+  const change = changeMenu(row, ["reports", "tasks"]);
+  const fresh = menuList(change.expected);
+  const wrong = { ...change.expected, hiddenPages: ["tasks"] };
+  const signal = new AbortController().signal;
+  let replies: unknown[] = [];
+  const writes: unknown[] = [];
+  let pending = 0;
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    if (init.method === "PUT") writes.push(JSON.parse(String(init.body)));
+    return Response.json(replies.shift());
+  });
+  const save = () => saveTrial(data, admin, row, change, signal, () => pending++);
+  for (const previous of [
+    roster(row),
+    menuList({ ...row, hiddenPages: ["daily"] }),
+    { ...menuList(), menuPageIds: ["tasks"] },
+  ]) {
+    replies = [previous];
+    await assert.rejects(save(), { status: 409 });
+  }
+  assert.equal(writes.length, 0);
+  replies = [menuList(), change.expected, fresh];
+  assert.deepEqual(await save(), fresh);
+  assert.deepEqual(writes, [change.body]);
+  for (const bad of [[wrong], [change.expected, menuList(wrong)], [{ ...change.expected, hiddenPages: undefined }]]) {
+    replies = [menuList(), ...bad, fresh];
+    await assert.rejects(save(), /未确认/);
+    assert.deepEqual(await verifyTrial(data, admin, change, signal), fresh);
+  }
+  assert.equal(pending, 3);
+  assert.equal(writes.length, 4);
+});
 
 test("仅本机一站运行员按稳定编号查询，空列表可读，旧服务、错误身份、本人及越站结果不开放", () => {
   assert.equal(trialPath(true, "operator", "S1", admin), "/trial-access");

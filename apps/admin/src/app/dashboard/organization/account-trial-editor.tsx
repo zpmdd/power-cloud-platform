@@ -17,7 +17,9 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice } from "../_components/scope";
 import { Failure } from "../_components/state";
 import {
+  menuNames,
   roleStations,
+  sameMenus,
   type TrialChange,
   type TrialDraft,
   type TrialEntry,
@@ -44,11 +46,16 @@ type Props = {
 function Settings({
   draft,
   change,
+  menuPageIds,
+  original = [],
 }: {
   draft: Extract<TrialDraft, { kind: "accounts" }>;
   change: (draft: TrialDraft) => void;
+  menuPageIds?: string[];
+  original?: string[];
 }) {
   const fixed = draft.role !== "manager";
+  const selected = draft.hiddenPages ?? [];
   return (
     <>
       <label className="flex items-center gap-2 font-medium">
@@ -97,6 +104,49 @@ function Settings({
         ))}
       </fieldset>
       <p className="text-muted-foreground text-xs">运行员和审核员仅限一站。管理者可选一站、二站或两站。</p>
+      {menuPageIds && menuPageIds.length > 0 && (
+        <details className="rounded-lg border p-3">
+          <summary className="cursor-pointer font-medium">不显示的菜单 · 已选 {selected.length} 项</summary>
+          <p className="text-muted-foreground mt-2 text-xs leading-5">
+            仅影响该账号重新登录后的导航。隐藏菜单不会撤销操作权限，清空后仍按工作台菜单方案显示。
+          </p>
+          <div className="my-2 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!selected.length}
+              onClick={() => change({ ...draft, hiddenPages: [] })}
+            >
+              清空选择
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={sameMenus(original, selected)}
+              onClick={() => change({ ...draft, hiddenPages: original })}
+            >
+              撤销菜单修改
+            </Button>
+          </div>
+          <fieldset className="grid min-w-0 gap-1 sm:grid-cols-2">
+            <legend className="sr-only">不显示的菜单</legend>
+            {menuPageIds.map((id) => (
+              <label key={id} className="has-checked:bg-muted/60 flex cursor-pointer items-center gap-2 rounded-lg p-2">
+                <input
+                  type="checkbox"
+                  className="accent-primary size-4 shrink-0"
+                  checked={selected.includes(id)}
+                  onChange={() => {
+                    const next = toggle(selected, id);
+                    change({ ...draft, hiddenPages: menuPageIds.filter((page) => next.includes(page)) });
+                  }}
+                />
+                {menuNames([id])}
+              </label>
+            ))}
+          </fieldset>
+        </details>
+      )}
     </>
   );
 }
@@ -215,6 +265,7 @@ function Comparison({ data, row, next }: Pick<Props, "data" | "row"> & { next: T
     ["账号状态", row.enabled ? "启用" : "停用", next.enabled ? "启用" : "停用"],
     ["岗位", roles[row.role].name, roles[next.role].name],
     ["基本站点", row.stations.join("、"), next.stations.join("、")],
+    ["不显示的菜单", menuNames(row.hiddenPages), menuNames(next.hiddenPages)],
     ["一站档案", profile(row.binding.profileId), profile(next.binding.profileId)],
     ["一站授权部门", departments(row.binding.departmentIds), departments(next.binding.departmentIds)],
     ["来源并集", departments(row.sourceIds), departments(next.sourceIds)],
@@ -290,7 +341,7 @@ export function TrialEditor({ data, list, row, mode, close, refresh, saved, read
         <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain px-1 py-1">
           {!review &&
             (draft.kind === "accounts" ? (
-              <Settings draft={draft} change={setDraft} />
+              <Settings draft={draft} change={setDraft} menuPageIds={list.menuPageIds} original={row.hiddenPages} />
             ) : (
               <Binding data={data} list={list} row={row} draft={draft} change={setDraft} />
             ))}
@@ -303,6 +354,11 @@ export function TrialEditor({ data, list, row, mode, close, refresh, saved, read
             <Comparison data={data} row={row} next={review?.expected ?? proposed.expected} />
           )}
           {review && <p>请按完整账号编号核对。确认后仅修改本机演练库，目标账号须重新登录。</p>}
+          {review && mode === "accounts" && !!list.menuPageIds?.length && (
+            <p className="text-muted-foreground text-xs leading-5">
+              菜单选择只影响重新登录后的导航，不改变操作权限。实际访问仍由服务按岗位和站点核定。
+            </p>
+          )}
         </div>
         <DialogFooter className="flex-col sm:flex-col">
           <Failure failure={failure} onRefresh={leave} />
