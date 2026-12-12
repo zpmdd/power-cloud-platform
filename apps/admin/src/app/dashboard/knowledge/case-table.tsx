@@ -141,8 +141,9 @@ export function CaseTable({ rows, manage, refresh, filters }: TableProps) {
                   <div className="font-medium">{row.deviceName}</div>
                   <div className="text-muted-foreground max-w-44 truncate text-xs">{row.location || "位置未登记"}</div>
                   {manage && (
-                    <div className="text-muted-foreground mt-1 text-xs tabular-nums">
-                      发现日期 {recorded(row.discoveredAt, "未知").slice(0, 10)}
+                    <div className="text-muted-foreground mt-1 flex flex-wrap gap-x-1 text-xs tabular-nums">
+                      发现时间{" "}
+                      <span className="whitespace-nowrap">{recorded(row.discoveredAt, "未知").slice(0, 16)}</span>
                     </div>
                   )}
                   <div className="mt-1 max-w-44 space-y-1 text-xs [overflow-wrap:anywhere] whitespace-normal @2xl:hidden">
