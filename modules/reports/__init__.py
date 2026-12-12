@@ -4,6 +4,8 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from domain import Problem, check
 
+from .grid import grid_report
+
 
 def initialize(db):
     """复用已有计划和日报，无需额外建表或填充数据。"""
@@ -70,4 +72,6 @@ def handle(db, method, sid, tail, query, role, body):
     if tail == ["annual"]:
         year = _period(query, "year", "2026", r"[1-9][0-9]{3}")
         return _annual(db, sid, year)
+    if tail in (["grid"], ["grid", "export"]):
+        return grid_report(db, sid, query, role, export=tail[-1] == "export")
     raise Problem(404, "报表不存在")

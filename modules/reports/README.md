@@ -1,10 +1,12 @@
 # 电力云平台电量报表
 
-报表按站点和东八区自然月读取月计划 `plans` 与当前日报 `daily`，电量单位为整数 kWh。每次查询使用同一条 SQL 读取两个来源。无需创建报表表或刷新缓存。本文数据全部为虚构样例。
+电量按站点和东八区自然月汇总，接口使用整数 kWh。显示万 kWh 时除以 10000 并保留四位小数。每次查询读取当前值，修订后重新查询即可。本文数据全部为虚构样例。
 
-## 查询
+报表只读。演示模式通过 `X-Demo-Role` 选择角色，`operator`、`reviewer` 可读 S1，`manager` 可读 S1、S2。本机账号模式沿用登录会话，角色范围与账号授权站点取交集。查询和下载遵循同一站点权限。
 
-请求头 `X-Demo-Role` 沿用本机演示角色。站点路由允许 `operator`、`reviewer` 查询 S1，允许 `manager` 查询 S1、S2。报表只读，响应为 JSON。
+## 发电月报和年报
+
+发电计划和实绩直接读取 `plans` 和 `daily`。以下两个接口返回 JSON。
 
 | 请求示例 | 参数 | 响应 |
 |---|---|---|
@@ -45,7 +47,7 @@
 }
 ```
 
-## 指标和空值
+### 发电指标和空值
 
 | 字段 | 计算和展示 |
 |---|---|
@@ -55,6 +57,44 @@
 | `completionRate` | 实际合计除以计划合计再乘 100，四舍五入至两位小数。数值 97.21 表示 97.21%。计划合计为零或缺少可比数据时为 null。 |
 
 累计时跳过计划和日报都没有的月份。期间内若有月份只有计划或只有日报，保留各项合计，偏差和完成率均返回 null，避免跨月错配。整段期间为空时也返回 null。前端可根据 `hasPlan`、`hasData` 和 null 展示缺失项，保留已填报的零值。
+
+## 上网与下网电量对比
+
+两个接口共用筛选条件。将起止月设为同一个月即可查月报。
+
+| 请求示例 | 内容 |
+|---|---|
+| `GET /api/stations/S1/reports/grid?year=2026&startMonth=11&endMonth=11` | 11 月的上网计划、上网实绩和下网电量 |
+| `GET /api/stations/S1/reports/grid?year=2026&startMonth=1&endMonth=12&status=behind` | 年内未完成上网计划的各月小计和筛选合计 |
+| `GET /api/stations/S1/reports/grid/export?year=2026&startMonth=1&endMonth=12&status=behind` | 下载同一范围的 CSV |
+
+`year` 默认 2026。`startMonth`、`endMonth` 默认 1 和 12，取值 1 至 12，可补前导零，包含首尾月份。起始月晚于结束月、空值、非法值、重复或多余参数均返回 400。未登录或会话失效返回 401，越站返回 403。
+
+`status` 仅按当月上网计划与已报上网实绩筛选。
+
+| 值 | 判定 |
+|---|---|
+| `all`（默认） | 保留范围内所有自然月 |
+| `unknown` | 缺上网计划、计划为零或缺上网读数 |
+| `behind` | 有正计划且有读数，上网实绩低于计划 |
+| `reached` | 有正计划且有读数，上网实绩达到或超过计划 |
+
+判断使用整数 kWh。例如离计划还差 1 kWh 时，即使完成率已舍入为 100.00%，仍归入 `behind`。部分填报按已报值计算，可比较 `dayCount` 与 `calendarDays` 判断覆盖天数。
+
+JSON 沿用[计量年报](../metering/README.md)的结构。顶层为 `stationId, year, months, total`。`months` 按自然月升序，每行包含 `month, calendarDays, exportPlanVersion, metrics, analysis`。`total` 仅汇总筛选所得月份，包含 `calendarDays, metrics, analysis`。其中 `metrics.export` 为独立上网计划和实绩，`metrics.import` 为下网读数，`metrics.generation` 为发电量，`metrics.auxiliary` 为综合厂用电量。各项独立取值，缺失为 null，实报零保留 0。
+
+以下为虚构 S1 在 2026 年 11 月的 `months[0].metrics` 节选。
+
+```json
+{
+  "export": {"planKwh": 5250000, "actualKwh": 4597225, "dayCount": 30, "deviationKwh": -652775, "completionRate": 87.57},
+  "import": {"planKwh": null, "actualKwh": 14536, "dayCount": 30, "deviationKwh": null, "completionRate": null}
+}
+```
+
+各电量独立合计。合计完成率仅使用有正计划且有实绩的月份，将这些月份的实际合计除以对应计划合计，再转为百分数，四舍五入到两位。没有可比月时返回 null。只要有月份仅有计划或仅有实绩，合计偏差就返回 null。
+
+CSV 为带 BOM 的 UTF-8 附件，含站点、月份、计划上网电量、上网电量、下网电量、上网偏差、完成率、完成情况、两项已报天数和自然天数。各月小计后附合计，完成情况只标在月份行。电量为整数 kWh，完成率保留两位，缺值留空。没有月份符合筛选时，CSV 仅有表头，JSON 的 `months` 为空数组，合计天数为 0，电量和完成率为 null。选中无读数的自然月时仍保留月份行。
 
 ## 验收
 
@@ -69,3 +109,5 @@ PYTHONPATH=services/api:. python3 -m unittest discover -s modules/reports -v
 1. 查询 S1 月报和同月 `GET /api/stations/S1/energy?month=2026-11`。核对计划和 30 条日报之和。年报应有 92 条日报，全年计划 17222400，实际 16917168，完成率 98.23%。
 2. 以 `operator` 调用 `PUT /api/stations/S1/energy/2026-11-01`，发送 `{"version":1,"kwh":401904,"reason":"虚构复核"}`。再次查询，11 月实际应为 5616000，完成率 100%。11 月和 12 月的累计实际均增加 156720，10 月和 S2 保持不变。重复提交相同版本应返回 409。
 3. 查询 2027 年 1 月和全年，确认缺报标记、空偏差和空完成率。以 `operator` 查询 S2 年报应返回 403，以 `manager` 查询可读。
+4. 查询上述 11 月上网与下网对比，核对独立上网计划 5250000、上网实绩 4597225 和下网电量 14536。查询 2026 全年 `behind`，应仅包含 10 至 12 月。CSV 合计上网计划 16060451、上网实绩 14705179、下网电量 40046，完成率 91.56%。
+5. 在独立样例库以 `operator` 向 `PUT /api/stations/S1/metering/plans/2026-11` 提交 `{"kwh":4597225,"version":1,"reason":"虚构复核"}`。11 月应移到 `reached`，重新导出应与筛选一致。重复提交该版本应返回 409。发电报表保持原值。
