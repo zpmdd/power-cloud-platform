@@ -83,7 +83,7 @@
 
 判断使用整数 kWh。例如离计划还差 1 kWh 时，即使完成率已舍入为 100.00%，仍归入 `behind`。部分填报按已报值计算，可比较 `dayCount` 与 `calendarDays` 判断覆盖天数。
 
-JSON 沿用[计量年报](../metering/README.md)的结构。顶层为 `stationId, year, months, total`。`months` 按自然月升序，每行包含 `month, calendarDays, exportPlanVersion, metrics, analysis`。`total` 仅汇总筛选所得月份，包含 `calendarDays, metrics, analysis`。其中 `metrics.export` 为独立上网计划和实绩，`metrics.import` 为下网读数，`metrics.generation` 为发电量，`metrics.auxiliary` 为综合厂用电量。各项独立取值，缺失为 null，实报零保留 0。
+JSON 在[计量年报](../metering/README.md)的 `stationId, year, months, total` 之外，顶层增加 `snapshot`。`months` 按自然月升序，每行包含 `month, calendarDays, exportPlanVersion, metrics, analysis`。`total` 仅汇总筛选所得月份，包含 `calendarDays, metrics, analysis`。其中 `metrics.export` 为独立上网计划和实绩，`metrics.import` 为下网读数，`metrics.generation` 为发电量，`metrics.auxiliary` 为综合厂用电量。各项独立取值，缺失为 null，实报零保留 0。
 
 以下为虚构 S1 在 2026 年 11 月的 `months[0].metrics` 节选。
 
@@ -97,6 +97,14 @@ JSON 沿用[计量年报](../metering/README.md)的结构。顶层为 `stationId
 各电量独立合计。合计完成率仅使用有正计划且有实绩的月份，将这些月份的实际合计除以对应计划合计，再转为百分数，四舍五入到两位。没有可比月时返回 null。只要有月份仅有计划或仅有实绩，合计偏差就返回 null。
 
 CSV 为带 BOM 的 UTF-8 附件，含站点、月份、计划上网电量、上网电量、下网电量、上网偏差、完成率、完成情况、两项已报天数和自然天数。各月小计后附合计，完成情况只标在月份行。电量为整数 kWh，完成率保留两位，缺值留空。没有月份符合筛选时，CSV 仅有表头，JSON 的 `months` 为空数组，合计天数为 0，电量和完成率为 null。选中无读数的自然月时仍保留月份行。
+
+### 按查询时的版本导出
+
+1. 查询 `GET /api/stations/S1/reports/grid?year=2026&startMonth=11&endMonth=11&status=behind`，保留响应中的 `snapshot`。它是 64 位小写十六进制字符串，空结果也有快照。
+2. 下载时使用同一站和筛选，向 `GET /api/stations/S1/reports/grid/export?year=2026&startMonth=11&endMonth=11&status=behind` 追加 `&snapshot=` 和刚才的值。格式无效、空值或重复传入返回 400。站点或条件不匹配、报表已变化返回 409，请重新读取并核对后导出。站点权限仍单独校验。
+3. 快照覆盖站点、年份、起止月、完成情况及筛选前整个区间的计划、实绩、分析指标和版本。月份前导零、参数顺序和显式指定默认值不影响结果。即使修订的月份没入选，或两类计划和日报改回原数值，版本变化仍需刷新。其他站或区间外的修订不影响本次导出。
+
+旧客户端省略 `snapshot` 时仍导出请求当时的数据。旧服务若未返回有效快照，客户端可查阅报表，需停用此项同版下载。原发电月报、发电年报和计量年报响应保持不变。
 
 ## 验收
 

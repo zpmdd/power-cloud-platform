@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import domain
 import server
-from modules import metering, reports
+from modules import generation, metering, reports
 
 
 class GridReportsTest(unittest.TestCase):
@@ -29,6 +29,7 @@ class GridReportsTest(unittest.TestCase):
             self.request(path, **kwargs)
         self.assertEqual(caught.exception.status, code, path)
         self.assertTrue(str(caught.exception))
+        return str(caught.exception)
 
     def download(self, query, sid="S1", role="operator"):
         name, mime, text = self.request("reports/grid/export?" + query, role, sid)
@@ -45,7 +46,9 @@ class GridReportsTest(unittest.TestCase):
         for sid in ("S1", "S2"):
             for query in ("", "?year=2026&startMonth=11&endMonth=11", "?year=2028&endMonth=02"):
                 expected = self.request("metering/annual" + query, "manager", sid)
-                self.assertEqual(self.request("reports/grid" + query, "manager", sid), expected)
+                result = self.request("reports/grid" + query, "manager", sid)
+                self.assertRegex(result.pop("snapshot"), r"^[a-f0-9]{64}$")
+                self.assertEqual(result, expected)
         month = self.request("reports/grid?startMonth=11&endMonth=11", "reviewer")["months"][0]
         self.assertEqual(month["metrics"]["generation"]["planKwh"], self.request("reports")["planKwh"])
         self.assertEqual(month["metrics"]["export"], dict(
@@ -56,6 +59,96 @@ class GridReportsTest(unittest.TestCase):
         self.assertEqual(rows[0], ["S1", "2026-11", "5250000", "4597225", "14536", "-652775",
                                    "87.57", "未完成", "30", "30", "30"])
         self.assertEqual(rows[1][1:7], ["合计", *rows[0][2:7]])
+
+    def test_snapshot_normalizes_period_and_preserves_existing_endpoints(self):
+        for path in ("reports", "reports/annual", "metering/annual"):
+            self.assertNotIn("snapshot", self.request(path))
+        report = self.request("reports/grid")
+        query = "status=all&endMonth=12&year=2026&startMonth=01"
+        self.assertEqual(report, self.request("reports/grid?" + query, "manager"))
+        token = report["snapshot"]
+        self.assertEqual(self.download(query), self.download("snapshot=" + token, role="reviewer"))
+        # 旧库中已有的计划按初版处理，建立空历史表不会使原快照失效。
+        generation.initialize(self.db)
+        self.assertEqual(self.request("reports/grid"), report)
+        for value in ("", "0" * 63, "0" * 65, "F" * 64, "g" * 64, token + "&snapshot=" + token):
+            self.reject(400, "reports/grid/export?snapshot=" + value)
+        self.reject(400, "reports/grid?snapshot=" + token)
+        self.reject(400, "reports/grid/export?status=invalid&snapshot=" + token)
+        self.reject(403, "reports/grid/export?snapshot=" + token, sid="S2")
+        self.reject(403, "reports/grid/export?snapshot=" + token, role="manager", allowed={"S2"})
+
+    def test_empty_snapshot_identifies_station_and_full_filter(self):
+        query = "year=2027&startMonth=1&endMonth=2&status=behind"
+        token = self.request("reports/grid?" + query)["snapshot"]
+        pinned = query + "&snapshot=" + token
+        self.assertEqual(self.download(pinned), [])
+        self.reject(409, "reports/grid/export?" + pinned, sid="S2", role="manager")
+        for before, after in (("2027", "2028"), ("startMonth=1", "startMonth=2"),
+                              ("endMonth=2", "endMonth=3"), ("behind", "reached")):
+            other = query.replace(before, after)
+            self.reject(409, f"reports/grid/export?{other}&snapshot={token}")
+
+    def test_stale_download_after_month_leaves_filter_and_refresh(self):
+        query = "startMonth=11&endMonth=11&status=behind"
+        report = self.request("reports/grid?" + query)
+        pinned = query + "&snapshot=" + report["snapshot"]
+        self.assertEqual(len(self.download(pinned)), 2)
+        self.request("metering/daily/2026-11-09", method="PUT",
+                     body=dict(version=1, exportKwh=844667, reason="虚构上网修订"))
+        self.assertIn("刷新", self.reject(409, "reports/grid/export?" + pinned))
+        refreshed = self.request("reports/grid?" + query)
+        self.assertEqual(refreshed["months"], [])
+        self.assertEqual(self.download(query + "&snapshot=" + refreshed["snapshot"]), [])
+        self.assertEqual(self.download(query), [])
+
+    def test_snapshot_covers_unselected_months_but_not_other_stations_or_dates(self):
+        query = "startMonth=10&endMonth=11&status=reached"
+        report = self.request("reports/grid?" + query)
+        self.assertEqual(report["months"], [])
+        other = self.request("reports/grid?" + query, "manager", "S2")
+        self.request("metering/daily/2026-12-01", method="PUT",
+                     body=dict(version=1, importKwh=11, reason="虚构范围外修订"))
+        self.assertEqual(self.request("reports/grid?" + query), report)
+        self.request("metering/daily/2026-10-01", method="PUT",
+                     body=dict(version=1, importKwh=11, reason="虚构未入选月修订"))
+        self.assertEqual(self.request("reports/grid?" + query)["months"], [])
+        self.reject(409, "reports/grid/export?" + query + "&snapshot=" + report["snapshot"])
+        self.assertEqual(self.request("reports/grid?" + query, "manager", "S2"), other)
+
+    def test_snapshot_covers_legacy_values_even_without_a_version_change(self):
+        # 两份旧库的初版号可能相同，且该月都未达到上网计划。
+        query = "startMonth=11&endMonth=11&status=reached"
+        for change in (
+            "UPDATE plans SET kwh=kwh+1 WHERE station='S1' AND month='2026-11'",
+            "UPDATE daily SET kwh=kwh+1 WHERE station='S1' AND day='2026-11-01'",
+            "UPDATE metering_plans SET kwh=kwh+1 WHERE station='S1' AND period='2026-11'",
+            "UPDATE metering_daily SET importKwh=1 WHERE station='S1' AND period='2026-11-01'",
+        ):
+            before = self.request("reports/grid?" + query)
+            self.assertEqual(before["months"], [])
+            self.assertEqual(self.db.execute(change).rowcount, 1)
+            self.reject(409, "reports/grid/export?" + query + "&snapshot=" + before["snapshot"])
+
+    def test_restoring_each_reading_and_plan_still_invalidates_snapshot(self):
+        generation.initialize(self.db)
+        query = "startMonth=11&endMonth=11"
+        for path, field, value in (
+            ("energy/2026-11-09", "kwh", 224832),
+            ("metering/daily/2026-11-09", "importKwh", 554),
+            ("generation/plans/2026-11", "kwh", 5616000),
+            ("metering/plans/2026-11", "kwh", 5250000),
+        ):
+            with self.subTest(path=path):
+                original = self.request("reports/grid?" + query)
+                rows = self.download(query)
+                for version, kwh in ((1, value + 1), (2, value)):
+                    self.request(path, method="PUT",
+                                 body={field: kwh, "version": version, "reason": "虚构复核"})
+                current = self.request("reports/grid?" + query)
+                self.assertEqual(original["total"], current["total"])
+                self.assertEqual(rows, self.download(query + "&snapshot=" + current["snapshot"]))
+                self.reject(409, "reports/grid/export?" + query + "&snapshot=" + original["snapshot"])
 
     def test_comparable_totals_and_filtered_months(self):
         for month, plan in (("01", 32), ("02", 68), ("03", 0), ("04", 20), ("06", 5)):

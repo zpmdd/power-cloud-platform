@@ -3,7 +3,7 @@ import csv
 import io
 from decimal import Decimal, ROUND_HALF_UP
 
-from domain import check
+from domain import check, check_snapshot, report_snapshot
 from modules import metering
 
 
@@ -69,19 +69,44 @@ def _export(report, filename):
     return filename, "text/csv", "\ufeff" + output.getvalue()
 
 
+def _snapshot(db, annual, status):
+    sid, months = annual["stationId"], annual["months"]
+    first, last = months[0]["month"], months[-1]["month"]
+    # 年报已有上网计划版本。发电旧计划无历史时为初版，缺计划时为零。
+    history = {}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='generation_history'").fetchone():
+        history = dict(db.execute("""
+            SELECT period, MAX(version) FROM generation_history
+            WHERE station=? AND period BETWEEN ? AND ? AND length(period)=7
+            GROUP BY period
+        """, (sid, first, last)))
+    plan_versions = {
+        row["month"]: 0 if row["metrics"]["generation"]["planKwh"] is None else history.get(row["month"], 1)
+        for row in months
+    }
+    # 完整年报含站点、年份和规范化的起止月份。按原区间核对，不能遗漏筛选外的修订。
+    return report_snapshot(dict(grid=annual, status=status, generationPlanVersions=plan_versions,
+                                dailyVersions=metering.period_versions(db, sid, first, last)))
+
+
 def grid_report(db, sid, query, role, export):
     periods = query.copy()
+    expected = periods.pop("snapshot", None) if export else None
     values = periods.pop("status", ["all"])
     check(len(values) == 1 and values[0] in ("all", *STATUS), 400,
           "请指定单个完成情况 all、behind、reached 或 unknown")
     status = values[0]
     # 由计量模块校验起止月，读取独立上网计划和各项最新读数。
     annual = metering.handle(db, "GET", sid, ["annual"], periods, role, {})
+    snapshot = _snapshot(db, annual, status)
+    if export:
+        check_snapshot(expected, snapshot)
     months = annual["months"]
     selected = [row for row in months
                 if status == "all" or _status(row["metrics"]["export"]) == status]
     report = dict(annual, months=selected, total=_total(selected, annual["total"]))
     if export:
-        span = f"{months[0]['month']}-{months[-1]['month']}" if months else annual["year"]
+        span = f"{months[0]['month']}-{months[-1]['month']}"
         return _export(report, f"{sid}-grid-{span}-{status}.csv")
+    report["snapshot"] = snapshot
     return report
