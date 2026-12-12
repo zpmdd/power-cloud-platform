@@ -23,8 +23,8 @@ import { RecordSheet } from "./record-sheet";
 import {
   allPlans,
   annualRows,
+  nameChoice,
   names,
-  planChoice,
   type Section,
   type Source,
   type Status,
@@ -50,32 +50,35 @@ function Rows({
   const [status, setStatus] = useState("all");
   const [query, setQuery] = useState("");
   const [plan, setPlan] = useState(allPlans);
-  const [planName, setPlanName] = useState("");
-  const planLabel = section === "inspections" ? "工作计划" : "生产方案";
+  const [choice, setChoice] = useState("");
   const tasks = section !== "defects";
+  const choiceLabel = { inspections: "工作计划", production: "生产方案", defects: "设备类型" }[section];
+  const searchLabel = tasks ? `编号、任务名或${choiceLabel}` : "编号、设备名或缺陷描述";
   const view = sections[section];
   const options = section === "defects" ? defectStatuses : statusNames;
   if (!data) return <Pending error={error} reload={reload} />;
   const items = annualRows(data, station.id, section, year);
   if (!items) return <Pending error="记录与当前站点或业务类型不符，请重新加载。" reload={reload} />;
-  const { counts, archived, inMonth, byStatus, selected, planYears, planNames, planError } = summarize(
+  const { counts, archived, inMonth, byStatus, selected, planYears, planNames, deviceTypes, planError } = summarize(
     items,
     bucket,
     status,
     query,
     plan,
-    planName,
+    tasks ? choice : "",
+    tasks ? "" : choice,
   );
+  const choices = tasks ? planNames : deviceTypes;
   const peak = Math.max(1, ...counts);
   const planFiltered = plan.year !== "all" || Boolean(plan.from || plan.to);
-  const filtered = bucket > 0 || status !== "all" || Boolean(query || planName) || planFiltered;
+  const filtered = bucket > 0 || status !== "all" || Boolean(query || choice) || planFiltered;
 
   function reset() {
     setBucket(0);
     setStatus("all");
     setQuery("");
     setPlan(allPlans);
-    setPlanName("");
+    setChoice("");
   }
 
   return (
@@ -88,6 +91,7 @@ function Rows({
           <p className="text-muted-foreground mt-1 text-xs">
             按{view.date}统计。{section === "inspections" && "跨日巡检只计一单。"}
             点击月份查看明细，筛选仅影响下方列表。
+            {section === "defects" && "搜索时加 # 只查编号。"}
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => setBucket(0)} disabled={!bucket}>
@@ -171,38 +175,39 @@ function Rows({
           </h3>
         )}
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {tasks && (planNames.length > 0 || planName) && (
+          {(choices.length > 0 || choice) && (
             <Select
-              value={planName ? `name:${planName}` : "all"}
-              onValueChange={(value) => setPlanName(value === "all" ? "" : value.slice(5))}
+              value={choice ? `name:${choice}` : "all"}
+              onValueChange={(value) => setChoice(value === "all" ? "" : value.slice(5))}
             >
               <SelectTrigger
                 size="sm"
-                aria-label={`按${planLabel}名称筛选`}
-                title={planName ? planChoice(planName) : undefined}
+                aria-label={tasks ? `按${choiceLabel}名称筛选` : "按设备类型筛选"}
+                title={choice ? nameChoice(choice) : undefined}
                 className="max-w-full min-w-0 sm:max-w-56"
               >
                 <SelectValue>
                   <span className="truncate whitespace-pre">
-                    {planName ? planChoice(planName) : `全部${planLabel}`}
-                    {planName && !planNames.includes(planName) && "（本年度无记录）"}
+                    {choice ? nameChoice(choice) : `全部${choiceLabel}`}
+                    {choice && !choices.includes(choice) && "（本年度无记录）"}
                   </span>
                 </SelectValue>
               </SelectTrigger>
               <SelectContent position="popper" collisionPadding={8} className="max-w-[min(26rem,90vw)]">
-                <SelectItem value="all">全部{planLabel}</SelectItem>
-                {planName && !planNames.includes(planName) && (
-                  <SelectItem disabled value={`name:${planName}`}>
-                    {planChoice(planName)}（本年度无记录）
+                <SelectItem value="all">全部{choiceLabel}</SelectItem>
+                {choice && !choices.includes(choice) && (
+                  <SelectItem disabled value={`name:${choice}`}>
+                    {nameChoice(choice)}（本年度无记录）
                   </SelectItem>
                 )}
-                {planNames.map((name) => (
+                {choices.map((name) => (
                   <SelectItem
                     key={name}
                     value={`name:${name}`}
+                    textValue={name}
                     className="[overflow-wrap:anywhere] whitespace-pre-wrap"
                   >
-                    {planChoice(name)}
+                    {nameChoice(name)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -215,9 +220,9 @@ function Rows({
               className="h-7 pl-7 text-xs"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              aria-label={tasks ? `按编号、任务名或${planLabel}筛选` : "按完整编号或部分编号筛选"}
-              placeholder={tasks ? `编号、任务名或${planLabel}` : "输入完整编号或部分编号"}
-              title={tasks ? "输入关键词查找任务，加 # 只查编号" : undefined}
+              aria-label={`按${searchLabel}筛选`}
+              placeholder={searchLabel}
+              title={tasks ? "输入关键词查找任务，加 # 只查编号" : "输入关键词查找缺陷，加 # 只查编号"}
             />
           </div>
           <Select value={status} onValueChange={setStatus}>
@@ -265,6 +270,11 @@ function Rows({
                   <td className="max-w-80 min-w-28 [overflow-wrap:anywhere] whitespace-normal">
                     <p className="line-clamp-2 font-medium">{item.title}</p>
                     <p className="text-muted-foreground mt-1 text-xs tabular-nums select-all">#{item.id}</p>
+                    {item.defect && (
+                      <p className="text-muted-foreground mt-1 text-xs whitespace-pre-wrap">
+                        设备类型 {item.defect.deviceType ?? "未记录"}
+                      </p>
+                    )}
                     {section === "production" && item.planName && (
                       <p className="text-muted-foreground mt-1 text-xs">生产方案 {item.planName}</p>
                     )}
@@ -386,7 +396,7 @@ export default function Page() {
           {section === "activity" ? (
             <StationActivity key={station.id} />
           ) : (
-            <Rows key={section + year} section={section} year={year} {...response} />
+            <Rows key={`${station.id}:${section}:${year}`} section={section} year={year} {...response} />
           )}
         </TabsContent>
       </Tabs>

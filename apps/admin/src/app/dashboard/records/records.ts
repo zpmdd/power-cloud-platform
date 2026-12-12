@@ -34,6 +34,7 @@ export type Row = Pick<Inspection, "id" | "version" | "title" | "result"> & {
   endDate?: string;
   planName?: string;
   inspectionPlan?: ReturnType<typeof savedInspectionPlan>;
+  defect?: Partial<Pick<Defect, "deviceName" | "description" | "deviceType">>;
   status: Status;
 };
 
@@ -43,13 +44,13 @@ function validDay(day: string) {
   return date.getUTCFullYear() > 0 && date.toISOString().slice(0, 10) === day;
 }
 
-// 仅按派单时保存的名称查找，不能用“未记录”占位或现行方案补齐历史条件。
-function savedName(name?: string) {
-  return typeof name === "string" && name.trim() ? name : undefined;
+// 只用原单保存的字段查找，展示用的占位文字不参与筛选。
+export function savedText(value?: string) {
+  return typeof value === "string" && value.trim() ? value : undefined;
 }
 
-// 原名可能就是“全部工作计划”或“全部生产方案”。引号只用于展示，匹配始终用未经修改的原名。
-export function planChoice(name: string) {
+// 原名可能与“全部设备类型”等固定选项相同。引号只用于展示。
+export function nameChoice(name: string) {
   return `「${name}」`;
 }
 
@@ -65,11 +66,10 @@ function savedPeriod(plannedDate?: string, plannedEndDate?: string) {
 }
 
 export function savedInspectionPlan(item: Inspection & { plannedEndDate?: string }) {
-  const text = (value?: string) => (typeof value === "string" && value.trim() ? value : "未记录");
   return {
     period: savedPeriod(item.plannedDate, item.plannedEndDate),
-    workPlan: text(item.workPlan),
-    cycle: text(item.cycle),
+    workPlan: savedText(item.workPlan) ?? "未记录",
+    cycle: savedText(item.cycle) ?? "未记录",
   };
 }
 
@@ -106,21 +106,28 @@ export function annualRows(data: Source, station: string, section: Section, year
     const { id, status, version, result } = item;
     const fields = { id, status, version, result, section };
     if ("reportedAt" in item) {
-      rows.push({ ...fields, day: item.reportedAt.slice(0, 10), title: `${item.deviceName} · ${item.description}` });
+      const deviceName = savedText(item.deviceName);
+      const description = savedText(item.description);
+      rows.push({
+        ...fields,
+        day: item.reportedAt.slice(0, 10),
+        title: `${deviceName ?? "设备名未记录"} · ${description ?? "缺陷描述未记录"}`,
+        defect: { deviceName, description, deviceType: savedText(item.deviceType) },
+      });
     } else if ("startDate" in item) {
       rows.push({
         ...fields,
         day: item.startDate,
         endDate: item.endDate,
         title: item.title,
-        planName: savedName(item.planName),
+        planName: savedText(item.planName),
       });
     } else {
       rows.push({
         ...fields,
         day: item.assignedAt.slice(0, 10),
         title: item.title,
-        planName: savedName(item.workPlan),
+        planName: savedText(item.workPlan),
         inspectionPlan: savedInspectionPlan(item),
       });
     }
@@ -128,7 +135,15 @@ export function annualRows(data: Source, station: string, section: Section, year
   return rows.filter((item) => item.day.startsWith(`${year}-`)).sort((a, b) => b.day.localeCompare(a.day));
 }
 
-export function summarize(items: Row[], month: number, status: string, query: string, plan = allPlans, planName = "") {
+export function summarize(
+  items: Row[],
+  month: number,
+  status: string,
+  query: string,
+  plan = allPlans,
+  planName = "",
+  deviceType = "",
+) {
   const keyword = query.trim().toLowerCase();
   const idOnly = keyword.startsWith("#");
   const id = idOnly ? keyword.slice(1).trim() : keyword;
@@ -136,6 +151,7 @@ export function summarize(items: Row[], month: number, status: string, query: st
   const counts = Array<number>(12).fill(0);
   const planYears = new Set<string>();
   const planNames = new Set<string>();
+  const deviceTypes = new Set<string>();
   const byStatus: Partial<Record<Status, number>> = {};
   const selected: Row[] = [];
   let archived = 0;
@@ -148,13 +164,16 @@ export function summarize(items: Row[], month: number, status: string, query: st
     const year = period && startYear(period);
     if (year) planYears.add(year);
     if (item.planName) planNames.add(item.planName);
+    if (item.defect?.deviceType) deviceTypes.add(item.defect.deviceType);
     if (month && month !== index) continue;
     if (planName && item.planName !== planName) continue;
+    if (deviceType && item.defect?.deviceType !== deviceType) continue;
     if (planError || (plan.year !== "all" && plan.year !== year)) continue;
     if (period && !overlapsPeriod(period, plan.from, plan.to)) continue;
     if (!item.id.toLowerCase().includes(id)) {
-      if (idOnly || item.section === "defects") continue;
-      if (!item.title.toLowerCase().includes(keyword) && !item.planName?.toLowerCase().includes(keyword)) continue;
+      if (idOnly) continue;
+      const fields = item.defect ? [item.defect.deviceName, item.defect.description] : [item.title, item.planName];
+      if (!fields.some((text) => text?.toLowerCase().includes(keyword))) continue;
     }
     inMonth++;
     byStatus[item.status] = (byStatus[item.status] ?? 0) + 1;
@@ -167,6 +186,7 @@ export function summarize(items: Row[], month: number, status: string, query: st
     byStatus,
     selected,
     planNames: [...planNames].sort((a, b) => a.localeCompare(b, "zh-CN")),
+    deviceTypes: [...deviceTypes].sort((a, b) => a.localeCompare(b, "zh-CN")),
     planYears: [...planYears].sort().reverse(),
     planError,
   };

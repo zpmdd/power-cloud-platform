@@ -1,7 +1,8 @@
 import type { Defect } from "../src/app/dashboard/defects/defects";
+import { selectOrder } from "../src/app/dashboard/defects/selection";
 import type { InspectionList } from "../src/app/dashboard/inspections/inspection";
 import type { ProductionTask } from "../src/app/dashboard/production/production";
-import { allPlans, annualRows, planChoice, summarize } from "../src/app/dashboard/records/records";
+import { allPlans, annualRows, matches, nameChoice, recordPath, summarize } from "../src/app/dashboard/records/records";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -11,9 +12,10 @@ const second = "a0123456789abc1111abcdef9876543f";
 const at = "2026-12-28T10:00:00+08:00";
 
 test("名称候选与全部范围分开，保留空白、特殊前缀与长名称原文", () => {
-  for (const name of ["全部工作计划", "全部生产方案", "虚构  计划", "「全部工作计划」", "#原文", "生产".repeat(80)]) {
-    assert.equal(planChoice(name), `「${name}」`);
-    assert.ok(!["全部工作计划", "全部生产方案"].includes(planChoice(name)));
+  const defaults = ["全部工作计划", "全部生产方案", "全部设备类型"];
+  for (const name of [...defaults, "虚构  计划", "「全部工作计划」", "#原文", "生产".repeat(80)]) {
+    assert.equal(nameChoice(name), `「${name}」`);
+    assert.ok(!defaults.includes(nameChoice(name)));
   }
 });
 const common = {
@@ -146,28 +148,113 @@ test("生产按开始日归年，同名快照可按原号区分，并保留标�
   assert.equal(annualRows(tasks, stationId, "defects", "2026"), undefined);
 });
 
-test("缺陷沿用编号筛选，不把描述、结果或设备名当任务名", () => {
-  const defect: Defect = {
-    id: first,
-    stationId,
-    deviceId: "D1",
-    deviceName: "虚构设备",
-    deviceType: "示例",
-    categoryId: "C1",
-    categoryName: "示例分类",
-    description: "虚构描述",
-    location: "虚构区域",
-    level: "general",
-    shutdown: false,
-    lostKwh: null,
-    reportedAt: at,
-    status: "reported",
-    version: 1,
-    result: "虚构结果",
-  };
-  const rows = annualRows([defect], stationId, "defects", "2026");
+const defect: Defect = {
+  id: "DEF-01",
+  stationId,
+  deviceId: "D1",
+  deviceName: "示例设备甲",
+  deviceType: "虚构类型甲",
+  categoryId: "C1",
+  categoryName: "示例分类",
+  description: "温度异常甲",
+  location: "虚构区域",
+  level: "general",
+  shutdown: false,
+  lostKwh: null,
+  reportedAt: at,
+  status: "reported",
+  version: 1,
+  result: "虚构结果",
+};
+const other = {
+  ...defect,
+  id: "DEF-02",
+  deviceId: "D2",
+  deviceName: "示例设备乙",
+  deviceType: "虚构类型乙",
+  description: "温度异常乙",
+};
+
+test("缺陷普通词按原编号、设备名或描述分别查找，井号只查编号", () => {
+  const rows = annualRows([defect, other], stationId, "defects", "2026");
   assert.ok(rows);
-  assert.equal(summarize(rows, 0, "all", `#${first}`).selected.length, 1);
-  assert.equal(summarize(rows, 0, "all", "虚构").selected.length, 0);
+  const search = (query: string) => summarize(rows, 12, "reported", query).selected.map((row) => row.id);
+  assert.deepEqual(
+    ["", "#DEF-01", "示例设备甲", "温度异常甲", "温度异常"].map((q) => search(q).length),
+    [2, 1, 1, 1, 2],
+  );
+  for (const query of ["def-01", " # def-01 ", "设备甲", "  异常甲 "]) {
+    assert.deepEqual(search(query), [defect.id]);
+  }
+  assert.deepEqual(search("#DEF-0"), [defect.id, other.id]);
+  for (const query of ["#设备", "#温度异常", "甲 · 温度", "虚构结果", "示例分类", "虚构区域", "虚构类型甲"]) {
+    assert.deepEqual(search(query), []);
+  }
   assert.deepEqual(summarize(rows, 0, "all", "").planNames, []);
+});
+
+test("缺陷类型取本站报缺年度原值，与月份、关键词、状态取交集，不改变全年统计", () => {
+  const archived = { ...defect, id: "DEF-03", status: "archived" as const };
+  const november = { ...defect, id: "DEF-04", reportedAt: at.replace("-12-", "-11-") };
+  const older = { ...defect, id: "DEF-05", deviceType: "往年类型", reportedAt: at.replace("2026", "2025") };
+  const data = [defect, other, archived, november, older];
+  const rows = annualRows(data, stationId, "defects", "2026");
+  assert.ok(rows);
+  const found = summarize(rows, 12, "archived", "温度", allPlans, "", defect.deviceType);
+  assert.deepEqual(
+    found.selected.map((row) => row.id),
+    [archived.id],
+  );
+  assert.equal(found.inMonth, 2);
+  assert.deepEqual(found.byStatus, { reported: 1, archived: 1 });
+  assert.deepEqual(new Set(found.deviceTypes), new Set([defect.deviceType, other.deviceType]));
+  assert.equal(found.archived, 1);
+  assert.deepEqual(found.counts.slice(10), [1, 3]);
+  assert.equal(summarize(rows, 12, "all", "#DEF-02", allPlans, "", defect.deviceType).selected.length, 0);
+  assert.equal(summarize(rows, 0, "all", "", allPlans, "", "虚构类型").selected.length, 0);
+  assert.equal(summarize(rows, 0, "all", "").selected.length, 4);
+  assert.equal(annualRows([defect, { ...other, stationId: "S2" }], stationId, "defects", "2026"), undefined);
+  const previous = annualRows(data, stationId, "defects", "2025");
+  assert.ok(previous);
+  assert.deepEqual(summarize(previous, 0, "all", "").deviceTypes, [older.deviceType]);
+});
+
+test("旧缺陷缺项或空白不生成候选或可搜索的占位，真实同名类型可单查", () => {
+  const old = { ...defect, description: "  " };
+  Reflect.deleteProperty(old, "deviceName");
+  Reflect.deleteProperty(old, "deviceType");
+  const named = { ...other, deviceType: "全部设备类型" };
+  const rows = annualRows([old, named, { ...other, id: "DEF-03", deviceType: "  " }], stationId, "defects", "2026");
+  assert.ok(rows);
+  const found = summarize(rows, 0, "all", "#DEF-01");
+  assert.deepEqual(found.deviceTypes, [named.deviceType]);
+  assert.equal(found.selected[0].title, "设备名未记录 · 缺陷描述未记录");
+  for (const query of ["未记录", "undefined", "null"])
+    assert.equal(summarize(rows, 0, "all", query).selected.length, 0);
+  const selected = summarize(rows, 0, "all", "", allPlans, "", named.deviceType).selected;
+  assert.deepEqual(
+    selected.map((row) => row.id),
+    [named.id],
+  );
+});
+
+test("同名设备、同文缺陷可分别按完整编号回查原单，异站同号和另一单均不匹配", () => {
+  const data = [
+    { ...defect, id: first },
+    { ...defect, id: second, deviceId: other.deviceId },
+  ];
+  const rows = annualRows(data, stationId, "defects", "2026");
+  assert.ok(rows);
+  assert.equal(summarize(rows, 0, "all", defect.description).selected.length, 2);
+  for (const item of data) {
+    const ids: string[] = summarize(rows, 0, "all", `#${item.id}`).selected.map((row) => row.id);
+    assert.deepEqual(ids, [item.id]);
+    const [id] = ids;
+    assert.equal(recordPath(stationId, "defects", id), `/stations/${stationId}/defects/${id}`);
+    const detail = { ...item, history: [] };
+    assert.ok(matches(detail, stationId, "defects", id));
+    assert.ok(!matches(detail, "S2", "defects", id));
+    assert.ok(!matches(detail, stationId, "defects", id === first ? second : first));
+    assert.equal(selectOrder(data, stationId, first, id), item);
+  }
 });

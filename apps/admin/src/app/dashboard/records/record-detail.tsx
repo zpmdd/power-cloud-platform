@@ -6,7 +6,7 @@ import { levels } from "../defects/defects";
 import type { Item, Results } from "../production/production";
 import { maxPhotoBytes, maxPhotos, supportedImage } from "../tasks/_components/photo-files";
 import { PhotoGallery } from "../tasks/_components/photo-gallery";
-import { names, type RecordDetail, savedInspectionPlan } from "./records";
+import { names, type RecordDetail, savedInspectionPlan, savedText } from "./records";
 
 function validPhoto(photo: PhotoRef | null) {
   return (
@@ -96,11 +96,11 @@ function Fields({ record }: { record: RecordDetail }) {
     return (
       <>
         <h3 className="font-medium">
-          {record.deviceName} · {record.categoryName}
+          {savedText(record.deviceName) ?? "设备名未记录"} · {record.categoryName}
         </h3>
-        <p className="whitespace-pre-wrap">{record.description}</p>
+        <p className="whitespace-pre-wrap">{savedText(record.description) ?? "缺陷描述未记录"}</p>
         <p className="text-muted-foreground">
-          {record.deviceType} · {record.deviceId} · {record.location || "位置未填写"}
+          {savedText(record.deviceType) ?? "设备类型未记录"} · {record.deviceId} · {record.location || "位置未填写"}
         </p>
         <p>报缺时间 · {timestamp(record.reportedAt)}</p>
         <p>
