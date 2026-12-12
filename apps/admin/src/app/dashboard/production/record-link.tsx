@@ -15,16 +15,23 @@ export function readRecordTarget(params: URLSearchParams, stationId: string): Re
   return { id: ids[0] };
 }
 
+// 有记录参数时，工单定位或它的错误提示优先。一起清掉同一链接的菜单目标，避免下一次渲染切走。
+export function consumeRecordTarget(params: URLSearchParams, stationId: string) {
+  const target = readRecordTarget(params, stationId);
+  if (!target) return;
+  params.delete("taskId");
+  params.delete("station");
+  params.delete("menu");
+  return target;
+}
+
 export function RecordLink({ stationId, open }: { stationId: string; open: (target: RecordTarget) => void }) {
   const search = useSearchParams();
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (search.toString() !== url.searchParams.toString()) return;
-    const target = readRecordTarget(url.searchParams, stationId);
+    if (url.pathname !== "/dashboard/production" || search.toString() !== url.searchParams.toString()) return;
+    const target = consumeRecordTarget(url.searchParams, stationId);
     if (!target) return;
-    // Consume the selection once. A subsequent account or station must not inherit it.
-    url.searchParams.delete("taskId");
-    url.searchParams.delete("station");
     window.history.replaceState(null, "", url);
     open(target);
   }, [search, stationId, open]);

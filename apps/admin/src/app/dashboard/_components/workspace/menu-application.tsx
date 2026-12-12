@@ -24,6 +24,7 @@ import {
   MenuMismatch,
   menuMarker,
   menuScope,
+  menuSelection,
   type Selections,
   verifyMenu,
   visibleWorkspace,
@@ -210,10 +211,13 @@ export function MenuDestination({
     if (!menu?.status || menu.status.checking) return;
     const url = new URL(window.location.href);
     if (url.pathname !== `/dashboard/${section}` || url.searchParams.toString() !== search.toString()) return;
+    // 记录链接（包括缺项、错站）由 RecordLink 一次处理，避免两个分栏同时接管。
+    if (section === "production" && (search.has("taskId") || search.has("station"))) return;
     if (!search.has("menu")) {
       if (menu.status.layout && current) {
-        const target = `${url.pathname}?menu=${current}`;
-        if (menu.selections[url.pathname] !== target) menu.select(url.pathname, target);
+        const previous = menu.selections[url.pathname];
+        const target = menuSelection(url.pathname, current, menu.available, previous);
+        if (target && previous !== target) menu.select(url.pathname, target);
       }
       return;
     }

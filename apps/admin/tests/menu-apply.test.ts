@@ -1,6 +1,7 @@
 import {
   menuMarker,
   menuScope,
+  menuSelection,
   verifyMenu,
   visibleWorkspace,
   workspaceGroups,
@@ -14,6 +15,7 @@ import {
   tabGroups,
 } from "../src/app/dashboard/_components/workspace/navigation";
 import { type LayoutNode, type MenuLayout, menuProjection } from "../src/app/dashboard/organization/menu-navigation";
+import { consumeRecordTarget } from "../src/app/dashboard/production/record-link";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -160,6 +162,82 @@ test("隐藏已打开、已固定、最近关闭的目标，恢复后不丢原�
     defaultGroups.flatMap((group) => group.items),
     pages,
   );
+});
+
+test("组织调整历史沿用最近有效的分栏，标签、顶栏和最近访问跟随该分栏的新分组", () => {
+  const moved = nodes.map((item) => (item.id === "grants" ? { ...item, parentId: "work", sort: 4 } : item));
+  const available = workspaceGroups({ ...layout, nodes: moved }).flatMap((g) => g.items);
+  const previous = menuSelection(organization, "grants", available);
+  assert.equal(previous, `${organization}?menu=grants`);
+  const target = menuSelection(organization, "history", available, previous);
+  assert.equal(target, previous);
+  const state = {
+    ...initialWorkspace,
+    path: organization,
+    tabs: [organization],
+    recent: [organization],
+    pinned: [organization],
+  };
+  const result = visibleWorkspace(state, available, { [organization]: target });
+  assert.equal(result.current?.group, "巡检管理");
+  assert.equal(result.current?.title, "电站授权");
+  assert.deepEqual(result.tabs, [previous]);
+  assert.deepEqual(result.pinned, [organization]);
+  assert.deepEqual(
+    searchGroups("", result.recent, available)[0].links.map(({ page }) => page.url),
+    [previous],
+  );
+  assert.equal(menuSelection(organization, "roles", available, target), `${organization}?menu=roles`);
+  assert.equal(visibleWorkspace(state, pages, {}).current?.title, "组织与授权");
+});
+
+test("调整历史不会恢复停用项、借用生产入口或显示全部停用的组织组", () => {
+  const prior = `${organization}?menu=grants`;
+  assert.equal(menuSelection(organization, "menus", visible, prior), prior);
+  for (const stale of [`${organization}?menu=menus`, `${production}?menu=requests`, undefined]) {
+    assert.equal(menuSelection(organization, "history", visible, stale), `${organization}?menu=roles`);
+  }
+  const hidden = workspaceGroups({
+    ...layout,
+    nodes: nodes.map((item) => (item.id === "system" ? { ...item, enabled: false } : item)),
+  }).flatMap((g) => g.items);
+  assert.equal(menuSelection(organization, "history", hidden, prior), undefined);
+  const state = { ...initialWorkspace, path: organization, tabs: [organization], recent: [organization] };
+  const result = visibleWorkspace(state, hidden, { [organization]: prior });
+  assert.equal(result.current, undefined);
+  assert.deepEqual(result.tabs, []);
+  assert.deepEqual(result.recent, []);
+});
+
+test("混合链接优先定位工单，一次消费冲突参数，后续单独菜单和再次定位各自有效", () => {
+  const id = `prod-${"a".repeat(32)}`;
+  const params = new URLSearchParams(`menu=requests&taskId=${id}&station=S1&keep=1&menu=tasks&keep=2`);
+  assert.deepEqual(consumeRecordTarget(params, "S1"), { id });
+  assert.equal(params.toString(), "keep=1&keep=2");
+  assert.equal(consumeRecordTarget(params, "S2"), undefined);
+  const next = new URLSearchParams("menu=requests");
+  assert.equal(consumeRecordTarget(next, "S1"), undefined);
+  assert.equal(next.get("menu"), "requests");
+  assert.deepEqual(consumeRecordTarget(new URLSearchParams(`taskId=${id}&station=S1&menu=requests`), "S1"), { id });
+});
+
+test("混合链接错站、缺项及重复字段只给记录错误，切站后不能继承原单或预审目标", () => {
+  const id = `prod-${"b".repeat(32)}`;
+  for (const query of [
+    `taskId=${id}&station=S2`,
+    `taskId=${id}`,
+    "station=S1",
+    "taskId=bad&station=S1",
+    `taskId=${id}&station=S1&station=S2`,
+    `taskId=${id}&station=S1&taskId=${id}`,
+  ]) {
+    const params = new URLSearchParams(`${query}&menu=requests`);
+    const target = consumeRecordTarget(params, "S1");
+    assert.equal(target?.id, undefined);
+    assert.match(target?.error ?? "", query === `taskId=${id}&station=S2` ? /电站不一致/ : /记录链接无效/);
+    assert.equal(params.toString(), "");
+    assert.equal(consumeRecordTarget(params, "S2"), undefined);
+  }
 });
 
 test("全停用仍保留未映射业务，陌生组件不能拼成链接", () => {

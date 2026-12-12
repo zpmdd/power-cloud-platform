@@ -141,6 +141,14 @@ const initialEntries: Selections = {
   "/dashboard/production": "/dashboard/production?menu=tasks",
 };
 
+// 调整历史没有独立的菜单入口。优先保留最近的可见组织项，重新应用方案后也要核对它仍可见。
+export function menuSelection(path: string, current: string, available: Page[], previous?: string) {
+  const target = `${path}?menu=${current}`;
+  if (path !== "/dashboard/organization" || pageFor(target, available)) return target;
+  if (previous && pathOf(previous) === path && pageFor(previous, available)) return previous;
+  if (current === "history") return available.find((page) => pathOf(page.url) === path)?.url;
+}
+
 // 工作台按页面保留一个标签。临时隐藏入口时保留原固定、关闭和访问记录，恢复后仍可使用。
 export function visibleWorkspace(state: WorkspaceState & { path: string }, available: Page[], selections: Selections) {
   if (available === pages) return { ...state, current: pageFor(state.path) };
