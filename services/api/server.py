@@ -4,12 +4,12 @@ import base64
 import json
 import sqlite3
 import sys
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from secrets import token_hex
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 from time import perf_counter
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -34,6 +34,7 @@ ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
 ACCOUNT_ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
                    for port in (3100, 3101)}
 ACCOUNT_DATA_ID = 0x50434131
+WRITE_WAIT_SECONDS = 5.0
 
 
 def request_limit(method, parts):
@@ -169,6 +170,27 @@ def report_slot(server, method, parts):
     return nullcontext()
 
 
+@contextmanager
+def business_transaction(server, *, write):
+    # SQLite 只允许一个写事务。集中提交先在当前服务内等待，避免每个连接独自轮询写锁。
+    gate = getattr(server, "writer", None) if write else None
+    timeout = WRITE_WAIT_SECONDS if write else 5.0
+    if gate is not None:
+        deadline = perf_counter() + timeout
+        check(gate.acquire(timeout=timeout), 503, "数据库暂不可用")
+    try:
+        if gate is not None:
+            timeout = deadline - perf_counter()
+            check(timeout > 0, 503, "数据库暂不可用")
+        with closing(sqlite3.connect(server.db_path, timeout=timeout)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield db
+    finally:
+        if gate is not None:
+            gate.release()
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_request(self, code="-", size="-"):
         # 不沿用包含请求地址、查询和来源的默认访问日志。
@@ -264,9 +286,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     check("Authorization" not in self.headers, 403, "请连接账号服务")
                     role = self.headers.get("X-Demo-Role", "operator")
-                with closing(sqlite3.connect(self.server.db_path)) as db, db:
-                    db.row_factory = sqlite3.Row
-                    db.execute("BEGIN" if self.command == "GET" or login else "BEGIN IMMEDIATE")
+                with business_transaction(self.server, write=self.command != "GET" and not login) as db:
                     if self.identity:
                         def restrict(actor, sites):
                             return access_trial.access(db, actor, sites)
@@ -347,6 +367,7 @@ def create_server(db_path: Path, port=0, accounts_path=None, *, runtime_dir=None
                   403, "须指定未关联其他演练档案的运行员")
     server = LocalServer(("127.0.0.1", port), Handler)
     server.report_slots = BoundedSemaphore(2)
+    server.writer = Lock()
     server.db_path = db_path
     server.identity = identity
     server.trial_admin = admin

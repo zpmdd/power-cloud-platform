@@ -4,7 +4,7 @@ from contextlib import closing
 from http.client import HTTPConnection
 import json
 from secrets import token_hex
-from threading import Thread
+from threading import Event, Thread
 import unittest
 
 import test_accounts_http
@@ -97,6 +97,33 @@ class AccessTrial(unittest.TestCase):
         history = self.request(self.root + "/history/" + self.target, self.editor)["accounts"]
         self.assertEqual([(h["version"], h.get("hiddenPages")) for h in history],
                          [(4, None), (3, updated["hiddenPages"]), (2, updated["hiddenPages"]), (1, None)])
+
+    def test_waiting_write_uses_current_account_without_blocking_login_or_reads(self):
+        http = self.start()
+        caller = self.login(self.other_body)
+        waiting = Event()
+        gate = http.writer
+
+        class Observed:
+            def acquire(self, *, timeout):
+                waiting.set()
+                return gate.acquire(timeout=timeout)
+
+            def release(self):
+                gate.release()
+
+        http.writer = Observed()
+        with ThreadPoolExecutor(1) as pool:
+            with gate:
+                pending = pool.submit(self.request, "stations/S1/tasks", caller["token"], method="POST",
+                                      body={"planId": "S1-P1"}, status=401)
+                self.assertTrue(waiting.wait(3))
+                self.assertEqual(self.login(self.body)["stations"], ["S1", "S2"])
+                self.assertEqual(self.request("stations/S1/tasks", self.editor), [])
+                AccountDirectory(self.accounts).update(self.other, 1, enabled=False)
+                self.assertFalse(pending.done())
+            pending.result(timeout=3)
+        self.assertEqual(self.request("stations/S1/tasks", self.editor), [])
 
     def test_union_revocation_and_contrast_after_restart_without_management(self):
         server = self.start()
