@@ -226,10 +226,12 @@ function HistoryDetail({ item, refresh }: Props) {
   );
 }
 
-export function HistorySheet({ item, refresh }: Props) {
+type SheetProps = Props & { open: boolean; onOpenChange: (open: boolean) => void };
+
+export function HistorySheet({ item, refresh, open, onOpenChange }: SheetProps) {
   const { station } = useStation();
   return (
-    <Sheet>
+    <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetTrigger asChild>
         <Button variant="ghost" size="sm" className="text-(--series-primary)" aria-label={`查看任务 ${item.id} 的历史`}>
           <History />

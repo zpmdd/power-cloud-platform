@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, LocateFixed, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { number, statusNames, timestamp } from "@/lib/power";
 
 import { PlanPeriod } from "../tasks/_components/plan-period";
@@ -13,14 +14,90 @@ const pageSize = 10;
 
 export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: () => void }) {
   const [page, setPage] = useState(1);
+  const [input, setInput] = useState("");
+  const [location, setLocation] = useState<"idle" | "missing" | "found">("idle");
+  const [historyId, setHistoryId] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const taskId = input.trim();
+  const locatedId = location === "found" ? taskId : null;
   const pages = Math.ceil(tasks.length / pageSize);
   const current = Math.min(page, pages);
   const rows = tasks.slice((current - 1) * pageSize, current * pageSize);
+
+  function edit(value: string) {
+    setInput(value);
+    setLocation("idle");
+  }
+
+  function locate() {
+    if (!taskId) return;
+    const index = tasks.findIndex((item) => item.id === taskId);
+    if (index === -1) {
+      setLocation("missing");
+      return;
+    }
+    setPage(Math.floor(index / pageSize) + 1);
+    setLocation("found");
+    setHistoryId(tasks[index].id);
+  }
+
+  function changePage(next: number) {
+    setPage(next);
+    setLocation("idle");
+  }
+
   return (
     <section className="panel overflow-hidden">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3.5 @xl:px-5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 @xl:px-5">
         <h2 className="panel-title">任务明细</h2>
         <span className="text-muted-foreground text-xs tabular-nums">共 {number(tasks.length)} 项 · 最近派单在前</span>
+        <form
+          className="ml-auto flex min-w-0 flex-[1_1_24rem] items-center gap-2 @3xl:max-w-[32rem]"
+          aria-label="在本次查询结果中定位任务"
+          onSubmit={(event) => {
+            event.preventDefault();
+            locate();
+          }}
+        >
+          <Input
+            ref={inputRef}
+            aria-label="完整任务单号"
+            aria-invalid={location === "missing"}
+            aria-describedby={location === "missing" ? "inspection-locate-error" : undefined}
+            placeholder="完整任务单号"
+            className="flex-1"
+            autoComplete="off"
+            spellCheck={false}
+            value={input}
+            onChange={(event) => edit(event.target.value)}
+          />
+          <Button type="submit" size="sm" variant="outline" disabled={!taskId} aria-label="定位并查看历史">
+            <LocateFixed />
+            <span>
+              定位<span className="hidden @md:inline">并查看历史</span>
+            </span>
+          </Button>
+          {input && (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="清除定位"
+              title="清除定位"
+              onClick={() => {
+                edit("");
+                inputRef.current?.focus();
+              }}
+            >
+              <X />
+            </Button>
+          )}
+        </form>
+        {location === "missing" && (
+          <p id="inspection-locate-error" role="alert" className="text-destructive w-full text-xs">
+            本次查询结果中没有该任务，请核对完整单号或调整筛选条件后重新查询。
+          </p>
+        )}
       </div>
       <div className="overflow-x-auto">
         <table className="data-table @max-2xl:[&_td]:px-2 @max-2xl:[&_th]:px-2" aria-label="巡检任务明细">
@@ -40,11 +117,15 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
           </thead>
           <tbody>
             {rows.map((item) => (
-              <tr key={item.id}>
+              <tr
+                key={item.id}
+                aria-current={item.id === locatedId}
+                className={item.id === locatedId ? "bg-(--series-primary)/10" : undefined}
+              >
                 <td>
                   <div className="max-w-72 font-medium [overflow-wrap:anywhere] whitespace-normal">{item.title}</div>
-                  <div className="text-muted-foreground mt-0.5 text-xs" title={item.id}>
-                    #{item.id.slice(0, 8)} · 任务 V{item.version}
+                  <div className="text-muted-foreground mt-0.5 max-w-80 text-xs [overflow-wrap:anywhere] whitespace-normal">
+                    单号 <span className="font-mono select-all">{item.id}</span> · 任务 V{item.version}
                   </div>
                   <div className="text-muted-foreground mt-0.5 max-w-72 text-xs whitespace-normal">
                     <PlanPeriod task={item} /> · {item.planVersion ? `方案 V${item.planVersion}` : "方案版本未记录"}
@@ -75,7 +156,12 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
                 <td className="hidden text-right @lg:table-cell">{number(item.submitCount)}</td>
                 <td className="text-right">{number(item.returnCount)}</td>
                 <td className="text-right">
-                  <HistorySheet item={item} refresh={refresh} />
+                  <HistorySheet
+                    item={item}
+                    refresh={refresh}
+                    open={historyId === item.id}
+                    onOpenChange={(open) => setHistoryId(open ? item.id : null)}
+                  />
                 </td>
               </tr>
             ))}
@@ -89,7 +175,7 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
             size="icon-sm"
             aria-label="上一页"
             disabled={current === 1}
-            onClick={() => setPage(current - 1)}
+            onClick={() => changePage(current - 1)}
           >
             <ChevronLeft />
           </Button>
@@ -101,7 +187,7 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
             size="icon-sm"
             aria-label="下一页"
             disabled={current === pages}
-            onClick={() => setPage(current + 1)}
+            onClick={() => changePage(current + 1)}
           >
             <ChevronRight />
           </Button>
