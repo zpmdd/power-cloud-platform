@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { createHash } from 'node:crypto'
 import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -1346,6 +1347,147 @@ it('照片生成错误可恢复，不妨碍不带照片的旧单', async () => {
   await click('提交审核')
   await contains('已提交，等待审核')
   expect(JSON.parse(String(posts()[0][1].body))).not.toHaveProperty('photos')
+})
+
+const imageBytes = Buffer.from(png.dataUrl.split(',')[1], 'base64')
+const originalPhoto = { id: 'first', name: '虚构 色块.png', mime: 'image/png' as const, size: imageBytes.length }
+const similarPhoto = { ...originalPhoto, id: 'second', name: '虚构  色块.png' }
+
+function withPhotos(task: Task, photos: NonNullable<Task['photos']>) {
+  const sent = transition(task, 'submit', '虚构附图')
+  sent.photos = photos
+  sent.history[task.version].photos = photos
+  return sent
+}
+
+function photoResponse(valid = true) {
+  const digest = createHash('sha256').update(imageBytes).digest('base64')
+  return new Response(imageBytes, {
+    headers: { 'Content-Type': 'image/png', 'Content-Digest': valid ? `sha-256=:${digest}:` : 'sha-256=:bad:' },
+  })
+}
+
+it('坏摘要不创建预览，重读可恢复，错站时撤下已打开的旧图并保留原稿', async () => {
+  const task = transition(withPhotos(assigned(), [originalPhoto]), 'return', '虚构退回')
+  tasks = [task]
+  const make = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:valid')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  request.mockImplementation(async (url, init) =>
+    url.includes('/evidence/') ? photoResponse(false) : fallback(url, init),
+  )
+  await mount()
+  await contains('照片摘要与本次下载不符')
+  expect(make).not.toHaveBeenCalled()
+  expect(root.querySelector('.photo-tile img')).toBeNull()
+  request.mockResolvedValueOnce(photoResponse())
+  await click('重新读取')
+  await vi.waitFor(() => expect(make).toHaveBeenCalledOnce())
+  expect(field('.photo-name').textContent).toContain('第 1 次填报')
+  expect(field('.photo-name').textContent).not.toContain('第 1 张')
+  await type('虚构补录')
+  await act(() => field<HTMLButtonElement>('.picture-open').click())
+  expect(field<HTMLDialogElement>('dialog').open).toBe(true)
+  tasks = [{ ...task, stationId: 'S2' }]
+  await click('刷新')
+  await contains('任务列表格式异常')
+  expect(root.querySelector('dialog,.picture-open,.sheet')).toBeNull()
+  expect(revoke).toHaveBeenCalledWith('blob:valid')
+  expect(readDrafts().drafts.get(task.id)?.note).toBe('虚构补录')
+  expect(posts()).toHaveLength(0)
+})
+
+it('演示读图被拒绝时撤下同单已加载的照片，重试只核准授权和任务', async () => {
+  tasks = [withPhotos(assigned(), [originalPhoto])]
+  const make = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:demo')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  request.mockImplementation(async (url, init) => (url.includes('/evidence/') ? photoResponse() : fallback(url, init)))
+  await mount()
+  await vi.waitFor(() => expect(make).toHaveBeenCalledOnce())
+  request.mockResolvedValueOnce(json({}, 403))
+  await click('查看本次照片')
+  await contains('当前身份无权查看照片')
+  expect(root.querySelector('.sheet, .row, .picture-open')).toBeNull()
+  expect(revoke).toHaveBeenCalledWith('blob:demo')
+  await click('手动重试')
+  await vi.waitFor(() => expect(make).toHaveBeenCalledTimes(2))
+  expect(posts()).toHaveLength(0)
+})
+
+it('切换任务时撤销仍在读取的旧图正文，迟到的同号图不能覆盖当前单', async () => {
+  tasks = [
+    withPhotos(assigned('first', '虚构一单'), [originalPhoto]),
+    withPhotos(assigned('second', '虚构二单'), [originalPhoto]),
+  ]
+  const make = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:current')
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  const slow = photoResponse()
+  let release!: (blob: Blob) => void
+  const body = new Promise<Blob>(resolve => {
+    release = resolve
+  })
+  const read = vi.spyOn(slow, 'blob').mockReturnValue(body)
+  request.mockImplementation(async (url, init) => {
+    if (url.includes('/evidence/first/')) return slow
+    if (url.includes('/evidence/second/')) return photoResponse()
+    return fallback(url, init)
+  })
+  await mount()
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+  const signal = request.mock.calls.find(([url]) => url.includes('/evidence/first/'))?.[1].signal
+  await click('虚构二单')
+  await vi.waitFor(() => expect(make).toHaveBeenCalledOnce())
+  expect(signal?.aborted).toBe(true)
+  await act(async () => {
+    release(await photoResponse().blob())
+    await body
+  })
+  expect(make).toHaveBeenCalledOnce()
+  expect(field('.task-head h2').textContent).toBe('虚构二单')
+  expect(field('.picture-open img').getAttribute('src')).toBe('blob:current')
+})
+
+it('同名和空格差异的历史照片按填报轮次、组内序号区分，重提回执顺序冲突先留稿再手动确认', async () => {
+  const first = withPhotos(assigned(), [originalPhoto, similarPhoto])
+  const second = withPhotos(transition(first, 'return', '虚构意见'), [similarPhoto, originalPhoto])
+  const task = transition(second, 'return', '虚构再次退回')
+  tasks = [task]
+  const make = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sample')
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  request.mockImplementation(async (url, init) => (url.includes('/evidence/') ? photoResponse() : fallback(url, init)))
+  await mount()
+  const history = [...root.querySelectorAll<HTMLButtonElement>('.history-photos > button')]
+  for (const toggle of history) await act(() => toggle.click())
+  await vi.waitFor(() => expect(make).toHaveBeenCalledTimes(6))
+  for (const [index, gallery] of [...root.querySelectorAll('.history-photos')].entries()) {
+    const label = `第 ${2 - index} 次填报 · 第 1 张，共 2 张`
+    const open = gallery.querySelector<HTMLButtonElement>('.picture-open')
+    expect(open?.getAttribute('aria-label')).toContain(label)
+    expect(gallery.querySelector('.photo-name')?.textContent).toContain(label)
+    await act(() => open?.click())
+    expect(field('dialog[open] strong').textContent).toContain(label)
+    await act(() => field<HTMLButtonElement>('dialog[open] button').click())
+  }
+  const keep = [...root.querySelectorAll<HTMLButtonElement>('.photo-picker button[aria-pressed]')]
+  expect(keep[1].getAttribute('aria-label')).toContain('第 2 次填报 · 第 2 张，共 2 张')
+  for (const button of keep) await act(() => button.click())
+  const saved = withPhotos(task, [similarPhoto, originalPhoto])
+  tasks = [saved]
+  request.mockResolvedValueOnce(json({ ...saved, photos: [originalPhoto, similarPhoto] }))
+  await click('重新提交')
+  await contains('服务可能已保存')
+  expect(button('重新提交').disabled).toBe(true)
+  expect(readDrafts().drafts.get(task.id)?.photos).toEqual([{ id: 'second' }, { id: 'first' }])
+  await click('手动重试')
+  await contains('已提交，等待审核')
+  expect(field('.submitted-photos .photo-name').textContent).toContain('第 3 次填报 · 第 1 张，共 2 张')
+  expect(readDrafts().drafts.size).toBe(0)
+  expect(posts()).toHaveLength(1)
 })
 
 it('退回保留与取消只影响本次，历史按原提交请求照片，读取异常可移除', async () => {

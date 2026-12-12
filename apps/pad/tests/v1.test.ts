@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { execFileSync, spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
@@ -629,8 +629,8 @@ it.each(['demo', 'local'])(
   15000,
 )
 
-// 虚构的无压缩色块，三张合计超过旧版 1 MiB 限制，不把大图写入仓库。
-it('实际服务接受超过 1 MiB 的三张照片请求', async () => {
+// 同尺寸、同字节数、不同颜色的虚构 PNG。
+async function colorBlocks(width: number, height: number) {
   const { crc32, deflateSync } = await import('node:zlib')
   function uint(n: number) {
     const bytes = Buffer.alloc(4)
@@ -641,10 +641,10 @@ it('实际服务接受超过 1 MiB 的三张照片请求', async () => {
     const part = Buffer.concat([Buffer.from(type), data])
     return Buffer.concat([uint(data.length), part, uint(crc32(part))])
   }
-  const photos = [80, 120, 160].map(tone => {
-    const header = Buffer.concat([uint(500), uint(320), Buffer.from([8, 2, 0, 0, 0])])
-    const row = Buffer.concat([Buffer.of(0), Buffer.alloc(1500, tone)])
-    const rows = deflateSync(Buffer.concat(Array(320).fill(row)), { level: 0 })
+  return [80, 120, 160].map(tone => {
+    const header = Buffer.concat([uint(width), uint(height), Buffer.from([8, 2, 0, 0, 0])])
+    const row = Buffer.concat([Buffer.of(0), Buffer.alloc(width * 3, tone)])
+    const rows = deflateSync(Buffer.concat(Array(height).fill(row)), { level: 0 })
     const bytes = Buffer.concat([
       Buffer.from('89504e470d0a1a0a', 'hex'),
       chunk('IHDR', header),
@@ -653,6 +653,56 @@ it('实际服务接受超过 1 MiB 的三张照片请求', async () => {
     ])
     return { name: `虚构色块-${tone}.png`, dataUrl: `data:image/png;base64,${bytes.toString('base64')}` }
   })
+}
+
+it.each(['demo', 'local'])(
+  '实际服务 %s 同名等长图按字节核对，替换正文拒绝展示，退回重排后原轮仍可读取',
+  async mode => {
+    await withStation(mode, async (api, call) => {
+      const task = await (await call('operator', path, { planId: 'S1-P1' })).json()
+      const photos = (await colorBlocks(4, 3)).map(photo => ({ ...photo, name: '虚构色块.png' }))
+      const sent = await api.submitTask(task, '虚构等长图', [], photos)
+      const [a, b, c] = sent.photos ?? []
+      expect(new Set(sent.photos?.map(photo => photo.id)).size).toBe(3)
+      expect(a.size).toBe(b.size)
+      const bytes = photos.map(photo => Buffer.from(photo.dataUrl.split(',')[1], 'base64'))
+      expect(bytes[0]).not.toEqual(bytes[1])
+      const response = await call('reviewer', `/stations/S1/evidence/${sent.id}/${a.id}`)
+      const digest = createHash('sha256').update(bytes[0]).digest('base64')
+      expect(response.headers.get('Content-Digest')).toBe(`sha-256=:${digest}:`)
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes[0])
+      const http = globalThis.fetch
+      // 只替换本次测试请求的响应体，保留实际服务的摘要和类型。
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        const real = await http(url, init)
+        expect(real.status).toBe(200)
+        await real.arrayBuffer()
+        return new Response(bytes[1], { headers: real.headers })
+      })
+      try {
+        await expect(api.readPhoto(sent, a)).rejects.toThrow('照片摘要')
+      } finally {
+        vi.unstubAllGlobals()
+      }
+      const back = await call('reviewer', `${path}/${sent.id}/actions`, {
+        action: 'return',
+        version: 2,
+        note: '虚构补正',
+      })
+      expect(back.status).toBe(200)
+      const revised = await api.submitTask(await back.json(), '虚构重排', [], [{ id: c.id }, { id: a.id }])
+      expect(revised.photos).toEqual([c, a])
+      expect(revised.history[1].photos).toEqual([a, b, c])
+      for (const [index, photo] of [a, b, c].entries()) {
+        expect(Buffer.from(await (await api.readPhoto(revised, photo)).arrayBuffer())).toEqual(bytes[index])
+      }
+    })
+  },
+  15000,
+)
+
+it('实际服务接受超过 1 MiB 的三张照片请求', async () => {
+  const photos = await colorBlocks(500, 320)
   expect(JSON.stringify(photos).length).toBeGreaterThan(1024 * 1024)
   await withService([], async host => {
     const base = `${host}/api`

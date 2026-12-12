@@ -34,6 +34,7 @@ interface SheetProps {
 }
 
 function Timeline({ task }: { task: Task }) {
+  const submissions = task.history.filter(entry => entry.action === 'submit')
   return (
     <details class="timeline" open={!editable(task)}>
       <summary>
@@ -47,7 +48,9 @@ function Timeline({ task }: { task: Task }) {
             <span>{entry.role === 'operator' ? '巡检员' : '审核员'}</span>
             <time dateTime={entry.at}>{stamp(entry.at)}</time>
             {entry.note && <p>{entry.note}</p>}
-            {entry.photos?.length ? <HistoryPhotos task={task} photos={entry.photos} /> : null}
+            {entry.action === 'submit' && entry.photos?.length ? (
+              <HistoryPhotos task={task} photos={entry.photos} round={submissions.indexOf(entry) + 1} />
+            ) : null}
             {entry.answers && entry.answers.length > 0 && task.inspectionItems && (
               <details class="previous-answers">
                 <summary>本次填报明细（{entry.answers.length} 项）</summary>
@@ -240,7 +243,11 @@ export function TaskSheet(props: SheetProps) {
           ) : task.photos?.length ? (
             <section class="submitted-photos">
               <h3>本次提交照片</h3>
-              <Gallery task={task} photos={task.photos} />
+              <Gallery
+                task={task}
+                photos={task.photos}
+                round={task.history.filter(entry => entry.action === 'submit').length}
+              />
             </section>
           ) : null}
           <Timeline task={task} />

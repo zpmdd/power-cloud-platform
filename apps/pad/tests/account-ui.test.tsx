@@ -389,6 +389,68 @@ it.each([401, 403])('刷新时收到 %i，撤下草稿、任务与站点并重�
   expect(editor().value).toBe('失效时原稿')
 })
 
+it('读图撤权时释放已打开的预览，慢响应不能在下一次登录后覆盖同编号照片', async () => {
+  const image = Buffer.from(png.dataUrl.split(',')[1], 'base64')
+  const ref = { id: 'first', name: png.name, mime: 'image/png' as const, size: image.byteLength }
+  const photos = [ref, { ...ref, id: 'slow' }]
+  tasks = [
+    {
+      ...original,
+      version: 3,
+      status: 'returned',
+      result: '虚构初检',
+      photos,
+      history: [
+        ...original.history,
+        { ...original.history[0], action: 'submit', note: '虚构初检', photos },
+        { ...original.history[0], action: 'return', role: 'reviewer', note: '虚构补正' },
+      ],
+    },
+  ]
+  const make = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:old').mockReturnValue('blob:current')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const picture = () => new Response(image, { headers: { 'Content-Type': ref.mime } })
+  const fallback = send.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  const slow = pending()
+  let denied = false
+  let signal: AbortSignal | null | undefined
+  send.mockImplementation(async (url, init) => {
+    if (!url.includes('/evidence/')) return fallback(url, init)
+    if (denied) return reply({}, 403)
+    if (url.endsWith('/slow') && !signal) {
+      signal = init.signal
+      return slow.result
+    }
+    return picture()
+  })
+  await mount()
+  await enter()
+  await vi.waitFor(() => expect(make).toHaveBeenCalledOnce())
+  await act(() => field<HTMLButtonElement>('.picture-open').click())
+  expect(root.querySelector('dialog[open]')).toBeTruthy()
+  denied = true
+  await click('查看本次照片（2 张）')
+  await wait('现场巡检仅限')
+  expect(signal?.aborted).toBe(true)
+  expect(revoke).toHaveBeenCalledWith('blob:old')
+  expect(root.querySelector('dialog, .sheet')).toBeNull()
+  denied = false
+  await enter(second)
+  await vi.waitFor(() => expect(make).toHaveBeenCalledTimes(3))
+  await act(async () => {
+    slow.finish(picture())
+    await slow.result
+  })
+  expect(make).toHaveBeenCalledTimes(3)
+  expect([...root.querySelectorAll('.picture-open img')].map(img => img.getAttribute('src'))).toEqual([
+    'blob:current',
+    'blob:current',
+  ])
+  await click('退出登录')
+  expect(revoke).toHaveBeenCalledTimes(3)
+})
+
 it('退回旧图和历史预览均使用本次账号，失效时关闭大图、释放地址，拒绝后不再显示', async () => {
   const image = Buffer.from(png.dataUrl.split(',')[1], 'base64')
   const photo = { id: 'picture', name: png.name, mime: 'image/png' as const, size: image.byteLength }

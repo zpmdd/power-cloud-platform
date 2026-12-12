@@ -1,5 +1,5 @@
 import { AlertTriangle, LogOut, MapPin, RefreshCw, UserRound, Wifi, WifiOff } from 'lucide-preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import type { PadAccount } from './account'
 import { confirmed, type Draft, readDrafts, removeDraft, syncDemoNotice, writeDraft } from './drafts'
 import { IncompleteNotice } from './IncompleteNotice'
@@ -11,6 +11,7 @@ import {
   AccessDenied,
   type Board,
   editable,
+  InvalidTaskList,
   loadBoard,
   prioritize,
   readPhoto,
@@ -31,14 +32,6 @@ const demo = { loadBoard, submitTask, readPhoto }
 type Session = { account: PadAccount; signal: AbortSignal; logout: () => void }
 
 export function App({ session }: { session?: Session }) {
-  return (
-    <PhotoReader.Provider value={session ? session.account.client.readPhoto : demo.readPhoto}>
-      <Workspace session={session} />
-    </PhotoReader.Provider>
-  )
-}
-
-function Workspace({ session }: { session?: Session }) {
   const client = session ? session.account.client : demo
   const scope = session?.account.draftScope
   const [board, setBoard] = useState<Board>()
@@ -77,6 +70,23 @@ function Workspace({ session }: { session?: Session }) {
     : issue
   const incomplete = denied || problem ? 0 : (board?.incompleteCount ?? 0)
   const ready = !!board && !problem && !busy
+
+  const readWithAccess = useCallback<typeof readPhoto>(
+    async (task, photo, signal) => {
+      try {
+        return await client.readPhoto(task, photo, signal)
+      } catch (error) {
+        // 一张图被拒绝后同步撤下其余预览，已离开的任务不影响新页面。
+        if (!signal?.aborted && error instanceof AccessDenied) {
+          setDenied(true)
+          setBoard(undefined)
+          setIssue(error.message)
+        }
+        throw error
+      }
+    },
+    [client],
+  )
 
   function updateDraft(task: Task, report: Report) {
     if (session?.signal.aborted) return
@@ -138,7 +148,11 @@ function Workspace({ session }: { session?: Session }) {
       }
     } catch (error) {
       if (session?.signal.aborted) return
-      if (error instanceof AccessDenied) setDenied(true)
+      // 换站或引用冲突时撤下旧图，草稿留待本次列表重新核实。
+      if (error instanceof AccessDenied || error instanceof InvalidTaskList) {
+        setDenied(true)
+        setBoard(undefined)
+      }
       setIssue(message(error, false))
     } finally {
       locked.current = false
@@ -206,7 +220,7 @@ function Workspace({ session }: { session?: Session }) {
     setDay(date)
   }
 
-  return (
+  const workspace = (
     <div class="app">
       <header class={session ? 'topbar signed-in' : 'topbar'}>
         <div class="brand">
@@ -330,7 +344,7 @@ function Workspace({ session }: { session?: Session }) {
           </h1>
           <p>
             {denied
-              ? '请先确认站点和巡检权限。'
+              ? '请核对站点、巡检权限和任务资料后重试。'
               : problem
                 ? '连接恢复后，请手动重试。'
                 : !board
@@ -349,4 +363,5 @@ function Workspace({ session }: { session?: Session }) {
       )}
     </div>
   )
+  return <PhotoReader.Provider value={readWithAccess}>{workspace}</PhotoReader.Provider>
 }

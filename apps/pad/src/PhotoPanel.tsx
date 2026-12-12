@@ -1,6 +1,6 @@
 import { ImagePlus, Maximize2, X } from 'lucide-preact'
 import { type ComponentChildren, createContext } from 'preact'
-import { useContext, useEffect, useRef, useState } from 'preact/hooks'
+import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { MAX_PHOTOS, type NewPhoto, type PhotoInput, type PhotoRef } from './photos'
 import { makeSample, samples } from './sample-photos'
 import { readPhoto, type Task } from './tasks'
@@ -8,27 +8,36 @@ import './photos.css'
 
 export const PhotoReader = createContext(readPhoto)
 
+// 同组重名按页面折叠空白后的效果识别，原文件名和发送顺序保持不变。
+function captions(photos: (PhotoRef | NewPhoto)[], source: string) {
+  const names = new Set(photos.map(photo => photo.name.trim().replace(/\s+/g, ' ')))
+  return photos.map((_, index) =>
+    names.size === photos.length ? source : `${source} · 第 ${index + 1} 张，共 ${photos.length} 张`,
+  )
+}
+
 interface TileProps {
   task: Task
   photo: PhotoRef | NewPhoto
+  caption: string
   children?: ComponentChildren
 }
 
-function PhotoTile({ task, photo, children }: TileProps) {
+function PhotoTile({ task, photo, caption, children }: TileProps) {
   const loadPhoto = useContext(PhotoReader)
   const dialog = useRef<HTMLDialogElement>(null)
   const [preview, setPreview] = useState('')
   const [error, setError] = useState('')
-  const [attempt, retry] = useState(0)
   const local = 'dataUrl' in photo
   const url = local ? photo.dataUrl : preview
+  const label = `${photo.name} · ${caption}`
 
-  useEffect(() => {
-    if ('dataUrl' in photo) return
+  useLayoutEffect(() => {
+    if ('dataUrl' in photo || error) return
     const controller = new AbortController()
+    const modal = dialog.current
     let objectUrl = ''
     setPreview('')
-    setError('')
     loadPhoto(task, photo, controller.signal)
       .then(blob => {
         if (controller.signal.aborted) return
@@ -41,9 +50,10 @@ function PhotoTile({ task, photo, children }: TileProps) {
       })
     return () => {
       controller.abort()
+      if (modal?.open) modal.close()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [task, photo, attempt, loadPhoto])
+  }, [task, photo, error, loadPhoto])
 
   return (
     <div class="photo-tile">
@@ -51,7 +61,7 @@ function PhotoTile({ task, photo, children }: TileProps) {
         <div class="picture-error">
           <p role="alert">{error}</p>
           {!local && (
-            <button type="button" onClick={() => retry(attempt + 1)}>
+            <button type="button" aria-label={`重新读取 ${label}`} onClick={() => setError('')}>
               重新读取
             </button>
           )}
@@ -61,7 +71,7 @@ function PhotoTile({ task, photo, children }: TileProps) {
           type="button"
           class="picture-open"
           disabled={!url}
-          aria-label={`查看大图 ${photo.name}`}
+          aria-label={`查看大图 ${label}`}
           onClick={() => dialog.current?.showModal()}
         >
           {url ? (
@@ -74,11 +84,14 @@ function PhotoTile({ task, photo, children }: TileProps) {
           )}
         </button>
       )}
-      <p class="photo-name">{photo.name}</p>
+      <p class="photo-name">
+        {photo.name}
+        <small>{caption}</small>
+      </p>
       {children}
-      <dialog ref={dialog} class="lightbox" aria-label={`照片预览 ${photo.name}`}>
+      <dialog ref={dialog} class="lightbox" aria-label={`照片预览 ${label}`}>
         <div>
-          <strong>{photo.name}</strong>
+          <strong>{label}</strong>
           <button type="button" aria-label="关闭大图" onClick={() => dialog.current?.close()}>
             <X size={24} />
           </button>
@@ -89,24 +102,36 @@ function PhotoTile({ task, photo, children }: TileProps) {
   )
 }
 
-export function Gallery({ task, photos }: { task: Task; photos: PhotoRef[] }) {
+interface GalleryProps {
+  task: Task
+  photos: PhotoRef[]
+  round: number
+}
+
+export function Gallery({ task, photos, round }: GalleryProps) {
+  const labels = captions(photos, `第 ${round} 次填报`)
   return (
-    <div class="photo-grid">
-      {photos.map(photo => (
-        <PhotoTile key={photo.id} task={task} photo={photo} />
+    <div class="photo-grid" key={JSON.stringify([task.stationId, task.id, round])}>
+      {photos.map((photo, index) => (
+        <PhotoTile key={photo.id} task={task} photo={photo} caption={labels[index]} />
       ))}
     </div>
   )
 }
 
-export function HistoryPhotos({ task, photos }: { task: Task; photos: PhotoRef[] }) {
+export function HistoryPhotos({ task, photos, round }: GalleryProps) {
   const [open, setOpen] = useState(false)
   return (
     <div class="history-photos">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`${open ? '收起' : '查看'}第 ${round} 次填报照片（${photos.length} 张）`}
+        onClick={() => setOpen(!open)}
+      >
         {open ? '收起' : '查看'}本次照片（{photos.length} 张）
       </button>
-      {open && <Gallery task={task} photos={photos} />}
+      {open && <Gallery task={task} photos={photos} round={round} />}
     </div>
   )
 }
@@ -124,6 +149,9 @@ export function PhotoPicker({ task, photos, missing, locked, onChange }: PickerP
   const previous = task.status === 'returned' ? (task.photos ?? []) : []
   const full = photos.length >= MAX_PHOTOS
   const fresh = photos.filter((photo): photo is NewPhoto => 'dataUrl' in photo)
+  const round = task.history.filter(event => event.action === 'submit').length
+  const previousLabels = captions(previous, `第 ${round} 次填报`)
+  const freshLabels = captions(fresh, `第 ${round + 1} 次填报 · 新图`)
 
   function add(photo: PhotoInput) {
     setError('')
@@ -167,12 +195,13 @@ export function PhotoPicker({ task, photos, missing, locked, onChange }: PickerP
         <>
           <p>上次提交的照片需点「保留此图」才会随本次提交，未选的仍可从历史查看。</p>
           <div class="photo-grid">
-            {previous.map(photo => {
+            {previous.map((photo, index) => {
               const retained = photos.find(entry => 'id' in entry && entry.id === photo.id)
               return (
-                <PhotoTile key={photo.id} task={task} photo={photo}>
+                <PhotoTile key={photo.id} task={task} photo={photo} caption={previousLabels[index]}>
                   <button
                     type="button"
+                    aria-label={`${retained ? '移除' : '保留此图'} ${photo.name} · ${previousLabels[index]}`}
                     aria-pressed={!!retained}
                     disabled={locked || (!retained && full)}
                     onClick={() => (retained ? remove(retained) : add({ id: photo.id }))}
@@ -206,9 +235,14 @@ export function PhotoPicker({ task, photos, missing, locked, onChange }: PickerP
       )}
       {fresh.length > 0 && (
         <div class="photo-grid">
-          {fresh.map(photo => (
-            <PhotoTile key={photo.name} task={task} photo={photo}>
-              <button type="button" disabled={locked} onClick={() => remove(photo)}>
+          {fresh.map((photo, index) => (
+            <PhotoTile key={photo.name} task={task} photo={photo} caption={freshLabels[index]}>
+              <button
+                type="button"
+                aria-label={`移除 ${photo.name} · ${freshLabels[index]}`}
+                disabled={locked}
+                onClick={() => remove(photo)}
+              >
                 移除
               </button>
             </PhotoTile>

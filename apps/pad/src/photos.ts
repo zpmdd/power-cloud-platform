@@ -1,3 +1,5 @@
+import type { Task } from './tasks'
+
 export interface PhotoRef {
   id: string
   name: string
@@ -24,8 +26,9 @@ export function validPhotoRefs(refs: PhotoRef[] | undefined) {
       ref =>
         ref &&
         typeof ref.id === 'string' &&
-        ref.id.length > 0 &&
+        ref.id.trim().length > 0 &&
         typeof ref.name === 'string' &&
+        ref.name.trim().length > 0 &&
         (ref.mime === 'image/png' || ref.mime === 'image/jpeg') &&
         Number.isInteger(ref.size) &&
         ref.size > 0 &&
@@ -34,6 +37,34 @@ export function validPhotoRefs(refs: PhotoRef[] | undefined) {
     ) &&
     new Set(refs.map(ref => ref.id)).size === refs.length
   )
+}
+
+export function samePhoto(a: PhotoRef, b: PhotoRef) {
+  return a.id === b.id && a.name === b.name && a.mime === b.mime && a.size === b.size
+}
+
+function sameGroup(a: PhotoRef[], b: PhotoRef[]) {
+  return a.length === b.length && a.every((photo, index) => samePhoto(photo, b[index]))
+}
+
+// 旧单可能只记录一处附图。两处齐备时逐位比对，显式空数组也表示一次选择。
+export function consistentPhotos(photos: PhotoRef[] | undefined, history: Task['history']) {
+  const rounds = history.filter(entry => entry.action === 'submit')
+  const latest = rounds.at(-1)?.photos
+  if (photos && latest && !sameGroup(photos, latest)) return false
+  const known = new Map<string, PhotoRef>()
+  let previous: PhotoRef[] | undefined
+  for (const round of rounds) {
+    const refs = round.photos ?? (round === rounds.at(-1) ? photos : undefined)
+    if (!refs) continue
+    for (const ref of refs) {
+      const prior = known.get(ref.id)
+      if (prior && (!samePhoto(prior, ref) || (previous && !previous.some(photo => photo.id === ref.id)))) return false
+      known.set(ref.id, ref)
+    }
+    previous = refs
+  }
+  return true
 }
 
 export function photoInfo(dataUrl: string) {
@@ -60,6 +91,7 @@ export function photoPayload(previous: PhotoRef[], photos: PhotoInput[]) {
 
 export function photosMatch(sent: PhotoInput[], received: PhotoRef[] = []) {
   return (
+    validPhotoRefs(received) &&
     sent.length === received.length &&
     sent.every((photo, index) => {
       const ref = received[index]
@@ -67,5 +99,24 @@ export function photosMatch(sent: PhotoInput[], received: PhotoRef[] = []) {
       const info = photoInfo(photo.dataUrl)
       return ref.name === photo.name && ref.mime === info.mime && ref.size === info.size
     })
+  )
+}
+
+// 提交回执和重读后的草稿确认共用同一轮。新图不得占用旧编号，沿用图必须连同原资料一起匹配。
+export function photoReceiptMatches(before: Task, sent: PhotoInput[], after: Task) {
+  const event = after.history[before.version]
+  if (event?.action !== 'submit') return false
+  const latest = !after.history.slice(before.version + 1).some(entry => entry.action === 'submit')
+  if (latest && after.photos && event.photos && !sameGroup(after.photos, event.photos)) return false
+  const refs = event.photos ?? (latest ? after.photos : undefined) ?? []
+  if (!photosMatch(sent, refs)) return false
+  const prior = new Set(before.photos?.map(photo => photo.id))
+  for (const [index, entry] of before.history.entries()) {
+    const saved = after.history[index]?.photos
+    if (entry.photos && saved && !sameGroup(entry.photos, saved)) return false
+    for (const ref of entry.photos ?? saved ?? []) prior.add(ref.id)
+  }
+  return sent.every((photo, index) =>
+    'id' in photo ? before.photos?.some(old => samePhoto(old, refs[index])) : !prior.has(refs[index].id),
   )
 }

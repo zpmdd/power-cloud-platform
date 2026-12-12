@@ -1,5 +1,5 @@
 import { type Report, sameAnswers, validDraftAnswers } from './inspection'
-import { MAX_PHOTOS, photosMatch } from './photos'
+import { MAX_PHOTOS, photoReceiptMatches, samePhoto } from './photos'
 import { editable, isTask, LIMIT, ROLE, STATION, samePeriod, type Task } from './tasks'
 
 const prefix = `power-cloud-platform:pad:v1:${ROLE}:${STATION}:`
@@ -89,7 +89,7 @@ export function confirmed(task: Task, draft: Draft) {
     event?.action === 'submit' &&
     event.note === draft.note.trim() &&
     !draft.missingPhotos &&
-    photosMatch(draft.photos ?? [], event.photos) &&
+    photoReceiptMatches(draft.task, draft.photos ?? [], task) &&
     sameAnswers(draft.task.inspectionItems ?? [], draft.answers, event.answers)
   )
 }
@@ -97,7 +97,11 @@ export function confirmed(task: Task, draft: Draft) {
 // 任务退回后只允许保留最近一次提交中的引用。
 export function adoptReport(task: Task, draft: Draft): Report {
   const { note, answers, photos = [], missingPhotos = 0 } = draft
-  const available = photos.filter(photo => !('id' in photo) || task.photos?.some(ref => ref.id === photo.id))
+  const available = photos.filter(photo => {
+    if (!('id' in photo)) return true
+    const kept = draft.task.photos?.find(ref => ref.id === photo.id)
+    return kept && task.photos?.some(ref => samePhoto(kept, ref))
+  })
   return { note, answers, photos: available, missingPhotos: missingPhotos + photos.length - available.length }
 }
 

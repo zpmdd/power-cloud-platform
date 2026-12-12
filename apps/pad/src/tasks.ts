@@ -7,7 +7,15 @@ import {
   validDraftAnswers,
   validItems,
 } from './inspection'
-import { type PhotoInput, type PhotoRef, photoPayload, photosMatch, validPhotoRefs } from './photos'
+import {
+  consistentPhotos,
+  type PhotoInput,
+  type PhotoRef,
+  photoPayload,
+  photoReceiptMatches,
+  samePhoto,
+  validPhotoRefs,
+} from './photos'
 
 export const STATION = 'S1'
 export const ROLE = 'operator'
@@ -192,6 +200,7 @@ function checkTask(task: IncomingTask | null) {
       return 'invalid'
     state = step.to
   }
+  if (!consistentPhotos(task.photos, task.history)) return 'invalid'
   if (task.historyIncomplete) return noHistory
   if (task.history.length !== task.version || state !== task.status) return 'invalid'
   return incomplete ? 'items' : 'complete'
@@ -240,6 +249,7 @@ const tasksPath = `/${STATION}/tasks`
 
 export class VersionConflict extends Error {}
 export class AccessDenied extends Error {}
+export class InvalidTaskList extends Error {}
 
 // 两种模式复用任务契约，身份由调用端提供，互不降级。
 type Transport = (url: string, init: RequestInit) => Promise<Response>
@@ -279,13 +289,13 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     if (!station) throw new AccessDenied('当前身份无本站巡检权限。')
     const records = await request(tasksPath)
     const invalid = '任务列表格式异常，请刷新。'
-    if (!Array.isArray(records)) throw new Error(invalid)
+    if (!Array.isArray(records)) throw new InvalidTaskList(invalid)
     const tasks: Task[] = []
     const itemIssues: Board['itemIssues'] = []
     const ids = new Set<string>()
     for (const task of records) {
       const result = checkTask(task)
-      if (result === 'invalid' || ids.has(task.id)) throw new Error(invalid)
+      if (result === 'invalid' || ids.has(task.id)) throw new InvalidTaskList(invalid)
       ids.add(task.id)
       if (result === 'complete') tasks.push(task)
       if (result === 'items' || result === 'both') {
@@ -298,22 +308,35 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
   async function readPhoto(task: Task, photo: PhotoRef, signal?: AbortSignal) {
     if (task.stationId !== STATION) throw new AccessDenied('不能查看其他站点的照片。')
     if (!isTask(task)) throw new Error('任务资料不完整，无法查看照片。')
-    const matches = (ref: PhotoRef) => ref.id === photo.id
+    const matches = (ref: PhotoRef) => samePhoto(ref, photo)
     if (!task.photos?.some(matches) && !task.history.some(event => event.photos?.some(matches))) {
       throw new Error('该照片不属于本任务。')
     }
+    const deadline = AbortSignal.timeout(10000)
+    const active = signal ? AbortSignal.any([signal, deadline]) : deadline
+    active.throwIfAborted()
     const response = await send(
       `${base}/stations/${STATION}/evidence/${encodeURIComponent(task.id)}/${encodeURIComponent(photo.id)}`,
       {
         headers: identity,
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
+        signal: active,
         cache: 'no-store',
       },
     )
+    active.throwIfAborted()
     if (response.status === 401 || response.status === 403) throw new AccessDenied('当前身份无权查看照片。')
     if (!response.ok) throw new Error('照片暂不可用。')
     const blob = await response.blob()
+    active.throwIfAborted()
     if (blob.type !== photo.mime || blob.size !== photo.size) throw new Error('照片与记录不符。')
+    const expected = response.headers.get('Content-Digest')
+    if (expected !== null) {
+      if (!globalThis.crypto?.subtle) throw new Error('当前环境无法核对照片摘要。')
+      const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
+      active.throwIfAborted()
+      const actual = btoa(String.fromCharCode(...new Uint8Array(hash)))
+      if (expected !== `sha-256=:${actual}:`) throw new Error('照片摘要与本次下载不符，请重新读取。')
+    }
     return blob
   }
 
@@ -353,11 +376,9 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
       result.result !== text ||
       !sameAnswers(items, entries, result.answers) ||
       !sameAnswers(items, entries, result.history[task.version]?.answers) ||
-      !photosMatch(photos, result.photos) ||
-      !photosMatch(photos, result.history[task.version]?.photos) ||
-      result.photos?.some((ref, index) => ref.id !== result.history[task.version]?.photos?.[index].id)
+      !photoReceiptMatches(task, photos, result)
     ) {
-      throw new Error('未能确认提交结果，请刷新核对。')
+      throw new Error('未能确认提交结果。服务可能已保存，请先刷新核对。')
     }
     return result
   }
