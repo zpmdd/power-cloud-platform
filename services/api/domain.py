@@ -75,7 +75,7 @@ def monthly(db, sid, month):
     days = [dict(r) for r in db.execute(
         "SELECT day AS date,kwh,version FROM daily WHERE station=? AND day LIKE ? ORDER BY day",
         (sid, month + "-%"))]
-    return dict(stationId=sid, month=month, planKwh=plan[0] if plan else 0,
+    return dict(stationId=sid, month=month, hasPlan=plan is not None, planKwh=plan[0] if plan else 0,
                 actualKwh=sum(d["kwh"] for d in days), days=days)
 
 
@@ -140,10 +140,11 @@ def _answers(items, submitted):
     return results
 
 
-def change_task(db, sid, tid, role, body, *, snapshot=None):
+def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None):
     details = {}
     if tid is None:
         check(role == "operator", 403, "无派单权限")
+        check("photos" not in body, 400, "派单时不能上传巡检照片")
         plan = next((p for p in plans(sid) if p["id"] == body.get("planId")), None)
         check(plan, 400, "方案无效")
         action, remark = "assign", plan["name"]
@@ -168,6 +169,13 @@ def change_task(db, sid, tid, role, body, *, snapshot=None):
             check("answers" not in body, 400, "本次操作不接受逐项填报")
         if action == "submit":
             task["result"] = remark
+            if "photos" in body or "photos" in task:
+                check(save_photos is not None, 503, "照片暂不可用，请稍后重试")
+                refs = save_photos(db, sid, tid, task["version"] + 1, body.get("photos", []))
+                task["photos"] = refs
+                details["photos"] = refs
+        else:
+            check("photos" not in body, 400, "仅填报时可上传巡检照片")
         task["status"] = dest
     task["version"] += 1
     task["history"].append(dict(action=action, note=remark, role=role, at=now(), **details))

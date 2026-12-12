@@ -22,7 +22,7 @@
 | PUT | /energy/{YYYY-MM-DD} | kwh、version、reason，返回修订后的整月数据 |
 | GET | /energy/{YYYY-MM-DD}/history | 按版本递增的修订历史 |
 | GET | /plans、/tasks | 巡检方案、含历史的任务列表 |
-| POST | /tasks | planId |
+| POST | /tasks | planId，可带 planVersion 和 plannedDate，未知字段返回 400 |
 | POST | /tasks/{id}/actions | action 为 submit、return 或 archive，提供 version 和 note，归档时 note 可省略 |
 
 运行 `python3 -m unittest discover -s services/api -v` 验证并发修订。
@@ -49,4 +49,22 @@ python3 services/api/server.py --port 8101 --accounts "$ACCOUNT_DB" --db local/i
 
 从 `GET /api/stations/S1/standards/plans/S1-P1` 读取当前方案和项目。向站点的 `POST /tasks` 发送 `planId`、本次预览的整数 `planVersion`，还可指定 `plannedDate`，缺省取东八区当天。派单和读取版本在一个写事务中执行。若方案已停用或版本变更，返回 409。原有只传 `planId` 的客户端继续使用文字填报，同样禁止用停用方案新派单。
 
-按版本生成的任务在 `inspectionItems` 保留项目编号、标准编号和版本、项目名称、对象、标准、方法、填报类型与选项。以后修订、停用方案均不改写这份快照。审核与填报针对原任务版本。每次提交除原有 `action`、`version`、`note` 外，需带 `answers` 数组，每项形如 `{"itemId":"项目编号","value":"选项或填写值"}`，所有项目各出现一次。多选值为不重复的选项数组，数字传十进制字符串，整数最多 12 位、小数最多 6 位，文本最多 300 字。退回或归档仅写审核意见。任务的 `answers` 与历次提交的 `history[].answers` 分别记录最新结果和当次结果。任务操作请求最大 1 MiB，其余接口最大 64 KiB。
+按版本生成的任务在 `inspectionItems` 保留项目编号、标准编号和版本、项目名称、对象、标准、方法、填报类型与选项。以后修订、停用方案均不改写这份快照。审核与填报针对原任务版本。每次提交除原有 `action`、`version`、`note` 外，需带 `answers` 数组，每项形如 `{"itemId":"项目编号","value":"选项或填写值"}`，所有项目各出现一次。多选值为不重复的选项数组，数字传十进制字符串，整数最多 12 位、小数最多 6 位，文本最多 300 字。退回或归档仅写审核意见。任务的 `answers` 与历次提交的 `history[].answers` 分别记录最新结果和当次结果。任务操作请求最大 4 MiB，其余接口最大 64 KiB。
+
+### 随单照片
+
+提交时可选传 `photos`，每次最多 3 张，每张不超过 512 KiB。仅用虚构样例。新图包含 `name` 和 PNG 或 JPEG 的 `dataUrl`。退回重提时，传 `{id}` 可保留上次提交中的对应图片，省略数组或传空数组表示本次不附图。归档或退回不能传照片。任务列表与历史只返回引用，按站点和任务读取原图。照片与答案同事务提交。完整规则和二进制读取路径见[巡检照片](../../modules/evidence/README.md)。
+
+## 发电计划、日报和上网口径
+
+`GET /energy?month=YYYY-MM` 和日报修订的响应均包含 `hasPlan`。为兼容原来的数字格式，未建计划的 `planKwh` 仍返回 0，此时 `hasPlan` 为 false。已建零计划的 `hasPlan` 为 true。无日报时 `days` 为空数组，实报零时保留对应的日期和版本。未报、未建计划或计划为零时不展示完成率。年度比率按计划为正且已有实报的月份计算，计划与实报合计各自独立。
+
+| 方法 | 相对站点路径 | 用途 |
+|---|---|---|
+| GET | `/generation?month=YYYY-MM` | 查询当月计划、版本、缺报日期。未建计划值为 null、版本为 0 |
+| PUT | `/generation/plans/{YYYY-MM}` | 传 version、kwh、reason，新建或修订月发电计划 |
+| POST | `/generation/days/{YYYY-MM-DD}` | 传 kwh、reason，补录缺报日。已存在时返回 409，修订走原 energy 接口 |
+| GET | `/generation/plans/{YYYY-MM}/history` | 回看计划版本和变更原因 |
+| GET | `/generation/days/{YYYY-MM-DD}/history` | 回看日报补录和后续修订 |
+
+发电计划与上网计划分别维护。详见[发电补报](../../modules/generation/README.md)、[多口径计量](../../modules/metering/README.md)和[报表](../../modules/reports/README.md)。

@@ -10,7 +10,14 @@ export type Device = { id: string; name: string; type: string; status: "normal" 
 export type DeviceDetail = Device & { stationId: string; model: string; attachmentId: string };
 
 export type Day = { date: string; kwh: number; version: number };
-export type Energy = { stationId: string; month: string; planKwh: number; actualKwh: number; days: Day[] };
+export type Energy = {
+  stationId: string;
+  month: string;
+  hasPlan?: boolean;
+  planKwh: number;
+  actualKwh: number;
+  days: Day[];
+};
 export type Revision = {
   beforeKwh: number;
   kwh: number;

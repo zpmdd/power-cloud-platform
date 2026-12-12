@@ -71,7 +71,7 @@ def route(db, method, url, role, body, allowed_stations=None):
         if not tail:
             return change_task(db, sid, None, role, body, snapshot=assignment(db, sid, role, body))
         if len(tail) == 2 and tail[1] == "actions":
-            return change_task(db, sid, tail[0], role, body)
+            return change_task(db, sid, tail[0], role, body, save_photos=REGISTRY["evidence"].save)
     raise Problem(404, "资源不存在")
 
 
@@ -124,8 +124,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.command != "GET":
                 size = int(self.headers.get("Content-Length", "0"))
                 segments = url.path.rstrip("/").split("/")
-                form = (len(segments) == 7 and segments[4] == "tasks" and segments[6] == "actions")
-                check(0 < size <= (1048576 if form else 65536), 400, "请求长度无效或超出限制")
+                form = (self.command == "POST" and len(segments) == 7
+                        and segments[:3] == ["", "api", "stations"] and segments[3]
+                        and segments[4] == "tasks" and segments[5] and segments[6] == "actions")
+                limit = 4 * 1024 * 1024 if form else 64 * 1024
+                check(0 < size <= limit, 400, "请求长度无效或超出限制")
                 body = json.loads(self.rfile.read(size))
                 check(isinstance(body, dict))
             stations = None

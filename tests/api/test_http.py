@@ -173,6 +173,7 @@ class ApiTest(unittest.TestCase):
                     self.assertIs(type(day["version"]), int)
                     self.assertIs(type(day["kwh"]), int)
                     self.assertGreaterEqual(day["kwh"], 0)
+                self.assertIs(report["hasPlan"], True)
                 self.assertIs(type(report["planKwh"]), int)
                 self.assertIs(type(report["actualKwh"]), int)
                 self.assertGreater(report["planKwh"], 0)
@@ -181,6 +182,7 @@ class ApiTest(unittest.TestCase):
                 totals[f"{sid}/{month}"] = report["actualKwh"]
         empty = self.get(ENERGY + "?month=2027-01")
         self.assertEqual((empty["days"], empty["planKwh"], empty["actualKwh"]), ([], 0, 0))
+        self.assertIs(empty["hasPlan"], False)
         self.check_export(empty, "operator")
         self.evidence(actualKwh=totals, emptyMonth=empty["month"])
 
