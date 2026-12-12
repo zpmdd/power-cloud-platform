@@ -1,0 +1,83 @@
+"""电力云平台本机虚构账号与进程内会话。"""
+import hashlib
+import re
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from threading import Lock
+from time import monotonic
+
+from domain import check
+from . import _accounts
+from ._accounts import create_account
+
+__all__ = ["Identity", "create_account"]
+
+_LIFETIME = timedelta(hours=1)
+_ZONE = timezone(timedelta(hours=8))
+_BEARER = re.compile(r"Bearer +([A-Za-z0-9_-]{43})", re.ASCII | re.IGNORECASE)
+_EXPIRED = "请重新登录"
+
+
+@dataclass(frozen=True)
+class _Session:
+    username: str
+    role: str
+    stations: tuple
+    expires_at: datetime
+    deadline: float
+
+    def expired(self, now, elapsed):
+        # 与返回的到期时间一致，并限制系统时钟回拨时的最长会话。
+        return now >= self.expires_at or elapsed >= self.deadline
+
+    def public(self):
+        return dict(username=self.username, role=self.role, stations=list(self.stations),
+                    expiresAt=self.expires_at.isoformat())
+
+
+def _key(token):
+    return hashlib.sha256(token.encode("ascii")).digest()
+
+
+class Identity:
+    """一个服务进程共享同一实例。账号落库，会话仅保留在内存中。"""
+
+    def __init__(self, path: Path):
+        self._path = _accounts.prepare(path)
+        self._lock = Lock()
+        self._sessions = {}
+
+    def login(self, body):
+        username, role, stations = _accounts.authenticate(self._path, body)
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            now, elapsed = datetime.now(_ZONE), monotonic()
+            for key, old in list(self._sessions.items()):
+                if old.expired(now, elapsed):
+                    del self._sessions[key]
+            expires_at = now.replace(microsecond=0) + _LIFETIME
+            session = _Session(username, role, stations, expires_at,
+                               elapsed + _LIFETIME.total_seconds())
+            self._sessions[_key(token)] = session
+        return dict(session.public(), token=token)
+
+    def _session(self, authorization, *, revoke=False):
+        match = isinstance(authorization, str) and _BEARER.fullmatch(authorization)
+        check(match, 401, _EXPIRED)
+        key = _key(match.group(1))
+        with self._lock:
+            session = self._sessions.get(key)
+            check(session, 401, _EXPIRED)
+            valid = not session.expired(datetime.now(_ZONE), monotonic())
+            if revoke or not valid:
+                del self._sessions[key]
+            check(valid, 401, _EXPIRED)
+            return session
+
+    def current(self, authorization):
+        return self._session(authorization).public()
+
+    def logout(self, authorization):
+        self._session(authorization, revoke=True)
