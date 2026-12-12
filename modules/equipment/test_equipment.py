@@ -1,0 +1,199 @@
+"""使用独立内存库验证虚构数据、日期边界、角色和持久化契约。"""
+import json
+import sqlite3
+import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs
+
+from domain import Problem
+from modules import equipment
+
+
+EVENT = dict(project="演示组（虚构）", type="nearMiss", occurredAt="2026-12-01T14:23",
+             description="编号标签缺失（虚构）")
+TOOL = dict(project="演示组（虚构）", name="防护用品（虚构）", code="Test-123", model="A（虚构）",
+            location="演示柜（虚构）", serialNumber="DEMO-X", remarks="示例（虚构）",
+            status="stored", cycleMonths=1, lastCheckDate="2024-01-31")
+
+
+class EquipmentTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
+        self.addCleanup(self.db.close)
+        clock = patch.object(equipment, "now", return_value="2026-12-12T12:00:00+08:00")
+        self.now = clock.start()
+        self.addCleanup(clock.stop)
+        equipment.initialize(self.db)
+
+    def call(self, path="", method="GET", body=None, role="operator", sid="S1"):
+        uri, _, query = path.partition("?")
+        result = equipment.handle(self.db, method, sid, uri.split("/") if uri else [],
+                                  parse_qs(query, keep_blank_values=True), role,
+                                  {} if body is None else body)
+        return json.loads(json.dumps(result, allow_nan=False))
+
+    def denied(self, status, *args, **kwargs):
+        with self.assertRaises(Problem) as issue:
+            self.call(*args, **kwargs)
+        self.assertEqual(issue.exception.status, status, str(issue.exception))
+
+    def test_seed_is_idempotent_and_respects_transaction(self):
+        original = self.call()
+        self.assertEqual(len(original["events"]), 3)
+        self.assertEqual({t["dueStatus"] for t in original["tools"]},
+                         {"missing", "soon", "later", "overdue"})
+        self.assertTrue(self.db.in_transaction)
+        self.db.execute("SAVEPOINT reinit")
+        self.call("tools/S1-T1", "PUT", dict(version=1, code="NEW"))
+        equipment.initialize(self.db)
+        self.assertEqual(self.call("tools/S1-T1")["code"], "NEW")
+        self.db.execute("ROLLBACK TO reinit")
+        self.assertEqual(original, self.call())
+        self.assertEqual({r[0] for r in self.db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}, {"equipment_records"})
+
+    def test_station_and_role_boundaries(self):
+        other = self.call(role="manager", sid="S2")
+        self.assertTrue(other["events"] and other["tools"])
+        for row in other["events"] + other["tools"]:
+            self.assertEqual(row["stationId"], "S2")
+        for role in ("operator", "reviewer"):
+            self.denied(403, sid="S2", role=role)
+        self.denied(403, role="unknown")
+        self.denied(404, "tools/S2-T1")
+        self.denied(404, "events/S2-E1", role="manager")
+        self.denied(404, "tools/S2-T1", "PUT", dict(version=1, name="虚构"))
+        self.denied(404, "events/S2-E2/actions", "POST",
+                    dict(version=5, action="evaluate", note="虚构"), role="reviewer")
+        for role in ("manager", "reviewer"):
+            self.denied(403, "events", "POST", EVENT, role)
+            self.denied(403, "tools", "POST", TOOL, role)
+            self.denied(403, "tools/S1-T1", "PUT", dict(version=1, code="NEW"), role)
+        self.denied(403, "events/S1-E1/actions", "POST",
+                    dict(action="analyze", version=1, note="虚构"), "manager")
+        self.assertEqual(other, self.call(role="manager", sid="S2"))
+
+    def test_event_tracking_with_return_resubmission_and_closure(self):
+        event = self.call("events", "POST", EVENT)
+        path = "events/" + event["id"]
+        self.assertEqual(event["occurredAt"], "2026-12-01T14:23:00+08:00")
+        self.assertIsNone(event["completedAt"])
+        actions = ("analyze", "investigate", "plan", "submit", "return",
+                   "submit", "evaluate", "close")
+        statuses = ("analyzed", "investigated", "planned", "submitted", "returned",
+                    "submitted", "evaluated", "closed")
+        for version, (action, status) in enumerate(zip(actions, statuses), 1):
+            role = "reviewer" if action in ("return", "evaluate", "close") else "operator"
+            self.assertIn(action, self.call(path, role=role)["actions"])
+            self.assertEqual(self.call(path, role="manager")["actions"], [])
+            note = f" 虚构记录 {version} "
+            body = dict(action=action, version=version, note=note)
+            event = self.call(path + "/actions", "POST", body, role)
+            self.assertEqual((event["status"], event["version"]), (status, version + 1))
+            self.assertEqual(event["history"][-1]["note"], note.strip())
+            self.assertEqual(event["completedAt"], self.now.return_value if status == "closed" else None)
+            self.denied(409, path + "/actions", "POST", body, role)
+        self.assertEqual([h["action"] for h in self.call(path)["history"]], ["report", *actions])
+        self.denied(409, path + "/actions", "POST", dict(action="analyze", version=9, note="虚构"))
+        self.assertEqual(self.call(path, role="reviewer"), event)
+
+    def test_event_guardrails(self):
+        for patch_data in (dict(project=" "), dict(description=""), dict(description="a" * 1001),
+                           dict(type=[]), dict(type="invalid"), dict(status="closed"),
+                           dict(occurredAt="2026-02-29T12:00"), dict(occurredAt="2026-12-12T12:01"),
+                           dict(occurredAt="2026-01-01T12:00Z"), dict(stationId="S2")):
+            with self.subTest(patch=patch_data):
+                self.denied(400, "events", "POST", {**EVENT, **patch_data})
+        path = "events/S1-E1/actions"
+        valid = dict(action="analyze", version=1, note="虚构")
+        for patch_data in (dict(note=" "), dict(note=None), dict(version=True), dict(action=[]),
+                           dict(completedAt="2026-11-01"), dict(action="unexpected")):
+            self.denied(400, path, "POST", {**valid, **patch_data})
+        self.denied(409, path, "POST", dict(valid, action="submit"))
+        self.denied(403, path, "POST", dict(valid, action="close"))
+        self.denied(403, path, "POST", valid, "reviewer")
+        self.assertEqual(self.call("events/S1-E1")["version"], 1)
+
+    def test_filters_are_combined_and_reject_ambiguous_values(self):
+        event = self.call("events", "POST", EVENT)
+        prefix = "events?project=演示组（虚构）&month=2026-12&type=nearMiss&q=标签&status="
+        rows = self.call(prefix + "reported")["items"]
+        self.assertEqual([r["id"] for r in rows], [event["id"]])
+        self.assertNotIn("history", rows[0])
+        self.assertEqual(self.call(prefix + "closed")["items"], [])
+        self.assertEqual(self.call("events?month=2026-10")["items"], [])
+        for path in ("events?month=2026-00", "tools?status=closed", "tools?dueStatus=",
+                     "tools?dueStatus=bad", "events?status=bad", "events?type=bad",
+                     "events?q=a&q=b", "events?dueStatus=soon", "tools?month=2026-11",
+                     "events/S1-E1?q=x", "tools?project=%20"):
+            self.denied(400, path)
+        for path in ("other", "events/S1-T1", "tools/S1-E1", "tools/S1-T1/extra"):
+            self.denied(404, path)
+
+    def test_tool_updates_keep_snapshots_and_recalculate_dates(self):
+        tool = self.call("tools", "POST", TOOL)
+        path = "tools/" + tool["id"]
+        self.assertEqual(tool["nextCheckDate"], "2024-02-29")
+        revised = self.call(path, "PUT", dict(version=1, cycleMonths=13, status="testing"))
+        self.assertEqual(revised["nextCheckDate"], "2025-02-28")
+        self.assertEqual(revised["history"][0]["nextCheckDate"], "2024-02-29")
+        self.assertEqual(revised["history"][1]["status"], "testing")
+        self.assertEqual(revised["serialNumber"], TOOL["serialNumber"])
+        updated = self.call(path, "PUT", dict(version=2, lastCheckDate="2026-12-12",
+                                               code="test-456", status="stored"))
+        self.assertEqual(updated["nextCheckDate"], "2028-01-12")
+        self.assertEqual(updated["history"][1]["code"], TOOL["code"])
+        self.assertEqual(updated["version"], 3)
+        self.denied(409, path, "PUT", dict(version=2, status="retired"))
+        self.assertEqual(self.call(path), updated)
+        cleared = self.call(path, "PUT", dict(version=3, lastCheckDate=None))
+        self.assertEqual(cleared["dueStatus"], "missing")
+        self.assertIsNone(cleared["nextCheckDate"])
+        self.assertIsNone(cleared["daysRemaining"])
+        self.assertEqual(cleared["history"][2]["lastCheckDate"], "2026-12-12")
+
+    def test_due_status_boundaries_recomputed_without_writes(self):
+        tool = self.call("tools", "POST", dict(TOOL, lastCheckDate="2026-12-01"))
+        path = "tools/" + tool["id"]
+        for day, status, days in (("2026-12-01", "later", 31), ("2026-12-02", "soon", 30),
+                                  ("2026-12-31", "soon", 1), ("2027-01-01", "today", 0),
+                                  ("2027-01-02", "overdue", -1)):
+            with self.subTest(day=day):
+                self.now.return_value = day + "T00:00:00+08:00"
+                detail = self.call(path)
+                self.assertEqual(detail["version"], 1)
+                self.assertEqual((detail["dueStatus"], detail["daysRemaining"]), (status, days))
+                result = self.call("tools?q=tEsT-123&project=演示组（虚构）&status=stored&dueStatus=" + status)
+                self.assertEqual(result["asOf"], day)
+                self.assertEqual([r["id"] for r in result["items"]], [tool["id"]])
+                self.assertNotIn("history", result["items"][0])
+                self.assertEqual(self.call("tools?status=testing&q=test-123")["items"], [])
+
+    def test_tool_number_scope_and_conflicts(self):
+        tool = self.call("tools", "POST", TOOL)
+        path = "tools/" + tool["id"]
+        self.denied(400, "tools", "POST", dict(TOOL, code="  TEST-123  "))
+        self.denied(400, path, "PUT", dict(version=1, code="demo-01"))
+        self.assertEqual(self.call(path), tool)
+        self.assertEqual(self.call("tools?status=testing")["items"][0]["code"], "DEMO-01")
+        other = self.call("tools?status=testing", role="manager", sid="S2")
+        self.assertEqual(other["items"][0]["code"], "DEMO-01")
+
+    def test_tool_validation_blocks_invalid_updates_and_generated_fields(self):
+        for patch_data in (dict(name=" "), dict(code=None), dict(code="\0"), dict(project=[]),
+                           dict(status="bad"), dict(cycleMonths=0), dict(cycleMonths=True),
+                           dict(cycleMonths=2.5), dict(cycleMonths=121), dict(lastCheckDate=""),
+                           dict(lastCheckDate="20261201"), dict(lastCheckDate="2026-02-29"),
+                           dict(lastCheckDate="2026-12-13"), dict(nextCheckDate="2027-01-01"),
+                           dict(dueStatus="later"), dict(version=1), dict(remarks="\ud800")):
+            with self.subTest(patch=patch_data):
+                self.denied(400, "tools", "POST", {**TOOL, **patch_data})
+        for invalid in (dict(cycleMonths=6), dict(version=True), dict(version=1),
+                        dict(version=1, stationId="S2"), dict(version=1, history=[])):
+            self.denied(400, "tools/S1-T1", "PUT", invalid)
+        self.assertEqual(self.call("tools/S1-T1")["version"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
