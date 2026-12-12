@@ -32,6 +32,68 @@ type SearchProps = {
   resetDevice: () => void;
 };
 
+type FilterOption = { value: string; name: string; label: string };
+
+function categoryOptions(choices: Category[], deviceType: string) {
+  const counts = new Map<string, number>();
+  const options = choices.map(({ id, deviceType: type, name, enabled }) => {
+    const prefix = deviceType ? "" : `${type} · `;
+    const label = `${prefix}「${name}」${enabled ? "" : "（停用）"}`;
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+    return { value: id, name, label };
+  });
+  // 旧目录若有同类别名、同状态的不同记录，用完整编号区分。
+  for (const option of options) {
+    if (counts.get(option.label) !== 1) option.label += ` · ${option.value}`;
+  }
+  return options;
+}
+
+function CaseFilter({
+  field,
+  value,
+  options,
+  change,
+}: {
+  field: "故障类别" | "站内位置";
+  value: string;
+  options: FilterOption[];
+  change: (value: string) => void;
+}) {
+  const all = `全部${field}`;
+  const width = field === "故障类别" ? "@lg:max-w-60" : "@lg:max-w-52";
+  const selected = value === "all" ? all : (options.find((item) => item.value === value)?.label ?? value);
+  return (
+    <Select value={value} onValueChange={change}>
+      <SelectTrigger
+        aria-label={field}
+        title={selected}
+        className={`max-w-full min-w-0 *:data-[slot=select-value]:min-w-0 ${width}`}
+      >
+        <SelectValue>
+          <span className="truncate whitespace-pre">{selected}</span>
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
+        <SelectItem value="all" title={all}>
+          {all}
+        </SelectItem>
+        {options.map((item) => (
+          <SelectItem
+            key={item.value}
+            value={item.value}
+            textValue={item.name || item.label}
+            title={item.label}
+            className="wrap-anywhere whitespace-pre-wrap"
+          >
+            {item.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export function CaseSearch({ manage, choices, deviceType, categoryId, setCategoryId, resetDevice }: SearchProps) {
   const { station, role, month } = useStation();
   const dateId = useId();
@@ -85,37 +147,22 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Select value={categoryId || "all"} onValueChange={(value) => setCategoryId(value === "all" ? "" : value)}>
-            <SelectTrigger className="max-w-full @lg:max-w-60" aria-label="故障类别">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value="all">全部故障类别</SelectItem>
-              {choices.map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {!deviceType && `${c.deviceType} · `}
-                  {c.name}
-                  {!c.enabled && "（停用）"}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
+          <CaseFilter
+            field="故障类别"
+            value={categoryId || "all"}
+            options={categoryOptions(choices, deviceType)}
+            change={(value) => setCategoryId(value === "all" ? "" : value)}
+          />
+          <CaseFilter
+            field="站内位置"
             value={location === null ? "all" : `site:${location}`}
-            onValueChange={(value) => setLocation(value === "all" ? null : value.slice("site:".length))}
-          >
-            <SelectTrigger className="max-w-full @lg:max-w-52" aria-label="站内位置">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value="all">全部站内位置</SelectItem>
-              {[...locations].map((name) => (
-                <SelectItem key={name} value={`site:${name}`}>
-                  <span className="block max-w-64 truncate">{name || "未登记位置"}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            options={[...locations].map((name) => ({
+              value: `site:${name}`,
+              name,
+              label: name ? `「${name}」` : "未登记位置",
+            }))}
+            change={(value) => setLocation(value === "all" ? null : value.slice("site:".length))}
+          />
           {manage && (
             <Select value={shared} onValueChange={setShared}>
               <SelectTrigger aria-label="共享状态">
