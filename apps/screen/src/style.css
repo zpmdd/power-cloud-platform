@@ -139,6 +139,7 @@ main {
   color: var(--mint); background: #63e4d021; box-shadow: inset 0 0 0 1px #6defde32
 }
 #selection { width: min(27em, 100%); padding: 1em 1.25em; border-color: color-mix(in srgb, var(--status) 53%, #1a3649) }
+#selection-filter { margin-top: .7em; color: #c4d8e8; font-size: var(--small) }
 .info-top { display: flex; gap: .65em; align-items: center; color: var(--status) }
 .info-top h2 { margin-right: auto }
 .info-top>i { font-size: 1.3em }

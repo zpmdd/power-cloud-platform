@@ -154,6 +154,10 @@ for (const id of ['daily', 'total']) {
   };
 }
 
+function syncSelectionFilter() {
+  byId('selection-filter').hidden = !selected || !list.length || deviceMatches(selected, filter, typeFilter);
+}
+
 function setFilter(next, type = null) {
   filter = next;
   typeFilter = type;
@@ -180,6 +184,7 @@ function setFilter(next, type = null) {
     if (!row.hidden) visible++;
   }
   container.hidden = visible === 0;
+  syncSelectionFilter();
   if (list.length) {
     byId('assets-state').hidden = visible > 0;
     text('assets-state', warnings ? (type ? '该类型暂无告警设备' : '本站暂无告警设备') : '没有匹配的设备');
@@ -223,6 +228,7 @@ function displaySelection(scroll = false) {
     if (scroll && active) row.scrollIntoView({ block: 'nearest' });
   }
   byId('selection').hidden = !selected;
+  syncSelectionFilter();
   if (!selected) {
     for (const field of ['name', 'status', 'code', 'type', 'model']) text('selected-' + field, '');
     byId('retry-detail').hidden = true;
