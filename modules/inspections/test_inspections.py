@@ -5,7 +5,7 @@ import json
 import sqlite3
 import unittest
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import domain
 from inspection import assignment
@@ -119,6 +119,92 @@ class InspectionsTest(unittest.TestCase):
                 actual = self.request("?" + query)["items"]
                 self.assertEqual([t["id"] for t in actual], [t["id"] for t in expected])
 
+    def test_planned_dates_intersect_assignment_dates_without_filling_legacy_fields(self):
+        standards.initialize(self.db)
+        legacy = self.assign()
+
+        def issue(at, day, earlier=False):
+            body = dict(planId="S1-P1", planVersion=1, plannedDate=day)
+            snapshot = assignment(self.db, "S1", "operator", body)
+            if earlier:  # 旧逐项单只保存了计划日期和版本。
+                snapshot.pop("workPlan")
+                snapshot.pop("cycle")
+            with patch("domain.now", return_value=at):
+                return domain.change_task(self.db, "S1", None, "operator", body, snapshot=snapshot)
+
+        november = "2026-11-30T23:59:59+08:00"
+        december = "2026-12-01T00:00:00+08:00"
+        past = issue(november, "2026-12-01", earlier=True)
+        a = issue(november, "2026-12-31")
+        b = issue(december, "2027-01-01")
+        self.db.execute("PRAGMA query_only=ON")
+        for params, expected in (
+                ("month=2026-11", [a, past, legacy]),
+                ("plannedEndDate=2026-11-30", []),
+                ("plannedEndDate=2026-12-01", [past]),
+                ("plannedStartDate=2026-12-31", [b, a]),
+                ("year=2026&plannedStartDate=2027-01-01", [b]),
+                ("month=2026-11&plannedStartDate=2026-12-31&plannedEndDate=2027-01-01", [a]),
+                ("month=2026-12&plannedStartDate=2027-01-01&plannedEndDate=2027-01-01", [b]),
+                ("startDate=2026-11-30&endDate=2026-12-01&plannedEndDate=2026-12-31", [a, past]),
+                ("endDate=2026-11-30&plannedStartDate=2027-01-01", []),
+                (urlencode(dict(workPlan=a["workPlan"])), [b, a])):
+            with self.subTest(params=params):
+                listing = self.request("?" + params)
+                report = self.request("report?" + params)
+                self.assertEqual([row["id"] for row in listing["items"]], [row["id"] for row in expected])
+                self.assertEqual(listing["summary"], report["summary"])
+                self.assertEqual(report["summary"]["total"], len(expected))
+                self.assertEqual(sum(row["total"] for row in report["byPlan"]), len(expected))
+                self.assertEqual(sum(row["total"] for row in report["byMonth"]), len(expected))
+                self.assertEqual(listing["workPlans"], [a["workPlan"]])
+                self.assertEqual(report["workPlans"], listing["workPlans"])
+        for task in (past, legacy):
+            detail = self.request(task["id"] + "/history")
+            self.assertNotIn("workPlan", detail)
+            self.assertNotIn("cycle", detail)
+            self.assertEqual(detail.get("plannedDate"), task.get("plannedDate"))
+        self.assertNotIn("plannedDate", self.request(legacy["id"] + "/history"))
+
+    def test_exact_historical_work_plan_and_station_options(self):
+        standards.initialize(self.db)
+        path = ["plans", "S1-P1"]
+        original = standards.handle(self.db, "GET", "S1", path, {}, "operator", {})
+        name = original["workPlan"]
+        changed = name + " A+B & 新版"
+
+        def issue(version):
+            body = dict(planId="S1-P1", planVersion=version, plannedDate="2026-11-01")
+            snapshot = assignment(self.db, "S1", "operator", body)
+            return domain.change_task(self.db, "S1", None, "operator", body, snapshot=snapshot)
+
+        old = issue(1)
+        edit = dict(version=1, enabled=True, bindings=original["bindings"], cycle="每季",
+                    workPlan=changed, reason="虚构方案改版")
+        standards.handle(self.db, "PUT", "S1", path, {}, "operator", edit)
+        with self.assertRaises(domain.Problem) as stale:
+            issue(1)
+        self.assertEqual(stale.exception.status, 409)
+        new = issue(2)
+        elsewhere = "另一站的虚构工作计划"
+        domain.change_task(self.db, "S2", None, "operator", dict(planId="S2-P1"),
+                           snapshot=dict(workPlan=elsewhere, cycle="每年", plannedDate="2026-11-01"))
+        self.assertEqual(self.request("", "S2", "manager")["workPlans"], [elsewhere])
+        self.rejected(403, "report?" + urlencode(dict(workPlan=elsewhere)), sid="S2", role="reviewer")
+        for role in ("operator", "reviewer", "manager"):
+            for value, tasks in ((name, [old]), (changed, [new]), (changed.lower(), []),
+                                 (name[:-1], []), (elsewhere, [])):
+                params = "?" + urlencode(dict(workPlan=value, planId="S1-P1", plannedEndDate="2026-11-01"))
+                listing = self.request(params, role=role)
+                report = self.request("report" + params, role=role)
+                self.assertEqual(listing["workPlans"], sorted([name, changed]))
+                self.assertEqual([item["id"] for item in listing["items"]], [item["id"] for item in tasks])
+                self.assertEqual(listing["summary"], report["summary"])
+                self.assertEqual(report["byPlan"][0]["total"], len(tasks))
+        for task, version, plan, cycle in ((old, 1, name, original["cycle"]), (new, 2, changed, "每季")):
+            detail = self.request(task["id"] + "/history")
+            self.assertEqual((detail["planVersion"], detail["workPlan"], detail["cycle"]), (version, plan, cycle))
+
     def test_no_data_and_idle_plans(self):
         self.assertEqual(self.request()["items"], [])
         report = self.request("report")
@@ -154,7 +240,11 @@ class InspectionsTest(unittest.TestCase):
         for query in ("planId=S2-P1", "status=submit", "status=", "year=26", "month=2026-13",
                       "month=2026-1", "startDate=2026-02-29", "endDate=20261201",
                       "startDate=2026-12-01&endDate=2026-11-30", "year=2026&month=2026-11",
-                      "month=2026-11&startDate=2026-11-01", "year=2026&year=2026", "other=1"):
+                      "month=2026-11&startDate=2026-11-01", "year=2026&year=2026", "other=1",
+                      "plannedStartDate=2026-02-29", "plannedEndDate=20261201",
+                      "plannedStartDate=2027-01-01&plannedEndDate=2026-12-31",
+                      "plannedStartDate=", "plannedEndDate=2026-01-01&plannedEndDate=2026-01-01",
+                      "workPlan=%20", "workPlan=A&workPlan=B", "workPlan=ABC%0A", "workPlan=" + "X" * 81):
             with self.subTest(query=query):
                 for path in ("", "report"):
                     self.rejected(400, path + "?" + query)
@@ -210,6 +300,15 @@ class InspectionsTest(unittest.TestCase):
         self.assertEqual(self.request("?month=2027-01")["items"], [])
         item, = self.request("?month=2026-11")["items"]
         self.assertEqual(history, dict(item, history=task["history"]))
+        params = "?" + urlencode(dict(plannedStartDate="2027-01-02", workPlan=frozen["workPlan"],
+                                      month="2026-11", status="archived"))
+        result = self.request(params, role="reviewer")
+        report = self.request("report" + params, role="manager")
+        self.assertEqual(result["items"], [item])
+        self.assertEqual(result["summary"], report["summary"])
+        self.assertEqual(report["byMonth"], [dict(month="2026-11", **result["summary"])])
+        self.assertEqual((item["submitCount"], result["summary"]["executedCount"],
+                          result["summary"]["returnCount"]), (2, 1, 1))
         group, = self.request("execution?taskType=inspection&year=2026")["groups"]
         self.assertEqual(group["byMonth"][10]["byStatus"]["archived"], 1)
         self.assertEqual(group["summary"]["executedCount"], 1)

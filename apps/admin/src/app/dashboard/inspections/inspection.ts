@@ -17,7 +17,7 @@ export type Summary = {
   archiveRate: number | null;
 };
 
-type Result = { stationId: string; summary: Summary };
+type Result = { stationId: string; summary: Summary; workPlans?: string[] };
 export type InspectionList = Result & { items: Inspection[] };
 export type Report = Result & {
   byPlan: (Summary & { planId: string; planName: string })[];
@@ -40,13 +40,27 @@ export type Filters = {
   month: string;
   startDate: string;
   endDate: string;
+  plannedStartDate: string;
+  plannedEndDate: string;
+  workPlan: string;
 };
 
 export function defaultFilters(month: string): Filters {
-  return { planId: "all", status: "all", period: "all", year: month.slice(0, 4), month, startDate: "", endDate: "" };
+  return {
+    planId: "all",
+    status: "all",
+    period: "all",
+    year: month.slice(0, 4),
+    month,
+    startDate: "",
+    endDate: "",
+    plannedStartDate: "",
+    plannedEndDate: "",
+    workPlan: "",
+  };
 }
 
-// 仅发送当前选用的派单时间条件，允许日期范围只有一端。
+// 计划日期与选用的派单时间条件独立，两种范围均允许只填一端。
 export function inspectionQuery(filters: Filters) {
   const { planId, status, period, year, month, startDate, endDate } = filters;
   const params = new URLSearchParams();
@@ -58,5 +72,8 @@ export function inspectionQuery(filters: Filters) {
     if (startDate) params.set("startDate", startDate);
     if (endDate) params.set("endDate", endDate);
   }
+  if (filters.plannedStartDate) params.set("plannedStartDate", filters.plannedStartDate);
+  if (filters.plannedEndDate) params.set("plannedEndDate", filters.plannedEndDate);
+  if (filters.workPlan.trim()) params.set("workPlan", filters.workPlan.trim());
   return params.size ? `?${params.toString()}` : "";
 }

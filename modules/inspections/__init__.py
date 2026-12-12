@@ -19,8 +19,21 @@ def initialize(db):
     """只读已有任务，无需创建表或添加示例任务。"""
 
 
+def _valid_day(value):
+    try:
+        return isinstance(value, str) and date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def _range(start, end, label):
+    check(all(day is None or _valid_day(day) for day in (start, end)), 400, f"{label}日期无效")
+    check(not (start and end) or start <= end, 400, f"{label}起始日不能晚于结束日")
+
+
 def _filters(query, plan_ids):
-    fields = {"planId", "status", "year", "month", "startDate", "endDate"}
+    fields = {"planId", "status", "year", "month", "startDate", "endDate",
+              "plannedStartDate", "plannedEndDate", "workPlan"}
     check(query.keys() <= fields, 400, "查询参数无效")
     for values in query.values():
         check(len(values) == 1 and values[0].strip(), 400, "参数须为单个非空值")
@@ -29,22 +42,21 @@ def _filters(query, plan_ids):
         check(filters["planId"] in plan_ids, 400, "方案无效")
     if "status" in filters:
         check(filters["status"] in STATUSES, 400, "任务状态无效")
+    if "workPlan" in filters:
+        name = filters["workPlan"]
+        check(len(name) <= 80 and not re.search(r"[\x00-\x1f\ud800-\udfff]", name),
+              400, "工作计划须为单行文本，最多 80 字")
 
     start, end = filters.get("startDate"), filters.get("endDate")
     check(sum(("year" in filters, "month" in filters, bool(start or end))) <= 1,
-          400, "年度、月份和日期范围只能选一种")
+          400, "派单年度、派单月份和派单日期范围只能选一种")
     if "year" in filters:
         check(re.fullmatch(r"[1-9][0-9]{3}", filters["year"]), 400, "年度无效")
     if "month" in filters:
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", filters["month"]),
               400, "月份无效")
-    for day in (start, end):
-        if day:
-            try:
-                check(date.fromisoformat(day).isoformat() == day, 400, "日期无效")
-            except ValueError:
-                raise Problem(400, "日期无效") from None
-    check(not (start and end) or start <= end, 400, "起始日不能晚于结束日")
+    _range(start, end, "派单")
+    _range(filters.get("plannedStartDate"), filters.get("plannedEndDate"), "计划")
     return filters
 
 
@@ -54,13 +66,25 @@ def _metrics(history):
                 submitCount=actions["submit"], returnCount=actions["return"])
 
 
-def _items(db, sid, filters):
+def _items(db, sid, filters, work_plans=None):
     period = filters.get("year") or filters.get("month", "")
     start, end = filters.get("startDate"), filters.get("endDate")
+    planned_start, planned_end = filters.get("plannedStartDate"), filters.get("plannedEndDate")
     for row in db.execute("SELECT data FROM tasks WHERE station=? ORDER BY rowid DESC", (sid,)):
         task = json.loads(row["data"])
-        if any(key in filters and task[key] != filters[key] for key in ("planId", "status")):
+        check(task["stationId"] == sid, 403, "任务不属于当前站点")
+        # 只从本站已派任务收集工作计划。切换筛选时，历史方案中使用过的旧名称仍可选择。
+        name = task.get("workPlan")
+        if work_plans is not None and isinstance(name, str) and name.strip():
+            work_plans.add(name)
+        if any(key in filters and task.get(key) != filters[key] for key in ("planId", "status", "workPlan")):
             continue
+        if planned_start or planned_end:
+            planned = task.get("plannedDate")
+            if not _valid_day(planned):
+                continue
+            if (planned_start and planned < planned_start) or (planned_end and planned > planned_end):
+                continue
         history = task.pop("history")
         # 派单时间由 domain.now() 按东八区写入。后续动作不改变任务所属日期。
         day = history[0]["at"][:10]
@@ -142,13 +166,15 @@ def handle(db, method, sid, tail, query, role, body):
                          (sid, tail[0])).fetchone()
         check(row, 404, "任务不存在")
         task = json.loads(row["data"])
+        check(task["stationId"] == sid and task["id"] == tail[0], 404, "任务不存在")
         return {**task, **_metrics(task["history"])}
 
     check(tail in ([], ["report"]), 404, "资源不存在")
     names = {p["id"]: p["name"] for p in plans(sid)}
     filters = _filters(query, names)
-    items = list(_items(db, sid, filters))
-    result = dict(stationId=sid, summary=_summary(items))
+    work_plans = set()
+    items = list(_items(db, sid, filters, work_plans))
+    result = dict(stationId=sid, summary=_summary(items), workPlans=sorted(work_plans))
     if not tail:
         return dict(result, items=items)
 

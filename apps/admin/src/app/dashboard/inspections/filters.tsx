@@ -51,20 +51,56 @@ export function Choice<T extends string>({
   );
 }
 
+function DateRange({
+  planned = false,
+  draft,
+  invalid,
+  change,
+}: {
+  planned?: boolean;
+  draft: Filters;
+  invalid: boolean;
+  change: (next: Filters) => void;
+}) {
+  const keys = planned ? (["plannedStartDate", "plannedEndDate"] as const) : (["startDate", "endDate"] as const);
+  return keys.map((key, index) => (
+    <div className="min-w-0 flex-[1_1_9rem] space-y-2" key={key}>
+      <Label className="text-muted-foreground text-xs" htmlFor={`inspection-${key}`}>
+        {planned ? "计划" : "派单"}
+        {index === 0 ? "起始日" : "结束日"}
+      </Label>
+      <Input
+        id={`inspection-${key}`}
+        type="date"
+        required={!planned && !draft.startDate && !draft.endDate}
+        max="9999-12-31"
+        className="tabular-nums"
+        aria-invalid={invalid}
+        value={draft[key]}
+        onChange={(event) => change({ ...draft, [key]: event.target.value })}
+      />
+    </div>
+  ));
+}
+
 export function InspectionFilters({
   plans,
+  workPlans,
   applied,
   apply,
 }: {
   plans: Plan[];
+  workPlans?: string[];
   applied: Filters;
   apply: (next: Filters) => void;
 }) {
   const { month } = useStation();
   const [draft, setDraft] = useState(applied);
-  const { period, startDate, endDate } = draft;
+  const { period, startDate, endDate, plannedStartDate, plannedEndDate } = draft;
   const changed = period !== applied.period || inspectionQuery(draft) !== inspectionQuery(applied);
   const invalidRange = period === "range" && Boolean(endDate) && startDate > endDate;
+  const invalidPlan = Boolean(plannedEndDate) && plannedStartDate > plannedEndDate;
+  const invalid = invalidRange || invalidPlan;
 
   function reset() {
     const next = defaultFilters(month);
@@ -74,11 +110,11 @@ export function InspectionFilters({
 
   return (
     <form
-      className="panel space-y-2 p-4"
+      className="panel space-y-3 p-4"
       aria-label="巡检查询"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!invalidRange) apply(draft);
+        if (!invalid) apply({ ...draft, workPlan: draft.workPlan.trim() });
       }}
     >
       <div className="flex flex-wrap items-end gap-3">
@@ -103,6 +139,27 @@ export function InspectionFilters({
             change={(status) => setDraft({ ...draft, status })}
           />
         </div>
+        <div className="min-w-0 flex-[2_1_14rem] space-y-2">
+          <Label className="text-muted-foreground text-xs" htmlFor="inspection-work-plan">
+            工作计划（精确匹配）
+          </Label>
+          <Input
+            id="inspection-work-plan"
+            list="inspection-work-plans"
+            autoComplete="off"
+            maxLength={80}
+            placeholder="选择或输入完整名称"
+            value={draft.workPlan}
+            onChange={(event) => setDraft({ ...draft, workPlan: event.target.value })}
+          />
+          <datalist id="inspection-work-plans">
+            {workPlans?.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-0 flex-[1_1_8rem]">
           <Choice<Filters["period"]>
             id="inspection-period"
@@ -145,32 +202,10 @@ export function InspectionFilters({
             onChange={(event) => setDraft({ ...draft, month: event.target.value })}
           />
         )}
-        {period === "range" && (
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Input
-              type="date"
-              aria-label="派单起始日"
-              required={!endDate}
-              max="9999-12-31"
-              className="w-40 tabular-nums"
-              value={startDate}
-              onChange={(event) => setDraft({ ...draft, startDate: event.target.value })}
-            />
-            <span className="text-muted-foreground text-xs">至</span>
-            <Input
-              type="date"
-              aria-label="派单结束日"
-              required={!startDate}
-              max="9999-12-31"
-              className="w-40 tabular-nums"
-              aria-invalid={invalidRange}
-              value={endDate}
-              onChange={(event) => setDraft({ ...draft, endDate: event.target.value })}
-            />
-          </div>
-        )}
+        {period === "range" && <DateRange draft={draft} invalid={invalidRange} change={setDraft} />}
+        <DateRange planned draft={draft} invalid={invalidPlan} change={setDraft} />
         <div className="flex gap-2">
-          <Button type="submit" disabled={invalidRange}>
+          <Button type="submit" disabled={invalid}>
             <Search />
             查询
           </Button>
@@ -180,13 +215,15 @@ export function InspectionFilters({
           </Button>
         </div>
       </div>
-      {invalidRange ? (
-        <p role="alert" className="text-destructive text-xs">
-          起始日不能晚于结束日。
-        </p>
+      {invalid ? (
+        <div role="alert" className="text-destructive text-xs">
+          {invalidRange && <p>派单起始日不能晚于结束日。</p>}
+          {invalidPlan && <p>计划起始日不能晚于结束日。</p>}
+        </div>
       ) : (
-        <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs empty:hidden" role="status">
-          {period === "range" && <span>含起止两日，可只填一端。</span>}
+        <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs leading-relaxed" role="status">
+          <span>日期范围含首尾，可只填一端。派单日期和计划日期同时填写时取交集。</span>
+          {(plannedStartDate || plannedEndDate) && <span>未记录计划日期的任务不计入本次筛选。</span>}
           {changed && <span className="text-(--series-primary)">筛选条件已修改，点击查询后更新下方结果。</span>}
         </div>
       )}

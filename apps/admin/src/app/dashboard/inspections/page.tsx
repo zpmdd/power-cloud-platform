@@ -32,6 +32,9 @@ export default function InspectionsPage() {
   const path = view === "report" ? "inspections/report" : "inspections";
   const result = useResource<InspectionList | Report>(role, monthly ? null : stationPath(station.id, path + query));
   const data = result.data;
+  const wrongStation =
+    data &&
+    (data.stationId !== station.id || ("items" in data && data.items.some((task) => task.stationId !== station.id)));
 
   function apply(next: Filters) {
     if (inspectionQuery(next) === query) result.reload();
@@ -47,7 +50,7 @@ export default function InspectionsPage() {
     <Tabs value={view} onValueChange={setView} className="min-w-0 gap-4">
       <PageHeading
         title="巡检统计与追溯"
-        detail={`${station.name} · 只读 · ${monthly ? "生产按计划开始月，巡检按派单月" : "按东八区派单日期统计"}`}
+        detail={`${station.name} · 只读 · ${monthly ? "独立查询，生产按计划开始月，巡检按派单月" : "按东八区派单月份汇总"}`}
         reload={monthly ? undefined : refresh}
       >
         <TabsList aria-label="巡检视图" className="@max-md:[&_button]:text-xs @md:[&_button]:px-3">
@@ -70,12 +73,19 @@ export default function InspectionsPage() {
       </TabsContent>
       {!monthly &&
         (plans.data ? (
-          <InspectionFilters key={query} plans={plans.data} applied={filters} apply={apply} />
+          <InspectionFilters
+            key={query}
+            plans={plans.data}
+            workPlans={wrongStation ? [] : data?.workPlans}
+            applied={filters}
+            apply={apply}
+          />
         ) : (
           <Pending {...plans} />
         ))}
       {plans.data && !data && <Pending {...result} />}
-      {plans.data && data && (
+      {wrongStation && <Pending error="查询结果与当前站点不符，请重新查询。" reload={refresh} />}
+      {plans.data && data && !wrongStation && (
         <>
           <Overview summary={data.summary} />
           <TabsContent value="tasks" className="min-w-0">

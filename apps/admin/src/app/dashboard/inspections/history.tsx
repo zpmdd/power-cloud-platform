@@ -130,6 +130,8 @@ function Timeline({ task }: { task: Task & Inspection }) {
           <span>计划日期 {task.plannedDate ?? "未记录"}</span>
           <span>方案版本 {task.planVersion ? `V${task.planVersion}` : "未记录"}</span>
           <span>{items.length ? `巡检项目 ${items.length} 项` : "文字填报"}</span>
+          <span>执行周期 {task.cycle ?? "未记录"}</span>
+          <span className="w-full [overflow-wrap:anywhere]">派单时工作计划 {task.workPlan ?? "未记录"}</span>
         </div>
         <div className="space-y-1 border-t pt-2">
           <h3 className="text-muted-foreground text-xs">最近一次填报结果</h3>

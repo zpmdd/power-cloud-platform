@@ -8,8 +8,8 @@
 
 | GET 示例 | 响应 |
 | --- | --- |
-| `/api/stations/S1/inspections?planId=S1-P1&month=2026-11` | `{stationId, summary, items}`。任务按创建顺序倒序排列，与站点任务列表一致 |
-| `/api/stations/S1/inspections/report?year=2026` | `{stationId, summary, byPlan, byMonth}`。两组分别按方案、派单月汇总 |
+| `/api/stations/S1/inspections?planId=S1-P1&month=2026-11` | `{stationId, workPlans, summary, items}`。任务按创建顺序倒序排列，与站点任务列表一致 |
+| `/api/stations/S1/inspections/report?year=2026` | `{stationId, workPlans, summary, byPlan, byMonth}`。两组分别按方案、派单月汇总 |
 | `/api/stations/S1/inspections/{id}/history` | 单条任务的完整字段和 `history` 数组，使用列表中的任务 `id`，不接受筛选参数 |
 
 列表与报表接受相同的可选参数。省略筛选时读取该站全部任务，新派任务随即可见。每个参数只能提供一个非空值，多个条件取交集。
@@ -18,9 +18,18 @@
 | --- | --- |
 | `planId` | 使用 `GET /api/stations/{sid}/plans` 的 `id` |
 | `status` | 当前状态为 `assigned` 已派单、`submitted` 待审核、`returned` 已退回或 `archived` 已归档 |
-| `year`、`month`、`startDate` 与 `endDate` | 年度、月份、日期范围三选一。示例为 `year=2026`、`month=2026-11` 或 `startDate=2026-11-01&endDate=2026-11-30`。日期范围含首尾，可只指定一端 |
+| `year`、`month`、`startDate` 与 `endDate` | **派单日期**按东八区计算，年度、月份、日期范围三选一。示例为 `year=2026`、`month=2026-11` 或 `startDate=2026-11-01&endDate=2026-11-30` |
+| `plannedStartDate` 与 `plannedEndDate` | **计划日期**的下限与上限，直接筛选任务保存的 `plannedDate`。任意一端有值时排除未记录有效计划日期的任务 |
+| `workPlan` | 精确匹配任务派单时的工作计划全名，区分大小写，单行最多 80 字。名称中的加号、空格和 & 等字符应按 URL 查询参数编码 |
 
-时间按东八区派单日筛选。11 月派单、12 月归档的任务，查询 11 月时显示当前归档状态及全部退回次数。若需查看某次退回的具体日期和原因，读取该任务的历史。
+日期范围均按 `YYYY-MM-DD` 填写，含起止两日，可只指定一端。派单日期和计划日期可跨月、跨年组合，两者同时输入时取交集。以下查询匹配 11 月派单、计划在 12 月执行的虚构任务。
+
+```http
+GET /api/stations/S1/inspections?month=2026-11&plannedStartDate=2026-12-01&plannedEndDate=2026-12-31
+GET /api/stations/S1/inspections/report?month=2026-11&plannedStartDate=2026-12-01&plannedEndDate=2026-12-31
+```
+
+列表与报表在同一数据状态下应返回相同的 `summary`。上述任务仍计入 11 月的派单统计，即使在 12 月重提、归档，查询时也显示最新状态及全部退回次数。工作计划条件独立生效，旧单缺少某个字段时只影响该字段的筛选。缺失值显示「未记录」，不根据派单日或当前方案推算。
 
 ## 响应字段
 
@@ -29,6 +38,7 @@
 ```json
 {
   "stationId": "S1",
+  "workPlans": [],
   "summary": {
     "total": 1,
     "byStatus": {"assigned": 0, "submitted": 0, "returned": 0, "archived": 1},
@@ -54,7 +64,9 @@
 }
 ```
 
-- `items` 保留任务当前字段，`result` 为最近一次填报结果。另附派单时间、最后动作时间、提交次数和退回次数。历史接口在这些字段上增加 `history: [{action, role, at, note, answers?}]`。按原始动作顺序展示，包括同秒操作。每次重新提交都保留先前的结果和审核意见。
+- `workPlans` 为本站已派任务中保存过的非空工作计划名称，按全名去重并排序。列表与报表提供相同的候选项，筛选后仍可选择历史名称。它不参与任务计数。
+- `items` 保留任务当前字段，`result` 为最近一次填报结果。另附派单时间、最后动作时间、提交次数和退回次数。历史接口在这些字段上增加 `history: [{action, role, at, note, answers?, photos?}]`。按原始动作顺序展示，包括同秒操作。每次重新提交都保留先前的结果和审核意见。
+- 新版逐项任务在根字段保存 `workPlan`（工作计划）和 `cycle`（执行周期），与 `plannedDate` 一同取派单时的值。方案改名、调整周期或启停不改变已派任务。历史逐项任务可能只有计划日期，旧文字单可能三项都没有。
 - 逐项任务的 `plannedDate` 为计划日期，`planVersion` 为派单时的方案版本，`version` 为任务自身版本。`inspectionItems` 保存派单时的项目、对象、标准版本、标准和方法。顶层 `answers` 是最近一次提交结果，回看某次提交时只用该条历史的 `answers`，按 `itemId` 对应项目 `id`。多选值为字符串数组，其余为字符串。旧文字任务不补写日期、版本或答案。
 - `summary.total` 为筛选后的任务数。四个 `byStatus` 数值之和等于 `total`。`byStatus.returned` 仅统计当前待补充的任务，`returnedTaskCount` 统计曾被退回的任务，`returnCount` 累加每一次退回。
 - `executedCount` 统计至少提交过一次的任务，重复提交只计一项。`executionRate` 和 `archiveRate` 分别用已执行数和已归档数除以 `total`，按 0 到 100 的百分数返回，使用十进制四舍五入到两位小数。32 项中归档 1 项时归档率为 3.13%。无任务时计数为 0，两项比例为 `null`。
@@ -64,7 +76,7 @@
 
 ## 生产与巡检逐月统计
 
-在后台「巡检统计与追溯」的「任务执行统计」中查询。该页签独立选择任务类型和月份区间，沿用当前站点与权限。
+在后台「巡检统计与追溯」的「任务执行统计」中查询。该页签独立选择任务类型和月份区间，沿用当前站点与权限。任务明细和执行报表中的计划日期、工作计划等条件只作用于这两个视图，逐月统计与导出仍使用下面的独立参数。
 
 ```http
 GET /api/stations/S1/inspections/execution?year=2026&startMonth=10&endMonth=12&taskType=all
@@ -100,3 +112,4 @@ PYTHONPATH=services/api:. python3 -m unittest discover -s modules/inspections -v
 4. 以 `manager` 在 S2 查询同一任务的历史，应返回 404。以 `operator` 查询 S2 报表，应返回 403。
 5. 另建一张 11 月开始、12 月截止的虚构生产单，提交后查看同年 11 至 12 月统计。确认仅生产组 11 月计入该单，未审核增加 1，归档数不变。导出并核对两组的明细和合计。
 6. 通过新版巡检方案派发任务，逐项提交、退回、修改一项再提交、归档。在历史回溯中展开两次填报，核对各轮答案、计划日期和方案版本。
+7. 修改方案的工作计划和执行周期，按新版另派一单。分别用两个完整名称查询，核对新旧任务的周期及名单。再将派单月份与跨月的计划日组合查询，确认旧文字单只在未限制计划日期和工作计划时出现。清除筛选可恢复本站全部任务。
