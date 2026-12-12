@@ -30,7 +30,7 @@ import { CategoryDialog } from "./category-dialog";
 import { DefectDetail, DefectSummary, useEditGuard } from "./defect-detail";
 import { DefectList, findReview, ReviewLocator, type ReviewTarget } from "./defect-list";
 import { categoryLabel, type DrillField, elapsedRanges, levels, queryFor, shutdownStates, statuses } from "./defects";
-import { Choice, optionsFor } from "./fields";
+import { Choice, optionsFor, withHistory } from "./fields";
 import { DiscoveryDates, type Period, ReportDates, rangeError, StatisticsExport } from "./query-controls";
 import { ReportDialog } from "./report-dialog";
 import { selectOrder } from "./selection";
@@ -196,7 +196,11 @@ function StationDefects({
     .map((category) => ({ id: category.id, name: categoryLabel(category, !type), textValue: category.name }));
   const { setFilters: saveFilters } = criteria;
   const invalidCategory = Boolean(
-    readOnly && categories && filters.categoryId && !categoryOptions.some((option) => option.id === filters.categoryId),
+    readOnly &&
+      categories &&
+      filters.categoryId &&
+      !categoryOptions.some((option) => option.id === filters.categoryId) &&
+      !records?.some((record) => record.categoryId === filters.categoryId),
   );
   useEffect(() => {
     if (!invalidCategory) return;
@@ -254,24 +258,24 @@ function StationDefects({
         <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3 @5xl:grid-cols-[1fr_1fr_1.5fr_1fr_1fr]">
           <Choice
             label="设备类型"
-            options={types}
+            options={withHistory(types, filters.deviceType)}
             value={filters.deviceType}
-            disabled={!types.length}
+            disabled={!types.length && !filters.deviceType}
             onChange={(deviceType) => setFilters({ ...filters, deviceType, deviceId: "", categoryId: "" })}
           />
           <Choice
             label="设备"
-            options={deviceOptions}
+            options={withHistory(deviceOptions, filters.deviceId)}
             value={filters.deviceId}
-            disabled={!deviceOptions.length}
+            disabled={!deviceOptions.length && !filters.deviceId}
             onChange={(deviceId) => setFilters({ ...filters, deviceId, categoryId: "" })}
           />
           <div className="col-span-2 min-w-0 @2xl:col-span-1">
             <Choice
               label="缺陷类别"
-              options={categoryOptions}
+              options={withHistory(categoryOptions, filters.categoryId)}
               value={filters.categoryId}
-              disabled={!categoryOptions.length}
+              disabled={!categoryOptions.length && !filters.categoryId}
               onChange={(categoryId) => setFilters({ ...filters, categoryId })}
             />
           </div>

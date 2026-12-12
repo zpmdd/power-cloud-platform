@@ -124,6 +124,29 @@ class ReportPeriodTest(DefectCase):
         self.assertEqual(missing["stats"]["byStatus"][""], 2)
         self.assertEqual(self.export(query + "&snapshot=" + missing["snapshot"]), self.export(query))
 
+    def test_blank_historical_groups_are_counted_but_original_values_stay_distinct(self):
+        values = ["   ", "\t　\u00a0", " \ufeff", "未记录（仅统计）", " 逆变器 ", "逆变器"]
+        for value in values:
+            item = self.report("2024-03-01T10:00:00")
+            with self.db:
+                self.db.execute("""UPDATE defects_records SET deviceType=?1,deviceId=?1,categoryId=?1
+                                   WHERE stationId=?2 AND id=?3""", (value, item["stationId"], item["id"]))
+        report = self.call("stats/report?" + PERIOD)
+        for field in ("byDeviceType", "byDevice", "byCategory"):
+            self.assertEqual(report["stats"][field], {"": 3, "未记录（仅统计）": 1, " 逆变器 ": 1, "逆变器": 1})
+        self.assertEqual([r["deviceType"] for r in report["items"]], values[::-1])
+        rows = self.export(PERIOD + "&snapshot=" + report["snapshot"])
+        self.assertEqual([r["设备类型"] for r in rows if r["行类型"] == "明细"], values[::-1])
+        for key in ("设备类型", "设备", "缺陷类别"):
+            self.assertEqual([(r["分组名称"], r["缺陷数"]) for r in rows if r["行类型"] == key and not r["分组值"]],
+                             [("", "3")])
+        for value in ("未记录（仅统计）", "逆变器"):
+            query = PERIOD + "&" + urlencode(dict(deviceType=value))
+            view = self.call("stats/report?" + query)
+            filtered = self.export(query + "&snapshot=" + view["snapshot"])
+            self.assertEqual([r["设备类型"] for r in filtered if r["行类型"] == "明细"], [value])
+            self.reject(409, "stats/export?" + query + "&snapshot=" + report["snapshot"])
+
     def test_cross_month_edges_and_all_drilldowns_use_report_day(self):
         before = self.report("2024-02-28T23:59:59")
         first = self.report("2024-02-29T00:00:00", discoveredAt="2024-02-28T23:50",

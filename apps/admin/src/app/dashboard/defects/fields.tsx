@@ -4,6 +4,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 import { type Status, statuses } from "./defects";
 
+type Option = { id: string; name: string; textValue?: string };
+
+// 只在当前筛选保留报缺时的原值，不带入新报缺或类别维护。
+export function withHistory(options: Option[], value: string): Option[] {
+  if (!value || options.some((entry) => entry.id === value)) return options;
+  return [...options, { id: value, name: `历史值「${value}」` }];
+}
+
 export function Choice({
   label,
   value,
@@ -16,17 +24,20 @@ export function Choice({
   label: string;
   value: string;
   onChange: (value: string) => void;
-  options: { id: string; name: string; textValue?: string }[];
+  options: Option[];
   required?: boolean;
   disabled?: boolean;
   id?: string;
 }) {
   const all = `全部${label}`;
+  // 原始业务值也可以叫 all。
+  let allValue = "all";
+  while (options.some((option) => option.id === allValue)) allValue = `_${allValue}`;
   const selected = value || required ? options.find((item) => item.id === value)?.name : all;
   return (
     <Select
-      value={value || (required ? "" : "all")}
-      onValueChange={(next) => onChange(next === "all" ? "" : next)}
+      value={value || (required ? "" : allValue)}
+      onValueChange={(next) => onChange(next === allValue ? "" : next)}
       disabled={disabled}
       required={required}
     >
@@ -35,7 +46,7 @@ export function Choice({
       </SelectTrigger>
       <SelectContent position="popper">
         {!required && (
-          <SelectItem value="all" title={all}>
+          <SelectItem value={allValue} title={all}>
             {all}
           </SelectItem>
         )}

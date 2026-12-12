@@ -351,6 +351,11 @@ def _average(seconds, count):
     return (seconds + count // 2) // count if count else None
 
 
+def _group_key(value):
+    # 仅折叠缺失项。其他原名和编号（包括首尾空格）不与另一个真实值合并。
+    return value if value and value.replace("\ufeff", "").strip() else ""
+
+
 def _stats(sid, records):
     by_status = Counter(dict.fromkeys(STATUSES, 0))
     by_category = Counter()
@@ -361,11 +366,10 @@ def _stats(sid, records):
     by_recovery = dict.fromkeys(ELAPSED_GROUPS, 0)
     elapsed_seconds = recovery_seconds = 0
     for item in records:
-        # 历史 NULL 仅在分组时并入空串，保证快照键可排序，明细仍保留原值。
-        by_status[item["status"] or ""] += 1
-        by_category[item["categoryId"] or ""] += 1
-        by_type[item["deviceType"] or ""] += 1
-        by_device[item["deviceId"] or ""] += 1
+        by_status[_group_key(item["status"])] += 1
+        by_category[_group_key(item["categoryId"])] += 1
+        by_type[_group_key(item["deviceType"])] += 1
+        by_device[_group_key(item["deviceId"])] += 1
         by_shutdown["true" if item["shutdown"] else "false"] += 1
         by_elapsed[_elapsed_group(item["elapsedSeconds"])] += 1
         by_recovery[_elapsed_group(item["recoverySeconds"])] += 1

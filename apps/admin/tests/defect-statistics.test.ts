@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { DefectSummary } from "../src/app/dashboard/defects/defect-detail";
 import type { Defect } from "../src/app/dashboard/defects/defects";
+import { Choice, withHistory } from "../src/app/dashboard/defects/fields";
 import { Statistics } from "../src/app/dashboard/defects/statistics";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -27,7 +28,10 @@ const item: Defect = {
   result: "",
 };
 
-test("缺失字段和真实的同名类型分开显示，空分组不能充当清空筛选按钮", () => {
+test("缺失和纯空白分组均不可点，真实的同名类型仍可筛选", () => {
+  const name = "未记录（仅统计）";
+  const old = { ...item, id: "DEMO-02", deviceType: name };
+  Reflect.set(old, "status", null);
   const html = renderToStaticMarkup(
     createElement(Statistics, {
       stats: {
@@ -35,12 +39,12 @@ test("缺失字段和真实的同名类型分开显示，空分组不能充当�
         total: 2,
         open: 2,
         byStatus: { reported: 1, submitted: 0, returned: 0, archived: 0 },
-        byDeviceType: { "": 1, 未记录: 1 },
-        byCategory: { "": 2 },
-        byDevice: { "": 2 },
+        byDeviceType: { "": 1, [name]: 1 },
+        byCategory: { "   ": 2 },
+        byDevice: { "　": 2 },
       },
       categories: [],
-      records: [item, { ...item, id: "DEMO-02", deviceType: "未记录", status: JSON.parse("null") }],
+      records: [item, old],
       filters: { deviceType: "", categoryId: "", deviceId: "", status: "", elapsed: "", shutdown: "", recovery: "" },
       expanded: true,
       emptyMessage: "",
@@ -50,15 +54,30 @@ test("缺失字段和真实的同名类型分开显示，空分组不能充当�
   );
   const buttons = html.match(/<button\b[\s\S]*?<\/button>/g) ?? [];
   assert.match(html, /状态不明 1 条（仅统计）/);
-  const disabled = buttons.filter((part) => part.includes("未记录（仅统计）"));
+  const disabled = buttons.filter((part) => part.includes(`>${name}<`));
   assert.equal(disabled.length, 3);
   for (const button of disabled) {
     assert.match(button, / disabled=""/);
     assert.match(button, /aria-pressed="false"/);
   }
-  const named = buttons.find((part) => part.includes(">未记录<"));
+  const named = buttons.find((part) => part.includes(`>「${name}」<`));
   assert.ok(named);
   assert.doesNotMatch(named, / disabled=""/);
+});
+
+test("筛选保留历史原值而不修改当前设备目录", () => {
+  const types = [{ id: "逆变器", name: "逆变器" }];
+  for (const value of ["未记录（仅统计）", "null", "all", "全部设备类型"]) {
+    const options = withHistory(types, value);
+    assert.deepEqual(options[1], { id: value, name: `历史值「${value}」` });
+    const html = renderToStaticMarkup(
+      createElement(Choice, { label: "设备类型", options, value, onChange: () => assert.fail("仅渲染") }),
+    );
+    assert.ok(html.includes(`title="历史值「${value}」"`));
+  }
+  assert.equal(types.length, 1);
+  assert.equal(withHistory(types, ""), types);
+  assert.equal(withHistory(types, "逆变器"), types);
 });
 
 test("重开历史原单时明示缺失的类型和设备编号", () => {

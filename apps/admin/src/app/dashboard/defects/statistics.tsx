@@ -45,17 +45,22 @@ function Breakdown({
       <ul className="max-h-64 overflow-y-auto">
         {rows.map(([id, count]) => {
           // 空值对应历史记录中缺失的字段，不能当作“清空筛选”按钮。
-          const missing = id === "";
-          const active = !missing && filters[field] === id;
-          const label = missing ? "未记录（仅统计）" : (names?.get(id) ?? id);
+          const original = names?.get(id) ?? id;
+          const trimmed = id.trim();
+          const readOnly = !trimmed || trimmed !== id;
+          const active = !readOnly && filters[field] === id;
+          const missing = "未记录（仅统计）";
+          let label = original === missing ? `「${original}」` : original;
+          if (!trimmed) label = missing;
+          else if (readOnly) label = `「${original}」含首尾空白（仅统计）`;
           return (
             <li key={id}>
               <button
                 type="button"
-                disabled={missing || (!active && count === 0)}
+                disabled={readOnly || (!active && count === 0)}
                 aria-pressed={active}
                 className="hover:bg-muted/60 w-full space-y-1.5 rounded-md p-2 text-left focus-visible:-outline-offset-2 disabled:opacity-60 aria-pressed:bg-blue-500/10"
-                onClick={missing ? undefined : () => drill(field, id)}
+                onClick={readOnly ? undefined : () => drill(field, id)}
               >
                 <span className="flex justify-between gap-2 text-[0.8125rem]">
                   <span className="[overflow-wrap:anywhere]">{label}</span>
