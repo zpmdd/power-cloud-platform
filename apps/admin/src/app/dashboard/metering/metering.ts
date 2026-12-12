@@ -23,11 +23,11 @@ export type Summary = {
   metrics: Record<Kind, Metric>;
   analysis: {
     limitedDays: number | null;
-    flagDays: number;
+    flagDays?: number | null;
     curtailedKwh: Kwh;
-    curtailedDays: number;
+    curtailedDays?: number | null;
     faultLossKwh: Kwh;
-    faultLossDays: number;
+    faultLossDays?: number | null;
   };
 };
 
@@ -117,29 +117,24 @@ export function metricCells(metric: Metric, unit: Unit) {
 export function monthlyCsvRows(data: Monthly, rows: Kind[], unit: Unit) {
   if (!rows.length) return [];
   const { analysis } = data;
+  // 保留原列顺序。旧服务没有提供的已报天数留空，明确返回的 0 原样保留。
+  const station = [
+    analysis.limitedDays,
+    decimal(analysis.curtailedKwh, unit),
+    decimal(analysis.faultLossKwh, unit),
+    analysis.flagDays ?? null,
+    analysis.curtailedDays ?? null,
+    analysis.faultLossDays ?? null,
+  ];
   const result = rows.map((key) => [
     data.month,
     types[key],
     ...metricCells(data.metrics[key], unit),
     key === "export" ? data.exportPlanVersion : null,
-    null,
-    null,
-    null,
+    ...station.map(() => null),
   ]);
   // 全站指标单列一次，避免按电量口径导出后被重复相加。
-  result.push([
-    data.month,
-    "全站限电与损失",
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    analysis.limitedDays,
-    decimal(analysis.curtailedKwh, unit),
-    decimal(analysis.faultLossKwh, unit),
-  ]);
+  result.push([data.month, "全站限电与损失", null, null, null, null, null, null, ...station]);
   return result;
 }
 

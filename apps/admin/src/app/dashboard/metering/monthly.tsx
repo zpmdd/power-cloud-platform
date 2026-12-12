@@ -45,7 +45,7 @@ export function MonthReport({
     ["限电天数", analysis.limitedDays === null ? "—" : `${analysis.limitedDays} 天`, analysis.flagDays],
     [`限电量（${unit}）`, amount(analysis.curtailedKwh, unit), analysis.curtailedDays],
     [`故障损失电量（${unit}）`, amount(analysis.faultLossKwh, unit), analysis.faultLossDays],
-  ];
+  ] as const;
   const hasData = data.days.length > 0 || kinds.some((key) => data.metrics[key].planKwh !== null);
   const hasPlan = data.exportPlanVersion !== null;
   return (
@@ -79,6 +79,9 @@ export function MonthReport({
                 "全站限电天数",
                 `全站限电量（${unit}）`,
                 `全站故障损失电量（${unit}）`,
+                "全站限电标记已报天数",
+                "全站限电量已报天数",
+                "全站故障损失电量已报天数",
               ]}
               rows={hasData ? monthlyCsvRows(data, rows, unit) : []}
             />
@@ -158,13 +161,14 @@ export function MonthReport({
               <dt className="text-muted-foreground text-xs">{name}</dt>
               <dd className="flex flex-wrap items-baseline gap-2 tabular-nums">
                 <strong className="text-lg font-semibold [overflow-wrap:anywhere]">{value}</strong>
-                <span className="text-muted-foreground text-xs">已报 {days} 天</span>
+                <span className="text-muted-foreground text-xs">{days == null ? "已报天数 —" : `已报 ${days} 天`}</span>
               </dd>
             </div>
           ))}
         </dl>
         <p className="text-muted-foreground border-t pt-3 text-xs">
-          限电量与故障损失电量按独立日报汇总。限电率的计算口径待确认。
+          三项分别按独立日报统计。标记未限电和电量填 0 均计入各自的已报天数。限电率的计算口径待确认。
+          {breakdown.some(([, , days]) => days == null) && "未提供的已报天数显示“—”，CSV 留空。"}
         </p>
       </section>
     </>
