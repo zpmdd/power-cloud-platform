@@ -59,7 +59,7 @@ export default function SafetyPage() {
       [
         project,
         ...(inspections.data ?? []).map((row) => row.project),
-        ...(hazards.data ?? []).map((row) => row.project),
+        ...(hazards.data ?? []).filter((row) => row.stationId === station.id).map((row) => row.project),
       ].filter(Boolean),
     ),
   ];
@@ -147,9 +147,16 @@ export default function SafetyPage() {
         {(["inspections", "hazards"] as const).map((kind) => {
           const resource = kind === "inspections" ? inspections : hazards;
           return (
-            <TabsContent key={kind} value={kind} className="min-w-0">
+            <TabsContent key={kind} value={kind} forceMount className="min-w-0 data-[state=inactive]:hidden">
               {resource.data ? (
-                <Records kind={kind} items={resource.data} project={project} period={report.data} open={setDialog} />
+                <Records
+                  kind={kind}
+                  items={resource.data}
+                  project={project}
+                  period={report.data}
+                  expectedPeriod={week || month}
+                  open={setDialog}
+                />
               ) : (
                 <Pending {...resource} />
               )}

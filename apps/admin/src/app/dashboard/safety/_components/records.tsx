@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { cn } from "cn";
-import { ChevronRight, PencilLine, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, PencilLine, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,10 +10,21 @@ import { type Role, timestamp } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { Empty } from "../../_components/state";
+import { HazardExport } from "./hazard-export";
+import { HazardConditions } from "./hazard-filters";
+import {
+  closedTime,
+  emptyHazardFilters,
+  hazardFilterError,
+  lastSubmission,
+  matchesHazard,
+  validDay,
+} from "./hazard-ledger";
 import {
   actionsFor,
   canRevise,
   type DialogState,
+  type Hazard,
   hazardLabels,
   inspectionLabels,
   isInspection,
@@ -51,47 +62,83 @@ function actionLabel(role: Role, row: SafetyRecord) {
   return "详情";
 }
 
-function matches(row: SafetyRecord, keyword: string) {
-  const fields = isInspection(row)
-    ? [row.unit, row.inspector ?? "", row.content, row.result]
-    : [row.location, row.description, row.owner, row.rectification];
-  return [row.id, row.project || "", ...fields].some((value) => value.toLowerCase().includes(keyword));
-}
-
 export function Records({
   kind,
   items,
   project,
   period,
+  expectedPeriod,
   open,
 }: {
   kind: Kind;
   items: SafetyRecord[];
   project: string;
   period?: Report;
+  expectedPeriod?: string;
   open: (next: DialogState) => void;
 }) {
-  const { role } = useStation();
+  const { role, station } = useStation();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [limitPeriod, setLimitPeriod] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [filters, setFilters] = useState(emptyHazardFilters);
   const checks = kind === "inspections";
   const labels = checks ? inspectionLabels : hazardLabels;
   const keyword = query.trim().toLowerCase();
-  const filtered = items.filter((item) => {
-    if (project && item.project !== project) return false;
-    if (limitPeriod) {
-      const date = isInspection(item) ? (item.checkedDate ?? item.plannedDate) : item.foundDate;
-      if (!period || date < period.startDate || date > period.endDate) return false;
-    }
-    return !keyword || matches(item, keyword);
-  });
+  if (
+    !checks &&
+    (items.some((row) => row.stationId !== station.id || !row.id || isInspection(row)) ||
+      new Set(items.map((row) => row.id)).size !== items.length)
+  ) {
+    return (
+      <p className="text-destructive p-4 text-sm" role="alert">
+        隐患台账的站点、类型或编号不符，已停止展示和导出。请刷新本站数据。
+      </p>
+    );
+  }
+  const owners = expanded
+    ? [...new Set(items.flatMap((row) => (!isInspection(row) && row.owner?.trim() ? [row.owner] : [])))].sort((a, b) =>
+        a.localeCompare(b, "zh-CN"),
+      )
+    : [];
+  const extraCount = Object.values(filters).filter((value) => value !== "").length;
+  const periodMismatch =
+    period &&
+    (period.stationId !== station.id ||
+      (expectedPeriod !== undefined && period.period !== expectedPeriod) ||
+      !validDay(period.startDate) ||
+      !validDay(period.endDate) ||
+      period.startDate > period.endDate);
+  const error = checks ? "" : hazardFilterError(filters, query);
+  const unavailable = !checks && periodMismatch;
+  const pending = limitPeriod && !period;
+  const hasDates = filters.foundFrom || filters.foundTo || filters.closedFrom || filters.closedTo;
+  const filtered =
+    error || pending || unavailable
+      ? []
+      : items.filter((item) => {
+          if (project && item.project !== project) return false;
+          if (limitPeriod) {
+            const date = isInspection(item) ? (item.checkedDate ?? item.plannedDate) : item.foundDate;
+            if (!period || !validDay(date) || date < period.startDate || date > period.endDate) return false;
+          }
+          if (!isInspection(item)) return matchesHazard(item, filters, keyword);
+          return (
+            !keyword ||
+            [item.id, item.project, item.unit, item.inspector, item.content, item.result].some((value) =>
+              value?.toLowerCase().includes(keyword),
+            )
+          );
+        });
   const rows = filtered.filter((row) => status === "all" || row.status === status);
-  const hasFilters = Boolean(query || status !== "all" || limitPeriod);
+  const hasFilters = Boolean(query || status !== "all" || limitPeriod || extraCount);
   function clear() {
     setQuery("");
     setStatus("all");
     setLimitPeriod(false);
+    setFilters(emptyHazardFilters);
+    setExpanded(false);
   }
   return (
     <>
@@ -128,20 +175,47 @@ export function Records({
         >
           {limitPeriod ? `仅看 ${period?.period ?? "本期"}` : "仅看本期"}
         </Button>
+        {!checks && (
+          <Button
+            variant={extraCount ? "secondary" : "outline"}
+            aria-expanded={expanded}
+            aria-controls={expanded ? "hazard-conditions" : undefined}
+            onClick={() => setExpanded(!expanded)}
+          >
+            附加条件（{extraCount}）
+            <ChevronDown className={cn("size-4", expanded && "rotate-180")} />
+          </Button>
+        )}
         {hasFilters && (
           <Button variant="ghost" size="sm" onClick={clear}>
             清除筛选
           </Button>
         )}
-        <span className="text-muted-foreground ml-auto text-xs tabular-nums">
-          {limitPeriod && (checks ? "按检查日，未执行按计划日" : "按发现日")}
-          {!limitPeriod && "全部日期"}
-          {(!limitPeriod || period) && ` · ${rows.length} 条`}
-        </span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {!error && !unavailable && !pending && (
+            <span role="status" className="text-muted-foreground text-xs tabular-nums">
+              {limitPeriod && (checks ? "按检查日，未执行按计划日" : "按发现日")}
+              {!limitPeriod && (hasDates ? "指定日期" : "全部日期")}
+              {` · ${rows.length} 条`}
+            </span>
+          )}
+          {!checks && <HazardExport rows={rows.filter((row): row is Hazard => !isInspection(row))} />}
+        </div>
       </div>
-      {limitPeriod && !period ? (
-        <Empty>等待报表的起止日期。也可清除筛选，查看全部日期。</Empty>
-      ) : (
+      {!checks && expanded && (
+        <HazardConditions
+          filters={filters}
+          owners={owners}
+          change={(patch) => setFilters((current) => ({ ...current, ...patch }))}
+        />
+      )}
+      {(error || unavailable) && (
+        <p role="alert" className="text-destructive px-4 py-3 text-sm @xl:px-5">
+          {error || "报表站点或周期与当前选择不符，请刷新后重试。"}
+        </p>
+      )}
+      {!error && !unavailable && pending && <Empty>等待报表的起止日期。也可清除筛选，查看全部日期。</Empty>}
+      {!error && !unavailable && !pending && (
         <div className="overflow-x-auto">
           <table
             className="data-table @max-lg:**:is-[td,th]:px-2"
@@ -152,7 +226,7 @@ export function Records({
                 <th>{checks ? "检查内容" : "隐患内容 / 位置"}</th>
                 <th className="hidden @2xl:table-cell">{checks ? "检查单位及检查人" : "责任人"} / 项目部</th>
                 <th className="hidden @xl:table-cell">{checks ? "计划 / 检查日期" : "发现 / 整改期限"}</th>
-                <th className="hidden @4xl:table-cell">{checks ? "归档时间" : "销号时间"}</th>
+                <th className="hidden @4xl:table-cell">{checks ? "归档时间" : "最近提交 / 复查销号"}</th>
                 <th>状态</th>
                 <th className="text-right">操作</th>
               </tr>
@@ -176,23 +250,31 @@ export function Records({
                       </button>
                       <div className="text-muted-foreground mt-1 truncate text-xs">
                         #{row.id.slice(0, 8)}
-                        {!inspection && ` · ${row.location}`}
+                        {!inspection && ` · ${row.location || "未记录位置"}`}
                       </div>
                     </td>
                     <td className="hidden max-w-48 @2xl:table-cell">
                       <div className="truncate">
-                        {inspection ? [row.unit, row.inspector].filter(Boolean).join(" · ") : row.owner}
+                        {inspection
+                          ? [row.unit, row.inspector].filter(Boolean).join(" · ")
+                          : row.owner || "未记录责任人"}
                       </div>
                       <div className="text-muted-foreground mt-1 truncate text-xs">{row.project || "未填项目部"}</div>
                     </td>
                     <td className="hidden @xl:table-cell">
-                      {inspection ? row.plannedDate : row.foundDate}
+                      {inspection ? row.plannedDate : (validDay(row.foundDate) && row.foundDate) || "—"}
                       <div className="text-muted-foreground mt-1 text-xs">
                         {inspection ? (row.checkedDate ?? "尚未执行") : row.dueDate}
                       </div>
                     </td>
                     <td className="hidden @4xl:table-cell">
-                      {row.archivedAt ? timestamp(row.archivedAt).slice(0, 16) : "—"}
+                      {inspection && (row.archivedAt ? timestamp(row.archivedAt).slice(0, 16) : "—")}
+                      {!inspection && (
+                        <>
+                          {lastSubmission(row) || "—"}
+                          <div className="text-muted-foreground mt-1 text-xs">{closedTime(row) || "—"}</div>
+                        </>
+                      )}
                     </td>
                     <td>
                       <Status row={row} />
@@ -237,7 +319,7 @@ export function Records({
               {hasFilters ? "没有符合筛选条件的记录" : "当前范围暂无记录"}
               {hasFilters && (
                 <Button size="sm" variant="outline" onClick={clear}>
-                  查看全部日期和状态
+                  {checks ? "查看全部日期和状态" : "清除台账筛选"}
                 </Button>
               )}
             </Empty>
