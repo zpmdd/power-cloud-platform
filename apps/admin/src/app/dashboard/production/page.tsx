@@ -13,6 +13,7 @@ import { stationPath } from "@/lib/api";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { MenuDestination } from "../_components/workspace/menu-application";
 import { type ApprovalBatch, batchEnabled } from "./approval-batch";
 import { ApprovalBatchResult } from "./approval-batch-dialog";
 import { CrossDispatchButton } from "./cross-dialog";
@@ -154,6 +155,11 @@ export default function Page() {
     <div className="space-y-5">
       <Suspense fallback={null}>
         <RecordLink stationId={station.id} open={setRecord} />
+        <MenuDestination
+          section="production"
+          current={data ? (view === "requests" ? "requests" : "tasks") : undefined}
+          onSelect={(entry) => show(entry === "requests" ? "requests" : "")}
+        />
       </Suspense>
       <PageHeading
         title="生产计划任务"

@@ -6,19 +6,20 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { stationOptions } from "@/lib/station-options";
 
 import { useScope } from "../scope";
-import { pageFor } from "../workspace/navigation";
-import { useWorkspace } from "../workspace/workspace";
+import { useMenuWorkspace } from "../workspace/menu-application";
 
 export function StationSelect() {
   const { station, stations, update, changeNotice } = useScope();
   const { sites, label, selectable } = stationOptions(stations);
-  const { path } = useWorkspace();
+  const { current } = useMenuWorkspace();
   return (
     <>
-      <span className="text-muted-foreground hidden shrink-0 items-center gap-2 text-[0.8125rem] lg:flex">
-        {pageFor(path)?.group}
-        <ChevronRight className="size-3.5" />
-      </span>
+      {current?.group && (
+        <span className="text-muted-foreground hidden shrink-0 items-center gap-2 text-[0.8125rem] lg:flex">
+          {current.group}
+          <ChevronRight className="size-3.5" />
+        </span>
+      )}
       <Select
         value={station?.id ?? ""}
         onValueChange={(id) => {
