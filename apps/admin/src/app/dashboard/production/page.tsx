@@ -16,7 +16,15 @@ import { Pending } from "../_components/state";
 import { ImportReceipt } from "./import-receipt";
 import { PlanPanel } from "./plan-panel";
 import { type ApprovalRequest, requestPath } from "./preapproval";
-import { type Production, type ProductionTask, projectName, taskLabel, taskTab, versionedPlans } from "./production";
+import {
+  hasTaskHistory,
+  type Production,
+  type ProductionTask,
+  projectName,
+  taskLabel,
+  taskTab,
+  versionedPlans,
+} from "./production";
 import { RecordLink, type RecordTarget } from "./record-link";
 import { RequestPanel } from "./request-panel";
 import { TaskList } from "./task-list";
@@ -161,13 +169,15 @@ export default function Page() {
               <TabsTrigger value="execute">
                 任务执行
                 <span className="text-xs tabular-nums">
-                  {role === "operator" ? "可填报" : "本站待执行"} {execution.length}
+                  {role === "operator"
+                    ? `可填报 ${execution.filter(hasTaskHistory).length}`
+                    : `本站待执行 ${execution.length}`}
                 </span>
               </TabsTrigger>
               <TabsTrigger value="review">
                 结果审核
                 <span className="text-xs tabular-nums">
-                  {role === "reviewer" ? "可审核" : "本站待审"} {review.length}
+                  {role === "reviewer" ? `可审核 ${review.filter(hasTaskHistory).length}` : `本站待审 ${review.length}`}
                 </span>
               </TabsTrigger>
               <TabsTrigger value="history">维护查询</TabsTrigger>

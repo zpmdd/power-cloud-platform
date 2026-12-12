@@ -1,5 +1,5 @@
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
-import type { Role, TaskAction, TaskStatus } from "@/lib/power";
+import { type Role, roles, type TaskAction, type TaskStatus } from "@/lib/power";
 
 export type Item = { id: string; label: string } & (
   | { type: "text" }
@@ -45,6 +45,25 @@ export type ProductionTask = Work &
   };
 
 export type Production = { stationId: string; plans: Plan[]; tasks: ProductionTask[] };
+
+// Legacy orders have an assignment event even without a plan version or project.
+export function hasTaskHistory({ history }: ProductionTask) {
+  return (
+    Array.isArray(history) &&
+    history[0]?.action === "assign" &&
+    history.every(
+      (event: ProductionTask["history"][number] | null) =>
+        typeof event?.at === "string" &&
+        Number.isFinite(Date.parse(event.at)) &&
+        Object.hasOwn(roles, event.role) &&
+        (event.action !== "reschedule" || (event.before && event.after)),
+    )
+  );
+}
+
+function requireHistory(task: ProductionTask) {
+  if (!hasTaskHistory(task)) throw new ApiError("工单流转资料不完整，仅可查看。请刷新后核对。", 409);
+}
 
 export const noProject = "未记录";
 
@@ -147,6 +166,7 @@ export async function dispatch(
 }
 
 export function reschedule(signal: AbortSignal, role: Role, task: ProductionTask, dates: Schedule, reason: string) {
+  requireHistory(task);
   return jsonRequest<ProductionTask>(role, `${taskPath(task.stationId)}/${encodeURIComponent(task.id)}`, signal, {
     method: "PUT",
     body: { ...dates, version: task.version, reason: reason.trim() },
@@ -162,6 +182,7 @@ export function reviewTasks(
   tasks: ProductionTask[],
   review: Review,
 ) {
+  tasks.forEach(requireHistory);
   const items = tasks.map(({ id, version }) => ({ id, version }));
   return jsonRequest<{ tasks: ProductionTask[] }>(role, stationPath(stationId, "production/review"), signal, {
     method: "POST",
@@ -224,6 +245,7 @@ export function collectResults(items: Item[], input: Record<string, string>) {
 export type Decision = { action: "submit"; note: string; itemResults: Results } | Review;
 
 export function changeTask(signal: AbortSignal, role: Role, task: ProductionTask, decision: Decision) {
+  requireHistory(task);
   const path = `${taskPath(task.stationId)}/${encodeURIComponent(task.id)}/actions`;
   const body = { ...decision, version: task.version, note: decision.note.trim() };
   return jsonRequest<ProductionTask>(role, path, signal, { method: "POST", body });

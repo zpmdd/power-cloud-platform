@@ -1,4 +1,4 @@
-import type { Item, Plan, ProductionTask } from "./production";
+import { hasTaskHistory, type Item, type Plan, type ProductionTask } from "./production";
 
 export type PlanWorkRow = {
   key: string;
@@ -7,7 +7,7 @@ export type PlanWorkRow = {
   months: string;
   planVersion?: number | null;
   items: Item[];
-  order?: { id: string; version: number; currentMonth?: string };
+  order?: { id: string; version: number; currentMonth?: string; missingHistory: boolean };
 };
 
 function allowedMonths(months: number[]) {
@@ -21,12 +21,13 @@ function monthOf(date?: string) {
 
 function issuedRow(task: ProductionTask): PlanWorkRow {
   // 工单上的日期会随调期更新，首次调期前的开始日才对应下达时的计划月。
-  const history = Array.isArray(task.history) ? task.history : [];
-  const change = history.find((event) => event.action === "reschedule");
+  const history = hasTaskHistory(task) ? task.history : undefined;
+  const change = history?.find((event) => event.action === "reschedule");
   const current = monthOf(task.startDate);
+  // V1 的计划日期尚未调过期，不把计划日期当作实际下达时间。
   let original = "未记录";
   if (change) original = monthOf(change.before.startDate);
-  else if (task.version === 1 || history[0]?.action === "assign") original = current;
+  else if (task.version === 1 || history) original = current;
   return {
     key: `order:${task.id}`,
     title: task.title || "任务标题未记录",
@@ -34,7 +35,12 @@ function issuedRow(task: ProductionTask): PlanWorkRow {
     months: original,
     planVersion: task.planVersion,
     items: Array.isArray(task.items) ? task.items : [],
-    order: { id: task.id, version: task.version, currentMonth: original === current ? undefined : current },
+    order: {
+      id: task.id,
+      version: task.version,
+      currentMonth: original === current ? undefined : current,
+      missingHistory: !history,
+    },
   };
 }
 

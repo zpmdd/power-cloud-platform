@@ -14,6 +14,7 @@ import { Filter, LocatedNumber, ProjectFilter, SearchField } from "./filters";
 import { ListExport } from "./list-export";
 import {
   type Criteria,
+  hasTaskHistory,
   type Production,
   type ProductionTask,
   projectName,
@@ -110,9 +111,8 @@ export function TaskList({
   });
   const canAct = (mode === "execute" && role === "operator") || (mode === "review" && role === "reviewer");
   const versions = new Map(selection.map((task) => [task.id, task.version]));
-  const checked = batch
-    ? (shown?.filter((task) => task.status === "submitted" && versions.get(task.id) === task.version) ?? [])
-    : [];
+  const reviewable = batch ? (shown?.filter((task) => task.status === "submitted" && hasTaskHistory(task)) ?? []) : [];
+  const checked = reviewable.filter((task) => versions.get(task.id) === task.version);
   const checkedIds = new Set(checked.map((task) => task.id));
 
   function change(patch: Partial<Criteria>) {
@@ -200,7 +200,8 @@ export function TaskList({
         {batch && shown && shown.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-muted-foreground mr-auto text-xs" role="status">
-              已选 {checked.length} / {shown.length} 条
+              已选 {checked.length} / {reviewable.length} 条可审工单
+              {reviewable.length < shown.length && ` · ${shown.length - reviewable.length} 条资料不完整，仅可查看`}
             </span>
             <Button variant="outline" disabled={!checked.length} onClick={() => setDecision("return")}>
               批量退回
@@ -230,10 +231,11 @@ export function TaskList({
                       className="accent-primary size-4 align-middle"
                       aria-label="全选当前筛选的待审工单"
                       ref={(node) => {
-                        if (node) node.indeterminate = checked.length > 0 && checked.length < shown.length;
+                        if (node) node.indeterminate = checked.length > 0 && checked.length < reviewable.length;
                       }}
-                      checked={checked.length === shown.length}
-                      onChange={(event) => setChecked(event.target.checked ? shown : [])}
+                      disabled={!reviewable.length}
+                      checked={reviewable.length > 0 && checked.length === reviewable.length}
+                      onChange={(event) => setChecked(event.target.checked ? reviewable : [])}
                     />
                   </th>
                 )}
@@ -247,9 +249,10 @@ export function TaskList({
             </thead>
             <tbody>
               {shown.map((task) => {
-                const actions = maintenance ? [] : allowedActions(role, task.status);
+                const complete = hasTaskHistory(task);
+                const actions = maintenance || !complete ? [] : allowedActions(role, task.status);
                 const requestId = task.approvalRequestId;
-                const latest = task.history[task.history.length - 1];
+                const latest = complete ? task.history.at(-1) : undefined;
                 let action = "详情";
                 if (actions.includes("submit")) action = task.status === "returned" ? "重新填报" : "执行填报";
                 if (actions.includes("archive")) action = "审核结果";
@@ -261,6 +264,7 @@ export function TaskList({
                           type="checkbox"
                           className="accent-primary size-4 align-middle"
                           aria-label={`选择${taskLabel(task)}`}
+                          disabled={!complete}
                           checked={checkedIds.has(task.id)}
                           onChange={(event) =>
                             setChecked(
@@ -272,6 +276,9 @@ export function TaskList({
                     )}
                     <td>
                       <p className="font-medium [overflow-wrap:anywhere] whitespace-normal">{task.title}</p>
+                      {!complete && (
+                        <p className="text-destructive mt-1 text-xs whitespace-normal">流转资料不完整，仅可查看</p>
+                      )}
                       <p
                         title={task.id}
                         className="text-muted-foreground mt-1 text-xs [overflow-wrap:anywhere] whitespace-normal"
@@ -317,10 +324,10 @@ export function TaskList({
                       </span>
                     </td>
                     <td className="text-muted-foreground hidden text-xs @5xl:table-cell">
-                      <time dateTime={latest.at}>{timestamp(latest.at)}</time>
+                      {latest ? <time dateTime={latest.at}>{timestamp(latest.at)}</time> : "未记录"}
                     </td>
                     <td className="text-right">
-                      {canAdjust && task.status === "assigned" && (
+                      {canAdjust && complete && task.status === "assigned" && (
                         <Button
                           size="sm"
                           variant="ghost"

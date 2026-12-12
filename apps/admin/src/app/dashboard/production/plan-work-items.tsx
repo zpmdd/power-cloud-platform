@@ -26,6 +26,7 @@ function WorkList({ plan, tasks }: Props) {
   const [selected, setSelected] = useState("");
   const { rows, incomplete } = planWorkRows(plan, tasks);
   const orders = rows.filter((row) => row.order).length;
+  const missing = rows.filter((row) => row.order?.missingHistory).length;
   const matches = searchPlanWork(rows, query);
   const active = matches.find((row) => row.key === selected) ?? matches[0];
 
@@ -39,7 +40,8 @@ function WorkList({ plan, tasks }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-medium">任务内容</h3>
         <span className="text-muted-foreground text-xs">
-          {orders ? `已下达 ${orders} 张工单` : !incomplete && "尚未下达工单，可查看当前模板"}
+          {!orders && !incomplete && "尚未下达工单，可查看当前模板"}
+          {orders > 0 && (missing ? `共 ${orders} 张工单 · ${missing} 张资料不完整` : `已下达 ${orders} 张工单`)}
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -71,6 +73,7 @@ function WorkList({ plan, tasks }: Props) {
               >
                 <span className="block font-medium text-(--series-primary)">
                   {row.order ? `工单 #${row.order.id.slice(-10)}` : "当前模板"}
+                  {row.order?.missingHistory && <span className="text-destructive ml-2">流转资料不完整</span>}
                 </span>
                 <span className="block text-sm font-medium">{row.title}</span>
                 <span className="text-muted-foreground block">
@@ -99,6 +102,7 @@ function WorkRequirements({ row }: { row: PlanWorkRow }) {
       <h4 className="text-sm font-medium">工作任务执行项 · {row.items.length} 项</h4>
       <div aria-live="polite" className="text-muted-foreground text-xs leading-5">
         <p>
+          {row.order?.missingHistory && "无法核实"}
           {row.order ? "下达时快照" : "当前模板"} · {row.title}
         </p>
         {row.order && (

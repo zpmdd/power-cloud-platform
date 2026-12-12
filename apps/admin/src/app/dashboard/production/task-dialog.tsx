@@ -24,6 +24,7 @@ import {
   changeTask,
   collectResults,
   type Decision,
+  hasTaskHistory,
   type Item,
   type ProductionTask,
   projectName,
@@ -202,11 +203,12 @@ export function TaskDialog({ task, readOnly, close, refresh, saved }: Props) {
         </DialogContent>
       </Dialog>
     );
-  const changed = detail.data.version !== task.version;
+  const complete = hasTaskHistory(detail.data);
+  const changed = detail.data.version !== task.version || complete !== hasTaskHistory(task);
   return (
     <TaskContent
       task={detail.data}
-      readOnly={readOnly || changed}
+      readOnly={readOnly || changed || !complete}
       close={changed ? refresh : close}
       refresh={detail.reload}
       saved={saved}
@@ -220,7 +222,7 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
   const actions = readOnly ? [] : allowedActions(role, task.status);
   const editing = actions.includes("submit");
   const reviewing = actions.includes("archive");
-  const latest = task.history[task.history.length - 1];
+  const latest = hasTaskHistory(task) ? task.history.at(-1) : undefined;
   const { busy, failure, execute } = useOperation();
   const blocked = busy || Boolean(failure?.conflict);
   const [confirm, setConfirm] = useState(false);
@@ -281,7 +283,7 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
             任务已更新。当前显示最新记录，关闭后将刷新列表。
           </p>
         )}
-        {latest.action === "return" && (
+        {latest?.action === "return" && (
           <div className="space-y-1 rounded-lg bg-red-500/5 p-3 text-red-700 dark:text-red-300">
             <h3 className="flex items-center gap-1.5 font-medium">
               <CornerUpLeft className="size-4" />
@@ -301,7 +303,10 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
             />
           ))
         ) : (
-          <Report items={task.items} values={task.itemResults} note={task.result} />
+          <>
+            {!task.items.length && <p className="text-muted-foreground text-sm">该工单未记录执行项。</p>}
+            <Report items={task.items} values={task.itemResults} note={task.result} />
+          </>
         )}
         {(reviewing || (editing && !singleText)) && (
           <div className="space-y-2">
@@ -317,7 +322,13 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
             />
           </div>
         )}
-        <HistoryList task={task} expanded={!editing && !reviewing} />
+        {latest ? (
+          <HistoryList task={task} expanded={!editing && !reviewing} />
+        ) : (
+          <p role="alert" className="text-destructive text-sm">
+            工单流转资料不完整，仅可查看。请刷新后核对。
+          </p>
+        )}
         {confirm && (
           <p role="alert" className="font-medium">
             归档后不能再退回。确认归档这条生产任务？
