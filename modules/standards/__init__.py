@@ -1,4 +1,4 @@
-"""电力云平台 · 虚构巡检配置。方案只引用标准快照，任务只读。"""
+"""电力云平台 · 虚构巡检配置。为派单提供固定版本的标准，已派任务只读。"""
 import json
 import re
 from uuid import uuid4
@@ -193,6 +193,66 @@ def _save_plan(db, sid, current, body, role):
     return dict(saved, name=current["name"])
 
 
+def _update_references(db, sid, plan, body, role):
+    """只替换核对过的引用。不能把未预览的并发修订带入下一版方案。"""
+    verify_version(body, plan["version"])
+    check(body.keys() == {"version", "bindings", "reason"}, 400, "仅可提交方案版本、选中引用和变更说明")
+    pinned = {ref["id"]: ref["version"] for ref in plan["bindings"]}
+    for standard in _bound(db, sid, body["bindings"]):
+        key = standard["id"]
+        check(key in pinned, 400, "只能更新本方案已引用的标准")
+        latest = _versions(db, sid, "standard", key)
+        check(latest["version"] == standard["version"], 409, "标准版本已变化，请重新核对最新版")
+        check(standard["version"] > pinned[key], 400, "请仅选择有新版的标准")
+        pinned[key] = standard["version"]
+    return _save_plan(db, sid, plan, dict(
+        version=plan["version"], workPlan=plan["workPlan"], cycle=plan["cycle"],
+        enabled=plan["enabled"], reason=body["reason"],
+        bindings=[dict(id=key, version=version) for key, version in pinned.items()]), role)
+
+
+def _detail(db, sid, plan, version=None):
+    row = _versions(db, sid, "plan", plan["id"], version) if version is not None else plan
+    standards = _bound(db, sid, row["bindings"]) if row["bindings"] else []
+    return dict(row, name=plan["name"], standards=standards)
+
+
+def _impact(db, sid, plan, version):
+    # 实时统计与候选新版独立返回，保持派单详情和历史快照不变。
+    selected = _detail(db, sid, plan, version)
+    previous = None
+    if selected["version"] > 1:
+        previous = _detail(db, sid, plan, selected["version"] - 1)
+    updates = []
+    counts = {}
+    for ref in selected["bindings"]:
+        latest = _versions(db, sid, "standard", ref["id"])
+        if latest["version"] > ref["version"]:
+            updates.append(latest)
+        counts[(ref["id"], ref["version"])] = 0
+    total = matched = unversioned = 0
+    for row in db.execute("SELECT data FROM tasks WHERE station=?", (sid,)):
+        task = json.loads(row[0])
+        if task["planId"] != plan["id"]:
+            continue
+        total += 1
+        assigned = task.get("planVersion")
+        if type(assigned) is not int or assigned <= 0:
+            unversioned += 1
+        elif assigned == selected["version"]:
+            matched += 1
+        # 每张单同一标准版本只算一次，缺少项目快照时不根据方案反推。
+        refs = {(item["standardId"], item["standardVersion"])
+                for item in task.get("inspectionItems") or []
+                if isinstance(item, dict) and isinstance(item.get("standardId"), str)
+                and type(item.get("standardVersion")) is int}
+        for key in counts.keys() & refs:
+            counts[key] += 1
+    return dict(plan=selected, previous=previous, updates=updates,
+                taskCount=total, versionTaskCount=matched, unversionedTaskCount=unversioned,
+                referenceCounts=[dict(id=k, version=v, taskCount=n) for (k, v), n in counts.items()])
+
+
 def _filters(query, allowed):
     check(query.keys() <= allowed, 400, "不支持该查询条件")
     result = {}
@@ -267,18 +327,22 @@ def handle(db, method, sid, tail, query, role, body):
         if not is_plan and method == "POST":
             return _save_standard(db, sid, None, body, role)
         raise Problem(404, "资源不存在")
-    check(len(path) == 1 or path[1:] == ["history"], 404, "路径不存在")
+    action = path[1:]
+    check(not action or action == ["history"] or (is_plan and action in (["impact"], ["references"])),
+          404, "路径不存在")
     key = path[0]
     kind = "plan" if is_plan else "standard"
     if is_plan:
         plan = next((p for p in _plans(db, sid) if p["id"] == key), None)
         check(plan, 404, "巡检方案不存在")
-    if method == "PUT" and len(path) == 1:
+    if method == "PUT" and action == ["references"]:
+        return _update_references(db, sid, plan, body, role)
+    if method == "PUT" and not action:
         if is_plan:
             return _save_plan(db, sid, plan, body, role)
         return _save_standard(db, sid, key, body, role)
-    check(method == "GET", 404, "资源不存在")
-    if len(path) == 2:
+    check(method == "GET" and action != ["references"], 404, "资源不存在")
+    if action == ["history"]:
         check(not query, 400, "版本历史不接受查询条件")
         if is_plan and not plan["version"]:
             return []
@@ -286,11 +350,9 @@ def handle(db, method, sid, tail, query, role, body):
     value = _filters(query, {"version"}).get("version")
     if value:
         check(re.fullmatch(r"[1-9][0-9]{0,9}", value), 400, "版本号无效")
-    if is_plan and not value:
-        row = plan
-    else:
-        row = _versions(db, sid, kind, key, int(value) if value else None)
+    version = int(value) if value else None
+    if action == ["impact"]:
+        return _impact(db, sid, plan, version)
     if is_plan:
-        standards = _bound(db, sid, row["bindings"]) if row["bindings"] else []
-        return dict(row, name=plan["name"], standards=standards)
-    return row
+        return _detail(db, sid, plan, version)
+    return _versions(db, sid, kind, key, version)

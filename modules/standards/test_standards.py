@@ -10,7 +10,7 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import domain
 import server
@@ -217,7 +217,119 @@ class StandardsTest(unittest.TestCase):
             self.assertEqual((plan["taskCount"], plan["executedCount"]), expected)
         self.assertEqual(self.call("plans", role="manager", sid="S2")["items"][0]["taskCount"], 0)
         self.assertEqual(snapshot, stored_tasks())
+        # 直接调用领域函数只用于构造旧单。启停与派单快照由 HTTP 入口处理。
         self.assertEqual(assign()["status"], "assigned")
+
+    def test_impact_is_separate_from_immutable_plan_and_legacy_tasks(self):
+        path = "plans/S1-P1"
+        initial = self.call(path)
+        first = self.call(path + "/impact")
+        self.assertEqual(first["plan"], initial)
+        self.assertIsNone(first["previous"])
+        self.assertEqual(first["updates"], [])
+        self.assertEqual(first["taskCount"], 0)
+        domain.change_task(self.db, "S1", None, "operator", {"planId": "S1-P1"})
+        domain.change_task(self.db, "S1", None, "operator", {"planId": "S1-P2"})
+        # 同一任务的多个巡视项目只计一张。保留缺少版本或项目快照的旧数据。
+        ref = dict(standardId="S1-STD1", standardVersion=1)
+        for station, key, version, items in [
+                ("S1", "a", 1, [ref, ref]), ("S1", "b", 1, [dict(standardId="S1-STD1")]),
+                ("S1", "c", 2, [ref]), ("S2", "d", 1, [ref])]:
+            row = dict(planId="S1-P1", planVersion=version, inspectionItems=items)
+            self.db.execute("INSERT INTO tasks VALUES(?,?,?)", (station, key, json.dumps(row)))
+        before = self.db.execute("SELECT data FROM tasks ORDER BY id").fetchall()
+        self.call(path, "PUT", config(enabled=False))
+        latest = self.call("S1-STD1", "PUT", draft(version=1, items=[item()], reason="核对版本"))
+        for v, expected in [(1, 2), (2, 1)]:
+            report = self.call(path + "/impact", version=v, role="reviewer")
+            self.assertEqual(report["taskCount"], 4)
+            self.assertEqual(report["versionTaskCount"], expected)
+            self.assertEqual(report["unversionedTaskCount"], 1)
+            self.assertEqual(report["referenceCounts"], [dict(id="S1-STD1", version=1, taskCount=2)])
+            self.assertEqual(report["updates"], [latest])
+        self.assertEqual(self.call(path + "/impact")["previous"], initial)
+        self.assertEqual(self.call(path, version=1), initial)
+        self.assertEqual(self.db.execute("SELECT data FROM tasks ORDER BY id").fetchall(), before)
+        self.rejects(400, path + "/impact", month="2026-11")
+        self.rejects(404, path + "/impact", version=9)
+        self.rejects(404, "S1-STD1/impact")
+        self.rejects(403, path + "/impact", sid="S2")
+        self.rejects(404, path + "/impact", sid="S2", role="manager")
+
+    def test_confirm_updates_only_selected_references_without_changing_order(self):
+        path = "plans/S1-P1"
+        refs = [dict(id="S1-STD2", version=1), dict(id="S1-STD1", version=1)]
+        self.call(path, "PUT", config(bindings=refs, enabled=False))
+        original = self.call(path)
+        for ref in refs:
+            self.call(ref["id"], "PUT", draft(name=ref["id"], version=1, items=[item()], reason="核对项目"))
+        body = dict(version=2, bindings=[dict(id="S1-STD1", version=2)], reason="仅更新第二条")
+        updated = self.call(path + "/references", "PUT", body)
+        self.assertEqual(updated["bindings"], [refs[0], body["bindings"][0]])
+        self.assertEqual(updated["version"], 3)
+        for field in ("name", "workPlan", "enabled", "cycle"):
+            self.assertEqual(updated[field], original[field])
+        self.assertEqual(self.call(path, version=2), original)
+        self.assertEqual(self.call(path + "/impact")["previous"], original)
+        self.assertEqual([row["id"] for row in self.call(path + "/impact")["updates"]], ["S1-STD2"])
+        self.rejects(409, path + "/references", "PUT", body)
+        self.rejects(400, path + "/references", "PUT", dict(body, version=3))
+        self.assertEqual(len(self.call(path + "/history")), 3)
+
+    def test_reference_update_rejects_stale_preview_empty_latest_and_unrelated_fields(self):
+        path = "plans/S1-P1/references"
+        body = dict(version=1, bindings=[dict(id="S1-STD1", version=2)], reason="核对项目")
+        self.call("S1-STD1", "PUT", draft(version=1, items=[item()], reason="调整选项"))
+        for role in ("reviewer", "manager"):
+            self.rejects(403, path, "PUT", body, role=role)
+        self.rejects(403, path, "PUT", body, sid="S2")
+        self.rejects(404, "plans/S2-P1/references", "PUT", body)
+        self.rejects(404, path, "PUT", dict(body, bindings=[dict(id="S2-STD1", version=1)]))
+        for patch_body in (dict(enabled=False), dict(cycle="每日"), dict(reason=""),
+                           dict(bindings=[]), dict(bindings=body["bindings"] * 2),
+                           dict(bindings=body["bindings"] + [dict(id="S1-STD2", version=1)])):
+            self.rejects(400, path, "PUT", dict(body, **patch_body))
+        self.call("S1-STD1", "PUT", draft(version=2, items=[], reason="新版只有框架"))
+        self.rejects(409, path, "PUT", body)
+        self.rejects(400, path, "PUT", dict(body, bindings=[dict(id="S1-STD1", version=3)]))
+        self.assertEqual(self.call("plans/S1-P1/impact")["updates"][0]["items"], [])
+        self.assertEqual(len(self.call("plans/S1-P1/history")), 1)
+
+    def test_station_route_freezes_confirmed_references_only_for_new_assignments(self):
+        path = "plans/S1-P1"
+        url = urlsplit("/api/stations/S1/tasks")
+
+        def issue(**kwargs):
+            return server.route(self.db, "POST", url, "operator", dict(planId="S1-P1", **kwargs))
+
+        legacy = issue()
+        first = issue(planVersion=1)
+        self.assertNotIn("planVersion", legacy)
+        self.assertTrue(first["inspectionItems"])
+        self.call("S1-STD1", "PUT", draft(version=1, items=[item()], reason="调整项目"))
+        self.assertEqual(issue(planVersion=1)["inspectionItems"], first["inspectionItems"])
+        ref = dict(id="S1-STD1", version=2)
+        self.call(path + "/references", "PUT", dict(version=1, bindings=[ref], reason="确认更新"))
+        with self.assertRaises(domain.Problem) as stale:
+            issue(planVersion=1)
+        self.assertEqual(stale.exception.status, 409)
+        second = issue(planVersion=2)
+        self.assertEqual([(i["standardVersion"], i["name"]) for i in second["inspectionItems"]],
+                         [(2, item()["name"])])
+        result = self.call(path + "/impact")
+        self.assertEqual((result["taskCount"], result["versionTaskCount"], result["unversionedTaskCount"]),
+                         (4, 1, 1))
+        self.assertEqual(result["referenceCounts"], [dict(ref, taskCount=1)])
+        self.assertEqual(self.call(path + "/impact", version=1)["referenceCounts"][0]["taskCount"], 2)
+        self.call(path, "PUT", config(version=2, enabled=False, bindings=[ref]))
+        for body in ({}, dict(planVersion=3)):
+            with self.assertRaises(domain.Problem) as disabled:
+                issue(**body)
+            self.assertEqual(disabled.exception.status, 409)
+        tasks = server.route(self.db, "GET", url, "operator", {})
+        self.assertEqual(len(tasks), 4)
+        self.assertIn(first, tasks)
+        self.assertIn(legacy, tasks)
 
 
 class QuietHandler(server.Handler):
@@ -265,6 +377,15 @@ class StandardsHttpTest(unittest.TestCase):
                     plan = config(bindings=[dict(id=created["id"], version=2)])
                     self.assertEqual(request("/plans/S1-P1", "PUT", plan)[0], 200)
                     self.assertEqual(request("/plans/S1-P1")[1]["standards"][0], request(suffix)[1])
+                    edit = draft(version=2, reason="增补选项", items=[item(options=["一致", "不同", "缺失"])])
+                    self.assertEqual(request(suffix, "PUT", edit)[0], 200)
+                    impact = request("/plans/S1-P1/impact")[1]
+                    self.assertEqual(impact["updates"][0]["version"], 3)
+                    refs = dict(version=2, bindings=[dict(id=created["id"], version=3)], reason="更新引用")
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        attempts = list(pool.map(lambda _: request("/plans/S1-P1/references", "PUT", refs)[0], range(2)))
+                    self.assertEqual(sorted(attempts), [200, 409])
+                    self.assertEqual(request("/plans/S1-P1?version=2")[1], impact["plan"])
                 finally:
                     http.shutdown()
                     worker.join()
@@ -272,7 +393,7 @@ class StandardsHttpTest(unittest.TestCase):
                 db.row_factory = sqlite3.Row
                 standards.initialize(db)
                 row = standards.handle(db, "GET", "S1", ["plans", "S1-P1"], {}, "operator", {})
-                self.assertEqual(row["bindings"], plan["bindings"])
+                self.assertEqual(row["bindings"], refs["bindings"])
 
 
 if __name__ == "__main__":

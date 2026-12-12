@@ -12,6 +12,7 @@ import { monthLabel, type Plan } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { Issued, PlanDiff } from "./changes";
 import { Preview, type PreviewTarget } from "./preview";
 import {
   type Catalog,
@@ -19,7 +20,7 @@ import {
   type EditorActions,
   OrderButtons,
   Picker,
-  type PlanDetail,
+  type PlanImpact,
   SaveDialog,
 } from "./shared";
 
@@ -27,21 +28,34 @@ type PlanRow = Configuration & { taskCount: number; executedCount: number };
 const states = { true: "启用", false: "停用" };
 const cycles = ["每日", "每周", "每月", "每季", "每年"];
 
-function PlanEditor({ plan, catalog, ...actions }: EditorActions & { plan: PlanDetail; catalog: Catalog }) {
+function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact: PlanImpact; catalog: Catalog }) {
+  const { plan } = impact;
   const [workPlan, setWorkPlan] = useState(plan.workPlan);
   const [cycle, setCycle] = useState(plan.cycle);
   const [enabled, setEnabled] = useState(plan.enabled);
   const [bindings, setBindings] = useState(plan.bindings);
-  const candidates = catalog.items.filter((row) => row.itemCount > 0 && !bindings.some((ref) => ref.id === row.id));
+  const candidates = catalog.items.filter(
+    (row) =>
+      (row.itemCount > 0 || plan.bindings.some((ref) => ref.id === row.id)) &&
+      !bindings.some((ref) => ref.id === row.id),
+  );
+  const proposal = { ...plan, workPlan: workPlan.trim(), cycle, enabled, bindings, version: plan.version + 1 };
+  const changed =
+    proposal.workPlan !== plan.workPlan ||
+    cycle !== plan.cycle ||
+    enabled !== plan.enabled ||
+    JSON.stringify(bindings) !== JSON.stringify(plan.bindings);
+  const names = new Map([...catalog.items, ...plan.standards].map((row) => [row.id, row.name]));
   return (
     <SaveDialog
       {...actions}
       title="配置巡检方案"
       path={`standards/plans/${plan.id}`}
-      canSave={bindings.length > 0}
-      detail={`${plan.name} · 仅用于演示，启停和周期不影响派单。`}
+      canSave={bindings.length > 0 && changed}
+      detail={`${plan.name} · 保存后立即生效。停用将阻止新派单，周期不触发自动派单。`}
       body={{ version: plan.version, workPlan: workPlan.trim(), cycle, enabled, bindings }}
     >
+      <Issued impact={impact} />
       <div className="space-y-1.5">
         <Label htmlFor="work-plan">生产工作计划（演示名称）</Label>
         <Input
@@ -63,9 +77,9 @@ function PlanEditor({ plan, catalog, ...actions }: EditorActions & { plan: PlanD
           />
         </div>
         <div className="space-y-1.5">
-          <span className="font-medium">演示状态</span>
+          <span className="font-medium">派单状态</span>
           <Picker
-            label="演示状态"
+            label="派单状态"
             options={states}
             value={String(enabled)}
             change={(value) => setEnabled(value === "true")}
@@ -74,7 +88,9 @@ function PlanEditor({ plan, catalog, ...actions }: EditorActions & { plan: PlanD
       </div>
       <div className="space-y-2">
         <h3 className="font-medium">引用标准 · {bindings.length} / 12</h3>
-        <p className="text-muted-foreground text-xs">按下列顺序预览。标准修订后需手动更新引用，空框架无法引用。</p>
+        <p className="text-muted-foreground text-xs">
+          新任务按下列顺序生成项目。已有标准保留引用版本，请在方案详情中单独确认更新。
+        </p>
         {bindings.map((ref, index) => {
           const pinned = plan.standards.find((row) => row.id === ref.id && row.version === ref.version);
           const latest = catalog.items.find((row) => row.id === ref.id);
@@ -89,25 +105,12 @@ function PlanEditor({ plan, catalog, ...actions }: EditorActions & { plan: PlanD
                   {pinned?.deviceType ?? latest?.deviceType} · {pinned?.items.length ?? latest?.itemCount} 项
                 </div>
               </div>
-              {latest &&
-                latest.version > ref.version &&
-                (latest.itemCount > 0 ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    title={latest.name}
-                    onClick={() =>
-                      setBindings(
-                        bindings.map((entry) => (entry.id === ref.id ? { ...entry, version: latest.version } : entry)),
-                      )
-                    }
-                  >
-                    更新至 V{latest.version}
-                  </Button>
-                ) : (
-                  <span className="text-muted-foreground text-xs">最新版本为空</span>
-                ))}
+              {latest && latest.version > ref.version && (
+                <span className="text-muted-foreground text-xs">
+                  最新 V{latest.version}
+                  {!latest.itemCount && " · 暂无项目"}
+                </span>
+              )}
               <OrderButtons label={name} rows={bindings} index={index} update={setBindings} />
             </div>
           );
@@ -119,12 +122,22 @@ function PlanEditor({ plan, catalog, ...actions }: EditorActions & { plan: PlanD
             options={{
               add: "选择要添加的标准",
               ...Object.fromEntries(
-                candidates.map((row) => [row.id, `${row.name} · V${row.version} · ${row.itemCount} 项`]),
+                candidates.map((row) => {
+                  const old = plan.standards.find((standard) => standard.id === row.id);
+                  return [
+                    row.id,
+                    old ? `恢复 ${old.name} · V${old.version}` : `${row.name} · V${row.version} · ${row.itemCount} 项`,
+                  ];
+                }),
               ),
             }}
             change={(id) => {
               const source = candidates.find((row) => row.id === id);
-              if (source) setBindings([...bindings, { id, version: source.version }]);
+              if (source)
+                setBindings([
+                  ...bindings,
+                  plan.bindings.find((ref) => ref.id === id) ?? { id, version: source.version },
+                ]);
             }}
           />
         )}
@@ -134,6 +147,12 @@ function PlanEditor({ plan, catalog, ...actions }: EditorActions & { plan: PlanD
           </p>
         )}
       </div>
+      {changed && (
+        <section className="space-y-2">
+          <h3 className="font-medium">保存前核对</h3>
+          <PlanDiff before={plan} after={proposal} names={names} />
+        </section>
+      )}
     </SaveDialog>
   );
 }
@@ -141,8 +160,8 @@ function PlanEditor({ plan, catalog, ...actions }: EditorActions & { plan: PlanD
 function LoadPlanEditor({ id, ...actions }: EditorActions & { id: string }) {
   const { station, role } = useStation();
   const catalog = useResource<Catalog>(role, stationPath(station.id, "standards"));
-  const detail = useResource<PlanDetail>(role, stationPath(station.id, `standards/plans/${id}`));
-  if (catalog.data && detail.data) return <PlanEditor catalog={catalog.data} plan={detail.data} {...actions} />;
+  const detail = useResource<PlanImpact>(role, stationPath(station.id, `standards/plans/${id}/impact`));
+  if (catalog.data && detail.data) return <PlanEditor catalog={catalog.data} impact={detail.data} {...actions} />;
   return (
     <Dialog
       open
@@ -233,7 +252,7 @@ export function PlanList() {
                 <tr>
                   <th>巡检方案 / 生产工作计划</th>
                   <th>执行周期</th>
-                  <th>演示状态</th>
+                  <th>派单状态</th>
                   <th>标准数</th>
                   <th className="text-right">派单数</th>
                   <th className="text-right">执行数</th>
@@ -258,7 +277,7 @@ export function PlanList() {
                     <td className="text-right">{plan.executedCount}</td>
                     <td className="text-right">
                       <Button size="sm" variant="ghost" onClick={() => open(plan, false)}>
-                        详情
+                        {role === "operator" ? "详情与更新" : "详情"}
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => open(plan, true)}>
                         <History />
@@ -282,11 +301,12 @@ export function PlanList() {
             </table>
           </div>
           <p className="text-muted-foreground border-t px-4 py-3 text-xs leading-relaxed">
-            {monthLabel(month)}按派单月统计。执行数为至少提交过一次的任务数，退回后再提交只计一次。配置仅供预览。
+            {monthLabel(month)}
+            按派单月统计，包含各版本任务。执行数为至少提交过一次的任务数，退回后再提交只计一次。周期不触发自动派单。
           </p>
         </>
       )}
-      {preview && <Preview target={preview} close={() => setPreview(undefined)} />}
+      {preview && <Preview target={preview} close={() => setPreview(undefined)} onChanged={reload} />}
       {editing && role === "operator" && (
         <LoadPlanEditor key={editing} id={editing} close={() => setEditing(undefined)} saved={reload} reload={reload} />
       )}

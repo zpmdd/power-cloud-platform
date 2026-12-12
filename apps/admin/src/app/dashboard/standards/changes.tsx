@@ -1,0 +1,120 @@
+import { type CheckItem, type Configuration, inputTypes, type PlanImpact, type Standard } from "./shared";
+
+type Change = [field: string, before: string, after: string];
+
+function Differences({ rows, before, after }: { rows: Change[]; before: string; after: string }) {
+  if (!rows.length) return <p className="text-muted-foreground text-xs">内容和顺序相同。</p>;
+  return (
+    <div className="overflow-x-auto rounded-lg border">
+      <table className="data-table min-w-[28rem] table-fixed">
+        <thead>
+          <tr>
+            <th className="w-[30%]">变更项</th>
+            <th>{before}</th>
+            <th>{after}</th>
+          </tr>
+        </thead>
+        <tbody className="[overflow-wrap:anywhere] whitespace-normal">
+          {rows.map(([key, oldValue, newValue]) => (
+            <tr key={JSON.stringify([key, oldValue, newValue])} className="align-top">
+              <td>{key}</td>
+              <td className="text-muted-foreground">{oldValue || "—"}</td>
+              <td className="font-medium text-(--series-primary)">{newValue || "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function itemMap(items: CheckItem[]) {
+  return new Map(items.map((item, index) => [JSON.stringify([item.target, item.name]), { item, index }]));
+}
+
+function fields(item: CheckItem) {
+  return {
+    巡视标准: item.standard,
+    检查方法: item.method,
+    填报类型: inputTypes[item.inputType],
+    选项: item.options.join("、"),
+    示例: item.example,
+  };
+}
+
+export function StandardDiff({ before, after }: { before: Standard; after: Standard }) {
+  const rows: Change[] = [];
+  for (const [key, label] of [
+    ["name", "标准名称"],
+    ["deviceType", "设备类型"],
+    ["inspectionType", "巡检类型"],
+    ["sortOrder", "排序号"],
+  ] as const) {
+    if (before[key] !== after[key]) rows.push([label, String(before[key]), String(after[key])]);
+  }
+  const oldItems = itemMap(before.items);
+  const newItems = itemMap(after.items);
+  for (const key of new Set([...oldItems.keys(), ...newItems.keys()])) {
+    const prev = oldItems.get(key);
+    const next = newItems.get(key);
+    const item = prev?.item ?? next?.item;
+    if (!item) continue;
+    const title = `${item.target} / ${item.name}`;
+    if (!prev || !next) {
+      const summary = Object.values(fields(item)).filter(Boolean).join(" · ");
+      rows.push([
+        title,
+        prev ? `移除第 ${prev.index + 1} 项 · ${summary}` : "",
+        next ? `新增第 ${next.index + 1} 项 · ${summary}` : "",
+      ]);
+      continue;
+    }
+    if (prev.index !== next.index) rows.push([`${title} · 顺序`, String(prev.index + 1), String(next.index + 1)]);
+    const changed = fields(next.item);
+    for (const [field, value] of Object.entries(fields(prev.item))) {
+      const current = changed[field as keyof typeof changed];
+      if (value !== current) rows.push([`${title} · ${field}`, value, current]);
+    }
+  }
+  return <Differences rows={rows} before={`标准 V${before.version}`} after={`标准 V${after.version}`} />;
+}
+
+export function PlanDiff({
+  before,
+  after,
+  names,
+}: {
+  before: Configuration;
+  after: Configuration;
+  names: Map<string, string>;
+}) {
+  const rows: Change[] = [];
+  if (before.enabled !== after.enabled)
+    rows.push(["派单状态", before.enabled ? "启用" : "停用", after.enabled ? "启用" : "停用"]);
+  if (before.workPlan !== after.workPlan) rows.push(["生产工作计划", before.workPlan, after.workPlan]);
+  if (before.cycle !== after.cycle) rows.push(["执行周期", before.cycle, after.cycle]);
+  const describe = (plan: Configuration, id: string) => {
+    const position = plan.bindings.findIndex((ref) => ref.id === id);
+    return position === -1 ? "" : `第 ${position + 1} 项 · V${plan.bindings[position].version}`;
+  };
+  for (const id of new Set([...before.bindings, ...after.bindings].map((ref) => ref.id))) {
+    const previous = describe(before, id);
+    const current = describe(after, id);
+    if (previous !== current) rows.push([names.get(id) ?? id, previous, current]);
+  }
+  return <Differences rows={rows} before={`方案 V${before.version}`} after={`方案 V${after.version}`} />;
+}
+
+export function Issued({ impact }: { impact: PlanImpact }) {
+  return (
+    <div className="bg-muted/60 rounded-lg p-3 text-[0.8125rem] leading-relaxed">
+      <p>
+        本方案累计已派 <strong>{impact.taskCount}</strong> 单 · V{impact.plan.version} 已派 {impact.versionTaskCount} 单
+        · 未记录方案版本 {impact.unversionedTaskCount} 单
+      </p>
+      <p className="text-muted-foreground text-xs">
+        统计包含所有月份和已归档任务。旧式文字单没有项目快照。变更只影响后续派单，既有任务及记录均不改写。
+      </p>
+    </div>
+  );
+}

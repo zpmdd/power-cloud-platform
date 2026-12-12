@@ -44,6 +44,15 @@ export type Configuration = Plan &
     bindings: Reference[];
   };
 export type PlanDetail = Configuration & { standards: Standard[] };
+export type PlanImpact = {
+  plan: PlanDetail;
+  previous: PlanDetail | null;
+  updates: Standard[];
+  taskCount: number;
+  versionTaskCount: number;
+  unversionedTaskCount: number;
+  referenceCounts: (Reference & { taskCount: number })[];
+};
 export type Catalog = {
   deviceTypes: string[];
   plans: Configuration[];
@@ -191,6 +200,7 @@ export function SaveDialog({
   reload,
   saved,
   canSave = true,
+  submitLabel = "保存配置",
 }: EditorActions & {
   title: string;
   detail: ReactNode;
@@ -198,6 +208,7 @@ export function SaveDialog({
   body: Record<string, unknown>;
   children: ReactNode;
   canSave?: boolean;
+  submitLabel?: string;
 }) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
@@ -240,7 +251,12 @@ export function SaveDialog({
                   body: payload,
                 }),
               (record) => {
-                toast.success(`已保存 ${title} · V${record.version}`);
+                const isPlan = path.startsWith("standards/plans/");
+                toast.success(`${isPlan ? "巡检方案" : "巡检标准"}已保存 · V${record.version}`, {
+                  description: isPlan
+                    ? "仅对后续派单生效，已派任务保持原样。"
+                    : "方案仍引用原版本，可在方案详情中核对更新。",
+                });
                 saved(record);
               },
             );
@@ -271,7 +287,7 @@ export function SaveDialog({
             取消
           </Button>
           <Button type="submit" form="save-configuration" disabled={!allowed}>
-            {busy ? "正在保存…" : "保存配置"}
+            {busy ? "正在保存…" : submitLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

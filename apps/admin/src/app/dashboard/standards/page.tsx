@@ -202,10 +202,11 @@ function Library() {
                           key={row.id}
                           variant="link"
                           size="xs"
-                          className="px-0 text-(--series-primary)"
+                          className="h-auto max-w-full px-0 text-left whitespace-normal text-(--series-primary)"
                           onClick={() => setPreview({ id: row.id, name: row.name, kind: "plan", history: false })}
                         >
                           {row.name} · 引用 V{bound?.version}
+                          {bound && bound.version < current.version && ` → 最新 V${current.version}`}
                         </Button>
                       );
                     })}
@@ -221,7 +222,7 @@ function Library() {
           </section>
         </div>
       )}
-      {preview && <Preview target={preview} close={() => setPreview(undefined)} />}
+      {preview && <Preview target={preview} close={() => setPreview(undefined)} onChanged={reload} />}
       {data && writable && editing && (
         <StandardEditor
           edit={editing}
@@ -251,7 +252,8 @@ export default function Page() {
         detail={
           <>
             {station.name}
-            {role !== "operator" && " · 只读"} · 仅供演示。配置不触发派单，不改变既有任务和派单权限。
+            {role !== "operator" && " · 只读"} ·
+            停用方案后不能新派单。新版标准须更新方案引用后才用于新任务，已派任务保持原样。
           </>
         }
       >
