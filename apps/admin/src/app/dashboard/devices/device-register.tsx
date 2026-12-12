@@ -196,7 +196,10 @@ export function DeviceRegister() {
       ].some((value) => value?.toLowerCase().includes(keyword))
     );
   });
-  const current = filtered.find((device) => device.id === id) ?? filtered[0];
+  const selected = filtered.find((device) => device.id === id);
+  // 登记字段也参与搜索。重读期间先等待原设备的匹配结果，避免暂时显示另一台设备。
+  const waiting = Boolean(!selected && id && keyword && !register.data && !register.error);
+  const current = selected ?? (waiting ? undefined : filtered[0]);
   const record = current && matched ? records.get(current.id) : undefined;
 
   function clearFilters() {
@@ -315,12 +318,12 @@ export function DeviceRegister() {
                 </thead>
                 <tbody>
                   {filtered.map((device) => (
-                    <tr key={device.id} className={cn(current.id === device.id && "bg-blue-500/7")}>
+                    <tr key={device.id} className={cn(current?.id === device.id && "bg-blue-500/7")}>
                       <td>
                         <button
                           type="button"
                           className="font-medium hover:underline aria-pressed:text-(--series-primary)"
-                          aria-pressed={current.id === device.id}
+                          aria-pressed={current?.id === device.id}
                           onClick={() => setId(device.id)}
                         >
                           {device.name}
@@ -360,11 +363,14 @@ export function DeviceRegister() {
               </table>
             </div>
             {!devices.length && <Empty>本站暂无设备</Empty>}
-            {!!devices.length && !filtered.length && !(keyword && loadingCatalog) && <Empty>没有符合条件的设备</Empty>}
+            {!!devices.length && !filtered.length && !waiting && !(keyword && loadingCatalog) && (
+              <Empty>没有符合条件的设备</Empty>
+            )}
           </section>
+          {waiting && <Pending {...register} />}
           {current && (
             <DevicePanel key={current.id} selected={current}>
-              {record && <RegisterDetails row={record} reload={register.reload} />}
+              {record && <RegisterDetails key={record.version} row={record} select={setId} reload={register.reload} />}
               {!register.data && !register.error && <Pending {...register} />}
             </DevicePanel>
           )}

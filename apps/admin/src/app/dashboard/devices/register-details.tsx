@@ -212,7 +212,15 @@ function EditForm({ row, close, reload }: { row: RegisterRow; close: () => void;
   );
 }
 
-export function RegisterDetails({ row, reload }: { row: RegisterRow; reload: () => void }) {
+export function RegisterDetails({
+  row,
+  select,
+  reload,
+}: {
+  row: RegisterRow;
+  select: (id: string) => void;
+  reload: () => void;
+}) {
   const { station, role } = useStation();
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
@@ -225,12 +233,26 @@ export function RegisterDetails({ row, reload }: { row: RegisterRow; reload: () 
       <RegisterFields row={row} />
       <div className="flex flex-wrap gap-2">
         {role === "operator" && (
-          <Button size="sm" onClick={() => setEditing(true)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              // 首行可能是自动选中的，固定编号后再打开，避免厂家资料返回时首行变化。
+              select(row.id);
+              setEditing(true);
+            }}
+          >
             <PencilLine />
             修订资料
           </Button>
         )}
-        <Button size="sm" variant="outline" onClick={() => setHistory(true)}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            select(row.id);
+            setHistory(true);
+          }}
+        >
           <History />
           修订记录
         </Button>
