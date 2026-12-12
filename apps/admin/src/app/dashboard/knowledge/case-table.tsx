@@ -14,14 +14,14 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation } from "@/hooks/use-resource";
-import { jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
-import { CaseDetail, type KnowledgeCase, sourceLabel, Timing } from "./case-info";
+import { CaseDetail, type KnowledgeCase, recorded, sourceLabel, Timing } from "./case-info";
 
-type Action = { shared: boolean; items: KnowledgeCase[] };
-type TableProps = { rows: KnowledgeCase[]; manage: boolean; refresh: () => void };
+type Action = { stationId: string; shared: boolean; items: KnowledgeCase[]; filters?: Record<string, string> };
+type TableProps = { rows: KnowledgeCase[]; manage: boolean; refresh: () => void; filters?: Record<string, string> };
 const pageSize = 10;
 
 function references(rows: KnowledgeCase[]) {
@@ -33,7 +33,7 @@ function references(rows: KnowledgeCase[]) {
   }));
 }
 
-export function CaseTable({ rows, manage, refresh }: TableProps) {
+export function CaseTable({ rows, manage, refresh, filters }: TableProps) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
   const blocked = busy || failure?.conflict;
@@ -47,19 +47,27 @@ export function CaseTable({ rows, manage, refresh }: TableProps) {
   const publish = checked.filter((row) => !row.shared);
   const cancel = checked.filter((row) => row.shared);
 
-  function preview(shared: boolean, rows: KnowledgeCase[]) {
-    void execute(
-      (signal) =>
-        jsonRequest<Action>(role, stationPath(station.id, "knowledge/shares/preview"), signal, {
-          method: "POST",
-          body: { shared, items: references(rows) },
-        }),
-      setAction,
-    );
+  function preview(shared: boolean, chosen: KnowledgeCase[]) {
+    void execute(async (signal) => {
+      const result = await jsonRequest<Action>(role, stationPath(station.id, "knowledge/shares/preview"), signal, {
+        method: "POST",
+        body: { shared, items: references(chosen), filters },
+      });
+      if (
+        result.stationId !== station.id ||
+        result.shared !== shared ||
+        result.items.length !== chosen.length ||
+        result.items.some((row, i) => row.id !== chosen[i].id || row.version !== chosen[i].version)
+      ) {
+        throw new ApiError("预览与本页所选案例不一致，请刷新后重新选择。", 409);
+      }
+      return { ...result, filters };
+    }, setAction);
   }
 
   function goTo(next: number) {
     setSelected([]);
+    setAction(undefined);
     setPage(next);
   }
 
@@ -132,6 +140,11 @@ export function CaseTable({ rows, manage, refresh }: TableProps) {
                 <td>
                   <div className="font-medium">{row.deviceName}</div>
                   <div className="text-muted-foreground max-w-44 truncate text-xs">{row.location || "位置未登记"}</div>
+                  {manage && (
+                    <div className="text-muted-foreground mt-1 text-xs tabular-nums">
+                      发现日期 {recorded(row.discoveredAt, "未知").slice(0, 10)}
+                    </div>
+                  )}
                   <div className="mt-1 max-w-44 space-y-1 text-xs [overflow-wrap:anywhere] whitespace-normal @2xl:hidden">
                     <p>{row.categoryName}</p>
                     <p className="text-muted-foreground line-clamp-2">{row.description || "描述未记录"}</p>
@@ -220,7 +233,7 @@ export function CaseTable({ rows, manage, refresh }: TableProps) {
         )}
       </div>
       {detail && <CaseDetail id={detail} manage={manage} close={() => setDetail(undefined)} />}
-      {action && <ShareDialog action={action} close={() => setAction(undefined)} refresh={refresh} />}
+      {canWrite && action && <ShareDialog action={action} close={() => setAction(undefined)} refresh={refresh} />}
     </>
   );
 }
@@ -248,7 +261,7 @@ function ShareDialog({ action, close, refresh }: { action: Action; close: () => 
           role,
           stationPath(station.id, "knowledge/shares"),
           signal,
-          { method: "POST", body: { shared: action.shared, items, note: note.trim() } },
+          { method: "POST", body: { shared: action.shared, items, note: note.trim(), filters: action.filters } },
         ),
       (result) => {
         toast.success(`${result.items.length} 条案例已${label}`);
@@ -284,6 +297,11 @@ function ShareDialog({ action, close, refresh }: { action: Action; close: () => 
                 {sourceLabel(row)} · 共享 V{row.version} · {row.location || "位置未登记"}
               </p>
               <p className="text-muted-foreground text-xs">案例编号 {row.id}</p>
+              <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+                <span>发现 {recorded(row.discoveredAt, "未知")}</span>
+                <span>报缺 {recorded(row.reportedAt)}</span>
+                <span>归档 {recorded(row.archivedAt)}</span>
+              </div>
               <p className="whitespace-pre-wrap">{row.description || "描述未记录"}</p>
               <p className="whitespace-pre-wrap">处理结果 · {row.result || "未记录"}</p>
               <div className="flex flex-wrap gap-2 text-xs">

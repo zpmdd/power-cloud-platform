@@ -20,6 +20,7 @@ export type KnowledgeCase = {
   description: string;
   location: string;
   result: string;
+  discoveredAt?: string | null;
   reportedAt: string | null;
   archivedAt: string | null;
   elapsedSeconds: number | null;
@@ -49,8 +50,8 @@ function duration(seconds: number | null) {
     .join(" ");
 }
 
-function recorded(at: string | null) {
-  return at && /(?:Z|[+-]\d{2}:\d{2})$/.test(at) && Number.isFinite(Date.parse(at)) ? timestamp(at) : "未记录";
+export function recorded(at: string | null | undefined, missing = "未记录") {
+  return at && /(?:Z|[+-]\d{2}:\d{2})$/.test(at) && Number.isFinite(Date.parse(at)) ? timestamp(at) : missing;
 }
 
 export function sourceLabel(row: KnowledgeCase) {
@@ -143,6 +144,7 @@ export function CaseDetail({ id, manage, close }: { id: string; manage: boolean;
                 ["站内位置", row.location || "未登记"],
                 ["故障描述", row.description || "未记录"],
                 ["处理结果", row.result || "未记录"],
+                ["发现时间", recorded(row.discoveredAt, "未知")],
                 ["报缺时间", recorded(row.reportedAt)],
                 ["归档时间", recorded(row.archivedAt)],
                 [

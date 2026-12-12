@@ -1,7 +1,7 @@
 """电力云平台 · 本站缺陷知识库。样例为虚构案例，与缺陷工单分开存储。"""
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 
 from domain import SCOPES, STATIONS, Problem, check, devices, note, now, verify_version
 from modules import defects
@@ -70,15 +70,18 @@ _CASES = """
     WITH cases AS (
         SELECT r.stationId, r.id, r.deviceId, r.deviceType, r.deviceName, r.categoryId,
                r.categoryName, r.location, r.description, r.result, r.reportedAt,
-               h.at AS archivedAt, 'defect' AS source, r.version AS sourceVersion
+               h.at AS archivedAt, 'defect' AS source, r.version AS sourceVersion,
+               NULLIF(t.observedAt, '') AS discoveredAt
         FROM defects_records r
         JOIN defects_history h
           ON h.stationId=r.stationId AND h.defectId=r.id
          AND h.version=r.version AND h.action='archive' AND h.status='archived'
+        LEFT JOIN {events} t
+          ON t.stationId=r.stationId AND t.defectId=r.id AND t.version=1
         WHERE r.stationId=:sid AND r.status='archived' AND r.version>0
         UNION ALL
         SELECT stationId, id, deviceId, deviceType, deviceName, categoryId, categoryName,
-               location, description, result, reportedAt, archivedAt, 'example', NULL
+               location, description, result, reportedAt, archivedAt, 'example', NULL, NULL
         FROM knowledge_examples WHERE stationId=:sid
     ), current_cases AS (
         SELECT c.*, COALESCE(s.version,0) AS version, s.changedAt,
@@ -91,6 +94,14 @@ _CASES = """
     )
     SELECT c.* FROM current_cases c
 """
+
+
+def _cases(db):
+    # 旧版缺陷库可能尚无事件时间表。只读首次报缺记录的发现时刻，不借用后续恢复时刻。
+    events = "defects_event_times"
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (events,)).fetchone():
+        events = "(SELECT NULL AS stationId, NULL AS defectId, NULL AS version, NULL AS observedAt WHERE 0)"
+    return _CASES.format(events=events)
 
 
 def _categories(db, sid, role, query, management):
@@ -133,16 +144,19 @@ def _case(row, catalog):
                 categoryEnabled=category.get("enabled"), limitHours=limit, limitStatus=comparison)
 
 
-def _read(db, sid, role, management, case_id, query):
+def _filters(filters, management):
     allowed = {"deviceType", "categoryId", "location", "keyword", "month"}
     if management:
-        allowed.add("shared")
-    check(query.keys() <= allowed and not (case_id is not None and query), 400, "筛选项无效")
-    args = {"sid": sid}
+        allowed.update(("shared", "discoveredFrom", "discoveredTo"))
+    check(isinstance(filters, dict) and filters.keys() <= allowed, 400, "筛选项无效")
+    args = {}
     clauses = []
-    for key, values in query.items():
-        check(len(values) == 1 and values[0].strip(), 400, "筛选值为空或重复")
-        args[key] = values[0].strip()
+    for key, value in filters.items():
+        if key == "location" and value == "":
+            clauses.append("COALESCE(c.location,'')=''")
+            continue
+        check(isinstance(value, str) and value.strip(), 400, "筛选值无效")
+        args[key] = value.strip()
     for key in ("deviceType", "categoryId", "location"):
         if key in args:
             clauses.append(f"c.{key}=:{key}")
@@ -153,18 +167,37 @@ def _read(db, sid, role, management, case_id, query):
     if "month" in args:
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", args["month"]), 400, "报缺月份无效")
         clauses.append("substr(c.reportedAt,1,7)=:month")
+    for key, op in (("discoveredFrom", ">="), ("discoveredTo", "<=")):
+        if key in args:
+            try:
+                check(date.fromisoformat(args[key]).isoformat() == args[key], 400, "发现日期无效")
+            except ValueError:
+                raise Problem(400, "发现日期无效") from None
+            # 缺陷服务固定按东八区写入。NULL 不命中任一端，日期比较含首尾两天。
+            clauses.append(f"substr(c.discoveredAt,1,10){op}:{key}")
+    if "discoveredFrom" in args and "discoveredTo" in args:
+        check(args["discoveredFrom"] <= args["discoveredTo"], 400, "发现开始日期不能晚于结束日期")
     if not management:
         clauses.append("c.shared=1")
     elif "shared" in args:
         check(args["shared"] in ("true", "false"), 400, "共享状态无效")
         args["shared"] = int(args["shared"] == "true")
         clauses.append("c.shared=:shared")
+    return clauses, args
+
+
+def _read(db, sid, role, management, case_id, query):
+    check(case_id is None or not query, 400, "详情不接受筛选项")
+    for values in query.values():
+        check(len(values) == 1 and values[0].strip(), 400, "筛选值为空或重复")
+    clauses, args = _filters({key: values[0] for key, values in query.items()}, management)
+    args["sid"] = sid
     if case_id is not None:
         clauses.append("c.id=:id")
         args["id"] = case_id
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     catalog = _catalog(db, sid, role)
-    rows = db.execute(_CASES + where + " ORDER BY c.archivedAt DESC, c.id", args)
+    rows = db.execute(_cases(db) + where + " ORDER BY c.archivedAt DESC, c.id", args)
     if case_id is not None:
         row = rows.fetchone()
         check(row, 404, "案例不存在")
@@ -173,7 +206,7 @@ def _read(db, sid, role, management, case_id, query):
 
 
 def _preview(db, sid, role, body):
-    check(body.keys() <= {"shared", "items", "note"} and type(body.get("shared")) is bool)
+    check(body.keys() <= {"shared", "items", "note", "filters"} and type(body.get("shared")) is bool)
     items = body.get("items")
     check(isinstance(items, list) and 1 <= len(items) <= 100, 400, "每次请选择 1 至 100 条记录")
     refs = {}
@@ -185,16 +218,19 @@ def _preview(db, sid, role, body):
               400, "案例编号为空或重复")
         refs[case_id] = item
 
-    args = {f"id{i}": key for i, key in enumerate(refs)}
-    ids = ",".join(":" + key for key in args)
-    rows = db.execute(_CASES + f" WHERE c.id IN ({ids})", dict(args, sid=sid))
+    clauses, args = _filters(body.get("filters", {}), True)
+    ids = {f"id{i}": key for i, key in enumerate(refs)}
+    clauses.append("c.id IN (" + ",".join(":" + key for key in ids) + ")")
+    rows = db.execute(_cases(db) + " WHERE " + " AND ".join(clauses), dict(args, **ids, sid=sid))
     catalog = _catalog(db, sid, role)
     current = {row["id"]: _case(row, catalog) for row in rows}
     for case_id, ref in refs.items():
         if case_id not in current:
-            exists = db.execute("SELECT 1 FROM defects_records WHERE stationId=? AND id=?",
-                                (sid, case_id)).fetchone()
+            exists = db.execute("""SELECT 1 FROM defects_records WHERE stationId=? AND id=?
+                                   UNION ALL SELECT 1 FROM knowledge_examples WHERE stationId=? AND id=?""",
+                                (sid, case_id, sid, case_id)).fetchone()
             check(exists, 404, "本站找不到该案例")
+            check(not body.get("filters"), 409, "案例已不在当前筛选结果中，请刷新后重新选择")
             raise Problem(409, "未找到匹配当前版本的归档记录，请刷新")
         case = current[case_id]
         verify_version(ref, case["version"])
@@ -233,7 +269,7 @@ def _share(db, sid, role, body):
 
 
 def _history(db, sid, case_id):
-    exists = db.execute(_CASES + " WHERE c.id=:id", dict(sid=sid, id=case_id)).fetchone()
+    exists = db.execute(_cases(db) + " WHERE c.id=:id", dict(sid=sid, id=case_id)).fetchone()
     check(exists, 404, "本站找不到该案例")
     return [dict(row) for row in db.execute("""
         SELECT version,sourceVersion,action,changedAt,role,note FROM knowledge_share_history

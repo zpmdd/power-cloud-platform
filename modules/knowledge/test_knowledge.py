@@ -59,15 +59,124 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(caught.exception.status, status)
         self.assertTrue(str(caught.exception))
 
-    def archive(self, description="虚构样例 · 采集值 100%_A"):
-        with patch.object(defects, "now", return_value="2026-12-01T23:59:30+08:00"):
-            record = self.call(payload=dict(deviceId="S1-D2", categoryId="INV-TEMP",
-                                            description=description, location="演示区域"),
-                               module=defects)
+    def archive(self, description="虚构样例 · 采集值 100%_A", *, discovered=None, recovered=None,
+                reported="2026-12-01T23:59:30+08:00", archived="2026-12-02T00:01:00+08:00"):
+        report = dict(deviceId="S1-D2", categoryId="INV-TEMP", description=description, location="演示区域")
+        submit = dict(action="submit", version=1, note="虚构复测结果")
+        if discovered:
+            report["discoveredAt"] = discovered
+        if recovered:
+            submit["recoveredAt"] = recovered
+        with patch.object(defects, "now", return_value=reported):
+            record = self.call(payload=report, module=defects)
         path = record["id"] + "/actions"
-        self.call(path, dict(action="submit", version=1, note="虚构复测结果"), module=defects)
-        with patch.object(defects, "now", return_value="2026-12-02T00:01:00+08:00"):
+        with patch.object(defects, "now", return_value=archived):
+            self.call(path, submit, module=defects)
             return self.call(path, dict(action="archive", version=2), "reviewer", module=defects)
+
+    def test_discovery_bounds_are_inclusive_and_independent_of_report_and_archive(self):
+        previous = self.archive(discovered="2026-11-30T23:59:59", recovered="2026-12-02T00:00")
+        next_day = self.archive(discovered="2026-12-01T00:00")
+        missing = self.archive(recovered="2026-12-02T00:00")
+        first, second, unknown = [self.call("shares/" + r["id"]) for r in (previous, next_day, missing)]
+        for key in ("discoveredAt", "reportedAt", "archivedAt", "elapsedSeconds"):
+            self.assertEqual(first[key], previous[key])
+        self.assertEqual(first["elapsedSeconds"], 90)
+        self.assertIsNone(unknown["discoveredAt"])
+        self.assertTrue(all(c["discoveredAt"] is None for c in self.call()))
+        self.assertCountEqual(self.call("shares?shared=false&month=2026-12"), [first, second, unknown])
+        self.assertEqual(self.call("shares?discoveredTo=2026-11-30"), [first])
+        self.assertEqual(self.call("shares?discoveredFrom=2026-12-01"), [second])
+        self.assertEqual(self.call("shares?discoveredFrom=2026-12-02"), [])
+        day = "shares?discoveredFrom=2026-11-30&discoveredTo=2026-11-30"
+        self.assertEqual(self.call(day + "&month=2026-11"), [])
+        self.assertEqual(self.call(day + "&month=2026-12&shared=false&location=演示区域"), [first])
+        self.assertEqual(self.call(day + "&shared=true"), [])
+        self.assertEqual(self.call(day + "&keyword=不匹配"), [])
+        self.assertEqual(self.call(day, role="manager", sid="S2"), [])
+        self.reject(403, day, role="reviewer", sid="S2")
+
+        later = self.archive(discovered="2026-10-31T23:00", reported="2026-11-30T23:58:00+08:00",
+                             archived="2026-12-01T00:05:00+08:00")
+        row = self.call("shares/" + later["id"])
+        self.assertEqual(self.call("shares?discoveredTo=2026-10-31&month=2026-11"), [row])
+        self.assertEqual(self.call("shares?discoveredTo=2026-10-31&month=2026-12"), [])
+        self.assertEqual(row["elapsedSeconds"], 420)
+
+    def test_filtered_preview_and_confirmation_reject_hidden_cases_atomically(self):
+        for discovery in ("2026-11-30T10:00", "2026-11-30T11:00", "2026-12-01T00:00", None):
+            self.archive(discovered=discovery)
+        filters = dict(discoveredFrom="2026-11-30", discoveredTo="2026-11-30", month="2026-12",
+                       location="演示区域", deviceType="逆变器", categoryId="INV-TEMP", keyword="复测", shared="false")
+        visible = self.call("shares?discoveredTo=2026-11-30")
+        self.assertEqual(len(visible), 2)
+        initial = self.call("shares?shared=false")
+        payload = dict(versioned(True, *visible), filters=filters)
+        before = self.db.total_changes
+        for path in ("shares/preview", "shares"):
+            for hidden in (r for r in initial if r not in visible):
+                self.reject(409, path, dict(versioned(True, *visible, hidden), filters=filters))
+            for changes in (dict(location=""), dict(keyword="隐藏"), dict(month="2026-11"), dict(shared="true")):
+                self.reject(409, path, dict(payload, filters=dict(filters, **changes)))
+            for role in ("manager", "reviewer"):
+                self.reject(403, path, payload, role)
+        preview = self.call("shares/preview", payload)
+        self.assertEqual(preview["items"], visible)
+        self.assertEqual(self.db.total_changes, before)
+        self.call("shares", payload)
+        self.reject(409, "shares", payload)
+        self.assertCountEqual(self.call("shares?shared=false"), [r for r in initial if r not in visible])
+        for row in visible:
+            self.assertEqual(self.call(row["id"])["discoveredAt"], row["discoveredAt"])
+
+        published = self.call("shares?shared=true&discoveredTo=2026-11-30")
+        self.assertEqual(len(published), 2)
+        sample = self.call("example-S1-D1")
+        cancel = dict(versioned(False, *published), filters=dict(filters, shared="true"))
+        self.assertEqual(self.call("shares/preview", cancel)["items"], published)
+        # 预览后改了日期，旧选择不能在新的筛选条件下确认。
+        self.reject(409, "shares", dict(cancel, filters=dict(discoveredFrom="2026-12-01")))
+        for path in ("shares/preview", "shares"):
+            mixed = dict(versioned(False, *published, sample), filters=cancel["filters"])
+            self.reject(409, path, mixed)
+        self.assertEqual(self.call("shares?shared=true&discoveredTo=2026-11-30"), published)
+        self.call("shares", cancel)
+        self.assertEqual(self.call("shares?shared=true&discoveredTo=2026-11-30"), [])
+        self.assertEqual(self.call(sample["id"]), sample)
+
+    def test_bad_discovery_filters_leave_sharing_unchanged(self):
+        row = self.call()[0]
+        for query in ("discoveredFrom=", "discoveredTo=2026-11-30&discoveredTo=2026-12-01",
+                      "discoveredFrom=2026-02-29", "discoveredTo=20261130", "discoveredTo=2026-11-30T00:00",
+                      "discoveredFrom=2026-12-01&discoveredTo=2026-11-30"):
+            self.reject(400, "shares?" + query)
+        self.reject(400, "?discoveredFrom=2026-11-30")
+        self.reject(400, "shares/" + row["id"] + "?discoveredTo=2026-11-30")
+        for filters in (None, [], dict(stationId="S2"), dict(discoveredTo=False),
+                        dict(discoveredFrom="2026-02-29"), dict(discoveredFrom="2026-12-01", discoveredTo="2026-11-30")):
+            for path in ("shares/preview", "shares"):
+                self.reject(400, path, dict(versioned(False, row), filters=filters))
+        self.assertEqual(self.call(row["id"]), row)
+
+    def test_legacy_database_without_observations_stays_unknown_after_initialization(self):
+        path = "shares/" + self.archive()["id"]
+        case = self.call(path)
+        self.call("shares", change(True, case))
+        published = self.call(path)
+        # 从内存夹具复制旧表及数据，省略尚未引入的事件时刻表。
+        with closing(sqlite3.connect(":memory:")) as old:
+            old.row_factory = sqlite3.Row
+            old.executescript("\n".join(sql for sql in self.db.iterdump() if "defects_event_times" not in sql))
+            old.execute("PRAGMA foreign_keys=ON")
+            self.assertIsNone(published["discoveredAt"])
+            self.assertEqual(request(old, path), published)
+            self.assertEqual(request(old, "shares?discoveredTo=2026-12-31"), [])
+            with old:
+                defects.initialize(old)
+                knowledge.initialize(old)
+            self.assertEqual(request(old, path), published)
+            self.assertEqual(request(old, "shares?discoveredFrom=2026-01-01"), [])
+            self.assertEqual(request(old, path + "/history"), self.call(path + "/history"))
 
     def test_categories_are_current_station_report_choices(self):
         for suffix in ("", "?deviceId=S1-D1", "?deviceType=逆变器&keyword=通信"):

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { Search } from "lucide-react";
 
@@ -34,8 +34,11 @@ type SearchProps = {
 
 export function CaseSearch({ manage, choices, deviceType, categoryId, setCategoryId, resetDevice }: SearchProps) {
   const { station, role, month } = useStation();
+  const dateId = useId();
   const [shared, setShared] = useState("all");
   const [byMonth, setByMonth] = useState(false);
+  const [discoveredFrom, setDiscoveredFrom] = useState("");
+  const [discoveredTo, setDiscoveredTo] = useState("");
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
   const [location, setLocation] = useState<string | null>(null);
@@ -45,19 +48,28 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
   if (byMonth) query.set("month", month);
   if (keyword) query.set("keyword", keyword);
   if (manage && shared !== "all") query.set("shared", shared);
+  if (manage && discoveredFrom) query.set("discoveredFrom", discoveredFrom);
+  if (manage && discoveredTo) query.set("discoveredTo", discoveredTo);
+  const reversed = Boolean(discoveredFrom && discoveredTo && discoveredFrom > discoveredTo);
+  const editing = manage && search.trim() !== keyword;
   const resource = manage ? "knowledge/shares" : "knowledge";
   const path = stationPath(station.id, resource + (query.size ? `?${query}` : ""));
-  const result = useResource<KnowledgeCase[]>(role, path);
+  const result = useResource<KnowledgeCase[]>(role, reversed || editing ? null : path);
+  const legacy = result.data?.some((row) => !Object.hasOwn(row, "discoveredAt"));
   // 在已授权并命中其它条件的结果内切换位置，保留空位置与“全部”的区别。
   const locations = new Set(result.data?.map((row) => row.location || ""));
   if (location !== null) locations.add(location);
   const visible = result.data?.filter((row) => location === null || (row.location || "") === location);
   const filtered = query.size > 0 || location !== null;
+  const filters = Object.fromEntries(query);
+  if (location !== null) filters.location = location;
 
   function reset() {
     resetDevice();
     setShared("all");
     setByMonth(false);
+    setDiscoveredFrom("");
+    setDiscoveredTo("");
     setSearch("");
     setKeyword("");
     setLocation(null);
@@ -144,7 +156,7 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
                 if (!event.target.value) setKeyword("");
               }}
             />
-            <Button type="submit" variant="outline">
+            <Button type="submit" variant="outline" disabled={reversed}>
               <Search />
               查询
             </Button>
@@ -155,10 +167,66 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
             )}
           </form>
         </div>
+        {manage && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <fieldset className="flex min-w-0 flex-wrap items-center gap-2 text-[0.8125rem]">
+              <legend className="sr-only">发现日期区间（东八区）</legend>
+              <label className="flex items-center gap-2" htmlFor={`${dateId}-from`}>
+                发现日期
+                <Input
+                  id={`${dateId}-from`}
+                  type="date"
+                  aria-label="发现开始日期"
+                  aria-describedby={dateId}
+                  className="w-36"
+                  value={discoveredFrom}
+                  max={discoveredTo || "9999-12-31"}
+                  disabled={legacy && !discoveredFrom}
+                  aria-invalid={reversed}
+                  onChange={(event) => setDiscoveredFrom(event.target.value)}
+                />
+              </label>
+              <label className="flex items-center gap-2" htmlFor={`${dateId}-to`}>
+                至
+                <Input
+                  id={`${dateId}-to`}
+                  type="date"
+                  aria-label="发现结束日期"
+                  aria-describedby={dateId}
+                  className="w-36"
+                  min={discoveredFrom}
+                  max="9999-12-31"
+                  value={discoveredTo}
+                  disabled={legacy && !discoveredTo}
+                  aria-invalid={reversed}
+                  onChange={(event) => setDiscoveredTo(event.target.value)}
+                />
+              </label>
+            </fieldset>
+            {reversed ? (
+              <span id={dateId} role="alert" className="text-destructive text-xs">
+                发现开始日期不能晚于结束日期。
+              </span>
+            ) : (
+              <span id={dateId} className="text-muted-foreground text-xs">
+                {legacy
+                  ? "当前服务未提供发现时间，可按报缺月查询。"
+                  : "发现日期按东八区计算，含起止日，可叠加报缺月。筛选日期时排除发现时间未知的案例。"}
+              </span>
+            )}
+          </div>
+        )}
       </div>
-      {!result.data && <Pending {...result} />}
+      {!reversed && editing && <Empty>关键词已更改，请按回车或点击查询。</Empty>}
+      {!reversed && !editing && !result.data && <Pending {...result} />}
       {visible && visible.length > 0 && (
-        <CaseTable key={JSON.stringify([path, location])} rows={visible} manage={manage} refresh={result.reload} />
+        <CaseTable
+          key={JSON.stringify([role, path, location])}
+          rows={visible}
+          manage={manage}
+          filters={manage && filtered && !legacy ? filters : undefined}
+          refresh={result.reload}
+        />
       )}
       {visible?.length === 0 && (
         <Empty>
