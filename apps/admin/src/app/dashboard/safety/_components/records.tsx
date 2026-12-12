@@ -20,12 +20,14 @@ import {
   matchesHazard,
   validDay,
 } from "./hazard-ledger";
+import { InspectionConditions, type InspectionFilters, matchesInspection } from "./inspection-filters";
 import {
   actionsFor,
   canRevise,
   type DialogState,
   type Hazard,
   hazardLabels,
+  type Inspection,
   inspectionLabels,
   isInspection,
   type Kind,
@@ -62,6 +64,16 @@ function actionLabel(role: Role, row: SafetyRecord) {
   return "详情";
 }
 
+function ledgerDay(row: SafetyRecord) {
+  if (!isInspection(row)) return row.foundDate;
+  return row.status === "planned" ? row.plannedDate : row.checkedDate;
+}
+
+function checkedDayLabel(row: Inspection) {
+  if (row.status === "planned") return "尚未执行";
+  return validDay(row.checkedDate) ? row.checkedDate : "未记录检查日";
+}
+
 export function Records({
   kind,
   items,
@@ -83,17 +95,18 @@ export function Records({
   const [limitPeriod, setLimitPeriod] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [filters, setFilters] = useState(emptyHazardFilters);
+  const [inspectionFilters, setInspectionFilters] = useState<InspectionFilters>({});
   const checks = kind === "inspections";
   const labels = checks ? inspectionLabels : hazardLabels;
   const keyword = query.trim().toLowerCase();
   if (
-    !checks &&
-    (items.some((row) => row.stationId !== station.id || !row.id || isInspection(row)) ||
-      new Set(items.map((row) => row.id)).size !== items.length)
+    items.some((row) => row.stationId !== station.id || !row.id || isInspection(row) !== checks) ||
+    new Set(items.map((row) => row.id)).size !== items.length
   ) {
     return (
       <p className="text-destructive p-4 text-sm" role="alert">
-        隐患台账的站点、类型或编号不符，已停止展示和导出。请刷新本站数据。
+        {checks ? "检查台账的站点、类型或编号不符，已停止展示。" : "隐患台账的站点、类型或编号不符，已停止展示和导出。"}
+        请刷新本站数据。
       </p>
     );
   }
@@ -111,7 +124,7 @@ export function Records({
       !validDay(period.endDate) ||
       period.startDate > period.endDate);
   const error = checks ? "" : hazardFilterError(filters, query);
-  const unavailable = !checks && periodMismatch;
+  const unavailable = (!checks || limitPeriod) && periodMismatch;
   const pending = limitPeriod && !period;
   const hasDates = filters.foundFrom || filters.foundTo || filters.closedFrom || filters.closedTo;
   const filtered =
@@ -120,10 +133,11 @@ export function Records({
       : items.filter((item) => {
           if (project && item.project !== project) return false;
           if (limitPeriod) {
-            const date = isInspection(item) ? (item.checkedDate ?? item.plannedDate) : item.foundDate;
-            if (!period || !validDay(date) || date < period.startDate || date > period.endDate) return false;
+            const date = ledgerDay(item);
+            if (!period || !date || !validDay(date) || date < period.startDate || date > period.endDate) return false;
           }
           if (!isInspection(item)) return matchesHazard(item, filters, keyword);
+          if (!matchesInspection(item, inspectionFilters)) return false;
           return (
             !keyword ||
             [item.id, item.project, item.unit, item.inspector, item.content, item.result].some((value) =>
@@ -132,12 +146,20 @@ export function Records({
           );
         });
   const rows = filtered.filter((row) => status === "all" || row.status === status);
-  const hasFilters = Boolean(query || status !== "all" || limitPeriod || extraCount);
+  const hasFilters = Boolean(
+    query ||
+      status !== "all" ||
+      limitPeriod ||
+      extraCount ||
+      inspectionFilters.unit !== undefined ||
+      inspectionFilters.inspector !== undefined,
+  );
   function clear() {
     setQuery("");
     setStatus("all");
     setLimitPeriod(false);
     setFilters(emptyHazardFilters);
+    setInspectionFilters({});
     setExpanded(false);
   }
   return (
@@ -154,6 +176,13 @@ export function Records({
             onChange={(event) => setQuery(event.target.value)}
           />
         </div>
+        {checks && (
+          <InspectionConditions
+            items={items.filter(isInspection)}
+            filters={inspectionFilters}
+            change={setInspectionFilters}
+          />
+        )}
         <Select value={status} onValueChange={setStatus}>
           <SelectTrigger aria-label={checks ? "检查状态" : "隐患状态"}>
             <SelectValue />
@@ -224,7 +253,8 @@ export function Records({
             <thead>
               <tr>
                 <th>{checks ? "检查内容" : "隐患内容 / 位置"}</th>
-                <th className="hidden @2xl:table-cell">{checks ? "检查单位及检查人" : "责任人"} / 项目部</th>
+                <th className="hidden @2xl:table-cell">{checks ? "检查单位" : "责任人"} / 项目部</th>
+                {checks && <th className="hidden @2xl:table-cell">检查人</th>}
                 <th className="hidden @xl:table-cell">{checks ? "计划 / 检查日期" : "发现 / 整改期限"}</th>
                 <th className="hidden @4xl:table-cell">{checks ? "归档时间" : "最近提交 / 复查销号"}</th>
                 <th>状态</th>
@@ -252,19 +282,27 @@ export function Records({
                         #{row.id.slice(0, 8)}
                         {!inspection && ` · ${row.location || "未记录位置"}`}
                       </div>
+                      {inspection && (
+                        <div className="text-muted-foreground mt-1 truncate text-xs @2xl:hidden">
+                          检查单位 {row.unit || "—"} · 检查人 {row.inspector || "—"}
+                        </div>
+                      )}
                     </td>
                     <td className="hidden max-w-48 @2xl:table-cell">
-                      <div className="truncate">
-                        {inspection
-                          ? [row.unit, row.inspector].filter(Boolean).join(" · ")
-                          : row.owner || "未记录责任人"}
+                      <div className="truncate" title={inspection ? row.unit : row.owner}>
+                        {inspection ? row.unit || "—" : row.owner || "未记录责任人"}
                       </div>
                       <div className="text-muted-foreground mt-1 truncate text-xs">{row.project || "未填项目部"}</div>
                     </td>
+                    {inspection && (
+                      <td className="hidden max-w-36 truncate @2xl:table-cell" title={row.inspector || "未填检查人"}>
+                        {row.inspector || "—"}
+                      </td>
+                    )}
                     <td className="hidden @xl:table-cell">
                       {inspection ? row.plannedDate : (validDay(row.foundDate) && row.foundDate) || "—"}
                       <div className="text-muted-foreground mt-1 text-xs">
-                        {inspection ? (row.checkedDate ?? "尚未执行") : row.dueDate}
+                        {inspection ? checkedDayLabel(row) : row.dueDate}
                       </div>
                     </td>
                     <td className="hidden @4xl:table-cell">
@@ -319,7 +357,7 @@ export function Records({
               {hasFilters ? "没有符合筛选条件的记录" : "当前范围暂无记录"}
               {hasFilters && (
                 <Button size="sm" variant="outline" onClick={clear}>
-                  {checks ? "查看全部日期和状态" : "清除台账筛选"}
+                  清除台账筛选
                 </Button>
               )}
             </Empty>
