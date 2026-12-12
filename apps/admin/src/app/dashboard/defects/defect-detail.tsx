@@ -466,11 +466,13 @@ export function DefectDetail({
   currentCategory,
   refresh,
   guard,
+  reviewVersion,
 }: {
   id: string;
   currentCategory?: ManagedCategory;
   refresh: () => void;
   guard: ReturnType<typeof useEditGuard>;
+  reviewVersion?: number;
 }) {
   const { station, role } = useStation();
   const detail = useResource<Detail>(role, detailPath(station.id, id));
@@ -478,6 +480,9 @@ export function DefectDetail({
   if (!item) return <Pending {...detail} />;
   if (item.id !== id || item.stationId !== station.id) {
     return <Pending error="工单与所选电站或编号不符，请重新加载。" reload={refresh} />;
+  }
+  if (reviewVersion !== undefined && (item.version !== reviewVersion || item.status !== "submitted")) {
+    return <Pending error="待审核工单已变更，请重新加载后再核对。" reload={refresh} />;
   }
   return (
     <section className="panel">

@@ -1,0 +1,193 @@
+import { useEffect, useRef, useState } from "react";
+
+import { ChevronLeft, ChevronRight, LocateFixed, X } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { timestamp } from "@/lib/power";
+
+import { type Defect, elapsedText, levels, timeText } from "./defects";
+import { StatusLabel } from "./fields";
+
+const pageSize = 10;
+
+export type ReviewTarget = { id: string };
+
+export function findReview(records: Defect[], stationId: string, id: string) {
+  if (!id) return;
+  return records.find((item) => item.stationId === stationId && item.status === "submitted" && item.id === id);
+}
+
+export function ReviewLocator({
+  target,
+  selected,
+  locate,
+  saving,
+}: {
+  target: ReviewTarget | null;
+  selected?: Defect;
+  locate: (target: ReviewTarget | null) => void;
+  saving: boolean;
+}) {
+  const [input, setInput] = useState(target?.id ?? "");
+  const id = input.trim().replace(/^#/, "");
+  const missing = target !== null && !selected;
+  const edited = target !== null && id !== target.id;
+  return (
+    <form
+      aria-label="待审核单号定位"
+      className="panel flex flex-wrap items-center gap-2 px-4 py-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!saving) locate({ id });
+      }}
+    >
+      <label htmlFor="defect-review-id" className="text-sm font-medium">
+        待审核单号
+      </label>
+      <Input
+        id="defect-review-id"
+        className="min-w-0 flex-[1_1_18rem] @3xl:max-w-sm"
+        placeholder="输入完整缺陷单号"
+        autoComplete="off"
+        spellCheck={false}
+        value={input}
+        aria-describedby="defect-review-match"
+        aria-invalid={missing && !edited}
+        disabled={saving}
+        onChange={(event) => setInput(event.target.value)}
+      />
+      <Button size="sm" type="submit" disabled={saving}>
+        <LocateFixed />
+        定位
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        type="button"
+        disabled={saving || (!target && !input)}
+        onClick={() => {
+          if (target) locate(null);
+          else setInput("");
+        }}
+      >
+        <X />
+        清除定位
+      </Button>
+      <span id="defect-review-match" role="status" className="text-muted-foreground text-xs">
+        {!target && "仅在当前筛选结果中精确定位，统计与导出范围不变。"}
+        {edited && "单号已修改，请重新定位。"}
+        {!edited && target && !target.id && "请输入完整缺陷单号。"}
+        {!edited && target?.id && !selected && "当前筛选结果中没有匹配的待审核工单。"}
+        {!edited && target && selected && <span className="[overflow-wrap:anywhere]">已定位 #{selected.id}</span>}
+      </span>
+    </form>
+  );
+}
+
+export function DefectList({
+  records,
+  stationId,
+  selected,
+  saving,
+  review,
+  target,
+  pick,
+}: {
+  records: Defect[];
+  stationId: string;
+  selected?: Defect;
+  saving: boolean;
+  review: boolean;
+  target: ReviewTarget | null;
+  pick: (id: string) => void;
+}) {
+  const [browsePage, setBrowsePage] = useState(0);
+  const selectedButton = useRef<HTMLButtonElement>(null);
+  const pages = review ? Math.ceil(records.length / pageSize) : 1;
+  const page = selected && review ? Math.floor(records.indexOf(selected) / pageSize) : Math.min(browsePage, pages - 1);
+  const pageRows = review ? records.slice(page * pageSize, (page + 1) * pageSize) : records;
+  function move(next: number) {
+    if (selected) pick(records[next * pageSize].id);
+    else setBrowsePage(next);
+  }
+  useEffect(() => {
+    if (target && selected) selectedButton.current?.scrollIntoView({ block: "nearest" });
+  }, [target, selected]);
+  return (
+    <section className="panel overflow-hidden">
+      <h2 className="panel-title border-b px-4 py-3">
+        缺陷记录{" "}
+        <span className="text-muted-foreground ml-1 text-xs font-normal">
+          站号 {stationId} · {records.length} 条
+        </span>
+      </h2>
+      <div key={page} className="max-h-60 divide-y overflow-y-auto @3xl:max-h-[max(22rem,calc(100dvh-25rem))]">
+        {pageRows.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            aria-pressed={selected?.id === item.id}
+            disabled={saving}
+            ref={selected?.id === item.id ? selectedButton : undefined}
+            onClick={() => pick(item.id)}
+            className="hover:bg-muted/50 block w-full space-y-1.5 px-4 py-3.5 text-left focus-visible:-outline-offset-2 aria-pressed:bg-blue-500/7 aria-pressed:inset-shadow-[3px_0_var(--series-primary)]"
+          >
+            <span className="flex items-center justify-between gap-2 text-sm font-medium">
+              <span className="truncate">
+                {item.deviceName} · {item.categoryName}
+              </span>
+              <StatusLabel status={item.status} />
+            </span>
+            <span className="line-clamp-2 text-[0.8125rem] [overflow-wrap:anywhere] text-(--axis-ink)">
+              {item.description}
+            </span>
+            <span className="text-muted-foreground block text-xs">
+              报缺时{item.shutdown ? "已停机" : "未停机"} ·{" "}
+              {item.status === "submitted" && "recoveredAt" in item
+                ? `本次恢复时刻 ${timeText(item.recoveredAt)}`
+                : `流程耗时 ${elapsedText(item.elapsedSeconds)}`}
+            </span>
+            <span className="text-muted-foreground flex flex-wrap justify-between gap-x-2 gap-y-1 text-xs tabular-nums">
+              <span title={item.id} className="min-w-0 [overflow-wrap:anywhere]">
+                {levels[item.level]} · #{review ? item.id : item.id.slice(0, 8)}
+              </span>
+              <span className="grid gap-1">
+                <span>发现 {timeText(item.discoveredAt).slice(0, 16)}</span>
+                <time dateTime={item.reportedAt}>报缺 {timestamp(item.reportedAt).slice(0, 16)}</time>
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+      {pages > 1 && (
+        <nav
+          aria-label="待审核缺陷分页"
+          className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3"
+        >
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label="上一页"
+            disabled={saving || page === 0}
+            onClick={() => move(page - 1)}
+          >
+            <ChevronLeft />
+          </Button>
+          <span role="status" className="text-muted-foreground text-xs tabular-nums">
+            第 {page + 1} / {pages} 页
+          </span>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label="下一页"
+            disabled={saving || page + 1 === pages}
+            onClick={() => move(page + 1)}
+          >
+            <ChevronRight />
+          </Button>
+        </nav>
+      )}
+    </section>
+  );
+}

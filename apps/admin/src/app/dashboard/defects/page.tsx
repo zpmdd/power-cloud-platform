@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { localIdentity, stationPath } from "@/lib/api";
-import { type Device, type Station, timestamp } from "@/lib/power";
+import type { Device, Station } from "@/lib/power";
 
 import { PageHeading } from "../_components/controls";
 import { ReportStation } from "../_components/report-station";
@@ -18,18 +18,9 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { CategoryDialog } from "./category-dialog";
 import { DefectDetail, DefectSummary, useEditGuard } from "./defect-detail";
-import {
-  categoryLabel,
-  type DrillField,
-  elapsedRanges,
-  elapsedText,
-  levels,
-  queryFor,
-  shutdownStates,
-  statuses,
-  timeText,
-} from "./defects";
-import { Choice, optionsFor, StatusLabel } from "./fields";
+import { DefectList, findReview, ReviewLocator, type ReviewTarget } from "./defect-list";
+import { categoryLabel, type DrillField, elapsedRanges, levels, queryFor, shutdownStates, statuses } from "./defects";
+import { Choice, optionsFor } from "./fields";
 import { DiscoveryDates, type Period, ReportDates, rangeError, StatisticsExport } from "./query-controls";
 import { ReportDialog } from "./report-dialog";
 import { Statistics } from "./statistics";
@@ -147,6 +138,7 @@ function StationDefects({
   const filters = readOnly ? { ...criteria.filters, deviceId: reportDevice } : criteria.filters;
   const [expanded, setExpanded] = useState(readOnly);
   const [selectedId, setSelected] = useSelection(readOnly ? null : station.id);
+  const [target, setTarget] = useState<ReviewTarget | null>(null);
   const [dialog, setDialog] = useState<"report" | "categories">();
   const devices = useResource<(Device & { stationId?: string })[]>(role, stationPath(station.id, "devices"));
   const base = stationPath(station.id, "defects");
@@ -197,19 +189,22 @@ function StationDefects({
   const showResults = !dateError && !resultError && !invalidCategory && devices.data && data;
   const exportPath =
     showResults && data.snapshot ? `${base}/stats/export${query}${query ? "&" : "?"}snapshot=${data.snapshot}` : null;
-  const selected = records?.find((record) => record.id === selectedId) ?? records?.[0];
+  const pendingReview = filters.status === "submitted";
+  const canLocate = pendingReview && !readOnly;
+  const ordinarySelection = records?.find((record) => record.id === selectedId) ?? records?.[0];
+  const selected = canLocate && target ? findReview(records ?? [], station.id, target.id) : ordinarySelection;
   // A pending date range should not remove discovery time from the report form.
   const [supportsRecovery, setSupportsRecovery] = useState(false);
   useEffect(() => {
     if (stats?.stationId === station.id) setSupportsRecovery(Boolean(stats.byRecovery));
   }, [stats, station.id]);
   const hasRecovery = selected ? "recoveredAt" in selected : supportsRecovery;
-  const pendingReview = filters.status === "submitted";
   const emptyText = query ? `没有符合条件的${pendingReview ? "待审核" : ""}缺陷记录。` : "本站暂无缺陷记录。";
   const emptyMessage = byDiscovery ? `${emptyText}已排除未记录发现时间的工单。` : emptyText;
 
   function setFilters(next: typeof defaults, clearSelection = false) {
     request(() => {
+      if (next.status !== "submitted") setTarget(null);
       if (readOnly) setReportDevice(next.deviceId);
       criteria.setFilters(readOnly ? { ...next, deviceId: "" } : next);
       if (clearSelection) setSelected("");
@@ -226,6 +221,7 @@ function StationDefects({
   }
 
   function reset() {
+    setTarget(null);
     setReportDevice("");
     criteria.setFilters(defaults);
     setPeriod({ mode: "all" });
@@ -399,7 +395,20 @@ function StationDefects({
       )}
 
       {!dateError && !resultError && !devices.error && !showResults && <Pending reload={reloadRecords} />}
-      {showResults && records && !selected && (
+      {showResults && canLocate && (
+        <ReviewLocator
+          key={target?.id ?? null}
+          target={target}
+          selected={selected}
+          saving={saving}
+          locate={(next) => {
+            const result = next ? findReview(data.items, station.id, next.id) : ordinarySelection;
+            if (result === selected) setTarget(next);
+            else request(() => setTarget(next));
+          }}
+        />
+      )}
+      {showResults && records && records.length === 0 && (
         <div className="panel">
           <Empty>
             {emptyMessage}
@@ -411,67 +420,42 @@ function StationDefects({
           </Empty>
         </div>
       )}
-      {showResults && records && selected && (
+      {showResults && records && records.length > 0 && (
         <div className="grid items-start gap-4 @3xl:grid-cols-[minmax(17rem,33%)_minmax(0,1fr)]">
-          <section className="panel overflow-hidden">
-            <h2 className="panel-title border-b px-4 py-3">
-              缺陷记录{" "}
-              <span className="text-muted-foreground ml-1 text-xs font-normal">
-                站号 {station.id} · {records.length} 条
-              </span>
-            </h2>
-            <div className="max-h-60 divide-y overflow-y-auto @3xl:max-h-[max(22rem,calc(100dvh-25rem))]">
-              {records.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={selected.id === item.id}
-                  disabled={saving}
-                  onClick={() => {
-                    if (selected.id !== item.id) request(() => setSelected(item.id));
-                  }}
-                  className="hover:bg-muted/50 block w-full space-y-1.5 px-4 py-3.5 text-left focus-visible:-outline-offset-2 aria-pressed:bg-blue-500/7 aria-pressed:inset-shadow-[3px_0_var(--series-primary)]"
-                >
-                  <span className="flex items-center justify-between gap-2 text-sm font-medium">
-                    <span className="truncate">
-                      {item.deviceName} · {item.categoryName}
-                    </span>
-                    <StatusLabel status={item.status} />
-                  </span>
-                  <span className="line-clamp-2 text-[0.8125rem] [overflow-wrap:anywhere] text-(--axis-ink)">
-                    {item.description}
-                  </span>
-                  <span className="text-muted-foreground block text-xs">
-                    报缺时{item.shutdown ? "已停机" : "未停机"} ·{" "}
-                    {item.status === "submitted" && "recoveredAt" in item
-                      ? `本次恢复时刻 ${timeText(item.recoveredAt)}`
-                      : `流程耗时 ${elapsedText(item.elapsedSeconds)}`}
-                  </span>
-                  <span className="text-muted-foreground flex flex-wrap justify-between gap-x-2 gap-y-1 text-xs tabular-nums">
-                    <span>
-                      {levels[item.level]} · #{item.id.slice(0, 8)}
-                    </span>
-                    <span className="grid gap-1">
-                      <span>发现 {timeText(item.discoveredAt).slice(0, 16)}</span>
-                      <time dateTime={item.reportedAt}>报缺 {timestamp(item.reportedAt).slice(0, 16)}</time>
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
-          {workOrders ? (
+          <DefectList
+            records={records}
+            stationId={station.id}
+            selected={selected}
+            saving={saving}
+            review={canLocate}
+            target={target}
+            pick={(id) => {
+              if (selected?.id === id) return;
+              request(() => {
+                setTarget(null);
+                setSelected(id);
+              });
+            }}
+          />
+          {!selected && (
+            <section className="panel">
+              <Empty>未选中工单。请核对完整单号，或从当前列表选择一条记录。</Empty>
+            </section>
+          )}
+          {selected && workOrders && (
             <DefectDetail
               key={selected.id}
               id={selected.id}
               guard={guard}
+              reviewVersion={target ? selected.version : undefined}
               currentCategory={managed?.find((item) => item.id === selected.categoryId)}
               refresh={() => {
-                setSelected(selected.id);
+                if (!target) setSelected(selected.id);
                 report.reload();
               }}
             />
-          ) : (
+          )}
+          {selected && !workOrders && (
             <section className="panel">
               <DefectSummary
                 item={selected}
