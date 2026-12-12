@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Send, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -20,7 +20,19 @@ import { useOperation } from "@/hooks/use-resource";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
-import { type Item, type Plan, savePlan, supportsDescriptions } from "./production";
+import { prepareSubmission, type Submission } from "./new-plan-approval";
+import { approvalHint, NewPlanConfirmation } from "./new-plan-confirmation";
+import type { ApprovalRequest } from "./preapproval";
+import {
+  datesFor,
+  type Item,
+  type Plan,
+  savePlan,
+  scheduleError,
+  supportsDescriptions,
+  validSchedule,
+} from "./production";
+import { ScheduleFields } from "./schedule-fields";
 
 const fields = [
   ["name", "方案名称"],
@@ -157,7 +169,41 @@ function ItemEditor({
   );
 }
 
-type Props = { plan?: Plan; plans: Plan[]; close: () => void; refresh: () => void; saved: (plan: Plan) => void };
+type Approval = { project: string; saved: (request: ApprovalRequest) => void };
+type Props = { plans: Plan[]; close: () => void; refresh: () => void } & (
+  | { plan?: Plan; saved: (plan: Plan) => void; approval?: never }
+  | { plan?: never; saved?: never; approval: Approval }
+);
+
+export function NewPlanApprovalButton({ plans, refresh, ...approval }: Approval & Pick<Props, "plans" | "refresh">) {
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
+  return (
+    <>
+      <Button type="button" variant="outline" onClick={() => setOpen(true)}>
+        <Send />
+        新建方案并送审
+      </Button>
+      {open && (
+        <PlanEditor
+          plans={plans}
+          close={close}
+          refresh={() => {
+            close();
+            refresh();
+          }}
+          approval={{
+            project: approval.project,
+            saved: (request) => {
+              close();
+              approval.saved(request);
+            },
+          }}
+        />
+      )}
+    </>
+  );
+}
 
 export function PlanEditor(props: Props) {
   const { role, station } = useStation();
@@ -166,8 +212,8 @@ export function PlanEditor(props: Props) {
   return <PlanForm key={JSON.stringify([station.id, plan?.id, plan?.version])} {...props} />;
 }
 
-function PlanForm({ plan, plans, close, refresh, saved }: Props) {
-  const { role, station } = useStation();
+function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
+  const { role, station, month } = useStation();
   const { busy, failure, execute } = useOperation();
   const [initial] = useState(() => ({
     values: {
@@ -179,6 +225,7 @@ function PlanForm({ plan, plans, close, refresh, saved }: Props) {
     description: plan?.description ?? "",
     months: plan?.months ?? allMonths,
     rows: plan ? plan.items.map(draft) : [draft({ id: "item1", type: "text", label: "" })],
+    dates: datesFor(month),
   }));
   const [values, setValues] = useState(initial.values);
   const [description, setDescription] = useState(initial.description);
@@ -187,15 +234,25 @@ function PlanForm({ plan, plans, close, refresh, saved }: Props) {
   const [months, setMonths] = useState(initial.months);
   const [rows, setRows] = useState(initial.rows);
   const [reason, setReason] = useState("");
+  const [dates, setDates] = useState(initial.dates);
+  const [note, setNote] = useState("");
+  const [proposal, setProposal] = useState<Submission>();
+  const [rejection, setRejection] = useState("");
   // 比较原始输入，尚未填完的执行项也要保留。撤销回初始值后可直接关闭。
   const dirty =
     reason !== "" ||
+    note !== "" ||
+    dates.startDate !== initial.dates.startDate ||
+    dates.endDate !== initial.dates.endDate ||
     description !== initial.description ||
     fields.some(([key]) => values[key] !== initial.values[key]) ||
     months.length !== initial.months.length ||
     months.some((month) => !initial.months.includes(month)) ||
     JSON.stringify(rows) !== JSON.stringify(initial.rows);
-  const { confirmDiscard, discardDialog } = useDiscardChanges(dirty, "继续操作会丢失尚未保存的生产方案修改。");
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    dirty,
+    approval ? "继续操作会丢失尚未送审的方案和首单计划。" : "继续操作会丢失尚未保存的生产方案修改。",
+  );
   useScopeChangeNotice(busy || dirty ? "请先完成生产方案编辑或放弃修改。" : undefined, {
     month: true,
     navigation: true,
@@ -211,8 +268,25 @@ function PlanForm({ plan, plans, close, refresh, saved }: Props) {
     items.length &&
     items.length === rows.length &&
     fields.every(([key]) => values[key].trim()) &&
+    (!approval || (validSchedule(dates) && !scheduleError(dates, months) && note.trim())) &&
     (!plan || reason.trim());
 
+  if (approval && proposal) {
+    return (
+      <NewPlanConfirmation
+        input={proposal}
+        refresh={refresh}
+        saved={approval.saved}
+        edit={(message) => {
+          setProposal(undefined);
+          setRejection(message ?? "");
+        }}
+      />
+    );
+  }
+
+  const createTitle = approval ? "新建方案并送审" : "新增生产方案";
+  const saveLabel = busy ? "正在保存…" : "保存方案";
   return (
     <Dialog
       open
@@ -222,17 +296,29 @@ function PlanForm({ plan, plans, close, refresh, saved }: Props) {
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
         <DialogHeader>
-          <DialogTitle>{plan ? `编辑生产方案 · V${plan.version}` : "新增生产方案"}</DialogTitle>
-          <DialogDescription>{station.name} · 仅用于后续手动下达，已下达的工单保持原样。</DialogDescription>
+          <DialogTitle>{plan ? `编辑生产方案 · V${plan.version}` : createTitle}</DialogTitle>
+          <DialogDescription className="[overflow-wrap:anywhere]">
+            {station.name} · {approval ? approvalHint : "仅用于后续手动下达，已下达的工单保持原样。"}
+          </DialogDescription>
         </DialogHeader>
+        {rejection && (
+          <p role="alert" className="text-destructive text-sm">
+            未能保存并送审。{rejection}
+          </p>
+        )}
         <form
           id="production-template"
           className="min-w-0 space-y-4"
+          onChange={() => setRejection("")}
           onSubmit={(event) => {
             event.preventDefault();
             if (!valid || role !== "operator") return;
             const changed = descriptions && description.trim() !== (plan?.description ?? "");
             const fields = { ...values, months, items, ...(changed && { description: description.trim() }) };
+            if (approval) {
+              setProposal(prepareSubmission(approval.project, fields, dates, note));
+              return;
+            }
             void execute((signal) => savePlan(signal, role, station.id, fields, plan, reason), saved);
           }}
         >
@@ -334,6 +420,25 @@ function PlanForm({ plan, plans, close, refresh, saved }: Props) {
               添加执行项
             </Button>
           </div>
+          {approval && (
+            <fieldset className="bg-muted/40 min-w-0 space-y-3 rounded-lg p-3">
+              <h3 className="text-sm font-medium [overflow-wrap:anywhere]">
+                首单计划 · {station.id} · {approval.project}
+              </h3>
+              <ScheduleFields value={dates} change={setDates} months={months} disabled={blocked} />
+              <div className="space-y-2">
+                <Label htmlFor="new-plan-note">申请说明（必填）</Label>
+                <Textarea
+                  id="new-plan-note"
+                  required
+                  maxLength={1000}
+                  value={note}
+                  disabled={blocked}
+                  onChange={(event) => setNote(event.target.value)}
+                />
+              </div>
+            </fieldset>
+          )}
           {plan && (
             <div className="space-y-2">
               <Label htmlFor="production-plan-reason">修改原因</Label>
@@ -355,7 +460,7 @@ function PlanForm({ plan, plans, close, refresh, saved }: Props) {
             取消
           </Button>
           <Button type="submit" form="production-template" disabled={!valid}>
-            {busy ? "正在保存…" : "保存方案"}
+            {approval ? "核对送审内容" : saveLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

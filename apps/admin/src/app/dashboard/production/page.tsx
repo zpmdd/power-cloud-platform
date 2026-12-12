@@ -15,6 +15,8 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { CreateByPlanButton } from "./dispatch-dialog";
 import { ImportReceipt } from "./import-receipt";
+import { canCreateAndSubmit, readablePlan } from "./new-plan-approval";
+import { NewPlanApprovalButton } from "./plan-editor";
 import { PlanPanel } from "./plan-panel";
 import { type ApprovalRequest, requestPath } from "./preapproval";
 import {
@@ -39,10 +41,13 @@ const feedback = {
 };
 
 export default function Page() {
-  const { station, role } = useStation();
+  const { station, role, actorId, username } = useStation();
   const resource = useResource<Production>(role, stationPath(station.id, "production"));
   const profile = useResource<{ stationId: string; project?: string }>(role, stationPath(station.id, "sites"));
-  const currentProject = profile.data?.stationId === station.id ? profile.data.project : undefined;
+  const currentProject =
+    profile.data?.stationId === station.id && typeof profile.data.project === "string"
+      ? profile.data.project
+      : undefined;
   const [tab, setTab] = useState("");
   const [locatedId, setLocatedId] = useState("");
   const [record, setRecord] = useState<RecordTarget | undefined>(undefined);
@@ -53,8 +58,15 @@ export default function Page() {
   const overview = resource.data;
   const mismatch =
     (!!overview && overview.stationId !== station.id) || (!!profile.data && profile.data.stationId !== station.id);
+  const malformed =
+    overview !== undefined &&
+    (!overview ||
+      !Array.isArray(overview.plans) ||
+      !overview.plans.every(readablePlan) ||
+      !Array.isArray(overview.tasks) ||
+      !overview.tasks.every(Boolean));
   const data =
-    overview && !mismatch
+    overview && !mismatch && !malformed
       ? {
           ...overview,
           plans: overview.plans.filter((plan) => plan.stationId === station.id),
@@ -65,7 +77,9 @@ export default function Page() {
       : undefined;
   const versioned = data && versionedPlans(data.plans);
   const approvals = useResource<ApprovalRequest[]>(role, versioned ? requestPath(station.id) : null);
-  const requests = approvals.data?.filter((row) => row.stationId === station.id);
+  const requests = Array.isArray(approvals.data)
+    ? approvals.data.filter((row) => row?.stationId === station.id)
+    : undefined;
   const focusStatus = role === "operator" ? "returned" : "pending";
   const requestLabel = { operator: "可修改", reviewer: "可预审", manager: "本站待审" };
   const tasks = data?.tasks ?? [];
@@ -84,17 +98,21 @@ export default function Page() {
     setLocatedId(id);
   }
 
-  function refresh() {
-    if (view === "plans") setTab("plans");
+  function reloadData() {
     resource.reload();
     approvals.reload();
     profile.reload();
   }
 
+  function refresh() {
+    if (view === "plans") setTab("plans");
+    reloadData();
+  }
+
   function requestSaved(request: ApprovalRequest) {
     show("requests", request.id);
     setPlanId(request.planId);
-    refresh();
+    reloadData();
     const message = { pending: "已提请执行前预审", returned: "预审已退回，等待修改", approved: "预审已通过并下达工单" };
     toast.success(message[request.status], {
       description: `申请 #${request.id.slice(-10)}${request.taskId ? ` · 工单 #${request.taskId.slice(-10)}` : ""} · ${request.startDate} 至 ${request.endDate}`,
@@ -133,6 +151,18 @@ export default function Page() {
           </>
         }
       >
+        {!record &&
+          data &&
+          overview &&
+          canCreateAndSubmit(role, station.id, currentProject, overview, approvals.data) && (
+            <NewPlanApprovalButton
+              key={JSON.stringify([station.id, role, actorId, username])}
+              plans={data.plans}
+              project={currentProject}
+              refresh={refresh}
+              saved={requestSaved}
+            />
+          )}
         {data && !record && versioned && role === "operator" && (
           <CreateByPlanButton
             key={station.id}
@@ -166,7 +196,10 @@ export default function Page() {
         </div>
       )}
       {!data && !linkError && (
-        <Pending error={mismatch ? "站点信息不符，请刷新本站数据。" : resource.error} reload={refresh} />
+        <Pending
+          error={mismatch || malformed ? "生产数据缺失或站点信息不符，请刷新本站数据。" : resource.error}
+          reload={refresh}
+        />
       )}
       {data && !linkError && (
         <Tabs value={view} onValueChange={show} className="min-w-0 gap-4">
@@ -240,7 +273,10 @@ export default function Page() {
             ) : (
               <div className="panel space-y-3 p-4">
                 {approvals.error && <p>执行前预审暂不可用。运行员仍可直接下达，审核员可按原流程审核执行结果。</p>}
-                <Pending {...approvals} />
+                <Pending
+                  error={approvals.data !== undefined ? "预审列表格式异常，请刷新重试。" : approvals.error}
+                  reload={approvals.reload}
+                />
               </div>
             )}
           </TabsContent>

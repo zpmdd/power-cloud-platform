@@ -19,8 +19,10 @@ type RecordFields = DispatchItem &
 
 export type ApprovalRequest = RecordFields & {
   id: string;
+  requestId?: string;
   stationId: string;
   history?: (RecordFields & {
+    createdPlan?: boolean;
     action: keyof typeof requestActions;
     role: "operator" | "reviewer";
     at: string;

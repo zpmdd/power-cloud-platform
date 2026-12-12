@@ -44,7 +44,13 @@ export type ProductionTask = Work &
     ))[];
   };
 
-export type Production = { stationId: string; plans: Plan[]; plansSnapshot?: string | null; tasks: ProductionTask[] };
+export type Production = {
+  stationId: string;
+  plans: Plan[];
+  plansSnapshot?: string | null;
+  tasks: ProductionTask[];
+  newPlanApproval?: boolean;
+};
 export const emptyPlanFilters = { query: "", category: "" };
 export type PlanFilters = typeof emptyPlanFilters;
 
@@ -60,7 +66,13 @@ function validDay(day: unknown) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day;
 }
 
-function validSchedule(dates?: Schedule | null) {
+export function validHistoryTime(value: unknown) {
+  return (
+    typeof value === "string" && value.length > 10 && validDay(value.slice(0, 10)) && Number.isFinite(Date.parse(value))
+  );
+}
+
+export function validSchedule(dates?: Schedule | null) {
   return !!dates && validDay(dates.startDate) && validDay(dates.endDate) && dates.startDate <= dates.endDate;
 }
 
@@ -75,13 +87,7 @@ export function hasTaskHistory(task: HistorySource) {
   let state: TaskStatus | undefined;
   let schedule: Schedule | undefined;
   for (const event of history) {
-    if (
-      typeof event?.at !== "string" ||
-      event.at.length <= 10 ||
-      !validDay(event.at.slice(0, 10)) ||
-      !Number.isFinite(Date.parse(event.at))
-    )
-      return false;
+    if (!event || !validHistoryTime(event.at)) return false;
     if (!state) {
       // 预审通过时由审核员下达，直接下达由运行员发起。
       if (event.action !== "assign" || (event.role !== "operator" && event.role !== "reviewer")) return false;
