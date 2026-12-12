@@ -99,14 +99,24 @@ export function Filter({
       onValueChange={(next) => change(next === "all" ? "" : next.slice(1))}
     >
       <SelectTrigger aria-label={label} title={selected} className="max-w-full min-w-0">
-        <SelectValue />
+        <SelectValue>
+          {quoteNames ? (
+            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{selected}</span>
+          ) : undefined}
+        </SelectValue>
       </SelectTrigger>
       <SelectContent position="popper" className="max-w-[min(26rem,90vw)]">
         <SelectItem value="all" title={all}>
           {all}
         </SelectItem>
         {items.map(({ key, name, title }) => (
-          <SelectItem key={key} value={`=${key}`} title={title} textValue={name} className="[overflow-wrap:anywhere]">
+          <SelectItem
+            key={key}
+            value={`=${key}`}
+            title={title}
+            textValue={name}
+            className={quoteNames ? "[overflow-wrap:anywhere] whitespace-pre-wrap" : "[overflow-wrap:anywhere]"}
+          >
             {title}
           </SelectItem>
         ))}
