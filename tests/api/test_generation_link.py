@@ -95,8 +95,8 @@ class GenerationLinkTest(unittest.TestCase):
             self.write("generation/days/2032-02-01", dict(kwh=8, reason="虚构月初"), method="POST")
             feb = summary(40, 8, 2, -32, 20)
             self.check_month("2032-02", feb, 2, [(1, 8, 1), (29, 0, 1)])
-            self.check_year(jan, feb, summary(40, 20, 3))
-            # 原单站年报要求逐月配对，计量和上下网年报的完成率只取可比月。
+            self.check_year(jan, feb, summary(40, 20, 3, rate=20))
+            # 一月缺计划，区间偏差为空。三份年报的完成率都只取二月的 8 / 40。
             for path in ("metering/annual", "reports/grid"):
                 metric = self.read(path + "?year=2032")["total"]["metrics"]["generation"]
                 self.assertEqual(metric, dict(planKwh=40, actualKwh=20, dayCount=3,

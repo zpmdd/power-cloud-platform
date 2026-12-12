@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import domain
 import server
-from modules import reports
+from modules import generation, metering, reports
 
 
 class ReportsTest(unittest.TestCase):
@@ -114,9 +114,60 @@ class ReportsTest(unittest.TestCase):
         self.assertFalse(actual_only["hasPlan"])
         self.assertTrue(actual_only["hasData"])
         self.assertEqual((annual["total"]["planKwh"], annual["total"]["actualKwh"]), (20, 17))
-        for summary in (plan_only, actual_only, annual["total"]):
+        for summary in (plan_only, actual_only):
             self.assertIsNone(summary["deviationKwh"])
             self.assertIsNone(summary["completionRate"])
+        self.assertIsNone(annual["total"]["deviationKwh"])
+        self.assertEqual(annual["total"]["completionRate"], 0)
+        self.assertEqual(no_target["cumulative"]["deviationKwh"], -2)
+        for row in annual["months"]:
+            self.assertEqual(row["cumulative"]["completionRate"], 0)
+
+    def test_no_month_has_both_a_positive_plan_and_a_reading(self):
+        self.db.executemany("INSERT INTO plans VALUES ('S1', ?, ?)",
+                            [("2029-01", 100), ("2029-03", 0)])
+        self.db.executemany("INSERT INTO daily VALUES ('S1', ?, ?, 1)",
+                            [("2029-02-01", 12), ("2029-03-01", 4)])
+        annual = self.request("S1/reports/annual?year=2029")
+        for row in annual["months"]:
+            self.assertIsNone(row["completionRate"])
+            self.assertIsNone(row["cumulative"]["completionRate"])
+        self.assertEqual(annual["total"], dict(
+            planKwh=100, actualKwh=16, dayCount=2, hasPlan=True, hasData=True,
+            deviationKwh=None, completionRate=None))
+
+    def test_generation_rates_use_only_matching_months(self):
+        with self.db:
+            generation.initialize(self.db)
+            metering.initialize(self.db)
+
+        def check_year(plan, actual, days, deviation, rate):
+            annual = self.request("S1/reports/annual?year=2026")
+            self.assertEqual(annual["total"], dict(
+                planKwh=plan, actualKwh=actual, dayCount=days, hasPlan=True, hasData=True,
+                deviationKwh=deviation, completionRate=rate))
+            self.assertEqual(annual["total"], annual["months"][-1]["cumulative"])
+            for source in ("metering/annual", "reports/grid"):
+                for n, row in enumerate(annual["months"], 1):
+                    period = self.request(f"S1/{source}?year=2026&endMonth={n}")
+                    month = period["months"][-1]["metrics"]["generation"]
+                    total = period["total"]["metrics"]["generation"]
+                    self.assertEqual(row["completionRate"], month["completionRate"])
+                    self.assertEqual(row["cumulative"]["completionRate"], total["completionRate"])
+                    self.assertEqual(row["cumulative"]["deviationKwh"], total["deviationKwh"])
+
+        self.request("S1/generation/plans/2026-11", method="PUT",
+                     body=dict(version=1, kwh=0, reason="虚构零计划"))
+        check_year(11606400, 16917168, 92, 5310768, 98.72)
+        self.request("S1/generation/plans/2026-09", method="PUT",
+                     body=dict(version=0, kwh=1000000, reason="虚构新增计划"))
+        check_year(12606400, 16917168, 92, None, 98.72)
+        self.request("S1/generation/days/2026-09-01", method="POST",
+                     body=dict(kwh=0, reason="虚构实报零"))
+        check_year(12606400, 16917168, 93, 4310768, 90.89)
+        self.request("S1/generation/days/2026-08-31", method="POST",
+                     body=dict(kwh=17, reason="虚构无计划补报"))
+        check_year(12606400, 16917185, 94, None, 90.89)
 
     def test_rounding_gap_and_weighted_rate(self):
         self.db.executemany("INSERT INTO plans VALUES ('S1', ?, ?)",

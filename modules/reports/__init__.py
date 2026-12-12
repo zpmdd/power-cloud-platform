@@ -33,15 +33,18 @@ def _summary(rows):
     plan = sum(row["plan"] or 0 for row in rows)
     actual = sum(row["actual"] or 0 for row in rows)
     days = sum(row["days"] for row in rows)
-    # 两边都空的月份不参与汇总。缺任意一边时仍展示各自合计，不跨月错配。
-    comparable = bool(rows) and all(row["plan"] is not None and row["days"] for row in rows)
+    # 偏差要求区间内各月两侧齐全。完成率只使用同月有正计划和实报的值，实报零也计入。
+    paired = bool(rows) and all(row["plan"] is not None and row["days"] for row in rows)
+    comparable = [row for row in rows if row["days"] and (row["plan"] or 0) > 0]
     rate = None
-    if comparable and plan > 0:
-        percent = Decimal(actual) * 100 / plan
+    if comparable:
+        paired_plan = sum(row["plan"] for row in comparable)
+        paired_actual = sum(row["actual"] for row in comparable)
+        percent = Decimal(paired_actual) * 100 / paired_plan
         rate = float(percent.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
     return dict(planKwh=plan, actualKwh=actual, dayCount=days,
                 hasPlan=any(row["plan"] is not None for row in rows),
-                hasData=days > 0, deviationKwh=actual - plan if comparable else None,
+                hasData=days > 0, deviationKwh=actual - plan if paired else None,
                 completionRate=rate)
 
 
