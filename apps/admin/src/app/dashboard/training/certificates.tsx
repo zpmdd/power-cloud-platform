@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TabsContent } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
@@ -15,7 +14,7 @@ import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { CertificateHistory, type HistoryPanel, VoidDialog } from "./certificate-history";
-import { choiceLabel, Editor, type Entry, Field, Heading } from "./shared";
+import { Editor, type Entry, Field, FilterChoice, Heading } from "./shared";
 import { type Drill, exportGroups, type Group, type Holder, Statistics, type Summary } from "./statistics";
 
 const statuses = { valid: "有效", due: "即将到期", expired: "已过期" };
@@ -213,57 +212,6 @@ export function Certificates({ statistics }: { statistics: boolean }) {
         </Editor>
       )}
     </>
-  );
-}
-
-function FilterChoice({
-  label,
-  value,
-  options,
-  userNamed,
-  change,
-}: {
-  label: string;
-  value: string;
-  options: [string, string][];
-  userNamed?: boolean;
-  change: (next: string) => void;
-}) {
-  const all = `全部${label}`;
-  const choices = value && !options.some(([id]) => id === value) ? [[value, value], ...options] : options;
-  const items = choices.map(([id, name]) => ({ id, name, text: userNamed ? choiceLabel(name) : name }));
-  const selected = items.find((item) => item.id === value)?.text ?? all;
-  return (
-    <div className="grid min-w-0 gap-2">
-      <span className="text-sm leading-none font-medium">{label}</span>
-      <Select value={`v${value}`} onValueChange={(next) => change(next.slice(1))}>
-        <SelectTrigger
-          aria-label={label}
-          title={selected}
-          className="w-full min-w-0 *:data-[slot=select-value]:min-w-0"
-        >
-          <SelectValue>
-            <span className="truncate whitespace-pre">{selected}</span>
-          </SelectValue>
-        </SelectTrigger>
-        <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
-          <SelectItem value="v" title={all}>
-            {all}
-          </SelectItem>
-          {items.map(({ id, name, text }) => (
-            <SelectItem
-              key={id}
-              value={`v${id}`}
-              textValue={name}
-              title={text}
-              className="wrap-anywhere whitespace-pre-wrap"
-            >
-              {text}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
   );
 }
 

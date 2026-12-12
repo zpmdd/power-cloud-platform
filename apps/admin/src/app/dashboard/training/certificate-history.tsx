@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
@@ -19,12 +20,13 @@ import { type Role, roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
-import type { Entry } from "./shared";
+import { type Entry, FilterChoice } from "./shared";
 import type { Holder } from "./statistics";
 
 type Fields = Holder & { number: string; reviewDate: string; category: string };
 const actions = { baseline: "原有记录", create: "新增", update: "修改", void: "已作废" };
 type HistoryEvent = {
+  stationId: string;
   certificateId: string;
   version: number;
   at: string;
@@ -36,11 +38,52 @@ type HistoryEvent = {
 type PanelProps = { path: string; close: () => void };
 export type HistoryPanel = { kind: "voided" } | { kind: "history"; id: string };
 
+const emptyFilters = { person: "", category: "", number: "" };
+const historyFields = ["person", "personId", "department", "project", "category", "number", "reviewDate"];
+
+function validHistory(data: unknown, stationId: string, id: string): data is HistoryEvent[] {
+  return (
+    Array.isArray(data) &&
+    data.every(
+      (event) =>
+        event?.stationId === stationId &&
+        typeof event.certificateId === "string" &&
+        event.certificateId.length > 0 &&
+        (id ? event.certificateId === id : event.action === "void") &&
+        Object.hasOwn(actions, event.action) &&
+        (event.role === null || Object.hasOwn(roles, event.role)) &&
+        Number.isInteger(event.version) &&
+        typeof event.at === "string" &&
+        typeof event.reason === "string" &&
+        historyFields.every((field) => typeof event.fields?.[field] === "string"),
+    )
+  );
+}
+
+function filterVoided(events: HistoryEvent[], filters: typeof emptyFilters) {
+  const person = filters.person.trim().toLowerCase();
+  const number = filters.number.trim().toLowerCase();
+  return events.filter(
+    ({ fields }) =>
+      (!person || fields.person.toLowerCase().includes(person) || fields.personId.toLowerCase().includes(person)) &&
+      (!filters.category || filters.category === fields.category) &&
+      (!number || fields.number.toLowerCase().includes(number)),
+  );
+}
+
 export function CertificateHistory({ panel, path, close }: PanelProps & { panel: HistoryPanel }) {
   const { role, station } = useStation();
   const [picked, setPicked] = useState("");
+  const [filters, setFilters] = useState(emptyFilters);
   const id = panel.kind === "history" ? panel.id : picked;
-  const report = useResource<HistoryEvent[]>(role, id ? `${path}/${encodeURIComponent(id)}/history` : `${path}/voided`);
+  const report = useResource<unknown>(role, id ? `${path}/${encodeURIComponent(id)}/history` : `${path}/voided`);
+  const events = validHistory(report.data, station.id, id) ? report.data : undefined;
+  // /voided 返回本站全部作废事件。类别从作废时的字段取值，单证版本历史不套用列表条件。
+  const voided = id ? [] : (events ?? []);
+  const categories = [...new Set(voided.map(({ fields }) => fields.category))].sort((a, b) =>
+    a.localeCompare(b, "zh-CN"),
+  );
+  const rows = id ? (events ?? []) : filterVoided(voided, filters);
   return (
     <Dialog
       open
@@ -48,12 +91,12 @@ export function CertificateHistory({ panel, path, close }: PanelProps & { panel:
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{id ? "证件历史" : "作废记录"}</DialogTitle>
           <DialogDescription>
             {station.name} ·{" "}
-            {id ? "按版本倒序排列，原有记录从首次留存的版本起展示。" : "本站全部作废证件，不受在册筛选条件影响。"}
+            {id ? "按版本倒序排列，原有记录从首次留存的版本起展示。" : "按作废时的证件信息查找，不受在册筛选条件影响。"}
           </DialogDescription>
         </DialogHeader>
         {picked && (
@@ -61,10 +104,64 @@ export function CertificateHistory({ panel, path, close }: PanelProps & { panel:
             返回作废记录
           </Button>
         )}
-        {!report.data && <Pending {...report} />}
-        {report.data?.length === 0 && <Empty>暂无记录</Empty>}
-        <ol className="divide-y text-sm">
-          {report.data?.map(({ fields, at, role: actor, action, version, reason, certificateId }) => (
+        {!events && (
+          <Pending
+            error={report.data !== undefined ? "证件记录不完整或与当前站点、证件不符，请重新读取。" : report.error}
+            reload={report.reload}
+          />
+        )}
+        {voided.length > 0 && (
+          <div className="grid gap-3">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid min-w-0 gap-2">
+                <Label htmlFor="voided-person">人员</Label>
+                <Input
+                  id="voided-person"
+                  type="search"
+                  maxLength={60}
+                  placeholder="姓名或人员编号"
+                  value={filters.person}
+                  onChange={(e) => setFilters({ ...filters, person: e.target.value })}
+                />
+              </div>
+              <FilterChoice
+                label="证件类别"
+                value={filters.category}
+                options={categories.map((name) => [name, name])}
+                userNamed
+                change={(category) => setFilters({ ...filters, category })}
+              />
+              <div className="grid min-w-0 gap-2">
+                <Label htmlFor="voided-number">证件编号</Label>
+                <Input
+                  id="voided-number"
+                  type="search"
+                  maxLength={60}
+                  placeholder="部分或完整证件编号"
+                  value={filters.number}
+                  onChange={(e) => setFilters({ ...filters, number: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span role="status" className="text-muted-foreground text-xs tabular-nums">
+                本站共 {voided.length} 条作废记录，匹配 {rows.length} 条
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!filters.person && !filters.category && !filters.number}
+                onClick={() => setFilters(emptyFilters)}
+              >
+                重置筛选
+              </Button>
+            </div>
+          </div>
+        )}
+        {events?.length === 0 && <Empty>{id ? "暂无证件历史" : "本站暂无作废记录"}</Empty>}
+        {voided.length > 0 && !rows.length && <Empty>未找到符合条件的作废记录</Empty>}
+        <ol className="min-w-0 divide-y text-sm">
+          {rows.map(({ fields, at, role: actor, action, version, reason, certificateId }) => (
             <li key={`${certificateId}/${version}`} className="space-y-2 py-3 wrap-anywhere">
               <div className="flex flex-wrap items-center gap-2">
                 <strong>
@@ -74,7 +171,13 @@ export function CertificateHistory({ panel, path, close }: PanelProps & { panel:
                   {timestamp(at)} {actor && roles[actor].name}
                 </span>
                 {!id && (
-                  <Button variant="outline" size="sm" className="ml-auto" onClick={() => setPicked(certificateId)}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="ml-auto"
+                    aria-label={`查看历史 · ${fields.person}（${fields.personId}） · ${fields.category} · ${fields.number}`}
+                    onClick={() => setPicked(certificateId)}
+                  >
                     查看历史
                   </Button>
                 )}
@@ -82,8 +185,11 @@ export function CertificateHistory({ panel, path, close }: PanelProps & { panel:
               <p>
                 {fields.person}（{fields.personId}） · {fields.department} / {fields.project}
               </p>
-              <p>
-                {fields.category} · {fields.number} · 复审日期 {fields.reviewDate}
+              <p className="whitespace-pre-wrap">
+                <strong>
+                  {fields.category} · {fields.number}
+                </strong>{" "}
+                · 复审日期 {fields.reviewDate}
               </p>
               {reason && <p className="bg-muted rounded-md p-2 whitespace-pre-wrap">作废原因 · {reason}</p>}
             </li>

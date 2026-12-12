@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useOperation } from "@/hooks/use-resource";
 import { jsonRequest, stationPath } from "@/lib/api";
@@ -26,6 +27,57 @@ export type Entry = { id: string; version: number; updatedAt: string };
 // 只在与系统选项或合计并列时标出原名，原名已有引号也保留。查询始终用原值。
 export function choiceLabel(name: string) {
   return `「${name}」`;
+}
+
+export function FilterChoice({
+  label,
+  value,
+  options,
+  userNamed,
+  change,
+}: {
+  label: string;
+  value: string;
+  options: [string, string][];
+  userNamed?: boolean;
+  change: (next: string) => void;
+}) {
+  const all = `全部${label}`;
+  const choices = value && !options.some(([id]) => id === value) ? [[value, value], ...options] : options;
+  const items = choices.map(([id, name]) => ({ id, name, text: userNamed ? choiceLabel(name) : name }));
+  const selected = items.find((item) => item.id === value)?.text ?? all;
+  return (
+    <div className="grid min-w-0 gap-2">
+      <span className="text-sm leading-none font-medium">{label}</span>
+      <Select value={`v${value}`} onValueChange={(next) => change(next.slice(1))}>
+        <SelectTrigger
+          aria-label={label}
+          title={selected}
+          className="w-full min-w-0 *:data-[slot=select-value]:min-w-0"
+        >
+          <SelectValue>
+            <span className="truncate whitespace-pre">{selected}</span>
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
+          <SelectItem value="v" title={all}>
+            {all}
+          </SelectItem>
+          {items.map(({ id, name, text }) => (
+            <SelectItem
+              key={id}
+              value={`v${id}`}
+              textValue={name}
+              title={text}
+              className="wrap-anywhere whitespace-pre-wrap"
+            >
+              {text}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
 }
 
 export function Heading({ children, reload }: { children: ReactNode; reload: () => void }) {
