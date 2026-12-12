@@ -88,6 +88,31 @@ class StationActivityTest(unittest.TestCase):
             self.assertEqual(self.request(log + "?resource=" + event["resource"], reader)["items"], [event])
         self.assertNotIn("虚构", json.dumps(events, ensure_ascii=False))
 
+    def test_correction_has_one_metadata_record_and_preserves_original_actor(self):
+        self.start()
+        first, author = self.account("operator")
+        second, editor = self.account("operator")
+        reader, _ = self.account("manager")
+        events = self.base + "equipment/events"
+        report = dict(type="other", project="示例一部（虚构）", description="虚构标牌说明",
+                      occurredAt="2025-11-30T23:59")
+        original = self.request(events, first, method="POST", body=report)
+        path = events + "/" + original["id"]
+        correction = dict(version=1, reason="核对后补全虚构描述", description="虚构标牌文案",
+                          foundAt="2025-12-01T00:01")
+        self.request(path, reader, method="PUT", body=correction, status=403)
+        updated = self.request(path, second, method="PUT", body=correction)
+        self.assertEqual(updated["version"], 2)
+        self.assertEqual(updated["history"][-1]["before"]["description"], report["description"])
+        self.request(path, first, method="PUT", body=correction, status=409)
+        self.assertEqual(updated["actions"], ["analyze"])
+        self.assertEqual(self.request(path, reader), dict(updated, actions=[]))
+        log = self.request(self.base + "activity?resource=event", reader)["items"]
+        self.assertEqual([(r["action"], r["subjectId"], r["actorId"], r["version"]) for r in log],
+                         [("更正不安全事件", original["id"], editor, 2),
+                          ("登记不安全事件", original["id"], author, 1)])
+        self.assertNotIn("虚构", json.dumps(log, ensure_ascii=False))
+
     def test_created_plan_and_status_changes_are_recorded_once(self):
         self.start()
         writer, operator = self.account("operator")

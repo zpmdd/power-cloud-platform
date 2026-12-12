@@ -13,7 +13,8 @@ _SAFETY = {"plan": "新建安全检查计划", "revise": "修订安全检查计�
            "execute": "执行安全检查", "archive": "安全检查归档"}
 _HAZARD = {"register": "登记隐患", "reassign": "调整整改安排", "submit": "提交整改结果",
            "return": "退回整改结果", "archive": "隐患销号"}
-_EVENT = {"report": "登记不安全事件", "analyze": "分析事件", "investigate": "调查事件",
+_EVENT = {"report": "登记不安全事件", "correct": "更正不安全事件",
+          "analyze": "分析事件", "investigate": "调查事件",
           "plan": "制定事件处理计划", "submit": "提交事件处理结果", "evaluate": "评价事件处理结果",
           "return": "退回事件处理结果", "close": "关闭事件"}
 
