@@ -10,6 +10,9 @@ import { Empty, Pending } from "../_components/state";
 import { DepartmentEditor } from "./department-editor";
 import { canEditDepartments, departmentMembers, namedId } from "./department-model";
 import { Branch, Filter, SearchBox, State } from "./filters";
+import { menuCatalog } from "./menu-layout";
+import type { LayoutNode } from "./menu-navigation";
+import { MenuPosition } from "./menu-position";
 import {
   actionNames,
   ancestry,
@@ -371,15 +374,32 @@ export function Roles({ data, inspect, save, refresh, readOnly }: ListProps & Ed
   );
 }
 
-export function Menus({ data, selected, select }: { data: Directory; selected: string; select: (id: string) => void }) {
+export type MenuProps = { data: Directory; selected: string; select: (id: string) => void };
+
+export function Menus({
+  data,
+  selected,
+  select,
+  nodes,
+  change,
+}: MenuProps & {
+  nodes?: LayoutNode[];
+  change?: (next: LayoutNode[]) => void;
+}) {
   const { role, station } = useStation();
   const [keyword, setKeyword] = useState("");
   const [collapsed, setCollapsed] = useState<string[]>([]);
+  const [moving, setMoving] = useState<LayoutNode>();
   const query =
-    selected === "all" ? null : stationPath(station.id, `organization/menus?roleId=${encodeURIComponent(selected)}`);
+    nodes || selected === "all"
+      ? null
+      : stationPath(station.id, `organization/menus?roleId=${encodeURIComponent(selected)}`);
   const [descending, setDescending] = useState(false);
   const filtered = useResource<Menu[]>(role, query);
-  const menus = selected === "all" ? data.menus : filtered.data;
+  const profile = data.roles.find((r) => r.id === selected);
+  const legacy = selected === "all" ? data.menus : filtered.data;
+  const menus = nodes ? menuCatalog(nodes, profile) : legacy;
+  const byId = new Map(nodes?.map((node) => [node.id, node]));
   const q = keyword.trim().toLowerCase();
   const groups = menus?.filter((m) => !m.parentId).map((m) => m.id) ?? [];
   const bySort = (a: Menu, b: Menu) => (descending ? b.sort - a.sort : a.sort - b.sort);
@@ -395,6 +415,9 @@ export function Menus({ data, selected, select }: { data: Directory; selected: s
       if (!children.length && !matches(group)) return [];
       return !q && collapsed.includes(group.id) ? [group] : [group, ...children];
     });
+  if (selected !== "all" && !profile) {
+    return <Pending error="岗位已不在本站目录中，请重新选择。" reload={() => select("all")} />;
+  }
   return (
     <section className="panel overflow-hidden">
       <div className="flex flex-wrap items-center gap-3 p-4">
@@ -415,6 +438,13 @@ export function Menus({ data, selected, select }: { data: Directory; selected: s
           </Button>
         )}
       </div>
+      {nodes && (
+        <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
+          目录保留{profile ? "所选岗位的" : "全部"}动作，含已停用入口。点击排序只改变列表显示。
+          {change && "启停和位置调整作用于本站完整方案，预览确认后才保存。"}
+          {profile && !profile.assignable && "该岗位已停止新分配。"}
+        </p>
+      )}
       {!rows && <Pending {...filtered} />}
       {rows && !rows.length && <Empty>没有匹配的菜单或动作</Empty>}
       {rows && rows.length > 0 && (
@@ -430,40 +460,75 @@ export function Menus({ data, selected, select }: { data: Directory; selected: s
                 </th>
                 <th>节点标识</th>
                 <th>组件标识</th>
+                {nodes && <th>状态</th>}
                 <th>虚构岗位动作与权限标识</th>
+                {change && <th className="text-right">操作</th>}
               </tr>
             </thead>
             <tbody>
-              {rows.map((item) => (
-                <tr key={item.id}>
-                  <td>
-                    {!item.parentId && !q ? (
-                      <div className="flex items-center gap-1 font-medium">
-                        <Branch
-                          name={item.name}
-                          open={!collapsed.includes(item.id)}
-                          toggle={() => setCollapsed(toggle(collapsed, item.id))}
-                        />
-                        {item.name}
-                      </div>
-                    ) : (
-                      <span className={item.parentId ? "pl-8" : "font-medium"}>{item.name}</span>
+              {rows.map((item) => {
+                const node = byId.get(item.id);
+                return (
+                  <tr key={item.id}>
+                    <td>
+                      {!item.parentId && !q ? (
+                        <div className="flex items-center gap-1 font-medium">
+                          <Branch
+                            name={item.name}
+                            open={!collapsed.includes(item.id)}
+                            toggle={() => setCollapsed(toggle(collapsed, item.id))}
+                          />
+                          {item.name}
+                        </div>
+                      ) : (
+                        <span className={item.parentId ? "pl-8" : "font-medium"}>{item.name}</span>
+                      )}
+                    </td>
+                    <td>{item.sort}</td>
+                    <td className="font-mono text-xs">{item.id}</td>
+                    <td className="text-muted-foreground font-mono text-xs">{item.component ?? "—"}</td>
+                    {node && (
+                      <td>
+                        <State enabled={node.enabled} />
+                        {node.parentId && byId.get(node.parentId)?.enabled === false && (
+                          <p className="text-muted-foreground text-xs">上级停用，预览隐藏</p>
+                        )}
+                      </td>
                     )}
-                  </td>
-                  <td>{item.sort}</td>
-                  <td className="font-mono text-xs">{item.id}</td>
-                  <td className="text-muted-foreground font-mono text-xs">{item.component ?? "—"}</td>
-                  <td>
-                    <div className="flex min-w-60 flex-wrap gap-x-5 gap-y-1">
-                      {Object.entries(item.actions).map(([code, label]) => (
-                        <span key={code}>
-                          {label} <code className="text-muted-foreground text-xs">{code}</code>
-                        </span>
-                      ))}
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                    <td>
+                      <div className="flex min-w-60 flex-wrap gap-x-5 gap-y-1">
+                        {Object.entries(item.actions).map(([code, label]) => (
+                          <span key={code}>
+                            {label} <code className="text-muted-foreground text-xs">{code}</code>
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    {change && nodes && node && (
+                      <td className="text-right">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`调整${node.name}位置`}
+                          onClick={() => setMoving(node)}
+                        >
+                          调整位置
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`${node.enabled ? "停用" : "启用"}${node.name}`}
+                          onClick={() =>
+                            change(nodes.map((row) => (row.id === node.id ? { ...row, enabled: !row.enabled } : row)))
+                          }
+                        >
+                          {node.enabled ? "停用" : "启用"}
+                        </Button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -471,6 +536,9 @@ export function Menus({ data, selected, select }: { data: Directory; selected: s
       <p className="text-muted-foreground border-t px-4 py-3 text-xs">
         组件标识和动作来自虚构目录。菜单可见性与站点数据范围分别核算。
       </p>
+      {moving && change && nodes && (
+        <MenuPosition item={moving} nodes={nodes} change={change} close={() => setMoving(undefined)} />
+      )}
     </section>
   );
 }

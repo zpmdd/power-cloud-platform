@@ -51,6 +51,7 @@ export type Directory = {
   version: number;
   stationId: string;
   departmentEditing?: boolean;
+  menuLayoutEditing?: boolean;
   ownerDepartmentId: string;
   departments: Department[];
   users: Profile[];

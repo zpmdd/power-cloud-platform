@@ -11,10 +11,12 @@ import { PageHeading } from "../_components/controls";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
-import { Departments, Menus, Roles } from "./catalog";
+import { Departments, Roles } from "./catalog";
 import { validTree } from "./department-model";
 import { type DraftState, Grants } from "./grants";
 import { History } from "./history";
+import { MenuPanel } from "./menu-panel";
+import type { MenuState } from "./menu-save";
 import { actionNames, type Department, type Directory } from "./organization";
 import { StationTrial } from "./station-trial";
 import { Users } from "./users";
@@ -73,26 +75,39 @@ export default function Page() {
   const [department, setDepartment] = useState("");
   const [departmentEditor, setDepartmentEditor] = useState<Department | "new">();
   const [menuRole, setMenuRole] = useState("all");
+  const [menuState, setMenuState] = useState<MenuState>("clean");
   const { data, reload, replace } = resource;
   const [draftState, setDraftState] = useState<DraftState>("clean");
   const drafting = draftState !== "clean";
+  const menuDirty = menuState !== "clean";
+  const menuBusy = menuState === "saving";
   const saving = draftState === "saving";
   const readOnly = saving || draftState === "unverified";
   let notice = "请回到电站授权，保存或撤销本站草案后再离开。";
   if (saving) notice = "正在保存本站草案，部门、角色和人员档案暂时只读。";
   if (draftState === "unverified")
     notice = "草案保存结果未确认，部门、角色和人员档案暂时只读。请刷新数据，按操作类型和草案内容核对调整历史。";
-  useScopeChangeNotice(drafting ? notice : undefined, { navigation: true });
-  const { confirmDiscard, discardDialog } = useDiscardChanges(
-    drafting,
+  let menuNotice = "请回到菜单管理，保存或放弃菜单修改后再离开。";
+  if (menuBusy) menuNotice = "正在保存或核对菜单方案，请稍候。";
+  if (menuState === "unverified") menuNotice = "菜单保存结果未确认，请先在菜单管理中重读核对。";
+  const grantWarning =
     draftState === "unverified"
       ? "草案保存结果未确认。继续将清除输入并重读本站目录，请核对调整历史中的草案版本与内容，勿重复提交。"
-      : "重新加载将放弃本站授权草案未保存的修改，包括个人提议。",
+      : "重新加载将放弃本站授权草案未保存的修改，包括个人提议。";
+  const menuWarning =
+    menuState === "unverified"
+      ? "菜单保存结果未确认。继续将清除菜单输入，请核对方案历史，勿重复提交。"
+      : "重新加载将放弃未保存的菜单修改。";
+  useScopeChangeNotice([drafting && notice, menuDirty && menuNotice].filter(Boolean).join(""), { navigation: true });
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    drafting || menuDirty,
+    [drafting && grantWarning, menuDirty && menuWarning].filter(Boolean).join(""),
   );
   function refresh() {
-    if (saving) return;
+    if (saving || menuBusy) return;
     confirmDiscard(() => {
       setDraftState("clean");
+      setMenuState("clean");
       setDepartmentEditor(undefined);
       reload();
     });
@@ -115,7 +130,7 @@ export default function Page() {
     <div className="space-y-5">
       <PageHeading
         title="组织与授权"
-        reload={saving || departmentEditor ? undefined : refresh}
+        reload={saving || departmentEditor || menuBusy ? undefined : refresh}
         detail={
           <>
             {station.name} · 当前角色为{roles[role].name}
@@ -123,7 +138,11 @@ export default function Page() {
           </>
         }
       >
-        {data && <span className="text-muted-foreground text-xs tabular-nums">本站版本 V{data.version}</span>}
+        {data && (
+          <span className="text-muted-foreground text-xs tabular-nums">
+            {tab === "menus" ? "组织版本" : "本站版本"} V{data.version}
+          </span>
+        )}
       </PageHeading>
       {readOnly && (
         <p role="status" className="bg-muted rounded-lg p-3 text-sm">
@@ -134,12 +153,23 @@ export default function Page() {
       {!data && <Pending {...resource} />}
       {data && !data.departments.length && <Empty>本站暂无组织档案</Empty>}
       {data && data.departments.length > 0 && (
-        <Tabs value={tab} onValueChange={(value) => !departmentEditor && setTab(value)} className="min-w-0 gap-4">
+        <Tabs
+          value={tab}
+          onValueChange={(value) => !departmentEditor && !menuBusy && setTab(value)}
+          className="min-w-0 gap-4"
+        >
           <div className="overflow-x-auto border-b">
             <TabsList variant="line" aria-label="组织与授权" className="mb-0.5 gap-3">
               <TabsTrigger value="users">用户管理</TabsTrigger>
               <TabsTrigger value="roles">角色管理</TabsTrigger>
-              <TabsTrigger value="menus">菜单管理</TabsTrigger>
+              <TabsTrigger value="menus">
+                菜单管理
+                {menuDirty && (
+                  <span className="text-xs text-(--series-primary)">
+                    {menuState === "unverified" ? "待核对" : "未保存"}
+                  </span>
+                )}
+              </TabsTrigger>
               <TabsTrigger value="departments">部门管理</TabsTrigger>
               <TabsTrigger value="grants">
                 电站授权{drafting && <span className="text-xs text-(--series-primary)">未保存</span>}
@@ -170,8 +200,12 @@ export default function Page() {
               }}
             />
           </TabsContent>
-          <TabsContent value="menus" className="min-w-0">
-            <Menus data={data} selected={menuRole} select={setMenuRole} />
+          <TabsContent
+            value="menus"
+            forceMount={menuDirty || undefined}
+            className="min-w-0 data-[state=inactive]:hidden"
+          >
+            <MenuPanel data={data} selected={menuRole} select={setMenuRole} report={setMenuState} />
           </TabsContent>
           <TabsContent value="departments" className="min-w-0">
             <Departments
