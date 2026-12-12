@@ -131,13 +131,19 @@ def _sum(values):
     return sum(present) if present else None
 
 
-def _metric(plan, actual, days, comparable=True):
-    comparable = comparable and plan is not None and actual is not None
+def _metric(months, days):
+    """按同一口径的逐月 (计划, 实绩) 汇总，单月沿用相同规则。"""
+    plan = _sum(p for p, _ in months)
+    actual = _sum(a for _, a in months)
+    # 偏差要求全区间逐月配对，完成率只取有正计划且已报的月份。
+    paired = all((p is None) == (a is None) for p, a in months)
+    comparable = [(p, a) for p, a in months if p is not None and p > 0 and a is not None]
     rate = None
-    if comparable and plan > 0:
-        rate = float((Decimal(actual) * 100 / plan).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    if comparable:
+        percent = Decimal(sum(a for _, a in comparable)) * 100 / sum(p for p, _ in comparable)
+        rate = float(percent.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
     return dict(planKwh=plan, actualKwh=actual, dayCount=days,
-                deviationKwh=actual - plan if comparable else None, completionRate=rate)
+                deviationKwh=actual - plan if paired and plan is not None else None, completionRate=rate)
 
 
 def _daily_rows(db, sid, start, end):
@@ -208,7 +214,7 @@ def _month_data(db, sid, months):
         metrics = {}
         for kind in TYPES:
             values = [day[kind + "Kwh"] for day in days if day[kind + "Kwh"] is not None]
-            metrics[kind] = _metric(plan.get(kind), _sum(values), len(values))
+            metrics[kind] = _metric([(plan.get(kind), _sum(values))], len(values))
         flags = [day["limited"] for day in days if day["limited"] is not None]
         analysis = dict(limitedDays=_sum(flags), flagDays=len(flags),
                         curtailedKwh=_sum(day["curtailedKwh"] for day in days),
@@ -225,11 +231,8 @@ def _total(rows):
     metrics = {}
     for kind in TYPES:
         parts = [row["metrics"][kind] for row in rows]
-        # 参考单口径月报规则，跨月不将只有计划与只有实绩的月份凑成一对。
-        comparable = all((p["planKwh"] is None) == (p["actualKwh"] is None) for p in parts)
-        metrics[kind] = _metric(_sum(p["planKwh"] for p in parts),
-                                _sum(p["actualKwh"] for p in parts),
-                                sum(p["dayCount"] for p in parts), comparable)
+        metrics[kind] = _metric([(p["planKwh"], p["actualKwh"]) for p in parts],
+                                sum(p["dayCount"] for p in parts))
     return dict(metrics=metrics, calendarDays=sum(row["calendarDays"] for row in rows),
                 analysis={k: _sum(row["analysis"][k] for row in rows) for k in rows[0]["analysis"]})
 

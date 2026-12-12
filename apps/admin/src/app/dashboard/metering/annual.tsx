@@ -33,6 +33,7 @@ export function YearReport({
   const last = data.months[data.months.length - 1].month;
   const selected = data.total.metrics[kind];
   const hasData = selected.dayCount > 0 || selected.planKwh !== null;
+  const comparable = data.months.filter((row) => row.metrics[kind].completionRate !== null).length;
   const peak = Math.max(
     1,
     ...data.months.flatMap((row) => {
@@ -101,6 +102,15 @@ export function YearReport({
           ])}
         />
       </div>
+      {hasPlan && (
+        <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed @xl:px-5">
+          <span className="text-foreground font-medium">
+            可比 {comparable} / {data.months.length} 个月。
+          </span>
+          同月计划大于 0 且有实报才可比，实报 0
+          也计入。区间完成率按可比月实绩合计除以对应计划合计计算，无可比月显示“—”。
+        </p>
+      )}
       {!hasData && <Empty>该区间暂无{title}数据，可按月查看明细。</Empty>}
       <div className="overflow-x-auto">
         <table className="data-table" aria-label={`${data.year} 年${title}逐月对比`}>
@@ -189,7 +199,7 @@ export function YearReport({
         </table>
       </div>
       <p className="text-muted-foreground px-4 py-3 text-xs @xl:px-5">
-        点击月份查看月报。{hasPlan && "完成率按合计实绩与计划计算。任一月份仅有一侧数据时，区间偏差和完成率留空。"}
+        点击月份查看月报。{hasPlan && "计划和实绩分别合计。任一月只有计划或只有实绩时，区间偏差显示“—”。"}
       </p>
     </section>
   );

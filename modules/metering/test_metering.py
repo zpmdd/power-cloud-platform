@@ -164,6 +164,44 @@ class MeteringTest(unittest.TestCase):
             self.assertEqual(before["metrics"][kind], after["metrics"][kind])
         self.assertEqual(before["analysis"], after["analysis"])
 
+    def test_zero_plan_excludes_only_that_month_from_annual_rate(self):
+        before = self.request("metering/annual")
+        self.request("metering/plans/2026-11", "PUT",
+                     dict(version=1, kwh=0, reason="虚构零计划复核"))
+        annual = self.request("metering/annual")
+        self.assertIsNone(annual["months"][10]["metrics"]["export"]["completionRate"])
+        # 仅十月、十二月的 10107954 kWh 参与比率，十一月的实绩仍计入全年电量。
+        self.assertEqual(annual["total"]["metrics"]["export"], dict(
+            planKwh=10810451, actualKwh=14705179, dayCount=92,
+            deviationKwh=3894728, completionRate=93.50))
+        for kind in ("generation", "import", "auxiliary"):
+            self.assertEqual(annual["total"]["metrics"][kind], before["total"]["metrics"][kind])
+        self.assertEqual(annual, self.request("reports/grid"))
+
+    def test_annual_rates_pair_months_by_metric_and_keep_reported_zero(self):
+        self.db.executemany("INSERT INTO plans VALUES ('S1', ?, ?)",
+                            [("2028-01", 24), ("2028-02", 8), ("2028-03", 0), ("2028-04", 10)])
+        self.db.executemany("INSERT INTO daily VALUES ('S1', ?, ?, 1)",
+                            [("2028-01-01", 1), ("2028-02-29", 0), ("2028-03-01", 9), ("2028-05-01", 4)])
+        self.request("metering/plans/2028-03", "POST", dict(version=0, kwh=5, reason="虚构上网计划"))
+        self.request("metering/daily/2028-03-01", "POST", dict(version=0, exportKwh=6, reason="虚构实报"))
+        self.request("metering/daily/2028-05-01", "POST", dict(version=0, exportKwh=2, reason="虚构实报"))
+
+        path = "metering/annual?year=2028"
+        annual = self.request(path)
+        totals = annual["total"]["metrics"]
+        # 发电只有一、二月可比，按 1 / (24 + 8) 计算并在最后一步四舍五入。上网只有三月可比。
+        self.assertEqual(totals["generation"], dict(
+            planKwh=42, actualKwh=14, dayCount=4, deviationKwh=None, completionRate=3.13))
+        self.assertEqual(totals["export"], dict(
+            planKwh=5, actualKwh=8, dayCount=2, deviationKwh=None, completionRate=120))
+        self.assertEqual(annual, self.request("reports/grid?year=2028"))
+        zero = self.request(path + "&startMonth=2&endMonth=2")
+        self.assertEqual(zero["total"]["metrics"]["generation"]["completionRate"], 0)
+        missing = self.request(path + "&startMonth=3&endMonth=5")
+        self.assertEqual(missing["total"]["metrics"]["generation"], dict(
+            planKwh=10, actualKwh=13, dayCount=2, deviationKwh=None, completionRate=None))
+
     def test_annual_sums_and_distinct_missing_zero_readings(self):
         result = self.request()
         self.assertEqual(len({day["date"] for day in result["days"]}), 30)

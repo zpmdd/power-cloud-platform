@@ -35,10 +35,10 @@ export function MonthReport({
 }) {
   const [progress, setProgress] = useState("all");
   const rows = kinds.filter((key) => {
-    const delta = data.metrics[key].deviationKwh;
+    const { deviationKwh, completionRate } = data.metrics[key];
     if (progress === "all") return true;
-    if (delta === null) return progress === "unknown";
-    return progress === (delta < 0 ? "below" : "met");
+    if (completionRate === null || deviationKwh === null) return progress === "unknown";
+    return progress === (deviationKwh < 0 ? "below" : "met");
   });
   const analysis = data.analysis;
   const breakdown = [

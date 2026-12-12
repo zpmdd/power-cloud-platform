@@ -23,7 +23,11 @@
 | `POST /daily/2027-01-01`、`PUT /daily/2026-11-01` | 新增、修订独立日报，提交 `version, reason` 和至少一个可写字段。 |
 | `GET /plans/2026-11/history`、`GET /daily/2026-11-01/history` | 按版本升序返回 `[{before,after,version,reason,role,at}]`。前后值为完整可写字段对象，新增时 `before` 为 null。虚构种子不计入操作历史。 |
 
-月指标含 `month, calendarDays, exportPlanVersion, metrics, analysis`。区间合计含 `calendarDays, metrics, analysis`。月报一次返回四种口径，切换时可使用同一份数据。每项的 `actualKwh`、`dayCount` 分别是已报合计和有值天数。计划或实绩全缺返回 null，已报零保留 0。偏差为实绩减计划，完成率为合计实绩除以合计计划的百分数，四舍五入到两位。零计划无完成率。合计跳过两边都空的月份，任一月仅有一边时，合计偏差、完成率均为 null。
+月指标含 `month, calendarDays, exportPlanVersion, metrics, analysis`。区间合计含 `calendarDays, metrics, analysis`。月报一次返回四种口径，切换时可使用同一份数据。每项的 `actualKwh`、`dayCount` 分别是已报合计和有值天数。
+
+- 每种电量的计划和实绩在查询区间内分别合计。某一项全缺时该项为 null，已报零保留 0。
+- `deviationKwh` 为实绩减计划。任一月份仅有计划或仅有实绩时，区间偏差为 null。两边都空的月份跳过。
+- `completionRate` 与 `reports/grid` 的可比月口径一致。对每种电量，只取同月计划大于 0 且实绩已报的月份，实报 0 计入。将这些月的实绩合计除以对应计划合计，转为百分数后四舍五入到两位。没有可比月时返回 null。
 
 S1 初始月报节选，`days` 仅展示首日，完整结果为 30 日。
 
