@@ -124,7 +124,7 @@ export function CreateDialog({ kind, inspections, inspectionId, project, close, 
                 name="project"
                 maxLength={1000}
                 readOnly={Boolean(linked)}
-                value={linked ? linked.project || "未指定项目部" : projectName}
+                value={linked ? linked.project || "未填项目部" : projectName}
                 onChange={(event) => setProjectName(event.target.value)}
               />
             </div>

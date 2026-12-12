@@ -51,7 +51,8 @@ export default function SafetyPage() {
     ).value;
   const inspections = useResource<Inspection[]>(role, safetyPath(station.id, "inspections"));
   const hazards = useResource<Hazard[]>(role, safetyPath(station.id, "hazards"));
-  const report = useResource<Report>(role, safetyPath(station.id, `stats?${reportQuery(month, week, project)}`));
+  const query = reportQuery(month, week, project);
+  const report = useResource<Report>(role, safetyPath(station.id, `stats?${query}`));
   const projects = [
     ...new Set(
       [
@@ -119,7 +120,15 @@ export default function SafetyPage() {
         )}
       </PageHeading>
 
-      <SafetyReport report={report} week={week} changeWeek={setSelectedWeek} />
+      <SafetyReport
+        report={report}
+        week={week}
+        changeWeek={setSelectedWeek}
+        query={query}
+        project={project}
+        showStation={() => setProject("")}
+        openRecord={(kind, id) => setDialog({ type: "detail", kind, id })}
+      />
       <Tabs value={tab} onValueChange={setTab} className="panel gap-0 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1 @xl:px-4">
           <TabsList variant="line" aria-label="安全管理台账">

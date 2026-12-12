@@ -133,7 +133,7 @@ function Summary({ row }: { row: SafetyRecord }) {
     <div className="min-w-0 space-y-3 text-[0.8125rem] [overflow-wrap:anywhere]">
       <p className="text-sm font-medium whitespace-pre-wrap">{check ? row.content : row.description}</p>
       <dl className="bg-muted/50 grid gap-2 rounded-lg p-3 sm:grid-cols-2">
-        {[["项目部", row.project || "未指定"], ...facts].map(([label, value]) => (
+        {[["项目部", row.project || "未填项目部"], ...facts].map(([label, value]) => (
           <div key={label} className="flex gap-2">
             <dt className="text-muted-foreground shrink-0">{label}</dt>
             <dd className="tabular-nums">{value}</dd>

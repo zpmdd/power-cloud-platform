@@ -1,0 +1,83 @@
+import { useResource } from "@/hooks/use-resource";
+import { stationPath } from "@/lib/api";
+import { roles, statusNames, type Task, timestamp } from "@/lib/power";
+
+import { useStation } from "../../_components/scope";
+import { Pending } from "../../_components/state";
+import { actionLabels, eventStatuses, eventTypes, type IncidentDetail } from "../../equipment/records";
+import { AttachmentPreview, type TicketAttachment } from "../../tickets/attachment-preview";
+import type { StationItem } from "./report-metrics";
+
+type Archive = {
+  id: string;
+  stationId: string;
+  status?: "archived" | "voided";
+  archivedOn: string;
+  attachment: TicketAttachment;
+};
+
+const taskActions = { assign: "派发", submit: "提交", return: "退回", archive: "归档" };
+
+export function SourceRecord({ row }: { row: StationItem }) {
+  const { role, station } = useStation();
+  const id = encodeURIComponent(row.id);
+  const paths = {
+    events: `equipment/events/${id}`,
+    tickets: `tickets/${id}`,
+    patrols: `inspections/${id}/history`,
+  };
+  const path = stationPath(station.id, paths[row.kind]);
+  const resource = useResource<Archive | IncidentDetail | Task>(role, path);
+  const item = resource.data;
+  if (!item) return <Pending {...resource} />;
+  if (item.stationId !== station.id || item.id !== row.id) {
+    return <Pending error="来源记录与当前站点或编号不符，请重试。" reload={resource.reload} />;
+  }
+  return (
+    <section className="min-w-0 space-y-3 text-sm [overflow-wrap:anywhere]">
+      <div className="space-y-1">
+        <h3 className="font-medium">{row.title}</h3>
+        <p className="text-muted-foreground text-xs">#{row.id} · 来源记录只读</p>
+      </div>
+      {"attachment" in item ? (
+        <>
+          <p>
+            {row.label} · {item.archivedOn} 归档{item.status === "voided" && " · 已作废留档"}
+          </p>
+          <AttachmentPreview ticketPath={path} attachment={item.attachment} />
+        </>
+      ) : (
+        <>
+          {"occurredAt" in item ? (
+            <p>
+              {eventTypes[item.type]} · {item.project || "未填项目部"} · {timestamp(item.occurredAt)} 发生 ·{" "}
+              {eventStatuses[item.status]}
+            </p>
+          ) : (
+            <p>
+              巡检任务 · {row.date} 首次派发 · {statusNames[item.status]}
+            </p>
+          )}
+          <ol className="divide-y border-t">
+            {item.history.map((entry, index) => {
+              const version = index + 1;
+              const title = "status" in entry ? actionLabels[entry.action] : taskActions[entry.action];
+              return (
+                <li key={version} className="space-y-1 py-2">
+                  <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 text-xs">
+                    <span className="text-foreground font-medium">{title}</span>
+                    {roles[entry.role].name}
+                    <time className="tabular-nums sm:ml-auto" dateTime={entry.at}>
+                      {timestamp(entry.at)}
+                    </time>
+                  </div>
+                  {entry.note && <p className="whitespace-pre-wrap">{entry.note}</p>}
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      )}
+    </section>
+  );
+}

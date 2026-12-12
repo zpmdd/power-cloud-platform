@@ -53,7 +53,7 @@ function matches(row: SafetyRecord, keyword: string) {
   const fields = isInspection(row)
     ? [row.unit, row.content, row.result]
     : [row.location, row.description, row.owner, row.rectification];
-  return [row.id, row.project, ...fields].some((value) => value.toLowerCase().includes(keyword));
+  return [row.id, row.project || "", ...fields].some((value) => value.toLowerCase().includes(keyword));
 }
 
 export function Records({
@@ -179,7 +179,7 @@ export function Records({
                     </td>
                     <td className="hidden max-w-48 @2xl:table-cell">
                       <div className="truncate">{inspection ? row.unit : row.owner}</div>
-                      <div className="text-muted-foreground mt-1 truncate text-xs">{row.project || "未指定项目部"}</div>
+                      <div className="text-muted-foreground mt-1 truncate text-xs">{row.project || "未填项目部"}</div>
                     </td>
                     <td className="hidden @xl:table-cell">
                       {inspection ? row.plannedDate : row.foundDate}

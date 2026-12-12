@@ -1,34 +1,48 @@
-import { CalendarDays, ClipboardCheck, FileCheck2, ListRestart, ShieldAlert } from "lucide-react";
+import { useState } from "react";
+
+import { CalendarDays, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { useResource } from "@/hooks/use-resource";
+import { useResource } from "@/hooks/use-resource";
 import { number } from "@/lib/power";
 
-import { MonthSelect } from "../../_components/controls";
+import { FileButton, MonthSelect } from "../../_components/controls";
 import { useStation } from "../../_components/scope";
 import { Pending } from "../../_components/state";
-import { type Report, weeksInMonth } from "./safety";
+import { ReportDetails } from "./report-details";
+import { type Breakdown, type Metric, measures, type Overview, type SafetyMetric, stationRows } from "./report-metrics";
+import { type Kind, type Report, safetyPath, weeksInMonth } from "./safety";
+
+type ReportScope = {
+  query: string;
+  project: string;
+  showStation: () => void;
+  openRecord: (kind: Kind, id: string) => void;
+};
 
 export function SafetyReport({
   report,
   week,
   changeWeek,
-}: {
+  ...scope
+}: ReportScope & {
   report: ReturnType<typeof useResource<Report>>;
   week: string;
   changeWeek: (value: string) => void;
 }) {
-  const { month } = useStation();
+  const { month, station } = useStation();
   const weeks = weeksInMonth(month);
   const firstWeek = weeks.find((item) => item.start.startsWith(month)) ?? weeks[0];
   const data = report.data;
+  const title = week ? "安全管理周报" : "安全管理月报";
+  const mismatch = data && (data.stationId !== station.id || data.period !== (week || month));
   return (
     <section className="panel">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 @xl:px-5">
         <div className="flex flex-wrap items-center gap-3">
-          <h2 className="panel-title">{week ? "安全管理周报" : "安全管理月报"}</h2>
-          {data && (
+          <h2 className="panel-title">{title}</h2>
+          {data && !mismatch && (
             <span className="text-muted-foreground inline-flex items-center gap-1.5 text-xs tabular-nums">
               <CalendarDays className="size-3.5" />
               {data.startDate} 至 {data.endDate}
@@ -64,55 +78,154 @@ export function SafetyReport({
               </SelectContent>
             </Select>
           )}
+          <FileButton
+            key={scope.query}
+            path={safetyPath(station.id, `export?${scope.query}`)}
+            filename={`电力云平台-${station.id}-${title}-${week || month}-${scope.project ? "选定项目部" : "全站"}-虚构.csv`}
+            disabled={!data || mismatch}
+          />
         </div>
       </div>
-      {data ? <ReportSummary data={data} /> : <Pending {...report} />}
+      {data && !mismatch ? (
+        <ReportSummary key={scope.query} data={data} {...scope} />
+      ) : (
+        <Pending error={mismatch ? "报表的站点或周期与查询不符，请重试。" : report.error} reload={report.reload} />
+      )}
     </section>
   );
 }
 
-function ReportSummary({ data }: { data: Report }) {
-  const metrics = [
-    { label: "执行检查", icon: ClipboardCheck, count: data.inspectionCount, unit: "次" },
-    { label: "发现隐患", icon: ShieldAlert, count: data.hazardCount, unit: "项" },
-    { label: "提交整改", icon: ListRestart, count: data.submissionCount, unit: "次" },
-    { label: "复查销号", icon: FileCheck2, count: data.closedCount, unit: "项" },
-  ];
+function MetricButton({ metric, count, onClick }: { metric: Metric; count: number; onClick: () => void }) {
+  const { title, date, unit } = measures[metric];
+  return (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      onClick={onClick}
+      className="group hover:bg-muted/50 flex min-w-0 flex-col gap-1.5 px-4 py-3 text-left not-last:border-r focus-visible:-outline-offset-2 @max-4xl:nth-[-n+2]:border-b @max-4xl:nth-[2]:border-r-0 @xl:px-5"
+    >
+      <span className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[0.8125rem] font-medium">
+        {title}
+        <ChevronRight className="text-muted-foreground size-3.5 group-hover:text-(--series-primary)" />
+      </span>
+      <span className="text-muted-foreground flex w-full flex-wrap items-baseline gap-1.5 text-xs">
+        <span className="text-foreground text-[clamp(1.125rem,2cqi,1.5rem)] leading-tight font-semibold tracking-tight tabular-nums group-hover:text-(--series-primary)">
+          {number(count)}
+        </span>
+        {unit}
+        <span className="ml-auto">按{date}</span>
+      </span>
+    </button>
+  );
+}
+
+function StationOverview({ data, view }: { data: Report; view: (target: Breakdown) => void }) {
+  const { station, role } = useStation();
+  const dates = new URLSearchParams({ from: data.startDate, to: data.endDate });
+  const overview = useResource<Overview>(role, safetyPath(station.id, `overview?${dates}`));
+  const result = overview.data;
+  if (!result)
+    return <Pending error={overview.error && `本站概览暂不可用，${overview.error}`} reload={overview.reload} />;
+  if (result.stationId !== station.id || result.from !== data.startDate || result.to !== data.endDate) {
+    return <Pending error="本站概览的站点或周期与查询不符，请重试。" reload={overview.reload} />;
+  }
+  const groups = stationRows(result);
+  return (
+    <div className="grid grid-cols-2 @4xl:grid-cols-4">
+      {(["events", "work", "operation", "patrols"] as const).map((metric) => (
+        <MetricButton
+          key={metric}
+          metric={metric}
+          count={groups[metric].length}
+          onClick={() => view({ metric, rows: groups[metric] })}
+        />
+      ))}
+      {!result.events.length && !result.tickets.length && !result.inspections.length && (
+        <p role="status" className="text-muted-foreground col-span-full border-t px-4 py-2 text-xs @xl:px-5">
+          本站本期没有可统计的事件、两票档案和巡检派发记录。
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ReportSummary({ data, project, showStation, openRecord, query }: ReportScope & { data: Report }) {
+  const [selected, select] = useState<Breakdown | undefined>(undefined);
+  function view(metric: SafetyMetric) {
+    select({ metric, count: data[metric] });
+  }
+
   return (
     <>
-      <dl className="grid grid-cols-2 @4xl:grid-cols-4">
-        {metrics.map(({ label, icon: Icon, count, unit }) => (
-          <div
-            key={label}
-            className="space-y-1.5 p-4 not-last:border-r @max-4xl:nth-[-n+2]:border-b @max-4xl:nth-[2]:border-r-0 @xl:px-5"
-          >
-            <dt className="text-muted-foreground flex items-center gap-2 text-[0.8125rem]">
-              <Icon className="size-4" />
-              {label}
-            </dt>
-            <dd className="flex flex-wrap items-baseline gap-1.5">
-              <span className="text-[clamp(1.125rem,2.1cqi,1.75rem)] leading-tight font-semibold tracking-tight tabular-nums">
-                {number(count)}
-              </span>
-              <span className="text-muted-foreground text-xs">{unit}</span>
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <div className="bg-muted/20 flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-[0.8125rem] tabular-nums @xl:px-5">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span>期初未销号 {number(data.openAtStart)}</span>
-          <span>＋ 新增 {number(data.hazardCount)}</span>
-          <span>− 销号 {number(data.closedCount)}</span>
-          <strong className="font-semibold text-(--series-primary)">＝ 期末未销号 {number(data.openAtEnd)} 项</strong>
-        </div>
-        <span className={data.returnCount ? "text-destructive" : "text-muted-foreground"}>
-          复查退回 {number(data.returnCount)} 次
-        </span>
+      <div className="bg-muted/30 text-muted-foreground flex flex-wrap items-center justify-between gap-1 px-4 py-2 text-xs @xl:px-5">
+        <h3 className="text-foreground font-medium [overflow-wrap:anywhere]">
+          检查与隐患 · {project || "本站全部项目"}
+        </h3>
+        <span>按北京时间统计，点选指标查看明细</span>
       </div>
-      <p className="text-muted-foreground px-4 py-2.5 text-xs leading-relaxed @xl:px-5">
-        仅统计安全检查和隐患。检查按实际检查日，隐患按发现日，提交、退回和销号按北京时间统计。重新提交会再次计数。
+      <div className="grid grid-cols-2 @4xl:grid-cols-4">
+        {(["inspectionCount", "hazardCount", "submissionCount", "closedCount"] as const).map((metric) => (
+          <MetricButton key={metric} metric={metric} count={data[metric]} onClick={() => view(metric)} />
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-t px-2 py-1.5 text-[0.8125rem] tabular-nums @xl:px-3">
+        <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => view("openAtStart")}>
+          期初未销号 {number(data.openAtStart)}
+        </Button>
+        <span>
+          ＋ 新增 {number(data.hazardCount)} − 销号 {number(data.closedCount)} ＝
+        </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-(--series-primary)"
+          aria-haspopup="dialog"
+          onClick={() => view("openAtEnd")}
+        >
+          期末未销号 {number(data.openAtEnd)} 项<ChevronRight />
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ml-auto"
+          aria-haspopup="dialog"
+          onClick={() => view("returnCount")}
+        >
+          复查退回 {number(data.returnCount)} 次<ChevronRight />
+        </Button>
+      </div>
+      <p className="text-muted-foreground px-4 pb-2.5 text-xs leading-relaxed @xl:px-5">
+        退回按退回日统计，重新提交另计一次。未填项目部的检查和隐患只计入全站。
       </p>
+      {project ? (
+        <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-xs @xl:px-5">
+          <span>事件、两票档案和巡检派发仅按全站统计，已从本项目部的报表和导出中排除。</span>
+          <Button variant="outline" size="sm" onClick={showStation}>
+            查看全站
+          </Button>
+        </div>
+      ) : (
+        <section className="border-t">
+          <div className="bg-muted/30 text-muted-foreground flex flex-wrap items-center justify-between gap-1 px-4 py-2 text-xs @xl:px-5">
+            <h3 className="text-foreground font-medium">本站概览 · 含无项目归属记录</h3>
+            <span>仅计已存记录。两票含作废留档，无法据此判定审批结果或执行率。</span>
+          </div>
+          <StationOverview data={data} view={select} />
+        </section>
+      )}
+      {selected && (
+        <ReportDetails
+          target={selected}
+          report={data}
+          project={project}
+          query={query}
+          close={() => select(undefined)}
+          openRecord={(kind, id) => {
+            select(undefined);
+            openRecord(kind, id);
+          }}
+        />
+      )}
     </>
   );
 }
