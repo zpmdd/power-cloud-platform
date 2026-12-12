@@ -16,6 +16,7 @@
 | GET | 根路径 | 缺陷数组，后报的排在前面，省略 `history` |
 | GET | `/{id}` | 单条缺陷，含 `history` |
 | GET | `/{id}/history` | 时间线数组，按版本升序 |
+| GET | `/{id}/photos/{photoId}` | 读取本站该工单某次进展或提交的原图，不接受查询参数 |
 | GET | `/stats` | 当前筛选范围内的条数和分组统计 |
 | GET | `/stats/report` | 同一次读取的列表、统计、本站完整分类和导出快照 |
 | GET | `/stats/export` | 同一筛选范围的统计和明细 CSV，可选 `snapshot` 核对查询版本 |
@@ -167,6 +168,14 @@
 
 详情和 `GET /{id}/history` 的 `report` 行保留 `discoveredAt`，各次 `submit` 行各自保留结果 `note`、`recoveredAt` 和 `recoverySeconds`。每次提交单独记录恢复时刻。若上例重报时未填写，即使归档，当前恢复时刻与历时也保持 `null`。开始处理、时间线和审核均不操作设备，停机标志只取报缺时的填报值。
 
+### 为本次进展或提交附图
+
+本机演示仅选用虚构样例图。运行员在 `POST /{id}/actions` 的 `progress` 或 `submit` 请求中可附加 `photos` 数组，原说明、版本和时间要求保持不变。省略或传 `[]` 表示本步无图。报缺、开始、退回和归档请求不能包含此字段。
+
+每步最多 3 张，单张解码后至多 512 KiB。每项只含 `name` 和 `dataUrl`。名称去除首尾空白后须为 1 至 128 个可打印字符，不得含路径分隔符。`dataUrl` 使用 `data:image/png;base64,` 或 `data:image/jpeg;base64,` 前缀和完整图片编码。服务校验格式与内容，不根据文件扩展名判断类型。不接受已有图片编号。任一张不合要求，整步失败，不增加版本或历史记录。
+
+仅附图的时间线条目返回 `photos`，按选择顺序列出 `id`、`name`、`mime` 和字节数 `size`。退回重报后原图仍在原步骤，新步骤须重新选图。详情顶层、列表、统计、导出、知识共享和操作记录均不附图片引用。三种角色在授权站点内可按工单号和图片编号读取原图。成功响应为 PNG 或 JPEG 二进制，站点越权返回 403，本单没有对应图片返回 404。
+
 ### 从统计查明细
 
 保持原查询条件，将所选分组的键作为下表对应的筛选值，同时查询列表和 `/stats`。例如 `?deviceId=S1-D1&status=archived&shutdown=false&elapsed=lt1h` 可核对上例工单。
@@ -217,4 +226,4 @@
 PYTHONPATH=services/api:. python3 -m unittest discover -s modules/defects -v -b
 ```
 
-HTTP 服务通过 `modules.REGISTRY` 注册 `defects` 后调用 `initialize(db)`，再将站内请求交给 `handle(db, method, sid, tail, query, role, body)`。连接使用 `sqlite3.Row`，站点鉴权和写事务由服务统一处理。初始化按需创建分类快照表 `defects_category_versions` 和按站点、工单及动作版本关联的时间记录表 `defects_event_times`。既有工单表和时间线表结构保持不变，未填时间不回填。内置 `CATEGORIES` 仍供虚构样例初始化使用。
+HTTP 服务通过 `modules.REGISTRY` 注册 `defects` 后调用 `initialize(db)`，再将站内请求交给 `handle(db, method, sid, tail, query, role, body)`。连接使用 `sqlite3.Row`，站点鉴权和写事务由服务统一处理。初始化按需创建分类快照表 `defects_category_versions`、时间记录表 `defects_event_times` 和独立附图表 `defects_photos`。时间和附图按站点、工单及动作版本关联，附图另存步内顺序。既有工单表和时间线表结构保持不变，未填时间不回填，无图历史不增加字段。内置 `CATEGORIES` 仍供虚构样例初始化使用。

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from domain import SCOPES, STATIONS, Problem, check, devices, note, now, verify_version
 
-from . import categories
+from . import categories, photos
 from .exports import stats_csv
 from .timestamps import local_day_sql, local_time
 
@@ -56,6 +56,7 @@ def initialize(db):
             PRIMARY KEY (stationId, defectId, version),
             FOREIGN KEY (stationId, defectId, version)
                 REFERENCES defects_history(stationId, defectId, version))""")
+    photos.initialize(db)
     for site in STATIONS:
         sid = site["id"]
         enabled = {c["id"] for c in categories.current(db, sid) if c["enabled"]}
@@ -99,6 +100,7 @@ def _event(db, sid, did, version, action, status, role, at, remark, observed_at=
 
 
 def _report(db, sid, body, did, at):
+    check("photos" not in body, 400, "仅记录处理进展或提交结果时可附图")
     check(body.keys() <= {"deviceId", "categoryId", "description", "location",
                           "level", "shutdown", "lostKwh", "discoveredAt"})
     device = _device(sid, body.get("deviceId"))
@@ -197,6 +199,7 @@ def _detail(db, sid, did):
             event["recoveredAt"] = observed
             event["recoverySeconds"] = _elapsed(item["discoveredAt"], observed)
         item["history"].append(event)
+    photos.attach(db, sid, did, item["history"])
     return item
 
 
@@ -206,6 +209,10 @@ def _change(db, sid, did, role, body):
     actor, allowed, dest = TRANSITIONS[action]
     check(role == actor, 403, "无操作权限")
     fields = {"action", "version", "note"}
+    if action in photos.ACTIONS:
+        fields.add("photos")
+    else:
+        check("photos" not in body, 400, "仅记录处理进展或提交结果时可附图")
     if action == "submit":
         fields.add("recoveredAt")
     check(body.keys() <= fields, 400, "当前操作不支持该字段")
@@ -221,13 +228,26 @@ def _change(db, sid, did, role, body):
     recovered = _observed_at(body.get("recoveredAt"), "恢复时间", at)
     if recovered and item["discoveredAt"]:
         check(recovered >= item["discoveredAt"], 400, "恢复时间不能早于发现时间")
+    prepared = photos.prepare(body.get("photos", []))
     result = remark if action == "submit" else item["result"]
-    changed = db.execute("""
-        UPDATE defects_records SET status=?,result=?,version=version+1
-        WHERE stationId=? AND id=? AND version=?""",
-        (dest, result, sid, did, item["version"]))
-    check(changed.rowcount == 1, 409, "记录已变更，请刷新")
-    _event(db, sid, did, item["version"] + 1, action, dest, role, at, remark, recovered)
+    version = item["version"] + 1
+    # 与服务端外层事务共存。若任一张图写入失败，连同工单及本次历史一起回滚。
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    db.execute("SAVEPOINT defects_action")
+    try:
+        changed = db.execute("""
+            UPDATE defects_records SET status=?,result=?,version=version+1
+            WHERE stationId=? AND id=? AND version=?""",
+            (dest, result, sid, did, item["version"]))
+        check(changed.rowcount == 1, 409, "记录已变更，请刷新")
+        _event(db, sid, did, version, action, dest, role, at, remark, recovered)
+        photos.save(db, sid, did, version, prepared)
+    except Exception:
+        db.execute("ROLLBACK TO defects_action")
+        raise
+    finally:
+        db.execute("RELEASE defects_action")
 
 
 def _filters(query, allowed):
@@ -409,6 +429,9 @@ def handle(db, method, sid, tail, query, role, body):
             return _detail(db, sid, tail[0])
         if len(tail) == 2 and tail[1] == "history":
             return _detail(db, sid, tail[0])["history"]
+        if len(tail) == 3 and tail[1] == "photos":
+            check(not query, 400, "读取缺陷附图不接受查询参数")
+            return photos.read(db, sid, tail[0], tail[2])
     if method == "POST":
         check(role != "manager", 403, "仅有查询权限")
         if not tail:
