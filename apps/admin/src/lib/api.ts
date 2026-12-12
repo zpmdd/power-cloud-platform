@@ -46,6 +46,11 @@ export function errorMessage(error: unknown) {
   return "暂时无法连接本地服务，请检查服务状态后重试。";
 }
 
+function diagnostic(message: string, response: Response) {
+  const id = response.status >= 500 ? response.headers.get("X-Request-Id") : null;
+  return id && /^[a-f0-9]{24}$/.test(id) ? `${message}（请求编号 ${id}）` : message;
+}
+
 type Change = { method: "POST" | "PUT"; body: Record<string, unknown> };
 
 export type Account = { username: string; role: Role; stations: string[]; expiresAt: number; actorId?: string };
@@ -88,7 +93,7 @@ export async function login(username: string, password: string, signal: AbortSig
     const message = [400, 401, 403].includes(response.status)
       ? "账号或密码有误，请重新输入。"
       : "本机登录服务暂不可用，请稍后重试。";
-    throw new ApiError(message, response.status);
+    throw new ApiError(diagnostic(message, response), response.status);
   }
   const data = await response.json().catch(() => null);
   signal.throwIfAborted();
@@ -147,7 +152,8 @@ async function request(role: Role, path: string, signal: AbortSignal, change?: C
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     lifetime.throwIfAborted();
-    throw new ApiError(body?.error ?? `请求失败（${response.status}）`, response.status);
+    const message = typeof body?.error === "string" ? body.error : `请求失败（${response.status}）`;
+    throw new ApiError(diagnostic(message, response), response.status);
   }
   return { response, lifetime };
 }

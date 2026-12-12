@@ -8,12 +8,15 @@ from contextlib import closing, nullcontext
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from secrets import token_hex
 from threading import BoundedSemaphore
+from time import perf_counter
 from urllib.parse import parse_qs, quote, urlsplit
 
 from domain import (Problem, SCOPES, STATIONS, change_task, check, check_snapshot, devices,
                     imported_forms, initialize, monthly, plans, report_snapshot, revise, task_summary)
 from identity import Identity
+from runtime_log import RuntimeLog, event, resource_group
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from modules import REGISTRY
@@ -129,6 +132,12 @@ def route(db, method, url, role, body, allowed_stations=None):
 class LocalServer(ThreadingHTTPServer):
     # 兼容默认监听队列较短的 Python 版本，多个工作台同时打开时避免建连重试。
     request_queue_size = max(ThreadingHTTPServer.request_queue_size, 128)
+    runtime_log = None
+
+    def server_close(self):
+        super().server_close()
+        if self.runtime_log:
+            self.runtime_log.close()
 
 
 def report_slot(server, method, parts):
@@ -140,6 +149,27 @@ def report_slot(server, method, parts):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def log_request(self, code="-", size="-"):
+        # 不沿用包含请求地址、查询和来源的默认访问日志。
+        if not hasattr(self, "request_id"):
+            return
+        line = event(self.command, self.resource, code, self.request_id, self.started)
+        log = getattr(self.server, "runtime_log", None)
+        if log is None:
+            self.log_message("%s", line)
+        else:
+            log.write_event(line)
+
+    def log_error(self, fmt, *args):
+        # 协议解析失败时默认错误信息可能包含原始请求行。
+        pass
+
+    def log_message(self, fmt, *args):
+        try:
+            print(fmt % args, file=sys.stderr)
+        except (OSError, ValueError):
+            pass
+
     @property
     def identity(self):
         return getattr(self.server, "identity", None)
@@ -158,14 +188,16 @@ class Handler(BaseHTTPRequestHandler):
         else:
             name, mime = None, "application/json"
             payload = b"" if status == 204 else json.dumps(data).encode()
+        self.responding = True
         self.send_response(status)
+        self.send_header("X-Request-Id", self.request_id)
         origin = self.headers.get("Origin")
         if origin in self.origins:
             self.send_header("Access-Control-Allow-Origin", origin)
             credential = "Authorization" if self.identity else "X-Demo-Role"
             self.send_header("Access-Control-Allow-Headers", "Content-Type, " + credential)
             self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
-            self.send_header("Access-Control-Expose-Headers", "Content-Disposition, Content-Digest")
+            self.send_header("Access-Control-Expose-Headers", "Content-Disposition, Content-Digest, X-Request-Id")
         if name:
             self.send_header("Content-Disposition", content_disposition(name, mime))
         if original_text or mime in ("text/csv", "image/png", "image/jpeg", XLSX_MIME):
@@ -180,6 +212,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def dispatch(self):
+        self.started = perf_counter()
+        self.request_id = token_hex(12)
+        self.resource = "other"
+        self.responding = False
         try:
             origin = self.headers.get("Origin")
             check(not origin or origin in self.origins, 403, "仅允许本机页面")
@@ -187,6 +223,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(204, None)
             url = urlsplit(self.path)
             segments = url.path.rstrip("/").split("/")
+            self.resource = resource_group(segments, REGISTRY)
             body = {}
             if self.command != "GET":
                 size = int(self.headers.get("Content-Length", "0"))
@@ -224,6 +261,11 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": "请求格式无效"})
         except sqlite3.Error:
             self.reply(503, {"error": "数据库暂不可用"})
+        except Exception:
+            if not self.responding:
+                self.reply(500, {"error": "本机服务异常，请按请求编号核对运行记录"})
+            else:
+                self.close_connection = True
 
     do_OPTIONS = do_GET = do_POST = do_PUT = dispatch
 
@@ -236,7 +278,7 @@ def initialize_business(conn):
     task_batch.initialize(conn)
 
 
-def create_server(db_path: Path, port=0, accounts_path=None):
+def create_server(db_path: Path, port=0, accounts_path=None, *, runtime_dir=None):
     """CLI 和各端集成测试共用初始化。账号、演示业务、账号业务各用独立库。"""
     db_path = db_path.resolve()
     identity = None
@@ -263,6 +305,12 @@ def create_server(db_path: Path, port=0, accounts_path=None):
     server.report_slots = BoundedSemaphore(2)
     server.db_path = db_path
     server.identity = identity
+    if runtime_dir is not None:
+        try:
+            server.runtime_log = RuntimeLog(runtime_dir)
+        except OSError:
+            server.server_close()
+            raise Problem(503, "运行记录目录不可用") from None
     return server
 
 
@@ -271,12 +319,16 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8100)
     parser.add_argument("--db", type=Path, help="业务数据库")
     parser.add_argument("--accounts", type=Path, help="启用本机账号模式，指定独立账号库")
+    parser.add_argument("--runtime-dir", type=Path, help="在指定目录下分次保存本机运行记录，默认仅输出到终端")
     args = parser.parse_args()
     if args.accounts and not args.db:
         parser.error("账号模式须用 --db 指定独立业务库")
     try:
-        service = create_server(args.db or Path("local/demo.sqlite"), args.port, args.accounts)
+        service = create_server(args.db or Path("local/demo.sqlite"), args.port, args.accounts,
+                                runtime_dir=args.runtime_dir)
     except Problem as exc:
         parser.error(str(exc))
     with service as server:
+        if server.runtime_log:
+            print("本次运行记录目录", server.runtime_log.folder, file=sys.stderr)
         server.serve_forever()
