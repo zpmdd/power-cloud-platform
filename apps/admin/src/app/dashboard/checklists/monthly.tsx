@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { FilePenLine, Save, Send } from "lucide-react";
 import { toast } from "sonner";
@@ -106,14 +106,29 @@ function ReportDialog({
     "reportId" in source ? stationPath(station.id, `checklists/reports/${source.reportId}`) : null,
   );
   const report = "reportId" in source ? detail.data : source;
-  const [editing, setEditing] = useState(!("reportId" in source));
+  const [editRequested, setEditRequested] = useState(!("reportId" in source));
+  const editing = editRequested && role === "operator" && (report?.status === "pending" || report?.status === "draft");
   const [confirmation, setConfirmation] = useState<"submit" | "discard" | null>(null);
   const [changes, setChanges] = useState<Record<string, Answer>>({});
+  const formId = useId();
+  const currentItem = useRef<string | null>(null);
   const { busy, failure, execute } = useOperation();
   const lock = busy || Boolean(failure?.conflict);
   const items = report?.items.map((item) => ({ ...item, ...changes[item.id] })) ?? [];
   const filled = items.filter((item) => item.result).length;
   const issues = items.filter((item) => item.result === "issue").length;
+
+  function focusNext(result: "" | "issue") {
+    const start = items.findIndex((item) => item.id === currentItem.current);
+    for (let offset = 1; offset <= items.length; offset++) {
+      const item = items[(start + offset) % items.length];
+      if (item.result !== result) continue;
+      const field = document.getElementById(`${formId}-${item.id}`);
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView({ block: "center", inline: "nearest" });
+      return;
+    }
+  }
 
   function change({ id, result, note }: Answer) {
     setChanges((previous) => ({ ...previous, [id]: { id, result, note } }));
@@ -126,7 +141,7 @@ function ReportDialog({
   }
 
   function write(action: "save" | "submit") {
-    if (!report || !editing || role !== "operator" || lock) return;
+    if (!report || !editing || lock) return;
     const path = report.id ? `checklists/reports/${report.id}` : "checklists/reports";
     const fields = report.id
       ? { version: report.version }
@@ -170,6 +185,28 @@ function ReportDialog({
               <span aria-live="polite">
                 整表已填 {filled} / {items.length} 项 · 异常 {issues} 项
               </span>
+              {editing && (
+                <div className="ml-auto flex gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={lock || !!confirmation || filled === items.length}
+                    onClick={() => focusNext("")}
+                  >
+                    下一未填项
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={lock || !!confirmation || !issues}
+                    onClick={() => focusNext("issue")}
+                  >
+                    下一异常项
+                  </Button>
+                </div>
+              )}
               {report.submittedAt && (
                 <span className="text-muted-foreground">提交于 {timestamp(report.submittedAt)}</span>
               )}
@@ -180,7 +217,16 @@ function ReportDialog({
             {editing ? (
               <div className="min-h-24 min-w-0 divide-y overflow-y-auto border-y px-1">
                 {items.map((item, index) => (
-                  <div key={item.id} className="space-y-2 py-3">
+                  <fieldset
+                    key={item.id}
+                    id={`${formId}-${item.id}`}
+                    tabIndex={-1}
+                    aria-label={`第 ${index + 1} 项 · ${item.category} · ${item.name}`}
+                    className="focus-within:bg-muted/50 focus:ring-ring min-w-0 space-y-2 rounded-md px-2 py-3 focus:ring-2 focus:ring-inset"
+                    onFocusCapture={() => {
+                      currentItem.current = item.id;
+                    }}
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0 flex-1 basis-52 [overflow-wrap:anywhere]">
                         <p className="text-muted-foreground mb-1 text-xs">{item.category}</p>
@@ -221,7 +267,7 @@ function ReportDialog({
                       className="min-h-9 text-[0.8125rem]"
                       onChange={(event) => change({ ...item, note: event.target.value })}
                     />
-                  </div>
+                  </fieldset>
                 ))}
               </div>
             ) : (
@@ -259,7 +305,7 @@ function ReportDialog({
                   </Button>
                   {report.status === "submitted" && <SnapshotExport report={report} />}
                   {!editing && report.status === "draft" && role === "operator" && (
-                    <Button onClick={() => setEditing(true)}>继续填报</Button>
+                    <Button onClick={() => setEditRequested(true)}>继续填报</Button>
                   )}
                   {editing && (
                     <>
