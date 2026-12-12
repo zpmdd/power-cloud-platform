@@ -5,13 +5,13 @@ import { type ReactNode, useState } from "react";
 import Link from "next/link";
 
 import { cn } from "cn";
-import { ChevronRight, Cpu, Factory, FileText, Search } from "lucide-react";
+import { ChevronRight, Cpu, Factory, FileText, Monitor, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useResource } from "@/hooks/use-resource";
-import { stationPath } from "@/lib/api";
+import { localIdentity, stationPath } from "@/lib/api";
 import { type Device, type DeviceDetail, roles } from "@/lib/power";
 
 import { FileButton, PageHeading } from "../_components/controls";
@@ -36,7 +36,7 @@ function DeviceStatus({ status }: Pick<Device, "status">) {
 }
 
 function DevicePanel({ id, children }: { id: string; children: ReactNode }) {
-  const { role, station } = useStation();
+  const { role, station, month } = useStation();
   const details = useResource<DeviceDetail>(role, stationPath(station.id, `devices/${encodeURIComponent(id)}`));
   const device = details.data;
   if (!device)
@@ -51,7 +51,23 @@ function DevicePanel({ id, children }: { id: string; children: ReactNode }) {
   return (
     <section className="panel" aria-label="设备详情">
       <div className="space-y-4 border-b p-4 @xl:p-5">
-        <h2 className="panel-title">设备详情</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="panel-title">设备详情</h2>
+          {role === "manager" && !localIdentity && device.id.startsWith(`${station.id}-`) && (
+            <Button asChild size="sm" variant="outline">
+              <a
+                href={`http://127.0.0.1:5173/?${new URLSearchParams({ station: station.id, month, device: device.id })}`}
+                rel="noopener noreferrer"
+                target="_blank"
+                aria-label={`在大屏定位${device.name}（${device.id}）`}
+                title={`${station.name} · ${month} · ${device.id}`}
+              >
+                <Monitor />
+                大屏定位
+              </a>
+            </Button>
+          )}
+        </div>
         <div className="flex flex-wrap items-center gap-3">
           <span className="grid size-11 place-items-center rounded-xl bg-blue-500/10 text-(--series-primary)">
             <Cpu className="size-6" />
