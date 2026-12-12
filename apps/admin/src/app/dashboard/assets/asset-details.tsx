@@ -4,6 +4,7 @@ import { Layers, MapPin } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { timestamp } from "@/lib/power";
@@ -22,6 +23,7 @@ import {
   type Specifications,
 } from "./assets";
 import { BindingPanel } from "./binding-panel";
+import { DeviceDefects } from "./device-defects";
 
 export type Selection = { kind: "device" | "binding"; id: string } | { kind: "model"; id: string; row: Model };
 
@@ -257,7 +259,18 @@ export function AssetDetails({
         {data && !matched && <Pending error="详情与当前站点或所选记录不匹配" reload={detail.reload} />}
         {data && matched && "deviceIds" in data && <ModelDetails model={data} open={open} />}
         {data && matched && "components" in data && selection.kind === "device" && (
-          <DeviceDetails device={data} root={root} locate={locate} classes={classes} binding={binding} />
+          <Tabs defaultValue="record" className="min-w-0 gap-4">
+            <TabsList aria-label="设备台账详情">
+              <TabsTrigger value="record">台账资料</TabsTrigger>
+              <TabsTrigger value="defects">缺陷记录</TabsTrigger>
+            </TabsList>
+            <TabsContent value="record" className="grid min-w-0 grid-cols-1 gap-4">
+              <DeviceDetails device={data} root={root} locate={locate} classes={classes} binding={binding} />
+            </TabsContent>
+            <TabsContent value="defects" className="min-w-0">
+              <DeviceDefects key={data.id} device={data} />
+            </TabsContent>
+          </Tabs>
         )}
         {selection.kind === "binding" && !catalog.data && <Pending error={catalog.error} reload={catalog.reload} />}
         {data && matched && "components" in data && selection.kind === "binding" && catalog.data && (
