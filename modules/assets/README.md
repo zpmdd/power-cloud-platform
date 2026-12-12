@@ -4,7 +4,7 @@
 
 ## 接入
 
-基址为 `/api/stations/{sid}/assets`。演示模式按本地 API 约定传 `X-Demo-Role`，本机账号模式沿用[服务端登录与站点范围](../../services/api/README.md)。operator 可在 S1 查询、标注和调整模型分类，reviewer 仅查询 S1，manager 仅查询 S1、S2。账号模式还受账号授权站点限制。成功直接返回 JSON，失败返回 `{"error":"说明"}`。
+基址为 `/api/stations/{sid}/assets`。演示模式按本地 API 约定传 `X-Demo-Role`，本机账号模式沿用[服务端登录与站点范围](../../services/api/README.md)。operator 可在 S1 查询、标注、调整模型分类、维护登记资料和设置登记型号，reviewer 仅查询 S1，manager 仅查询 S1、S2。账号模式还受账号授权站点限制。成功直接返回 JSON，失败返回 `{"error":"说明"}`。
 
 |方法和相对路径|返回内容|
 |---|---|
@@ -13,6 +13,10 @@
 |GET `/areas`|根节点为本站的树。节点含 `id, name, parentId, children, deviceIds, deviceCount`。根 ID 即站点 ID，父 ID 为空值。直属设备在 `deviceIds`，`deviceCount` 包含所有下级|
 |GET `/types`|设备类型数组，每项含 `type, models, deviceCount`。`models` 为型号字符串数组|
 |GET `/models`，GET `/models/{model}`|型号数组或单个型号，含 `model, type, manufacturer, deviceCount, deviceIds`。单个型号另含参数和本站该型号设备的维护记录|
+|GET `/model-settings`|本站所有现役型号的[登记设置](#型号登记设置与确认)，含未设置、已启用、已停用和资料冲突|
+|PUT `/model-settings/{model}`|按设置版本启用、停用或修订型号备注，返回完整设置|
+|GET `/model-settings/{model}/history`|返回每次保存的完整设置，按版本倒序，未设置时返回 `[]`|
+|PUT `/register/{deviceId}/model`|按台账和设置两份版本确认本站设备的现役型号，返回完整登记资料|
 |GET `/model-classes`|模型分类节点数组，每项含 `id, name, type, parentId`，根的 `parentId` 为 `null`|
 |PUT `/{deviceId}/binding`|变更模型分类，返回完整设备详情|
 |GET `/{deviceId}/binding/history`|分类变更记录，按绑定版本倒序，初始返回 `[]`|
@@ -89,6 +93,33 @@ Content-Type: application/json
 
 已标注设备可单独提交 `locked` 和 `version` 锁定或解锁。锁定后必须先独立解锁才可移动或清除。每次成功版本加一，`updatedAt` 从初始的 `null` 变为东八区 ISO 8601 时间。参数错误返回 400，无权限返回 403，本站找不到对象返回 404。版本过期或点位已锁定时移动、清除返回 409，需刷新详情后再操作。
 
+## 型号登记设置与确认
+
+以下四个接口均不接受查询参数。型号状态仅控制本站后续登记。原 `/models` 和 `/types` 仍按现役设备筛选，台账确认不会更换设备型号或改变参数、附件、告警、分类、位置及统计。不同站的同码型号独立。
+
+1. 从 `GET /model-settings` 找到本站型号。每项含 `stationId, model, type, manufacturer, deviceIds, status, version, note, reason, at, role`。未配置时 `status` 为 `pending`、版本为 0，备注及原因为空串、时间和角色为 `null`。启动仅补建 `assets_model_settings` 表，不补写旧历史。同码设备的类型或厂家缺失、不唯一或与最新设置不符时，状态为 `conflict`，类型和厂家均返回空串，暂不能设置或确认。
+2. 运行员提交以下虚构示例。类型和厂家按目录核对。首次可启用或停用，此后必须改变状态或备注。备注和原因去除首尾空白，备注可空、最多 300 字，原因必填、最多 200 字。
+
+   ```http
+   PUT /api/stations/S1/assets/model-settings/DEMO-03
+   Content-Type: application/json
+
+   {"version":0,"type":"逆变器","manufacturer":"示例电气甲（虚构）","enabled":true,"note":"","reason":"虚构样例核对"}
+   ```
+
+   成功返回 `enabled` 或 `disabled` 及递增后的版本，`role` 为 `operator`，`at` 为东八区时间。列表的 `deviceIds` 随当前目录更新，`GET /model-settings/DEMO-03/history` 固定保存每次设置时的本站设备编号。
+3. 读取 `GET /register/S1-D3` 和最新设置。仅可确认本站已启用、包含该设备且与现役型号、类型及厂家一致的条目。新库中可在上一步成功后提交以下请求。
+
+   ```http
+   PUT /api/stations/S1/assets/register/S1-D3/model
+   Content-Type: application/json
+
+   {"version":1,"model":"DEMO-03","settingVersion":1}
+   ```
+
+   台账版本变为 2，新增 `modelConfirmation`，含 `model, type, manufacturer, settingVersion, registerVersion, at, role`。`registerVersion` 固定为确认后的台账版本。未确认时省略整个对象。停用不清空旧确认，重新启用后可按新设置版本再次确认。
+4. 字段、类型、长度或无变化的设置请求不合法时返回 400，越权 403，本站无对应资源 404。版本过期、资料冲突、未启用、型号与设备不符或同一设置版本重复确认返回 409，请刷新后核对。回执不明时请先查设置或台账历史。
+
 ## 设备登记资料及 CSV 样表
 
 只补齐本站已有设备的资料。设备编号来自 `devices(sid)`，不会通过登记或导入新增设备、改变归属或改写设备型号、告警、容量和示意图位置。以下均为虚构样例。operator 可在授权站点修订、预检和确认。reviewer 与 manager 仅可在各自的授权站点查看、下载和回查。
@@ -99,6 +130,7 @@ Content-Type: application/json
 |---|---|
 |GET 基址，GET `/{id}`|按设备目录顺序返回资料数组，或返回单台设备的资料|
 |PUT `/{id}`|提交资料版本及下列五个字段，返回该设备的新版本资料|
+|PUT `/{id}/model`|仅[确认登记型号](#型号登记设置与确认)，沿用台账版本和修订历史|
 |GET `/{id}/history`|返回每次修改后的资料，附加 `at, role, batchId`，按版本倒序。单笔修改的批次 ID 为 `null`。无修订返回 `[]`|
 |GET `/export`|下载包含本站当前值及版本的 UTF-8 CSV 样表，带 BOM|
 |POST `/import`|先预检，再使用同一份 CSV 全文确认|
@@ -120,6 +152,8 @@ Content-Type: application/json
 日期按 `YYYY-MM-DD` 校验，两项都可单独留空。JSON 可传 `null` 或空串，响应中空日期为 `null`。资产编号必填，最多 64 字，本站内按 Unicode 兼容规范化后忽略大小写判重。运维单位和备注可为空，分别最多 80 字、300 字。文本去除首尾空白，禁止以 `=`、`+`、`-`、`@` 等公式符号开头。
 
 ### 整批导入与回查
+
+普通修订和七列 CSV 均不能指定确认快照，停用后仍可更新其他资料。后续修订保留原 `modelConfirmation`，历史及导入批次保留各自写入时的值。确认型号导致台账版本变化时，含该设备的旧版样表需要重新预检。
 
 1. 下载最新样表。可只保留待修改的设备行，保留原表头、设备编号和版本。文件最多 24 KiB、100 条数据，可带 BOM，跳过空行。备注含逗号、双引号或换行时按 CSV 规则引用。下例适用于新库中的两台虚构设备。
 

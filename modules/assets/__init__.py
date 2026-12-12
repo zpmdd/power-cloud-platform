@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from domain import Problem, SCOPES, STATIONS, check, devices, now, verify_version
 from modules.sites import station_attributes
 
-from . import catalog, register
+from . import catalog, model_settings, register
 
 
 # 虚构区域按父节点在前排列。所有点都相对同一张站内示意图。
@@ -55,6 +55,7 @@ def initialize(db):
     """)
     catalog.initialize(db)
     register.initialize(db)
+    model_settings.initialize(db)
     for station in STATIONS:
         sid = station["id"]
         for dev in devices(sid):
@@ -238,12 +239,15 @@ def _detail(dev):
 
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    station = next(site for site in STATIONS if site["id"] == sid)
+    if tail[:1] == ["model-settings"] or (len(tail) == 3 and tail[0] == "register" and tail[2] == "model"):
+        _, items = _station_assets(db, station)
+        return model_settings.handle(db, method, sid, tail, query, role, body, items)
     if tail[:1] == ["register"]:
         return register.handle(db, method, sid, tail[1:], query, role, body)
     if method == "GET" and tail == ["model-classes"]:
         check(not query, 400, "此路径不支持筛选")
         return list(catalog.model_classes(sid).values())
-    station = next(site for site in STATIONS if site["id"] == sid)
     areas, items = _station_assets(db, station)
     if method == "GET":
         if not tail or tail in (["stats"], ["types"], ["models"], ["components"]):

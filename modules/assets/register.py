@@ -129,9 +129,9 @@ def _validated(old, body):
                 note=_text(body["note"], "备注", 300))
 
 
-def _save(db, sid, changes, role, preview=None, total=None):
+def _save(db, sid, changes, role, preview=None, total=None, *, at=None):
     """先释放本批旧编号，再写新版本，整批交换编号也不会留下半次修改。"""
-    at = now()
+    at = at or now()
     batch = uuid4().hex if preview else None
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
@@ -163,6 +163,24 @@ def _save(db, sid, changes, role, preview=None, total=None):
     finally:
         db.execute("RELEASE assets_register_save")
     return _batches(db, sid, batch) if batch else updated
+
+
+def confirm_model(db, sid, did, version, setting, role):
+    """沿用登记版本，后续普通修订和七列导入均保留本次确认时的资料。"""
+    saved = db.execute("""
+        SELECT data FROM assets_register WHERE station=? AND device=? AND active=1
+    """, (sid, did)).fetchone()
+    check(saved, 404, "本站没有该设备登记资料")
+    old = json.loads(saved["data"])
+    check(old["stationId"] == sid and old["id"] == did, 409, "登记资料与当前设备不符，请核对")
+    check(old["version"] == version, 409, "设备台账已变更，请刷新后重新核对")
+    previous = old.get("modelConfirmation")
+    if previous and previous["model"] == setting["model"]:
+        check(previous["settingVersion"] != setting["version"], 409, "已确认此版本的型号，请查看登记记录")
+    confirmation = dict(model=setting["model"], type=setting["type"], manufacturer=setting["manufacturer"],
+                        settingVersion=setting["version"], registerVersion=version + 1, at=now(), role=role)
+    row = dict(old, modelConfirmation=confirmation)
+    return _save(db, sid, [(None, row)], role, at=confirmation["at"])
 
 
 def _export(sid, records):
