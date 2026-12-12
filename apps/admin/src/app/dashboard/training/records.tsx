@@ -16,22 +16,13 @@ import { monthLabel, timestamp } from "@/lib/power";
 import { FileButton, MonthSelect } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
-import { type Attachment, Materials } from "./materials";
-import { choiceLabel, Editor, type Entry, Field, Heading } from "./shared";
+import { Materials } from "./materials";
+import { detailPath } from "./photo-requests";
+import { usePhotos } from "./photo-upload";
+import { choiceLabel, Editor, Field, Heading } from "./shared";
+import { hasPhotoList, type Lesson, type LessonDetail, matchesLesson } from "./training-photo";
 
 const stages = { planned: "待签到", held: "待评估", evaluated: "已评估" };
-type Lesson = Entry & {
-  stationId: string;
-  date: string;
-  title: string;
-  owner: string;
-  project: string;
-  attendees: number;
-  content: string;
-  assessment: string;
-  status: keyof typeof stages;
-};
-type LessonDetail = Lesson & { attachments: [Attachment, Attachment] };
 type TrainingReport = {
   stationId: string;
   records: Lesson[];
@@ -90,7 +81,7 @@ function useTrainingReport(path: string, query: URLSearchParams, invalidRange: b
 }
 
 export function Records() {
-  const { role, month, station } = useStation();
+  const { role, month, station, mayLeave } = useStation();
   const editable = role === "operator";
   const [mode, setMode] = useState<ProjectMode>("projectExact");
   const [filters, setFilters] = useState(emptyFilters);
@@ -144,7 +135,7 @@ export function Records() {
 
   return (
     <>
-      <Heading reload={refresh}>
+      <Heading reload={() => mayLeave() && refresh()}>
         {range ? (
           <Button
             variant="outline"
@@ -393,7 +384,18 @@ export function Records() {
           </div>
         )}
       </TabsContent>
-      {detail && <RecordDetail record={detail} close={() => setDetail(undefined)} refresh={refresh} />}
+      {detail && (
+        <RecordDetail
+          key={detail.id}
+          record={detail}
+          close={() => setDetail(undefined)}
+          refresh={refresh}
+          saved={(next) => {
+            setDetail(next);
+            report.reload();
+          }}
+        />
+      )}
       {editable && editor && (
         <Editor
           kind="records"
@@ -455,54 +457,87 @@ export function Records() {
   );
 }
 
-function RecordDetail({ record, close, refresh }: { record: Lesson; close: () => void; refresh: () => void }) {
+function RecordDetail({
+  record,
+  close,
+  refresh,
+  saved,
+}: {
+  record: Lesson;
+  close: () => void;
+  refresh: () => void;
+  saved: (next: Lesson) => void;
+}) {
   const { station, role } = useStation();
-  const report = useResource<LessonDetail>(role, stationPath(station.id, `training/records/${record.id}`));
+  const report = useResource<LessonDetail>(role, detailPath(station.id, record.id));
   const current = report.data;
   const changed =
-    current && (current.stationId !== station.id || current.id !== record.id || current.version !== record.version);
+    current !== undefined &&
+    (record.stationId !== station.id ||
+      !matchesLesson(current, record) ||
+      current.version !== record.version ||
+      current.updatedAt !== record.updatedAt);
   const item = changed ? undefined : current;
+  const photos = usePhotos(item && hasPhotoList(item) ? item : undefined, (next) => {
+    report.replace(next);
+    saved(next);
+  });
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
-        <DialogHeader>
-          <DialogTitle className="pr-6 leading-snug wrap-anywhere">{item?.title ?? "培训详情"}</DialogTitle>
-          <DialogDescription>{station.name} · 培训图文详情</DialogDescription>
-        </DialogHeader>
-        {changed && <Pending error="培训详情与所选记录版本不符，请刷新列表后重新查看。" reload={refresh} />}
-        {!current && <Pending {...report} />}
-        {item && (
-          <div className="min-w-0 space-y-4 wrap-anywhere">
-            <div className="text-muted-foreground text-xs">
-              {item.date} · {item.project} · 负责人 {item.owner} · {stages[item.status]}
-            </div>
-            <div className="space-y-1">
-              <h3 className="font-medium">培训内容</h3>
-              <p className="max-h-36 overflow-y-auto leading-relaxed whitespace-pre-wrap">{item.content}</p>
-            </div>
-            <div className="space-y-1">
-              <h3 className="font-medium">效果评估 · 签到 {item.attendees} 人次</h3>
-              <p className="max-h-36 overflow-y-auto leading-relaxed whitespace-pre-wrap">
-                {item.assessment || "暂无评估记录"}
+    <>
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) photos.requestClose(close, refresh);
+        }}
+      >
+        <DialogContent showCloseButton={!photos.busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle className="pr-6 leading-snug wrap-anywhere">{item?.title ?? "培训详情"}</DialogTitle>
+            <DialogDescription className="wrap-anywhere">
+              {station.name} · 培训号 {record.id} · V{record.version} · 虚构样例
+            </DialogDescription>
+          </DialogHeader>
+          {changed && <Pending error="培训详情与所选记录或版本不符，请刷新列表后重新查看。" reload={refresh} />}
+          {current === undefined && <Pending {...report} />}
+          {item && (
+            <div className="min-w-0 space-y-4 wrap-anywhere">
+              <div className="text-muted-foreground text-xs">
+                {item.date} · {item.project} · 负责人 {item.owner} · {stages[item.status]}
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-medium">培训内容</h3>
+                <p className="max-h-36 overflow-y-auto leading-relaxed whitespace-pre-wrap">{item.content}</p>
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-medium">效果评估 · 签到 {item.attendees} 人次</h3>
+                <p className="max-h-36 overflow-y-auto leading-relaxed whitespace-pre-wrap">
+                  {item.assessment || "暂无评估记录"}
+                </p>
+              </div>
+              {photos.section ??
+                (item.photoUploads === undefined ? (
+                  <p className="text-muted-foreground text-sm">
+                    当前服务仅显示自动生成材料，升级服务后可追加和查看本机虚构原图。
+                  </p>
+                ) : (
+                  <Pending error="原图清单缺失或顺序有误，请刷新列表后再查看。" reload={refresh} />
+                ))}
+              <h3 className="border-t pt-4 font-medium">自动生成材料 · 培训进度图与 PDF</h3>
+              <Materials
+                key={item.version}
+                attachments={item.attachments}
+                title={item.title}
+                content={item.content}
+                assessment={item.assessment}
+              />
+              <p className="text-muted-foreground text-xs">
+                V{item.version} · 更新于 {timestamp(item.updatedAt)} · 进度图与 PDF 由虚构记录生成
               </p>
             </div>
-            <Materials
-              attachments={item.attachments}
-              title={item.title}
-              content={item.content}
-              assessment={item.assessment}
-            />
-            <p className="text-muted-foreground text-xs">
-              V{item.version} · 更新于 {timestamp(item.updatedAt)} · 材料由虚构记录生成
-            </p>
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
+          )}
+        </DialogContent>
+      </Dialog>
+      {photos.discardDialog}
+    </>
   );
 }

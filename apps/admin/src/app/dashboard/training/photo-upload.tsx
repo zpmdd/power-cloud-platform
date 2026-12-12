@@ -1,0 +1,257 @@
+import { useLayoutEffect, useRef, useState } from "react";
+
+import { Plus, X } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { ApiError, errorMessage } from "@/lib/api";
+
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
+import { Originals, PhotoInfo } from "./photo-originals";
+import { type PhotoSession, photoSession } from "./photo-requests";
+import { type PhotoDetail, photoLimit, prepareOriginal, type SelectedPhoto } from "./training-photo";
+
+type PendingPhoto = SelectedPhoto & { key: string };
+type Step = "edit" | "confirm" | "unknown" | "conflict";
+
+export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDetail) => void) {
+  const { role, station } = useStation();
+  const [session] = useState(() => photoSession(role, station.id));
+  const input = useRef<HTMLInputElement>(null);
+  const active = useRef<AbortController | null>(null);
+  const mounted = useRef<boolean>(false);
+  const [files, setFiles] = useState<PendingPhoto[]>([]);
+  const [step, setStep] = useState<Step>("edit");
+  const [batch, setBatch] = useState<ReturnType<PhotoSession["batch"]>>();
+  const [busy, setBusy] = useState("");
+  const [failure, setFailure] = useState("");
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      active.current?.abort();
+    };
+  }, []);
+
+  const locked = step === "unknown" || step === "conflict";
+  const dirty = !!busy || files.length > 0;
+  useScopeChangeNotice(dirty ? "请先处理培训图片或关闭详情后再切换。" : undefined, { month: true, navigation: true });
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    dirty,
+    step === "unknown"
+      ? "追加结果尚未核实。关闭后将刷新列表，请先重新查看已上传清单，避免重复追加。"
+      : "关闭后会丢弃本次选择的图片，已上传原图不受影响。",
+  );
+  function requestClose(close: () => void, refresh: () => void) {
+    if (active.current) {
+      toast.info("请等待读取或核对完成。");
+      return;
+    }
+    confirmDiscard(locked ? refresh : close);
+  }
+
+  async function run(message: string, work: (signal: AbortSignal) => Promise<void>) {
+    if (!mounted.current || active.current || !item || role !== "operator" || item.stationId !== station.id) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    if (!session.current(signal)) return;
+    active.current = controller;
+    setBusy(message);
+    setFailure("");
+    try {
+      await work(signal);
+    } finally {
+      active.current = null;
+      if (session.current(signal)) setBusy("");
+    }
+  }
+
+  function select(additions: File[]) {
+    if (!additions.length || step !== "edit") return;
+    if (additions.length + files.length > photoLimit) {
+      setFailure("本次最多追加 3 张，已保留此前选择。请减少新选图片。");
+      return;
+    }
+    void run("正在读取原始文件并计算摘要…", async (signal) => {
+      const next: PendingPhoto[] = [];
+      try {
+        for (const file of additions) {
+          const photo = await prepareOriginal(file, signal);
+          if (!session.current(signal)) return;
+          next.push({ ...photo, key: crypto.randomUUID() });
+        }
+        setFiles([...files, ...next]);
+      } catch (error) {
+        if (!session.current(signal)) return;
+        const reason = error instanceof ApiError ? error.message : "无法读取原文件，请重新选择。";
+        setFailure(`新选第 ${next.length + 1} 张未通过。${reason}本次新选图片均未加入。`);
+      }
+    });
+  }
+
+  function submit() {
+    if (!batch || (step !== "confirm" && step !== "unknown")) return;
+    const check = step === "unknown";
+    void run(check ? "正在只读核对培训详情…" : "正在追加并重读培训详情，请勿重复提交…", async (signal) => {
+      try {
+        const next = await (check ? batch.check(signal) : batch.submit(signal));
+        if (!session.current(signal)) return;
+        setFiles([]);
+        setStep("edit");
+        setBatch(undefined);
+        saved(next);
+        if (check) toast.info("本站该版本的图片与所选内容一致，未再次提交。请在操作记录中核对提交人。");
+        else toast.success(`已追加 ${files.length} 张培训原图，并核对新版清单。`);
+      } catch (error) {
+        if (!session.current(signal)) return;
+        const status = error instanceof ApiError ? error.status : 0;
+        if (!check && status === 400) {
+          setStep("edit");
+          setBatch(undefined);
+          setFailure(errorMessage(error));
+        } else if (!check && [403, 404, 409].includes(status)) {
+          setStep("conflict");
+          setFailure(`${errorMessage(error)} 请关闭详情并刷新列表，重新核对站点、权限和版本。`);
+        } else {
+          setStep("unknown");
+          const reason = error instanceof ApiError ? error.message : "未收到可核实的服务响应。";
+          setFailure(`${reason} 追加结果未核实。请只读核对，勿重复追加。`);
+        }
+      }
+    });
+  }
+
+  const section = item && (
+    <section className="space-y-3 border-t pt-4">
+      <h3 className="font-medium">原始上传图片 · 已存 {item.photos.length} 张</h3>
+      <p className="text-muted-foreground text-xs leading-relaxed">
+        仅限本机虚构样例。原图可能包含拍摄位置等信息，请勿使用现场照片或人员资料。图片不能证明逐人签到或审批完成。
+      </p>
+      {role === "operator" ? (
+        <div className="bg-muted/30 space-y-2 rounded-lg border p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium">
+              {locked ? "待核对" : "待追加"} {files.length} / {photoLimit} 张
+            </p>
+            {step === "edit" && (
+              <>
+                <input
+                  ref={input}
+                  type="file"
+                  className="hidden"
+                  aria-label="选择培训原图"
+                  accept="image/png,image/jpeg,.png,.jpeg,.jpg"
+                  multiple
+                  disabled={!!busy || files.length === photoLimit}
+                  onChange={(event) => {
+                    const additions = Array.from(event.currentTarget.files ?? []);
+                    event.currentTarget.value = "";
+                    select(additions);
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!!busy || files.length === photoLimit}
+                  onClick={() => input.current?.click()}
+                >
+                  <Plus />
+                  选择原图
+                </Button>
+              </>
+            )}
+          </div>
+          <p className="text-muted-foreground text-xs">
+            每次 1–3 张 PNG 或 JPEG，每张不超过 512 KiB。原样保存，追加后不能删除或替换。
+          </p>
+          {!!files.length && (
+            <ol className="divide-y">
+              {files.map((file, i) => (
+                <li key={file.key} className="flex items-start gap-2 py-2 text-sm">
+                  <span className="text-muted-foreground tabular-nums">{i + 1}.</span>
+                  <PhotoInfo file={file} />
+                  {step === "edit" && (
+                    <Button
+                      size="sm"
+                      className="ml-auto"
+                      variant="ghost"
+                      disabled={!!busy}
+                      aria-label={`移除第 ${i + 1} 张${file.name}`}
+                      onClick={() => {
+                        setFiles(files.filter((row) => row !== file));
+                        setFailure("");
+                      }}
+                    >
+                      <X />
+                      移除
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
+          {busy && (
+            <p role="status" className="text-sm">
+              {busy}
+            </p>
+          )}
+          {failure && (
+            <p role="alert" className="text-destructive text-sm">
+              {failure}
+            </p>
+          )}
+          {step === "confirm" && (
+            <p className="text-sm">
+              请核对本站培训号 {item.id}、版本 V{item.version}、图片顺序与摘要。确认后整批追加。
+            </p>
+          )}
+          {!!files.length && (
+            <div className="flex flex-wrap justify-end gap-2">
+              {step === "edit" && (
+                <Button
+                  size="sm"
+                  disabled={!!busy}
+                  onClick={() => {
+                    setFailure("");
+                    setBatch(session.batch(item, files));
+                    setStep("confirm");
+                  }}
+                >
+                  核对追加清单
+                </Button>
+              )}
+              {step === "confirm" && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!!busy}
+                    onClick={() => {
+                      setStep("edit");
+                      setBatch(undefined);
+                    }}
+                  >
+                    返回修改
+                  </Button>
+                  <Button size="sm" disabled={!!busy} onClick={submit}>
+                    确认追加 {files.length} 张
+                  </Button>
+                </>
+              )}
+              {step === "unknown" && (
+                <Button size="sm" variant="outline" disabled={!!busy} onClick={submit}>
+                  只读核对
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+        <p className="text-muted-foreground text-xs">当前角色可预览和下载原图，仅本站运行员可追加。</p>
+      )}
+      <Originals key={item.version} session={session} item={item} />
+    </section>
+  );
+  return { requestClose, discardDialog, section, busy };
+}

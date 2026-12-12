@@ -9,11 +9,11 @@ import { Certificates } from "./certificates";
 import { Records } from "./records";
 
 export default function Page() {
-  const { station, month, role } = useStation();
+  const { station, month, role, mayLeave } = useStation();
   const [view, setView] = useState("records");
   const scope = station.id + role;
   return (
-    <Tabs value={view} onValueChange={setView} className="min-w-0 gap-4">
+    <Tabs value={view} onValueChange={(next) => mayLeave() && setView(next)} className="min-w-0 gap-4">
       {view === "records" ? (
         <Records key={scope + month} />
       ) : (
