@@ -25,10 +25,10 @@ import { useStation } from "../../_components/scope";
 import { Empty, Failure } from "../../_components/state";
 import { PlanPeriod, samePeriod } from "./plan-period";
 import { Timeline } from "./task-detail";
-import { hasTaskHistory } from "./task-history";
+import { taskIssue } from "./task-history";
 
 const limit = 20;
-type ReviewProps = { tasks: Task[]; excluded: number; refresh: () => void };
+type ReviewProps = { tasks: Task[]; excluded: string; refresh: () => void };
 type Decision = { action: "return" | "archive"; tasks: Task[] };
 
 async function reviewTasks(role: Role, stationId: string, decision: Decision, note: string, signal: AbortSignal) {
@@ -68,13 +68,15 @@ async function reviewTasks(role: Role, stationId: string, decision: Decision, no
     )
   )
     throw new ApiError("返回的审核结果与确认清单不符，请重新加载后核对。", 409);
-  if (result.tasks.some((task) => task && !hasTaskHistory(task)))
-    throw new ApiError("审核可能已生效，但返回的流转记录不完整，请重新加载后核对。", 409);
+  for (const task of result.tasks) {
+    const issue = task && taskIssue(task);
+    if (issue) throw new ApiError(`审核可能已生效，但返回的${issue.reason}，请重新加载后核对。`, 409);
+  }
 }
 
 export function BatchReview({ tasks, excluded, refresh }: ReviewProps) {
   const [open, setOpen] = useState(false);
-  const emptyReason = excluded ? "待审任务的流转记录均不完整，仅可查看" : "当前筛选下没有待审任务";
+  const emptyReason = excluded ? `待审任务仅可查看（${excluded}）` : "当前筛选下没有待审任务";
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -158,13 +160,13 @@ function ReviewPanel({ tasks, excluded, refresh, close }: ReviewProps & { close:
     new Set(selected.map((task) => task.id)).size !== selected.length ||
     (decision !== null &&
       (decision.tasks.length !== checked.size ||
-        decision.tasks.some((task) => checked.get(task.id) !== task.version || !hasTaskHistory(task)))) ||
+        decision.tasks.some((task) => checked.get(task.id) !== task.version || taskIssue(task)))) ||
     selected.some(
       (task) =>
         task.stationId !== station.id ||
         task.status !== "submitted" ||
         task.version !== checked.get(task.id) ||
-        !hasTaskHistory(task),
+        taskIssue(task),
     );
   const canSelectAll = !stale && visible.length > checked.size && visible.length <= limit;
   const canReview = !stale && selected.length > 0 && selected.length <= limit;
@@ -230,7 +232,7 @@ function ReviewPanel({ tasks, excluded, refresh, close }: ReviewProps & { close:
           ) : (
             <>
               可审 {tasks.length} 张{keyword && `，当前匹配 ${visible.length} 张`}。
-              {excluded > 0 && `已排除 ${excluded} 张流转记录不完整的待审任务。`}
+              {excluded && `已排除仅可查看的待审任务（${excluded}）。`}
               请逐张核对，修改筛选将清空勾选。
             </>
           )}

@@ -1,4 +1,4 @@
-import { allowedActions, type Task, type TaskAction, type TaskStatus } from "@/lib/power";
+import { allowedActions, type InspectionItem, type Task, type TaskAction, type TaskStatus } from "@/lib/power";
 
 const afterAction: Record<TaskAction, TaskStatus> = {
   submit: "submitted",
@@ -32,4 +32,39 @@ export function hasTaskHistory({ historyIncomplete, history, version, status }: 
     }
   }
   return state === status;
+}
+
+type ItemSource = Pick<Task, "itemsIncomplete" | "planVersion"> & {
+  inspectionItems?: (InspectionItem | null)[] | null;
+};
+
+// 早期文字单没有方案版本。带版本的单据必须能还原派发时的检查项。
+export function hasTaskItems(task: ItemSource) {
+  if (task.itemsIncomplete) return false;
+  const items = task.inspectionItems;
+  if (items == null || (Array.isArray(items) && !items.length)) return !("planVersion" in task);
+  if (!Array.isArray(items)) return false;
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (!item || typeof item.id !== "string" || !item.id.trim() || ids.has(item.id)) return false;
+    if (typeof item.name !== "string" || !item.name.trim()) return false;
+    if (item.inputType === "choice" || item.inputType === "multiChoice") {
+      if (!Array.isArray(item.options) || !item.options.length || !item.options.every((o) => typeof o === "string"))
+        return false;
+    } else if (item.inputType !== "text" && item.inputType !== "number") return false;
+    ids.add(item.id);
+  }
+  return true;
+}
+
+export type TaskIssue = { historyIncomplete: boolean; itemsIncomplete: boolean; reason: string };
+
+export function taskIssue(task: Task): TaskIssue | undefined {
+  const historyIncomplete = !hasTaskHistory(task);
+  const itemsIncomplete = !hasTaskItems(task);
+  if (!historyIncomplete && !itemsIncomplete) return;
+  const fields = [];
+  if (historyIncomplete) fields.push("流转记录");
+  if (itemsIncomplete) fields.push("巡检项目资料");
+  return { historyIncomplete, itemsIncomplete, reason: `${fields.join("和")}不完整` };
 }

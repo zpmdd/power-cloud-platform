@@ -20,7 +20,7 @@ import { Empty, Pending } from "../../_components/state";
 import { BatchReview } from "./batch-review";
 import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
 import { TaskDetail, type TaskDraft } from "./task-detail";
-import { hasTaskHistory } from "./task-history";
+import { type TaskIssue, taskIssue } from "./task-history";
 
 const tones = {
   assigned: "bg-blue-500/10 text-(--series-primary)",
@@ -39,6 +39,12 @@ function Status({ value }: { value: TaskStatus }) {
 
 function planValue(value?: string) {
   return value?.trim() ? `value:${value.trim()}` : "missing";
+}
+
+function issueSummary(issues: Iterable<TaskIssue>) {
+  const counts = new Map<string, number>();
+  for (const { reason } of issues) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  return Array.from(counts, ([reason, count]) => `${reason} ${count} 张`).join("，");
 }
 
 function PlanFilter({
@@ -119,10 +125,16 @@ export function TaskBoard() {
       [task.title, task.id, task.planId].some((value) => value.toLowerCase().includes(keyword)),
   );
   const filtered = matching.filter((task) => status === "all" || task.status === status);
-  const incomplete = new Set(filtered.filter((task) => !hasTaskHistory(task)));
-  const pending = filtered.filter((task) => task.status === "submitted");
-  const reviewable = pending.filter((task) => !incomplete.has(task));
-  const excluded = pending.length - reviewable.length;
+  const incomplete = new Map<Task, TaskIssue>();
+  const excluded: TaskIssue[] = [];
+  const reviewable: Task[] = [];
+  for (const task of filtered) {
+    const issue = taskIssue(task);
+    if (issue) incomplete.set(task, issue);
+    if (task.status !== "submitted") continue;
+    if (issue) excluded.push(issue);
+    else reviewable.push(task);
+  }
   const selected = filtered.find((task) => task.id === taskId) ?? filtered[0];
   function clear() {
     setStatus("all");
@@ -147,7 +159,7 @@ export function TaskBoard() {
           <BatchReview
             key={JSON.stringify([station.id, status, year, from, to, workPlan, query])}
             tasks={reviewable}
-            excluded={excluded}
+            excluded={issueSummary(excluded)}
             refresh={tasks.reload}
           />
         )}
@@ -207,10 +219,10 @@ export function TaskBoard() {
                   role="status"
                   className="rounded-md bg-amber-500/10 p-2 text-xs leading-relaxed text-amber-900 dark:text-amber-200"
                 >
-                  当前筛选中 {incomplete.size} 张任务流转记录不完整，仅可查看。
+                  当前筛选中 {incomplete.size} 张任务仅可查看（{issueSummary(incomplete.values())}）。
                   {role === "reviewer" &&
-                    excluded > 0 &&
-                    `待审任务已排除 ${excluded} 张，可批审 ${reviewable.length} 张。`}
+                    excluded.length > 0 &&
+                    `待审任务已排除 ${excluded.length} 张，可批审 ${reviewable.length} 张。`}
                 </p>
               )}
               <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
@@ -290,7 +302,7 @@ export function TaskBoard() {
                   <span className="text-muted-foreground flex flex-wrap justify-between gap-1 text-xs tabular-nums">
                     <span>#{task.id.slice(0, 8)}</span>
                     <PlanPeriod task={task} />
-                    {!task.plannedDate && !incomplete.has(task) && (
+                    {!task.plannedDate && !incomplete.get(task)?.historyIncomplete && (
                       <span>派单 {timestamp(task.history[0].at).slice(0, 16)}</span>
                     )}
                   </span>
@@ -299,7 +311,7 @@ export function TaskBoard() {
                   </span>
                   {incomplete.has(task) && (
                     <span className="block text-xs font-medium text-amber-800 dark:text-amber-300">
-                      流转记录不完整 · 只读
+                      {incomplete.get(task)?.reason} · 只读
                     </span>
                   )}
                 </button>

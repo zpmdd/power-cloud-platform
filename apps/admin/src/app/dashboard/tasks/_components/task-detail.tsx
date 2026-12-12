@@ -16,7 +16,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
-import { allowedActions, roles, type Task, type TaskAction, timestamp } from "@/lib/power";
+import {
+  type Answer,
+  allowedActions,
+  type InspectionItem,
+  roles,
+  type Task,
+  type TaskAction,
+  timestamp,
+} from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { Failure } from "../../_components/state";
@@ -26,7 +34,7 @@ import { photoPayload } from "./photo-files";
 import { PhotoGallery } from "./photo-gallery";
 import { initialPhotos, PhotoPicker, type PhotoSelection } from "./photo-picker";
 import { PlanPeriod, samePeriod } from "./plan-period";
-import { hasTaskHistory } from "./task-history";
+import { hasTaskHistory, hasTaskItems, taskIssue } from "./task-history";
 
 const actions = {
   assign: { name: "生成任务", icon: ClipboardPlus },
@@ -35,21 +43,45 @@ const actions = {
   archive: { name: "审核归档", icon: Archive },
 };
 
-function SubmissionDetails({ task, entry }: { task: Task; entry: Task["history"][number] }) {
+function RecordedAnswers({ answers, expanded = false }: { answers: Answer[]; expanded?: boolean }) {
+  return (
+    <details open={expanded} className="space-y-2 text-[0.8125rem]">
+      <summary className="cursor-pointer text-(--series-primary)">按原项目编号查看答案（{answers.length} 项）</summary>
+      <dl className="divide-y rounded-lg border px-3 [overflow-wrap:anywhere]">
+        {answers.map(({ itemId, value }) => (
+          <div key={itemId} className="space-y-1 py-2">
+            <dt className="text-muted-foreground">{itemId}</dt>
+            <dd className="whitespace-pre-wrap">{answerText(value)}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+function SubmissionDetails({
+  taskId,
+  items,
+  entry,
+}: {
+  taskId: string;
+  items: InspectionItem[];
+  entry: Task["history"][number];
+}) {
   const [open, setOpen] = useState(false);
-  const items = task.inspectionItems ?? [];
   const photos = entry.photos ?? [];
-  if (!items.length && !photos.length) {
+  if (!items.length && !photos.length && !entry.answers?.length) {
     return entry.photos ? <p className="text-muted-foreground mt-1 text-xs">本次未附照片。</p> : null;
   }
-  const values = open && entry.answers?.length ? answerValues(entry.answers) : null;
+  const values = open && items.length && entry.answers?.length ? answerValues(entry.answers) : null;
   return (
     <details className="mt-2 space-y-2 text-[0.8125rem]" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer text-(--series-primary)">
-        本次填报明细{items.length > 0 && ` · ${entry.answers?.length ?? 0} 项`}
+        本次填报明细{(items.length > 0 || !!entry.answers?.length) && ` · ${entry.answers?.length ?? 0} 项`}
         {entry.photos && ` · 照片 ${photos.length} 张`}
       </summary>
-      {open && photos.length > 0 && <PhotoGallery taskId={task.id} photos={photos} />}
+      {open && photos.length > 0 && <PhotoGallery taskId={taskId} photos={photos} />}
+      {open && !items.length && !!entry.answers?.length && <RecordedAnswers answers={entry.answers} expanded />}
       {open && items.length > 0 && !values && <p className="text-muted-foreground text-xs">本次未记录逐项答案。</p>}
       {values && (
         <dl className="mt-2 divide-y rounded-lg border px-3 [overflow-wrap:anywhere]">
@@ -69,6 +101,7 @@ function SubmissionDetails({ task, entry }: { task: Task; entry: Task["history"]
 
 export const Timeline = memo(function Timeline({ task }: { task: Task }) {
   if (!hasTaskHistory(task)) return null;
+  const items = hasTaskItems(task) ? (task.inspectionItems ?? []) : [];
   return (
     <details open className="space-y-4 p-4 @xl:p-5">
       <summary className="panel-title cursor-pointer">
@@ -101,7 +134,7 @@ export const Timeline = memo(function Timeline({ task }: { task: Task }) {
                     {entry.note}
                   </p>
                 )}
-                {entry.action === "submit" && <SubmissionDetails task={task} entry={entry} />}
+                {entry.action === "submit" && <SubmissionDetails taskId={task.id} items={items} entry={entry} />}
               </div>
             </li>
           );
@@ -129,18 +162,20 @@ type DetailProps = {
 
 export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
   const { role, station } = useStation();
-  const complete = hasTaskHistory(task);
+  const issue = useMemo(() => taskIssue(task), [task]);
+  const complete = !issue;
   const available = complete ? allowedActions(role, task.status) : [];
   const submitting = available.includes("submit");
   const reviewing = available.includes("archive");
   const [draft] = useState(() => (complete ? drafts.get(task) : undefined));
   const [note, setNote] = useState(draft?.note ?? (submitting ? task.result : ""));
   const [selection, setSelection] = useState(() => draft?.selection ?? initialPhotos(task));
-  const [values, setValues] = useState(() => draft?.values ?? answerValues(task.answers));
+  const [values, setValues] = useState(() => draft?.values ?? answerValues(task.answers ?? []));
   const change = useCallback((id: string, value: Value) => {
     setValues((previous) => new Map(previous).set(id, value));
   }, []);
-  const inspection = useMemo(() => checkItems(task.inspectionItems, values), [task.inspectionItems, values]);
+  const items = issue?.itemsIncomplete ? undefined : (task.inspectionItems ?? undefined);
+  const inspection = useMemo(() => checkItems(items, values), [items, values]);
   const [confirming, setConfirming] = useState(false);
   const { busy, failure: requestFailure, execute } = useOperation();
   const failure = requestFailure ?? draft?.conflict;
@@ -156,7 +191,7 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
   const blocked = busy || Boolean(failure?.conflict);
   const noteLength = Array.from(note.trim()).length;
   const waiting = task.status === "submitted" ? "等待审核员处理。" : "等待运行员填报巡检结果。";
-  const last = complete ? task.history.at(-1) : undefined;
+  const last = issue?.historyIncomplete ? undefined : task.history.at(-1);
 
   function canPerform(action: TaskAction) {
     if (blocked || !available.includes(action) || task.stationId !== station.id) return false;
@@ -192,8 +227,9 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
           throw new ApiError("返回的任务与当前任务不符，请重新加载后核对。", 409);
         if (next.version !== task.version + 1 || !samePeriod(task, next))
           throw new ApiError("返回的任务版本或计划期与预期不符，请重新加载后核对。", 409);
-        if (!hasTaskHistory(next))
-          throw new ApiError("操作可能已生效，但返回的流转记录不完整，请重新加载后核对。", 409);
+        const responseIssue = taskIssue(next);
+        if (responseIssue)
+          throw new ApiError(`操作可能已生效，但返回的${responseIssue.reason}，请重新加载后核对。`, 409);
         if (action === "submit" && (next.photos?.length ?? 0) !== selection.photos.length)
           throw new ApiError("任务可能已提交，但返回的照片数量不符，请重新加载后核对。", 409);
         return next;
@@ -207,9 +243,9 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
   return (
     <>
       <div className="space-y-4 border-b p-4 text-sm @xl:p-5">
-        {!complete && (
+        {issue && (
           <p role="alert" className="rounded-lg bg-amber-500/10 p-3 leading-relaxed text-amber-900 dark:text-amber-200">
-            流转记录不完整，仅可查看现有资料，无法填报或审核。请核实原始记录后刷新数据。
+            {issue.reason}，仅可查看现有资料，无法填报或审核。请核实原始记录后刷新数据。
           </p>
         )}
         {last?.action === "return" && (
@@ -224,6 +260,7 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
         {inspection.total > 0 && (
           <InspectionItems inspection={inspection} disabled={blocked} change={submitting ? change : undefined} />
         )}
+        {issue?.itemsIncomplete && !!task.answers?.length && <RecordedAnswers answers={task.answers} />}
         {task.result && !submitting && (
           <div className="space-y-1.5">
             <h3 className="font-medium">巡检结果</h3>
