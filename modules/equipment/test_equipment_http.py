@@ -70,6 +70,28 @@ class EquipmentHttpTests(unittest.TestCase):
         self.assertEqual(self.request(path, role="manager", sid="S2")[0], 404)
         self.assertEqual(self.recorded("tool"), [("S1-T1", 2)])
 
+    def test_concurrent_event_corrections_and_transition(self):
+        path = "events/S1-E1"
+        reason = "虚构复核登记说明"
+
+        def change(description):
+            return self.request(path, "PUT", dict(version=1, reason=reason, description=description))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = dict(pool.map(change, ("虚构甲", "虚构乙")))
+            self.assertEqual(set(results), {200, 409})
+            winner = results[200]
+            self.assertEqual(self.request(path), (200, winner))
+            self.assertEqual(winner["history"][-1]["after"]["description"], winner["description"])
+            edit = pool.submit(self.request, path, "PUT", dict(version=2, reason=reason, type="other"))
+            step = pool.submit(self.request, path + "/actions", "POST",
+                               dict(version=2, action="analyze", note="虚构分析说明"))
+            results = dict([edit.result(), step.result()])
+        self.assertEqual(set(results), {200, 409})
+        self.assertEqual(self.request(path), (200, results[200]))
+        self.assertEqual(results[200]["history"][:-1], winner["history"])
+        self.assertEqual(self.recorded("event"), [("S1-E1", 3), ("S1-E1", 2)])
+
     def test_event_creation_filter_and_role(self):
         code, event = self.request("events", "POST", dict(
             project="示例组（虚构）", type="other", occurredAt="2026-10-01T00:00",
@@ -103,9 +125,9 @@ class ImportHttpTests(unittest.TestCase):
         self.addCleanup(worker.join)
         self.addCleanup(self.http.shutdown)
 
-    def request(self, path, headers, body=None):
+    def request(self, path, headers, body=None, method=None):
         with closing(HTTPConnection(*self.http.server_address, timeout=5)) as conn:
-            conn.request("GET" if body is None else "POST", "/api/" + path,
+            conn.request(method or ("GET" if body is None else "POST"), "/api/" + path,
                          json.dumps(body, ensure_ascii=False).encode() if body is not None else None,
                          {**headers, "Content-Type": "application/json"})
             response = conn.getresponse()
@@ -121,6 +143,37 @@ class ImportHttpTests(unittest.TestCase):
     def test_event_import_concurrent_confirm(self):
         self.start_service()
         self.concurrent_confirm("event-imports", "events")
+
+    def test_competing_correction_and_import_never_duplicate_or_split_batch(self):
+        self.start_service()
+        headers = {"X-Demo-Role": "operator"}
+        imports = "stations/S1/equipment/event-imports"
+        events = "stations/S1/equipment/events"
+        path = events + "/S1-E1"
+        original = self.request(path, headers)[1]
+        text = self.request(imports + "/template", headers)[1]
+        preview = self.request(imports + "/preview", headers, dict(csv=text))[1]
+        confirm = dict(csv=text, version=preview["version"])
+        row = preview["rows"][0]
+        change = dict(version=1, reason="虚构并发核对",
+                      **{k: row[k] for k in ("project", "type", "occurredAt", "description")})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            edit = pool.submit(self.request, path, headers, change, "PUT")
+            batch = pool.submit(self.request, imports + "/confirm", headers, confirm)
+            edit_status, updated = edit.result()
+            batch_status, receipt = batch.result()
+        self.assertEqual({edit_status, batch_status}, {200, 409})
+        self.assertEqual(self.request(path, headers), (200, updated if edit_status == 200 else original))
+        imported = batch_status == 200
+        self.assertEqual(len(self.request(imports, headers)[1]["items"]), int(imported))
+        if imported:
+            self.assertEqual(receipt["imported"], 2)
+        rows = self.request(events, headers)[1]["items"]
+        self.assertEqual(len(rows), 5 if imported else 3)
+        for index, candidate in enumerate(preview["rows"]):
+            count = sum(event["description"] == candidate["description"] for event in rows)
+            self.assertEqual(count, 1 if index == 0 or imported else 0)
+        self.assertEqual(self.request(imports + "/confirm", headers, confirm)[0], 409)
 
     def concurrent_confirm(self, slug, kind):
         headers = {"X-Demo-Role": "operator"}
@@ -196,21 +249,91 @@ class ImportHttpTests(unittest.TestCase):
         other = "stations/S2/safety/overview?from=2026-11-30&to=2026-12-06"
         self.assertEqual(self.request(other, manager)[1]["events"], [])
 
-    def account_headers(self):
+    def account_headers(self, manager_sites=("S2",)):
         accounts = self.root / "identity.sqlite"
         self.start_service(accounts)
 
-        def sign_in(role, sid):
+        def sign_in(role, *sites):
             body = dict(username=secrets.token_hex(12), password=secrets.token_urlsafe(24))
-            create_account(accounts, body["username"], body["password"], role, [sid])
+            create_account(accounts, body["username"], body["password"], role, list(sites))
             status, result = self.request("login", {}, body)
             self.assertEqual(status, 200)
             return {"Authorization": "Bearer " + result["token"]}
 
         operator = sign_in("operator", "S1")
-        manager = sign_in("manager", "S2")
+        manager = sign_in("manager", *manager_sites)
         reviewer = sign_in("reviewer", "S1")
         return operator, reviewer, manager
+
+    def test_event_correction_demo(self):
+        self.start_service()
+        self.check_correction({"X-Demo-Role": "operator"}, {"X-Demo-Role": "reviewer"},
+                              {"X-Demo-Role": "manager"})
+
+    def test_event_correction_accounts(self):
+        operator, reviewer, manager = self.account_headers(("S1", "S2"))
+        path = "stations/S1/equipment/events/S1-E1"
+        body = dict(version=1, reason="虚构登记修订", type="other")
+        self.assertEqual(self.request(path, {}, body, "PUT")[0], 401)
+        self.assertEqual(self.request(path, {"X-Demo-Role": "operator"}, body, "PUT")[0], 403)
+        self.check_correction(operator, reviewer, manager)
+
+    def check_correction(self, operator, reviewer, manager):
+        base = "stations/S1/equipment/"
+        imports = base + "event-imports"
+        events = base + "events"
+        csv_text = self.request(imports + "/template", operator)[1].replace("11-23 08:15", "11-29 23:59:59")
+        preview = self.request(imports + "/preview", operator, dict(csv=csv_text))[1]
+        confirmation = dict(csv=csv_text, version=preview["version"])
+        status, batch = self.request(imports + "/confirm", operator, confirmation)
+        self.assertEqual(status, 200)
+        ident = batch["rows"][0]["eventId"]
+        path = events + "/" + ident
+        original = self.request(path, operator)[1]
+        body = dict(version=1, reason="核对虚构发生时间", occurredAt="2026-12-01T00:00:01",
+                    description="虚构修订后说明", foundAt="2026-12-08T09:00:00")
+        for reader in (manager, reviewer):
+            self.assertEqual(self.request(path, reader, body, "PUT")[0], 403)
+        foreign = path.replace("/S1/", "/S2/")
+        self.assertEqual(self.request(foreign, operator, body, "PUT")[0], 403)
+        self.assertEqual(self.request(foreign, manager)[0], 404)
+        self.assertEqual(self.request(events + "/S2-E1", operator, body, "PUT")[0], 404)
+        self.assertEqual(self.request(path, operator, dict(body, reason="  "), "PUT")[0], 400)
+        self.assertEqual(self.request(path, operator), (200, original))
+        periods = ("week=2026-W48", "month=2026-11", "week=2026-W49", "month=2026-12", "week=2026-W50")
+        before = {period: self.report_events(period, reviewer) for period in periods}
+        status, current = self.request(path, operator, body, "PUT")
+        self.assertEqual(status, 200)
+        self.assertEqual(current["history"][:-1], original["history"])
+        self.assertEqual(current["history"][-1]["note"], body["reason"])
+        self.assertEqual(current["history"][-1]["before"]["registeredAt"], batch["at"])
+        self.assertEqual(self.request(path, operator, body, "PUT")[0], 409)
+        stale = dict(version=1, action="analyze", note="分析说明（虚构）")
+        self.assertEqual(self.request(path + "/actions", operator, stale)[0], 409)
+        self.assertEqual(self.request(path, reviewer), (200, dict(current, actions=[])))
+        self.assertEqual(self.request(imports + "/" + batch["id"], manager), (200, batch))
+        self.assertEqual(self.request(imports + "/preview", operator, dict(csv=csv_text))[1]["duplicates"], 2)
+        self.assertEqual(self.request(imports + "/confirm", operator, confirmation)[0], 409)
+        for period, previous in before.items():
+            if period in periods[:2]:
+                self.assertEqual(previous.pop(ident), ("2026-11-29", "已登记"))
+            elif period in periods[2:4]:
+                self.assertNotIn(ident, previous)
+                previous[ident] = ("2026-12-01", "已登记")
+            else:
+                self.assertNotIn(ident, previous)
+            self.assertEqual(self.report_events(period, manager), previous)
+        for month in ("2026-11", "2026-12"):
+            query = "?month=" + month + "&foundFrom=2026-12-08&foundTo=2026-12-08"
+            items = self.request(events + query, reviewer)[1]["items"]
+            self.assertEqual([i["id"] for i in items], [ident] if month == "2026-12" else [])
+        log = self.request("stations/S1/activity?resource=event", manager)[1]["items"]
+        self.assertEqual(len(log), 3)
+        self.assertEqual((log[0]["subjectId"], log[0]["action"], log[0]["version"], log[0]["role"]),
+                         (ident, "更正不安全事件", 2, "operator"))
+        self.assertEqual(bool(log[0]["actorId"]), "Authorization" in operator)
+        self.assertNotIn(body["reason"], json.dumps(log, ensure_ascii=False))
+        self.assertEqual(self.request("stations/S2/activity?resource=event", manager)[1]["items"], [])
 
     def test_discovery_in_demo_mode(self):
         self.start_service()

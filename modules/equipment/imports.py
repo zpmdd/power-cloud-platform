@@ -7,7 +7,7 @@ import re
 from uuid import uuid4
 
 from domain import Problem, check
-from . import _event, _get, _save, _tool
+from . import EVENT_FIELDS, _event, _event_key, _existing_event_keys, _get, _save, _tool
 
 
 TOOL_HEADER = ("项目部", "名称", "编号", "规格型号", "出厂编号", "存放位置",
@@ -16,7 +16,6 @@ TOOL_FIELDS = ("project", "name", "code", "model", "serialNumber", "location",
                "status", "cycleMonths", "lastCheckDate", "remarks")
 STATUSES = {"在库": "stored", "送检": "testing", "报废": "retired"}
 EVENT_HEADER = ("项目部", "事件类型", "发生时间", "事件描述")
-EVENT_FIELDS = ("project", "type", "occurredAt", "description")
 EVENT_CODES = {"人身": "person", "设备": "equipment", "火灾": "fire",
                "环境": "environment", "未遂": "nearMiss", "其他": "other"}
 MAX_ROWS = 100
@@ -111,11 +110,6 @@ def _inspect_tools(db, sid, rows, at):
     return report, tools, duplicates
 
 
-def _event_key(event):
-    # 事件没有业务编号。按登记时规范化的四个字段比对，后续状态变化不影响查重。
-    return tuple(event[key] for key in EVENT_FIELDS)
-
-
 def _inspect_events(db, sid, rows, at, columns):
     report, parsed = [], []
     lines = {}
@@ -146,12 +140,7 @@ def _inspect_events(db, sid, rows, at, columns):
         lines.setdefault(key, []).append(line)
         parsed.append((row, event, key))
 
-    existing = set()
-    if parsed:
-        for record in db.execute("SELECT data FROM equipment_records WHERE station=? AND kind='events'", (sid,)):
-            key = _event_key(json.loads(record[0]))
-            if key in lines:
-                existing.add(key)
+    existing = _existing_event_keys(db, sid, lines) if parsed else set()
     events = []
     for row, event, key in parsed:
         matches = lines[key]

@@ -21,6 +21,8 @@ TRANSITIONS = {
 }
 EVENT_STATUSES = {"reported"} | {step[2] for step in TRANSITIONS.values()}
 EVENT_TYPES = {"person", "equipment", "fire", "environment", "nearMiss", "other"}
+EVENT_FIELDS = ("project", "type", "occurredAt", "description")
+EVENT_EDITABLE = {*EVENT_FIELDS, "foundAt"}
 TOOL_STATUSES = {"stored", "testing", "retired"}
 DUE_STATUSES = {"missing", "overdue", "today", "soon", "later"}
 WARNING_DAYS = 30
@@ -57,19 +59,78 @@ def _event_time(body, key, label, at):
     return moment.isoformat(timespec="seconds")
 
 
-def _event(sid, ident, body, at):
-    check(body.keys() <= {"project", "type", "description", "occurredAt", "foundAt"})
-    event = dict(id=ident, stationId=sid, project=_text(body, "project", "项目部"),
+def _event_fields(body, at):
+    check(body.keys() <= EVENT_EDITABLE)
+    event = dict(project=_text(body, "project", "项目部"),
                  type=_choice(body, "type", "事件类型", EVENT_TYPES),
                  description=_text(body, "description", "事件描述", 1000),
-                 occurredAt=_event_time(body, "occurredAt", "发生时间", at),
-                 completedAt=None, status="reported", version=1)
+                 occurredAt=_event_time(body, "occurredAt", "发生时间", at))
     # 缺少发现时间的历史事件和旧样表保留原字段，不以发生或登记时间代填。
     if body.get("foundAt") is not None:
         event["foundAt"] = _event_time(body, "foundAt", "发现时间", at)
         check(event["foundAt"] >= event["occurredAt"], 400, "发现时间不能早于发生时间")
+    return event
+
+
+def _event(sid, ident, body, at):
+    event = dict(id=ident, stationId=sid, **_event_fields(body, at),
+                 completedAt=None, status="reported", version=1)
     event["history"] = [dict(version=1, action="report", status="reported",
                              role="operator", at=at, note=event["description"])]
+    return event
+
+
+def _event_key(event):
+    return tuple(event[key] for key in EVENT_FIELDS)
+
+
+def _existing_event_keys(db, sid, keys, exclude=None):
+    """同一站点内，现值与历次更正前的值覆盖所有登记版本。"""
+    matches = set()
+    rows = db.execute("SELECT id,data FROM equipment_records WHERE station=? AND kind='events'", (sid,))
+    for ident, data in rows:
+        if ident == exclude:
+            continue
+        event = json.loads(data)
+        versions = [_event_key(event)]
+        versions.extend(_event_key(h["before"]) for h in event["history"] if h["action"] == "correct")
+        matches.update(key for key in versions if key in keys)
+        if len(matches) == len(keys):
+            break
+    return matches
+
+
+def _correct_event(db, sid, ident, body, at):
+    check(body.keys() <= EVENT_EDITABLE | {"reason", "version"}, 400, "只能更正事件基本资料")
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    event = _get(db, sid, "events", ident)
+    verify_version(body, event["version"])
+    history = event["history"]
+    check(event["id"] == ident and event["stationId"] == sid and history
+          and history[0]["action"] == "report" and len(history) == event["version"],
+          409, "事件与登记历史不一致，无法更正")
+    check(event["status"] == "reported" and event["completedAt"] is None
+          and all(h["action"] == "correct" for h in history[1:]),
+          409, "事件已流转，不能再更正基本资料")
+    reason = _text(body, "reason", "更正原因", 1000)
+    original = {key: value for key, value in event.items() if key in EVENT_EDITABLE}
+    updates = {key: value for key, value in body.items() if key in EVENT_EDITABLE}
+    fields = _event_fields({**original, **updates}, at)
+    check(fields != original, 400, "事件基本资料没有变化")
+    check(not _existing_event_keys(db, sid, {_event_key(fields)}, exclude=ident),
+          409, "与本站其他事件的当前或历史资料重复，请核对后更正")
+
+    # 快照不包含嵌套历史。保留最初登记说明及时间，后续流转仅追加历史项。
+    version = event["version"]
+    common = dict(id=ident, stationId=sid, registeredAt=history[0]["at"],
+                  status="reported", completedAt=None)
+    before = dict(common, version=version, **original)
+    after = dict(common, version=version + 1, **fields)
+    history.append(dict(version=version + 1, action="correct", status="reported",
+                        role="operator", at=at, note=reason, before=before, after=after))
+    event.pop("foundAt", None)
+    event.update(fields, version=version + 1)
     return event
 
 
@@ -318,6 +379,9 @@ def handle(db, method, sid, tail, query, role, body):
         check(role != "manager", 403, "管理者仅可查阅")
         entry = _get(db, sid, kind, tail[1])
         _advance(entry, role, body, at)
+    elif method == "PUT" and kind == "events" and len(tail) == 2:
+        check(role == "operator", 403, "仅运行员可更正事件基本资料")
+        entry = _correct_event(db, sid, tail[1], body, at)
     elif method == "PUT" and kind == "tools" and len(tail) == 2:
         check(role == "operator", 403, "无台账维护权限")
         entry = _tool(sid, tail[1], body, at, _get(db, sid, kind, tail[1]))

@@ -206,12 +206,17 @@ export default function EquipmentPage() {
   }
 
   function saved(record: Detail) {
-    if (!dialog?.id) {
+    const corrected = "description" in record && record.history.at(-1)?.action === "correct";
+    if (!dialog?.id || corrected) {
       filter(blank);
       if ("occurredAt" in record) update({ month: record.occurredAt.slice(0, 7) });
     }
     if ("description" in record) {
-      toast.success("事件已更新", { description: eventStatuses[record.status] });
+      toast.success(corrected ? "事件资料已更正" : "事件已更新", {
+        description: corrected
+          ? `V${record.version} · 已按发生月 ${record.occurredAt.slice(0, 7)} 重新查询`
+          : eventStatuses[record.status],
+      });
     } else {
       toast.success("台账已保存", {
         description: `${record.code} · ${record.nextCheckDate ? `下次校验 ${record.nextCheckDate}` : "未登记校验日期"}`,

@@ -24,6 +24,7 @@ import { Failure, Pending } from "../_components/state";
 import {
   actionLabels,
   type Detail,
+  type EventSnapshot,
   eventTypes,
   type IncidentDetail,
   type Kind,
@@ -72,15 +73,25 @@ function Project({ project }: { project: string }) {
   );
 }
 
-function NewEvent({ project }: { project: string }) {
+function EventEditor({ project, event }: { project: string; event?: IncidentDetail }) {
   const [occurredAt, setOccurredAt] = useState(() =>
-    timestamp(new Date().toISOString()).slice(0, 16).replace(" ", "T"),
+    event ? event.occurredAt.slice(0, 19) : timestamp(new Date().toISOString()).slice(0, 16).replace(" ", "T"),
   );
   return (
     <>
+      {event && (
+        <div className="bg-muted/50 space-y-1 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
+          <p>
+            事件编号 {event.id} · 登记于 {timestamp(event.history[0].at)}
+          </p>
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            本地演示仅允许在流转前更正。更正前后资料和原因将保留，原导入回执不变。周月报按更正后的发生日统计。
+          </p>
+        </div>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Project project={project} />
-        <Choice name="type" label="事件类型" options={eventTypes} />
+        <Project project={event?.project ?? project} />
+        <Choice name="type" label="事件类型" options={eventTypes} initial={event?.type} />
       </div>
       <div className="space-y-2">
         <div className="grid gap-4 sm:grid-cols-2">
@@ -91,6 +102,7 @@ function NewEvent({ project }: { project: string }) {
               id="occurredAt"
               name="occurredAt"
               min="1000-01-01T00:00"
+              step={1}
               value={occurredAt}
               onChange={(e) => setOccurredAt(e.target.value)}
               required
@@ -104,18 +116,48 @@ function NewEvent({ project }: { project: string }) {
               name="foundAt"
               aria-describedby="foundAt-hint"
               min={occurredAt || "1000-01-01T00:00"}
+              step={1}
+              defaultValue={event?.foundAt?.slice(0, 19)}
             />
           </div>
         </div>
         <p id="foundAt-hint" className="text-muted-foreground text-xs">
-          发现时间也按东八区填写，不能早于发生时间或晚于当前时间。未知时留空。
+          发现时间也按东八区填写，不能早于发生时间或晚于当前时间。
+          {event?.foundAt ? "清空后将标为未知。" : "未知时留空。"}
         </p>
       </div>
       <div className="space-y-2">
         <Label htmlFor="description">事件描述</Label>
-        <Textarea id="description" name="description" placeholder="填写虚构事件的发生情况" required maxLength={1000} />
+        <Textarea
+          id="description"
+          name="description"
+          defaultValue={event?.description}
+          placeholder="填写虚构事件的发生情况"
+          required
+          maxLength={1000}
+        />
       </div>
+      {event && (
+        <div className="space-y-2">
+          <Label htmlFor="reason">更正原因（必填）</Label>
+          <Textarea id="reason" name="reason" required maxLength={1000} placeholder="说明哪些资料有误及更正依据" />
+        </div>
+      )}
     </>
+  );
+}
+
+function Snapshot({ label, data }: { label: string; data: EventSnapshot }) {
+  return (
+    <div className="bg-muted/50 space-y-1 rounded-md p-2 [overflow-wrap:anywhere]">
+      <p className="font-medium">
+        {label} · V{data.version} · {eventTypes[data.type]} · {data.project}
+      </p>
+      <p className="whitespace-pre-wrap">{data.description}</p>
+      <p className="text-muted-foreground text-xs tabular-nums">
+        发生 {timestamp(data.occurredAt)} · 发现 {data.foundAt ? timestamp(data.foundAt) : "未知"}
+      </p>
+    </div>
   );
 }
 
@@ -130,6 +172,9 @@ function EventTracking({ event }: { event: IncidentDetail }) {
             {eventTypes[event.type]} · {event.project}
           </span>
         </div>
+        <p className="text-muted-foreground text-xs">
+          事件编号 {event.id} · 登记于 {timestamp(event.history[0].at)}
+        </p>
         <p className="whitespace-pre-wrap">{event.description}</p>
         <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
           <span>发生时间 {timestamp(event.occurredAt)}</span>
@@ -168,7 +213,17 @@ function EventTracking({ event }: { event: IncidentDetail }) {
                     {roles[step.role].name} · {timestamp(step.at)}
                   </span>
                 </div>
-                <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{step.note}</p>
+                <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                  {step.action === "correct" && "更正原因 · "}
+                  {step.note}
+                </p>
+                {step.action === "correct" && (
+                  <details className="space-y-2">
+                    <summary className="cursor-pointer text-sm text-(--series-primary)">查看更正前后资料</summary>
+                    <Snapshot label="更正前" data={step.before} />
+                    <Snapshot label="更正后" data={step.after} />
+                  </details>
+                )}
               </li>
             ))}
         </ol>
@@ -322,21 +377,36 @@ export function RecordDialog({ kind, id, project, close, saved, refresh }: Dialo
   const { station, role } = useStation();
   const [editing, setEditing] = useState(false);
   const { busy, failure, execute } = useOperation();
-  const detail = useResource<Detail>(role, id ? stationPath(station.id, `equipment/${kind}/${id}`) : null);
-  const record = detail.data;
+  const detail = useResource<Detail>(
+    role,
+    id ? stationPath(station.id, `equipment/${kind}/${encodeURIComponent(id)}`) : null,
+  );
+  const mismatch =
+    detail.data &&
+    (detail.data.stationId !== station.id ||
+      detail.data.id !== id ||
+      ("description" in detail.data &&
+        (detail.data.history[0]?.action !== "report" || detail.data.history.length !== detail.data.version)));
+  const record = mismatch ? undefined : detail.data;
   const event = record && "description" in record ? record : undefined;
   const tool = record && "code" in record ? record : undefined;
   const canEditTool = role === "operator" && !!tool;
-  const canSave = (!id && role === "operator") || (editing && canEditTool) || Boolean(event?.actions.length);
+  const canCorrect =
+    role === "operator" &&
+    event?.status === "reported" &&
+    event.actions.includes("analyze") &&
+    event.history.every((step, index) => step.action === (index ? "correct" : "report"));
+  const canSave = editing ? canEditTool || canCorrect : (!id && role === "operator") || Boolean(event?.actions.length);
   const disabled = busy || !!failure?.conflict;
+  const saveLabel = editing && event ? "保存更正" : "保存记录";
   let title = kind === "events" ? "登记不安全事件" : "新增安全工器具";
   if (id) title = kind === "events" ? "事件详情与跟踪" : "工器具详情";
-  if (editing) title = "维护工器具台账";
+  if (editing) title = kind === "events" ? "更正事件基本资料" : "维护工器具台账";
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!canSave || disabled) return;
-    const { path, change } = mutation(kind, new FormData(e.currentTarget), record);
+    const { path, change } = mutation(kind, new FormData(e.currentTarget), record, editing);
     void execute((signal) => jsonRequest<Detail>(role, stationPath(station.id, path), signal, change), saved);
   }
 
@@ -357,12 +427,15 @@ export function RecordDialog({ kind, id, project, close, saved, refresh }: Dialo
           </DialogDescription>
         </DialogHeader>
         {id && !record ? (
-          <Pending {...detail} />
+          <Pending
+            error={mismatch ? "记录的站点、编号或版本历史不一致，请重试。" : detail.error}
+            reload={detail.reload}
+          />
         ) : (
           <form onSubmit={submit} className="min-w-0 space-y-4">
             <fieldset disabled={disabled} className="min-w-0 space-y-4">
-              {!id && kind === "events" && <NewEvent project={project} />}
-              {event && <EventTracking event={event} />}
+              {kind === "events" && (!id || (editing && canCorrect)) && <EventEditor project={project} event={event} />}
+              {event && !editing && <EventTracking event={event} />}
               {kind === "tools" && (!id || editing) && <ToolEditor project={project} tool={tool} />}
               {tool && !editing && <ToolProfile tool={tool} />}
             </fieldset>
@@ -371,15 +444,20 @@ export function RecordDialog({ kind, id, project, close, saved, refresh }: Dialo
               <Button type="button" variant="outline" disabled={busy} onClick={close}>
                 {canSave ? "取消" : "关闭"}
               </Button>
-              {canEditTool && !editing && (
-                <Button type="button" onClick={() => setEditing(true)}>
+              {(canEditTool || canCorrect) && !editing && (
+                <Button
+                  type="button"
+                  variant={canCorrect ? "outline" : "default"}
+                  disabled={disabled}
+                  onClick={() => setEditing(true)}
+                >
                   <PencilLine />
-                  维护台账
+                  {canCorrect ? "更正资料" : "维护台账"}
                 </Button>
               )}
               {canSave && (
                 <Button type="submit" disabled={disabled}>
-                  {busy ? "正在保存…" : "保存记录"}
+                  {busy ? "正在保存…" : saveLabel}
                 </Button>
               )}
             </DialogFooter>

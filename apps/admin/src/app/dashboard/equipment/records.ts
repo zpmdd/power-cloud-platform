@@ -20,6 +20,7 @@ export const eventStatuses = {
 };
 export const actionLabels = {
   report: "登记事件",
+  correct: "更正基本资料",
   analyze: "记录初步分析",
   investigate: "记录调查结果",
   plan: "记录措施方案",
@@ -47,10 +48,15 @@ export type Incident = Common & {
   occurredAt: string;
   foundAt?: string;
   completedAt: string | null;
-  actions: Exclude<keyof typeof actionLabels, "report">[];
+  actions: Exclude<keyof typeof actionLabels, "report" | "correct">[];
 };
+export type EventSnapshot = Omit<Incident, "actions"> & { registeredAt: string };
+type EventRevision = Revision & { status: Incident["status"]; note: string } & (
+    | { action: "correct"; before: EventSnapshot; after: EventSnapshot }
+    | { action: Exclude<keyof typeof actionLabels, "correct"> }
+  );
 export type IncidentDetail = Incident & {
-  history: (Revision & { action: keyof typeof actionLabels; status: Incident["status"]; note: string })[];
+  history: EventRevision[];
 };
 type ToolFields = {
   project: string;
@@ -80,16 +86,24 @@ export type Results = {
   projects: string[];
 };
 
-export function mutation(kind: Kind, form: FormData, current?: Detail) {
+export function mutation(kind: Kind, form: FormData, current?: Detail, editing = false) {
   const data: Record<string, unknown> = Object.fromEntries(form);
   if (current) data.version = current.version;
-  if (kind === "events" && data.foundAt === "") delete data.foundAt;
+  if (kind === "events" && data.foundAt === "") {
+    if (current && editing) data.foundAt = null;
+    else delete data.foundAt;
+  }
+  if (editing && current && "description" in current) {
+    // 表单会规范换行，未改动的导入文本保留原值。
+    if (data.description === current.description.replace(/\r\n?/g, "\n")) delete data.description;
+    if (data.project === current.project.replace(/[\r\n]/g, "")) delete data.project;
+  }
   if (kind === "tools") {
     data.cycleMonths = Number(form.get("cycleMonths"));
     data.lastCheckDate = form.get("lastCheckDate") || null;
   }
-  const method = kind === "tools" && current ? "PUT" : "POST";
+  const method = current && (kind === "tools" || editing) ? "PUT" : "POST";
   const base = `equipment/${kind}`;
-  const path = current ? `${base}/${current.id}${kind === "events" ? "/actions" : ""}` : base;
+  const path = current ? `${base}/${encodeURIComponent(current.id)}${method === "POST" ? "/actions" : ""}` : base;
   return { path, change: { method, body: data } } as const;
 }

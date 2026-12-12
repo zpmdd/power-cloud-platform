@@ -99,6 +99,106 @@ class EquipmentTests(unittest.TestCase):
         self.denied(409, path + "/actions", "POST", dict(action="analyze", version=9, note="虚构"))
         self.assertEqual(self.call(path, role="reviewer"), event)
 
+    def test_corrections_keep_complete_revisions_and_registration(self):
+        path = "events/S1-E1"
+        original = self.call(path)
+        self.assertNotIn("foundAt", original)
+        self.db.commit()
+        self.now.return_value = "2026-12-12T12:34:56+08:00"
+
+        def snapshot(item):
+            fields = {k: v for k, v in item.items() if k not in ("actions", "history")}
+            return dict(fields, registeredAt=original["history"][0]["at"])
+
+        changes = [
+            dict(project=" 虚构组乙 ", type="other", description=" 登记描述补充（虚构） ",
+                 occurredAt="2026-11-29T23:59:59", foundAt="2026-12-01T00:00"),
+            dict(description="虚构描述修订\n第二行"),
+            dict(foundAt=None),
+        ]
+        previous = original
+        for version, updates in enumerate(changes, 1):
+            body = dict(version=version, reason="  核对虚构原始登记  ", **updates)
+            current = self.call(path, "PUT", body)
+            self.assertEqual(current["history"][:-1], previous["history"])
+            self.assertEqual(current["history"][-1], dict(
+                action="correct", role="operator", version=version + 1, at=self.now.return_value,
+                status="reported", note=body["reason"].strip(), before=snapshot(previous), after=snapshot(current)))
+            self.assertEqual((current["id"], current["stationId"], current["version"], current["status"],
+                              current["completedAt"], current["actions"]),
+                             (original["id"], "S1", version + 1, "reported", None, ["analyze"]))
+            self.assertEqual(current["project"], "虚构组乙")
+            self.assertEqual(current["type"], "other")
+            self.assertEqual(current["occurredAt"], "2026-11-29T23:59:59+08:00")
+            self.assertEqual(current["description"], changes[min(version - 1, 1)]["description"].strip())
+            if version < 3:
+                self.assertEqual(current["foundAt"], "2026-12-01T00:00:00+08:00")
+            else:
+                self.assertNotIn("foundAt", current)
+            rows = self.call("events?month=2026-11&foundFrom=2026-12-01&type=other")["items"]
+            self.assertEqual([r["id"] for r in rows], [current["id"]] if version < 3 else [])
+            self.denied(409, path, "PUT", body)
+            previous = current
+        self.db.commit()
+        equipment.initialize(self.db)
+        self.assertEqual(self.call(path), previous)
+        self.assertEqual(self.call(path, role="reviewer"), dict(previous, actions=[]))
+        self.assertEqual(self.call(path, role="manager"), dict(previous, actions=[]))
+        self.assertNotIn("history", self.call("events?type=other")["items"][0])
+
+    def test_correction_validation_and_role_boundaries_are_atomic(self):
+        event = self.call("events", "POST", dict(EVENT, foundAt="2026-12-02T00:00"))
+        path = "events/" + event["id"]
+        body = dict(version=1, reason="虚构登记修订", description="新描述（虚构）")
+        start = self.db.total_changes
+        for invalid in (dict(version=1, description="未说明原因（虚构）"), dict(reason="虚构"),
+                        dict(version=1, reason="虚构"), dict(body, version=True), dict(body, version="1"),
+                        dict(body, reason=" \n"), dict(body, reason=None), dict(body, reason="字" * 1001),
+                        dict(body, description=" " + EVENT["description"]), dict(body, description=" "),
+                        dict(body, project=None), dict(body, type="unknown"), dict(body, foundAt=""),
+                        dict(body, occurredAt="2026-12-02T00:00:01"), dict(body, foundAt="2026-12-01T14:22:59"),
+                        dict(body, foundAt="2026-12-12T12:00:01"), dict(body, occurredAt="2026-11-30T16:00Z"),
+                        dict(body, occurredAt="2026-02-29T00:00")):
+            self.denied(400, path, "PUT", invalid)
+        for key in ("id", "stationId", "registeredAt", "completedAt", "status", "history", "actions", "note",
+                    "action", "before", "after"):
+            self.denied(400, path, "PUT", {**body, key: event.get(key)})
+        self.denied(400, path + "?q=bad", "PUT", body)
+        self.denied(400, path + "/actions", "POST", dict(action="correct", version=1, note="虚构"))
+        self.denied(403, path, "PUT", body, sid="S2")
+        self.denied(404, "events/S2-E1", "PUT", body)
+        for role in ("reviewer", "manager"):
+            self.denied(403, path, "PUT", body, role=role)
+        self.assertEqual(self.db.total_changes, start)
+        self.assertEqual(self.call(path), event)
+
+    def test_correction_never_reopens_after_analysis_return_or_closure(self):
+        path = "events/S1-E1"
+        change = dict(version=1, reason="虚构原因", project="另一个虚构组")
+        changed = self.call(path, "PUT", change)
+        action_path = path + "/actions"
+        self.denied(409, action_path, "POST", dict(action="analyze", version=1, note="虚构"))
+        for version, action in enumerate(("analyze", "investigate", "plan", "submit",
+                                          "return", "submit", "evaluate", "close"), 2):
+            role = equipment.TRANSITIONS[action][0]
+            saved = self.call(action_path, "POST", dict(action=action, version=version, note="虚构记录"), role)
+            self.denied(409, path, "PUT", dict(change, version=version + 1, project="虚构调整"))
+            self.assertEqual(self.call(path, role=role), saved)
+            self.assertEqual(saved["history"][:2], changed["history"])
+        self.assertEqual(saved["status"], "closed")
+
+    def test_inconsistent_registration_is_not_overwritten(self):
+        current = self.call("events/S1-E1")
+        original = {key: value for key, value in current.items() if key != "actions"}
+        body = dict(version=1, reason="虚构核对", project="虚构修订")
+        for corrupt in (dict(original, stationId="S2", id="S2-E1"), dict(original, history=[]),
+                        dict(original, history=original["history"] * 2)):
+            self.db.execute("UPDATE equipment_records SET data=? WHERE station='S1' AND kind='events' AND id='S1-E1'",
+                            (json.dumps(corrupt),))
+            writes = self.db.total_changes
+            self.denied(409, "events/S1-E1", "PUT", body)
+            self.assertEqual(self.db.total_changes, writes)
+
     def test_discovery_time_is_optional_and_independent(self):
         original = self.call("events/S1-E1")
         self.assertNotIn("foundAt", original)

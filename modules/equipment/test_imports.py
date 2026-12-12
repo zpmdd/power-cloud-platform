@@ -168,6 +168,52 @@ class ImportTests(ImportFixture):
 class EventImportTests(ImportFixture):
     base = "event-imports"
 
+    def test_corrections_preserve_batch_and_block_current_and_prior_duplicates(self):
+        original = self.confirmation()
+        batch = self.call("event-imports/confirm", original)
+        first, second = batch["rows"]
+        one, two = ["events/" + row["eventId"] for row in (first, second)]
+
+        def correction(row, version=1):
+            return dict(version=version, reason="虚构核对登记",
+                        **{key: row[key] for key in ("project", "type", "description", "occurredAt")})
+
+        # 更正不允许合并两条事件。修改发现时间不能绕开查重。
+        self.error(409, one, dict(correction(second), foundAt="2026-12-01T00:00"), method="PUT")
+        pending = self.header + "\n" + self.first.replace("08:15", "08:16")
+        staged = dict(csv=pending, version=self.preview(pending)["version"])
+        self.assertTrue(staged["version"])
+        middle = self.call(one, dict(version=1, reason="虚构时间核对",
+                                     occurredAt="2026-11-23T08:16"), method="PUT")
+        current = self.call(one, dict(version=2, reason="虚构描述核对",
+                                      description=first["description"] + "修订"), method="PUT")
+        for snapshot in (first, middle, current):
+            self.error(409, two, correction(snapshot), method="PUT")
+        self.assertEqual(self.call(one), current)
+        self.assertEqual(self.call(two)["version"], 1)
+        self.error(409, "event-imports/confirm", staged)
+        self.error(409, "event-imports/confirm", original)
+        self.assertEqual(self.preview(self.csv)["duplicates"], 2)
+        self.assertEqual(self.preview(pending)["duplicates"], 1)
+        self.assertEqual(self.preview(pending + "修订")["duplicates"], 1)
+        self.assertEqual(self.call("event-imports/" + batch["id"]), batch)
+        self.assertEqual(len(self.call("event-imports")["items"]), 1)
+        self.assertEqual(len(self.call("events")["items"]), 5)
+        # 同一事件有留痕地改回原资料，保留中间版本的查重依据。
+        restored = self.call(one, correction(first, 3), method="PUT")
+        self.assertEqual(restored["version"], 4)
+        self.assertEqual(restored["history"][:-1], current["history"])
+        self.assertEqual(self.preview(pending + "修订")["duplicates"], 1)
+        self.assertEqual(self.call("event-imports/" + batch["id"]), batch)
+
+    def test_correction_duplicate_scope_does_not_include_another_station(self):
+        other = self.call("events/S2-E1", role="manager", sid="S2")
+        body = dict(version=1, reason="虚构站点范围验证",
+                    **{key: other[key] for key in ("project", "type", "occurredAt", "description")})
+        saved = self.call("events/S1-E1", body, method="PUT")
+        self.assertEqual(saved["stationId"], "S1")
+        self.assertEqual(self.call("events/S2-E1", role="manager", sid="S2"), other)
+
     def test_optional_discovery_column_preserves_old_format_and_duplicate_key(self):
         old = self.preview(self.csv)
         self.assertTrue(all("foundAt" not in row for row in old["rows"]))
