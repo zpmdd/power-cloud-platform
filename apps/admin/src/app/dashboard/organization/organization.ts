@@ -31,6 +31,16 @@ export type Impact = {
   addedPermissions: string[];
   removedPermissions: string[];
 };
+export type DepartmentPreview = {
+  stationId: string;
+  version: number;
+  applied: false;
+  created: boolean;
+  departmentId: string;
+  before: Department | null;
+  after: Department;
+  users: Impact[];
+};
 export type Preview = {
   version: number;
   counts: Record<keyof typeof changes, number>;
@@ -40,6 +50,7 @@ export type Preview = {
 export type Directory = {
   version: number;
   stationId: string;
+  departmentEditing?: boolean;
   ownerDepartmentId: string;
   departments: Department[];
   users: Profile[];
@@ -76,11 +87,20 @@ export function same(a: string[], b: string[]) {
 }
 
 export function ancestry(list: TreeItem[], item: TreeItem): string[] {
-  const parent = list.find((node) => node.id === item.parentId);
-  return parent ? [...ancestry(list, parent), parent.id] : [];
+  const parents: string[] = [];
+  const seen = new Set([item.id]);
+  let current = item;
+  while (current.parentId !== null) {
+    const parent = list.find((node) => node.id === current.parentId);
+    if (!parent || seen.has(parent.id)) break;
+    seen.add(parent.id);
+    parents.push(parent.id);
+    current = parent;
+  }
+  return parents.reverse();
 }
 
-export function members(data: Directory, departmentId: string) {
+export function members(data: Pick<Directory, "departments" | "users">, departmentId: string) {
   const ids = data.departments
     .filter((d) => d.id === departmentId || ancestry(data.departments, d).includes(departmentId))
     .map((d) => d.id);

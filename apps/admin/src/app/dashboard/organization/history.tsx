@@ -9,120 +9,41 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Filter, SearchBox } from "./filters";
 import {
-  type Access,
-  actionNames,
-  type Directory,
-  type Impact,
-  names,
-  type Plan,
-  type Profile,
-  type ProfileRole,
-} from "./organization";
+  type Adjustment,
+  adjustmentType,
+  choices,
+  describe,
+  kinds,
+  legacyChoices,
+  matches,
+  type UserChange,
+  validEntry,
+} from "./history-model";
+import { type Access, actionNames, type Directory } from "./organization";
 
-type Forecast = { userId: string; name: string; permissions: string[]; reason: string };
-type UserChange = {
-  kind: "user";
-  after: Profile;
-  impact: Impact & { stationId: string; applied: boolean; version: number };
-} & ({ created: true; before: (Profile & { exists: false }) | null } | { created?: false; before: Profile });
-type Adjustment = {
-  stationId: string;
-  applied: boolean;
-  version: number;
-  at: string;
-  subjectId: string | null;
-  labels: Record<string, string>;
-} & (
-  | UserChange
-  | { kind: "role"; before: ProfileRole; after: ProfileRole }
-  | { kind: "draft"; before: Plan | null; after: Plan; forecast?: Forecast[] }
-);
-const kinds = {
-  user: "用户档案",
-  created: "新增人员档案",
-  revised: "修订人员档案",
-  role: "角色信息",
-  draft: "授权草案",
-};
-const choices = Object.entries(kinds).map(([id, name]) => ({ id, name }));
-
-function adjustmentType(entry: Adjustment) {
-  if (entry.kind !== "user") return entry.kind;
-  return entry.created ? "created" : "revised";
-}
-
-function matches(entry: Adjustment, kind: string, q: string, exactId: boolean) {
-  const type = adjustmentType(entry);
-  if (kind !== "all" && kind !== entry.kind && kind !== type) return false;
-  if (!q) return true;
-  const ids = Object.keys(entry.labels);
-  if (entry.subjectId) ids.push(entry.subjectId);
-  if (exactId) return ids.some((id) => id.toLowerCase() === q);
-  const values = [kinds[entry.kind], kinds[type], ...ids, ...Object.values(entry.labels)];
-  if (entry.kind !== "draft") {
-    values.push(entry.after.name);
-    // 新建记录的兼容占位值不是历史姓名。
-    if (entry.kind === "role" || !entry.created) values.push(entry.before.name);
+function DepartmentImpact({ data, entry }: { data: Directory; entry: Extract<Adjustment, { kind: "department" }> }) {
+  const { users } = entry.impact;
+  function summary(access: Access) {
+    const sources =
+      access.sourceIds.map((id) => (entry.labels[id] ? `${entry.labels[id]}（${id}）` : id)).join("、") || "无";
+    return `来源 ${sources} · ${access.reason || actionNames(data, access.permissions)}`;
   }
-  return values.some((value) => value.toLowerCase().includes(q));
-}
-
-function validEntry(entry: Adjustment, stationId: string) {
-  if (!entry || entry.stationId !== stationId || entry.applied !== false || !entry.labels || !entry.after) return false;
-  if (entry.kind === "draft") return entry.subjectId === null;
-  if (!entry.subjectId || entry.after.id !== entry.subjectId) return false;
-  if (entry.kind === "role") return entry.before?.id === entry.subjectId;
-  if (entry.kind !== "user") return false;
-  const { impact, subjectId } = entry;
-  if (
-    !impact ||
-    impact.stationId !== stationId ||
-    impact.applied !== false ||
-    impact.userId !== subjectId ||
-    impact.version + 1 !== entry.version ||
-    !impact.before ||
-    !impact.after ||
-    !Array.isArray(impact.before.permissions) ||
-    !Array.isArray(impact.after.permissions)
-  )
-    return false;
-  if (entry.created) {
-    const previous = entry.before;
-    return previous === null || (previous && previous.exists === false && previous.id === subjectId);
-  }
-  return entry.before?.id === subjectId && !("exists" in entry.before && entry.before.exists === false);
-}
-
-function describe(data: Directory, entry: Adjustment) {
-  const details: string[][] = [];
-  function add(label: string, before: string, after: string) {
-    if (before !== after) details.push([label, before, after]);
-  }
-  function references(ids: string[]) {
-    return ids.map((id) => (entry.labels[id] ? `${entry.labels[id]}（${id}）` : id)).join("、") || "无";
-  }
-  const state = (value: boolean) => (value ? "启用" : "停用");
-  if (entry.kind === "user") {
-    const before = entry.created ? null : entry.before;
-    const { after } = entry;
-    const departments = (ids: string[]) => names(data.departments, ids);
-    add("姓名", before?.name ?? "", after.name);
-    add("状态", before ? state(before.enabled) : "", state(after.enabled));
-    add("主部门", before ? departments([before.primaryDepartmentId]) : "", departments([after.primaryDepartmentId]));
-    add("兼职部门", before ? departments(before.otherDepartmentIds) : "", departments(after.otherDepartmentIds));
-    add("档案角色", before ? references(before.roleIds) : "", references(after.roleIds));
-  } else if (entry.kind === "role") {
-    const { before, after } = entry;
-    add("角色名称", before.name, after.name);
-    add("权限字符", before.code, after.code);
-    add("新分配", state(before.assignable), state(after.assignable));
-  } else {
-    const { before, after } = entry;
-    add("直接授权部门", before ? references(before.departmentIds) : "未保存", references(after.departmentIds));
-    add("候选角色", before ? references(before.roleIds) : "未保存", references(after.roleIds));
-    add("个人提议", before ? references(before.userIds) : "未保存", references(after.userIds));
-  }
-  return details;
+  return (
+    <div className="bg-muted/30 mt-3 space-y-2 rounded-lg border p-3 text-xs leading-5">
+      <h3 className="font-medium">保存时的部门调整试算 · 不改变登录权限</h3>
+      {!users.length && <p>没有档案的授权来源或预计动作发生变化。</p>}
+      {users.map((row) => (
+        <div key={row.userId} className="space-y-1 border-t pt-2 wrap-anywhere">
+          <p className="font-medium">
+            {entry.labels[row.userId] ?? "虚构档案"}（{row.userId}）
+          </p>
+          <p>调整前 · {summary(row.before)}</p>
+          <p>调整后 · {summary(row.after)}</p>
+          {row.pending && <p>个人提议待确认，未参与试算。</p>}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function SavedImpact({ data, entry }: { data: Directory; entry: UserChange }) {
@@ -143,7 +64,9 @@ function SavedImpact({ data, entry }: { data: Directory; entry: UserChange }) {
 
 export function History({ data }: { data: Directory }) {
   const { station, role } = useStation();
-  const resource = useResource<Adjustment[]>(role, stationPath(station.id, "organization/history"));
+  const departments = data.departmentEditing === true;
+  const path = departments ? "organization/history?includeDepartments=true" : "organization/history";
+  const resource = useResource<Adjustment[]>(role, stationPath(station.id, path));
   const [kind, setKind] = useState("all");
   const [keyword, setKeyword] = useState("");
   const q = keyword.trim().toLowerCase();
@@ -159,7 +82,8 @@ export function History({ data }: { data: Directory }) {
   // 完整档案号优先精确匹配，避免误选编号前缀相同的其他档案。
   const exactId = Boolean(
     q &&
-      (data.users.some((user) => user.id.toLowerCase() === q) ||
+      (data.departments.some((dept) => dept.id.toLowerCase() === q) ||
+        data.users.some((user) => user.id.toLowerCase() === q) ||
         history.some((entry) => entry.subjectId?.toLowerCase() === q)),
   );
   const rows = history.filter((entry) => matches(entry, kind, q, exactId));
@@ -168,7 +92,7 @@ export function History({ data }: { data: Directory }) {
       <div className="flex flex-wrap items-center gap-2 p-4">
         <h2 className="panel-title mr-auto">调整历史 · {rows.length} 条</h2>
         <SearchBox label="搜索名称或编号" value={keyword} change={setKeyword} />
-        <Filter label="全部调整" options={choices} value={kind} change={setKind} />
+        <Filter label="全部调整" options={departments ? choices : legacyChoices} value={kind} change={setKind} />
         {(keyword || kind !== "all") && (
           <Button
             size="sm"
@@ -190,18 +114,22 @@ export function History({ data }: { data: Directory }) {
       {!rows.length && <Empty>{history.length ? "未找到匹配的调整" : "本站尚无调整记录"}</Empty>}
       <div className="divide-y border-t">
         {rows.map((entry) => {
-          const details = describe(data, entry);
-          const created = entry.kind === "user" && entry.created;
+          const details = describe(entry);
+          const created = (entry.kind === "user" || entry.kind === "department") && entry.created;
+          const firstTitle = entry.kind === "department" ? "此前无此部门" : "此前未建档";
+          const createdAt = entry.kind === "department" ? "创建时" : "建档时";
           return (
             <details key={entry.version} className="px-4 py-3">
               <summary className="cursor-pointer text-sm">
                 <span className="ml-1 inline-flex w-[calc(100%-1.5rem)] flex-wrap items-center justify-between gap-2 align-middle">
                   <span className="flex min-w-0 flex-wrap items-center gap-2">
                     <span className="text-xs text-(--series-primary) tabular-nums">V{entry.version}</span>
-                    {entry.kind === "user" && (
+                    {(entry.kind === "user" || entry.kind === "department") && (
                       <span className="bg-muted rounded-md px-1.5 py-0.5 text-xs">{kinds[adjustmentType(entry)]}</span>
                     )}
-                    <strong className="wrap-anywhere">{entry.kind === "draft" ? kinds.draft : entry.after.name}</strong>
+                    <strong className="wrap-anywhere whitespace-pre-wrap">
+                      {entry.kind === "draft" ? kinds.draft : entry.after.name}
+                    </strong>
                     {entry.subjectId && (
                       <span className="text-muted-foreground text-xs">
                         {entry.kind === "user" && "档案号 "}
@@ -209,7 +137,7 @@ export function History({ data }: { data: Directory }) {
                       </span>
                     )}
                     <span className="text-muted-foreground text-xs">
-                      {created ? "此前未建档" : details.map(([field]) => field).join("、")}
+                      {created ? firstTitle : details.map(([field]) => field).join("、")}
                     </span>
                   </span>
                   <time dateTime={entry.at} className="text-muted-foreground text-xs tabular-nums">
@@ -223,20 +151,21 @@ export function History({ data }: { data: Directory }) {
                     <tr>
                       <th>{created ? "档案项" : "调整项"}</th>
                       {!created && <th>修改前</th>}
-                      <th>{created ? "建档时" : "修改后"}</th>
+                      <th>{created ? createdAt : "修改后"}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {details.map(([field, left, right]) => (
                       <tr key={field}>
                         <td>{field}</td>
-                        {!created && <td className="min-w-32 [overflow-wrap:anywhere] whitespace-normal">{left}</td>}
-                        <td className="min-w-32 [overflow-wrap:anywhere] whitespace-normal">{right}</td>
+                        {!created && <td className="min-w-32 [overflow-wrap:anywhere] whitespace-pre-wrap">{left}</td>}
+                        <td className="min-w-32 [overflow-wrap:anywhere] whitespace-pre-wrap">{right}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+              {entry.kind === "department" && <DepartmentImpact data={data} entry={entry} />}
               {entry.kind === "user" && <SavedImpact data={data} entry={entry} />}
               {entry.kind === "draft" &&
                 (entry.forecast ? (
