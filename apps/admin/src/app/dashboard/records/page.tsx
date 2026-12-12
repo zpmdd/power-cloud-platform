@@ -40,27 +40,32 @@ function Rows({
   const [status, setStatus] = useState("all");
   const [query, setQuery] = useState("");
   const [plan, setPlan] = useState(allPlans);
+  const [planName, setPlanName] = useState("");
+  const planLabel = section === "inspections" ? "工作计划" : "生产方案";
+  const tasks = section !== "defects";
   const view = sections[section];
   const options = section === "defects" ? defectStatuses : statusNames;
   if (!data) return <Pending error={error} reload={reload} />;
   const items = annualRows(data, station.id, section, year);
   if (!items) return <Pending error="记录与当前站点或业务类型不符，请重新加载。" reload={reload} />;
-  const { counts, archived, inMonth, byStatus, selected, planYears, planError } = summarize(
+  const { counts, archived, inMonth, byStatus, selected, planYears, planNames, planError } = summarize(
     items,
     bucket,
     status,
     query,
     plan,
+    planName,
   );
   const peak = Math.max(1, ...counts);
   const planFiltered = plan.year !== "all" || Boolean(plan.from || plan.to);
-  const filtered = bucket > 0 || status !== "all" || Boolean(query) || planFiltered;
+  const filtered = bucket > 0 || status !== "all" || Boolean(query || planName) || planFiltered;
 
   function reset() {
     setBucket(0);
     setStatus("all");
     setQuery("");
     setPlan(allPlans);
+    setPlanName("");
   }
 
   return (
@@ -155,16 +160,44 @@ function Rows({
             </span>
           </h3>
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-0 flex-[1_1_13rem]">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {tasks && (planNames.length > 0 || planName) && (
+            <Select
+              value={planName ? `name:${planName}` : "all"}
+              onValueChange={(value) => setPlanName(value === "all" ? "" : value.slice(5))}
+            >
+              <SelectTrigger size="sm" aria-label={`按${planLabel}名称筛选`} className="max-w-full min-w-0 sm:max-w-56">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper" collisionPadding={8} className="max-w-[min(26rem,90vw)]">
+                <SelectItem value="all">全部{planLabel}</SelectItem>
+                {planName && !planNames.includes(planName) && (
+                  <SelectItem disabled value={`name:${planName}`}>
+                    {planName}（本年度无记录）
+                  </SelectItem>
+                )}
+                {planNames.map((name) => (
+                  <SelectItem
+                    key={name}
+                    value={`name:${name}`}
+                    className="[overflow-wrap:anywhere] whitespace-pre-wrap"
+                  >
+                    {name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <div className="relative min-w-0 flex-[1_1_14rem]">
             <Search className="text-muted-foreground pointer-events-none absolute top-1.5 left-2 size-4" />
             <Input
               type="search"
               className="h-7 pl-7 text-xs"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              aria-label="按完整编号或部分编号筛选"
-              placeholder="输入完整编号或部分编号"
+              aria-label={tasks ? `按编号、任务名或${planLabel}筛选` : "按完整编号或部分编号筛选"}
+              placeholder={tasks ? `编号、任务名或${planLabel}` : "输入完整编号或部分编号"}
+              title={tasks ? "输入关键词查找任务，加 # 只查编号" : undefined}
             />
           </div>
           <Select value={status} onValueChange={setStatus}>
@@ -212,6 +245,9 @@ function Rows({
                   <td className="max-w-80 min-w-28 [overflow-wrap:anywhere] whitespace-normal">
                     <p className="line-clamp-2 font-medium">{item.title}</p>
                     <p className="text-muted-foreground mt-1 text-xs tabular-nums select-all">#{item.id}</p>
+                    {section === "production" && item.planName && (
+                      <p className="text-muted-foreground mt-1 text-xs">生产方案 {item.planName}</p>
+                    )}
                     <p className="text-muted-foreground mt-1 text-xs tabular-nums @2xl:hidden">
                       {item.inspectionPlan && "派单日 "}
                       <time dateTime={item.day}>{item.day}</time>

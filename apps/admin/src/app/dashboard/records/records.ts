@@ -29,8 +29,10 @@ type ProductionDetail = Omit<ProductionTask, "history"> & {
 };
 export type RecordDetail = ProductionDetail | (Task & Inspection) | DefectDetail;
 export type Row = Pick<Inspection, "id" | "version" | "title" | "result"> & {
+  section: Section;
   day: string;
   endDate?: string;
+  planName?: string;
   inspectionPlan?: ReturnType<typeof savedInspectionPlan>;
   status: Status;
 };
@@ -39,6 +41,11 @@ function validDay(day: string) {
   if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
   const date = new Date(day);
   return date.getUTCFullYear() > 0 && date.toISOString().slice(0, 10) === day;
+}
+
+// 仅按派单时保存的名称查找，不能用“未记录”占位或现行方案补齐历史条件。
+function savedName(name?: string) {
+  return typeof name === "string" && name.trim() ? name : undefined;
 }
 
 // 单日任务只保存开始日。旧单缺项不从当前方案或派单日补齐。
@@ -92,16 +99,23 @@ export function annualRows(data: Source, station: string, section: Section, year
   for (const item of Array.isArray(data) ? data : data.items) {
     if (item.stationId !== station || kind(item) !== section) return;
     const { id, status, version, result } = item;
-    const fields = { id, status, version, result };
+    const fields = { id, status, version, result, section };
     if ("reportedAt" in item) {
       rows.push({ ...fields, day: item.reportedAt.slice(0, 10), title: `${item.deviceName} · ${item.description}` });
     } else if ("startDate" in item) {
-      rows.push({ ...fields, day: item.startDate, endDate: item.endDate, title: item.title });
+      rows.push({
+        ...fields,
+        day: item.startDate,
+        endDate: item.endDate,
+        title: item.title,
+        planName: savedName(item.planName),
+      });
     } else {
       rows.push({
         ...fields,
         day: item.assignedAt.slice(0, 10),
         title: item.title,
+        planName: savedName(item.workPlan),
         inspectionPlan: savedInspectionPlan(item),
       });
     }
@@ -109,11 +123,14 @@ export function annualRows(data: Source, station: string, section: Section, year
   return rows.filter((item) => item.day.startsWith(`${year}-`)).sort((a, b) => b.day.localeCompare(a.day));
 }
 
-export function summarize(items: Row[], month: number, status: string, query: string, plan = allPlans) {
-  const id = query.trim().replace(/^#/, "").toLowerCase();
+export function summarize(items: Row[], month: number, status: string, query: string, plan = allPlans, planName = "") {
+  const keyword = query.trim().toLowerCase();
+  const idOnly = keyword.startsWith("#");
+  const id = idOnly ? keyword.slice(1).trim() : keyword;
   const planError = rangeError(plan);
   const counts = Array<number>(12).fill(0);
   const planYears = new Set<string>();
+  const planNames = new Set<string>();
   const byStatus: Partial<Record<Status, number>> = {};
   const selected: Row[] = [];
   let archived = 0;
@@ -125,13 +142,27 @@ export function summarize(items: Row[], month: number, status: string, query: st
     const period = item.inspectionPlan?.period;
     const year = period && startYear(period);
     if (year) planYears.add(year);
+    if (item.planName) planNames.add(item.planName);
     if (month && month !== index) continue;
+    if (planName && item.planName !== planName) continue;
     if (planError || (plan.year !== "all" && plan.year !== year)) continue;
     if (period && !overlapsPeriod(period, plan.from, plan.to)) continue;
-    if (!item.id.toLowerCase().includes(id)) continue;
+    if (!item.id.toLowerCase().includes(id)) {
+      if (idOnly || item.section === "defects") continue;
+      if (!item.title.toLowerCase().includes(keyword) && !item.planName?.toLowerCase().includes(keyword)) continue;
+    }
     inMonth++;
     byStatus[item.status] = (byStatus[item.status] ?? 0) + 1;
     if (status === "all" || status === item.status) selected.push(item);
   }
-  return { counts, archived, inMonth, byStatus, selected, planYears: [...planYears].sort().reverse(), planError };
+  return {
+    counts,
+    archived,
+    inMonth,
+    byStatus,
+    selected,
+    planNames: [...planNames].sort((a, b) => a.localeCompare(b, "zh-CN")),
+    planYears: [...planYears].sort().reverse(),
+    planError,
+  };
 }
