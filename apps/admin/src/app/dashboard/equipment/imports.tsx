@@ -20,66 +20,109 @@ import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
-import { type Tool, toolStatuses } from "./records";
+import { eventStatuses, eventTypes, type Incident, type Kind, type Tool, toolStatuses } from "./records";
 
-type Row = Partial<Tool> & { line: number; code: string; name: string; project: string };
+const paths = { events: "equipment/event-imports", tools: "equipment/imports" };
+const labels = { events: "不安全事件", tools: "工器具" };
+type ToolRow = Partial<Tool> & { line: number; code: string; name: string; project: string };
+type EventRow = Pick<Incident, "project" | "occurredAt" | "description"> & {
+  line: number;
+  type?: Incident["type"];
+  typeLabel?: string;
+  status?: Incident["status"];
+};
 type Report = {
   total: number;
   valid: number;
   invalid: number;
   duplicates: number;
   version: string | null;
-  rows: (Row & { errors: string[] })[];
+  rows: ((ToolRow | EventRow) & { errors: string[] })[];
 };
 type Batch = { id: string; at: string; total: number; imported: number };
-type BatchDetail = Batch & { rows: (Row & { toolId: string })[] };
-type OpenTool = (id: string) => void;
+type BatchDetail = Batch & { rows: ((ToolRow & { toolId: string }) | (EventRow & { eventId: string }))[] };
+type OpenRecord = (id: string) => void;
 
-function ImportRows({ rows, openTool }: { rows: Report["rows"] | BatchDetail["rows"]; openTool?: OpenTool }) {
+function EventCells({ row, saved }: { row: EventRow; saved: boolean }) {
+  const typeLabel = row.type ? eventTypes[row.type] : (row.typeLabel ?? "");
+  return (
+    <>
+      <td className="max-w-44 [overflow-wrap:anywhere] whitespace-normal">
+        {row.project || "—"}
+        <p className="text-muted-foreground text-xs">{typeLabel || "—"}</p>
+      </td>
+      <td className="max-w-48 [overflow-wrap:anywhere] whitespace-normal">
+        {row.status ? timestamp(row.occurredAt) : row.occurredAt || "—"}
+        {saved && row.status && <p className="text-muted-foreground text-xs">{eventStatuses[row.status]}</p>}
+      </td>
+      <td className="max-w-72 min-w-40 [overflow-wrap:anywhere] whitespace-pre-wrap">{row.description || "—"}</td>
+    </>
+  );
+}
+
+function ToolCells({ row }: { row: ToolRow }) {
+  return (
+    <>
+      <td className="max-w-44">
+        <p className="truncate font-medium" title={row.code}>
+          {row.code || "—"}
+        </p>
+        <p className="text-muted-foreground truncate text-xs" title={row.name}>
+          {row.name || "—"}
+        </p>
+        {row.status && (
+          <details className="mt-1 space-y-1 text-xs [overflow-wrap:anywhere] whitespace-normal">
+            <summary className="cursor-pointer text-(--series-primary)">更多字段</summary>
+            <p>规格型号 {row.model || "—"}</p>
+            <p>出厂编号 {row.serialNumber || "—"}</p>
+            <p>存放位置 {row.location || "—"}</p>
+            <p>下次校验 {row.nextCheckDate ?? "—"}</p>
+            <p className="whitespace-pre-wrap">备注 {row.remarks || "—"}</p>
+          </details>
+        )}
+      </td>
+      <td className="max-w-44">
+        <p className="truncate" title={row.project}>
+          {row.project || "—"}
+        </p>
+        <p className="text-muted-foreground text-xs">{row.status && toolStatuses[row.status]}</p>
+      </td>
+      <td>
+        {row.cycleMonths ? `${row.cycleMonths} 个月` : "—"}
+        <p className="text-muted-foreground text-xs">{row.lastCheckDate ?? "—"}</p>
+      </td>
+    </>
+  );
+}
+
+function ImportRows({
+  kind,
+  rows,
+  openRecord,
+}: {
+  kind: Kind;
+  rows: Report["rows"] | BatchDetail["rows"];
+  openRecord?: OpenRecord;
+}) {
+  const events = kind === "events";
+  const timeHeading = openRecord ? "发生时间 / 登记状态" : "发生时间";
   return (
     <div className="max-h-[44dvh] overflow-auto rounded-lg border">
-      <table className="data-table" aria-label={openTool ? "入库时台账" : "逐行预检"}>
+      <table className="data-table" aria-label={openRecord ? "入库时台账" : "逐行预检"}>
         <thead className="bg-popover sticky top-0 z-10">
           <tr>
             <th>行</th>
-            <th>编号 / 名称</th>
-            <th>项目部 / 状态</th>
-            <th>周期 / 上次校验</th>
-            <th>{openTool ? "回查" : "预检结果"}</th>
+            <th>{events ? "项目部 / 类型" : "编号 / 名称"}</th>
+            <th>{events ? timeHeading : "项目部 / 状态"}</th>
+            <th>{events ? "事件描述" : "周期 / 上次校验"}</th>
+            <th>{openRecord ? "回查" : "预检结果"}</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={row.line}>
               <td>{row.line}</td>
-              <td className="max-w-44">
-                <p className="truncate font-medium" title={row.code}>
-                  {row.code || "—"}
-                </p>
-                <p className="text-muted-foreground truncate text-xs" title={row.name}>
-                  {row.name || "—"}
-                </p>
-                {row.status && (
-                  <details className="mt-1 space-y-1 text-xs [overflow-wrap:anywhere] whitespace-normal">
-                    <summary className="cursor-pointer text-(--series-primary)">更多字段</summary>
-                    <p>规格型号 {row.model || "—"}</p>
-                    <p>出厂编号 {row.serialNumber || "—"}</p>
-                    <p>存放位置 {row.location || "—"}</p>
-                    <p>下次校验 {row.nextCheckDate ?? "—"}</p>
-                    <p className="whitespace-pre-wrap">备注 {row.remarks || "—"}</p>
-                  </details>
-                )}
-              </td>
-              <td className="max-w-44">
-                <p className="truncate" title={row.project}>
-                  {row.project || "—"}
-                </p>
-                <p className="text-muted-foreground text-xs">{row.status && toolStatuses[row.status]}</p>
-              </td>
-              <td>
-                {row.cycleMonths ? `${row.cycleMonths} 个月` : "—"}
-                <p className="text-muted-foreground text-xs">{row.lastCheckDate ?? "—"}</p>
-              </td>
+              {"description" in row ? <EventCells row={row} saved={"eventId" in row} /> : <ToolCells row={row} />}
               <td className="max-w-56 min-w-32 whitespace-normal">
                 {"errors" in row &&
                   (row.errors.length ? (
@@ -91,8 +134,12 @@ function ImportRows({ rows, openTool }: { rows: Report["rows"] | BatchDetail["ro
                   ) : (
                     "通过"
                   ))}
-                {"toolId" in row && openTool && (
-                  <Button variant="ghost" size="sm" onClick={() => openTool(row.toolId)}>
+                {!("errors" in row) && openRecord && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => openRecord("eventId" in row ? row.eventId : row.toolId)}
+                  >
                     当前详情
                   </Button>
                 )}
@@ -115,12 +162,13 @@ async function readCsv(file: File) {
   }
 }
 
-function ImportDialog({ close, done }: { close: () => void; done: (batch: Batch) => void }) {
+function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; done: (batch: BatchDetail) => void }) {
   const { role, station } = useStation();
   const [file, setFile] = useState<File | undefined>(undefined);
   const [checked, setChecked] = useState<{ csv: string; report: Report; notice?: string } | undefined>(undefined);
   const { busy, failure, execute } = useOperation();
-  const path = stationPath(station.id, "equipment/imports");
+  const path = stationPath(station.id, paths[kind]);
+  const events = kind === "events";
   const report = checked?.report;
 
   function preview(csv: string, signal: AbortSignal) {
@@ -143,7 +191,7 @@ function ImportDialog({ close, done }: { close: () => void; done: (batch: Batch)
     void execute(
       async (signal) => {
         try {
-          return await jsonRequest<Batch>(role, `${path}/confirm`, signal, {
+          return await jsonRequest<BatchDetail>(role, `${path}/confirm`, signal, {
             method: "POST",
             body: { csv, version: report.version },
           });
@@ -172,16 +220,16 @@ function ImportDialog({ close, done }: { close: () => void; done: (batch: Batch)
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl" showCloseButton={!busy}>
         <DialogHeader>
-          <DialogTitle>导入安全工器具</DialogTitle>
+          <DialogTitle>{events ? "导入不安全事件" : "导入安全工器具"}</DialogTitle>
           <DialogDescription>
             {station.name} · 本地演示仅使用虚构数据。每批最多 100 条，UTF-8 CSV 文件上限 24 KiB。
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-w-0 flex-wrap items-end gap-3">
           <div className="min-w-44 flex-1 space-y-2">
-            <Label htmlFor="tools-csv">选择文件后自动预检</Label>
+            <Label htmlFor={`${kind}-csv`}>选择文件后自动预检</Label>
             <Input
-              id="tools-csv"
+              id={`${kind}-csv`}
               type="file"
               accept=".csv,text/csv"
               disabled={busy}
@@ -193,7 +241,7 @@ function ImportDialog({ close, done }: { close: () => void; done: (batch: Batch)
             disabled={busy}
             onClick={() =>
               void execute(
-                (signal) => download(role, `${path}/template`, signal, "工器具虚构样表.csv"),
+                (signal) => download(role, `${path}/template`, signal, `${labels[kind]}虚构样表.csv`),
                 () => toast.success("已请求下载虚构样表"),
               )
             }
@@ -202,9 +250,22 @@ function ImportDialog({ close, done }: { close: () => void; done: (batch: Batch)
             下载 CSV 样表
           </Button>
         </div>
-        <p className="text-muted-foreground text-xs">
-          保留样表列名和顺序。编号在本站内忽略大小写去重，整批通过后才可确认。校验日期按 YYYY-MM-DD 填写或留空。
-        </p>
+        <div className="text-muted-foreground space-y-1 text-xs">
+          {events ? (
+            <>
+              <p>
+                保留样表列名和顺序。发生时间按东八区 YYYY-MM-DD HH:mm 填写，类型可填
+                {Object.values(eventTypes).join("、")}。
+              </p>
+              <p>本站项目部、类型、发生时间和描述均相同的事件视为重复。整批通过后才可确认。</p>
+              <p>新事件均为“已登记”，不能导入完成时间或处理记录。列表将切到首条事件的发生月。</p>
+            </>
+          ) : (
+            <p>
+              保留样表列名和顺序。编号在本站内忽略大小写去重，整批通过后才可确认。校验日期按 YYYY-MM-DD 填写或留空。
+            </p>
+          )}
+        </div>
         {checked?.notice && (
           <p role="alert" className="text-destructive">
             {checked.notice}
@@ -213,9 +274,10 @@ function ImportDialog({ close, done }: { close: () => void; done: (batch: Batch)
         {report && (
           <>
             <p role="status" className="font-medium tabular-nums">
-              共 {report.total} 条 · 通过 {report.valid} 条 · 错误 {report.invalid} 条（含重号 {report.duplicates} 条）
+              共 {report.total} 条 · 通过 {report.valid} 条 · 错误 {report.invalid} 条（含{events ? "重复" : "重号"}{" "}
+              {report.duplicates} 条）
             </p>
-            <ImportRows rows={report.rows} />
+            <ImportRows kind={kind} rows={report.rows} />
           </>
         )}
         <Failure failure={failure} />
@@ -238,24 +300,32 @@ function ImportDialog({ close, done }: { close: () => void; done: (batch: Batch)
   );
 }
 
-function ImportHistory({ initial, openTool, close }: { initial: string; openTool: OpenTool; close: () => void }) {
+function ImportHistory({
+  kind,
+  initial,
+  openRecord,
+  close,
+}: {
+  kind: Kind;
+  initial: string;
+  openRecord: OpenRecord;
+  close: () => void;
+}) {
   const { station, role } = useStation();
   const [id, setId] = useState(initial);
-  const path = stationPath(station.id, "equipment/imports");
+  const path = stationPath(station.id, paths[kind]);
   const batches = useResource<{ items: Batch[] }>(role, id ? null : path);
   const detail = useResource<BatchDetail>(role, id ? `${path}/${id}` : null);
   const batch = detail.data;
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
+    <Dialog open onOpenChange={close}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
         <DialogHeader>
-          <DialogTitle>{id ? "批次详情" : "工器具导入记录"}</DialogTitle>
+          <DialogTitle>
+            {labels[kind]}
+            {id ? "批次详情" : "导入记录"}
+          </DialogTitle>
           <DialogDescription>
             {station.name} · {id ? "表格保留入库时的内容，当前详情显示最新台账。" : "只列出已确认入库的批次。"}
           </DialogDescription>
@@ -271,7 +341,7 @@ function ImportHistory({ initial, openTool, close }: { initial: string; openTool
                 {timestamp(batch.at)} · 批次 {batch.id.slice(0, 12)}
               </span>
             </div>
-            <ImportRows rows={batch.rows} openTool={openTool} />
+            <ImportRows kind={kind} rows={batch.rows} openRecord={openRecord} />
           </>
         )}
         {!id && !batches.data && <Pending {...batches} />}
@@ -304,7 +374,7 @@ function ImportHistory({ initial, openTool, close }: { initial: string; openTool
               </table>
             </div>
           ) : (
-            <Empty>本站还没有工器具导入记录</Empty>
+            <Empty>本站还没有{labels[kind]}导入记录</Empty>
           ))}
         <DialogFooter>
           {id && (
@@ -319,7 +389,15 @@ function ImportHistory({ initial, openTool, close }: { initial: string; openTool
   );
 }
 
-export function ToolImports({ imported, openTool }: { imported: () => void; openTool: OpenTool }) {
+export function RecordImports({
+  kind,
+  imported,
+  openRecord,
+}: {
+  kind: Kind;
+  imported: (month?: string) => void;
+  openRecord: OpenRecord;
+}) {
   const { role } = useStation();
   const [upload, setUpload] = useState(false);
   const [history, setHistory] = useState<string | null>(null);
@@ -327,22 +405,24 @@ export function ToolImports({ imported, openTool }: { imported: () => void; open
     <>
       <Button variant="outline" onClick={() => setHistory("")}>
         <History />
-        导入记录
+        {kind === "events" ? "事件导入记录" : "导入记录"}
       </Button>
       {role === "operator" && (
         <>
           <Button variant="outline" onClick={() => setUpload(true)}>
             <FileUp />
-            导入 CSV
+            {kind === "events" ? "导入事件 CSV" : "导入 CSV"}
           </Button>
           {upload && (
             <ImportDialog
+              kind={kind}
               close={() => setUpload(false)}
               done={(batch) => {
                 setUpload(false);
                 setHistory(batch.id);
-                imported();
-                toast.success(`已导入 ${batch.imported} 条工器具记录`);
+                const first = batch.rows[0];
+                imported(first && "eventId" in first ? first.occurredAt.slice(0, 7) : undefined);
+                toast.success(`已导入 ${batch.imported} 条${labels[kind]}记录`);
               }}
             />
           )}
@@ -350,11 +430,12 @@ export function ToolImports({ imported, openTool }: { imported: () => void; open
       )}
       {history !== null && (
         <ImportHistory
+          kind={kind}
           initial={history}
           close={() => setHistory(null)}
-          openTool={(id) => {
+          openRecord={(id) => {
             setHistory(null);
-            openTool(id);
+            openRecord(id);
           }}
         />
       )}

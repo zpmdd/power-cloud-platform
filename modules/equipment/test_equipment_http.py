@@ -1,4 +1,6 @@
 """隔离实例使用真实 HTTP 处理器、临时库和系统分配的回环端口。"""
+import csv
+import io
 import json
 import secrets
 import sqlite3
@@ -83,6 +85,9 @@ class EquipmentHttpTests(unittest.TestCase):
 
 class ImportHttpTests(unittest.TestCase):
     def setUp(self):
+        clock = patch.object(equipment, "now", return_value="2026-12-12T12:00:00+08:00")
+        clock.start()
+        self.addCleanup(clock.stop)
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -109,8 +114,17 @@ class ImportHttpTests(unittest.TestCase):
 
     def test_import_concurrent_confirm(self):
         self.start_service()
+        self.concurrent_confirm("imports", "tools")
+
+    def test_event_import_concurrent_confirm(self):
+        self.start_service()
+        self.concurrent_confirm("event-imports", "events")
+
+    def concurrent_confirm(self, slug, kind):
         headers = {"X-Demo-Role": "operator"}
-        base = "stations/S1/equipment/imports"
+        base = "stations/S1/equipment/" + slug
+        records = "stations/S1/equipment/" + kind
+        before = self.request(records, headers)[1]["items"]
         code, text = self.request(base + "/template", headers)
         self.assertEqual(code, 200)
         code, preview = self.request(base + "/preview", headers, dict(csv=text))
@@ -123,9 +137,56 @@ class ImportHttpTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = dict(pool.map(confirm, range(2)))
         self.assertEqual(set(results), {200, 409})
+        self.assertIn("重新预检", results[409]["error"])
         self.assertEqual(len(self.request(base, headers)[1]["items"]), 1)
-        self.assertEqual(len(self.request("stations/S1/equipment/tools", headers)[1]["items"]), 6)
+        self.assertEqual(len(self.request(records, headers)[1]["items"]), len(before) + 2)
         self.assertEqual(self.request(base + "/" + results[200]["id"], headers), (200, results[200]))
+
+    def test_event_batch_in_cross_month_week_and_monthly_reports(self):
+        self.start_service()
+        headers = {"X-Demo-Role": "operator"}
+        base = "stations/S1/equipment/event-imports"
+
+        def request(path, body=None):
+            status, result = self.request(path, headers, body)
+            self.assertEqual(status, 200)
+            return result
+
+        def reports(period):
+            path = "stations/S1/safety/"
+            stats = request(path + "stats?" + period)
+            dates = "from=" + stats["startDate"] + "&to=" + stats["endDate"]
+            events = request(path + "overview?" + dates)["events"]
+            text = request(path + "export?" + period)
+            rows = [r for r in csv.DictReader(io.StringIO(text.removeprefix("\ufeff")))
+                    if r["指标"] == "不安全事件"]
+            self.assertEqual([int(r["数量"]) for r in rows if r["行类型"] == "汇总"], [len(events)])
+            details = [r for r in rows if r["行类型"] == "明细"]
+            self.assertCountEqual([(r["编号"], r["业务日期"], r["标题"]) for r in details],
+                                  [(e["id"], e["date"], e["title"]) for e in events])
+            return {r["编号"]: (r["业务日期"], r["当前状态"]) for r in details}
+
+        periods = ["week=2026-W49", "month=2026-11", "month=2026-12"]
+        before = {period: reports(period) for period in periods}
+        text = request(base + "/template").replace("11-23 08:15", "11-30 23:59:59").replace(
+            "11-24 09:30", "12-01 00:00")
+        report = request(base + "/preview", dict(csv=text))
+        self.assertEqual(reports(periods[0]), before[periods[0]])
+        batch = request(base + "/confirm", dict(csv=text, version=report["version"]))
+        first, second = [r["eventId"] for r in batch["rows"]]
+        path = "stations/S1/equipment/events/" + first + "/actions"
+        action = dict(version=1, action="analyze", note="分析记录（虚构）")
+        self.assertEqual(request(path, action)["status"], "analyzed")
+        self.assertEqual(self.request(path, headers, action)[0], 409)
+        november = {first: ("2026-11-30", "已初步分析")}
+        december = {second: ("2026-12-01", "已登记")}
+        for period, added in zip(periods, [{**november, **december}, november, december]):
+            with self.subTest(period=period):
+                self.assertEqual(reports(period), {**before[period], **added})
+        self.assertEqual(request(base + "/" + batch["id"]), batch)
+        manager = {"X-Demo-Role": "manager"}
+        other = "stations/S2/safety/overview?from=2026-11-30&to=2026-12-06"
+        self.assertEqual(self.request(other, manager)[1]["events"], [])
 
     def test_import_account_mode(self):
         accounts = self.root / "identity.sqlite"
@@ -141,20 +202,27 @@ class ImportHttpTests(unittest.TestCase):
         operator = sign_in("operator", "S1")
         manager = sign_in("manager", "S2")
         reviewer = sign_in("reviewer", "S1")
-        base = "stations/S1/equipment/imports"
+        for slug in ("imports", "event-imports"):
+            with self.subTest(slug=slug):
+                self.account_import(slug, operator, reviewer, manager)
+
+    def account_import(self, slug, operator, reviewer, manager):
+        base = "stations/S1/equipment/" + slug
         self.assertEqual(self.request(base, {})[0], 401)
         self.assertEqual(self.request(base, {"X-Demo-Role": "operator"})[0], 403)
         status, text = self.request(base + "/template", operator)
         self.assertEqual(status, 200)
         status, preview = self.request(base + "/preview", operator, dict(csv=text))
         self.assertEqual(status, 200)
+        self.assertEqual(self.request(base + "/preview", reviewer, dict(csv=text))[0], 403)
         body = dict(csv=text, version=preview["version"])
         self.assertEqual(self.request(base + "/confirm", reviewer, body)[0], 403)
         status, batch = self.request(base + "/confirm", operator, body)
         self.assertEqual(status, 200)
+        self.assertEqual(self.request(base + "/confirm", operator, body)[0], 409)
         self.assertEqual(self.request(base + "/" + batch["id"], reviewer), (200, batch))
         self.assertEqual(self.request(base, manager)[0], 403)
-        other = "stations/S2/equipment/imports"
+        other = "stations/S2/equipment/" + slug
         self.assertEqual(self.request(other, manager)[1]["items"], [])
         self.assertEqual(self.request(other + "/" + batch["id"], manager)[0], 404)
         self.assertEqual(self.request(other + "/preview", manager, dict(csv=text))[0], 403)

@@ -16,6 +16,7 @@ import { timestamp } from "@/lib/power";
 import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { RecordImports } from "./imports";
 import { RecordDialog } from "./record-dialog";
 import {
   type Detail,
@@ -29,7 +30,6 @@ import {
   toolStatuses,
 } from "./records";
 import { CheckDue, EventStatus } from "./status";
-import { ToolImports } from "./tool-imports";
 
 const blank = { project: "", category: "", status: "", q: "" };
 type Filters = typeof blank;
@@ -221,15 +221,16 @@ export default function EquipmentPage() {
         }
       >
         {events && <MonthSelect />}
-        {!events && (
-          <ToolImports
-            imported={() => {
-              filter(blank);
-              list.reload();
-            }}
-            openTool={(id) => setDialog({ id, revision: 0 })}
-          />
-        )}
+        <RecordImports
+          key={kind}
+          kind={kind}
+          imported={(firstMonth) => {
+            filter(blank);
+            if (firstMonth) update({ month: firstMonth });
+            list.reload();
+          }}
+          openRecord={(id) => setDialog({ id, revision: 0 })}
+        />
         {role === "operator" && (
           <Button onClick={() => setDialog({ revision: 0 })}>
             <Plus />
