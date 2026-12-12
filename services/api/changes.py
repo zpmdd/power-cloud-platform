@@ -165,7 +165,9 @@ def _changes(sid, resource, tail, result):
         yield "site", "修订站点档案", sid, result["version"]
     elif resource == "organization":
         labels = {"users": "修订人员档案", "roles": "修订角色档案", "draft": "保存授权草案"}
-        if tail[0] in labels:
+        if tail == ["users"]:
+            yield "organization", "新增人员档案", result["createdUserId"], result["version"]
+        elif tail[0] in labels:
             subject = sid if tail[0] == "draft" else tail[1]
             yield "organization", labels[tail[0]], subject, result["version"]
     elif resource == "defects":
