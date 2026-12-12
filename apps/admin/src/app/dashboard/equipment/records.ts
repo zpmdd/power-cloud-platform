@@ -75,11 +75,17 @@ export type Tool = Common &
   ToolFields & {
     daysRemaining: number | null;
     dueStatus: keyof typeof dueLabels;
+    loan?: { asOf: string; reason: string } & (
+      | { state: "ready" | "blocked" }
+      | { state: "borrowed"; loanId: string; borrower: string; borrowedAt: string }
+    );
   };
-export type ToolDetail = Tool & { history: (Revision & ToolFields)[] };
+export type Movement = { action: "borrow" | "return"; loanId: string; borrower: string; note: string };
+export type ToolDetail = Tool & { history: (Revision & ToolFields & { movement?: Movement })[] };
 export type Detail = IncidentDetail | ToolDetail;
 export type Results = {
   stationId: string;
+  supportsLoans?: boolean;
   asOf: string;
   warningDays: number;
   items: (Incident | Tool)[];

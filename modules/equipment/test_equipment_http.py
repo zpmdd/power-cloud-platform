@@ -265,6 +265,51 @@ class ImportHttpTests(unittest.TestCase):
         reviewer = sign_in("reviewer", "S1")
         return operator, reviewer, manager
 
+    def test_loans_demo(self):
+        self.start_service()
+        self.check_loans(*({"X-Demo-Role": role} for role in ("operator", "reviewer", "manager")))
+
+    def test_loans_accounts(self):
+        self.check_loans(*self.account_headers(("S1", "S2")))
+
+    def check_loans(self, operator, reviewer, manager):
+        base = "stations/S1/equipment/"
+        path = base + "tools/S1-T2"
+        records = base + "tool-loans"
+        borrow = dict(action="borrow", version=1, borrower="虚构甲")
+        self.assertEqual(self.request(records, reviewer), (200, {"stationId": "S1", "items": []}))
+        self.assertEqual(self.request("stations/S2/equipment/tool-loans", operator)[0], 403)
+        self.assertEqual(self.request("stations/S2/equipment/tools/S2-T2/loans", operator, borrow)[0], 403)
+        self.assertEqual(self.request(base + "tools/S2-T2/loans", operator, borrow)[0], 404)
+
+        def race(body):
+            for headers in (reviewer, manager):
+                self.assertEqual(self.request(path + "/loans", headers, body)[0], 403)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = dict(pool.map(lambda _: self.request(path + "/loans", operator, body), range(2)))
+            self.assertEqual(set(results), {200, 409})
+            self.assertIn("刷新", results[409]["error"])
+            self.assertEqual(self.request(path, reviewer), (200, results[200]))
+            return results[200]
+
+        borrowed = race(borrow)
+        self.assertEqual(borrowed["loan"]["state"], "borrowed")
+        self.assertEqual(self.request(path, operator, dict(version=1, status="testing"), "PUT")[0], 409)
+        self.assertEqual(self.request(base + "tools?loanStatus=borrowed", reviewer)[1]["items"][0]["id"], "S1-T2")
+        returned = race(dict(action="return", version=2, loanId=borrowed["loan"]["loanId"]))
+        self.assertEqual(returned["history"][:-1], borrowed["history"])
+        self.assertEqual(returned["loan"]["state"], "ready")
+        log = self.request(records, manager)
+        self.assertEqual(log[0], 200)
+        self.assertEqual([(r["action"], r["version"]) for r in log[1]["items"]], [("return", 3), ("borrow", 2)])
+        self.assertEqual(self.request(records, reviewer), log)
+        self.assertEqual(self.request("stations/S2/equipment/tool-loans?q=DEMO-02", manager),
+                         (200, {"stationId": "S2", "items": []}))
+        self.assertEqual(self.request("stations/S2/equipment/tools/S2-T2", manager)[1]["version"], 1)
+        activity = self.request("stations/S1/activity?resource=tool", manager)[1]["items"]
+        self.assertEqual([(r["subjectId"], r["version"]) for r in activity], [("S1-T2", 3), ("S1-T2", 2)])
+        self.assertNotIn(borrow["borrower"], str(activity))
+
     def test_event_correction_demo(self):
         self.start_service()
         self.check_correction({"X-Demo-Role": "operator"}, {"X-Demo-Role": "reviewer"},

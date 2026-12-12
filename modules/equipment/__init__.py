@@ -8,6 +8,8 @@ from uuid import uuid4
 
 from domain import Problem, SCOPES, check, now, verify_version
 
+from . import loans
+
 
 # 演示角色分工。动作权限和详情中返回的可用操作共用此表。
 TRANSITIONS = {
@@ -281,7 +283,8 @@ def _get(db, sid, kind, ident):
 
 def _present(entry, kind, role, today):
     if kind == "tools":
-        entry.update(_due(entry, today))
+        due = _due(entry, today)
+        entry.update(due, loan=loans.loan_state(entry, due, today))
     else:
         entry["actions"] = [key for key, (actor, sources, _) in TRANSITIONS.items()
                             if actor == role and entry["status"] in sources]
@@ -290,7 +293,7 @@ def _present(entry, kind, role, today):
 
 def _filters(kind, query):
     allowed = {"project", "q", "status"}
-    allowed.update({"type", "month", "foundFrom", "foundTo"} if kind == "events" else {"dueStatus"})
+    allowed.update({"type", "month", "foundFrom", "foundTo"} if kind == "events" else {"dueStatus", "loanStatus"})
     check(query.keys() <= allowed, 400, "不支持此筛选项")
     values = {}
     for key, items in query.items():
@@ -309,7 +312,8 @@ def _filters(kind, query):
     if "foundFrom" in values and "foundTo" in values:
         check(values["foundFrom"] <= values["foundTo"], 400, "发现起始日期不能晚于结束日期")
     for key, options in (("status", EVENT_STATUSES if kind == "events" else TOOL_STATUSES),
-                         ("type", EVENT_TYPES), ("dueStatus", DUE_STATUSES)):
+                         ("type", EVENT_TYPES), ("dueStatus", DUE_STATUSES),
+                         ("loanStatus", ("ready", "borrowed", "blocked"))):
         if key in values:
             check(values[key] in options, 400, "筛选值无效")
     return values
@@ -320,6 +324,7 @@ def _list(db, sid, kind, query, role, today):
     month = filters.pop("month", "")
     start = filters.pop("foundFrom", "")
     end = filters.pop("foundTo", "")
+    loan_status = filters.pop("loanStatus", "")
     keyword = filters.pop("q", "").casefold()
     search = ("project", "description") if kind == "events" else (
         "project", "name", "code", "model", "location", "serialNumber", "remarks")
@@ -330,6 +335,8 @@ def _list(db, sid, kind, query, role, today):
     for row in rows:
         item = _present(json.loads(row[0]), kind, role, today)
         projects.add(item["project"])
+        if loan_status and item["loan"]["state"] != loan_status:
+            continue
         if month and item["occurredAt"][:7] != month:
             continue
         if start or end:
@@ -346,8 +353,11 @@ def _list(db, sid, kind, query, role, today):
         result.sort(key=lambda item: item["occurredAt"], reverse=True)
     else:
         result.sort(key=lambda item: (item["nextCheckDate"] or "9999-12-31", item["code"]))
-    return dict(stationId=sid, asOf=today.isoformat(), warningDays=WARNING_DAYS,
+    data = dict(stationId=sid, asOf=today.isoformat(), warningDays=WARNING_DAYS,
                 projects=sorted(projects), items=result)
+    if kind == "tools":
+        data["supportsLoans"] = True
+    return data
 
 
 def handle(db, method, sid, tail, query, role, body):
@@ -357,6 +367,8 @@ def handle(db, method, sid, tail, query, role, body):
         from .imports import handle_imports
         return handle_imports(db, method, sid, tail, query, role, body, at)
     today = date.fromisoformat(at[:10])
+    if method == "GET" and tail == ["tool-loans"]:
+        return loans.records(db, sid, query)
     if method == "GET" and not tail:
         check(not query)
         return dict(stationId=sid, asOf=today.isoformat(), warningDays=WARNING_DAYS,
@@ -379,6 +391,11 @@ def handle(db, method, sid, tail, query, role, body):
         check(role != "manager", 403, "管理者仅可查阅")
         entry = _get(db, sid, kind, tail[1])
         _advance(entry, role, body, at)
+    elif method == "POST" and kind == "tools" and len(tail) == 3 and tail[2] == "loans":
+        check(role == "operator", 403, "仅运行员可登记领用和归还")
+        entry = _get(db, sid, kind, tail[1])
+        check(entry["stationId"] == sid and entry["id"] == tail[1], 409, "台账归属不符，请核对记录")
+        loans.record_loan(entry, body, at, loans.loan_state(entry, _due(entry, today), today))
     elif method == "PUT" and kind == "events" and len(tail) == 2:
         check(role == "operator", 403, "仅运行员可更正事件基本资料")
         entry = _correct_event(db, sid, tail[1], body, at)

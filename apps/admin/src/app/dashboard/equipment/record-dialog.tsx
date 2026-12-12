@@ -33,6 +33,7 @@ import {
   toolStatuses,
 } from "./records";
 import { CheckDue, EventStatus } from "./status";
+import { loanActions, loanStates } from "./tool-loan";
 
 function Choice({
   label,
@@ -324,6 +325,16 @@ function ToolProfile({ tool }: { tool: ToolDetail }) {
             <CheckDue tool={tool} />
           </dd>
         </div>
+        {tool.loan && (
+          <div className="col-span-2 space-y-1">
+            <dt className="text-muted-foreground text-xs">领用演练</dt>
+            <dd>
+              {loanStates[tool.loan.state]}
+              {tool.loan.state === "blocked" && ` · ${tool.loan.reason}`}
+              {tool.loan.state === "borrowed" && ` · ${tool.loan.borrower} · ${timestamp(tool.loan.borrowedAt)}`}
+            </dd>
+          </div>
+        )}
         {tool.remarks && (
           <div className="col-span-2 space-y-1">
             <dt className="text-muted-foreground text-xs">备注</dt>
@@ -340,12 +351,19 @@ function ToolProfile({ tool }: { tool: ToolDetail }) {
             .map((item) => (
               <details key={item.version} className="space-y-2 py-3 [overflow-wrap:anywhere]">
                 <summary className="cursor-pointer tabular-nums">
-                  V{item.version} · {item.cycleMonths} 个月 ·{" "}
+                  V{item.version} · {item.movement && `${loanActions[item.movement.action]} · `}
+                  {item.cycleMonths} 个月 ·{" "}
                   {item.lastCheckDate ? `${item.lastCheckDate} → ${item.nextCheckDate}` : "未登记校验日期"}
                 </summary>
                 <p className="text-muted-foreground text-xs">
                   {roles[item.role].name} · {timestamp(item.at)}
                 </p>
+                {item.movement && (
+                  <p className="whitespace-pre-wrap">
+                    领用人 {item.movement.borrower} · 领用记录号 {item.movement.loanId}
+                    {item.movement.note && ` · ${item.movement.note}`}
+                  </p>
+                )}
                 <p>
                   {item.code} · {item.name} · {toolStatuses[item.status]}
                 </p>

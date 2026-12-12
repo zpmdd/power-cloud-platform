@@ -31,9 +31,11 @@ import {
   toolStatuses,
 } from "./records";
 import { CheckDue, EventStatus } from "./status";
+import { demoRule, loanStates, validLoan } from "./tool-loan";
+import { LoanCell, LoanRecords } from "./tool-loans";
 
 const blankDiscovery = { foundFrom: "", foundTo: "", allMonths: false };
-const blank = { project: "", category: "", status: "", q: "", ...blankDiscovery };
+const blank = { project: "", category: "", status: "", loanStatus: "", q: "", ...blankDiscovery };
 type Filters = typeof blank;
 
 function Filter({
@@ -135,7 +137,17 @@ function ToolCells({ item }: { item: Tool }) {
   );
 }
 
-function Records({ kind, data, open }: { kind: Kind; data: Results; open: (id: string) => void }) {
+function Records({
+  kind,
+  data,
+  open,
+  reload,
+}: {
+  kind: Kind;
+  data: Results;
+  open: (id: string) => void;
+  reload: () => void;
+}) {
   return (
     <div className="overflow-x-auto">
       <table className="data-table" aria-label={kind === "events" ? "不安全事件" : "安全工器具台账"}>
@@ -155,6 +167,7 @@ function Records({ kind, data, open }: { kind: Kind; data: Results; open: (id: s
                 <th className="hidden @5xl:table-cell">规格型号</th>
                 <th className="hidden @xl:table-cell">上次校验 / 检验周期</th>
                 <th>下次校验</th>
+                {data.supportsLoans && <th>领用演练</th>}
               </>
             )}
             <th className="text-right">操作</th>
@@ -164,6 +177,7 @@ function Records({ kind, data, open }: { kind: Kind; data: Results; open: (id: s
           {data.items.map((item) => (
             <tr key={item.id}>
               {"description" in item ? <EventCells item={item} /> : <ToolCells item={item} />}
+              {data.supportsLoans && "code" in item && <LoanCell tool={item} reload={reload} />}
               <td className="text-right">
                 <Button
                   variant="ghost"
@@ -208,6 +222,7 @@ export default function EquipmentPage() {
   }
   if (current.project) params.set("project", current.project);
   if (current.status) params.set("status", current.status);
+  if (!events && current.loanStatus) params.set("loanStatus", current.loanStatus);
   if (current.category) params.set(events ? "type" : "dueStatus", current.category);
   if (current.q.trim()) params.set("q", current.q.trim());
   const list = useResource<Results>(
@@ -219,7 +234,13 @@ export default function EquipmentPage() {
     (list.data.stationId !== station.id ||
       list.data.items.some((item) => {
         if (item.stationId !== station.id) return true;
-        if (!events) return false;
+        if (!events) {
+          return (
+            !("code" in item) ||
+            (list.data?.supportsLoans === true && !validLoan(item, list.data.asOf)) ||
+            (current.loanStatus !== "" && item.loan?.state !== current.loanStatus)
+          );
+        }
         if (!("description" in item) || (!allMonths && item.occurredAt.slice(0, 7) !== month)) return true;
         if (!byDiscovery) return false;
         const day = item.foundAt?.slice(0, 10);
@@ -324,6 +345,14 @@ export default function EquipmentPage() {
               options={events ? eventStatuses : toolStatuses}
               change={(status) => filter({ status })}
             />
+            {!events && (data?.supportsLoans === true || current.loanStatus !== "") && (
+              <Filter
+                label="领用状态"
+                options={loanStates}
+                value={current.loanStatus}
+                change={(loanStatus) => filter({ loanStatus })}
+              />
+            )}
             <div className="relative min-w-36 flex-1 @3xl:max-w-72">
               <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
               <Input
@@ -406,6 +435,11 @@ export default function EquipmentPage() {
           )}
           {data && (
             <>
+              {!events && (
+                <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed @xl:px-5">
+                  {data.supportsLoans ? demoRule : "当前服务未提供领还演练，仍可查看原台账。"}
+                </p>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 @xl:px-5">
                 <h2 className="panel-title">
                   {events ? "事件记录" : "工器具台账"}{" "}
@@ -419,9 +453,10 @@ export default function EquipmentPage() {
                     : `截至 ${data.asOf} · 演示中未来 ${data.warningDays} 天到期的记录标为临期`}
                 </span>
                 {events && <EventExport rows={data.items} />}
+                {!events && data.supportsLoans && <LoanRecords />}
               </div>
               {data.items.length ? (
-                <Records kind={kind} data={data} open={(id) => setDialog({ id, revision: 0 })} />
+                <Records kind={kind} data={data} open={(id) => setDialog({ id, revision: 0 })} reload={list.reload} />
               ) : (
                 <Empty>
                   {events ? emptyEvents : "没有符合条件的工器具"}
