@@ -56,6 +56,8 @@ class BusinessRestoreTest(unittest.TestCase):
                                   sourceDigest=original["review"]["sourceDigest"], reportVersion=original["version"]))
                 self.request("operator", base + "training/records/S1-T1106/photos",
                              dict(version=1, photos=[upload(png())]))
+                self.request("operator", base + "assets/register/S1-D1/attachments",
+                             dict(upload(png()), version=0, registerVersion=1, requestId=uuid4().hex))
 
             source = self.demo if demo else self.business
             target = self.backup(source)
@@ -75,6 +77,9 @@ class BusinessRestoreTest(unittest.TestCase):
                 ("UPDATE checklists_reviews SET note='虚构复核'", "checklists_reviews"),
                 ("UPDATE training_photos SET content=zeroblob(length(content))", "training_photos"),
                 ("UPDATE training_photos SET recordId='none'", "外键"),
+                ("UPDATE assets_register_attachments SET content=zeroblob(length(content))",
+                 "assets_register_attachments"),
+                ("UPDATE assets_register_attachments SET registerVersion=99", "外键"),
                 ("UPDATE sqlite_sequence SET seq=seq+1", "sqlite_sequence"),
                 ("DELETE FROM activity_records", "activity_records"),
                 ("UPDATE daily SET kwh=kwh+1 WHERE station='S2' AND day='2026-11-01'", "daily"),

@@ -7,6 +7,7 @@ from contextlib import closing
 
 import test_accounts_http
 from identity import create_account
+from modules.evidence.test_evidence import png, upload
 
 
 class StationActivityTest(unittest.TestCase):
@@ -87,6 +88,34 @@ class StationActivityTest(unittest.TestCase):
             self.assertEqual((event["actorId"], event["version"]), (operator, 2))
             self.assertEqual(self.request(log + "?resource=" + event["resource"], reader)["items"], [event])
         self.assertNotIn("虚构", json.dumps(events, ensure_ascii=False))
+
+    def test_only_committed_attachment_has_one_device_event(self):
+        self.start()
+        writer, actor = self.account("operator")
+        reader, _ = self.account("manager")
+        path = self.base + "assets/register/S1-D1/attachments"
+        log = self.base + "activity?resource=asset"
+        body = dict(upload(png()), registerVersion=1, version=0, requestId=secrets.token_hex(16))
+        original = self.request(path, writer)
+        self.request(path, reader, method="POST", body=body, status=403)
+        with closing(sqlite3.connect(self.business)) as db, db:
+            db.execute("""CREATE TRIGGER check_attachment BEFORE INSERT ON activity_records
+                          WHEN NEW.resource='asset'
+                          BEGIN SELECT RAISE(ABORT, '事务回滚测试'); END""")
+        self.request(path, writer, method="POST", body=body, status=503)
+        self.assertEqual(self.request(path, reader), original)
+        self.assertEqual(self.request(log, reader)["items"], [])
+        with closing(sqlite3.connect(self.business)) as db, db:
+            db.execute("DROP TRIGGER check_attachment")
+        receipt = self.request(path, writer, method="POST", body=body)
+        self.assertEqual(self.request(path, writer, method="POST", body=body), receipt)
+        self.request(path, writer, method="POST", body=dict(body, requestId=secrets.token_hex(16)), status=409)
+        self.assertEqual(self.request(path, reader)["items"], [receipt])
+        event, = self.request(log, reader)["items"]
+        self.assertEqual((event["subjectId"], event["version"], event["action"], event["actorId"]),
+                         ("S1-D1", 1, "追加设备台账资料", actor))
+        for private in [body["name"], body["dataUrl"], receipt["requestId"], receipt["id"], receipt["sha256"]]:
+            self.assertNotIn(private, json.dumps(event, ensure_ascii=False))
 
     def test_correction_has_one_metadata_record_and_preserves_original_actor(self):
         self.start()

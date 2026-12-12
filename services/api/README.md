@@ -47,6 +47,12 @@ python3 -B services/api/check_business_restore.py local/backups/reference.sqlite
 
 首次启动会为[设备自建分组](../../modules/assets/README.md#本站自建分组)创建空的 `assets_class_revisions` 表。逐站核对目录版本、自建组编号和修订、设备绑定历史、位置和锁定状态。新组名称可以变，编号不变。按设备类型的通用分类查数量时，下级分组的设备计入一次。请勿用旧版服务维护已使用自建分组的库，旧版无法识别这些归属。需要回退时，先保留当前完整副本，再用升级前的整套备份和相配的程序验证。
 
+### 核对设备台账补充资料
+
+首次启动会创建空表 `assets_register_attachments`。每件资料保留原始字节、SHA-256、所属站点、设备编号和上传时的台账登记版本。原台账修订或导入不会重写原件。请用同一时点的业务库核对附件、登记历史及操作记录。恢复后按站点和设备重开清单，按附件编号下载，逐件比较大小和摘要。同名资料也要分开核对。
+
+单件最多 512 KiB，只有追加路径接受最多 1 MiB 的 JSON 请求体。PNG、JPEG 和 UTF-8 文本原件均提供 `Content-Digest`。原有虚构设备说明仍由程序生成，内容和下载方式保持不变。
+
 ### 核对月检复核记录
 
 首次启用[月检复核](../../modules/checklists/README.md#月检复核)时创建空的 `checklists_reviews` 表，原有已提交报告从待复核、复核版本 0 开始，系统不会补写历史意见。按站点和月检报告编号分别核对原表版本、原表摘要与每轮操作。复核退回后只能补充说明。站内操作列表中的退回、补充、通过均使用复核版本，保存草稿和提交原表使用填报版本。旧版无法显示复核意见，恢复时请将报告、复核历史和操作记录作为同一时点的整套业务库核对。
@@ -71,6 +77,8 @@ python3 -B services/api/check_training_restore.py local/backups/reference.sqlite
 |---|---|---|
 | GET | /devices、/devices/{id} | 设备清单、详情 |
 | GET | /attachments/{attachmentId} | 下载虚构文本附件 |
+| GET、POST | /assets/register/{deviceId}/attachments | 查询已有设备的资料清单，运行员可[追加一份虚构资料](../../modules/assets/README.md) |
+| GET | /assets/register/{deviceId}/attachments/{id} | 核对归属和原件后，按附件编号下载 |
 | GET | /energy?month=2026-11、/export?month=2026-11 | 月计划和日报汇总、日报 CSV |
 | PUT | /energy/{YYYY-MM-DD} | kwh、version、reason，返回修订后的整月数据 |
 | GET | /energy/{YYYY-MM-DD}/history | 按版本递增的修订历史 |
