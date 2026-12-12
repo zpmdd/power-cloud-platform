@@ -1,11 +1,11 @@
 import { useState } from "react";
 
-import { CircleCheck, CircleDashed, FileText, Search } from "lucide-react";
+import { CircleCheck, CircleDashed, FileText, RefreshCw, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useResource } from "@/hooks/use-resource";
-import { stationPath } from "@/lib/api";
+import { isSnapshot, stationPath } from "@/lib/api";
 import { monthLabel, timestamp } from "@/lib/power";
 
 import { FileButton } from "../_components/controls";
@@ -97,13 +97,15 @@ type Totals = {
 };
 type HistoricalName = { id: string; names: string[] };
 type Archive = {
+  stationId: string;
+  snapshot?: string;
   options: {
     projects: string[];
     months: string[];
     categories: HistoricalName[];
     items: (HistoricalName & { categoryIds: string[] })[];
   };
-  reports: (Summary & { matched: Totals; matchingItems?: Item[] })[];
+  reports: (Summary & { stationId: string; matched: Totals; matchingItems?: Item[] })[];
   summary: Totals & {
     reportCount: number;
     categories: (Totals & { categoryId: string; category: string; reports: { id: string; month: string }[] })[];
@@ -113,18 +115,35 @@ type Filters = Partial<Record<"project" | "month" | "status" | "categoryId" | "i
 export type HistoryLink = { field: "categoryId" | "itemId"; id: string; name: string };
 export type Match = { reportId: string; categoryId?: string; itemId?: string; itemIds?: string[] };
 
+function matchesHistory(data: Archive | null, stationId: string, filters: Filters) {
+  return (
+    data?.stationId === stationId &&
+    Array.isArray(data.reports) &&
+    data.reports.every(
+      (row: Archive["reports"][number] | null) =>
+        row?.stationId === stationId &&
+        (!filters.month || row.month === filters.month) &&
+        (!filters.project || row.project === filters.project) &&
+        (!filters.status || row.status === filters.status),
+    )
+  );
+}
+
 export function useHistory(initial?: HistoryLink) {
-  const { station, role } = useStation();
+  const { station, role, month } = useStation();
   const [filters, setFilters] = useState<Filters>(initial ? { [initial.field]: initial.id } : {});
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
   const query = params.toString();
-  const resource = useResource<Archive>(role, stationPath(station.id, `checklists/history?${query}`));
+  const resource = useResource<Archive>(role, stationPath(station.id, `checklists/history?${query}`), month);
+  const mismatch = resource.data !== undefined && !matchesHistory(resource.data, station.id, filters);
+  const data = mismatch ? undefined : resource.data;
+  const error = mismatch ? "填报记录与当前电站或筛选条件不符，请重新查询。" : resource.error;
   function target(reportId: string, categoryId = filters.categoryId): Match {
-    const record = resource.data?.reports.find((row) => row.id === reportId);
+    const record = data?.reports.find((row) => row.id === reportId);
     return { reportId, categoryId, itemId: filters.itemId, itemIds: record?.matchingItems?.map((item) => item.id) };
   }
-  return { ...resource, filters, setFilters, query, target };
+  return { ...resource, data, error, filters, setFilters, query, target };
 }
 
 function historyChoices(options: Archive["options"], filters: Filters, initial?: HistoryLink) {
@@ -186,6 +205,12 @@ function Submitted({
   const { station } = useStation();
   const summary = history.data?.summary;
   if (!summary) return null;
+  const snapshot = history.data?.snapshot;
+  const verified = isSnapshot(snapshot);
+  const params = new URLSearchParams(history.query);
+  if (verified) params.set("snapshot", snapshot);
+  const path =
+    verified && !pendingQuery && summary.total > 0 ? stationPath(station.id, `checklists/export?${params}`) : "";
   return (
     <section className="panel overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 @xl:px-5">
@@ -197,13 +222,26 @@ function Submitted({
           <p className="text-muted-foreground text-xs">
             演示规则 · 按快照中的类别编号和名称分组，正常和异常均算已填。导出仅含匹配的已提交项目。
           </p>
+          {!verified && (
+            <p role="status" className="text-muted-foreground text-xs">
+              {snapshot === undefined
+                ? "当前服务未提供汇总版本，暂不能导出清单。仍可查看记录和导出单张已提交月报。"
+                : "汇总版本格式异常，暂不能导出清单，请刷新记录后重试。"}
+            </p>
+          )}
         </div>
-        <FileButton
-          key={history.query}
-          path={stationPath(station.id, `checklists/export?${history.query}`)}
-          filename={`${station.id}-checklists${history.filters.month ? `-${history.filters.month}` : ""}.csv`}
-          disabled={pendingQuery || !summary.total}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" onClick={history.reload}>
+            <RefreshCw />
+            刷新记录
+          </Button>
+          <FileButton
+            key={path}
+            path={path}
+            filename={`${station.id}-checklists${history.filters.month ? `-${history.filters.month}` : ""}.csv`}
+            disabled={!path}
+          />
+        </div>
       </div>
       {summary.categories.length ? (
         <div className="overflow-x-auto">
