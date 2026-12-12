@@ -33,6 +33,7 @@ import {
   type Point,
   type PositionChange,
   pointFromPercent,
+  positionDraft,
   positionLabel,
   savePosition,
 } from "./assets";
@@ -48,7 +49,7 @@ type GridProps = {
   update: (patch: Partial<Display>) => void;
   selectedArea: Area;
   root: Area;
-  positions: { data?: Asset[]; error?: string; reload: () => void };
+  frames: ReturnType<typeof buildAreaFrames>;
 };
 type Actions = {
   open: (id: string) => void;
@@ -77,7 +78,7 @@ function StationGrid({
   update,
   root,
   selectedArea,
-  positions,
+  frames,
 }: GridProps & {
   preview?: Point | null;
   disabled?: boolean;
@@ -88,8 +89,6 @@ function StationGrid({
   const points = stationOutline(root.id);
   const reading = mode === "map";
   const moving = preview && (asset?.position?.x !== preview.x || asset?.position?.y !== preview.y);
-  const frames = positions.data && buildAreaFrames(root, selectedArea, positions.data, devices);
-  const frameError = positions.error ?? (positions.data && !frames ? "区域与已保存点位不一致，请重新读取区域资料" : "");
   const [size, setSize] = useState({ width: 0, height: 0 });
   const viewport = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
@@ -357,9 +356,11 @@ function StationGrid({
           <span className="text-muted-foreground">{zoom > 100 ? "滚动查看其他点位" : "仅显示筛选范围内的标注"}</span>
         </div>
       ) : (
-        <p role="status" className="text-muted-foreground text-center text-xs">
-          {visible ? "当前筛选范围内没有可显示的设备标记。" : "已隐藏设备标记，显示后可在图上选择设备。"}
-        </p>
+        frames && (
+          <p role="status" className="text-muted-foreground text-center text-xs">
+            {visible ? "当前筛选范围内没有可显示的设备标记。" : "已隐藏设备标记，显示后可在图上选择设备。"}
+          </p>
+        )
       )}
       <ReferenceKey
         {...reference}
@@ -374,12 +375,6 @@ function StationGrid({
         }
       />
       {areas && frames && <AreaKey frames={frames} focus={isolated} change={focusArea} />}
-      {areas && frameError && <Pending error={frameError} reload={positions.reload} />}
-      {areas && !frameError && !frames && (
-        <p role="status" className="mt-2 text-xs">
-          正在读取区域点位…
-        </p>
-      )}
     </div>
   );
 }
@@ -397,8 +392,9 @@ function DeviceBar({
   open,
   switchMap,
   disabled = false,
+  verified = true,
 }: Pick<GridProps, "mode" | "devices" | "select"> &
-  Pick<Actions, "open" | "switchMap"> & { asset: Asset; disabled?: boolean }) {
+  Pick<Actions, "open" | "switchMap"> & { asset: Asset; disabled?: boolean; verified?: boolean }) {
   const reading = mode === "map";
   return (
     <>
@@ -411,8 +407,8 @@ function DeviceBar({
             {devices.map((item) => (
               <SelectItem key={item.id} value={item.id}>
                 {item.name} · {item.id}
-                {!item.marked && " · 未标注"}
-                {item.locked && " · 已锁定"}
+                {verified && !item.marked && " · 未标注"}
+                {verified && item.locked && " · 已锁定"}
               </SelectItem>
             ))}
           </SelectContent>
@@ -425,7 +421,7 @@ function DeviceBar({
           台账详情
         </Button>
       </div>
-      {reading && (
+      {reading && verified && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <p className="font-medium [overflow-wrap:anywhere] tabular-nums">
             {asset.id} · {asset.areaName} · 已保存 V{asset.version} · {positionLabel(asset)}
@@ -439,19 +435,40 @@ function DeviceBar({
   );
 }
 
-export function PositionEditor({ areaId, ...props }: Omit<GridProps, "selectedArea"> & Actions & { areaId: string }) {
+export function PositionEditor({
+  areaId,
+  positions,
+  ...props
+}: Omit<GridProps, "selectedArea" | "frames"> &
+  Actions & {
+    areaId: string;
+    positions: { data?: Asset[]; error?: string; reload: () => void };
+  }) {
   const selectedArea = flattenAreas(props.root).find((node) => node.id === areaId);
   if (!selectedArea || !validPositions(props.root, selectedArea, props.devices)) {
-    return <Pending error="区域或标注点无效，请重新读取" reload={props.positions.reload} />;
+    return <Pending error="区域或标注点无效，请重新读取" reload={positions.reload} />;
   }
-  if (!props.asset || props.mode === "map")
-    return (
-      <div className="space-y-3 border-t p-4">
-        {props.asset && <DeviceBar {...props} asset={props.asset} />}
-        <StationGrid {...props} selectedArea={selectedArea} />
-      </div>
-    );
-  return <DeviceEditor {...props} asset={props.asset} selectedArea={selectedArea} />;
+  // 设备清单与区域点位可能来自不同次读取。核对通过前只显示独立图层，不挂载位置编辑器。
+  const frames =
+    !positions.error && positions.data
+      ? buildAreaFrames(props.root, selectedArea, positions.data, props.devices)
+      : undefined;
+  const grid = { ...props, selectedArea, frames };
+  if (frames && props.asset && props.mode === "positions") {
+    return <DeviceEditor {...grid} asset={props.asset} />;
+  }
+  const error =
+    positions.error ??
+    (positions.data !== undefined && !frames
+      ? "区域与已保存点位不一致，已暂停标注。请重试以刷新设备清单与区域点位。"
+      : undefined);
+  return (
+    <div className="space-y-3 border-t p-4">
+      {props.asset && <DeviceBar {...props} asset={props.asset} verified={!!frames} />}
+      {!frames && <Pending error={error} reload={positions.reload} />}
+      <StationGrid {...grid} asset={frames ? props.asset : undefined} devices={frames ? props.devices : []} />
+    </div>
+  );
 }
 
 function DeviceEditor({
@@ -466,15 +483,13 @@ function DeviceEditor({
 }: GridProps & Actions & { asset: Asset }) {
   const { role, station } = useStation();
   const { busy, execute, failure } = useOperation();
-  const initialX = asset.position ? asPercent(asset.position.x) : "";
-  const initialY = asset.position ? asPercent(asset.position.y) : "";
-  const [x, setX] = useState(initialX);
-  const [y, setY] = useState(initialY);
+  const initial = positionDraft(asset.position);
+  const [{ x, y, reference }, setDraft] = useState(initial);
   const [clearing, setClearing] = useState(false);
-  const point = pointFromPercent(x, y, asset.position);
+  const point = pointFromPercent(x, y, reference);
   const dirty =
     clearing ||
-    (point ? point.x !== asset.position?.x || point.y !== asset.position?.y : x !== initialX || y !== initialY);
+    (point ? point.x !== asset.position?.x || point.y !== asset.position?.y : x !== initial.x || y !== initial.y);
   const operator = role === "operator" && asset.stationId === station.id;
   const disabled = busy || Boolean(failure?.conflict);
   const editable = operator && !asset.locked && !disabled && !clearing;
@@ -487,8 +502,7 @@ function DeviceEditor({
   }, [dirty, busy, reportEdit]);
 
   function place(next: Point) {
-    setX(asPercent(next.x));
-    setY(asPercent(next.y));
+    setDraft(positionDraft(next));
   }
 
   function write(change: PositionChange, message: string) {
@@ -555,7 +569,8 @@ function DeviceEditor({
                     className="tabular-nums"
                     onChange={(e) => {
                       grid.update({ markers: true });
-                      setX(e.target.value);
+                      const x = e.target.value;
+                      setDraft((draft) => ({ ...draft, x }));
                     }}
                   />
                 </label>
@@ -571,7 +586,8 @@ function DeviceEditor({
                     className="tabular-nums"
                     onChange={(e) => {
                       grid.update({ markers: true });
-                      setY(e.target.value);
+                      const y = e.target.value;
+                      setDraft((draft) => ({ ...draft, y }));
                     }}
                   />
                 </label>
@@ -620,8 +636,7 @@ function DeviceEditor({
                     variant="outline"
                     disabled={busy}
                     onClick={() => {
-                      setX(initialX);
-                      setY(initialY);
+                      setDraft(initial);
                       setClearing(false);
                     }}
                   >

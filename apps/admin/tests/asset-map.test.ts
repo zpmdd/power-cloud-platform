@@ -10,9 +10,11 @@ import {
   type Asset,
   asPercent,
   pointFromPercent,
+  positionDraft,
   positionLabel,
   savePosition,
 } from "../src/app/dashboard/assets/assets";
+import { initialDisplay, PositionEditor } from "../src/app/dashboard/assets/position-editor";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -154,6 +156,87 @@ test("修改一轴不舍入另一轴，按原百分比撤销可回到已保存�
   assert.deepEqual(pointFromPercent(asPercent(saved.x), asPercent(saved.y), saved), saved);
   assert.equal(positionLabel({ ...asset, position: { x: 0, y: 1 } }), "X 0% · Y 100%");
   assert.equal(pointFromPercent("-1", "10", saved), null);
+});
+
+test("控制点和图面选点完整替换显示相同的旧轴，手工改轴和撤销保留各自的精度", () => {
+  const points = stationOutline(root.id);
+  assert.ok(points);
+  const read = ({ x, y, reference }: ReturnType<typeof positionDraft>) => pointFromPercent(x, y, reference);
+  const picked = positionDraft(points[0]);
+  for (const y of [0.22555555555, 0.099999997]) {
+    const saved = { x: 0.049999997, y };
+    const initial = positionDraft(saved);
+    assert.equal(initial.x, picked.x);
+    if (y === 0.099999997) assert.equal(initial.y, picked.y);
+    assert.deepEqual(read({ ...initial, y: "32.75" }), { x: saved.x, y: 0.3275 });
+    const point = read(picked);
+    assert.ok(point);
+    assert.deepEqual(point, { x: 0.05, y: 0.1 });
+    assert.equal(boundaryRelation(points, saved), "界外");
+    assert.equal(boundaryRelation(points, point), "边界上");
+    assert.deepEqual(read({ ...picked, y: "32.75" }), { x: 0.05, y: 0.3275 });
+    assert.deepEqual(read(initial), saved);
+  }
+  const clicked = pickedPoint({ left: -80, top: -160, width: 800, height: 800 }, 220, 340);
+  assert.ok(clicked);
+  const old = positionDraft({ x: 0.374999997, y: 0.12 });
+  const next = positionDraft(clicked);
+  assert.equal(old.x, next.x);
+  assert.deepEqual(read(next), { x: 0.375, y: 0.625 });
+});
+
+test("区域显隐不影响两份位置核对，错版、错锁、错坐标和读取失败时没有旧标记和编辑入口", () => {
+  const noop = () => undefined;
+  const render = (mode: "map" | "positions", areas: boolean, data?: Asset[], error?: string) =>
+    renderToStaticMarkup(
+      createElement(PositionEditor, {
+        mode,
+        root,
+        areaId: root.id,
+        asset,
+        devices: [asset],
+        positions: { data, error, reload: noop },
+        display: { ...initialDisplay, areas },
+        select: noop,
+        update: noop,
+        open: noop,
+        switchMap: noop,
+        refresh: noop,
+        reportEdit: noop,
+      }),
+    );
+  const stale =
+    /data-device-id=|已保存 V|当前位置|asset-position-[xy]|保存位置|锁定位置|解锁位置|清除标注|用此点预览|点击网格预览/;
+  for (const [areas, toggle] of [
+    [true, /隐藏区域/],
+    [false, /显示区域/],
+  ] as const) {
+    for (const mode of ["map", "positions"] as const) {
+      for (const change of [
+        { version: 4 },
+        { locked: true },
+        { position: { x: 0.159999997, y: 0.22 } },
+        { position: { x: 0.16, y: 0.219999997 } },
+        { version: 5, position: { x: 0.61, y: 0.32 }, locked: true },
+      ]) {
+        const html = render(mode, areas, [{ ...asset, ...change }]);
+        assert.match(html, /区域与已保存点位不一致/);
+        assert.match(html, /重试/);
+        assert.match(html, toggle);
+        assert.doesNotMatch(html, stale);
+      }
+      const pending = render(mode, areas);
+      assert.match(pending, /正在加载/);
+      assert.doesNotMatch(pending, stale);
+      const failed = render(mode, areas, undefined, "区域点位读取失败");
+      assert.match(failed, /区域点位读取失败/);
+      assert.doesNotMatch(failed, stale);
+    }
+    const verified = render("map", areas, [{ ...asset }]);
+    assert.match(verified, /data-device-id="S1-D1"/);
+    assert.match(verified, /data-position-version="3"/);
+    assert.doesNotMatch(verified, /区域与已保存点位不一致/);
+  }
 });
 
 test("位置写入仅限运行员，锁定时禁止移动与清除，回执须同站、同设备、同区域及新版本", async (t) => {

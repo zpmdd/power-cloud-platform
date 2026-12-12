@@ -112,13 +112,17 @@ export function asPercent(ratio: number) {
   return String(Number((ratio * 100).toFixed(6)));
 }
 
-export function pointFromPercent(x: string, y: string, saved?: Point | null): Point | null {
+// 手工输入只替换改动的轴。图上选点则同时更新两轴的精确值，即使百分比显示相同。
+export function positionDraft(reference: Point | null) {
+  return { x: reference ? asPercent(reference.x) : "", y: reference ? asPercent(reference.y) : "", reference };
+}
+
+export function pointFromPercent(x: string, y: string, reference?: Point | null): Point | null {
   const valid = (s: string) => /^\d{1,3}(\.\d{1,6})?$/.test(s) && Number(s) <= 100;
   if (!valid(x) || !valid(y)) return null;
-  // The displayed percentage may round a saved value to the edge of the grid.
   const axis = (input: string, previous?: number) =>
     previous !== undefined && Number(input) === Number(asPercent(previous)) ? previous : Number(input) / 100;
-  return { x: axis(x, saved?.x), y: axis(y, saved?.y) };
+  return { x: axis(x, reference?.x), y: axis(y, reference?.y) };
 }
 
 export function pointLabel(point: Point) {
