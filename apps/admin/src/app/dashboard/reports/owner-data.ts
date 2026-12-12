@@ -1,15 +1,16 @@
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, Station } from "@/lib/power";
 
-import type { Metric } from "../metering/metering";
 import type { SiteProfile } from "../stations/profile";
 import { type GridReport, gridPeriod, initialFilters } from "./grid-report";
 import { aggregate, daysInMonth, generationValues, type MonthlyReport, type Quantities, reportedSum } from "./report";
 
 export type OwnerSite = Station & { owner: string };
+type Reading = Quantities & { dayCount: number | null };
 export type SiteReading = OwnerSite & {
-  generation: Quantities;
-  grid: Quantities;
+  calendarDays: number;
+  generation: Reading;
+  grid: Reading;
   auxiliary: number | null;
 };
 
@@ -32,15 +33,12 @@ function validKwh(value: number | null) {
   return value === null || (Number.isSafeInteger(value) && value >= 0);
 }
 
-function validMetric(metric: Metric, days: number) {
-  return (
-    validKwh(metric.planKwh) &&
-    validKwh(metric.actualKwh) &&
-    Number.isInteger(metric.dayCount) &&
-    metric.dayCount >= 0 &&
-    metric.dayCount <= days &&
-    (metric.actualKwh === null ? metric.dayCount === 0 : metric.dayCount > 0)
-  );
+function validMetric(metric: Reading, days: number) {
+  if (!validKwh(metric.planKwh) || !validKwh(metric.actualKwh)) return false;
+  // 旧版可能没有已报天数。明确返回的天数必须与读数和自然月相符。
+  const count = metric.dayCount;
+  if (count == null) return true;
+  return Number.isInteger(count) && count <= days && (metric.actualKwh === null ? count === 0 : count > 0);
 }
 
 export async function readSiteMonth(
@@ -55,6 +53,7 @@ export async function readSiteMonth(
     jsonRequest<GridReport>(role, stationPath(site.id, `reports/grid?${period.query}`), signal),
   ]);
   const row = grid.months[0];
+  const calendarDays = daysInMonth(month);
   if (
     production.stationId !== site.id ||
     production.month !== month ||
@@ -62,38 +61,51 @@ export async function readSiteMonth(
     grid.year !== month.slice(0, 4) ||
     grid.months.length !== 1 ||
     row?.month !== month ||
-    row.calendarDays !== daysInMonth(month)
+    (row.calendarDays != null && row.calendarDays !== calendarDays)
   ) {
     throw new ApiError("月报与当前站点或月份不一致。", 0);
   }
 
   // 上网报表同时带有发电口径。两次请求之间若发生修订，不拼接不同的月报。
-  const generation = generationValues(production);
   const { generation: check, export: supplied, auxiliary } = row.metrics;
+  const generation = { ...generationValues(production), dayCount: production.dayCount ?? check?.dayCount ?? null };
   if (
     typeof production.hasPlan !== "boolean" ||
     typeof production.hasData !== "boolean" ||
     !check ||
     !supplied ||
     !auxiliary ||
-    !validMetric(check, row.calendarDays) ||
-    !validMetric(supplied, row.calendarDays) ||
-    !validMetric(auxiliary, row.calendarDays) ||
+    !validMetric(generation, calendarDays) ||
+    !validMetric(supplied, calendarDays) ||
+    !validMetric(auxiliary, calendarDays) ||
     check.planKwh !== generation.planKwh ||
     check.actualKwh !== generation.actualKwh ||
-    check.dayCount !== production.dayCount
+    (check.dayCount != null && check.dayCount !== generation.dayCount)
   ) {
     throw new ApiError("月报数据不完整或发电记录已变化。", 0);
   }
-  return { ...site, generation, grid: supplied, auxiliary: auxiliary.actualKwh };
+  return {
+    ...site,
+    calendarDays,
+    generation,
+    grid: { ...supplied, dayCount: supplied.dayCount ?? null },
+    auxiliary: auxiliary.actualKwh,
+  };
+}
+
+function summarizeReadings(readings: Reading[]) {
+  // 任一站天数未知时，不能把其余站点的天数当作全部已报站日。
+  const days = readings.map((reading) => reading.dayCount);
+  return { ...aggregate(readings), dayCount: days.includes(null) ? null : reportedSum(days) };
 }
 
 function summarize(sites: SiteReading[]) {
   return {
     count: sites.length,
     capacity: sites.reduce((sum, site) => sum + site.capacityMW, 0),
-    generation: aggregate(sites.map((site) => site.generation)),
-    grid: aggregate(sites.map((site) => site.grid)),
+    calendarDays: sites.reduce((sum, site) => sum + site.calendarDays, 0),
+    generation: summarizeReadings(sites.map((site) => site.generation)),
+    grid: summarizeReadings(sites.map((site) => site.grid)),
     auxiliary: reportedSum(sites.map((site) => site.auxiliary)),
   };
 }
@@ -150,6 +162,12 @@ export function comparisonCsv(month: string, rows: OwnerRow[], showAuxiliary: bo
     "上网可比站数",
   ];
   if (showAuxiliary) headers.push("综合厂用电量(kWh)");
+  headers.push(
+    "发电已报天数(汇总为站日)",
+    "发电应报天数(汇总为站日)",
+    "上网已报天数(汇总为站日)",
+    "上网应报天数(汇总为站日)",
+  );
   const cells = (metric: OwnerRow["generation"]) => [
     metric.planKwh,
     metric.actualKwh,
@@ -167,6 +185,10 @@ export function comparisonCsv(month: string, rows: OwnerRow[], showAuxiliary: bo
     ...cells(row.generation),
     ...cells(row.grid),
     ...(showAuxiliary ? [row.auxiliary] : []),
+    row.generation.dayCount,
+    row.calendarDays,
+    row.grid.dayCount,
+    row.calendarDays,
   ]);
   const csv = [headers, ...lines].map((line) => line.map(csvCell).join(",")).join("\r\n");
   return `data:text/csv;charset=utf-8,${encodeURIComponent(`\uFEFF${csv}\r\n`)}`;

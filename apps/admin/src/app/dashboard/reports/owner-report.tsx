@@ -59,7 +59,12 @@ function MetricCells({ metric, row }: { metric: OwnerRow["generation"]; row: Own
   return (
     <>
       <td>{amount(metric.planKwh, "kWh")}</td>
-      <td className="font-medium text-(--series-primary)">{amount(metric.actualKwh, "kWh")}</td>
+      <td>
+        <div className="font-medium text-(--series-primary)">{amount(metric.actualKwh, "kWh")}</div>
+        <div className="text-muted-foreground text-xs font-normal">
+          已报 {metric.dayCount ?? "—"} / {row.calendarDays} {row.kind === "电站" ? "天" : "站日"}
+        </div>
+      </td>
       <td>
         {rate(metric.completionRate)}
         {row.kind !== "电站" && (
@@ -75,6 +80,7 @@ function MetricCells({ metric, row }: { metric: OwnerRow["generation"]; row: Own
 function OwnerTable({ sites, month }: { sites: SiteReading[]; month: string }) {
   const { rows, total, owners } = comparisonRows(sites);
   const showAuxiliary = total.auxiliary !== null;
+  const unknownDays = total.generation.dayCount === null || total.grid.dayCount === null;
   const empty =
     !showAuxiliary &&
     [total.generation, total.grid].every((metric) => metric.planKwh === null && metric.actualKwh === null);
@@ -153,11 +159,16 @@ function OwnerTable({ sites, month }: { sites: SiteReading[]; month: string }) {
           </tbody>
         </table>
       </div>
-      <p className="text-muted-foreground border-t px-4 py-3 text-xs leading-5">
-        虚构样例按站点档案的业主分组，每站装机只计一次。各项只合计已报值，缺失显示“—”，CSV 留空。
-        发电、上网分别选取当月计划大于 0 且有实报的电站，以实报合计除以对应计划合计。实报 0
-        计入，无可比站时完成率显示“—”。
-      </p>
+      <div className="text-muted-foreground space-y-1 border-t px-4 py-3 text-xs leading-5">
+        <p>
+          每站应报天数为当月自然天数，小计和合计按站日累加。实报 0 计入已报天数，部分日期已报的电站也可参与完成率计算。
+        </p>
+        {unknownDays && <p>部分报表未提供已报天数，相关电站和汇总的已报天数显示“—”，CSV 留空。</p>}
+        <p>
+          虚构样例按站点档案的业主分组，每站装机只计一次。各项只合计已报值，缺失显示“—”，CSV 留空。
+          发电、上网分别选取当月计划大于 0 且有实报的电站，以实报合计除以对应计划合计。无可比站时完成率显示“—”。
+        </p>
+      </div>
     </section>
   );
 }
