@@ -22,6 +22,7 @@ import {
   defaultFilters,
   type Filters,
   matches,
+  matchesStation,
   profileFacts,
   type SiteProfile,
   statusNames,
@@ -61,6 +62,10 @@ function ProfileSummary({ profile, open }: { profile: SiteProfile; open: () => v
         </Button>
       </div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+        <div className="col-span-full">
+          <dt className="text-muted-foreground text-xs">业主</dt>
+          <dd className="mt-1 [overflow-wrap:anywhere]">{profile.owner || "未提供"}</dd>
+        </div>
         {facts.map(([label, value]) => (
           <div key={label}>
             <dt className="text-muted-foreground text-xs">{label}</dt>
@@ -160,19 +165,13 @@ function StationCard({
     update({ stationId: site.id });
     router.push(path);
   }
-  if (
-    (filters.min && site.capacityMW < Number(filters.min)) ||
-    (filters.max && site.capacityMW > Number(filters.max))
-  ) {
-    return null;
-  }
-  if (profile.data && !record) {
-    return <Pending error={`${site.name}档案与授权站点不一致，请重新读取。`} reload={profile.reload} />;
-  }
-  const pending = (
-    <Pending error={profile.error && `${site.name}档案加载失败，${profile.error}`} reload={profile.reload} />
-  );
-  if (!matches(site, record, filters)) return record ? null : pending;
+  const profileError =
+    profile.data && !record
+      ? `${site.name}档案与授权站点不一致，请重新读取。`
+      : profile.error && `${site.name}档案加载失败，${profile.error}`;
+  const pending = <Pending error={profileError} reload={profile.reload} />;
+  if (!matches(site, record, filters)) return !record && matchesStation(site, filters) ? pending : null;
+  if (profile.data && !record) return pending;
   const energy = data?.stationId === site.id && data.month === month ? data : undefined;
   return (
     <section className="panel @container/card flex flex-col" aria-label={site.name}>
@@ -260,7 +259,10 @@ export function StationList() {
   const onProfile = useCallback((id: string, record?: SiteProfile) => {
     setProfiles((current) => (current[id] === record ? current : { ...current, [id]: record }));
   }, []);
-  const available = stations.flatMap((site) => profiles[site.id] ?? []);
+  const available = stations.flatMap((site) => {
+    const profile = profiles[site.id];
+    return profile && belongsToSite(site, profile) ? [profile] : [];
+  });
   const error = capacityError(filters);
   const total = stations.reduce((sum, site) => sum + site.capacityMW, 0);
   return (
@@ -272,7 +274,7 @@ export function StationList() {
       >
         <MonthSelect />
       </PageHeading>
-      <StationFilters filters={filters} profiles={available} change={setFilters} error={error} />
+      <StationFilters filters={filters} stations={stations} profiles={available} change={setFilters} error={error} />
       {!error && (
         <div className={stations.length > 1 ? "grid gap-4 @4xl:grid-cols-2" : "grid gap-4"}>
           {stations.map((site) => (

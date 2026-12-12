@@ -44,8 +44,31 @@ export function belongsToSite(site: Station, profile: SiteProfile) {
   return profile.stationId === site.id && profile.name === site.name && profile.capacityMW === site.capacityMW;
 }
 
-export const defaultFilters = { keyword: "", status: "all", voltageLevel: "all", serviceMode: "all", min: "", max: "" };
+export const defaultFilters = {
+  keyword: "",
+  owner: "",
+  stationId: "",
+  status: "all",
+  voltageLevel: "all",
+  serviceMode: "all",
+  min: "",
+  max: "",
+};
 export type Filters = typeof defaultFilters;
+
+// 电站从授权清单选取。选择业主后只接受与主档相符的本站档案，不按别名推断归属。
+export function stationsForOwner(stations: Station[], profiles: SiteProfile[], owner: string) {
+  if (!owner) return stations;
+  return stations.filter((site) => profiles.some((profile) => belongsToSite(site, profile) && profile.owner === owner));
+}
+
+export function matchesStation(site: Station, { stationId, min, max }: Filters) {
+  return (
+    (!stationId || stationId === site.id) &&
+    (!min || site.capacityMW >= Number(min)) &&
+    (!max || site.capacityMW <= Number(max))
+  );
+}
 
 export function capacityError({ min, max }: Filters): string | undefined {
   if ([min, max].some((value) => value && (!/^\d+(\.\d*)?$/.test(value) || !Number.isFinite(Number(value))))) {
@@ -56,6 +79,8 @@ export function capacityError({ min, max }: Filters): string | undefined {
 }
 
 export function matches(site: Station, profile: SiteProfile | undefined, filters: Filters) {
+  if (!matchesStation(site, filters)) return false;
+  if (filters.owner && profile?.owner !== filters.owner) return false;
   if (filters.status !== "all" && profile?.status !== filters.status) return false;
   for (const { key } of profileFields) {
     if (filters[key] !== "all" && (!profile || fieldValue(profile, key) !== filters[key])) return false;

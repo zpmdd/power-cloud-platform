@@ -3,34 +3,117 @@ import { RotateCcw, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import type { Station } from "@/lib/power";
 
-import { defaultFilters, type Filters, fieldValue, profileFields, type SiteProfile, statusNames } from "./profile";
+import {
+  defaultFilters,
+  type Filters,
+  fieldValue,
+  profileFields,
+  type SiteProfile,
+  stationsForOwner,
+  statusNames,
+} from "./profile";
+
+function ExactChoice({
+  label,
+  value,
+  options,
+  change,
+  className = "min-w-32",
+}: {
+  label: string;
+  value: string;
+  options: Map<string, string>;
+  change: (value: string) => void;
+  className?: string;
+}) {
+  // 旧选项失效时不回显原名称，也不把筛选范围静默放宽为全部。
+  const invalid = Boolean(value && !options.has(value));
+  const selected = value ? `item:${value}` : "all";
+  return (
+    <Select
+      value={invalid ? "unavailable" : selected}
+      onValueChange={(next) => {
+        if (next === "all") change("");
+        else if (next.startsWith("item:") && options.has(next.slice(5))) change(next.slice(5));
+      }}
+      disabled={!value && !options.size}
+    >
+      <SelectTrigger aria-label={`筛选${label}`} aria-invalid={invalid} className={className}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper">
+        <SelectItem value="all">全部{label}</SelectItem>
+        {invalid && (
+          <SelectItem value="unavailable" disabled>
+            {label}需重选
+          </SelectItem>
+        )}
+        {Array.from(options, ([id, title]) => (
+          <SelectItem key={id} value={`item:${id}`}>
+            {title}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
 
 export function StationFilters({
   filters,
+  stations,
   profiles,
   change,
   error,
 }: {
   filters: Filters;
+  stations: Station[];
   profiles: SiteProfile[];
   change: (next: Filters) => void;
   error?: string;
 }) {
+  const owners = new Map<string, string>();
+  for (const { owner } of profiles) {
+    if (typeof owner === "string" && owner.trim()) owners.set(owner, owner);
+  }
+  const owned = stationsForOwner(stations, profiles, filters.owner);
+  const sites = new Map(owned.map((site) => [site.id, `${site.name} · ${site.id}`]));
+  function chooseOwner(owner: string) {
+    const eligible = stationsForOwner(stations, profiles, owner);
+    const keep = eligible.some((site) => site.id === filters.stationId);
+    change({ ...filters, owner, stationId: keep ? filters.stationId : "" });
+  }
   return (
-    <section aria-label="筛选授权站点" className="panel space-y-2 p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-0 grow basis-56">
+    <section aria-label="筛选授权站点" className="panel @container space-y-3 p-4">
+      <div className="grid gap-3 @xl:grid-cols-2 @4xl:grid-cols-3">
+        <ExactChoice
+          label="业主"
+          value={filters.owner}
+          options={owners}
+          change={chooseOwner}
+          className="w-full min-w-0"
+        />
+        <ExactChoice
+          label="电站"
+          value={filters.stationId}
+          options={sites}
+          change={(stationId) => change({ ...filters, stationId })}
+          className="w-full min-w-0"
+        />
+        <div className="relative min-w-0 @xl:col-span-2 @4xl:col-span-1">
           <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
           <Input
             type="search"
             className="pl-8"
             aria-label="站点关键词"
-            placeholder="站名、编号、项目部或业主"
+            placeholder="站名、编号、项目部、业主或别名"
             value={filters.keyword}
             onChange={(event) => change({ ...filters, keyword: event.target.value })}
           />
         </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
         <Select value={filters.status} onValueChange={(status) => change({ ...filters, status })}>
           <SelectTrigger aria-label="筛选档案状态" className="min-w-32">
             <SelectValue />
@@ -45,26 +128,19 @@ export function StationFilters({
           </SelectContent>
         </Select>
         {profileFields.map(({ key, label }) => {
-          const choices = new Set(profiles.map((profile) => fieldValue(profile, key)));
+          const choices = new Map<string, string>();
+          for (const profile of profiles) {
+            const value = fieldValue(profile, key);
+            choices.set(value, value === "未提供" ? `${label}未提供` : value);
+          }
           return (
-            <Select
+            <ExactChoice
               key={key}
-              value={filters[key]}
-              onValueChange={(value) => change({ ...filters, [key]: value })}
-              disabled={!choices.size && filters[key] === "all"}
-            >
-              <SelectTrigger aria-label={`筛选${label}`} className="min-w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value="all">全部{label}</SelectItem>
-                {Array.from(choices).map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {value === "未提供" ? `${label}未提供` : value}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              label={label}
+              value={filters[key] === "all" ? "" : filters[key]}
+              options={choices}
+              change={(value) => change({ ...filters, [key]: value || "all" })}
+            />
           );
         })}
         <div className="flex min-w-0 items-center gap-2 text-sm">
