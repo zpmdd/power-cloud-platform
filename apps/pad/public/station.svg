@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 460 204" fill="none">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#cef1e7"/>
+      <stop offset="1" stop-color="#fafffb"/>
+    </linearGradient>
+    <linearGradient id="cell" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#338b91"/>
+      <stop offset="1" stop-color="#165560"/>
+    </linearGradient>
+    <g id="row">
+      <path d="M18 44h161l18 5H36z" fill="#479481" opacity=".26"/>
+      <path d="M27 24v21m51-21v21m51-21v21m51-21v21" stroke="#366b68" stroke-width="3"/>
+      <g transform="translate(20) skewX(-30)">
+        <rect width="204" height="33" fill="url(#cell)" stroke="#104751" stroke-width="2"/>
+        <path d="M0 11h204M0 22h204M17 0v33m17-33v33M51 0v33M68 0v33M85 0v33m17-33v33m17-33v33m17-33v33m17-33v33m17-33v33m17-33v33" stroke="#b8ede3" stroke-width=".9"/>
+        <path d="M0 0h204M0 33h204M51 0v33m51-33v33m51-33v33" stroke="#e3fff6" stroke-width="2"/>
+        <path d="M29 0h44L59 33H15zM160 0h17l-14 33h-17z" fill="#b7fff4" opacity=".2"/>
+        <path d="M0 35h204" stroke="#124752" stroke-width="2"/>
+      </g>
+    </g>
+  </defs>
+  <path d="M29 143C35 107 73 110 89 81c11-19 39-33 65-33 49 0 62-42 121-40 51 2 76 48 108 53 37 7 68 37 61 82Z" fill="url(#sky)"/>
+  <circle cx="281" cy="62" r="34" fill="#ffcc67"/>
+  <g stroke="#fff" stroke-width="5" stroke-linecap="round">
+    <path d="M167 55h27m-15-7h35m128 34h47m-17-7h24"/>
+    <path d="M253 67h-34" stroke-width="2.5"/>
+  </g>
+  <path d="m46 129 76-44 17 4 36-19 42 21 20-1 28 14 58-23 109 50Z" fill="#b3dfd0"/>
+  <path d="m24 143 84-35 27 5 51-10 42 12 67-15 38 2 63-9 48 50z" fill="#85c7b0"/>
+  <path d="M14 149c79-22 176-21 263-23 64-2 137 7 175 20l-62 10-24 14-100 22-188-20Z" fill="#bde5ba"/>
+  <path d="M52 139c36-5 88-9 117-7M428 157l-70-4m-235 22h235M21 147h65m46 42h125" stroke="#5faa8c" stroke-width="2" stroke-linecap="round"/>
+  <g stroke="#427975" stroke-linejoin="round">
+    <path d="M128 49Q74 94 19 99m109-35q-55 45-101 52m132-67q54 50 161 46M159 64q76 53 205 46"/>
+    <path d="M128 137l10-62 2-26 4-19 4 19 2 26 10 62M129 129l25-27-16-26 11-12-9-14m19 79-25-27 16-26-11-12 9-14M126 137h36M126 50l18-11 18 11zm-5 14 23-12 23 12Z" stroke-width="2.5"/>
+  </g>
+  <g stroke="#458871" stroke-linecap="round" stroke-width="2">
+    <path d="M59 139v-13m6 13v-6m28 6v-25m9 23v-12m298 16v-13m-6 11v-25"/>
+  </g>
+  <use xlink:href="#row" transform="translate(238 107) scale(.79)"/>
+  <use xlink:href="#row" transform="translate(70 124) scale(.79)"/>
+  <use xlink:href="#row" transform="translate(127 135) scale(1.12)"/>
+  <g fill="#217861">
+    <path d="M96 172q0-17-14-19 2 14 14 19-7-14 5-24 6 12-5 24 12-16 23-10-9 10-23 10zm264-2q-9-9-7-18 10 3 7 18-2-19 13-24 2 10-13 24 10-11 24-8-11 8-24 8z"/>
+  </g>
+  <path d="M324 40q5 0 9 4 4-6 10-6m-19 14q4 0 7 3 3-4 8-4" stroke="#438578" stroke-width="2" stroke-linecap="round"/>
+</svg>

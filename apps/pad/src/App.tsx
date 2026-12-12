@@ -1,0 +1,163 @@
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { AlertTriangle, MapPin, RefreshCw, UserRound, Wifi, WifiOff } from 'lucide-preact'
+import { readDrafts, removeDraft, writeDraft } from './drafts'
+import { editable, loadBoard, prioritize, submitTask, type Board, type Task } from './tasks'
+import { filterTasks, TaskList, type Tab } from './TaskList'
+import { TaskSheet } from './TaskSheet'
+
+function message(error: unknown, writing: boolean) {
+  if (error instanceof TypeError || error instanceof DOMException || error instanceof SyntaxError) {
+    return writing ? '提交结果尚未确认。请刷新核对，必要时手动重提。' : '无法连接巡检服务，请检查网络后重试。'
+  }
+  return error instanceof Error ? error.message : '操作失败，请稍后重试。'
+}
+
+export function App() {
+  const [board, setBoard] = useState<Board>()
+  const [{ drafts, warning }, setLocal] = useState(readDrafts)
+  const latestDrafts = useRef(drafts)
+  latestDrafts.current = drafts
+  const [offline, setOffline] = useState(!navigator.onLine)
+  const [issue, setIssue] = useState('')
+  const [busy, setBusy] = useState<'load' | 'submit' | null>(null)
+  const locked = useRef(false)
+  const [selection, select] = useState('')
+  const [tab, setTab] = useState<Tab>('全部')
+  const [query, setQuery] = useState('')
+  const [detail, showDetail] = useState(false)
+
+  const tasks = prioritize(board?.tasks ?? Array.from(drafts.values(), draft => draft.task))
+  const visible = filterTasks(tasks, tab, query)
+  const current = visible.find(task => task.id === selection) ?? visible[0]
+  const next = tasks.find(editable)
+  const loading = busy === 'load'
+  const sending = busy === 'submit'
+  const problem = offline ? '网络已断开。可继续填写，联网后请手动重试。' : issue
+  const ready = !!board && !problem && !busy
+
+  function updateDraft(task: Task, note: string) {
+    select(task.id)
+    const draft = writeDraft(task, note)
+    setLocal(prev => ({ ...prev, drafts: new Map(prev.drafts).set(task.id, draft) }))
+  }
+
+  function discard(id: string) {
+    const removed = removeDraft(id)
+    setLocal(prev => {
+      const remaining = new Map(prev.drafts)
+      remaining.delete(id)
+      return { drafts: remaining, warning: removed ? prev.warning : '本机草稿未能清除，请检查浏览器存储权限。' }
+    })
+  }
+
+  async function refresh() {
+    if (locked.current || !navigator.onLine) return
+    locked.current = true
+    setBusy('load')
+    try {
+      const latest = await loadBoard()
+      setBoard(latest)
+      setIssue('')
+      // 回执可能丢失。只确认原版本的下一次提交，并与刷新期间仍可编辑的最新草稿核对。
+      for (const task of latest.tasks) {
+        const draft = latestDrafts.current.get(task.id)
+        if (!draft) continue
+        const event = task.history[draft.task.version]
+        if (event?.action === 'submit' && event.note === draft.note.trim()) discard(task.id)
+      }
+    } catch (error) {
+      setIssue(message(error, false))
+    } finally {
+      locked.current = false
+      setBusy(null)
+    }
+  }
+
+  useEffect(() => {
+    const disconnect = () => setOffline(true)
+    const reconnect = () => {
+      setOffline(false)
+      setIssue('网络已恢复，请刷新核对任务后手动提交。')
+    }
+    window.addEventListener('offline', disconnect)
+    window.addEventListener('online', reconnect)
+    void refresh()
+    return () => {
+      window.removeEventListener('offline', disconnect)
+      window.removeEventListener('online', reconnect)
+    }
+  }, [])
+
+  async function submit(note: string) {
+    if (!ready || locked.current || !navigator.onLine || !current || !board || !editable(current)) return
+    locked.current = true
+    setBusy('submit')
+    if (!drafts.has(current.id)) updateDraft(current, note)
+    try {
+      const updated = await submitTask(current, note)
+      setBoard({ ...board, tasks: tasks.map(task => task.id === updated.id ? updated : task) })
+      select(updated.id)
+      setTab('全部')
+      discard(updated.id)
+    } catch (error) {
+      setIssue(message(error, true))
+    } finally {
+      locked.current = false
+      setBusy(null)
+    }
+  }
+
+  function open(id: string) {
+    select(id)
+    showDetail(true)
+  }
+
+  return (
+    <div class="app">
+      <header class="topbar">
+        <div class="brand"><img src="/mark.svg" alt="" width="36" height="36" />电力云平台</div>
+        <span class="section-title">现场巡检</span>
+        <span class="station"><MapPin size={18} />{board?.station ?? '虚构样例'}</span>
+        <span class={'connection' + (problem ? ' interrupted' : '')} role="status">
+          {problem ? <WifiOff size={19} /> : <Wifi size={19} />}
+          {offline ? '已离线' : loading ? '连接中' : issue ? '待刷新' : board ? '已连接' : '连接中'}
+        </span>
+        <span class="role"><UserRound size={18} />巡检员</span>
+      </header>
+
+      {problem && (
+        <div class="notice" role="alert">
+          <AlertTriangle size={20} />
+          <span>{problem}{!board && drafts.size > 0 && ' 当前仅显示有本机草稿的任务。'}</span>
+          <button class="outline" disabled={offline || !!busy} onClick={refresh}>
+            <RefreshCw class={loading ? 'spin' : ''} size={17} />手动重试
+          </button>
+        </div>
+      )}
+      {warning && <div class="storage-warning" role="alert">{warning}</div>}
+
+      {tasks.length ? (
+        <main class={'workspace' + (detail && current ? ' selected' : '')}>
+          <TaskList tasks={tasks} visible={visible} drafts={drafts} current={current} tab={tab}
+            query={query} sending={sending} loading={loading} onReload={refresh}
+            onTab={setTab} onQuery={setQuery} onPick={open} />
+          {current ? (
+            <TaskSheet key={current.id + ':' + current.version} task={current} draft={drafts.get(current.id)}
+              online={ready} sending={sending} onChange={note => updateDraft(current, note)}
+              onDiscard={() => discard(current.id)} onSubmit={submit} onBack={() => showDetail(false)}
+              onNext={next && (() => { setTab('待处理'); setQuery(''); open(next.id) })} />
+          ) : <div class="no-selection">没有符合条件的巡检任务</div>}
+        </main>
+      ) : (
+        <main class="empty">
+          <img src="/station.svg" alt="" />
+          <h1>{problem ? '暂未获取巡检任务' : !board ? '正在读取巡检任务' : '暂无巡检任务'}</h1>
+          <p>{problem ? '连接恢复后，请手动重试。' : !board ? '正在连接巡检服务…' : '任务从后台派发后，点刷新即可查看。'}</p>
+          {!problem && <button class="primary" disabled={loading} onClick={refresh}>
+            <RefreshCw class={loading ? 'spin' : ''} size={19} />刷新任务
+          </button>}
+        </main>
+      )}
+    </div>
+  )
+}
