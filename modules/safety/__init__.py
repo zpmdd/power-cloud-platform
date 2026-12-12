@@ -237,6 +237,13 @@ def _filters(query, allowed):
     return values
 
 
+def _report_filters(query, allowed):
+    filters = query.copy()
+    option = filters.pop("includeTicketDetails", ["0"])
+    check(option in (["0"], ["1"]), 400, "票据详情选项须为单个 0 或 1")
+    return _filters(filters, allowed), option == ["1"]
+
+
 def _list(db, sid, kind, query):
     allowed = {"status", "q", "project", "month", "week"}
     if kind == "hazards":
@@ -281,10 +288,10 @@ def handle(db, method, sid, tail, query, role, body):
         return handle_import(db, method, sid, query, role, body, now())
     if tail == ["overview"]:
         check(method == "GET", 403, "本站概览仅供查询")
-        filters = _filters(query, {"from", "to"})
+        filters, ticket_details = _report_filters(query, {"from", "to"})
         start, end = _day(filters, "from"), _day(filters, "to")
         check(start <= end, 400, "开始日期不能晚于结束日期")
-        return overview(db, sid, start, end)
+        return overview(db, sid, start, end, include_ticket_details=ticket_details)
     allowed = {"month", "week", "project"}
     if method == "GET" and (not tail or tail == ["stats"]):
         return statistics(db, sid, _filters(query, allowed))
@@ -292,7 +299,8 @@ def handle(db, method, sid, tail, query, role, body):
         check(method == "GET", 403, "安全报表仅供查询")
         if tail == ["stats", "details"]:
             return details(db, sid, _filters(query, allowed | {"metric"}))
-        return export_report(db, sid, _filters(query, allowed))
+        filters, ticket_details = _report_filters(query, allowed)
+        return export_report(db, sid, filters, include_ticket_details=ticket_details)
     check(tail and tail[0] in TRANSITIONS, 404, "资源不存在")
     kind = tail[0]
     if method == "GET":

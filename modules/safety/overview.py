@@ -2,6 +2,8 @@
 import json
 from datetime import datetime, timedelta, timezone
 
+from modules import tickets as ticket_archive
+
 
 LOCAL = timezone(timedelta(hours=8))
 
@@ -19,7 +21,7 @@ def _business_day(value):
         return ""
 
 
-def overview(db, sid, start, end, *, include_project=False):
+def overview(db, sid, start, end, *, include_project=False, include_ticket_details=False):
     # 历史库可只含部分台账。读取时不建表、不补种子。
     tables = {row[0] for row in db.execute(
         "SELECT name FROM sqlite_master WHERE type='table' "
@@ -38,12 +40,14 @@ def overview(db, sid, start, end, *, include_project=False):
                 events.append(item)
         events.sort(key=lambda item: item["date"], reverse=True)
     if "tickets_archive" in tables:
-        rows = db.execute("SELECT id, title, archivedOn, type FROM tickets_archive "
-                          "WHERE stationId=? AND archivedOn BETWEEN ? AND ? "
-                          "AND type IN ('work','operation') ORDER BY archivedOn DESC, id",
-                          (sid, start, end))
-        tickets = [dict(id=ident, title=title, date=day, type=kind)
-                   for ident, title, day, kind in rows]
+        # 两种响应均按归档日取同一批记录。完成时间仅用于对照，不改变所属周月。
+        for row in ticket_archive.archived_between(db, sid, start, end):
+            if row["type"] not in ("work", "operation"):
+                continue
+            item = dict(id=row["id"], title=row["title"], date=row["archivedOn"], type=row["type"])
+            if include_ticket_details:
+                item.update(project=row["project"], status=row["status"], completedAt=row["completedAt"])
+            tickets.append(item)
     if "tasks" in tables:
         rows = db.execute("SELECT id, data FROM tasks WHERE station=? ORDER BY id", (sid,))
         for ident, data in rows:

@@ -51,14 +51,134 @@ class ReportTest(unittest.TestCase):
 
     def test_old_database_without_external_tables_stays_readonly(self):
         self.db.execute("PRAGMA query_only=ON")
-        self.assertEqual(self.get("overview?from=2026-11-01&to=2026-11-30"), {
+        path = "overview?from=2026-11-01&to=2026-11-30"
+        self.assertEqual(self.get(path), {
             "stationId": "S1", "from": "2026-11-01", "to": "2026-11-30",
             "events": [], "tickets": [], "inspections": []})
+        self.assertEqual(self.get(path + "&includeTicketDetails=1"), self.get(path))
         self.assertEqual(self.get("stats?month=2026-11")["inspectionCount"], 1)
         counts, _ = self.exported("month=2026-11")
         self.assertEqual((counts["安全生产检查"], counts["巡检派发"]), (1, 0))
         counts, rows = self.exported("month=2025-01")
         self.assertEqual((len(counts), sum(counts.values()), rows), (11, 0, []))
+        self.assertEqual(self.exported("month=2025-01&includeTicketDetails=1"), (counts, []))
+
+    def test_ticket_details_extend_only_archived_rows_in_range(self):
+        self.sources()
+        self.db.execute("PRAGMA query_only=ON")
+        for sid, role in (("S1", "operator"), ("S1", "reviewer"), ("S2", "manager")):
+            for start, end in (("2026-11-01", "2026-11-30"), ("2026-11-30", "2026-12-06"),
+                               ("2026-12-18", "2026-12-18"), ("2025-02-01", "2025-02-28")):
+                path = f"overview?from={start}&to={end}"
+                original = self.get(path, sid, role)
+                self.assertEqual(self.get(path + "&includeTicketDetails=0", sid, role), original)
+                enhanced = self.get(path + "&includeTicketDetails=1", sid, role)
+                archived = tickets.handle(self.db, "GET", sid, [],
+                                          {"startDate": [start], "endDate": [end]}, role, {})
+                expected = [dict(id=t["id"], type=t["type"], title=t["title"], date=t["archivedOn"],
+                                 status=t["status"], project=t["project"], completedAt=t["completedAt"])
+                            for t in archived]
+                self.assertEqual(enhanced, dict(original, tickets=expected))
+                self.assertEqual(original["tickets"], [
+                    {key: r[key] for key in ("id", "type", "title", "date")} for r in expected])
+        week = self.get("overview?from=2026-11-30&to=2026-12-06&includeTicketDetails=1")["tickets"]
+        self.assertEqual([(t["id"], t["status"], t["completedAt"]) for t in week],
+                         [("S1-W-20261205", "voided", None)])
+        day = self.get("overview?from=2026-12-18&to=2026-12-18&includeTicketDetails=1")["tickets"]
+        self.assertEqual((day[0]["id"], day[0]["date"], day[0]["completedAt"]),
+                         ("S1-O-20261218", "2026-12-18", "2026-11-30T23:59:59+08:00"))
+        self.assertEqual(self.get("overview?from=2026-11-01&to=2026-11-01&includeTicketDetails=1",
+                                  "S2", "manager")["tickets"], [])
+
+    def test_ticket_read_is_scoped_and_skipped_for_project_or_missing_table(self):
+        with patch.object(tickets, "archived_between", wraps=tickets.archived_between) as read:
+            self.get("overview?from=2026-11-30&to=2026-12-06&includeTicketDetails=1")
+            tickets.initialize(self.db)
+            self.get("export?week=2026-W49&project=示例一部（虚构）&includeTicketDetails=1")
+            read.assert_not_called()
+            self.get("export?week=2026-W49&includeTicketDetails=1", "S2", "manager")
+            read.assert_called_once_with(self.db, "S2", "2026-11-30", "2026-12-06")
+
+    def test_ticket_csv_preserves_legacy_columns_scope_and_totals(self):
+        self.sources()
+        self.db.execute("PRAGMA query_only=ON")
+        for query in ("week=2026-W49", "month=2026-11", "month=2026-12", "month=2025-01"):
+            path = "export?" + query
+            legacy = self.get(path)
+            self.assertEqual(legacy, self.get(path + "&includeTicketDetails=0"))
+            original = list(csv.reader(io.StringIO(legacy[2][1:], newline="")))
+            extra = self.get(path + "&includeTicketDetails=1")
+            self.assertEqual(legacy[:2], extra[:2])
+            extended = list(csv.reader(io.StringIO(extra[2][1:], newline="")))
+            self.assertEqual(len(original), len(extended))
+            self.assertEqual(len(original[0]), 16)
+            self.assertEqual(extended[0], original[0] + ["票据完成时间（东八区）"])
+            stats = self.get("stats?" + query)
+            overview = self.get("overview?" + urlencode({
+                "from": stats["startDate"], "to": stats["endDate"], "includeTicketDetails": 1}))
+            tickets_by_id = {t["id"]: t for t in overview["tickets"]}
+            for old, new in zip(original[1:], extended[1:]):
+                self.assertEqual(len(new), 17)
+                if old[6] != "明细" or old[7] not in ("工作票档案", "操作票档案"):
+                    self.assertEqual(new, old + [""])
+                    continue
+                item = tickets_by_id.pop(new[11])
+                self.assertEqual(new[:13], old[:13])
+                self.assertEqual(new[10], item["date"])
+                self.assertEqual(old[13:], ["", "", "来源无项目部字段"])
+                label = "已作废" if item["status"] == "voided" else "已归档"
+                self.assertEqual(new[13:], [label, "", item["project"], item["completedAt"] or "未记录"])
+            self.assertFalse(tickets_by_id)
+            self.assertEqual(self.exported(query)[0], self.exported(query + "&includeTicketDetails=1")[0])
+            selected = query + "&project=示例一部（虚构）"
+            self.assertEqual(self.get("export?" + selected),
+                             self.get("export?" + selected + "&includeTicketDetails=1"))
+            self.assertEqual(len(self.exported(selected + "&includeTicketDetails=1")[0]), 7)
+
+    def test_old_ticket_missing_fields_date_boundaries_and_order(self):
+        tickets.initialize(self.db)
+        self.db.execute("UPDATE tickets_archive SET title=? WHERE stationId='S1' AND id='S1-W-20261205'",
+                        ("同号旧档（虚构）",))
+        self.db.executemany("INSERT INTO tickets_archive (stationId,id,type,title,archivedOn) VALUES (?,?,?,?,?)", [
+            ("S1", "fiction-before", "operation", "周前（虚构）", "2026-11-29"),
+            ("S1", "fiction-first", "work", "周初（虚构）", "2026-11-30"),
+            ("S1", "fiction-last-b", "operation", "周末乙（虚构）", "2026-12-06"),
+            ("S1", "fiction-last-a", "operation", '=周末,"甲"\n（虚构）', "2026-12-06"),
+            ("S1", "fiction-after", "work", "周后（虚构）", "2026-12-07"),
+            ("S2", "fiction-first", "work", "其他站（虚构）", "2026-11-30"),
+        ])
+        before = self.db.total_changes
+        self.db.row_factory = None
+        self.db.execute("PRAGMA query_only=ON")
+        data = self.get("overview?from=2026-11-30&to=2026-12-06&includeTicketDetails=1")["tickets"]
+        self.assertEqual([t["id"] for t in data],
+                         ["fiction-last-a", "fiction-last-b", "S1-W-20261205", "fiction-first"])
+        self.assertEqual(data[-1]["title"], "周初（虚构）")
+        self.assertTrue(all(t["status"] == "archived" and t["completedAt"] is None and
+                            t["project"] is None for t in data))
+        raw = self.get("export?week=2026-W49&includeTicketDetails=1")[2]
+        rows = [row for row in csv.DictReader(io.StringIO(raw[1:], newline=""))
+                if row["行类型"] == "明细" and row["指标"].endswith("票档案")]
+        self.assertEqual(len(rows), 4)
+        self.assertTrue(all(row["当前状态"] == "已归档" and row["记录项目部"] == "未记录" and
+                            row["票据完成时间（东八区）"] == "未记录" for row in rows))
+        self.assertIn("'" + data[0]["title"], [r["标题"] for r in rows])
+        self.assertIsNone(self.db.row_factory)
+        self.assertEqual(before, self.db.total_changes)
+
+    def test_ticket_detail_option_only_on_overview_and_export(self):
+        for path in ("overview?from=2026-11-01&to=2026-11-30", "export?week=2026-W49",
+                     "export?month=2026-11&project=示例一部（虚构）"):
+            for value in ("", "2", "true", "01", "%201", "0&includeTicketDetails=1"):
+                with self.subTest(path=path, value=value), self.assertRaises(domain.Problem) as caught:
+                    self.get(path + "&includeTicketDetails=" + value)
+                self.assertEqual(caught.exception.status, 400)
+                self.assertIn("票据详情", str(caught.exception))
+        for path in ("stats?month=2026-11", "stats/details?metric=hazardCount",
+                     "overview?from=2026-11-01&to=2026-11-30&project=示例一部（虚构）"):
+            with self.assertRaises(domain.Problem) as caught:
+                self.get(path + "&includeTicketDetails=1")
+            self.assertEqual(caught.exception.status, 400)
 
     def test_full_station_month_and_project_boundaries(self):
         self.sources()
@@ -186,6 +306,8 @@ class ReportTest(unittest.TestCase):
 
     def test_routes_honor_role_and_account_station_scope(self):
         for path in ("overview?from=2026-11-01&to=2026-11-30", "export?month=2026-11",
+                     "overview?from=2026-11-01&to=2026-11-30&includeTicketDetails=1",
+                     "export?month=2026-11&includeTicketDetails=1",
                      "stats/details?metric=hazardCount"):
             url = urlsplit("/api/stations/S2/safety/" + path)
             with self.assertRaises(domain.Problem) as exc:

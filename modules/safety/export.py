@@ -22,6 +22,7 @@ STATUS_LABELS = {
                "evaluated": "待结案", "closed": "已结案"},
     "patrols": {"assigned": "待填报", "submitted": "待审核", "returned": "已退回",
                 "archived": "已归档"},
+    "tickets": {"archived": "已归档", "voided": "已作废"},
 }
 
 
@@ -34,9 +35,10 @@ def _cell(value):
     return text
 
 
-def export_report(db, sid, filters):
+def export_report(db, sid, filters, *, include_ticket_details=False):
     dates = period(filters)
     project = filters.get("project")
+    extended = include_ticket_details and not project
     start, end = dates["startDate"], dates["endDate"]
     metrics = METRICS.copy()
     groups = {key: [] for key in metrics}
@@ -44,7 +46,7 @@ def export_report(db, sid, filters):
         groups[key].append(item)
 
     if not project:
-        station = overview(db, sid, start, end, include_project=True)
+        station = overview(db, sid, start, end, include_project=True, include_ticket_details=extended)
         metrics.update(STATION_METRICS)
         groups["events"] = station["events"]
         groups["patrols"] = station["inspections"]
@@ -53,19 +55,25 @@ def export_report(db, sid, filters):
 
     output = io.StringIO(newline="")
     writer = csv.writer(output, quoting=csv.QUOTE_ALL)
-    writer.writerow(("站点（虚构样例）", "周期", "开始日期", "结束日期", "统计范围", "筛选项目部",
-                     "行类型", "指标", "统计依据", "数量", "业务日期", "编号", "标题", "当前状态",
-                     "版本", "记录项目部"))
+
+    def write_row(row, ticket_time=""):
+        writer.writerow((*row, ticket_time) if extended else row)
+
+    write_row(("站点（虚构样例）", "周期", "开始日期", "结束日期", "统计范围", "筛选项目部",
+               "行类型", "指标", "统计依据", "数量", "业务日期", "编号", "标题", "当前状态",
+               "版本", "记录项目部"), "票据完成时间（东八区）")
     scope = "项目部（不含本站概览）" if project else "本站全部"
     common = (sid, dates["period"], start, end, scope, _cell(project or ""))
     for key, (label, basis) in metrics.items():
-        writer.writerow((*common, "汇总", label, basis, len(groups[key]), "", "", "", "", "", ""))
+        write_row((*common, "汇总", label, basis, len(groups[key]), "", "", "", "", "", ""))
     for key, (label, basis) in metrics.items():
         for item in sorted(groups[key], key=lambda row: row["date"], reverse=True):
-            name = item.get("project", "来源无项目部字段") or "未填项目部"
+            ticket = extended and key in ("work", "operation")
+            name = item.get("project", "来源无项目部字段") or ("未记录" if ticket else "未填项目部")
             status = item.get("status", "")
-            label_map = STATUS_LABELS.get(item.get("kind", key), {})
-            writer.writerow((*common, "明细", label, basis, "", item["date"], _cell(item["id"]),
-                             _cell(item["title"]), _cell(label_map.get(status, status)),
-                             _cell(item.get("version", "")), _cell(name)))
+            label_map = STATUS_LABELS.get("tickets" if ticket else item.get("kind", key), {})
+            completed = _cell(item["completedAt"] or "未记录") if ticket else ""
+            write_row((*common, "明细", label, basis, "", item["date"], _cell(item["id"]),
+                       _cell(item["title"]), _cell(label_map.get(status, status)),
+                       _cell(item.get("version", "")), _cell(name)), completed)
     return f"{sid}-safety-{dates['period']}.csv", "text/csv", "\ufeff" + output.getvalue()
