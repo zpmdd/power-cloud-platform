@@ -33,9 +33,13 @@ def now():
     return datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds")
 
 
-def report_snapshot(value):
+def _snapshot_digest(value):
     data = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     return sha256(data.encode("utf-8")).hexdigest()
+
+
+def report_snapshot(value):
+    return _snapshot_digest(value)
 
 
 def check_snapshot(values, actual):
@@ -209,11 +213,36 @@ def valid_task_history(task):
     return state == task.get("status")
 
 
+def _inspection_snapshot(task):
+    return _snapshot_digest([task["stationId"], task["planId"], task["planVersion"], task["inspectionItems"]])
+
+
+def _consistent_answers(task, items):
+    # 历次逐项提交按派发时的项目编号核对，重提可以变更答案，但当前值必须等于最后一次提交。
+    history = task.get("history")
+    current = task.get("answers", [])
+    try:
+        normalized = _answers(items, current) if current != [] else []
+        if not history or not isinstance(history, list):
+            return True  # 流转缺失已单独标记，不推断缺失事件的内容。
+        latest = []
+        for event in history:
+            if isinstance(event, dict) and event.get("action") == "submit":
+                latest = _answers(items, event.get("answers"))
+        return normalized == latest
+    except Problem:
+        return False
+
+
 def valid_task_items(task):
     """旧文字单没有冻结版本。按版本派发的任务不能在丢失检查项后变成文字单。"""
     items = task.get("inspectionItems")
     if not items:
-        return "planVersion" not in task and (items is None or items == [])
+        history = task.get("history")
+        if isinstance(history, list) and any(isinstance(e, dict) and "answers" in e for e in history):
+            return False
+        return ("planVersion" not in task and "inspectionSnapshot" not in task
+                and (items is None or items == []) and task.get("answers", []) == [])
     if not isinstance(items, list):
         return False
     ids = set()
@@ -229,7 +258,13 @@ def valid_task_items(task):
             if not isinstance(options, list) or not options or not all(isinstance(o, str) for o in options):
                 return False
         ids.add(item["id"])
-    return True
+    if "inspectionSnapshot" in task:
+        try:
+            if task["inspectionSnapshot"] != _inspection_snapshot(task):
+                return False
+        except (KeyError, TypeError, ValueError):
+            return False
+    return _consistent_answers(task, items)
 
 
 def task_summary(task):
@@ -251,6 +286,8 @@ def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None):
         action, remark = "assign", plan["name"]
         task = dict(id=uuid4().hex, stationId=sid, planId=plan["id"],
                     title=plan["name"], status="assigned", result="", version=0, history=[], **(snapshot or {}))
+        if task.get("inspectionItems"):
+            task["inspectionSnapshot"] = _inspection_snapshot(task)
     else:
         action = body.get("action")
         check(isinstance(action, str) and action in TRANSITIONS)

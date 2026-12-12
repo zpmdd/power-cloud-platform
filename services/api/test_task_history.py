@@ -85,3 +85,64 @@ class TaskHistoryTest(unittest.TestCase):
                     self.act("submit", "operator")
                 self.assertEqual(caught.exception.status, 409)
                 self.assertEqual(self.db.execute("SELECT data FROM tasks").fetchone()[0], raw)
+
+    def assigned_form(self):
+        items = [dict(id=key, name="虚构项目", inputType="text") for key in ("A", "B", "C")]
+        return domain.change_task(self.db, "S1", None, "operator", dict(planId="S1-P1"),
+                                  snapshot=dict(planVersion=1, inspectionItems=items, answers=[]))
+
+    def test_new_form_detects_missing_items_before_first_submission(self):
+        form = self.assigned_form()
+        self.assertRegex(form["inspectionSnapshot"], r"^[0-9a-f]{64}$")
+        items = form["inspectionItems"]
+        for fields in (dict(inspectionItems=items[:2]), dict(inspectionItems=items[::-1]),
+                       dict(inspectionItems=[dict(items[0], name="改名"), *items[1:]]),
+                       dict(planVersion=2), dict(inspectionSnapshot=None)):
+            with self.subTest(fields=fields):
+                damaged = dict(form, **fields)
+                self.assertTrue(domain.task_summary(damaged)["itemsIncomplete"])
+        original = json.dumps(dict(form, inspectionItems=items[:2]))
+        self.db.execute("UPDATE tasks SET data=? WHERE id=?", (original, form["id"]))
+        with self.assertRaises(domain.Problem) as caught:
+            domain.change_task(self.db, "S1", form["id"], "operator", dict(
+                action="submit", note="虚构填报", version=1,
+                answers=[dict(itemId=key, value="样例") for key in ("A", "B")]))
+        self.assertEqual(caught.exception.status, 409)
+        self.assertEqual(self.db.execute("SELECT data FROM tasks WHERE id=?", (form["id"],)).fetchone()[0], original)
+
+    def test_old_submissions_match_frozen_ids_and_latest_values(self):
+        form = self.assigned_form()
+        form.pop("inspectionSnapshot")
+        self.db.execute("UPDATE tasks SET data=? WHERE id=?", (json.dumps(form), form["id"]))
+
+        def submit(version, value):
+            return domain.change_task(self.db, "S1", form["id"], "operator", dict(
+                action="submit", note="虚构填报", version=version,
+                answers=[dict(itemId=key, value=value) for key in ("B", "C", "A")]))
+
+        first = submit(1, "初稿")
+        text = {k: v for k, v in first.items() if k not in ("answers", "planVersion", "inspectionItems")}
+        self.assertTrue(domain.task_summary(text)["itemsIncomplete"])
+        self.task = first
+        self.act("return", "reviewer")
+        revised = submit(3, "补充")
+        self.assertNotIn("inspectionSnapshot", revised)
+        self.assertTrue(domain.valid_task_items(revised))
+        self.assertTrue(domain.valid_task_items(dict(revised, answers=revised["answers"][::-1])))
+        cropped = dict(revised, inspectionItems=revised["inspectionItems"][:-1])
+        wrong_value = dict(revised, answers=first["answers"])
+        missing = copy.deepcopy(revised)
+        missing["history"][1]["answers"].pop()
+        swapped = copy.deepcopy(revised)
+        swapped["history"][3]["answers"][0]["itemId"] = "D"
+        for damaged in (cropped, wrong_value, missing, swapped):
+            summary = domain.task_summary(damaged)
+            self.assertTrue(summary["itemsIncomplete"])
+            self.assertEqual(summary["history"], damaged["history"])
+            self.assertEqual(summary["answers"], damaged["answers"])
+            raw = json.dumps(damaged)
+            self.db.execute("UPDATE tasks SET data=? WHERE id=?", (raw, form["id"]))
+            with self.assertRaises(domain.Problem) as caught:
+                domain.change_task(self.db, "S1", form["id"], "reviewer", dict(action="archive", version=4))
+            self.assertEqual(caught.exception.status, 409)
+            self.assertEqual(self.db.execute("SELECT data FROM tasks WHERE id=?", (form["id"],)).fetchone()[0], raw)
