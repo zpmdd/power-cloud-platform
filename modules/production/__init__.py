@@ -445,7 +445,7 @@ def handle(db, method, sid, tail, query, role, body):
     if method == "GET":
         if not tail:
             check(not query)
-            return dict(templates.catalog(db, sid), tasks=_tasks(db, sid, {}))
+            return dict(templates.catalog(db, sid), tasks=_tasks(db, sid, {}), newPlanApproval=True)
         if len(tail) == 3 and tail[0] == "plans" and tail[2] == "history":
             check(not query)
             return templates.history(db, sid, tail[1])
@@ -476,6 +476,8 @@ def handle(db, method, sid, tail, query, role, body):
                 return templates.save(db, sid, role, body)
             elif tail == ["requests"]:
                 return approvals.submit(db, sid, role, body, _plan_snapshot)
+            elif tail == ["requests", "with-plan"]:
+                return approvals.submit(db, sid, role, body, _plan_snapshot, with_plan=True)
             elif len(tail) == 3 and tail[0] == "requests" and tail[2] == "actions":
                 return approvals.act(db, sid, tail[1], role, body, _plan_snapshot, _issue)
             elif tail == ["dispatch", "import"]:

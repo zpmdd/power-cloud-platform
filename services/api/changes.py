@@ -24,7 +24,11 @@ def _event(resource, labels, result):
 
 
 def _production(tail, result):
-    if tail[0] == "requests":
+    if tail == ["requests", "with-plan"]:
+        plan = result["plan"]
+        yield "production", "新增生产方案", plan["id"], plan["version"]
+        yield _event("request", _APPROVAL, result["request"])
+    elif tail[0] == "requests":
         yield _event("request", _APPROVAL, result)
         if result["status"] == "approved":
             yield "production", "预审通过后下达", result["taskId"], 1

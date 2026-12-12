@@ -6,10 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from threading import Barrier
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from domain import Problem
-from modules import production
+from modules import production, sites
 from server import route
 
 
@@ -27,6 +28,14 @@ def send(db, path, body=None, role="operator", sid="S1", method=None, stations=N
 
 def actions(record):
     return "requests/" + record["id"] + "/actions"
+
+
+def from_blank(**changes):
+    plan = dict(name="虚构跨年方案", title="整理虚构清单", category="资料整理", cycle="按年",
+                months=[12, 1], items=[dict(id="summary", label="核对结果", type="text")])
+    body = dict(requestId="sample-new-plan", project=sites.station_project("S1"), plan=plan,
+                startDate="2026-12-31", endDate="2027-01-02", note="虚构跨年申请")
+    return {**body, **changes}
 
 
 class ApprovalTest(unittest.TestCase):
@@ -47,6 +56,83 @@ class ApprovalTest(unittest.TestCase):
         self.assertEqual(caught.exception.status, status)
         self.assertTrue(str(caught.exception).strip())
         return str(caught.exception)
+
+    def test_new_plan_is_reusable_and_replay_uses_the_first_version(self):
+        path, body = "requests/with-plan", from_blank()
+        before = self.call("")
+        self.assertIs(before["newPlanApproval"], True)
+        saved = self.call(path, body)
+        plan, request = saved["plan"], saved["request"]
+        self.assertEqual(plan["months"], [1, 12])
+        self.assertEqual(plan["description"], "")
+        self.assertEqual(self.call("plans/" + plan["id"] + "/history")[0]["plan"], plan)
+        self.assertEqual((request["status"], request["taskId"]), ("pending", None))
+        self.assertEqual((request["planId"], request["planVersion"]), (plan["id"], 1))
+        self.assertIs(request["history"][0]["createdPlan"], True)
+        self.assertEqual(self.call("requests"), [request])
+        self.assertEqual(self.call("tasks"), [])
+        after = self.call("")
+        self.assertNotEqual(after["plansSnapshot"], before["plansSnapshot"])
+        self.assertEqual(len(after["plans"]), len(before["plans"]) + 1)
+        self.assertIn(plan, after["plans"])
+        self.reject(409, "plans/export?snapshot=" + before["plansSnapshot"])
+        normalized = dict(body["plan"], months=[1, 12], description=" ", name=" 虚构跨年方案 ")
+        self.assertEqual(self.call(path, dict(body, plan=normalized)), saved)
+        edit = dict(body["plan"], version=1, name="虚构改名方案", description="新增说明", reason="虚构修订")
+        latest = self.call("plans/" + plan["id"], edit, method="PUT")
+        self.reject(409, actions(request), dict(action="approve", version=1, note=""), "reviewer")
+        self.call(actions(request), dict(action="return", version=1, note="请核对改名"), "reviewer")
+        retry = dict(action="resubmit", version=2, planId=latest["id"], planVersion=2,
+                     startDate="2027-01-02", endDate="2027-01-03", note="已核实日期")
+        self.call(actions(request), retry)
+        approved = self.call(actions(request), dict(action="approve", version=3, note=""), "reviewer")
+        with patch.object(sites, "station_project", side_effect=AssertionError("重试不读新站名")):
+            self.assertEqual(self.call(path, body), dict(plan=plan, request=approved))
+        self.assertEqual(approved["history"][0], request["history"][0])
+        self.assertEqual(approved["planName"], latest["name"])
+        self.assertEqual(approved["planVersion"], 2)
+        self.assertEqual(self.call("tasks")[0]["history"][0]["approvalRequestId"], request["id"])
+        self.assertEqual(len(self.call("")["plans"]), len(after["plans"]))
+
+    def test_new_plan_failures_leave_no_plan_or_approval_even_inside_a_transaction(self):
+        path, body = "requests/with-plan", from_blank()
+        before = self.call("")
+        for role in ("reviewer", "manager"):
+            self.reject(403, path, body, role)
+        self.reject(403, path, body, sid="S2")
+        self.reject(403, path, body, stations=set())
+        self.reject(400, path + "?preview=true", body)
+        for key in body:
+            self.reject(400, path, {k: v for k, v in body.items() if k != key})
+        for invalid in ({"project": sites.station_project("S2")}, {"plan": None}, {"requestId": " "},
+                        {"note": " "}, {"startDate": "2026-11-15"}, {"endDate": "2026-01-01"},
+                        {"version": 1}, {"planId": "S1-PP1"}, {"startDate": "2026-12-32"}):
+            self.reject(400, path, dict(body, **invalid))
+        for invalid in ({"id": "S1-PP1"}, {"version": 1}, {"items": []}, {"months": [True]},
+                        {"description": "字" * 301}, {"name": ""}, {"items": [{"type": "text"}]}):
+            self.reject(400, path, dict(body, plan=dict(body["plan"], **invalid)))
+        self.reject(409, path, dict(body, plan=dict(body["plan"], name=before["plans"][0]["name"])))
+        self.assertEqual(self.call(""), before)
+        self.assertEqual(self.call("requests"), [])
+        self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
+        self.assertEqual(self.call(path, body)["request"]["version"], 1)
+
+    def test_new_and_existing_plan_requests_cannot_claim_one_another(self):
+        path, body = "requests/with-plan", from_blank()
+        saved = self.call(path, body)
+        request = saved["request"]
+        same = {k: request[k] for k in ("project", "planId", "planVersion", "startDate", "endDate",
+                                       "note", "requestId")}
+        self.reject(409, "requests", same)
+        for key, value in (("note", "不同"), ("endDate", "2027-01-03"), ("project", "不同")):
+            self.reject(409, path, dict(body, **{key: value}))
+        for key, value in (("description", "不同"), ("months", [12]), ("title", "不同")):
+            self.reject(409, path, dict(body, plan=dict(body["plan"], **{key: value})))
+        regular = self.call("requests", dict(same, requestId="other"))
+        self.assertNotIn("createdPlan", regular["history"][0])
+        self.reject(409, path, dict(body, requestId="other"))
+        self.assertEqual(self.call("requests"), [regular, request])
+        self.assertEqual(self.call(path, body), saved)
 
     def test_description_is_bound_to_each_submission_and_the_issued_task(self):
         plan = self.call("plans/S1-PP1")

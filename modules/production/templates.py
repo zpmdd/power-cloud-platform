@@ -164,11 +164,41 @@ def _items(items):
     return result
 
 
+def _check_fields(body, editing):
+    expected = _FIELDS | {"version", "reason"} if editing else _FIELDS
+    check(isinstance(body, dict) and body.keys() - {"description"} == expected,
+          400, "请检查生产方案字段是否齐全")
+
+
+def _values(body, previous_description=""):
+    description = body.get("description", previous_description)
+    check(isinstance(description, str) and len(description) <= 300,
+          400, "方案说明须为不超过 300 字的文本")
+    months = body["months"]
+    check(isinstance(months, list) and months and
+          all(type(m) is int and 1 <= m <= 12 for m in months)
+          and len(months) == len(set(months)), 400, "请填写不重复的 1 至 12 月执行月份")
+    return dict(name=text(body["name"], "方案名称"),
+                description=description.strip(),
+                title=text(body["title"], "任务标题"), category=text(body["category"], "任务类别"),
+                cycle=text(body["cycle"], "执行周期"), months=sorted(months), items=_items(body["items"]))
+
+
+def initial_for_retry(db, sid, plan_id, body):
+    """同一请求只对照创建时的快照。后来改名、修订或重提均不改变首次响应中的方案。"""
+    _check_fields(body, False)
+    expected = dict(stationId=sid, id=plan_id, version=1, **_values(body))
+    row = db.execute("""
+        SELECT snapshot FROM production_plan_revisions WHERE stationId=? AND planId=? AND version=1""",
+                     (sid, plan_id)).fetchone()
+    check(row and _read_snapshot(row[0]) == expected, 409, "无法按相同请求标识核对首次新增方案")
+    return expected
+
+
 def save(db, sid, role, body, plan_id=None):
     check(role == "operator", 403, "无生产方案维护权限")
     editing = plan_id is not None
-    expected = _FIELDS | {"version", "reason"} if editing else _FIELDS
-    check(body.keys() - {"description"} == expected, 400, "请检查生产方案字段是否齐全")
+    _check_fields(body, editing)
     description = ""
     if editing:
         previous = current(db, sid, plan_id)
@@ -179,17 +209,7 @@ def save(db, sid, role, body, plan_id=None):
         reason = text(body["reason"], "修改原因")
     else:
         old_version, plan_id, reason = 0, "prod-plan-" + uuid4().hex, "新增方案"
-    description = body.get("description", description)
-    check(isinstance(description, str) and len(description) <= 300,
-          400, "方案说明须为不超过 300 字的文本")
-    months = body["months"]
-    check(isinstance(months, list) and months and
-          all(type(m) is int and 1 <= m <= 12 for m in months)
-          and len(months) == len(set(months)), 400, "请填写不重复的 1 至 12 月执行月份")
-    plan = dict(stationId=sid, id=plan_id, version=old_version + 1, name=text(body["name"], "方案名称"),
-                description=description.strip(),
-                title=text(body["title"], "任务标题"), category=text(body["category"], "任务类别"),
-                cycle=text(body["cycle"], "执行周期"), months=sorted(months), items=_items(body["items"]))
+    plan = dict(stationId=sid, id=plan_id, version=old_version + 1, **_values(body, description))
     other = db.execute("SELECT 1 FROM production_plans WHERE stationId=? AND name=? AND id<>?",
                        (sid, plan["name"], plan_id)).fetchone()
     check(not other, 409, "本站已有同名生产方案")

@@ -62,32 +62,47 @@ def _proposal(body):
     return fields
 
 
-def submit(db, sid, role, body, plan_snapshot):
+def submit(db, sid, role, body, plan_snapshot, *, with_plan=False):
     check(role == "operator", 403, "仅运行员可提请执行前预审")
-    check(body.keys() - {"project"} == _PLAN_FIELDS | {"note", "requestId"},
-          400, "请完整填写预审计划、说明和请求标识")
+    if with_plan:
+        check(body.keys() == {"project", "plan", "startDate", "endDate", "note", "requestId"},
+              400, "请完整填写本站项目部、新方案、计划日期、说明和请求标识")
+        fields = {key: body[key] for key in ("project", "startDate", "endDate")}
+    else:
+        check(body.keys() - {"project"} == _PLAN_FIELDS | {"note", "requestId"},
+              400, "请完整填写预审计划、说明和请求标识")
+        fields = _proposal(body)
     request_id = body["requestId"]
     check(isinstance(request_id, str) and request_id.strip() and len(request_id) <= 128,
           400, "预审请求标识不能为空且最多 128 字")
     note = templates.text(body["note"], "预审申请说明")
-    fields = _proposal(body)
     row = db.execute("SELECT * FROM production_approval_requests WHERE stationId=? AND requestId=?",
                      (sid, request_id)).fetchone()
     if row:
         request = _decode(row)
         # 申请可能已退回重提。重试比对首次提交的内容，返回这份申请的最新状态。
         first = request["history"][0]
-        check(all(key in first and first[key] == value for key, value in fields.items())
+        check(first.get("createdPlan", False) == with_plan
+              and all(key in first and first[key] == value for key, value in fields.items())
               and first["note"] == note, 409, "预审请求标识已用于其他申请内容")
+        if with_plan:
+            initial = templates.initial_for_retry(db, sid, first["planId"], body["plan"])
+            return dict(plan=initial, request=request)
         return request
 
+    if with_plan:
+        initial = templates.save(db, sid, role, body["plan"])
+        fields.update(planId=initial["id"], planVersion=initial["version"])
     plan = plan_snapshot(db, sid, fields)
     key = "approval-" + uuid4().hex
     first = _event(plan, 1, "submit", "pending", role, note)
+    if with_plan:
+        first["createdPlan"] = True
     db.execute("""
         INSERT INTO production_approval_requests(stationId,id,requestId,version,status,history)
         VALUES(?,?,?,1,'pending',?)""", (sid, key, request_id, json.dumps([first])))
-    return read(db, sid, key)
+    request = read(db, sid, key)
+    return dict(plan=initial, request=request) if with_plan else request
 
 
 def act(db, sid, key, role, body, plan_snapshot, issue):

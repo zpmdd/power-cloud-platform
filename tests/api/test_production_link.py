@@ -1,9 +1,11 @@
 """用虚构数据在独立 HTTP 服务联验生产方案、工单、复核和按月统计。"""
 import csv
 import io
+import sqlite3
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from threading import Barrier
 from urllib.parse import urlencode
@@ -20,6 +22,7 @@ TASKS = ROOT + "/tasks"
 DISPATCH = ROOT + "/dispatch"
 REVIEW = ROOT + "/review"
 REQUESTS = ROOT + "/requests"
+WITH_PLAN = REQUESTS + "/with-plan"
 REPORT = "/stations/S1/inspections/execution"
 PERIOD = "?year=2026&startMonth=11&endMonth=12&taskType=production"
 
@@ -36,6 +39,12 @@ def template(name="月度核对（虚构）"):
 def order(plan, end="2026-11-26"):
     return dict(planId=plan["id"], planVersion=plan["version"],
                 startDate="2026-11-25", endDate=end)
+
+
+def new_request():
+    return dict(project="示例一部（虚构）", requestId="sample-plan-approval",
+                plan=dict(template(), description="虚构首次方案"), note="请预审虚构清单",
+                startDate="2026-12-31", endDate="2027-01-02")
 
 
 def review(action, *tasks):
@@ -94,6 +103,78 @@ class ProductionLinkTest(unittest.TestCase):
             issued, retry = [f.result() for f in calls]
         self.assertEqual(issued, retry)
         return issued
+
+    def test_manual_request_retries_and_approval_create_one_order_even_after_restart(self):
+        for demo in (True, False):
+            body = new_request()
+            path = self.demo if demo else self.business
+            with self.subTest(demo=demo), self.service(demo=demo):
+                start = self.request("operator", ROOT)
+                other = self.request("manager", OTHER)
+                self.assertIs(start["newPlanApproval"], True)
+                self.request("reviewer", WITH_PLAN, body, 403)
+                self.request("manager", WITH_PLAN, body, 403)
+                self.request("operator", OTHER + "/requests/with-plan", body, 403)
+                self.request("operator", WITH_PLAN, dict(body, project="示例二部（虚构）"), 400)
+                self.assertEqual(self.request("operator", ROOT), start)
+                saved = self.concurrent_retry("operator", WITH_PLAN, body)
+                plan, pending = saved["plan"], saved["request"]
+                self.assertIn(plan, self.request("reviewer", ROOT)["plans"])
+                self.assertEqual(self.request("reviewer", REQUESTS), [pending])
+                self.assertIs(pending["history"][0]["createdPlan"], True)
+                self.assertEqual(pending["status"], "pending")
+                self.assert_tasks()
+                self.request("operator", WITH_PLAN, dict(body, requestId="different"), 409)
+                self.request("operator", WITH_PLAN, dict(body, note="变更说明"), 409)
+                actions = REQUESTS + "/" + pending["id"] + "/actions"
+                approval = dict(action="approve", note="虚构复核", version=1)
+                approved = self.concurrent_retry("reviewer", actions, approval)
+                task = self.request("operator", TASKS + "/" + approved["taskId"])
+                self.assertEqual((task["approvalRequestId"], task["planId"]), (pending["id"], plan["id"]))
+                self.assertEqual(task["items"], plan["items"])
+                self.assertEqual(task["endDate"], body["endDate"])
+                self.assert_tasks(task)
+                self.assertEqual(self.request("manager", OTHER), other)
+            with self.subTest(restart=demo), self.service(demo=demo):
+                self.assertEqual(self.request("operator", WITH_PLAN, body), dict(plan=plan, request=approved))
+                self.assertEqual(self.request("reviewer", REQUESTS), [approved])
+                self.assert_tasks(task)
+                with closing(sqlite3.connect(path)) as db:
+                    rows = db.execute("""SELECT resource,action,subjectId,version,role,actorId
+                                         FROM activity_records ORDER BY id""").fetchall()
+                self.assertEqual([row[:-1] for row in rows], [
+                    ("production", "新增生产方案", plan["id"], 1, "operator"),
+                    ("request", "提请执行前预审", pending["id"], 1, "operator"),
+                    ("request", "预审通过", pending["id"], 2, "reviewer"),
+                    ("production", "预审通过后下达", task["id"], 1, "reviewer"),
+                ])
+                self.assertEqual(rows[0][-1], rows[1][-1])
+                self.assertEqual(rows[2][-1], rows[3][-1])
+                if demo:
+                    self.assertTrue(all(row[-1] is None for row in rows))
+                else:
+                    self.assertTrue(all(row[-1] for row in rows))
+                    self.assertNotEqual(rows[0][-1], rows[2][-1])
+
+    def test_manual_request_rolls_back_the_plan_revision_and_first_log_when_second_log_fails(self):
+        for demo in (True, False):
+            with self.subTest(demo=demo), self.service(demo=demo):
+                path = self.demo if demo else self.business
+                start = self.request("operator", ROOT)
+                with closing(sqlite3.connect(path)) as db, db:
+                    count = db.execute("SELECT count(*) FROM production_plan_revisions").fetchone()
+                    db.execute("""CREATE TRIGGER stop_approval_log BEFORE INSERT ON activity_records
+                                  WHEN NEW.resource='request' BEGIN SELECT RAISE(ABORT, '虚构写入中断'); END""")
+                self.request("operator", WITH_PLAN, new_request(), 503)
+                self.assertEqual(self.request("operator", ROOT), start)
+                self.assertEqual(self.request("reviewer", REQUESTS), [])
+                with closing(sqlite3.connect(path)) as db, db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM production_plan_revisions").fetchone(), count)
+                    self.assertEqual(db.execute("SELECT count(*) FROM activity_records").fetchone()[0], 0)
+                    self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+                    db.execute("DROP TRIGGER stop_approval_log")
+                saved = self.request("operator", WITH_PLAN, new_request())
+                self.assertEqual(self.request("reviewer", REQUESTS), [saved["request"]])
 
     def test_retry_and_stale_batch_confirmation(self):
         for demo in (True, False):
