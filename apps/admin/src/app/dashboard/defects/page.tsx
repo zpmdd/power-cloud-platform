@@ -17,7 +17,7 @@ import { ReportStation } from "../_components/report-station";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { CategoryDialog } from "./category-dialog";
-import { DefectDetail, DefectSummary } from "./defect-detail";
+import { DefectDetail, DefectSummary, useEditGuard } from "./defect-detail";
 import {
   categoryLabel,
   type DrillField,
@@ -80,19 +80,26 @@ function useSelection(stationId: string | null) {
   return [id, select] as const;
 }
 
-function useCriteria() {
+function useViewState() {
   const [filters, setFilters] = useState(defaults);
   const [period, setPeriod] = useState<Period>({ mode: "all" });
-  return { filters, setFilters, period, setPeriod };
+  const guard = useEditGuard();
+  return { filters, setFilters, period, setPeriod, guard };
 }
 
 export default function DefectsPage() {
   const { station, role } = useStation();
   const [view, setView] = useState("orders");
-  const orders = useCriteria();
-  const report = useCriteria();
+  const orders = useViewState();
+  const report = useViewState();
   return (
-    <Tabs value={view} onValueChange={setView} className="min-w-0 gap-4">
+    <Tabs
+      value={view}
+      onValueChange={(next) => {
+        if (view !== next) orders.guard.request(() => setView(next));
+      }}
+      className="min-w-0 gap-4"
+    >
       <PageHeading
         title="缺陷消缺"
         detail={
@@ -106,7 +113,7 @@ export default function DefectsPage() {
             <ClipboardList />
             本站工单
           </TabsTrigger>
-          <TabsTrigger value="statistics">
+          <TabsTrigger value="statistics" disabled={orders.guard.saving}>
             <ChartColumn />
             缺陷统计
           </TabsTrigger>
@@ -130,17 +137,14 @@ function StationDefects({
   readOnly,
 }: {
   station: Station;
-  criteria: ReturnType<typeof useCriteria>;
+  criteria: ReturnType<typeof useViewState>;
   readOnly: boolean;
 }) {
   const { role, month } = useStation();
-  const { period, setPeriod } = criteria;
+  const { period, setPeriod, guard } = criteria;
+  const { saving, request } = guard;
   const [reportDevice, setReportDevice] = useState("");
   const filters = readOnly ? { ...criteria.filters, deviceId: reportDevice } : criteria.filters;
-  function setFilters(next: typeof defaults) {
-    if (readOnly) setReportDevice(next.deviceId);
-    criteria.setFilters(readOnly ? { ...next, deviceId: "" } : next);
-  }
   const [expanded, setExpanded] = useState(readOnly);
   const [selectedId, setSelected] = useSelection(readOnly ? null : station.id);
   const [dialog, setDialog] = useState<"report" | "categories">();
@@ -204,9 +208,16 @@ function StationDefects({
   const emptyText = query ? `没有符合条件的${pendingReview ? "待审核" : ""}缺陷记录。` : "本站暂无缺陷记录。";
   const emptyMessage = byDiscovery ? `${emptyText}已排除未记录发现时间的工单。` : emptyText;
 
+  function setFilters(next: typeof defaults, clearSelection = false) {
+    request(() => {
+      if (readOnly) setReportDevice(next.deviceId);
+      criteria.setFilters(readOnly ? { ...next, deviceId: "" } : next);
+      if (clearSelection) setSelected("");
+    });
+  }
+
   function drill(field: DrillField, value: string) {
-    setFilters({ ...filters, [field]: filters[field] === value ? "" : value });
-    setSelected("");
+    setFilters({ ...filters, [field]: filters[field] === value ? "" : value }, true);
   }
 
   function reloadRecords() {
@@ -215,14 +226,15 @@ function StationDefects({
   }
 
   function reset() {
-    setFilters(defaults);
+    setReportDevice("");
+    criteria.setFilters(defaults);
     setPeriod({ mode: "all" });
     setSelected("");
   }
 
   return (
     <div className="space-y-5">
-      <section aria-label="查询缺陷" className="panel space-y-2.5 p-4 @xl:px-5">
+      <section aria-label="查询缺陷" inert={saving} className="panel space-y-2.5 p-4 @xl:px-5">
         <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3 @5xl:grid-cols-[1fr_1fr_1.5fr_1fr_1fr]">
           <Choice
             label="设备类型"
@@ -306,10 +318,10 @@ function StationDefects({
           )}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <ReportDates value={period} change={setPeriod} error={reportError} />
+          <ReportDates value={period} change={(next) => request(() => setPeriod(next))} error={reportError} />
           {!readOnly && (
             <div className="ml-auto flex flex-wrap items-center gap-2">
-              <Button variant="outline" disabled={!categories} onClick={() => setDialog("categories")}>
+              <Button variant="outline" disabled={!categories} onClick={() => request(() => setDialog("categories"))}>
                 <ListTree />
                 {workOrders && role === "operator" && managed ? "缺陷类别管理" : "缺陷类别"}
               </Button>
@@ -324,7 +336,7 @@ function StationDefects({
                 </Button>
               )}
               {workOrders && role === "operator" && (
-                <Button disabled={!managed || !allDevices.length} onClick={() => setDialog("report")}>
+                <Button disabled={!managed || !allDevices.length} onClick={() => request(() => setDialog("report"))}>
                   <Plus />
                   设备报缺
                 </Button>
@@ -345,11 +357,11 @@ function StationDefects({
               variant="outline"
               aria-label="刷新缺陷数据"
               title="刷新缺陷数据"
-              onClick={reloadRecords}
+              onClick={() => request(reloadRecords)}
             >
               <RefreshCw />
             </Button>
-            <Button variant="outline" onClick={reset}>
+            <Button variant="outline" onClick={() => request(reset)}>
               <RotateCcw />
               重置
             </Button>
@@ -357,7 +369,7 @@ function StationDefects({
               key={exportPath}
               path={exportPath}
               stationId={station.id}
-              reload={reloadRecords}
+              reload={() => request(reloadRecords)}
               empty={Boolean(exportPath && stats?.total === 0)}
             />
           </div>
@@ -372,16 +384,18 @@ function StationDefects({
 
       {resultError && <Pending error={resultError} reload={reloadRecords} />}
       {showResults && (
-        <Statistics
-          stats={data.stats}
-          categories={data.categories}
-          records={data.items}
-          filters={filters}
-          drill={drill}
-          emptyMessage={emptyMessage}
-          expanded={expanded}
-          onExpand={setExpanded}
-        />
+        <div inert={saving}>
+          <Statistics
+            stats={data.stats}
+            categories={data.categories}
+            records={data.items}
+            filters={filters}
+            drill={drill}
+            emptyMessage={emptyMessage}
+            expanded={expanded}
+            onExpand={setExpanded}
+          />
+        </div>
       )}
 
       {!dateError && !resultError && !devices.error && !showResults && <Pending reload={reloadRecords} />}
@@ -412,7 +426,10 @@ function StationDefects({
                   key={item.id}
                   type="button"
                   aria-pressed={selected.id === item.id}
-                  onClick={() => setSelected(item.id)}
+                  disabled={saving}
+                  onClick={() => {
+                    if (selected.id !== item.id) request(() => setSelected(item.id));
+                  }}
                   className="hover:bg-muted/50 block w-full space-y-1.5 px-4 py-3.5 text-left focus-visible:-outline-offset-2 aria-pressed:bg-blue-500/7 aria-pressed:inset-shadow-[3px_0_var(--series-primary)]"
                 >
                   <span className="flex items-center justify-between gap-2 text-sm font-medium">
@@ -447,6 +464,7 @@ function StationDefects({
             <DefectDetail
               key={selected.id}
               id={selected.id}
+              guard={guard}
               currentCategory={managed?.find((item) => item.id === selected.categoryId)}
               refresh={() => {
                 setSelected(selected.id);

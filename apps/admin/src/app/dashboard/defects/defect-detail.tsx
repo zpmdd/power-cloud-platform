@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Archive, ClipboardPlus, Clock, CornerUpLeft, History, NotebookPen, Send } from "lucide-react";
 import { toast } from "sonner";
@@ -21,6 +21,7 @@ import { number, roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { DefectPhotoPicker, DefectPhotos, type StepImage } from "./defect-photos";
 import {
   type Action,
   categoryLabel,
@@ -53,7 +54,15 @@ const outcomes = {
   archive: "缺陷已归档",
 };
 
-function Timeline({ history, newestFirst }: { history: Detail["history"]; newestFirst?: boolean }) {
+function Timeline({
+  defectId,
+  history,
+  newestFirst,
+}: {
+  defectId: string;
+  history: Detail["history"];
+  newestFirst?: boolean;
+}) {
   const firstSubmission = history.find((event) => event.action === "submit");
   const events = newestFirst ? [...history].reverse() : history;
   if (!events.length) return <p className="text-muted-foreground text-sm">暂无处理记录。</p>;
@@ -96,6 +105,11 @@ function Timeline({ history, newestFirst }: { history: Detail["history"]; newest
                   {event.recoveredAt && <> · 发现至记录恢复 {elapsedText(event.recoverySeconds)}</>}
                 </p>
               )}
+              {(event.action === "progress" || event.action === "submit") && event.photos && (
+                <section aria-label={`V${event.version} · ${label}附图`}>
+                  <DefectPhotos defectId={defectId} photos={event.photos} />
+                </section>
+              )}
             </div>
           </li>
         );
@@ -104,34 +118,101 @@ function Timeline({ history, newestFirst }: { history: Detail["history"]; newest
   );
 }
 
-function Processing({ item, update, refresh }: { item: Detail; update: (item: Detail) => void; refresh: () => void }) {
+// The action stays in memory only while this work order is being edited.
+export function useEditGuard() {
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [pending, setPending] = useState<(() => void) | undefined>(undefined);
+  function request(action: () => void) {
+    if (saving) return;
+    if (dirty) setPending(() => action);
+    else action();
+  }
+  return { saving, setSaving, setDirty, pending, setPending, request };
+}
+
+function Processing({
+  item,
+  update,
+  refresh,
+  guard,
+}: {
+  item: Detail;
+  update: (item: Detail) => void;
+  refresh: () => void;
+  guard: ReturnType<typeof useEditGuard>;
+}) {
   const { role } = useStation();
   const access = permission(role, item.status);
   const submitting = access === "submit";
   const [note, setNote] = useState(submitting ? item.result : "");
   const [progress, setProgress] = useState<string | null>(null);
+  const [progressPhotos, setProgressPhotos] = useState<StepImage[]>([]);
+  const [resultPhotos, setResultPhotos] = useState<StepImage[]>([]);
+  const [preparingProgress, setPreparingProgress] = useState(false);
+  const [preparingResult, setPreparingResult] = useState(false);
+  const [discardProgress, setDiscardProgress] = useState(false);
   const [recoveredAt, setRecoveredAt] = useState("");
   const [confirming, setConfirming] = useState(false);
   const { busy, failure, execute } = useOperation();
-  const blocked = busy || Boolean(failure?.conflict);
+  const saving = busy || preparingProgress || preparingResult;
+  const blocked = saving || Boolean(failure?.conflict);
   const progressNote = progress?.trim() ?? "";
+  const hasProgress = Boolean(progressNote || progressPhotos.length);
+  const hasDraft =
+    hasProgress || Boolean(resultPhotos.length || recoveredAt || note !== (submitting ? item.result : ""));
+  const { setSaving, setDirty, setPending } = guard;
+  useEffect(() => {
+    setSaving(saving);
+    setDirty(hasDraft);
+  }, [saving, hasDraft, setSaving, setDirty]);
+  useEffect(
+    () => () => {
+      setSaving(false);
+      setDirty(false);
+      setPending(undefined);
+    },
+    [setSaving, setDirty, setPending],
+  );
   const returned = item.status === "returned" && item.history.findLast((event) => event.action === "return");
   const previous = returned && item.history.findLast((event) => event.action === "submit");
   const earlyRecovery = Boolean(
     recoveredAt && item.discoveredAt && Date.parse(`${recoveredAt}+08:00`) < Date.parse(item.discoveredAt),
   );
 
+  function clearProgress() {
+    setProgress(null);
+    setProgressPhotos([]);
+  }
+
+  function cancelDiscard() {
+    setDiscardProgress(false);
+    setPending(undefined);
+  }
+
+  function discardDraft() {
+    clearProgress();
+    if (!discardProgress) {
+      setNote(submitting ? item.result : "");
+      setRecoveredAt("");
+      setResultPhotos([]);
+      guard.pending?.();
+    }
+    cancelDiscard();
+  }
+
   function perform(action: Action, content = note) {
     if (blocked || access !== (action === "return" || action === "archive" ? "review" : "submit")) return;
     if (action === "start" && item.startedAt) return;
-    if (action === "submit" && (earlyRecovery || progressNote)) return;
+    if (action === "submit" && (earlyRecovery || hasProgress)) return;
     if (action !== "archive" && action !== "start" && !content.trim()) return;
     setConfirming(false);
+    const photos: Partial<Record<Action, StepImage[]>> = { progress: progressPhotos, submit: resultPhotos };
     void execute(
-      (signal) => changeDefect(role, item, signal, action, content, recoveredAt),
+      (signal) => changeDefect(role, item, signal, action, content, recoveredAt, photos[action]),
       (updated) => {
         toast.success(outcomes[action], { description: `${item.deviceName} · ${item.categoryName}` });
-        if (action === "progress") setProgress(null);
+        if (action === "progress") clearProgress();
         if (action === "start" || action === "progress") update(updated);
         else refresh();
       },
@@ -178,7 +259,7 @@ function Processing({ item, update, refresh }: { item: Detail; update: (item: De
                   </Button>
                 )}
                 <span className="text-muted-foreground text-xs">
-                  {progressNote ? "进展尚未保存，请先保存或取消编辑。" : "可直接提交结果，无需先记录进展。"}
+                  {hasProgress ? "进展尚未保存，请先保存或取消编辑。" : "可直接提交结果，无需先记录进展。"}
                 </span>
               </div>
               {progress !== null && (
@@ -192,9 +273,25 @@ function Processing({ item, update, refresh }: { item: Detail; update: (item: De
                     placeholder="填写检查情况或已完成的处理步骤"
                     onChange={(event) => setProgress(event.target.value)}
                   />
+                  <fieldset className="min-w-0 space-y-2">
+                    <legend className="sr-only">本次进展附图</legend>
+                    <DefectPhotoPicker
+                      photos={progressPhotos}
+                      onChange={setProgressPhotos}
+                      disabled={busy || preparingResult || Boolean(failure?.conflict)}
+                      onPreparing={setPreparingProgress}
+                    />
+                  </fieldset>
                   <div className="flex flex-wrap items-center justify-end gap-2">
-                    <span className="text-muted-foreground mr-auto text-xs">仅追加到时间线，不提交审核。</span>
-                    <Button size="sm" variant="ghost" disabled={blocked} onClick={() => setProgress(null)}>
+                    <span className="text-muted-foreground mr-auto text-xs">
+                      进展文字和附图随“保存进展”写入时间线。
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={blocked}
+                      onClick={() => (hasProgress ? setDiscardProgress(true) : clearProgress())}
+                    >
                       取消
                     </Button>
                     <Button
@@ -260,14 +357,63 @@ function Processing({ item, update, refresh }: { item: Detail; update: (item: De
                 )}
               </div>
             )}
+            {submitting && (
+              <fieldset className="min-w-0 space-y-2">
+                <legend className="sr-only">本次处理结果附图</legend>
+                <p className="text-muted-foreground text-xs">
+                  仅随“{returned ? "重新提交" : "提交审核"}”保存，历次附图可在时间线查看，本次需重新选择。
+                </p>
+                <DefectPhotoPicker
+                  photos={resultPhotos}
+                  onChange={setResultPhotos}
+                  disabled={busy || preparingProgress || Boolean(failure?.conflict)}
+                  onPreparing={setPreparingResult}
+                />
+              </fieldset>
+            )}
           </form>
-          <Failure failure={failure} onRefresh={refresh} />
+          {hasDraft && !saving && (
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              草稿仅保留在当前工单中。切换工作台电站、月份或离开页面前，请先保存。
+            </p>
+          )}
+          <Failure failure={failure} onRefresh={() => guard.request(refresh)} />
+          {busy && (
+            <p role="status" className="text-muted-foreground text-xs">
+              正在保存本次记录…
+            </p>
+          )}
+          <Dialog
+            open={discardProgress || Boolean(guard.pending)}
+            onOpenChange={(open) => {
+              if (!open) cancelDiscard();
+            }}
+          >
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>{discardProgress ? "放弃本次进展？" : "放弃尚未保存的内容？"}</DialogTitle>
+                <DialogDescription>
+                  {discardProgress
+                    ? "本次进展的文字和选图将被清除，处理结果草稿会保留。"
+                    : "继续操作将清除当前工单未保存的文字、恢复时刻和选图。请先留存需要的内容。"}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={cancelDiscard}>
+                  返回表单
+                </Button>
+                <Button disabled={saving} onClick={discardDraft}>
+                  {discardProgress ? "放弃进展" : "放弃并继续"}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
           <div className="flex flex-wrap justify-end gap-2">
             {submitting ? (
               <Button
                 type="submit"
                 form="defect-processing"
-                disabled={blocked || !note.trim() || earlyRecovery || Boolean(progressNote)}
+                disabled={blocked || !note.trim() || earlyRecovery || hasProgress}
               >
                 <Send />
                 {item.status === "returned" ? "重新提交" : "提交审核"}
@@ -319,10 +465,12 @@ export function DefectDetail({
   id,
   currentCategory,
   refresh,
+  guard,
 }: {
   id: string;
   currentCategory?: ManagedCategory;
   refresh: () => void;
+  guard: ReturnType<typeof useEditGuard>;
 }) {
   const { station, role } = useStation();
   const detail = useResource<Detail>(role, detailPath(station.id, id));
@@ -334,12 +482,12 @@ export function DefectDetail({
   return (
     <section className="panel">
       <DefectSummary item={item} currentCategory={currentCategory} history={item.history} />
-      <Processing item={item} update={detail.replace} refresh={refresh} />
+      <Processing item={item} update={detail.replace} refresh={refresh} guard={guard} />
       <div className="space-y-4 p-4 @xl:px-5">
         <h3 className="panel-title">
           处理时间线 <span className="text-muted-foreground ml-1 text-xs font-normal">东八区</span>
         </h3>
-        <Timeline history={item.history} />
+        <Timeline defectId={item.id} history={item.history} />
       </div>
     </section>
   );
@@ -394,7 +542,7 @@ export function DefectSummary({
                   {item.deviceName} · {item.categoryName} · #{item.id} · 东八区，最新记录在前
                 </DialogDescription>
               </DialogHeader>
-              <Timeline history={history} newestFirst />
+              <Timeline defectId={item.id} history={history} newestFirst />
             </DialogContent>
           </Dialog>
         )}

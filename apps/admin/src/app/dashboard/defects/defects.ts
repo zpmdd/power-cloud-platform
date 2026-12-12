@@ -1,5 +1,7 @@
-import { jsonRequest, stationPath } from "@/lib/api";
-import { type Role, timestamp } from "@/lib/power";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import { type PhotoRef, type Role, timestamp } from "@/lib/power";
+
+import type { StepImage } from "./defect-photos";
 
 export const levels = { general: "一般", major: "重大", critical: "紧急" };
 export const statuses = { reported: "待消缺", submitted: "待审核", returned: "已退回", archived: "已归档" };
@@ -52,6 +54,7 @@ export type Detail = Defect & {
     role: Role;
     at: string;
     note: string;
+    photos?: PhotoRef[];
   })[];
 };
 type DurationCounts = Record<Exclude<keyof typeof elapsedRanges, "known">, number>;
@@ -136,21 +139,48 @@ export function reportDefect(role: Role, stationId: string, signal: AbortSignal,
   return jsonRequest<Detail>(role, stationPath(stationId, "defects"), signal, { method: "POST", body: report });
 }
 
-export function changeDefect(
+export async function changeDefect(
   role: Role,
   item: Detail,
   signal: AbortSignal,
   action: Action,
   note: string,
   recoveredAt?: string,
+  photos: StepImage[] = [],
 ) {
-  return jsonRequest<Detail>(role, `${detailPath(item.stationId, item.id)}/actions`, signal, {
+  if (photos.length && action !== "progress" && action !== "submit") {
+    throw new ApiError("仅记录进展和提交处理结果时可以附图。", 400);
+  }
+  const updated = await jsonRequest<Detail>(role, `${detailPath(item.stationId, item.id)}/actions`, signal, {
     method: "POST",
     body: {
       action,
       note: note.trim(),
       version: item.version,
       ...(action === "submit" && recoveredAt ? { recoveredAt } : {}),
+      ...(photos.length ? { photos: photos.map(({ name, dataUrl }) => ({ name, dataUrl })) } : {}),
     },
+  }).catch((error) => {
+    if (photos.length && error instanceof ApiError && error.status === 400) {
+      const message =
+        error.message === "当前操作不支持该字段"
+          ? "当前服务不支持消缺附图，请更新服务后重试"
+          : `${error.message}，请核对后重试`;
+      throw new ApiError(`${message}。文字和选图已保留。`, 400);
+    }
+    throw error;
   });
+  if (updated.stationId !== item.stationId || updated.id !== item.id || updated.version !== item.version + 1) {
+    throw new ApiError("返回的工单或版本与本次操作不一致，请重新加载核对。", 409);
+  }
+  if (photos.length) {
+    const saved = updated.history.find((event) => event.version === updated.version && event.action === action)?.photos;
+    if (
+      saved?.length !== photos.length ||
+      saved.some((photo, index) => !photo.id || photo.name !== photos[index].name.trim())
+    ) {
+      throw new ApiError("服务未确认本步的全部附图，请重新加载核对处理记录，避免重复提交。", 409);
+    }
+  }
+  return updated;
 }
