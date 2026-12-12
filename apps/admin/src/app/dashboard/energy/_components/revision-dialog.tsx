@@ -1,0 +1,181 @@
+import { useState } from "react";
+
+import { ArrowRight, History } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useOperation, useResource } from "@/hooks/use-resource";
+import { jsonRequest, stationPath } from "@/lib/api";
+import { type Day, type Energy, number, type Revision, roles, signed, timestamp, validReading } from "@/lib/power";
+
+import { useStation } from "../../_components/scope";
+import { Empty, Failure, Pending } from "../../_components/state";
+import type { DayView } from "./energy-report";
+
+function RevisionHistory({ day }: { day: Day }) {
+  const { role, station } = useStation();
+  const history = useResource<Revision[]>(role, stationPath(station.id, `energy/${day.date}/history`));
+  if (!history.data) return <Pending {...history} />;
+  if (!history.data.length) return <Empty>该日报尚无修订记录</Empty>;
+  return (
+    <ol className="divide-y">
+      {history.data
+        .slice()
+        .reverse()
+        .map((entry) => (
+          <li key={entry.version} className="space-y-1 py-3 first:pt-0">
+            <div className="flex flex-wrap items-center gap-2 font-medium tabular-nums">
+              <span className="text-(--series-primary)">V{entry.version}</span>
+              {number(entry.beforeKwh)} <ArrowRight className="text-muted-foreground size-3.5" />
+              {number(entry.kwh)} kWh
+            </div>
+            <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{entry.reason}</p>
+            <div className="text-muted-foreground text-xs">
+              {roles[entry.role].name} · {timestamp(entry.at)}
+            </div>
+          </li>
+        ))}
+    </ol>
+  );
+}
+
+export function RevisionDialog({
+  day,
+  energy,
+  view,
+  saved,
+  close,
+  refresh,
+}: {
+  day: Day;
+  energy: Energy;
+  view: DayView;
+  saved: (report: Energy) => void;
+  close: () => void;
+  refresh: () => void;
+}) {
+  const { role, station } = useStation();
+  const [value, setValue] = useState(String(day.kwh));
+  const [reason, setReason] = useState("");
+  const [history, setHistory] = useState(view === "history");
+  const { busy, failure, execute } = useOperation();
+  const valid = validReading(value);
+  const delta = Number(value) - day.kwh;
+  const canSave = role === "operator" && valid && delta !== 0 && Boolean(reason.trim()) && !busy && !failure?.conflict;
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
+        <DialogHeader>
+          <DialogTitle>{history ? "日报修订记录" : "修订生产日报"}</DialogTitle>
+          <DialogDescription>
+            {station.name} · {day.date} · V{day.version}
+          </DialogDescription>
+        </DialogHeader>
+        {history ? (
+          <RevisionHistory day={day} />
+        ) : (
+          <form
+            id="revision"
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!canSave) return;
+              void execute(
+                (signal) =>
+                  jsonRequest<Energy>(role, stationPath(station.id, `energy/${day.date}`), signal, {
+                    method: "PUT",
+                    body: { kwh: Number(value), version: day.version, reason: reason.trim() },
+                  }),
+                saved,
+              );
+            }}
+          >
+            <div className="space-y-2">
+              <Label htmlFor="energy">修订后发电量 (kWh)</Label>
+              <Input
+                id="energy"
+                value={value}
+                inputMode="numeric"
+                required
+                aria-invalid={!valid}
+                maxLength={10}
+                disabled={busy}
+                onChange={(event) => setValue(event.target.value)}
+                className="tabular-nums"
+              />
+              {!valid && <p className="text-destructive text-xs">请输入 0 至 1,000,000,000 的整数。</p>}
+            </div>
+            <dl className="bg-muted/60 space-y-1.5 rounded-lg p-3 text-[0.8125rem] tabular-nums">
+              <div className="flex justify-between">
+                <dt>原发电量</dt>
+                <dd>{number(day.kwh)} kWh</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt>本次调整</dt>
+                <dd>{valid ? `${signed(delta)} kWh` : "—"}</dd>
+              </div>
+              <div className="flex justify-between border-t pt-2 font-medium">
+                <dt>预计月发电量</dt>
+                <dd>{valid ? `${number(energy.actualKwh + delta)} kWh` : "—"}</dd>
+              </div>
+            </dl>
+            <div className="space-y-2">
+              <Label htmlFor="reason">修订原因</Label>
+              <Textarea
+                id="reason"
+                value={reason}
+                disabled={busy}
+                required
+                maxLength={1000}
+                onChange={(event) => setReason(event.target.value)}
+                placeholder="填写核对依据和调整原因"
+              />
+            </div>
+            <Failure failure={failure} onRefresh={refresh} />
+          </form>
+        )}
+        <DialogFooter>
+          {!history && (
+            <Button
+              type="button"
+              disabled={busy}
+              variant="ghost"
+              className="sm:mr-auto"
+              onClick={() => setHistory(true)}
+            >
+              <History />
+              修订记录
+            </Button>
+          )}
+          <Button type="button" disabled={busy} variant="outline" onClick={close}>
+            {history ? "关闭" : "取消"}
+          </Button>
+          {history && role === "operator" && (
+            <Button onClick={() => setHistory(false)}>{view === "edit" ? "返回编辑" : "修订日报"}</Button>
+          )}
+          {!history && (
+            <Button type="submit" form="revision" disabled={!canSave}>
+              {busy ? "正在保存…" : "保存修订"}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

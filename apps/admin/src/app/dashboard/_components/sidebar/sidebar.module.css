@@ -1,0 +1,325 @@
+.shell {
+  --nav-blue: var(--series-primary);
+  --nav-hover: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
+}
+
+.shell [data-slot="sidebar-inner"] {
+  background: color-mix(in srgb, var(--sidebar) 80%, var(--muted));
+}
+.shell[data-resizing] {
+  cursor: col-resize;
+  user-select: none;
+}
+.shell[data-resizing] :is([data-slot="sidebar-container"], [data-slot="sidebar-gap"]) {
+  transition: none;
+  width: var(--drag-width);
+}
+.handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -7px;
+  width: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  user-select: none;
+  -webkit-user-drag: none;
+  touch-action: none;
+  z-index: 5;
+}
+.handle > * {
+  pointer-events: none;
+}
+.handle::before {
+  content: "";
+  position: absolute;
+  inset: 0 6px;
+  z-index: -1;
+}
+.handle:is(:hover, :focus-visible)::before,
+.shell[data-resizing] .handle::before {
+  background: var(--nav-blue);
+}
+.handle:is(:hover, :focus-visible) > span:first-child {
+  color: var(--nav-blue);
+  border-color: var(--nav-blue);
+}
+.shell [data-collapsible="offcanvas"] .handle {
+  display: none;
+}
+.section {
+  --nav-blue: var(--series-primary);
+  container: nav / inline-size;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.section:hover {
+  scrollbar-color: var(--border) transparent;
+}
+.brand,
+.section .account {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 17px;
+  height: 62px;
+  white-space: nowrap;
+}
+.brand {
+  font-size: 1rem;
+  font-weight: 660;
+  letter-spacing: -0.4px;
+}
+@media (max-width: 767px) {
+  .brand {
+    padding-inline: 12px 6px;
+    gap: 8px;
+    font-size: min(1rem, 7cqi);
+  }
+  .brand > span:first-child {
+    width: min(2rem, 14cqi);
+    height: min(2rem, 14cqi);
+  }
+}
+.section .account {
+  flex: none;
+  height: 64px;
+  text-align: left;
+  justify-content: flex-start;
+  border-radius: 0;
+}
+.identity {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 1px;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.section .find {
+  margin-inline: 13px;
+  height: 35px;
+  border-radius: 8px;
+  padding: 0 9px;
+  gap: 7px;
+  color: var(--muted-foreground);
+  background: var(--background);
+  justify-content: flex-start;
+  font-size: 0.8125rem;
+  font-weight: 450;
+}
+.section .find:hover {
+  background: var(--muted);
+}
+.section .find kbd {
+  white-space: nowrap;
+}
+.short {
+  display: none;
+}
+.menu {
+  --gutter: 11px;
+  --ink: var(--nav-blue, var(--color-blue-600));
+  position: relative;
+  isolation: isolate;
+  padding: 0 var(--gutter) 12px;
+}
+.group {
+  margin: 5px 0 9px;
+}
+.row,
+.heading,
+.target {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 8px;
+  white-space: nowrap;
+  text-align: left;
+}
+.heading,
+.target {
+  width: 100%;
+  cursor: pointer;
+}
+.heading {
+  height: 32px;
+  font-size: 0.75rem;
+  font-weight: 520;
+  color: var(--muted-foreground);
+  padding: 0 10px;
+  gap: 6px;
+}
+.heading:hover {
+  color: var(--foreground);
+}
+.arrow {
+  margin-left: auto;
+}
+.arrow svg {
+  transition: transform 0.18s ease;
+}
+.heading[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+.row {
+  height: max(38px, 2.125rem);
+  margin: 1px 0;
+}
+.row:not([data-selected="true"]):hover {
+  background: var(--nav-hover, var(--muted));
+}
+.menu [data-selected="true"] {
+  color: var(--ink);
+  font-weight: 620;
+}
+.target {
+  height: 100%;
+  padding: 0 11px;
+  gap: 11px;
+  font-size: 0.875rem;
+}
+.target:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.target > svg:first-child {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  stroke-width: 1.85;
+}
+.marker {
+  position: absolute;
+  inset: 0 var(--gutter) auto;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent);
+  transition:
+    transform 285ms cubic-bezier(0.2, 0.74, 0.2, 1),
+    height 0.16s ease;
+}
+.marker::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 23%;
+  height: 54%;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--ink);
+}
+/* The desktop sidebar uses one pixel of its outer width for the border. */
+@container nav (width < calc(104px + 5.625rem)) {
+  .long {
+    display: none;
+  }
+  .short {
+    display: block;
+  }
+  .brand,
+  .section .account {
+    padding-inline: 10px;
+    gap: 7px;
+  }
+  .brand {
+    font-size: clamp(10px, (100cqi - 61px) / 5, 0.875rem);
+  }
+  .brand > span:first-child {
+    width: min(2rem, 28cqi);
+    height: min(2rem, 28cqi);
+  }
+  .identity span:last-child {
+    display: none;
+  }
+  .section .find {
+    margin-inline: 8px;
+  }
+  .menu {
+    --gutter: 7px;
+  }
+  .target {
+    padding-inline: 8px;
+    gap: 8px;
+    font-size: 0.8125rem;
+  }
+  .heading {
+    padding-inline: 7px;
+  }
+}
+@container nav (width < 115px) {
+  .short,
+  .identity {
+    display: none;
+  }
+  .brand,
+  .section .account,
+  .section .find {
+    justify-content: center;
+    padding: 0;
+  }
+  .brand > span:first-child {
+    width: 32px;
+    height: 32px;
+  }
+  .section .find {
+    margin-inline: auto;
+    width: 36px;
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .menu {
+    --gutter: 8px;
+  }
+  .target,
+  .heading {
+    justify-content: center;
+    gap: 0;
+    padding: 0;
+  }
+  .target > svg:first-child {
+    width: 18px;
+    height: 18px;
+  }
+  .group {
+    margin: 3px 0 6px;
+  }
+  .heading {
+    height: 22px;
+  }
+  .arrow {
+    margin: 0;
+  }
+  .heading[aria-expanded="true"]:not(:hover, :focus-visible) .arrow {
+    height: 1px;
+    width: 21px;
+    background: var(--border);
+  }
+  .heading[aria-expanded="true"]:not(:hover, :focus-visible) svg {
+    visibility: hidden;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .marker,
+  .arrow svg,
+  .shell [data-slot="sidebar-container"],
+  .shell [data-slot="sidebar-gap"] {
+    transition: none;
+  }
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .row {
+    min-height: 42px;
+  }
+}

@@ -1,0 +1,222 @@
+"use client";
+
+import { useState } from "react";
+
+import Link from "next/link";
+
+import { cn } from "cn";
+import { ChevronRight, Cpu, Factory, FileText, Search } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useResource } from "@/hooks/use-resource";
+import { stationPath } from "@/lib/api";
+import type { Device, DeviceDetail } from "@/lib/power";
+
+import { FileButton, PageHeading } from "../_components/controls";
+import { useStation } from "../_components/scope";
+import { Empty, Pending } from "../_components/state";
+
+function DeviceStatus({ status }: Pick<Device, "status">) {
+  const warning = status === "warning";
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 text-xs font-medium",
+        warning ? "text-amber-800 dark:text-amber-300" : "text-(--series-secondary)",
+      )}
+    >
+      <span className="size-1.5 rounded-full bg-current" />
+      {warning ? "告警" : "正常"}
+    </span>
+  );
+}
+
+function DevicePanel({ id }: { id: string }) {
+  const { role, station } = useStation();
+  const details = useResource<DeviceDetail>(role, stationPath(station.id, `devices/${encodeURIComponent(id)}`));
+  const device = details.data;
+  if (!device)
+    return (
+      <div className="panel">
+        <Pending {...details} />
+      </div>
+    );
+  if (device.stationId !== station.id || device.id !== id) {
+    return <Pending error="设备与当前站点不匹配" reload={details.reload} />;
+  }
+  return (
+    <section className="panel" aria-label="设备详情">
+      <div className="space-y-4 border-b p-4 @xl:p-5">
+        <h2 className="panel-title">设备详情</h2>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="grid size-11 place-items-center rounded-xl bg-blue-500/10 text-(--series-primary)">
+            <Cpu className="size-6" />
+          </span>
+          <div>
+            <h3 className="text-sm font-semibold">{device.name}</h3>
+            <DeviceStatus status={device.status} />
+          </div>
+        </div>
+        <dl className="space-y-3 text-[0.8125rem]">
+          {[
+            ["设备编号", device.id],
+            ["所属站点", station.name],
+            ["设备类型", device.type],
+            ["型号", device.model],
+          ].map(([term, value]) => (
+            <div key={term} className="flex justify-between gap-3">
+              <dt className="text-muted-foreground shrink-0">{term}</dt>
+              <dd className="text-right font-medium [overflow-wrap:anywhere]">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <div className="space-y-3 p-4 @xl:p-5">
+        <h3 className="text-sm font-medium">设备附件</h3>
+        {device.attachmentId ? (
+          <>
+            <div className="flex items-center gap-2 text-[0.8125rem]">
+              <FileText className="text-muted-foreground size-4" />
+              {device.attachmentId}.txt
+            </div>
+            <FileButton
+              attachment
+              path={stationPath(station.id, `attachments/${encodeURIComponent(device.attachmentId)}`)}
+              filename={`${device.attachmentId}.txt`}
+            />
+          </>
+        ) : (
+          <p className="text-muted-foreground text-sm">暂无附件</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function DeviceRegister() {
+  const { station, role } = useStation();
+  const list = useResource<Device[]>(role, stationPath(station.id, "devices"));
+  const [id, setId] = useState("");
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("all");
+  const devices = list.data ?? [];
+  const warnings = devices.filter((device) => device.status === "warning").length;
+  const filtered = devices.filter(
+    (device) =>
+      (status === "all" || device.status === status) &&
+      [device.id, device.name, device.type].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())),
+  );
+  const current = filtered.find((device) => device.id === id) ?? filtered[0];
+
+  return (
+    <div className="space-y-5">
+      <PageHeading
+        title="设备台账"
+        detail={station.name + (list.data ? ` · ${devices.length} 台设备 · ${warnings} 台告警` : "")}
+        reload={list.reload}
+      >
+        <Button variant="outline" asChild>
+          <Link href="/dashboard/stations">
+            <Factory />
+            站点档案
+          </Link>
+        </Button>
+      </PageHeading>
+      {!list.data && <Pending {...list} />}
+      {list.data && (
+        <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,1fr)_minmax(17rem,30%)]">
+          <section className="panel overflow-hidden">
+            <div className="flex flex-wrap items-center gap-2 p-4">
+              <div className="relative min-w-32 flex-1">
+                <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
+                <Input
+                  aria-label="搜索设备"
+                  type="search"
+                  placeholder="名称、编号或类型"
+                  className="pl-8"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
+              <Select value={status} onValueChange={setStatus}>
+                <SelectTrigger aria-label="设备状态" className="text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="all">全部状态</SelectItem>
+                  <SelectItem value="normal">正常</SelectItem>
+                  <SelectItem value="warning">告警</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="max-h-60 overflow-auto @4xl:max-h-none">
+              <table className="data-table daily-table">
+                <thead>
+                  <tr>
+                    <th>设备名称</th>
+                    <th className="hidden @sm:table-cell">编号</th>
+                    <th className="hidden @lg:table-cell">类型</th>
+                    <th>状态</th>
+                    <th className="text-right">详情</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((device) => (
+                    <tr key={device.id} className={cn(current.id === device.id && "bg-blue-500/7")}>
+                      <td>
+                        <button
+                          type="button"
+                          className="font-medium hover:underline aria-pressed:text-(--series-primary)"
+                          aria-pressed={current.id === device.id}
+                          onClick={() => setId(device.id)}
+                        >
+                          {device.name}
+                        </button>
+                        <div className="text-muted-foreground text-xs @sm:hidden">{device.id}</div>
+                      </td>
+                      <td className="text-muted-foreground hidden @sm:table-cell">{device.id}</td>
+                      <td className="hidden @lg:table-cell">{device.type}</td>
+                      <td>
+                        <DeviceStatus status={device.status} />
+                      </td>
+                      <td className="text-right">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`查看详情 ${device.name}`}
+                          className="text-(--series-primary)"
+                          onClick={() => setId(device.id)}
+                        >
+                          查看 <ChevronRight />
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {!devices.length && <Empty>本站暂无设备</Empty>}
+            {!!devices.length && !filtered.length && (
+              <Empty>
+                没有符合条件的设备
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setStatus("all");
+                    setQuery("");
+                  }}
+                >
+                  清除筛选
+                </Button>
+              </Empty>
+            )}
+          </section>
+          {current && <DevicePanel key={current.id} id={current.id} />}
+        </div>
+      )}
+    </div>
+  );
+}

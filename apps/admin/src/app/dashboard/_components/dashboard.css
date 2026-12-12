@@ -1,0 +1,152 @@
+/* Keep the user's browser baseline for 小. Screen-only scaling leaves print and other routes alone. */
+@media screen {
+  /* Apply to the body so portalled menus and dialogs use the same fonts as the charts. */
+  body:has([data-dashboard]) {
+    --font-sans: var(--font-latin, var(--font-geist-sans)), var(--font-zh, system-ui);
+    --font-mono: var(--font-sans);
+    font-family: var(--font-sans);
+  }
+
+  html[data-font-latin-mode="follow"] body:has([data-dashboard]) {
+    --font-sans: var(--font-zh, system-ui);
+  }
+
+  html[data-font-size="medium"]:has([data-dashboard]) {
+    font-size: 112.5%;
+  }
+
+  html[data-font-size="large"]:has([data-dashboard]) {
+    font-size: 125%;
+  }
+}
+
+/* Keep both the controls and the live sample in view on short phones. */
+@media (max-height: 660px) {
+  .dashboard-preferences {
+    padding-block: 0.5rem;
+  }
+
+  .dashboard-preferences > .preference-heading[data-failed="false"] {
+    display: none;
+  }
+
+  .dashboard-preferences [data-slot="tabs"],
+  .typography-options {
+    gap: 0.5rem;
+  }
+
+  .typography-options > div {
+    gap: 0.25rem;
+  }
+}
+
+.typography-options [aria-checked="true"] {
+  background-color: color-mix(in srgb, var(--series-primary) 11%, var(--card));
+  color: var(--series-primary);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--series-primary) 32%, transparent);
+}
+
+.workspace-tabs {
+  --edge-start: 0px;
+  --edge-end: 0px;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--edge-start),
+    black calc(100% - var(--edge-end)),
+    transparent
+  );
+}
+
+.workspace-tabs[data-start] {
+  --edge-start: 16px;
+}
+
+.workspace-tabs[data-end] {
+  --edge-end: 16px;
+}
+
+/* A single width for the toolbar, tab strip and page, including full-bleed screens. */
+.workspace-frame {
+  width: 100%;
+  min-width: 0;
+  margin-inline: auto;
+}
+
+html[data-content-layout="centered"] .workspace-frame {
+  max-width: var(--breakpoint-2xl, 96rem);
+}
+
+/* Shared tones also apply to thumbnails portalled outside the sidebar. */
+:root {
+  --series-primary: var(--color-blue-600);
+  --series-secondary: var(--color-teal-700);
+  --series-muted: var(--color-slate-500);
+  --axis-ink: color-mix(in oklab, var(--foreground) 74%, var(--card));
+}
+.dark {
+  --series-primary: var(--color-blue-400);
+  --series-secondary: var(--color-teal-400);
+  --series-muted: var(--color-slate-300);
+}
+
+/* Shared surfaces keep the same hierarchy in every Studio theme. */
+@layer components {
+  .panel {
+    min-width: 0;
+    border-radius: var(--radius-xl);
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--card-foreground);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 3%, transparent);
+  }
+
+  .panel-title {
+    font-size: 0.9375rem;
+    font-weight: 610;
+    letter-spacing: -0.01em;
+  }
+
+  .data-table {
+    width: 100%;
+    text-align: left;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .data-table :is(th, td) {
+    padding: 0.625rem 1rem;
+    border-block-end: 1px solid var(--border);
+  }
+
+  .data-table th {
+    background: color-mix(in srgb, var(--muted) 65%, transparent);
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+
+  .data-table tbody tr:last-child td {
+    border-block-end: none;
+  }
+
+  .data-table tbody tr:hover {
+    background: color-mix(in srgb, var(--muted) 45%, transparent);
+  }
+
+  [data-dashboard] :where(button, [role="combobox"]):not(:disabled) {
+    cursor: pointer;
+  }
+  :where(button, a):focus-visible {
+    outline: 2px solid var(--series-primary);
+    outline-offset: 2px;
+  }
+}
+
+@container (width < 32rem) {
+  .daily-table :is(td, th) {
+    padding-inline: 0.5rem;
+  }
+}

@@ -1,0 +1,155 @@
+"use client";
+
+import { type ReactNode, useEffect, useState } from "react";
+
+import { CalendarDays, ChevronLeft, ChevronRight, Download, FileDown, LoaderCircle, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useOperation } from "@/hooks/use-resource";
+import { download, stationPath } from "@/lib/api";
+import { monthLabel } from "@/lib/power";
+
+import { useStation } from "./scope";
+
+export function PageHeading({
+  title,
+  detail,
+  children,
+  reload,
+}: {
+  title: string;
+  detail: ReactNode;
+  children?: ReactNode;
+  reload?: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-1">
+        <h1 className="text-[1.375rem] leading-tight font-semibold tracking-tight">{title}</h1>
+        <div className="text-muted-foreground text-[0.8125rem]">{detail}</div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {children}
+        {reload && (
+          <Button size="icon" variant="outline" aria-label="刷新数据" title="刷新数据" onClick={reload}>
+            <RefreshCw />
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function MonthSelect() {
+  const { month, update } = useStation();
+  const [open, setOpen] = useState(false);
+  const [year, setYear] = useState(Number(month.slice(0, 4)));
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setYear(Number(month.slice(0, 4)));
+        setOpen(next);
+      }}
+    >
+      <PopoverTrigger asChild>
+        <Button variant="outline" aria-label={`选择月份，当前${month}`}>
+          <CalendarDays className="text-muted-foreground" />
+          {monthLabel(month)}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-64 gap-3 p-3" aria-label="报表月份">
+        <div className="flex items-center justify-between text-sm font-semibold">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            disabled={year <= 1000}
+            onClick={() => setYear(year - 1)}
+            aria-label="上一年"
+          >
+            <ChevronLeft />
+          </Button>
+          {year} 年
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            disabled={year >= 9999}
+            onClick={() => setYear(year + 1)}
+            aria-label="下一年"
+          >
+            <ChevronRight />
+          </Button>
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          {Array.from({ length: 12 }, (_, i) => {
+            const value = `${year}-${String(i + 1).padStart(2, "0")}`;
+            return (
+              <Button
+                key={value}
+                variant={value === month ? "default" : "ghost"}
+                aria-pressed={value === month}
+                onClick={() => {
+                  update({ month: value });
+                  setOpen(false);
+                }}
+              >
+                {i + 1} 月
+              </Button>
+            );
+          })}
+        </div>
+        <p className="text-muted-foreground border-t pt-2 text-xs">样例月份为 2026 年 10 至 12 月</p>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function FileButton({
+  path,
+  filename,
+  attachment = false,
+  disabled = false,
+}: {
+  path: string;
+  filename: string;
+  attachment?: boolean;
+  disabled?: boolean;
+}) {
+  const { role } = useStation();
+  const { busy, failure, execute } = useOperation();
+  useEffect(() => {
+    if (failure) toast.error(failure.message);
+  }, [failure]);
+  const Icon = attachment ? FileDown : Download;
+  return (
+    <Button
+      disabled={busy || disabled}
+      variant={attachment ? "outline" : "default"}
+      title={filename}
+      onClick={() =>
+        void execute(
+          (signal) => download(role, path, signal, filename),
+          () => toast.success(`已请求下载 ${filename}`),
+        )
+      }
+    >
+      {busy ? <LoaderCircle className="motion-safe:animate-spin" /> : <Icon />}
+      {attachment ? "下载附件" : "导出 CSV"}
+    </Button>
+  );
+}
+
+export function ExportButton({ disabled, site }: { disabled?: boolean; site?: string }) {
+  const { station, month } = useStation();
+  const id = site ?? station.id;
+  return (
+    <FileButton
+      key={id + month}
+      path={stationPath(id, `export?month=${month}`)}
+      filename={`${id}-${month}.csv`}
+      disabled={disabled}
+    />
+  );
+}

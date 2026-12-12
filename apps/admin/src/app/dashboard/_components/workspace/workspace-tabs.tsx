@@ -1,0 +1,170 @@
+"use client";
+
+import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+
+import { Pin, X } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+
+import { pageFor, pathOf } from "./navigation";
+import { TabManager } from "./tab-manager";
+import { useWorkspace } from "./workspace";
+
+function showEdges(strip: HTMLElement) {
+  strip.toggleAttribute("data-start", strip.scrollLeft > 1);
+  strip.toggleAttribute("data-end", strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1);
+}
+
+// Scroll just this strip. Native scrollIntoView can also move the entire dashboard.
+function reveal(strip: HTMLElement, item: HTMLElement) {
+  const outer = strip.getBoundingClientRect();
+  const inner = item.getBoundingClientRect();
+  const gap = Math.max(0, Math.min(16, (outer.width - inner.width) / 2));
+  if (inner.left < outer.left + gap) strip.scrollLeft += inner.left - outer.left - gap;
+  else if (inner.right > outer.right - gap) strip.scrollLeft += inner.right - outer.right + gap;
+  showEdges(strip);
+}
+
+function focusTab(strip: HTMLElement, page: string) {
+  const link = Array.from(strip.querySelectorAll("a")).find((item) => item.pathname === page);
+  if (!link?.parentElement) return false;
+  reveal(strip, link.parentElement);
+  link.focus({ preventScroll: true });
+  return true;
+}
+
+export function WorkspaceTabs() {
+  const { tabs, pinned, path, closeTabs } = useWorkspace();
+  const router = useRouter();
+  const track = useRef<HTMLDivElement>(null);
+  const pending = useRef("");
+
+  useLayoutEffect(() => {
+    const strip = track.current;
+    if (!strip || !tabs.some((tab) => pathOf(tab) === path)) return;
+    const active = strip.querySelector<HTMLElement>('[data-active="true"]');
+    if (!active) return;
+    const show = () => reveal(strip, active);
+    show();
+    if (pending.current === path) {
+      // A slow route can finish after the user has already opened a different control.
+      const focused = document.activeElement;
+      if (!focused || focused === document.body || strip.closest("nav")?.contains(focused)) {
+        focusTab(strip, path);
+      }
+      pending.current = "";
+    }
+    // A font swap may only resize earlier tabs, moving the current one without resizing it.
+    const observer = new ResizeObserver(show);
+    observer.observe(strip);
+    for (const item of strip.children) observer.observe(item);
+    return () => observer.disconnect();
+  }, [path, tabs]);
+
+  function navigate(href: string) {
+    const page = pathOf(href);
+    if (page === path && track.current && focusTab(track.current, page)) return;
+    pending.current = page;
+    router.push(href);
+  }
+
+  function close(page: string, restoreFocus: boolean) {
+    const next = closeTabs([page]);
+    if (next && restoreFocus) pending.current = next;
+  }
+
+  function move(event: KeyboardEvent<HTMLAnchorElement>, page: string) {
+    if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+    if (event.key === "Enter" && page !== path) pending.current = page;
+    if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      close(page, true);
+      return;
+    }
+    const links = Array.from(track.current?.querySelectorAll("a") ?? []);
+    const at = links.indexOf(event.currentTarget);
+    const targets: Record<string, number> = {
+      ArrowLeft: (at + links.length - 1) % links.length,
+      ArrowRight: (at + 1) % links.length,
+      Home: 0,
+      End: links.length - 1,
+    };
+    if (!Object.hasOwn(targets, event.key)) return;
+    event.preventDefault();
+    links[targets[event.key]]?.focus({ preventScroll: true });
+  }
+
+  return (
+    <nav
+      aria-label="多标签工作台"
+      className="workspace-frame bg-muted/30 flex h-10 items-stretch border-t px-4 md:px-6"
+    >
+      <div
+        className="workspace-tabs flex min-w-0 flex-1 [scrollbar-width:none] items-center gap-1 overflow-x-auto overscroll-x-contain [overflow-anchor:none]"
+        ref={track}
+        onScroll={(event) => showEdges(event.currentTarget)}
+        onWheel={(event) => {
+          const strip = event.currentTarget;
+          if (strip.scrollWidth > strip.clientWidth && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+            strip.scrollLeft += event.deltaY;
+          }
+        }}
+      >
+        {tabs.map((href) => {
+          const page = pageFor(href);
+          if (!page) return null;
+          const active = page.url === path;
+          const fixed = pinned.includes(page.url);
+          const Icon = fixed ? Pin : page.icon;
+          return (
+            <div
+              key={page.url}
+              data-active={active}
+              className="text-muted-foreground hover:bg-muted data-[active=true]:border-border data-[active=true]:bg-background flex h-8 max-w-full shrink-0 items-center rounded-lg border border-transparent text-[0.8125rem] data-[active=true]:font-medium data-[active=true]:text-(--series-primary) data-[active=true]:shadow-xs"
+            >
+              <Link
+                prefetch={false}
+                href={href}
+                aria-current={active ? "page" : undefined}
+                aria-keyshortcuts={fixed || tabs.length === 1 ? undefined : "Delete"}
+                tabIndex={active ? 0 : -1}
+                onFocus={(event) => {
+                  const item = event.currentTarget.parentElement;
+                  if (track.current && item) reveal(track.current, item);
+                }}
+                onKeyDown={(event) => move(event, page.url)}
+                onAuxClick={(event) => {
+                  if (event.button === 1) {
+                    event.preventDefault();
+                    close(page.url, active);
+                  }
+                }}
+                className="focus-visible:ring-ring flex h-full min-w-0 items-center gap-1.5 rounded-md px-2 whitespace-nowrap focus-visible:ring-2 focus-visible:ring-inset"
+              >
+                {Icon && <Icon className="size-3.5 shrink-0" />}
+                <span className="truncate">{page.title}</span>
+              </Link>
+
+              {!fixed && tabs.length > 1 && (
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  className="text-muted-foreground hover:bg-muted-foreground/15 size-7 shrink-0 max-md:h-10 max-md:w-9 pointer-coarse:size-10"
+                  aria-label={`关闭标签 ${page.title}`}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => close(page.url, true)}
+                >
+                  <X />
+                </Button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <TabManager onNavigate={navigate} />
+    </nav>
+  );
+}

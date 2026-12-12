@@ -1,0 +1,97 @@
+"use client";
+
+import {
+  createContext,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from "react";
+
+import { usePathname, useRouter } from "next/navigation";
+
+import { distinctTabs, initialWorkspace, pathOf, readWorkspace, visit, type WorkspaceState } from "./navigation";
+
+type Workspace = WorkspaceState & {
+  path: string;
+  togglePin: (path: string) => void;
+  closeTabs: (paths: string[]) => string | undefined;
+  toggleGroup: (id: string) => void;
+  searchOpen: boolean;
+  setSearchOpen: Dispatch<SetStateAction<boolean>>;
+};
+
+const WorkspaceContext = createContext<Workspace | null>(null);
+
+export function useWorkspace() {
+  const value = useContext(WorkspaceContext);
+  if (!value) throw new Error("缺少工作台上下文");
+  return value;
+}
+
+function toggle(list: string[], value: string) {
+  return list.includes(value) ? list.filter((entry) => entry !== value) : [value, ...list];
+}
+
+const storageKey = "power-cloud.workspace.v1";
+
+export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const path = usePathname();
+  const [state, setState] = useState<WorkspaceState | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  useLayoutEffect(() => {
+    setState((previous) => visit(previous ?? readWorkspace(storageKey), path));
+  }, [path]);
+
+  useEffect(() => {
+    if (!state) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(state));
+    } catch {
+      // In private browsing the current session remains usable without persistence.
+    }
+  }, [state]);
+
+  const ws = state ?? visit(initialWorkspace, path);
+
+  function closeTabs(paths: string[]) {
+    const remove = ws.tabs.filter((tab) => paths.includes(pathOf(tab)) && !ws.pinned.includes(pathOf(tab)));
+    const tabs = ws.tabs.filter((tab) => !remove.includes(tab));
+    if (!tabs.length || !remove.length) return;
+    const index = ws.tabs.findIndex((tab) => pathOf(tab) === path);
+    const next = tabs.find((tab) => pathOf(tab) === path) ?? tabs[Math.max(0, Math.min(index, tabs.length - 1))];
+    const recent = ws.recent.filter((tab) => remove.includes(tab));
+    const closed = distinctTabs([...recent, ...remove.reverse(), ...ws.closed]);
+    setState({ ...ws, tabs, closed });
+    if (remove.some((tab) => pathOf(tab) === path)) router.replace(next);
+    return pathOf(next);
+  }
+
+  function togglePin(url: string) {
+    const pinned = toggle(ws.pinned, url);
+    const tabs = ws.tabs
+      .slice()
+      .sort((a, b) => Number(pinned.includes(pathOf(b))) - Number(pinned.includes(pathOf(a))));
+    setState({ ...ws, pinned, tabs });
+  }
+
+  return (
+    <WorkspaceContext.Provider
+      value={{
+        ...ws,
+        path,
+        closeTabs,
+        togglePin,
+        toggleGroup: (id) => setState({ ...ws, folded: toggle(ws.folded, id) }),
+        searchOpen,
+        setSearchOpen,
+      }}
+    >
+      {children}
+    </WorkspaceContext.Provider>
+  );
+}
