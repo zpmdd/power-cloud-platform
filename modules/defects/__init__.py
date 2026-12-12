@@ -254,8 +254,12 @@ def _filters(query, allowed):
     check(query.keys() <= allowed, 400, "筛选项无效")
     filters = {}
     for key, values in query.items():
-        check(len(values) == 1 and values[0].strip(), 400, "筛选值为空或重复")
-        filters[key] = values[0].strip()
+        check(len(values) == 1, 400, "筛选值为空或重复")
+        value = values[0].strip()
+        if key == "description" and not value:
+            continue
+        check(value, 400, "筛选值为空或重复")
+        filters[key] = value
     return filters
 
 
@@ -298,7 +302,7 @@ def _date_range(filters, start, end, column, name):
 
 
 _EXACT_FIELDS = ("deviceId", "deviceType", "categoryId", "status", "level")
-_RECORD_FILTERS = set(_EXACT_FIELDS) | {"keyword", "month", "startDate", "endDate",
+_RECORD_FILTERS = set(_EXACT_FIELDS) | {"keyword", "description", "month", "startDate", "endDate",
                                        "discoveredFrom", "discoveredTo", "shutdown", "elapsed", "recovery"}
 
 
@@ -333,6 +337,8 @@ def _matching(db, sid, filters):
         clauses.append("(" + " OR ".join(
             f"instr(lower({field}),lower(:keyword))>0"
             for field in ("deviceName", "description", "categoryName", "location")) + ")")
+    if "description" in filters:
+        clauses.append("instr(lower(d.description),lower(:description))>0")
     sql = _RECORDS + " WHERE " + " AND ".join(clauses) + " ORDER BY d.rowid DESC"
     for row in db.execute(sql, params):
         item = _item(row)
@@ -405,6 +411,8 @@ def _read_records(db, sid, tail, query):
         content = json.dumps([filters, report], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         report["snapshot"] = sha256(content.encode("utf-8")).hexdigest()
         if not export:
+            # 能力标记不参与摘要，未使用新条件时仍能核对升级前的快照。
+            report["supportsDescriptionFilter"] = True
             return report
         check(expected == report["snapshot"], 409, "缺陷统计或筛选条件已变更，请刷新后重新导出")
     return stats_csv(stats, items, catalog)

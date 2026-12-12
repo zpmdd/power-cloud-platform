@@ -7,7 +7,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 import test_accounts_http
 from modules import defects
@@ -27,13 +27,78 @@ class SnapshotTest(DefectCase):
         return defects.handle(self.db, "GET", sid, ["stats", "export"],
                               parse_qs(query, keep_blank_values=True), "manager", {})
 
+    def test_description_only_intersects_keyword_and_all_record_filters(self):
+        fields = dict(REPORT, level="major", shutdown=True, discoveredAt="2024-02-29T23:59:59")
+        with patch.object(defects, "now", return_value="2024-03-01T00:00:00+08:00"):
+            first = self.call(body=dict(fields, description="虚构 Ab%_  闪断", location="虚构东区"))
+            other = self.call(body=dict(fields, location="虚构 aB%_"))
+            for task in (first, other):
+                self.call(task["id"] + "/actions", dict(action="submit", version=1, note="虚构复位",
+                                                        recoveredAt="2024-03-01T00:00:00"))
+            self.call(body=dict(fields, description=first["description"]))  # 同设备的待处理单
+        base = dict(deviceId=first["deviceId"], deviceType=first["deviceType"], categoryId=first["categoryId"],
+                    status="submitted", level="major", shutdown="true", elapsed="unknown", recovery="lt1h",
+                    startDate="2024-03-01", endDate="2024-03-01", discoveredFrom="2024-02-29",
+                    discoveredTo="2024-02-29", keyword=" ab%_ ")
+        self.db.execute("PRAGMA query_only=ON")
+        both = self.call("?" + urlencode(base))
+        self.assertEqual([r["id"] for r in both], [other["id"], first["id"]])
+        filters = dict(base, description="  AB%_  闪  ")
+        query = urlencode(filters)
+        report = self.call(VIEW + "?" + query, role="reviewer")
+        self.assertIs(report["supportsDescriptionFilter"], True)
+        self.assertEqual(report["items"], [both[1]])
+        self.assertEqual(report["items"], self.call("?" + query))
+        self.assertEqual(report["stats"], self.call("stats?" + query))
+        self.assertEqual(report["stats"]["averageRecoverySeconds"], 1)
+        self.assertEqual(report["stats"]["byStatus"]["submitted"], 1)
+        for change in (dict(keyword="东区"), dict(description="%"), dict(description="_")):
+            self.assertEqual(self.call("?" + urlencode(dict(filters, **change))), [both[1]])
+        for change in (dict(keyword="不存在"), dict(description="Ab%_ 闪"), dict(description="虚构复位"),
+                       dict(description=first["categoryName"]), dict(description=first["deviceName"]),
+                       dict(description="东区"), dict(deviceId="S1-D2"), dict(shutdown="false"),
+                       dict(discoveredTo="2024-02-28", discoveredFrom="2024-02-28")):
+            with self.subTest(change=change):
+                self.assertEqual(self.call("?" + urlencode(dict(filters, **change))), [])
+        self.assertEqual(self.call("?" + urlencode(dict(base, description=" "))), both)
+
+    def test_description_empty_duplicate_and_snapshot_scope(self):
+        self.call(body=REPORT)
+        initial = self.call(VIEW)
+        for value in ("", "+%09+", "%E3%80%80"):
+            query = "description=" + value
+            self.assertEqual(self.call(VIEW + "?" + query), initial)
+            self.assertEqual(self.export(query + "&snapshot=" + initial["snapshot"]), self.export(""))
+        for endpoint in ("", "stats", VIEW, EXPORT):
+            for query in ("description=&description=", "description=x&description=x", "keyword=&description=x"):
+                self.reject(400, endpoint + "?" + query)
+        self.reject(400, "categories?description=")
+        self.reject(400, "categories/manage?description=x")
+        for match, changed, expected in (("通信", "告警", 1), ("无此描述", "另一空集", 0)):
+            query = urlencode({"description": match})
+            view = self.call(VIEW + "?" + query)
+            other = urlencode({"description": changed})
+            self.assertEqual(view["items"], self.call("?" + other))
+            self.assertEqual(view["stats"]["total"], expected)
+            self.assertIs(view["supportsDescriptionFilter"], True)
+            token = "&snapshot=" + view["snapshot"]
+            padded = urlencode({"description": f" {match} "})
+            self.assertEqual(self.export(padded + token), self.export(query))
+            self.reject(409, EXPORT + "?" + other + token)
+            self.reject(409, EXPORT + "?" + query + token, role="manager", sid="S2")
+            self.reject(409, EXPORT + "?snapshot=" + view["snapshot"])
+            if not view["items"]:
+                self.assertEqual(len(self.export(query + token)[2].splitlines()), 1)
+
     def test_same_status_progress_and_category_revision_invalidate_export(self):
         record = self.call(body=REPORT)
         query = "deviceId=S1-D1&shutdown=false"
         view = VIEW + "?" + query
         initial = self.call(view)
         other = self.call(VIEW, role="manager", sid="S2")
-        self.assertEqual(set(initial), {"stationId", "items", "stats", "categories", "snapshot"})
+        self.assertEqual(set(initial), {"stationId", "items", "stats", "categories", "snapshot",
+                                        "supportsDescriptionFilter"})
+        self.assertIs(initial["supportsDescriptionFilter"], True)
         self.assertRegex(initial["snapshot"], r"^[0-9a-f]{64}$")
         self.assertEqual(initial["categories"], self.call("categories/manage"))
         self.assertEqual(initial["items"], self.call("?" + query))
@@ -158,8 +223,8 @@ class ReportHttpTest(unittest.TestCase):
         download = "/stats/export" + query
         discovered = "2024-11-30T23:59:59"
         with patch.object(defects, "now", return_value="2024-12-02T00:00:00+08:00"):
-            first = call("", body=dict(REPORT, discoveredAt=discovered))
-            second = call("", body=dict(REPORT, deviceId="S1-D2", discoveredAt=discovered))
+            first = call("", body=dict(REPORT, description="虚构 ChK 闪断", discoveredAt=discovered))
+            second = call("", body=dict(REPORT, location="虚构 CHK", deviceId="S1-D2", discoveredAt=discovered))
             returned = action(action(first, "submit"), "return")
             action(second, "submit", recoveredAt=discovered)
             original = call(report, "reviewer")
@@ -187,6 +252,20 @@ class ReportHttpTest(unittest.TestCase):
                          [(second["id"], "2"), (first["id"], "4")])
         self.assertEqual(call("/" + first["id"]), revised)
         self.assertEqual(call(report), current)
+
+        words = "&keyword=chk&description=+cHk+"
+        filtered = call(report + words, "reviewer")
+        self.assertIs(filtered["supportsDescriptionFilter"], True)
+        self.assertEqual(filtered["items"], [current["items"][1]])
+        self.assertEqual(filtered["stats"], call("/stats" + query + words))
+        self.assertEqual(filtered["items"], call(query + words))
+        checked = download + words + "&snapshot=" + filtered["snapshot"]
+        rows = list(csv.DictReader(io.StringIO(call(checked, "reviewer"))))
+        self.assertEqual(rows[0]["缺陷数"], "1")
+        self.assertEqual([r["缺陷编号"] for r in rows if r["行类型"] == "明细"], [first["id"]])
+        call(selected + words, status=409)
+        call(checked, sid="S2", status=403)
+        call(checked, "manager", sid="S2", status=409)
 
         other = call(report, "manager", sid="S2")
         self.assertEqual((other["stationId"], other["items"]), ("S2", []))
