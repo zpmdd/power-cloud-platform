@@ -17,6 +17,7 @@ from identity import Identity
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from modules import REGISTRY
+from modules.assets.register import XLSX_MIME
 from changes import record_changes
 from inspection import assignment
 import task_batch
@@ -148,11 +149,12 @@ class Handler(BaseHTTPRequestHandler):
         return ACCOUNT_ORIGINS if self.identity else ORIGINS
 
     def reply(self, status, data):
-        binary = False
+        original_text = False
         if isinstance(data, tuple):
             name, mime, content = data
-            binary = isinstance(content, bytes)
-            payload = content if binary else content.encode("utf-8")
+            # 台账文本原件按存入的字节核对。原有演示设备说明是即时拼出的字符串。
+            original_text = mime == "text/plain" and isinstance(content, bytes)
+            payload = content if isinstance(content, bytes) else content.encode("utf-8")
         else:
             name, mime = None, "application/json"
             payload = b"" if status == 204 else json.dumps(data).encode()
@@ -166,7 +168,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Expose-Headers", "Content-Disposition, Content-Digest")
         if name:
             self.send_header("Content-Disposition", content_disposition(name, mime))
-        if binary or mime in ("text/csv", "image/png", "image/jpeg"):
+        if original_text or mime in ("text/csv", "image/png", "image/jpeg", XLSX_MIME):
             digest = base64.b64encode(sha256(payload).digest()).decode("ascii")
             self.send_header("Content-Digest", f"sha-256=:{digest}:")
         self.send_header("Cache-Control", "no-store")

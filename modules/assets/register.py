@@ -20,7 +20,7 @@ from . import register_attachments, register_xlsx
 
 _HEADER = ("设备编号", "版本", "资产编号", "投运日期", "登记日期", "运维单位", "备注")
 _FIELDS = ("id", "version", "assetCode", "commissionedAt", "registeredAt", "organization", "note")
-_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _DATES = {
     "S1-D1": ("2025-06-01", "2025-06-03"),
     "S1-D3": ("2025-09-12", None),
@@ -201,7 +201,7 @@ def _export(sid, records, workbook):
     rows = ([row[key] for key in _FIELDS] for row in records.values())
     name = f"设备台账-{sid}（虚构样表）"
     if workbook:
-        return "电力云平台-" + name + ".xlsx", _XLSX_MIME, register_xlsx.write(_HEADER, rows)
+        return "电力云平台-" + name + ".xlsx", XLSX_MIME, register_xlsx.write(_HEADER, rows)
     return name + ".csv", "text/csv", "\ufeff" + _csv(rows)
 
 
