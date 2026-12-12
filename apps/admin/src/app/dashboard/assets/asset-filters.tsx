@@ -1,3 +1,5 @@
+import { useId, useState } from "react";
+
 import { ChevronRight, Factory, Folder, Layers, LayoutGrid, RotateCcw, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -8,27 +10,47 @@ import { type Area, type AssetType, emptyFilters, type Filters, flattenAreas, ty
 
 type AreaProps = { root: Area; selected: string; choose: (id: string) => void };
 
+function deviceCount(root: Area) {
+  const nodes = flattenAreas(root);
+  if (nodes.some((node) => !Array.isArray(node.deviceIds))) return root.deviceCount;
+  return new Set(nodes.flatMap((node) => node.deviceIds)).size;
+}
+
 function Branch({ root, selected, choose, top = false }: AreaProps & { top?: boolean }) {
-  const Icon = top ? Factory : Folder;
-  const active = root.id === selected;
+  const [expanded, setExpanded] = useState(true);
+  const childrenId = useId();
+  const parent = root.children.length > 0;
+  const name = top ? "全站" : root.name;
   return (
     <li>
-      <button
-        type="button"
-        aria-pressed={active}
-        onClick={() => choose(root.id)}
-        className="hover:bg-muted flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[0.8125rem] aria-pressed:bg-(--series-primary)/10 aria-pressed:font-medium aria-pressed:text-(--series-primary)"
-      >
-        {root.children.length || top ? (
-          <Icon className="size-4 shrink-0" />
+      <div className="flex items-center gap-1">
+        {parent ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`${expanded ? "折叠" : "展开"}${name}`}
+            aria-expanded={expanded}
+            aria-controls={childrenId}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            <ChevronRight className={expanded ? "rotate-90" : ""} />
+          </Button>
         ) : (
-          <ChevronRight className="size-3.5 shrink-0" />
+          <Folder aria-hidden className="text-muted-foreground mx-1.5 size-4 shrink-0" />
         )}
-        <span className="flex-1">{top ? "全站" : root.name}</span>
-        <span className="text-xs tabular-nums">{root.deviceCount}</span>
-      </button>
-      {root.children.length > 0 && (
-        <ul className="ml-4 space-y-0.5 border-l pl-1.5">
+        <button
+          type="button"
+          aria-pressed={root.id === selected}
+          onClick={() => choose(root.id)}
+          className="hover:bg-muted flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left text-[0.8125rem] aria-pressed:bg-(--series-primary)/10 aria-pressed:font-medium aria-pressed:text-(--series-primary)"
+        >
+          {top && <Factory className="size-4 shrink-0" />}
+          <span className="flex-1 [overflow-wrap:anywhere]">{name}</span>
+          <span className="text-xs tabular-nums">{deviceCount(root)}</span>
+        </button>
+      </div>
+      {parent && (
+        <ul id={childrenId} hidden={!expanded} className="ml-3.5 space-y-0.5 border-l pl-1">
           {root.children.map((child) => (
             <Branch key={child.id} root={child} selected={selected} choose={choose} />
           ))}
@@ -39,6 +61,7 @@ function Branch({ root, selected, choose, top = false }: AreaProps & { top?: boo
 }
 
 export function AreaTree(props: AreaProps) {
+  const active = flattenAreas(props.root).find((area) => area.id === props.selected);
   return (
     <aside className="panel hidden self-start p-3 @5xl:block">
       <h2 className="panel-title flex items-center gap-2 px-2 pt-1 pb-3">
@@ -46,9 +69,12 @@ export function AreaTree(props: AreaProps) {
         站内区域
       </h2>
       <ul>
-        <Branch {...props} top />
+        <Branch key={props.root.id} {...props} top />
       </ul>
-      <p className="text-muted-foreground mt-3 border-t px-2 pt-3 text-xs">设备数包含下级区域</p>
+      <div className="text-muted-foreground mt-3 space-y-1 border-t px-2 pt-3 text-xs">
+        <p role="status">当前区域 · {active === props.root ? "全站" : (active?.name ?? "未找到")}</p>
+        <p>设备数包含下级区域</p>
+      </div>
     </aside>
   );
 }
@@ -63,7 +89,7 @@ export function AreaPicker({ root, selected, choose }: AreaProps) {
       <SelectContent position="popper">
         {flattenAreas(root).map((area) => (
           <SelectItem key={area.id} value={area.id}>
-            {area === root ? "全站" : area.name} · {area.deviceCount} 台
+            {area === root ? "全站" : area.name} · {deviceCount(area)} 台
           </SelectItem>
         ))}
       </SelectContent>
