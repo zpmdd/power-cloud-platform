@@ -15,6 +15,7 @@ import { type Energy, number, reconcile, roles, type Station } from "@/lib/power
 import { ExportButton, MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import type { MonthlyReport } from "../reports/report";
 import { capacityError, defaultFilters, type Filters, matches, type SiteProfile, statusNames } from "./profile";
 import { ProfileDialog } from "./profile-dialog";
 import { StationFilters } from "./station-filters";
@@ -63,6 +64,70 @@ function ProfileSummary({ profile, open }: { profile: SiteProfile; open: () => v
   );
 }
 
+function MonthlyEnergy({ energy, refresh }: { energy: Energy; refresh: () => void }) {
+  const { role } = useStation();
+  // 旧接口用 0 同时表示零计划和未建计划。只在二者无法区分时读取同站月报。
+  let hasPlan = "hasPlan" in energy && typeof energy.hasPlan === "boolean" ? energy.hasPlan : undefined;
+  if (hasPlan === undefined && energy.planKwh > 0) hasPlan = true;
+  const { data: report, error } = useResource<MonthlyReport>(
+    role,
+    hasPlan === undefined ? stationPath(energy.stationId, `reports?month=${energy.month}`) : null,
+  );
+  if (
+    report?.stationId === energy.stationId &&
+    report.month === energy.month &&
+    report.planKwh === energy.planKwh &&
+    report.actualKwh === energy.actualKwh &&
+    report.dayCount === energy.days.length
+  ) {
+    hasPlan = report.hasPlan;
+  }
+  const hasReadings = energy.days.length > 0;
+  if (!hasReadings && hasPlan === false) return <Empty>本月暂无发电计划和生产日报</Empty>;
+
+  const { daysInMonth, rate } = reconcile(energy);
+  const completion = hasReadings && hasPlan && energy.planKwh > 0 ? rate : null;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap justify-between gap-2">
+        <div>
+          <div className="text-muted-foreground text-xs">月发电量 (kWh)</div>
+          <div className="mt-1 text-xl font-semibold tabular-nums">{hasReadings ? number(energy.actualKwh) : "—"}</div>
+        </div>
+        <div className="text-right">
+          <div className="text-muted-foreground text-xs">计划完成率</div>
+          <div className="mt-1 text-xl font-semibold text-(--series-primary) tabular-nums">
+            {completion === null ? "—" : `${completion.toFixed(2)}%`}
+          </div>
+        </div>
+      </div>
+      <div className="space-y-2">
+        {completion !== null && (
+          <div className="bg-muted h-1.5 overflow-hidden rounded-full">
+            <div
+              className="h-full rounded-full bg-(--series-primary)"
+              style={{ width: `${Math.min(completion, 100)}%` }}
+            />
+          </div>
+        )}
+        <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+          <span>{hasReadings ? `日报已填 ${energy.days.length} / ${daysInMonth} 天` : "本月暂无生产日报"}</span>
+          {hasPlan === true && <span>计划 {number(energy.planKwh)} kWh</span>}
+          {hasPlan === false && <span>未建发电计划</span>}
+          {hasPlan === undefined &&
+            (error || report ? (
+              <Button size="xs" variant="link" title={error ?? "计划与日报信息不一致"} onClick={refresh}>
+                计划未确认，重新读取
+              </Button>
+            ) : (
+              <span>正在核对计划…</span>
+            ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function StationCard({ site, filters }: { site: Station; filters: Filters }) {
   const { role, station, month, update } = useStation();
   const profile = useResource<SiteProfile>(role, stationPath(site.id, "sites"));
@@ -84,7 +149,7 @@ function StationCard({ site, filters }: { site: Station; filters: Filters }) {
     <Pending error={profile.error && `${site.name}档案加载失败，${profile.error}`} reload={profile.reload} />
   );
   if (!matches(site, profile.data, filters)) return profile.data ? null : pending;
-  const rate = data ? reconcile(data).rate : null;
+  const energy = data?.stationId === site.id && data.month === month ? data : undefined;
   return (
     <section className="panel @container/card flex flex-col" aria-label={site.name}>
       <div className="flex items-center gap-3 border-b p-4 @xl:px-5">
@@ -108,35 +173,10 @@ function StationCard({ site, filters }: { site: Station; filters: Filters }) {
           {profile.data ? <ProfileSummary profile={profile.data} open={() => setOpen(true)} /> : pending}
         </div>
         <div className="min-w-0 self-center p-4 @xl/card:px-5">
-          {!data && <Pending error={error} reload={reload} />}
-          {data && !data.days.length && <Empty>本月暂无生产日报</Empty>}
-          {data && data.days.length > 0 && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap justify-between gap-2">
-                <div>
-                  <div className="text-muted-foreground text-xs">月发电量 (kWh)</div>
-                  <div className="mt-1 text-xl font-semibold tabular-nums">{number(data.actualKwh)}</div>
-                </div>
-                <div className="text-right">
-                  <div className="text-muted-foreground text-xs">计划完成率</div>
-                  <div className="mt-1 text-xl font-semibold text-(--series-primary) tabular-nums">
-                    {rate === null ? "—" : `${rate.toFixed(2)}%`}
-                  </div>
-                </div>
-              </div>
-              <div className="space-y-2">
-                <div className="bg-muted h-1.5 overflow-hidden rounded-full">
-                  <div
-                    className="h-full rounded-full bg-(--series-primary)"
-                    style={{ width: `${Math.min(rate ?? 0, 100)}%` }}
-                  />
-                </div>
-                <div className="text-muted-foreground flex flex-wrap justify-between gap-2 text-xs">
-                  <span>{data.days.length} 份日报</span>
-                  <span>计划 {number(data.planKwh)} kWh</span>
-                </div>
-              </div>
-            </div>
+          {energy ? (
+            <MonthlyEnergy energy={energy} refresh={reload} />
+          ) : (
+            <Pending error={data ? "月报与当前站点或月份不符，请重新读取。" : error} reload={reload} />
           )}
         </div>
       </div>
@@ -154,6 +194,7 @@ function StationCard({ site, filters }: { site: Station; filters: Filters }) {
               rel="noopener noreferrer"
               target="_blank"
               aria-label={`打开${site.name}大屏`}
+              title={`${site.name} · ${month}`}
             >
               <Monitor />
               电站大屏
@@ -161,7 +202,7 @@ function StationCard({ site, filters }: { site: Station; filters: Filters }) {
           </Button>
         )}
         <div className="ml-auto">
-          <ExportButton site={site.id} disabled={!data?.days.length} />
+          <ExportButton site={site.id} disabled={!energy?.days.length} />
         </div>
       </div>
       {open && profile.data && (
