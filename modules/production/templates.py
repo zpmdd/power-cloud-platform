@@ -3,7 +3,7 @@ import json
 import re
 from uuid import uuid4
 
-from domain import check, now
+from domain import check, check_snapshot, now, report_snapshot
 
 
 _FIELDS = {"name", "title", "category", "cycle", "months", "items"}
@@ -42,11 +42,19 @@ def _read_snapshot(data):
     return plan
 
 
-def plans(db, sid, query, *, plan_id=None, versioned=True):
+def _filters(query):
     check(query.keys() <= {"q", "category"} and
           all(len(values) == 1 and values[0].strip() for values in query.values()),
           400, "查询条件无效")
-    keyword = query.get("q", [""])[0].strip()
+    return query.get("q", [""])[0].strip(), query.get("category", [""])[0].strip()
+
+
+def _matches_keyword(plan, keyword):
+    return not keyword or any(keyword in plan[k] for k in ("name", "title", "description"))
+
+
+def plans(db, sid, query, *, plan_id=None, versioned=True):
+    keyword, category = _filters(query)
     # 基础字段仍以原方案表为准，仅从每份方案的最新版本取说明。
     sql = """
         SELECT p.*, r.version, r.snapshot FROM production_plans p
@@ -58,14 +66,14 @@ def plans(db, sid, query, *, plan_id=None, versioned=True):
     if plan_id is not None:
         sql += " AND p.id=?"
         args.append(plan_id)
-    if "category" in query:
+    if category:
         sql += " AND p.category=?"
-        args.append(query["category"][0].strip())
+        args.append(category)
     result = []
     for row in db.execute(sql + " ORDER BY p.id", args):
         plan = dict(row)
         plan["description"] = _read_snapshot(plan.pop("snapshot"))["description"]
-        if keyword and not any(keyword in plan[k] for k in ("name", "title", "description")):
+        if not _matches_keyword(plan, keyword):
             continue
         plan["months"] = json.loads(plan["months"])
         plan["items"] = json.loads(plan["items"])
@@ -75,6 +83,25 @@ def plans(db, sid, query, *, plan_id=None, versioned=True):
                 del plan["description"]
         result.append(plan)
     return result
+
+
+def catalog(db, sid):
+    # 页面从整份本站方案目录筛选。工单及预审流转不改变方案版本。
+    data = dict(stationId=sid, plans=plans(db, sid, {}))
+    data["plansSnapshot"] = report_snapshot(data)
+    return data
+
+
+def export_plans(db, sid, query):
+    if "snapshot" not in query:
+        return plans(db, sid, query)
+    filters = query.copy()
+    requested = filters.pop("snapshot")
+    keyword, category = _filters(filters)
+    data = catalog(db, sid)
+    check_snapshot(requested, data["plansSnapshot"])
+    return [p for p in data["plans"] if (not category or p["category"] == category)
+            and _matches_keyword(p, keyword)]
 
 
 def current(db, sid, plan_id, *, versioned=True):

@@ -1,6 +1,7 @@
 """虚构生产方案清单及直接下达 CSV 的独立库测试。"""
 import csv
 import io
+import json
 import sqlite3
 import unittest
 from urllib.parse import parse_qs, urlsplit
@@ -27,8 +28,9 @@ class ProductionCsvTest(unittest.TestCase):
     def call(self, path, body=None, role="operator", sid="S1", method=None):
         url = urlsplit(path)
         query = parse_qs(url.query, keep_blank_values=True)
+        tail = url.path.split("/") if url.path else []
         return production.handle(self.db, method or ("GET" if body is None else "POST"),
-                                 sid, url.path.split("/"), query, role, body or {})
+                                 sid, tail, query, role, body or {})
 
     def reject(self, status, *args, **kwargs):
         with self.assertRaises(Problem) as caught:
@@ -193,6 +195,118 @@ class ProductionCsvTest(unittest.TestCase):
         self.db.execute("DELETE FROM production_plans WHERE stationId='S1'")
         self.reject(404, IMPORT)
         self.assertEqual(len(self.call(EXPORT)[2].splitlines()), 1)
+
+    def test_catalog_snapshot_preserves_queries_and_legacy_export(self):
+        self.revise(description="虚构示例 %_ 资料")
+        changes = self.db.total_changes
+        overview = self.call("")
+        token = overview["plansSnapshot"]
+        self.assertRegex(token, r"^[0-9a-f]{64}$")
+        self.assertEqual(overview["tasks"], [])
+        self.assertEqual([p["version"] for p in overview["plans"]], [1, 2])
+        self.assertNotIn("version", self.call("plans")[0])
+        for role in ("operator", "reviewer", "manager"):
+            self.assertEqual(self.call("", role=role)["plansSnapshot"], token)
+            for query in ("", "q=月度", "q=汇总", "q=%25_", "category=培训",
+                          "q= 资料 &category= 培训 ", "q=没有匹配的虚构说明"):
+                with self.subTest(role=role, query=query):
+                    legacy = self.call(EXPORT + "?" + query, role=role)
+                    checked = self.call(EXPORT + "?snapshot=" + token + "&" + query, role=role)
+                    self.assertEqual(checked, legacy)
+        self.assertEqual(self.db.total_changes, changes)
+
+    def test_catalog_snapshot_scope_format_and_empty_stations(self):
+        first = self.call("")["plansSnapshot"]
+        path = EXPORT + "?snapshot=" + first
+        for bad in ("", " ", "a" * 63, "a" * 65, "A" * 64, "g" * 64, first + "&snapshot=" + first):
+            self.reject(400, EXPORT + "?snapshot=" + bad)
+        for suffix in ("&q=", "&category= ", "&q=a&q=b", "&unknown=1"):
+            self.reject(400, path + suffix)
+        self.reject(400, "plans?snapshot=" + first)
+        self.reject(400, "?snapshot=" + first)
+        self.reject(405, path, {})
+        self.reject(403, path, sid="S2")
+        self.reject(403, EXPORT + "?snapshot=bad", sid="S2", role="reviewer")
+        self.assertIn("刷新", self.reject(409, path, sid="S2", role="manager"))
+        self.db.execute("DELETE FROM production_plan_revisions")
+        self.db.execute("DELETE FROM production_plans")
+        empty = self.call("")["plansSnapshot"]
+        self.assertNotEqual(empty, first)
+        self.assertNotEqual(empty, self.call("", role="manager", sid="S2")["plansSnapshot"])
+        self.reject(409, path)
+        self.assertEqual(self.call(EXPORT + "?snapshot=" + empty), self.call(EXPORT))
+        self.assertEqual(len(self.call(EXPORT)[2].splitlines()), 1)
+
+    def test_catalog_snapshot_checks_entire_station_before_filtering(self):
+        token = self.call("")["plansSnapshot"]
+        query = EXPORT + "?category=资料整理&q=月度"
+        original = self.call(query)
+        other = self.call("", role="manager", sid="S2")["plansSnapshot"]
+        self.revise(description="不在筛选内的虚构方案")
+        self.assertEqual(self.call(query), original)
+        self.reject(409, query + "&snapshot=" + token)
+        self.assertEqual(self.call("", role="manager", sid="S2")["plansSnapshot"], other)
+        token = self.call("")["plansSnapshot"]
+        self.assertEqual(self.call(query + "&snapshot=" + token), original)
+        self.revise("S1-PP1", category="虚构新类别")
+        self.reject(409, query + "&snapshot=" + token)
+        current = self.call("")["plansSnapshot"]
+        self.assertEqual(len(self.call(query + "&snapshot=" + current)[2].splitlines()), 1)
+        self.revise("S1-PP1", version=2, category="资料整理")
+        self.reject(409, query + "&snapshot=" + current)
+        self.reject(409, query + "&snapshot=" + token)
+
+    def test_catalog_snapshot_tracks_equal_values_new_versions_and_reused_names(self):
+        original = self.call("plans/S1-PP1")
+        token = self.call("")["plansSnapshot"]
+        query = EXPORT + "?q=" + original["name"]
+        fields = {k: v for k, v in original.items() if k not in ("id", "stationId")}
+        self.reject(409, "plans", fields)
+        self.assertEqual(self.call("")["plansSnapshot"], token)
+        self.revise("S1-PP1")
+        self.assertEqual(self.call("plans/S1-PP1"), original)
+        self.reject(409, query + "&snapshot=" + token)
+        token = self.call("")["plansSnapshot"]
+        self.revise("S1-PP1", version=2, name="重命名后的虚构计划")
+        replacement = self.call("plans", fields)
+        self.reject(409, query + "&snapshot=" + token)
+        current = self.call("")["plansSnapshot"]
+        rows = list(csv.reader(io.StringIO(self.call(query + "&snapshot=" + current)[2][1:])))
+        self.assertEqual([r[1] for r in rows[1:]], [replacement["id"]])
+        self.assertNotEqual(replacement["id"], original["id"])
+
+    def test_catalog_snapshot_includes_contents_beyond_csv_and_revision_number(self):
+        token = self.call("")["plansSnapshot"]
+        original = self.call(EXPORT)
+        # 模拟同版本存量方案修复执行项标签，CSV 中执行项数不变。
+        items = self.call("plans/S1-PP1")["items"]
+        items[0]["label"] = "虚构资料备注"
+        self.db.execute("UPDATE production_plans SET items=? WHERE stationId='S1' AND id='S1-PP1'",
+                        (json.dumps(items),))
+        self.assertEqual(self.call(EXPORT), original)
+        self.reject(409, EXPORT + "?snapshot=" + token)
+
+    def test_catalog_snapshot_ignores_dispatch_approval_and_task_actions(self):
+        token = self.call("")["plansSnapshot"]
+        path = EXPORT + "?snapshot=" + token
+        original = self.call(path)
+        fields = dict(planId="S1-PP1", planVersion=1, startDate="2026-11-01", endDate="2026-11-30")
+        self.call("dispatch", dict(items=[fields], preview=True))
+        self.preview(self.call(IMPORT)[2])
+        request = self.call("requests", dict(fields, note="虚构提请", requestId="example"))
+        self.assertEqual(self.call(path), original)
+        approval = self.call("requests/" + request["id"] + "/actions",
+                             dict(action="approve", version=1, note=""), "reviewer")
+        task = "tasks/" + approval["taskId"]
+        self.assertEqual(self.call(path), original)
+        self.call(task, dict(version=1, startDate="2026-11-02", endDate="2026-11-30", reason="虚构调期"),
+                  method="PUT")
+        self.assertEqual(self.call(path), original)
+        self.call(task + "/actions", dict(action="submit", version=2, note="虚构填报", itemResults={"summary": "虚构填报"}))
+        self.assertEqual(self.call(path), original)
+        self.call(task + "/actions", dict(action="archive", version=3), "reviewer")
+        self.assertEqual(self.call("")["plansSnapshot"], token)
+        self.assertEqual(self.call(path), original)
 
     def test_description_filter_export_and_csv_version_conflict(self):
         original = self.call(IMPORT)[2]

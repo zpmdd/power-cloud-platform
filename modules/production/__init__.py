@@ -441,11 +441,11 @@ def handle(db, method, sid, tail, query, role, body):
         check(method == "POST", 405, "请下载样表或提交生产任务 CSV")
     if tail == ["plans", "export"]:
         check(method == "GET", 405, "生产方案清单仅供下载")
-        return csv_io.export(sid, templates.plans(db, sid, query))
+        return csv_io.export(sid, templates.export_plans(db, sid, query))
     if method == "GET":
         if not tail:
             check(not query)
-            return dict(stationId=sid, plans=templates.plans(db, sid, {}), tasks=_tasks(db, sid, {}))
+            return dict(templates.catalog(db, sid), tasks=_tasks(db, sid, {}))
         if len(tail) == 3 and tail[0] == "plans" and tail[2] == "history":
             check(not query)
             return templates.history(db, sid, tail[1])
