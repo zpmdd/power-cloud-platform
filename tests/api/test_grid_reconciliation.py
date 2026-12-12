@@ -62,7 +62,8 @@ class GridReconciliationTest(unittest.TestCase):
         base = f"/{sid}/reports/grid"
         result = self.get(base + "?" + query, role=role)
         self.assertEqual((result["stationId"], result["year"]), (sid, "2026"))
-        text = self.get(base + "/export?" + query, role=role, mime="text/csv")
+        self.assertRegex(result["snapshot"], r"^[a-f0-9]{64}$")
+        text = self.get(base + "/export?" + query + "&snapshot=" + result["snapshot"], role=role, mime="text/csv")
         header, *rows = csv.reader(io.StringIO(text))
         self.assertIn("虚构", header[0])
         expected = []
@@ -84,7 +85,10 @@ class GridReconciliationTest(unittest.TestCase):
 
     def annual(self, query="year=2026"):
         report = self.grid(query)
-        self.assertEqual(report, self.get("/S1/metering/annual?" + query))
+        annual = self.get("/S1/metering/annual?" + query)
+        # 计量年报与无筛选的上网年报逐项相同，只有后者带查询专属下载版本。
+        self.assertNotIn("snapshot", annual)
+        self.assertEqual(report, dict(annual, snapshot=report["snapshot"]))
         return report
 
     def read_baseline(self):
