@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import Link from "next/link";
 
@@ -17,6 +17,8 @@ import type { Device, DeviceDetail } from "@/lib/power";
 import { FileButton, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { RegisterDetails, type RegisterRow } from "./register-details";
+import { RegisterActions } from "./register-import";
 
 function DeviceStatus({ status }: Pick<Device, "status">) {
   const warning = status === "warning";
@@ -33,7 +35,7 @@ function DeviceStatus({ status }: Pick<Device, "status">) {
   );
 }
 
-function DevicePanel({ id }: { id: string }) {
+function DevicePanel({ id, children }: { id: string; children: ReactNode }) {
   const { role, station } = useStation();
   const details = useResource<DeviceDetail>(role, stationPath(station.id, `devices/${encodeURIComponent(id)}`));
   const device = details.data;
@@ -73,6 +75,7 @@ function DevicePanel({ id }: { id: string }) {
           ))}
         </dl>
       </div>
+      {children}
       <div className="space-y-3 p-4 @xl:p-5">
         <h3 className="text-sm font-medium">设备附件</h3>
         {device.attachmentId ? (
@@ -97,25 +100,47 @@ function DevicePanel({ id }: { id: string }) {
 
 export function DeviceRegister() {
   const { station, role } = useStation();
-  const list = useResource<Device[]>(role, stationPath(station.id, "devices"));
+  const list = useResource<(Device & { stationId?: string })[]>(role, stationPath(station.id, "devices"));
+  const register = useResource<RegisterRow[]>(role, stationPath(station.id, "assets/register"));
   const [id, setId] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
+  const [type, setType] = useState("all");
   const devices = list.data ?? [];
+  const records = new Map(register.data?.map((row) => [row.id, row]));
+  const matched =
+    register.data?.every((row) => row.stationId === station.id) &&
+    records.size === register.data.length &&
+    devices.length === records.size &&
+    devices.every((device) => records.has(device.id));
+  const keyword = query.trim().toLowerCase();
   const warnings = devices.filter((device) => device.status === "warning").length;
-  const filtered = devices.filter(
-    (device) =>
+  const filtered = devices.filter((device) => {
+    const record = matched ? records.get(device.id) : undefined;
+    return (
       (status === "all" || device.status === status) &&
-      [device.id, device.name, device.type].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())),
-  );
+      (type === "all" || device.type === type) &&
+      [device.id, device.name, device.type, record?.assetCode, record?.organization].some((value) =>
+        value?.toLowerCase().includes(keyword),
+      )
+    );
+  });
   const current = filtered.find((device) => device.id === id) ?? filtered[0];
+  const record = current && matched ? records.get(current.id) : undefined;
+
+  if (devices.some((device) => device.stationId && device.stationId !== station.id)) {
+    return <Pending error="设备清单与当前站点不匹配" reload={list.reload} />;
+  }
 
   return (
     <div className="space-y-5">
       <PageHeading
         title="设备台账"
         detail={station.name + (list.data ? ` · ${devices.length} 台设备 · ${warnings} 台告警` : "")}
-        reload={list.reload}
+        reload={() => {
+          list.reload();
+          register.reload();
+        }}
       >
         <Button variant="outline" asChild>
           <Link href="/dashboard/stations">
@@ -123,8 +148,23 @@ export function DeviceRegister() {
             站点档案
           </Link>
         </Button>
+        <RegisterActions disabled={!matched || !devices.length} reload={register.reload} />
       </PageHeading>
+      <p className="text-muted-foreground text-sm">
+        虚构演示 · 仅补充本站已有设备的台账资料，不新增设备，不改变三维展示、告警或装机容量。
+        {role !== "operator" && "当前角色只读。"}
+      </p>
       {!list.data && <Pending {...list} />}
+      {list.data && (register.error ?? (register.data && !matched)) && (
+        <Pending
+          error={
+            register.error
+              ? `台账资料暂不可用（${register.error}），仍可查看设备详情和附件。`
+              : "台账与本站设备清单不匹配"
+          }
+          reload={register.reload}
+        />
+      )}
       {list.data && (
         <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,1fr)_minmax(17rem,30%)]">
           <section className="panel overflow-hidden">
@@ -134,12 +174,25 @@ export function DeviceRegister() {
                 <Input
                   aria-label="搜索设备"
                   type="search"
-                  placeholder="名称、编号或类型"
+                  placeholder="设备、资产编号或运维单位"
                   className="pl-8"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
               </div>
+              <Select value={type} onValueChange={setType}>
+                <SelectTrigger aria-label="设备类型" className="text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="all">全部类型</SelectItem>
+                  {Array.from(new Set(devices.map((device) => device.type))).map((kind) => (
+                    <SelectItem key={kind} value={kind}>
+                      {kind}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Select value={status} onValueChange={setStatus}>
                 <SelectTrigger aria-label="设备状态" className="text-xs">
                   <SelectValue />
@@ -156,7 +209,8 @@ export function DeviceRegister() {
                 <thead>
                   <tr>
                     <th>设备名称</th>
-                    <th className="hidden @sm:table-cell">编号</th>
+                    <th className="hidden @sm:table-cell">设备编号</th>
+                    {matched && <th className="hidden @2xl:table-cell">资产编号</th>}
                     <th className="hidden @lg:table-cell">类型</th>
                     <th>状态</th>
                     <th className="text-right">详情</th>
@@ -177,6 +231,14 @@ export function DeviceRegister() {
                         <div className="text-muted-foreground text-xs @sm:hidden">{device.id}</div>
                       </td>
                       <td className="text-muted-foreground hidden @sm:table-cell">{device.id}</td>
+                      {matched && (
+                        <td
+                          className="hidden max-w-40 truncate @2xl:table-cell"
+                          title={records.get(device.id)?.assetCode}
+                        >
+                          {records.get(device.id)?.assetCode || "—"}
+                        </td>
+                      )}
                       <td className="hidden @lg:table-cell">{device.type}</td>
                       <td>
                         <DeviceStatus status={device.status} />
@@ -206,6 +268,7 @@ export function DeviceRegister() {
                   size="sm"
                   onClick={() => {
                     setStatus("all");
+                    setType("all");
                     setQuery("");
                   }}
                 >
@@ -214,7 +277,12 @@ export function DeviceRegister() {
               </Empty>
             )}
           </section>
-          {current && <DevicePanel key={current.id} id={current.id} />}
+          {current && (
+            <DevicePanel key={current.id} id={current.id}>
+              {record && <RegisterDetails row={record} reload={register.reload} />}
+              {!register.data && !register.error && <Pending {...register} />}
+            </DevicePanel>
+          )}
         </div>
       )}
     </div>

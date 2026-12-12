@@ -1,0 +1,252 @@
+import { useState } from "react";
+
+import { History, PencilLine } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useOperation, useResource } from "@/hooks/use-resource";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import { type Role, roles, timestamp } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Empty, Failure, Pending } from "../_components/state";
+
+export type RegisterRow = {
+  id: string;
+  stationId: string;
+  version: number;
+  assetCode: string;
+  commissionedAt: string | null;
+  registeredAt: string | null;
+  organization: string;
+  note: string;
+};
+
+type Revision = RegisterRow & { at: string; role: Role; batchId: string | null };
+
+export function RegisterFields({ row }: { row: RegisterRow }) {
+  return (
+    <dl className="space-y-2 text-[0.8125rem]">
+      {[
+        ["内部资产编号", row.assetCode],
+        ["投运日期", row.commissionedAt],
+        ["登记日期", row.registeredAt],
+        ["运维单位", row.organization],
+        ["备注", row.note],
+      ].map(([term, value]) => (
+        <div key={term} className="flex justify-between gap-3">
+          <dt className="text-muted-foreground shrink-0">{term}</dt>
+          <dd className="text-right [overflow-wrap:anywhere] whitespace-pre-wrap">{value ? value : "—"}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function RevisionHistory({ id }: { id: string }) {
+  const { station, role } = useStation();
+  const history = useResource<Revision[]>(
+    role,
+    stationPath(station.id, `assets/register/${encodeURIComponent(id)}/history`),
+  );
+  if (!history.data) return <Pending {...history} />;
+  if (history.data.some((entry) => entry.stationId !== station.id || entry.id !== id)) {
+    return <Pending error="修订记录与本站设备不匹配" reload={history.reload} />;
+  }
+  if (!history.data.length) return <Empty>该设备暂无台账修订记录</Empty>;
+  return (
+    <ol className="divide-y">
+      {history.data.map((entry) => (
+        <li key={entry.version} className="space-y-3 py-3 first:pt-0">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold text-(--series-primary)">V{entry.version}</span>
+            {timestamp(entry.at)} · {roles[entry.role].name} · {entry.batchId ? "批量导入" : "单笔修订"}
+          </div>
+          {entry.batchId && <p className="text-muted-foreground text-xs break-all">批次 {entry.batchId}</p>}
+          <RegisterFields row={entry} />
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function EditForm({ row, close, reload }: { row: RegisterRow; close: () => void; reload: () => void }) {
+  const { station, role } = useStation();
+  const { busy, failure, execute } = useOperation();
+  const [assetCode, setCode] = useState(row.assetCode);
+  const [organization, setOrganization] = useState(row.organization);
+  const [commissionedAt, setCommissioned] = useState(row.commissionedAt ?? "");
+  const [registeredAt, setRegistered] = useState(row.registeredAt ?? "");
+  const [note, setNote] = useState(row.note);
+  const body = {
+    version: row.version,
+    assetCode: assetCode.trim(),
+    commissionedAt: commissionedAt || null,
+    registeredAt: registeredAt || null,
+    organization: organization.trim(),
+    note: note.trim(),
+  };
+  const changed = (Object.keys(body) as (keyof typeof body)[]).some((key) => body[key] !== row[key]);
+  const canSave =
+    role === "operator" && row.stationId === station.id && changed && body.assetCode && !busy && !failure?.conflict;
+  const refresh = () => {
+    close();
+    reload();
+  };
+  const dismiss = failure?.conflict ? refresh : close;
+
+  async function save(signal: AbortSignal) {
+    const updated = await jsonRequest<RegisterRow>(
+      role,
+      stationPath(station.id, `assets/register/${encodeURIComponent(row.id)}`),
+      signal,
+      { method: "PUT", body },
+    );
+    if (updated.stationId !== station.id || updated.id !== row.id || updated.version !== row.version + 1) {
+      throw new ApiError("修订结果无法核对，请重新加载台账。", 409);
+    }
+    return updated;
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) dismiss();
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
+        <DialogHeader>
+          <DialogTitle>修订台账资料</DialogTitle>
+          <DialogDescription>
+            {station.name} · {row.id} · V{row.version}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          id="edit-register"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!canSave) return;
+            void execute(save, (updated) => {
+              toast.success(`${row.id} 台账已更新至 V${updated.version}`);
+              refresh();
+            });
+          }}
+        >
+          <fieldset disabled={busy || failure?.conflict} className="grid min-w-0 gap-4 sm:grid-cols-2">
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="asset-code">内部资产编号（必填）</Label>
+              <Input
+                id="asset-code"
+                required
+                maxLength={64}
+                value={assetCode}
+                onChange={(event) => setCode(event.target.value)}
+              />
+              <p className="text-muted-foreground text-xs">本站唯一，忽略大小写。投运、登记日期均可留空。</p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="commissioned">投运日期</Label>
+              <Input
+                id="commissioned"
+                type="date"
+                max="9999-12-31"
+                value={commissionedAt}
+                onChange={(event) => setCommissioned(event.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="registered">登记日期</Label>
+              <Input
+                id="registered"
+                type="date"
+                max="9999-12-31"
+                value={registeredAt}
+                onChange={(event) => setRegistered(event.target.value)}
+              />
+            </div>
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="organization">运维单位（虚构）</Label>
+              <Input
+                id="organization"
+                maxLength={80}
+                value={organization}
+                onChange={(event) => setOrganization(event.target.value)}
+              />
+            </div>
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="register-note">备注</Label>
+              <Textarea
+                id="register-note"
+                rows={3}
+                maxLength={300}
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+              />
+              <p className="text-muted-foreground text-xs">仅填写虚构资料，不含真实人员或现场地址。备注最多 300 字。</p>
+            </div>
+          </fieldset>
+        </form>
+        <Failure failure={failure} onRefresh={refresh} />
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={dismiss}>
+            取消
+          </Button>
+          <Button type="submit" form="edit-register" disabled={!canSave}>
+            {busy ? "保存中…" : "保存修订"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function RegisterDetails({ row, reload }: { row: RegisterRow; reload: () => void }) {
+  const { station, role } = useStation();
+  const [editing, setEditing] = useState(false);
+  const [history, setHistory] = useState(false);
+  return (
+    <section className="space-y-3 border-b p-4 @xl:p-5" aria-label="台账资料">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-medium">台账资料</h3>
+        <span className="text-muted-foreground text-xs">V{row.version}</span>
+      </div>
+      <RegisterFields row={row} />
+      <div className="flex flex-wrap gap-2">
+        {role === "operator" && (
+          <Button size="sm" onClick={() => setEditing(true)}>
+            <PencilLine />
+            修订资料
+          </Button>
+        )}
+        <Button size="sm" variant="outline" onClick={() => setHistory(true)}>
+          <History />
+          修订记录
+        </Button>
+      </div>
+      {editing && <EditForm row={row} close={() => setEditing(false)} reload={reload} />}
+      <Dialog open={history} onOpenChange={setHistory}>
+        <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>台账修订记录</DialogTitle>
+            <DialogDescription>
+              {station.name} · {row.id} · 按修订时间倒序显示每次保存后的资料
+            </DialogDescription>
+          </DialogHeader>
+          <RevisionHistory id={row.id} />
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}
