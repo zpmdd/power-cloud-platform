@@ -188,7 +188,7 @@ export default function ReportsPage() {
         {generation &&
           (report && (report.hasPlan || report.hasData) && !mismatch ? (
             <Button asChild>
-              <a href={monthlyCsv(report)} download={`${station.id}-${month}-月报-虚构.csv`}>
+              <a href={monthlyCsv(report)} download={`电力云平台-${station.id}-${month}-月报-虚构.csv`}>
                 <Download />
                 导出月报
               </a>

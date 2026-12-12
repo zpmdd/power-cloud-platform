@@ -106,7 +106,7 @@ function OwnerTable({ sites, month }: { sites: SiteReading[]; month: string }) {
           </span>
         </div>
         <Button asChild size="sm" variant="outline">
-          <a href={comparisonCsv(month, rows, showAuxiliary)} download={`${month}-业主电量对照-虚构.csv`}>
+          <a href={comparisonCsv(month, rows, showAuxiliary)} download={`电力云平台-${month}-业主电量对照-虚构.csv`}>
             <Download /> 导出对照 CSV
           </a>
         </Button>

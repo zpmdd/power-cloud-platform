@@ -112,7 +112,7 @@ function ComparisonTable({
         <Button asChild size="sm" variant="outline">
           <a
             href={gridComparisonCsv(label, status, rows)}
-            download={`上网多站对照-${label}-${statuses[status]}-虚构.csv`}
+            download={`电力云平台-上网多站对照-${label}-${statuses[status]}-虚构.csv`}
           >
             <Download /> 导出对照 CSV
           </a>
