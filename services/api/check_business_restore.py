@@ -7,7 +7,7 @@ from contextlib import closing
 from itertools import zip_longest
 from pathlib import Path
 
-from domain import Problem, imported_forms, valid_task_history, valid_task_items
+from domain import STATIONS, Problem, imported_forms, valid_task_history, valid_task_items
 from restore_support import Mismatch, independent, require, snapshot
 from server import initialize_business
 from production_dispatch import read_receipt
@@ -49,15 +49,22 @@ def check_register_attachments(db):
         raise Mismatch("设备台账资料无法按登记版本、附件序号和文件号核验") from None
 
 
-def _check_inspections(db):
-    # 逐站只加载一次冻结的检查项摘要，不能拿今天的模板覆盖下达时的原件。
-    for (sid,) in db.execute("SELECT DISTINCT station FROM tasks"):
-        forms = imported_forms(db, sid)
-        for key, raw in db.execute("SELECT id,data FROM tasks WHERE station=?", (sid,)):
-            task = json.loads(raw)
-            require(isinstance(task, dict) and task.get("stationId") == sid and task.get("id") == key
-                    and valid_task_history(task), "巡检工单流转记录与当前版本或状态不符")
-            require(valid_task_items(task, forms.get(key)), "巡检项目与派单快照或历次答案不符")
+def _check_inspections(db, registered):
+    # 直接遍历所有行。按条件反查会漏掉站号为 NULL 的旧表记录。
+    previous, forms = None, {}
+    for sid, key, raw in db.execute("SELECT station,id,data FROM tasks ORDER BY station,id"):
+        require(sid in registered and isinstance(key, str) and key.strip(), "巡检工单站点或编号无效")
+        if previous != sid:
+            previous, forms = sid, imported_forms(db, sid)
+        task = json.loads(raw)
+        require(isinstance(task, dict) and task.get("stationId") == sid and task.get("id") == key
+                and valid_task_history(task), "巡检工单流转记录与当前版本或状态不符")
+        require(valid_task_items(task, forms.get(key)), "巡检项目与派单快照或历次答案不符")
+    require(not db.execute("""
+        SELECT 1 FROM task_item_snapshots s WHERE NOT EXISTS (
+            SELECT 1 FROM tasks t WHERE t.id=s.task AND t.station=s.station
+        ) LIMIT 1
+    """).fetchone(), "巡检项目缺少对应站点的工单")
 
 
 def check_project_records(db):
@@ -67,11 +74,18 @@ def check_project_records(db):
                          for sid, month, key in db.execute("SELECT stationId,month,id FROM checklists_reports")}
         require(registrations == {tuple(row) for row in db.execute(
             "SELECT projectId,month,stationId,reportId FROM checklists_project_months")}, "月检项目部登记不完整")
-        _check_inspections(db)
-        for row in db.execute("SELECT stationId,id,history,version,status,startDate,endDate FROM production_tasks"):
+        # 停用的演练站仍保有历史，不能只核对当下可选的站点。
+        registered = {s["id"] for s in STATIONS}
+        registered.update(sid for (sid,) in db.execute("SELECT station FROM trial_stations")
+                          if isinstance(sid, str) and sid.strip())
+        _check_inspections(db, registered)
+        for row in db.execute("SELECT * FROM production_tasks"):
             task = dict(row)
-            task["history"] = json.loads(task["history"])
+            require(task["stationId"] in registered, "生产工单站点无效")
+            for key in ("history", "items", "itemResults"):
+                task[key] = json.loads(task[key])
             require(production.valid_task_history(task), "生产工单流转记录与当前版本、状态或调期日期不符")
+            require(production.valid_task_items(task), "生产工单执行项、当前结果或历次填报不符")
             photos.require_available(db, task)
         _check_batches(db)
     except Problem:

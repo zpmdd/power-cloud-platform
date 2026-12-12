@@ -93,6 +93,8 @@ class ServiceTest(CommandTest):
             self.request("operator", url, dict(entry, requestId=uuid4().hex), 409)
             self.request("operator", "/stations/S1/training/records/S1-T1106/photos",
                          dict(version=1, photos=[upload(png())]))
+            self.request("operator", "/stations/S1/tasks", dict(planId="S1-P1"))
+            self.request("operator", "/stations/S1/tasks", dict(planId="S1-P1", planVersion=1))
             path = "/production/dispatch"
             batch = dict(preview=True, projectId="PROJECT-S1", items=[
                 dict(stationId="S1", planId="S1-PP1", planVersion=1,
@@ -165,6 +167,13 @@ class ServiceTest(CommandTest):
         self.assertEqual(artifacts, {p: fingerprint(p) for p in artifacts})
         self.check_twins(added, manifests[1])
         for index, (statement, reason) in enumerate((
+                ("UPDATE tasks SET station=NULL WHERE id IN (SELECT task FROM task_item_snapshots)", "巡检工单站点"),
+                ("UPDATE tasks SET station=' '", "巡检工单站点"),
+                ("UPDATE tasks SET station='other'", "巡检工单站点"),
+                ("DELETE FROM tasks WHERE id IN (SELECT task FROM task_item_snapshots)", "巡检项目缺少"),
+                ("UPDATE production_tasks SET items='[]'", "生产工单执行项"),
+                ("UPDATE production_tasks SET itemResults='{}'", "生产工单执行项"),
+                ("UPDATE production_tasks SET result='虚构异常说明'", "生产工单执行项"),
                 ("UPDATE production_tasks SET version=3 WHERE version=2", "生产工单流转"),
                 ("UPDATE production_tasks SET status='archived' WHERE version=2", "生产工单流转"),
                 ("UPDATE production_tasks SET history='[]' WHERE version=2", "生产工单流转"),
@@ -179,7 +188,7 @@ class ServiceTest(CommandTest):
             output = folder / "invalid.json"
             self.command("manifest", damaged, "-o", output, error=reason)
             self.assertFalse(output.exists())
-            if reason == "生产工单流转":
+            if reason in ("生产工单流转", "生产工单执行项", "巡检工单站点", "巡检项目缺少"):
                 # 不能先复制异常件，把它自身当成新基准。
                 for operation, inputs in (("full", [damaged]), ("delta", [first, damaged]),
                                           ("verify", [damaged, "-m", manifests[1], "--exact"])):
