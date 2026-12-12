@@ -4,6 +4,7 @@ import type { PadAccount } from './account'
 import { confirmed, type Draft, readDrafts, removeDraft, syncDemoNotice, writeDraft } from './drafts'
 import { IncompleteNotice } from './IncompleteNotice'
 import type { Report } from './inspection'
+import { type FileSelection, readLocalPhoto } from './local-photo'
 import { PhotoReader } from './PhotoPanel'
 import { filterTasks, inTab, type Tab, TaskList } from './TaskList'
 import { TaskSheet } from './TaskSheet'
@@ -34,6 +35,7 @@ function message(error: unknown, writing: boolean) {
 const demo = { loadBoard, submitTask, readPhoto, verifyNewPhotos }
 
 type Session = { account: PadAccount; signal: AbortSignal; logout: () => void }
+type Operation = 'load' | 'submit' | 'file'
 
 export function App({ session }: { session?: Session }) {
   const client = session ? session.account.client : demo
@@ -48,8 +50,8 @@ export function App({ session }: { session?: Session }) {
   const [issue, setIssue] = useState('')
   const [denied, setDenied] = useState(false)
   const [conflict, setConflict] = useState('')
-  const [busy, setBusy] = useState<'load' | 'check' | 'submit' | null>(null)
-  const pending = useRef<AbortController>()
+  const [busy, setBusy] = useState<Operation | 'check' | null>(null)
+  const pending = useRef<{ action: Operation; controller: AbortController }>()
   const [selection, select] = useState('')
   const [unavailable, setUnavailable] = useState('')
   const [tab, setTab] = useState<Tab>('全部')
@@ -75,15 +77,15 @@ export function App({ session }: { session?: Session }) {
   const incomplete = denied || problem ? 0 : (board?.incompleteCount ?? 0)
   const ready = !!board && !problem && !busy
 
-  function begin(action: 'load' | 'submit') {
+  function begin(action: Operation) {
     const controller = new AbortController()
-    pending.current = controller
+    pending.current = { action, controller }
     setBusy(action)
     return session ? AbortSignal.any([controller.signal, session.signal]) : controller.signal
   }
 
   const stop = useCallback(() => {
-    pending.current?.abort()
+    pending.current?.controller.abort()
     pending.current = undefined
     setBusy(null)
   }, [])
@@ -93,6 +95,26 @@ export function App({ session }: { session?: Session }) {
     if (signal.aborted) return
     pending.current = undefined
     setBusy(null)
+  }
+
+  const fileSelection: FileSelection = {
+    reading: busy === 'file',
+    disabled: !!busy,
+    async read(file, add) {
+      if (pending.current || session?.signal.aborted) return
+      const signal = begin('file')
+      try {
+        const photo = await readLocalPhoto(file, signal)
+        if (!signal.aborted) add(photo)
+      } catch (error) {
+        if (!signal.aborted) throw error
+      } finally {
+        finish(signal)
+      }
+    },
+    cancel() {
+      if (pending.current?.action === 'file') stop()
+    },
   }
 
   const readWithAccess = useCallback<typeof readPhoto>(
@@ -201,13 +223,14 @@ export function App({ session }: { session?: Session }) {
 
   useLayoutEffect(() => {
     const disconnect = () => {
-      stop()
+      if (pending.current?.action !== 'file') stop()
       setOffline(true)
     }
     const leave = () => {
       if (!pending.current) return
+      const reading = pending.current.action === 'file'
       stop()
-      setIssue('核对已中断，服务可能已保存，请刷新核对。')
+      setIssue(reading ? '本机读图已取消，请刷新后重新选择。' : '核对已中断，服务可能已保存，请刷新核对。')
     }
     const reconnect = () => {
       setOffline(false)
@@ -218,12 +241,19 @@ export function App({ session }: { session?: Session }) {
     window.addEventListener('pagehide', leave)
     void refresh()
     return () => {
-      pending.current?.abort()
+      pending.current?.controller.abort()
       window.removeEventListener('offline', disconnect)
       window.removeEventListener('online', reconnect)
       window.removeEventListener('pagehide', leave)
     }
   }, [])
+
+  useLayoutEffect(() => {
+    if (busy !== 'file') return
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [busy])
 
   async function submit(report: Report) {
     if (
@@ -356,7 +386,7 @@ export function App({ session }: { session?: Session }) {
             tab={tab}
             query={query}
             day={day}
-            sending={sending}
+            sending={sending || fileSelection.reading}
             loading={loading}
             onReload={refresh}
             onTab={setTab}
@@ -370,6 +400,7 @@ export function App({ session }: { session?: Session }) {
               draft={drafts.get(current.id)}
               online={ready}
               sending={sending}
+              fileSelection={fileSelection}
               conflict={conflict === current.id}
               onChange={report => updateDraft(current, report)}
               onDiscard={() => discard(current.id)}

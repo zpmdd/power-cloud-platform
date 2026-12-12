@@ -6,6 +6,7 @@
 
 .photo-picker h3,
 .lightbox > div,
+.local-file,
 .sample-buttons {
   display: flex;
   align-items: center;
@@ -36,9 +37,15 @@
   margin: 7px 0;
 }
 
+.local-file,
 .sample-buttons {
   flex-wrap: wrap;
   margin-top: 12px;
+}
+
+.local-file span {
+  color: var(--accent);
+  font-size: 15px;
 }
 
 .sample-buttons button,
@@ -150,6 +157,10 @@
 
 .lightbox > div {
   padding: 6px 8px 6px 16px;
+}
+
+.lightbox strong {
+  overflow-wrap: anywhere;
 }
 
 .lightbox img {

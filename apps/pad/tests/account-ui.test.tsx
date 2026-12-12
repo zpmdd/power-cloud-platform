@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PadRoot } from '../src/PadRoot'
 import * as samplePhotos from '../src/sample-photos'
 import type { Task } from '../src/tasks'
+import { pauseDecode, pickFile, sampleFile } from './local-file'
 import { jpeg, png } from './photo-samples'
 import { items } from './samples'
 
@@ -387,6 +388,66 @@ it.each([401, 403])('刷新时收到 %i，撤下草稿、任务与站点并重�
   tasks = [original]
   await enter()
   expect(editor().value).toBe('失效时原稿')
+})
+
+it.each(['退出', '过期', '离页'])('本机选图解码期间%s再换人，迟到结果和文件名均不进入同号工单', async reason => {
+  tasks = [form]
+  await mount()
+  await enter()
+  await write(editor(), '虚构甲的填报')
+  await write(detail(), '虚构甲的答案')
+  const input = () => field<HTMLInputElement>('input[type="file"]')
+  const savedName = '虚构已选图片.jpeg'
+  const lateName = '虚构未读完的图.png'
+  await pickFile(input(), sampleFile(jpeg, savedName))
+  await wait('已选 1 / 3')
+  const saved = JSON.stringify(sessionStorage)
+  expect(saved).toContain('虚构甲的答案')
+  expect(saved).toContain('missingPhotos')
+  const slow = pauseDecode()
+  const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockReturnValueOnce(slow.result)
+  await pickFile(input(), sampleFile(png, lateName))
+  await vi.waitFor(() => expect(decode).toHaveBeenCalledOnce())
+  expect(field<HTMLButtonElement>('.actions .primary').disabled).toBe(true)
+  if (reason === '退出') await click('退出登录')
+  if (reason === '离页') {
+    await act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    await wait('请重新登录')
+  }
+  if (reason === '过期') {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120000)
+    await act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    clock.mockRestore()
+    await wait('登录已失效')
+  }
+  expect(root.querySelector('.sheet, .picture-open, input[type="file"]')).toBeNull()
+  await enter(second)
+  expect(editor().value).toBe('')
+  expect(detail().value).toBe('')
+  await write(editor(), '虚构乙的填报')
+  await act(async () => {
+    slow.finish()
+    await slow.result
+  })
+  expect(editor().value).toBe('虚构乙的填报')
+  expect(text()).toContain('已选 0 / 3')
+  expect(root.querySelector('.picture-open, .needs-photos')).toBeNull()
+  expect(localStorage.length).toBe(0)
+  expect(JSON.stringify(sessionStorage)).toContain('虚构甲的答案')
+  for (const value of [savedName, lateName, 'data:image', 'blob:']) {
+    expect(saved).not.toContain(value)
+    expect(JSON.stringify(sessionStorage)).not.toContain(value)
+  }
+  await click('退出登录')
+  await enter()
+  expect(editor().value).toBe('虚构甲的填报')
+  expect(detail().value).toBe('虚构甲的答案')
+  expect(text()).toContain('还有 1 张照片需要重新选择')
+  expect(send.mock.calls.some(([url]) => url.includes('/actions') || url.includes('/evidence/'))).toBe(false)
 })
 
 it.each(['直提', '恢复'])('账号%s核对新图时退出，迟到的读图结果不能清除原稿或影响下一位', async stage => {

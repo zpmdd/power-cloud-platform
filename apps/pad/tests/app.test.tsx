@@ -9,6 +9,7 @@ import { readDrafts } from '../src/drafts'
 import type { Answer } from '../src/inspection'
 import * as samplePhotos from '../src/sample-photos'
 import type { Task } from '../src/tasks'
+import { pauseDecode, pickFile, sampleFile } from './local-file'
 import { colorBlocks, jpeg, png } from './photo-samples'
 import { answers, items } from './samples'
 
@@ -1335,6 +1336,156 @@ it('虚构样例可放大和移除，重载不保存图像且须明确重选或�
   expect(readDrafts().drafts.size).toBe(1)
 })
 
+const localInput = () => field<HTMLInputElement>('.photo-picker input[type="file"]')
+const localTiles = () => Array.from(root.querySelectorAll<HTMLImageElement>('.photo-picker .picture-open img'))
+
+it('逐张选入同名、空格折叠同名文件，与同名图卡独立移除再选，按实际顺序发送', async () => {
+  const [a, b] = await colorBlocks(5, 3)
+  const name = '虚构样例-光伏阵列 图.png'
+  const spaced = '虚构样例-光伏阵列  图.png'
+  const card = { name, dataUrl: png.dataUrl }
+  vi.spyOn(samplePhotos, 'makeSample').mockReturnValue(card)
+  await mount()
+  await type('虚构选图')
+  const input = localInput()
+  expect(input.accept).toBe('image/png,image/jpeg')
+  expect(input.multiple).toBe(false)
+  expect(input.hasAttribute('capture')).toBe(false)
+  expect(text()).toContain('请勿选择真实人员或现场照片')
+  const open = vi.spyOn(input, 'click')
+  expect(open).not.toHaveBeenCalled()
+  await click('选择本机虚构图片')
+  expect(open).toHaveBeenCalledOnce()
+  const first = sampleFile(a, `  ${name} `)
+  await pickFile(input, first)
+  await contains('已选 1 / 3')
+  expect(input.files?.length).toBe(0)
+  expect(button('光伏阵列').disabled).toBe(false)
+  await click('光伏阵列')
+  expect(button('光伏阵列').disabled).toBe(true)
+  await pickFile(input, sampleFile(b, spaced))
+  await contains('已选 3 / 3')
+  expect(input.disabled).toBe(true)
+  expect(button('选择本机虚构图片').disabled).toBe(true)
+  expect(localTiles().map(image => image.src)).toEqual([a.dataUrl, png.dataUrl, b.dataUrl])
+  for (const i of [1, 2, 3]) expect(text()).toContain(`第 ${i} 张，共 3 张`)
+  const second = localTiles()[1]
+  await click('移除')
+  expect(localTiles()[0]).toBe(second)
+  expect(button('光伏阵列').disabled).toBe(true)
+  await pickFile(input, first)
+  await contains('已选 3 / 3')
+  expect(localTiles().map(image => image.src)).toEqual([png.dataUrl, b.dataUrl, a.dataUrl])
+  await act(() => localTiles()[1].closest('button')?.click())
+  expect(field<HTMLImageElement>('dialog[open] img').src).toBe(b.dataUrl)
+  await act(() => field<HTMLButtonElement>('dialog[open] button').click())
+  expect(request.mock.calls).toHaveLength(2)
+  const persisted = JSON.stringify(localStorage)
+  for (const value of [name, spaced, 'data:image', 'blob:']) expect(persisted).not.toContain(value)
+  expect(readDrafts().drafts.get('demo01')?.missingPhotos).toBe(3)
+  request.mockRejectedValueOnce(new TypeError('offline'))
+  await click('提交审核')
+  await contains('提交结果尚未确认')
+  expect(posts()).toHaveLength(1)
+  expect(JSON.parse(String(posts()[0][1].body)).photos).toEqual([card, { ...b, name: spaced }, { ...a, name }])
+  expect(localTiles()).toHaveLength(3)
+  expect(JSON.stringify(localStorage)).toBe(persisted)
+})
+
+it('逐项任务重开后只记需重选数，误选、无效或无法读取都保留其他选图和原稿', async () => {
+  tasks = [{ ...structured(), inspectionItems: [items[3]] }]
+  await mount()
+  await type('虚构总结')
+  await type('虚构图例', remark())
+  for (const [index, image] of [png, jpeg].entries()) {
+    await pickFile(localInput(), sampleFile(image))
+    await contains(`已选 ${index + 1} / 3`)
+  }
+  await unmount()
+  await mount()
+  expect(text()).toContain('还有 2 张照片需要重新选择')
+  expect(localTiles()).toHaveLength(0)
+  await pickFile(localInput(), sampleFile(jpeg))
+  await contains('已选 1 / 3')
+  const saved = JSON.stringify(localStorage)
+  await pickFile(localInput())
+  await pickFile(localInput(), sampleFile(png), sampleFile(jpeg))
+  await contains('每次选择一张')
+  await pickFile(localInput(), new File(['虚构'], '虚构.png', { type: 'image/png' }))
+  await contains('图片格式不符')
+  vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function (this: FileReader) {
+    this.dispatchEvent(new ProgressEvent('error'))
+    this.dispatchEvent(new ProgressEvent('loadend'))
+  })
+  await pickFile(localInput(), sampleFile(png))
+  await contains('照片读取失败')
+  expect(JSON.stringify(localStorage)).toBe(saved)
+  expect(localTiles().map(image => image.src)).toEqual([jpeg.dataUrl])
+  expect(editor()?.value).toBe('虚构总结')
+  expect(remark().value).toBe('虚构图例')
+  expect(button('提交审核').disabled).toBe(true)
+  expect(text()).toContain('还有 1 张照片需要重新选择')
+  await pickFile(localInput(), sampleFile(png))
+  await contains('已选 2 / 3')
+  expect(button('提交审核').disabled).toBe(false)
+  expect(text()).not.toContain('照片读取失败')
+  expect(posts()).toHaveLength(0)
+})
+
+it.each(['取消读取', '离页', '卸载'])('本机读图时禁止提交和切单，%s 后迟到的图片不能进入当前稿或邻单', async reason => {
+  tasks.push(assigned('demo02', '虚构邻单'))
+  await mount()
+  await type('虚构原稿')
+  const saved = JSON.stringify(localStorage)
+  const slow = pauseDecode()
+  const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockReturnValueOnce(slow.result)
+  await pickFile(localInput(), sampleFile(png))
+  await vi.waitFor(() => expect(decode).toHaveBeenCalledOnce())
+  expect(text()).toContain('正在读取本机图片')
+  expect(localInput().disabled).toBe(true)
+  for (const selector of [
+    '.actions .primary',
+    '.back',
+    '.row',
+    '.search input',
+    '.list-heading button',
+    '.sample-buttons button',
+  ]) {
+    const control = field<HTMLButtonElement>(selector)
+    expect(control.disabled).toBe(true)
+    control.click()
+  }
+  const leave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  expect(leave()).toBe(false)
+  if (reason === '卸载') {
+    await unmount()
+    await mount()
+  } else if (reason === '离页') {
+    await act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    await contains('本机读图已取消')
+    await click('手动重试')
+    await contains('已连接')
+  } else await click('取消读取')
+  expect(leave()).toBe(true)
+  expect(JSON.stringify(localStorage)).toBe(saved)
+  await click('虚构邻单')
+  await type('虚构邻单记录')
+  await pickFile(localInput(), sampleFile(jpeg))
+  await contains('已选 1 / 3')
+  await act(async () => {
+    slow.finish()
+    await slow.result
+  })
+  expect(editor()?.value).toBe('虚构邻单记录')
+  expect(localTiles().map(image => image.src)).toEqual([jpeg.dataUrl])
+  await click('逆变器巡检')
+  expect(editor()?.value).toBe('虚构原稿')
+  expect(localTiles()).toHaveLength(0)
+  expect(posts()).toHaveLength(0)
+})
+
 it('照片生成错误可恢复，不妨碍不带照片的旧单', async () => {
   const encode = virtualCanvas().mockReturnValueOnce('data:,')
   await mount()
@@ -1369,6 +1520,54 @@ function photoResponse(valid = true) {
 }
 
 const uploaded = { ...originalPhoto, name: png.name }
+
+it('逐项退回后本机 JPEG、旧图、PNG 混合提交，回读原字节后清稿，归档仍能查到两轮', async () => {
+  const first = transition(structured(), 'submit', '虚构初检', answers)
+  first.photos = [originalPhoto]
+  first.history[1].photos = first.photos
+  const returned = transition(first, 'return', '虚构补图')
+  tasks = [returned]
+  const bytes = Buffer.from(jpeg.dataUrl.split(',')[1], 'base64')
+  const added = { id: 'new-jpeg', name: jpeg.name, mime: 'image/jpeg' as const, size: bytes.length }
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  request.mockImplementation(async (url, init) => {
+    if (url.endsWith('/new-jpeg')) return new Response(bytes, { headers: { 'Content-Type': 'image/jpeg' } })
+    if (url.includes('/evidence/')) return photoResponse()
+    return fallback(url, init)
+  })
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sample')
+  await mount()
+  await type('虚构补正')
+  await type('新图例', remark())
+  await pickFile(localInput(), sampleFile(jpeg))
+  await contains('已选 1 / 3')
+  await click('保留此图')
+  await pickFile(localInput(), sampleFile(png))
+  await contains('已选 3 / 3')
+  expect(localInput().disabled).toBe(true)
+  const updated = [...answers.slice(0, 3), { itemId: 'remark', value: '新图例' }]
+  const sent = transition(returned, 'submit', '虚构补正', updated)
+  sent.photos = [added, originalPhoto, { ...uploaded, id: 'new-png' }]
+  sent.history[3].photos = sent.photos
+  request.mockResolvedValueOnce(json(sent))
+  await click('重新提交')
+  await contains('已提交，等待审核')
+  expect(JSON.parse(String(posts()[0][1].body))).toMatchObject({
+    version: 3,
+    note: '虚构补正',
+    answers: updated,
+    photos: [jpeg, { id: originalPhoto.id }, png],
+  })
+  expect(readDrafts().drafts.size).toBe(0)
+  tasks = [transition(sent, 'archive', '虚构通过')]
+  await click('刷新')
+  await contains('审核通过，已归档')
+  expect(root.querySelector('.photo-picker, input[type="file"]')).toBeNull()
+  expect(root.querySelectorAll('.submitted-photos .photo-tile')).toHaveLength(3)
+  expect(root.querySelectorAll('.history-photos')).toHaveLength(2)
+  expect(posts()).toHaveLength(1)
+})
 const checkedPaths = () => request.mock.calls.filter(([url]) => url.includes('/evidence/'))
 
 async function prepareUpload() {

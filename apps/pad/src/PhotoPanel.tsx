@@ -1,6 +1,7 @@
-import { ImagePlus, Maximize2, X } from 'lucide-preact'
+import { FolderOpen, ImagePlus, Maximize2, X } from 'lucide-preact'
 import { type ComponentChildren, createContext } from 'preact'
 import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import type { FileSelection } from './local-photo'
 import { MAX_PHOTOS, type NewPhoto, type PhotoInput, type PhotoRef } from './photos'
 import { makeSample, samples } from './sample-photos'
 import { readPhoto, type Task } from './tasks'
@@ -138,16 +139,23 @@ export function HistoryPhotos({ task, photos, round }: GalleryProps) {
 
 interface PickerProps {
   task: Task
+  fileSelection: FileSelection
   photos: PhotoInput[]
   missing: number
   locked: boolean
   onChange: (photos: PhotoInput[], missing: number) => void
 }
 
-export function PhotoPicker({ task, photos, missing, locked, onChange }: PickerProps) {
+// 选图身份随本页的草稿对象保留，切回任务时仍能识别图卡。文件可以重名，也可以和图卡同名。
+const selections = new WeakMap<NewPhoto, { key: number; sample?: string }>()
+let nextKey = 0
+
+export function PhotoPicker({ task, fileSelection, photos, missing, locked, onChange }: PickerProps) {
   const [error, setError] = useState('')
+  const input = useRef<HTMLInputElement>(null)
   const previous = task.status === 'returned' ? (task.photos ?? []) : []
   const full = photos.length >= MAX_PHOTOS
+  const cannotPick = locked || full || fileSelection.disabled
   const fresh = photos.filter((photo): photo is NewPhoto => 'dataUrl' in photo)
   const round = task.history.filter(event => event.action === 'submit').length
   const previousLabels = captions(previous, `第 ${round} 次填报`)
@@ -156,6 +164,32 @@ export function PhotoPicker({ task, photos, missing, locked, onChange }: PickerP
   function add(photo: PhotoInput) {
     setError('')
     onChange([...photos, photo], Math.max(0, missing - 1))
+  }
+
+  function addNew(photo: NewPhoto, sample?: string) {
+    const selected = { ...photo }
+    selections.set(selected, { key: ++nextKey, sample })
+    add(selected)
+  }
+
+  async function selectFile(element: HTMLInputElement) {
+    const files = Array.from(element.files ?? [])
+    element.value = ''
+    if (!files.length || cannotPick || !element.isConnected) return
+    if (files.length !== 1) {
+      setError('请每次选择一张图片。')
+      return
+    }
+    setError('')
+    try {
+      await fileSelection.read(files[0], photo => {
+        if (input.current === element) addNew(photo)
+      })
+    } catch (reason) {
+      setError(
+        reason instanceof Error && !(reason instanceof DOMException) ? reason.message : '读取失败，请重新选择图片。',
+      )
+    }
   }
 
   function remove(photo: PhotoInput) {
@@ -168,7 +202,7 @@ export function PhotoPicker({ task, photos, missing, locked, onChange }: PickerP
 
   function choose(name: (typeof samples)[number]) {
     try {
-      add(makeSample(name))
+      addNew(makeSample(name), name)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '样例生成失败，请重新选择。')
     }
@@ -182,7 +216,8 @@ export function PhotoPicker({ task, photos, missing, locked, onChange }: PickerP
           选填 · 已选 {photos.length} / {MAX_PHOTOS}
         </small>
       </h3>
-      <p>仅限虚构样例，每张最多 512 KiB。新图只保留在当前页面，重新打开草稿需重选。</p>
+      <p>仅限虚构样例。请勿选择真实人员或现场照片，原图可能含拍摄时间和位置。</p>
+      <p>PNG 或 JPEG，每张最多 512 KiB。新图只留在本页，提交时才发送，重开草稿需重选。</p>
       {missing > 0 && (
         <aside role="alert" class="needs-photos">
           <p>草稿中还有 {missing} 张照片需要重新选择。请补选，或明确放弃这部分照片。</p>
@@ -214,13 +249,38 @@ export function PhotoPicker({ task, photos, missing, locked, onChange }: PickerP
           </div>
         </>
       )}
+      <div class="local-file">
+        <input
+          ref={input}
+          type="file"
+          hidden
+          accept="image/png,image/jpeg"
+          aria-label="选择本机虚构图片"
+          disabled={cannotPick}
+          onChange={event => void selectFile(event.currentTarget)}
+        />
+        {fileSelection.reading ? (
+          <>
+            <button type="button" class="outline" onClick={fileSelection.cancel}>
+              <X size={18} />
+              取消读取
+            </button>
+            <span role="status">正在读取本机图片…</span>
+          </>
+        ) : (
+          <button type="button" class="outline" disabled={cannotPick} onClick={() => input.current?.click()}>
+            <FolderOpen size={18} />
+            选择本机虚构图片
+          </button>
+        )}
+      </div>
       <div class="sample-buttons">
         {samples.map(name => (
           <button
             key={name}
             type="button"
             aria-label={`添加虚构样例 ${name}`}
-            disabled={locked || full || fresh.some(photo => photo.name.includes(name))}
+            disabled={locked || full || fresh.some(photo => selections.get(photo)?.sample === name)}
             onClick={() => choose(name)}
           >
             <ImagePlus size={18} />
@@ -236,7 +296,7 @@ export function PhotoPicker({ task, photos, missing, locked, onChange }: PickerP
       {fresh.length > 0 && (
         <div class="photo-grid">
           {fresh.map((photo, index) => (
-            <PhotoTile key={photo.name} task={task} photo={photo} caption={freshLabels[index]}>
+            <PhotoTile key={selections.get(photo)?.key} task={task} photo={photo} caption={freshLabels[index]}>
               <button
                 type="button"
                 aria-label={`移除 ${photo.name} · ${freshLabels[index]}`}

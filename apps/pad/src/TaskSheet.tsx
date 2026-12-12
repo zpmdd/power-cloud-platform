@@ -16,6 +16,7 @@ import { adoptReport, compatibleDraft, type Draft } from './drafts'
 import { OriginalItemsNotice } from './IncompleteNotice'
 import { AnswerSummary, InspectionFields, inspectFields } from './InspectionFields'
 import type { Report } from './inspection'
+import type { FileSelection } from './local-photo'
 import { Gallery, HistoryPhotos, PhotoPicker } from './PhotoPanel'
 import { PlanDates } from './PlanDates'
 import { actions, dispatchDate, editable, LIMIT, labels, samePeriod, stamp, type Task } from './tasks'
@@ -25,6 +26,7 @@ interface SheetProps {
   draft?: Draft
   online: boolean
   sending: boolean
+  fileSelection: FileSelection
   conflict: boolean
   onChange: (report: Report) => void
   onDiscard: () => void
@@ -100,7 +102,7 @@ export function TaskSheet(props: SheetProps) {
   const items = task.inspectionItems ?? []
   const compatible = !draft || compatibleDraft(task, draft)
   const stale = draft && (draft.task.version !== task.version || !compatible)
-  const locked = sending || conflict || !!stale
+  const locked = sending || conflict || !!stale || props.fileSelection.reading
   const report: Report = draft && !stale ? draft : { note: task.result, answers: task.answers ?? [] }
   const { note, answers, photos = [], missingPhotos = 0 } = report
   const change = (patch: Partial<Report>) => onChange({ note, answers, photos, missingPhotos, ...patch })
@@ -121,7 +123,7 @@ export function TaskSheet(props: SheetProps) {
 
   return (
     <article class="sheet" aria-label="任务详情">
-      <button type="button" class="back" onClick={onBack} disabled={sending}>
+      <button type="button" class="back" onClick={onBack} disabled={sending || props.fileSelection.reading}>
         <ArrowLeft />
         任务列表
       </button>
@@ -236,6 +238,7 @@ export function TaskSheet(props: SheetProps) {
           {canEdit ? (
             <PhotoPicker
               task={task}
+              fileSelection={props.fileSelection}
               photos={photos}
               missing={missingPhotos}
               locked={locked}
@@ -279,13 +282,15 @@ export function TaskSheet(props: SheetProps) {
           </div>
           <button type="button" class="primary" disabled={!canSubmit} onClick={() => onSubmit(report)}>
             <Send size={19} />
-            {sending
-              ? photos.some(photo => 'dataUrl' in photo)
-                ? '提交并核对新图…'
-                : '提交中…'
-              : returned
-                ? '重新提交'
-                : '提交审核'}
+            {props.fileSelection.reading
+              ? '正在读图…'
+              : sending
+                ? photos.some(photo => 'dataUrl' in photo)
+                  ? '提交并核对新图…'
+                  : '提交中…'
+                : returned
+                  ? '重新提交'
+                  : '提交审核'}
           </button>
         </footer>
       ) : (
