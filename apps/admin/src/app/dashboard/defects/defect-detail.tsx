@@ -19,7 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
 import { number, roles, timestamp } from "@/lib/power";
 
-import { useStation } from "../_components/scope";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { DefectPhotoPicker, DefectPhotos, type StepImage } from "./defect-photos";
 import {
@@ -151,7 +151,8 @@ function Processing({
   const [resultPhotos, setResultPhotos] = useState<StepImage[]>([]);
   const [preparingProgress, setPreparingProgress] = useState(false);
   const [preparingResult, setPreparingResult] = useState(false);
-  const [discardProgress, setDiscardProgress] = useState(false);
+  const [discard, setDiscard] = useState<"progress" | "all" | null>(null);
+  const discardProgress = discard === "progress";
   const [recoveredAt, setRecoveredAt] = useState("");
   const [confirming, setConfirming] = useState(false);
   const { busy, failure, execute } = useOperation();
@@ -161,6 +162,14 @@ function Processing({
   const hasProgress = Boolean(progressNote || progressPhotos.length);
   const hasDraft =
     hasProgress || Boolean(resultPhotos.length || recoveredAt || note !== (submitting ? item.result : ""));
+  const draftNotice = submitting
+    ? "当前工单还有未保存的内容，请先保存或放弃草稿。"
+    : "当前工单还有未提交的审核意见，请先完成审核或放弃草稿。";
+  const notice = saving ? "正在准备附图或保存工单，请稍候。" : draftNotice;
+  useScopeChangeNotice(saving || hasDraft ? notice : undefined, {
+    month: true,
+    navigation: true,
+  });
   const { setSaving, setDirty, setPending } = guard;
   useEffect(() => {
     setSaving(saving);
@@ -179,6 +188,9 @@ function Processing({
   const earlyRecovery = Boolean(
     recoveredAt && item.discoveredAt && Date.parse(`${recoveredAt}+08:00`) < Date.parse(item.discoveredAt),
   );
+  const discardMessage = submitting
+    ? "继续操作将清除当前工单未保存的文字、恢复时刻和选图。请先留存需要的内容。"
+    : "继续操作将清除当前工单未提交的审核意见。";
 
   function clearProgress() {
     setProgress(null);
@@ -186,7 +198,7 @@ function Processing({
   }
 
   function cancelDiscard() {
-    setDiscardProgress(false);
+    setDiscard(null);
     setPending(undefined);
   }
 
@@ -290,7 +302,7 @@ function Processing({
                       size="sm"
                       variant="ghost"
                       disabled={blocked}
-                      onClick={() => (hasProgress ? setDiscardProgress(true) : clearProgress())}
+                      onClick={() => (hasProgress ? setDiscard("progress") : clearProgress())}
                     >
                       取消
                     </Button>
@@ -373,9 +385,14 @@ function Processing({
             )}
           </form>
           {hasDraft && !saving && (
-            <p className="text-muted-foreground text-xs leading-relaxed">
-              草稿仅保留在当前工单中。切换工作台电站、月份或离开页面前，请先保存。
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-muted-foreground text-xs leading-relaxed">
+                草稿仅保留在当前工单中。切换电站、角色、月份或离开页面前，请先处理草稿。
+              </p>
+              <Button type="button" size="sm" variant="outline" onClick={() => setDiscard("all")}>
+                放弃草稿
+              </Button>
+            </div>
           )}
           <Failure failure={failure} onRefresh={() => guard.request(refresh)} />
           {busy && (
@@ -384,7 +401,7 @@ function Processing({
             </p>
           )}
           <Dialog
-            open={discardProgress || Boolean(guard.pending)}
+            open={discard !== null || Boolean(guard.pending)}
             onOpenChange={(open) => {
               if (!open) cancelDiscard();
             }}
@@ -393,9 +410,7 @@ function Processing({
               <DialogHeader>
                 <DialogTitle>{discardProgress ? "放弃本次进展？" : "放弃尚未保存的内容？"}</DialogTitle>
                 <DialogDescription>
-                  {discardProgress
-                    ? "本次进展的文字和选图将被清除，处理结果草稿会保留。"
-                    : "继续操作将清除当前工单未保存的文字、恢复时刻和选图。请先留存需要的内容。"}
+                  {discardProgress ? "本次进展的文字和选图将被清除，处理结果草稿会保留。" : discardMessage}
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>

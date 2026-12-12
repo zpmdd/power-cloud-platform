@@ -16,7 +16,8 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError, stationPath } from "@/lib/api";
 import { type Device, validReading } from "@/lib/power";
 
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { type Category, type Detail, levels, queryFor, reportDefect } from "./defects";
 import { Choice, optionsFor } from "./fields";
@@ -54,12 +55,27 @@ export function ReportDialog({
   const category = categories.data?.find((entry) => entry.id === categoryId);
   const validLoss = loss === "" || validReading(loss);
   const canSave = role === "operator" && !busy && !failure?.conflict && category && description.trim() && validLoss;
+  const dirty =
+    deviceId !== initialDevice ||
+    level !== "general" ||
+    loss !== "" ||
+    Boolean(categoryId || description || discoveredAt || location || shutdown);
+  const { confirmDiscard, discardDialog } = useDiscardChanges(dirty, "关闭后将清除本次尚未提交的报缺信息。");
+  const notice = busy ? "正在提交报缺，请稍候。" : "请先提交报缺或放弃本次填写。";
+  useScopeChangeNotice(busy || dirty ? notice : undefined, {
+    month: true,
+    navigation: true,
+  });
+
+  function requestClose() {
+    if (!busy) confirmDiscard(close);
+  }
 
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open) requestClose();
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
@@ -231,7 +247,7 @@ export function ReportDialog({
           <Failure failure={failure} />
         </form>
         <DialogFooter>
-          <Button type="button" variant="outline" disabled={busy} onClick={close}>
+          <Button type="button" variant="outline" disabled={busy} onClick={requestClose}>
             取消
           </Button>
           <Button type="submit" form="defect-report" disabled={!canSave}>
@@ -239,6 +255,7 @@ export function ReportDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      {discardDialog}
     </Dialog>
   );
 }
