@@ -1,4 +1,13 @@
-import { allowedActions, type InspectionItem, type Task, type TaskAction, type TaskStatus } from "@/lib/power";
+import {
+  type Answer,
+  allowedActions,
+  type InspectionItem,
+  type Task,
+  type TaskAction,
+  type TaskStatus,
+} from "@/lib/power";
+
+import { checkItems } from "./answers";
 
 const afterAction: Record<TaskAction, TaskStatus> = {
   submit: "submitted",
@@ -34,27 +43,68 @@ export function hasTaskHistory({ historyIncomplete, history, version, status }: 
   return state === status;
 }
 
-type ItemSource = Pick<Task, "itemsIncomplete" | "planVersion"> & {
+type ItemSource = Pick<Task, "itemsIncomplete" | "planVersion" | "answers"> & {
+  history?: HistorySource["history"];
   inspectionItems?: (InspectionItem | null)[] | null;
+  inspectionSnapshot?: string;
 };
 
-// 早期文字单没有方案版本。带版本的单据必须能还原派发时的检查项。
+function validItem(item: InspectionItem | null): item is InspectionItem {
+  if (!item) return false;
+  const { id, standardId, standardName, standardVersion, target, name, standard, method, example, inputType, options } =
+    item;
+  if (![id, standardId, standardName, target, name, standard, method].every((v) => typeof v === "string" && v.trim()))
+    return false;
+  if (!Number.isInteger(standardVersion) || standardVersion < 1 || typeof example !== "string") return false;
+  if (!Array.isArray(options) || !options.every((v) => typeof v === "string" && v.trim())) return false;
+  if (inputType === "choice" || inputType === "multiChoice")
+    return options.length > 0 && new Set(options).size === options.length;
+  return (inputType === "text" || inputType === "number") && !options.length;
+}
+
+// 复用填报规则，按派单项目顺序核对。不能让同一编号的后一个答案覆盖前一个。
+function submittedAnswers(items: InspectionItem[], answers?: Answer[]) {
+  if (!Array.isArray(answers) || answers.length !== items.length) return;
+  const values = new Map<string, Answer["value"]>();
+  for (const answer of answers) {
+    if (!answer || typeof answer.itemId !== "string" || values.has(answer.itemId) || Object.keys(answer).length !== 2)
+      return;
+    const { itemId, value } = answer;
+    values.set(itemId, typeof value === "string" ? value.trim() : value);
+  }
+  const checked = checkItems(items, values);
+  if (!checked.remaining) return checked.answers;
+}
+
 export function hasTaskItems(task: ItemSource) {
   if (task.itemsIncomplete) return false;
-  const items = task.inspectionItems;
-  if (items == null || (Array.isArray(items) && !items.length)) return !("planVersion" in task);
-  if (!Array.isArray(items)) return false;
-  const ids = new Set<string>();
-  for (const item of items) {
-    if (!item || typeof item.id !== "string" || !item.id.trim() || ids.has(item.id)) return false;
-    if (typeof item.name !== "string" || !item.name.trim()) return false;
-    if (item.inputType === "choice" || item.inputType === "multiChoice") {
-      if (!Array.isArray(item.options) || !item.options.length || !item.options.every((o) => typeof o === "string"))
-        return false;
-    } else if (item.inputType !== "text" && item.inputType !== "number") return false;
-    ids.add(item.id);
+  if (task.planVersion !== undefined && (!Number.isInteger(task.planVersion) || task.planVersion < 1)) return false;
+  const { inspectionItems: items, answers = [], history } = task;
+  if (!Array.isArray(answers)) return false;
+  // 旧文字单没有派单快照，也不会留下逐项提交记录。
+  if (items == null || (Array.isArray(items) && !items.length)) {
+    return (
+      !("planVersion" in task) &&
+      !("inspectionSnapshot" in task) &&
+      !answers.length &&
+      !(Array.isArray(history) && history.some((event) => event && typeof event === "object" && "answers" in event))
+    );
   }
-  return true;
+  if (!Array.isArray(items) || !items.every(validItem) || new Set(items.map((item) => item.id)).size !== items.length)
+    return false;
+
+  const current = answers.length ? submittedAnswers(items, answers) : [];
+  if (!current) return false;
+  if (!Array.isArray(history) || !history.length) return true; // 缺流转单独提示，不推断原提交内容。
+  let latest: Answer[] = [];
+  for (const event of history) {
+    if (event?.action !== "submit") continue;
+    const submitted = submittedAnswers(items, event.answers);
+    if (!submitted) return false;
+    latest = submitted;
+  }
+  // 两边都已按派单顺序整理为相同结构，重提可以改值，当前结果只与最后一次比较。
+  return JSON.stringify(current) === JSON.stringify(latest);
 }
 
 export type TaskIssue = { historyIncomplete: boolean; itemsIncomplete: boolean; reason: string };
