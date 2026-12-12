@@ -1,7 +1,21 @@
 import { Search } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+export function LocatedNumber({ kind, id, clear }: { kind: "申请" | "工单"; id: string; clear: () => void }) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md bg-(--series-primary)/5 px-2 text-xs">
+      <span role="status" className="min-w-0 [overflow-wrap:anywhere]">
+        已定位{kind}　{id}
+      </span>
+      <Button variant="link" size="sm" className="px-1 text-(--series-primary)" onClick={clear}>
+        取消定位
+      </Button>
+    </div>
+  );
+}
 
 export function SearchField({
   value,

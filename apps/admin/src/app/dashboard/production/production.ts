@@ -137,6 +137,12 @@ export function taskLabel(task: ProductionTask) {
   return `工单 #${task.id.slice(-10)} · ${task.startDate} 至 ${task.endDate}`;
 }
 
+export function taskTab(task: ProductionTask) {
+  if (task.status === "assigned" || task.status === "returned") return "execute";
+  if (task.status === "submitted") return "review";
+  return "history";
+}
+
 export function readItem(item: Item, raw: string) {
   const value = raw.trim();
   if (!value) return;

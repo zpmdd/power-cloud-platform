@@ -7,9 +7,9 @@ import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
-import { Filter, SearchField } from "./filters";
+import { Filter, LocatedNumber, SearchField } from "./filters";
 import { type ApprovalRequest, availableActions, requestStates } from "./preapproval";
-import type { Production, ProductionTask } from "./production";
+import { type Production, type ProductionTask, taskLabel, taskTab } from "./production";
 import { RequestDialog } from "./request-dialog";
 import { TaskDialog } from "./task-dialog";
 
@@ -22,64 +22,97 @@ const tones = {
 type Props = {
   requests: ApprovalRequest[];
   production: Production;
+  locatedId: string;
+  clearLocation: () => void;
+  locateTask: (task: ProductionTask) => void;
   saved: (request: ApprovalRequest) => void;
   refresh: () => void;
   showPlans: () => void;
 };
 
-export function RequestPanel({ requests, production, saved, refresh, showPlans }: Props) {
+const scopeNotes = {
+  manager: "管理者只读",
+  reviewer: "审核员可处理待预审申请",
+  operator: "运行员可修改已退回申请并重送",
+};
+const destinations = { execute: "任务执行", review: "结果审核", history: "维护查询" };
+
+export function RequestPanel({
+  requests,
+  production,
+  locatedId,
+  clearLocation,
+  locateTask,
+  saved,
+  refresh,
+  showPlans,
+}: Props) {
   const { station, role } = useStation();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
   const [selected, setSelected] = useState<ApprovalRequest>();
   const [task, setTask] = useState<ProductionTask>();
   const needle = query.trim().replace(/^#/, "").toLowerCase();
-  const rows = requests.filter(
-    (row) =>
-      (!status || row.status === status) &&
-      [row.title, row.planName, row.id, row.taskId].some((text) => text?.toLowerCase().includes(needle)),
+  const rows = locatedId
+    ? requests.filter((row) => row.id === locatedId)
+    : requests.filter(
+        (row) =>
+          (!status || row.status === status) &&
+          [row.title, row.planName, row.id, row.taskId].some((text) => text?.toLowerCase().includes(needle)),
+      );
+  const tasks = new Map(
+    production.tasks.filter((item) => item.stationId === station.id).map((item) => [item.id, item]),
   );
-  const tasks = new Map(production.tasks.map((item) => [item.id, item]));
+  const pending = requests.filter((row) => row.status === "pending").length;
+  const returned = requests.filter((row) => row.status === "returned").length;
   return (
     <section className="panel overflow-hidden">
       <div className="space-y-3 p-4 @xl:px-5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="panel-title">执行前预审</h2>
           <span role="status" className="text-muted-foreground text-xs tabular-nums">
-            共 {rows.length} 条 · 本机试用
+            本站共 {requests.length} 条 · 待预审 {pending} · 已退回 {returned} · 已通过{" "}
+            {requests.length - pending - returned}
+            {(locatedId || status || needle) && ` · 当前显示 ${rows.length} 条`}
           </span>
         </div>
         <p className="text-muted-foreground text-xs leading-5">
-          仅显示选择预审的计划。通过后生成一张生产工单，执行结果在“结果审核”中复核。
+          {scopeNotes[role]} · 本机试用。仅统计选择预审的计划，通过后生成一张生产工单。
         </p>
-        {requests.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            <SearchField value={query} change={setQuery} placeholder="方案、任务、申请编号或工单编号" />
-            <Filter label="预审状态" value={status} change={setStatus} options={requestStates} />
-          </div>
+        {locatedId ? (
+          <LocatedNumber kind="申请" id={locatedId} clear={clearLocation} />
+        ) : (
+          requests.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              <SearchField value={query} change={setQuery} placeholder="方案、任务、申请编号或工单编号" />
+              <Filter label="预审状态" value={status} change={setStatus} options={requestStates} />
+            </div>
+          )
         )}
       </div>
       {!rows.length ? (
         <Empty>
-          {requests.length ? "没有符合筛选条件的预审申请" : "本站暂无预审申请"}
-          {requests.length ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setStatus("");
-                setQuery("");
-              }}
-            >
-              重置筛选
-            </Button>
-          ) : (
-            role === "operator" && (
-              <Button variant="outline" size="sm" onClick={showPlans}>
-                选择生产方案
+          {locatedId && "本站未找到该申请，请刷新核对。"}
+          {!locatedId && (requests.length ? "没有符合筛选条件的预审申请" : "本站暂无预审申请")}
+          {!locatedId &&
+            (requests.length ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setStatus("");
+                  setQuery("");
+                }}
+              >
+                重置筛选
               </Button>
-            )
-          )}
+            ) : (
+              role === "operator" && (
+                <Button variant="outline" size="sm" onClick={showPlans}>
+                  选择生产方案
+                </Button>
+              )
+            ))}
         </Empty>
       ) : (
         <div className="overflow-x-auto">
@@ -100,7 +133,9 @@ export function RequestPanel({ requests, production, saved, refresh, showPlans }
                 let action = "详情";
                 if (access.review) action = "预审";
                 if (access.resubmit) action = "修改重送";
-                const linked = row.taskId ? tasks.get(row.taskId) : undefined;
+                const candidate = row.taskId ? tasks.get(row.taskId) : undefined;
+                const linked =
+                  candidate?.approvalRequestId && candidate.approvalRequestId !== row.id ? undefined : candidate;
                 const dates = `${row.startDate} 至 ${row.endDate}`;
                 return (
                   <tr key={row.id}>
@@ -127,10 +162,22 @@ export function RequestPanel({ requests, production, saved, refresh, showPlans }
                           className="mt-1 block h-auto p-0 text-xs text-(--series-primary)"
                           variant="link"
                           title={row.taskId}
+                          aria-label={linked ? `查看${taskLabel(linked)}` : `刷新工单 ${row.taskId}`}
                           onClick={() => (linked ? setTask(linked) : refresh())}
                         >
                           工单 #{row.taskId.slice(-10)}
                           {!linked && " · 刷新"}
+                        </Button>
+                      )}
+                      {linked && (
+                        <Button
+                          variant="link"
+                          size="sm"
+                          className="h-auto p-0 text-xs text-(--series-primary)"
+                          aria-label={`在${destinations[taskTab(linked)]}中定位${taskLabel(linked)}`}
+                          onClick={() => locateTask(linked)}
+                        >
+                          定位到{destinations[taskTab(linked)]}
                         </Button>
                       )}
                     </td>
@@ -150,7 +197,7 @@ export function RequestPanel({ requests, production, saved, refresh, showPlans }
                         variant="ghost"
                         className="text-(--series-primary)"
                         onClick={() => setSelected(row)}
-                        aria-label={`${action} ${row.title} 申请 #${row.id.slice(-10)}`}
+                        aria-label={`${action} ${row.title} 申请 #${row.id.slice(-10)} · ${dates}`}
                       >
                         {action}
                       </Button>

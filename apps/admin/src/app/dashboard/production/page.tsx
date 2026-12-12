@@ -15,7 +15,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { PlanPanel } from "./plan-panel";
 import { type ApprovalRequest, requestPath } from "./preapproval";
-import { type Production, type ProductionTask, taskLabel, versionedPlans } from "./production";
+import { type Production, type ProductionTask, taskLabel, taskTab, versionedPlans } from "./production";
 import { RequestPanel } from "./request-panel";
 import { TaskList } from "./task-list";
 
@@ -30,16 +30,24 @@ export default function Page() {
   const { station, role } = useStation();
   const resource = useResource<Production>(role, stationPath(station.id, "production"));
   const [tab, setTab] = useState("");
+  const [locatedId, setLocatedId] = useState("");
   const [planId, setPlanId] = useState("");
   const data = resource.data;
   const versioned = data && versionedPlans(data.plans);
   const approvals = useResource<ApprovalRequest[]>(role, versioned ? requestPath(station.id) : null);
   const requests = approvals.data?.filter((row) => row.stationId === station.id);
   const focusStatus = role === "operator" ? "returned" : "pending";
-  const execution = data?.tasks.filter((task) => task.status === "assigned" || task.status === "returned") ?? [];
-  const review = data?.tasks.filter((task) => task.status === "submitted") ?? [];
+  const requestLabel = { operator: "可修改", reviewer: "可预审", manager: "本站待审" };
+  const tasks = data?.tasks.filter((task) => task.stationId === station.id) ?? [];
+  const execution = tasks.filter((task) => taskTab(task) === "execute");
+  const review = tasks.filter((task) => taskTab(task) === "review");
   const initial = { operator: execution.length ? "execute" : "plans", reviewer: "review", manager: "history" };
   const view = tab && (tab !== "requests" || versioned) ? tab : initial[role];
+
+  function show(next: string, id = "") {
+    setTab(next);
+    setLocatedId(id);
+  }
 
   function refresh() {
     resource.reload();
@@ -47,18 +55,18 @@ export default function Page() {
   }
 
   function requestSaved(request: ApprovalRequest) {
-    setTab("requests");
+    show("requests", request.id);
     setPlanId(request.planId);
     refresh();
     const message = { pending: "已提请执行前预审", returned: "预审已退回，等待修改", approved: "预审已通过并下达工单" };
     toast.success(message[request.status], {
-      description: `${request.taskId ? `工单 #${request.taskId.slice(-10)}` : `申请 #${request.id.slice(-10)}`} · ${request.startDate} 至 ${request.endDate}`,
+      description: `申请 #${request.id.slice(-10)}${request.taskId ? ` · 工单 #${request.taskId.slice(-10)}` : ""} · ${request.startDate} 至 ${request.endDate}`,
     });
   }
 
   function issued(tasks: ProductionTask[]) {
     // A retry can return the original receipt even if the tasks have moved on.
-    setTab("execute");
+    show("execute");
     resource.reload();
     toast.success(`已下达 ${tasks.length} 条生产任务`, {
       description: tasks.length === 1 ? taskLabel(tasks[0]) : station.name,
@@ -70,7 +78,7 @@ export default function Page() {
     if (data.tasks.some((row) => row.id === task.id)) {
       resource.replace({ ...data, tasks: data.tasks.map((row) => (row.id === task.id ? task : row)) });
     } else resource.reload();
-    setTab(view);
+    show(view);
     toast.success(feedback[task.status], { description: taskLabel(task) });
   }
 
@@ -86,7 +94,7 @@ export default function Page() {
         }
       >
         {data && view !== "plans" && role === "operator" && (
-          <Button onClick={() => setTab("plans")}>
+          <Button onClick={() => show("plans")}>
             <Plus />
             按方案下达
           </Button>
@@ -95,7 +103,7 @@ export default function Page() {
       {!data ? (
         <Pending {...resource} />
       ) : (
-        <Tabs value={view} onValueChange={setTab} className="min-w-0 gap-4">
+        <Tabs value={view} onValueChange={show} className="min-w-0 gap-4">
           <div className="overflow-x-auto border-b">
             <TabsList variant="line" aria-label="生产计划任务" className="mb-0.5 gap-2 @lg:gap-4">
               <TabsTrigger value="plans">生产方案</TabsTrigger>
@@ -104,17 +112,22 @@ export default function Page() {
                   执行前预审
                   {requests && (
                     <span className="text-xs tabular-nums">
-                      {role === "operator" ? "待改 " : "待审 "}
-                      {requests.filter((row) => row.status === focusStatus).length}
+                      {requestLabel[role]} {requests.filter((row) => row.status === focusStatus).length}
                     </span>
                   )}
                 </TabsTrigger>
               )}
               <TabsTrigger value="execute">
-                任务执行<span className="text-xs tabular-nums">{execution.length}</span>
+                任务执行
+                <span className="text-xs tabular-nums">
+                  {role === "operator" ? "可填报" : "本站待执行"} {execution.length}
+                </span>
               </TabsTrigger>
               <TabsTrigger value="review">
-                结果审核<span className="text-xs tabular-nums">{review.length}</span>
+                结果审核
+                <span className="text-xs tabular-nums">
+                  {role === "reviewer" ? "可审核" : "本站待审"} {review.length}
+                </span>
               </TabsTrigger>
               <TabsTrigger value="history">维护查询</TabsTrigger>
             </TabsList>
@@ -128,7 +141,7 @@ export default function Page() {
               refresh={refresh}
               planSaved={(plan) => {
                 setPlanId(plan.id);
-                setTab("plans");
+                show("plans");
                 resource.reload();
                 toast.success("已保存生产方案", { description: `${plan.name} · V${plan.version}` });
               }}
@@ -139,13 +152,16 @@ export default function Page() {
               <RequestPanel
                 requests={requests}
                 production={data}
-                showPlans={() => setTab("plans")}
+                locatedId={locatedId}
+                clearLocation={() => setLocatedId("")}
+                showPlans={() => show("plans")}
+                locateTask={(task) => show(taskTab(task), task.id)}
                 saved={requestSaved}
                 refresh={refresh}
               />
             ) : (
               <div className="panel space-y-3 p-4">
-                {approvals.error && <p>执行前预审暂不可用。仍可按原流程直接下达并审核执行结果。</p>}
+                {approvals.error && <p>执行前预审暂不可用。运行员仍可直接下达，审核员可按原流程审核执行结果。</p>}
                 <Pending {...approvals} />
               </div>
             )}
@@ -153,11 +169,18 @@ export default function Page() {
           {(["execute", "review", "history"] as const).map((mode) => (
             <TabsContent key={mode} value={mode} className="min-w-0">
               <TaskList
+                key={locatedId}
+                locatedId={locatedId}
+                clearLocation={() => setLocatedId("")}
+                locateRequest={requests && ((id) => show("requests", id))}
                 mode={mode}
                 data={data}
-                rows={{ execute: execution, review, history: data.tasks }[mode]}
+                rows={{ execute: execution, review, history: tasks }[mode]}
                 saved={saved}
-                refresh={resource.reload}
+                refresh={() => {
+                  setLocatedId("");
+                  resource.reload();
+                }}
               />
             </TabsContent>
           ))}

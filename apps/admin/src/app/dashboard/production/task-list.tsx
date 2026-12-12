@@ -10,7 +10,7 @@ import { allowedActions, statusNames, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
-import { Filter, SearchField } from "./filters";
+import { Filter, LocatedNumber, SearchField } from "./filters";
 import {
   type Criteria,
   type Production,
@@ -39,13 +39,16 @@ const months: [string, string][] = Array.from({ length: 12 }, (_, index) => [
 
 type Props = {
   mode: keyof typeof titles;
+  locatedId: string;
+  clearLocation: () => void;
+  locateRequest?: (id: string) => void;
   data: Production;
   rows: ProductionTask[];
   refresh: () => void;
   saved: (task: ProductionTask) => void;
 };
 
-export function TaskList({ mode, data, rows, refresh, saved }: Props) {
+export function TaskList({ mode, data, rows, locatedId, clearLocation, locateRequest, refresh, saved }: Props) {
   const { role, station, month } = useStation();
   const [filters, setFilters] = useState(clear);
   const [number, setNumber] = useState("");
@@ -77,7 +80,12 @@ export function TaskList({ mode, data, rows, refresh, saved }: Props) {
         );
 
   const needle = number.trim().replace(/^#/, "").toLowerCase();
-  const shown = matching?.filter((task) => task.id.toLowerCase().includes(needle));
+  const shown = matching?.filter((task) => {
+    if (task.stationId !== station.id) return false;
+    if (locatedId) return task.id === locatedId;
+    return task.id.toLowerCase().includes(needle) || task.approvalRequestId?.toLowerCase().includes(needle);
+  });
+  const canAct = (mode === "execute" && role === "operator") || (mode === "review" && role === "reviewer");
   const checkedIds = new Set(checked.map((task) => task.id));
 
   function change(patch: Partial<Criteria>) {
@@ -91,16 +99,21 @@ export function TaskList({ mode, data, rows, refresh, saved }: Props) {
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="panel-title">{titles[mode]}</h2>
           <span role="status" className="text-muted-foreground text-xs tabular-nums">
-            {shown && `共 ${shown.length} 条 · `}按计划开始日期筛选{maintenance && !canAdjust && " · 仅供查询"}
+            本站共 {rows.length} 条{shown && (query || needle || locatedId) && ` · 当前显示 ${shown.length} 条`}
+            {mode === "execute" && canAct && " · 运行员可填报或补充"}
+            {mode === "review" && canAct && " · 审核员可退回或归档"}
+            {!canAct && !canAdjust && " · 本页只读"}
+            {!locatedId && " · 按计划开始日期筛选"}
           </span>
         </div>
-        <div className="flex flex-wrap gap-2">
+        {locatedId && <LocatedNumber kind="工单" id={locatedId} clear={clearLocation} />}
+        <div className={locatedId ? "hidden" : "flex flex-wrap gap-2"}>
           <SearchField value={filters.q} change={(q) => change({ q })} />
           <Input
-            className="w-40 max-w-full"
+            className="w-48 max-w-full"
             type="search"
-            aria-label="工单编号或尾号"
-            placeholder="工单编号或尾号"
+            aria-label="工单或申请编号、尾号"
+            placeholder="工单或申请编号、尾号"
             value={number}
             onChange={(event) => {
               setNumber(event.target.value);
@@ -165,7 +178,9 @@ export function TaskList({ mode, data, rows, refresh, saved }: Props) {
       {!shown && <Pending {...remote} />}
       {shown && !shown.length && (
         <Empty>
-          {query || needle ? "没有符合筛选条件的生产任务" : `暂无${maintenance ? "生产任务" : titles[mode]}`}
+          {locatedId && "本页未找到该工单，请刷新后在维护查询中按编号核对。"}
+          {!locatedId &&
+            (query || needle ? "没有符合筛选条件的生产任务" : `暂无${maintenance ? "生产任务" : titles[mode]}`)}
         </Empty>
       )}
       {shown && shown.length > 0 && (
@@ -198,6 +213,7 @@ export function TaskList({ mode, data, rows, refresh, saved }: Props) {
             <tbody>
               {shown.map((task) => {
                 const actions = maintenance ? [] : allowedActions(role, task.status);
+                const requestId = task.approvalRequestId;
                 const latest = task.history[task.history.length - 1];
                 let action = "详情";
                 if (actions.includes("submit")) action = task.status === "returned" ? "重新填报" : "执行填报";
@@ -227,6 +243,23 @@ export function TaskList({ mode, data, rows, refresh, saved }: Props) {
                       >
                         <span className="whitespace-nowrap">工单 #{task.id.slice(-10)}</span> · {task.category}
                       </p>
+                      {requestId && !locateRequest && (
+                        <p className="text-muted-foreground mt-1 text-xs" title={requestId}>
+                          申请 #{requestId.slice(-10)}
+                        </p>
+                      )}
+                      {requestId && locateRequest && (
+                        <Button
+                          variant="link"
+                          size="sm"
+                          className="mt-1 h-auto p-0 text-xs text-(--series-primary)"
+                          title={requestId}
+                          aria-label={`定位原申请 #${requestId.slice(-10)} · ${taskLabel(task)}`}
+                          onClick={() => locateRequest(requestId)}
+                        >
+                          申请 #{requestId.slice(-10)}
+                        </Button>
+                      )}
                       <p className="text-muted-foreground mt-1 text-xs @lg:hidden">
                         {task.startDate} 至 {task.endDate}
                       </p>
