@@ -13,13 +13,12 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { useOperation } from "@/hooks/use-resource";
+import { ApiError } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
-import { Failure } from "../_components/state";
 import { type ProductionTask, type Review, reschedule, reviewTasks, scheduleError, taskLabel } from "./production";
 import { ScheduleFields } from "./schedule-fields";
-import { Report } from "./task-dialog";
+import { checkTaskReceipt, Report, useTaskForm } from "./task-dialog";
 
 type Callbacks = { close: () => void; refresh: () => void };
 
@@ -33,17 +32,17 @@ export function RescheduleDialog({
   saved: (task: ProductionTask) => void;
 }) {
   const { station, role } = useStation();
-  const { busy, failure, execute } = useOperation();
   const [reason, setReason] = useState("");
   const [dates, setDates] = useState({ startDate: task.startDate, endDate: task.endDate });
-  const blocked = busy || Boolean(failure?.conflict);
   const unchanged = dates.startDate === task.startDate && dates.endDate === task.endDate;
+  const form = useTaskForm({ dirty: !unchanged || !!reason, label: "计划日期和调期原因", close, refresh });
+  const { busy, blocked } = form;
   const valid = !blocked && !unchanged && !scheduleError(dates) && Boolean(reason.trim());
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open) form.requestClose();
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
@@ -63,7 +62,11 @@ export function RescheduleDialog({
           onSubmit={(event) => {
             event.preventDefault();
             if (valid && role === "operator" && task.stationId === station.id && task.status === "assigned") {
-              void execute((signal) => reschedule(signal, role, task, dates, reason), saved);
+              form.submit(
+                async (signal) =>
+                  checkTaskReceipt(task, await reschedule(signal, role, task, dates, reason), "reschedule"),
+                saved,
+              );
             }
           }}
         >
@@ -83,17 +86,18 @@ export function RescheduleDialog({
               {unchanged ? "请更改开始或结束日期。" : "保存后将保留原日期和调整原因。"}
             </p>
           </div>
-          <Failure failure={failure} onRefresh={refresh} />
+          {form.error}
         </form>
         <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={close}>
-            取消
+          <Button variant="outline" disabled={busy} onClick={form.requestClose}>
+            {form.unconfirmed ? "关闭并刷新" : "取消"}
           </Button>
           <Button form="production-reschedule" type="submit" disabled={!valid}>
             {busy ? "正在保存…" : "确认调整"}
           </Button>
         </DialogFooter>
       </DialogContent>
+      {form.discardDialog}
     </Dialog>
   );
 }
@@ -108,17 +112,17 @@ export function ReviewDialog({
   action: Review["action"];
 }) {
   const { station, role } = useStation();
-  const { busy, failure, execute } = useOperation();
   const [note, setNote] = useState("");
   const returning = action === "return";
-  const blocked = busy || Boolean(failure?.conflict);
+  const form = useTaskForm({ dirty: !!note, label: returning ? "批量退回原因" : "批量审核意见", close, refresh });
+  const { busy, blocked } = form;
   const valid = !blocked && tasks.length > 0 && (!returning || Boolean(note.trim()));
   const verb = returning ? "退回" : "通过并归档";
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open) form.requestClose();
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
@@ -150,8 +154,16 @@ export function ReviewDialog({
               !tasks.every((task) => task.stationId === station.id && task.status === "submitted")
             )
               return;
-            void execute(
-              (signal) => reviewTasks(signal, role, station.id, tasks, { action, note }),
+            form.submit(
+              async (signal) => {
+                const result = await reviewTasks(signal, role, station.id, tasks, { action, note });
+                if (!Array.isArray(result.tasks) || result.tasks.length !== tasks.length) {
+                  throw new ApiError("批量审核回执与提交数量不符。", 502);
+                }
+                const byId = new Map(result.tasks.map((task) => [task.id, task]));
+                for (const task of tasks) checkTaskReceipt(task, byId.get(task.id), action);
+                return result;
+              },
               (result) => {
                 toast.success(`已${verb} ${result.tasks.length} 条生产任务`);
                 refresh();
@@ -170,17 +182,18 @@ export function ReviewDialog({
             placeholder="本次意见将写入每张工单的流转记录"
           />
           {!returning && <p className="text-muted-foreground text-xs">审核通过后全部归档，不能再次退回。</p>}
-          <Failure failure={failure} onRefresh={refresh} />
+          {form.error}
         </form>
         <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={close}>
-            取消
+          <Button variant="outline" disabled={busy} onClick={form.requestClose}>
+            {form.unconfirmed ? "关闭并刷新" : "取消"}
           </Button>
           <Button form="production-review" type="submit" disabled={!valid}>
             {busy ? "正在提交…" : `确认${verb}`}
           </Button>
         </DialogFooter>
       </DialogContent>
+      {form.discardDialog}
     </Dialog>
   );
 }

@@ -16,9 +16,11 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
+import { ApiError } from "@/lib/api";
 import { allowedActions, roles, statusNames, timestamp } from "@/lib/power";
 
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import {
   changeTask,
@@ -179,6 +181,76 @@ type Props = {
   saved: (task: ProductionTask) => void;
 };
 
+type FormOptions = Pick<Props, "close" | "refresh"> & {
+  dirty: boolean;
+  label: string;
+  refreshList?: () => void;
+};
+
+export function useTaskForm({ dirty, label, close, refresh, refreshList = refresh }: FormOptions) {
+  const { busy, failure, execute } = useOperation();
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const blocked = busy || unconfirmed || Boolean(failure?.conflict);
+  let notice = dirty ? `${label}尚未保存，请先完成当前操作或放弃修改。` : undefined;
+  if (busy) notice = "工单正在保存，请稍候。";
+  if (unconfirmed) notice = "工单保存结果尚未确认，请先重新加载核对。";
+  useScopeChangeNotice(notice, { navigation: true });
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    dirty || unconfirmed,
+    unconfirmed
+      ? "操作可能已保存。继续将清除当前输入并重新加载，请核对工单及流转记录，勿重复提交。"
+      : `继续将丢失尚未保存的${label}。`,
+  );
+
+  function submit<T>(write: (signal: AbortSignal) => Promise<T>, saved: (value: T) => void) {
+    if (blocked) return;
+    void execute(async (signal) => {
+      try {
+        return await write(signal);
+      } catch (error) {
+        // A lost response does not establish whether the versioned write committed.
+        if (!signal.aborted && (!(error instanceof ApiError) || error.status === 408 || error.status >= 500)) {
+          setUnconfirmed(true);
+        }
+        throw error;
+      }
+    }, saved);
+  }
+
+  function requestClose() {
+    if (!busy) confirmDiscard(unconfirmed ? refreshList : close);
+  }
+
+  const error = (
+    <Failure
+      failure={
+        unconfirmed
+          ? { message: "未收到有效回执，操作可能已保存。请重新加载核对，勿重复提交。", conflict: true }
+          : failure
+      }
+      onRefresh={() => confirmDiscard(refresh)}
+    />
+  );
+  return { busy, blocked, unconfirmed, submit, requestClose, error, discardDialog };
+}
+
+export function checkTaskReceipt(
+  task: ProductionTask,
+  updated: ProductionTask | undefined,
+  action: Decision["action"] | "reschedule",
+) {
+  if (
+    !updated ||
+    updated.stationId !== task.stationId ||
+    updated.id !== task.id ||
+    updated.version !== task.version + 1 ||
+    !hasTaskHistory(updated) ||
+    updated.history.at(-1)?.action !== action
+  )
+    throw new ApiError("工单回执与提交内容不符。", 502);
+  return updated;
+}
+
 export function TaskDialog({ task, readOnly, close, refresh, saved }: Props) {
   const { role, station } = useStation();
   const detail = useResource<ProductionTask>(role, `${taskPath(station.id)}/${encodeURIComponent(task.id)}`);
@@ -207,26 +279,34 @@ export function TaskDialog({ task, readOnly, close, refresh, saved }: Props) {
   const changed = detail.data.version !== task.version || complete !== hasTaskHistory(task);
   return (
     <TaskContent
+      key={`${detail.data.id}:${detail.data.version}`}
       task={detail.data}
       readOnly={readOnly || changed || !complete}
       close={changed ? refresh : close}
       refresh={detail.reload}
+      refreshList={refresh}
       saved={saved}
       changed={changed}
     />
   );
 }
 
-function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props & { changed: boolean }) {
+function TaskContent({
+  task,
+  readOnly,
+  close,
+  refresh,
+  refreshList,
+  saved,
+  changed,
+}: Props & { changed: boolean; refreshList: () => void }) {
   const { role, station } = useStation();
   const actions = readOnly ? [] : allowedActions(role, task.status);
   const editing = actions.includes("submit");
   const reviewing = actions.includes("archive");
   const latest = hasTaskHistory(task) ? task.history.at(-1) : undefined;
-  const { busy, failure, execute } = useOperation();
-  const blocked = busy || Boolean(failure?.conflict);
   const [confirm, setConfirm] = useState(false);
-  const [input, setInput] = useState<Record<string, string>>(() =>
+  const [initial] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       task.items.map((item) => [
         item.id,
@@ -234,7 +314,12 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
       ]),
     ),
   );
-  const [note, setNote] = useState(editing ? task.result : "");
+  const [input, setInput] = useState(initial);
+  const initialNote = editing ? task.result : "";
+  const [note, setNote] = useState(initialNote);
+  const dirty = note !== initialNote || (editing && task.items.some(({ id }) => input[id] !== initial[id]));
+  const form = useTaskForm({ dirty, label: editing ? "执行结果" : "结果审核意见", close, refresh, refreshList });
+  const { busy, blocked } = form;
   const singleText =
     task.items.length === 1 &&
     task.items[0].type === "text" &&
@@ -246,14 +331,17 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
     if (blocked || !actions.includes(decision.action)) return;
     if (decision.action !== "archive" && !decision.note.trim()) return;
     setConfirm(false);
-    void execute((signal) => changeTask(signal, role, task, decision), saved);
+    form.submit(
+      async (signal) => checkTaskReceipt(task, await changeTask(signal, role, task, decision), decision.action),
+      saved,
+    );
   }
 
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open) form.requestClose();
       }}
     >
       <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
@@ -340,7 +428,7 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
             {editing ? "正在提交填报…" : "正在保存审核结果…"}
           </p>
         )}
-        <Failure failure={failure} onRefresh={refresh} />
+        {form.error}
         <DialogFooter>
           {confirm ? (
             <>
@@ -351,8 +439,8 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
             </>
           ) : (
             <>
-              <Button disabled={busy} variant="outline" onClick={close}>
-                关闭
+              <Button disabled={busy} variant="outline" onClick={form.requestClose}>
+                {form.unconfirmed ? "关闭并刷新" : "关闭"}
               </Button>
               {editing && (
                 <Button
@@ -385,6 +473,7 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
           )}
         </DialogFooter>
       </DialogContent>
+      {form.discardDialog}
     </Dialog>
   );
 }
