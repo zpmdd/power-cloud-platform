@@ -13,7 +13,7 @@ PYTHONPATH=services/api python3 -m identity --db "$ACCOUNT_DB" --role manager --
 ```
 
 - 口令通过 `getpass` 输入并确认，无法关闭回显时停止。请勿将口令写入命令行、日志或文件。用户名区分大小写，1 至 128 个可打印字符，首尾不能有空白。口令不能为空或全为空白，UTF-8 编码最多 1024 字节。重名会被拒绝。
-- 角色及站点在建号时固定。每个账号至少授权一站。当前 `domain.SCOPES` 允许 operator 和 reviewer 使用 S1，manager 可选 S1、S2 或两站。多站用空格分隔。
+- 建号时指定初始角色及站点。每个账号至少授权一站。当前 `domain.SCOPES` 允许 operator 和 reviewer 使用 S1，manager 可选 S1、S2 或两站。多站用空格分隔。
 - 账号库必须独立于业务库。仓库内仅可放在根目录的 `local/`、`private/` 或受忽略的 `.secrets/` 中，也可使用仓库外的独立目录。新文件按 `0600` 权限创建。库中保存用户名、角色、站点及每个账号独立的 16 字节随机盐、迭代次数和口令派生值。PBKDF2-HMAC-SHA256 使用 [OWASP 列出的 600,000 次迭代参数](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2)。
 
 ## 服务端调用
@@ -39,7 +39,23 @@ PYTHONPATH=services/api python3 -m identity --db "$ACCOUNT_DB" --role manager --
 
 编号仅用于区分虚构业务操作人，不授予角色、站点或操作权限。业务记录从已认证会话中取 `actorId`，不要写入登录名、口令、令牌或完整会话。演示角色没有对应的账号编号。旧业务记录不按角色反推个人。
 
-首次打开旧账号库时，服务在同一写事务中创建独立的 `identity_actors` 映射表并为缺少编号的账号补齐映射，原账号表和授权范围保持不变。新建账号与分配编号一并提交。请随账号库保存映射表，避免历史记录失去对应关系。旧版服务只识别原账号表，若需回退旧程序，请保留并使用升级前的账号库副本。
+首次打开旧账号库时，在同一写事务中补齐缺少的 `identity_actors` 映射，并将原岗位及站点登记为 `identity_versions` 的第 1 版，默认启用。旧库没有建号时间，该版时间留空。新建账号、分配编号及初始版本一并提交。此后按每个编号的最新版本判断启停与权限，原账号表中的初始岗位及站点不随修订改变。请完整保留独立账号库，旧程序回退只用升级前的副本。
+
+## 本机管理已有虚构账号
+
+仅在独立临时样例库调用 `from identity import AccountDirectory`。构造 `directory = AccountDirectory(path)` 时传入已有账号库的 `pathlib.Path`。模块不创建账号，也不提供 HTTP 管理入口。
+
+| 调用 | 行为 |
+| --- | --- |
+| `directory.list()` | 按稳定编号列出全部现有账号，包括已停用的账号。空库返回空列表。 |
+| `directory.get(actor_id)` | 按 `actorId` 读取一条当前设置。 |
+| `directory.update(actor_id, version, enabled=False)` | 按读取到的当前版本停用。恢复时先读最新版本，再传 `enabled=True`。 |
+| `directory.update(actor_id, version, role="manager", stations=["S2"])` | 设置内置岗位和完整站点集合。两项必须同时传入，可同时指定启停。 |
+| `directory.history(actor_id)` | 按版本倒序返回历次设置，每版额外含东八区时间 `changedAt`。 |
+
+列表、单查和更新结果仅含 `actorId`、`enabled`、`role`、`stations`、`version`。不要用登录名或人员档案姓名指定变更对象。站点不得超出角色范围，顺序和重复项不计为变更。参数无效或没有实质变化返回 400，编号不存在返回 404，并发旧版本返回 409。冲突后请重新读取并核对目标设置。
+
+变更成功会追加一版。服务在下一次常规业务请求核对该编号的最新版本，之前的所有登录状态失效，其他账号不受影响。已进入处理的请求不会被回溯撤销。停用后无法登录。恢复或换岗后需使用原口令重新登录，`actorId` 不变。登录响应和当前身份不额外返回管理字段。
 
 ## 独立验证
 
@@ -47,4 +63,4 @@ PYTHONPATH=services/api python3 -m identity --db "$ACCOUNT_DB" --role manager --
 PYTHONPATH=services/api:. python3 -m unittest discover -s services/api/identity -v
 ```
 
-测试使用独立临时文件，覆盖建号、旧库并发升级、编号唯一性与碰撞回滚、持久化、站点范围、并发、注销和到期。手工验收可用前述两个虚构账号分别登录，确认 operator 仅获 S1、manager 仅获 S2。注销任一会话后，其授权头应返回 401，另一会话仍有效。新建服务实例后旧授权头应全部失效，重新登录时各自的 `actorId` 应与重启前一致。验收结束后清理临时账号库。
+测试使用独立临时文件，覆盖建号、旧库并发升级、编号唯一性与碰撞回滚、启停恢复、并发改岗、权限交集、跨进程失效、重启、注销和到期。手工验收可用前述两个虚构账号分别登录，确认 operator 仅获 S1、manager 仅获 S2。注销任一会话后，其授权头应返回 401，另一会话仍有效。新建服务实例后旧授权头应全部失效，重新登录时各自的 `actorId` 应与重启前一致。验收结束后清理临时账号库。

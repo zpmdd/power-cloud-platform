@@ -11,8 +11,9 @@ from time import monotonic
 from domain import check
 from . import _accounts
 from ._accounts import create_account
+from .lifecycle import AccountDirectory
 
-__all__ = ["Identity", "create_account"]
+__all__ = ["Identity", "create_account", "AccountDirectory"]
 
 _LIFETIME = timedelta(hours=1)
 _ZONE = timezone(timedelta(hours=8))
@@ -26,6 +27,7 @@ class _Session:
     role: str
     stations: tuple
     actor_id: str
+    version: int
     expires_at: datetime
     deadline: float
 
@@ -51,7 +53,7 @@ class Identity:
         self._sessions = {}
 
     def login(self, body):
-        username, role, stations, actor_id = _accounts.authenticate(self._path, body)
+        username, role, stations, actor_id, version = _accounts.authenticate(self._path, body)
         token = secrets.token_urlsafe(32)
         with self._lock:
             now, elapsed = datetime.now(_ZONE), monotonic()
@@ -59,7 +61,7 @@ class Identity:
                 if old.expired(now, elapsed):
                     del self._sessions[key]
             expires_at = now.replace(microsecond=0) + _LIFETIME
-            session = _Session(username, role, stations, actor_id, expires_at,
+            session = _Session(username, role, stations, actor_id, version, expires_at,
                                elapsed + _LIFETIME.total_seconds())
             self._sessions[_key(token)] = session
         return dict(session.public(), token=token)
@@ -71,7 +73,11 @@ class Identity:
         with self._lock:
             session = self._sessions.get(key)
             check(session, 401, _EXPIRED)
-            valid = not session.expired(datetime.now(_ZONE), monotonic())
+        # 其他进程也可变更账号。读库时不占用所有人的会话锁，读后再确认未被注销。
+        current = _accounts.active_version(self._path, session.actor_id, session.version)
+        with self._lock:
+            check(self._sessions.get(key) is session, 401, _EXPIRED)
+            valid = current and not session.expired(datetime.now(_ZONE), monotonic())
             if revoke or not valid:
                 del self._sessions[key]
             check(valid, 401, _EXPIRED)
