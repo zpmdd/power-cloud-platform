@@ -46,6 +46,15 @@ export async function energy(stationId, month, signal) {
   return summarize(report);
 }
 
+// Work in hundredths of a percent. Round a half up before converting to Number.
+export function percentage(amount, base) {
+  if (!base) return null;
+  const divisor = BigInt(base);
+  const scaled = BigInt(amount) * 10000n;
+  const halfUp = scaled % divisor * 2n >= divisor ? 1n : 0n;
+  return Number(scaled / divisor + halfUp) / 100;
+}
+
 export function summarize({ month, planKwh, actualKwh, days }) {
   if (!isMonth(month) || !Number.isSafeInteger(planKwh) || planKwh < 0) throw new Error('月计划数据无效');
   const [year, number] = month.split('-').map(Number);
@@ -63,7 +72,7 @@ export function summarize({ month, planKwh, actualKwh, days }) {
   if (total !== actualKwh) throw new Error('日报合计与月报不一致');
   return {
     month, planKwh, actualKwh, days: data, cumulative,
-    completion: planKwh > 0 ? actualKwh / planKwh * 100 : null,
+    completion: data.length ? percentage(actualKwh, planKwh) : null,
     average: data.length ? actualKwh / data.length : null
   };
 }

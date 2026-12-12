@@ -141,3 +141,17 @@ test('已取消的旧站请求无法提交结果', async t => {
   controller.abort();
   await assert.rejects(result, { name: 'AbortError' });
 });
+
+test('巡检与生产按归档数计算月年归档率，1 / 32 正好 3.125% 时均进位', () => {
+  const summary = { total: 32, byStatus: { archived: 1 }, archiveRate: 3.12 };
+  const orders = Array.from({ length: 32 }, (_, i) => ({
+    stationId: site, startDate: month + '-01', status: i === 0 ? 'archived' : 'assigned'
+  }));
+  for (const result of [
+    inspectionSummary({ stationId: site, summary, byMonth: [{ month, ...summary }] }, site, month),
+    productionSummary(orders, site, month)
+  ]) {
+    assert.equal(result.period.rate, 3.13);
+    assert.equal(result.year.rate, 3.13);
+  }
+});

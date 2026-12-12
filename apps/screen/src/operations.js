@@ -1,4 +1,4 @@
-import { read, isMonth } from './data.js';
+import { read, isMonth, percentage } from './data.js';
 
 function check(condition) {
   if (!condition) throw new Error('运营数据与查询范围或口径不符');
@@ -28,7 +28,7 @@ export function annualSummary(report, site, month) {
 
 function totals(total, archived) {
   check(count(total) && count(archived) && archived <= total);
-  return { total, archived, rate: total ? archived / total * 100 : null };
+  return { total, archived, rate: percentage(archived, total) };
 }
 
 export function inspectionSummary(report, site, month) {

@@ -92,3 +92,14 @@ test('同站重复和未知状态的设备不得当作正常设备展示', async
   fetch.mock.mockImplementation(async () => Response.json([{ ...sample, status: 'unknown' }]));
   await assert.rejects(devices('S1', signal), /设备列表无效/);
 });
+
+test('月发电完成率以整数计算，97.225% 四舍五入为 97.23%', () => {
+  const monthly = (actualKwh, planKwh = 5616000) => summarize({
+    month, planKwh, actualKwh, days: [{ date: month + '-01', kwh: actualKwh, version: 1 }]
+  });
+  assert.equal(monthly(5460155).completion, 97.22);
+  assert.equal(monthly(5460156).completion, 97.23);
+  assert.equal(monthly(5460157).completion, 97.23);
+  assert.equal(monthly(1, 0).completion, null);
+  assert.equal(summarize({ month, planKwh: 1, actualKwh: 0, days: [] }).completion, null);
+});
