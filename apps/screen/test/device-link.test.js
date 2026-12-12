@@ -38,7 +38,7 @@ test('无权、缺失或重复的电站参数不落到默认站，设备不得�
     assert.equal(scope.device, undefined);
     assert.match(scope.deviceWarning, /选择电站/);
   }
-  assert.equal(linkedScope('?station=S2', sites.slice(0, 1)).site.id, 'S1');
+  assert.equal(linkedScope('?station=S2', sites.slice(0, 1)).site, null);
 });
 
 test('错站、空值、空格、重复设备或不合法月份均不选中，站点不变', async t => {

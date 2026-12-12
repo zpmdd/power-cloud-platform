@@ -120,11 +120,12 @@ export function linkedScope(search, sites) {
   const params = new URLSearchParams(search.replaceAll('&amp;', '&'));
   const ids = params.getAll('station');
   const months = params.getAll('month');
-  const requested = ids.length === 1 && sites.find(site => site.id === ids[0]);
+  const requested = ids.length === 1 && ids[0].trim() && sites.find(site => site.id === ids[0]);
   const validMonth = months.length === 1 && isMonth(months[0]);
   const devices = params.getAll('device');
   const scope = {
-    site: requested || sites[0],
+    // Only a plain landing page may default to the first visible station.
+    site: ids.length || devices.length ? requested || null : sites[0],
     month: validMonth ? months[0] : DEFAULT_MONTH,
     warning: [
       ids.length && !requested ? '电站' : '',
@@ -133,7 +134,7 @@ export function linkedScope(search, sites) {
   };
   if (!devices.length) return scope;
   // Never infer the station from the device or bind it to a fallback station.
-  if (!requested) return { ...scope, site: null, deviceWarning: '设备链接缺少有效的电站，请手动选择电站' };
+  if (!requested) return { ...scope, deviceWarning: '设备链接缺少有效的电站，请手动选择电站' };
   if (months.length && !validMonth) return { ...scope, deviceWarning: '链接月份无效，已使用默认月份，未定位设备' };
   if (devices.length !== 1 || !devices[0] || /\s/.test(devices[0])) {
     return { ...scope, deviceWarning: '链接中的设备编号无效，请从本站设备中选择' };

@@ -265,6 +265,15 @@ footer { height: var(--foot); padding: 0 var(--inset); color: #e2edf4; font-size
   z-index: 5; color: var(--amber); background: #132230fa; border-radius: 8px; padding: .7em 1em;
   max-width: 90%; width: max-content; pointer-events: none
 }
+/* Keep the scene's dimensions available while a station is being resolved. */
+body.needs-station { height: 100dvh; overflow: hidden; background: radial-gradient(ellipse at 50% 0, #17364b, #091825 72%) }
+.needs-station header { position: fixed; inset: 0 0 auto }
+.needs-station main, .needs-station .gestures { visibility: hidden }
+.needs-station #region, .needs-station .month { display: none }
+.needs-station .picker { border-color: var(--mint) }
+.needs-station .picker select { max-width: none }
+.needs-station #link-warning { top: calc(var(--head) + 1.5em); text-align: center }
+.needs-station footer { position: fixed; inset: auto 0 0 }
 #operations {
   position: fixed; z-index: 3; right: var(--inset); top: calc(var(--head) + var(--gutter));
   width: min(32em, calc(100% - var(--inset)*2)); max-height: calc(100dvh - var(--head) - var(--gutter) - var(--foot));

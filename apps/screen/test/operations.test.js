@@ -43,7 +43,7 @@ test('深链接允许可见站点和合法月份，清除多余参数并规范 H
 
 test('拒绝隐藏站点、未识别或重复参数值，不将无效链接传给接口', () => {
   assert.deepEqual(linkedScope('?station=S2&month=2026-13', sites.slice(0, 1)),
-    { site: sites[0], month, warning: '电站和月份' });
+    { site: null, month, warning: '电站和月份' });
   assert.equal(linkedScope('?station=S2&station=S1', sites).warning, '电站');
   assert.equal(linkedScope('?month=2026-12&month=2026-11', sites).warning, '月份');
   assert.deepEqual(linkedScope('', sites), { site: sites[0], month, warning: '' });

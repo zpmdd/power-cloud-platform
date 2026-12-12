@@ -112,3 +112,55 @@ test('站点清单未返回前打开区域不能把无效月份的设备链接�
   assert.match(scope.deviceWarning, /月份无效/);
   assert.equal(browser.location.searchParams.has('view'), false);
 });
+
+test('仅普通首页允许默认首个可见站，合法站号仍可搭配默认月份', () => {
+  const reversed = [...sites].reverse();
+  for (const query of ['', '?month=2026-12', '?view=extra&role=example']) {
+    assert.equal(readAddress(tab(query), reversed).site, sites[1]);
+  }
+  assert.equal(readAddress(tab('?device='), reversed).site, null);
+  assert.equal(readAddress(tab('?device=S2-D5'), reversed).site, null);
+  const valid = readAddress(tab('?station=S1&month=2026-13'), reversed);
+  assert.equal(valid.site, sites[0]);
+  assert.equal(valid.month, month);
+  assert.equal(valid.warning, '月份');
+});
+
+test('空号、未知站或重复站号不进入任何站，手选后保留有效月份，后退仍等待选择', () => {
+  for (const query of [
+    'station', 'station=', 'station=%20', 'station=+S1', 'station=S9', 'station=s1',
+    'station=S1&station=S1', 'station=S2&amp;station=S1', 'station=&station=S2'
+  ]) {
+    const browser = tab('?' + query + '&month=2026-12&taskId=extra');
+    const invalid = readAddress(browser, sites);
+    assert.equal(invalid.site, null, query);
+    assert.equal(invalid.warning, '电站');
+    assert.equal(invalid.month, '2026-12');
+    const original = browser.location.href;
+    assert.equal(browser.location.searchParams.has('taskId'), false);
+    assert.equal(browser.history.length, 1);
+    writeAddress(browser, { station: 'S2', month: invalid.month, regional: false }, true);
+    assert.equal(browser.location.href, base + '?station=S2&month=2026-12');
+    browser.history.go(-1);
+    assert.equal(readAddress(browser, sites).site, null);
+    assert.equal(browser.location.href, original);
+    browser.history.go(1);
+    assert.equal(readAddress(browser, sites).site, sites[1]);
+  }
+});
+
+test('无设备站月链接在刷新、后退及重载时按最新可见范围核对，保留失效站号', () => {
+  const query = '?station=S2&month=2026-11';
+  const browser = tab(query);
+  const restricted = sites.slice(0, 1);
+  assert.equal(readAddress(browser, sites).site, sites[1]);
+  assert.equal(readAddress(browser, restricted).site, null);
+  assert.equal(readAddress(tab(browser.location.href), restricted).site, null);
+  assert.equal(browser.location.search, query);
+  writeAddress(browser, { station: 'S1', month, regional: false }, true);
+  browser.history.go(-1);
+  assert.equal(readAddress(browser, restricted).site, null);
+  assert.equal(browser.location.search, query);
+  assert.equal(browser.history.length, 2);
+  assert.equal(readAddress(browser, sites).site, sites[1]);
+});

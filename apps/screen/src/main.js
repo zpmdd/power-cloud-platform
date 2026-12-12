@@ -51,7 +51,7 @@ function linkWarning(message = '') {
   clearTimeout(warningTimer);
   text('link-warning', message);
   byId('link-warning').hidden = !message;
-  if (message) warningTimer = setTimeout(() => { byId('link-warning').hidden = true; }, 6500);
+  if (message && site) warningTimer = setTimeout(() => { byId('link-warning').hidden = true; }, 6500);
 }
 
 window.addEventListener('pagehide', () => {
@@ -309,6 +309,9 @@ function resetSite(next) {
   pendingDay = pendingDevice = pendingPose = null;
   activeView = 'all';
   site = next;
+  document.body.classList.toggle('needs-station', !site);
+  if (site) station.removeAttribute('aria-describedby');
+  else station.setAttribute('aria-describedby', 'link-warning');
   setFilter('all');
   renderDevices(null, '读取设备中');
   renderReport(null, '读取月报中');
@@ -333,6 +336,7 @@ station.onchange = () => enterSite(station.value);
 
 function clearScope(message, choices = []) {
   sites = choices;
+  if (region.isOpen()) region.close(false);
   if (drawer.isOpen()) drawer.close();
   drawer.update(null, month.value);
   resetSite(null);
@@ -344,6 +348,7 @@ function clearScope(message, choices = []) {
   renderReport(null, message);
   renderDevices(null, message);
   region.clear(message);
+  linkWarning(message);
   setSync('error', choices.length ? '请选择电站' : message);
 }
 
@@ -377,9 +382,7 @@ async function refresh() {
   const scope = readAddress(window, visible);
   if (month.value !== scope.month) displayMonth(scope.month);
   if (!scope.site) {
-    clearScope(scope.deviceWarning, visible);
-    linkWarning(scope.deviceWarning);
-    return;
+    return clearScope(scope.deviceWarning ?? '链接中的电站未匹配，请在上方手动选择电站', visible);
   }
   if (station.options.length !== visible.length || JSON.stringify(visible) !== JSON.stringify(sites)) {
     sites = visible;
@@ -400,6 +403,7 @@ async function refresh() {
   if (initial) {
     initial = false;
     restorePage(scope);
+    initScene();
   } else syncDevice(scope.device);
   updateLink();
   const request = readStation(site.id, month.value, signal);
@@ -454,6 +458,7 @@ function followAddress() {
   detailRequest?.abort();
   linkWarning();
   const scope = readAddress(window, sites);
+  if (!site) document.body.classList.add('needs-station');
   if (drawer.isOpen() && (scope.regional || site?.id !== scope.site?.id)) drawer.close();
   displayMonth(scope.month);
   if (site && site.id !== scope.site?.id) {
@@ -507,7 +512,7 @@ byId('panels').onclick = () => {
   scene?.resize();
 };
 window.addEventListener('keydown', event => {
-  if (event.key !== 'Escape') return;
+  if (event.key !== 'Escape' || !site) return;
   if (region.isOpen()) region.close();
   else if (drawer.isOpen()) drawer.close();
   else if (!document.fullscreenElement) showView();
@@ -552,4 +557,3 @@ forButtons('view', button => { button.onclick = () => showView(button.dataset.vi
 byId('closer').onclick = () => scene?.zoom(0.8);
 byId('farther').onclick = () => scene?.zoom(1.25);
 byId('home').onclick = () => showView();
-initScene();
