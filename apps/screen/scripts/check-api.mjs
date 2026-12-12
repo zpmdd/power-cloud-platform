@@ -1,6 +1,6 @@
 // Read-only integration check against the running local demonstration.
 import assert from 'node:assert/strict';
-import { stations, energy, devices, deviceInfo } from '../src/data.js';
+import { stations, energy, devices, deviceInfo, read, linkedScope, reconcileDevices } from '../src/data.js';
 import { regionData } from '../src/region-data.js';
 import { readOperations } from '../src/operations.js';
 import { matchDevices } from '../src/layout.js';
@@ -22,15 +22,27 @@ assert.equal(regional.rows.length, sites.length);
 assert.equal(regional.capacity, sites.reduce((sum, row) => sum + row.capacityMW, 0));
 assert.ok(regional.rows.every(row => !row.failed));
 for (const { id } of sites) {
+  const get = path => read('/' + encodeURIComponent(id) + path, signal);
   const list = await devices(id, signal);
   const marker = regional.rows.find(row => row.id === id);
   assert.equal(marker.warnings, list.filter(d => d.status === 'warning').length);
   assert.equal(marker.normal + marker.warnings, list.length);
+  const stats = await get('/assets/stats');
+  assert.equal(stats.stationId, id);
+  assert.equal(stats.capacityMW, marker.capacity);
+  assert.equal(stats.total, marker.devices);
+  assert.equal(stats.byStatus.normal, marker.normal);
+  assert.equal(stats.byStatus.warning, marker.warnings);
   const layout = matchDevices(list, id);
   assert.equal(layout.size, 8);
   for (const item of list) {
-    assert.ok(layout.has(item.id));
-    const info = await deviceInfo(id, item.id, signal);
+    const link = new URLSearchParams({ station: id, month: '2026-11', device: item.id });
+    const scope = linkedScope(link.toString(), sites);
+    const { current } = reconcileDevices([], list, scope.device);
+    assert.equal(scope.site.id, id);
+    assert.equal(current, item);
+    assert.ok(layout.has(current.id));
+    const info = await deviceInfo(scope.site.id, current.id, signal);
     assert.ok(info.model);
     for (const key of ['type', 'status', 'name']) assert.equal(info[key], item[key]);
   }
@@ -40,6 +52,12 @@ for (const { id } of sites) {
   let yearActual;
   for (const [month, days] of [['2026-10', 31], ['2026-11', 30], ['2026-12', 31], ['2027-01', 0]]) {
     const report = await energy(id, month, signal);
+    const monthly = await get('/reports?month=' + month);
+    assert.equal(monthly.stationId, id);
+    assert.equal(monthly.month, month);
+    assert.equal(monthly.hasData ? monthly.actualKwh : null, report.actual);
+    assert.equal(monthly.hasPlan ? monthly.planKwh : null, report.plan);
+    assert.equal(monthly.completionRate, report.completion);
     if (month === '2026-11') {
       assert.equal(marker.actual, report.actual);
       assert.equal(marker.plan, report.plan);
@@ -65,10 +83,6 @@ for (const { id } of sites) {
       assert.equal(annual.period.actual, null);
       assert.equal(annual.year.rate, null);
     }
-    const base = '/api/stations/' + id;
-    const get = async path => (await globalThis.fetch(base + path, {
-      headers: { 'X-Demo-Role': 'manager' }, signal
-    })).json();
     const monthlyChecks = await get('/inspections/report?month=' + month);
     const monthlyPlans = await get('/production/tasks?month=' + month);
     assert.equal(inspections.period.total, monthlyChecks.summary.total);

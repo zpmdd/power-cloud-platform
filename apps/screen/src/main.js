@@ -1,6 +1,6 @@
 import '@fontsource/barlow-semi-condensed/latin-600.css';
 import {
-  amount, integer, rate, isMonth, shiftMonth, stations, deviceInfo, linkedScope, scopeURL, reconcileDevices
+  amount, integer, rate, isMonth, shiftMonth, stations, deviceInfo, DeviceMismatch, linkedScope, scopeURL, reconcileDevices
 } from './data.js';
 import { loadOnReload, saveOnReload } from './session.js';
 import { mountDrawer } from './drawer.js';
@@ -42,6 +42,14 @@ let detailRequest;
 let activeView = 'all';
 let initial = true;
 let pendingDay, pendingDevice, pendingPose, pendingNight;
+let warningTimer;
+
+function linkWarning(message = '') {
+  clearTimeout(warningTimer);
+  text('link-warning', message);
+  byId('link-warning').hidden = !message;
+  if (message) warningTimer = setTimeout(() => { byId('link-warning').hidden = true; }, 6500);
+}
 
 window.addEventListener('pagehide', () => {
   if (!site) return;
@@ -57,17 +65,19 @@ window.addEventListener('pagehide', () => {
 function applyCamera() {
   if (!scene) return;
   if (pendingNight) byId('light').click();
+  pendingNight = null;
+  if (pendingDevice) return;
   if (pendingPose) scene.restore(pendingPose);
   else if (selected) scene.focus(selected.id);
   else if (activeView !== 'all') scene.view(activeView);
-  pendingPose = pendingNight = null;
+  pendingPose = null;
 }
 
-function restorePage() {
-  const saved = loadOnReload(site.id, month.value);
-  if (!saved) return;
+function restorePage(scope) {
+  pendingDevice = scope.device ?? null;
+  const saved = loadOnReload(site.id, month.value, pendingDevice);
+  if (!saved || scope.deviceWarning) return;
   pendingDay = saved.day;
-  pendingDevice = saved.device;
   pendingPose = saved.pose;
   pendingNight = saved.night;
   activeView = saved.view;
@@ -146,7 +156,11 @@ function displaySelection(scroll = false) {
     if (scroll && active) row.scrollIntoView({ block: 'nearest' });
   }
   byId('selection').hidden = !selected;
-  if (!selected) return;
+  if (!selected) {
+    for (const field of ['name', 'status', 'code', 'type', 'model']) text('selected-' + field, '');
+    byId('retry-detail').hidden = true;
+    return;
+  }
   icon(byId('selected-icon'), selected.type);
   byId('selection').dataset.status = selected.status;
   text('selected-name', selected.name);
@@ -158,7 +172,10 @@ function displaySelection(scroll = false) {
 function chooseDevice(id) {
   const device = list.find(item => item.id === id);
   if (!device) return;
+  pendingPose = pendingDevice = null;
   selected = device;
+  linkWarning();
+  updateLink();
   if (filter !== 'all' && filter !== device.status) setFilter('all');
   displaySelection(true);
   forButtons('view', button => pressed(button, false));
@@ -182,7 +199,12 @@ async function readDetail(device, loading = false) {
     byId('retry-detail').hidden = true;
   } catch (error) {
     if (signal.aborted) return;
-    text('selected-model', accessDenied(error) ? '无访问权限' : '读取失败');
+    if (accessDenied(error) || error.status === 404 || error instanceof DeviceMismatch) {
+      showView();
+      linkWarning(accessDenied(error) ? '无权查看该设备，已取消选择' : '本站未找到匹配的设备详情，已取消选择');
+      return;
+    }
+    text('selected-model', error.status === 409 ? '版本冲突，请刷新' : '读取失败');
     byId('retry-detail').hidden = false;
   }
 }
@@ -192,6 +214,7 @@ function showView(view = 'all') {
   pendingPose = pendingDevice = null;
   detailRequest?.abort();
   selected = null;
+  updateLink();
   displaySelection();
   forButtons('view', button => pressed(button, button.dataset.view === view));
   scene?.view(view);
@@ -199,11 +222,15 @@ function showView(view = 'all') {
 
 function renderDevices(items, message = '本站暂无设备') {
   const container = byId('devices');
+  const locating = Boolean(pendingDevice);
   const { current, changed, selectionLost } = reconcileDevices(list, items, selected?.id ?? pendingDevice);
-  if (current) readDetail(current, Boolean(pendingDevice));
+  if (current) readDetail(current, locating);
   if (items) pendingDevice = null;
   if (!changed && list.length) return;
-  if (selectionLost && (selected || items)) showView();
+  if (selectionLost && (selected || items)) {
+    showView();
+    if (items) linkWarning('本站设备清单中没有该编号，未定位设备');
+  }
   selected = current;
   const scrollTop = container.scrollTop;
   list = items ?? [];
@@ -230,8 +257,13 @@ function renderDevices(items, message = '本站暂无设备') {
   }
   scene?.setDevices(list, selected?.id);
   setFilter(filter);
-  displaySelection();
   container.scrollTop = scrollTop;
+  const located = locating && Boolean(current);
+  displaySelection(located && !matchMedia('(max-width: 920px), (max-height: 520px)').matches);
+  if (located) {
+    forButtons('view', button => pressed(button, false));
+    applyCamera();
+  }
 }
 
 forButtons('filter', button => { button.onclick = () => setFilter(button.dataset.filter); });
@@ -246,11 +278,12 @@ function setSync(state, message) {
 
 function updateLink() {
   if (!site) return;
-  const next = scopeURL(location.href, site.id, month.value);
+  const next = scopeURL(location.href, site.id, month.value, selected?.id ?? pendingDevice);
   if (next.href !== location.href) history.replaceState(history.state, '', next);
 }
 
 function resetSite(next) {
+  linkWarning();
   pendingDay = pendingDevice = pendingPose = null;
   activeView = 'all';
   site = next;
@@ -277,17 +310,20 @@ function enterSite(id) {
 
 station.onchange = () => enterSite(station.value);
 
-function clearScope(message) {
-  sites = [];
+function clearScope(message, choices = []) {
+  sites = choices;
   if (drawer.isOpen()) drawer.close();
   drawer.update(null, month.value);
   resetSite(null);
-  station.replaceChildren(new Option(message, ''));
-  station.disabled = true;
+  const prompt = new Option(choices.length ? '请选择电站' : message, '');
+  prompt.disabled = true;
+  station.replaceChildren(prompt, ...choices.map(s => new Option(s.name, s.id)));
+  station.value = '';
+  station.disabled = !choices.length;
   renderReport(null, message);
   renderDevices(null, message);
   region.clear(message);
-  setSync('error', message);
+  setSync('error', choices.length ? '请选择电站' : message);
 }
 
 async function refresh() {
@@ -318,12 +354,12 @@ async function refresh() {
   if (signal.aborted) return;
   if (!visible.length) return clearScope('暂无可见电站');
   const scope = linkedScope(location.search, visible);
-  if (scope.warning) {
-    text('link-warning', `链接中的${scope.warning}不可用，已采用默认值`);
-    byId('link-warning').hidden = false;
-    setTimeout(() => { byId('link-warning').hidden = true; }, 6500);
+  if (!scope.site) {
+    clearScope(scope.deviceWarning, visible);
+    linkWarning(scope.deviceWarning);
+    return;
   }
-  if (JSON.stringify(visible) !== JSON.stringify(sites)) {
+  if (station.options.length !== visible.length || JSON.stringify(visible) !== JSON.stringify(sites)) {
     sites = visible;
     station.replaceChildren(...sites.map(s => new Option(s.name, s.id)));
   }
@@ -337,11 +373,13 @@ async function refresh() {
   drawer.update(site, month.value);
   station.disabled = false;
   station.value = site.id;
-  updateLink();
+  if (scope.deviceWarning) linkWarning(scope.deviceWarning);
+  else if (scope.warning) linkWarning(`链接中的${scope.warning}不可用，已采用默认值`);
   if (initial) {
     initial = false;
-    restorePage();
+    restorePage(scope);
   }
+  updateLink();
   const request = readStation(site.id, month.value, signal);
   const regionReady = region.update(sites, month.value, signal, site.id, request);
   const { monthly, assets, denied, conflict } = await request;
@@ -350,6 +388,10 @@ async function refresh() {
   if (denied) {
     if (drawer.isOpen()) drawer.close();
     drawer.update(null, month.value);
+    if (selected || pendingDevice) {
+      showView();
+      linkWarning('无权查看本站设备，已取消选择');
+    }
     renderDevices(null, '无访问权限');
     renderReport(null, '无访问权限');
     text('capacity', '—');

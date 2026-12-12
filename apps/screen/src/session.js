@@ -9,20 +9,22 @@ export function saveOnReload(state) {
   }
 }
 
-export function loadOnReload(site, month) {
+export function loadOnReload(site, month, deviceId) {
   try {
     const saved = sessionStorage.getItem(key);
     sessionStorage.removeItem(key);
     const navigation = /** @type {PerformanceNavigationTiming} */ (performance.getEntriesByType('navigation')[0]);
     if (!saved || navigation?.type !== 'reload') return null;
-    return validateState(JSON.parse(saved), site, month);
+    return validateState(JSON.parse(saved), site, month, deviceId);
   } catch {
     return null;
   }
 }
 
-export function validateState(state, site, month) {
+export function validateState(state, site, month, deviceId = null) {
   if (state?.site !== site || state.month !== month) return null;
+  // The address is authoritative. A saved camera must not target a previous device.
+  if ((state.device ?? null) !== deviceId) return null;
   if (!['all', 'arrays', 'grid'].includes(state.view) ||
       !['all', 'normal', 'warning'].includes(state.filter)) return null;
   const vector = value => Array.isArray(value) && value.length === 3 &&

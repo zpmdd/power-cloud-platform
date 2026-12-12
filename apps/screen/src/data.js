@@ -37,16 +37,21 @@ function validDevice(device) {
 export async function devices(stationId, signal) {
   const list = await read(`/${encodeURIComponent(stationId)}/devices`, signal);
   if (!Array.isArray(list) || !list.every(item => validDevice(item) &&
-      (item.stationId == null || item.stationId === stationId) && item.id.startsWith(stationId + '-')) ||
+      (item.stationId == null || item.stationId === stationId) && inStation(stationId, item.id)) ||
       new Set(list.map(d => d.id)).size !== list.length) {
     throw new Error('设备列表无效');
   }
   return list;
 }
 
+export class DeviceMismatch extends Error {
+  constructor() { super('设备与选择不符'); }
+}
+
 export async function deviceInfo(stationId, id, signal) {
+  if (!inStation(stationId, id)) throw new DeviceMismatch();
   const info = await read(`/${encodeURIComponent(stationId)}/devices/${encodeURIComponent(id)}`, signal);
-  if (info.stationId !== stationId || info.id !== id) throw new Error('设备与选择不符');
+  if (info?.stationId !== stationId || info.id !== id) throw new DeviceMismatch();
   return info;
 }
 
@@ -99,14 +104,26 @@ export function summarize({ month, planKwh, hasPlan, actualKwh, days }) {
   };
 }
 
+function inStation(stationId, id) {
+  return typeof id === 'string' && id.startsWith(stationId + '-') &&
+    id.length > stationId.length + 1 && !/\s/.test(id);
+}
+
 // A link copied as literal HTML may contain "&amp;month=" instead of "&month=".
+/**
+ * @template {{ id: string }} T
+ * @param {string} search
+ * @param {T[]} sites
+ * @returns {{site?: T | null, month: string, warning: string, device?: string, deviceWarning?: string}}
+ */
 export function linkedScope(search, sites) {
   const params = new URLSearchParams(search.replaceAll('&amp;', '&'));
   const ids = params.getAll('station');
   const months = params.getAll('month');
   const requested = ids.length === 1 && sites.find(site => site.id === ids[0]);
   const validMonth = months.length === 1 && isMonth(months[0]);
-  return {
+  const devices = params.getAll('device');
+  const scope = {
     site: requested || sites[0],
     month: validMonth ? months[0] : DEFAULT_MONTH,
     warning: [
@@ -114,14 +131,29 @@ export function linkedScope(search, sites) {
       months.length && !validMonth ? '月份' : ''
     ].filter(Boolean).join('和')
   };
+  if (!devices.length) return scope;
+  // Never infer the station from the device or bind it to a fallback station.
+  if (!requested) return { ...scope, site: null, deviceWarning: '设备链接缺少有效的电站，请手动选择电站' };
+  if (months.length && !validMonth) return { ...scope, deviceWarning: '链接月份无效，已使用默认月份，未定位设备' };
+  if (devices.length !== 1 || !devices[0] || /\s/.test(devices[0])) {
+    return { ...scope, deviceWarning: '链接中的设备编号无效，请从本站设备中选择' };
+  }
+  if (!inStation(requested.id, devices[0])) {
+    return { ...scope, deviceWarning: '设备编号与所选电站不匹配，未定位设备' };
+  }
+  // This ID remains a candidate until the current station's device list arrives.
+  return { ...scope, device: devices[0] };
 }
 
-export function scopeURL(href, stationId, month) {
+export function scopeURL(href, stationId, month, deviceId = null) {
   const url = new URL(href);
   url.searchParams.delete('amp;month');
   url.searchParams.delete('amp;station');
+  url.searchParams.delete('amp;device');
   url.searchParams.set('station', stationId);
   url.searchParams.set('month', month);
+  if (inStation(stationId, deviceId)) url.searchParams.set('device', deviceId);
+  else url.searchParams.delete('device');
   return url;
 }
 

@@ -94,6 +94,8 @@ export function createScene(host, layer, onSelect, onClear, onState) {
   scene.add(ring);
   const ray = new T.Raycaster();
   const center = document.querySelector('.stage-center');
+  const toolbar = center.querySelector('.scene-toolbar');
+  const selection = document.getElementById('selection');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let night = false;
   let selectedId;
@@ -162,6 +164,18 @@ export function createScene(host, layer, onSelect, onClear, onState) {
     schedule();
   }
 
+  function frameShot() {
+    let frame = null;
+    if (typeof shot !== 'string' && !selection.hidden) {
+      const origin = host.getBoundingClientRect().top;
+      frame = {
+        top: Math.max(bounds.top + 94, toolbar.getBoundingClientRect().bottom - origin + T.MathUtils.clamp(height * .072, 58, 98)),
+        bottom: selection.getBoundingClientRect().top - origin - 12
+      };
+    }
+    return viewpoint(shot, bounds.width, height, site, frame);
+  }
+
   function resize() {
     const hostBox = host.getBoundingClientRect();
     const centerBox = center.getBoundingClientRect();
@@ -177,7 +191,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(Math.min(devicePixelRatio, Math.sqrt(2700000 / (width * height))));
     renderer.setSize(width, height, false);
-    if (shot) move(viewpoint(shot, bounds.width, height, site), false);
+    if (shot) move(frameShot(), false);
     else schedule();
   }
 
@@ -199,7 +213,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
     setLighting(night, site?.side);
     setDevices([]);
     shot = 'all';
-    move(viewpoint(shot, bounds.width, height, site), false);
+    move(frameShot(), false);
   }
 
   function setDevices(devices, selection) {
@@ -240,7 +254,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
 
   function focus(id) {
     shot = highlight(id)?.placement ?? 'all';
-    move(viewpoint(shot, bounds.width, height, site), true);
+    move(frameShot(), true);
   }
 
   const zoom = factor => {
@@ -310,7 +324,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
       ring.visible = false;
       for (const item of markers) item.element.setAttribute('aria-pressed', 'false');
       shot = name;
-      move(viewpoint(name, bounds.width, height), true);
+      move(frameShot(), true);
     },
     toggleLight() {
       night = !night;

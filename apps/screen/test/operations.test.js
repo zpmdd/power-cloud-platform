@@ -63,11 +63,13 @@ test('整页刷新只恢复同站同月、合法的镜头和筛选状态', () =>
   const saved = { site, month, view: 'grid', filter: 'warning',
     pose: { eye: [33, 50, 47], target: [1, 4, 0] }, night: true,
     day: '2026-11-02', device: 'S1-D3', cumulative: true, overview: true };
-  assert.deepEqual(validateState(saved, site, month), saved);
-  assert.equal(validateState(saved, 'S2', month), null);
-  assert.equal(validateState(saved, site, '2026-10'), null);
-  assert.equal(validateState({ ...saved, view: 'missing' }, site, month), null);
-  assert.equal(validateState({ ...saved, pose: { ...saved.pose, eye: [0, NaN, 5] } }, site, month), null);
+  assert.deepEqual(validateState(saved, site, month, saved.device), saved);
+  assert.equal(validateState(saved, site, month), null);
+  assert.equal(validateState(saved, site, month, 'S1-D2'), null);
+  assert.equal(validateState(saved, 'S2', month, saved.device), null);
+  assert.equal(validateState(saved, site, '2026-10', saved.device), null);
+  assert.equal(validateState({ ...saved, view: 'missing' }, site, month, saved.device), null);
+  assert.equal(validateState({ ...saved, pose: { ...saved.pose, eye: [0, NaN, 5] } }, site, month, saved.device), null);
 });
 
 test('截至所选月的年度累计和全年合计分开，保留超过 100% 的完成率', () => {

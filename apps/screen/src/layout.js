@@ -51,7 +51,7 @@ const presets = {
 };
 
 export const fov = 44;
-export function viewpoint(view, usableWidth, canvasHeight, site) {
+export function viewpoint(view, usableWidth, canvasHeight, site, frame = null) {
   const side = site?.side ?? 1;
   const preset = typeof view === 'string';
   const shot = preset ? presets[view] : {
@@ -63,8 +63,21 @@ export function viewpoint(view, usableWidth, canvasHeight, site) {
   };
   const target = new Vector3(...shot.center);
   if (preset) target.x *= side;
-  const span = Math.max(shot.height, shot.width * canvasHeight / Math.max(1, usableWidth));
-  const distance = span / (2 * Math.tan(fov * Math.PI / 360));
+  const scale = 2 * Math.tan(fov * Math.PI / 360);
+  let span = Math.max(shot.height, shot.width * canvasHeight / Math.max(1, usableWidth));
+  if (!preset && frame && frame.bottom > frame.top) {
+    // Project the available screen edges onto the vertical through the device.
+    // Keep the original shot when the label and base already fit between panels.
+    const edge = pixel => {
+      const y = .5 - pixel / canvasHeight;
+      return y / (Math.cos(shot.pitch) + y * scale * Math.sin(shot.pitch));
+    };
+    const top = edge(frame.top);
+    const bottom = edge(frame.bottom);
+    span = Math.max(span, view.height * 1.06 / (top - bottom));
+    target.y = Math.min(-bottom * span, Math.max(target.y, view.height - top * span));
+  }
+  const distance = span / scale;
   const eye = new Vector3().setFromSphericalCoords(distance, Math.PI / 2 - shot.pitch, shot.yaw * side);
   return { target, eye: eye.add(target) };
 }

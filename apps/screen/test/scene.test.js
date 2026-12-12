@@ -4,8 +4,8 @@ import { PerspectiveCamera, Raycaster, Vector3, Group, MeshStandardMaterial } fr
 import { fov, matchDevices, stationLayout, viewpoint } from '../src/layout.js';
 import { makeStation } from '../src/model.js';
 
-function cameraAt(site, view, width, height, usableWidth) {
-  const { eye, target } = viewpoint(view, usableWidth, height, site);
+function cameraAt(site, view, width, height, usableWidth, frame = null) {
+  const { eye, target } = viewpoint(view, usableWidth, height, site, frame);
   const camera = new PerspectiveCamera(fov, width / height, .22, 1100);
   camera.position.copy(eye);
   camera.lookAt(target);
@@ -56,6 +56,31 @@ test('站区方阵数量、通道和蓄水池有实物差异，分区镜头与�
 });
 
 for (const site of sites) {
+  test(`${site.id} 设备近景在超宽、竖屏、横屏和窄屏中为标牌与详情卡留出空间`, () => {
+    const { root } = build(site);
+    const ray = new Raycaster();
+    // Dimensions are CSS pixels in the 3D viewport. The last two values bound
+    // the free vertical strip after reserving the toolbar, label and detail UI.
+    for (const [w, h, usable, top, bottom] of [
+      [3440, 1440, 2384, 307, 1060], [1920, 1080, 1044, 241, 742],
+      [1280, 720, 684, 176, 486], [1280, 540, 684, 163, 308],
+      [940, 1300, 404, 262, 1014], [390, 447, 374, 110, 259], [320, 370, 304, 110, 181]
+    ]) {
+      for (const p of site.placements) {
+        const camera = cameraAt(site, p, w, h, usable, { top, bottom });
+        const project = y => new Vector3(p.x, y, p.z).project(camera);
+        const key = `${w} × ${h} · ${p.code}`;
+        const anchor = project(p.height);
+        assert.ok(Math.abs(anchor.x) * w / 2 < usable / 2 - 44, key);
+        assert.ok((1 - anchor.y) * h / 2 >= top - .01, key);
+        assert.ok((1 - project(0).y) * h / 2 <= bottom + .01, key);
+        ray.setFromCamera(project(p.height * .63), camera);
+        const hit = ray.intersectObjects(root.children, false).find(item => !item.object.material.transparent);
+        assert.equal(hit?.object.userData.deviceCodes?.[hit.instanceId], p.code, key);
+      }
+    }
+  });
+
   test(`${site.id} 总览设备锚点都位于面板之间，兼顾窄屏`, () => {
     for (const [w, h, usable] of [[1920, 1080, 1044], [1280, 800, 684], [1024, 768, 486], [390, 447, 374]]) {
       const camera = cameraAt(site, 'all', w, h, usable);
