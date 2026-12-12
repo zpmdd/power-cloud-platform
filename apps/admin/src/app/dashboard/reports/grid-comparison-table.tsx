@@ -1,16 +1,17 @@
-import { Download } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { amount, rate, type Unit } from "../metering/metering";
+import { type CheckedReport, ComparisonDownload, ComparisonReport } from "./comparison-report";
 import {
   type GridComparisonRow,
   gridComparisonCsv,
   gridComparisonRows,
   gridStatus,
   readGridRange,
+  type StationMonth,
+  stationMonth,
 } from "./grid-comparison";
 import { deviation, type Filters, gridPeriod, statuses } from "./grid-report";
 import type { OwnerSite } from "./owner-data";
@@ -67,20 +68,28 @@ function ComparisonRow({ row, unit }: { row: GridComparisonRow; unit: Unit }) {
   );
 }
 
-function ComparisonTable({
+function LegacyRange({
   sites,
   query,
+  reload,
+  ...props
+}: Controls & { sites: OwnerSite[]; query: string; label: string }) {
+  const { rows, error } = useStationBatch(sites, readGridRange, query);
+  if (!rows) return <Pending error={error} reload={reload} />;
+  return <ComparisonTable {...props} stations={rows} />;
+}
+
+function ComparisonTable({
+  stations,
+  source,
   label,
   filters,
-  reload,
   reset,
-}: Controls & {
-  sites: OwnerSite[];
-  query: string;
+}: Omit<Controls, "reload"> & {
+  stations: StationMonth[][];
+  source?: CheckedReport;
   label: string;
 }) {
-  const { rows: stations, error } = useStationBatch(sites, readGridRange, query);
-  if (!stations) return <Pending error={error} reload={reload} />;
   const { status, unit } = filters;
   const { rows, total } = gridComparisonRows(stations, status);
   if (!rows.length) {
@@ -104,19 +113,17 @@ function ComparisonTable({
         <div className="space-y-1">
           <h2 className="panel-title">{label} · 多站对照</h2>
           <p className="text-muted-foreground text-xs leading-5 tabular-nums">
-            匹配 {total.stations} / {sites.length} 站 · 可比 {supplied.comparable} / {total.count} 站月 · 上网合计{" "}
+            匹配 {total.stations} / {stations.length} 站 · 可比 {supplied.comparable} / {total.count} 站月 · 上网合计{" "}
             {amount(supplied.actualKwh, unit)} {supplied.actualKwh !== null && unit} · 完成率{" "}
             {rate(supplied.completionRate)}
           </p>
         </div>
-        <Button asChild size="sm" variant="outline">
-          <a
-            href={gridComparisonCsv(label, status, rows)}
-            download={`电力云平台-上网多站对照-${label}-${statuses[status]}-虚构.csv`}
-          >
-            <Download /> 导出对照 CSV
-          </a>
-        </Button>
+        <ComparisonDownload
+          key={JSON.stringify([status, unit])}
+          source={source}
+          filename={`电力云平台-上网多站对照-${label}-${statuses[status]}-虚构.csv`}
+          csv={() => gridComparisonCsv(label, status, rows)}
+        />
       </div>
       {empty && (
         <p role="status" className="bg-muted/40 text-muted-foreground px-4 py-3 text-sm">
@@ -172,19 +179,28 @@ function ComparisonTable({
 export function GridComparison({ filters, revision, reload, reset }: Controls & { revision: number }) {
   const { month } = useStation();
   const period = gridPeriod(month, true, { ...filters, status: "all" });
+  const table = { label: period.label, filters, reset };
   return (
     <OwnerReport revision={revision} reload={reload}>
       {(sites) =>
         period.valid && (
-          <ComparisonTable
+          <ComparisonReport
             key={period.query}
             sites={sites}
-            query={period.query}
-            label={period.label}
-            filters={filters}
+            period={period}
             reload={reload}
-            reset={reset}
-          />
+            legacy={<LegacyRange {...table} sites={sites} query={period.query} reload={reload} />}
+          >
+            {(source) => (
+              <ComparisonTable
+                {...table}
+                stations={source.report.stations.map(({ grid }, i) =>
+                  grid.months.map((row) => stationMonth(sites[i], row)),
+                )}
+                source={source}
+              />
+            )}
+          </ComparisonReport>
         )
       }
     </OwnerReport>

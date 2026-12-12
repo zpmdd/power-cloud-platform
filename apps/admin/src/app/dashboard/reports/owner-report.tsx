@@ -1,7 +1,5 @@
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
 
-import { Download } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/api";
 import { monthLabel, number, type Role, type Station } from "@/lib/power";
@@ -10,6 +8,8 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Choice } from "../metering/controls";
 import { amount, rate } from "../metering/metering";
+import { type CheckedReport, ComparisonDownload, ComparisonReport } from "./comparison-report";
+import { gridPeriod, initialFilters } from "./grid-report";
 import {
   comparisonCsv,
   comparisonRows,
@@ -18,6 +18,7 @@ import {
   readProfile,
   readSiteMonth,
   type SiteReading,
+  siteMonth,
 } from "./owner-data";
 
 const all = { owner: "*", station: "*" };
@@ -83,7 +84,7 @@ function MetricCells({ metric, row }: { metric: OwnerRow["generation"]; row: Own
   );
 }
 
-function OwnerTable({ sites, month }: { sites: SiteReading[]; month: string }) {
+function OwnerTable({ sites, month, source }: { sites: SiteReading[]; month: string; source?: CheckedReport }) {
   const { rows, total, owners } = comparisonRows(sites);
   const unknownDays = [total.generation.dayCount, total.grid.dayCount, total.auxiliaryDays].includes(null);
   const empty =
@@ -110,11 +111,11 @@ function OwnerTable({ sites, month }: { sites: SiteReading[]; month: string }) {
             {owners} 家业主 · {total.count} 座电站 · 电量单位 kWh
           </span>
         </div>
-        <Button asChild size="sm" variant="outline">
-          <a href={comparisonCsv(month, rows)} download={`电力云平台-${month}-业主电量对照-虚构.csv`}>
-            <Download /> 导出对照 CSV
-          </a>
-        </Button>
+        <ComparisonDownload
+          source={source}
+          filename={`电力云平台-${month}-业主电量对照-虚构.csv`}
+          csv={() => comparisonCsv(month, rows)}
+        />
       </div>
       {empty && (
         <p role="status" className="bg-muted/40 text-muted-foreground px-4 py-3 text-sm">
@@ -176,7 +177,7 @@ function OwnerTable({ sites, month }: { sites: SiteReading[]; month: string }) {
   );
 }
 
-function MonthlyComparison({ sites, month, reload }: { sites: OwnerSite[]; month: string; reload: () => void }) {
+function LegacyMonth({ sites, month, reload }: { sites: OwnerSite[]; month: string; reload: () => void }) {
   const { rows, error } = useStationBatch(sites, readSiteMonth, month);
   if (!rows) return <Pending error={error} reload={reload} />;
   return <OwnerTable sites={rows} month={month} />;
@@ -229,7 +230,24 @@ function ComparisonFilters({
       </div>
       {selected.length ? (
         <Fragment key={JSON.stringify([month, filter])}>
-          {children ? children(selected) : <MonthlyComparison sites={selected} month={month} reload={reload} />}
+          {children ? (
+            children(selected)
+          ) : (
+            <ComparisonReport
+              sites={selected}
+              period={gridPeriod(month, false, initialFilters)}
+              reload={reload}
+              legacy={<LegacyMonth sites={selected} month={month} reload={reload} />}
+            >
+              {(source) => (
+                <OwnerTable
+                  sites={source.report.stations.map(({ grid }, index) => siteMonth(selected[index], grid.months[0]))}
+                  month={month}
+                  source={source}
+                />
+              )}
+            </ComparisonReport>
+          )}
         </Fragment>
       ) : (
         <Empty>当前授权范围内没有符合条件的电站。</Empty>
@@ -247,13 +265,13 @@ export function OwnerReport({
   reload: () => void;
   children?: (sites: OwnerSite[]) => ReactNode;
 }) {
-  const { stations, role, username, month } = useStation();
+  const { station, stations, role, username, actorId, month } = useStation();
   const [filter, setFilter] = useState(all);
   const sites = useMemo(() => [...new Map(stations.map((site) => [site.id, site])).values()], [stations]);
   if (!sites.length) return <Empty>当前没有可对照的授权电站。</Empty>;
   return (
     <ComparisonFilters
-      key={JSON.stringify([role, username, sites, month, revision])}
+      key={JSON.stringify([role, username, actorId, station.id, sites, month, revision])}
       sites={sites}
       filter={filter}
       change={setFilter}

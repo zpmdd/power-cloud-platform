@@ -86,9 +86,18 @@ export async function readSiteMonth(
   ) {
     throw new ApiError("月报数据不完整或发电记录已变化。", 0);
   }
+  return siteMonth(site, row, generation);
+}
+
+export function siteMonth(
+  site: OwnerSite,
+  row: GridReport["months"][number],
+  generation: Reading = row.metrics.generation,
+): SiteReading {
+  const { export: supplied, auxiliary } = row.metrics;
   return {
     ...site,
-    calendarDays,
+    calendarDays: daysInMonth(row.month),
     generation,
     grid: { ...supplied, dayCount: supplied.dayCount ?? null },
     auxiliary: auxiliary.actualKwh,

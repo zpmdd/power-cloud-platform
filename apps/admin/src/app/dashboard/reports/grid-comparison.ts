@@ -5,7 +5,7 @@ import { type Filters, type GridReport, progress, statuses } from "./grid-report
 import { csvCell, type OwnerSite, type Reading, summarizeReadings, validMetric } from "./owner-data";
 import { daysInMonth } from "./report";
 
-type StationMonth = {
+export type StationMonth = {
   site: OwnerSite;
   month: string;
   days: number;
@@ -51,14 +51,19 @@ export async function readGridRange(
     ) {
       throw new ApiError(`${month} 上网或下网数据不完整，请核对报表。`, 0);
     }
-    return {
-      site,
-      month,
-      days,
-      supplied: { ...supplied, dayCount: supplied.dayCount ?? null },
-      received: { ...received, dayCount: received.dayCount ?? null },
-    };
+    return stationMonth(site, row);
   });
+}
+
+export function stationMonth(site: OwnerSite, row: GridReport["months"][number]): StationMonth {
+  const { export: supplied, import: received } = row.metrics;
+  return {
+    site,
+    month: row.month,
+    days: daysInMonth(row.month),
+    supplied: { ...supplied, dayCount: supplied.dayCount ?? null },
+    received: { ...received, dayCount: received.dayCount ?? null },
+  };
 }
 
 function summarize(parts: StationMonth[]) {
