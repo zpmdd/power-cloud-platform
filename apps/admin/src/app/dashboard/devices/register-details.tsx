@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { History, PencilLine } from "lucide-react";
+import { History, Paperclip, PencilLine } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,7 @@ import { type CatalogDevice, validConfirmation } from "../_components/asset-mode
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
+import { RegisterAttachments } from "./register-attachments";
 import { RegisterModel } from "./register-model";
 import { type RegisterRow, sameConfirmation } from "./registration";
 
@@ -295,9 +296,12 @@ export function RegisterDetails({
   select: (id: string) => void;
   reload: () => void;
 }) {
-  const { station, role } = useStation();
+  const { station, role, username } = useStation();
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
+  const [attachments, setAttachments] = useState(false);
+  const matches =
+    row.id === device.id && row.stationId === station.id && Number.isSafeInteger(row.version) && row.version > 0;
   return (
     <section className="space-y-3 border-b p-4 @xl:p-5" aria-label="台账资料">
       <div className="flex items-center justify-between gap-2">
@@ -337,7 +341,27 @@ export function RegisterDetails({
           <History />
           修订记录
         </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!matches}
+          onClick={() => {
+            select(row.id);
+            setAttachments(true);
+          }}
+        >
+          <Paperclip />
+          补充资料
+        </Button>
       </div>
+      {attachments && matches && (
+        <RegisterAttachments
+          key={JSON.stringify([username, role, station.id, row.id, row.version])}
+          row={row}
+          close={() => setAttachments(false)}
+          reload={reload}
+        />
+      )}
       {editing && (
         <EditForm row={row} close={() => setEditing(false)} reload={reload} review={() => setHistory(true)} />
       )}
