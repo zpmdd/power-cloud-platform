@@ -21,28 +21,43 @@ const resources = {
   organization: "组织档案与草案",
   site: "站点档案",
   defect: "缺陷与消缺",
+  safety: "安全检查",
+  hazard: "隐患治理",
+  event: "不安全事件",
+  tool: "工器具",
 };
+
+type Resource = keyof typeof resources;
+
+function isResource(value: string): value is Resource {
+  return Object.hasOwn(resources, value);
+}
 
 type Activity = {
   id: number;
   stationId: string;
   at: string;
   role: Role;
-  actorId?: string | null;
-  resource: keyof typeof resources;
+  actorId: string | null;
+  resource: Resource | null;
   action: string;
   subjectId: string;
   version: number | null;
 };
 type ActivityPage = { items: Activity[]; nextBefore: number | null };
-type Query = { resource: string; cursors: number[] };
+type Query = { resource: Resource | "all"; cursors: number[] };
 const pageSize = 50;
 
-function matchesQuery(page: unknown, stationId: string, query: Query): page is ActivityPage {
-  if (!page || typeof page !== "object" || !("items" in page) || !("nextBefore" in page)) return false;
+function readPage(page: unknown, stationId: string, query: Query): ActivityPage | undefined {
+  if (!page || typeof page !== "object" || !("items" in page) || !("nextBefore" in page)) return;
   const { items, nextBefore } = page;
-  if (!Array.isArray(items) || items.length > pageSize) return false;
-  if (nextBefore !== null && (!Number.isSafeInteger(nextBefore) || nextBefore !== items.at(-1)?.id)) return false;
+  if (!Array.isArray(items) || items.length > pageSize) return;
+  if (
+    nextBefore !== null &&
+    (typeof nextBefore !== "number" || !Number.isSafeInteger(nextBefore) || nextBefore !== items.at(-1)?.id)
+  )
+    return;
+  const rows: Activity[] = [];
   let before = query.cursors.at(-1) ?? Infinity;
   for (const item of items) {
     if (
@@ -51,7 +66,7 @@ function matchesQuery(page: unknown, stationId: string, query: Query): page is A
       item.id <= 0 ||
       item.id >= before ||
       typeof item.resource !== "string" ||
-      !Object.hasOwn(resources, item.resource) ||
+      !item.resource.trim() ||
       (query.resource !== "all" && query.resource !== item.resource) ||
       typeof item.role !== "string" ||
       !Object.hasOwn(roles, item.role) ||
@@ -66,14 +81,27 @@ function matchesQuery(page: unknown, stationId: string, query: Query): page is A
       !Number.isFinite(Date.parse(item.at)) ||
       (item.version !== null && (!Number.isSafeInteger(item.version) || item.version < 0))
     )
-      return false;
+      return;
+    // “全部业务”可含新版服务新增的分类，仅保留页面需要的字段。
+    rows.push({
+      id: item.id,
+      stationId,
+      at: item.at,
+      role: item.role,
+      actorId: item.actorId ?? null,
+      resource: isResource(item.resource) ? item.resource : null,
+      action: item.action,
+      subjectId: item.subjectId,
+      version: item.version,
+    });
     before = item.id;
   }
-  return true;
+  return { items: rows, nextBefore };
 }
 
-function activityError(error: unknown) {
+function activityError(error: unknown, resource: Query["resource"]) {
   if (!(error instanceof ApiError)) return errorMessage(error);
+  if (error.status === 400 && resource !== "all") return "当前服务无法按此业务筛选，请切换到“全部业务”或重试。";
   if (error.status === 404) return "当前服务未提供本站操作记录，其他记录仍可查看。";
   if (error.status === 403) return "无权查看本站操作记录，请核对角色和授权站点。";
   if (error.status === 401) return "登录已失效，请重新登录。";
@@ -124,7 +152,15 @@ function ActivityTable({ items }: { items: Activity[] }) {
               <td>
                 <time dateTime={item.at}>{timestamp(item.at)}</time>
               </td>
-              <td>{resources[item.resource]}</td>
+              <td>
+                {item.resource === null ? (
+                  <span className="text-muted-foreground" title="当前版本尚未识别此分类">
+                    其他业务
+                  </span>
+                ) : (
+                  resources[item.resource]
+                )}
+              </td>
               <td className="max-w-48 min-w-24 font-medium whitespace-normal">{item.action}</td>
               <td className="max-w-64 min-w-32 [overflow-wrap:anywhere] whitespace-normal select-all">
                 {item.subjectId}
@@ -132,7 +168,7 @@ function ActivityTable({ items }: { items: Activity[] }) {
               <td>{item.version ?? "—"}</td>
               <td>{roles[item.role].name}</td>
               <td>
-                <ActorNumber id={item.actorId ?? null} />
+                <ActorNumber id={item.actorId} />
               </td>
             </tr>
           ))}
@@ -151,6 +187,10 @@ export function StationActivity() {
   const data = current?.data;
   const next = data?.nextBefore;
 
+  function selectResource(value: string) {
+    if (value === "all" || isResource(value)) setQuery({ resource: value, cursors: [] });
+  }
+
   useEffect(() => {
     if (role !== "manager") return;
     const controller = new AbortController();
@@ -163,11 +203,12 @@ export function StationActivity() {
     void jsonRequest<unknown>(role, path, signal).then(
       (page) => {
         if (signal.aborted) return;
-        if (matchesQuery(page, station.id, query)) setResult({ query, data: page });
+        const parsed = readPage(page, station.id, query);
+        if (parsed) setResult({ query, data: parsed });
         else setResult({ query, error: "操作记录与本站或查询条件不符，请重新加载。" });
       },
       (error) => {
-        if (!signal.aborted) setResult({ query, error: activityError(error) });
+        if (!signal.aborted) setResult({ query, error: activityError(error, query.resource) });
       },
     );
     return () => controller.abort();
@@ -183,7 +224,7 @@ export function StationActivity() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Select value={resource} onValueChange={(value) => setQuery({ resource: value, cursors: [] })}>
+          <Select value={resource} onValueChange={selectResource}>
             <SelectTrigger size="sm" aria-label="按业务分类筛选">
               <SelectValue />
             </SelectTrigger>
@@ -196,7 +237,7 @@ export function StationActivity() {
               ))}
             </SelectContent>
           </Select>
-          <Button size="sm" variant="outline" onClick={() => setQuery({ resource, cursors: [] })}>
+          <Button size="sm" variant="outline" onClick={() => selectResource(resource)}>
             <RefreshCw />
             刷新到最新
           </Button>
@@ -210,7 +251,7 @@ export function StationActivity() {
           <Empty>
             {resource === "all" ? "本站暂无操作记录" : "此业务暂无操作记录"}
             {resource !== "all" && (
-              <Button size="sm" variant="outline" onClick={() => setQuery({ resource: "all", cursors: [] })}>
+              <Button size="sm" variant="outline" onClick={() => selectResource("all")}>
                 查看全部业务
               </Button>
             )}
