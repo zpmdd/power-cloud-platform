@@ -20,19 +20,32 @@
           <i data-icon="down"></i>
         </label>
         <div class="month">
-          <button id="prev-month" aria-label="上个月" title="上个月"><i data-icon="left"></i></button>
+          <button id="prev-month" aria-label="上个月" title="上个月" type="button"><i data-icon="left"></i></button>
           <label>
             <i data-icon="calendar"></i><span id="display-month"></span>
             <input id="month" type="month" aria-label="统计月份" min="1000-01" max="9999-12" required>
           </label>
-          <button id="next-month" aria-label="下个月" title="下个月"><i data-icon="right"></i></button>
+          <button id="next-month" aria-label="下个月" title="下个月" type="button"><i data-icon="right"></i></button>
         </div>
       </div>
       <div class="utilities">
         <span id="sync" role="status">连接中</span>
-        <button id="refresh" aria-label="刷新数据" title="刷新数据"><i data-icon="refresh"></i></button>
-        <button id="fullscreen" aria-label="全屏" title="全屏"><i data-icon="expand"></i></button>
+        <button id="open-layout" aria-expanded="false" aria-controls="layout-bar" title="预览和保存单站面板布局" type="button"><i data-icon="panels"></i>布局</button>
+        <button id="refresh" aria-label="刷新数据" title="刷新数据" type="button"><i data-icon="refresh"></i></button>
+        <button id="fullscreen" aria-label="全屏" title="全屏" type="button"><i data-icon="expand"></i></button>
       </div>
+      <section id="layout-bar" aria-label="单站面板布局" hidden>
+        <span class="layout-mini" aria-hidden="true"></span>
+        <span id="layout-hint" role="status"></span>
+        <div id="layout-editor" hidden>
+          <label><input id="layout-monthly" type="checkbox" aria-controls="monthly-panel">左侧月度</label>
+          <label><input id="layout-devices" type="checkbox" aria-controls="device-panel">右侧设备</label>
+          <button id="layout-reset" title="清除本浏览器保存的布局并显示两个面板" type="button">恢复默认</button>
+          <button id="layout-cancel" type="button">取消</button>
+          <button id="layout-save" type="button">保存布局</button>
+        </div>
+        <button id="layout-dismiss" aria-label="关闭布局提示" type="button"><i data-icon="close"></i></button>
+      </section>
     </header>
     <main>
       <section class="stage" aria-label="光伏电站三维示意">
@@ -41,47 +54,47 @@
         <div id="labels"></div>
         <div id="guide">
           <span id="scene-hint">正在加载三维场景</span>
-          <button id="retry-scene" hidden>重新加载</button>
+          <button id="retry-scene" hidden type="button">重新加载</button>
         </div>
         <div class="stage-center">
           <div class="scene-toolbar">
-            <button id="open-operations" class="surface" aria-controls="operations" aria-expanded="false"><i data-icon="activity"></i>运营概况</button>
+            <button id="open-operations" class="surface" aria-controls="operations" aria-expanded="false" type="button"><i data-icon="activity"></i>运营概况</button>
             <div class="scene-top">
-              <button id="light" aria-label="切换夜景" aria-pressed="false"><i data-icon="moon"></i><span>夜景</span></button>
-              <button id="tags" aria-pressed="true"><i data-icon="tag"></i>标注</button>
-              <button id="panels" aria-pressed="false" title="收起两侧面板"><i data-icon="panels"></i><span>净览</span></button>
+              <button id="light" aria-label="切换夜景" aria-pressed="false" type="button"><i data-icon="moon"></i><span>夜景</span></button>
+              <button id="tags" aria-pressed="true" type="button"><i data-icon="tag"></i>标注</button>
+              <button id="panels" aria-pressed="false" title="收起两侧面板" type="button"><i data-icon="panels"></i><span>净览</span></button>
             </div>
           </div>
           <div class="stage-bottom">
             <section id="selection" class="surface" aria-label="已选设备详情" aria-live="polite" hidden>
               <div class="info-top">
-                <i id="selected-icon"></i><h2 id="selected-name"></h2>
+                <i id="selected-icon"></i><h2 id="selected-name">设备详情</h2>
                 <span class="state" id="selected-status"></span>
-                <button id="close" title="关闭详情" aria-label="关闭详情"><i data-icon="close"></i></button>
+                <button id="close" title="关闭详情" aria-label="关闭详情" type="button"><i data-icon="close"></i></button>
               </div>
               <dl>
                 <div><dt>设备编号</dt><dd id="selected-code"></dd></div>
                 <div><dt>类型</dt><dd id="selected-type"></dd></div>
                 <div><dt>型号</dt><dd id="selected-model"></dd></div>
               </dl>
-              <button id="retry-detail" hidden>重新读取设备详情</button>
+              <button id="retry-detail" hidden type="button">重新读取设备详情</button>
             </section>
             <div class="cameras">
               <nav class="surface" aria-label="场景视角">
-                <button data-view="all" aria-pressed="true"><i data-icon="overview"></i>全站</button>
-                <button data-view="arrays" aria-pressed="false"><i data-icon="solar"></i>光伏区</button>
-                <button data-view="grid" aria-pressed="false"><i data-icon="tower"></i>升压站</button>
+                <button data-view="all" aria-pressed="true" type="button"><i data-icon="overview"></i>全站</button>
+                <button data-view="arrays" aria-pressed="false" type="button"><i data-icon="solar"></i>光伏区</button>
+                <button data-view="grid" aria-pressed="false" type="button"><i data-icon="tower"></i>升压站</button>
               </nav>
               <div class="zoom surface">
-                <button id="closer" title="放大" aria-label="放大"><i data-icon="plus"></i></button>
-                <button id="farther" title="缩小" aria-label="缩小"><i data-icon="minus"></i></button>
-                <button id="home" title="恢复全站视角" aria-label="恢复全站视角"><i data-icon="home"></i></button>
+                <button id="closer" title="放大" aria-label="放大" type="button"><i data-icon="plus"></i></button>
+                <button id="farther" title="缩小" aria-label="缩小" type="button"><i data-icon="minus"></i></button>
+                <button id="home" title="恢复全站视角" aria-label="恢复全站视角" type="button"><i data-icon="home"></i></button>
               </div>
             </div>
           </div>
         </div>
       </section>
-      <aside class="metrics" aria-label="月度发电数据">
+      <aside class="metrics" id="monthly-panel" aria-label="月度发电数据">
         <section class="surface panel generation">
           <div class="heading">
             <h2><i data-icon="bolt"></i>月度发电</h2>
@@ -102,10 +115,10 @@
         <section class="surface panel trend">
           <div class="heading">
             <h2><i data-icon="chart"></i>发电趋势</h2>
-            <div class="segment" role="group" aria-label="图表口径">
-              <button id="daily" aria-pressed="true">逐日</button>
-              <button id="total" aria-pressed="false">累计</button>
-            </div>
+            <fieldset class="segment" aria-label="图表口径">
+              <button id="daily" aria-pressed="true" type="button">逐日</button>
+              <button id="total" aria-pressed="false" type="button">累计</button>
+            </fieldset>
           </div>
           <div class="chart-key"><span id="chart-unit">kWh</span><span id="day-count"></span></div>
           <div class="plot">
@@ -114,25 +127,26 @@
           </div>
           <div class="data-point">
             <div class="stepper">
-              <button id="prev-day" aria-label="前一条日报"><i data-icon="left"></i></button>
+              <button id="prev-day" aria-label="前一条日报" type="button"><i data-icon="left"></i></button>
               <span id="day-date">—</span>
-              <button id="next-day" aria-label="后一条日报"><i data-icon="right"></i></button>
+              <button id="next-day" aria-label="后一条日报" type="button"><i data-icon="right"></i></button>
             </div>
             <span id="version"></span>
             <p><strong id="day-value">—</strong> kWh</p>
           </div>
         </section>
       </aside>
-      <aside class="surface panel assets" aria-label="当前设备">
+      <aside class="surface panel assets" id="device-panel" aria-label="当前设备">
         <div class="heading">
           <h2><i data-icon="equipment"></i>设备状态</h2>
           <span>当前台账</span>
+          <button id="hide-revealed" hidden type="button">收起</button>
         </div>
-        <div class="filters" role="group" aria-label="筛选设备">
-          <button data-filter="all" aria-pressed="true">全部<strong>—</strong></button>
-          <button data-filter="normal" aria-pressed="false">正常<strong>—</strong></button>
-          <button data-filter="warning" aria-pressed="false">告警<strong>—</strong></button>
-        </div>
+        <fieldset class="filters" aria-label="筛选设备">
+          <button data-filter="all" aria-pressed="true" type="button">全部<strong>—</strong></button>
+          <button data-filter="normal" aria-pressed="false" type="button">正常<strong>—</strong></button>
+          <button data-filter="warning" aria-pressed="false" title="按类型查看当前告警设备台数" type="button">告警<strong>—</strong></button>
+        </fieldset>
         <div id="devices"></div>
         <p id="assets-state" role="status">读取设备中</p>
         <div class="assets-tip"><i data-icon="pointer"></i>点选设备查看档案与位置</div>
@@ -145,11 +159,16 @@
           <h2 id="overview-title"><i data-icon="activity"></i>运营概况</h2>
           <p id="ops-period"></p>
         </div>
-        <button id="close-operations" aria-label="关闭运营概况" title="关闭运营概况"><i data-icon="close"></i></button>
+        <button id="close-operations" aria-label="关闭运营概况" title="关闭运营概况" type="button"><i data-icon="close"></i></button>
       </div>
       <section>
         <h3>年度发电 <span>电量单位 kWh</span></h3>
         <div id="ops-annual"></div>
+      </section>
+      <section>
+        <h3>设备告警 <span>按本站设备当前状态</span></h3>
+        <div id="ops-warnings"></div>
+        <p class="ops-note">只统计清单中处于告警状态的设备，每台计一次。与报表月份无关，缺陷和历史事件另计。</p>
       </section>
       <section>
         <h3>任务归档 <span>按任务当前状态统计</span></h3>
@@ -163,7 +182,7 @@
       </section>
       <div class="ops-foot">
         <span id="ops-state" role="status"></span>
-        <button id="retry-operations"><i data-icon="refresh"></i>刷新概况</button>
+        <button id="retry-operations" type="button"><i data-icon="refresh"></i>刷新概况</button>
       </div>
     </aside>
     <footer>

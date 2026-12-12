@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { fov, matchDevices, stationLayout, viewpoint } from './layout.js';
+import { alignCamera, fov, matchDevices, stationLayout, viewpoint } from './layout.js';
 import { makeMaterials, makeSky } from './materials.js';
 import { makeStation } from './model.js';
 
@@ -187,8 +187,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
       top: centerBox.top - hostBox.top, bottom: centerBox.bottom - hostBox.top,
       width: centerBox.width
     };
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    alignCamera(camera, width, height, bounds.left, bounds.right);
     renderer.setPixelRatio(Math.min(devicePixelRatio, Math.sqrt(2700000 / (width * height))));
     renderer.setSize(width, height, false);
     if (shot) move(frameShot(), false);

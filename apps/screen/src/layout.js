@@ -51,6 +51,16 @@ const presets = {
 };
 
 export const fov = 44;
+
+// Offset projection rather than moving the target. Orbit, labels and ray picking
+// then share the same optical center when only one rail is visible.
+export function alignCamera(camera, width, height, left, right) {
+  const offset = (width - left - right) / 2;
+  camera.aspect = width / height;
+  if (Math.abs(offset) > .5) camera.setViewOffset(width, height, offset, 0, width, height);
+  else camera.clearViewOffset();
+}
+
 export function viewpoint(view, usableWidth, canvasHeight, site, frame = null) {
   const side = site?.side ?? 1;
   const preset = typeof view === 'string';

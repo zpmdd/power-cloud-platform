@@ -9,7 +9,7 @@
   --inset: clamp(14px, 1.4vw, 40px);
   --gutter: clamp(10px, 1.65vh, 22px);
   --rail: clamp(262px, 20vw, 448px);
-  --head: clamp(64px, 8.5vh, 112px);
+  --header-height: clamp(64px, 8.5vh, 112px);
   --foot: clamp(36px, 5.2vh, 76px);
   --pad: clamp(14px, 1.27vw, 28px);
   --small: clamp(11px, .8vw, 17px);
@@ -22,6 +22,7 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent }
 [hidden] { display: none !important }
 h1, h2, body, p, dl, dd { margin: 0 }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0 }
 button, input, select, a { font: inherit; color: inherit; cursor: pointer }
 button, select { padding: 0; background: transparent; border: none }
 button, h2, a, .state { display: inline-flex; gap: .48em; align-items: center; white-space: nowrap }
@@ -37,12 +38,15 @@ a:hover { color: var(--mint) }
 i { display: inline-flex; flex: none; font-size: inherit }
 svg { width: 1.3em; height: 1.3em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round }
 strong { font: 600 1.8em/1.08 var(--num); color: var(--ink) }
-body { height: 100dvh; overflow: hidden; isolation: isolate }
+body {
+  --head: calc(var(--header-height) + var(--layout-height, 0px));
+  height: 100dvh; overflow: hidden; isolation: isolate
+}
 header, .brand, .scope, .utilities, .month, .month label, .picker, footer { display: flex; align-items: center }
 header {
   height: var(--head); position: relative; z-index: 4; padding: 0 var(--inset);
   background: linear-gradient(178deg,#061724eb,#0c2335ce); border-bottom: var(--hair);
-  display: grid; grid-template-columns: 1fr auto 1fr; backdrop-filter: blur(14px);
+  display: grid; grid-template-columns: 1fr auto 1fr; grid-template-rows: var(--header-height) auto; backdrop-filter: blur(14px);
 }
 .brand { gap: .8em }
 .brand img { width: clamp(34px, 2.8vw, 62px) }
@@ -67,6 +71,27 @@ option { color: var(--ink); background-color: #0c202e }
 #month::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; cursor: pointer }
 .utilities { gap: .7em; justify-self: end }
 .utilities button { width: 2.82em }
+#open-layout { width: auto; padding: 0 .8em }
+#open-layout[aria-expanded=true], #hide-revealed { color: var(--mint) }
+.editing-layout { --layout-height: clamp(48px, 6vh, 68px) }
+.layout-notice { --layout-height: clamp(34px, 4vh, 46px) }
+#layout-bar, #layout-editor, #layout-editor label { display: flex; align-items: center; justify-content: center; gap: .8em }
+#layout-bar { grid-column: 1 / -1; height: var(--layout-height); border-top: var(--hair); color: var(--muted) }
+.layout-mini {
+  display: flex; justify-content: space-between; width: 3.45em; height: 2em;
+  padding: .2em; border-radius: 4px; border: 1px solid #77a4bc; background: #486f942c
+}
+.layout-mini::before, .layout-mini::after { content: ""; width: 23%; background: var(--mint); border-radius: 1px }
+.hide-monthly .layout-mini::before, .hide-devices .layout-mini::after { background: #819ca538 }
+#layout-hint { font-size: var(--small); color: var(--mint) }
+#layout-hint.layout-error { color: var(--amber) }
+#layout-editor { color: var(--ink); gap: .4em; margin-left: 1em }
+#layout-editor label { cursor: pointer; gap: .45em; white-space: nowrap; min-height: 2.6em; padding: 0 .55em }
+#layout-editor input { margin: 0; width: 1.18em; height: 1.18em; accent-color: var(--mint) }
+#layout-editor button { min-height: 2.6em; padding: 0 .85em; border: var(--hair) }
+#layout-editor #layout-reset { color: #d4e4ec; border-color: transparent }
+#layout-editor #layout-save { background: var(--mint); color: #082832; font-weight: 600 }
+#layout-dismiss { min-width: 2.4em; min-height: 2.4em }
 #sync { font-size: var(--small); color: #d0e0e8; margin-right: .6em; white-space: nowrap }
 #sync::before, .state::before, .tag::before {
   content: ""; display: inline-block; width: .55em; height: .55em; border-radius: 50%;
@@ -175,7 +200,7 @@ h2 i { color: var(--mint); font-size: .93em }
 #day-date { font-size: 1.07em }
 #version { margin-right: auto }
 .assets { grid-column: 3 }
-.assets .stale { color: var(--amber); text-align: right }
+#hide-revealed { padding: .3em; flex: none }
 .filters { padding: clamp(10px, 1.8vh, 28px) 0; gap: .6em; font-size: var(--small) }
 .filters button { flex: 1; color: #c2d5e2; flex-direction: column; padding: .5em .2em .6em; background: #b5e6ff09; gap: .25em }
 .filters button[aria-pressed=true] { box-shadow: inset 0 0 0 1px #b8dcef40; background: #a3d6f117 }
@@ -189,10 +214,12 @@ h2 i { color: var(--mint); font-size: .93em }
 }
 .device-types:empty { display: none }
 .device-types [data-type] { min-height: 2.6em; padding-inline: .4em; background: #91c8de0d; color: #c2d5e2 }
-.device-types button:focus-visible { outline-offset: -2px }
+.device-types [data-type]:focus-visible { outline-offset: -2px }
 .device-types button[aria-pressed=true] { color: var(--mint); background: #69efd118; box-shadow: inset 0 0 0 1px #69efd18c }
 .device-types button span { overflow: hidden; text-overflow: ellipsis }
 .device-types strong { font-size: 1.3em; color: inherit }
+.warning-types { color: var(--amber) }
+.warning-types button[aria-pressed=true] { color: var(--amber); background: #ffd18212; box-shadow: inset 0 0 0 1px #ffd18280 }
 #devices { display: grid; flex: 1; grid-auto-rows: max(43px,12.5%); overflow: auto; scrollbar-width: thin; scrollbar-color: #527382 transparent }
 #devices:empty { display: none }
 #assets-state { flex: 1 }
@@ -208,12 +235,13 @@ footer { height: var(--foot); padding: 0 var(--inset); color: #e2edf4; font-size
 @media (max-width: 1150px) {
   :root { --rail: 240px; --pad: 12px }
   .brand span { display: none }
+  #sync { max-width: 9.5em; white-space: normal; text-align: right }
   .zoom button { width: 2.15em }
   .cameras button { padding: 0 .62em }
   .scene-top { margin: 0 }
 }
 @media (max-height: 690px) {
-  :root { --head: 56px; --gutter: 8px; --foot: 32px }
+  :root { --header-height: 56px; --gutter: 8px; --foot: 32px }
   .assets-tip { display: none }
   .filters { padding: 8px 0 }
   .heading { height: 38px }
@@ -224,9 +252,9 @@ footer { height: var(--foot); padding: 0 var(--inset); color: #e2edf4; font-size
   .data-point { min-height: 38px }
 }
 @media (max-width: 920px), (max-height: 520px) {
-  :root { --head: 106px; --foot: 42px; --pad: 16px; --small: 12px; font-size: 14px }
+  :root { --header-height: 106px; --foot: 42px; --pad: 16px; --small: 12px; font-size: 14px }
   body { height: auto; overflow: auto; background: #091825 }
-  header { grid-template-columns: 1fr auto; grid-template-rows: 53px 48px; backdrop-filter: none }
+  header { grid-template-columns: 1fr auto; grid-template-rows: 53px 48px auto; backdrop-filter: none }
   .scope { grid-column: 1 / -1; grid-row: 2; justify-content: space-between }
   .picker { min-width: 0; flex: 1 }
   .scope, .utilities { font-size: 12px }
@@ -245,6 +273,7 @@ footer { height: var(--foot); padding: 0 var(--inset); color: #e2edf4; font-size
   .metrics { grid-template-rows: 305px 340px }
   .heading { height: 50px }
   .assets { grid-column: 2 }
+  .hide-monthly .assets, .hide-devices .metrics { grid-column: 1 / -1; min-height: 590px }
   .device-types [data-type] { min-height: 36px }
   .gestures, #panels { display: none }
   .wide .metrics { display: grid }
@@ -253,6 +282,34 @@ footer { height: var(--foot); padding: 0 var(--inset); color: #e2edf4; font-size
   .cameras { gap: 6px }
   .cameras button { padding-inline: .6em }
   .tag { --lead: 15px }
+}
+@media (min-width: 921px) and (min-height: 521px) {
+  .hide-monthly .stage-center { left: var(--inset) }
+  .hide-devices .stage-center { right: var(--inset) }
+  .show-operations .stage-center { right: calc(32em + 2 * var(--inset)) }
+}
+@media (min-width: 921px) and (max-width: 1199px) and (min-height: 521px) {
+  .show-operations .metrics { visibility: hidden }
+  .show-operations .stage-center { left: var(--inset) }
+}
+.hide-monthly .metrics, .hide-devices .assets { display: none }
+@media (max-width: 810px) {
+  .editing-layout { --layout-height: 78px }
+  #layout-bar { flex-wrap: wrap; align-content: center; column-gap: .65em; row-gap: .3em; font-size: 12px }
+  #layout-editor { width: 100%; margin-left: 0 }
+}
+@media (max-width: 510px) {
+  .utilities { gap: .45em }
+  #sync { max-width: 8em; white-space: normal; line-height: 1.3 }
+  #open-layout { padding-inline: .5em }
+  .editing-layout { --layout-height: 108px }
+  #layout-editor { flex-wrap: wrap; gap: .2em }
+  #layout-editor label { width: 44% }
+  #layout-editor button { padding-inline: .8em }
+  .layout-notice { --layout-height: 46px }
+  .layout-notice .layout-mini { display: none }
+  #layout-hint { max-width: calc(100% - 4.2em) }
+  .editing-layout #layout-hint { font-size: 11px }
 }
 @media (max-width: 650px) {
   main { display: flex; flex-direction: column }
@@ -317,6 +374,13 @@ body.needs-station { height: 100dvh; overflow: hidden; background: radial-gradie
 #operations td:nth-child(2), #operations thead th:nth-child(2) { color: var(--mint); background-color: #4dd9bb0b }
 #operations td:nth-child(2) { font-size: 1.34em }
 #ops-production { margin-top: .85em; border-top: var(--hair); padding-top: .65em }
+#ops-warnings { font-size: var(--small) }
+#ops-warnings table { margin-top: .55em }
+#ops-warnings [scope=row] { overflow-wrap: anywhere }
+#ops-warnings button {
+  padding: .45em .55em; color: var(--amber); background: #ffc47012;
+  font-family: "PingFang SC", "Microsoft YaHei", sans-serif; font-size: var(--small); line-height: 1.3
+}
 .ops-note { line-height: 1.55; margin-top: .55em }
 .defect-numbers { display: grid; grid-template-columns: repeat(3,1fr); padding: .25em 0 }
 .defect-numbers>div:not(:first-child) { padding-left: 1em; border-left: var(--hair) }

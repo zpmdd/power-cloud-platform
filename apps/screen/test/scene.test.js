@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PerspectiveCamera, Raycaster, Vector3, Group, MeshStandardMaterial } from 'three';
-import { fov, matchDevices, stationLayout, viewpoint } from '../src/layout.js';
+import { alignCamera, fov, matchDevices, stationLayout, viewpoint } from '../src/layout.js';
 import { makeStation } from '../src/model.js';
 
 function cameraAt(site, view, width, height, usableWidth, frame = null) {
@@ -56,6 +56,32 @@ test('站区方阵数量、通道和蓄水池有实物差异，分区镜头与�
 });
 
 for (const site of sites) {
+  test(`${site.id} 左右单栏、双栏、净览与预览切换后，设备对焦和射线仍在可见区`, () => {
+    const { root } = build(site);
+    const ray = new Raycaster();
+    for (const [w, h, inset, rail] of [[940, 540, 14, 240], [1280, 720, 18, 262], [1920, 1080, 27, 384]]) {
+      const camera = new PerspectiveCamera(fov, w / h, .22, 1100);
+      for (const [monthly, devices] of [[true, false], [false, true], [false, false], [true, true]]) {
+        const left = monthly ? 2 * inset + rail : inset;
+        const right = w - (devices ? 2 * inset + rail : inset);
+        alignCamera(camera, w, h, left, right);
+        const frame = { top: h < 600 ? 212 : 245, bottom: h - 242 };
+        for (const p of site.placements) {
+          const { eye, target } = viewpoint(p, right - left, h, site, frame);
+          camera.position.copy(eye);
+          camera.lookAt(target);
+          camera.updateMatrixWorld();
+          const anchor = new Vector3(p.x, p.height, p.z).project(camera);
+          assert.ok(Math.abs((1 + anchor.x) * w - left - right) < .01);
+          assert.ok((1 - anchor.y) * h / 2 >= frame.top - .01);
+          ray.setFromCamera(new Vector3(p.x, p.height * .63, p.z).project(camera), camera);
+          const hit = ray.intersectObjects(root.children, false).find(item => !item.object.material.transparent);
+          assert.equal(hit?.object.userData.deviceCodes?.[hit.instanceId], p.code);
+        }
+      }
+    }
+  });
+
   test(`${site.id} 设备近景在超宽、竖屏、横屏和窄屏中为标牌与详情卡留出空间`, () => {
     const { root } = build(site);
     const ray = new Raycaster();

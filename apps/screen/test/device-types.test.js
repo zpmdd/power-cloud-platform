@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deviceMatches, devices, deviceTypeCounts, reconcileDevices } from '../src/data.js';
+import { deviceMatches, devices, deviceSummary, deviceTypeCounts, reconcileDevices } from '../src/data.js';
 import { matchDevices } from '../src/layout.js';
 import { validateState } from '../src/session.js';
 
@@ -38,6 +38,28 @@ test('类型筛选命中全编号并保留定位，取消或改选状态后按�
   assert.deepEqual(visible('all', '逆变'), []);
 });
 
+test('告警台数按本站清单的类型与状态取交集，忽略事件、缺陷和其他字段', () => {
+  const items = [
+    ...list.map(item => ({ ...item, alarmCount: 99, defects: 7, offline: true })),
+    { ...list[2], id: 'S1-D4' },
+    { ...list[2], id: 'S1-D6', type: '主变' }
+  ];
+  const { total, warnings, types } = deviceSummary(items);
+  assert.equal(total, 6);
+  assert.equal(warnings, 3);
+  assert.equal(types.size, 4);
+  assert.deepEqual(types.get('逆变器'), { total: 3, warnings: 2 });
+  assert.deepEqual(types.get('箱变'), { total: 1, warnings: 0 });
+  for (const [type, group] of types) {
+    const rows = items.filter(d => deviceMatches(d, 'warning', type));
+    assert.equal(rows.length, group.warnings);
+    assert.ok(rows.every(d => d.type === type && d.status === 'warning'));
+  }
+  assert.deepEqual(items.filter(d => deviceMatches(d, 'warning', '逆变器')).map(d => d.id), ['S1-D3', 'S1-D4']);
+  assert.equal(deviceSummary(items.map(d => ({ ...d, status: 'normal' }))).warnings, 0);
+  assert.deepEqual(deviceSummary([]), { total: 0, warnings: 0, types: new Map() });
+});
+
 test('更新或换站后按新清单重计，旧服务可省略站点字段，错站、空类型或重复设备拒绝整批', async t => {
   const signal = new AbortController().signal;
   let result = list;
@@ -63,8 +85,10 @@ test('类型筛选仅随同站月同设备重载恢复，兼容旧选择并拒�
   const typed = { ...state, typeFilter: '逆变器' };
   assert.deepEqual(read(state), state);
   assert.deepEqual(read(typed), typed);
+  const alarms = { ...typed, filter: 'warning' };
+  assert.deepEqual(read(alarms), alarms);
   for (const change of [{ site: 'S2' }, { month: '2026-10' }, { device: 'S1-D1' },
-    { typeFilter: [] }, { typeFilter: ' ' }, { filter: 'warning' }]) {
+    { typeFilter: [] }, { typeFilter: ' ' }, { filter: 'normal' }]) {
     assert.equal(read({ ...typed, ...change }), null);
   }
 });

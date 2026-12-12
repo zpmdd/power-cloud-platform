@@ -45,14 +45,27 @@ export async function devices(stationId, signal) {
 }
 
 // Count the same validated station list used for the rows, including devices without a 3D slot.
+export function deviceSummary(list) {
+  const types = new Map();
+  let warnings = 0;
+  for (const { type, status } of list) {
+    const group = types.get(type) ?? { total: 0, warnings: 0 };
+    group.total++;
+    if (status === 'warning') {
+      warnings++;
+      group.warnings++;
+    }
+    types.set(type, group);
+  }
+  return { total: list.length, warnings, types };
+}
+
 export function deviceTypeCounts(list) {
-  const counts = new Map();
-  for (const { type } of list) counts.set(type, (counts.get(type) ?? 0) + 1);
-  return counts;
+  return new Map(Array.from(deviceSummary(list).types, ([type, group]) => [type, group.total]));
 }
 
 export function deviceMatches(device, status, type) {
-  return type != null ? device.type === type : status === 'all' || device.status === status;
+  return (type == null || device.type === type) && (status === 'all' || device.status === status);
 }
 
 export class DeviceMismatch extends Error {

@@ -54,12 +54,13 @@ const sections = {
   defects: ['缺陷统计', defects]
 };
 
-export function mountDrawer(refresh) {
+export function mountDrawer(refresh, showWarnings) {
   const drawer = byId('operations');
   const trigger = /** @type {HTMLButtonElement} */ (byId('open-operations'));
   const closeButton = byId('close-operations');
   const retry = /** @type {HTMLButtonElement} */ (byId('retry-operations'));
   const status = byId('ops-state');
+  const warningBlock = byId('ops-warnings');
   const taskSection = byId('ops-inspections').closest('section');
   taskSection.querySelector('h3').firstChild.textContent = '任务执行与归档 ';
   taskSection.querySelector('h3 span').textContent = '曾提交即计执行';
@@ -75,6 +76,7 @@ export function mountDrawer(refresh) {
   function close() {
     reading?.abort();
     previous = null;
+    warningBlock.replaceChildren();
     for (const id of Object.keys(sections)) byId('ops-' + id).replaceChildren();
     drawer.hidden = true;
     trigger.setAttribute('aria-expanded', 'false');
@@ -107,6 +109,49 @@ export function mountDrawer(refresh) {
     retry.disabled = true;
     status.classList.remove('ops-error');
     status.textContent = '正在更新月报和概况';
+    warningBlock.textContent = '正在读取本站设备';
+    warningBlock.classList.remove('ops-error');
+  }
+
+  function renderWarnings(summary, message) {
+    if (drawer.hidden) return;
+    warningBlock.classList.toggle('ops-error', !summary);
+    if (!summary) {
+      warningBlock.textContent = message;
+      return;
+    }
+    const { total, warnings, types } = summary;
+    warningBlock.textContent = `全站 ${total} 台 · ${types.size} 类 · 告警 ${warnings} 台`;
+    if (!total) {
+      warningBlock.append(' · 暂无设备');
+      return;
+    }
+    const table = document.createElement('table');
+    table.innerHTML = '<thead><tr><th scope="col">设备类型</th><th scope="col">设备台数</th><th scope="col">告警台数</th></tr></thead>';
+    const rows = table.createTBody();
+    for (const [type, group] of types) {
+      const row = rows.insertRow();
+      const name = document.createElement('th');
+      name.scope = 'row';
+      name.textContent = type;
+      row.append(name);
+      row.insertCell().textContent = String(group.total);
+      const cell = row.insertCell();
+      if (!group.warnings) {
+        cell.textContent = '0';
+        continue;
+      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.type = type;
+      button.textContent = `${group.warnings}  查看 ›`;
+      button.setAttribute('aria-label', `查看${type}告警设备 ${group.warnings} 台`);
+      button.onclick = () => {
+        if (warningBlock.contains(button) && !drawer.hidden) showWarnings(type);
+      };
+      cell.append(button);
+    }
+    warningBlock.append(table);
   }
 
   function finish(message) {
@@ -140,7 +185,7 @@ export function mountDrawer(refresh) {
       block.classList.toggle('ops-error', mismatch || !data?.[id]);
     }
     const legacy = data?.inspections?.legacy || data?.production?.legacy;
-    if (failed) return finish(message || '部分指标未更新，请重试');
+    if (failed || warningBlock.classList.contains('ops-error')) return finish(message || '部分指标未更新，请重试');
     return finish(message || (legacy ? '旧服务未提供执行统计' : ''));
   }
 
@@ -165,11 +210,12 @@ export function mountDrawer(refresh) {
     status.textContent = '等待电站清单';
     byId('ops-period').textContent = '';
     byId('defect-period').textContent = '';
+    warningBlock.replaceChildren();
     for (const id of Object.keys(sections)) byId('ops-' + id).replaceChildren();
   }
   return {
     isOpen: () => !drawer.hidden,
-    open, close, start, clear, finish, renderOverview,
+    open, close, start, clear, finish, renderOverview, renderWarnings,
     prepare(station, period) {
       if (site?.id !== station?.id || month !== period) clear();
       if (!drawer.hidden) busy();

@@ -1,10 +1,11 @@
 import '@fontsource/barlow-semi-condensed/latin-600.css';
 import {
   amount, integer, rate, isMonth, shiftMonth, stations, deviceInfo, DeviceMismatch, reconcileDevices,
-  deviceMatches, deviceTypeCounts
+  deviceMatches, deviceSummary
 } from './data.js';
 import { readAddress, writeAddress } from './navigation.js';
 import { loadOnReload, saveOnReload } from './session.js';
+import { mountPanels } from './panels.js';
 import { mountDrawer } from './drawer.js';
 import { mountRegion } from './region.js';
 import { accessDenied, readStation } from './region-data.js';
@@ -31,7 +32,7 @@ typeButtons.className = 'device-types';
 typeButtons.setAttribute('role', 'group');
 typeButtons.setAttribute('aria-label', '按设备类型筛选，数量单位为台');
 byId('devices').before(typeButtons);
-const drawer = mountDrawer(refresh);
+const drawer = mountDrawer(refresh, showWarnings);
 const region = mountRegion(enterSite, () => {
   if (drawer.isOpen()) drawer.close();
   detailRequest?.abort();
@@ -46,6 +47,7 @@ let report;
 let activeDay = -1;
 let cumulative = false;
 let list = [];
+let summary = deviceSummary(list);
 let selected;
 let filter = 'all';
 let typeFilter = null;
@@ -55,6 +57,9 @@ let activeView = 'all';
 let initial = true;
 let pendingDay, pendingDevice, pendingPose, pendingNight;
 let warningTimer;
+const panels = mountPanels(() => scene?.resize(), () => {
+  if (drawer.isOpen()) drawer.close();
+});
 
 function linkWarning(message = '') {
   clearTimeout(warningTimer);
@@ -71,7 +76,7 @@ window.addEventListener('pagehide', () => {
     site: site.id, month: month.value, filter, typeFilter, view: activeView, pose: scene?.pose(),
     day: report?.days[activeDay]?.date, device: selected?.id, cumulative,
     night: byId('light').getAttribute('aria-pressed') === 'true',
-    tagsHidden: byId('labels').hidden, wide: document.body.classList.contains('wide'),
+    tagsHidden: byId('labels').hidden, wide: panels.isWide(),
     overview: drawer.isOpen(), regional: region.isOpen()
   });
 });
@@ -98,7 +103,7 @@ function restorePage(scope) {
   setFilter(saved.filter, saved.typeFilter);
   if (saved.cumulative) byId('total').click();
   if (saved.tagsHidden) byId('tags').click();
-  if (saved.wide) byId('panels').click();
+  if (saved.wide) panels.restoreWide();
   if (saved.regional && history.state?.screenRegion == null && !region.isOpen()) region.open(false);
   if (saved.overview && !region.isOpen()) drawer.open();
   forButtons('view', button => pressed(button, !pendingDevice && button.dataset.view === activeView));
@@ -152,8 +157,21 @@ for (const id of ['daily', 'total']) {
 function setFilter(next, type = null) {
   filter = next;
   typeFilter = type;
-  forButtons('filter', button => pressed(button, type == null && button.dataset.filter === filter));
-  for (const button of typeButtons.querySelectorAll('button')) pressed(button, button.dataset.type === type);
+  const warnings = filter === 'warning';
+  forButtons('filter', button => pressed(button, (type == null || warnings) && button.dataset.filter === filter));
+  typeButtons.classList.toggle('warning-types', warnings);
+  if (typeButtons.firstChild) {
+    typeButtons.firstChild.textContent = warnings ? '告警台数' : '分类台数';
+    typeButtons.setAttribute('aria-label', warnings ? '按类型筛选告警设备，数量单位为台' : '按设备类型筛选，数量单位为台');
+  }
+  for (const button of typeButtons.querySelectorAll('button')) {
+    const key = button.dataset.type;
+    const group = summary.types.get(key);
+    button.querySelector('strong').textContent = String(warnings ? group.warnings : group.total);
+    button.title = warnings ? `${key}告警 ${group.warnings} 台，共 ${group.total} 台` : `${key} ${group.total} 台`;
+    button.setAttribute('aria-label', button.title);
+    pressed(button, key === type);
+  }
   const container = byId('devices');
   container.scrollTop = 0;
   let visible = 0;
@@ -164,33 +182,38 @@ function setFilter(next, type = null) {
   container.hidden = visible === 0;
   if (list.length) {
     byId('assets-state').hidden = visible > 0;
-    text('assets-state', '没有匹配的设备');
+    text('assets-state', warnings ? (type ? '该类型暂无告警设备' : '本站暂无告警设备') : '没有匹配的设备');
   }
 }
 
 function renderTypes() {
-  const counts = deviceTypeCounts(list);
-  if (!counts.has(typeFilter)) typeFilter = null;
+  if (!summary.types.has(typeFilter)) typeFilter = null;
   typeButtons.replaceChildren();
-  if (!counts.size) return;
-  const label = document.createElement('span');
-  label.textContent = '分类台数';
-  typeButtons.append(label);
-  for (const [type, count] of counts) {
+  if (!summary.types.size) return;
+  typeButtons.append(document.createElement('span'));
+  for (const type of summary.types.keys()) {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.type = type;
-    button.title = `${type} · ${count} 台`;
-    button.setAttribute('aria-label', `${type} ${count} 台`);
     button.setAttribute('aria-controls', 'devices');
     const name = document.createElement('span');
     name.textContent = type;
-    const total = document.createElement('strong');
-    total.textContent = String(count);
-    button.append(name, total);
-    button.onclick = () => setFilter('all', typeFilter === type ? null : type);
+    button.append(name, document.createElement('strong'));
+    button.onclick = () => setFilter(filter === 'warning' ? 'warning' : 'all', typeFilter === type ? null : type);
     typeButtons.append(button);
   }
+}
+
+function showWarnings(type) {
+  const matches = list.filter(device => deviceMatches(device, 'warning', type));
+  if (!matches.length || region.isOpen()) return;
+  drawer.close();
+  panels.revealDevices();
+  setFilter('warning', type);
+  const first = /** @type {HTMLButtonElement | null} */ (byId('devices').querySelector('button:not([hidden])'));
+  first?.focus({ preventScroll: true });
+  if (matches.length === 1) chooseDevice(matches[0].id);
+  else first?.scrollIntoView({ block: 'nearest' });
 }
 
 function displaySelection(scroll = false) {
@@ -279,14 +302,17 @@ function syncDevice(deviceId) {
 }
 
 function deviceFailure(reason) {
-  if (!list.length) return renderDevices(null, reason + '，请刷新');
-  assetLabel.textContent = reason + ' · 上次清单';
-  assetLabel.classList.add('stale');
+  // Keep only the requested ID for retry. A failed list cannot establish current status.
+  detailRequest?.abort();
+  pendingDevice = selected?.id ?? pendingDevice;
+  selected = null;
+  renderDevices(null, reason + '，请刷新');
 }
 
 function renderDevices(items, message = '本站暂无设备') {
-  assetLabel.textContent = '当前台账';
-  assetLabel.classList.remove('stale');
+  summary = deviceSummary(items ?? []);
+  drawer.renderWarnings(items ? summary : null, message);
+  assetLabel.textContent = items ? `当前台账 · ${summary.types.size} 类` : '当前台账';
   const container = byId('devices');
   const locating = Boolean(pendingDevice);
   const { current, changed, selectionLost } = reconcileDevices(list, items, selected?.id ?? pendingDevice);
@@ -307,7 +333,7 @@ function renderDevices(items, message = '本站暂无设备') {
   text('assets-state', message);
   forButtons('filter', button => {
     const type = button.dataset.filter;
-    const count = type === 'all' ? list.length : list.filter(d => d.status === type).length;
+    const count = type === 'all' ? summary.total : type === 'warning' ? summary.warnings : summary.total - summary.warnings;
     button.querySelector('strong').textContent = items ? String(count) : '—';
     button.disabled = list.length === 0;
   });
@@ -354,6 +380,7 @@ function updateLink(push = false) {
 
 function resetSite(next) {
   linkWarning();
+  if (site || !next) panels.changeStation();
   detailRequest?.abort();
   selected = null;
   pendingDay = pendingDevice = pendingPose = null;
@@ -484,7 +511,7 @@ async function refresh() {
   if (assets.status === 'fulfilled') renderDevices(assets.value);
   else deviceFailure(assets.reason?.status === 409 ? '版本冲突' : '设备读取失败');
   const issue = drawer.renderOverview(overview, monthly.status === 'fulfilled' ? monthly.value : null);
-  const kept = (monthly.status === 'rejected' && report) || (assets.status === 'rejected' && list.length);
+  const kept = monthly.status === 'rejected' && report;
   if (conflict) setSync('error', '版本冲突，请刷新');
   else if (!ok) setSync('error', kept ? '同步失败 · 部分数据未更新' : '同步失败');
   else if (!allAvailable) setSync('error', '部分站点未更新');
@@ -557,16 +584,8 @@ document.addEventListener('fullscreenchange', () => {
   icon(button.querySelector('i'), document.fullscreenElement ? 'shrink' : 'expand');
 });
 
-byId('panels').onclick = () => {
-  const clean = document.body.classList.toggle('wide');
-  const button = byId('panels');
-  pressed(button, clean);
-  button.title = clean ? '显示两侧面板' : '收起两侧面板';
-  button.querySelector('span').textContent = clean ? '面板' : '净览';
-  scene?.resize();
-};
 window.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || !site) return;
+  if (event.key !== 'Escape' || panels.cancel() || !site) return;
   if (region.isOpen()) region.close();
   else if (drawer.isOpen()) drawer.close();
   else if (!document.fullscreenElement) showView();
