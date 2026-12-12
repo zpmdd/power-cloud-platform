@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from domain import Problem, SCOPES, check, now
 
-from . import approvals, templates
+from . import approvals, csv_io, templates
 
 
 _ACTIONS = {
@@ -96,6 +96,16 @@ def _list(db, sid, resource, query):
     return [_decode(row) for row in db.execute(sql, params)]
 
 
+def _versioned_plans(db, sid, query):
+    plans = _list(db, sid, "plans", query)
+    versions = dict(db.execute("""
+        SELECT planId,MAX(version) FROM production_plan_revisions
+        WHERE stationId=? GROUP BY planId""", (sid,)))
+    for plan in plans:
+        plan["version"] = versions[plan["id"]]
+    return plans
+
+
 def _date(value):
     check(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}", value),
           400, "请填写 YYYY-MM-DD 格式的计划日期")
@@ -112,26 +122,35 @@ def _dates(body):
     return start, end
 
 
-def _plan_snapshot(db, sid, body):
-    check(isinstance(body, dict) and body.keys() <= {"planId", "planVersion", "startDate", "endDate"},
-          400, "下达字段无效")
-    plan_id = body.get("planId")
-    check(isinstance(plan_id, str) and plan_id.strip(), 400, "请选择生产方案")
+def _current_plan(db, sid, plan_id):
     plan = _get(db, sid, "plans", plan_id)
-    version = templates.version(db, sid, plan_id)
+    plan["version"] = templates.version(db, sid, plan_id)
+    return plan
+
+
+def _snapshot(plan, body):
+    version = plan["version"]
     if "planVersion" in body:
         check(type(body["planVersion"]) is int, 400, "方案版本须为整数")
         check(body["planVersion"] == version, 409, "方案已变更，请刷新后核对最新方案")
     check(plan["items"], 400, "生产方案缺少执行项")
     start, end = _dates(body)
     check(start.month in plan["months"], 400, "计划开始日期不在方案执行月份内")
-    return dict(planId=plan_id, planName=plan["name"],
+    return dict(planId=plan["id"], planName=plan["name"],
                 planVersion=version, title=plan["title"], category=plan["category"], cycle=plan["cycle"],
                 items=plan["items"], startDate=start.isoformat(), endDate=end.isoformat())
 
 
-def _draft(db, sid, body, index):
-    return dict(_plan_snapshot(db, sid, body), stationId=sid, id=f"preview-{index}",
+def _plan_snapshot(db, sid, body):
+    check(isinstance(body, dict) and body.keys() <= {"planId", "planVersion", "startDate", "endDate"},
+          400, "下达字段无效")
+    plan_id = body.get("planId")
+    check(isinstance(plan_id, str) and plan_id.strip(), 400, "请选择生产方案")
+    return _snapshot(_current_plan(db, sid, plan_id), body)
+
+
+def _draft(sid, snapshot, index):
+    return dict(snapshot, stationId=sid, id=f"preview-{index}",
                 status="assigned", result="", itemResults={}, version=0, history=[])
 
 
@@ -164,14 +183,17 @@ def _batch(items, operation):
     return result
 
 
-def _dispatch(db, sid, role, body, *, batch):
+def _dispatch(db, sid, role, body, *, batch, from_csv=False):
     check(role == "operator", 403, "无下达权限")
     data = body.copy()
     request_id = data.pop("requestId", None)
     if "requestId" in body:
         check(isinstance(request_id, str) and request_id.strip() and len(request_id) <= 128,
               400, "请求标识不能为空且最多 128 字")
-    if batch:
+    if from_csv:
+        rows, preview_id = csv_io.read(sid, body)
+        preview = body["preview"]
+    elif batch:
         check(data.keys() == {"items", "preview"} and type(data["preview"]) is bool,
               400, "请提供下达明细及预览标记")
         rows, preview = data["items"], data["preview"]
@@ -182,7 +204,9 @@ def _dispatch(db, sid, role, body, *, batch):
 
     # 先查原响应，再校验现行方案。重试不受后续调期、归档或模板修订影响。
     if request_id and not preview:
-        payload = json.dumps([batch, rows], sort_keys=True, separators=(",", ":"))
+        # 原单笔和批量签名保持不变。导入仅存本站文件摘要，与手工下达区分。
+        signature = ["csv", preview_id] if from_csv else [batch, rows]
+        payload = json.dumps(signature, sort_keys=True, separators=(",", ":"))
         saved = db.execute("""
             SELECT payload,response FROM production_dispatch_requests
             WHERE stationId=? AND requestId=?""", (sid, request_id)).fetchone()
@@ -193,13 +217,23 @@ def _dispatch(db, sid, role, body, *, batch):
     seen = set()
 
     def prepare(row, index):
-        task = _draft(db, sid, row, index)
-        key = (task["planId"], task["startDate"], task["endDate"])
+        snapshot = _plan_snapshot(db, sid, row)
+        key = (snapshot["planId"], snapshot["startDate"], snapshot["endDate"])
         check(key not in seen, 400, "本批已包含相同方案及计划日期")
         seen.add(key)
-        return task
+        return snapshot
 
-    tasks = _batch(rows, prepare) if batch else [_draft(db, sid, data, 1)]
+    if from_csv:
+        report, snapshots = csv_io.inspect(sid, rows, preview_id,
+                                           lambda key: _current_plan(db, sid, key), _snapshot)
+        if preview:
+            return report
+        for row in report["rows"]:
+            if row["errors"]:
+                raise Problem(409, f"第 {row['line']} 行，{row['errors'][0]}，请重新预检")
+    else:
+        snapshots = _batch(rows, prepare) if batch else [_plan_snapshot(db, sid, data)]
+    tasks = [_draft(sid, snapshot, i) for i, snapshot in enumerate(snapshots, 1)]
     if preview:
         return dict(tasks=tasks)
     for task in tasks:
@@ -332,16 +366,20 @@ def _atomic(db):
 def handle(db, method, sid, tail, query, role, body):
     """调用方负责站点鉴权和写事务，生产任务与巡检任务分别存储。"""
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    if tail == ["dispatch", "import"]:
+        check(role == "operator", 403, "仅本站运行员可导入生产任务")
+        check(not query, 400, "生产任务导入不接受查询参数")
+        if method == "GET":
+            return csv_io.sample(_versioned_plans(db, sid, {}))
+        check(method == "POST", 405, "请下载样表或提交生产任务 CSV")
+    if tail == ["plans", "export"]:
+        check(method == "GET", 405, "生产方案清单仅供下载")
+        return csv_io.export(_versioned_plans(db, sid, query))
     if method == "GET":
         if not tail:
             check(not query)
-            plans = _list(db, sid, "plans", {})
-            versions = dict(db.execute("""
-                SELECT planId,MAX(version) FROM production_plan_revisions
-                WHERE stationId=? GROUP BY planId""", (sid,)))
-            for plan in plans:
-                plan["version"] = versions[plan["id"]]
-            return dict(stationId=sid, plans=plans, tasks=_list(db, sid, "tasks", {}))
+            return dict(stationId=sid, plans=_versioned_plans(db, sid, {}),
+                        tasks=_list(db, sid, "tasks", {}))
         if len(tail) == 3 and tail[0] == "plans" and tail[2] == "history":
             check(not query)
             return templates.history(db, sid, tail[1])
@@ -368,6 +406,8 @@ def handle(db, method, sid, tail, query, role, body):
                 return approvals.submit(db, sid, role, body, _plan_snapshot)
             elif len(tail) == 3 and tail[0] == "requests" and tail[2] == "actions":
                 return approvals.act(db, sid, tail[1], role, body, _plan_snapshot, _issue)
+            elif tail == ["dispatch", "import"]:
+                return _dispatch(db, sid, role, body, batch=True, from_csv=True)
             elif tail in (["tasks"], ["dispatch"]):
                 return _dispatch(db, sid, role, body, batch=tail == ["dispatch"])
             elif tail == ["review"]:

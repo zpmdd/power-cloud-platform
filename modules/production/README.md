@@ -10,6 +10,7 @@
 | --- | --- |
 | GET 前缀本身 | 返回 `{stationId, plans, tasks}`，这里每个方案额外提供整数 `version`，供修改及下达时使用 |
 | GET `/plans` | 保持原方案数组字段，按 ID 排序。可按 `category`、`q` 查询 |
+| GET `/plans/export` | 下载本站方案清单 CSV，与方案查询使用相同筛选和顺序 |
 | GET `/plans/{id}` | 单个方案，字段为 `id, stationId, name, title, category, cycle, months, items` |
 | POST `/plans` | operator 新增方案，返回带 `version` 的完整方案 |
 | PUT `/plans/{id}` | operator 提交完整可编辑字段、当前 `version` 和必填 `reason`，返回新版方案 |
@@ -21,6 +22,8 @@
 | GET `/tasks/{id}` | 单个工单，包含下达时的执行项、最新填报和完整历史 |
 | POST `/tasks` | operator 单笔下达。发送 `{"planId":"S1-PP1"}`，可选 `planVersion`、`requestId` 及成对的 `startDate`、`endDate`。返回工单 |
 | POST `/dispatch` | operator 预览或批量下达。返回 `{tasks:[...]}`，顺序与请求一致 |
+| GET `/dispatch/import` | 仅本站 operator 下载生产任务直接下达虚构样表 |
+| POST `/dispatch/import` | 仅本站 operator 预检 CSV 或确认整批下达 |
 | PUT `/tasks/{id}` | operator 仅可调整未执行工单的计划日期。返回最新工单 |
 | POST `/tasks/{id}/actions` | 发送 `action, version, note`，提交时可带 `itemResults`。返回更新后的完整工单 |
 | POST `/review` | reviewer 批量复核执行结果，归档或退回。返回 `{tasks:[...]}`，顺序与请求一致 |
@@ -100,6 +103,28 @@
 两类批量操作均要求非空明细。审核中任务 ID 不可重复，每项必须带当前整数版本。一项失败则整批回滚，错误会指出失败行号。
 
 单笔和批量下达均可在请求顶层传入 `requestId`，为 1 至 128 字符的非空字符串。每次新下达生成新标识，网络重试沿用原标识和内容。同站同标识同内容重试返回首次成功响应，工单后来发生的调期、审核等变动请通过详情查询。更换接口、调整明细内容或顺序后复用同一标识会产生冲突。失败和预览不占用标识。兼容未提供标识的旧客户端，每次成功请求均会创建新工单。
+
+## 生产任务 CSV 导入
+
+**直接下达，不走可选执行前预审。** 需要预审的任务请通过方案的提请审核入口办理。以下格式仅用于本机虚构演示。
+
+1. 下载 `GET /dispatch/import`。样表按本站当前方案编号、版本和可执行月份生成，最多列举两条。无可下达方案时返回 404 并提示先维护方案。虚构新库的样表示例如下。
+
+```csv
+电站编号,生产方案编号,方案版本,计划开始日期,计划结束日期
+S1,S1-PP1,1,2026-11-01,2026-11-30
+S1,S1-PP2,1,2026-11-01,2026-11-30
+```
+
+2. 使用 UTF-8 CSV，可带 BOM。含表头和 BOM 共不超过 16 KiB。保留表头和列顺序，填写 1 至 20 条，单元格内不要换行。用本站当前生产方案及正整数版本。日期用 YYYY-MM-DD，开始日须在执行月份内，结束日不早于开始日。同批相同方案、开始日和结束日的所有重复行都会标错。
+3. 向 `POST /dispatch/import` 提交 `{csv, preview:true}`，其中 csv 为完整文件文本。响应含 `stationId, total, valid, invalid, duplicates, rows, previewId`。每行含 `line, stationId, planId, planName, title, planVersion, currentVersion, startDate, endDate, errors`。首条数据行号为 2。无匹配时当前版本为 null。文件结构、编码或大小错误返回 400。逐行问题在 200 响应的 errors 中列出，duplicates 统计所有涉及重复的行。有错时 previewId 为 null，修正后重新预检。预检不写库，也不返回工单。
+4. 无错时向同一路径提交 `{csv, preview:false, previewId, requestId}`。原样保留文件文本和预检编号，每次新确认生成 1 至 128 字符的非空请求标识。电站、文件或方案版本变化时返回 409，整批不落单。成功返回 `{tasks:[...]}`，按文件顺序生成 assigned 工单。若未收到响应，原请求重试返回首次结果，后续调期或方案改版也不会重复下达。
+
+预检编号由站点和原文件内容计算，换行或 BOM 变化也应重新预检。确认在业务事务中重新校验全部方案，沿用批量派单的快照、工单和防重记录，仅保存文件摘要和首次响应，不保存原 CSV。
+
+## 生产方案清单导出
+
+有本站方案查询权限的角色可用 `GET /plans/export?q=培训&category=培训` 下载 UTF-8 带 BOM 的 CSV。未选的条件省略。仅包含电站编号、生产方案编号、方案名称、任务标题、类别、执行周期、执行月份、方案版本和执行项数。无匹配时仅有表头。文本以表格公式符号开头时会加单引号。方案清单仅用于查阅，导入工单请使用直接下达样表。
 
 ## 虚构验收示例
 
