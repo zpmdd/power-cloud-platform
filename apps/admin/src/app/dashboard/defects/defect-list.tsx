@@ -4,7 +4,6 @@ import { ChevronLeft, ChevronRight, LocateFixed, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { timestamp } from "@/lib/power";
 
 import { type Defect, elapsedText, levels, timeText } from "./defects";
 import { StatusLabel } from "./fields";
@@ -122,7 +121,10 @@ export function DefectList({
           站号 {stationId} · {records.length} 条
         </span>
       </h2>
-      <div key={page} className="max-h-60 divide-y overflow-y-auto @3xl:max-h-[max(22rem,calc(100dvh-25rem))]">
+      <div
+        key={page}
+        className="@container max-h-60 divide-y overflow-y-auto @3xl:max-h-[max(22rem,calc(100dvh-25rem))]"
+      >
         {pageRows.map((item) => (
           <button
             key={item.id}
@@ -142,19 +144,27 @@ export function DefectList({
             <span className="line-clamp-2 text-[0.8125rem] [overflow-wrap:anywhere] text-(--axis-ink)">
               {item.description}
             </span>
-            <span className="text-muted-foreground block text-xs">
-              报缺时{item.shutdown ? "已停机" : "未停机"} ·{" "}
-              {item.status === "submitted" && "recoveredAt" in item
-                ? `本次恢复时刻 ${timeText(item.recoveredAt)}`
-                : `流程耗时 ${elapsedText(item.elapsedSeconds)}`}
-            </span>
-            <span className="text-muted-foreground flex flex-wrap justify-between gap-x-2 gap-y-1 text-xs tabular-nums">
-              <span title={item.id} className="min-w-0 [overflow-wrap:anywhere]">
-                {levels[item.level]} · #{review ? item.id : item.id.slice(0, 8)}
+            <span className="text-muted-foreground grid gap-1 text-xs [overflow-wrap:anywhere] tabular-nums">
+              <span>
+                缺陷位置 <span className="whitespace-pre-wrap text-(--axis-ink)">{item.location || "未填写"}</span>
               </span>
-              <span className="grid gap-1">
-                <span>发现 {timeText(item.discoveredAt).slice(0, 16)}</span>
-                <time dateTime={item.reportedAt}>报缺 {timestamp(item.reportedAt).slice(0, 16)}</time>
+              <span className="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
+                <span title={item.id}>
+                  {levels[item.level]} · #{review ? item.id : item.id.slice(0, 8)}
+                </span>
+                <span>报缺时{item.shutdown ? "已停机" : "未停机"}</span>
+              </span>
+              <span className="grid gap-x-3 gap-y-1 @lg:grid-cols-2">
+                <span className="grid gap-0.5">
+                  <span>发现时间 {timeText(item.discoveredAt)}</span>
+                  <span>本次恢复时刻 {timeText(item.recoveredAt)}</span>
+                  <span>发现至记录恢复 {elapsedText(item.recoverySeconds)}</span>
+                </span>
+                <span className="grid gap-0.5">
+                  <time dateTime={item.reportedAt}>报缺时间 {timeText(item.reportedAt)}</time>
+                  <span>归档时间 {timeText(item.archivedAt)}</span>
+                  <span>报缺至归档 {elapsedText(item.elapsedSeconds)}</span>
+                </span>
               </span>
             </span>
           </button>
