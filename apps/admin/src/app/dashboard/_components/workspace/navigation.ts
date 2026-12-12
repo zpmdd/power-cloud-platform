@@ -24,6 +24,12 @@ import {
   Wrench,
 } from "lucide-react";
 
+// Each phrase starts with the visible topic followed by its aliases.
+// The workspace tab manager also uses the combined keyword string.
+function topics(...phrases: string[]) {
+  return { keywords: phrases.join(" "), topics: phrases.map((phrase) => phrase.split(" ")) };
+}
+
 export const sidebarItems = [
   {
     id: "power",
@@ -34,29 +40,54 @@ export const sidebarItems = [
         title: "月度对账",
         short: "对账",
         icon: ChartNoAxesCombined,
-        keywords: "发电计划 月报 电量 导出",
+        ...topics(
+          "月度对账 月度电量对账 发电量对账 电量核对 月度核对 月报 日报对账",
+          "发电量汇总 发电计划 月计划 实际发电量 计划偏差 电量差额",
+          "电量导出 月报导出",
+        ),
       },
-      { id: "daily", title: "生产日报", short: "日报", icon: TableProperties, keywords: "修订 版本 历史 电量 填报" },
+      {
+        id: "daily",
+        title: "生产日报",
+        short: "日报",
+        icon: TableProperties,
+        ...topics(
+          "生产日报 发电日报 日发电量 每日电量 日电量 日报填报 日报录入",
+          "日报修订 修改日报 修订记录 电量修订 修订历史 历史版本",
+        ),
+      },
       {
         id: "metering",
         title: "发电计划与计量",
         short: "计量",
         icon: Gauge,
-        keywords: "计划上网电量 发电计划 下网 厂用 月度电量分析统计",
+        ...topics(
+          "发电计划 年度发电计划 计划上网电量 上网计划 年度计划与实绩 计量计划",
+          "生产日报详情 合并日报 多口径日报 日上网电量 下网电量 厂用电量",
+          "月度电量分析统计 月度分析 限电标识 限电标志 限电损失 损失电量",
+        ),
       },
       {
         id: "reports",
         title: "电量报表",
         short: "报表",
         icon: ChartColumnIncreasing,
-        keywords: "生产电量月度统计 生产电量年度统计 月度电量分析统计 偏差",
+        ...topics(
+          "生产电量月度统计 月度电量统计 统计报表 发电量报表 发电月报 电量月报 月度电量分析统计",
+          "生产电量年度统计 年度电量统计 逐月统计 发电年报 电量年报",
+          "上网月报 上网电量月报 进度偏差 完成率",
+          "上网年报 上网电量年报 逐月计划",
+        ),
       },
       {
         id: "assessments",
         title: "两个细则考核",
         short: "考核",
         icon: Scale,
-        keywords: "两个细则管理 奖惩 金额 处理状态",
+        ...topics(
+          "两个细则管理 两个细则 奖惩 奖罚 奖励 处罚 考核单位",
+          "考核明细 考核金额 奖罚金额 处理状态 待处理 考核确认 年度考核",
+        ),
       },
     ],
   },
@@ -69,29 +100,56 @@ export const sidebarItems = [
         title: "生产任务",
         short: "生产",
         icon: ClipboardPenLine,
-        keywords: "生产计划方案 生产方案 工作任务下达 生产任务新建 生产任务审核 生产任务执行 生产任务维护",
+        ...topics(
+          "生产计划方案 生产计划管理 生产计划模板 方案模板",
+          "生产方案 生产方案管理 工作任务执行项 执行项 任务清单",
+          "工作任务下达 下达生产任务 生产任务下达 生产任务下发 生产派单 工作计划 周期任务",
+          "生产任务新建 新建生产任务 创建生产任务 新增生产任务",
+          "生产任务审核 审核生产任务 生产审核 批量审核",
+          "生产任务执行 执行生产任务 生产填报",
+          "生产任务维护 维护生产任务 维护查询 生产任务调整",
+        ),
       },
-      { id: "standards", title: "巡检标准", short: "标准", icon: ListChecks, keywords: "巡视项目 检查方法 填报类型" },
+      {
+        id: "standards",
+        title: "巡检标准",
+        short: "标准",
+        icon: ListChecks,
+        ...topics(
+          "巡检标准 标准库 巡视标准 标准版本 巡视项目 巡检项目 检查方法 填报类型",
+          "巡检方案配置 方案启停 关联标准 标准引用 版本对比",
+        ),
+      },
       {
         id: "plans",
         title: "巡检方案",
         short: "方案",
         icon: BookOpenCheck,
-        keywords: "创建 下达 派单 生成 巡检任务新建",
+        ...topics(
+          "巡检方案 方案详情 执行数 执行周期 项目预览",
+          "巡检任务新建 新建巡检任务 创建巡检任务 巡检派单 巡检任务下达 巡检任务下发 下达巡检任务 生成巡检任务 生成任务",
+        ),
       },
       {
         id: "tasks",
         title: "巡检任务",
         short: "巡检",
         icon: ClipboardList,
-        keywords: "填报 巡检任务审核 巡检任务维护 退回 归档 历史",
+        ...topics(
+          "巡检任务执行 现场巡检 计划日期 巡检填报 逐项填报 巡检结果",
+          "巡检任务审核 审核巡检任务 巡检审核 审核意见 退回 归档",
+          "巡检任务维护 巡检任务详情 巡检记录 执行记录 历史",
+        ),
       },
       {
         id: "inspections",
         title: "巡检统计",
         short: "统计",
         icon: ChartPie,
-        keywords: "巡检统计与追溯 任务执行情况统计 退回 历史",
+        ...topics(
+          "巡检统计与追溯 巡检报表 历史回溯 退回记录 归档率 执行率",
+          "任务执行情况统计 任务执行统计 生产任务统计 巡检任务统计 执行报表 未审核",
+        ),
       },
     ],
   },
@@ -99,36 +157,85 @@ export const sidebarItems = [
     id: "assets",
     label: "电站与设备",
     items: [
-      { id: "stations", title: "站点档案", short: "站点", icon: Factory, keywords: "电站管理 电站 授权 容量 导出" },
+      {
+        id: "stations",
+        title: "站点档案",
+        short: "站点",
+        icon: Factory,
+        ...topics(
+          "电站管理 站点管理 电站档案 站点信息 电站容量 核定容量 业主 项目部 站点授权范围 导出",
+          "电站大屏 首页 电站总览 站点总览 运营概况 可视化大屏",
+        ),
+      },
       {
         id: "assets",
         title: "设备运维中心",
         short: "运维",
         icon: Network,
-        keywords: "设备型号 设备模型分类 设备位置标注 设备台账统计 区域树 地理位置 基础数据",
+        ...topics(
+          "设备运维中心 站内区域 区域树 电站概览树 基础数据 设备清单 设备运维与缺陷知识",
+          "设备台账详情 间隔编码 设备参数 部件台账 设备部件",
+          "设备型号 设备型号详情 型号参数 厂家",
+          "设备模型分类 电站模型管理 模型分类绑定 模型树",
+          "设备位置标注 地理位置 经纬度 设备坐标 设备定位 站内示意图 设备地图 标注状态",
+          "设备台账统计 设备统计 分类数量",
+        ),
       },
-      { id: "devices", title: "设备台账", short: "设备", icon: Cpu, keywords: "设备台账详情 台账 明细 附件 下载 型号" },
+      {
+        id: "devices",
+        title: "设备台账",
+        short: "设备",
+        icon: Cpu,
+        ...topics(
+          "设备台账 设备台帐 设备明细 设备详情 设备台账详情 设备编号 型号 运行状态",
+          "设备附件 附件下载 设备资料",
+        ),
+      },
       {
         id: "records",
         title: "站内记录",
         short: "记录",
         icon: CalendarRange,
-        keywords: "年度生产任务 年度巡检任务 缺陷记录",
+        ...topics("年度生产任务 年度生产记录", "年度巡检任务 年度巡检记录", "缺陷记录 站内缺陷记录"),
       },
-      { id: "terminals", title: "PAD终端", short: "终端", icon: TabletSmartphone, keywords: "PAD终端 台账 启用 状态" },
+      {
+        id: "terminals",
+        title: "PAD终端",
+        short: "终端",
+        icon: TabletSmartphone,
+        ...topics(
+          "PAD终端 终端台账 终端管理 移动终端 平板终端 终端编号 任务类型 启用 停用 状态",
+          "终端绑定 绑定历史 换绑 解绑",
+        ),
+      },
     ],
   },
   {
     id: "quality",
     label: "缺陷管理",
     items: [
-      { id: "defects", title: "缺陷与消缺", short: "消缺", icon: Wrench, keywords: "缺陷故障管理 消缺审核 缺陷统计" },
+      {
+        id: "defects",
+        title: "缺陷与消缺",
+        short: "消缺",
+        icon: Wrench,
+        ...topics(
+          "缺陷故障管理 故障管理 缺陷工单 设备报缺 缺陷登记 故障等级 停机 待消缺 消缺处理",
+          "消缺审核 审核消缺 缺陷审核 审核类型 缺陷描述",
+          "缺陷类别管理 类别维护 消缺时限",
+          "缺陷统计 消缺统计 按设备类型 按缺陷类别",
+        ),
+      },
       {
         id: "knowledge",
         title: "缺陷知识库",
         short: "知识",
         icon: BookOpenText,
-        keywords: "缺陷知识中心 缺陷故障类别 缺陷共享管理 故障知识",
+        ...topics(
+          "缺陷知识中心 知识中心 故障知识 共享案例 故障描述 消缺耗时 设备运维与缺陷知识",
+          "缺陷故障类别 故障分类 故障类别 消缺时限",
+          "缺陷共享管理 共享管理 批量共享 撤销共享",
+        ),
       },
     ],
   },
@@ -141,23 +248,50 @@ export const sidebarItems = [
         title: "检查与隐患",
         short: "隐患",
         icon: ShieldCheck,
-        keywords: "安全生产检查 隐患排查治理 安全管理周报 安全管理月报",
+        ...topics(
+          "安全生产检查 安全检查 检查单位 检查内容",
+          "隐患排查治理 安全隐患排查 隐患整改 隐患治理 责任人 发现时间",
+          "安全管理周报 安全周报 跨月周",
+          "安全管理月报 安全月报",
+        ),
       },
-      { id: "equipment", title: "事件与工器具", short: "事件", icon: HardHat, keywords: "不安全事件 安全工器具管理" },
-      { id: "tickets", title: "两票档案", short: "两票", icon: Files, keywords: "两票管理 工作票 操作票 附件" },
+      {
+        id: "equipment",
+        title: "事件与工器具",
+        short: "事件",
+        icon: HardHat,
+        ...topics(
+          "不安全事件 安全事件 事件登记 事件类型 发生时间 完成时间",
+          "安全工器具管理 安全工器具 工器具台账 工器具导入 检验周期 校验日期",
+        ),
+      },
+      {
+        id: "tickets",
+        title: "两票档案",
+        short: "两票",
+        icon: Files,
+        ...topics("两票管理 两票执行 两票记录 工作票 操作票 票据档案 附件 PDF预览"),
+      },
       {
         id: "checklists",
         title: "月度检查",
         short: "月检",
         icon: CalendarCheck,
-        keywords: "其他检查项维护 月度检查填报 检查类别",
+        ...topics(
+          "其他检查项维护 检查项管理 检查类别 检查项目",
+          "月度检查填报 月检填报 月度检查表 检查月报 填报状态 历史月份",
+        ),
       },
       {
         id: "training",
         title: "培训与持证",
         short: "培训",
         icon: GraduationCap,
-        keywords: "培训工作填报 安全持证管理 持证情况统计",
+        ...topics(
+          "培训工作填报 培训记录 月度培训 培训详情 培训资料 培训PDF",
+          "安全持证管理 证件台账 证书管理 证件类别 复审日期",
+          "持证情况统计 持证统计 证件统计 证件类型",
+        ),
       },
     ],
   },
@@ -170,7 +304,13 @@ export const sidebarItems = [
         title: "组织与授权",
         short: "授权",
         icon: UsersRound,
-        keywords: "用户管理 角色管理 菜单管理 部门管理 电站授权",
+        ...topics(
+          "用户管理 用户名称 分配角色 用户状态",
+          "角色管理 角色名称 权限字符",
+          "菜单管理 菜单树 菜单排序 权限标识 组件",
+          "部门管理 部门树 类别编码 部门类型",
+          "电站授权 站点授权 授权预览 调整历史",
+        ),
       },
     ],
   },
@@ -182,6 +322,61 @@ export const pages = sidebarItems.flatMap((group) =>
 
 export const pathOf = (href: string) => href.split("?")[0];
 export const pageFor = (href: string) => pages.find((page) => page.url === pathOf(href));
+
+type Page = (typeof pages)[number];
+type SearchLink = { page: Page; topic: string };
+
+const normalize = (text: string) => text.normalize("NFKC").trim().toLowerCase();
+const catalog = pages.map((page) => ({
+  page,
+  context: [page.title, page.group, page.id].map(normalize),
+  entries: [[page.title, page.short, page.id], ...page.topics, [page.group]].map((terms) => ({
+    topic: terms[0],
+    words: terms.map(normalize),
+  })),
+}));
+
+function relevance(words: string[], query: string, parts: string[]) {
+  if (words[0] === query) return 0;
+  if (words.includes(query)) return 1;
+  if (words.some((word) => word.startsWith(query))) return 2;
+  if (words.some((word) => word.includes(query))) return 3;
+  if (parts.length && parts.every((part) => words.some((word) => word.includes(part)))) return 4;
+  return Infinity;
+}
+
+export function searchGroups(input: string, recent: string[]): { title: string; links: SearchLink[] }[] {
+  const parts = normalize(input).split(/\s+/);
+  const query = parts.join("");
+  if (!query) {
+    const visited = recent.slice(0, 3).flatMap((href) => {
+      const page = pageFor(href);
+      return page ? [{ page, topic: page.title }] : [];
+    });
+    return [
+      { title: "最近访问", links: visited },
+      { title: "全部功能", links: pages.map((page) => ({ page, topic: page.title })) },
+    ].filter((group) => group.links.length);
+  }
+
+  // Each route has a single keyboard target. Keep sidebar order for equal matches.
+  const matches: (SearchLink & { rank: number })[] = [];
+  for (const { page, context, entries } of catalog) {
+    const terms = parts.length > 1 ? parts.filter((part) => !context.includes(part)) : [];
+    let rank = Infinity;
+    let topic = "";
+    for (const entry of entries) {
+      const score = relevance(entry.words, query, terms);
+      if (score < rank) {
+        rank = score;
+        topic = entry.topic;
+      }
+    }
+    if (topic) matches.push({ page, topic, rank });
+  }
+  if (!matches.length) return [];
+  return [{ title: "搜索结果", links: matches.sort((a, b) => a.rank - b.rank) }];
+}
 
 export type WorkspaceState = {
   tabs: string[];
