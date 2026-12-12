@@ -9,9 +9,9 @@
 | 请求 | 参数及返回 |
 | --- | --- |
 | GET 前缀本身 | 返回 `{stationId, plans, tasks}`，这里每个方案额外提供整数 `version`，供修改及下达时使用 |
-| GET `/plans` | 保持原方案数组字段，按 ID 排序。可按 `category`、`q` 查询 |
+| GET `/plans` | 按 ID 排序的方案数组，可按 `category`、`q` 查询。非空说明以 `description` 返回 |
 | GET `/plans/export` | 下载本站方案清单 CSV，与方案查询使用相同筛选和顺序 |
-| GET `/plans/{id}` | 单个方案，字段为 `id, stationId, name, title, category, cycle, months, items` |
+| GET `/plans/{id}` | 单个方案，字段为 `id, stationId, name, title, category, cycle, months, items` 和可选 `description` |
 | POST `/plans` | operator 新增方案，返回带 `version` 的完整方案 |
 | PUT `/plans/{id}` | operator 提交完整可编辑字段、当前 `version` 和必填 `reason`，返回新版方案 |
 | GET `/plans/{id}/history` | 按版本升序返回 `[{version, role, at, reason, plan}]`，plan 为当时的完整方案 |
@@ -28,17 +28,18 @@
 | POST `/tasks/{id}/actions` | 发送 `action, version, note`，提交时可带 `itemResults`。返回更新后的完整工单 |
 | POST `/review` | reviewer 批量复核执行结果，归档或退回。返回 `{tasks:[...]}`，顺序与请求一致 |
 
-列表筛选按条件交集处理，未选条件直接省略。每个参数只传一次。`q` 按方案名称或工作任务标题做子串匹配。`category`、`planId`、`status` 精确匹配。`year` 和 `month` 按计划开始日期筛选，例如 `GET /tasks?year=2026&month=2026-11&status=submitted`。无匹配结果返回 `[]`。
+列表筛选按条件交集处理，未选条件直接省略。每个参数只传一次。方案查询的 `q` 匹配当前方案名称、任务标题或方案说明的子串。工单查询的 `q` 仍匹配派发时的方案名称或任务标题。`category`、`planId`、`status` 精确匹配。`year` 和 `month` 按计划开始日期筛选，例如 `GET /tasks?year=2026&month=2026-11&status=submitted`。无匹配结果返回 `[]`。
 
 写入使用 JSON。成功直接返回对象，失败返回 `{"error":"说明"}`。参数错误返回 400，越权返回 403，本站找不到方案或任务返回 404。版本或状态冲突、本站方案重名、同一请求号用于不同下达内容均返回 409。遇到版本冲突时，重新读取数据并核对变更。
 
 ## 方案与填报
 
-新增时发送六个可编辑字段。如下虚构示例可直接提交至 `POST /plans`。
+新增时提交六个必填字段，可附 `description`。如下虚构示例可直接提交至 `POST /plans`。
 
 ```json
 {
   "name": "资料核对计划（虚构）",
+  "description": "按月汇总虚构资料的份数和介质。",
   "title": "汇总生产资料",
   "category": "资料整理",
   "cycle": "逐月",
@@ -52,7 +53,9 @@
 
 方案名称站内唯一。`months` 为不重复的 1 至 12 月份整数，至少选一个。方案至少包含一个执行项。项 ID 在方案内唯一，使用 1 至 64 个英文字母、数字、下划线或短横线，首位为字母或数字。文本项使用 `text`，整数项上下限为非负安全整数，单选项至少有一个非空选项，去首尾空白后不得重复。文本字段最多 1000 字，名称、任务、类别、周期、执行项名称与修改原因必填。
 
-方案初始版本为 1。修改时将六个字段连同当前版本及原因发往 `PUT /plans/{id}`，例如在上述对象中改标题并附加 `"version":1`、`"reason":"调整汇总范围"`。每次修改追加版本。预置方案及旧库初始版本的角色和时间为 null。下达时保存方案名称、版本、任务、类别、周期和执行项，旧工单不会随模板修改而变更。没有记录来源版本的历史工单仍不返回 `planVersion`。
+可选的 `description` 为不超过 300 字的普通文本，保存时去除首尾空白。新建时省略为空，修订时省略保留原说明，传 `""` 可清空。传 null 或非文本会返回 400。总览、保存响应和历史方案快照均提供该字段。旧版本没有说明时读作空字符串，无版本的列表和详情在说明为空时保留原字段集。
+
+方案初始版本为 1。修改时将六个必填字段连同当前版本及原因发往 `PUT /plans/{id}`，例如在上述对象中改标题并附加 `"version":1`、`"reason":"调整汇总范围"`。每次修改追加版本，只改说明也会使原版 CSV 预检过期。预置方案及旧库初始版本的角色和时间为 null。下达时保存方案名称、说明、版本、任务、类别、周期和执行项，旧工单不会随模板修改而变更。历史工单与预审未记录的 `planVersion` 或 `description` 不从当前方案补写。
 
 计划日期使用 `YYYY-MM-DD`，结束日期不得早于开始日期。下达时校验计划开始月份。单笔下达省略两者时采用 2026 年 11 月整月。
 
@@ -76,7 +79,7 @@
 | operator 修改重提 | `{"action":"resubmit","version":2,"planId":"S1-PP1","planVersion":1,"startDate":"2026-11-16","endDate":"2026-11-20","note":"已调整资料汇总日期"}` | pending，3 |
 | reviewer 通过 | `{"action":"approve","version":3,"note":"同意执行"}` | approved，4 |
 
-申请列表按新建顺序倒排，空列表返回 `[]`。每条申请提供 `id, stationId, requestId, version, status, note, taskId, history` 和当前申请的计划快照。快照包含 `planId, planVersion, planName, title, category, cycle, items, startDate, endDate`。顶层 `note` 是最近一次提请或重提说明。`history` 按版本递增，每条保存当时的计划快照和 `version, action, status, role, at, note, taskId`，动作依次可为 `submit`、`return`、`resubmit`、`approve`。
+申请列表按新建顺序倒排，空列表返回 `[]`。每条申请提供 `id, stationId, requestId, version, status, note, taskId, history` 和当前申请的计划快照。快照包含 `planId, planVersion, planName, title, category, cycle, items, startDate, endDate` 和当时的方案说明 `description`。顶层 `note` 是最近一次提请或重提说明。`history` 按版本递增，每条保存当时的计划快照和 `version, action, status, role, at, note, taskId`，动作依次可为 `submit`、`return`、`resubmit`、`approve`。
 
 - 提请须带本站唯一的 `requestId`（非空且最多 128 字符）。同标识、同内容重试返回该申请当前状态，改内容复用标识返回 409。重提保留原申请编号，需提交完整计划字段，可选择本站其他方案。
 - 每次操作均使用申请当前整数版本。说明或意见最多 1000 字，提请、重提和退回时必填，通过时可传空字符串。审核员可直接通过待预审的申请。方案改版后，旧版申请通过时返回 409，仍可退回并由操作员核对最新版本后重提。
@@ -124,7 +127,7 @@ S1,S1-PP2,1,2026-11-01,2026-11-30
 
 ## 生产方案清单导出
 
-有本站方案查询权限的角色可用 `GET /plans/export?q=培训&category=培训` 下载 UTF-8 带 BOM 的 CSV。未选的条件省略。仅包含电站编号、生产方案编号、方案名称、任务标题、类别、执行周期、执行月份、方案版本和执行项数。无匹配时仅有表头。文本以表格公式符号开头时会加单引号。方案清单仅用于查阅，导入工单请使用直接下达样表。
+有本站方案查询权限的角色可用 `GET /plans/export?q=培训&category=培训` 下载 UTF-8 带 BOM 的 CSV。未选的条件省略。依次导出电站编号、生产方案编号、方案名称、任务标题、类别、执行周期、执行月份、方案版本、执行项数和方案说明。旧版前九列顺序不变，第十列无说明时留空。无匹配时仅有表头。文本以表格公式符号开头时会加单引号。方案清单仅用于查阅，导入工单仍使用五列直接下达样表。
 
 ## 虚构验收示例
 
@@ -137,6 +140,7 @@ S1,S1-PP2,1,2026-11-01,2026-11-30
   "planId": "S1-PP2",
   "planVersion": 1,
   "planName": "季度培训计划（虚构）",
+  "description": "",
   "title": "整理班组培训记录",
   "category": "培训",
   "cycle": "季度",
@@ -151,7 +155,7 @@ S1,S1-PP2,1,2026-11-01,2026-11-30
   "itemResults": {},
   "version": 1,
   "history": [
-    {"action": "assign", "role": "operator", "at": "2026-11-15T09:00:00+08:00", "note": "季度培训计划（虚构）", "planVersion": 1}
+    {"action": "assign", "role": "operator", "at": "2026-11-15T09:00:00+08:00", "note": "季度培训计划（虚构）", "planVersion": 1, "description": ""}
   ]
 }
 ```

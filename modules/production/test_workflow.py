@@ -51,6 +51,54 @@ class WorkflowTest(unittest.TestCase):
         return self.call(f"tasks/{task['id']}/actions",
                          dict(action="submit", version=task["version"], note="虚构填报", **fields))
 
+    def test_optional_description_legacy_edit_clear_and_history(self):
+        self.assertEqual(self.call()["plans"][0]["description"], "")
+        self.assertEqual(self.call("plans/S1-PP1/history")[0]["plan"]["description"], "")
+        desc = "虚构交接班说明"
+        plan = self.call("plans", dict(example(), description=f"  {desc}  "))
+        path = "plans/" + plan["id"]
+        self.assertEqual(plan["description"], desc)
+        self.assertEqual(self.call(path)["description"], desc)
+        old_client = dict(example(), title="旧客户端修改标题", version=1, reason="虚构修订")
+        second = self.call(path, old_client, method="PUT")
+        self.assertEqual(second["description"], desc)
+        self.reject(409, path, dict(old_client, description=""), method="PUT")
+        self.reject(403, path, dict(old_client, version=2), "reviewer", method="PUT")
+        self.reject(404, path, role="manager", sid="S2")
+        third = self.call(path, dict(old_client, version=2, description=""), method="PUT")
+        self.assertEqual(third["description"], "")
+        production.initialize(self.db)
+        self.assertEqual([e["plan"] for e in self.call(path + "/history")], [plan, second, third])
+        self.assertEqual(self.call(path).get("description", ""), "")
+
+    def test_description_limits_reject_nontext_without_new_revision(self):
+        for value in (None, True, 1, {}, [], "字" * 301):
+            self.reject(400, "plans", dict(example(), description=value))
+            fields = dict(example(), description=value, version=1, reason="虚构修订")
+            self.reject(400, "plans/S1-PP1", fields, method="PUT")
+        self.assertEqual(len(self.call("plans/S1-PP1/history")), 1)
+        self.assertEqual(len(self.call("plans")), 2)
+        self.assertEqual(self.call("plans", dict(example(), description="字" * 300))["description"], "字" * 300)
+
+    def test_description_frozen_on_single_and_batch_orders(self):
+        plan = self.call("plans", dict(example(), description="按原版汇总（虚构）"))
+        fields = dict(order(plan["id"]), planVersion=1)
+        self.reject(400, "tasks", dict(fields, description="额外字段"))
+        direct = self.call("tasks", fields)
+        batch = dict(items=[fields], requestId="demo-description", preview=False)
+        preview = self.call("dispatch", dict(batch, preview=True))["tasks"][0]
+        task = self.call("dispatch", batch)["tasks"][0]
+        self.call("plans/" + plan["id"], dict(example(), version=1, reason="修改说明",
+                                               description="按新版汇总（虚构）"), method="PUT")
+        self.assertEqual(preview["description"], plan["description"])
+        self.assertEqual(self.call("dispatch", batch)["tasks"], [task])
+        self.reject(409, "dispatch", dict(batch, requestId="changed-description"))
+        for original in (direct, task):
+            self.assertEqual(original["description"], plan["description"])
+            self.assertEqual(original["history"][0]["description"], plan["description"])
+            self.assertEqual(self.call("tasks/" + original["id"]), original)
+        self.assertEqual(self.call("tasks"), [task, direct])
+
     def test_plan_revision_and_task_snapshots(self):
         old_keys = {"stationId", "id", "name", "title", "category", "cycle", "months", "items"}
         self.assertEqual(self.call("plans")[0].keys(), old_keys)

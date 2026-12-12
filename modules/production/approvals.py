@@ -24,7 +24,10 @@ def initialize(db):
 
 
 def _snapshot(source):
-    return {key: source[key] for key in _SNAPSHOT}
+    fields = {key: source[key] for key in _SNAPSHOT}
+    if "description" in source:
+        fields["description"] = source["description"]
+    return fields
 
 
 def _decode(row):

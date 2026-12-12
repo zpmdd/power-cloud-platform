@@ -1,4 +1,4 @@
-"""站内生产方案的维护与版本快照。原方案表保留当前值。"""
+"""站内生产方案的维护与版本快照。可选说明随版本保存，兼容原方案表。"""
 import json
 import re
 from uuid import uuid4
@@ -36,11 +36,58 @@ def _record(db, plan, role, reason):
          reason, json.dumps(plan, ensure_ascii=False)))
 
 
+def _read_snapshot(data):
+    plan = json.loads(data)
+    plan.setdefault("description", "")
+    return plan
+
+
+def plans(db, sid, query, *, plan_id=None, versioned=True):
+    check(query.keys() <= {"q", "category"} and
+          all(len(values) == 1 and values[0].strip() for values in query.values()),
+          400, "查询条件无效")
+    keyword = query.get("q", [""])[0].strip()
+    # 基础字段仍以原方案表为准，仅从每份方案的最新版本取说明。
+    sql = """
+        SELECT p.*, r.version, r.snapshot FROM production_plans p
+        JOIN production_plan_revisions r ON r.stationId=p.stationId AND r.planId=p.id
+            AND r.version=(SELECT MAX(version) FROM production_plan_revisions
+                           WHERE stationId=p.stationId AND planId=p.id)
+        WHERE p.stationId=?"""
+    args = [sid]
+    if plan_id is not None:
+        sql += " AND p.id=?"
+        args.append(plan_id)
+    if "category" in query:
+        sql += " AND p.category=?"
+        args.append(query["category"][0].strip())
+    result = []
+    for row in db.execute(sql + " ORDER BY p.id", args):
+        plan = dict(row)
+        plan["description"] = _read_snapshot(plan.pop("snapshot"))["description"]
+        if keyword and not any(keyword in plan[k] for k in ("name", "title", "description")):
+            continue
+        plan["months"] = json.loads(plan["months"])
+        plan["items"] = json.loads(plan["items"])
+        if not versioned:
+            del plan["version"]
+            if not plan["description"]:
+                del plan["description"]
+        result.append(plan)
+    return result
+
+
+def current(db, sid, plan_id, *, versioned=True):
+    rows = plans(db, sid, {}, plan_id=plan_id, versioned=versioned)
+    check(rows, 404, "生产方案不存在")
+    return rows[0]
+
+
 def history(db, sid, plan_id):
     rows = db.execute("""
         SELECT version,role,at,reason,snapshot FROM production_plan_revisions
         WHERE stationId=? AND planId=? ORDER BY version""", (sid, plan_id))
-    events = [dict(version=v, role=role, at=at, reason=reason, plan=json.loads(data))
+    events = [dict(version=v, role=role, at=at, reason=reason, plan=_read_snapshot(data))
               for v, role, at, reason, data in rows]
     check(events, 404, "生产方案不存在")
     return events
@@ -94,19 +141,26 @@ def save(db, sid, role, body, plan_id=None):
     check(role == "operator", 403, "无生产方案维护权限")
     editing = plan_id is not None
     expected = _FIELDS | {"version", "reason"} if editing else _FIELDS
-    check(body.keys() == expected, 400, "请检查生产方案字段是否齐全")
+    check(body.keys() - {"description"} == expected, 400, "请检查生产方案字段是否齐全")
+    description = ""
     if editing:
-        current = version(db, sid, plan_id)
+        previous = current(db, sid, plan_id)
+        old_version = previous["version"]
+        description = previous["description"]
         check(type(body["version"]) is int, 400, "方案版本须为整数")
-        check(body["version"] == current, 409, "方案已变更，请刷新")
+        check(body["version"] == old_version, 409, "方案已变更，请刷新")
         reason = text(body["reason"], "修改原因")
     else:
-        current, plan_id, reason = 0, "prod-plan-" + uuid4().hex, "新增方案"
+        old_version, plan_id, reason = 0, "prod-plan-" + uuid4().hex, "新增方案"
+    description = body.get("description", description)
+    check(isinstance(description, str) and len(description) <= 300,
+          400, "方案说明须为不超过 300 字的文本")
     months = body["months"]
     check(isinstance(months, list) and months and
           all(type(m) is int and 1 <= m <= 12 for m in months)
           and len(months) == len(set(months)), 400, "请填写不重复的 1 至 12 月执行月份")
-    plan = dict(stationId=sid, id=plan_id, version=current + 1, name=text(body["name"], "方案名称"),
+    plan = dict(stationId=sid, id=plan_id, version=old_version + 1, name=text(body["name"], "方案名称"),
+                description=description.strip(),
                 title=text(body["title"], "任务标题"), category=text(body["category"], "任务类别"),
                 cycle=text(body["cycle"], "执行周期"), months=sorted(months), items=_items(body["items"]))
     other = db.execute("SELECT 1 FROM production_plans WHERE stationId=? AND name=? AND id<>?",

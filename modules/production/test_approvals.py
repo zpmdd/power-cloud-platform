@@ -48,6 +48,30 @@ class ApprovalTest(unittest.TestCase):
         self.assertTrue(str(caught.exception).strip())
         return str(caught.exception)
 
+    def test_description_is_bound_to_each_submission_and_the_issued_task(self):
+        plan = self.call("plans/S1-PP1")
+        fields = {k: plan[k] for k in ("name", "title", "category", "cycle", "months", "items")}
+
+        def edit(version, value):
+            payload = dict(fields, version=version, description=value, reason="虚构修订")
+            self.call("plans/S1-PP1", payload, method="PUT")
+
+        edit(1, "初次说明")
+        first = self.call("requests", proposal(planVersion=2))
+        path = actions(first)
+        edit(2, "修订说明")
+        self.reject(409, path, dict(action="approve", version=1, note=""), "reviewer")
+        self.call(path, dict(action="return", version=1, note="核对说明"), "reviewer")
+        repeat = proposal(planVersion=3, action="resubmit", version=2)
+        del repeat["requestId"]
+        self.call(path, repeat)
+        approved = self.call(path, dict(action="approve", version=3, note=""), "reviewer")
+        edit(3, "")
+        self.assertEqual([h["description"] for h in approved["history"]],
+                         ["初次说明", "初次说明", "修订说明", "修订说明"])
+        self.assertEqual(self.call("requests/" + first["id"]), approved)
+        self.assertEqual(self.call("tasks/" + approved["taskId"])["description"], "修订说明")
+
     def test_return_edit_resubmit_approve_execute_and_review(self):
         self.assertEqual(self.call("requests"), [])
         initial = self.call("requests", proposal())

@@ -52,33 +52,30 @@ def initialize(db):
     approvals.initialize(db)
 
 
-def _decode(row):
+def _decode_task(row):
     data = dict(row)
-    for key in ("items", "months", "itemResults", "history"):
-        if key in data:
-            data[key] = json.loads(data[key])
-    # 老工单没有记录来源版本，不能用当前模板版本代替。
+    for key in ("items", "itemResults", "history"):
+        data[key] = json.loads(data[key])
+    # 老工单未记录的版本与说明均不从当前模板补写。
     if data.get("history"):
         assigned = data["history"][0]
-        for key in ("planVersion", "approvalRequestId"):
+        for key in ("planVersion", "approvalRequestId", "description"):
             if key in assigned:
                 data[key] = assigned[key]
     return data
 
 
-def _get(db, sid, resource, key):
-    row = db.execute(f"SELECT * FROM production_{resource} WHERE stationId=? AND id=?",
+def _task(db, sid, key):
+    row = db.execute("SELECT * FROM production_tasks WHERE stationId=? AND id=?",
                      (sid, key)).fetchone()
-    check(row, 404, "生产方案不存在" if resource == "plans" else "生产任务不存在")
-    return _decode(row)
+    check(row, 404, "生产任务不存在")
+    return _decode_task(row)
 
 
-def _list(db, sid, resource, query):
-    # 表名和筛选表达式仅来自模块内的固定选项。
-    filters = {"category": "category=?", "q": "instr(name,?) OR instr(title,?)"}
-    if resource == "tasks":
-        filters.update(planId="planId=?", status="status=?", year="substr(startDate,1,4)=?",
-                       month="substr(startDate,1,7)=?", q="instr(planName,?) OR instr(title,?)")
+def _tasks(db, sid, query):
+    filters = dict(category="category=?", planId="planId=?", status="status=?",
+                   year="substr(startDate,1,4)=?", month="substr(startDate,1,7)=?",
+                   q="instr(planName,?) OR instr(title,?)")
     where, params = ["stationId=?"], [sid]
     for key, values in query.items():
         check(key in filters and len(values) == 1 and values[0].strip(), 400, "查询条件无效")
@@ -91,19 +88,8 @@ def _list(db, sid, resource, query):
             check(value in {"assigned", "submitted", "returned", "archived"}, 400, "任务状态无效")
         where.append("(" + filters[key] + ")")
         params.extend([value, value] if key == "q" else [value])
-    order = "id" if resource == "plans" else "rowid DESC"
-    sql = f"SELECT * FROM production_{resource} WHERE {' AND '.join(where)} ORDER BY {order}"
-    return [_decode(row) for row in db.execute(sql, params)]
-
-
-def _versioned_plans(db, sid, query):
-    plans = _list(db, sid, "plans", query)
-    versions = dict(db.execute("""
-        SELECT planId,MAX(version) FROM production_plan_revisions
-        WHERE stationId=? GROUP BY planId""", (sid,)))
-    for plan in plans:
-        plan["version"] = versions[plan["id"]]
-    return plans
+    sql = f"SELECT * FROM production_tasks WHERE {' AND '.join(where)} ORDER BY rowid DESC"
+    return [_decode_task(row) for row in db.execute(sql, params)]
 
 
 def _date(value):
@@ -122,12 +108,6 @@ def _dates(body):
     return start, end
 
 
-def _current_plan(db, sid, plan_id):
-    plan = _get(db, sid, "plans", plan_id)
-    plan["version"] = templates.version(db, sid, plan_id)
-    return plan
-
-
 def _snapshot(plan, body):
     version = plan["version"]
     if "planVersion" in body:
@@ -136,7 +116,7 @@ def _snapshot(plan, body):
     check(plan["items"], 400, "生产方案缺少执行项")
     start, end = _dates(body)
     check(start.month in plan["months"], 400, "计划开始日期不在方案执行月份内")
-    return dict(planId=plan["id"], planName=plan["name"],
+    return dict(planId=plan["id"], planName=plan["name"], description=plan["description"],
                 planVersion=version, title=plan["title"], category=plan["category"], cycle=plan["cycle"],
                 items=plan["items"], startDate=start.isoformat(), endDate=end.isoformat())
 
@@ -146,7 +126,7 @@ def _plan_snapshot(db, sid, body):
           400, "下达字段无效")
     plan_id = body.get("planId")
     check(isinstance(plan_id, str) and plan_id.strip(), 400, "请选择生产方案")
-    return _snapshot(_current_plan(db, sid, plan_id), body)
+    return _snapshot(templates.current(db, sid, plan_id), body)
 
 
 def _draft(sid, snapshot, index):
@@ -159,6 +139,8 @@ def _issue(db, role, task, *, approval_id=None):
     task["version"] = 1
     event = dict(action="assign", role=role, at=now(), note=task["planName"],
                  planVersion=task["planVersion"])
+    if "description" in task:
+        event["description"] = task["description"]
     if approval_id is not None:
         event["approvalRequestId"] = approval_id
     task["history"].append(event)
@@ -225,7 +207,7 @@ def _dispatch(db, sid, role, body, *, batch, from_csv=False):
 
     if from_csv:
         report, snapshots = csv_io.inspect(sid, rows, preview_id,
-                                           lambda key: _current_plan(db, sid, key), _snapshot)
+                                           lambda key: templates.current(db, sid, key), _snapshot)
         if preview:
             return report
         for row in report["rows"]:
@@ -275,7 +257,7 @@ def _results(items, body, note):
 
 
 def _current_task(db, sid, task_id, body):
-    task = _get(db, sid, "tasks", task_id)
+    task = _task(db, sid, task_id)
     check(type(body.get("version")) is int, 400, "任务版本须为整数")
     check(body["version"] == task["version"], 409, "记录已变更，请刷新")
     return task
@@ -370,28 +352,33 @@ def handle(db, method, sid, tail, query, role, body):
         check(role == "operator", 403, "仅本站运行员可导入生产任务")
         check(not query, 400, "生产任务导入不接受查询参数")
         if method == "GET":
-            return csv_io.sample(_versioned_plans(db, sid, {}))
+            return csv_io.sample(templates.plans(db, sid, {}))
         check(method == "POST", 405, "请下载样表或提交生产任务 CSV")
     if tail == ["plans", "export"]:
         check(method == "GET", 405, "生产方案清单仅供下载")
-        return csv_io.export(_versioned_plans(db, sid, query))
+        return csv_io.export(templates.plans(db, sid, query))
     if method == "GET":
         if not tail:
             check(not query)
-            return dict(stationId=sid, plans=_versioned_plans(db, sid, {}),
-                        tasks=_list(db, sid, "tasks", {}))
+            return dict(stationId=sid, plans=templates.plans(db, sid, {}), tasks=_tasks(db, sid, {}))
         if len(tail) == 3 and tail[0] == "plans" and tail[2] == "history":
             check(not query)
             return templates.history(db, sid, tail[1])
         if tail[0] == "requests" and len(tail) <= 2:
             check(not query, 400, "预审查询不接受筛选参数")
             return approvals.read(db, sid, tail[1] if len(tail) == 2 else None)
-        if tail[0] in ("plans", "tasks"):
+        if tail[0] == "plans":
             if len(tail) == 1:
-                return _list(db, sid, tail[0], query)
+                return templates.plans(db, sid, query, versioned=False)
             if len(tail) == 2:
                 check(not query)
-                return _get(db, sid, tail[0], tail[1])
+                return templates.current(db, sid, tail[1], versioned=False)
+        if tail[0] == "tasks":
+            if len(tail) == 1:
+                return _tasks(db, sid, query)
+            if len(tail) == 2:
+                check(not query)
+                return _task(db, sid, tail[1])
     if method in ("POST", "PUT"):
         check(not query and isinstance(body, dict))
         with _atomic(db):

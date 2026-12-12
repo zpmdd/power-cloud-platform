@@ -11,7 +11,7 @@ from domain import Problem, check
 
 _HEADER = ("电站编号", "生产方案编号", "方案版本", "计划开始日期", "计划结束日期")
 _PLAN_HEADER = ("电站编号", "生产方案编号", "方案名称", "任务标题", "类别",
-                "执行周期", "执行月份", "方案版本", "执行项数")
+                "执行周期", "执行月份", "方案版本", "执行项数", "方案说明")
 _MAX_BYTES = 16 * 1024
 _MAX_ROWS = 20
 
@@ -36,7 +36,8 @@ def _download(name, header, rows):
 
 def export(plans):
     rows = ((p["stationId"], p["id"], p["name"], p["title"], p["category"], p["cycle"],
-             "、".join(map(str, p["months"])), p["version"], len(p["items"])) for p in plans)
+             "、".join(map(str, p["months"])), p["version"], len(p["items"]), p["description"])
+            for p in plans)
     return _download("生产方案清单（虚构）.csv", _PLAN_HEADER, rows)
 
 

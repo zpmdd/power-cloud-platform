@@ -183,6 +183,33 @@ class ProductionCsvTest(unittest.TestCase):
         self.reject(404, IMPORT)
         self.assertEqual(len(self.call(EXPORT)[2].splitlines()), 1)
 
+    def test_description_filter_export_and_csv_version_conflict(self):
+        original = self.call(IMPORT)[2]
+        stale = self.confirmation(original)
+        desc = '=虚构,"单独说明"\n七月回看'
+        plan = self.revise(description=desc)
+        self.reject(409, IMPORT, stale)
+        self.assertEqual(self.call("tasks"), [])
+        hits = self.call("plans?q=单独说明&category=培训")
+        self.assertEqual([(p["id"], p["description"]) for p in hits], [("S1-PP2", desc)])
+        self.assertEqual(self.call("plans?q=单独说明&category=资料整理"), [])
+        self.assertEqual(self.call("plans?q=单独说明", role="manager", sid="S2"), [])
+        text = self.call(EXPORT + "?q=单独说明&category=培训", role="reviewer")[2]
+        header, row = csv.reader(io.StringIO(text[1:]))
+        self.assertEqual(header[-1], "方案说明")
+        self.assertEqual(row[1], plan["id"])
+        self.assertEqual(row[7:], ["2", "2", "'" + desc])
+        updated = self.call(IMPORT)[2]
+        self.assertEqual(updated, original.replace("S1-PP2,1,", "S1-PP2,2,"))
+        confirmation = self.confirmation(updated)
+        issued = self.call(IMPORT, confirmation)
+        self.assertEqual(issued["tasks"][1]["description"], desc)
+        self.revise(version=2, description="替换说明（虚构）")
+        self.assertEqual(self.call("plans?q=单独说明"), [])
+        self.assertEqual(len(self.call(EXPORT + "?q=单独说明")[2].splitlines()), 1)
+        self.assertEqual(self.call(IMPORT, confirmation), issued)
+        self.assertEqual(self.call("tasks/" + issued["tasks"][1]["id"])["description"], desc)
+
     def test_export_filters_version_item_count_and_safe_cells(self):
         def download(query="", role="operator"):
             name, mime, text = self.call(EXPORT + query, role=role)
@@ -194,7 +221,8 @@ class ProductionCsvTest(unittest.TestCase):
         old = self.call("plans")
         self.assertNotIn("version", old[0])
         all_plans = download()
-        self.assertEqual(all_plans[0], "电站编号,生产方案编号,方案名称,任务标题,类别,执行周期,执行月份,方案版本,执行项数".split(","))
+        self.assertEqual(all_plans[0][:9], "电站编号,生产方案编号,方案名称,任务标题,类别,执行周期,执行月份,方案版本,执行项数".split(","))
+        self.assertEqual(all_plans[0][9:], ["方案说明"])
         self.assertEqual([row[1] for row in all_plans[1:]], [p["id"] for p in old])
         self.assertEqual(download("?q=培训&category=培训", "reviewer"), [all_plans[0], all_plans[2]])
         self.assertEqual(download("?q=汇总", "manager"), all_plans[:2])
@@ -202,6 +230,6 @@ class ProductionCsvTest(unittest.TestCase):
         self.revise(name='=虚构,"计划"', title="+虚构\n标题", category="-类别", cycle="@季度")
         revision = download("?q=虚构&category=-类别")[1]
         self.assertEqual(revision[2:6], ["'=虚构,\"计划\"", "'+虚构\n标题", "'-类别", "'@季度"])
-        self.assertEqual(revision[6:], ["2、5、8、11", "2", "2"])
+        self.assertEqual(revision[6:], ["2、5、8、11", "2", "2", ""])
         self.assertNotIn("attendees", str(revision))
         self.assertNotIn("虚构修订", str(revision))
