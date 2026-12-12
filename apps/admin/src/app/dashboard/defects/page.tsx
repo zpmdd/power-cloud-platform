@@ -2,31 +2,29 @@
 
 import { useEffect, useState } from "react";
 
-import { ClipboardCheck, ListTree, Plus, RotateCcw, Search } from "lucide-react";
+import { ChartColumn, ClipboardCheck, ClipboardList, ListTree, Plus, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { localIdentity, stationPath } from "@/lib/api";
-import { type Device, timestamp } from "@/lib/power";
+import { type Device, type Station, timestamp } from "@/lib/power";
 
 import { PageHeading } from "../_components/controls";
+import { ReportStation } from "../_components/report-station";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { CategoryDialog } from "./category-dialog";
-import { DefectDetail } from "./defect-detail";
+import { DefectDetail, DefectSummary } from "./defect-detail";
 import {
-  type Category,
   categoryLabel,
-  type Defect,
   type DrillField,
   elapsedRanges,
   elapsedText,
   levels,
-  type ManagedCategory,
   queryFor,
-  type Stats,
   shutdownStates,
   statuses,
   timeText,
@@ -35,6 +33,7 @@ import { Choice, optionsFor, StatusLabel } from "./fields";
 import { DiscoveryDates, type Period, ReportDates, rangeError, StatisticsExport } from "./query-controls";
 import { ReportDialog } from "./report-dialog";
 import { Statistics } from "./statistics";
+import { managedCatalog, useDefectReport } from "./use-defect-report";
 
 const defaults = {
   deviceType: "",
@@ -59,10 +58,10 @@ const roleHints = {
 };
 
 // Only remember the ID. The active role must still receive the record in its own station list.
-function useSelection(stationId: string) {
-  const key = `power-cloud.defects.${stationId}`;
+function useSelection(stationId: string | null) {
+  const key = stationId && !localIdentity ? `power-cloud.defects.${stationId}` : null;
   const [id, select] = useState(() => {
-    if (localIdentity) return "";
+    if (!key) return "";
     try {
       return sessionStorage.getItem(key) ?? "";
     } catch {
@@ -70,7 +69,7 @@ function useSelection(stationId: string) {
     }
   });
   useEffect(() => {
-    if (localIdentity) return;
+    if (!key) return;
     try {
       if (id) sessionStorage.setItem(key, id);
       else sessionStorage.removeItem(key);
@@ -81,19 +80,72 @@ function useSelection(stationId: string) {
   return [id, select] as const;
 }
 
-export default function DefectsPage() {
-  const { role, station, month } = useStation();
+function useCriteria() {
   const [filters, setFilters] = useState(defaults);
   const [period, setPeriod] = useState<Period>({ mode: "all" });
-  const [expanded, setExpanded] = useState(false);
-  const [selectedId, setSelected] = useSelection(station.id);
+  return { filters, setFilters, period, setPeriod };
+}
+
+export default function DefectsPage() {
+  const { station, role } = useStation();
+  const [view, setView] = useState("orders");
+  const orders = useCriteria();
+  const report = useCriteria();
+  return (
+    <Tabs value={view} onValueChange={setView} className="min-w-0 gap-4">
+      <PageHeading
+        title="缺陷消缺"
+        detail={
+          view === "orders"
+            ? `${station.name} · 本机虚构演示 · ${roleHints[role]}`
+            : "本机虚构演示 · 按授权电站查看缺陷分组和工单明细"
+        }
+      >
+        <TabsList aria-label="缺陷视图" className="@md:[&_button]:px-3">
+          <TabsTrigger value="orders">
+            <ClipboardList />
+            本站工单
+          </TabsTrigger>
+          <TabsTrigger value="statistics">
+            <ChartColumn />
+            缺陷统计
+          </TabsTrigger>
+        </TabsList>
+      </PageHeading>
+      <TabsContent value="orders" className="min-w-0">
+        <StationDefects station={station} criteria={orders} readOnly={false} />
+      </TabsContent>
+      <TabsContent value="statistics" className="min-w-0 space-y-4">
+        <ReportStation>
+          {({ station: target }) => <StationDefects station={target} criteria={report} readOnly />}
+        </ReportStation>
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+function StationDefects({
+  station,
+  criteria,
+  readOnly,
+}: {
+  station: Station;
+  criteria: ReturnType<typeof useCriteria>;
+  readOnly: boolean;
+}) {
+  const { role, month } = useStation();
+  const { period, setPeriod } = criteria;
+  const [reportDevice, setReportDevice] = useState("");
+  const filters = readOnly ? { ...criteria.filters, deviceId: reportDevice } : criteria.filters;
+  function setFilters(next: typeof defaults) {
+    if (readOnly) setReportDevice(next.deviceId);
+    criteria.setFilters(readOnly ? { ...next, deviceId: "" } : next);
+  }
+  const [expanded, setExpanded] = useState(readOnly);
+  const [selectedId, setSelected] = useSelection(readOnly ? null : station.id);
   const [dialog, setDialog] = useState<"report" | "categories">();
-  const devices = useResource<Device[]>(role, stationPath(station.id, "devices"));
+  const devices = useResource<(Device & { stationId?: string })[]>(role, stationPath(station.id, "devices"));
   const base = stationPath(station.id, "defects");
-  const catalog = useResource<ManagedCategory[]>(role, `${base}/categories/manage`);
-  // Older services only expose the read-only category list.
-  const legacy = useResource<Category[]>(role, catalog.error ? `${base}/categories` : null);
-  const categories = catalog.data ?? legacy.data;
   const byDiscovery = Boolean(filters.discoveredFrom || filters.discoveredTo);
   const discoveryError = rangeError("发现", filters.discoveredFrom, filters.discoveredTo);
   const reportError = period.mode === "range" ? rangeError("报缺", period.startDate, period.endDate) : "";
@@ -104,51 +156,62 @@ export default function DefectsPage() {
     startDate: period.mode === "range" ? period.startDate : "",
     endDate: period.mode === "range" ? period.endDate : "",
   });
-  const records = useResource<Defect[]>(role, dateError ? null : base + query);
-  const stats = useResource<Stats>(role, dateError ? null : `${base}/stats${query}`);
-  const queryError = records.error ?? stats.error;
-  let resultError = "";
-  if (
-    (stats.data && stats.data.stationId !== station.id) ||
-    records.data?.some((item) => item.stationId !== station.id)
-  ) {
-    resultError = "返回的缺陷数据与当前站点不符，请重新加载。";
-  } else if (records.data && stats.data && records.data.length !== stats.data.total) {
-    resultError = "缺陷列表与统计数量不一致，请重新加载后再导出。";
-  } else if (byDiscovery && queryError) {
-    resultError = queryError === "筛选项无效" ? "当前服务尚不支持发现日期筛选，请清除发现日期后重试。" : queryError;
-  } else if (period.mode === "range" && queryError) {
-    resultError = queryError === "筛选项无效" ? "当前服务不支持此筛选组合，请改按月查询或重置条件。" : queryError;
+  const report = useDefectReport(role, station.id, dateError ? null : query);
+  const data = report.data;
+  const records = data?.items;
+  const stats = data?.stats;
+  const categories = data?.categories;
+  const legacy = data?.snapshot === null;
+  const managed = categories && managedCatalog(categories) ? categories : undefined;
+  const workOrders = !readOnly && !legacy;
+  const deviceMismatch = devices.data?.some(
+    (device) => device.stationId !== undefined && device.stationId !== station.id,
+  );
+  let resultError = report.error;
+  if (resultError === "筛选项无效" && byDiscovery) {
+    resultError = "当前服务尚不支持发现日期筛选，请清除发现日期后重试。";
+  } else if (resultError === "筛选项无效" && period.mode === "range") {
+    resultError = "当前服务不支持此筛选组合，请改按月查询或重置条件。";
   }
-  const showResults = !dateError && !resultError;
-  const exportPath = showResults && records.data && stats.data ? `${base}/stats/export${query}` : null;
-
-  const allDevices = devices.data ?? [];
+  if (deviceMismatch) resultError = "设备清单与所选电站不符，请重新加载。";
+  const allDevices = deviceMismatch ? [] : (devices.data ?? []);
   const types = [...new Set(allDevices.map((device) => device.type))].map((name) => ({ id: name, name }));
   const deviceOptions = allDevices.filter((device) => !filters.deviceType || device.type === filters.deviceType);
   const type = deviceOptions.find((device) => device.id === filters.deviceId)?.type ?? filters.deviceType;
   const categoryOptions = (categories ?? [])
     .filter((category) => !type || category.deviceType === type)
     .map((category) => ({ id: category.id, name: categoryLabel(category, !type) }));
-  const selected = records.data?.find((record) => record.id === selectedId) ?? records.data?.[0];
+  const { setFilters: saveFilters } = criteria;
+  const invalidCategory = Boolean(
+    readOnly && categories && filters.categoryId && !categoryOptions.some((option) => option.id === filters.categoryId),
+  );
+  useEffect(() => {
+    if (!invalidCategory) return;
+    saveFilters((previous) => ({ ...previous, categoryId: "" }));
+    toast.info("所选电站没有匹配的缺陷类别，已清除类别条件。");
+  }, [invalidCategory, saveFilters]);
+  const showResults = !dateError && !resultError && !invalidCategory && devices.data && data;
+  const exportPath =
+    showResults && data.snapshot ? `${base}/stats/export${query}${query ? "&" : "?"}snapshot=${data.snapshot}` : null;
+  const selected = records?.find((record) => record.id === selectedId) ?? records?.[0];
   // A pending date range should not remove discovery time from the report form.
   const [supportsRecovery, setSupportsRecovery] = useState(false);
   useEffect(() => {
-    if (stats.data?.stationId === station.id) setSupportsRecovery(Boolean(stats.data.byRecovery));
-  }, [stats.data, station.id]);
+    if (stats?.stationId === station.id) setSupportsRecovery(Boolean(stats.byRecovery));
+  }, [stats, station.id]);
   const hasRecovery = selected ? "recoveredAt" in selected : supportsRecovery;
   const pendingReview = filters.status === "submitted";
   const emptyText = query ? `没有符合条件的${pendingReview ? "待审核" : ""}缺陷记录。` : "本站暂无缺陷记录。";
   const emptyMessage = byDiscovery ? `${emptyText}已排除未记录发现时间的工单。` : emptyText;
 
   function drill(field: DrillField, value: string) {
-    setFilters((current) => ({ ...current, [field]: current[field] === value ? "" : value }));
+    setFilters({ ...filters, [field]: filters[field] === value ? "" : value });
     setSelected("");
   }
 
   function reloadRecords() {
-    records.reload();
-    stats.reload();
+    devices.reload();
+    report.reload();
   }
 
   function reset() {
@@ -159,37 +222,6 @@ export default function DefectsPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeading
-        title="缺陷消缺"
-        detail={`${station.name} · 本机虚构演示 · ${roleHints[role]}`}
-        reload={() => {
-          devices.reload();
-          catalog.reload();
-          reloadRecords();
-        }}
-      >
-        <Button variant="outline" disabled={!categories} onClick={() => setDialog("categories")}>
-          <ListTree />
-          {role === "operator" && catalog.data ? "缺陷类别管理" : "缺陷类别"}
-        </Button>
-        {role === "reviewer" && (
-          <Button
-            variant={pendingReview ? "default" : "outline"}
-            aria-pressed={pendingReview}
-            onClick={() => drill("status", "submitted")}
-          >
-            <ClipboardCheck />
-            只看待审核
-          </Button>
-        )}
-        {role === "operator" && (
-          <Button disabled={!allDevices.length} onClick={() => setDialog("report")}>
-            <Plus />
-            设备报缺
-          </Button>
-        )}
-      </PageHeading>
-
       <section aria-label="查询缺陷" className="panel space-y-2.5 p-4 @xl:px-5">
         <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3 @5xl:grid-cols-[1fr_1fr_1.5fr_1fr_1fr]">
           <Choice
@@ -241,7 +273,7 @@ export default function DefectsPage() {
               placeholder={searchPrompt}
             />
           </div>
-          {(Boolean(catalog.data ?? stats.data?.byElapsed) || filters.shutdown || filters.elapsed) && (
+          {(!legacy || Boolean(stats?.byElapsed) || filters.shutdown || filters.elapsed) && (
             <>
               <div className="w-32">
                 <Choice
@@ -261,7 +293,7 @@ export default function DefectsPage() {
               </div>
             </>
           )}
-          {(hasRecovery || filters.recovery || (!stats.data && !stats.error)) && (
+          {(hasRecovery || filters.recovery || (!stats && !report.error)) && (
             <div className="w-48">
               <Choice
                 label="发现至恢复历时"
@@ -273,7 +305,33 @@ export default function DefectsPage() {
             </div>
           )}
         </div>
-        <ReportDates value={period} change={setPeriod} error={reportError} />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ReportDates value={period} change={setPeriod} error={reportError} />
+          {!readOnly && (
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <Button variant="outline" disabled={!categories} onClick={() => setDialog("categories")}>
+                <ListTree />
+                {workOrders && role === "operator" && managed ? "缺陷类别管理" : "缺陷类别"}
+              </Button>
+              {role === "reviewer" && (
+                <Button
+                  variant={pendingReview ? "default" : "outline"}
+                  aria-pressed={pendingReview}
+                  onClick={() => drill("status", "submitted")}
+                >
+                  <ClipboardCheck />
+                  只看待审核
+                </Button>
+              )}
+              {workOrders && role === "operator" && (
+                <Button disabled={!managed || !allDevices.length} onClick={() => setDialog("report")}>
+                  <Plus />
+                  设备报缺
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <DiscoveryDates
             start={filters.discoveredFrom}
@@ -282,6 +340,15 @@ export default function DefectsPage() {
             error={discoveryError}
           />
           <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Button
+              size="icon"
+              variant="outline"
+              aria-label="刷新缺陷数据"
+              title="刷新缺陷数据"
+              onClick={reloadRecords}
+            >
+              <RefreshCw />
+            </Button>
             <Button variant="outline" onClick={reset}>
               <RotateCcw />
               重置
@@ -289,21 +356,26 @@ export default function DefectsPage() {
             <StatisticsExport
               key={exportPath}
               path={exportPath}
-              empty={Boolean(exportPath && stats.data?.total === 0)}
+              stationId={station.id}
+              reload={reloadRecords}
+              empty={Boolean(exportPath && stats?.total === 0)}
             />
           </div>
         </div>
         {devices.error && <Pending {...devices} />}
-        {catalog.error && <Pending error={`类别管理暂不可用，${catalog.error}`} reload={catalog.reload} />}
-        {legacy.error && <Pending {...legacy} />}
+        {legacy && (
+          <p role="status" className="text-muted-foreground text-xs">
+            当前服务不支持同版核对。列表和统计分别读取，仅供查阅，已停用导出和工单操作。
+          </p>
+        )}
       </section>
 
       {resultError && <Pending error={resultError} reload={reloadRecords} />}
-      {showResults && stats.data && (
+      {showResults && (
         <Statistics
-          stats={stats.data}
-          categories={categories ?? []}
-          devices={allDevices}
+          stats={data.stats}
+          categories={data.categories}
+          records={data.items}
           filters={filters}
           drill={drill}
           emptyMessage={emptyMessage}
@@ -311,10 +383,9 @@ export default function DefectsPage() {
           onExpand={setExpanded}
         />
       )}
-      {showResults && !stats.data && <Pending {...stats} />}
 
-      {showResults && !records.data && <Pending {...records} />}
-      {showResults && records.data && !selected && (
+      {!dateError && !resultError && !devices.error && !showResults && <Pending reload={reloadRecords} />}
+      {showResults && records && !selected && (
         <div className="panel">
           <Empty>
             {emptyMessage}
@@ -326,14 +397,17 @@ export default function DefectsPage() {
           </Empty>
         </div>
       )}
-      {showResults && records.data && selected && (
+      {showResults && records && selected && (
         <div className="grid items-start gap-4 @3xl:grid-cols-[minmax(17rem,33%)_minmax(0,1fr)]">
           <section className="panel overflow-hidden">
             <h2 className="panel-title border-b px-4 py-3">
-              缺陷记录 <span className="text-muted-foreground ml-1 text-xs font-normal">{records.data.length} 条</span>
+              缺陷记录{" "}
+              <span className="text-muted-foreground ml-1 text-xs font-normal">
+                站号 {station.id} · {records.length} 条
+              </span>
             </h2>
             <div className="max-h-60 divide-y overflow-y-auto @3xl:max-h-[max(22rem,calc(100dvh-25rem))]">
-              {records.data.map((item) => (
+              {records.map((item) => (
                 <button
                   key={item.id}
                   type="button"
@@ -369,25 +443,39 @@ export default function DefectsPage() {
               ))}
             </div>
           </section>
-          <DefectDetail
-            key={selected.id}
-            id={selected.id}
-            currentCategory={catalog.data?.find((item) => item.id === selected.categoryId)}
-            refresh={() => {
-              setSelected(selected.id);
-              reloadRecords();
-            }}
-          />
+          {workOrders ? (
+            <DefectDetail
+              key={selected.id}
+              id={selected.id}
+              currentCategory={managed?.find((item) => item.id === selected.categoryId)}
+              refresh={() => {
+                setSelected(selected.id);
+                report.reload();
+              }}
+            />
+          ) : (
+            <section className="panel">
+              <DefectSummary
+                item={selected}
+                currentCategory={managed?.find((item) => item.id === selected.categoryId)}
+              />
+              <div className="space-y-2 p-4 text-sm @xl:px-5">
+                <h3 className="panel-title">最新处理结果</h3>
+                <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{selected.result || "尚未提交处理结果"}</p>
+              </div>
+            </section>
+          )}
         </div>
       )}
 
-      {dialog === "categories" && (
+      {!readOnly && dialog === "categories" && (
         <CategoryDialog
           types={types}
           categories={categories}
-          managed={catalog.data}
-          error={legacy.error}
-          reload={catalog.reload}
+          managed={managed}
+          readOnly={legacy}
+          error={report.error}
+          reload={report.reload}
           close={() => setDialog(undefined)}
           select={(category) => {
             setFilters({
@@ -401,12 +489,12 @@ export default function DefectsPage() {
           }}
         />
       )}
-      {dialog === "report" && role === "operator" && (
+      {workOrders && dialog === "report" && role === "operator" && (
         <ReportDialog
           devices={allDevices}
           initialDevice={filters.deviceId}
           allowDiscovery={hasRecovery}
-          refreshCatalog={catalog.reload}
+          refreshCatalog={report.reload}
           close={() => setDialog(undefined)}
           saved={(item) => {
             setDialog(undefined);

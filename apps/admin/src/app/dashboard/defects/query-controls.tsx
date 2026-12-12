@@ -8,7 +8,7 @@ import { ApiError, download } from "@/lib/api";
 
 import { MonthSelect } from "../_components/controls";
 import { useStation } from "../_components/scope";
-import { Failure } from "../_components/state";
+import { Failure, Pending } from "../_components/state";
 
 export type Period = { mode: "all" | "month" } | { mode: "range"; startDate: string; endDate: string };
 
@@ -144,19 +144,29 @@ export function ReportDates({
   );
 }
 
-export function StatisticsExport({ path, empty }: { path: string | null; empty: boolean }) {
-  const { station, role } = useStation();
+export function StatisticsExport({
+  path,
+  stationId,
+  empty,
+  reload,
+}: {
+  path: string | null;
+  stationId: string;
+  empty: boolean;
+  reload: () => void;
+}) {
+  const { role } = useStation();
   const { busy, failure, execute } = useOperation();
-  const filename = `${station.id}-defects-stats.csv`;
+  const filename = `${stationId}-defects-stats.csv`;
 
   function save() {
-    if (!path) return;
+    if (!path || failure) return;
     void execute(
       async (signal) => {
         try {
           await download(role, path, signal, filename);
         } catch (error) {
-          if (error instanceof ApiError && error.status === 404) {
+          if (error instanceof ApiError && error.status === 404 && error.message === "资源不存在") {
             throw new ApiError("当前服务暂不支持缺陷统计导出。", error.status);
           }
           throw error;
@@ -170,14 +180,18 @@ export function StatisticsExport({ path, empty }: { path: string | null; empty: 
     <>
       <Button
         variant="outline"
-        disabled={!path || busy}
+        disabled={!path || busy || Boolean(failure)}
         title={empty ? "当前筛选无记录，仅导出表头" : "导出当前筛选的分组统计与缺陷明细"}
         onClick={save}
       >
         {busy ? <LoaderCircle className="motion-safe:animate-spin" /> : <Download />}
         {empty ? "导出 CSV 表头" : "导出统计 CSV"}
       </Button>
-      <Failure failure={failure} />
+      {failure?.conflict ? (
+        <Failure failure={failure} onRefresh={reload} />
+      ) : (
+        failure && <Pending error={failure.message} reload={reload} />
+      )}
     </>
   );
 }

@@ -1,0 +1,104 @@
+import { useEffect, useMemo, useState } from "react";
+
+import { ApiError, errorMessage, jsonRequest, stationPath } from "@/lib/api";
+import type { Role } from "@/lib/power";
+
+import { type Category, type Defect, type ManagedCategory, type Stats, type Status, statuses } from "./defects";
+
+type Report = {
+  stationId: string;
+  items: Defect[];
+  stats: Stats;
+  categories: ManagedCategory[];
+  snapshot: string;
+};
+
+type LegacyReport = Omit<Report, "snapshot" | "categories"> & { snapshot: null; categories: Category[] };
+
+function missingRoute(error: unknown, message = "资源不存在") {
+  return error instanceof ApiError && error.status === 404 && error.message === message;
+}
+
+export function managedCatalog(categories: Category[]): categories is ManagedCategory[] {
+  return categories.every(
+    (category) =>
+      "enabled" in category &&
+      typeof category.enabled === "boolean" &&
+      "version" in category &&
+      Number.isSafeInteger(category.version),
+  );
+}
+
+async function readReport(role: Role, stationId: string, query: string, signal: AbortSignal) {
+  const base = stationPath(stationId, "defects");
+  const get = <T>(path: string) => jsonRequest<T>(role, base + path, signal);
+  let data: Report | LegacyReport;
+  try {
+    data = await get<Report>(`/stats/report${query}`);
+    if (typeof data.snapshot !== "string" || !/^[a-f0-9]{64}$/.test(data.snapshot)) {
+      throw new ApiError("缺陷统计缺少有效的版本信息，请重新加载。", 0);
+    }
+  } catch (error) {
+    if (!missingRoute(error)) throw error;
+    const [items, stats, categories] = await Promise.all([
+      get<Defect[]>(query),
+      get<Stats>(`/stats${query}`),
+      get<ManagedCategory[]>("/categories/manage").catch((reason) => {
+        if (!missingRoute(reason) && !missingRoute(reason, "分类资源不存在")) throw reason;
+        return get<Category[]>("/categories");
+      }),
+    ]);
+    data = { stationId, items, stats, categories, snapshot: null };
+  }
+  if (
+    !data.stats?.byStatus ||
+    !data.stats.byCategory ||
+    !data.stats.byDeviceType ||
+    !Array.isArray(data.items) ||
+    !Array.isArray(data.categories) ||
+    (data.snapshot !== null && !managedCatalog(data.categories))
+  ) {
+    throw new ApiError("缺陷明细、统计或类别数据不完整，请重新加载。", 0);
+  }
+  if (
+    data.stationId !== stationId ||
+    data.stats.stationId !== stationId ||
+    data.items.some((row) => row.stationId !== stationId)
+  ) {
+    throw new ApiError("返回的缺陷数据与当前站点不符，请重新加载。", 0);
+  }
+  const counts: Record<Status, number> = { reported: 0, submitted: 0, returned: 0, archived: 0 };
+  for (const item of data.items) counts[item.status]++;
+  if (
+    data.items.length !== data.stats.total ||
+    (Object.keys(statuses) as Status[]).some((key) => counts[key] !== data.stats.byStatus[key])
+  ) {
+    throw new ApiError("缺陷明细与统计数量或状态不一致，请重新加载。", 0);
+  }
+  return data;
+}
+
+// Keep the query and its export snapshot together. An invalid range has no active request.
+export function useDefectReport(role: Role, stationId: string, query: string | null) {
+  const [revision, setRevision] = useState(0);
+  const key = useMemo(() => ({ role, stationId, query, revision }), [role, stationId, query, revision]);
+  const [state, setState] = useState<{ key: typeof key; data?: Report | LegacyReport; error?: string } | undefined>(
+    undefined,
+  );
+  useEffect(() => {
+    if (key.query === null) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void readReport(key.role, key.stationId, key.query, signal).then(
+      (data) => {
+        if (!signal.aborted) setState({ key, data });
+      },
+      (error) => {
+        if (!signal.aborted) setState({ key, error: errorMessage(error) });
+      },
+    );
+    return () => controller.abort();
+  }, [key]);
+  const current = state?.key === key ? state : undefined;
+  return { data: current?.data, error: current?.error, reload: () => setRevision((value) => value + 1) };
+}

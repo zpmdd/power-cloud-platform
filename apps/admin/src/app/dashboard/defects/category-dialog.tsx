@@ -65,6 +65,7 @@ export function CategoryDialog({
   types,
   categories,
   managed,
+  readOnly,
   error,
   close,
   select,
@@ -73,6 +74,7 @@ export function CategoryDialog({
   types: { id: string; name: string }[];
   categories?: Category[];
   managed?: ManagedCategory[];
+  readOnly: boolean;
   error?: string;
   close: () => void;
   select: (category: Category) => void;
@@ -84,7 +86,7 @@ export function CategoryDialog({
   const [enabled, setEnabled] = useState("");
   const [view, setView] = useState<View | undefined>(undefined);
   const back = () => setView(undefined);
-  const canWrite = role === "operator" && !!managed;
+  const canWrite = !readOnly && role === "operator" && !!managed;
   const items = new Map(managed?.map((item) => [item.id, item]));
   const rows = categories?.filter(
     (item) =>

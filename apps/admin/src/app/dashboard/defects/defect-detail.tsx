@@ -25,6 +25,7 @@ import {
   type Action,
   categoryLabel,
   changeDefect,
+  type Defect,
   type Detail,
   detailPath,
   elapsedText,
@@ -327,6 +328,32 @@ export function DefectDetail({
   const detail = useResource<Detail>(role, detailPath(station.id, id));
   const item = detail.data;
   if (!item) return <Pending {...detail} />;
+  if (item.id !== id || item.stationId !== station.id) {
+    return <Pending error="工单与所选电站或编号不符，请重新加载。" reload={refresh} />;
+  }
+  return (
+    <section className="panel">
+      <DefectSummary item={item} currentCategory={currentCategory} history={item.history} />
+      <Processing item={item} update={detail.replace} refresh={refresh} />
+      <div className="space-y-4 p-4 @xl:px-5">
+        <h3 className="panel-title">
+          处理时间线 <span className="text-muted-foreground ml-1 text-xs font-normal">东八区</span>
+        </h3>
+        <Timeline history={item.history} />
+      </div>
+    </section>
+  );
+}
+
+export function DefectSummary({
+  item,
+  currentCategory,
+  history,
+}: {
+  item: Defect;
+  currentCategory?: ManagedCategory;
+  history?: Detail["history"];
+}) {
   const fields = [
     ["所属设备", `${item.deviceName} · ${item.deviceId}`],
     ["缺陷等级", levels[item.level]],
@@ -343,21 +370,21 @@ export function DefectDetail({
   ];
 
   return (
-    <section className="panel">
-      <div className="space-y-3 border-b p-4 @xl:px-5">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="font-semibold [overflow-wrap:anywhere]">
-            {item.deviceType} · {item.categoryName}
-          </h2>
-          <StatusLabel status={item.status} />
-          <span className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
-            #{item.id} · V{item.version}
-          </span>
+    <div className="space-y-3 border-b p-4 @xl:px-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="font-semibold [overflow-wrap:anywhere]">
+          {item.deviceType} · {item.categoryName}
+        </h2>
+        <StatusLabel status={item.status} />
+        <span className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
+          #{item.id} · V{item.version}
+        </span>
+        {history && (
           <Dialog>
             <DialogTrigger asChild>
               <Button size="sm" variant="outline" className="ml-auto">
                 <History />
-                历次记录（{item.history.length}）
+                历次记录（{history.length}）
               </Button>
             </DialogTrigger>
             <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
@@ -367,35 +394,28 @@ export function DefectDetail({
                   {item.deviceName} · {item.categoryName} · #{item.id} · 东八区，最新记录在前
                 </DialogDescription>
               </DialogHeader>
-              <Timeline history={item.history} newestFirst />
+              <Timeline history={history} newestFirst />
             </DialogContent>
           </Dialog>
-        </div>
-        {currentCategory && (!currentCategory.enabled || currentCategory.name !== item.categoryName) && (
-          <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
-            工单保留报缺时的类别名称，当前类别为{categoryLabel(currentCategory, false)}。
-          </p>
         )}
-        <p className="text-sm leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">{item.description}</p>
-        <dl className="grid gap-x-4 gap-y-2 text-[0.8125rem] @xl:grid-cols-2">
-          {fields.map(([name, value]) => (
-            <div key={name} className="flex flex-wrap gap-x-3 gap-y-1">
-              <dt className="text-muted-foreground shrink-0">{name}</dt>
-              <dd className="[overflow-wrap:anywhere] tabular-nums">{value}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="text-muted-foreground text-xs leading-relaxed">
-          时间均为东八区。仅作缺陷记录，不改变设备状态，不能据此推算停机时长。
+      </div>
+      {currentCategory && (!currentCategory.enabled || currentCategory.name !== item.categoryName) && (
+        <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
+          工单保留报缺时的类别名称，当前类别为{categoryLabel(currentCategory, false)}。
         </p>
-      </div>
-      <Processing item={item} update={detail.replace} refresh={refresh} />
-      <div className="space-y-4 p-4 @xl:px-5">
-        <h3 className="panel-title">
-          处理时间线 <span className="text-muted-foreground ml-1 text-xs font-normal">东八区</span>
-        </h3>
-        <Timeline history={item.history} />
-      </div>
-    </section>
+      )}
+      <p className="text-sm leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">{item.description}</p>
+      <dl className="grid gap-x-4 gap-y-2 text-[0.8125rem] @xl:grid-cols-2">
+        {fields.map(([name, value]) => (
+          <div key={name} className="flex flex-wrap gap-x-3 gap-y-1">
+            <dt className="text-muted-foreground shrink-0">{name}</dt>
+            <dd className="[overflow-wrap:anywhere] tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-muted-foreground text-xs leading-relaxed">
+        时间均为东八区。仅作缺陷记录，不改变设备状态，不能据此推算停机时长。
+      </p>
+    </div>
   );
 }

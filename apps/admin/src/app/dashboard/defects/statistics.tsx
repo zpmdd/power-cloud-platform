@@ -1,11 +1,12 @@
 import { Archive, ChartBar, ChevronDown, ClipboardCheck, CornerUpLeft, Wrench } from "lucide-react";
 
-import { type Device, number } from "@/lib/power";
+import { number } from "@/lib/power";
 
 import { Empty } from "../_components/state";
 import {
   type Category,
   categoryLabel,
+  type Defect,
   type DrillField,
   elapsedRanges,
   elapsedText,
@@ -122,7 +123,7 @@ function DurationBreakdown({
 export function Statistics({
   stats,
   categories,
-  devices,
+  records,
   filters,
   drill,
   emptyMessage,
@@ -131,14 +132,14 @@ export function Statistics({
 }: DrillProps & {
   stats: Stats;
   categories: Category[];
-  devices: Device[];
+  records: Defect[];
   emptyMessage: string;
   expanded: boolean;
   onExpand: (expanded: boolean) => void;
 }) {
   const common = { total: stats.total, filters, drill };
   const names = new Map(categories.map((category) => [category.id, categoryLabel(category)]));
-  const equipment = new Map(devices.map((device) => [device.id, device.name]));
+  const equipment = new Map(records.map((item) => [item.deviceId, item.deviceName]));
   return (
     <section className="panel" aria-label="缺陷统计">
       <div className="grid grid-cols-2 @3xl:grid-cols-4">
