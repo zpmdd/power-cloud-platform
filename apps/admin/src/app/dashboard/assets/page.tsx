@@ -54,7 +54,9 @@ export default function AssetsPage() {
   const [display, setDisplay] = useState({ zoom: 100, markers: true, areas: true });
   const [hasCatalog, setHasCatalog] = useState(false);
   const [positionNotice, setPositionNotice] = useState<string>();
-  const switchNotice = dialog?.kind === "binding" ? "请先完成或撤销分类绑定并关闭弹窗，再切换站点。" : positionNotice;
+  const bindingNotice =
+    role === "operator" ? "请先完成或撤销分类绑定并关闭弹窗，再切换站点。" : "请先关闭分类绑定详情，再切换站点。";
+  const switchNotice = dialog?.kind === "binding" ? bindingNotice : positionNotice;
   useScopeChangeNotice(switchNotice);
 
   const areas = useResource<Area>(role, `${base}/areas`);
