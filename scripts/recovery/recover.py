@@ -209,6 +209,23 @@ def check_account_tables(db):
                 "账号库字段类型不符")
 
 
+def check_account_history(db):
+    # 外键只校验已有的子记录，还需从账号一侧检查是否缺少映射。
+    require(db.execute("""
+        SELECT 1 FROM identity_accounts AS a
+        LEFT JOIN identity_actors AS m ON m.username = a.username
+        WHERE m.actor_id IS NULL LIMIT 1
+    """).fetchone() is None, "账号库缺少操作人映射")
+    # 复合主键保证同一操作人的版号唯一。仅核验现有版号范围，无法推断遗失的末版。
+    require(db.execute("""
+        SELECT 1 FROM identity_actors AS m
+        LEFT JOIN identity_versions AS v ON v.actor_id = m.actor_id
+        GROUP BY m.actor_id
+        HAVING COUNT(v.version) = 0 OR MIN(v.version) <> 1 OR MAX(v.version) <> COUNT(v.version)
+        LIMIT 1
+    """).fetchone() is None, "账号库版本历史缺失或不连续")
+
+
 def check_account_snapshot(path):
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
@@ -217,6 +234,7 @@ def check_account_snapshot(path):
             db.row_factory = sqlite3.Row
             check_account_tables(db)
             require(db.execute("PRAGMA foreign_key_check").fetchone() is None, "账号库外键检查未通过")
+            check_account_history(db)
     except sqlite3.Error:
         raise Mismatch("账号库完整性或结构检查未通过") from None
 

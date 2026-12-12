@@ -261,9 +261,70 @@ class PairTest(CommandTest):
         before = {p: fingerprint(p) for p in self.root.iterdir()}
         for action, flag, target in (("pair-manifest", "-o", output), ("pair-verify", "-m", prior)):
             log = self.command(action, self.db, damaged, *self.options, flag, target, error=reason)
+            self.assertNotRegex(log, r"[0-9a-f]{32}")
             for private in (self.username, "identity_", "sqlite_", "rowid", "page ", damaged.name):
                 self.assertNotIn(private, log)
             self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
+
+    def three_versions(self):
+        source = self.root / "identity"
+        directory = identity.AccountDirectory(source)
+        actor = directory.list()[0]["actorId"]
+        directory.update(actor, 1, enabled=False)
+        directory.update(actor, 2, enabled=True)
+        # 另一个操作人仅有第 1 版。缺中间版时全库行数仍可能等于最高版号。
+        identity.create_account(source, uuid4().hex, uuid4().hex, "reviewer", ["S1"])
+        complete = self.root / "三版快照"
+        backup(source, complete)
+        return complete, actor
+
+    def test_missing_mapping_and_version_gaps(self):
+        complete, actor = self.three_versions()
+        for keep_mapping, version in ((False, None), (True, None), (True, 1), (True, 2)):
+            with self.subTest(keep_mapping=keep_mapping, deleted_version=version):
+                damaged = self.root / uuid4().hex
+                shutil.copyfile(complete, damaged)
+                with closing(sqlite3.connect(damaged)) as db, db:
+                    db.execute("PRAGMA foreign_keys=ON")
+                    deleted = db.execute("DELETE FROM identity_versions WHERE actor_id=? AND (? IS NULL OR version=?)",
+                                         (actor, version, version))
+                    self.assertEqual(deleted.rowcount, 3 if version is None else 1)
+                    if not keep_mapping:
+                        self.assertEqual(db.execute("DELETE FROM identity_actors WHERE actor_id=?", (actor,)).rowcount, 1)
+                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+                    self.assertIsNone(db.execute("PRAGMA foreign_key_check").fetchone())
+                damaged.chmod(0o400)
+                self.reject_account(damaged, "版本历史" if keep_mapping else "操作人映射")
+
+    def test_empty_accounts_and_unknown_initial_time(self):
+        empty, imported = self.root / "空快照", self.root / "首版时间未知"
+        identity.Identity(empty)
+        shutil.copyfile(self.accounts, imported)
+        with closing(sqlite3.connect(imported)) as db, db:
+            self.assertEqual(db.execute("UPDATE identity_versions SET changed_at=NULL WHERE version=1").rowcount, 1)
+        for index, path in enumerate((empty, imported)):
+            path.chmod(0o400)
+            before = fingerprint(path)
+            pair = self.root / f"健康清单{index}"
+            self.command("pair-manifest", self.db, path, *self.options, "-o", pair)
+            self.command("pair-verify", self.db, path, *self.options, "-m", pair)
+            self.assertEqual(fingerprint(path), before)
+
+    def test_contiguous_prefix_requires_reserved_manifest(self):
+        complete, actor = self.three_versions()
+        self.command("pair-manifest", self.db, complete, *self.options, "-o", self.catalog)
+        short, later = self.root / "较短历史", self.root / "事后清单"
+        shutil.copyfile(complete, short)
+        with closing(sqlite3.connect(short)) as db, db:
+            deleted = db.execute("DELETE FROM identity_versions WHERE actor_id=? AND version=3", (actor,))
+            self.assertEqual(deleted.rowcount, 1)
+        short.chmod(0o400)
+        before = [fingerprint(p) for p in (complete, short, self.catalog)]
+        self.command("pair-verify", self.db, short, *self.options, "-m", self.catalog, error="账号库字节摘要")
+        # 只看连续的 1、2 版，无法断言曾存在第 3 版。
+        self.command("pair-manifest", self.db, short, *self.options, "-o", later)
+        self.command("pair-verify", self.db, short, *self.options, "-m", later)
+        self.assertEqual(before, [fingerprint(p) for p in (complete, short, self.catalog)])
 
     def test_two_table_boundary(self):
         old = self.root / "旧格式副本"
