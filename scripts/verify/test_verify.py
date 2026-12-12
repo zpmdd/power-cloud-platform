@@ -11,7 +11,7 @@ import verify
 
 
 class VerifyTest(unittest.TestCase):
-    def cli(self, *args, failures=None, node="v22.12.0", licenses=True, self_tests=False, notices=False):
+    def cli(self, *args, failures=None, node="v22.12.0", licenses=True, self_tests=False, notices=False, recovery=False):
         self.started = []
         output = io.StringIO()
 
@@ -20,6 +20,10 @@ class VerifyTest(unittest.TestCase):
             source = work / "source"
             if self_tests:
                 test = source / "scripts/verify/test_verify.py"
+                test.parent.mkdir(parents=True)
+                test.touch()
+            if recovery:
+                test = source / "scripts/recovery/test_recover.py"
                 test.parent.mkdir(parents=True)
                 test.touch()
             if licenses:
@@ -132,6 +136,15 @@ class VerifyTest(unittest.TestCase):
         self.assertIn("screen 生产构建", self.started)
         self.assertEqual(self.cli("--frontend-only", self_tests=True), 0)
         self.assertNotIn("scripts/verify", self.started)
+
+    def test_recovery_uses_the_selected_snapshot(self):
+        self.assertEqual(self.cli("--backend-only", self_tests=True, recovery=True), 0)
+        self.assertEqual(self.started, [*verify.SUITES, "scripts/verify", "scripts/recovery"])
+        self.assertEqual(self.cli("--frontend-only", recovery=True), 0)
+        self.assertNotIn("scripts/recovery", self.started)
+        failures = {"scripts/recovery": RuntimeError("重建失败")}
+        self.assertEqual(self.cli("--keep-going", recovery=True, failures=failures), 1)
+        self.assertIn("screen 生产构建", self.started)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@ python3 -B scripts/verify/verify.py
 
 - **服务端**按顺序在 `services/api`、`modules`、`tests/api`、`scripts/dev` 执行 `unittest discover`，包含本机账号、业务模块、HTTP 联调和开发启动器测试。`--server-only` 是 `--backend-only` 的别名。
 - **验证器自测**在完整验证和 `--backend-only` 中作为第五组 Python 测试运行。测试和被测脚本均来自指定提交的 `scripts/verify` 快照。自测替换了快照准备和命令执行，不会递归启动验证。没有 `test_verify.py` 的旧提交保留原四组测试。`--frontend-only` 不运行自测。
+- **[离线恢复](../recovery/README.md)** 随含有恢复测试的提交执行，覆盖虚构业务库的清单核对、增量重建及回退。测试只使用临时副本。仅做前端验证时不运行这一组。
 - **管理后台**执行 `biome check src tests`、`tsc --noEmit --incremental false`、`npm run test:api`、`npm test` 和 `npm run build`。提交中包含 `scripts/check-licenses.mjs` 时，加上 `--media` 只读核对依赖声明和构建字体。
 - **PAD**执行 `npm test` 和 `npm run build`，包括临时 API 联调和类型检查。构建后逐字节比较 `dist/THIRD-PARTY-NOTICES.txt` 与 `public/THIRD-PARTY-NOTICES.txt`。
 - **大屏**执行 `npm test`、`scripts/check-api.mjs` 和 `npm run build`。`screen.py` 只在该检查的 Node 进程内将原本发往大屏开发代理的 API 请求送到独立的随机端口。它覆盖大屏客户端与实际 API 的数据核对，Vite 代理和浏览器渲染仍需另验。

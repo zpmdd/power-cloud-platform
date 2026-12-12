@@ -14,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SUITES = ("services/api", "modules", "tests/api", "scripts/dev")
-VERIFY_SUITE = "scripts/verify"
+OPTIONAL_SUITES = (("scripts/verify", "test_verify.py"), ("scripts/recovery", "test_recover.py"))
 APPS = ("admin", "pad", "screen")
 
 
@@ -52,10 +52,11 @@ def snapshot(work, args, env):
     paths = [".gitignore", "services/api", "modules"]
     if not args.frontend_only:
         paths.extend(["tests/api", "scripts/dev"])
-        # 旧提交可能没有验证器自测。只从同一提交取测试和被测脚本。
-        if subprocess.check_output(git + ["ls-tree", "--name-only", sha, "--",
-                                          f"{VERIFY_SUITE}/test_verify.py"], env=env):
-            paths.append(VERIFY_SUITE)
+        # 验证器与恢复工具仅随各自存在的提交一起测试。
+        for suite, test_name in OPTIONAL_SUITES:
+            if subprocess.check_output(git + ["ls-tree", "--name-only", sha, "--",
+                                              f"{suite}/{test_name}"], env=env):
+                paths.append(suite)
     if not args.backend_only:
         paths.extend(f"apps/{app}" for app in APPS)
     archive = work / "source.tar"
@@ -154,9 +155,7 @@ class Checks:
 
 def backend(source, env, checks):
     test_env = dict(env, PYTHONPATH=os.pathsep.join(("services/api", ".")))
-    suites = SUITES
-    if (source / VERIFY_SUITE / "test_verify.py").is_file():
-        suites += (VERIFY_SUITE,)
+    suites = SUITES + tuple(path for path, name in OPTIONAL_SUITES if (source / path / name).is_file())
     for suite in suites:
         checks.command(suite, [sys.executable, "-B", "-m", "unittest", "discover", "-s", suite, "-v"],
                        source, test_env, unittest=True)
