@@ -1,5 +1,7 @@
 import { ArrowLeft, CheckCircle, ChevronDown, History, ListChecks, RefreshCw, Send } from 'lucide-preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import type { FileSelection } from './local-photo'
+import { DraftPictures, Gallery, HistoryPhotos, PhotoOrder, PhotoPicker, type ProductionSource } from './PhotoPanel'
 import {
   canExecute,
   confirmedExecution,
@@ -13,16 +15,19 @@ import {
   validProductionText,
 } from './production'
 import type { ProductionDraft } from './production-drafts'
+import { lastPhotos } from './production-photos'
 import { LIMIT, stamp } from './tasks'
 
 interface SheetProps {
   task: ProductionTask
+  source: ProductionSource
+  fileSelection: FileSelection
   draft?: ProductionDraft
   retained: NonNullable<ProductionDraft['retained']>
   stale: boolean
   locked: boolean
   problem: boolean
-  busy: 'read' | 'write' | null
+  busy: 'read' | 'write' | 'file' | null
   notice: string
   onEdit: (input: Execution) => void
   onDiscard: (version: number) => void
@@ -44,7 +49,16 @@ function Results({ labels, values }: { labels: Record<string, string>; values: P
   )
 }
 
-function ExecutionHistory({ task, labels }: { task: ProductionTask; labels: Record<string, string> }) {
+function ExecutionHistory({
+  task,
+  labels,
+  source,
+}: {
+  task: ProductionTask
+  labels: Record<string, string>
+  source: ProductionSource
+}) {
+  const submissions = task.history.filter(entry => entry.action === 'submit')
   return (
     <details class="timeline">
       <summary>
@@ -67,6 +81,9 @@ function ExecutionHistory({ task, labels }: { task: ProductionTask; labels: Reco
             )}
             {event.note && <p>{event.note}</p>}
             {event.action === 'submit' && event.itemResults && <Results labels={labels} values={event.itemResults} />}
+            {!!event.photos?.length && (
+              <HistoryPhotos task={source} photos={event.photos} round={submissions.indexOf(event) + 1} />
+            )}
           </li>
         ))}
       </ol>
@@ -98,7 +115,7 @@ function ExecutionFields({
       {task.items.map((item, index) => {
         const value = input.values[item.id] ?? ''
         const error = fieldError(item, value)
-        const update = (next: string) => onEdit({ note: input.note, values: { ...input.values, [item.id]: next } })
+        const update = (next: string) => onEdit({ ...input, values: { ...input.values, [item.id]: next } })
         const control = `production-${item.id}`
         return (
           <fieldset key={item.id} disabled={locked}>
@@ -166,7 +183,7 @@ function ExecutionFields({
           value={input.note}
           disabled={locked}
           placeholder="请填写本次执行情况，仅限虚构内容"
-          onInput={event => onEdit({ note: event.currentTarget.value, values: input.values })}
+          onInput={event => onEdit({ ...input, note: event.currentTarget.value })}
         />
         {input.note && !validProductionText(input.note) && (
           <p class="field-error" role="alert">
@@ -180,6 +197,8 @@ function ExecutionFields({
 
 export function ProductionSheet({
   task,
+  source,
+  fileSelection,
   draft,
   retained,
   stale,
@@ -199,6 +218,8 @@ export function ProductionSheet({
   const labels = Object.fromEntries(task.items.map(item => [item.id, item.label]))
   const editable = canExecute(task)
   const input = draft && !stale ? draft : initialValues(task)
+  const { photos = [], missingPhotos = 0 } = input
+  const newCount = photos.filter(photo => 'dataUrl' in photo).length
   const body = submission(task, input)
   const returned = task.status === 'returned'
   const last = task.history.at(-1)
@@ -213,7 +234,7 @@ export function ProductionSheet({
   }, [busy, problem])
   return (
     <article class="sheet" aria-label="生产工单详情">
-      <button type="button" class="back" disabled={busy === 'write'} onClick={onClose}>
+      <button type="button" class="back" disabled={busy === 'write' || busy === 'file'} onClick={onClose}>
         <ArrowLeft />
         生产列表
       </button>
@@ -235,7 +256,13 @@ export function ProductionSheet({
               {notice}
             </p>
           )}
-          {returned && (
+          {task.photosUnavailable && (
+            <aside class="returned-note" role="alert">
+              <strong>照片原件缺失或与提交记录不符</strong>
+              <p>本工单仅可查看文字记录。本机草稿不变，待原件恢复后请刷新工单。</p>
+            </aside>
+          )}
+          {returned && !task.photosUnavailable && (
             <aside class="returned-note">
               <strong>退回原因</strong>
               <p>{last?.note}</p>
@@ -262,7 +289,9 @@ export function ProductionSheet({
           </section>
           {retained.map(copy => (
             <aside class="old-draft" key={copy.version}>
-              {confirmedExecution(task, copy.version, copy.key, copy) ? (
+              {copy.photos?.some(photo => 'dataUrl' in photo) || copy.missingPhotos ? (
+                <strong>第 {copy.version + 1} 版已有执行记录，请核对该轮照片。无法确认提交人。</strong>
+              ) : confirmedExecution(task, copy.version, copy.key, copy) ? (
                 <strong role="status">第 {copy.version + 1} 版已记录相同内容，无法确认提交人。</strong>
               ) : (
                 <strong>第 {copy.version + 1} 版已有执行记录，原稿仅供对照。</strong>
@@ -274,6 +303,13 @@ export function ProductionSheet({
                 </summary>
                 <Results labels={copy.labels} values={copy.values} />
                 <p>原说明　{copy.note || '未填'}</p>
+                {!!copy.missingPhotos && <p>本机未保存 {copy.missingPhotos} 张新图，请从流转记录核对。</p>}
+                {!!copy.photos?.length && (
+                  <>
+                    <PhotoOrder photos={copy.photos} previous={lastPhotos(task, copy.version)} />
+                    <DraftPictures task={source} photos={copy.photos} />
+                  </>
+                )}
                 <button
                   type="button"
                   class="outline"
@@ -291,6 +327,8 @@ export function ProductionSheet({
               <p>工单或版本已变化，请先核对原稿。不会覆盖当前结果。</p>
               <Results labels={draft.labels} values={draft.values} />
               <p>原说明　{draft.note || '未填'}</p>
+              {!!draft.missingPhotos && <p>本机未保存 {draft.missingPhotos} 张新图。</p>}
+              {!!draft.photos?.length && <DraftPictures task={source} photos={draft.photos} />}
               <button
                 type="button"
                 class="outline"
@@ -302,20 +340,42 @@ export function ProductionSheet({
             </aside>
           )}
           {editable ? (
-            <ExecutionFields task={task} input={input} locked={locked} onEdit={onEdit} />
+            <>
+              <ExecutionFields task={task} input={input} locked={locked} onEdit={onEdit} />
+              <PhotoPicker
+                task={source}
+                fileSelection={fileSelection}
+                photos={photos}
+                missing={missingPhotos}
+                locked={locked}
+                onChange={(selected, missing) => onEdit({ ...input, photos: selected, missingPhotos: missing })}
+              />
+            </>
           ) : (
             <section class="readback">
-              <strong>
-                <CheckCircle size={19} />
-                {task.status === 'submitted' ? '执行结果已提交，等待审核' : '执行结果已归档'}
-              </strong>
+              {!task.photosUnavailable && (
+                <strong>
+                  <CheckCircle size={19} />
+                  {task.status === 'submitted' ? '执行结果已提交，等待审核' : '执行结果已归档'}
+                </strong>
+              )}
               <Results labels={labels} values={task.itemResults} />
               <h3>执行说明</h3>
               <p>{task.result}</p>
+              {!!source.photos.length && (
+                <section class="submitted-photos">
+                  <h3>本次执行照片</h3>
+                  <Gallery
+                    task={source}
+                    photos={source.photos}
+                    round={task.history.filter(event => event.action === 'submit').length}
+                  />
+                </section>
+              )}
               {task.status === 'archived' && last?.note && <p>审核意见　{last.note}</p>}
             </section>
           )}
-          <ExecutionHistory task={task} labels={labels} />
+          <ExecutionHistory task={task} labels={labels} source={source} />
         </div>
       </div>
       <footer class="actions">
@@ -328,9 +388,13 @@ export function ProductionSheet({
                   ? '仅暂存本页，请勿关闭'
                   : draft?.pending
                     ? '提交待核对'
-                    : draft
-                      ? '已保存本机草稿'
-                      : '执行项和说明均为必填'}
+                    : missingPhotos
+                      ? `文字已保存，需重选 ${missingPhotos} 张`
+                      : newCount
+                        ? `文字已保存，${newCount} 张新图仅在本页`
+                        : draft
+                          ? '已保存本机草稿'
+                          : '执行项和说明均为必填'}
               {draft && !locked && (
                 <button type="button" class="quiet" onClick={() => setConfirm(draft.version)}>
                   舍弃草稿
@@ -365,6 +429,12 @@ export function ProductionSheet({
             <>
               <Results labels={labels} values={body.itemResults} />
               <p>{body.note}</p>
+              {body.photos && (
+                <>
+                  <h3>本次发送 {body.photos.length} 张照片</h3>
+                  <PhotoOrder photos={body.photos} previous={source.photos} />
+                </>
+              )}
             </>
           ) : clearingCopy ? (
             <p>只清除本机这一版对照稿，清除后无法恢复。工单记录和其他版本草稿不受影响。</p>

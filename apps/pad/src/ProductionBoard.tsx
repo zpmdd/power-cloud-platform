@@ -1,6 +1,8 @@
 import { AlertTriangle, ChevronRight, RefreshCw, Search, X } from 'lucide-preact'
-import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { type FileSelection, readLocalPhoto } from './local-photo'
 import { PadHeader, type Session } from './PadHeader'
+import type { ProductionSource } from './PhotoPanel'
 import { ProductionSheet } from './ProductionSheet'
 import {
   canExecute,
@@ -15,9 +17,11 @@ import {
   submission,
   submitExecution,
   taskKey,
+  withoutPhotos,
 } from './production'
 import { type ProductionDraft, type ProductionDrafts, splitDraft } from './production-drafts'
-import { AccessDenied, STATION, VersionConflict } from './tasks'
+import { lastPhotos, readOriginal, verifyOriginals } from './production-photos'
+import { AccessDenied, STATION, UnsupportedPhotos, VersionConflict } from './tasks'
 import './production.css'
 
 interface Props {
@@ -52,18 +56,76 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
   const { draft, retained } = splitDraft(current, stored)
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<Tab>('全部')
-  const [busy, setBusy] = useState<'read' | 'write' | null>(null)
+  const [busy, setBusy] = useState<'read' | 'write' | 'file' | null>(null)
   const [problem, setProblem] = useState('')
   const [notice, setNotice] = useState('')
   const [offline, setOffline] = useState(!navigator.onLine)
-  const operation = useRef<{ controller: AbortController; writing: boolean }>()
-  const writing = busy === 'write'
+  const operation = useRef<{ controller: AbortController; writing: boolean; file?: boolean }>()
+  const writing = busy === 'write' || busy === 'file'
   const visible = rows.filter(row => matches(row, tab, query)).sort((a, b) => priority(a) - priority(b))
 
-  function cancel() {
+  const cancel = useCallback(() => {
     operation.current?.controller.abort()
     operation.current = undefined
     setBusy(null)
+  }, [])
+  const deny = useCallback(
+    (error: AccessDenied) => {
+      cancel()
+      setRows([])
+      setCurrent(undefined)
+      setStored(undefined)
+      setTarget('')
+      setProblem(error.message)
+    },
+    [cancel],
+  )
+  const source = useMemo<ProductionSource | undefined>(
+    () =>
+      current && {
+        id: current.id,
+        stationId: current.stationId,
+        status: current.status,
+        history: current.history,
+        photos: lastPhotos(current),
+        async readOriginal(photo, signal) {
+          try {
+            return await readOriginal(request, current, photo, signal)
+          } catch (error) {
+            if (!signal.aborted && !session?.signal.aborted && error instanceof AccessDenied) deny(error)
+            throw error
+          }
+        },
+      },
+    [current, request, session, deny],
+  )
+
+  const fileSelection: FileSelection = {
+    reading: busy === 'file',
+    disabled: !!busy,
+    async read(file, add) {
+      if (operation.current || session?.signal.aborted || !navigator.onLine) return
+      const controller = new AbortController()
+      const signal = session ? AbortSignal.any([controller.signal, session.signal]) : controller.signal
+      operation.current = { controller, writing: true, file: true }
+      setBusy('file')
+      try {
+        const photo = await readLocalPhoto(file, signal)
+        if (signal.aborted) return
+        operation.current = undefined
+        add(photo)
+      } catch (error) {
+        if (!signal.aborted) throw error
+      } finally {
+        if (!signal.aborted) {
+          operation.current = undefined
+          setBusy(null)
+        }
+      }
+    },
+    cancel() {
+      if (operation.current?.file) cancel()
+    },
   }
   function close() {
     if (operation.current?.writing) return
@@ -95,10 +157,8 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
     } catch (error) {
       if (signal.aborted) return
       if (error instanceof AccessDenied) {
-        setRows([])
-        setCurrent(undefined)
-        setStored(undefined)
-        setTarget('')
+        deny(error)
+      } else if (error instanceof UnsupportedPhotos) {
         setProblem(error.message)
       } else if (write) {
         setProblem(
@@ -122,8 +182,8 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
     }
   }
 
-  function accept(task: ProductionTask, sent?: ProductionDraft) {
-    let saved = sent ?? drafts.read(task)
+  async function accept(task: ProductionTask, signal: AbortSignal, sent?: ProductionDraft) {
+    let saved = task.photosUnavailable ? undefined : (sent ?? drafts.read(task))
     if (saved?.pending) {
       // GET 的记录只有角色。即使内容一致，也须有本次成功回执且该轮历史吻合才可自动清稿。
       if (
@@ -131,7 +191,18 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
         confirmedExecution(task, saved.version, saved.key, saved) &&
         taskKey(task, saved.version + 1) === saved.receiptKey
       ) {
-        if (drafts.remove(saved)) {
+        let verified = true
+        if (!sent && saved.photos?.length) {
+          try {
+            await verifyOriginals(request, task, saved.version, saved.photos, signal)
+          } catch (error) {
+            if (error instanceof AccessDenied) throw error
+            verified = false
+          }
+          signal.throwIfAborted()
+        }
+        if (!verified) setNotice('照片原件尚未核实，原稿已保留。请核对流转记录，勿重复提交。')
+        else if (drafts.remove(saved)) {
           setNotice(`已核对本次提交与工单第 ${saved.version + 1} 版记录。`)
           saved = saved.retained?.length ? drafts.read(task) : undefined
         } else setNotice('工单已核实，另有草稿未清除，请刷新核对。')
@@ -165,16 +236,34 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
       if (!row) throw new Error(`工单 #${id} 已不在本站清单中，请返回列表。原稿仍保留。`)
       const task = await productionDetail(request, id, signal)
       signal.throwIfAborted()
-      if (taskKey(row) !== taskKey(task)) throw new Error('生产清单与详情不一致，请只读回查最新版本。')
-      accept(task)
+      if (
+        (row.photosUnavailable && !task.photosUnavailable) ||
+        taskKey(task.photosUnavailable ? withoutPhotos(row) : row) !== taskKey(task)
+      )
+        throw new Error('生产清单与详情不一致，请只读回查最新版本。')
+      await accept(task, signal)
     })
   }
 
   useLayoutEffect(() => {
+    if (busy !== 'file') return
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [busy])
+
+  useLayoutEffect(() => {
     const leave = () => {
+      const file = operation.current?.file
       const sending = operation.current?.writing
       cancel()
-      setProblem(sending ? '提交结果未核实，服务可能已保存，请只读回查。' : '请联网后只读回查最新工单。')
+      setProblem(
+        file
+          ? '本机读图已取消，请联网回查后重选。'
+          : sending
+            ? '提交结果未核实，服务可能已保存，请只读回查。'
+            : '请联网后只读回查最新工单。',
+      )
     }
     const disconnect = () => {
       setOffline(true)
@@ -221,7 +310,7 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
           setStored(saved)
         })
         signal.throwIfAborted()
-        accept(checked, saved)
+        await accept(checked, signal, saved)
       } catch (error) {
         // 明确拒绝的提交不能因他人随后填写了同样内容而被认作成功。
         if (!signal.aborted && !saved.receiptKey && error instanceof VersionConflict)
@@ -315,6 +404,7 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
                     <span>{task.approvalRequestId ? '关联预审' : '直接下达'}</span> · 第 {task.version} 版
                   </span>
                   <strong>{task.title}</strong>
+                  {task.photosUnavailable && <span class="field-error">照片异常 · 仅可查看</span>}
                   <span class="row-time">
                     {task.startDate} 至 {task.endDate}
                   </span>
@@ -337,10 +427,12 @@ export function ProductionBoard({ request, session, station, drafts, onExit }: P
             )}
           </ul>
         </aside>
-        {current ? (
+        {current && source ? (
           <ProductionSheet
             key={`${current.id}:${current.version}`}
             task={current}
+            source={source}
+            fileSelection={fileSelection}
             draft={draft}
             retained={retained}
             stale={stale}

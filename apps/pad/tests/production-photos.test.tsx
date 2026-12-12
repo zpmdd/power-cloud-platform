@@ -1,0 +1,551 @@
+// @vitest-environment happy-dom
+
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { render } from 'preact'
+import { act } from 'preact/test-utils'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { PadRoot } from '../src/PadRoot'
+import type { NewPhoto, PhotoInput } from '../src/photos'
+import { type ProductionTask, productionDetail, productionList, submission, submitExecution } from '../src/production'
+import { ProductionDrafts } from '../src/production-drafts'
+import { lastPhotos, type ProductionPhoto, readOriginal } from '../src/production-photos'
+import * as cards from '../src/sample-photos'
+import { productionRequest } from '../src/tasks'
+import { pauseDecode, pickFile, sampleFile } from './local-file'
+import { colorBlocks, jpeg, png } from './photo-samples'
+
+// 图卡、色块、身份和工单均为虚构样例。真实组件走两种身份各自的请求封装。
+const base = 'http://127.0.0.1:8100/api'
+const path = '/stations/S1/production/tasks'
+const at = '2026-11-26T11:00:00+08:00'
+const fields = { note: '虚构执行说明', values: { summary: '虚构记录' } }
+const bytes = (photo: NewPhoto) => Buffer.from(photo.dataUrl.split(',')[1], 'base64')
+function assigned(): ProductionTask {
+  return {
+    id: 'virtual-production',
+    stationId: 'S1',
+    planId: 'S1-PP1',
+    planName: '虚构方案',
+    title: '虚构工单',
+    category: '资料',
+    cycle: '每月',
+    startDate: '2026-11-26',
+    endDate: '2026-11-27',
+    status: 'assigned',
+    version: 1,
+    result: '',
+    itemResults: {},
+    items: [{ id: 'summary', label: '虚构记录', type: 'text' }],
+    history: [{ at, role: 'operator', action: 'assign', note: '虚构下达' }],
+  }
+}
+let row: ProductionTask
+const originals = new Map<string, NewPhoto>()
+function meta(photo: NewPhoto): ProductionPhoto {
+  const id = randomBytes(16).toString('hex')
+  originals.set(id, photo)
+  return {
+    id,
+    name: photo.name,
+    mime: photo.dataUrl.startsWith('data:image/png') ? 'image/png' : 'image/jpeg',
+    size: bytes(photo).length,
+    sha256: createHash('sha256').update(bytes(photo)).digest('hex'),
+  }
+}
+function write(photos: PhotoInput[] = [], note = fields.note, itemResults = fields.values) {
+  const refs = photos.map(photo => {
+    if (!('id' in photo)) return meta(photo)
+    const old = lastPhotos(row).find(item => item.id === photo.id)
+    if (!old) throw new Error('虚构工单未找到上轮照片')
+    return old
+  })
+  row = {
+    ...row,
+    status: 'submitted',
+    version: row.version + 1,
+    result: note,
+    itemResults,
+    history: [
+      ...row.history,
+      { at, role: 'operator', action: 'submit', note, itemResults, ...(refs.length ? { photos: refs } : {}) },
+    ],
+  }
+}
+function review(action: 'return' | 'archive') {
+  row = {
+    ...row,
+    version: row.version + 1,
+    status: action === 'return' ? 'returned' : 'archived',
+    history: [...row.history, { action, role: 'reviewer', note: '虚构审核意见', at }],
+  }
+}
+function image(photo: NewPhoto) {
+  const data = bytes(photo)
+  const digest = createHash('sha256').update(data).digest('base64')
+  return new Response(data, {
+    headers: { 'Content-Type': photo.dataUrl.split(';')[0].slice(5), 'Content-Digest': `sha-256=:${digest}:` },
+  })
+}
+const root = document.body.appendChild(document.createElement('div'))
+function query<T extends HTMLElement = HTMLElement>(selector: string) {
+  const node = root.querySelector<T>(selector)
+  if (!node) throw Error(selector)
+  return node
+}
+const wait = (s: string) => vi.waitFor(() => expect(root.textContent).toContain(s), { interval: 6 })
+function button(label: string) {
+  const target = [...root.querySelectorAll('button')].find(
+    b => b.textContent?.trim() === label || b.getAttribute('aria-label') === label,
+  )
+  if (!target) throw Error(label)
+  return target
+}
+const click = (name: string) => act(() => button(name).click())
+const input = () => query<HTMLInputElement>('.photo-picker input[type=file]')
+const change = (label: string, value: string) =>
+  act(() => {
+    const el = query<HTMLTextAreaElement>(`textarea[aria-label=${label}]`)
+    el.value = value
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+const fill = async () => {
+  await change('虚构记录', fields.values.summary)
+  await change('执行说明', fields.note)
+}
+const sender = vi.fn<(url: string, init: RequestInit) => Promise<Response>>()
+const posts = () => sender.mock.calls.filter(([url, init]) => url.includes('/production/') && init.method === 'POST')
+const photoReads = () => sender.mock.calls.filter(([url]) => url.includes('/photos/'))
+const session = () => ({
+  username: randomUUID(),
+  password: randomUUID(),
+  role: 'operator',
+  actorId: randomBytes(16).toString('hex'),
+  token: randomBytes(32).toString('base64url'),
+  stations: ['S1'],
+  expiresAt: new Date(Date.now() + 60000).toISOString(),
+})
+const first = session(),
+  second = session()
+let onPost: ((data: ProductionTask) => Response) | undefined
+let onRead: ((photo: NewPhoto) => Response | Promise<Response>) | undefined
+let reject = 0
+beforeEach(() => {
+  row = assigned()
+  onPost = undefined
+  onRead = undefined
+  reject = 0
+  originals.clear()
+  sender.mockReset().mockImplementation(async (url, init) => {
+    const endpoint = url.slice(base.length)
+    if (endpoint === '/login') {
+      const { password: _, ...account } = JSON.parse(String(init.body)).username === first.username ? first : second
+      return Response.json(account)
+    }
+    if (endpoint === '/logout') return Response.json({ ok: true })
+    if (endpoint === '/stations') return Response.json([{ id: 'S1', name: '虚构站' }])
+    if (endpoint === '/stations/S1/tasks') return Response.json([])
+    if (endpoint === path) return Response.json([row])
+    const task = `${path}/${row.id}`
+    if (endpoint === task) return Response.json(row)
+    if (endpoint.startsWith(`${task}/photos/`)) {
+      const original = originals.get(endpoint.split('/').at(-1) ?? '')
+      if (original) return onRead ? onRead(original) : image(original)
+    }
+    if (endpoint === `${task}/submissions` || endpoint === `${task}/actions`) {
+      if (reject) return Response.json({}, { status: reject })
+      const body = JSON.parse(String(init.body))
+      write(body.photos, body.note, body.itemResults)
+      return onPost ? onPost(structuredClone(row)) : Response.json(row)
+    }
+    return Response.json({}, { status: 404 })
+  })
+  vi.stubGlobal('fetch', sender)
+  vi.spyOn(cards, 'makeSample').mockReturnValue(png)
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:virtual')
+  vi.spyOn(URL, 'revokeObjectURL')
+})
+const unmount = () => act(() => render(null, root))
+afterEach(async () => {
+  await unmount()
+  sessionStorage.clear()
+  localStorage.clear()
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+async function open() {
+  await click('生产待办')
+  await wait(row.title)
+  await act(() => query<HTMLButtonElement>('.production .row').click())
+  await wait('执行说明')
+}
+async function login(user = first) {
+  query<HTMLInputElement>('[name=username]').value = user.username
+  query<HTMLInputElement>('[name=password]').value = user.password
+  await click('登录')
+  await wait('暂无巡检任务')
+}
+async function mount(mode = 'demo') {
+  vi.stubEnv('VITE_IDENTITY_MODE', mode)
+  vi.stubEnv('VITE_API_BASE', base)
+  await act(() => render(<PadRoot />, root))
+  if (mode === 'local') await login()
+  else await wait('暂无巡检任务')
+  await open()
+}
+async function send() {
+  await click(row.status === 'returned' ? '重新提交' : '提交执行结果')
+  await click('确认提交')
+}
+
+it.each(['demo', 'local'])('生产执行 %s 图卡、文件、排序、退回混选、原件与归档分轮查看', async mode => {
+  await mount(mode)
+  const storage = mode === 'demo' ? localStorage : sessionStorage
+  await click('光伏阵列')
+  await pickFile(input(), sampleFile(jpeg))
+  await wait('已选 2 / 3')
+  await fill()
+  await click('前移第 2 张')
+  expect(query('.photo-sequence li').textContent).toContain(jpeg.name)
+  await click('提交执行结果')
+  expect(query('dialog.execution-confirm li').textContent).toContain(jpeg.name)
+  await click('取消')
+  expect(posts()).toHaveLength(0)
+  expect(JSON.stringify(storage)).not.toContain(jpeg.name)
+  await send()
+  await wait('执行结果已提交')
+  expect(posts()[0][0]).toBe(`${base}${path}/${row.id}/submissions`)
+  expect(JSON.parse(String(posts()[0][1].body))).toEqual({
+    action: 'submit',
+    version: 1,
+    note: fields.note,
+    itemResults: fields.values,
+    photos: [jpeg, png],
+  })
+  expect(storage.length).toBe(0)
+  expect(
+    photoReads()
+      .slice(0, 2)
+      .map(([url]) => url),
+  ).toEqual(lastPhotos(row).map(p => `${base}${path}/${row.id}/photos/${p.id}`))
+  const keep = lastPhotos(row)[1]
+  review('return')
+  await click('刷新工单')
+  await wait('退回原因')
+  expect(query('.photo-picker').textContent).toContain('已选 0 / 3')
+  await act(() => root.querySelectorAll<HTMLButtonElement>('.photo-tile [aria-pressed]')[1].click())
+  await pickFile(input(), sampleFile(jpeg))
+  await wait('已选 2 / 3')
+  await click('后移第 1 张')
+  await change('执行说明', '虚构补充图卡')
+  await send()
+  await wait('执行结果已提交')
+  expect(JSON.parse(String(posts()[1][1].body))).toMatchObject({
+    version: 3,
+    note: '虚构补充图卡',
+    photos: [jpeg, { id: keep.id }],
+  })
+  expect(lastPhotos(row)[1]).toEqual(keep)
+  review('archive')
+  await click('刷新工单')
+  await wait('执行结果已归档')
+  await act(() => query<HTMLElement>('.timeline summary').click())
+  await click('查看第 1 次填报照片（2 张）')
+  await click('查看第 2 次填报照片（2 张）')
+  await vi.waitFor(() => expect(root.querySelectorAll('.history-photos .picture-open img')).toHaveLength(4))
+  await act(() => query<HTMLButtonElement>('.history-photos .picture-open').click())
+  expect(query('.history-photos dialog[open] strong').textContent).toContain('第 1 次填报')
+  expect(root.querySelector('.production-fields')).toBeNull()
+  for (const [, init] of [...posts(), ...photoReads()]) {
+    const headers = new Headers(init.headers)
+    expect(headers.has('Authorization')).toBe(mode === 'local')
+    expect(headers.has('X-Demo-Role')).toBe(mode === 'demo')
+    expect(init.cache).toBe('no-store')
+  }
+  await click('巡检任务')
+  expect(URL.revokeObjectURL).toHaveBeenCalled()
+  expect(root.querySelector('.photo-tile')).toBeNull()
+})
+
+it('文字稿不落新图和文件名，切页保留顺序，重开需明确补选或放弃，无图仍走原接口', async () => {
+  await mount()
+  await fill()
+  await pickFile(input(), sampleFile(jpeg, '虚构本机文件.jpeg'))
+  await wait('已选 1 / 3')
+  await click('光伏阵列')
+  await click('巡检任务')
+  await open()
+  expect(query('.photo-sequence li').textContent).toContain('虚构本机文件.jpeg')
+  expect(new ProductionDrafts().read(row)).toMatchObject({ note: fields.note, missingPhotos: 2 })
+  expect(JSON.stringify(localStorage)).not.toMatch(/虚构本机文件|虚构色块|base64|dataUrl/)
+  await unmount()
+  await mount()
+  await wait('需重选 2 张')
+  expect(button('提交执行结果').disabled).toBe(true)
+  await click('光伏阵列')
+  await click('本次不补这 1 张')
+  await click('移除')
+  await send()
+  await wait('执行结果已提交')
+  expect(posts()[0][0]).toBe(`${base}${path}/${row.id}/actions`)
+  expect(JSON.parse(String(posts()[0][1].body))).not.toHaveProperty('photos')
+  expect(photoReads()).toHaveLength(0)
+})
+
+it('读图中锁定操作，取消和退出后迟到文件都不写入下一次选择', async () => {
+  await mount('local')
+  await fill()
+  for (const exit of [false, true]) {
+    const slow = pauseDecode()
+    vi.mocked(HTMLImageElement.prototype.decode).mockReturnValueOnce(slow.result)
+    await pickFile(input(), sampleFile(png))
+    await wait('正在读取本机图片')
+    for (const label of ['巡检任务', '提交执行结果', '光伏阵列', '刷新']) expect(button(label).disabled).toBe(true)
+    if (exit) {
+      await click('退出登录')
+      await login(second)
+      await open()
+    } else await click('取消读取')
+    await act(async () => {
+      slow.finish()
+      await slow.result
+    })
+    expect(root.querySelector('.photo-tile')).toBeNull()
+  }
+  expect(query<HTMLTextAreaElement>('.production-note textarea').value).toBe('')
+  expect(posts()).toHaveLength(0)
+})
+
+it.each([404, 409])('不支持带图或版本冲突 %i，保稿，不自动退回无图提交', async status => {
+  await mount()
+  await fill()
+  await click('光伏阵列')
+  reject = status
+  await send()
+  await wait(status === 404 ? '未提供生产照片提交' : '工单版本或流转状态已变更')
+  expect(button('提交执行结果').disabled).toBe(true)
+  await click('只读回查')
+  await wait('已连接')
+  expect(posts()).toHaveLength(1)
+  expect(query('.photo-picker').textContent).toContain('已选 1 / 3')
+  expect(new ProductionDrafts().read(row)?.missingPhotos).toBe(1)
+  reject = 0
+  await click('移除')
+  await send()
+  await wait('执行结果已提交')
+  expect(posts()[1][0]).toMatch(/\/actions$/)
+})
+
+it.each(['丢失', '错单', '漏图', '错序', '假摘要'])('带图回执%s，不清稿、不盲重发，恢复后能够核对', async kind => {
+  await mount()
+  await fill()
+  await click('光伏阵列')
+  await pickFile(input(), sampleFile(jpeg))
+  await wait('已选 2 / 3')
+  onPost = task => {
+    if (kind === '丢失') throw new TypeError()
+    if (kind === '错单') task.id = 'other'
+    if (kind === '漏图') lastPhotos(task).pop()
+    if (kind === '错序') lastPhotos(task).reverse()
+    if (kind === '假摘要') lastPhotos(task)[0].sha256 = 'b'.repeat(64)
+    return Response.json(task)
+  }
+  await send()
+  await wait('提交结果未核实')
+  expect(new ProductionDrafts().read(row)).toMatchObject({ missingPhotos: 2, pending: true })
+  expect(JSON.stringify(localStorage)).not.toMatch(/虚构色块|base64|dataUrl/)
+  await click('只读回查')
+  await wait('无法确认提交人')
+  expect(root.textContent).not.toContain('已核对本次提交')
+  expect(root.querySelectorAll('.old-draft .photo-tile')).toHaveLength(2)
+  expect(posts()).toHaveLength(1)
+  expect(localStorage.length).toBe(1)
+  expect(root.querySelector('.production-fields')).toBeNull()
+})
+
+it('新图同名同大小，交换图号和完整元数据后仍按实际字节拒绝，原稿不丢失', async () => {
+  const [first, second] = await colorBlocks(9, 7)
+  const photos = [first, { ...second, name: first.name }]
+  expect(bytes(first)).toHaveLength(bytes(second).length)
+  const call = productionRequest
+  onPost = task => {
+    lastPhotos(row).reverse()
+    lastPhotos(task).reverse()
+    return Response.json(task)
+  }
+  await expect(submitExecution(call, row, { ...fields, photos }, new AbortController().signal)).rejects.toThrow('原件')
+  expect(photoReads()).toHaveLength(1)
+  expect(posts()).toHaveLength(1)
+})
+
+it('原件先不符，手动二次回查之前不清稿，正确回执和原件一致才清本轮', async () => {
+  await mount()
+  await fill()
+  await click('光伏阵列')
+  onRead = () => image(jpeg)
+  await send()
+  await wait('提交结果未核实')
+  await click('只读回查')
+  await wait('照片原件尚未核实')
+  expect(localStorage.length).toBe(1)
+  expect(root.textContent).not.toContain('已核对本次提交')
+  onRead = undefined
+  await click('刷新工单')
+  await wait('已核对本次提交')
+  expect(posts()).toHaveLength(1)
+  expect(localStorage.length).toBe(0)
+})
+
+it('原图响应与历史摘要不一致，拦截预览，可重读，权限失效撤下旧内容', async () => {
+  const [a, b] = await colorBlocks(6, 12)
+  write([a])
+  onRead = () => image(b)
+  await mount()
+  await wait('工单记录的摘要不符')
+  expect(URL.createObjectURL).not.toHaveBeenCalled()
+  onRead = () => new Response(bytes(a), { headers: { 'Content-Type': 'image/png', 'Content-Digest': 'bad' } })
+  await act(() => query<HTMLButtonElement>('.picture-error button').click())
+  await wait('照片摘要与本次下载不符')
+  onRead = undefined
+  await act(() => query<HTMLButtonElement>('.picture-error button').click())
+  await vi.waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledOnce())
+  onRead = () => new Response(null, { status: 403 })
+  await click('刷新工单')
+  await wait('当前身份无权查看照片')
+  expect(root.querySelector('.sheet,.row')).toBeNull()
+  expect(URL.revokeObjectURL).toHaveBeenCalled()
+})
+
+it('错站、错任务、跨轮回借、重复引用、历史摘要或照片编号畸形均拒绝', async () => {
+  const signal = new AbortController().signal
+  write([png])
+  const [old] = lastPhotos(row)
+  const call = vi.fn<typeof productionRequest>()
+  await expect(readOriginal(call, { ...row, stationId: 'S2' }, old, signal)).rejects.toThrow('其他站点')
+  await expect(readOriginal(call, assigned(), old, signal)).rejects.toThrow('不属于')
+  expect(call).not.toHaveBeenCalled()
+  for (const change of [
+    { sha256: 'x' },
+    { id: '../wrong' },
+    { name: '虚'.repeat(101) },
+    { size: 524289 },
+    { dataUrl: '不允许' },
+  ]) {
+    const bad = structuredClone(row)
+    Object.assign(lastPhotos(bad)[0], change)
+    await expect(productionDetail(async () => bad, row.id, signal)).rejects.toThrow('不符')
+  }
+  review('return')
+  expect(submission(row, { ...fields, photos: [{ id: old.id }, { id: old.id }] })).toBeUndefined()
+  expect(submission(row, { ...fields, photos: [png, jpeg, png, jpeg] })).toBeUndefined()
+  write()
+  review('return')
+  expect(submission(row, { ...fields, photos: [{ id: old.id }] })).toBeUndefined()
+  write()
+  row.history[row.history.length - 1].photos = [old]
+  await expect(productionList(async () => [row], signal)).rejects.toThrow('不符')
+})
+
+it('服务标记原件损坏时只读文字，保留原稿，正常邻单可办，原件修复后恢复', async () => {
+  write([png])
+  review('return')
+  await mount()
+  await change('执行说明', '虚构修订原稿')
+  const previous = localStorage.getItem(localStorage.key(0) ?? '')
+  const good = row
+  row = structuredClone(good)
+  lastPhotos(row)[0].sha256 = '数据不符'
+  row.photosUnavailable = true
+  const signal = new AbortController().signal
+  const neighbor = { ...assigned(), id: 'virtual-neighbor' }
+  const [damaged, healthy] = await productionList(async () => [row, neighbor], signal)
+  expect(lastPhotos(damaged)).toEqual([])
+  expect(submission(damaged, fields)).toBeUndefined()
+  expect(submission(healthy, fields)).toMatchObject({ action: 'submit' })
+  await expect(productionList(async () => [{ ...row, stationId: 'S2' }, neighbor], signal)).rejects.toThrow('不符')
+  await click('刷新')
+  await wait('照片原件缺失')
+  expect(root.querySelector('.photo-tile,.production-fields,.primary')).toBeNull()
+  expect(query('.readback').textContent).toContain(fields.note)
+  expect(localStorage.getItem(localStorage.key(0) ?? '')).toBe(previous)
+  row = good
+  await click('刷新工单')
+  await wait('退回原因')
+  expect(query<HTMLTextAreaElement>('.production-note textarea').value).toBe('虚构修订原稿')
+  expect(posts()).toHaveLength(0)
+})
+
+it('生产文件名上限、三张上限、同名顺序和逐张移除', async () => {
+  await mount()
+  await fill()
+  await pickFile(input(), sampleFile(png, '虚'.repeat(101)))
+  await wait('100 字以内')
+  const [a, b, c] = await colorBlocks(6, 7)
+  for (const [index, photo] of [a, b, c].entries()) {
+    await pickFile(input(), sampleFile(photo, a.name))
+    await wait(`已选 ${index + 1} / 3`)
+  }
+  expect(input().disabled).toBe(true)
+  expect(button('光伏阵列').disabled).toBe(true)
+  await click('前移第 3 张')
+  await act(() => root.querySelectorAll<HTMLButtonElement>('.photo-tile button[aria-label^=移除]')[2].click())
+  await send()
+  await wait('执行结果已提交')
+  expect(JSON.parse(String(posts()[0][1].body)).photos).toEqual([a, { ...c, name: a.name }])
+})
+
+it('已收到回执但原件读取时退出，迟到结果不清稿，原人重登仅恢复文字对照', async () => {
+  await mount('local')
+  await fill()
+  await click('光伏阵列')
+  const slow = pauseDecode()
+  onRead = async photo => {
+    await slow.result
+    return image(photo)
+  }
+  await send()
+  await vi.waitFor(() => expect(photoReads()).toHaveLength(1))
+  const signal = photoReads()[0][1].signal
+  expect(JSON.stringify(sessionStorage)).not.toMatch(/虚构色块|base64|dataUrl/)
+  await click('退出登录')
+  expect(signal?.aborted).toBe(true)
+  await login(second)
+  await act(async () => {
+    slow.finish()
+    await slow.result
+  })
+  expect(URL.createObjectURL).not.toHaveBeenCalled()
+  onRead = undefined
+  await open()
+  await wait('执行结果已提交')
+  expect(root.querySelector('.old-draft')).toBeNull()
+  await click('退出登录')
+  await login()
+  await open()
+  await wait('本机未保存 1 张新图')
+  expect(root.querySelector('.old-draft img')).toBeNull()
+  expect(root.textContent).not.toContain('已核对本次提交')
+  expect(posts()).toHaveLength(1)
+})
+
+it('退回稿重开只保留本单引用和待补张数，重排后可只发引用', async () => {
+  write([png, jpeg])
+  const old = lastPhotos(row)
+  review('return')
+  await mount()
+  await act(() => root.querySelectorAll<HTMLButtonElement>('.photo-tile [aria-pressed]')[1].click())
+  await click('光伏阵列')
+  await act(() => root.querySelectorAll<HTMLButtonElement>('.photo-tile [aria-pressed]')[0].click())
+  await unmount()
+  await mount()
+  await wait('需重选 1 张')
+  expect(button('重新提交').disabled).toBe(true)
+  await click('本次不补这 1 张')
+  await click('前移第 2 张')
+  await send()
+  await wait('执行结果已提交')
+  expect(JSON.parse(String(posts()[0][1].body)).photos).toEqual(old.map(({ id }) => ({ id })))
+  expect(lastPhotos(row)).toEqual(old)
+  expect(localStorage.length).toBe(0)
+})

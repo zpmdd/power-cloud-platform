@@ -1,4 +1,4 @@
-import { FolderOpen, ImagePlus, Maximize2, X } from 'lucide-preact'
+import { ArrowDown, ArrowUp, FolderOpen, ImagePlus, Maximize2, X } from 'lucide-preact'
 import { type ComponentChildren, createContext } from 'preact'
 import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { FileSelection } from './local-photo'
@@ -9,6 +9,16 @@ import './photos.css'
 
 export const PhotoReader = createContext(readPhoto)
 
+export interface ProductionSource {
+  id: string
+  stationId: string
+  status: string
+  history: { action: string }[]
+  photos: PhotoRef[]
+  readOriginal: (photo: PhotoRef, signal: AbortSignal) => Promise<Blob>
+}
+type Source = Task | ProductionSource
+
 // 同组重名按页面折叠空白后的效果识别，原文件名和发送顺序保持不变。
 function captions(photos: (PhotoRef | NewPhoto)[], source: string) {
   const names = new Set(photos.map(photo => photo.name.trim().replace(/\s+/g, ' ')))
@@ -18,7 +28,7 @@ function captions(photos: (PhotoRef | NewPhoto)[], source: string) {
 }
 
 interface TileProps {
-  task: Task
+  task: Source
   photo: PhotoRef | NewPhoto
   caption: string
   order?: string
@@ -44,7 +54,9 @@ function PhotoTile({ task, photo, caption, order, children }: TileProps) {
     const modal = dialog.current
     let objectUrl = ''
     setPreview('')
-    loadPhoto(task, photo, controller.signal)
+    const reading =
+      'readOriginal' in task ? task.readOriginal(photo, controller.signal) : loadPhoto(task, photo, controller.signal)
+    reading
       .then(blob => {
         if (controller.signal.aborted) return
         objectUrl = URL.createObjectURL(blob)
@@ -110,7 +122,7 @@ function PhotoTile({ task, photo, caption, order, children }: TileProps) {
 }
 
 interface GalleryProps {
-  task: Task
+  task: Source
   photos: PhotoRef[]
   round: number
 }
@@ -144,7 +156,7 @@ export function HistoryPhotos({ task, photos, round }: GalleryProps) {
 }
 
 interface PickerProps {
-  task: Task
+  task: Source
   fileSelection: FileSelection
   photos: PhotoInput[]
   missing: number
@@ -156,9 +168,73 @@ interface PickerProps {
 const selections = new WeakMap<NewPhoto, { key: number; sample?: string }>()
 let nextKey = 0
 
+export function DraftPictures({ task, photos }: { task: ProductionSource; photos: PhotoInput[] }) {
+  return (
+    <div class="photo-grid">
+      {photos.map(
+        (photo, index) =>
+          'dataUrl' in photo && (
+            <PhotoTile key={index} task={task} photo={photo} caption={`原稿第 ${index + 1} 张 · 本页新图`} />
+          ),
+      )}
+    </div>
+  )
+}
+
+export function PhotoOrder({
+  photos,
+  previous,
+  move,
+}: {
+  photos: PhotoInput[]
+  previous: PhotoRef[]
+  move?: (index: number, delta: number) => void
+}) {
+  return (
+    <ol class="photo-sequence" aria-label="本次照片顺序">
+      {photos.map((entry, index) => {
+        const original = 'id' in entry ? previous.findIndex(p => p.id === entry.id) : -1
+        return (
+          <li key={index}>
+            <span>
+              <strong>
+                第 {index + 1} 张 ·{' '}
+                {'id' in entry ? (original < 0 ? '原引用待核对' : `沿用上次第 ${original + 1} 张`) : '新图'}
+              </strong>
+              {'id' in entry ? previous[original]?.name : entry.name}
+            </span>
+            {move && photos.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  disabled={!index}
+                  aria-label={`前移第 ${index + 1} 张`}
+                  onClick={() => move(index, -1)}
+                >
+                  <ArrowUp size={20} />
+                </button>
+                <button
+                  type="button"
+                  disabled={index === photos.length - 1}
+                  aria-label={`后移第 ${index + 1} 张`}
+                  onClick={() => move(index, 1)}
+                >
+                  <ArrowDown size={20} />
+                </button>
+              </>
+            )}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
 export function PhotoPicker({ task, fileSelection, photos, missing, locked, onChange }: PickerProps) {
   const [error, setError] = useState('')
   const input = useRef<HTMLInputElement>(null)
+  const production = 'readOriginal' in task
+  const title = production ? '生产执行照片' : '巡检照片'
   const previous = task.status === 'returned' ? (task.photos ?? []) : []
   const full = photos.length >= MAX_PHOTOS
   const cannotPick = locked || full || fileSelection.disabled
@@ -169,13 +245,20 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
   const freshLabels = captions(fresh, freshSource)
   // 上轮照片按原顺序陈列，提交顺序由本次保留与新选的先后共同决定。
   function orderOf(photo?: PhotoInput) {
-    if (!photo || fresh.length === photos.length) return
+    if (!photo || (!production && fresh.length === photos.length)) return
     return `本次第 ${photos.indexOf(photo) + 1} 张，共 ${photos.length} 张`
   }
 
   function add(photo: PhotoInput) {
     setError('')
     onChange([...photos, photo], Math.max(0, missing - 1))
+  }
+
+  function move(index: number, delta: number) {
+    const next = [...photos]
+    const [item] = next.splice(index, 1)
+    next.splice(index + delta, 0, item)
+    onChange(next, missing)
   }
 
   function addNew(photo: NewPhoto, sample?: string) {
@@ -190,6 +273,10 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
     if (!files.length || cannotPick || !element.isConnected) return
     if (files.length !== 1) {
       setError('请每次选择一张图片。')
+      return
+    }
+    if (production && Array.from(files[0].name.trim()).length > 100) {
+      setError('生产照片文件名请控制在 100 字以内。')
       return
     }
     setError('')
@@ -221,9 +308,9 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
   }
 
   return (
-    <section class="photo-picker" aria-label="巡检照片">
+    <section class="photo-picker" aria-label={title}>
       <h3>
-        巡检照片{' '}
+        {title}{' '}
         <small>
           选填 · 已选 {photos.length} / {MAX_PHOTOS}
         </small>
@@ -240,7 +327,10 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
       )}
       {previous.length > 0 && (
         <>
-          <p>点「保留此图」复用上次的照片，未选的仍可从历史查看。新旧照片一起按本次选择顺序提交。</p>
+          <p>
+            点「保留此图」复用上次的照片，未选的仍可从历史查看。
+            {production ? '可以在下方调整本次顺序。' : '新旧照片一起按本次选择顺序提交。'}
+          </p>
           <div class="photo-grid">
             {previous.map((photo, index) => {
               const retained = photos.find(entry => 'id' in entry && entry.id === photo.id)
@@ -325,6 +415,12 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
             )
           })}
         </div>
+      )}
+      {production && !!photos.length && (
+        <>
+          <h3>本次照片顺序</h3>
+          <PhotoOrder photos={photos} previous={previous} move={locked ? undefined : move} />
+        </>
       )}
     </section>
   )

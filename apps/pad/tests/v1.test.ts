@@ -15,8 +15,9 @@ import {
   submitExecution,
   taskKey,
 } from '../src/production'
+import { lastPhotos, readOriginal } from '../src/production-photos'
 import { filterTasks } from '../src/TaskList'
-import { AccessDenied, loadBoard, submitTask, type Task, taskClient } from '../src/tasks'
+import { AccessDenied, loadBoard, submitTask, type Task, taskClient, UnsupportedPhotos } from '../src/tasks'
 import { colorBlocks, jpeg, png } from './photo-samples'
 
 // 独立随机端口和一次性虚构数据，测试不连接开发库。
@@ -242,6 +243,66 @@ async function withStation(
     }
   })
 }
+
+it.each(['demo', 'local'])(
+  '生产执行 %s 按原轮次逐张核对，旧服务拒绝新路径后仍可明确选择无图办理',
+  async mode => {
+    await withStation(mode, async (api, call) => {
+      const request = api.productionRequest
+      const signal = new AbortController().signal
+      const root = '/stations/S1/production/tasks'
+      const assignment = { planId: 'S1-PP1', startDate: '2026-11-26', endDate: '2026-11-27' }
+      const { id } = await (await call('operator', root, assignment)).json()
+      const task = await productionDetail(request, id, signal)
+      const fields = { note: '虚构生产记录', values: { summary: '虚构填报' } }
+      const [a, b] = await colorBlocks(8, 12)
+      const files = [a, { ...b, name: a.name }, jpeg]
+      const send = () => submitExecution(request, task, { ...fields, photos: files }, signal)
+      const result = await send().catch(error => {
+        if (error instanceof UnsupportedPhotos) return undefined
+        throw error
+      })
+      if (!result) {
+        expect((await productionDetail(request, id, signal)).version).toBe(1)
+        const text = await submitExecution(request, task, fields, signal)
+        expect(text.status).toBe('submitted')
+        expect(lastPhotos(text)).toEqual([])
+        return
+      }
+      const originals = lastPhotos(result)
+      expect(originals).toHaveLength(3)
+      const detail = `${root}/${id}`
+      const picture = `${detail}/photos/${originals[0].id}`
+      const downloaded = await call('reviewer', picture)
+      expect(downloaded.status).toBe(200)
+      const bytes = Buffer.from(a.dataUrl.split(',')[1], 'base64')
+      expect(downloaded.headers.get('Content-Digest')).toBe(
+        `sha-256=:${createHash('sha256').update(bytes).digest('base64')}:`,
+      )
+      expect(Buffer.from(await downloaded.arrayBuffer())).toEqual(bytes)
+      expect((await call('operator', picture.replace('/S1/', '/S2/'))).status).toBe(403)
+      await expect(send()).rejects.toThrow('版本')
+      const review = (action: string, version: number) =>
+        call('reviewer', `${detail}/actions`, { action, version, note: '虚构复核' })
+      expect((await review('return', 2)).status).toBe(200)
+      const returned = await productionDetail(request, id, signal)
+      const revised = await submitExecution(
+        request,
+        returned,
+        { ...fields, photos: [{ id: originals[2].id }, png, { id: originals[0].id }] },
+        signal,
+      )
+      expect(lastPhotos(revised)[0]).toEqual(originals[2])
+      expect(lastPhotos(revised)[2]).toEqual(originals[0])
+      expect((await review('archive', 4)).status).toBe(200)
+      const archived = await productionDetail(request, id, signal)
+      expect(archived.history[1].photos).toEqual(originals)
+      const removed = await readOriginal(request, archived, originals[1], signal)
+      expect(Buffer.from(await removed.arrayBuffer())).toEqual(Buffer.from(b.dataUrl.split(',')[1], 'base64'))
+    })
+  },
+  15000,
+)
 
 it.each(['demo', 'local'])(
   '生产执行 %s 预审下达、退回重填及归档，直接下达的任务仍可独立办理',

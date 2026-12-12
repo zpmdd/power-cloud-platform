@@ -17,6 +17,7 @@ import {
   samePhoto,
   validPhotoRefs,
 } from './photos'
+import type { ProductionPhoto } from './production-photos'
 
 export const STATION = 'S1'
 export const ROLE = 'operator'
@@ -256,6 +257,7 @@ export class PhotoCheckFailed extends VersionConflict {
 }
 export class AccessDenied extends Error {}
 export class InvalidTaskList extends Error {}
+export class UnsupportedPhotos extends Error {}
 
 // 两种模式复用任务契约，身份由调用端提供，互不降级。
 type Transport = (url: string, init: RequestInit) => Promise<Response>
@@ -295,6 +297,8 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
         path.includes('/production/') ? '当前身份无本站生产任务权限。' : '当前身份无本站巡检权限。',
       )
     if (path.includes('/production/') && [404, 405].includes(response.status)) {
+      if (path.endsWith('/submissions'))
+        throw new UnsupportedPhotos('该服务未提供生产照片提交或工单已变更。请先只读回查，原稿和本页选图已保留。')
       throw new Error(
         path.endsWith('/tasks')
           ? '当前服务未提供生产任务，请联系管理员核对版本。'
@@ -337,16 +341,17 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     if (!task.photos?.some(matches) && !task.history.some(event => event.photos?.some(matches))) {
       throw new Error('该照片不属于本任务。')
     }
+    return downloadPhoto(`evidence/${encodeURIComponent(task.id)}/${encodeURIComponent(photo.id)}`, photo, signal)
+  }
+
+  async function downloadPhoto(path: string, photo: PhotoRef, signal?: AbortSignal, sha256?: string) {
     const active = deadline(signal)
     active.throwIfAborted()
-    const response = await send(
-      `${base}/stations/${STATION}/evidence/${encodeURIComponent(task.id)}/${encodeURIComponent(photo.id)}`,
-      {
-        headers: identity,
-        signal: active,
-        cache: 'no-store',
-      },
-    )
+    const response = await send(`${base}/stations/${STATION}/${path}`, {
+      headers: identity,
+      signal: active,
+      cache: 'no-store',
+    })
     active.throwIfAborted()
     if (response.status === 401 || response.status === 403) throw new AccessDenied('当前身份无权查看照片。')
     if (!response.ok) throw new Error('照片暂不可用。')
@@ -354,12 +359,16 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     active.throwIfAborted()
     if (blob.type !== photo.mime || blob.size !== photo.size) throw new Error('照片与记录不符。')
     const expected = response.headers.get('Content-Digest')
-    if (expected !== null) {
+    if (expected !== null || sha256 !== undefined) {
       if (!globalThis.crypto?.subtle) throw new Error('当前环境无法核对照片摘要。')
       const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
       active.throwIfAborted()
-      const actual = btoa(String.fromCharCode(...new Uint8Array(hash)))
-      if (expected !== `sha-256=:${actual}:`) throw new Error('照片摘要与本次下载不符，请重新读取。')
+      const bytes = new Uint8Array(hash)
+      const actual = btoa(String.fromCharCode(...bytes))
+      if (expected !== null && expected !== `sha-256=:${actual}:`)
+        throw new Error('照片摘要与本次下载不符，请重新读取。')
+      if (sha256 !== undefined && Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('') !== sha256)
+        throw new Error('照片原件与工单记录的摘要不符，请重新读取。')
     }
     return blob
   }
@@ -445,7 +454,9 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     route: 'tasks' | `tasks/${string}` | `requests/${string}`,
     signal: AbortSignal,
     body?: string,
+    photo?: ProductionPhoto,
   ): Promise<unknown> {
+    if (photo) return downloadPhoto(`production/${route}`, photo, signal, photo.sha256)
     return request(`/${STATION}/production/${route}`, body, signal)
   }
   return { loadBoard, submitTask, readPhoto, verifyNewPhotos, productionRequest }

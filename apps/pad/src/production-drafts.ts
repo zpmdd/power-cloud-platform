@@ -1,3 +1,4 @@
+import { MAX_PHOTOS } from './photos'
 import { type Execution, type ProductionTask, taskKey } from './production'
 import { ROLE, STATION } from './tasks'
 
@@ -17,12 +18,45 @@ export interface ProductionDraft extends DraftCopy {
   temporary?: boolean
 }
 
+// 新图和含其文件名的待核回执仅在本页内存中使用。持久化时逐轮剔除，并保留需补选的数量。
+function textCopy(copy: DraftCopy) {
+  const selected = copy.photos ?? []
+  const photos = selected.flatMap(photo => ('id' in photo ? [{ id: photo.id }] : []))
+  const missingPhotos = (copy.missingPhotos ?? 0) + selected.length - photos.length
+  return {
+    ...copy,
+    photos: photos.length ? photos : undefined,
+    missingPhotos: missingPhotos || undefined,
+    receiptKey: missingPhotos ? undefined : copy.receiptKey,
+  }
+}
+
 function valid(draft: DraftCopy, id: string) {
+  const { photos = [], missingPhotos = 0 } = draft ?? {}
+  const ids = new Set<string>()
   return (
     draft?.id === id &&
     draft.stationId === STATION &&
     Number.isSafeInteger(draft.version) &&
     draft.version > 0 &&
+    Number.isInteger(missingPhotos) &&
+    missingPhotos >= 0 &&
+    Array.isArray(photos) &&
+    photos.length + missingPhotos <= MAX_PHOTOS &&
+    photos.every(photo => {
+      if (
+        !photo ||
+        typeof photo !== 'object' ||
+        Object.keys(photo).length !== 1 ||
+        !('id' in photo) ||
+        typeof photo.id !== 'string' ||
+        !/^[a-f0-9]{32}$/.test(photo.id) ||
+        ids.has(photo.id)
+      )
+        return false
+      ids.add(photo.id)
+      return true
+    }) &&
     typeof draft.key === 'string' &&
     typeof draft.note === 'string' &&
     typeof draft.pending === 'boolean' &&
@@ -62,16 +96,28 @@ export class ProductionDrafts {
     return this.scope === undefined ? localStorage : sessionStorage
   }
 
+  private persist(draft: ProductionDraft) {
+    const { retained, ...current } = draft
+    const saved = { ...textCopy(current), retained: retained?.map(textCopy) }
+    this.storage().setItem(this.key(draft.id), JSON.stringify(saved))
+    if ([current, ...(retained ?? [])].some(copy => copy.photos?.some(photo => 'dataUrl' in photo))) {
+      this.memory.set(draft.id, draft)
+    } else this.memory.delete(draft.id)
+  }
+
   read(task: ProductionTask): ProductionDraft | undefined {
     const local = this.memory.get(task.id)
-    if (local) return local
+    if (local?.temporary) return local
     let raw: string | null
     try {
       raw = this.storage().getItem(this.key(task.id))
     } catch {
+      return local
+    }
+    if (raw === null) {
+      this.memory.delete(task.id)
       return
     }
-    if (raw === null) return
     const draft: ProductionDraft = JSON.parse(raw)
     if (
       !valid(draft, task.id) ||
@@ -83,6 +129,8 @@ export class ProductionDrafts {
           )))
     )
       throw new Error('生产草稿资料不完整，请核对本机存储。')
+    if (draft.revision === local?.revision) return local
+    this.memory.delete(task.id)
     return draft
   }
 
@@ -96,6 +144,8 @@ export class ProductionDrafts {
       labels: Object.fromEntries(task.items.map(item => [item.id, item.label])),
       values: input.values,
       note: input.note,
+      photos: input.photos,
+      missingPhotos: input.missingPhotos,
       pending,
       receiptKey,
       retained: retained.length ? retained : undefined,
@@ -107,8 +157,7 @@ export class ProductionDrafts {
       const raw = storage.getItem(key)
       // 其他标签页已更新的草稿留在原位置，本页输入暂存在内存。
       if (raw && JSON.parse(raw)?.revision !== previous?.revision) throw new Error('本机草稿已变更')
-      storage.setItem(key, JSON.stringify(draft))
-      this.memory.delete(task.id)
+      this.persist(draft)
     } catch {
       draft.temporary = true
       this.memory.set(task.id, draft)
@@ -123,7 +172,7 @@ export class ProductionDrafts {
     if (remaining.length === retained.length + 1) return false
     const latest = remaining.pop()
     const next = latest && { ...latest, retained: remaining, revision: crypto.randomUUID() }
-    if (this.memory.get(draft.id) === draft) {
+    if (draft.temporary && this.memory.get(draft.id) === draft) {
       if (next) this.memory.set(draft.id, { ...next, temporary: true })
       else this.memory.delete(draft.id)
       return true
@@ -133,8 +182,11 @@ export class ProductionDrafts {
       const key = this.key(draft.id)
       const raw = storage.getItem(key)
       if (raw === null || JSON.parse(raw)?.revision !== draft.revision) return false
-      if (next) storage.setItem(key, JSON.stringify(next))
-      else storage.removeItem(key)
+      if (next) this.persist(next)
+      else {
+        storage.removeItem(key)
+        this.memory.delete(draft.id)
+      }
       return true
     } catch {
       return false

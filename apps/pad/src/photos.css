@@ -42,6 +42,38 @@
   margin: 7px 0;
 }
 
+.photo-sequence {
+  padding: 0;
+  margin-top: 10px;
+  list-style: none;
+}
+
+.photo-sequence li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.photo-sequence span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.photo-sequence strong {
+  display: block;
+  font-size: 14px;
+  color: var(--accent);
+}
+
+.photo-sequence button {
+  min-width: 46px;
+  color: var(--accent);
+  background: #e4f6eb;
+}
+
 .local-file,
 .sample-buttons {
   flex-wrap: wrap;

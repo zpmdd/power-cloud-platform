@@ -1,3 +1,11 @@
+import type { PhotoInput } from './photos'
+import {
+  executionPhotos,
+  type ProductionPhoto,
+  sameSubmissionPhotos,
+  validProductionPhotos,
+  verifyOriginals,
+} from './production-photos'
 import { isDay, LIMIT, type productionRequest, STATION } from './tasks'
 
 export type ProductionRequest = typeof productionRequest
@@ -14,6 +22,7 @@ type Event = {
   note: string
   at: string
   itemResults?: Results
+  photos?: ProductionPhoto[]
   before?: Dates
   after?: Dates
   approvalRequestId?: string
@@ -35,6 +44,7 @@ export interface ProductionTask extends Dates {
   approvalRequestId?: string
   items: Item[]
   status: 'assigned' | 'returned' | 'submitted' | 'archived'
+  photosUnavailable?: boolean
   version: number
   result: string
   itemResults: Results
@@ -43,6 +53,8 @@ export interface ProductionTask extends Dates {
 export interface Execution {
   note: string
   values: Record<string, string>
+  photos?: PhotoInput[]
+  missingPhotos?: number
 }
 
 export const states = { assigned: '待执行', returned: '已退回', submitted: '待审核', archived: '已归档' }
@@ -55,7 +67,7 @@ export const steps = {
 }
 
 export function canExecute(task: ProductionTask) {
-  return task.status === 'assigned' || task.status === 'returned'
+  return !task.photosUnavailable && (task.status === 'assigned' || task.status === 'returned')
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -147,7 +159,9 @@ function normalize(items: Item[], input: Execution) {
 export function submission(task: ProductionTask, input: Execution) {
   if (!canExecute(task)) return
   const fields = normalize(task.items, input)
-  if (fields) return { action: 'submit', version: task.version, ...fields }
+  if (!fields) return
+  const photos = executionPhotos(task, input)
+  if (photos) return { action: 'submit', version: task.version, ...fields, ...(photos.length ? { photos } : {}) }
 }
 
 function validResults(items: Item[], data: unknown): data is Results {
@@ -179,6 +193,7 @@ function validTask(task: ProductionTask) {
     (task.description !== undefined && typeof task.description !== 'string') ||
     (task.planVersion !== undefined && !version(task.planVersion)) ||
     (task.approvalRequestId !== undefined && !id(task.approvalRequestId)) ||
+    (task.photosUnavailable !== undefined && typeof task.photosUnavailable !== 'boolean') ||
     !datesValid(task) ||
     !validItems(task.items) ||
     !version(task.version) ||
@@ -235,7 +250,12 @@ function validTask(task: ProductionTask) {
       else return false
     } else return false
   }
-  if (status !== task.status || (dates && !sameDates(task, dates))) return false
+  if (
+    status !== task.status ||
+    (dates && !sameDates(task, dates)) ||
+    (!task.photosUnavailable && !validProductionPhotos(task))
+  )
+    return false
   return last?.itemResults
     ? last.note === task.result &&
         validResults(task.items, task.itemResults) &&
@@ -243,11 +263,16 @@ function validTask(task: ProductionTask) {
     : task.result === '' && !Object.keys(task.itemResults).length
 }
 
+// 服务已判定这一单的原件或引用损坏，仍校验其他工单字段，只展示文字流转。
+export function withoutPhotos(task: ProductionTask): ProductionTask {
+  return { ...task, photosUnavailable: true, history: task.history.map(event => ({ ...event, photos: undefined })) }
+}
+
 function parseTask(data: unknown, expected?: string) {
   const task = data as ProductionTask
   if (!validTask(task) || (expected && task.id !== expected))
     throw new Error('生产工单的站点、编号、执行项或流转记录不符，请刷新核对。')
-  return task
+  return task.photosUnavailable ? withoutPhotos(task) : task
 }
 
 function plan(task: ProductionTask) {
@@ -339,16 +364,23 @@ export function taskKey(task: ProductionTask, count = task.version) {
         event.after?.startDate,
         event.after?.endDate,
         task.items.map(item => event.itemResults?.[item.id]),
+        ...(event.photos?.length ? [event.photos.map(p => [p.id, p.name, p.mime, p.size, p.sha256])] : []),
       ]),
   ])
 }
 
 export function confirmedExecution(task: ProductionTask, previous: number, key: string, input: Execution) {
+  if (task.photosUnavailable) return false
   const event = task.history[previous]
   if (task.version <= previous || !event?.itemResults || event.action !== 'submit' || taskKey(task, previous) !== key)
     return false
   const body = normalize(task.items, input)
-  return !!body && body.note === event.note && equalResults(task.items, body.itemResults, event.itemResults)
+  return (
+    !!body &&
+    body.note === event.note &&
+    equalResults(task.items, body.itemResults, event.itemResults) &&
+    sameSubmissionPhotos(task, previous, input)
+  )
 }
 
 export async function productionList(request: ProductionRequest, signal: AbortSignal) {
@@ -377,8 +409,9 @@ export async function submitExecution(
 ) {
   const body = submission(parseTask(task), input)
   if (!body) throw new Error('请检查工单状态、各项结果和执行说明。')
+  const route = body.photos ? 'submissions' : 'actions'
   const receipt = parseTask(
-    await request(`tasks/${encodeURIComponent(task.id)}/actions`, signal, JSON.stringify(body)),
+    await request(`tasks/${encodeURIComponent(task.id)}/${route}`, signal, JSON.stringify(body)),
     task.id,
   )
   if (
@@ -391,7 +424,12 @@ export async function submitExecution(
   const receiptKey = taskKey(receipt)
   onReceipt?.(receiptKey)
   const checked = await productionDetail(request, task.id, signal)
-  if (checked.version < receipt.version || taskKey(checked, receipt.version) !== receiptKey)
+  if (
+    checked.photosUnavailable ||
+    checked.version < receipt.version ||
+    taskKey(checked, receipt.version) !== receiptKey
+  )
     throw new Error('工单记录与提交回执不一致。')
+  if (body.photos) await verifyOriginals(request, checked, task.version, body.photos, signal)
   return checked
 }
