@@ -106,10 +106,18 @@ class TerminalTests(unittest.TestCase):
         self.assertTrue(second and all(row["stationId"] == "S2" for row in second))
         self.assertNotIn("S1", self.call(path="export", sid="S2", role="manager")[2])
 
-    def test_code_unique_in_station_and_invalid_fields(self):
-        self.reject(400, "POST", body=dict(self.fields, code="  s1-pad-01  "))
+    def test_global_code_uniqueness_and_invalid_fields(self):
+        messages = []
+        for code in ("  s1-pad-01  ", "s2-pad-01"):
+            with self.assertRaises(Problem) as exc:
+                self.call("POST", body=dict(self.fields, code=code))
+            self.assertEqual(exc.exception.status, 400)
+            messages.append(str(exc.exception))
+        self.assertEqual(messages[0], messages[1])
+        self.assertNotIn("S2", messages[1])
         self.reject(400, "PUT", "S1-T2", dict(self.fields, code="s1-pad-01", version=1))
-        self.call("POST", body=dict(self.fields, code="s2-pad-01"))
+        self.reject(400, "PUT", "S1-T2", dict(self.fields, code=" s2-PAD-03 ", version=1))
+        self.assertEqual(self.call(path="S1-T2")["version"], 1)
         for key, bad_values in {
                 "code": ["", "  ", "x" * 41, "=1", "#", "A/B", None, 123],
                 "name": [" ", "x" * 61, "a\nb", "a\tb", "\u200b=1", []],
@@ -118,6 +126,105 @@ class TerminalTests(unittest.TestCase):
             for bad in bad_values:
                 self.reject(400, "POST", body=dict(self.fields, **{key: bad}))
         self.reject(400, "POST", body={"code": "P1"})
+
+    def test_legacy_duplicates_can_be_resolved_without_losing_either_record(self):
+        self.db.rollback()
+        self.db.execute("""
+            CREATE TABLE terminals_records(
+                id TEXT PRIMARY KEY, stationId TEXT, code TEXT COLLATE NOCASE, name TEXT,
+                taskType TEXT, status TEXT DEFAULT 'disabled', note TEXT DEFAULT '',
+                version INTEGER DEFAULT 1, createdAt TEXT, updatedAt TEXT, UNIQUE(stationId, code))
+        """)
+        for sid, code in (("S1", "SHARED"), ("S2", " shared ")):
+            self.db.execute("""
+                INSERT INTO terminals_records VALUES(?,?,?,?, 'production','enabled',?,7,?,?)
+            """, (sid + "-T1", sid, code, sid + "原档案（虚构）", "历史备注",
+                  "2026-10-01T09:00:00+08:00", "2026-10-02T09:00:00+08:00"))
+
+        def original_rows():
+            return [tuple(r) for r in self.db.execute("SELECT * FROM terminals_records ORDER BY id")]
+
+        before = original_rows()
+        terminals.initialize(self.db)
+        terminals.initialize(self.db)
+        self.assertEqual(original_rows(), before)
+        self.assertEqual(self.call(query="name=备用"), [])
+        listed = self.call(query="code=shared")
+        self.assertEqual(len(listed), 1)
+        self.assertIs(listed[0]["codeConflict"], True)
+        self.assertNotIn("S2", str(self.call(path="S1-T1")))
+        self.reject(400, "PUT", "S1-T1", dict(self.fields, code="shared", version=7))
+        self.reject(409, "PUT", "S1-T1/binding", dict(personId="S1-W1", version=7, confirmed=True))
+        self.call("PUT", "S1-T1/status", dict(status="disabled", version=7, confirmed=True))
+        self.reject(409, "PUT", "S1-T1/status", dict(status="enabled", version=8, confirmed=True))
+        revised = self.call("PUT", "S1-T1", dict(code="demo-new", name=before[0][3],
+                                                 taskType="production", version=8))
+        self.assertIs(revised["codeConflict"], False)
+        self.assertEqual((revised["id"], revised["version"], revised["note"], revised["createdAt"]),
+                         ("S1-T1", 9, "历史备注", before[0][-2]))
+        self.call("PUT", "S1-T1/status", dict(status="enabled", version=9, confirmed=True))
+        terminals.initialize(self.db)
+        self.assertEqual(original_rows()[1], before[1])
+        self.assertFalse(self.call(path="S2-T1", sid="S2", role="manager")["codeConflict"])
+        self.reject(400, "POST", body=dict(self.fields, code="SHARED"))
+
+    def test_binding_lifecycle_and_history_survive_restart(self):
+        first, second, _ = self.call(path="people")
+
+        def bind(person, version):
+            return self.call("PUT", "S1-T1/binding", dict(
+                personId=person["id"] if person else None, version=version, confirmed=True))
+
+        self.assertEqual(self.call(path="S1-T1")["bindingHistory"], [])
+        bound = bind(first, 1)
+        self.assertEqual(bound["boundPerson"], first)
+        self.assertEqual(self.call(query="code=S1-PAD-01")[0]["boundPerson"], first)
+        self.assertNotIn(first["name"], self.call(path="export")[2])
+        changed = bind(second, 2)
+        self.assertEqual(changed["boundPerson"], second)
+        new, old = changed["bindingHistory"]
+        self.assertEqual((old["endReason"], old["endVersion"], old["endedAt"]),
+                         ("replaced", new["boundVersion"], new["boundAt"]))
+        self.assertIsNone(new["endedAt"])
+        self.assertIsNone(bind(None, 3)["boundPerson"])
+        bind(first, 4)
+        stopped = self.call("PUT", "S1-T1/status", dict(status="disabled", confirmed=True, version=5))
+        self.assertIsNone(stopped["boundPerson"])
+        self.assertEqual(stopped["version"], 6)
+        self.assertEqual([h["endReason"] for h in stopped["bindingHistory"]],
+                         ["disabled", "unbound", "replaced"])
+        self.assertEqual(stopped["bindingHistory"][0]["endedAt"], stopped["updatedAt"])
+        self.reject(409, "PUT", "S1-T1/binding", dict(personId=first["id"], version=6, confirmed=True))
+        restarted = self.call("PUT", "S1-T1/status", dict(status="enabled", confirmed=True, version=6))
+        self.assertIsNone(restarted["boundPerson"])
+        self.assertEqual(restarted["bindingHistory"], stopped["bindingHistory"])
+        rebound = bind(second, 7)
+        terminals.initialize(self.db)
+        self.assertEqual(self.call(path="S1-T1", role="reviewer"), rebound)
+        self.assertEqual([h["boundVersion"] for h in rebound["bindingHistory"]], [8, 5, 3, 2])
+
+    def test_binding_checks_station_role_confirmation_and_version(self):
+        person = self.call(path="people")[0]
+        foreign = self.call(path="people", role="manager", sid="S2")[0]
+        request = dict(personId=person["id"], version=1, confirmed=True)
+        for role in ("manager", "reviewer"):
+            self.reject(403, "PUT", "S1-T1/binding", request, role=role)
+        self.reject(403, path="people", sid="S2")
+        self.reject(404, "PUT", "S2-T1/binding", request)
+        self.reject(404, "PUT", "S1-T1/binding", dict(request, personId=foreign["id"]))
+        self.reject(409, "PUT", "S1-T3/binding", request)
+        self.reject(409, "PUT", "S1-T1/binding", dict(request, personId=None))
+        self.reject(400, "PUT", "S1-T1", dict(self.fields, version=1, personId=person["id"]))
+        for bad in (dict(request, confirmed=False), dict(request, confirmed=1), dict(request, personId=[]),
+                    dict(request, version=True), dict(request, stationId="S2"), dict(version=1, confirmed=True)):
+            self.reject(400, "PUT", "S1-T1/binding", bad)
+        saved = self.call("PUT", "S1-T1/binding", request)
+        self.reject(409, "PUT", "S1-T1/binding", dict(request, version=2))
+        self.reject(409, "PUT", "S1-T1/binding", dict(request, personId=None))
+        self.reject(409, "PUT", "S1-T1/status", dict(status="disabled", version=1, confirmed=True))
+        self.reject(400, "PUT", "S1-T1/status", dict(status="disabled", version=2, confirmed=False))
+        self.reject(400, "PUT", "S1-T1/binding", dict(request, version=2, confirmed=False, personId="S1-W2"))
+        self.assertEqual(self.call(path="S1-T1"), saved)
 
     def test_filters_apply_to_csv_including_empty_results(self):
         query = "code=s1-pad&name=巡检&taskType=inspection&status=disabled"

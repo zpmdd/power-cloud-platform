@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,7 +18,8 @@ import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
-import { type Panel, statusNames, type Terminal, taskNames } from "./terminal";
+import { BindingFields, BindingHistory } from "./binding";
+import { type Panel, type Person, statusNames, type Terminal, taskNames } from "./terminal";
 
 function Details({ record }: { record: Terminal }) {
   const fields = [
@@ -24,20 +27,25 @@ function Details({ record }: { record: Terminal }) {
     ["终端名称", record.name],
     ["任务类型", taskNames[record.taskType]],
     ["台账状态", statusNames[record.status]],
+    ["当前绑定", record.boundPerson === undefined ? "暂无绑定信息" : (record.boundPerson?.name ?? "未绑定")],
     ["备注", record.note || "未填写"],
     ["登记时间", timestamp(record.createdAt)],
     ["更新时间", timestamp(record.updatedAt)],
     ["档案版本", `V${record.version}`],
   ];
   return (
-    <dl className="divide-y">
-      {fields.map(([label, value]) => (
-        <div key={label} className="grid grid-cols-[5rem_1fr] gap-3 py-2">
-          <dt className="text-muted-foreground">{label}</dt>
-          <dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      {record.codeConflict && <p className="text-destructive">历史编号重复，维护编号后才能启用或绑定人员。</p>}
+      <dl className="divide-y">
+        {fields.map(([label, value]) => (
+          <div key={label} className="grid grid-cols-[5rem_1fr] gap-3 py-2">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {record.bindingHistory && <BindingHistory entries={record.bindingHistory} />}
+    </>
   );
 }
 
@@ -56,8 +64,11 @@ function Fields({ record, busy }: { record?: Terminal; busy: boolean }) {
           placeholder="例如 PAD-001"
         />
         <p id="code-help" className="text-muted-foreground text-xs">
-          以英文字母或数字开头，可含点、短横线和下划线。本站内唯一，保存为大写。
+          编号在系统内唯一，保存为大写。以英文字母或数字开头，可含点、短横线和下划线。
         </p>
+        {record?.codeConflict && (
+          <p className="text-destructive text-xs">历史编号重复。请换用唯一编号，原档案和绑定历史将保留。</p>
+        )}
       </div>
       <div className="space-y-2">
         <Label htmlFor="terminal-name">终端名称</Label>
@@ -121,27 +132,36 @@ export function TerminalDialog({
   const detail = useResource<Terminal>(role, path);
   const record = detail.data;
   const { busy, failure, execute } = useOperation();
+  const [selected, choose] = useState<Person | null>();
   const target = panel.view === "status" && panel.row.status === "enabled" ? "disabled" : "enabled";
   const titles = {
     detail: "终端详情",
     create: "新增终端",
     edit: "维护终端",
     status: `确认${statusNames[target]}终端台账`,
+    binding: "终端人员绑定",
   };
   const ready = !path || Boolean(record);
   const writable = role === "operator" && panel.view !== "detail";
-  const canSubmit = writable && ready && !busy && !failure?.conflict;
-  const submitLabel = panel.view === "status" ? `确认${statusNames[target]}` : "保存档案";
+  const showSubmit = writable && ready && (panel.view !== "binding" || selected !== undefined);
+  const canSubmit = showSubmit && !busy && !failure?.conflict;
+  let submitLabel = "保存档案";
+  if (panel.view === "status") submitLabel = `确认${statusNames[target]}`;
+  if (panel.view === "binding") {
+    submitLabel = panel.row.boundPerson ? "确认换绑" : "确认绑定";
+    if (selected === null) submitLabel = "确认解绑";
+  }
 
   function submit(data: FormData) {
     if (!canSubmit) return;
-    if (panel.view === "status") {
+    if (panel.view === "status" || panel.view === "binding") {
       const { row } = panel;
+      const change = panel.view === "status" ? { status: target } : { personId: selected?.id ?? null };
       void execute(
         (signal) =>
-          jsonRequest<Terminal>(role, `${root}/${encodeURIComponent(row.id)}/status`, signal, {
+          jsonRequest<Terminal>(role, `${root}/${encodeURIComponent(row.id)}/${panel.view}`, signal, {
             method: "PUT",
-            body: { version: row.version, status: target, confirmed: true },
+            body: { version: row.version, ...change, confirmed: true },
           }),
         saved,
       );
@@ -183,7 +203,7 @@ export function TerminalDialog({
               submit(new FormData(event.currentTarget));
             }}
           >
-            {panel.view === "status" ? (
+            {panel.view === "status" && (
               <>
                 <div className="bg-muted/60 space-y-1 rounded-lg p-3 [overflow-wrap:anywhere]">
                   <p className="font-medium">{panel.row.name}</p>
@@ -195,10 +215,20 @@ export function TerminalDialog({
                   将台账状态从「{statusNames[panel.row.status]}」改为「{statusNames[target]}
                   」。本次操作不会控制设备或更改现场 PAD 作业。
                 </p>
+                {target === "disabled" && panel.row.boundPerson && (
+                  <p className="text-destructive">
+                    停用将同时解除与{panel.row.boundPerson.name}的绑定，历史记录会保留。
+                  </p>
+                )}
+                {target === "enabled" && panel.row.boundPerson !== undefined && (
+                  <p className="text-muted-foreground text-xs">启用后需单独绑定人员，不会恢复旧绑定。</p>
+                )}
               </>
-            ) : (
-              <Fields record={record} busy={busy} />
             )}
+            {panel.view === "binding" && (
+              <BindingFields row={panel.row} selected={selected} choose={choose} busy={busy} />
+            )}
+            {(panel.view === "create" || panel.view === "edit") && <Fields record={record} busy={busy} />}
             <Failure failure={failure} onRefresh={refresh} />
           </form>
         )}
@@ -206,12 +236,12 @@ export function TerminalDialog({
           <Button variant="outline" disabled={busy} onClick={close}>
             {writable ? "取消" : "关闭"}
           </Button>
-          {writable && ready && (
+          {showSubmit && (
             <Button
               type="submit"
               form="save-terminal"
               disabled={!canSubmit}
-              variant={target === "disabled" ? "destructive" : "default"}
+              variant={target === "disabled" || selected === null ? "destructive" : "default"}
             >
               {busy ? "正在保存…" : submitLabel}
             </Button>

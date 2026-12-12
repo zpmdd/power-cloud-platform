@@ -3,6 +3,7 @@
 import csv
 import io
 import re
+import sqlite3
 import unicodedata
 from uuid import uuid4
 
@@ -13,6 +14,16 @@ _TASKS = {"inspection": "巡检任务", "production": "生产任务"}
 _STATES = {"enabled": "启用", "disabled": "停用"}
 _STATION_NAMES = {site["id"]: site["name"] for site in STATIONS}
 _FIELDS = {"code", "name", "taskType"}
+
+
+def _code_key(column):
+    # 旧库可能保留小写和首尾空白。列名仅来自下列固定 SQL。
+    return f"upper(trim({column}, char(9,10,11,12,13,32,160,12288)))"
+
+
+def _people(sid):
+    return [dict(id=f"{sid}-W{i}", name=f"现场人员{label}（虚构）")
+            for i, label in enumerate("甲乙丙", 1)]
 
 
 def initialize(db):
@@ -30,6 +41,35 @@ def initialize(db):
             updatedAt TEXT NOT NULL,
             UNIQUE(stationId, code))
     """)
+    # 唯一索引会使已有重号的旧库无法启动。保留所有原行，仅拦截后续写入。
+    db.execute(f"""CREATE INDEX IF NOT EXISTS terminals_code_lookup
+                      ON terminals_records({_code_key('code')})""")
+    for event, suffix in (("INSERT", "insert"), ("UPDATE OF code", "update")):
+        db.execute(f"""
+            CREATE TRIGGER IF NOT EXISTS terminals_code_{suffix}
+            BEFORE {event} ON terminals_records
+            WHEN EXISTS (SELECT 1 FROM terminals_records
+                         WHERE {_code_key('code')}={_code_key('NEW.code')} AND id<>NEW.id)
+            BEGIN SELECT RAISE(ABORT, 'duplicate_terminal_code'); END
+        """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS terminals_bindings(
+            stationId TEXT NOT NULL,
+            terminalId TEXT NOT NULL REFERENCES terminals_records(id),
+            personId TEXT NOT NULL,
+            personName TEXT NOT NULL,
+            boundAt TEXT NOT NULL,
+            boundVersion INTEGER NOT NULL,
+            endedAt TEXT,
+            endVersion INTEGER,
+            endReason TEXT CHECK(endReason IN ('replaced','unbound','disabled')),
+            PRIMARY KEY(stationId, terminalId, boundVersion))
+    """)
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS terminals_current_binding
+                  ON terminals_bindings(stationId, terminalId) WHERE endedAt IS NULL""")
+    # 已有档案的库只增设约束和历史表，不补写、改号或合并样例。
+    if db.execute("SELECT 1 FROM terminals_records LIMIT 1").fetchone():
+        return
     at = "2026-11-01T08:00:00+08:00"
     for sid in _STATION_NAMES:
         for i, (name, kind, status) in enumerate((
@@ -45,11 +85,37 @@ def initialize(db):
                   kind, status, at, at))
 
 
+_RECORDS = f"""
+    SELECT t.id, t.stationId, t.code, t.name, t.taskType, t.status, t.version, t.updatedAt,
+           t.createdAt, t.note, b.personId, b.personName,
+           EXISTS(SELECT 1 FROM terminals_records AS other
+                  WHERE {_code_key('other.code')}={_code_key('t.code')} AND other.id<>t.id)
+               AS codeConflict
+      FROM terminals_records AS t
+      LEFT JOIN terminals_bindings AS b ON b.stationId=t.stationId AND b.terminalId=t.id
+                                      AND b.endedAt IS NULL
+     WHERE t.stationId=?
+"""
+
+
+def _record(row):
+    item = dict(row)
+    person_id, name = item.pop("personId"), item.pop("personName")
+    item["boundPerson"] = dict(id=person_id, name=name) if person_id else None
+    item["codeConflict"] = bool(item["codeConflict"])
+    return item
+
+
 def _detail(db, sid, tid):
-    row = db.execute("SELECT * FROM terminals_records WHERE stationId=? AND id=?",
-                     (sid, tid)).fetchone()
+    row = db.execute(_RECORDS + " AND t.id=?", (sid, tid)).fetchone()
     check(row, 404, "本站没有该终端")
-    return dict(row)
+    item = _record(row)
+    item["bindingHistory"] = [dict(r) for r in db.execute("""
+        SELECT personId, personName, boundAt, boundVersion, endedAt, endVersion, endReason
+          FROM terminals_bindings WHERE stationId=? AND terminalId=?
+         ORDER BY boundVersion DESC
+    """, (sid, tid))]
+    return item
 
 
 def _listing(db, sid, query):
@@ -61,14 +127,17 @@ def _listing(db, sid, query):
     kind, status = filters.get("taskType"), filters.get("status")
     check(not kind or kind in _TASKS, 400, "任务类型无效")
     check(not status or status in _STATES, 400, "台账状态无效")
-    records = db.execute("""
-        SELECT id, stationId, code, name, taskType, status, version, updatedAt
-          FROM terminals_records
-         WHERE stationId=? AND instr(lower(code), lower(?)) AND instr(lower(name), lower(?))
+    records = db.execute(_RECORDS + """
+           AND instr(lower(code), lower(?)) AND instr(lower(name), lower(?))
            AND (? IS NULL OR taskType=?) AND (? IS NULL OR status=?)
          ORDER BY updatedAt DESC, code
     """, (sid, filters.get("code", ""), filters.get("name", ""), kind, kind, status, status))
-    return [dict(row) for row in records]
+    result = []
+    for row in records:
+        item = _record(row)
+        del item["createdAt"], item["note"]
+        result.append(item)
+    return result
 
 
 def _cell(value):
@@ -106,21 +175,72 @@ def _save(db, sid, body, existing=None):
           400, "备注须为单行文字，最长 200 字")
     code, name, note = code.strip().upper(), name.strip(), note.strip()
     tid = existing["id"] if existing else uuid4().hex
-    duplicate = db.execute(
-        "SELECT 1 FROM terminals_records WHERE stationId=? AND code=? AND id<>?",
-        (sid, code, tid)).fetchone()
-    check(not duplicate, 400, "本站已有该编号，请使用其他终端编号")
     at = now()
-    if existing:
-        db.execute("""
-            UPDATE terminals_records SET code=?, name=?, taskType=?, note=?,
-                   version=version+1, updatedAt=? WHERE stationId=? AND id=?
-        """, (code, name, kind, note, at, sid, tid))
+    try:
+        if existing:
+            db.execute("""
+                UPDATE terminals_records SET code=?, name=?, taskType=?, note=?,
+                       version=version+1, updatedAt=? WHERE stationId=? AND id=?
+            """, (code, name, kind, note, at, sid, tid))
+        else:
+            db.execute("""
+                INSERT INTO terminals_records(id, stationId, code, name, taskType, note, createdAt, updatedAt)
+                VALUES(?,?,?,?,?,?,?,?)
+            """, (tid, sid, code, name, kind, note, at, at))
+    except sqlite3.IntegrityError as exc:
+        if str(exc) != "duplicate_terminal_code":
+            raise
+        raise Problem(400, "该终端编号不可用，请更换系统内唯一的编号") from None
+    return _detail(db, sid, tid)
+
+
+def _change(db, record, body, binding):
+    """绑定、换绑、解绑和启停共用档案版本与外层写事务。"""
+    sid, tid = record["stationId"], record["id"]
+    field = "personId" if binding else "status"
+    check(body.keys() == {field, "confirmed", "version"} and body["confirmed"] is True,
+          400, "请核对操作内容并确认")
+    status = record["status"]
+    current = record["boundPerson"]
+    person = reason = None
+    if binding:
+        check(status == "enabled", 409, "终端已停用，请刷新后核对状态")
+        target = body["personId"]
+        if target is None:
+            check(current, 409, "终端尚未绑定人员，请刷新")
+            reason = "unbound"
+        else:
+            check(isinstance(target, str) and target.strip(), 400, "请选择本站人员")
+            person = next((p for p in _people(sid) if p["id"] == target), None)
+            check(person, 404, "本站没有该人员")
+            check(not current or current["id"] != target, 409, "该人员已绑定此终端，请刷新")
+            if current:
+                reason = "replaced"
     else:
+        status = body["status"]
+        check(isinstance(status, str) and status in _STATES, 400, "台账状态无效")
+        check(status != record["status"], 409, "台账已处于该状态，请刷新")
+        if status == "disabled":
+            reason = "disabled"
+    if person or (not binding and status == "enabled"):
+        check(not record["codeConflict"], 409, "历史编号重复，请先维护终端编号")
+
+    at, version = now(), record["version"] + 1
+    db.execute("""
+        UPDATE terminals_records SET status=?, version=?, updatedAt=?
+         WHERE stationId=? AND id=?
+    """, (status, version, at, sid, tid))
+    if reason:
         db.execute("""
-            INSERT INTO terminals_records(id, stationId, code, name, taskType, note, createdAt, updatedAt)
-            VALUES(?,?,?,?,?,?,?,?)
-        """, (tid, sid, code, name, kind, note, at, at))
+            UPDATE terminals_bindings SET endedAt=?, endVersion=?, endReason=?
+             WHERE stationId=? AND terminalId=? AND endedAt IS NULL
+        """, (at, version, reason, sid, tid))
+    if person:
+        db.execute("""
+            INSERT INTO terminals_bindings
+                (stationId, terminalId, personId, personName, boundAt, boundVersion)
+            VALUES(?,?,?,?,?,?)
+        """, (sid, tid, person["id"], person["name"], at, version))
     return _detail(db, sid, tid)
 
 
@@ -130,12 +250,14 @@ def handle(db, method, sid, tail, query, role, body):
         records = _listing(db, sid, query)
         return _export(sid, records) if tail else records
     check(not query, 400, "该操作不接受筛选条件")
+    if method == "GET" and tail == ["people"]:
+        return _people(sid)
     if method == "GET" and len(tail) == 1:
         return _detail(db, sid, tail[0])
     create = method == "POST" and not tail
     edit = method == "PUT" and len(tail) == 1
-    change_status = method == "PUT" and len(tail) == 2 and tail[1] == "status"
-    if not (create or edit or change_status):
+    change = method == "PUT" and len(tail) == 2 and tail[1] in ("status", "binding")
+    if not (create or edit or change):
         raise Problem(404, "终端操作不存在")
     check(role == "operator", 403, "当前角色仅可查阅和导出终端台账")
     if create:
@@ -144,13 +266,4 @@ def handle(db, method, sid, tail, query, role, body):
     verify_version(body, record["version"])
     if edit:
         return _save(db, sid, body, record)
-    status = body.get("status")
-    check(body.keys() == {"status", "confirmed", "version"} and body["confirmed"] is True,
-          400, "请确认启停终端台账")
-    check(isinstance(status, str) and status in _STATES, 400, "台账状态无效")
-    check(status != record["status"], 409, "台账已处于该状态，请刷新")
-    db.execute("""
-        UPDATE terminals_records SET status=?, version=version+1, updatedAt=?
-         WHERE stationId=? AND id=?
-    """, (status, now(), sid, tail[0]))
-    return _detail(db, sid, tail[0])
+    return _change(db, record, body, tail[1] == "binding")

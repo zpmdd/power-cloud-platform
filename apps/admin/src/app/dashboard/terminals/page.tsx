@@ -42,7 +42,7 @@ export default function Page() {
         detail={
           <>
             {station.name} · {station.id}
-            {!writable && " · 只读"}　台账启停不代表设备在线，也不影响现场 PAD 作业。
+            {!writable && " · 只读"}　绑定人员仅用于本机演示。台账状态不代表设备在线，不影响现场 PAD 作业。
           </>
         }
         reload={refresh}
@@ -138,7 +138,7 @@ export default function Page() {
                 <tr>
                   <th>终端名称 / 编号</th>
                   <th className="hidden @md:table-cell">任务类型</th>
-                  <th>台账状态</th>
+                  <th>台账状态 / 绑定人员</th>
                   <th className="hidden @4xl:table-cell">更新时间</th>
                   <th className="text-right">操作</th>
                 </tr>
@@ -154,6 +154,11 @@ export default function Page() {
                         {row.code}
                       </div>
                       <div className="text-muted-foreground text-xs @md:hidden">{taskNames[row.taskType]}</div>
+                      {row.codeConflict && (
+                        <p className="text-destructive mt-1 text-xs">
+                          历史编号重复 · {writable ? "请维护编号" : "待处理"}
+                        </p>
+                      )}
                     </td>
                     <td className="hidden @md:table-cell">{taskNames[row.taskType]}</td>
                     <td>
@@ -164,6 +169,9 @@ export default function Page() {
                       >
                         {statusNames[row.status]}
                       </span>
+                      <p className="text-muted-foreground text-xs">
+                        {row.boundPerson === undefined ? "暂无绑定信息" : (row.boundPerson?.name ?? "未绑定")}
+                      </p>
                     </td>
                     <td className="text-muted-foreground hidden @4xl:table-cell">{timestamp(row.updatedAt)}</td>
                     <td className="text-right">
@@ -186,9 +194,21 @@ export default function Page() {
                           >
                             维护
                           </Button>
+                          {row.boundPerson !== undefined && row.status === "enabled" && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={row.codeConflict && !row.boundPerson}
+                              aria-label={`${row.code} ${row.boundPerson ? "换绑或解绑" : "绑定人员"}`}
+                              onClick={() => setPanel({ view: "binding", row })}
+                            >
+                              {row.boundPerson ? "换绑 / 解绑" : "绑定"}
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             variant="outline"
+                            disabled={row.codeConflict && row.status === "disabled"}
                             aria-label={`${row.code} ${row.status === "enabled" ? "停用" : "启用"}`}
                             onClick={() => setPanel({ view: "status", row })}
                           >
@@ -211,7 +231,11 @@ export default function Page() {
           refresh={refresh}
           saved={(record) => {
             refresh();
-            const message = panel.view === "status" ? `已${statusNames[record.status]}` : "已保存";
+            let message = "已保存";
+            if (panel.view === "status") message = `已${statusNames[record.status]}`;
+            if (panel.view === "binding") {
+              message = record.boundPerson ? `已绑定${record.boundPerson.name}` : "已解绑";
+            }
             toast.success(`${record.code} 台账${message}`, {
               description: `${record.name} · ${statusNames[record.status]} · V${record.version}`,
             });

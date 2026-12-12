@@ -10,9 +10,10 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import server
+from domain import Problem
 from modules import terminals
 
 
@@ -20,15 +21,12 @@ class TerminalHttpTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        db_path = Path(temp.name) / "demo.sqlite"
-        with closing(sqlite3.connect(db_path)) as db, db:
+        self.db_path = Path(temp.name) / "demo.sqlite"
+        with closing(sqlite3.connect(self.db_path)) as db, db:
             db.row_factory = sqlite3.Row
             terminals.initialize(db)
-        registry = patch.dict(server.REGISTRY, {"terminals": terminals})
-        registry.start()
-        self.addCleanup(registry.stop)
         http = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-        http.db_path = db_path
+        http.db_path = self.db_path
         self.address = http.server_address
         thread = Thread(target=http.serve_forever, args=(0.02,), daemon=True)
         thread.start()
@@ -68,3 +66,68 @@ class TerminalHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(len(csv.splitlines()), 2)
         self.assertIn("'" + results[0][1]["name"], csv)
+
+    def test_account_station_intersection_at_route(self):
+        # 仅核对服务传入的授权集合与业务角色，不创建或访问登录主体。
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            db.row_factory = sqlite3.Row
+
+            def call(sid, tail, role, allowed, body=None):
+                url = urlsplit(f"/api/stations/{sid}/terminals/{tail}")
+                return server.route(db, "PUT" if body else "GET", url, role, body or {}, allowed)
+
+            self.assertTrue(call("S2", "people", "manager", {"S2"}))
+            change = dict(personId="S1-W1", version=1, confirmed=True)
+            for sid, tail, role, allowed, body in (
+                ("S1", "people", "manager", {"S2"}, None),
+                ("S1", "S1-T1", "manager", {"S2"}, None),
+                ("S1", "S1-T1/binding", "operator", set(), change),
+                ("S1", "S1-T1/binding", "manager", {"S1"}, change),
+                ("S2", "S2-T1/binding", "operator", {"S2"}, change),
+            ):
+                with self.assertRaises(Problem) as exc:
+                    call(sid, tail, role, allowed, body)
+                self.assertEqual(exc.exception.status, 403)
+            result = call("S1", "S1-T1/binding", "operator", {"S1"}, change)
+            self.assertEqual(result["boundPerson"]["id"], change["personId"])
+
+    def test_concurrent_registration_and_binding_race(self):
+        def race(requests):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                tasks = [pool.submit(self.request, *args) for args in requests]
+                return sorted(task.result()[0] for task in tasks)
+
+        fields = dict(name="虚构备用终端", taskType="production")
+        self.assertEqual(race([("POST", "", dict(fields, code=code))
+                               for code in ("pad-same", " PAD-SAME ")]), [200, 400])
+        self.assertEqual(len(self.request("GET", "?code=PAD-SAME")[1]), 1)
+        path = "/S1-T1"
+        first, second = self.request("GET", "/people")[1][:2]
+        bind = dict(version=1, confirmed=True, personId=first["id"])
+        self.assertEqual(self.request("PUT", path + "/binding", bind)[0], 200)
+        self.assertEqual(race([
+            ("PUT", path + "/binding", dict(bind, version=2, personId=second["id"])),
+            ("PUT", path + "/status", dict(status="disabled", version=2, confirmed=True)),
+        ]), [200, 409])
+        item = self.request("GET", path)[1]
+        self.assertEqual(item["version"], 3)
+        active = [entry for entry in item["bindingHistory"] if not entry["endedAt"]]
+        if item["status"] == "disabled":
+            self.assertIsNone(item["boundPerson"])
+            self.assertEqual(active, [])
+        else:
+            self.assertEqual(item["boundPerson"], second)
+            self.assertEqual([row["personId"] for row in active], [second["id"]])
+
+    def test_failed_reassignment_rolls_back_old_binding_and_version(self):
+        path = "/S1-T1/binding"
+        before = self.request("PUT", path, dict(personId="S1-W1", version=1, confirmed=True))
+        self.assertEqual(before[0], 200)
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("""
+                CREATE TRIGGER terminals_test_failure BEFORE INSERT ON terminals_bindings
+                BEGIN SELECT RAISE(ABORT, '模拟写入失败'); END
+            """)
+        status, _ = self.request("PUT", path, dict(personId="S1-W2", version=2, confirmed=True))
+        self.assertEqual(status, 503)
+        self.assertEqual(self.request("GET", "/S1-T1"), before)

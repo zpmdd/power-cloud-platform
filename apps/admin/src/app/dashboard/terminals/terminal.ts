@@ -1,5 +1,17 @@
 export const taskNames = { inspection: "巡检任务", production: "生产任务" };
 export const statusNames = { enabled: "启用", disabled: "停用" };
+export const endReasons = { replaced: "换绑", unbound: "主动解绑", disabled: "停用解绑" };
+
+export type Person = { id: string; name: string };
+export type Binding = {
+  personId: string;
+  personName: string;
+  boundAt: string;
+  boundVersion: number;
+  endedAt: string | null;
+  endVersion: number | null;
+  endReason: keyof typeof endReasons | null;
+};
 
 export type TerminalRow = {
   id: string;
@@ -10,11 +22,16 @@ export type TerminalRow = {
   status: keyof typeof statusNames;
   version: number;
   updatedAt: string;
+  codeConflict?: boolean;
+  boundPerson?: Person | null;
 };
 
-export type Terminal = TerminalRow & { createdAt: string; note: string };
+export type Terminal = TerminalRow & { createdAt: string; note: string; bindingHistory?: Binding[] };
 
-export type Panel = { view: "create" } | { view: "detail" | "edit"; id: string } | { view: "status"; row: TerminalRow };
+export type Panel =
+  | { view: "create" }
+  | { view: "detail" | "edit"; id: string }
+  | { view: "status" | "binding"; row: TerminalRow };
 
 export const initial = { code: "", name: "", taskType: "all", status: "all" };
 
