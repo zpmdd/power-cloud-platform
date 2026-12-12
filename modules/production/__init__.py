@@ -2,7 +2,7 @@
 import json
 import re
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 from uuid import uuid4
 
 from domain import Problem, SCOPES, check, now
@@ -55,11 +55,18 @@ def initialize(db):
 
 def _decode_task(row):
     data = dict(row)
-    for key in ("items", "itemResults", "history"):
+    for key in ("items", "itemResults"):
         data[key] = json.loads(data[key])
+    try:
+        history = json.loads(data["history"])
+    except (TypeError, ValueError):
+        # 无法解析的流转记录仅在响应中标作缺失，不改写存量数据。
+        history = None
+    data["history"] = history
     # 只还原首次下达的快照，旧工单不从当前档案或方案补写。
-    if data.get("history"):
-        assigned = data["history"][0]
+    if (isinstance(history, list) and history and isinstance(history[0], dict)
+            and history[0].get("action") == "assign"):
+        assigned = history[0]
         for key in ("planVersion", "approvalRequestId", "description", "project"):
             if key in assigned:
                 data[key] = assigned[key]
@@ -281,10 +288,63 @@ def _results(items, body, note):
     return results
 
 
+def valid_task_history(task):
+    """核对生产工单字典的流转记录，供变更和执行统计共用，不补写缺失字段。"""
+    # 从首版起，每个工单版本对应一次流转。方案版本、说明和项目部是后加的快照字段。
+    history = task.get("history")
+    version = task.get("version")
+    if not isinstance(history, list) or not history or type(version) is not int or len(history) != version:
+        return False
+    status = None
+    schedule = None
+    for event in history:
+        if not isinstance(event, dict):
+            return False
+        at = event.get("at")
+        if not isinstance(at, str) or len(at) <= 10:
+            return False
+        try:
+            datetime.fromisoformat(at)
+        except ValueError:
+            return False
+        action, role = event.get("action"), event.get("role")
+        if status is None:
+            # 直接下达由运行员发起，执行前预审通过时由审核员下达。
+            if action != "assign" or role not in ("operator", "reviewer"):
+                return False
+            status = "assigned"
+        elif action == "reschedule":
+            if status != "assigned" or role != "operator":
+                return False
+            before, after = event.get("before"), event.get("after")
+            if not isinstance(before, dict) or not isinstance(after, dict):
+                return False
+            try:
+                previous, changed = _dates(before), _dates(after)
+            except Problem:
+                return False
+            if previous == changed or (schedule is not None and previous != schedule):
+                return False
+            schedule = changed
+        else:
+            if not isinstance(action, str) or action not in _ACTIONS:
+                return False
+            actor, states, dest = _ACTIONS[action]
+            if role != actor or status not in states:
+                return False
+            status = dest
+    if schedule is not None:
+        start, end = schedule
+        if start.isoformat() != task.get("startDate") or end.isoformat() != task.get("endDate"):
+            return False
+    return status == task.get("status")
+
+
 def _current_task(db, sid, task_id, body):
     task = _task(db, sid, task_id)
     check(type(body.get("version")) is int, 400, "任务版本须为整数")
     check(body["version"] == task["version"], 409, "记录已变更，请刷新")
+    check(valid_task_history(task), 409, "工单流转资料不完整或与当前版本不符，仅可查看，请核实")
     return task
 
 
