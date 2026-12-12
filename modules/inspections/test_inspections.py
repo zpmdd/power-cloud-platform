@@ -215,6 +215,27 @@ class InspectionsTest(unittest.TestCase):
             self.assertIsNone(stats["executionRate"])
             self.assertIsNone(stats["archiveRate"])
 
+    def test_registered_plan_in_station_directory(self):
+        name = "虚构巡检资料核对方案"
+        plan = domain.register_plan(self.db, "S1", name)
+        other = domain.register_plan(self.db, "S2", name)
+        query = "?planId=" + plan["id"]
+        idle, = self.request("report" + query)["byPlan"]
+        self.assertEqual((idle["planId"], idle["planName"], idle["total"]), (plan["id"], name, 0))
+        self.assertEqual(self.request(query)["items"], [])
+        self.rejected(400, "report" + query, sid="S2", role="manager")
+        self.rejected(400, "?planId=" + other["id"], role="manager")
+
+        self.assign()
+        task = self.act(self.assign(plan["id"]), "submit")
+        row, = self.request(query, role="reviewer")["items"]
+        self.assertEqual((row["id"], row["title"]), (task["id"], name))
+        report = self.request("report", role="manager")
+        self.assertEqual([item["planId"] for item in report["byPlan"]], ["S1-P1", "S1-P2", plan["id"]])
+        self.assertEqual([item["total"] for item in report["byPlan"]], [1, 0, 1])
+        self.assertEqual(report["byPlan"][-1]["executedCount"], 1)
+        self.assertEqual(self.request("report" + query)["summary"], self.request(query)["summary"])
+
     def test_roles_stations_and_read_only_routes(self):
         first = self.assign()
         # 独立库直接构造另一站的虚构历史，用于验证同一查看角色的站内边界。

@@ -170,7 +170,7 @@ def handle(db, method, sid, tail, query, role, body):
         return {**task, **_metrics(task["history"])}
 
     check(tail in ([], ["report"]), 404, "资源不存在")
-    names = {p["id"]: p["name"] for p in plans(sid)}
+    names = {p["id"]: p["name"] for p in plans(sid, db)}
     filters = _filters(query, names)
     work_plans = set()
     items = list(_items(db, sid, filters, work_plans))

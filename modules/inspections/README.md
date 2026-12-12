@@ -1,6 +1,6 @@
 # 电力云平台 · 巡检统计与追溯
 
-以下站点、方案、角色和任务均为虚构样例。巡检统计只读站点现有的 `tasks` 和 `plans(sid)`。初始化不建表、不生成任务。派单、填报、退回和归档仍使用[站点任务接口](../../services/api/README.md)。
+以下站点、方案、角色和任务均为虚构样例。巡检统计只读站点现有的 `tasks` 和 `plans(sid, db)`。同一事务内读取本站内置和新增方案，初始化不建表、不生成任务。派单、填报、退回和归档仍使用[站点任务接口](../../services/api/README.md)。
 
 ## 查询
 
@@ -16,7 +16,7 @@
 
 | 参数 | 规则 |
 | --- | --- |
-| `planId` | 使用 `GET /api/stations/{sid}/plans` 的 `id` |
+| `planId` | 使用 `GET /api/stations/{sid}/plans` 的 `id`。新增方案可按编号查询，停用不影响已派任务的统计 |
 | `status` | 当前状态为 `assigned` 已派单、`submitted` 待审核、`returned` 已退回或 `archived` 已归档 |
 | `year`、`month`、`startDate` 与 `endDate` | **派单日期**按东八区计算，年度、月份、日期范围三选一。示例为 `year=2026`、`month=2026-11` 或 `startDate=2026-11-01&endDate=2026-11-30` |
 | `plannedStartDate` 与 `plannedEndDate` | **计划日期**的下限与上限，直接筛选任务保存的 `plannedDate`。任意一端有值时排除未记录有效计划日期的任务 |
