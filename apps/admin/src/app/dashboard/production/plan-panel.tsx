@@ -1,26 +1,26 @@
 import { useState } from "react";
 
-import { ChevronRight, Send } from "lucide-react";
+import { ChevronRight, History, Layers, PencilLine, Plus, Send } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { useOperation } from "@/hooks/use-resource";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useResource } from "@/hooks/use-resource";
+import { roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
-import { Empty, Failure } from "../_components/state";
+import { Empty, Pending } from "../_components/state";
+import { DispatchDialog } from "./dispatch-dialog";
 import { Filter, SearchField } from "./filters";
-import { assignTask, datesFor, type Item, type Plan, type ProductionTask } from "./production";
+import { PlanEditor } from "./plan-editor";
+import { type Item, type Plan, type PlanRevision, type ProductionTask, planPath, versionedPlans } from "./production";
 
-type Callbacks = { saved: (task: ProductionTask) => void; refresh: () => void };
+type Props = {
+  plans: Plan[];
+  initialId: string;
+  refresh: () => void;
+  issued: (tasks: ProductionTask[]) => void;
+  planSaved: (plan: Plan) => void;
+};
 
 function monthsOf(plan: Plan) {
   return plan.months.length === 12 ? "每月" : `${plan.months.join("、")} 月`;
@@ -32,32 +32,32 @@ function instruction(item: Item) {
   return "文本 · 最多 1,000 字";
 }
 
-export function PlanPanel({ plans, saved, refresh }: { plans: Plan[] } & Callbacks) {
+export function PlanPanel({ plans, initialId, issued, planSaved, refresh }: Props) {
   const { role } = useStation();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
-  const [selected, setSelected] = useState("");
-  const [assign, setAssign] = useState(false);
+  const [selected, setSelected] = useState(initialId);
+  const [dialog, setDialog] = useState<"new" | "edit" | "history" | "assign" | "batch" | null>(null);
+  const close = () => setDialog(null);
+  const editable = role === "operator" && versionedPlans(plans);
   const matches = plans.filter(
     (plan) =>
       (!category || plan.category === category) &&
       (plan.name.includes(query.trim()) || plan.title.includes(query.trim())),
   );
   const plan = matches.find((row) => row.id === selected) ?? matches[0];
-  if (!plans.length)
-    return (
-      <div className="panel">
-        <Empty>本站暂无生产方案</Empty>
-      </div>
-    );
-
   return (
     <div className="panel grid overflow-hidden @3xl:grid-cols-[minmax(19rem,2fr)_3fr]">
       <section className="min-w-0 border-b @3xl:border-r @3xl:border-b-0">
         <div className="space-y-3 p-4 @xl:p-5">
           <div className="flex items-baseline justify-between">
             <h2 className="panel-title">生产计划方案</h2>
-            <span className="text-muted-foreground text-xs">{matches.length} 个方案</span>
+            {editable && (
+              <Button size="sm" variant="outline" onClick={() => setDialog("new")}>
+                <Plus />
+                新增方案
+              </Button>
+            )}
           </div>
           <div className="flex flex-wrap gap-2">
             <SearchField value={query} change={setQuery} />
@@ -69,7 +69,7 @@ export function PlanPanel({ plans, saved, refresh }: { plans: Plan[] } & Callbac
             />
           </div>
         </div>
-        <div className="divide-y border-t">
+        <div className="max-h-56 divide-y overflow-y-auto border-t @3xl:max-h-[calc(100dvh-24rem)] @3xl:min-h-48">
           {matches.map((row) => (
             <button
               key={row.id}
@@ -78,7 +78,7 @@ export function PlanPanel({ plans, saved, refresh }: { plans: Plan[] } & Callbac
               onClick={() => setSelected(row.id)}
               className="hover:bg-muted/50 flex w-full items-center justify-between gap-3 border-l-2 border-transparent px-4 py-3.5 text-left transition-colors focus-visible:-outline-offset-2 aria-pressed:border-(--series-primary) aria-pressed:bg-(--series-primary)/5 @xl:px-5"
             >
-              <span className="space-y-1">
+              <span className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
                 <span className="block font-medium">{row.name}</span>
                 <span className="text-muted-foreground block text-xs">
                   {row.category} · {row.cycle} · {row.items.length} 个执行项
@@ -88,7 +88,8 @@ export function PlanPanel({ plans, saved, refresh }: { plans: Plan[] } & Callbac
             </button>
           ))}
         </div>
-        {!plan && (
+        {!plans.length && <Empty>本站暂无生产方案{editable && "，可先新增方案。"}</Empty>}
+        {plans.length > 0 && !plan && (
           <Empty>
             没有匹配的生产方案
             <Button
@@ -107,24 +108,45 @@ export function PlanPanel({ plans, saved, refresh }: { plans: Plan[] } & Callbac
       {plan && (
         <section className="min-w-0 space-y-5 p-4 @xl:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
+            <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
               <h2 className="panel-title">{plan.title}</h2>
               <p className="text-muted-foreground text-xs leading-5">
-                {plan.name} · {plan.cycle} · {monthsOf(plan)}执行
+                {plan.name}
+                {plan.version && ` · V${plan.version}`} · {plan.cycle} · {monthsOf(plan)}执行
               </p>
             </div>
-            {role === "operator" && (
-              <Button disabled={!plan.items.length} onClick={() => setAssign(true)}>
-                <Send />
-                下达生产任务
+            {plan.version !== undefined && (
+              <Button size="sm" variant="ghost" onClick={() => setDialog("history")}>
+                <History />
+                版本记录
               </Button>
             )}
           </div>
+          {role === "operator" && (
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={!plan.items.length} onClick={() => setDialog("assign")}>
+                <Send />
+                下达生产任务
+              </Button>
+              {editable && (
+                <>
+                  <Button variant="outline" onClick={() => setDialog("batch")}>
+                    <Layers />
+                    批量下达
+                  </Button>
+                  <Button variant="outline" onClick={() => setDialog("edit")}>
+                    <PencilLine />
+                    编辑方案
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
           <div>
             <h3 className="mb-2 text-sm font-medium">工作任务执行项</h3>
             <ol className="divide-y border-y">
               {plan.items.map((item, index) => (
-                <li key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
+                <li key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3 [overflow-wrap:anywhere]">
                   <span className="text-muted-foreground text-xs tabular-nums">
                     {String(index + 1).padStart(2, "0")}
                   </span>
@@ -135,100 +157,80 @@ export function PlanPanel({ plans, saved, refresh }: { plans: Plan[] } & Callbac
             </ol>
             {!plan.items.length && <Empty>方案缺少执行项，暂时无法下达。</Empty>}
           </div>
-          {assign && <AssignDialog plan={plan} saved={saved} refresh={refresh} close={() => setAssign(false)} />}
+          {dialog === "history" && <PlanHistory plan={plan} close={close} />}
+          {(dialog === "assign" || dialog === "batch") && role === "operator" && (
+            <DispatchDialog
+              plan={plan}
+              plans={plans}
+              batch={dialog === "batch"}
+              issued={issued}
+              close={close}
+              refresh={refresh}
+            />
+          )}
         </section>
+      )}
+      {editable && (dialog === "new" || dialog === "edit") && (
+        <PlanEditor
+          plan={dialog === "edit" ? plan : undefined}
+          plans={plans}
+          close={close}
+          refresh={refresh}
+          saved={planSaved}
+        />
       )}
     </div>
   );
 }
 
-function AssignDialog({ plan, close, saved, refresh }: { plan: Plan; close: () => void } & Callbacks) {
-  const { station, role, month } = useStation();
-  const { busy, failure, execute } = useOperation();
-  const [{ startDate, endDate }, setDates] = useState(() => datesFor(month));
-  const wrongMonth = startDate && !plan.months.includes(Number(startDate.slice(5, 7)));
-  const reversed = startDate && endDate && endDate < startDate;
-  const valid = startDate && endDate && !wrongMonth && !reversed && !busy && !failure?.conflict;
-
+function PlanHistory({ plan, close }: { plan: Plan; close: () => void }) {
+  const { role, station } = useStation();
+  const resource = useResource<PlanRevision[]>(role, `${planPath(station.id, plan.id)}/history`);
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open) close();
       }}
     >
-      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>下达生产任务</DialogTitle>
-          <DialogDescription>
+          <DialogTitle>方案版本记录</DialogTitle>
+          <DialogDescription className="pr-6 [overflow-wrap:anywhere]">
             {station.name} · {plan.name}
           </DialogDescription>
         </DialogHeader>
-        <form
-          id="production-assign"
-          className="space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!valid || role !== "operator") return;
-            void execute((signal) => assignTask(signal, role, plan, startDate, endDate), saved);
-          }}
-        >
-          <div className="bg-muted/60 space-y-1 rounded-lg p-3">
-            <p className="font-medium">{plan.title}</p>
-            <p className="text-muted-foreground text-xs leading-5">
-              {plan.items.map((item) => item.label).join("、")} · {monthsOf(plan)}执行
-            </p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="min-w-0 space-y-2">
-              <Label htmlFor="production-start">计划开始日期</Label>
-              <Input
-                id="production-start"
-                type="date"
-                required
-                min="1000-01-01"
-                max="9999-12-31"
-                value={startDate}
-                aria-invalid={Boolean(wrongMonth)}
-                disabled={busy}
-                onChange={(event) => setDates({ startDate: event.target.value, endDate })}
-              />
-            </div>
-            <div className="min-w-0 space-y-2">
-              <Label htmlFor="production-end">计划结束日期</Label>
-              <Input
-                id="production-end"
-                type="date"
-                required
-                min={startDate || "1000-01-01"}
-                max="9999-12-31"
-                value={endDate}
-                aria-invalid={Boolean(reversed)}
-                disabled={busy}
-                onChange={(event) => setDates({ startDate, endDate: event.target.value })}
-              />
-            </div>
-          </div>
-          {wrongMonth && (
-            <p role="alert" className="text-destructive text-xs">
-              请选择方案允许的开始月份（{monthsOf(plan)}）。
-            </p>
-          )}
-          {reversed && (
-            <p role="alert" className="text-destructive text-xs">
-              结束日期不能早于开始日期。
-            </p>
-          )}
-          <Failure failure={failure} onRefresh={refresh} />
-        </form>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={close} disabled={busy}>
-            取消
-          </Button>
-          <Button type="submit" form="production-assign" disabled={!valid}>
-            {busy ? "正在下达…" : "确认下达"}
-          </Button>
-        </DialogFooter>
+        {!resource.data && <Pending {...resource} />}
+        {resource.data?.length === 0 && <Empty>暂无方案版本记录</Empty>}
+        {resource.data
+          ?.slice()
+          .reverse()
+          .map((entry) => (
+            <details
+              key={entry.version}
+              open={entry.version === plan.version}
+              className="min-w-0 space-y-2 border-t pt-3 [overflow-wrap:anywhere]"
+            >
+              <summary className="cursor-pointer font-medium">
+                V{entry.version} · {entry.plan.name}
+              </summary>
+              <p className="text-muted-foreground text-xs">
+                {entry.role ? roles[entry.role].name : "初始版本"}
+                {entry.at && ` · ${timestamp(entry.at)}`}
+              </p>
+              {entry.reason && <p className="whitespace-pre-wrap">{entry.reason}</p>}
+              <p>
+                {entry.plan.title} · {entry.plan.category} · {entry.plan.cycle} · {monthsOf(entry.plan)}
+              </p>
+              <ul className="text-muted-foreground space-y-1 text-xs">
+                {entry.plan.items.map((item) => (
+                  <li key={item.id}>
+                    {item.label} · {instruction(item)}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
       </DialogContent>
     </Dialog>
   );

@@ -33,14 +33,18 @@ export function Filter({
   disabled?: boolean;
 }) {
   return (
-    <Select disabled={disabled} value={value || "all"} onValueChange={(next) => change(next === "all" ? "" : next)}>
+    <Select
+      disabled={disabled}
+      value={value ? `=${value}` : "all"}
+      onValueChange={(next) => change(next === "all" ? "" : next.slice(1))}
+    >
       <SelectTrigger aria-label={label} className="max-w-full min-w-0">
         <SelectValue />
       </SelectTrigger>
-      <SelectContent position="popper">
+      <SelectContent position="popper" className="max-w-[min(26rem,90vw)]">
         <SelectItem value="all">全部{label}</SelectItem>
         {(Array.isArray(options) ? options : Object.entries(options)).map(([key, title]) => (
-          <SelectItem key={key} value={key}>
+          <SelectItem key={key} value={`=${key}`} className="[overflow-wrap:anywhere]">
             {title}
           </SelectItem>
         ))}

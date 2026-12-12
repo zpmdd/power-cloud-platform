@@ -1,0 +1,312 @@
+import { useState } from "react";
+
+import { Plus, Trash2 } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { useOperation } from "@/hooks/use-resource";
+
+import { useStation } from "../_components/scope";
+import { Failure } from "../_components/state";
+import { type Item, type Plan, savePlan } from "./production";
+
+const fields = [
+  ["name", "方案名称"],
+  ["title", "任务内容"],
+  ["category", "任务类别"],
+  ["cycle", "执行周期"],
+] as const;
+const allMonths = Array.from({ length: 12 }, (_, i) => i + 1);
+const types = { text: "文本", integer: "整数", choice: "单选" };
+
+function draft(item: Item) {
+  return {
+    id: item.id,
+    type: item.type,
+    label: item.label,
+    min: item.type === "integer" ? String(item.min) : "0",
+    max: item.type === "integer" ? String(item.max) : "",
+    options: item.type === "choice" ? item.options.join("\n") : "",
+  };
+}
+
+type Draft = ReturnType<typeof draft>;
+
+function readDraft(row: Draft): Item | string {
+  const base = { id: row.id, label: row.label.trim() };
+  if (!base.label) return "请填写执行项名称。";
+  if (row.type === "text") return { ...base, type: "text" };
+  if (row.type === "integer") {
+    const min = Number(row.min);
+    const max = Number(row.max);
+    if (![row.min, row.max].every((v) => /^\d+$/.test(v) && Number.isSafeInteger(Number(v))) || min > max) {
+      return "请填写非负整数上下限，上限不得小于下限。";
+    }
+    return { ...base, type: "integer", min, max };
+  }
+  const options = row.options
+    .split("\n")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (!options.length || new Set(options).size !== options.length || options.some((value) => value.length > 1000)) {
+    return "请每行填写一个选项，内容不可重复，每项最多 1,000 字。";
+  }
+  return { ...base, type: "choice", options };
+}
+
+function ItemEditor({
+  row,
+  position,
+  change,
+  remove,
+  disabled,
+}: {
+  row: Draft;
+  position: number;
+  change: (patch: Partial<Draft>) => void;
+  remove?: () => void;
+  disabled: boolean;
+}) {
+  const name = `第 ${position} 个执行项`;
+  const parsed = readDraft(row);
+  return (
+    <fieldset disabled={disabled} className="min-w-0 space-y-2 border-t py-3">
+      <div className="flex items-center gap-2">
+        <span className="text-muted-foreground text-xs tabular-nums">{position}</span>
+        <Input
+          required
+          aria-label={`${name}名称`}
+          maxLength={1000}
+          value={row.label}
+          placeholder="执行项名称"
+          onChange={(event) => change({ label: event.target.value })}
+        />
+        <Select
+          value={row.type}
+          disabled={disabled}
+          onValueChange={(value) => {
+            if (value === "text" || value === "integer" || value === "choice") change({ type: value });
+          }}
+        >
+          <SelectTrigger aria-label={`${name}类型`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper">
+            {Object.entries(types).map(([value, text]) => (
+              <SelectItem key={value} value={value}>
+                {text}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          disabled={!remove || disabled}
+          aria-label={`删除${name}`}
+          onClick={remove}
+        >
+          <Trash2 />
+        </Button>
+      </div>
+      {row.type === "integer" && (
+        <div className="flex items-center gap-2">
+          <Input
+            inputMode="numeric"
+            required
+            aria-label={`${name}下限`}
+            placeholder="下限"
+            value={row.min}
+            onChange={(event) => change({ min: event.target.value })}
+          />
+          <span>至</span>
+          <Input
+            inputMode="numeric"
+            required
+            aria-label={`${name}上限`}
+            placeholder="上限"
+            value={row.max}
+            onChange={(event) => change({ max: event.target.value })}
+          />
+        </div>
+      )}
+      {row.type === "choice" && (
+        <Textarea
+          required
+          aria-label={`${name}选项`}
+          placeholder="每行填写一个选项"
+          value={row.options}
+          onChange={(event) => change({ options: event.target.value })}
+        />
+      )}
+      {typeof parsed === "string" && row.label && <p className="text-destructive text-xs">{parsed}</p>}
+    </fieldset>
+  );
+}
+
+type Props = { plan?: Plan; plans: Plan[]; close: () => void; refresh: () => void; saved: (plan: Plan) => void };
+
+export function PlanEditor({ plan, plans, close, refresh, saved }: Props) {
+  const { role, station } = useStation();
+  const { busy, failure, execute } = useOperation();
+  const [values, setValues] = useState({
+    name: plan?.name ?? "",
+    title: plan?.title ?? "",
+    category: plan?.category ?? "",
+    cycle: plan?.cycle ?? "逐月",
+  });
+  const [months, setMonths] = useState(plan?.months ?? allMonths);
+  const [rows, setRows] = useState(() =>
+    plan ? plan.items.map(draft) : [draft({ id: "item1", type: "text", label: "" })],
+  );
+  const [reason, setReason] = useState("");
+  const duplicate = plans.some((row) => row.id !== plan?.id && row.name === values.name.trim());
+  const items = rows.map(readDraft).filter((value): value is Item => typeof value !== "string");
+  const blocked = busy || Boolean(failure?.conflict);
+  const valid =
+    !blocked &&
+    !duplicate &&
+    months.length &&
+    items.length &&
+    items.length === rows.length &&
+    fields.every(([key]) => values[key].trim()) &&
+    (!plan || reason.trim());
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
+        <DialogHeader>
+          <DialogTitle>{plan ? `编辑生产方案 · V${plan.version}` : "新增生产方案"}</DialogTitle>
+          <DialogDescription>{station.name} · 仅用于后续手动下达，已下达的工单保持原样。</DialogDescription>
+        </DialogHeader>
+        <form
+          id="production-template"
+          className="min-w-0 space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!valid || role !== "operator") return;
+            void execute(
+              (signal) => savePlan(signal, role, station.id, { ...values, months, items }, plan, reason),
+              saved,
+            );
+          }}
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            {fields.map(([key, label]) => (
+              <div className="min-w-0 space-y-2" key={key}>
+                <Label htmlFor={`production-plan-${key}`}>{label}</Label>
+                <Input
+                  required
+                  maxLength={1000}
+                  id={`production-plan-${key}`}
+                  value={values[key]}
+                  disabled={blocked}
+                  onChange={(event) => setValues({ ...values, [key]: event.target.value })}
+                />
+              </div>
+            ))}
+          </div>
+          {duplicate && (
+            <p role="alert" className="text-destructive text-xs">
+              本站已有同名方案，请更换名称。
+            </p>
+          )}
+          <fieldset disabled={blocked} className="space-y-2">
+            <legend className="text-sm font-medium">允许开始的月份</legend>
+            <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+              {allMonths.map((month) => {
+                const chosen = months.includes(month);
+                return (
+                  <Button
+                    type="button"
+                    key={month}
+                    size="sm"
+                    variant={chosen ? "default" : "outline"}
+                    aria-pressed={chosen}
+                    onClick={() =>
+                      setMonths(chosen ? months.filter((v) => v !== month) : [...months, month].sort((a, b) => a - b))
+                    }
+                  >
+                    {month} 月
+                  </Button>
+                );
+              })}
+            </div>
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              onClick={() => setMonths(months.length === 12 ? [] : allMonths)}
+            >
+              {months.length === 12 ? "清空月份" : "全年全选"}
+            </Button>
+            {!months.length && <span className="text-destructive text-xs">至少选择一个月份</span>}
+          </fieldset>
+          <div>
+            <h3 className="mb-2 font-medium">工作任务执行项</h3>
+            {rows.map((row, index) => (
+              <ItemEditor
+                key={row.id}
+                row={row}
+                position={index + 1}
+                disabled={blocked}
+                change={(patch) => setRows(rows.map((other) => (other.id === row.id ? { ...other, ...patch } : other)))}
+                remove={rows.length > 1 ? () => setRows(rows.filter((other) => other.id !== row.id)) : undefined}
+              />
+            ))}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={blocked}
+              onClick={() => setRows([...rows, draft({ id: crypto.randomUUID(), label: "", type: "text" })])}
+            >
+              <Plus />
+              添加执行项
+            </Button>
+          </div>
+          {plan && (
+            <div className="space-y-2">
+              <Label htmlFor="production-plan-reason">修改原因</Label>
+              <Textarea
+                id="production-plan-reason"
+                required
+                maxLength={1000}
+                value={reason}
+                disabled={blocked}
+                placeholder="说明本次调整内容及原因"
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </div>
+          )}
+          <Failure failure={failure} onRefresh={refresh} />
+        </form>
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={close}>
+            取消
+          </Button>
+          <Button type="submit" form="production-template" disabled={!valid}>
+            {busy ? "正在保存…" : "保存方案"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -4,14 +4,25 @@ import { cn } from "cn";
 import { RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useResource } from "@/hooks/use-resource";
 import { allowedActions, statusNames, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Filter, SearchField } from "./filters";
-import { type Criteria, type Production, type ProductionTask, taskPath, taskQuery } from "./production";
+import {
+  type Criteria,
+  type Production,
+  type ProductionTask,
+  type Review,
+  taskLabel,
+  taskPath,
+  taskQuery,
+  versionedPlans,
+} from "./production";
 import { TaskDialog } from "./task-dialog";
+import { RescheduleDialog, ReviewDialog } from "./task-operations";
 
 const titles = { execute: "待执行任务", review: "待审核任务", history: "生产任务维护" };
 const tones = {
@@ -37,16 +48,23 @@ type Props = {
 export function TaskList({ mode, data, rows, refresh, saved }: Props) {
   const { role, station, month } = useStation();
   const [filters, setFilters] = useState(clear);
+  const [number, setNumber] = useState("");
   const [selected, setSelected] = useState<ProductionTask | undefined>(undefined);
+  const [adjusting, setAdjusting] = useState<ProductionTask>();
+  const [checked, setChecked] = useState<ProductionTask[]>([]);
+  const [decision, setDecision] = useState<Review["action"]>();
   const maintenance = mode === "history";
+  const enhanced = versionedPlans(data.plans);
+  const batch = enhanced && mode === "review" && role === "reviewer";
+  const canAdjust = enhanced && mode !== "review" && role === "operator";
   const query = taskQuery(filters);
   const remote = useResource<ProductionTask[]>(role, maintenance && query ? `${taskPath(station.id)}?${query}` : null);
   const years = [month.slice(0, 4), ...data.tasks.map((task) => task.startDate.slice(0, 4))];
   const plans = Object.fromEntries([
-    ...data.plans.map((plan) => [plan.id, plan.name]),
     ...data.tasks.map((task) => [task.planId, task.planName]),
+    ...data.plans.map((plan) => [plan.id, plan.name]),
   ]);
-  const shown =
+  const matching =
     maintenance && query
       ? remote.data
       : rows.filter(
@@ -58,7 +76,12 @@ export function TaskList({ mode, data, rows, refresh, saved }: Props) {
             (task.title.includes(filters.q.trim()) || task.planName.includes(filters.q.trim())),
         );
 
+  const needle = number.trim().replace(/^#/, "").toLowerCase();
+  const shown = matching?.filter((task) => task.id.toLowerCase().includes(needle));
+  const checkedIds = new Set(checked.map((task) => task.id));
+
   function change(patch: Partial<Criteria>) {
+    setChecked([]);
     setFilters((current) => ({ ...current, ...patch }));
   }
 
@@ -68,11 +91,22 @@ export function TaskList({ mode, data, rows, refresh, saved }: Props) {
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="panel-title">{titles[mode]}</h2>
           <span role="status" className="text-muted-foreground text-xs tabular-nums">
-            {shown && `共 ${shown.length} 条 · `}按计划开始日期筛选{maintenance && " · 仅供查询"}
+            {shown && `共 ${shown.length} 条 · `}按计划开始日期筛选{maintenance && !canAdjust && " · 仅供查询"}
           </span>
         </div>
         <div className="flex flex-wrap gap-2">
           <SearchField value={filters.q} change={(q) => change({ q })} />
+          <Input
+            className="w-40 max-w-full"
+            type="search"
+            aria-label="工单编号或尾号"
+            placeholder="工单编号或尾号"
+            value={number}
+            onChange={(event) => {
+              setNumber(event.target.value);
+              setChecked([]);
+            }}
+          />
           <Filter label="方案" options={plans} value={filters.planId} change={(planId) => change({ planId })} />
           <Filter
             label="类别"
@@ -101,23 +135,58 @@ export function TaskList({ mode, data, rows, refresh, saved }: Props) {
               change={(status) => change({ status })}
             />
           )}
-          {query && (
-            <Button variant="outline" onClick={() => setFilters(clear)}>
+          {(query || number) && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                change(clear);
+                setNumber("");
+              }}
+            >
               <RotateCcw />
               重置
             </Button>
           )}
         </div>
+        {batch && shown && shown.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-muted-foreground mr-auto text-xs" role="status">
+              已选 {checked.length} / {shown.length} 条
+            </span>
+            <Button variant="outline" disabled={!checked.length} onClick={() => setDecision("return")}>
+              批量退回
+            </Button>
+            <Button disabled={!checked.length} onClick={() => setDecision("archive")}>
+              批量通过
+            </Button>
+          </div>
+        )}
       </div>
       {!shown && <Pending {...remote} />}
       {shown && !shown.length && (
-        <Empty>{query ? "没有符合筛选条件的生产任务" : `暂无${maintenance ? "生产任务" : titles[mode]}`}</Empty>
+        <Empty>
+          {query || needle ? "没有符合筛选条件的生产任务" : `暂无${maintenance ? "生产任务" : titles[mode]}`}
+        </Empty>
       )}
       {shown && shown.length > 0 && (
         <div className="overflow-x-auto">
           <table className="data-table @max-lg:**:is-[td,th]:px-2">
             <thead>
               <tr>
+                {batch && (
+                  <th className="w-8">
+                    <input
+                      type="checkbox"
+                      className="accent-primary size-4 align-middle"
+                      aria-label="全选当前筛选的待审工单"
+                      ref={(node) => {
+                        if (node) node.indeterminate = checked.length > 0 && checked.length < shown.length;
+                      }}
+                      checked={checked.length === shown.length}
+                      onChange={(event) => setChecked(event.target.checked ? shown : [])}
+                    />
+                  </th>
+                )}
                 <th>工作任务</th>
                 <th className="hidden @3xl:table-cell">工作计划</th>
                 <th className="hidden @lg:table-cell">计划起止日期</th>
@@ -135,16 +204,34 @@ export function TaskList({ mode, data, rows, refresh, saved }: Props) {
                 if (actions.includes("archive")) action = "审核";
                 return (
                   <tr key={task.id}>
+                    {batch && (
+                      <td>
+                        <input
+                          type="checkbox"
+                          className="accent-primary size-4 align-middle"
+                          aria-label={`选择${taskLabel(task)}`}
+                          checked={checkedIds.has(task.id)}
+                          onChange={(event) =>
+                            setChecked(
+                              event.target.checked ? [...checked, task] : checked.filter((item) => item.id !== task.id),
+                            )
+                          }
+                        />
+                      </td>
+                    )}
                     <td>
-                      <p className="font-medium whitespace-normal">{task.title}</p>
-                      <p title={task.id} className="text-muted-foreground mt-1 text-xs">
-                        #{task.id.slice(-8)} · {task.category}
+                      <p className="font-medium [overflow-wrap:anywhere] whitespace-normal">{task.title}</p>
+                      <p
+                        title={task.id}
+                        className="text-muted-foreground mt-1 text-xs [overflow-wrap:anywhere] whitespace-normal"
+                      >
+                        <span className="whitespace-nowrap">工单 #{task.id.slice(-10)}</span> · {task.category}
                       </p>
                       <p className="text-muted-foreground mt-1 text-xs @lg:hidden">
                         {task.startDate} 至 {task.endDate}
                       </p>
                     </td>
-                    <td className="hidden @3xl:table-cell">
+                    <td className="hidden max-w-60 [overflow-wrap:anywhere] whitespace-normal @3xl:table-cell">
                       {task.planName}
                       <p className="text-muted-foreground mt-1 text-xs">{task.cycle}</p>
                     </td>
@@ -162,12 +249,22 @@ export function TaskList({ mode, data, rows, refresh, saved }: Props) {
                       <time dateTime={latest.at}>{timestamp(latest.at)}</time>
                     </td>
                     <td className="text-right">
+                      {canAdjust && task.status === "assigned" && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`调整计划 ${taskLabel(task)}`}
+                          onClick={() => setAdjusting(task)}
+                        >
+                          调期
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"
                         className="text-(--series-primary)"
                         onClick={() => setSelected(task)}
-                        aria-label={`${action} ${task.title} ${task.id.slice(-8)}`}
+                        aria-label={`${action} ${task.title} ${taskLabel(task)}`}
                       >
                         {action}
                       </Button>
@@ -179,6 +276,21 @@ export function TaskList({ mode, data, rows, refresh, saved }: Props) {
           </table>
         </div>
       )}
+      {batch && decision && (
+        <ReviewDialog action={decision} tasks={checked} close={() => setDecision(undefined)} refresh={refresh} />
+      )}
+      {canAdjust && adjusting && (
+        <RescheduleDialog
+          task={adjusting}
+          close={() => setAdjusting(undefined)}
+          refresh={refresh}
+          saved={(task) => {
+            setAdjusting(undefined);
+            if (maintenance && query) remote.reload();
+            saved(task);
+          }}
+        />
+      )}
       {selected && (
         <TaskDialog
           task={selected}
@@ -187,6 +299,7 @@ export function TaskList({ mode, data, rows, refresh, saved }: Props) {
           close={() => setSelected(undefined)}
           saved={(task) => {
             setSelected(undefined);
+            setChecked([]);
             saved(task);
           }}
         />

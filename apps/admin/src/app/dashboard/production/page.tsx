@@ -14,11 +14,11 @@ import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { PlanPanel } from "./plan-panel";
-import type { Production, ProductionTask } from "./production";
+import { type Production, type ProductionTask, taskLabel } from "./production";
 import { TaskList } from "./task-list";
 
 const feedback = {
-  assigned: "已下达生产任务",
+  assigned: "已调整计划日期",
   submitted: "已提交审核",
   returned: "已退回运行员补充",
   archived: "已审核归档",
@@ -28,19 +28,29 @@ export default function Page() {
   const { station, role } = useStation();
   const resource = useResource<Production>(role, stationPath(station.id, "production"));
   const [tab, setTab] = useState("");
+  const [planId, setPlanId] = useState("");
   const data = resource.data;
   const execution = data?.tasks.filter((task) => task.status === "assigned" || task.status === "returned") ?? [];
   const review = data?.tasks.filter((task) => task.status === "submitted") ?? [];
   const initial = { operator: execution.length ? "execute" : "plans", reviewer: "review", manager: "history" };
   const view = tab || initial[role];
 
+  function issued(tasks: ProductionTask[]) {
+    // A retry can return the original receipt even if the tasks have moved on.
+    setTab("execute");
+    resource.reload();
+    toast.success(`已下达 ${tasks.length} 条生产任务`, {
+      description: tasks.length === 1 ? taskLabel(tasks[0]) : station.name,
+    });
+  }
+
   function saved(task: ProductionTask) {
     if (!data) return;
-    const created = task.status === "assigned";
-    const tasks = created ? [task, ...data.tasks] : data.tasks.map((row) => (row.id === task.id ? task : row));
-    resource.replace({ ...data, tasks });
-    setTab(created ? "execute" : view);
-    toast.success(feedback[task.status], { description: `${task.title} · ${task.startDate}` });
+    if (data.tasks.some((row) => row.id === task.id)) {
+      resource.replace({ ...data, tasks: data.tasks.map((row) => (row.id === task.id ? task : row)) });
+    } else resource.reload();
+    setTab(view);
+    toast.success(feedback[task.status], { description: taskLabel(task) });
   }
 
   return (
@@ -78,7 +88,18 @@ export default function Page() {
             </TabsList>
           </div>
           <TabsContent value="plans">
-            <PlanPanel plans={data.plans} saved={saved} refresh={resource.reload} />
+            <PlanPanel
+              plans={data.plans}
+              initialId={planId}
+              issued={issued}
+              refresh={resource.reload}
+              planSaved={(plan) => {
+                setPlanId(plan.id);
+                setTab("plans");
+                resource.reload();
+                toast.success("已保存生产方案", { description: `${plan.name} · V${plan.version}` });
+              }}
+            />
           </TabsContent>
           {(["execute", "review", "history"] as const).map((mode) => (
             <TabsContent key={mode} value={mode} className="min-w-0">

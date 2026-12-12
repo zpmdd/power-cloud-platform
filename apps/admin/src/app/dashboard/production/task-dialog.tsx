@@ -31,7 +31,13 @@ import {
   taskPath,
 } from "./production";
 
-const actionNames = { assign: "下达任务", submit: "提交审核", return: "退回补充", archive: "审核归档" };
+const actionNames = {
+  assign: "下达任务",
+  reschedule: "调整计划",
+  submit: "提交审核",
+  return: "退回补充",
+  archive: "审核归档",
+};
 
 function ItemField({
   item,
@@ -98,14 +104,14 @@ function ItemField({
   );
 }
 
-function Report({ items, values, note }: { items: Item[]; values: Results; note: string }) {
+export function Report({ items, values, note }: { items: Item[]; values: Results; note: string }) {
   const duplicate = items.length === 1 && items[0].type === "text" && values[items[0].id] === note;
   return (
     <dl className="space-y-1.5 leading-relaxed [overflow-wrap:anywhere]">
       {items.map((item) => (
         <div key={item.id} className="flex flex-wrap gap-x-3">
           <dt className="text-muted-foreground">{item.label}</dt>
-          <dd className="min-w-0 whitespace-pre-wrap">{values[item.id] ?? "未填报"}</dd>
+          <dd className="min-w-0 whitespace-pre-wrap">{Object.hasOwn(values, item.id) ? values[item.id] : "未填报"}</dd>
         </div>
       ))}
       {note && !duplicate && (
@@ -140,7 +146,17 @@ function HistoryList({ task, expanded }: { task: ProductionTask; expanded: boole
                   {timestamp(entry.at)}
                 </time>
               </div>
-              {entry.itemResults ? (
+              {entry.action === "reschedule" && (
+                <div className="space-y-1 text-xs tabular-nums">
+                  <p className="text-muted-foreground">
+                    原计划　{entry.before.startDate} 至 {entry.before.endDate}
+                  </p>
+                  <p>
+                    调整后　{entry.after.startDate} 至 {entry.after.endDate}
+                  </p>
+                </div>
+              )}
+              {"itemResults" in entry && entry.itemResults ? (
                 <Report items={task.items} values={entry.itemResults} note={entry.note} />
               ) : (
                 entry.note && <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{entry.note}</p>
@@ -204,7 +220,12 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
   const blocked = busy || Boolean(failure?.conflict);
   const [confirm, setConfirm] = useState(false);
   const [input, setInput] = useState<Record<string, string>>(() =>
-    Object.fromEntries(task.items.map((item) => [item.id, String(task.itemResults[item.id] ?? "")])),
+    Object.fromEntries(
+      task.items.map((item) => [
+        item.id,
+        Object.hasOwn(task.itemResults, item.id) ? String(task.itemResults[item.id]) : "",
+      ]),
+    ),
   );
   const [note, setNote] = useState(editing ? task.result : "");
   const singleText =
@@ -230,19 +251,20 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
     >
       <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader className="pr-6">
-          <DialogTitle>{task.title}</DialogTitle>
+          <DialogTitle className="[overflow-wrap:anywhere]">{task.title}</DialogTitle>
           <DialogDescription>
             {station.name} · {statusNames[task.status]} · V{task.version}
           </DialogDescription>
         </DialogHeader>
-        <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-[0.8125rem]">
+        <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
           <p className="font-medium">
-            {task.planName} · {task.category} · {task.cycle}
+            {task.planName} · {task.planVersion ? `方案 V${task.planVersion}` : "方案版本未记录"} · {task.category} ·{" "}
+            {task.cycle}
           </p>
           <p className="tabular-nums">
             计划日期　{task.startDate} 至 {task.endDate}
           </p>
-          <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">任务编号　{task.id}</p>
+          <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">工单编号　{task.id}</p>
         </div>
         {changed && (
           <p role="status" className="text-sm text-(--series-primary)">
