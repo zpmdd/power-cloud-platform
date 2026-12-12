@@ -11,6 +11,7 @@ import { type Role, roles, timestamp } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { RegisterFields, type RegisterRow } from "./register-details";
+import { matchesPreview, type Preview } from "./register-import-file";
 
 type BatchSummary = {
   id: string;
@@ -64,13 +65,21 @@ function BatchList({ select }: { select: (id: string) => void }) {
   );
 }
 
-function BatchDetail({ id }: { id: string }) {
+function BatchDetail({ id, report }: { id: string; report?: Preview }) {
   const { role, station } = useStation();
   const result = useResource<Batch>(role, stationPath(station.id, `assets/register/imports/${encodeURIComponent(id)}`));
   const batch = result.data;
   if (!batch) return <Pending {...result} />;
-  if (batch.id !== id || batch.stationId !== station.id || batch.rows.some((row) => row.stationId !== station.id)) {
+  if (
+    batch.id !== id ||
+    batch.stationId !== station.id ||
+    !Array.isArray(batch.rows) ||
+    batch.rows.some((row) => row?.stationId !== station.id)
+  ) {
     return <Pending error="批次明细与当前站点或批次不匹配" reload={result.reload} />;
+  }
+  if (report && !matchesPreview(batch, report)) {
+    return <Pending error="批次明细与本次预检不符，请刷新或从全部批次核对。" reload={result.reload} />;
   }
   return (
     <>
@@ -89,7 +98,15 @@ function BatchDetail({ id }: { id: string }) {
   );
 }
 
-export function RegisterBatches({ initialId, close }: { initialId?: string; close: () => void }) {
+export function RegisterBatches({
+  initialId,
+  report,
+  close,
+}: {
+  initialId?: string;
+  report?: Preview;
+  close: () => void;
+}) {
   const { station } = useStation();
   const [id, setId] = useState(initialId);
   return (
@@ -112,7 +129,7 @@ export function RegisterBatches({ initialId, close }: { initialId?: string; clos
               <ArrowLeft />
               全部批次
             </Button>
-            <BatchDetail id={id} />
+            <BatchDetail id={id} report={id === initialId ? report : undefined} />
           </>
         ) : (
           <BatchList select={setId} />

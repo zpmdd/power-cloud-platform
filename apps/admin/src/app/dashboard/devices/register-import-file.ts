@@ -1,5 +1,8 @@
 import { ApiError } from "@/lib/api";
 
+import type { Batch } from "./register-batches";
+import type { RegisterRow } from "./registration";
+
 export type Preview = {
   stationId: string;
   total: number;
@@ -8,7 +11,7 @@ export type Preview = {
   changed: number;
   unchanged: number;
   previewId: string | null;
-  rows: { line: number; id: string; assetCode: string; changed: boolean; errors: string[] }[];
+  rows: { line: number; id: string; assetCode: string; changed: boolean; errors: string[]; nextVersion?: number }[];
 };
 
 export type ImportSource = {
@@ -84,7 +87,8 @@ export function checkPreview(report: Preview | null, stationId: string, digest: 
       !Array.isArray(row.errors) ||
       row.errors.some((error) => typeof error !== "string" || !error.trim()) ||
       typeof row.changed !== "boolean" ||
-      (row.changed && row.errors.length > 0)
+      (row.changed && row.errors.length > 0) ||
+      (row.nextVersion !== undefined && (!row.changed || !Number.isSafeInteger(row.nextVersion) || row.nextVersion < 2))
     )
       throw invalid;
     previous = row.line;
@@ -100,4 +104,60 @@ export function checkPreview(report: Preview | null, stationId: string, digest: 
   )
     throw invalid;
   return report;
+}
+
+// 旧服务只提供 CSV，未返回预期版本。预检后读取最新台账，不使用开窗时可能已过期的列表。
+export function legacyPreview(report: Preview, records: Pick<RegisterRow, "id" | "stationId" | "version">[]): Preview {
+  const invalid = new ApiError("无法核对台账版本，请刷新并重新预检。", 409);
+  if (!Array.isArray(records)) throw invalid;
+  const versions = new Map<string, number>();
+  for (const row of records) {
+    if (
+      row?.stationId !== report.stationId ||
+      versions.has(row.id) ||
+      !Number.isSafeInteger(row.version) ||
+      row.version < 1
+    )
+      throw invalid;
+    versions.set(row.id, row.version);
+  }
+  const rows = report.rows.map((row) => {
+    if (!row.changed) return row;
+    const version = versions.get(row.id);
+    if (row.nextVersion !== undefined || !version || !Number.isSafeInteger(version + 1)) throw invalid;
+    return { ...row, nextVersion: version + 1 };
+  });
+  return { ...report, rows };
+}
+
+// 即使设备、资产编号与原行号相同，只修改备注也会写入新的登记版本。
+export function matchesPreview(batch: Batch, report: Preview): boolean {
+  if (
+    !report.previewId ||
+    report.invalid ||
+    !report.changed ||
+    batch?.stationId !== report.stationId ||
+    typeof batch.id !== "string" ||
+    !/^[0-9a-f]{32}$/.test(batch.id) ||
+    batch.role !== "operator" ||
+    batch.imported !== report.changed ||
+    batch.unchanged !== report.unchanged ||
+    batch.total !== report.total ||
+    !Array.isArray(batch.rows) ||
+    batch.rows.length !== report.changed
+  )
+    return false;
+  const expected = report.rows.filter((row) => row.changed);
+  // 服务按原行号升序返回，精确核对每一条，不允许缺行、错行或重复。
+  return batch.rows.every((row, index) => {
+    const item = expected[index];
+    return (
+      row?.stationId === report.stationId &&
+      item?.line === row.line &&
+      item.id === row.id &&
+      item.assetCode === row.assetCode &&
+      item.nextVersion !== undefined &&
+      item.nextVersion === row.version
+    );
+  });
 }

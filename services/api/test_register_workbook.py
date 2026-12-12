@@ -71,6 +71,7 @@ class RegisterWorkbookTest(unittest.TestCase):
                 report = self.request("operator", XLSX, body)
                 self.assertEqual((report["changed"], report["unchanged"], report["invalid"]), (2, 1, 0))
                 self.assertEqual([r["line"] for r in report["rows"]], [2, 3, 4])
+                self.assertEqual([r.get("nextVersion") for r in report["rows"]], [2, None, 2])
                 self.assertEqual(report["previewId"], sha256(b"S1\0xlsx\0" + base64.b64decode(body["xlsx"])).hexdigest())
                 self.assertEqual(self.request("operator", ROOT), original)
                 self.assertEqual(self.request("operator", ROOT + "/imports"), before)
@@ -89,6 +90,10 @@ class RegisterWorkbookTest(unittest.TestCase):
                 self.assertEqual(self.request("reviewer", ROOT + "/imports/" + batch["id"]), batch)
                 rows[0][1] = rows[2][1] = 2
                 self.assertEqual(self.rows(), rows)
+                rows[0][-1] = "只有备注改变"
+                for path, form in ((XLSX, sample), (ROOT + "/import", as_csv)):
+                    revision = self.request("operator", path, form(rows[0]))
+                    self.assertEqual(revision["rows"][0]["nextVersion"], 3)
 
     def test_role_and_file_boundaries_and_original_line_errors(self):
         with self.service(demo=True):

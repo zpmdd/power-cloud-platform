@@ -1,4 +1,11 @@
-import { checkPreview, type Preview, readSample } from "../src/app/dashboard/devices/register-import-file";
+import type { Batch } from "../src/app/dashboard/devices/register-batches";
+import {
+  checkPreview,
+  legacyPreview,
+  matchesPreview,
+  type Preview,
+  readSample,
+} from "../src/app/dashboard/devices/register-import-file";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -72,8 +79,61 @@ test("有变更的预检须匹配站点、原件、原行号和各项计数，�
     { ...report, rows: [other, row] },
     { ...report, rows: [row, { ...other, line: 2 }] },
     { ...report, rows: [row, wrongStation] },
+    { ...report, rows: [{ ...row, nextVersion: 1 }, other] },
+    { ...report, rows: [{ ...row, nextVersion: 2.5 }, other] },
+    { ...report, rows: [row, { ...other, nextVersion: 3 }] },
     { ...rejected, previewId: digest },
   ]) {
     assert.throws(() => checkPreview(bad, station, digest), /预检结果/);
+  }
+});
+
+test("同一行只改备注时核对写入版本，整份旧回执不能指向先前批次", () => {
+  const target = { stationId: station, line: 2, id: "S1-D4", assetCode: "000012" };
+  const preview: Preview = {
+    stationId: station,
+    total: 1,
+    valid: 1,
+    invalid: 0,
+    changed: 1,
+    unchanged: 0,
+    previewId: "b".repeat(64),
+    rows: [{ ...target, changed: true, errors: [], nextVersion: 3 }],
+  };
+  const saved = {
+    ...target,
+    version: 3,
+    note: "虚构第二版补记",
+    commissionedAt: null,
+    registeredAt: null,
+    organization: "",
+  };
+  const receipt: Batch = {
+    stationId: station,
+    role: "operator",
+    total: 1,
+    imported: 1,
+    unchanged: 0,
+    id: "2".repeat(32),
+    at: "2026-01-02T11:18:00+08:00",
+    rows: [saved],
+  };
+  const previous = {
+    ...receipt,
+    id: "1".repeat(32),
+    at: "2026-01-01T10:28:00+08:00",
+    rows: [{ ...saved, version: 2, note: "虚构第一版补记" }],
+  };
+  assert.ok(matchesPreview(receipt, preview));
+  assert.equal(matchesPreview(previous, preview), false);
+  for (const override of [{ line: 3 }, { stationId: "S2" }, { id: "S1-D1" }, { assetCode: "12" }, { version: 4 }]) {
+    assert.equal(matchesPreview({ ...receipt, rows: [{ ...saved, ...override }] }, preview), false);
+  }
+  const older = { ...preview, rows: [{ ...target, changed: true, errors: [] }] };
+  assert.equal(matchesPreview(receipt, older), false);
+  const current = { stationId: station, id: target.id, version: 2 };
+  assert.deepEqual(legacyPreview(older, [current]), preview);
+  for (const rows of [[], [current, current], [{ ...current, stationId: "S2" }], [{ ...current, version: 0 }]]) {
+    assert.throws(() => legacyPreview(older, rows), /台账版本/);
   }
 });

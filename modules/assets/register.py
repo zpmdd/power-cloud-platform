@@ -268,6 +268,7 @@ def _inspect(records, rows):
             item["errors"].append("资产编号已被本站其他设备占用")
         elif row != records[did]:
             item["changed"] = True
+            item["nextVersion"] = row["version"] + 1
             changes.append((item["line"], row))
     return report, changes
 

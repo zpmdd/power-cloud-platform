@@ -21,7 +21,15 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { type Batch, RegisterBatches } from "./register-batches";
-import { checkPreview, type ImportSource, type Preview, readSample } from "./register-import-file";
+import {
+  checkPreview,
+  type ImportSource,
+  legacyPreview,
+  matchesPreview,
+  type Preview,
+  readSample,
+} from "./register-import-file";
+import type { RegisterRow } from "./registration";
 
 async function withFormatHint<T>(excel: boolean, work: () => Promise<T>): Promise<T> {
   try {
@@ -97,26 +105,26 @@ function PreviewTable({ report, previous, excel }: { report: Preview; previous: 
           )}
         </div>
       )}
-      <div className="max-h-[40dvh] overflow-auto rounded-lg border">
-        <table className="data-table">
+      <div className="@container max-h-[40dvh] overflow-auto rounded-lg border">
+        <table className="data-table @max-lg:block @max-lg:[&_tbody]:block @max-lg:[&_tr]:grid @max-lg:[&_tr]:grid-cols-[3rem_minmax(0,1fr)_minmax(0,1fr)] @max-lg:[&_th]:px-2 @max-lg:[&_td]:px-2 @max-lg:[&_td]:py-1.5">
           <caption className="sr-only">{errorsOnly ? "预检错误行" : "全部预检结果"}</caption>
-          <thead className="bg-background sticky top-0 z-10">
+          <thead className="bg-background sticky top-0 z-10 @max-lg:block">
             <tr>
               <th className="bg-muted sticky left-0">行号</th>
               <th>设备编号</th>
               <th>资产编号</th>
-              <th>预检结果</th>
+              <th className="@max-lg:sr-only">预检结果</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.line}>
-                <th scope="row" className="bg-background sticky left-0">
+              <tr key={row.line} className="@max-lg:border-b @max-lg:last:border-0 @max-lg:[&>*]:border-0">
+                <th scope="row" className="bg-background sticky left-0 @max-lg:row-span-2 @max-lg:pt-1.5">
                   {row.line}
                 </th>
                 <td className="max-w-40 [overflow-wrap:anywhere] whitespace-normal">{row.id || "—"}</td>
                 <td className="max-w-44 [overflow-wrap:anywhere] whitespace-normal">{row.assetCode || "—"}</td>
-                <td className="min-w-44 whitespace-normal">
+                <td className="whitespace-normal @max-lg:col-span-2 @max-lg:col-start-2 @max-lg:[overflow-wrap:anywhere] @lg:min-w-44">
                   {row.errors.length ? (
                     <ul className="text-destructive space-y-1">
                       {row.errors.map((message) => (
@@ -140,7 +148,7 @@ type ImportProps = {
   disabled: boolean;
   close: (refresh: boolean) => void;
   reset: () => void;
-  showBatches: (id: string) => void;
+  showBatches: (id: string, report: Preview) => void;
 };
 
 function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
@@ -189,7 +197,13 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
           body: { preview: true, ...source.content },
         }),
       );
-      return { source, report: checkPreview(result, station.id, source.digest) };
+      const preview = checkPreview(result, station.id, source.digest);
+      if (preview.previewId && preview.rows.some((row) => row.changed && row.nextVersion === undefined)) {
+        if ("xlsx" in source.content) throw new ApiError("缺少台账预期版本，请重新预检。", 400);
+        const rows = await jsonRequest<RegisterRow[]>(role, stationPath(station.id, "assets/register"), signal);
+        return { source, report: legacyPreview(preview, rows) };
+      }
+      return { source, report: preview };
     }, setChecked);
   }
 
@@ -204,34 +218,14 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
             body: { preview: false, ...source.content, previewId: report.previewId },
           }),
         );
-        const expected = new Map(report.rows.filter((row) => row.changed).map((row) => [row.line, row]));
-        if (
-          result.stationId !== station.id ||
-          !result.id ||
-          result.role !== "operator" ||
-          result.imported !== report.changed ||
-          result.unchanged !== report.unchanged ||
-          result.total !== report.total ||
-          !Array.isArray(result.rows) ||
-          result.rows.length !== report.changed ||
-          new Set(result.rows.map((row) => row.line)).size !== report.changed ||
-          result.rows.some((row) => {
-            const original = expected.get(row.line);
-            return (
-              row.stationId !== station.id ||
-              !original ||
-              row.id !== original.id ||
-              row.assetCode !== original.assetCode
-            );
-          })
-        ) {
+        if (!matchesPreview(result, report)) {
           throw new ApiError("导入结果无法核对，请查询导入记录。", 409);
         }
         return result;
       },
       (result) => {
         toast.success(`已导入 ${result.imported} 行台账资料`);
-        showBatches(result.id);
+        showBatches(result.id, report);
       },
     );
   }
@@ -316,7 +310,7 @@ export function RegisterActions({ disabled, reload }: { disabled: boolean; reloa
   const { role } = useStation();
   const [upload, setUpload] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [batches, setBatches] = useState<{ id?: string }>();
+  const [batches, setBatches] = useState<{ id?: string; report?: Preview }>();
   return (
     <>
       <TemplateButton disabled={disabled} describedBy="register-scope" />
@@ -342,14 +336,16 @@ export function RegisterActions({ disabled, reload }: { disabled: boolean; reloa
             setAttempt((value) => value + 1);
             reload();
           }}
-          showBatches={(id) => {
+          showBatches={(id, report) => {
             setUpload(false);
-            setBatches({ id });
+            setBatches({ id, report });
             reload();
           }}
         />
       )}
-      {batches && <RegisterBatches initialId={batches.id} close={() => setBatches(undefined)} />}
+      {batches && (
+        <RegisterBatches initialId={batches.id} report={batches.report} close={() => setBatches(undefined)} />
+      )}
     </>
   );
 }
