@@ -2,8 +2,8 @@ import { ApiError, errorMessage, isSnapshot } from "@/lib/api";
 
 import type { Defect } from "../defects/defects";
 import { instant } from "../defects/elapsed";
-import type { Monthly, Reading } from "../metering/metering";
-import type { GridReport } from "./grid-report";
+import { dailyFields, kinds, type Monthly, type Reading, type Summary } from "../metering/metering";
+import { type GridReport, progress } from "./grid-report";
 import { aggregate, daysInMonth, reportedSum } from "./report";
 
 export type GenerationPlan = {
@@ -301,12 +301,14 @@ export function reconcileMonth({ stationId, month, grid, meter, generation, defe
 
 export type Reconciliation = ReturnType<typeof reconcileMonth>;
 
+type Read = <T>(path: string) => Promise<T>;
+
 export async function readReconciliation(
   stationId: string,
   month: string,
   grid: GridReport,
   query: string,
-  read: <T>(path: string) => Promise<T>,
+  read: Read,
 ) {
   const meterPath = `metering?month=${month}`;
   const ticketsPath = `defects/stats/report?month=${month}`;
@@ -374,4 +376,138 @@ export async function readReconciliation(
   if ("error" in defects || !defects.value)
     result.issues.push(`工单损失未核。${"error" in defects ? defects.error : "工单数据未返回。"}`);
   return result;
+}
+
+type ReconciliationReport = {
+  stationId: string;
+  month: string;
+  asOf: string;
+  gridSnapshot: string;
+  snapshot: string;
+  meter: Monthly;
+  generation: GenerationPlan;
+  defects: TicketReport;
+};
+
+function validReading(day: Reading) {
+  if (!day || (day.limited !== null && typeof day.limited !== "boolean")) return false;
+  const values = dailyFields.map((field) => day[field]);
+  if (![day.generationKwh, ...values].every((value) => value !== undefined && validAmount(value))) return false;
+  const generated = day.generationKwh !== null;
+  const metered = day.limited !== null || values.some((value) => value !== null);
+  return (
+    (generated || metered) &&
+    (generated ? versioned(day.generationVersion) : day.generationVersion === null) &&
+    (metered ? versioned(day.version) : day.version === null)
+  );
+}
+
+// 单月只有一行，计量汇总、月报和小计应当相同。按字段比较，避免依赖 JSON 键序。
+function sameSummary(meter: Partial<Summary>, summary: Partial<Summary> | undefined) {
+  const metrics = ["planKwh", "actualKwh", "dayCount", "deviationKwh", "completionRate"] as const;
+  const analysis = [
+    "limitedDays",
+    "flagDays",
+    "curtailedKwh",
+    "curtailedDays",
+    "faultLossKwh",
+    "faultLossDays",
+  ] as const;
+  if (!summary || summary.calendarDays !== meter.calendarDays) return false;
+  for (const kind of kinds) {
+    const a = meter.metrics?.[kind];
+    const b = summary.metrics?.[kind];
+    if (!a || !b || metrics.some((key) => a[key] === undefined || a[key] !== b[key])) return false;
+  }
+  return analysis.every(
+    (key) => meter.analysis?.[key] !== undefined && meter.analysis[key] === summary.analysis?.[key],
+  );
+}
+
+function checkedReport(report: ReconciliationReport | null, stationId: string, month: string, grid: GridReport) {
+  requireSource(
+    report?.stationId === stationId &&
+      report.month === month &&
+      report.gridSnapshot === grid.snapshot &&
+      isSnapshot(report.snapshot) &&
+      report.meter &&
+      isSnapshot(report.meter.snapshot) &&
+      report.defects &&
+      isSnapshot(report.defects.snapshot),
+    "核对结果的站点、月份或来源快照与月报不符，请重新核对。",
+  );
+  const { asOf, snapshot, meter, generation, defects } = report;
+  requireSource(
+    instant(asOf) !== null && /T\d\d:\d\d:\d\d\+08:00$/.test(asOf),
+    "核对结果缺少有效的东八区截至时间，请重新核对。",
+  );
+  requireSource(
+    generation &&
+      generation.planKwh !== undefined &&
+      (generation.planKwh === null ? generation.planVersion === 0 : versioned(generation.planVersion)) &&
+      hasExport(meter.metrics) &&
+      (meter.metrics.export.planKwh === null ? meter.exportPlanVersion === null : versioned(meter.exportPlanVersion)) &&
+      Array.isArray(meter.days) &&
+      meter.days.every(validReading) &&
+      Array.isArray(defects.items) &&
+      defects.items.every((ticket) => ticket && ticket.lostKwh !== undefined && versioned(ticket.version)),
+    "计划、日报或工单缺少有效读数或版本，请重新核对。",
+  );
+  requireSource(
+    sameSummary(meter, grid.months[0]) && sameSummary(meter, grid.total),
+    "计量汇总与所选月报不一致，请重新核对。",
+  );
+  // 发电、上网、限电及损失由逐日核对表核算，另核实月报中的下网和厂用电。
+  for (const kind of ["import", "auxiliary"] as const) {
+    const values = meter.days.map((day) => day[`${kind}Kwh`]);
+    const metric = meter.metrics[kind];
+    requireSource(
+      metric.actualKwh === reportedSum(values) && metric.dayCount === values.filter((value) => value !== null).length,
+      "下网或厂用电日报与月报不一致，请重新核对。",
+    );
+  }
+  const data = reconcileMonth({ stationId, month, grid, meter, generation, defects });
+  requireSource(!data.issues.length, `${data.issues.join(" ")} 请重新核对。`);
+  return { data, asOf, snapshot };
+}
+
+export async function readGridReconciliation(
+  stationId: string,
+  month: string,
+  grid: GridReport,
+  query: string,
+  read: Read,
+): Promise<{ data: Reconciliation; asOf?: string; snapshot?: string }> {
+  const params = new URLSearchParams(query);
+  const status = params.get("status");
+  const index = month.slice(5);
+  const row = Array.isArray(grid.months) ? grid.months[0] : undefined;
+  requireSource(
+    /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month) &&
+      grid.stationId === stationId &&
+      grid.year === month.slice(0, 4) &&
+      row?.month === month &&
+      grid.months.length === 1 &&
+      hasExport(row.metrics) &&
+      params.size === 4 &&
+      params.get("year") === grid.year &&
+      params.get("startMonth")?.padStart(2, "0") === index &&
+      params.get("endMonth")?.padStart(2, "0") === index &&
+      (status === "all" || status === progress(row.metrics.export)),
+    "请选择与当前电站、月份及完成情况相符的单月报表，再重新核对。",
+  );
+  async function separateReads() {
+    return { data: await readReconciliation(stationId, month, grid, query, read) };
+  }
+  if (grid.snapshot === undefined) return separateReads();
+  requireSource(isSnapshot(grid.snapshot), "月报快照格式异常，请重新核对。");
+  let result: ReconciliationReport | null;
+  try {
+    result = await read<ReconciliationReport | null>(`reports/grid/reconciliation?${query}&snapshot=${grid.snapshot}`);
+  } catch (error) {
+    // 仅兼容旧服务没有此入口的情况。冲突、权限和网络错误都不能另取一批数据替换。
+    if (error instanceof ApiError && error.status === 404) return separateReads();
+    throw error;
+  }
+  return checkedReport(result, stationId, month, grid);
 }

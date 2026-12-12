@@ -9,7 +9,7 @@ import { monthLabel } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { amount, flag, rate, type Unit } from "../metering/metering";
-import { type Reconciliation, type ReconciliationDay, readReconciliation } from "./grid-reconciliation";
+import { type Reconciliation, type ReconciliationDay, readGridReconciliation } from "./grid-reconciliation";
 import type { GridReport } from "./grid-report";
 
 function version(value: number | null | undefined) {
@@ -178,7 +178,7 @@ function DailyChecks({ data, unit }: { data: Reconciliation; unit: Unit }) {
   );
 }
 
-type Result = { report: GridReport; data?: Reconciliation; error?: string; changed?: boolean };
+type Result = { report: GridReport; data?: Reconciliation; error?: string; changed?: boolean; asOf?: string };
 
 export function GridReconciliation({
   report,
@@ -194,19 +194,23 @@ export function GridReconciliation({
   const { station, role, month } = useStation();
   const [result, setResult] = useState<Result | undefined>(undefined);
   // 复查失败时撤下明细，保留同一查询上次成功的版本，供手动重读后比较。
-  const lastSources = useRef<Reconciliation["sources"] | undefined>(undefined);
+  const lastSources = useRef<{ sources: Reconciliation["sources"]; snapshot?: string } | undefined>(undefined);
   useEffect(() => {
     if (!report?.months.length) return;
     const controller = new AbortController();
     const { signal } = controller;
-    void readReconciliation(station.id, month, report, query, (path) =>
+    void readGridReconciliation(station.id, month, report, query, (path) =>
       jsonRequest(role, stationPath(station.id, path), signal),
     ).then(
-      (data) => {
+      ({ data, snapshot, asOf }) => {
         if (signal.aborted) return;
-        const changed = lastSources.current?.some((value, index) => value !== data.sources[index]);
-        lastSources.current = data.sources;
-        setResult({ report, data, changed });
+        const previous = lastSources.current;
+        const changed =
+          previous &&
+          (previous.sources.some((value, index) => value !== data.sources[index]) ||
+            (previous.snapshot !== undefined && snapshot !== undefined && previous.snapshot !== snapshot));
+        lastSources.current = { sources: data.sources, snapshot };
+        setResult({ report, data, changed, asOf });
       },
       (error) => {
         if (!signal.aborted) setResult({ report, error: errorMessage(error) });
@@ -230,7 +234,7 @@ export function GridReconciliation({
         </div>
       </div>
       {!data && <Pending error={current?.error} reload={refresh} />}
-      {data && <ReconciliationDetails data={data} unit={unit} changed={current.changed} />}
+      {data && <ReconciliationDetails data={data} unit={unit} changed={current.changed} asOf={current.asOf} />}
     </section>
   );
 }
@@ -239,14 +243,26 @@ export function ReconciliationDetails({
   data,
   unit,
   changed,
+  asOf,
 }: {
   data: Reconciliation;
   unit: Unit;
   changed?: boolean;
+  asOf?: string;
 }) {
   return (
     <>
       <div className="text-muted-foreground space-y-1 px-4 pt-3 text-xs leading-5 @xl:px-5">
+        <p role="status">
+          {asOf ? (
+            <>
+              同一次查询 · 截至 <time dateTime={asOf}>{asOf.slice(0, 19).replace("T", " ")}</time>（东八区）。
+            </>
+          ) : (
+            "分次核对 · 当前服务分别读取各来源，读取时间可能不同。"
+          )}
+          如有新记录或修订，请点击「重新核对」。
+        </p>
         {changed && (
           <p role="status" className="text-(--series-primary)">
             同月来源版本已变化，以下为重新读取的结果，请核对明细。
@@ -277,7 +293,7 @@ export function ReconciliationDetails({
           </p>
         )}
         <p className="text-muted-foreground text-xs leading-5">
-          工单按东八区报缺日列示，可展开查看编号和版本。仅当日报有值且当日所有工单都填有损失量时计算差额。限电标记为是或限电量为正，且同日任一来源报损大于零时提示同日。各来源独立读取，同日不代表同一事件。未核定去重、跨月归属、限电率分母和外因，不合并损失或加回实绩。
+          工单按东八区报缺日列示，可展开查看编号和版本。仅当日报有值且当日所有工单都填有损失量时计算差额。限电标记为是或限电量为正，且同日任一来源报损大于零时提示同日。同日不代表同一事件。未核定去重、跨月归属、限电率分母和外因，不合并损失或加回实绩。
         </p>
       </div>
       <DailyChecks data={data} unit={unit} />

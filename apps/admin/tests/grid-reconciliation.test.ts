@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Metric, Monthly, Reading } from "../src/app/dashboard/metering/metering";
 import {
   type GenerationPlan,
+  readGridReconciliation,
   readReconciliation,
   reconcileMonth,
   type TicketReport,
@@ -419,4 +420,157 @@ test("空月不产生零电量或同日损失结论，月报小计与当月不�
   assert.equal(data.lossDelta, null);
   assert.ok(data.checks.every((row) => row.value === null && row.delta === null));
   assert.match(data.issues.join(""), /小计与当月明细不一致/);
+});
+
+const singleMonth = "year=2028&startMonth=2&endMonth=2&status=behind";
+
+function combined(x: ReturnType<typeof sample>) {
+  return {
+    stationId: x.stationId,
+    month: x.month,
+    asOf: "2028-03-01T00:01:02+08:00",
+    snapshot: "d".repeat(64),
+    gridSnapshot: x.grid.snapshot,
+    meter: x.meter,
+    generation: x.generation,
+    defects: x.defects,
+  };
+}
+
+test("同一次查询绑定原筛选、站月和报表快照，显示服务截至时间，工单损失空和零保留各自含义", async () => {
+  for (const station of ["S1", "S2"]) {
+    const x = sample(station);
+    const report = combined(x);
+    report.defects.items[0].lostKwh = station === "S1" ? 0 : null;
+    const calls: string[] = [];
+    const result = await readGridReconciliation(station, x.month, x.grid, singleMonth, async <T>(path: string) => {
+      calls.push(path);
+      return report as T;
+    });
+    assert.deepEqual(calls, [`reports/grid/reconciliation?${singleMonth}&snapshot=${x.grid.snapshot}`]);
+    assert.equal(result.snapshot, report.snapshot);
+    assert.equal(result.asOf, report.asOf);
+    assert.deepEqual(result.data, reconcileMonth(x));
+    assert.equal(result.data.lossDelta, station === "S1" ? 5 : null);
+    const html = renderToStaticMarkup(createElement(ReconciliationDetails, { ...result, unit: "kWh" }));
+    assert.match(html, /同一次查询.*截至.*2028-03-01 00:01:02.*东八区.*重新核对/);
+    assert.doesNotMatch(html, /分次核对|独立读取/);
+  }
+});
+
+test("同次查询只接受本站单月和合法快照，错站、跨月、重复参数或条件不符均不发起读取", async () => {
+  const x = sample();
+  let calls = 0;
+  const check = (query: string, station = x.stationId) =>
+    readGridReconciliation(station, x.month, x.grid, query, async () => {
+      calls++;
+      throw new Error("不应发起读取");
+    });
+  await assert.rejects(check(singleMonth, "S2"), ApiError);
+  await assert.rejects(check(singleMonth.replace("endMonth=2", "endMonth=3")), ApiError);
+  await assert.rejects(check(`${singleMonth}&snapshot=old`), ApiError);
+  await assert.rejects(check(singleMonth.replace("behind", "reached")), ApiError);
+  x.grid.snapshot = "A".repeat(64);
+  await assert.rejects(check(singleMonth), /快照格式异常/);
+  assert.equal(calls, 0);
+});
+
+test("同次查询不接受错版、异站、非法日期、缺项或与日报矛盾的来源，不另取数据替换", async () => {
+  const x = sample();
+  const original = combined(x);
+  const { meter, generation, defects } = original;
+  const day = meter.days[0];
+  const ticket = defects.items[0];
+  const invalid = [
+    null,
+    { ...original, stationId: "S2" },
+    { ...original, month: "2028-01" },
+    { ...original, gridSnapshot: "f".repeat(64) },
+    { ...original, snapshot: "E".repeat(64) },
+    ...["2027-02-29T00:00:00+08:00", "2028-02-29T12:00:00Z", "2028-02-29T00:00+08:00", null].map((asOf) => ({
+      ...original,
+      asOf,
+    })),
+    ...[
+      null,
+      { stationId: "S2" },
+      { month: "2028-03" },
+      { planVersion: 0 },
+      { planKwh: 101 },
+      { missingDates: [] },
+    ].map((patch) => ({ ...original, generation: patch && { ...generation, ...patch } })),
+    ...[
+      null,
+      { snapshot: undefined },
+      { month: "2028-03" },
+      { stationId: "S2" },
+      { exportPlanVersion: 3 },
+      { analysis: { ...meter.analysis, faultLossKwh: 6 } },
+      { days: [{ ...day, version: 0 }] },
+      { days: [{ ...day, generationVersion: null }] },
+      { days: [{ ...day, faultLossKwh: 6 }] },
+      { days: [{ ...day, auxiliaryKwh: 0 }] },
+      { days: [{ ...day, importKwh: 5 }] },
+    ].map((patch) => ({ ...original, meter: patch && { ...meter, ...patch } })),
+    ...[
+      null,
+      { stationId: "S2" },
+      { snapshot: "" },
+      { stats: { stationId: "S1", total: 0 } },
+      { items: [{ ...ticket, version: 0 }] },
+      { items: [{ ...ticket, stationId: "S2" }] },
+      { items: [{ ...ticket, reportedAt: "2028-03-01T00:00:00+08:00" }] },
+    ].map((patch) => ({ ...original, defects: patch && { ...defects, ...patch } })),
+  ];
+  for (const [index, value] of invalid.entries()) {
+    let calls = 0;
+    const result = readGridReconciliation(x.stationId, x.month, x.grid, singleMonth, async <T>() => {
+      calls++;
+      return value as T;
+    });
+    await assert.rejects(result, ApiError, `异常样例 ${index}`);
+    assert.equal(calls, 1);
+  }
+});
+
+test("冲突、权限、超时和仅带 404 属性的普通异常均不触发分次查询", async () => {
+  const x = sample();
+  for (const failure of [
+    ...[400, 401, 403, 409, 500].map((status) => new ApiError("读取失败", status)),
+    new DOMException("读取超时", "TimeoutError"),
+    Object.assign(new Error("无响应"), { status: 404 }),
+  ]) {
+    let calls = 0;
+    const result = readGridReconciliation(x.stationId, x.month, x.grid, singleMonth, async () => {
+      calls++;
+      throw failure;
+    });
+    await assert.rejects(result, (error) => error === failure);
+    assert.equal(calls, 1);
+  }
+});
+
+test("仅旧表缺快照或新接口明确 404 时保留分次复查、人工刷新和醒目说明", async () => {
+  for (const hasSnapshot of [false, true]) {
+    const x = sample();
+    if (!hasSnapshot) delete x.grid.snapshot;
+    const calls: string[] = [];
+    const result = await readGridReconciliation(x.stationId, x.month, x.grid, singleMonth, async <T>(path: string) => {
+      calls.push(path);
+      if (path.startsWith("reports/grid/reconciliation?")) throw new ApiError("报表不存在", 404);
+      if (path === `reports/grid?${singleMonth}`) return x.grid as T;
+      if (path === `metering?month=${x.month}`) return x.meter as T;
+      if (path === `generation?month=${x.month}`) return x.generation as T;
+      assert.equal(path, `defects/stats/report?month=${x.month}`);
+      return x.defects as T;
+    });
+    assert.equal(calls.filter((path) => path.startsWith("reports/grid/reconciliation?")).length, Number(hasSnapshot));
+    assert.equal(calls.filter((path) => path.startsWith("defects/")).length, 2);
+    assert.equal(calls.filter((path) => path.startsWith("metering?")).length, 2);
+    assert.equal(result.data.lossDelta, 2);
+    assert.equal(result.asOf, undefined);
+    const html = renderToStaticMarkup(createElement(ReconciliationDetails, { ...result, unit: "kWh" }));
+    assert.match(html, /分次核对.*重新核对/);
+    assert.doesNotMatch(html, /同一次查询|截至/);
+  }
 });
