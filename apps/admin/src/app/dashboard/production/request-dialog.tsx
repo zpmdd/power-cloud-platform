@@ -49,6 +49,7 @@ function PlanItems({ plan }: { plan: Plan | ApprovalRequest }) {
       <p>
         {plan.title} · {plan.category} · {plan.cycle}
       </p>
+      {plan.description && <p className="whitespace-pre-wrap">方案说明　{plan.description}</p>}
       {"planId" in plan && (
         <p className="tabular-nums">
           {plan.startDate} 至 {plan.endDate}
@@ -94,6 +95,7 @@ function RequestHistory({ request }: { request: ApprovalRequest }) {
                 <p>
                   {entry.title} · {entry.category} · {entry.cycle}
                 </p>
+                {entry.description && <p className="whitespace-pre-wrap">方案说明　{entry.description}</p>}
                 {entry.items.map((item) => (
                   <p key={item.id}>
                     {item.label} · {instruction(item)}

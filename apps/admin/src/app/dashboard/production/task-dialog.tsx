@@ -180,7 +180,8 @@ type Props = {
 export function TaskDialog({ task, readOnly, close, refresh, saved }: Props) {
   const { role, station } = useStation();
   const detail = useResource<ProductionTask>(role, `${taskPath(station.id)}/${encodeURIComponent(task.id)}`);
-  if (!detail.data)
+  const mismatch = detail.data && (detail.data.stationId !== station.id || detail.data.id !== task.id);
+  if (!detail.data || mismatch)
     return (
       <Dialog
         open
@@ -193,7 +194,10 @@ export function TaskDialog({ task, readOnly, close, refresh, saved }: Props) {
             <DialogTitle>生产任务详情</DialogTitle>
             <DialogDescription>{task.title}</DialogDescription>
           </DialogHeader>
-          <Pending {...detail} />
+          <Pending
+            error={mismatch ? "工单编号或站点与所选记录不符，请重新加载。" : detail.error}
+            reload={detail.reload}
+          />
         </DialogContent>
       </Dialog>
     );
@@ -254,6 +258,7 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
           <DialogTitle className="[overflow-wrap:anywhere]">{task.title}</DialogTitle>
           <DialogDescription>
             {station.name} · {statusNames[task.status]} · V{task.version}
+            {readOnly && " · 只读"}
           </DialogDescription>
         </DialogHeader>
         <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
@@ -261,6 +266,7 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
             {task.planName} · {task.planVersion ? `方案 V${task.planVersion}` : "方案版本未记录"} · {task.category} ·{" "}
             {task.cycle}
           </p>
+          {task.description && <p className="whitespace-pre-wrap">方案说明　{task.description}</p>}
           <p className="tabular-nums">
             计划日期　{task.startDate} 至 {task.endDate}
           </p>

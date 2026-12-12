@@ -124,6 +124,9 @@ export function DispatchDialog({ plan, plans, batch, close, refresh, issued }: P
               {preview.tasks.map((task) => (
                 <li key={task.id} className="space-y-1 py-3 [overflow-wrap:anywhere]">
                   <p className="font-medium">{task.title}</p>
+                  {task.description && (
+                    <p className="text-muted-foreground text-xs whitespace-pre-wrap">方案说明　{task.description}</p>
+                  )}
                   <p className="tabular-nums">
                     {task.startDate} 至 {task.endDate}
                   </p>
@@ -178,6 +181,11 @@ export function DispatchDialog({ plan, plans, batch, close, refresh, issued }: P
                   <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
                     {row.plan.title} · {row.plan.items.length} 个执行项{row.plan.version && ` · V${row.plan.version}`}
                   </p>
+                  {row.plan.description && (
+                    <p className="text-muted-foreground text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
+                      方案说明　{row.plan.description}
+                    </p>
+                  )}
                   {!row.plan.items.length && (
                     <p role="alert" className="text-destructive text-xs">
                       方案缺少执行项，请选择其他方案。

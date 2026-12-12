@@ -7,7 +7,7 @@ export const requestStates = { pending: "待预审", returned: "已退回", appr
 export const requestActions = { submit: "提请预审", return: "预审退回", resubmit: "修改重送", approve: "通过并下达" };
 
 type RecordFields = DispatchItem &
-  Pick<Plan, "title" | "category" | "cycle" | "items"> & {
+  Pick<Plan, "title" | "category" | "cycle" | "items" | "description"> & {
     planName: string;
     status: keyof typeof requestStates;
     version: number;

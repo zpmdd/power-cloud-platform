@@ -39,6 +39,7 @@ const months: [string, string][] = Array.from({ length: 12 }, (_, index) => [
 
 type Props = {
   mode: keyof typeof titles;
+  fromRecord: boolean;
   locatedId: string;
   clearLocation: () => void;
   locateRequest?: (id: string) => void;
@@ -48,18 +49,32 @@ type Props = {
   saved: (task: ProductionTask) => void;
 };
 
-export function TaskList({ mode, data, rows, locatedId, clearLocation, locateRequest, refresh, saved }: Props) {
+export function TaskList({
+  mode,
+  data,
+  rows,
+  fromRecord,
+  locatedId,
+  clearLocation,
+  locateRequest,
+  refresh,
+  saved,
+}: Props) {
   const { role, station, month } = useStation();
   const [filters, setFilters] = useState(clear);
   const [number, setNumber] = useState("");
-  const [selected, setSelected] = useState<ProductionTask | undefined>(undefined);
+  const [selected, setSelected] = useState(() =>
+    fromRecord && mode === "history"
+      ? rows.find((task) => task.stationId === station.id && task.id === locatedId)
+      : undefined,
+  );
   const [adjusting, setAdjusting] = useState<ProductionTask>();
   const [checked, setChecked] = useState<ProductionTask[]>([]);
   const [decision, setDecision] = useState<Review["action"]>();
   const maintenance = mode === "history";
   const enhanced = versionedPlans(data.plans);
   const batch = enhanced && mode === "review" && role === "reviewer";
-  const canAdjust = enhanced && mode !== "review" && role === "operator";
+  const canAdjust = enhanced && !fromRecord && mode !== "review" && role === "operator";
   const query = taskQuery(filters);
   const remote = useResource<ProductionTask[]>(role, maintenance && query ? `${taskPath(station.id)}?${query}` : null);
   const years = [month.slice(0, 4), ...data.tasks.map((task) => task.startDate.slice(0, 4))];

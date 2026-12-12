@@ -15,7 +15,15 @@ import { Filter, SearchField } from "./filters";
 import { ImportDialog } from "./import-dialog";
 import { PlanEditor } from "./plan-editor";
 import type { ApprovalRequest } from "./preapproval";
-import { instruction, type Plan, type PlanRevision, type ProductionTask, planPath, versionedPlans } from "./production";
+import {
+  instruction,
+  type Plan,
+  type PlanRevision,
+  type ProductionTask,
+  planPath,
+  supportsDescriptions,
+  versionedPlans,
+} from "./production";
 import { planExportPath } from "./production-csv";
 import { RequestDialog } from "./request-dialog";
 
@@ -43,12 +51,13 @@ export function PlanPanel({ plans, initialId, issued, imported, planSaved, reque
   );
   const close = () => setDialog(null);
   const versioned = versionedPlans(plans);
+  const descriptions = supportsDescriptions(plans);
   const editable = role === "operator" && versioned;
   const hasImportPlan = plans.some((item) => item.stationId === station.id && item.items.length > 0);
   const matches = plans.filter(
     (plan) =>
       (!category || plan.category === category) &&
-      (plan.name.includes(query.trim()) || plan.title.includes(query.trim())),
+      [plan.name, plan.title, plan.description ?? ""].some((value) => value.includes(query.trim())),
   );
   const plan = matches.find((row) => row.id === selected) ?? matches[0];
   return (
@@ -65,7 +74,11 @@ export function PlanPanel({ plans, initialId, issued, imported, planSaved, reque
             )}
           </div>
           <div className="flex flex-wrap gap-2">
-            <SearchField value={query} change={setQuery} />
+            <SearchField
+              value={query}
+              change={setQuery}
+              placeholder={descriptions ? "搜索方案名称、任务或说明" : undefined}
+            />
             <Filter
               label="类别"
               value={category}
@@ -75,7 +88,9 @@ export function PlanPanel({ plans, initialId, issued, imported, planSaved, reque
           </div>
           {versioned && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-muted-foreground text-xs">当前筛选 {matches.length} 个方案</span>
+              <span className="text-muted-foreground text-xs">
+                当前筛选 {matches.length} 个方案{descriptions && " · 导出含方案说明"}
+              </span>
               <FileButton
                 path={planExportPath(station.id, query, category)}
                 filename={`生产方案清单-${station.id}（虚构）.csv`}
@@ -105,6 +120,9 @@ export function PlanPanel({ plans, initialId, issued, imported, planSaved, reque
             >
               <span className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
                 <span className="block font-medium">{row.name}</span>
+                {row.description && (
+                  <span className="text-muted-foreground line-clamp-2 text-xs leading-5">{row.description}</span>
+                )}
                 <span className="text-muted-foreground block text-xs">
                   {row.category} · {row.cycle} · {row.items.length} 个执行项
                 </span>
@@ -148,6 +166,14 @@ export function PlanPanel({ plans, initialId, issued, imported, planSaved, reque
               </Button>
             )}
           </div>
+          {descriptions && (
+            <div className="space-y-1 text-sm">
+              <h3 className="font-medium">方案说明</h3>
+              <p className="text-muted-foreground [overflow-wrap:anywhere] whitespace-pre-wrap">
+                {plan.description || "未填写"}
+              </p>
+            </div>
+          )}
           {role === "operator" && (
             <div className="flex flex-wrap gap-2">
               <Button disabled={!plan.items.length} onClick={() => setDialog("assign")}>
@@ -260,6 +286,7 @@ function PlanHistory({ plan, close }: { plan: Plan; close: () => void }) {
                 {entry.at && ` · ${timestamp(entry.at)}`}
               </p>
               {entry.reason && <p className="whitespace-pre-wrap">{entry.reason}</p>}
+              <p className="whitespace-pre-wrap">方案说明　{entry.plan.description || "未记录"}</p>
               <p>
                 {entry.plan.title} · {entry.plan.category} · {entry.plan.cycle} · {monthsOf(entry.plan)}
               </p>

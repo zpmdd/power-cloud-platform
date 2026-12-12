@@ -7,7 +7,15 @@ export type Item = { id: string; label: string } & (
   | { type: "choice"; options: string[] }
 );
 
-type Work = { id: string; stationId: string; title: string; category: string; cycle: string; items: Item[] };
+type Work = {
+  id: string;
+  stationId: string;
+  title: string;
+  category: string;
+  cycle: string;
+  items: Item[];
+  description?: string;
+};
 export type Plan = Work & { name: string; months: number[]; version?: number };
 export type PlanFields = Omit<Plan, "id" | "stationId" | "version">;
 export type PlanRevision = { version: number; role: Role | null; at: string | null; reason: string; plan: Plan };
@@ -50,6 +58,11 @@ export function planPath(stationId: string, id?: string) {
 // Only the station overview includes template versions. Older servers keep the single-task flow.
 export function versionedPlans(plans: Plan[]) {
   return plans.every((plan) => plan.version !== undefined);
+}
+
+// The station overview includes an empty description even for older templates on updated servers.
+export function supportsDescriptions(plans: Plan[]) {
+  return !plans.length || plans.some((plan) => typeof plan.description === "string");
 }
 
 export function savePlan(

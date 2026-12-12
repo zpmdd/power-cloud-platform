@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -17,6 +17,7 @@ import { ImportReceipt } from "./import-receipt";
 import { PlanPanel } from "./plan-panel";
 import { type ApprovalRequest, requestPath } from "./preapproval";
 import { type Production, type ProductionTask, taskLabel, taskTab, versionedPlans } from "./production";
+import { RecordLink, type RecordTarget } from "./record-link";
 import { RequestPanel } from "./request-panel";
 import { TaskList } from "./task-list";
 
@@ -32,6 +33,7 @@ export default function Page() {
   const resource = useResource<Production>(role, stationPath(station.id, "production"));
   const [tab, setTab] = useState("");
   const [locatedId, setLocatedId] = useState("");
+  const [record, setRecord] = useState<RecordTarget | undefined>(undefined);
   const [importIds, setImportIds] = useState<string[]>([]);
   const [planId, setPlanId] = useState("");
   const data = resource.data;
@@ -44,9 +46,13 @@ export default function Page() {
   const execution = tasks.filter((task) => taskTab(task) === "execute");
   const review = tasks.filter((task) => taskTab(task) === "review");
   const initial = { operator: execution.length ? "execute" : "plans", reviewer: "review", manager: "history" };
-  const view = tab && (tab !== "requests" || versioned) ? tab : initial[role];
+  const current = tab && (tab !== "requests" || versioned) ? tab : initial[role];
+  const view = record ? "history" : current;
+  const missing = record && data && (data.stationId !== station.id || !tasks.some((task) => task.id === record.id));
+  const linkError = record?.error ?? (missing ? "本站未找到该生产工单，请在站内记录核对编号。" : "");
 
   function show(next: string, id = "") {
+    setRecord(undefined);
     setTab(next);
     setLocatedId(id);
   }
@@ -86,6 +92,9 @@ export default function Page() {
 
   return (
     <div className="space-y-5">
+      <Suspense fallback={null}>
+        <RecordLink stationId={station.id} open={setRecord} />
+      </Suspense>
       <PageHeading
         title="生产计划任务"
         reload={refresh}
@@ -95,16 +104,23 @@ export default function Page() {
           </>
         }
       >
-        {data && view !== "plans" && role === "operator" && (
+        {data && !record && view !== "plans" && role === "operator" && (
           <Button onClick={() => show("plans")}>
             <Plus />
             按方案下达
           </Button>
         )}
       </PageHeading>
-      {!data ? (
-        <Pending {...resource} />
-      ) : (
+      {linkError && (
+        <div className="panel flex flex-wrap items-center gap-3 p-4" role="alert">
+          <span className="text-destructive text-sm">{linkError}</span>
+          <Button variant="outline" size="sm" onClick={() => show("history")}>
+            查看本站维护列表
+          </Button>
+        </div>
+      )}
+      {!data && !linkError && <Pending {...resource} />}
+      {data && !linkError && (
         <Tabs value={view} onValueChange={show} className="min-w-0 gap-4">
           <div className="overflow-x-auto border-b">
             <TabsList variant="line" aria-label="生产计划任务" className="mb-0.5 gap-2 @lg:gap-4">
@@ -172,7 +188,7 @@ export default function Page() {
               </div>
             )}
           </TabsContent>
-          {role === "operator" && importIds.length > 0 && view !== "plans" && view !== "requests" && (
+          {!record && role === "operator" && importIds.length > 0 && view !== "plans" && view !== "requests" && (
             <ImportReceipt
               ids={importIds}
               tasks={tasks}
@@ -184,16 +200,17 @@ export default function Page() {
           {(["execute", "review", "history"] as const).map((mode) => (
             <TabsContent key={mode} value={mode} className="min-w-0">
               <TaskList
-                key={locatedId}
-                locatedId={locatedId}
-                clearLocation={() => setLocatedId("")}
-                locateRequest={requests && ((id) => show("requests", id))}
+                key={record ? `record-${record.id}` : locatedId}
+                fromRecord={!!record && mode === "history"}
+                locatedId={record?.id ?? locatedId}
+                clearLocation={() => show(mode)}
+                locateRequest={!record && requests ? (id) => show("requests", id) : undefined}
                 mode={mode}
                 data={data}
                 rows={{ execute: execution, review, history: tasks }[mode]}
                 saved={saved}
                 refresh={() => {
-                  setLocatedId("");
+                  show(mode);
                   resource.reload();
                 }}
               />

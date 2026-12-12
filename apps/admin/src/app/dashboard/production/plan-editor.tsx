@@ -19,7 +19,7 @@ import { useOperation } from "@/hooks/use-resource";
 
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
-import { type Item, type Plan, savePlan } from "./production";
+import { type Item, type Plan, savePlan, supportsDescriptions } from "./production";
 
 const fields = [
   ["name", "方案名称"],
@@ -167,6 +167,9 @@ export function PlanEditor({ plan, plans, close, refresh, saved }: Props) {
     category: plan?.category ?? "",
     cycle: plan?.cycle ?? "逐月",
   });
+  const [description, setDescription] = useState(plan?.description ?? "");
+  const descriptionLength = Array.from(description).length;
+  const descriptions = supportsDescriptions(plans);
   const [months, setMonths] = useState(plan?.months ?? allMonths);
   const [rows, setRows] = useState(() =>
     plan ? plan.items.map(draft) : [draft({ id: "item1", type: "text", label: "" })],
@@ -178,6 +181,7 @@ export function PlanEditor({ plan, plans, close, refresh, saved }: Props) {
   const valid =
     !blocked &&
     !duplicate &&
+    descriptionLength <= 300 &&
     months.length &&
     items.length &&
     items.length === rows.length &&
@@ -202,10 +206,9 @@ export function PlanEditor({ plan, plans, close, refresh, saved }: Props) {
           onSubmit={(event) => {
             event.preventDefault();
             if (!valid || role !== "operator") return;
-            void execute(
-              (signal) => savePlan(signal, role, station.id, { ...values, months, items }, plan, reason),
-              saved,
-            );
+            const changed = descriptions && description.trim() !== (plan?.description ?? "");
+            const fields = { ...values, months, items, ...(changed && { description: description.trim() }) };
+            void execute((signal) => savePlan(signal, role, station.id, fields, plan, reason), saved);
           }}
         >
           <div className="grid gap-3 sm:grid-cols-2">
@@ -227,6 +230,30 @@ export function PlanEditor({ plan, plans, close, refresh, saved }: Props) {
             <p role="alert" className="text-destructive text-xs">
               本站已有同名方案，请更换名称。
             </p>
+          )}
+          {descriptions && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="production-description">方案说明（选填）</Label>
+                <span id="description-length" className="text-muted-foreground text-xs tabular-nums">
+                  {descriptionLength} / 300 字
+                </span>
+              </div>
+              <Textarea
+                id="production-description"
+                aria-describedby="description-length"
+                aria-invalid={descriptionLength > 300}
+                placeholder="简述适用范围或执行注意事项"
+                disabled={blocked}
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+              />
+              {descriptionLength > 300 && (
+                <p role="alert" className="text-destructive text-xs">
+                  方案说明最多 300 字，请缩短后保存。
+                </p>
+              )}
+            </div>
           )}
           <fieldset disabled={blocked} className="space-y-2">
             <legend className="text-sm font-medium">允许开始的月份</legend>
