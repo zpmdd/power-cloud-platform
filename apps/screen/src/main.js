@@ -301,15 +301,16 @@ function syncDevice(deviceId) {
   pendingDevice = deviceId;
 }
 
-function deviceFailure(reason) {
-  // Keep only the requested ID for retry. A failed list cannot establish current status.
+function deviceFailure(reason, keepArchive = false) {
   detailRequest?.abort();
-  pendingDevice = selected?.id ?? pendingDevice;
-  selected = null;
-  renderDevices(null, reason + '，请刷新');
+  if (!keepArchive) {
+    pendingDevice = selected?.id ?? pendingDevice;
+    selected = null;
+  }
+  renderDevices(null, reason + '，请刷新', keepArchive && Boolean(selected));
 }
 
-function renderDevices(items, message = '本站暂无设备') {
+function renderDevices(items, message = '本站暂无设备', keepArchive = false) {
   summary = deviceSummary(items ?? []);
   drawer.renderWarnings(items ? summary : null, message);
   assetLabel.textContent = items ? `当前台账 · ${summary.types.size} 类` : '当前台账';
@@ -317,12 +318,12 @@ function renderDevices(items, message = '本站暂无设备') {
   const locating = Boolean(pendingDevice);
   const { current, changed, selectionLost } = reconcileDevices(list, items, selected?.id ?? pendingDevice);
   if (items) pendingDevice = null;
-  if (selectionLost && (selected || items)) {
+  if (!keepArchive && selectionLost && (selected || items)) {
     clearSelection();
     updateLink();
     if (items) linkWarning('本站设备清单中没有该编号，未定位设备');
   }
-  selected = current;
+  if (!keepArchive) selected = current;
   if (current) readDetail(current, locating || !byId('selected-model').textContent);
   if (!changed && list.length && !locating) return;
   const scrollTop = container.scrollTop;
@@ -355,7 +356,13 @@ function renderDevices(items, message = '本站暂无设备') {
   else setFilter(filter, typeFilter);
   if (!locating) container.scrollTop = scrollTop;
   const located = locating && Boolean(current);
-  displaySelection(located && !matchMedia('(max-width: 920px), (max-height: 520px)').matches);
+  if (keepArchive) {
+    // A temporary station-list error preserves the open file, never its live status.
+    byId('selection').dataset.status = 'pending';
+    text('selected-status', '状态待核');
+    if (byId('selected-model').textContent === '读取中') text('selected-model', '—');
+    byId('retry-detail').hidden = true;
+  } else displaySelection(located && !matchMedia('(max-width: 920px), (max-height: 520px)').matches);
   if (located) {
     forButtons('view', button => pressed(button, false));
     applyCamera();
@@ -447,7 +454,7 @@ async function refresh() {
     else if (!site) clearScope('电站读取失败');
     else {
       if (!report) renderReport(null, '站点读取失败，请刷新');
-      deviceFailure('站点读取失败');
+      deviceFailure('站点读取失败', true);
       if (drawer.isOpen() && buttonById('open-operations').disabled) drawer.close();
       if (drawer.isOpen()) drawer.finish('电站读取失败，请联合刷新');
       region.clear('站点读取失败，请刷新');

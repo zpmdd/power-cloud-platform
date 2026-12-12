@@ -148,6 +148,7 @@ dt { color: var(--muted); font-size: var(--small); margin-bottom: .35em }
 dd { font-weight: 600; overflow-wrap: anywhere }
 [data-status=normal] { --status: var(--mint) }
 [data-status=warning] { --status: var(--amber) }
+[data-status=pending] { --status: var(--muted) }
 .state { color: var(--status); font-size: .95em }
 .tag {
   --lead: clamp(16px, 3.25vh, 44px);
