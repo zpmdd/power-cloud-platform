@@ -1,5 +1,8 @@
 """仅用随机生成的虚构账号和独立临时库验证本机身份接口。"""
+import hashlib
 import io
+import json
+import re
 import secrets
 import sqlite3
 import tempfile
@@ -62,13 +65,16 @@ class IdentityTest(unittest.TestCase):
         self.assertFalse(self.body["password"].encode() in data or login["token"].encode() in data)
         restarted = Identity(self.path)
         self.problem(401, restarted.current, header(login))
-        self.assertEqual(restarted.login(self.body)["role"], "operator")
+        again = restarted.login(self.body)
+        self.assertEqual(again["role"], "operator")
+        self.assertTrue(again["actorId"] == login["actorId"])
 
     def test_login_and_current_use_only_granted_stations(self):
         self.create("manager", {"S2"})
         identity = Identity(self.path)
         result = identity.login(self.body)
-        self.assertEqual(set(result), {"username", "role", "stations", "token", "expiresAt"})
+        self.assertEqual(set(result), {"username", "role", "stations", "token", "expiresAt", "actorId"})
+        self.assertTrue(re.fullmatch(r"[0-9a-f]{32}", result["actorId"]))
         auth = header(result)
         self.assertEqual(result["stations"], ["S2"])
         self.assertTrue(result["username"] == self.body["username"])
@@ -78,7 +84,78 @@ class IdentityTest(unittest.TestCase):
         self.assertTrue(view == result)
         result["stations"].append("S1")
         view["stations"].clear()
+        view["actorId"] = None
+        self.assertTrue(identity.current(auth)["actorId"] == result["actorId"])
         self.assertEqual(identity.current(auth)["stations"], ["S2"])
+
+    def test_actor_id_is_independent_of_username_and_session(self):
+        self.create()
+        peer = credentials()
+        create_account(self.path, **peer, role="operator", stations=["S1"])
+        identity = Identity(self.path)
+        first = identity.login(self.body)
+        identity.logout(header(first))
+        again = identity.login(self.body)
+        self.assertTrue(first["token"] != again["token"])
+        self.assertTrue(first["actorId"] == again["actorId"])
+        self.assertTrue(first["actorId"] != identity.login(peer)["actorId"])
+        other = self.path.with_name("independent.sqlite")
+        create_account(other, **self.body, role="operator", stations=["S1"])
+        self.assertTrue(Identity(other).login(self.body)["actorId"] != first["actorId"])
+
+    def test_concurrent_upgrade_preserves_legacy_accounts(self):
+        accounts = [(self.body, "manager", ["S2"]), (credentials(), "reviewer", ["S1"])]
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("""
+                CREATE TABLE identity_accounts(
+                    username TEXT PRIMARY KEY NOT NULL, role TEXT NOT NULL,
+                    stations TEXT NOT NULL, salt BLOB NOT NULL,
+                    iterations INTEGER NOT NULL, password_hash BLOB NOT NULL)
+            """)
+            for body, role, sites in accounts:
+                salt = secrets.token_bytes(16)
+                digest = hashlib.pbkdf2_hmac("sha256", body["password"].encode(), salt, 600_000)
+                db.execute("INSERT INTO identity_accounts VALUES(?,?,?,?,?,?)",
+                           (body["username"], role, json.dumps(sites), salt, 600_000, digest))
+            before = db.execute("SELECT * FROM identity_accounts ORDER BY username").fetchall()
+
+        gate = Barrier(2, timeout=10)
+
+        def open_and_login():
+            gate.wait()
+            identity = Identity(self.path)
+            ids = []
+            for body, role, sites in accounts:
+                login = identity.login(body)
+                view = identity.current(header(login))
+                self.assertEqual((view["role"], view["stations"]), (role, sites))
+                self.assertTrue(view["actorId"] == login["actorId"])
+                self.assertTrue(re.fullmatch(r"[0-9a-f]{32}", view["actorId"]))
+                ids.append(view["actorId"])
+            return ids
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(open_and_login) for _ in range(2)]
+            first, second = [future.result() for future in futures]
+        self.assertTrue(first == second)
+        self.assertEqual(len(set(first)), len(accounts))
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertTrue(before == db.execute(
+                "SELECT * FROM identity_accounts ORDER BY username").fetchall())
+            self.assertEqual(db.execute("SELECT count(*) FROM identity_actors").fetchone()[0], 2)
+
+    def test_actor_collision_does_not_replace_or_partially_create_accounts(self):
+        self.create()
+        identity = Identity(self.path)
+        original = identity.login(self.body)["actorId"]
+        peer = credentials()
+        with patch("identity._accounts.secrets.token_hex", return_value=original):
+            self.problem(503, create_account, self.path, **peer, role="operator", stations=["S1"])
+        replacement = secrets.token_hex(16)
+        with patch("identity._accounts.secrets.token_hex", side_effect=[original, replacement]):
+            create_account(self.path, **peer, role="operator", stations=["S1"])
+        self.assertTrue(identity.login(peer)["actorId"] == replacement)
+        self.assertTrue(identity.login(self.body)["actorId"] == original)
 
     def test_scope_at_creation_and_login(self):
         for role, sites in [("operator", ["S2"]), ("reviewer", ["S1", "S2"]),
@@ -102,6 +179,7 @@ class IdentityTest(unittest.TestCase):
     def test_invalid_login_body(self):
         identity = Identity(self.path)
         for body in (None, [], {}, dict(self.body, role="manager"), dict(self.body, stations=["S2"]),
+                     dict(self.body, actorId=secrets.token_hex(16)),
                      dict(self.body, username=[]), dict(self.body, username=" "),
                      dict(self.body, password=42), dict(self.body, password=""),
                      dict(self.body, password=chr(0xD800))):

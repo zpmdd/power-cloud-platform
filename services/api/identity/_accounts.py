@@ -21,11 +21,21 @@ def _connect(path, mode):
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True)) as db, db:
             db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys=ON")
             yield db
-    except sqlite3.IntegrityError:
-        raise Problem(409, "该用户名已存在") from None
     except sqlite3.Error:
         raise Problem(503, _UNAVAILABLE) from None
+
+
+def _assign_actor(db, username):
+    # 编号独立随机生成。若与已有编号碰撞，只重试新编号，不覆盖任何映射。
+    for _ in range(3):
+        inserted = db.execute(
+            "INSERT INTO identity_actors(username,actor_id) VALUES(?,?) "
+            "ON CONFLICT(actor_id) DO NOTHING", (username, secrets.token_hex(16)))
+        if inserted.rowcount == 1:
+            return
+    raise Problem(503, _UNAVAILABLE)
 
 
 def prepare(path: Path) -> Path:
@@ -45,8 +55,10 @@ def prepare(path: Path) -> Path:
 
     with _connect(path, "rw") as db:
         db.execute("BEGIN IMMEDIATE")
-        other = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
-                           "AND name NOT IN ('identity_accounts','sqlite_sequence')").fetchone()
+        other = db.execute("""
+            SELECT 1 FROM sqlite_master WHERE type='table'
+            AND name NOT IN ('identity_accounts','identity_actors','sqlite_sequence')
+        """).fetchone()
         check(not other, 400, "账号库须与业务库分开")
         db.execute("""
             CREATE TABLE IF NOT EXISTS identity_accounts(
@@ -54,6 +66,20 @@ def prepare(path: Path) -> Path:
                 stations TEXT NOT NULL, salt BLOB NOT NULL,
                 iterations INTEGER NOT NULL, password_hash BLOB NOT NULL)
         """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS identity_actors(
+                username TEXT PRIMARY KEY NOT NULL
+                    REFERENCES identity_accounts(username) ON DELETE CASCADE,
+                actor_id TEXT NOT NULL UNIQUE
+                    CHECK(length(actor_id)=32 AND actor_id NOT GLOB '*[^0-9a-f]*'))
+        """)
+        # 旧账号库在同一写事务中补齐映射，重复启动保留已经分配的编号。
+        missing = db.execute("""
+            SELECT username FROM identity_accounts LEFT JOIN identity_actors USING(username)
+            WHERE actor_id IS NULL
+        """).fetchall()
+        for row in missing:
+            _assign_actor(db, row["username"])
     return path
 
 
@@ -86,9 +112,12 @@ def create_account(path: Path, username: str, password: str, role: str,
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", encoded, salt, _ITERATIONS)
     with _connect(path, "rw") as db:
-        db.execute("INSERT INTO identity_accounts "
-                   "(username,role,stations,salt,iterations,password_hash) VALUES(?,?,?,?,?,?)",
-                   (username, role, json.dumps(sites), salt, _ITERATIONS, digest))
+        inserted = db.execute("""
+            INSERT INTO identity_accounts(username,role,stations,salt,iterations,password_hash)
+            VALUES(?,?,?,?,?,?) ON CONFLICT(username) DO NOTHING
+        """, (username, role, json.dumps(sites), salt, _ITERATIONS, digest))
+        check(inserted.rowcount == 1, 409, "该用户名已存在")
+        _assign_actor(db, username)
 
 
 def authenticate(path, body):
@@ -97,8 +126,9 @@ def authenticate(path, body):
     username = body["username"]
     encoded = _credentials(username, body["password"])
     with _connect(path, "ro") as db:
-        row = db.execute("SELECT role,stations,salt,iterations,password_hash "
-                         "FROM identity_accounts WHERE username=?",
+        row = db.execute("SELECT role,stations,salt,iterations,password_hash,actor_id "
+                         "FROM identity_accounts JOIN identity_actors USING(username) "
+                         "WHERE username=?",
                          (username,)).fetchone()
 
     # 未知用户也执行同等开销的口令派生，返回相同错误。
@@ -113,4 +143,4 @@ def authenticate(path, body):
         stations = _scope(row["role"], json.loads(row["stations"]))
     except (Problem, TypeError, ValueError, RecursionError):
         raise Problem(401, _DENIED) from None
-    return username, row["role"], stations
+    return username, row["role"], stations, row["actor_id"]

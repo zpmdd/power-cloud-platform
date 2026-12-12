@@ -25,6 +25,7 @@ class _Session:
     username: str
     role: str
     stations: tuple
+    actor_id: str
     expires_at: datetime
     deadline: float
 
@@ -34,7 +35,7 @@ class _Session:
 
     def public(self):
         return dict(username=self.username, role=self.role, stations=list(self.stations),
-                    expiresAt=self.expires_at.isoformat())
+                    actorId=self.actor_id, expiresAt=self.expires_at.isoformat())
 
 
 def _key(token):
@@ -50,7 +51,7 @@ class Identity:
         self._sessions = {}
 
     def login(self, body):
-        username, role, stations = _accounts.authenticate(self._path, body)
+        username, role, stations, actor_id = _accounts.authenticate(self._path, body)
         token = secrets.token_urlsafe(32)
         with self._lock:
             now, elapsed = datetime.now(_ZONE), monotonic()
@@ -58,7 +59,7 @@ class Identity:
                 if old.expired(now, elapsed):
                     del self._sessions[key]
             expires_at = now.replace(microsecond=0) + _LIFETIME
-            session = _Session(username, role, stations, expires_at,
+            session = _Session(username, role, stations, actor_id, expires_at,
                                elapsed + _LIFETIME.total_seconds())
             self._sessions[_key(token)] = session
         return dict(session.public(), token=token)
