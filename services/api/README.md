@@ -43,7 +43,7 @@ python3 services/api/server.py --port 8101 --accounts "$ACCOUNT_DB" --db local/i
 | GET、PUT、POST | `/api/stations` 及其子资源 | 以 Authorization Bearer 会话指定的角色和账号站点交集为准。列表、详情、下载和操作在同一入口校验。 |
 | POST | `/api/logout` | 携带同一会话，提交空 JSON 对象，注销会话。 |
 
-账号模式不接受 X-Demo-Role，演示模式不接受 Authorization。未登录或会话失效返回 401，超出角色或站点授权返回 403。仅供使用虚构数据的本机联调。业务历史中的角色字段仍是角色级记录。
+账号模式不接受 X-Demo-Role，演示模式不接受 Authorization。未登录或会话失效返回 401，超出角色或站点授权返回 403。仅供使用虚构数据的本机联调。业务历史中的角色字段保留原义。登录响应另含随机公开业务编号 `actorId`。它不能用于登录、授权或关联不同账号库。
 
 ## 按版本派发巡检
 
@@ -68,3 +68,11 @@ python3 services/api/server.py --port 8101 --accounts "$ACCOUNT_DB" --db local/i
 | GET | `/generation/days/{YYYY-MM-DD}/history` | 回看日报补录和后续修订 |
 
 发电计划与上网计划分别维护。详见[发电补报](../../modules/generation/README.md)、[多口径计量](../../modules/metering/README.md)和[报表](../../modules/reports/README.md)。
+
+## 站内操作记录
+
+管理者可在授权站内读取 `GET /activity`，按业务分类及记录号分页。当前覆盖巡检任务、生产方案与执行、执行前预审、发电月计划及日报、设备登记、组织草案与档案、站点档案和缺陷变更。设备导入按实际更新的设备记录，批派和批审按工单记录。通过预审时保留申请和新工单两条关联操作。
+
+记录与业务写入处于同一事务。读取、预检、拒绝、冲突、同一请求的幂等重放都不新增变更记录。仅保留业务编号、操作、版本、角色、时间和站点等元数据。独立身份模式还记录 `actorId`，演示模式该字段为 null。旧记录不推断操作人。具体字段和分页方式见[站内操作记录](../../modules/activity/README.md)。
+
+这是本机业务变更清单，仅覆盖已接入的流程。它不表示人员已获正式授权，也不能替代正式签名或生产审计。升级本机账号库前请先保留旧库副本，回退旧程序需使用对应副本。

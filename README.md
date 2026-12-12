@@ -36,7 +36,7 @@ python3 scripts/dev/dev.py start --with-pad --temp-db
 | 电量 | [计划和补录](modules/generation/README.md)、[多口径计量](modules/metering/README.md)、[月报年报](modules/reports/README.md) |
 | 生产与巡检 | [生产计划](modules/production/README.md)、[巡检标准](modules/standards/README.md)、[任务统计](modules/inspections/README.md)、[缺陷处置](modules/defects/README.md) |
 | 安全与培训 | [安全管理](modules/safety/README.md)、[检查项](modules/checklists/README.md)、[两票档案](modules/tickets/README.md)、[事件和工器具](modules/equipment/README.md)、[培训与证件](modules/training/README.md) |
-| 管理与共享 | [组织及权限草案](modules/organization/README.md)、[考核](modules/assessments/README.md)、[知识共享](modules/knowledge/README.md) |
+| 管理与共享 | [组织及权限草案](modules/organization/README.md)、[站内操作记录](modules/activity/README.md)、[考核](modules/assessments/README.md)、[知识共享](modules/knowledge/README.md) |
 
 ## 验证与边界
 

@@ -14,6 +14,7 @@ from identity import Identity
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from modules import REGISTRY
+from changes import record_changes
 from inspection import assignment
 
 ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
@@ -131,7 +132,7 @@ class Handler(BaseHTTPRequestHandler):
                 check(0 < size <= limit, 400, "请求长度无效或超出限制")
                 body = json.loads(self.rfile.read(size))
                 check(isinstance(body, dict))
-            stations = None
+            stations = actor_id = None
             if self.identity:
                 check("X-Demo-Role" not in self.headers, 403, "账号模式不接受演示角色")
                 authorization = self.headers.get("Authorization")
@@ -141,14 +142,18 @@ class Handler(BaseHTTPRequestHandler):
                     self.identity.logout(authorization)
                     return self.reply(200, {"ok": True})
                 account = self.identity.current(authorization)
-                role, stations = account["role"], account["stations"]
+                role, stations, actor_id = account["role"], account["stations"], account["actorId"]
             else:
                 check("Authorization" not in self.headers, 403, "请连接账号服务")
                 role = self.headers.get("X-Demo-Role", "operator")
             with closing(sqlite3.connect(self.server.db_path)) as db, db:
                 db.row_factory = sqlite3.Row
                 db.execute("BEGIN" if self.command == "GET" else "BEGIN IMMEDIATE")
+                before = db.total_changes
                 data = route(db, self.command, url, role, body, stations)
+                # 仅记录本次事务的实际写入。预览与相同请求重试都没有新增业务变更。
+                if self.command != "GET" and db.total_changes > before:
+                    record_changes(db, segments, role, actor_id, data)
             self.reply(200, data)
         except Problem as exc:
             self.reply(exc.status, {"error": str(exc)})
