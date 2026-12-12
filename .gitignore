@@ -1,0 +1,38 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+.secrets/
+
+# Local data and acceptance artifacts
+/local/
+/private/
+/outputs/
+/evidence/
+/uploads/
+/backups/
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.log
+
+# Dependencies and build output
+node_modules/
+.next/
+.turbo/
+dist/
+build/
+target/
+coverage/
+*.tsbuildinfo
+__pycache__/
+.venv/
+
+# Editors and system files
+.DS_Store
+.idea/
