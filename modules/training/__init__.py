@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from uuid import uuid4
 
 from domain import Problem, SCOPES, STATIONS, check, now, verify_version
+from . import photos
 from .materials import materials
 
 
@@ -32,6 +33,7 @@ def initialize(db):
         date TEXT NOT NULL, project TEXT NOT NULL, title TEXT NOT NULL, owner TEXT NOT NULL,
         content TEXT NOT NULL, attendees INTEGER NOT NULL, assessment TEXT NOT NULL,
         PRIMARY KEY(stationId, id))""")
+    photos.initialize(db)
     db.execute("""CREATE TABLE IF NOT EXISTS training_certificates (
         stationId TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL, updatedAt TEXT NOT NULL,
         personId TEXT NOT NULL, person TEXT NOT NULL, department TEXT NOT NULL, project TEXT NOT NULL,
@@ -149,6 +151,11 @@ def _get(db, sid, kind, ident, as_of):
         if event:
             item.update(status="voided", urgent=False, daysToReview=None, voidReason=event["reason"])
     return item
+
+
+def _detail(db, item):
+    return dict(item, attachments=materials(item), photoUploads=True,
+                photos=photos.references(db, item["stationId"], item["id"]))
 
 
 def _event(item, action, role=None, reason=""):
@@ -387,6 +394,16 @@ def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
     if method == "GET" and (not tail or tail in (["records"], ["records", "export"])):
         return _records(db, sid, query, len(tail) == 2)
+    if len(tail) >= 3 and tail[0] == "records" and tail[2] == "photos":
+        if method == "POST" and len(tail) == 3:
+            check(role == "operator", 403, "仅运行员可追加培训图片")
+            check(not query, 400, "追加培训图片不接受查询参数")
+            at = now()
+            item = _get(db, sid, "records", tail[1], at[:10])
+            return _detail(db, photos.append(db, item, body, at))
+        if method == "GET" and len(tail) == 4:
+            check(not query, 400, "读取培训图片不接受查询参数")
+            return photos.download(db, sid, tail[1], tail[3])
     if method == "GET" and tail in (["certificates"], ["certificates", "export"]):
         return _certificates(db, sid, query, len(tail) == 2)
     if method == "GET" and tail == ["certificates", "voided"]:
@@ -405,9 +422,7 @@ def handle(db, method, sid, tail, query, role, body):
         if method == "GET" and len(tail) == 2:
             check(not query)
             item = _get(db, sid, kind, tail[1], now()[:10])
-            if kind == "records":
-                item["attachments"] = materials(item)
-            return item
+            return _detail(db, item) if kind == "records" else item
         if (method == "POST" and len(tail) == 1) or (method == "PUT" and len(tail) == 2 and tail[1]):
             check(role == "operator", 403, "仅运行员可录入和修改")
             check(not query and isinstance(body, dict))

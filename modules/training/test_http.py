@@ -1,6 +1,7 @@
 """在独立临时库和系统分配的回环端口上复验 HTTP 事务边界。"""
 import base64
 import csv
+import hashlib
 import io
 import json
 import sqlite3
@@ -18,6 +19,7 @@ from urllib.parse import urlencode
 import server
 import test_accounts_http
 from modules import activity, training
+from modules.evidence.test_evidence import jpeg, png, upload
 
 
 class QuietHandler(server.Handler):
@@ -146,6 +148,52 @@ class TrainingProjectHTTPTests(unittest.TestCase):
             return result
 
         return call
+
+    def check_photo_storage(self, local):
+        call = self.connect(local)
+        path = "stations/S1/training/records/S1-T1118"
+        limit = 512 * 1024
+        raw = png(limit)
+        body = dict(version=1, photos=[upload(raw)] * 3)
+        saved = call(path + "/photos", "operator", method="POST", body=body)
+        self.assertEqual(call(path), saved)
+        refs = saved["photos"]
+        self.assertEqual(len({item["id"] for item in refs}), 3)
+        self.assertEqual([(item["version"], item["position"], item["size"]) for item in refs],
+                         [(2, n, limit) for n in (1, 2, 3)])
+        target = refs[0]["id"]
+        url = path + "/photos/" + target
+        # 仅破坏临时业务库的一张图，连长度与摘要也一并改对时，仍须核对文件结构。
+        digest = hashlib.sha256(raw).hexdigest()
+        broken = [
+            (b"", 0, hashlib.sha256(b"").hexdigest(), "image/png", "虚构.png"),
+            ("缺失", limit, digest, "image/png", "虚构.png"),
+            (raw, limit - 1, digest, "image/png", "虚构.png"),
+            (raw, limit, "0" * 64, "image/png", "虚构.png"),
+            (raw, limit, digest, "image/gif", "虚构.png"),
+            (raw, limit, digest, "image/jpeg", "虚构.jpg"),
+        ]
+        for data, mime, name in ((png()[:-1], "image/png", "虚构.png"),
+                                 (jpeg()[:-2], "image/jpeg", "虚构.jpg")):
+            broken.append((data, len(data), hashlib.sha256(data).hexdigest(), mime, name))
+        with closing(sqlite3.connect(self.business if local else self.demo)) as db:
+            for values in broken:
+                with db:
+                    db.execute("UPDATE training_photos SET content=?,size=?,sha256=?,mime=?,name=? WHERE id=?",
+                               values + (target,))
+                self.assertIn("培训图片缺失或损坏", call(url, status=409)["error"])
+            detail = call(path)
+            self.assertEqual(detail["attachments"], saved["attachments"])
+            self.assertEqual(detail["photos"][1:], refs[1:])
+            with db:
+                db.execute("DELETE FROM training_photos WHERE id=?", (target,))
+            call(url, status=404)
+
+    def test_photo_storage_with_demo_roles(self):
+        self.check_photo_storage(local=False)
+
+    def test_photo_storage_with_local_accounts(self):
+        self.check_photo_storage(local=True)
 
     def check_filters(self, local):
         call = self.connect(local)

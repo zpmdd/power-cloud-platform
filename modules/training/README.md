@@ -4,7 +4,7 @@
 
 ## 接入
 
-Python 3.9 标准库，使用统一站点服务的 SQLite 连接和事务。注册站点资源 `training`，初始化时调用 `initialize(db)`，请求由 `handle(db, method, sid, tail, query, role, body)` 处理。仅维护 `training_records`、`training_certificates` 和追加的 `training_certificate_history`。旧库保留原表结构。重复初始化保留已有修改及最初设定的复审日。
+Python 3.9 标准库，使用统一站点服务的 SQLite 连接和事务。注册站点资源 `training`，初始化时调用 `initialize(db)`，请求由 `handle(db, method, sid, tail, query, role, body)` 处理。模块维护 `training_records`、`training_photos`、`training_certificates` 和 `training_certificate_history`。旧库增加空的培训图片表，保留原表结构。重复初始化保留已有修改、原图及最初设定的复审日。
 
 以下路径相对于 `/api/stations/{sid}/training`。演示模式使用 `X-Demo-Role` 选择角色。本机登录模式由统一服务核对登录状态，并取允许站点与角色范围的交集。运行员 `operator` 可在 S1 读写，审核员 `reviewer` 只读 S1，管理者 `manager` 可读 S1 和 S2。演示角色不提供正式身份验证。所有可读角色均可预览材料及导出授权站点的培训记录和证件。
 
@@ -12,7 +12,9 @@ Python 3.9 标准库，使用统一站点服务的 SQLite 连接和事务。注�
 | --- | --- |
 | GET / 或 /records | 按月或培训日期区间查询，支持项目部、培训项目名称、培训内容及综合关键词筛选。 |
 | GET /records/export | 按培训列表相同的条件和顺序导出 CSV，可带列表的 `snapshot` 核对版本。 |
-| GET /records/{id} | 单条培训记录，增加 `attachments` 数组。 |
+| GET /records/{id} | 单条培训记录，含自动生成的 `attachments`、上传能力 `photoUploads` 和图片清单 `photos`。 |
+| POST /records/{id}/photos | 运行员按当前版本一次追加 1 至 3 张虚构图片，返回更新后的完整详情。 |
+| GET /records/{id}/photos/{photoId} | 在授权站点按培训号和图片号读取已校验的原图。 |
 | POST /records | 新增，返回保存后的单条记录。 |
 | PUT /records/{id} | 完整更新培训字段，需传当前 `version`。 |
 | GET /certificates | 按复审日期、证件编号升序返回证件台账、筛选项和统计，结构见下文。 |
@@ -24,7 +26,7 @@ Python 3.9 标准库，使用统一站点服务的 SQLite 连接和事务。注�
 | GET /certificates/{id}/history | 本站单证历史，按版本从新到旧。 |
 | GET /certificates/voided | 本站作废记录，按作废时间从新到旧，不沿用在册筛选。 |
 
-成功直接返回 JSON 或 CSV。两类单条记录均有字符串 `id`、`stationId`、整数 `version`（从 1 递增）和东八区 `updatedAt`。新增只提交业务字段，更新在业务字段外增加 `version`，服务端计算字段不可回传。失败返回 `{"error":"说明"}`，参数错误 400、越权 403、本站无此对象 404、版本冲突 409。筛选条件可省略，空值、重复项和未知参数会被拒绝。
+成功直接返回 JSON、CSV 或原图。两类单条记录均有字符串 `id`、`stationId`、整数 `version`（从 1 递增）和东八区 `updatedAt`。新增只提交业务字段，更新在业务字段外增加 `version`，服务端计算字段不可回传。失败返回 `{"error":"说明"}`，参数错误 400、越权 403、本站无此对象 404、版本冲突 409。筛选条件可省略，空值、重复项和未知参数会被拒绝。
 
 ## 月度培训
 
@@ -61,7 +63,21 @@ Python 3.9 标准库，使用统一站点服务的 SQLite 连接和事务。注�
 
 日期使用 YYYY-MM-DD。项目部、负责人各 1 至 60 字，标题最多 100 字，内容最多 2000 字，签到人数为 0 至 9999 的整数，评估选填且最多 500 字。返回以上字段及 `status`。演示状态按录入内容推算，零人签到为 `planned`，签到后为 `held`，签到并填写评估为 `evaluated`。零人签到时不可填评估。
 
-`GET /records/S1-T1106` 的 `attachments` 依次为 SVG 进度图与多页 PDF。每项仍提供 `{name, mime, base64}`，下载时解码完整文件。PDF 增加 `pageCount` 与 `pages`，每一页的 `{page, heading, fields, pdfBase64}` 提供从 1 开始的页码、标题、字段文字和该页单独的 PDF。由同一版本即时生成，复用 `modules.tickets.pdf.render_pdf`，不读取票据记录。长段落合并连续空白并分行续页，原文保留在详情。阅读器不支持中文字体替代时可切换至同页文字。未提供文件上传、个人签到凭据、正式发布或归档审批。
+`GET /records/S1-T1106` 的 `attachments` 依次为 SVG 进度图与多页 PDF。每项仍提供 `{name, mime, base64}`，下载时解码完整文件。PDF 增加 `pageCount` 与 `pages`，每一页的 `{page, heading, fields, pdfBase64}` 提供从 1 开始的页码、标题、字段文字和该页单独的 PDF。由同一版本即时生成，复用 `modules.tickets.pdf.render_pdf`，不读取票据记录。长段落合并连续空白并分行续页，原文保留在详情。阅读器不支持中文字体替代时可切换至同页文字。
+
+### 追加和核对培训图片
+
+仅限本机虚构样例。原图会保留附带信息，请勿上传现场照片或人员资料。图片不作为个人签到、正式发布或归档审批凭据。
+
+培训详情返回 `photoUploads: true` 表示服务支持追加图片。`photos` 初始为 `[]`，已有培训不补图。使用未提供该标志的旧服务时，仍可查看原有图文和 PDF，升级后再核对图片清单。列表、CSV、原培训新增与修订的响应字段保持不变。
+
+向 `POST /records/{id}/photos` 提交 `{version, photos: [{name, dataUrl}]}`，只传这些字段。版本为当前培训记录的正整数版本号。每次 1 至 3 张，每张原始大小最多 512 KiB，整个 JSON 请求体最多 4 MiB。文件名须可打印且不含路径，去首尾空格后保留原大小写，长度为 1 至 128 个字符。PNG 对应 `.png`，JPEG 对应 `.jpg` 或 `.jpeg`，扩展名忽略大小写。将原字节按标准 Base64 编码，前置 `data:image/png;base64,` 或 `data:image/jpeg;base64,`。服务复用 `modules.evidence.images.decode` 核对图像结构和格式。
+
+同一批全部有效才会写入。每批培训版本递增一次，和图片、站内“追加培训图片”操作记录一起提交。已有培训字段、签到人次和状态不变，旧列表快照需刷新。过期版本重试返回 409。未收到保存回执时先重读详情，按版本、顺序和摘要核对，避免换新版本重复追加。修订文字会保留旧图片。没有图片替换、删除或跨培训引用接口。
+
+详情清单仅含 `{id, name, mime, size, sha256, version, position, uploadedAt}`。按追加形成的培训版本、该批从 1 开始的位置升序排列。`uploadedAt` 等于该批培训的 `updatedAt`，`size` 为原图字节数，`sha256` 为原图的 64 位小写十六进制摘要。同名图片各有独立的 32 位小写十六进制图片号。
+
+授权角色用 `GET /records/{id}/photos/{photoId}` 读取原字节。两条图片接口均不接受查询参数。站内培训号与图片号不匹配或图片行不存在返回 404。读取时核对长度、摘要和格式，原图缺损返回 409 并提示核对备份。成功返回 `image/png` 或 `image/jpeg` 和 `Content-Digest`，下载文件名由平台前缀、图片号和格式生成。全库备份恢复后可按原号再次核对原图。
 
 ## 证件与统计
 
@@ -129,3 +145,4 @@ PYTHONPATH=services/api:. python3 -m unittest discover -s modules/training -v
 4. 切换只读角色，确认不能录入。管理者切至 S2 后查 S1 对象应为 404，运行员访问 S2 应为 403。
 5. 统计页按人员查看一人多证的明细，导出并与分组表逐项比对。在另一页面修改后，旧页面的下钻和导出应要求刷新。
 6. 作废前先取消并核对版本不变，再填写原因且勾选确认。检查在册合计减少一证、作废记录及历史仍可访问，培训记录和多页 PDF 保留。
+7. 对同一场培训追加两张同名、内容不同的虚构图片。核对批次版本、序号、原始字节及摘要。修订标题后再按原号下载，核对图片不变、签到人次相同，旧快照导出返回 409。
