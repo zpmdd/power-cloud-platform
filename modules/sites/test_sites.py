@@ -140,7 +140,8 @@ class SiteTests(unittest.TestCase):
 
 class SiteHTTPTests(unittest.TestCase):
     def test_upgrade_parallel_put_and_restart(self):
-        with TemporaryDirectory() as tmp, patch.object(server, "REGISTRY", {"sites": sites}):
+        # 使用与实际启动相同的依赖和事务，包含站点变更所需的操作记录表。
+        with TemporaryDirectory() as tmp:
             path = Path(tmp) / "demo.sqlite"
             with closing(sqlite3.connect(path)) as db, db:
                 db.row_factory = sqlite3.Row
@@ -182,6 +183,10 @@ class SiteHTTPTests(unittest.TestCase):
                 self.assertEqual(get("/S1/sites"), results[0][1])
                 self.assertEqual([r["version"] for r in get("/S1/sites/history")], [2, 1])
                 self.assertEqual(get("/S2/sites")["version"], 1)
+                events = get("/S1/activity?resource=site")["items"]
+                self.assertEqual([(e["subjectId"], e["version"], e["role"]) for e in events],
+                                 [("S1", 2, "operator")])
+                self.assertEqual(get("/S2/activity")["items"], [])
                 self.assertEqual(get("/S1/devices"), list(domain.devices("S1")))
                 self.assertEqual(get("/S1/energy?month=2026-11"), month)
                 self.assertEqual(get("/S1/energy/2026-11-01/history")[0]["kwh"], 0)
