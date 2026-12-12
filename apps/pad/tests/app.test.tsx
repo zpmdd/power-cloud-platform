@@ -850,6 +850,76 @@ it('已提交单丢失巡检项目仍可单独查看流转记录，不受旧答�
   expect(posts()).toHaveLength(0)
 })
 
+const threeItems = { ...structured(), inspectionItems: [items[0], items[1], items[3]] }
+const threeAnswers = [answers[0], answers[1], answers[3]]
+
+it.each([true, undefined])(
+  '三项只剩两项，标记为 %s 时能分别依据当前或原提交答案隔离，保留同名邻单',
+  async itemsIncomplete => {
+    const submitted = transition(threeItems, 'submit', '虚构三项记录', threeAnswers)
+    const partial = { ...submitted, itemsIncomplete, inspectionItems: threeItems.inspectionItems.slice(0, 2) }
+    tasks = [
+      { ...partial, id: 'same-id-a', answers: undefined },
+      { ...partial, id: 'same-id-b', history: [submitted.history[0], { ...submitted.history[1], answers: undefined }] },
+      { ...partial, id: 'same-id-c' },
+      { ...threeItems, id: 'same-id-d' },
+      assigned('same-id-e'),
+    ]
+    await mount()
+    expect(text()).toContain('3 张巡检单的巡检项目不完整')
+    expect(root.querySelectorAll('.row')).toHaveLength(2)
+    expect(root.querySelectorAll('.incomplete-history section')).toHaveLength(3)
+    for (const section of root.querySelectorAll('.incomplete-history section')) {
+      expect(section.textContent).toContain('虚构三项记录')
+    }
+    expect(field('.task-head code').textContent).toBe('#same-id-d')
+    expect(remark().value).toBe('')
+    await act(() => root.querySelectorAll<HTMLButtonElement>('.row')[1].click())
+    await type('虚构文字记录')
+    await click('提交审核')
+    await contains('已提交，等待审核')
+    expect(posts().map(([url]) => url)).toEqual([`${api}/S1/tasks/same-id-e/actions`])
+  },
+)
+
+it('刷新发现退回单少一项时保留草稿和图片，恢复项目也不覆盖正在编辑的邻单', async () => {
+  const sent = transition(threeItems, 'submit', '虚构三项记录', threeAnswers)
+  const returned = transition(sent, 'return', '补充虚构摘录')
+  tasks = [returned, { ...threeItems, id: 'other' }]
+  virtualCanvas()
+  await mount()
+  await type('待补充的虚构摘要')
+  await type('草稿摘录', remark())
+  await click('光伏阵列')
+  const prior = readDrafts().drafts.get(returned.id)
+  expect(prior).toMatchObject({ note: '待补充的虚构摘要', task: returned, missingPhotos: 1 })
+  tasks[0] = { ...returned, inspectionItems: threeItems.inspectionItems.slice(0, 2) }
+  await click('刷新')
+  await contains('草稿已保留')
+  expect(editor()).toBeNull()
+  expect(field('.incomplete-history').textContent).toContain('补充虚构摘录')
+  await click('#OTHER')
+  expect(editor()?.value).toBe('')
+  expect(remark().value).toBe('')
+  expect(root.querySelector('.picture-open')).toBeNull()
+  await type('邻单独立摘要')
+  tasks[0] = { ...tasks[0], itemsIncomplete: true }
+  await click('刷新')
+  await contains('1 张巡检单的巡检项目不完整')
+  expect(field('.task-head code').textContent).toBe('#other')
+  expect(editor()?.value).toBe('邻单独立摘要')
+  tasks[0] = returned
+  await click('刷新')
+  await contains('#DEMO01')
+  expect(editor()?.value).toBe('邻单独立摘要')
+  expect(readDrafts().drafts.get(returned.id)).toEqual(prior)
+  await click('#DEMO01')
+  expect(editor()?.value).toBe('待补充的虚构摘要')
+  expect(remark().value).toBe('草稿摘录')
+  expect(field('.photo-name').textContent).toContain('光伏阵列')
+  expect(posts()).toHaveLength(0)
+})
+
 it('提交发现项目丢失时重试仅刷新，原稿和图片按完整单号保留至重新选单', async () => {
   const original = { ...structured(), inspectionItems: [items[3]] }
   tasks = [original, { ...original, id: 'other' }]

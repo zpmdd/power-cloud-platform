@@ -15,6 +15,17 @@ const original: Task = {
 const other = { ...original, id: 'second' }
 const missing = { ...other, history: [], historyIncomplete: true }
 const snapshot = { ...other, planVersion: 1, plannedDate: '2026-12-31', inspectionItems: items, answers: [] }
+const sent: Task['history'][number] = { ...other.history[0], action: 'submit', note: '虚构提交', answers }
+const returned: Task['history'][number] = { ...other.history[0], action: 'return', role: 'reviewer', note: '虚构退回' }
+const partial: Task = {
+  ...snapshot,
+  status: 'returned',
+  version: 3,
+  result: sent.note,
+  inspectionItems: items.slice(0, -1),
+  answers,
+  history: [...snapshot.history, sent, returned],
+}
 
 function respond(records: unknown) {
   const request = vi
@@ -66,6 +77,32 @@ it('版本化任务缺少有效项目或明确标记不完整时，均不可直�
   expect(request).toHaveBeenCalledTimes(2)
 })
 
+it('旧单可从历次提交或当前答案确认缺项，不能当作退回文字单直接重提', async () => {
+  const latest = answers.slice(0, -1)
+  const noPlan = { ...partial, planVersion: undefined, inspectionItems: undefined }
+  const damaged = [
+    { ...noPlan, id: 'current', history: [...snapshot.history, { ...sent, answers: undefined }, returned] },
+    { ...noPlan, id: 'history', answers: undefined },
+    {
+      ...partial,
+      id: 'earlier',
+      version: 5,
+      answers: latest,
+      history: [...partial.history, { ...sent, answers: latest }, returned],
+    },
+  ]
+  const request = respond([original, snapshot, ...damaged])
+  const board = await loadBoard()
+  expect(board.tasks).toEqual([original, snapshot])
+  expect(board.incompleteCount).toBe(damaged.length)
+  expect(board.itemIssues.map(issue => issue.history)).toEqual(damaged.map(task => task.history))
+  for (const task of damaged) {
+    expect(editable(task)).toBe(false)
+    await expect(submitTask(task, '虚构重提')).rejects.toThrow('无法提交')
+  }
+  expect(request).toHaveBeenCalledTimes(2)
+})
+
 it.each([
   ['错站', { ...missing, stationId: 'S2' }],
   ['重复编号', { ...missing, id: original.id }],
@@ -93,6 +130,26 @@ it.each([
   ],
   ['有项目标记且错身份', { ...snapshot, itemsIncomplete: true, history: [{ ...other.history[0], role: 'reviewer' }] }],
   ['完整快照的答案不匹配', { ...snapshot, answers: [{ itemId: 'unknown', value: '虚构答案' }] }],
+  ['部分缺项且错站', { ...partial, stationId: 'S2' }],
+  ['部分缺项且重复单号', { ...partial, id: original.id }],
+  ['部分缺项且重复答案', { ...partial, itemsIncomplete: true, answers: [...answers, answers[3]] }],
+  ['部分缺项且答案编号空白', { ...partial, answers: [{ itemId: ' ', value: '虚构值' }] }],
+  ['部分缺项且答案值无效', { ...partial, itemsIncomplete: true, answers: [{ itemId: 'remark', value: 42 }] }],
+  ['部分缺项且现有单选越界', { ...partial, answers: [{ itemId: 'card:state', value: '无效选项' }] }],
+  [
+    '部分缺项且历史多选重复',
+    {
+      ...partial,
+      history: [...snapshot.history, { ...sent, answers: [{ itemId: 'remark', value: ['甲', '甲'] }] }, returned],
+    },
+  ],
+  [
+    '部分缺项且提交角色错误',
+    {
+      ...partial,
+      history: [...snapshot.history, { ...sent, role: 'reviewer' }, returned],
+    },
+  ],
   ['旧文字单附无效项目', { ...other, inspectionItems: [{}] }],
 ])('流转记录隔离不放宽校验，%s 时拒绝整个响应', async (_, invalid) => {
   const request = respond([original, invalid])

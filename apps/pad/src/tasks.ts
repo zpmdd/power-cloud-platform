@@ -1,5 +1,6 @@
 import {
   type Answer,
+  answerError,
   type InspectionItem,
   sameAnswers,
   submissionAnswers,
@@ -102,29 +103,46 @@ function validTaskFields(t: IncomingTask) {
   )
 }
 
+// 旧服务可能只保留当前答案或某一次提交的答案。没有提交记录时，不能用未知编号推断缺项。
+function missingSubmittedItem(task: IncomingTask) {
+  if (!Array.isArray(task.history)) return false
+  const submitted = task.history.filter(event => event?.action === 'submit')
+  if (!submitted.length) return false
+  const ids = new Set(task.inspectionItems?.map(item => item.id))
+  const missing = (answers?: Answer[]) => Array.isArray(answers) && answers.some(answer => !ids.has(answer?.itemId))
+  return missing(task.answers) || submitted.some(event => missing(event.answers))
+}
+
 function checkItems(task: IncomingTask) {
   const items = task.inspectionItems
   const valid = items === undefined || validItems(items)
-  const incomplete = task.itemsIncomplete || (task.planVersion !== undefined && (!valid || !items?.length))
+  const incomplete =
+    task.itemsIncomplete ||
+    (task.planVersion !== undefined && (!valid || !items?.length)) ||
+    (valid && missingSubmittedItem(task))
   return { valid, incomplete }
 }
 
-// 冻结项目丢失后，已提交的答案仍可能保留。只校验其结构，不猜测原项目和可选值。
-function validRecordedAnswers(items: InspectionItem[] | null, answers?: Answer[]) {
+// 缺项时仍核对现存项目的答案。仅对找不到原项目的答案按结构校验，不猜测类型和选项。
+function validRecordedAnswers(items: InspectionItem[], answers: Answer[] | undefined, incomplete: boolean) {
   if (answers === undefined) return true
-  if (items) return validDraftAnswers(items, answers)
+  if (!incomplete) return validDraftAnswers(items, answers)
   if (!Array.isArray(answers)) return false
+  const byId = new Map(items.map(item => [item.id, item]))
   const seen = new Set<string>()
   return answers.every(answer => {
     const id = answer?.itemId
     if (typeof id !== 'string' || !id.trim() || seen.has(id)) return false
     seen.add(id)
     const value = answer.value
+    const item = byId.get(id)
+    if (item) return !answerError(item, value)
+    if (typeof value === 'string') return !!value.trim() && [...value.trim()].length <= 300
     return (
-      typeof value === 'string' ||
-      (Array.isArray(value) &&
-        value.every(option => typeof option === 'string') &&
-        new Set(value).size === value.length)
+      Array.isArray(value) &&
+      value.length > 0 &&
+      value.every(option => typeof option === 'string' && option.trim()) &&
+      new Set(value).size === value.length
     )
   })
 }
@@ -147,8 +165,8 @@ function checkTask(task: IncomingTask | null) {
   if (!task || !validTaskFields(task)) return 'invalid'
   const { valid, incomplete } = checkItems(task)
   if (!valid && !incomplete) return 'invalid'
-  const items = incomplete && (!valid || !task.inspectionItems?.length) ? null : (task.inspectionItems ?? [])
-  if (!validRecordedAnswers(items, task.answers)) return 'invalid'
+  const items = valid ? (task.inspectionItems ?? []) : []
+  if (!validRecordedAnswers(items, task.answers, incomplete)) return 'invalid'
   const noHistory = incomplete ? 'both' : 'history'
   if (task.history == null) return noHistory
   if (!Array.isArray(task.history)) return 'invalid'
@@ -167,7 +185,7 @@ function checkTask(task: IncomingTask | null) {
       !isDay(event.at.slice(0, 10)) ||
       !Number.isFinite(Date.parse(event.at)) ||
       !validPhotoRefs(event.photos) ||
-      !validRecordedAnswers(items, event.answers)
+      !validRecordedAnswers(items, event.answers, incomplete && event.action === 'submit')
     )
       return 'invalid'
     state = step.to
