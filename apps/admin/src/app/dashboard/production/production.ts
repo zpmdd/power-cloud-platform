@@ -39,7 +39,14 @@ export type ProductionTask = Work &
       at: string;
       note: string;
     } & (
-      | { action: "assign" | TaskAction; itemResults?: Results }
+      | {
+          action: "assign" | TaskAction;
+          itemResults?: Results;
+          approvalRequestId?: string;
+          planVersion?: number;
+          project?: string;
+          description?: string;
+        }
       | { action: "reschedule"; before: Schedule; after: Schedule }
     ))[];
   };
@@ -50,6 +57,7 @@ export type Production = {
   plansSnapshot?: string | null;
   tasks: ProductionTask[];
   newPlanApproval?: boolean;
+  batchApproval?: boolean;
 };
 export const emptyPlanFilters = { query: "", category: "" };
 export type PlanFilters = typeof emptyPlanFilters;

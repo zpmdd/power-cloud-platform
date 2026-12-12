@@ -13,6 +13,8 @@ import { stationPath } from "@/lib/api";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { type ApprovalBatch, batchEnabled } from "./approval-batch";
+import { ApprovalBatchResult } from "./approval-batch-dialog";
 import { CreateByPlanButton } from "./dispatch-dialog";
 import { ImportReceipt } from "./import-receipt";
 import { type ApprovalAnchor, canCreateAndSubmit, matchesLocation, readablePlan } from "./new-plan-approval";
@@ -51,6 +53,7 @@ export default function Page() {
   const [tab, setTab] = useState("");
   const [locatedId, setLocatedId] = useState("");
   const [approvalAnchor, setApprovalAnchor] = useState<ApprovalAnchor>();
+  const [batchReceipt, setBatchReceipt] = useState<ApprovalBatch>();
   const [record, setRecord] = useState<RecordTarget | undefined>(undefined);
   const [importIds, setImportIds] = useState<string[]>([]);
   const [planId, setPlanId] = useState("");
@@ -102,6 +105,7 @@ export default function Page() {
     setTab(next);
     setLocatedId(id);
     setApprovalAnchor(anchor);
+    setBatchReceipt(undefined);
   }
 
   function reloadData() {
@@ -111,6 +115,7 @@ export default function Page() {
   }
 
   function refresh() {
+    setBatchReceipt(undefined);
     if (view === "plans") setTab("plans");
     reloadData();
   }
@@ -265,8 +270,12 @@ export default function Page() {
             />
           </TabsContent>
           <TabsContent value="requests" className="min-w-0">
+            {batchReceipt && batchReceipt.stationId === station.id && batchEnabled(data, station.id, role) && (
+              <ApprovalBatchResult receipt={batchReceipt} />
+            )}
             {requests && !locationMismatch ? (
               <RequestPanel
+                key={JSON.stringify([station.id, role, actorId, username, locatedId])}
                 requests={requests}
                 currentProject={currentProject}
                 production={data}
@@ -275,6 +284,10 @@ export default function Page() {
                 showPlans={() => show("plans")}
                 locateTask={(task) => show(taskTab(task), task.id)}
                 saved={requestSaved}
+                batchSaved={(receipt) => {
+                  setBatchReceipt(receipt);
+                  reloadData();
+                }}
                 refresh={refresh}
               />
             ) : (

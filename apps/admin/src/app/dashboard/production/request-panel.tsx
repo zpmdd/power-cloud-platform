@@ -7,6 +7,8 @@ import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
+import { type ApprovalBatch, type BatchAction, batchEnabled, canIssue, pendingApproval } from "./approval-batch";
+import { ApprovalBatchDialog } from "./approval-batch-dialog";
 import { Filter, LocatedNumber, ProjectFilter, SearchField } from "./filters";
 import { ListExport } from "./list-export";
 import {
@@ -36,6 +38,7 @@ type Props = {
   clearLocation: () => void;
   locateTask: (task: ProductionTask) => void;
   saved: (request: ApprovalRequest) => void;
+  batchSaved: (receipt: ApprovalBatch) => void;
   refresh: () => void;
   showPlans: () => void;
 };
@@ -95,11 +98,19 @@ export function RequestPanel({
   clearLocation,
   locateTask,
   saved,
+  batchSaved,
   refresh,
   showPlans,
 }: Props) {
   const { station, role } = useStation();
-  const [filters, setFilters] = useState(clear);
+  const [filters, updateFilters] = useState(clear);
+  const [selection, setSelection] = useState<Set<ApprovalRequest>>(() => new Set());
+  const [decision, setDecision] = useState<BatchAction | undefined>(undefined);
+  function setFilters(value: typeof clear) {
+    if (decision) return;
+    updateFilters(value);
+    setSelection(new Set());
+  }
   const { query, project, status, planId, year, category } = filters;
   const [selected, setSelected] = useState<ApprovalRequest>();
   const [task, setTask] = useState<ProductionTask>();
@@ -124,6 +135,14 @@ export function RequestPanel({
   );
   const pending = requests.filter((row) => row.status === "pending").length;
   const returned = requests.filter((row) => row.status === "returned").length;
+  const batch = batchEnabled(production, station.id, role);
+  const unique =
+    new Set(requests.map((row) => row.id)).size === requests.length &&
+    new Set(requests.map((row) => row.requestId)).size === requests.length;
+  // 使用本次读取的行对象。即使刷新后编号相同，也不能把旧勾选套到新版。
+  const eligible = new Set(batch && unique ? rows.filter((row) => pendingApproval(row, station.id)) : []);
+  const checked = Array.from(eligible).filter((row) => selection.has(row));
+  const stale = checked.some((row) => !canIssue(row, production.plans));
   return (
     <section className="panel overflow-hidden">
       <div className="space-y-3 p-4 @xl:px-5">
@@ -195,6 +214,24 @@ export function RequestPanel({
             </div>
           )
         )}
+        {batch && rows.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-muted-foreground mr-auto text-xs" role="status">
+              已选 {checked.length} / {eligible.size} 条待预审申请
+              {!unique && " · 申请编号或请求号重复，请刷新核对"}
+              {unique &&
+                rows.some((row) => row.status === "pending" && !eligible.has(row)) &&
+                " · 资料不完整的申请不可批量办理"}
+              {stale && " · 所选方案有变化，只可退回"}
+            </span>
+            <Button variant="outline" disabled={!checked.length} onClick={() => setDecision("return")}>
+              批量退回
+            </Button>
+            <Button disabled={!checked.length || stale} onClick={() => setDecision("approve")}>
+              批量通过
+            </Button>
+          </div>
+        )}
       </div>
       {!rows.length ? (
         <Empty>
@@ -211,6 +248,21 @@ export function RequestPanel({
           <table className="data-table @max-lg:**:is-[td,th]:px-2">
             <thead>
               <tr>
+                {batch && (
+                  <th className="w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="全选当前筛选的待预审申请"
+                      className="accent-primary size-4 align-middle"
+                      ref={(node) => {
+                        if (node) node.indeterminate = checked.length > 0 && checked.length < eligible.size;
+                      }}
+                      checked={eligible.size > 0 && checked.length === eligible.size}
+                      disabled={!eligible.size || !!decision}
+                      onChange={(event) => setSelection(event.target.checked ? eligible : new Set())}
+                    />
+                  </th>
+                )}
                 <th>送审计划</th>
                 <th className="hidden @2xl:table-cell">任务类别</th>
                 <th className="hidden @3xl:table-cell">计划起止日期</th>
@@ -221,7 +273,7 @@ export function RequestPanel({
             </thead>
             <tbody>
               {rows.map((row) => {
-                const latest = row.history?.at(-1);
+                const latest = Array.isArray(row.history) ? row.history.at(-1) : undefined;
                 const access = availableActions(role, station.id, row, production.plans);
                 let action = "详情";
                 if (access.review) action = "预审";
@@ -233,6 +285,23 @@ export function RequestPanel({
                 const categoryName = submittedCategory(row) ?? "未记录";
                 return (
                   <tr key={row.id}>
+                    {batch && (
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`选择预审申请 #${row.id} · V${row.version}`}
+                          className="accent-primary size-4 align-middle"
+                          disabled={!eligible.has(row) || !!decision}
+                          checked={eligible.has(row) && selection.has(row)}
+                          onChange={(event) => {
+                            const next = new Set(checked);
+                            if (event.target.checked) next.add(row);
+                            else next.delete(row);
+                            setSelection(next);
+                          }}
+                        />
+                      </td>
+                    )}
                     <td className="max-w-72 [overflow-wrap:anywhere] whitespace-normal">
                       <p className="font-medium">{row.title}</p>
                       <p className="text-muted-foreground mt-1 text-xs">{requestPlanTitle(row)}</p>
@@ -240,8 +309,11 @@ export function RequestPanel({
                       <p className="text-muted-foreground mt-1 max-h-24 overflow-y-auto text-xs whitespace-pre-wrap @2xl:hidden">
                         任务类别　{categoryName}
                       </p>
-                      <p className="text-muted-foreground mt-1 text-xs" title={row.id}>
-                        申请 #{row.id.slice(-10)} · V{row.version}
+                      <p
+                        className="text-muted-foreground mt-1 text-xs [overflow-wrap:anywhere] whitespace-normal"
+                        title={row.id}
+                      >
+                        申请 #{batch && row.status === "pending" ? row.id : row.id.slice(-10)} · V{row.version}
                       </p>
                       <p className="text-muted-foreground mt-1 text-xs @3xl:hidden">{dates}</p>
                     </td>
@@ -309,6 +381,16 @@ export function RequestPanel({
             </tbody>
           </table>
         </div>
+      )}
+      {batch && decision && checked.length > 0 && (
+        <ApprovalBatchDialog
+          production={production}
+          requests={checked}
+          action={decision}
+          saved={batchSaved}
+          close={() => setDecision(undefined)}
+          refresh={refresh}
+        />
       )}
       {selected && (
         <RequestDialog

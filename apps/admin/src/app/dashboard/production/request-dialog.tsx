@@ -47,7 +47,7 @@ type Props = {
 
 type PendingRequest = Parameters<typeof submitRequest>[3] | "approve" | "return" | "resubmit";
 
-function PlanItems({ plan }: { plan: Plan | ApprovalRequest }) {
+export function PlanItems({ plan }: { plan: Plan | ApprovalRequest }) {
   return (
     <div className="bg-muted/60 min-w-0 space-y-1.5 rounded-lg p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
       <p className="font-medium">
