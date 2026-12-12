@@ -201,6 +201,96 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(self.call(row["id"])["itemName"], "  ＝示例,字段")
         self.reject(400, query=query, role="manager", sid="S2")
 
+    def test_snapshot_binds_report_station_period_and_filters_even_when_empty(self):
+        empty = "year=2027"
+        details = self.call(query=empty)["snapshot"]
+        annual = self.call("annual", query=empty)["snapshot"]
+        self.assertNotEqual(details, annual)
+        for source, path, snapshot in (("", "export", details), ("annual", "annual/export", annual)):
+            self.assertRegex(snapshot, r"^[0-9a-f]{64}$")
+            signed = empty + "&snapshot=" + snapshot
+            self.assertEqual(self.call(path, query=signed), self.call(path, query=empty))
+            self.reject(400, source, query=signed)
+            self.reject(403, path, query=signed, sid="S2")
+            self.reject(409, path, query=signed, sid="S2", role="manager")
+            for invalid in ("", "0" * 63, "0" * 65, "A" * 64, "g" * 64, snapshot + "&snapshot=" + snapshot):
+                self.reject(400, path, query=empty + "&snapshot=" + invalid)
+            for changed in ("year=2028", empty + "&startMonth=1&endMonth=12",
+                            empty + "&startMonth=1&endMonth=2"):
+                self.reject(409, path, query=changed + "&snapshot=" + snapshot)
+        self.reject(409, "annual/export", query=empty + "&snapshot=" + details)
+        self.reject(409, "export", query=empty + "&snapshot=" + annual)
+        for change in ("kind=penalty", "status=pending", urlencode(dict(unit="分钟"))):
+            self.reject(409, "export", query=f"{empty}&{change}&snapshot={details}")
+
+    def test_equivalent_periods_and_distinct_filter_modes(self):
+        for source, path in (("", "export"), ("annual", "annual/export")):
+            default = "month=2026-11" if not source else "year=2026"
+            self.assertEqual(self.call(source), self.call(source, query=default))
+            query = "year=2026&startMonth=09&endMonth=11"
+            equivalent = "endMonth=11&year=2026&startMonth=9"
+            data = self.call(source, query=query)
+            self.assertEqual(self.call(source, query=equivalent), data)
+            self.assertEqual(self.call(path, query=equivalent + "&snapshot=" + data["snapshot"]),
+                             self.call(path, query=query))
+            # 九月为空，去掉九月不会改变任何奖惩记录。
+            self.reject(409, path, query="year=2026&startMonth=10&endMonth=11&snapshot=" + data["snapshot"])
+        pending = self.call(query="month=2026-11&kind=penalty")
+        for query in ("year=2026&startMonth=11&endMonth=11&kind=penalty",
+                      "month=2026-11&kind=penalty&status=pending",
+                      "month=2026-11&" + urlencode(dict(unit="分钟"))):
+            self.assertEqual(self.call(query=query)["records"], pending["records"])
+            self.reject(409, "export", query=query + "&snapshot=" + pending["snapshot"])
+
+    def test_annual_snapshot_tracks_source_even_when_both_groups_stay_equal(self):
+        period = "year=2027&startMonth=1&endMonth=3"
+
+        def summary():
+            data = self.call("annual", query=period)
+            self.assertNotIn("records", data)
+            return data.pop("snapshot"), data
+
+        # 两组独立虚构数据只差记录编号，登记时间、金额、状态、月份和单位均相同。
+        with patch.object(assessments, "now", return_value="2027-01-01T09:00:00+08:00"):
+            self.db.execute("SAVEPOINT first_sample")
+            first = self.call(method="POST", body=self.entry)
+            original, visible = summary()
+            self.db.execute("ROLLBACK TO first_sample")
+            self.db.execute("RELEASE first_sample")
+            second = self.call(method="POST", body=self.entry)
+        self.assertNotEqual(first["id"], second["id"])
+        replacement, current = summary()
+        self.assertEqual(current, visible)
+        self.assertNotEqual(replacement, original)
+        for group in ("month", "unit"):
+            query = period + "&group=" + group
+            self.reject(409, "annual/export", query=query + "&snapshot=" + original)
+            self.assertEqual(self.export(query + "&snapshot=" + replacement, annual=True),
+                             self.export(query, annual=True))
+
+        # 在内存历史库模拟只改变版本、只改变考核值的两次修订。
+        for change in ("version=version+1", "value=value+1"):
+            before, _ = summary()
+            detail = self.call(query=period)["snapshot"]
+            self.db.execute(f"UPDATE assessments_records SET {change} WHERE stationId=? AND id=?",
+                            ("S1", second["id"]))
+            self.assertEqual(summary()[1], visible)
+            self.reject(409, "annual/export", query=period + "&snapshot=" + before)
+            self.reject(409, "export", query=period + "&snapshot=" + detail)
+
+    def test_unrelated_changes_leave_snapshot_valid(self):
+        period = "year=2027&startMonth=1&endMonth=3"
+        selected = period + "&kind=penalty"
+        self.call(method="POST", body=self.entry)
+        detail = self.call(query=selected)["snapshot"]
+        annual = self.call("annual", query=period)["snapshot"]
+        for month in ("2026-12", "2027-04", "2028-01"):
+            self.call(method="POST", body=dict(self.entry, month=month))
+        self.export(period + "&snapshot=" + annual, annual=True)
+        self.call(method="POST", body=dict(self.entry, kind="reward"))
+        self.assertEqual(len(self.export(selected + "&snapshot=" + detail)), 1)
+        self.reject(409, "annual/export", query=period + "&snapshot=" + annual)
+
     def test_report_filters_and_authorization(self):
         for query in ("year=2026&month=2026-11", "year=0000", "year=2026&year=2025", "year=", "kind=all",
                       "unit=", "unit=a&unit=b", "status=done", "stationId=S2"):

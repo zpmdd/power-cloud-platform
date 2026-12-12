@@ -3,7 +3,8 @@
 import re
 from uuid import uuid4
 
-from domain import SCOPES, STATIONS, Problem, check, note, now, verify_version
+from domain import (SCOPES, STATIONS, Problem, check, check_snapshot, note, now,
+                    report_snapshot, verify_version)
 
 from .exports import annual_csv, records_csv
 
@@ -105,17 +106,21 @@ def _list(db, sid, query):
         "SELECT DISTINCT unit FROM assessments_records WHERE stationId=?", (sid,)))
     sql = "SELECT * FROM assessments_records WHERE stationId=? AND month BETWEEN ? AND ?"
     params = [sid, start, end]
+    selected = {}
     for field, allowed, message in (("status", ("pending", "confirmed"), "处理状态无效"),
                                     ("kind", ("reward", "penalty"), "奖惩类型无效"),
                                     ("unit", units, "考核单位无效")):
         if field in filters:
             check(filters[field] in allowed, 400, message)
+            selected[field] = filters[field]
             sql += f" AND {field}=?"
             params.append(filters[field])
     rows = [dict(r) for r in db.execute(sql + " ORDER BY registeredAt DESC, rowid DESC", params)]
+    # 即便当前结果相同，也要区分不同筛选。全站的单位候选不参与本次明细导出。
+    snapshot = report_snapshot(dict(stationId=sid, **period, filters=selected, records=rows))
     return dict(stationId=sid, **period, notice=NOTICE, items=items, availableUnits=sorted(units), records=rows,
                 rewardFen=sum(r["amountFen"] for r in rows if r["kind"] == "reward"),
-                penaltyFen=sum(r["amountFen"] for r in rows if r["kind"] == "penalty"))
+                penaltyFen=sum(r["amountFen"] for r in rows if r["kind"] == "penalty"), snapshot=snapshot)
 
 
 def _empty_summary(**dimensions):
@@ -130,21 +135,23 @@ def _annual(db, sid, filters):
               for i in range(period.get("startMonth", 1), period.get("endMonth", 12) + 1)}
     units = {}
     total = _empty_summary()
-    groups = db.execute("""
-        SELECT month, unit, kind, status, count(*) AS n, sum(amountFen) AS fen
-        FROM assessments_records WHERE stationId=? AND month BETWEEN ? AND ?
-        GROUP BY month, unit, kind, status""", (sid, start, end))
-    for row in groups:
+    # 两种分组和快照取自同一批原始记录，保留合计看不出的编号和版本变化。
+    rows = [dict(row) for row in db.execute("""
+        SELECT * FROM assessments_records WHERE stationId=? AND month BETWEEN ? AND ?
+        ORDER BY id""", (sid, start, end))]
+    for row in rows:
         unit = row["unit"]
         if unit not in units:
             units[unit] = _empty_summary(unit=unit)
         for group in (months[row["month"]], units[unit], total):
-            group["count"] += row["n"]
-            group[row["kind"] + "Count"] += row["n"]
-            group[row["kind"] + "Fen"] += row["fen"]
-            group[row["status"] + "Count"] += row["n"]
-    return dict(stationId=sid, **period, notice=NOTICE, total=total,
-                months=list(months.values()), units=[units[key] for key in sorted(units)])
+            group["count"] += 1
+            group[row["kind"] + "Count"] += 1
+            group[row["kind"] + "Fen"] += row["amountFen"]
+            group[row["status"] + "Count"] += 1
+    report = dict(stationId=sid, **period, notice=NOTICE, total=total,
+                  months=list(months.values()), units=[units[key] for key in sorted(units)])
+    report["snapshot"] = report_snapshot(dict(report, records=rows))
+    return report
 
 
 def _record(db, sid, rid):
@@ -205,16 +212,22 @@ def _confirm(db, sid, rid, version, role, at, remark):
 
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
-    if method == "GET" and tail in ([], ["export"]):
-        report = _list(db, sid, query)
-        return records_csv(report) if tail else report
-    if method == "GET" and tail in (["annual"], ["annual", "export"]):
-        export = len(tail) == 2
-        filters = _filters(query, YEAR_FIELDS | {"group"} if export else YEAR_FIELDS)
-        group = filters.get("group", "month")
-        check(group in ("month", "unit"), 400, "汇总方式无效")
-        annual = _annual(db, sid, filters)
-        return annual_csv(annual, group) if export else annual
+    if method == "GET" and tail in ([], ["export"], ["annual"], ["annual", "export"]):
+        export = "export" in tail
+        params = query.copy()
+        requested = params.pop("snapshot", None) if export else None
+        group = None
+        if "annual" in tail:
+            filters = _filters(params, YEAR_FIELDS | {"group"} if export else YEAR_FIELDS)
+            group = filters.pop("group", "month")
+            check(group in ("month", "unit"), 400, "汇总方式无效")
+            report = _annual(db, sid, filters)
+        else:
+            report = _list(db, sid, params)
+        if not export:
+            return report
+        check_snapshot(requested, report["snapshot"])
+        return annual_csv(report, group) if group else records_csv(report)
     check(not query, 400, "该操作不接受筛选项")
     if method == "GET" and len(tail) == 1:
         return _detail(db, sid, tail[0])
