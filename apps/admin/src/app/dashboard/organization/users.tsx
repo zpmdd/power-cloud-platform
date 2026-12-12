@@ -1,7 +1,6 @@
 import { useState } from "react";
 
-import { ChevronDown, FolderTree, UsersRound } from "lucide-react";
-import { toast } from "sonner";
+import { ChevronDown, FolderTree, UserPlus, UsersRound } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -14,8 +13,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useOperation } from "@/hooks/use-resource";
-import { jsonRequest, stationPath } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
@@ -24,9 +21,7 @@ import {
   actionNames,
   ancestry,
   changes,
-  type Directory,
   type EditorProps,
-  type Impact,
   members,
   names,
   type Profile,
@@ -34,18 +29,26 @@ import {
   scopes,
   toggle,
 } from "./organization";
-import { PreviewStatus, usePreview } from "./use-preview";
+import { type ProfileProps, useProfileSave } from "./profile-save";
+import { PreviewStatus } from "./use-preview";
 
 type UsersProps = EditorProps & { department: string; select: (id: string) => void };
 
 export function Users({ data, department, select, save, refresh }: UsersProps) {
-  const { role } = useStation();
+  const { role, station } = useStation();
   const [keyword, setKeyword] = useState("");
   const [state, setState] = useState("all");
   const [assignedRole, setAssignedRole] = useState("all");
   const [departmentQuery, setDepartmentQuery] = useState("");
   const [collapsed, setCollapsed] = useState<string[]>([]);
-  const [current, setCurrent] = useState<Profile>();
+  const [current, setCurrent] = useState<Profile | "new">();
+  const [createdId, setCreatedId] = useState<string>();
+  if (data.stationId !== station.id) {
+    return (
+      <Failure failure={{ message: "人员档案与当前站点不符，请重新加载。", conflict: true }} onRefresh={refresh} />
+    );
+  }
+  const created = data.users.find((item) => item.id === createdId);
   const term = departmentQuery.trim().toLowerCase();
   const tree = data.departments.map((item) => ({
     item,
@@ -148,8 +151,21 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
             <SearchBox value={keyword} change={setKeyword} label="搜索姓名、档案号或角色" />
             <Filter label="全部角色" value={assignedRole} change={setAssignedRole} options={data.roles} quoteNames />
             <Filter value={state} change={setState} />
+            {role === "operator" && (
+              <Button size="sm" onClick={() => setCurrent("new")}>
+                <UserPlus /> 新增人员档案
+              </Button>
+            )}
           </div>
         </div>
+        {created && !rows.includes(created) && (
+          <div role="status" className="bg-muted/50 flex flex-wrap items-center gap-2 px-4 py-2 text-xs">
+            新增的虚构档案 {created.name}（{created.id}）不在当前筛选范围内。
+            <Button variant="link" size="xs" onClick={() => setCurrent(created)}>
+              查看新档案
+            </Button>
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="data-table">
             <thead>
@@ -187,7 +203,7 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
                       size="sm"
                       variant="ghost"
                       className="text-(--series-primary)"
-                      aria-label={item.name + (role === "operator" ? "的档案与角色" : "的档案")}
+                      aria-label={`${item.name}${role === "operator" ? "的档案与角色" : "的档案"} · ${item.id}`}
                       onClick={() => setCurrent(item)}
                     >
                       {role === "operator" ? "档案与角色" : "查看档案"}
@@ -198,7 +214,8 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
             </tbody>
           </table>
         </div>
-        {!rows.length && (
+        {!data.users.length && <Empty>本站暂无虚构人员档案</Empty>}
+        {data.users.length > 0 && !rows.length && (
           <Empty>
             暂无匹配的用户档案
             <Button
@@ -218,65 +235,77 @@ export function Users({ data, department, select, save, refresh }: UsersProps) {
         )}
       </section>
       {current && (
-        <ProfileDialog data={data} user={current} refresh={refresh} save={save} close={() => setCurrent(undefined)} />
+        <ProfileDialog
+          key={current === "new" ? current : current.id}
+          data={data}
+          user={current === "new" ? undefined : current}
+          refresh={refresh}
+          save={save}
+          created={setCreatedId}
+          close={() => setCurrent(undefined)}
+        />
       )}
     </div>
   );
 }
 
-function ProfileDialog({ data, user, save, refresh, close }: EditorProps & { user: Profile; close: () => void }) {
+const newProfile: Omit<Profile, "id"> = {
+  name: "",
+  primaryDepartmentId: "",
+  otherDepartmentIds: [],
+  enabled: false,
+  roleIds: [],
+};
+
+function ProfileDialog(props: ProfileProps) {
+  const { data, user } = props;
   const { station, role } = useStation();
-  const { busy, execute, failure } = useOperation();
-  const [name, setName] = useState(user.name);
-  const [primaryDepartmentId, setPrimary] = useState(user.primaryDepartmentId);
-  const [otherDepartmentIds, setOthers] = useState(user.otherDepartmentIds);
-  const [enabled, setEnabled] = useState(user.enabled);
-  const [roleIds, setRoleIds] = useState(user.roleIds);
+  const initial = user ?? newProfile;
+  const [version] = useState(data.version);
+  const [name, setName] = useState(initial.name);
+  const [primaryDepartmentId, setPrimary] = useState(initial.primaryDepartmentId);
+  const [otherDepartmentIds, setOthers] = useState(initial.otherDepartmentIds);
+  const [enabled, setEnabled] = useState(initial.enabled);
+  const [roleIds, setRoleIds] = useState(initial.roleIds);
   const editable = role === "operator";
-  const locked = !editable || busy || Boolean(failure?.conflict);
-  const dirty =
-    enabled !== user.enabled ||
-    !same(roleIds, user.roleIds) ||
-    name.trim() !== user.name ||
-    primaryDepartmentId !== user.primaryDepartmentId ||
-    !same(otherDepartmentIds, user.otherDepartmentIds);
-  const path = `organization/users/${encodeURIComponent(user.id)}`;
-  const body = { version: data.version, name: name.trim(), primaryDepartmentId, otherDepartmentIds, enabled, roleIds };
-  const trial = usePreview<Impact>(`${path}/preview`, dirty && name.trim() ? body : null);
-  const proposed = trial.data;
-  const current = data.preview.users.find((item) => item.userId === user.id)?.after;
-  const effective = dirty ? proposed?.after : current;
-  const canSave = !locked && dirty && Boolean(proposed);
+  const body = { version, name: name.trim(), primaryDepartmentId, otherDepartmentIds, enabled, roleIds };
+  const changed =
+    enabled !== initial.enabled ||
+    !same(roleIds, initial.roleIds) ||
+    body.name !== initial.name.trim() ||
+    primaryDepartmentId !== initial.primaryDepartmentId ||
+    !same(otherDepartmentIds, initial.otherDepartmentIds);
+  const form = useProfileSave({
+    ...props,
+    body,
+    dirty: changed || name !== initial.name,
+    ready: changed && Boolean(body.name && primaryDepartmentId),
+  });
+  const { busy, locked, proposed } = form;
+  const closeLabel = editable ? "取消" : "关闭";
+  const saveLabel = user ? "保存档案" : "确认新增";
+  const current = data.preview.users.find((item) => item.userId === user?.id)?.after;
+  const effective = changed ? proposed?.after : current;
+  const duplicates = data.users.filter(
+    (item) => item.id !== user?.id && item.name.trim().toLowerCase() === body.name.toLowerCase(),
+  );
 
   const codes = new Set(data.roles.filter((r) => roleIds.includes(r.id)).flatMap((r) => r.permissions));
-  function submit() {
-    if (!canSave) return;
-    void execute(
-      (signal) =>
-        jsonRequest<Directory>(role, stationPath(station.id, path), signal, {
-          method: "PUT",
-          body,
-        }),
-      (next) => {
-        save(next);
-        close();
-        toast.success(`${body.name} 的虚构档案已更新`, { description: "本站预览已重新计算，当前访问范围保持不变。" });
-      },
-    );
-  }
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open) form.requestClose();
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>
-            {user.name} · {editable ? "档案与角色" : "虚构档案"}
+            {user ? `${user.name} · ${editable ? "档案与角色" : "虚构档案"}` : "新增虚构人员档案"}
           </DialogTitle>
-          <DialogDescription>{user.id} · 仅填写虚构档案，变更不影响登录与实际操作权限。</DialogDescription>
+          <DialogDescription>
+            {station.name} · {user ? user.id : "仅在本站建档"} · 请填写虚构资料，不创建登录账号，不改变实际权限。
+          </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -289,9 +318,10 @@ function ProfileDialog({ data, user, save, refresh, close }: EditorProps & { use
                 required
                 disabled={locked}
                 onChange={(e) => setName(e.target.value)}
-                aria-invalid={!name.trim()}
+                placeholder="请输入虚构名称"
+                aria-invalid={Boolean(name && !body.name)}
               />
-              {!name.trim() && <span className="text-destructive text-xs">请填写虚构名称</span>}
+              {name && !body.name && <span className="text-destructive text-xs">请填写虚构名称</span>}
             </label>
             <div className="space-y-1.5">
               <span className="font-medium">主部门</span>
@@ -304,7 +334,7 @@ function ProfileDialog({ data, user, save, refresh, close }: EditorProps & { use
                 }}
               >
                 <SelectTrigger aria-label="主部门" className="w-full">
-                  <SelectValue />
+                  <SelectValue placeholder="请选择主部门" />
                 </SelectTrigger>
                 <SelectContent position="popper">
                   {data.departments.map((item) => (
@@ -355,7 +385,7 @@ function ProfileDialog({ data, user, save, refresh, close }: EditorProps & { use
                   type="checkbox"
                   className="accent-primary size-4"
                   checked={roleIds.includes(item.id)}
-                  disabled={locked || (!item.assignable && !user.roleIds.includes(item.id))}
+                  disabled={locked || (!item.assignable && !initial.roleIds.includes(item.id))}
                   onChange={() => setRoleIds(toggle(roleIds, item.id))}
                 />
                 <span>
@@ -367,13 +397,24 @@ function ProfileDialog({ data, user, save, refresh, close }: EditorProps & { use
               </label>
             ))}
           </fieldset>
-          {user.roleIds.some(
+          {initial.roleIds.some(
             (id) => !roleIds.includes(id) && data.roles.some((item) => item.id === id && !item.assignable),
           ) && <p className="text-destructive text-xs">将撤销已停用的角色，保存后无法重新分配。</p>}
           <section className="rounded-lg border p-3 text-xs leading-5" aria-live="polite">
             <h3 className="text-sm font-medium">草案预计 · 按{data.draft ? "已存草案" : "样例基准"}计算</h3>
-            <PreviewStatus {...trial} refresh={refresh} />
-            {!name.trim() && <p>补全名称后自动试算。</p>}
+            {duplicates.length > 0 && (
+              <p className="text-foreground mt-1 font-medium [overflow-wrap:anywhere]">
+                本站已有同名档案 {duplicates.map((item) => item.id).join("、")}。
+                {user ? "请按档案号核对。" : "确认新增会另建档案，请避免重复建档。"}
+              </p>
+            )}
+            <PreviewStatus {...form.trial} refresh={form.requestRefresh} />
+            {(!body.name || !primaryDepartmentId) && <p>填写名称并选择主部门后自动试算。</p>}
+            {!user && proposed && (
+              <p className="mt-1 font-medium [overflow-wrap:anywhere]">
+                预计档案号 {proposed.userId}（此前未建档） · {body.name} · {enabled ? "启用" : "停用"}
+              </p>
+            )}
             {proposed && (
               <p>
                 {changes[proposed.change]} · {proposed.before.permissions.length} → {proposed.after.permissions.length}{" "}
@@ -406,19 +447,26 @@ function ProfileDialog({ data, user, save, refresh, close }: EditorProps & { use
               );
             })}
           </details>
-          <Failure failure={failure} onRefresh={refresh} />
+          {form.error}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={close} disabled={busy}>
-            {editable ? "取消" : "关闭"}
+          <Button variant="outline" onClick={form.requestClose} disabled={busy}>
+            {form.unconfirmed ? "关闭并刷新" : closeLabel}
           </Button>
-          {editable && (
-            <Button onClick={submit} disabled={!canSave}>
-              {busy ? "正在保存…" : "保存档案"}
+          {form.unconfirmed ? (
+            <Button onClick={form.verify} disabled={busy}>
+              {busy ? "正在核对…" : "重读调整历史"}
             </Button>
+          ) : (
+            editable && (
+              <Button onClick={form.submit} disabled={locked || !proposed}>
+                {busy ? "正在保存…" : saveLabel}
+              </Button>
+            )
           )}
         </DialogFooter>
       </DialogContent>
+      {form.discardDialog}
     </Dialog>
   );
 }
