@@ -1,0 +1,280 @@
+import type { ReactNode } from "react";
+
+import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useOperation } from "@/hooks/use-resource";
+import { jsonRequest, stationPath } from "@/lib/api";
+import type { Plan } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Empty, Failure } from "../_components/state";
+
+export const inputTypes = { choice: "单选", multiChoice: "多选", number: "数值", text: "文本" };
+export type CheckItem = {
+  target: string;
+  name: string;
+  standard: string;
+  method: string;
+  inputType: keyof typeof inputTypes;
+  options: string[];
+  example: string;
+};
+export type Reference = { id: string; version: number };
+export type Revision = Reference & { role: "seed" | "operator"; reason: string; at: string };
+type Framework = Revision & { name: string; inspectionType: string; deviceType: string; sortOrder: number };
+export type Standard = Framework & { items: CheckItem[] };
+export type Configuration = Plan &
+  Reference & {
+    enabled: boolean;
+    cycle: string;
+    workPlan: string;
+    bindings: Reference[];
+  };
+export type PlanDetail = Configuration & { standards: Standard[] };
+export type Catalog = {
+  deviceTypes: string[];
+  plans: Configuration[];
+  items: (Framework & { itemCount: number })[];
+};
+
+export function Picker({
+  label,
+  value,
+  options,
+  change,
+}: {
+  label: string;
+  value: string;
+  options: Record<string, string>;
+  change: (value: string) => void;
+}) {
+  return (
+    <Select
+      value={value}
+      onValueChange={(next) => {
+        if (Object.hasOwn(options, next)) change(next);
+      }}
+    >
+      <SelectTrigger aria-label={label} className="w-full min-w-0">
+        <SelectValue placeholder={label} />
+      </SelectTrigger>
+      <SelectContent position="popper" className="max-w-[min(26rem,90vw)]">
+        {Object.entries(options).map(([key, name]) => (
+          <SelectItem key={key} value={key}>
+            {name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+export function OrderButtons<T>({
+  label,
+  rows,
+  index,
+  update,
+}: {
+  label: string;
+  rows: T[];
+  index: number;
+  update: (rows: T[]) => void;
+}) {
+  function move(offset: number) {
+    const next = [...rows];
+    const [entry] = next.splice(index, 1);
+    next.splice(index + offset, 0, entry);
+    update(next);
+  }
+  return (
+    <div className="flex items-center gap-1">
+      <Button
+        type="button"
+        size="icon-sm"
+        variant="ghost"
+        title="上移"
+        aria-label={`上移${label}`}
+        disabled={index === 0}
+        onClick={() => move(-1)}
+      >
+        <ArrowUp />
+      </Button>
+      <Button
+        type="button"
+        size="icon-sm"
+        variant="ghost"
+        title="下移"
+        aria-label={`下移${label}`}
+        disabled={index === rows.length - 1}
+        onClick={() => move(1)}
+      >
+        <ArrowDown />
+      </Button>
+      <Button
+        type="button"
+        size="icon-sm"
+        variant="ghost"
+        title="移除"
+        aria-label={`移除${label}`}
+        className="text-destructive"
+        onClick={() => update(rows.filter((_, i) => i !== index))}
+      >
+        <Trash2 />
+      </Button>
+    </div>
+  );
+}
+
+export function Items({ standard }: { standard: Standard }) {
+  if (!standard.items.length) return <Empty>当前版本只有标准框架，添加巡视项目后即可在方案中引用。</Empty>;
+  return (
+    <div className="min-w-0 overflow-x-auto">
+      <table className="data-table min-w-[42rem] table-fixed" aria-label={`${standard.name}巡视项目`}>
+        <thead>
+          <tr>
+            <th className="w-[24%]">巡视对象 / 项目</th>
+            <th>巡视标准</th>
+            <th>检查方法</th>
+            <th className="w-[27%]">填报类型 / 选项</th>
+          </tr>
+        </thead>
+        <tbody className="[overflow-wrap:anywhere] whitespace-normal">
+          {standard.items.map((item, index) => (
+            <tr key={JSON.stringify([item.target, item.name])} className="align-top">
+              <td>
+                <div className="text-muted-foreground text-xs">{item.target}</div>
+                <div className="mt-1 font-medium">
+                  {index + 1}. {item.name}
+                </div>
+              </td>
+              <td>{item.standard}</td>
+              <td>{item.method}</td>
+              <td>
+                <div className="font-medium">{inputTypes[item.inputType]}</div>
+                {item.options.length > 0 && <div className="mt-1">{item.options.join("、")}</div>}
+                {item.example && <div className="text-muted-foreground mt-1 text-xs">示例　{item.example}</div>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export type EditorActions = {
+  close: () => void;
+  reload: () => void;
+  saved: (record: Reference) => void;
+};
+
+export function SaveDialog({
+  title,
+  detail,
+  path,
+  body,
+  children,
+  close,
+  reload,
+  saved,
+  canSave = true,
+}: EditorActions & {
+  title: string;
+  detail: ReactNode;
+  path: string;
+  body: Record<string, unknown>;
+  children: ReactNode;
+  canSave?: boolean;
+}) {
+  const { role, station } = useStation();
+  const { busy, failure, execute } = useOperation();
+  const allowed = role === "operator" && canSave && !busy && !failure?.conflict;
+  const create = path === "standards";
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogContent
+        className="max-h-[92dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-3xl"
+        showCloseButton={!busy}
+        onPointerDownOutside={(event) => event.preventDefault()}
+      >
+        <DialogHeader className="pr-6">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>
+            {station.name} · {detail}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          id="save-configuration"
+          className="min-w-0 overflow-y-auto px-1 py-1"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!allowed) return;
+            const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+            const payload = { ...body, reason };
+            if (new TextEncoder().encode(JSON.stringify(payload)).length > 65536) {
+              toast.error("内容超过 64 KB，请缩短说明或拆分标准");
+              return;
+            }
+            void execute(
+              (signal) =>
+                jsonRequest<Reference>(role, stationPath(station.id, path), signal, {
+                  method: create ? "POST" : "PUT",
+                  body: payload,
+                }),
+              (record) => {
+                toast.success(`已保存 ${title} · V${record.version}`);
+                saved(record);
+              },
+            );
+          }}
+        >
+          <fieldset className="min-w-0 space-y-4" disabled={busy}>
+            {children}
+            <div className="space-y-1.5">
+              <Label htmlFor="change-reason">变更说明</Label>
+              <Input
+                id="change-reason"
+                required
+                maxLength={200}
+                name="reason"
+                defaultValue={create ? title : ""}
+                placeholder="填写本次调整的内容或原因"
+              />
+            </div>
+          </fieldset>
+        </form>
+        <DialogFooter className="flex-wrap">
+          {failure && (
+            <div className="w-full">
+              <Failure failure={failure} onRefresh={reload} />
+            </div>
+          )}
+          <Button type="button" variant="outline" disabled={busy} onClick={close}>
+            取消
+          </Button>
+          <Button type="submit" form="save-configuration" disabled={!allowed}>
+            {busy ? "正在保存…" : "保存配置"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

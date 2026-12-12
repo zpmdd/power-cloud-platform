@@ -1,0 +1,128 @@
+"use client";
+
+import { useState } from "react";
+
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useResource } from "@/hooks/use-resource";
+import { stationPath } from "@/lib/api";
+
+import { MonthSelect, PageHeading } from "../_components/controls";
+import { useStation } from "../_components/scope";
+import { Pending } from "../_components/state";
+import { YearReport } from "./annual";
+import { Choice, Overview } from "./controls";
+import { Daily } from "./daily";
+import { type Annual, type Kind, type Monthly, type Target, types, type Unit } from "./metering";
+import { MonthReport } from "./monthly";
+import { ReadingDialog } from "./reading-dialog";
+
+const months = Array.from({ length: 12 }, (_, i) => i + 1);
+const units = { "万 kWh": "万 kWh", kWh: "kWh" };
+
+export default function Page() {
+  const { role, station, month, update } = useStation();
+  const [view, setView] = useState("month");
+  const [kind, setKind] = useState<Kind>("export");
+  const [unit, setUnit] = useState<Unit>("万 kWh");
+  const [start, setStart] = useState("1");
+  const [end, setEnd] = useState("12");
+  const [target, setTarget] = useState<Target>();
+  const year = month.slice(0, 4);
+  const isAnnual = view === "annual";
+  const monthly = useResource<Monthly>(role, isAnnual ? null : stationPath(station.id, `metering?month=${month}`));
+  const annual = useResource<Annual>(
+    role,
+    isAnnual ? stationPath(station.id, `metering/annual?year=${year}&startMonth=${start}&endMonth=${end}`) : null,
+  );
+  const current = isAnnual ? annual : monthly;
+  const summary = isAnnual ? annual.data?.total : monthly.data;
+
+  function refresh() {
+    setTarget(undefined);
+    monthly.reload();
+    annual.reload();
+  }
+  return (
+    <div className="space-y-5">
+      <PageHeading
+        title="发电计划与电量分析"
+        detail={
+          <>
+            {station.name} · 虚构样例{role !== "operator" && " · 只读"}
+          </>
+        }
+        reload={refresh}
+      >
+        <MonthSelect />
+        <Choice label="电量单位" value={unit} options={units} change={(value) => setUnit(value as Unit)} />
+      </PageHeading>
+      <Tabs className="min-w-0 gap-4" value={view} onValueChange={setView}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TabsList aria-label="电量报表">
+            <TabsTrigger value="month">月度分析</TabsTrigger>
+            <TabsTrigger value="daily">生产日报</TabsTrigger>
+            <TabsTrigger value="annual">年度计划与实绩</TabsTrigger>
+          </TabsList>
+          {view !== "daily" && (
+            <div className="flex flex-wrap items-center gap-2">
+              {isAnnual && (
+                <>
+                  <span className="text-sm font-medium">{year} 年</span>
+                  <Choice
+                    label="起始月"
+                    value={start}
+                    change={setStart}
+                    options={Object.fromEntries(months.filter((n) => n <= Number(end)).map((n) => [n, `${n} 月`]))}
+                  />
+                  <span className="text-muted-foreground text-xs">至</span>
+                  <Choice
+                    label="结束月"
+                    value={end}
+                    change={setEnd}
+                    options={Object.fromEntries(months.filter((n) => n >= Number(start)).map((n) => [n, `${n} 月`]))}
+                  />
+                </>
+              )}
+              <Choice label="电量口径" value={kind} options={types} change={(value) => setKind(value as Kind)} />
+            </div>
+          )}
+        </div>
+        {!current.data && <Pending error={current.error} reload={refresh} />}
+        {summary && view !== "daily" && <Overview summary={summary} kind={kind} unit={unit} />}
+        {monthly.data && (
+          <>
+            <TabsContent value="month" className="space-y-4">
+              <MonthReport
+                key={month}
+                data={monthly.data}
+                kind={kind}
+                choose={setKind}
+                unit={unit}
+                open={setTarget}
+                daily={() => setView("daily")}
+              />
+            </TabsContent>
+            <TabsContent value="daily">
+              <Daily key={month} data={monthly.data} unit={unit} open={setTarget} />
+            </TabsContent>
+          </>
+        )}
+        {annual.data && (
+          <TabsContent value="annual">
+            <YearReport
+              data={annual.data}
+              unit={unit}
+              kind={kind}
+              open={setTarget}
+              visit={(period) => {
+                update({ month: period });
+                setView("month");
+              }}
+            />
+          </TabsContent>
+        )}
+      </Tabs>
+      {target && <ReadingDialog target={target} unit={unit} close={() => setTarget(undefined)} refresh={refresh} />}
+    </div>
+  );
+}

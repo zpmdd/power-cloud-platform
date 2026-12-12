@@ -1,5 +1,7 @@
 import {
   BookOpenCheck,
+  BookOpenText,
+  CalendarCheck,
   CalendarRange,
   ChartColumnIncreasing,
   ChartNoAxesCombined,
@@ -8,9 +10,17 @@ import {
   ClipboardPenLine,
   Cpu,
   Factory,
+  Files,
+  Gauge,
+  GraduationCap,
+  HardHat,
+  ListChecks,
   Network,
+  Scale,
   ShieldCheck,
   TableProperties,
+  TabletSmartphone,
+  UsersRound,
   Wrench,
 } from "lucide-react";
 
@@ -28,11 +38,25 @@ export const sidebarItems = [
       },
       { id: "daily", title: "生产日报", short: "日报", icon: TableProperties, keywords: "修订 版本 历史 电量 填报" },
       {
+        id: "metering",
+        title: "发电计划与计量",
+        short: "计量",
+        icon: Gauge,
+        keywords: "计划上网电量 发电计划 下网 厂用 月度电量分析统计",
+      },
+      {
         id: "reports",
         title: "电量报表",
         short: "报表",
         icon: ChartColumnIncreasing,
         keywords: "生产电量月度统计 生产电量年度统计 月度电量分析统计 偏差",
+      },
+      {
+        id: "assessments",
+        title: "两个细则考核",
+        short: "考核",
+        icon: Scale,
+        keywords: "两个细则管理 奖惩 金额 处理状态",
       },
     ],
   },
@@ -47,6 +71,7 @@ export const sidebarItems = [
         icon: ClipboardPenLine,
         keywords: "生产计划方案 生产方案 工作任务下达 生产任务新建 生产任务审核 生产任务执行 生产任务维护",
       },
+      { id: "standards", title: "巡检标准", short: "标准", icon: ListChecks, keywords: "巡视项目 检查方法 填报类型" },
       {
         id: "plans",
         title: "巡检方案",
@@ -90,6 +115,7 @@ export const sidebarItems = [
         icon: CalendarRange,
         keywords: "年度生产任务 年度巡检任务 缺陷记录",
       },
+      { id: "terminals", title: "PAD终端", short: "终端", icon: TabletSmartphone, keywords: "PAD终端 台账 启用 状态" },
     ],
   },
   {
@@ -97,6 +123,13 @@ export const sidebarItems = [
     label: "缺陷管理",
     items: [
       { id: "defects", title: "缺陷与消缺", short: "消缺", icon: Wrench, keywords: "缺陷故障管理 消缺审核 缺陷统计" },
+      {
+        id: "knowledge",
+        title: "缺陷知识库",
+        short: "知识",
+        icon: BookOpenText,
+        keywords: "缺陷知识中心 缺陷故障类别 缺陷共享管理 故障知识",
+      },
     ],
   },
   {
@@ -109,6 +142,35 @@ export const sidebarItems = [
         short: "隐患",
         icon: ShieldCheck,
         keywords: "安全生产检查 隐患排查治理 安全管理周报 安全管理月报",
+      },
+      { id: "equipment", title: "事件与工器具", short: "事件", icon: HardHat, keywords: "不安全事件 安全工器具管理" },
+      { id: "tickets", title: "两票档案", short: "两票", icon: Files, keywords: "两票管理 工作票 操作票 附件" },
+      {
+        id: "checklists",
+        title: "月度检查",
+        short: "月检",
+        icon: CalendarCheck,
+        keywords: "其他检查项维护 月度检查填报 检查类别",
+      },
+      {
+        id: "training",
+        title: "培训与持证",
+        short: "培训",
+        icon: GraduationCap,
+        keywords: "培训工作填报 安全持证管理 持证情况统计",
+      },
+    ],
+  },
+  {
+    id: "system",
+    label: "系统管理",
+    items: [
+      {
+        id: "organization",
+        title: "组织与授权",
+        short: "授权",
+        icon: UsersRound,
+        keywords: "用户管理 角色管理 菜单管理 部门管理 电站授权",
       },
     ],
   },

@@ -1,0 +1,85 @@
+export type Named = { id: string; name: string };
+type TreeItem = Named & { parentId: string | null };
+export type Department = TreeItem & { code: string; kind: string; enabled: boolean };
+export type Profile = Named & {
+  enabled: boolean;
+  primaryDepartmentId: string;
+  otherDepartmentIds: string[];
+  roleIds: string[];
+};
+export const scopes = { ALL: "全部", SUBTREE: "本级及以下", SELF: "本级", CUSTOM: "自定义" };
+export type ProfileRole = Named & {
+  code: string;
+  scope: keyof typeof scopes;
+  departmentIds: string[];
+  assignable: boolean;
+  createdAt: string;
+  permissions: string[];
+};
+export type Menu = TreeItem & { sort: number; component: string | null; actions: Record<string, string> };
+export type Plan = { departmentIds: string[]; roleIds: string[]; userIds: string[] };
+export type Access = { sourceIds: string[]; roleIds: string[]; permissions: string[]; reason: string };
+export const changes = { added: "拟新增", removed: "拟移除", changed: "动作调整", unchanged: "无变化" };
+export type Impact = {
+  userId: string;
+  before: Access;
+  after: Access;
+  pending: boolean;
+  change: keyof typeof changes;
+  addedPermissions: string[];
+  removedPermissions: string[];
+};
+export type Preview = {
+  version: number;
+  counts: Record<keyof typeof changes, number>;
+  users: Impact[];
+  departmentSources: Record<string, string[]>;
+};
+export type Directory = {
+  version: number;
+  stationId: string;
+  ownerDepartmentId: string;
+  departments: Department[];
+  users: Profile[];
+  roles: ProfileRole[];
+  menus: Menu[];
+  baseline: Plan;
+  draft: Plan | null;
+  savedAt: string | null;
+  preview: Preview;
+};
+export type EditorProps = { data: Directory; save: (data: Directory) => void; refresh: () => void };
+
+export function names(list: Named[], ids: string[]) {
+  return (
+    list
+      .filter((item) => ids.includes(item.id))
+      .map((item) => item.name)
+      .join("、") || "—"
+  );
+}
+
+export function toggle(items: string[], id: string) {
+  return items.includes(id) ? items.filter((item) => item !== id) : [...items, id];
+}
+
+export function same(a: string[], b: string[]) {
+  return a.length === b.length && a.every((id) => b.includes(id));
+}
+
+export function ancestry(list: TreeItem[], item: TreeItem): string[] {
+  const parent = list.find((node) => node.id === item.parentId);
+  return parent ? [...ancestry(list, parent), parent.id] : [];
+}
+
+export function members(data: Directory, departmentId: string) {
+  const ids = data.departments
+    .filter((d) => d.id === departmentId || ancestry(data.departments, d).includes(departmentId))
+    .map((d) => d.id);
+  return data.users.filter((u) => [u.primaryDepartmentId, ...u.otherDepartmentIds].some((id) => ids.includes(id)));
+}
+
+export function actionNames(data: Directory, codes: string[]) {
+  const actions = Object.fromEntries(data.menus.flatMap((m) => Object.entries(m.actions)));
+  return codes.map((code) => actions[code] ?? code).join("、") || "无";
+}

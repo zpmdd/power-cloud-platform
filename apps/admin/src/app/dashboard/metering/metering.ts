@@ -1,0 +1,153 @@
+export const types = {
+  generation: "发电量",
+  export: "上网电量",
+  import: "下网电量",
+  auxiliary: "综合厂用电量",
+} as const;
+
+export type Kind = keyof typeof types;
+export const kinds = Object.keys(types) as Kind[];
+export type Unit = "万 kWh" | "kWh";
+type Kwh = number | null;
+
+export type Metric = {
+  planKwh: Kwh;
+  actualKwh: Kwh;
+  dayCount: number;
+  deviationKwh: Kwh;
+  completionRate: number | null;
+};
+
+export type Summary = {
+  calendarDays: number;
+  metrics: Record<Kind, Metric>;
+  analysis: {
+    limitedDays: number | null;
+    flagDays: number;
+    curtailedKwh: Kwh;
+    curtailedDays: number;
+    faultLossKwh: Kwh;
+    faultLossDays: number;
+  };
+};
+
+export type PlanRow = Summary & { month: string; exportPlanVersion: number | null };
+export type Annual = { year: string; months: PlanRow[]; total: Summary };
+export type Monthly = PlanRow & { days: Reading[] };
+
+export const labels = {
+  kwh: "计划上网电量",
+  exportKwh: "上网电量",
+  importKwh: "下网电量",
+  auxiliaryKwh: "综合厂用电量",
+  curtailedKwh: "限电量",
+  faultLossKwh: "故障损失电量",
+  limited: "限电状态",
+};
+export type Field = Exclude<keyof typeof labels, "limited">;
+export const dailyFields = ["exportKwh", "importKwh", "auxiliaryKwh", "curtailedKwh", "faultLossKwh"] as const;
+export type Values = Partial<Record<Field, Kwh>> & { limited?: boolean | null };
+export type Reading = Record<(typeof dailyFields)[number], Kwh> & {
+  date: string;
+  generationKwh: Kwh;
+  generationVersion: number | null;
+  version: number | null;
+  limited: boolean | null;
+};
+
+export type Target = {
+  kind: "plans" | "daily";
+  period: string;
+  version: number | null;
+  values: Values;
+  history: boolean;
+};
+
+export function planTarget(row: PlanRow, history: boolean): Target {
+  return {
+    kind: "plans",
+    period: row.month,
+    version: row.exportPlanVersion,
+    values: { kwh: row.metrics.export.planKwh },
+    history,
+  };
+}
+
+// 只对整数做拆分与拼接，避免浮点运算截掉最低的 1 kWh。
+export function decimal(value: Kwh, unit: Unit) {
+  if (value === null) return "";
+  if (unit === "kWh") return String(value);
+  const magnitude = Math.abs(value);
+  const fraction = String(magnitude % 10000).padStart(4, "0");
+  return `${(value < 0 ? "-" : "") + Math.floor(magnitude / 10000)}.${fraction}`;
+}
+
+export function amount(value: Kwh, unit: Unit) {
+  return decimal(value, unit).replace(/\d+/, (digits) => Number(digits).toLocaleString("zh-CN")) || "—";
+}
+
+export function parseReading(value: string, unit: Unit): Kwh | undefined {
+  if (!value) return null;
+  const wan = unit === "万 kWh";
+  if (!(wan ? /^\d{1,6}(?:\.\d{1,4})?$/ : /^\d{1,10}$/).test(value)) return;
+  const [integer, fraction = ""] = value.split(".");
+  const kwh = wan ? Number(integer + fraction.padEnd(4, "0")) : Number(integer);
+  return kwh <= 1_000_000_000 ? kwh : undefined;
+}
+
+export function rate(value: number | null) {
+  return value === null ? "—" : `${value.toFixed(2)}%`;
+}
+
+export function flag(value: boolean | null) {
+  if (value === null) return "未填";
+  return value ? "限电" : "未限电";
+}
+
+export function metricCells(metric: Metric, unit: Unit) {
+  return [
+    decimal(metric.planKwh, unit),
+    decimal(metric.actualKwh, unit),
+    metric.dayCount,
+    decimal(metric.deviationKwh, unit),
+    metric.completionRate === null ? "" : rate(metric.completionRate),
+  ];
+}
+
+export function monthlyCsvRows(data: Monthly, rows: Kind[], unit: Unit) {
+  if (!rows.length) return [];
+  const { analysis } = data;
+  const result = rows.map((key) => [
+    data.month,
+    types[key],
+    ...metricCells(data.metrics[key], unit),
+    key === "export" ? data.exportPlanVersion : null,
+    null,
+    null,
+    null,
+  ]);
+  // 全站指标单列一次，避免按电量口径导出后被重复相加。
+  result.push([
+    data.month,
+    "全站限电与损失",
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    analysis.limitedDays,
+    decimal(analysis.curtailedKwh, unit),
+    decimal(analysis.faultLossKwh, unit),
+  ]);
+  return result;
+}
+
+export function csvText(station: string, headers: string[], rows: (string | number | null)[][]) {
+  const lines = [["电站（虚构样例）", ...headers], ...rows.map((row) => [station, ...row])];
+  return (
+    "\uFEFF" +
+    lines.map((line) => line.map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join(",")).join("\r\n") +
+    "\r\n"
+  );
+}

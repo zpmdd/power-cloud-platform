@@ -1,0 +1,335 @@
+"use client";
+
+import { useState } from "react";
+
+import { ClipboardList, Plus, RotateCcw, Search, Wrench } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useResource } from "@/hooks/use-resource";
+import { stationPath } from "@/lib/api";
+import { timestamp } from "@/lib/power";
+
+import { MonthSelect, PageHeading } from "../_components/controls";
+import { useStation } from "../_components/scope";
+import { Empty, Pending } from "../_components/state";
+import { RecordDialog } from "./record-dialog";
+import {
+  type Detail,
+  dueLabels,
+  eventStatuses,
+  eventTypes,
+  type Incident,
+  type Kind,
+  type Results,
+  type Tool,
+  toolStatuses,
+} from "./records";
+import { CheckDue, EventStatus } from "./status";
+
+const blank = { project: "", category: "", status: "", q: "" };
+type Filters = typeof blank;
+
+function Filter({
+  label,
+  value,
+  options,
+  change,
+}: {
+  label: string;
+  value: string;
+  options: Record<string, string>;
+  change: (value: string) => void;
+}) {
+  const selected = Object.hasOwn(options, value) ? options[value] : value;
+  return (
+    <Select value={`v${value}`} onValueChange={(next) => change(next.slice(1))}>
+      <SelectTrigger className="max-w-48" aria-label={label}>
+        <SelectValue>{value ? selected : `全部${label}`}</SelectValue>
+      </SelectTrigger>
+      <SelectContent position="popper">
+        <SelectItem value="v">全部{label}</SelectItem>
+        {Object.entries(options).map(([key, text]) => (
+          <SelectItem key={key} value={`v${key}`}>
+            {text}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function EventCells({ item }: { item: Incident }) {
+  return (
+    <>
+      <td>
+        <p className="max-w-60 truncate font-medium @4xl:max-w-xs" title={item.description}>
+          {item.description}
+        </p>
+        <p className="text-muted-foreground mt-1 max-w-60 truncate text-xs">
+          {eventTypes[item.type]} · {item.project}
+        </p>
+      </td>
+      <td className="hidden @xl:table-cell">{timestamp(item.occurredAt).slice(0, 16)}</td>
+      <td className="hidden @3xl:table-cell">{item.completedAt ? timestamp(item.completedAt).slice(0, 16) : "—"}</td>
+      <td>
+        <EventStatus status={item.status} />
+      </td>
+    </>
+  );
+}
+
+function ToolCells({ item }: { item: Tool }) {
+  return (
+    <>
+      <td>
+        <p className="max-w-44 truncate font-medium" title={item.name}>
+          {item.name}
+        </p>
+        <p className="text-muted-foreground mt-1 max-w-44 truncate text-xs">
+          {item.code} · {toolStatuses[item.status]}
+        </p>
+      </td>
+      <td className="hidden @3xl:table-cell">
+        <p className="max-w-44 truncate">{item.project}</p>
+        <p className="text-muted-foreground mt-1 max-w-44 truncate text-xs">{item.location || "—"}</p>
+      </td>
+      <td className="hidden max-w-36 truncate @5xl:table-cell">{item.model || "—"}</td>
+      <td className="hidden @xl:table-cell">
+        {item.lastCheckDate ?? "—"}
+        <p className="text-muted-foreground mt-1 text-xs">周期 {item.cycleMonths} 个月</p>
+      </td>
+      <td>
+        <p className="mb-1 font-medium">{item.nextCheckDate ?? "—"}</p>
+        <CheckDue tool={item} />
+      </td>
+    </>
+  );
+}
+
+function Records({ kind, data, open }: { kind: Kind; data: Results; open: (id: string) => void }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="data-table" aria-label={kind === "events" ? "不安全事件" : "安全工器具台账"}>
+        <thead>
+          <tr>
+            {kind === "events" ? (
+              <>
+                <th>事件描述 / 类型与项目部</th>
+                <th className="hidden @xl:table-cell">发生时间</th>
+                <th className="hidden @3xl:table-cell">完成时间</th>
+                <th>处理状态</th>
+              </>
+            ) : (
+              <>
+                <th>名称 / 编号与状态</th>
+                <th className="hidden @3xl:table-cell">项目部 / 存放位置</th>
+                <th className="hidden @5xl:table-cell">规格型号</th>
+                <th className="hidden @xl:table-cell">上次校验 / 检验周期</th>
+                <th>下次校验</th>
+              </>
+            )}
+            <th className="text-right">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.items.map((item) => (
+            <tr key={item.id}>
+              {"description" in item ? <EventCells item={item} /> : <ToolCells item={item} />}
+              <td className="text-right">
+                <Button
+                  variant="ghost"
+                  className="text-(--series-primary)"
+                  size="sm"
+                  aria-label={
+                    "description" in item
+                      ? `${item.actions.length ? "处理跟踪" : "详情"} ${item.description}`
+                      : `详情 ${item.code}`
+                  }
+                  onClick={() => open(item.id)}
+                >
+                  {"actions" in item && item.actions.length ? "处理跟踪" : "详情"}
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export default function EquipmentPage() {
+  const { station, role, month, update } = useStation();
+  const [kind, setKind] = useState<Kind>("events");
+  const [filters, setFilters] = useState({ events: blank, tools: blank });
+  const [dialog, setDialog] = useState<{ id?: string; revision: number } | undefined>(undefined);
+  const events = kind === "events";
+  const current = filters[kind];
+  const params = new URLSearchParams();
+  if (events) params.set("month", month);
+  if (current.project) params.set("project", current.project);
+  if (current.status) params.set("status", current.status);
+  if (current.category) params.set(events ? "type" : "dueStatus", current.category);
+  if (current.q.trim()) params.set("q", current.q.trim());
+  const list = useResource<Results>(
+    role,
+    stationPath(station.id, `equipment/${kind}${params.size ? `?${params}` : ""}`),
+  );
+  const data = list.data;
+  const projects = Object.fromEntries((data?.projects ?? []).map((name) => [name, name]));
+  const readOnly = role === "manager" || (!events && role === "reviewer");
+
+  function filter(patch: Partial<Filters>) {
+    setFilters((prev) => ({ ...prev, [kind]: { ...prev[kind], ...patch } }));
+  }
+
+  function refreshDetail(id?: string) {
+    setDialog({ id, revision: (dialog?.revision ?? 0) + 1 });
+    list.reload();
+  }
+
+  function saved(record: Detail) {
+    if (!dialog?.id) {
+      filter(blank);
+      if ("occurredAt" in record) update({ month: record.occurredAt.slice(0, 7) });
+    }
+    if ("description" in record) {
+      toast.success("事件已更新", { description: eventStatuses[record.status] });
+    } else {
+      toast.success("台账已保存", {
+        description: `${record.code} · ${record.nextCheckDate ? `下次校验 ${record.nextCheckDate}` : "未登记校验日期"}`,
+      });
+    }
+    refreshDetail(record.id);
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageHeading
+        title="事件与工器具"
+        reload={list.reload}
+        detail={
+          <>
+            {station.name} · {events ? "按发生月查询" : "全站台账"}
+            {readOnly && " · 只读"}
+          </>
+        }
+      >
+        {events && <MonthSelect />}
+        {role === "operator" && (
+          <Button onClick={() => setDialog({ revision: 0 })}>
+            <Plus />
+            {events ? "登记事件" : "新增工器具"}
+          </Button>
+        )}
+      </PageHeading>
+      <Tabs value={kind} onValueChange={(value) => setKind(value === "events" ? "events" : "tools")} className="gap-4">
+        <TabsList aria-label="记录类别">
+          <TabsTrigger value="events">
+            <ClipboardList />
+            不安全事件
+          </TabsTrigger>
+          <TabsTrigger value="tools">
+            <Wrench />
+            安全工器具
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent key={kind} value={kind} className="panel overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2 px-4 py-3.5 @xl:px-5">
+            <Filter
+              label="项目部"
+              options={projects}
+              value={current.project}
+              change={(project) => filter({ project })}
+            />
+            <Filter
+              label={events ? "类型" : "到期情况"}
+              value={current.category}
+              options={events ? eventTypes : dueLabels}
+              change={(category) => filter({ category })}
+            />
+            <Filter
+              label="状态"
+              value={current.status}
+              options={events ? eventStatuses : toolStatuses}
+              change={(status) => filter({ status })}
+            />
+            <div className="relative min-w-36 flex-1 @3xl:max-w-72">
+              <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
+              <Input
+                type="search"
+                className="pl-8"
+                maxLength={100}
+                value={current.q}
+                aria-label="关键词"
+                placeholder={events ? "搜索事件描述或项目部" : "搜索名称、编号或存放位置"}
+                onChange={(event) => filter({ q: event.target.value })}
+              />
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => filter(blank)}
+              disabled={!Object.values(current).some(Boolean)}
+            >
+              <RotateCcw />
+              重置
+            </Button>
+          </div>
+          {!data && <Pending {...list} />}
+          {data && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 @xl:px-5">
+                <h2 className="panel-title">
+                  {events ? "事件记录" : "工器具台账"}{" "}
+                  <span className="text-muted-foreground ml-2 text-xs font-normal" aria-live="polite">
+                    共 {data.items.length} 条
+                  </span>
+                </h2>
+                <span className="text-muted-foreground text-xs">
+                  {events
+                    ? "发生与完成时间均为东八区"
+                    : `截至 ${data.asOf} · 演示中未来 ${data.warningDays} 天到期的记录标为临期`}
+                </span>
+              </div>
+              {data.items.length ? (
+                <Records kind={kind} data={data} open={(id) => setDialog({ id, revision: 0 })} />
+              ) : (
+                <Empty>
+                  {events ? "本月没有符合条件的事件" : "没有符合条件的工器具"}
+                  {events && month !== "2026-11" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        filter(blank);
+                        update({ month: "2026-11" });
+                      }}
+                    >
+                      查看 2026 年 11 月样例
+                    </Button>
+                  )}
+                </Empty>
+              )}
+            </>
+          )}
+        </TabsContent>
+      </Tabs>
+      {dialog && (
+        <RecordDialog
+          key={dialog.revision}
+          kind={kind}
+          id={dialog.id}
+          project={current.project || (data?.projects.length === 1 ? data.projects[0] : "")}
+          close={() => setDialog(undefined)}
+          saved={saved}
+          refresh={() => refreshDetail(dialog.id)}
+        />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,369 @@
+import { type FormEvent, useState } from "react";
+
+import { PencilLine } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { useOperation, useResource } from "@/hooks/use-resource";
+import { jsonRequest, stationPath } from "@/lib/api";
+import { roles, timestamp } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Failure, Pending } from "../_components/state";
+import {
+  actionLabels,
+  type Detail,
+  eventTypes,
+  type IncidentDetail,
+  type Kind,
+  mutation,
+  type ToolDetail,
+  toolStatuses,
+} from "./records";
+import { CheckDue, EventStatus } from "./status";
+
+function Choice({
+  label,
+  name,
+  options,
+  initial,
+}: {
+  label: string;
+  name: string;
+  options: Record<string, string>;
+  initial?: string;
+}) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={name}>{label}</Label>
+      <Select required name={name} defaultValue={initial}>
+        <SelectTrigger id={name} className="w-full">
+          <SelectValue placeholder={`请选择${label}`} />
+        </SelectTrigger>
+        <SelectContent position="popper">
+          {Object.entries(options).map(([value, text]) => (
+            <SelectItem key={value} value={value}>
+              {text}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+function Project({ project }: { project: string }) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor="project">项目部</Label>
+      <Input id="project" name="project" defaultValue={project} maxLength={80} required />
+    </div>
+  );
+}
+
+function NewEvent({ project }: { project: string }) {
+  const [time] = useState(() => timestamp(new Date().toISOString()).slice(0, 16).replace(" ", "T"));
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Project project={project} />
+        <Choice name="type" label="事件类型" options={eventTypes} />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="occurredAt">发生时间（东八区）</Label>
+        <Input
+          type="datetime-local"
+          id="occurredAt"
+          name="occurredAt"
+          min="1000-01-01T00:00"
+          defaultValue={time}
+          required
+        />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="description">事件描述</Label>
+        <Textarea id="description" name="description" placeholder="填写虚构事件的发生情况" required maxLength={1000} />
+      </div>
+    </>
+  );
+}
+
+function EventTracking({ event }: { event: IncidentDetail }) {
+  const choices = Object.fromEntries(event.actions.map((action) => [action, actionLabels[action]]));
+  return (
+    <>
+      <div className="bg-muted/50 space-y-2 rounded-lg p-3 [overflow-wrap:anywhere]">
+        <div className="flex flex-wrap items-center gap-2">
+          <EventStatus status={event.status} />
+          <span className="font-medium">
+            {eventTypes[event.type]} · {event.project}
+          </span>
+        </div>
+        <p className="whitespace-pre-wrap">{event.description}</p>
+        <p className="text-muted-foreground text-xs tabular-nums">
+          发生于 {timestamp(event.occurredAt)}
+          {event.completedAt && ` · 完成于 ${timestamp(event.completedAt)}`}
+        </p>
+      </div>
+      {event.actions.length > 0 && (
+        <>
+          <Choice
+            name="action"
+            label="处理环节"
+            options={choices}
+            initial={event.actions.length === 1 ? event.actions[0] : undefined}
+          />
+          <div className="space-y-2">
+            <Label htmlFor="note">处理记录</Label>
+            <Textarea id="note" name="note" required maxLength={1000} placeholder="记录本环节的情况或复核意见" />
+          </div>
+        </>
+      )}
+      <section className="space-y-2">
+        <h3 className="font-medium">跟踪记录</h3>
+        <ol className="max-h-60 divide-y overflow-y-auto rounded-lg border px-3">
+          {event.history
+            .slice()
+            .reverse()
+            .map((step) => (
+              <li key={step.version} className="space-y-1 py-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <span className="font-medium">
+                    V{step.version} · {actionLabels[step.action]}
+                  </span>
+                  <span className="text-muted-foreground text-xs tabular-nums">
+                    {roles[step.role].name} · {timestamp(step.at)}
+                  </span>
+                </div>
+                <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{step.note}</p>
+              </li>
+            ))}
+        </ol>
+      </section>
+    </>
+  );
+}
+
+function ToolEditor({ project, tool }: { project: string; tool?: ToolDetail }) {
+  const fields = [
+    ["name", "名称", true],
+    ["code", "编号", true],
+    ["model", "规格型号", false],
+    ["serialNumber", "出厂编号", false],
+    ["location", "存放位置", false],
+  ] as const;
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Project project={tool?.project ?? project} />
+        <Choice name="status" label="台账状态" options={toolStatuses} initial={tool?.status ?? "stored"} />
+        {fields.map(([name, label, required]) => (
+          <div className="space-y-2" key={name}>
+            <Label htmlFor={name}>
+              {label}
+              {!required && "（选填）"}
+            </Label>
+            <Input
+              id={name}
+              name={name}
+              maxLength={name === "code" ? 40 : 80}
+              defaultValue={tool?.[name]}
+              required={required}
+            />
+          </div>
+        ))}
+        <div className="space-y-2">
+          <Label htmlFor="cycleMonths">检验周期（月）</Label>
+          <Input
+            id="cycleMonths"
+            name="cycleMonths"
+            type="number"
+            min={1}
+            max={120}
+            step={1}
+            required
+            defaultValue={tool?.cycleMonths}
+            placeholder="1 至 120"
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="lastCheckDate">上次校验日期（选填）</Label>
+          <Input
+            id="lastCheckDate"
+            name="lastCheckDate"
+            type="date"
+            min="1000-01-01"
+            defaultValue={tool?.lastCheckDate ?? ""}
+          />
+        </div>
+        <p className="text-muted-foreground self-end text-xs leading-relaxed">
+          保存后按自然月计算下次日期。留空则标记为未登记，过往版本仍可查询。
+        </p>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="remarks">备注（选填）</Label>
+        <Textarea id="remarks" name="remarks" maxLength={1000} defaultValue={tool?.remarks} />
+      </div>
+    </>
+  );
+}
+
+function ToolProfile({ tool }: { tool: ToolDetail }) {
+  const fields = [
+    ["名称", tool.name],
+    ["编号", tool.code],
+    ["项目部", tool.project],
+    ["台账状态", toolStatuses[tool.status]],
+    ["规格型号", tool.model],
+    ["出厂编号", tool.serialNumber],
+    ["存放位置", tool.location],
+    ["检验周期", `${tool.cycleMonths} 个月`],
+    ["上次校验日期", tool.lastCheckDate],
+    ["下次校验日期", tool.nextCheckDate],
+  ];
+  return (
+    <>
+      <dl className="bg-muted/50 grid grid-cols-2 gap-3 rounded-lg p-3 [overflow-wrap:anywhere]">
+        {fields.map(([label, value]) => (
+          <div key={label} className="space-y-1">
+            <dt className="text-muted-foreground text-xs">{label}</dt>
+            <dd className="tabular-nums">{value || "—"}</dd>
+          </div>
+        ))}
+        <div className="col-span-2">
+          <dt className="sr-only">到期提示</dt>
+          <dd>
+            <CheckDue tool={tool} />
+          </dd>
+        </div>
+        {tool.remarks && (
+          <div className="col-span-2 space-y-1">
+            <dt className="text-muted-foreground text-xs">备注</dt>
+            <dd className="whitespace-pre-wrap">{tool.remarks}</dd>
+          </div>
+        )}
+      </dl>
+      <section className="space-y-2">
+        <h3 className="font-medium">校验日期与台账版本</h3>
+        <div className="max-h-56 divide-y overflow-y-auto rounded-lg border px-3">
+          {tool.history
+            .slice()
+            .reverse()
+            .map((item) => (
+              <details key={item.version} className="space-y-2 py-3 [overflow-wrap:anywhere]">
+                <summary className="cursor-pointer tabular-nums">
+                  V{item.version} · {item.cycleMonths} 个月 ·{" "}
+                  {item.lastCheckDate ? `${item.lastCheckDate} → ${item.nextCheckDate}` : "未登记校验日期"}
+                </summary>
+                <p className="text-muted-foreground text-xs">
+                  {roles[item.role].name} · {timestamp(item.at)}
+                </p>
+                <p>
+                  {item.code} · {item.name} · {toolStatuses[item.status]}
+                </p>
+                <p>
+                  {item.project} · {item.location || "未填位置"}
+                </p>
+                <p>
+                  型号 {item.model || "—"} · 出厂编号 {item.serialNumber || "—"}
+                </p>
+                {item.remarks && <p className="whitespace-pre-wrap">{item.remarks}</p>}
+              </details>
+            ))}
+        </div>
+      </section>
+    </>
+  );
+}
+
+type DialogProps = {
+  kind: Kind;
+  id?: string;
+  project: string;
+  close: () => void;
+  saved: (record: Detail) => void;
+  refresh: () => void;
+};
+
+export function RecordDialog({ kind, id, project, close, saved, refresh }: DialogProps) {
+  const { station, role } = useStation();
+  const [editing, setEditing] = useState(false);
+  const { busy, failure, execute } = useOperation();
+  const detail = useResource<Detail>(role, id ? stationPath(station.id, `equipment/${kind}/${id}`) : null);
+  const record = detail.data;
+  const event = record && "description" in record ? record : undefined;
+  const tool = record && "code" in record ? record : undefined;
+  const canEditTool = role === "operator" && !!tool;
+  const canSave = (!id && role === "operator") || (editing && canEditTool) || Boolean(event?.actions.length);
+  const disabled = busy || !!failure?.conflict;
+  let title = kind === "events" ? "登记不安全事件" : "新增安全工器具";
+  if (id) title = kind === "events" ? "事件详情与跟踪" : "工器具详情";
+  if (editing) title = "维护工器具台账";
+
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!canSave || disabled) return;
+    const { path, change } = mutation(kind, new FormData(e.currentTarget), record);
+    void execute((signal) => jsonRequest<Detail>(role, stationPath(station.id, path), signal, change), saved);
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>
+            {station.name} · {roles[role].name}
+            {record && ` · V${record.version}`}
+            {record && !canSave && !canEditTool && " · 只读"}
+          </DialogDescription>
+        </DialogHeader>
+        {id && !record ? (
+          <Pending {...detail} />
+        ) : (
+          <form onSubmit={submit} className="min-w-0 space-y-4">
+            <fieldset disabled={disabled} className="min-w-0 space-y-4">
+              {!id && kind === "events" && <NewEvent project={project} />}
+              {event && <EventTracking event={event} />}
+              {kind === "tools" && (!id || editing) && <ToolEditor project={project} tool={tool} />}
+              {tool && !editing && <ToolProfile tool={tool} />}
+            </fieldset>
+            <Failure failure={failure} onRefresh={refresh} />
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={busy} onClick={close}>
+                {canSave ? "取消" : "关闭"}
+              </Button>
+              {canEditTool && !editing && (
+                <Button type="button" onClick={() => setEditing(true)}>
+                  <PencilLine />
+                  维护台账
+                </Button>
+              )}
+              {canSave && (
+                <Button type="submit" disabled={disabled}>
+                  {busy ? "正在保存…" : "保存记录"}
+                </Button>
+              )}
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
