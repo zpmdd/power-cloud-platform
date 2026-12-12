@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 
 import { toast } from "sonner";
 import { useStore } from "zustand";
@@ -99,7 +99,11 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
   const [selected, setSelected] = useState<Selection | null>(null);
   const selection = selected ?? { ...defaults, role: account?.role ?? defaults.role };
   const { data, error, reload } = useResource<Station[]>(selection.role, selected ? "/stations" : null);
-  const stations = account ? data?.filter((site) => account.stations.includes(site.id)) : data;
+  // 仅切换月份或工单时，授权列表没有变化，无需让统计页重读各站档案。
+  const stations = useMemo(
+    () => (account ? data?.filter((site) => account.stations.includes(site.id)) : data),
+    [account, data],
+  );
   const station = stations?.find((site) => site.id === selection.stationId) ?? stations?.[0];
 
   const taskId = selection.stationId === station?.id ? selection.taskId : "";
