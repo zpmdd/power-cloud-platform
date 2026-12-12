@@ -14,9 +14,10 @@ import {
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError } from "@/lib/api";
 
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
-import { checkDates, DispatchDates } from "./dispatch-dates";
+import { checkDates, DispatchDates, sameDates } from "./dispatch-dates";
 import { DispatchReceipt } from "./dispatch-receipt";
 import {
   assignTask,
@@ -91,21 +92,30 @@ export function CreateByPlanButton({ plans, currentProject, refresh, issued }: C
   );
 }
 
-export function DispatchDialog({ plan, plans, currentProject, batch, close, refresh, issued }: Props) {
+export function DispatchDialog(props: Props) {
+  const { role, station, month } = useStation();
+  const { plan } = props;
+  if (role !== "operator" || (plan && plan.stationId !== station.id)) return null;
+  return <DispatchForm key={JSON.stringify([station.id, month, props.batch, plan?.id, plan?.version])} {...props} />;
+}
+
+function DispatchForm({ plan, plans, currentProject, batch, close, refresh, issued }: Props) {
   const { role, station, month } = useStation();
   const { busy, failure, execute } = useOperation();
-  const [rows, setRows] = useState<Row[]>(() => {
+  const [initialDates] = useState(() => datesFor(month));
+  const [initialRows] = useState<Row[]>(() => {
     const others = batch ? plans.filter((item) => item.id !== plan?.id && item.stationId === station.id) : [];
     const ordered = plan ? [plan, ...others] : others;
     return ordered.map((item, key) => ({
       key,
       plan: item,
-      dates: datesFor(month),
+      dates: initialDates,
       checked: !!plan && key === 0 && !!item.items.length,
     }));
   });
+  const [rows, setRows] = useState(initialRows);
   const nextKey = useRef(rows.length);
-  const [commonDates, setCommonDates] = useState(() => datesFor(month));
+  const [commonDates, setCommonDates] = useState(initialDates);
   const [draft, setDraft] = useState<Schedule>();
   const [preview, setPreview] = useState<Preview>();
   const [retryId, setRetryId] = useState("");
@@ -129,7 +139,23 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
     );
   const needsPreview = batch && !preview;
 
-  if (role !== "operator" || (plan && plan.stationId !== station.id)) return null;
+  // 未勾选的行仍可恢复其日期，关闭时也要核对。返回修改不会丢失预览中的输入。
+  const dirty =
+    !!draft ||
+    !sameDates(commonDates, initialDates) ||
+    rows.length !== initialRows.length ||
+    rows.some((row, i) => row.checked !== initialRows[i].checked || !sameDates(row.dates, initialDates));
+  let message = "继续操作会丢失本次修改的任务选择和计划日期。";
+  if (preview) message = "预览尚未下达。继续操作会丢失本次勾选和计划日期，不会生成工单。";
+  if (retryId)
+    message = legacy
+      ? "下达结果尚未确认，旧版服务无法核对重复请求。请先核对本站工单，勿重复下达。"
+      : "下达结果尚未确认。关闭后无法再重试原请求，请先核对本站工单，勿重复下达。";
+  const { confirmDiscard, discardDialog } = useDiscardChanges(dirty || !!retryId || (busy && !needsPreview), message);
+  let notice = dirty ? "请先完成生产任务下达或放弃修改。" : undefined;
+  if (retryId) notice = "下达结果尚未确认，请先核对本站工单，勿重复下达。";
+  if (busy) notice = "正在处理生产任务，请等待处理完成。";
+  useScopeChangeNotice(notice, { month: true, navigation: true });
 
   function applyDates(dates: Schedule) {
     setRows((values) => values.map((row) => (row.checked ? { ...row, dates } : row)));
@@ -138,7 +164,7 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
   }
 
   function repeat(row: Row, index: number) {
-    const extra = { ...row, key: nextKey.current++, dates: datesFor(month), extra: true };
+    const extra = { ...row, key: nextKey.current++, dates: initialDates, extra: true };
     setRows([...rows.slice(0, index + 1), extra, ...rows.slice(index + 1)]);
   }
 
@@ -171,17 +197,12 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
       // Freeze a possibly committed request until we have its receipt or explicitly reload.
       const requestId = retryId || crypto.randomUUID();
       try {
-        if (preview) {
-          const { tasks } = await dispatch(signal, role, station.id, preview.items, {
-            preview: false,
-            requestId,
-            project,
-          });
-          if (tasks.some((task) => typeof task.id !== "string" || !task.id.trim()))
-            throw new ApiError("下达回执缺少工单编号，请核对本站工单。", 502);
-          return tasks;
-        }
-        return [await assignTask(signal, role, rows[0].plan, rows[0].dates, requestId)];
+        const tasks = preview
+          ? (await dispatch(signal, role, station.id, preview.items, { preview: false, requestId, project })).tasks
+          : [await assignTask(signal, role, rows[0].plan, rows[0].dates, requestId)];
+        if (tasks.some((task) => typeof task.id !== "string" || !task.id.trim()))
+          throw new ApiError("下达回执缺少工单编号，请核对本站工单。", 502);
+        return tasks;
       } catch (error) {
         if (!signal.aborted && (!(error instanceof ApiError) || error.status === 408 || error.status >= 500))
           setRetryId(requestId);
@@ -198,7 +219,7 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy && !retryId) close();
+        if (!open && !busy && !retryId) confirmDiscard(close);
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy && !retryId}>
@@ -232,7 +253,7 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
           {mismatch && (
             <Failure
               failure={{ message: "预览的项目部与本站档案不符，请刷新后核对。", conflict: true }}
-              onRefresh={refresh}
+              onRefresh={() => confirmDiscard(refresh)}
             />
           )}
           {preview ? (
@@ -370,7 +391,7 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
               )}
             </>
           )}
-          <Failure failure={failure} onRefresh={refresh} />
+          <Failure failure={failure} onRefresh={() => confirmDiscard(refresh)} />
           {retryId && (
             <p role="alert" className="text-sm">
               {legacy
@@ -385,7 +406,7 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
               返回修改
             </Button>
           )}
-          <Button variant="outline" disabled={busy} onClick={retryId ? refresh : close}>
+          <Button variant="outline" disabled={busy} onClick={() => confirmDiscard(retryId ? refresh : close)}>
             {retryId ? "关闭并刷新" : "取消"}
           </Button>
           {!(legacy && retryId) && (
@@ -395,6 +416,7 @@ export function DispatchDialog({ plan, plans, currentProject, batch, close, refr
           )}
         </DialogFooter>
       </DialogContent>
+      {discardDialog}
     </Dialog>
   );
 }

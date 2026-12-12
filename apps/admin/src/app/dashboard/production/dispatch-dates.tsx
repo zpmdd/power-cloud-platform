@@ -14,6 +14,10 @@ function invalidDate({ startDate, endDate }: Schedule) {
   return !validDate(startDate) || !validDate(endDate);
 }
 
+export function sameDates(left: Schedule, right: Schedule) {
+  return left.startDate === right.startDate && left.endDate === right.endDate;
+}
+
 type DatedRow = { key: number; plan: Plan; dates: Schedule };
 
 export function checkDates(selected: DatedRow[]) {
@@ -31,7 +35,7 @@ export function checkDates(selected: DatedRow[]) {
     for (const other of previous) {
       if (startDate > other.dates.endDate || endDate < other.dates.startDate) continue;
       // 服务按方案和完整起止日判重。仅部分重叠的计划分别生成工单。
-      const same = startDate === other.dates.startDate && endDate === other.dates.endDate;
+      const same = sameDates(row.dates, other.dates);
       (same ? duplicates : overlaps).add(row.key).add(other.key);
     }
     previous.push(row);
@@ -73,7 +77,10 @@ export function DispatchDates({
               max="9999-12-31"
               value={dates[key]}
               disabled={disabled}
-              onChange={(event) => change({ ...dates, [key]: event.target.value })}
+              onChange={(event) => {
+                const next = { ...dates, [key]: event.target.value };
+                change(sameDates(next, last) ? undefined : next);
+              }}
             />
           </Label>
         ))}

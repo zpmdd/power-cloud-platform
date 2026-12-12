@@ -17,7 +17,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation } from "@/hooks/use-resource";
 
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { type Item, type Plan, savePlan, supportsDescriptions } from "./production";
 
@@ -158,23 +159,47 @@ function ItemEditor({
 
 type Props = { plan?: Plan; plans: Plan[]; close: () => void; refresh: () => void; saved: (plan: Plan) => void };
 
-export function PlanEditor({ plan, plans, close, refresh, saved }: Props) {
+export function PlanEditor(props: Props) {
+  const { role, station } = useStation();
+  const { plan } = props;
+  if (role !== "operator" || (plan && plan.stationId !== station.id)) return null;
+  return <PlanForm key={JSON.stringify([station.id, plan?.id, plan?.version])} {...props} />;
+}
+
+function PlanForm({ plan, plans, close, refresh, saved }: Props) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
-  const [values, setValues] = useState({
-    name: plan?.name ?? "",
-    title: plan?.title ?? "",
-    category: plan?.category ?? "",
-    cycle: plan?.cycle ?? "逐月",
-  });
-  const [description, setDescription] = useState(plan?.description ?? "");
+  const [initial] = useState(() => ({
+    values: {
+      name: plan?.name ?? "",
+      title: plan?.title ?? "",
+      category: plan?.category ?? "",
+      cycle: plan?.cycle ?? "逐月",
+    },
+    description: plan?.description ?? "",
+    months: plan?.months ?? allMonths,
+    rows: plan ? plan.items.map(draft) : [draft({ id: "item1", type: "text", label: "" })],
+  }));
+  const [values, setValues] = useState(initial.values);
+  const [description, setDescription] = useState(initial.description);
   const descriptionLength = Array.from(description).length;
   const descriptions = supportsDescriptions(plans);
-  const [months, setMonths] = useState(plan?.months ?? allMonths);
-  const [rows, setRows] = useState(() =>
-    plan ? plan.items.map(draft) : [draft({ id: "item1", type: "text", label: "" })],
-  );
+  const [months, setMonths] = useState(initial.months);
+  const [rows, setRows] = useState(initial.rows);
   const [reason, setReason] = useState("");
+  // 比较原始输入，尚未填完的执行项也要保留。撤销回初始值后可直接关闭。
+  const dirty =
+    reason !== "" ||
+    description !== initial.description ||
+    fields.some(([key]) => values[key] !== initial.values[key]) ||
+    months.length !== initial.months.length ||
+    months.some((month) => !initial.months.includes(month)) ||
+    JSON.stringify(rows) !== JSON.stringify(initial.rows);
+  const { confirmDiscard, discardDialog } = useDiscardChanges(dirty, "继续操作会丢失尚未保存的生产方案修改。");
+  useScopeChangeNotice(busy || dirty ? "请先完成生产方案编辑或放弃修改。" : undefined, {
+    month: true,
+    navigation: true,
+  });
   const duplicate = plans.some((row) => row.id !== plan?.id && row.name === values.name.trim());
   const items = rows.map(readDraft).filter((value): value is Item => typeof value !== "string");
   const blocked = busy || Boolean(failure?.conflict);
@@ -192,7 +217,7 @@ export function PlanEditor({ plan, plans, close, refresh, saved }: Props) {
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open && !busy) confirmDiscard(close);
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
@@ -323,10 +348,10 @@ export function PlanEditor({ plan, plans, close, refresh, saved }: Props) {
               />
             </div>
           )}
-          <Failure failure={failure} onRefresh={refresh} />
+          <Failure failure={failure} onRefresh={() => confirmDiscard(refresh)} />
         </form>
         <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={close}>
+          <Button variant="outline" disabled={busy} onClick={() => confirmDiscard(close)}>
             取消
           </Button>
           <Button type="submit" form="production-template" disabled={!valid}>
@@ -334,6 +359,7 @@ export function PlanEditor({ plan, plans, close, refresh, saved }: Props) {
           </Button>
         </DialogFooter>
       </DialogContent>
+      {discardDialog}
     </Dialog>
   );
 }
