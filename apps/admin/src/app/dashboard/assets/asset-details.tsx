@@ -26,20 +26,21 @@ import {
 } from "./assets";
 import { BindingPanel } from "./binding-panel";
 import { DeviceDefects } from "./device-defects";
+import { registrationFor, type SettingsResource } from "./model-registration";
+import { ModelSettingsPanel } from "./model-settings-panel";
 
 export type Selection =
   | { kind: "device"; id: string; section?: DeviceSection }
   | { kind: "binding"; id: string }
   | { kind: "model"; id: string; row: Model };
 
-function matchesModel(row: Model, detail: Model) {
+function matchesModel(row: Model, detail: Model, conflict: boolean) {
   // The list may be filtered to one area. Details include all devices of this model at the station.
   if (!Array.isArray(row.deviceIds) || !Array.isArray(detail.deviceIds)) return false;
   const associated = new Set(detail.deviceIds);
   return (
     row.model === detail.model &&
-    row.type === detail.type &&
-    row.manufacturer === detail.manufacturer &&
+    (conflict || (row.type === detail.type && row.manufacturer === detail.manufacturer)) &&
     row.deviceCount === row.deviceIds.length &&
     new Set(row.deviceIds).size === row.deviceCount &&
     detail.deviceIds.length === associated.size &&
@@ -119,15 +120,30 @@ function Maintenance({ maintenanceRecords, open }: Pick<Specifications, "mainten
   );
 }
 
-function ModelDetails({ model, open }: { model: Model; open: OpenDevice }) {
+function ModelDetails({
+  model,
+  open,
+  settings,
+  setBlocked,
+}: {
+  model: Model;
+  open: OpenDevice;
+  settings: SettingsResource;
+  setBlocked: (blocked: boolean) => void;
+}) {
+  const { station } = useStation();
+  const setting = registrationFor(settings.data, station.id, model, "station");
   return (
     <div className="space-y-4">
-      <div className="space-y-1">
-        <h3 className="font-semibold">
-          {model.model} · {model.type}
-        </h3>
-        <p>{model.manufacturer}</p>
-      </div>
+      {setting?.status !== "conflict" && (
+        <div className="space-y-1">
+          <h3 className="font-semibold">
+            {model.model} · {model.type}
+          </h3>
+          <p>{model.manufacturer}</p>
+        </div>
+      )}
+      <ModelSettingsPanel setting={setting} settings={settings} setBlocked={setBlocked} />
       <section className="min-w-0 space-y-2">
         <h3 className="panel-title">型号参数</h3>
         <Parameters parameters={model.parameters} />
@@ -247,6 +263,7 @@ export function AssetDetails({
   locate,
   binding,
   catalog,
+  settings,
   refresh,
 }: {
   selection: Selection;
@@ -256,6 +273,7 @@ export function AssetDetails({
   locate: (device: Detail) => void;
   binding: (id: string) => void;
   catalog: { data?: ModelClass[]; error?: string; reload: () => void };
+  settings: SettingsResource;
   refresh: () => void;
 }) {
   const { station: site, role } = useStation();
@@ -272,7 +290,12 @@ export function AssetDetails({
     ("deviceIds" in data
       ? isModel &&
         data.model === selection.id &&
-        matchesModel(selection.row, data) &&
+        (!("stationId" in data) || data.stationId === station.id) &&
+        matchesModel(
+          selection.row,
+          data,
+          registrationFor(settings.data, station.id, data, "station")?.status === "conflict",
+        ) &&
         data.deviceIds.every((id) => station.deviceIds?.has(id) ?? id.startsWith(`${station.id}-`))
       : !isModel &&
         data.stationId === station.id &&
@@ -294,7 +317,9 @@ export function AssetDetails({
         </DialogHeader>
         {!data && <Pending {...detail} />}
         {data && !matched && <Pending error="详情与当前站点或所选记录不匹配" reload={detail.reload} />}
-        {data && matched && "deviceIds" in data && <ModelDetails model={data} open={open} />}
+        {data && matched && "deviceIds" in data && (
+          <ModelDetails model={data} open={open} settings={settings} setBlocked={setBlocked} />
+        )}
         {data && matched && !("deviceIds" in data) && selection.kind === "device" && (
           <Tabs defaultValue={selection.section ?? "record"} className="@container/details min-w-0 gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">

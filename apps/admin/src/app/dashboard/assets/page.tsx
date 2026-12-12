@@ -11,6 +11,7 @@ import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { number } from "@/lib/power";
 
+import type { ModelSetting } from "../_components/asset-model";
 import { PageHeading } from "../_components/controls";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
@@ -61,6 +62,7 @@ export default function AssetsPage() {
 
   const areas = useResource<Area>(role, `${base}/areas`);
   const types = useResource<AssetType[]>(role, `${base}/types`);
+  const settings = useResource<ModelSetting[]>(role, view === "models" && !comparing ? `${base}/model-settings` : null);
   const query = assetQuery(areaId, view === "parts" ? emptyFilters : filters);
   const list = useResource<Asset[]>(role, view === "stats" ? null : base + query);
   // Keep the saved area outline stable when a device filter hides some or all of its points.
@@ -93,6 +95,7 @@ export default function AssetsPage() {
     setDialog(undefined);
     areas.reload();
     types.reload();
+    settings.reload();
     catalog.reload();
     list.reload();
     unfiltered.reload();
@@ -209,6 +212,7 @@ export default function AssetsPage() {
                 key={`${modelRevision}:${query}`}
                 path={`${base}/models${query}`}
                 devices={list}
+                settings={settings}
                 open={(row) => setDialog({ kind: "model", id: row.model, row })}
                 showDevices={(model) => {
                   filter({ ...filters, model });
@@ -267,6 +271,7 @@ export default function AssetsPage() {
             <AssetDetails
               key={JSON.stringify([station.id, dialog.kind, dialog.id, dialog.kind === "device" && dialog.section])}
               selection={dialog}
+              settings={settings}
               root={root}
               catalog={catalog}
               binding={(id) => setDialog({ kind: "binding", id })}

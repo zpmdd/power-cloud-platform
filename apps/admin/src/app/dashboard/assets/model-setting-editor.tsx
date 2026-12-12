@@ -1,0 +1,181 @@
+import { type ReactNode, useLayoutEffect, useState } from "react";
+
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useOperation } from "@/hooks/use-resource";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+
+import type { ModelSetting } from "../_components/asset-model";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
+import { Failure } from "../_components/state";
+import { type RegistrationStatus, type SettingChange, settingChange, verifiedSetting } from "./model-registration";
+
+export function ModelSettingEditor({
+  setting,
+  close,
+  reload,
+  saved,
+  setBlocked,
+  children,
+}: {
+  setting: ModelSetting;
+  close: () => void;
+  reload: () => void;
+  saved: (next: ModelSetting) => void;
+  setBlocked: (blocked: boolean) => void;
+  children: ReactNode;
+}) {
+  const { station, role } = useStation();
+  const { busy, failure, execute } = useOperation();
+  const initial = setting.status === "enabled" || setting.status === "disabled" ? setting.status : undefined;
+  const [status, setStatus] = useState<RegistrationStatus | undefined>(initial);
+  const [note, setNote] = useState(setting.note);
+  const [reason, setReason] = useState("");
+  const review = Boolean(failure?.conflict);
+  const dirty = review || initial !== status || note !== setting.note || reason !== "";
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    dirty,
+    review
+      ? "请先核对设置历史。继续将清除输入并重读本站设置，已写入的记录不会撤销。"
+      : `将放弃型号 ${setting.model} 尚未保存的登记设置。`,
+  );
+  useScopeChangeNotice(dirty || busy ? "请先完成或取消型号登记设置。" : undefined, { navigation: true });
+  useLayoutEffect(() => {
+    setBlocked(true);
+    return () => setBlocked(false);
+  }, [setBlocked]);
+  const change = settingChange(setting, status, note, reason);
+  const disabled = busy || review || role !== "operator" || setting.stationId !== station.id;
+  const noteLength = Array.from(note.trim()).length;
+  const reasonLength = Array.from(reason.trim()).length;
+
+  function dismiss() {
+    if (!busy) confirmDiscard(review ? reload : close);
+  }
+
+  async function save(body: SettingChange, signal: AbortSignal) {
+    try {
+      const receipt = await jsonRequest<ModelSetting | null>(
+        role,
+        stationPath(station.id, `assets/model-settings/${encodeURIComponent(setting.model)}`),
+        signal,
+        { method: "PUT", body },
+      );
+      const result = verifiedSetting(setting, body, receipt);
+      if (result) return result;
+    } catch (error) {
+      if (
+        signal.aborted ||
+        (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408)
+      )
+        throw error;
+    }
+    throw new ApiError("未能确认设置是否已保存，请先核对设置历史，避免重复提交。", 409);
+  }
+
+  return (
+    <Dialog open onOpenChange={(value) => !value && dismiss()}>
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
+        <DialogHeader>
+          <DialogTitle>型号登记设置</DialogTitle>
+          <DialogDescription className="[overflow-wrap:anywhere]">
+            {station.name} · {setting.model} · {initial ? `设置 V${setting.version}` : "首次设置"}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="min-w-0 space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (disabled || !change) return;
+            void execute(
+              (signal) => save(change, signal),
+              (next) => {
+                toast.success(`${next.model} 登记设置已保存 · V${next.version}`);
+                saved(next);
+              },
+            );
+          }}
+        >
+          <fieldset disabled={disabled} className="min-w-0 space-y-4">
+            <legend className="text-sm font-medium [overflow-wrap:anywhere]">
+              {setting.type} · {setting.manufacturer} · 全站关联 {setting.deviceIds.length} 台
+            </legend>
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-4">
+                {(["enabled", "disabled"] as const).map((value) => (
+                  <label key={value} className="flex items-center gap-2 text-sm font-medium">
+                    <input
+                      type="radio"
+                      name="registration-status"
+                      value={value}
+                      checked={status === value}
+                      onChange={() => setStatus(value)}
+                      className="size-4 accent-(--series-primary)"
+                      required
+                    />
+                    {value === "enabled" ? "启用登记" : "停用登记"}
+                  </label>
+                ))}
+              </div>
+              <p className="text-muted-foreground text-xs leading-relaxed">
+                只决定本站台账能否选用该型号，不改变现役设备和已有登记。请仅填写虚构资料。
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="model-setting-note">型号备注（选填）</Label>
+              <Textarea
+                id="model-setting-note"
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                aria-invalid={noteLength > 300}
+              />
+              <p className="text-muted-foreground text-xs">{noteLength} / 300 字</p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="model-setting-reason">设置原因（必填）</Label>
+              <Textarea
+                id="model-setting-reason"
+                value={reason}
+                required
+                onChange={(event) => setReason(event.target.value)}
+                aria-invalid={reasonLength > 200 || (reason !== "" && !reasonLength)}
+              />
+              <p className="text-muted-foreground text-xs">{reasonLength} / 200 字</p>
+            </div>
+          </fieldset>
+          {(noteLength > 300 || reasonLength > 200 || (reason !== "" && !reasonLength)) && (
+            <p role="alert" className="text-destructive text-xs">
+              备注最多 300 字，原因须填写 1 至 200 字，首尾空白不计。
+            </p>
+          )}
+          {initial && initial === status && note.trim() === setting.note && (
+            <p className="text-muted-foreground text-xs">请修改登记状态或备注后再保存。</p>
+          )}
+          <Failure failure={failure} onRefresh={dismiss} />
+          {review && children}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={dismiss}>
+              取消
+            </Button>
+            <Button type="submit" disabled={disabled || !change}>
+              {busy ? "正在保存…" : "保存设置"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+      {discardDialog}
+    </Dialog>
+  );
+}

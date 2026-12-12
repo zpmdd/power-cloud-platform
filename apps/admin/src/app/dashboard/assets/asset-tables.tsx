@@ -20,6 +20,8 @@ import { Empty, Pending } from "../_components/state";
 import { Choice, Keyword } from "./asset-filters";
 import { type Asset, type Model, type ModelClass, type OpenDevice, type Part, positionLabel } from "./assets";
 import { ModelDeviceList, type ModelListing, matchModelDevices } from "./model-device-list";
+import { registrationFor, type SettingsResource } from "./model-registration";
+import { RegistrationLabel, SettingsUnavailable } from "./model-settings-panel";
 
 export function RunState({ status }: { status: Asset["status"] }) {
   const warning = status === "warning";
@@ -169,11 +171,13 @@ const modelsPerPage = 4;
 export function Models({
   path,
   devices,
+  settings,
   open,
   showDevices,
 }: {
   path: string;
   devices: { data?: Asset[]; error?: string; reload: () => void };
+  settings: SettingsResource;
   open: (row: Model) => void;
   showDevices: (code: string) => void;
 }) {
@@ -193,80 +197,98 @@ export function Models({
   const pages = Math.ceil(total / modelsPerPage);
   const current = Math.min(page, pages);
   const start = (current - 1) * modelsPerPage;
-  const rows = matched.slice(start, start + modelsPerPage);
+  const rows = matched.slice(start, start + modelsPerPage).map((row) => ({
+    ...row,
+    setting: registrationFor(settings.data, station.id, row.model, "filtered"),
+  }));
   return (
-    <div className="overflow-x-auto">
-      <table aria-label="设备型号" className="data-table @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2">
-        <thead>
-          <tr>
-            <th>设备型号</th>
-            <th>匹配设备名称 / 编号</th>
-            <th className="hidden @lg:table-cell">设备类型</th>
-            <th className="hidden @md:table-cell">厂家</th>
-            <th className="text-right">设备数</th>
-            <th className="text-right">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(({ model, members }) => (
-            <tr key={model.model}>
-              <td>
-                <button
-                  type="button"
-                  className="font-medium text-(--series-primary) hover:underline"
-                  aria-haspopup="dialog"
-                  title="查看型号详情"
-                  onClick={() => open(model)}
-                >
-                  {model.model}
-                </button>
-                <div className="text-muted-foreground text-xs @lg:hidden">{model.type}</div>
-              </td>
-              <td className="min-w-32 whitespace-normal">
-                <ModelDeviceList members={members} />
-              </td>
-              <td className="hidden @lg:table-cell">{model.type}</td>
-              <td className="hidden @md:table-cell">{model.manufacturer}</td>
-              <td className="text-right">{model.deviceCount}</td>
-              <td className="text-right">
-                <Button variant="outline" size="sm" onClick={() => showDevices(model.model)}>
-                  查看设备
-                </Button>
-              </td>
+    <>
+      <div className="text-muted-foreground border-t px-4 py-2.5 text-xs leading-relaxed">
+        本站登记状态只决定台账能否选择该型号，不改变现役设备。设备数按当前筛选统计。
+      </div>
+      {(settings.error !== undefined || (settings.data !== undefined && rows.some((row) => !row.setting))) && (
+        <SettingsUnavailable settings={settings} />
+      )}
+      <div className="overflow-x-auto">
+        <table aria-label="设备型号" className="data-table @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2">
+          <thead>
+            <tr>
+              <th>设备型号 / 本站登记</th>
+              <th>匹配设备名称 / 编号</th>
+              <th className="hidden @lg:table-cell">设备类型</th>
+              <th className="hidden @md:table-cell">厂家</th>
+              <th className="text-right">设备数</th>
+              <th className="text-right">操作</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-      <nav
-        aria-label="设备型号分页"
-        className="text-muted-foreground sticky left-0 flex flex-wrap items-center gap-2 border-t px-4 py-3 text-xs tabular-nums"
-      >
-        <span className="mr-auto">
-          第 {start + 1}–{start + rows.length} 个，共 {total} 个型号
-        </span>
-        <Button
-          size="icon-sm"
-          variant="outline"
-          aria-label="上一页"
-          disabled={current === 1}
-          onClick={() => setPage(current - 1)}
+          </thead>
+          <tbody>
+            {rows.map(({ model, members, setting }) => (
+              <tr key={model.model}>
+                <td>
+                  <button
+                    type="button"
+                    className="font-medium text-(--series-primary) hover:underline"
+                    aria-haspopup="dialog"
+                    title="查看型号详情"
+                    onClick={() => open(model)}
+                  >
+                    {model.model}
+                  </button>
+                  <div className="mt-1">
+                    <RegistrationLabel setting={setting} settings={settings} />
+                  </div>
+                  <div className="text-muted-foreground text-xs @lg:hidden">
+                    {setting?.status === "conflict" ? "类型或厂家待核对" : model.type}
+                  </div>
+                </td>
+                <td className="min-w-32 whitespace-normal">
+                  <ModelDeviceList members={members} />
+                </td>
+                <td className="hidden @lg:table-cell">{setting?.status === "conflict" ? "待核对" : model.type}</td>
+                <td className="hidden @md:table-cell">
+                  {setting?.status === "conflict" ? "待核对" : model.manufacturer}
+                </td>
+                <td className="text-right">{model.deviceCount}</td>
+                <td className="text-right">
+                  <Button variant="outline" size="sm" onClick={() => showDevices(model.model)}>
+                    查看设备
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <nav
+          aria-label="设备型号分页"
+          className="text-muted-foreground sticky left-0 flex flex-wrap items-center gap-2 border-t px-4 py-3 text-xs tabular-nums"
         >
-          <ChevronLeft />
-        </Button>
-        <span role="status">
-          第 {current} / {pages} 页
-        </span>
-        <Button
-          size="icon-sm"
-          variant="outline"
-          aria-label="下一页"
-          disabled={current === pages}
-          onClick={() => setPage(current + 1)}
-        >
-          <ChevronRight />
-        </Button>
-      </nav>
-    </div>
+          <span className="mr-auto">
+            第 {start + 1}–{start + rows.length} 个，共 {total} 个型号
+          </span>
+          <Button
+            size="icon-sm"
+            variant="outline"
+            aria-label="上一页"
+            disabled={current === 1}
+            onClick={() => setPage(current - 1)}
+          >
+            <ChevronLeft />
+          </Button>
+          <span role="status">
+            第 {current} / {pages} 页
+          </span>
+          <Button
+            size="icon-sm"
+            variant="outline"
+            aria-label="下一页"
+            disabled={current === pages}
+            onClick={() => setPage(current + 1)}
+          >
+            <ChevronRight />
+          </Button>
+        </nav>
+      </div>
+    </>
   );
 }
 
