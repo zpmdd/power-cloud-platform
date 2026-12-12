@@ -1,0 +1,244 @@
+"""电力云平台 · 虚构设备台账与站内示意图。"""
+
+from collections import Counter, defaultdict
+
+from domain import Problem, SCOPES, STATIONS, check, devices, now, verify_version
+
+
+# 虚构区域按父节点在前排列。所有点都相对同一张站内示意图。
+_AREAS = (
+    ("A1", None, "发电区"),
+    ("A11", "A1", "一号方阵"),
+    ("A12", "A1", "二号方阵"),
+    ("A2", None, "升压区"),
+    ("A3", None, "观测区"),
+)
+_LAYOUT = {
+    "D1": ("A11", 0.16, 0.22),
+    "D2": ("A11", 0.36, 0.22),
+    "D3": ("A12", 0.16, 0.58),
+    "D4": ("A12", 0.36, 0.58),
+    "D5": ("A2", 0.66, 0.28),
+    "D6": ("A2", 0.86, 0.28),
+    "D7": ("A3", None, None),
+    "D8": ("A2", None, None),
+}
+# 厂家和部件均为虚构样例。类型、型号及运行状态始终取自 devices。
+_CATALOG = {
+    "逆变器": ("示例电气甲（虚构）", (("功率模块", "PM"), ("散热风扇", "FN"))),
+    "箱变": ("示例电气乙（虚构）", (("低压柜", "LV"), ("温控器", "TC"))),
+    "主变": ("示例电气乙（虚构）", (("套管", "BS"), ("油温表", "OT"))),
+    "气象站": ("示例仪表丙（虚构）", (("辐照计", "IR"), ("风速仪", "WS"))),
+    "SVG": ("示例电气甲（虚构）", (("功率单元", "PU"), ("控制板", "CB"))),
+}
+
+
+def initialize(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS assets_positions(
+            station TEXT NOT NULL, device TEXT NOT NULL, area TEXT NOT NULL,
+            x REAL, y REAL, locked INTEGER NOT NULL DEFAULT 0 CHECK(locked IN (0,1)),
+            version INTEGER NOT NULL DEFAULT 1, updated_at TEXT,
+            PRIMARY KEY(station, device),
+            CHECK((x IS NULL AND y IS NULL AND locked=0) OR
+                  (x IS NOT NULL AND y IS NOT NULL AND x BETWEEN 0 AND 1 AND y BETWEEN 0 AND 1)))
+    """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS assets_components(
+            station TEXT NOT NULL, id TEXT NOT NULL, device TEXT NOT NULL,
+            name TEXT NOT NULL, model TEXT NOT NULL, serial TEXT NOT NULL,
+            PRIMARY KEY(station, id),
+            FOREIGN KEY(station, device) REFERENCES assets_positions(station, device))
+    """)
+    for station in STATIONS:
+        sid = station["id"]
+        for dev in devices(sid):
+            did = dev["id"]
+            area, x, y = _LAYOUT.get(did.removeprefix(sid + "-"), (None, None, None))
+            db.execute("""
+                INSERT INTO assets_positions(station, device, area, x, y)
+                VALUES(?,?,?,?,?) ON CONFLICT(station, device) DO NOTHING
+            """, (sid, did, f"{sid}-{area}" if area else sid, x, y))
+            for i, (name, code) in enumerate(_CATALOG.get(dev["type"], ("", ()))[1], 1):
+                cid = f"{did}-C{i}"
+                db.execute("""
+                    INSERT INTO assets_components(station, id, device, name, model, serial)
+                    VALUES(?,?,?,?,?,?) ON CONFLICT(station, id) DO NOTHING
+                """, (sid, cid, did, name, f"DEMO-{code}", f"DEMO-{cid}"))
+
+
+def _station_assets(db, station):
+    """按本站设备关联台账，区域保留直属设备和含下级的设备数。"""
+    sid = station["id"]
+    areas = {sid: dict(id=sid, name=station["name"], parentId=None,
+                       children=[], deviceIds=[], deviceCount=0)}
+    for code, parent, name in _AREAS:
+        aid = f"{sid}-{code}"
+        pid = f"{sid}-{parent}" if parent else sid
+        areas[aid] = dict(id=aid, name=name, parentId=pid,
+                          children=[], deviceIds=[], deviceCount=0)
+        areas[pid]["children"].append(areas[aid])
+
+    parts = defaultdict(list)
+    for row in db.execute("""
+            SELECT station AS stationId, id, device AS deviceId, name, model,
+                   serial AS serialNumber
+            FROM assets_components WHERE station=? ORDER BY id""", (sid,)):
+        parts[row["deviceId"]].append(dict(row))
+    positions = {r["device"]: r for r in db.execute(
+        "SELECT * FROM assets_positions WHERE station=?", (sid,))}
+    items = {}
+    for dev in devices(sid):
+        did = dev["id"]
+        pos = positions[did]
+        aid = pos["area"]
+        areas[aid]["deviceIds"].append(did)
+        path = []
+        node = aid
+        while node:
+            areas[node]["deviceCount"] += 1
+            path.append(node)
+            node = areas[node]["parentId"]
+        marked = pos["x"] is not None
+        items[did] = dict(
+            dev, areaId=aid, areaName=areas[aid]["name"], areaPath=path[::-1],
+            manufacturer=_CATALOG.get(dev["type"], ("", ()))[0],
+            componentCount=len(parts[did]), components=parts[did],
+            marked=marked, locked=bool(pos["locked"]), version=pos["version"],
+            position=dict(x=pos["x"], y=pos["y"]) if marked else None,
+            updatedAt=pos["updated_at"])
+    return areas, items
+
+
+_FILTERS = {"areaId", "type", "model", "manufacturer", "status", "marked", "locked", "q"}
+
+
+def _matches(item, keyword, fields):
+    return any(keyword in item[field].casefold() for field in fields)
+
+
+def _filter(items, areas, query, components=False):
+    allowed = {"areaId", "deviceId", "q"} if components else _FILTERS
+    check(query.keys() <= allowed, 400, "筛选字段无效")
+    filters = {}
+    for key, values in query.items():
+        check(len(values) == 1 and 0 < len(values[0].strip()) <= 100, 400, "筛选值无效")
+        filters[key] = values[0].strip()
+    aid = filters.pop("areaId", None)
+    check(not aid or aid in areas, 404, "区域不存在")
+    did = filters.pop("deviceId", None)
+    check(not did or did in items, 404, "设备不存在")
+    keyword = filters.pop("q", "").casefold()
+    check(filters.get("status", "normal") in ("normal", "warning"), 400, "设备状态无效")
+    for field in ("marked", "locked"):
+        if field in filters:
+            check(filters[field] in ("true", "false"), 400, "标注筛选值无效")
+            filters[field] = filters[field] == "true"
+
+    result = []
+    for dev in items.values():
+        if (aid and aid not in dev["areaPath"]) or (did and did != dev["id"]):
+            continue
+        if components:
+            result.extend(part for part in dev["components"] if _matches(
+                part, keyword, ("name", "model", "serialNumber", "id", "deviceId")))
+        elif all(dev[key] == value for key, value in filters.items()) and _matches(
+                dev, keyword, ("id", "name", "type", "model", "manufacturer", "areaName")):
+            result.append({k: v for k, v in dev.items() if k != "components"})
+    return result
+
+
+def _stats(station, rows):
+    def counts(key):
+        return dict(Counter(row[key] for row in rows))
+
+    marked = sum(row["marked"] for row in rows)
+    return dict(stationId=station["id"], capacityMW=station["capacityMW"], total=len(rows),
+                componentCount=sum(row["componentCount"] for row in rows),
+                marked=marked, unmarked=len(rows) - marked, locked=sum(row["locked"] for row in rows),
+                byStatus={"normal": 0, "warning": 0, **counts("status")},
+                byType=counts("type"), byModel=counts("model"), byArea=counts("areaId"))
+
+
+def _models(rows):
+    models = {}
+    for row in rows:
+        model = row["model"]
+        entry = models.setdefault(model, dict(model=model, type=row["type"],
+                                            manufacturer=row["manufacturer"],
+                                            deviceCount=0, deviceIds=[]))
+        entry["deviceIds"].append(row["id"])
+        entry["deviceCount"] += 1
+    return models
+
+
+def _types(rows):
+    groups = defaultdict(list)
+    for model in _models(rows).values():
+        groups[model["type"]].append(model)
+    return [dict(type=kind, models=[m["model"] for m in models],
+                 deviceCount=sum(m["deviceCount"] for m in models))
+            for kind, models in groups.items()]
+
+
+def _update_position(db, dev, body):
+    check(body.keys() <= {"x", "y", "locked", "version"}, 400, "仅接受站内相对位置及锁定状态")
+    verify_version(body, dev["version"])
+    locked = body.get("locked", dev["locked"])
+    check(type(locked) is bool, 400, "锁定状态无效")
+    if "x" in body or "y" in body:
+        check("x" in body and "y" in body, 400, "请同时提供 x 和 y")
+        check(not dev["locked"], 409, "请先解锁位置")
+        x, y = body["x"], body["y"]
+        if x is not None or y is not None:
+            check(all(type(v) in (int, float) and 0 <= v <= 1 for v in (x, y)),
+                  400, "相对位置须在 0 到 1 之间")
+    else:
+        check("locked" in body, 400, "请提供位置或锁定状态")
+        pos = dev["position"]
+        x, y = (pos["x"], pos["y"]) if pos else (None, None)
+    check(x is not None or not locked, 400, "未标注的位置不能锁定")
+    result = db.execute("""
+        UPDATE assets_positions SET x=?, y=?, locked=?, version=version+1, updated_at=?
+        WHERE station=? AND device=? AND version=?
+    """, (x, y, locked, now(), dev["stationId"], dev["id"], dev["version"]))
+    check(result.rowcount == 1, 409, "记录已变更，请刷新")
+
+
+def handle(db, method, sid, tail, query, role, body):
+    check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    station = next(site for site in STATIONS if site["id"] == sid)
+    areas, items = _station_assets(db, station)
+    if method == "GET":
+        if not tail or tail in (["stats"], ["types"], ["models"], ["components"]):
+            rows = _filter(items, areas, query, components=tail == ["components"])
+            if tail == ["stats"]:
+                return _stats(station, rows)
+            if tail == ["types"]:
+                return _types(rows)
+            if tail == ["models"]:
+                return list(_models(rows).values())
+            return rows
+        check(not query, 400, "此路径不支持筛选")
+        if tail == ["areas"]:
+            return areas[sid]
+        if len(tail) == 1:
+            check(tail[0] in items, 404, "设备不存在")
+            return items[tail[0]]
+        if len(tail) == 2 and tail[0] == "models":
+            models = _models(items.values())
+            check(tail[1] in models, 404, "型号不存在")
+            return models[tail[1]]
+        if len(tail) == 2 and tail[0] == "components":
+            for dev in items.values():
+                for part in dev["components"]:
+                    if part["id"] == tail[1]:
+                        return part
+            raise Problem(404, "部件不存在")
+    if method == "PUT" and len(tail) == 2 and tail[1] == "position":
+        check(role == "operator", 403, "无标注权限")
+        check(not query, 400, "标注不支持查询参数")
+        check(tail[0] in items, 404, "设备不存在")
+        _update_position(db, items[tail[0]], body)
+        return _station_assets(db, station)[1][tail[0]]
+    raise Problem(404, "资源不存在")
