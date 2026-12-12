@@ -1,7 +1,10 @@
 """在虚构内存库中通过实际站点路由验收多口径电量。"""
+import csv
+import io
 import json
 import sqlite3
 import unittest
+from decimal import Decimal
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -32,6 +35,95 @@ class MeteringTest(unittest.TestCase):
             self.request(*args, **kwargs)
         self.assertEqual(error.exception.status, status)
         self.assertTrue(str(error.exception))
+
+    def export(self, month="2026-11", unit="kwh", sid="S1", role="operator"):
+        name, mime, text = self.request(
+            f"metering/daily/export?month={month}&unit={unit}", sid=sid, role=role)
+        self.assertEqual((name, mime), (f"{sid}-{month}-daily-{unit}.csv", "text/csv"))
+        self.assertTrue(text.startswith("\ufeff"))
+        header, *rows = csv.reader(io.StringIO(text[1:]))
+        self.assertIn("虚构", header[0])
+        self.assertEqual(len(header), 11)
+        self.assertTrue(all(len(row) == len(header) and row[0] == sid for row in rows))
+        return rows
+
+    def test_detail_and_export_match_both_sources_after_revisions(self):
+        path = "metering/daily/2026-11-09"
+        before = self.request(path)
+        self.assertEqual(before["day"], self.request()["days"][8])
+        self.assertEqual(before["sources"], {
+            "generation": dict(name="发电日报", history=[]),
+            "independent": dict(name="独立电量日报", history=[])})
+        self.assertEqual(self.export()[8][5], "")
+        other = self.export(sid="S2", role="manager")
+        energy = self.request("energy/2026-11-09", "PUT", dict(version=1, kwh=0, reason="虚构发电复核"))
+        update = dict(version=1, exportKwh=1, auxiliaryKwh=0, reason="虚构表计复核")
+        self.request(path, "PUT", update)
+        self.reject(409, path, "PUT", update)
+        self.request(path, "PUT", dict(version=2, faultLossKwh=77, reason="复核独立损失"))
+        self.db.execute("PRAGMA query_only = ON")
+        detail = self.request(path, role="reviewer")
+        self.assertEqual(detail["stationId"], "S1")
+        self.assertEqual(detail["day"], self.request()["days"][8])
+        generation = detail["sources"]["generation"]["history"]
+        self.assertEqual(len(generation), 1)
+        self.assertEqual(generation[0]["before"], {"generationKwh": before["day"]["generationKwh"]})
+        self.assertEqual(generation[0]["after"], {"generationKwh": 0})
+        self.assertEqual(generation[0]["reason"], "虚构发电复核")
+        self.assertEqual(generation[0]["version"], 2)
+        independent = detail["sources"]["independent"]["history"]
+        self.assertEqual(independent, self.request(path + "/history"))
+        self.assertEqual([entry["version"] for entry in independent], [2, 3])
+        self.assertEqual(self.request("energy"), energy)
+        self.assertEqual(self.request(path, sid="S2", role="manager")["sources"], before["sources"])
+        self.assertEqual(self.export(sid="S2", role="manager"), other)
+        rows = self.export(role="reviewer")
+        scaled = self.export(unit="wan")
+        self.assertEqual(len(rows), 30)
+        self.assertEqual(len(scaled), 30)
+        for day, row, wan in zip(self.request()["days"], rows, scaled):
+            self.assertEqual(row[1], day["date"])
+            self.assertEqual(wan[1], day["date"])
+            self.assertEqual(row[6], "限电" if day["limited"] else "未限电")
+            self.assertEqual(row[9:], [str(day["generationVersion"]), str(day["version"])])
+            for index, field in ((2, "generationKwh"), (3, "exportKwh"), (4, "importKwh"),
+                                 (5, "auxiliaryKwh"), (7, "curtailedKwh"), (8, "faultLossKwh")):
+                self.assertEqual(int(row[index]), day[field])
+                self.assertEqual(Decimal(wan[index]) * 10000, day[field])
+        self.assertEqual(scaled[8][2:4], ["0.0000", "0.0001"])
+        self.assertEqual(rows[8][9:], ["2", "3"])
+
+    def test_detail_empty_and_partial_days(self):
+        self.reject(404, "metering/daily/2028-02-29")
+        self.assertEqual(self.export("2028-02"), [])
+        self.request("metering/daily/2028-02-29", "POST", dict(version=0, importKwh=0, reason="虚构补录"))
+        partial = self.request("metering/daily/2028-02-29")
+        self.assertIsNone(partial["sources"]["generation"])
+        self.assertIsNone(partial["day"]["generationKwh"])
+        self.assertIsNone(partial["sources"]["independent"]["history"][0]["before"])
+        self.assertEqual(self.export("2028-02"), [["S1", "2028-02-29", "", "", "0", "", "", "", "", "", "1"]])
+        # 内存库模拟已有发电日报，但同日未录入独立电量。
+        self.db.execute("DELETE FROM metering_daily WHERE station='S1' AND period='2026-11-01'")
+        only = self.request("metering/daily/2026-11-01")
+        self.assertIsNone(only["sources"]["independent"])
+        self.assertIsNone(only["day"]["limited"])
+        self.assertEqual(only["day"]["generationKwh"], self.request("energy")["days"][0]["kwh"])
+        self.assertEqual(self.export()[0][3:], ["", "", "", "", "", "", "1", ""])
+
+    def test_detail_and_export_validate_scope_dates_and_methods(self):
+        for path in ("metering/daily/2026-11-01", "metering/daily/export"):
+            for role in ("operator", "reviewer"):
+                self.reject(403, path, role=role, sid="S2")
+            with self.assertRaises(domain.Problem) as error:
+                server.route(self.db, "GET", urlsplit("/api/stations/S1/" + path),
+                             "manager", {}, allowed_stations={"S2"})
+            self.assertEqual(error.exception.status, 403)
+        for suffix in ("2026-02-29", "2026-11-1", "2026-11-01?month=2026-11",
+                       "export?month=2026-00", "export?month=2026-10&month=2026-11",
+                       "export?unit=unknown", "export?unit=wan&unit=kwh", "export?sid=S2"):
+            self.reject(400, "metering/daily/" + suffix)
+        self.reject(405, "metering/daily/export", "POST")
+        self.reject(405, "metering/daily/export", "PUT")
 
     def test_generation_matches_existing_reports_and_live_revision(self):
         for sid in ("S1", "S2"):

@@ -103,7 +103,7 @@ export default function Page() {
               />
             </TabsContent>
             <TabsContent value="daily">
-              <Daily key={month} data={monthly.data} unit={unit} open={setTarget} />
+              <Daily key={month} data={monthly.data} unit={unit} open={setTarget} refresh={refresh} />
             </TabsContent>
           </>
         )}

@@ -35,9 +35,17 @@ import {
   type Values,
 } from "./metering";
 
-type Change = { before: Values | null; after: Values; version: number; reason: string; role: Role; at: string };
+type ChangedValues = Values & { generationKwh?: number | null };
+export type Change = {
+  before: ChangedValues | null;
+  after: ChangedValues;
+  version: number;
+  reason: string;
+  role: Role;
+  at: string;
+};
 
-function display(key: keyof Values, values: Values | null, unit: Unit) {
+function display(key: keyof ChangedValues, values: ChangedValues | null, unit: Unit) {
   if (key === "limited") return flag(values?.limited ?? null);
   return amount(values?.[key] ?? null, unit);
 }
@@ -46,10 +54,14 @@ function Changes({ path, unit }: { path: string; unit: Unit }) {
   const { role } = useStation();
   const result = useResource<Change[]>(role, `${path}/history`);
   if (!result.data) return <Pending {...result} />;
-  if (!result.data.length) return <Empty>当前为初始值，暂无修订记录</Empty>;
+  return <ChangeList changes={result.data} unit={unit} />;
+}
+
+export function ChangeList({ changes, unit }: { changes: Change[]; unit: Unit }) {
+  if (!changes.length) return <Empty>暂无修订记录</Empty>;
   return (
     <ol className="divide-y">
-      {result.data
+      {changes
         .slice()
         .reverse()
         .map((entry) => (
@@ -60,11 +72,13 @@ function Changes({ path, unit }: { path: string; unit: Unit }) {
               </strong>
               {roles[entry.role].name} · {timestamp(entry.at)}
             </div>
-            {(Object.keys(entry.after) as (keyof Values)[])
+            {(Object.keys(entry.after) as (keyof ChangedValues)[])
               .filter((key) => (entry.before?.[key] ?? null) !== entry.after[key])
               .map((key) => (
                 <div key={key} className="flex flex-wrap items-center gap-x-2 text-[0.8125rem] tabular-nums">
-                  <span className="text-muted-foreground mr-auto">{labels[key]}</span>
+                  <span className="text-muted-foreground mr-auto">
+                    {key === "generationKwh" ? "发电量" : labels[key]}
+                  </span>
                   {display(key, entry.before, unit)}
                   <ArrowRight className="text-muted-foreground size-3.5" />
                   {display(key, entry.after, unit)}

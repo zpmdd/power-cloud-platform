@@ -1,13 +1,13 @@
 # 电力云平台多口径电量
 
-本地演示使用虚构电站和虚构数据。所有电量以整数 kWh 传输，1 kWh 等于 0.0001 万 kWh。先按 kWh 合计，展示万 kWh 时保留四位小数。
+本地演示使用虚构电站和虚构数据。JSON 电量以整数 kWh 传输，1 kWh 等于 0.0001 万 kWh。先按 kWh 合计，展示万 kWh 时保留四位小数。
 
 ## 数据与权限
 
 - 发电量、发电计划实时取自 `daily`、`plans`。原发电修订、历史和报表保留在站点的 `energy`、`reports` 接口。本模块不会写入这些表。
 - 上网月计划在 `metering_plans`。上网、下网、综合厂用、限电标记、限电量及故障损失电量在 `metering_daily`。两表以站点、期间、版本为主键，只追加版本，汇总取每个期间最新的一条。各项独立填报，缺报不从其他读数推算。下网和厂用没有计划。故障损失量直接填报，限电率尚无约定分母，暂不计算。
 - 种子覆盖 2026 年 10 至 12 月。每日第一个版本为独立虚构初值，重启保留后续修订。站点路由负责读写事务和角色范围，写入在 `BEGIN IMMEDIATE` 内完成。本模块不自行提交。
-- 请求头 `X-Demo-Role` 使用本机模拟角色。`operator` 读写 S1，`reviewer` 只读 S1，`manager` 只读 S1、S2。
+- 模拟角色模式使用请求头 `X-Demo-Role`。`operator` 读写 S1，`reviewer` 只读 S1，`manager` 只读 S1、S2。本机登录模式复用站点路由的授权范围，详情与下载同样受限。
 
 ## 接口
 
@@ -16,6 +16,8 @@
 | 方法和路径 | 说明 |
 | --- | --- |
 | `GET ?month=2026-11` | 默认 2026-11，返回 `stationId`、当月指标和 `days`。 |
+| `GET /daily/2026-11-01` | 返回 `stationId, day, sources`。同一个只读事务中查询当前读数和两份历史。日期非法返回 400，双方均无日报返回 404。 |
+| `GET /daily/export?month=2026-11&unit=wan` | 本站整月合并日报 CSV。默认月份 2026-11，默认单位 `kwh` 为整数 kWh，`wan` 为四位小数的万 kWh。 |
 | `GET /annual?year=2026&startMonth=1&endMonth=12` | 默认 2026 全年。起止月为 1 至 12，可带前导零。返回 `stationId, year, months, total`。包含区间内每个自然月和全区间合计。 |
 | `POST /plans/2027-01`、`PUT /plans/2026-11` | 新增、修订上网月计划，提交 `kwh, version, reason`。 |
 | `POST /daily/2027-01-01`、`PUT /daily/2026-11-01` | 新增、修订独立日报，提交 `version, reason` 和至少一个可写字段。 |
@@ -45,6 +47,12 @@ S1 初始月报节选，`days` 仅展示首日，完整结果为 30 日。
 - `days` 对两个日报来源取日期并集。缺失一侧的读数和版本为 null。`generationKwh, generationVersion` 为只读发电数据。`version` 只对应独立日报。可写字段为 `exportKwh, importKwh, auxiliaryKwh, limited, curtailedKwh, faultLossKwh`。省略字段保留原值，显式 null 清空该项。须保留至少一项，含 false 或 0。
 - 新增传版本 0，修订传当前版本。电量限 0 至 1000000000 整数 kWh。计划值必填。`limited` 接受布尔值或 null。`reason` 需要非空说明，最多 1000 字符。成功返回 `stationId, period, version` 及完整可写字段。参数错误或无变化返回 400，越权 403，未知记录 404，方法不支持 405，重复新增和过期版本 409，错误体为 `{"error":"记录已变更，请刷新"}` 等。
 
+### 生产日报详情和合并导出
+
+详情的 `day` 与月报中同一自然日的记录结构相同。`sources.generation` 对应发电日报，取 `daily` 当前值和 `revisions` 历史。`sources.independent` 对应独立电量日报，取 `metering_daily` 最新版本及历史。两份来源各自返回 `{name, history}`，未报的来源为 null，已报且无操作记录时历史为空数组。历史按版本升序排列，发电修订前后值使用 `before.generationKwh` 和 `after.generationKwh`。两个版本独立计数，原发电与独立日报的历史接口保持不变。
+
+整月导出使用查询时的最新数据，按日期升序，两份来源同日只占一行。缺报读数与版本留空，实报零保留数值，限电标记区分限电、未限电和空白。无日报的月份只返回表头。文件为带 BOM 的 UTF-8，不含修订原因。页面筛选不会限制整月下载，另有筛选结果导出。
+
 ## 本地验收
 
 仓库根目录执行内存库测试，Python 3.9 标准库即可。
@@ -59,3 +67,4 @@ PYTHONPATH=services/api:. python3 -m unittest discover -s modules/metering -v
 2. 向 `PUT /plans/2026-11` 提交 `{"version":1,"kwh":4597225,"reason":"虚构计划调整"}`，上网完成率变为 100%。重复提交得到 409。
 3. 向 `PUT /daily/2026-11-01` 提交 `{"version":1,"exportKwh":188542,"reason":"虚构复核"}`，当月和全年上网实绩各增加 1 kWh。查两条历史，确认版本 2 及前后值。重启后结果保留。发电、下网、厂用和 S2 不变。
 4. 向原接口 `PUT /api/stations/S1/energy/2026-11-01` 提交 `{"version":1,"kwh":245203,"reason":"虚构发电复核"}`，本月发电实绩变为 5459299 kWh，其余口径不变。使用只读角色写入返回 403。
+5. 读取 `GET /daily/2026-11-01`，两份来源均为版本 2，各有一次修订。下载 `GET /daily/export?month=2026-11&unit=wan`，应有 30 行明细，首日发电 24.5203、上网 18.8542、下网 0.0000 万 kWh，9 日综合厂用留空。

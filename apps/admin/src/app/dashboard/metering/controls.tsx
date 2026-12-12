@@ -51,10 +51,12 @@ export function CsvButton({
   name,
   headers,
   rows,
+  label = "导出 CSV",
 }: {
   name: string;
   headers: string[];
   rows: (string | number | null)[][];
+  label?: string;
 }) {
   const { station } = useStation();
   function save() {
@@ -75,7 +77,7 @@ export function CsvButton({
   return (
     <Button size="sm" variant="outline" disabled={!rows.length} onClick={save}>
       <Download />
-      导出 CSV
+      {label}
     </Button>
   );
 }
@@ -133,18 +135,12 @@ export function Overview({ summary, kind, unit }: { summary: Summary; kind: Kind
         {items.map(([title, value, suffix]) => (
           <div
             key={title}
-            className={
-              "min-w-0 space-y-2 p-4 not-last:border-r @xl:px-5" +
-              (planned ? "@max-4xl:nth-[-n+2]:border-b @max-4xl:nth-[2]:border-r-0" : "")
-            }
+            className={`min-w-0 space-y-2 p-4 not-last:border-r @xl:px-5 ${planned ? "@max-4xl:nth-[-n+2]:border-b @max-4xl:nth-[2]:border-r-0" : ""}`}
           >
             <dt className="text-muted-foreground text-[0.8125rem]">{title}</dt>
             <dd className="flex flex-wrap items-baseline gap-x-1.5">
               <strong
-                className={
-                  "text-[clamp(1.125rem,2.1cqi,1.75rem)] leading-tight font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums" +
-                  (title === types[kind] ? "text-(--series-primary)" : "")
-                }
+                className={`text-[clamp(1.125rem,2.1cqi,1.75rem)] leading-tight font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums ${title === types[kind] ? "text-(--series-primary)" : ""}`}
               >
                 {value}
               </strong>

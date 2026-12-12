@@ -1,5 +1,7 @@
 """电力云平台 · 多口径电量。发电量只读，其他读数和上网计划独立留存。"""
 import calendar
+import csv
+import io
 import re
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
@@ -138,23 +140,66 @@ def _metric(plan, actual, days, comparable=True):
                 deviationKwh=actual - plan if comparable else None, completionRate=rate)
 
 
-def _month_data(db, sid, months):
-    first, last = months[0], months[-1]
-    start, end = first + "-01", last + "-31"
-    plans = dict(db.execute("SELECT month, kwh FROM plans WHERE station=? AND month BETWEEN ? AND ?",
-                            (sid, first, last)))
+def _daily_rows(db, sid, start, end):
+    """两个来源在站内按自然日取并集，缺一侧时保持空值和空版本。"""
     generation = {r["day"]: r for r in db.execute(
         "SELECT day, kwh, version FROM daily WHERE station=? AND day BETWEEN ? AND ?",
         (sid, start, end))}
-    targets = _current(db, sid, "plans", first, last)
     readings = _current(db, sid, "daily", start, end)
-    grouped = {month: [] for month in months}
     for day in sorted(generation.keys() | readings.keys()):
         gen, reading = generation.get(day), readings.get(day)
-        grouped[day[:7]].append(dict(
+        yield dict(
             date=day, generationKwh=gen["kwh"] if gen else None,
             generationVersion=gen["version"] if gen else None,
-            version=reading["version"] if reading else None, **_values("daily", reading)))
+            version=reading["version"] if reading else None, **_values("daily", reading))
+
+
+def _daily_detail(db, sid, day):
+    record = next(_daily_rows(db, sid, day, day), None)
+    check(record, 404, "该日暂无生产日报")
+    generation = independent = None
+    if record["generationVersion"] is not None:
+        changes = [dict(before={"generationKwh": row["beforeKwh"]}, after={"generationKwh": row["kwh"]},
+                        version=row["version"], role=row["role"], reason=row["reason"], at=row["at"])
+                   for row in db.execute("""
+                       SELECT beforeKwh,kwh,version,role,reason,at FROM revisions
+                       WHERE station=? AND day=? ORDER BY version
+                   """, (sid, day))]
+        generation = dict(name="发电日报", history=changes)
+    if record["version"] is not None:
+        independent = dict(name="独立电量日报", history=_history(db, sid, "daily", day))
+    return dict(stationId=sid, day=record, sources=dict(generation=generation, independent=independent))
+
+
+def _daily_export(db, sid, month, unit):
+    def amount(value):
+        if value is None or unit == "kwh":
+            return value
+        return f"{Decimal(value) / 10000:.4f}"
+
+    suffix = "（万 kWh）" if unit == "wan" else "（kWh）"
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["电站（虚构样例）", "日期", "发电量" + suffix, "上网电量" + suffix,
+                     "下网电量" + suffix, "综合厂用电量" + suffix, "限电状态",
+                     "限电量" + suffix, "故障损失电量" + suffix, "发电日报版本", "独立电量日报版本"])
+    for row in _daily_rows(db, sid, month + "-01", month + "-31"):
+        writer.writerow([sid, row["date"], amount(row["generationKwh"]), amount(row["exportKwh"]),
+                         amount(row["importKwh"]), amount(row["auxiliaryKwh"]),
+                         {True: "限电", False: "未限电", None: ""}[row["limited"]],
+                         amount(row["curtailedKwh"]), amount(row["faultLossKwh"]),
+                         row["generationVersion"], row["version"]])
+    return f"{sid}-{month}-daily-{unit}.csv", "text/csv", "\ufeff" + output.getvalue()
+
+
+def _month_data(db, sid, months):
+    first, last = months[0], months[-1]
+    plans = dict(db.execute("SELECT month, kwh FROM plans WHERE station=? AND month BETWEEN ? AND ?",
+                            (sid, first, last)))
+    targets = _current(db, sid, "plans", first, last)
+    grouped = {month: [] for month in months}
+    for row in _daily_rows(db, sid, first + "-01", last + "-31"):
+        grouped[row["date"][:7]].append(row)
 
     rows = []
     for month, days in grouped.items():
@@ -213,6 +258,12 @@ def handle(db, method, sid, tail, query, role, body):
         months = [f"{year}-{m:02}" for m in range(start, end + 1)]
         rows, _ = _month_data(db, sid, months)
         return dict(stationId=sid, year=year, months=rows, total=_total(rows))
+    if tail == ["daily", "export"]:
+        check(method == "GET", 405, "合并日报仅支持导出")
+        check(set(query) <= {"month", "unit"}, 400, "整月导出仅接受月份和单位")
+        month = _param(query, "month", "2026-11", MONTH)
+        unit = _param(query, "unit", "kwh", r"kwh|wan")
+        return _daily_export(db, sid, month, unit)
     if tail[0] in FIELDS and (len(tail) == 2 or tail[2:] == ["history"]):
         check(not query)
         kind, period = tail[:2]
@@ -227,6 +278,8 @@ def handle(db, method, sid, tail, query, role, body):
         if len(tail) == 3:
             check(method == "GET", 405, "历史仅支持查询")
             return _history(db, sid, kind, period)
+        if kind == "daily" and method == "GET":
+            return _daily_detail(db, sid, period)
         check(method in ("POST", "PUT"), 405, "请新增或修订记录")
         return _save(db, sid, kind, period, role, method, body)
     raise Problem(404, "资源不存在")
