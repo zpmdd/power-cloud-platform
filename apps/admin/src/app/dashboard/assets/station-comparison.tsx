@@ -1,0 +1,270 @@
+import { useCallback, useEffect, useState } from "react";
+
+import { ArrowLeft, Download } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { useOperation } from "@/hooks/use-resource";
+import { errorMessage } from "@/lib/api";
+import { number, type Station } from "@/lib/power";
+
+import { PageHeading } from "../_components/controls";
+import { useStation } from "../_components/scope";
+import { Empty, Pending } from "../_components/state";
+import { AssetFilters, Choice } from "./asset-filters";
+import type { Filters } from "./assets";
+import {
+  comparisonCSV,
+  comparisonStats,
+  comparisonTable,
+  comparisonTypes,
+  distinctStations,
+  type StationStats,
+  verifyStations,
+} from "./comparison";
+
+type Load<T> = (signal: AbortSignal) => Promise<T>;
+
+function useComparisonData<T>(read: Load<T>, revision: number) {
+  const [result, setResult] = useState<{ read: Load<T>; revision: number; data?: T; error?: string } | undefined>(
+    undefined,
+  );
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void read(signal).then(
+      (data) => {
+        if (!signal.aborted) setResult({ read, revision, data });
+      },
+      (error) => {
+        if (!signal.aborted) setResult({ read, revision, error: errorMessage(error) });
+      },
+    );
+    return () => controller.abort();
+  }, [read, revision]);
+  return result?.read === read && result.revision === revision ? result : undefined;
+}
+
+function ComparisonFailure({ message, retry }: { message: string; retry: () => void }) {
+  const { reload } = useStation();
+  return (
+    <div className="space-y-3 p-4 text-center">
+      <Pending error={message} reload={retry} />
+      <p className="text-muted-foreground text-xs">数据未核对完整，已暂停合计和导出。授权范围变化时请刷新站点列表。</p>
+      <Button size="sm" variant="outline" onClick={reload}>
+        刷新授权站点
+      </Button>
+    </div>
+  );
+}
+
+function downloadTable(csv: string) {
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "电力云平台-多站设备统计（虚构样例）.csv";
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  link.click();
+}
+
+function RowCells({ cells, headers }: { cells: (string | number)[]; headers: string[] }) {
+  return (
+    <>
+      <th
+        scope="row"
+        className="bg-card sticky left-0 z-10 max-w-48 min-w-32 [overflow-wrap:anywhere] whitespace-normal"
+      >
+        {cells[0]}
+      </th>
+      {cells.slice(1).map((cell, index) => (
+        <td key={headers[index + 1]} className={typeof cell === "number" ? "text-right" : ""}>
+          {typeof cell === "number" ? number(cell) : cell}
+        </td>
+      ))}
+    </>
+  );
+}
+
+function Report({
+  rows,
+  types,
+  filters,
+  sites,
+  block,
+}: {
+  rows: StationStats[];
+  types: string[];
+  filters: Filters;
+  sites: Station[];
+  block: (message: string) => void;
+}) {
+  const { role } = useStation();
+  const { busy, execute } = useOperation();
+  const table = comparisonTable(rows, types);
+
+  function exportCurrent() {
+    void execute(
+      (signal) => verifyStations(role, sites, signal).catch(errorMessage),
+      (message) => {
+        if (message) {
+          block(message);
+          return;
+        }
+        try {
+          downloadTable(comparisonCSV(table, filters));
+          toast.success("已请求下载当前对照表");
+        } catch {
+          toast.error("未能下载对照表，请重试。");
+        }
+      },
+    );
+  }
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3">
+        <h2 className="panel-title">设备统计 · {rows.length} 站</h2>
+        <Button size="sm" variant="outline" disabled={busy} onClick={exportCurrent}>
+          <Download />
+          {busy ? "正在核对授权…" : "导出 CSV"}
+        </Button>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="data-table">
+          <caption className="sr-only">授权站点设备数量与全站装机对照</caption>
+          <thead>
+            <tr>
+              {table.headers.map((header, index) => (
+                <th
+                  key={header}
+                  scope="col"
+                  className={index >= 3 ? "text-right" : "first:bg-muted first:sticky first:left-0 first:z-10"}
+                >
+                  {header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {table.body.map((cells, index) => (
+              <tr key={rows[index].stationId}>
+                <RowCells cells={cells} headers={table.headers} />
+              </tr>
+            ))}
+          </tbody>
+          <tfoot className="bg-muted/50 border-t font-semibold">
+            <tr>
+              <RowCells cells={table.footer} headers={table.headers} />
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      {rows.every((row) => row.total === 0) && <Empty>所选站点没有符合条件的设备，仍计入各站全站装机。</Empty>}
+    </>
+  );
+}
+
+function choices(items: string[]): [string, string][] {
+  return Array.from(new Set(items), (item) => [item, item]);
+}
+
+export function StationComparison({ initial, back }: { initial: Filters; back: () => void }) {
+  const { role, stations } = useStation();
+  const [sites] = useState(() => distinctStations(stations));
+  const [filters, setFilters] = useState({ ...initial, modelClassId: "" });
+  const [owner, setOwner] = useState("");
+  const [energy, setEnergy] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [blocked, setBlocked] = useState("");
+  function retry() {
+    setBlocked("");
+    setRevision((value) => value + 1);
+  }
+  const types = useComparisonData(
+    useCallback((signal) => comparisonTypes(role, sites, signal), [role, sites]),
+    revision,
+  );
+  const stats = useComparisonData(
+    useCallback((signal) => comparisonStats(role, sites, filters, signal), [role, sites, filters]),
+    revision,
+  );
+  const all = !blocked && types?.data ? stats?.data : undefined;
+  const rows = all?.filter((item) => (!owner || item.owner === owner) && (!energy || item.energyType === energy));
+  const columns =
+    types?.data && all
+      ? Array.from(
+          new Set([...types.data.map((group) => group.type), ...all.flatMap((row) => Object.keys(row.byType))]),
+        )
+      : undefined;
+  const error = blocked || (types?.error ?? stats?.error);
+  function clearStations() {
+    setOwner("");
+    setEnergy("");
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageHeading title="多站设备统计" detail={`工作台已授权 ${sites.length} 站 · 仅统计虚构设备资料`} reload={retry}>
+        <Button variant="outline" onClick={back}>
+          <ArrowLeft />
+          返回设备运维中心
+        </Button>
+      </PageHeading>
+      {!sites.length && <Empty>当前没有授权站点</Empty>}
+      {sites.length > 0 && (
+        <section className="panel @container overflow-hidden" aria-label="多站对照">
+          <div className="space-y-2 border-b p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="panel-title mr-2">统计范围</h2>
+              {all && (
+                <>
+                  <Choice
+                    label="业主"
+                    value={owner}
+                    change={setOwner}
+                    options={choices(all.map((site) => site.owner))}
+                  />
+                  <Choice
+                    label="能源类型"
+                    value={energy}
+                    change={setEnergy}
+                    options={choices(all.map((site) => site.energyType))}
+                  />
+                  <Button size="sm" variant="ghost" disabled={!owner && !energy} onClick={clearStations}>
+                    清除站点筛选
+                  </Button>
+                </>
+              )}
+            </div>
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              业主和能源类型决定纳入哪些站点。全站装机按站点计一次，设备筛选只影响数量。站内区域和模型分类仅用于单站视图。
+            </p>
+          </div>
+          {!blocked && types?.data && (
+            <AssetFilters filters={filters} change={setFilters} types={types.data} classes={[]} />
+          )}
+          {error && <ComparisonFailure message={error} retry={retry} />}
+          {!error && (!rows || !columns) && <Pending reload={retry} />}
+          {rows && columns && !rows.length && (
+            <Empty>
+              没有符合条件的授权站点
+              <Button variant="outline" size="sm" onClick={clearStations}>
+                清除站点筛选
+              </Button>
+            </Empty>
+          )}
+          {rows && columns && rows.length > 0 && (
+            <Report
+              key={JSON.stringify([owner, energy])}
+              rows={rows}
+              types={columns}
+              filters={filters}
+              sites={sites}
+              block={setBlocked}
+            />
+          )}
+        </section>
+      )}
+    </div>
+  );
+}

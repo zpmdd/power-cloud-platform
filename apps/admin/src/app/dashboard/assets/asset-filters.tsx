@@ -187,11 +187,13 @@ export function AssetFilters({
   change,
 }: {
   filters: Filters;
-  types: AssetType[];
+  types: Pick<AssetType, "type" | "models">[];
   classes: ModelClass[];
   change: (filters: Filters) => void;
 }) {
-  const models = types.filter((group) => !filters.type || group.type === filters.type).flatMap((group) => group.models);
+  const models = Array.from(
+    new Set(types.filter((group) => !filters.type || group.type === filters.type).flatMap((group) => group.models)),
+  );
   return (
     <div className="flex flex-wrap items-center gap-2 px-4 py-3">
       <Keyword

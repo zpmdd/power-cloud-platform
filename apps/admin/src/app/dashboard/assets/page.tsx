@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import { ChartNoAxesCombined } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
@@ -26,6 +28,7 @@ import {
   type Stats,
 } from "./assets";
 import { PositionEditor } from "./position-editor";
+import { StationComparison } from "./station-comparison";
 
 const views = [
   ["devices", "设备清单"],
@@ -36,10 +39,11 @@ const views = [
 ];
 
 export default function AssetsPage() {
-  const { role, station } = useStation();
+  const { role, station, stations, username } = useStation();
   const base = stationPath(station.id, "assets");
   const [areaId, setAreaId] = useState(station.id);
   const [view, setView] = useState("devices");
+  const [comparing, setComparing] = useState(false);
   const [filters, setFilters] = useState(emptyFilters);
   const [selected, setSelected] = useState("");
   const [dialog, setDialog] = useState<Selection | undefined>(undefined);
@@ -98,6 +102,15 @@ export default function AssetsPage() {
 
   const root = areas.data;
   const groups = types.data;
+  if (comparing) {
+    return (
+      <StationComparison
+        key={JSON.stringify([role, username, stations])}
+        initial={view === "parts" ? emptyFilters : filters}
+        back={() => setComparing(false)}
+      />
+    );
+  }
   if (
     (root && root.id !== station.id) ||
     (stats.data && stats.data.stationId !== station.id) ||
@@ -112,6 +125,10 @@ export default function AssetsPage() {
         detail={`${station.name} · 装机 ${number(station.capacityMW)} MW · 设备与点位均为虚构样例${role !== "operator" ? " · 只读" : ""}`}
         reload={refresh}
       >
+        <Button variant="outline" onClick={() => setComparing(true)}>
+          <ChartNoAxesCombined />
+          多站对照
+        </Button>
         {root && <AreaPicker root={root} selected={areaId} choose={choose} />}
       </PageHeading>
       {(!root || !groups) && <Pending error={areas.error ?? types.error} reload={refresh} />}

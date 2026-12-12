@@ -100,7 +100,7 @@ export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area;
         <Empty>没有符合条件的设备</Empty>
       )}
       <p className="text-muted-foreground border-t px-4 py-3 text-xs">
-        各项数量按当前筛选统计。每台设备仅计入直属区域{stats.byModelClass && "和直属模型分类"}。
+        数量按本站当前筛选统计，装机容量始终取全站值。每台设备仅计入直属区域{stats.byModelClass && "和直属模型分类"}。
       </p>
     </>
   );
