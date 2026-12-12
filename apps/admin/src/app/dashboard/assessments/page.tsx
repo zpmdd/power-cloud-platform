@@ -7,7 +7,7 @@ import { ArrowDownRight, ArrowUpRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useResource } from "@/hooks/use-resource";
-import { stationPath } from "@/lib/api";
+import { isSnapshot, stationPath } from "@/lib/api";
 import { monthLabel, number, timestamp } from "@/lib/power";
 
 import { FileButton, MonthSelect, PageHeading } from "../_components/controls";
@@ -15,7 +15,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { AnnualTable, YearPicker } from "./annual-table";
 import { AssessmentDialog, type Selection } from "./assessment-dialog";
-import { type AnnualReport, type Filters, kinds, type Report, statuses, yuan } from "./assessments";
+import { type AnnualReport, type Filters, kinds, matchesReport, type Report, statuses, yuan } from "./assessments";
 
 const views = { details: "奖惩明细", month: "年度分月", unit: "按考核单位" } as const;
 const periods = { year: "全年", range: "月份范围" };
@@ -77,10 +77,14 @@ export default function Page() {
     }
   }
   const base = stationPath(station.id, annual ? "assessments/annual" : "assessments");
-  const report = useResource<Report | AnnualReport>(role, invalid ? null : `${base}?${query}`);
-  const data = report.data && "records" in report.data ? report.data : undefined;
-  const summary = report.data && "months" in report.data ? report.data : undefined;
-  const exportPath = `${base}/export?${query}${annual ? `&group=${view}` : ""}`;
+  const report = useResource<Report | AnnualReport>(role, invalid ? null : `${base}?${query}`, month);
+  const mismatch = report.data !== undefined && !matchesReport(report.data, station.id, query, annual);
+  const current = mismatch ? undefined : report.data;
+  const error = mismatch ? "奖惩报表与当前电站、时段或筛选条件不符，无法导出，请重试。" : report.error;
+  const data = current && "records" in current ? current : undefined;
+  const summary = current && "months" in current ? current : undefined;
+  const snapshot = isSnapshot(current?.snapshot) ? current.snapshot : undefined;
+  const exportPath = snapshot ? `${base}/export?${query}${annual ? `&group=${view}` : ""}&snapshot=${snapshot}` : "";
   const filename = `${station.id}-assessments-${periodKey}${annual ? `-${view}` : ""}.csv`;
   const filtered = Object.values(filters).some(Boolean);
   const units = data?.availableUnits ?? (filters.unit ? [filters.unit] : []);
@@ -104,7 +108,7 @@ export default function Page() {
         title="两个细则考核"
         detail={
           <>
-            {station.name} · {report.data?.notice ?? "本机虚构台账，金额仅供核对，不参与结算"}
+            {station.name} · {current?.notice ?? "本机虚构台账，金额仅供核对，不参与结算"}
             {role === "manager" && " · 只读"}
           </>
         }
@@ -128,7 +132,7 @@ export default function Page() {
           key={exportPath}
           path={exportPath}
           filename={filename}
-          disabled={annual ? !summary?.total.count : !data?.records.length}
+          disabled={!snapshot || (annual ? !summary?.total.count : !data?.records.length)}
         />
         {period === "month" && role === "operator" && (
           <Button disabled={!data?.items.length} onClick={() => data && setSelection({ items: data.items })}>
@@ -137,6 +141,13 @@ export default function Page() {
           </Button>
         )}
       </PageHeading>
+      {current && !snapshot && (
+        <p role="status" className="text-muted-foreground text-sm">
+          {current.snapshot === undefined
+            ? "当前服务未提供奖惩报表快照，仍可查阅记录，暂不能导出 CSV。"
+            : "奖惩报表快照格式异常，暂不能导出 CSV，请刷新后重试。"}
+        </p>
+      )}
       <fieldset className="bg-muted flex w-fit max-w-full flex-wrap gap-1 rounded-lg p-1">
         <legend className="sr-only">考核视图</legend>
         {(["details", "month", "unit"] as const).map((name) => (
@@ -162,7 +173,7 @@ export default function Page() {
         (summary ? (
           <AnnualTable report={summary} periodLabel={periodLabel} group={view} drill={showRecords} />
         ) : (
-          <Pending {...report} />
+          <Pending error={error} reload={report.reload} />
         ))}
       {!invalid && !annual && (
         <section className="panel overflow-hidden">
@@ -201,7 +212,7 @@ export default function Page() {
               )}
             </div>
           </div>
-          {!data && <Pending {...report} />}
+          {!data && <Pending error={error} reload={report.reload} />}
           {data && !data.records.length && (
             <Empty>{filtered ? "当前时段没有符合筛选条件的记录。" : "该站所选时段暂无奖惩记录。"}</Empty>
           )}

@@ -20,13 +20,14 @@ export type Assessment = {
 };
 
 type YearPeriod =
-  | { periodType: "year"; year: string }
+  | { periodType?: "year"; year: string }
   | { periodType: "range"; year: string; startMonth: number; endMonth: number };
 
-export type Report = (YearPeriod | { periodType: "month"; month: string }) & {
+export type Report = (YearPeriod | { periodType?: "month"; month: string }) & {
   notice: string;
   stationId: string;
-  availableUnits: string[];
+  snapshot?: string;
+  availableUnits?: string[];
   items: Item[];
   records: Assessment[];
   rewardFen: number;
@@ -47,6 +48,7 @@ export type Summary = {
 export type AnnualReport = YearPeriod & {
   notice: string;
   stationId: string;
+  snapshot?: string;
   months: (Summary & { month: string })[];
   units: (Summary & { unit: string })[];
   total: Summary;
@@ -56,6 +58,60 @@ export type Detail = Assessment & {
   notice: string;
   history: { action: "register" | "confirm"; role: Role; at: string; note: string; version: number }[];
 };
+
+function hasCount(row: Summary | null) {
+  return !!row && Number.isSafeInteger(row.count) && row.count >= 0;
+}
+
+export function matchesReport(
+  report: Report | AnnualReport | null,
+  stationId: string,
+  query: URLSearchParams,
+  annual: boolean,
+) {
+  if (report?.stationId !== stationId) return false;
+  const { month, year, startMonth, endMonth, unit, kind, status } = Object.fromEntries(query);
+  const start = Number(startMonth ?? 1);
+  const end = Number(endMonth ?? 12);
+  // 早期服务的单月、全年查询只回传 month 或 year，仍可查看。
+  const legacy = report.periodType === undefined && report.snapshot === undefined;
+  if (month) {
+    if ((!legacy && report.periodType !== "month") || !("month" in report) || report.month !== month) return false;
+  } else {
+    if (!("year" in report) || report.year !== year) return false;
+    if (startMonth) {
+      if (report.periodType !== "range" || report.startMonth !== start || report.endMonth !== end) return false;
+    } else if (!legacy && report.periodType !== "year") return false;
+  }
+  const months = month
+    ? [month]
+    : Array.from({ length: end - start + 1 }, (_, i) => `${year}-${String(start + i).padStart(2, "0")}`);
+  if (annual) {
+    return (
+      "months" in report &&
+      Array.isArray(report.months) &&
+      report.months.length === months.length &&
+      report.months.every((row, i) => hasCount(row) && row.month === months[i]) &&
+      Array.isArray(report.units) &&
+      report.units.every((row) => hasCount(row) && typeof row.unit === "string") &&
+      hasCount(report.total)
+    );
+  }
+  return (
+    "records" in report &&
+    Array.isArray(report.items) &&
+    (report.availableUnits === undefined || Array.isArray(report.availableUnits)) &&
+    Array.isArray(report.records) &&
+    report.records.every(
+      (row: Assessment | null) =>
+        row?.stationId === stationId &&
+        months.includes(row.month) &&
+        (!unit || row.unit === unit) &&
+        (!kind || row.kind === kind) &&
+        (!status || row.status === status),
+    )
+  );
+}
 
 export function yuan(fen: number) {
   return `${Math.floor(fen / 100).toLocaleString("zh-CN")}.${String(fen % 100).padStart(2, "0")}`;
