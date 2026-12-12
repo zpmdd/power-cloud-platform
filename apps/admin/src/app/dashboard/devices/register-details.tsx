@@ -136,7 +136,16 @@ function EditForm({
         signal,
         { method: "PUT", body },
       );
-      if (updated?.stationId === station.id && updated.id === row.id && updated.version === row.version + 1) {
+      if (
+        updated?.stationId === station.id &&
+        updated.id === row.id &&
+        updated.version === body.version + 1 &&
+        updated.assetCode === body.assetCode &&
+        updated.commissionedAt === body.commissionedAt &&
+        updated.registeredAt === body.registeredAt &&
+        updated.organization === body.organization &&
+        updated.note === body.note
+      ) {
         return updated;
       }
     } catch (error) {
