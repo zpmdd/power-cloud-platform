@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from domain import Problem, SCOPES, check, now
 from .export import export_report
-from .overview import overview
+from .overview import _business_day, overview
 from .reports import details, period, statistics
 
 
@@ -30,6 +30,8 @@ LABELS = {
     "description": "隐患内容", "owner": "负责人", "foundDate": "发现日期",
     "dueDate": "整改期限", "action": "动作", "note": "说明",
     "from": "开始日期", "to": "结束日期",
+    "foundFrom": "发现起始日期", "foundTo": "发现结束日期",
+    "closedFrom": "复查销号起始日期", "closedTo": "复查销号结束日期",
 }
 
 
@@ -40,13 +42,20 @@ def _text(body, key, required=True):
     return value.strip()
 
 
+def _valid_day(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}", value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _day(body, key):
     value = _text(body, key)
-    check(re.fullmatch(r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}", value), 400, f"{LABELS[key]}无效")
-    try:
-        return date.fromisoformat(value).isoformat()
-    except ValueError:
-        raise Problem(400, f"{LABELS[key]}无效") from None
+    check(_valid_day(value), 400, f"{LABELS[key]}无效")
+    return value
 
 
 def _record(entry, action, role, at, note, status, **details):
@@ -244,10 +253,37 @@ def _report_filters(query, allowed):
     return _filters(filters, allowed), option == ["1"]
 
 
+def _date_bounds(filters, first, last):
+    if first not in filters and last not in filters:
+        return None
+    start = _day(filters, first) if first in filters else "1000-01-01"
+    end = _day(filters, last) if last in filters else "9999-12-31"
+    check(start <= end, 400, f"{LABELS[first]}不能晚于结束日期")
+    return start, end
+
+
+def _closed_day(entry):
+    # 旧记录缺值时不借用期限或最后动作。无偏移的历史时间按东八区读取。
+    stamp = entry.get("archivedAt")
+    if entry.get("status") != "archived" or not isinstance(stamp, str) or not _valid_day(stamp[:10]):
+        return ""
+    if len(stamp) == 10:
+        return stamp
+    if stamp[10] not in "T ":
+        return ""
+    # 兼容旧版 Python 未识别的 +0800 等紧凑偏移。
+    return _business_day(re.sub(r"([+-][0-9]{2})([0-9]{2})$", r"\1:\2", stamp))
+
+
+def _contains(value, keyword):
+    return isinstance(value, str) and keyword in value.casefold()
+
+
 def _list(db, sid, kind, query):
     allowed = {"status", "q", "project", "month", "week"}
     if kind == "hazards":
-        allowed.add("inspectionId")
+        allowed.update({"inspectionId", "location", "owner",
+                        "foundFrom", "foundTo", "closedFrom", "closedTo"})
     filters = _filters(query, allowed)
     status = filters.get("status")
     statuses = ({"planned", "executed", "archived"} if kind == "inspections" else
@@ -258,6 +294,10 @@ def _list(db, sid, kind, query):
     fields = ("id", "project", "unit", "inspector", "content", "result", "location",
               "description", "owner", "rectification")
     dates = period(filters) if "week" in filters or "month" in filters else None
+    found = _date_bounds(filters, "foundFrom", "foundTo")
+    closed = _date_bounds(filters, "closedFrom", "closedTo")
+    owner = _text(filters, "owner", False)
+    location = _text(filters, "location", False).casefold()
     if "inspectionId" in filters:
         _get(db, sid, "inspections", filters["inspectionId"])
         entries = _linked(db, sid, filters["inspectionId"])
@@ -267,14 +307,26 @@ def _list(db, sid, kind, query):
         entries = (json.loads(row[0]) for row in rows)
     result = []
     for entry in entries:
-        if status and status != entry["status"]:
+        if status and status != entry.get("status"):
             continue
-        if project and project != entry["project"]:
+        if project and project != entry.get("project"):
             continue
-        day = entry.get("checkedDate") or entry.get("plannedDate") or entry["foundDate"]
-        if dates and not dates["startDate"] <= day <= dates["endDate"]:
+        if owner and owner != entry.get("owner"):
             continue
-        if keyword and not any(keyword in entry.get(key, "").casefold() for key in fields):
+        if location and not _contains(entry.get("location"), location):
+            continue
+        if dates or found:
+            day = (entry.get("foundDate") if kind == "hazards"
+                   else entry.get("checkedDate") or entry.get("plannedDate"))
+            if not _valid_day(day):
+                continue
+            if dates and not dates["startDate"] <= day <= dates["endDate"]:
+                continue
+            if found and not found[0] <= day <= found[1]:
+                continue
+        if closed and not closed[0] <= _closed_day(entry) <= closed[1]:
+            continue
+        if keyword and not any(_contains(entry.get(key), keyword) for key in fields):
             continue
         result.append(entry)
     return result

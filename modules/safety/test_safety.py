@@ -8,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from domain import Problem
 from modules import safety
@@ -291,6 +291,118 @@ class SafetyTest(unittest.TestCase):
         self.assertEqual((report["startDate"], report["endDate"]), ("2026-12-28", "2027-01-03"))
         self.assertEqual(self.call("hazards?q=值班&status=registered")[0]["id"], "S1-H1")
         self.assertEqual(self.call("hazards?q=不存在"), [])
+
+    def test_hazard_discovery_and_closure_intersect_existing_filters(self):
+        plan = self.call("inspections", dict(PLAN, plannedDate="2026-11-29"))
+        self.call("inspections/" + plan["id"] + "/actions", dict(EXECUTE, checkedDate="2026-11-30"))
+        linked = dict(HAZARD, inspectionId=plan["id"])
+        pending = self.call("hazards", linked)
+        path = "hazards/" + self.call("hazards", linked)["id"] + "/actions"
+        self.call(path, SUBMIT)
+        self.now.return_value = "2026-12-01T00:00:00+08:00"
+        closed = self.call(path, ARCHIVE, "reviewer")
+        later = self.call("hazards", dict(HAZARD, project=PLAN["project"], foundDate="2026-12-01"))
+        self.assertEqual(self.call("hazards?foundFrom=2026-11-30"), [later, closed, pending])
+        self.assertEqual(self.call("hazards?foundTo=2026-11-30&project=" + PLAN["project"]),
+                         [closed, pending])
+        self.assertEqual(self.call("hazards?closedTo=2026-12-01"), [closed])
+        self.assertEqual(self.call("hazards?closedFrom=2026-12-01"), [closed])
+        self.assertEqual(self.call("hazards?closedTo=2026-11-30"), [])
+        self.assertEqual(self.call("hazards?closedFrom=2026-12-02"), [])
+        filters = dict(foundFrom="2026-11-30", foundTo="2026-11-30",
+                       closedFrom="2026-12-01", closedTo="2026-12-01",
+                       q="已更换", status="archived", project=PLAN["project"],
+                       inspectionId=plan["id"], location="示例区", owner=HAZARD["owner"])
+        for name, value in (("month", "2026-11"), ("week", "2026-W49")):
+            self.assertEqual(self.call("hazards?" + urlencode({**filters, name: value})), [closed])
+        for name, value in (("month", "2026-12"), ("week", "2026-W48"), ("q", "未命中"),
+                            ("status", "registered"), ("project", "示例"), ("inspectionId", "S1-I1"),
+                            ("location", "未命中"), ("owner", "示例组")):
+            with self.subTest(field=name):
+                self.assertEqual(self.call("hazards?" + urlencode({**filters, name: value})), [])
+        self.assertEqual(self.call("stats?month=2026-11&project=" + PLAN["project"])["hazardCount"], 2)
+        self.assertEqual(self.call("stats?month=2026-12&project=" + PLAN["project"])["closedCount"], 1)
+
+    def test_hazard_location_literal_owner_current_full_name(self):
+        name = "示例A组（虚构）"
+        special = "示例区北Aa%_*[甲]（虚构）"
+        row = self.call("hazards", dict(HAZARD, foundDate="2026-11-30", owner=name, location=special))
+        other = self.call("hazards", dict(HAZARD, foundDate="2026-11-30", owner=name + "分组",
+                                         description=special, location="示例区北Aax1（虚构）"))
+        self.assertEqual(self.call("hazards?" + urlencode(dict(location=" 北aA "))), [other, row])
+        for value in ("%", "_", "*[甲]", "北aa%_*[甲]"):
+            self.assertEqual(self.call("hazards?" + urlencode(dict(location=value))), [row])
+        self.assertEqual(self.call("hazards?" + urlencode(dict(q=special))), [other, row])
+        self.assertEqual(self.call("hazards?owner=示例a组（虚构）"), [])
+        self.assertEqual(self.call("hazards?owner=示例A组"), [])
+        self.assertEqual(self.call("hazards?" + urlencode(dict(owner=" " + name + " "))), [row])
+        path = "hazards/" + row["id"]
+        self.call(path + "/actions", SUBMIT)
+        self.call(path + "/actions", RETURN, "reviewer")
+        change = dict(version=3, owner="新%_组（虚构）", reason="虚构改派")
+        moved = self.call(path, change, method="PUT")
+        self.rejected(409, path, change, method="PUT")
+        self.assertEqual(self.call("hazards?owner=" + name), [])
+        self.assertEqual(self.call("hazards?" + urlencode(dict(owner=change["owner"], status="returned"))),
+                         [moved])
+        self.assertEqual(moved["history"][-1]["before"]["owner"], name)
+
+    def test_hazard_filter_old_dates_and_missing_fields_read_only(self):
+        source = self.call("hazards/S2-H1", role="manager", sid="S2")
+
+        def historic(ident, **changes):
+            entry = dict(source, id=ident, stationId="S1", inspectionId=None, **changes)
+            safety._insert(self.db, "hazards", entry)
+            return entry
+
+        with self.db:
+            early = historic("early", archivedAt="2026-11-30T15:59:59Z")
+            late = historic("late", archivedAt="2026-11-30T16:00:00+00:00")
+            compact = historic("compact", archivedAt="2026-11-30T16:00:00+0000")
+            local = historic("local", archivedAt="2026-11-30 23:59:59")
+            historic("invalid", archivedAt="2026-11-31T10:00:00+08:00", foundDate="2026-02-30")
+            historic("badtime", archivedAt="2026-11-30X23:59:59", foundDate="20261130")
+            historic("unknown", archivedAt=None, owner=None, location=None, foundDate=None)
+            opened = historic("open", status="returned", archivedAt="2026-12-01T10:00:00+08:00")
+            for field in ("archivedAt", "owner", "location", "foundDate"):
+                source.pop(field)
+            historic("missing")
+            safety.initialize(self.db)
+        self.db.execute("PRAGMA query_only=ON")
+        self.assertEqual(len(self.call("hazards")), 10)
+        self.assertEqual(self.call("hazards?closedTo=2026-11-30"), [local, early])
+        self.assertEqual(self.call("hazards?closedFrom=2026-12-01"), [compact, late])
+        self.assertEqual(self.call("hazards?closedTo=2026-12-01&location=示例&owner=值班组（虚构）"),
+                         [local, compact, late, early])
+        self.assertEqual(self.call("hazards?foundTo=2026-03-01"), [])
+        expected = [opened, local, compact, late, early, self.call("hazards/S1-H1")]
+        self.assertEqual(self.call("hazards?week=2026-W45&foundFrom=2026-11-03&q=值班"), expected)
+        self.assertEqual(self.call("hazards?location=示例&owner=值班组（虚构）&month=2026-11"), expected)
+        self.assertEqual(self.call("hazards?q=未命中"), [])
+        self.assertNotIn("archivedAt", self.call("hazards/missing"))
+
+    def test_hazard_filter_validation_and_scope(self):
+        for field in ("foundFrom", "foundTo", "closedFrom", "closedTo", "location", "owner"):
+            value = "示例" if field in ("location", "owner") else "2024-02-29"
+            with self.subTest(field=field):
+                self.call(f"hazards?{field}={value}")
+                self.rejected(400, f"hazards?{field}=+")
+                self.rejected(400, f"hazards?{field}={value}&{field}={value}")
+                for path in ("inspections", "stats", "export", "hazards/S1-H1"):
+                    self.rejected(400, f"{path}?{field}={value}")
+        for name in ("found", "closed"):
+            for value in ("2026-02-29", "2026-1-01", "20261130", "2026-12-01T00:00", "0000-01-01"):
+                self.rejected(400, f"hazards?{name}From={value}")
+            self.rejected(400, f"hazards?{name}From=2026-12-01&{name}To=2026-11-30")
+        for name in ("owner", "location"):
+            self.assertEqual(self.call(f"hazards?{name}=" + "示" * 1000), [])
+            self.rejected(400, f"hazards?{name}=" + "示" * 1001)
+        path = "hazards?closedTo=2026-11-04&location=示例&owner=值班组（虚构）"
+        self.assertEqual(self.call(path, role="manager"), [])
+        self.assertEqual(self.call(path, role="manager", sid="S2")[0]["id"], "S2-H1")
+        self.assertEqual(self.call(path, role="manager"), [])
+        self.rejected(403, path, sid="S2")
+        self.rejected(404, path + "&inspectionId=S2-I1", role="manager")
 
     def test_reject_bad_filters_and_paths(self):
         for path in ("stats?week=2025-W53", "stats?week=2026-W00", "stats?week=9999-W52",
