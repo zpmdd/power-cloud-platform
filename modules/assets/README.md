@@ -1,10 +1,10 @@
 # 电力云平台 · 设备台账
 
-站点、业主、厂家、设备、部件、参数、维护记录和示意图点位均为虚构样例。设备编号、名称、类型、型号、状态和附件沿用同站的 `devices(sid)`。站内示意图只接受宽高比例，不接入地理坐标、地图或定位服务。
+站点、业主、厂家、设备、部件、参数、维护记录和示意图点位均为虚构样例。设备编号、名称、类型、型号、状态和内置说明附件沿用同站的 `devices(sid)`。站内示意图只接受宽高比例，不接入地理坐标、地图或定位服务。
 
 ## 接入
 
-基址为 `/api/stations/{sid}/assets`。演示模式按本地 API 约定传 `X-Demo-Role`，本机账号模式沿用[服务端登录与站点范围](../../services/api/README.md)。operator 可在 S1 查询、标注、调整模型分类、维护登记资料和设置登记型号，reviewer 仅查询 S1，manager 仅查询 S1、S2。账号模式还受账号授权站点限制。成功直接返回 JSON，失败返回 `{"error":"说明"}`。
+基址为 `/api/stations/{sid}/assets`。演示模式按本地 API 约定传 `X-Demo-Role`，本机账号模式沿用[服务端登录与站点范围](../../services/api/README.md)。operator 可在 S1 查询、标注、调整模型分类、维护登记资料和设置登记型号，reviewer 仅查询 S1，manager 仅查询 S1、S2。账号模式还受账号授权站点限制。下载返回文件，其他成功响应直接返回 JSON，失败返回 `{"error":"说明"}`。
 
 |方法和相对路径|返回内容|
 |---|---|
@@ -27,6 +27,8 @@
 |GET `/stats`|筛选后的设备与部件数量，字段见下方示例|
 |PUT `/{deviceId}/position`|修改示意图位置或锁定状态，返回更新后的完整设备详情|
 |GET `/register`|查询现有设备的[登记资料及 CSV 样表](#设备登记资料及-csv-样表)|
+|GET、POST `/register/{deviceId}/attachments`|查询或逐份追加[设备登记附件](#设备登记附件)|
+|GET `/register/{deviceId}/attachments/{id}`|核对站点、设备和附件编号后下载原件|
 
 设备列表、`/types`、`/models`、`/stats` 共用以下可选参数。多个条件同时生效。每项只能传一次，省略未选条件，参数去除首尾空格后长度为 1 到 100。中文请用 `URLSearchParams` 等进行编码。
 
@@ -184,9 +186,42 @@ Content-Type: application/json
 3. 确认发送 `{"preview":false,"csv":"同一份样表全文","previewId":"预检返回值"}`。按站点核对文件并在写事务内重验所有行。按最终编号判重，同一批内可互换资产编号。只更新发生变化的行，每行版本加一。文件变化、版本冲突、编号被占用或重复确认返回 409，整批无写入，需重新预检。无权限返回 403，读取未知设备或批次返回 404。
 4. 确认成功返回批次详情 `id, stationId, at, role, total, imported, unchanged, rows`。用 `/imports/{batchId}` 回查，`rows` 保留本批变更后的字段及原始 `line`。后续单笔修订不会改写快照。仅保存版本、批次和文件摘要，不保存原文件。
 
+## 设备登记附件
+
+仅供本机虚构样例。请勿上传现场文件、个人资料或其他真实数据。附件按站点和现有设备独立追加，同名文件各有独立编号，不覆盖旧件。设备的内置说明附件、登记修订历史、型号确认和七列 CSV 保持原样。本地示例不提供替换、删除或外部同步。
+
+基址为 `/api/stations/{sid}/assets/register/{deviceId}/attachments`，不接受查询参数。运行员可在授权站点追加，审核员和管理者只能在授权站点查看和下载。各请求均使用完整设备编号。
+
+1. GET 基址返回 `{stationId, deviceId, registerVersion, version, items}`。`registerVersion` 是当前登记版本，`version` 是该设备累计追加的附件数。空清单为版本 0、`items: []`。各项按附件序号升序排列。
+2. POST 基址仅接受以下五个字段。示例中的测试文本为程序生成的虚构资料。实际选择文件时生成独立的 32 位小写十六进制 `requestId`，两个版本均取自清单。
+
+   ```json
+   {
+     "registerVersion": 1,
+     "version": 0,
+     "requestId": "7ec399a7a8014804b2b161bcc219ebbe",
+     "name": "虚构示例.txt",
+     "dataUrl": "data:text/plain;base64,c2FtcGxlCg=="
+   }
+   ```
+
+   每份原件最多 512 KiB。原名为 1 至 128 个可打印字符，不含路径、控制字符和首尾空白。后缀不区分大小写，必须对应实际内容及以下固定前缀。前缀后使用标准 Base64，不换行。
+
+   |文件后缀|数据前缀|原件校验|
+   |---|---|---|
+   |`.png`|`data:image/png;base64,`|沿用[图片校验](../evidence/images.py)|
+   |`.jpg`、`.jpeg`|`data:image/jpeg;base64,`|沿用 JPEG 校验，下载名统一使用 `.jpg`|
+   |`.txt`|`data:text/plain;base64,`|非空 UTF-8 纯文本，允许制表、回车、换行和开头的 BOM|
+
+3. 成功返回 200 和一条元数据，字段与清单单项相同。包括 `stationId, deviceId, id, registerVersion, version, requestId, name, mime, size, sha256, uploadedAt, role`，不含文件正文。`id` 为独立随机的 32 位小写十六进制编号。`version` 比提交值大 1，单项的 `registerVersion` 固定为上传时的登记版本。追加不会提高登记版本。`size` 按原件字节计，`sha256` 为 64 位小写十六进制摘要，`uploadedAt` 为带东八区偏移的时间，`role` 为 `operator`。
+4. 未收到回执时，向同一设备原样重发。即使后续已有新附件或登记已修订，仍返回该请求的原始回执，不重复计数或记录操作。复用请求号更换文件、名称或版本，以及新请求使用过期版本均返回 409。请保留文件并刷新核对，不自动套用新版本。
+5. GET `/{id}` 只返回本站该设备名下的原始字节。下载前复核登记归属、格式、大小及 SHA-256，损坏返回 409。下载名为 `电力云平台-设备资料-{id}` 加对应固定后缀。服务提供 `Content-Digest`，客户端可结合清单校验字节数和摘要。输入不合规返回 400，无权限返回 403，设备或附件不属于该范围返回 404。旧服务若不支持附件接口，保留原有台账操作。
+
+初始化在原登记表之后创建 `assets_register_attachments`，外键关联上传时的登记版本，站点、设备与附件序号或请求号分别组成唯一键。原件随业务库保存。追加和操作记录共用请求事务，操作记录只引用设备编号和附件序号，不携带文件名和正文。
+
 ## 验收
 
-在仓库根目录运行 `PYTHONPATH=services/api:. python3 -m unittest discover -s modules/assets -v`。测试使用独立 SQLite 内存库，依赖 Python 3.9 标准库。服务注册后可用新建演示库复核。
+在仓库根目录运行 `PYTHONPATH=services/api:. python3 -m unittest discover -s modules/assets -v`。测试使用独立 SQLite 内存库与临时库，依赖 Python 3.9 标准库。服务注册后可用新建演示库复核。
 
 1. 查询 S1 的树、分类、型号和统计，应有 8 台设备、5 类、8 个型号、16 个部件、6 个标注。发电区含两个方阵，共 4 台逆变器。
 2. 按查询示例找到 S1-D3，核对设备详情的部件与 `/components?deviceId=S1-D3` 相同，型号 `/models/DEMO-03` 的设备列表含 S1-D3。
@@ -194,3 +229,4 @@ Content-Type: application/json
 4. 用 manager 查询 S2，告警设备应为 S2-D5。查询 S2 下的 S1-D3 应返回 404。用 operator 访问 S2、用 manager 或 reviewer 修改 S1 点位，均应返回 403。
 5. 核对 S1-D3 和 DEMO-03 的参数与单位一致。选中逆变器通用分类，按锁定状态筛选。按示例变更分类并核对历史与分类数量，再用旧版本重试应返回 409。改用当前版本提交箱变分类应返回 400，历史仍仅有一条。
 6. 在登记样表中填入两个相同资产编号，确认预检标出两行且资料不变。改为不同编号后整批确认。复查批次详情、设备修订历史和原设备统计。重试原确认请求应返回 409，重启后仍只有一个成功批次。
+7. 在两台设备下分别追加同名的虚构文本，按附件编号回读每份原件。修订登记后原样重发首次请求，确认回执不变、清单无重复项。另一台设备的编号不能用于下载此文件。

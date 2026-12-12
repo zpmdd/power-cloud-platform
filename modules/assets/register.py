@@ -13,6 +13,8 @@ from uuid import uuid4
 
 from domain import Problem, check, devices, now, verify_version
 
+from . import register_attachments
+
 
 _HEADER = ("设备编号", "版本", "资产编号", "投运日期", "登记日期", "运维单位", "备注")
 _FIELDS = ("id", "version", "assetCode", "commissionedAt", "registeredAt", "organization", "note")
@@ -51,6 +53,7 @@ def initialize(db):
         CREATE INDEX IF NOT EXISTS assets_register_batch
         ON assets_register(station, batch, line) WHERE batch IS NOT NULL
     """)
+    register_attachments.initialize(db)
 
 
 def _key(value):
@@ -290,6 +293,8 @@ def _import(db, sid, records, body, role):
 
 def handle(db, method, sid, tail, query, role, body):
     check(not query, 400, "登记资料接口不支持查询参数")
+    if tail[1:2] == ["attachments"]:
+        return register_attachments.handle(db, method, sid, tail, role, body)
     if method == "GET" and tail[:1] == ["imports"] and len(tail) <= 2:
         return _batches(db, sid, tail[1] if len(tail) == 2 else None)
     records = _records(db, sid)
