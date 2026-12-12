@@ -5,6 +5,8 @@ from uuid import uuid4
 
 from domain import SCOPES, Problem, check, now, verify_version
 
+from .history import export_csv, history_view, matching_items
+
 
 _PROJECTS = {"S1": "示例一部（虚构）", "S2": "示例二部（虚构）"}
 
@@ -182,19 +184,33 @@ def _report(row, detail=True):
     return _view(form, json.loads(form.pop("answers")), detail)
 
 
-def _reports(db, sid, filters):
-    where = ["stationId=?"]
-    params = [sid]
+def _report_filters(query):
+    filters = _filters(query, "month", "status", "project", "categoryId", "itemId")
     if "month" in filters:
-        where.append("month=?")
-        params.append(_month(filters["month"]))
+        _month(filters["month"])
     if "status" in filters:
         check(filters["status"] in ("draft", "submitted"), 400, "填报状态无效")
-        where.append("status=?")
-        params.append(filters["status"])
+    return filters
+
+
+def _reports(db, sid, filters, detail=False):
+    where, params = ["stationId=?"], [sid]
+    for key in ("project", "month", "status"):
+        if key in filters:
+            where.append(key + "=?")
+            params.append(filters[key])
     rows = db.execute("SELECT * FROM checklists_reports WHERE " + " AND ".join(where)
                       + " ORDER BY month DESC", params)
-    return [_report(row, detail=False) for row in rows]
+    records = []
+    filter_items = not detail and ("categoryId" in filters or "itemId" in filters)
+    for row in rows:
+        record = _report(row, detail=detail or filter_items)
+        if filter_items and not matching_items(record, filters):
+            continue
+        if not detail:
+            record.pop("items", None)
+        records.append(record)
+    return records
 
 
 def _insert(db, form, answers, status, at):
@@ -265,7 +281,20 @@ def handle(db, method, sid, tail, query, role, body):
         if tail == ["items"]:
             return _items(db, sid, _filters(query, "q", "categoryId", "enabled"))
         if tail == ["reports"]:
-            return _reports(db, sid, _filters(query, "month", "status"))
+            return _reports(db, sid, _report_filters(query))
+        if tail == ["history"]:
+            filters = _report_filters(query)
+            return history_view(sid, _reports(db, sid, {}, detail=True), filters)
+        if tail == ["export"]:
+            filters = _report_filters(query)
+            check(filters.get("status", "submitted") == "submitted", 409, "草稿尚未提交，无法导出")
+            filters["status"] = "submitted"
+            return export_csv(sid, _reports(db, sid, filters, detail=True), filters)
+        if len(tail) == 3 and tail[0] == "reports" and tail[2] == "export":
+            check(not query)
+            record = _report(_by_id(db, sid, tail[1]))
+            check(record["status"] == "submitted", 409, "草稿尚未提交，无法导出")
+            return export_csv(sid, [record], {"month": record["month"]})
         if len(tail) == 2 and tail[0] == "reports":
             check(not query)
             return _report(_by_id(db, sid, tail[1]))

@@ -2,7 +2,7 @@
 
 本机演示中的站点、项目部、检查内容和结果均为虚构样例。每站映射一个项目部，同站同月最多一份填报。此模块只管理自定义项目和月度记录，独立于安全生产检查、隐患治理和巡检任务。提交后锁定，不包含正式审核、删除或组织授权流程。
 
-请求前缀为 `/api/stations/{sid}/checklists`。用 `X-Demo-Role` 选择演示角色。运行员 `operator` 在 S1 维护和填报，`reviewer` 只读 S1，`manager` 只读 S1 和 S2。服务入口管理事务和站点范围。写入用 JSON，成功直接返回对象，错误为 `{"error":"说明"}`。
+请求前缀为 `/api/stations/{sid}/checklists`。演示模式用 `X-Demo-Role` 选择角色。运行员 `operator` 在 S1 维护和填报，`reviewer` 只读 S1，`manager` 只读 S1 和 S2。登录模式沿用服务入口限定的角色和可用站点。三种角色都可在各自范围内查看并导出已提交记录。写入用 JSON，成功直接返回对象，错误为 `{"error":"说明"}`。
 
 ## 维护类别和项目
 
@@ -22,7 +22,7 @@
 | 请求 | 说明 |
 | --- | --- |
 | GET /form?month=2026-11 | 读取该月详情，无记录则返回可填模板。模块根路径同此接口。默认 2026-11 |
-| GET /reports | 已保存的记录摘要数组，年月倒序。可组合 `month=YYYY-MM` 和 `status=draft` 或 `status=submitted` |
+| GET /reports | 已保存的整表摘要数组，年月倒序。支持下方五个历史筛选条件，原返回字段不变 |
 | GET /reports/{id} | 按站内记录编号查询详情，含各项的历史名称、类别、版本、结果与备注 |
 | POST /reports | 首次保存或直接提交，传 `month,templateVersion,action,answers`，返回详情 |
 | PUT /reports/{id} | 续填或提交已有草稿，传 `version,action,answers`，返回详情 |
@@ -33,6 +33,25 @@
 - `answers` 是本次写入的项目数组，每项都传 `id,result,note`。结果为 `ok`（正常）、`issue`（异常）或空串（待填）。备注可为空串，最多 300 字。续填时未传的项目保持原值，同一项目不能重复。服务端校验项目归属并生成快照。
 - 首次写入要带预览返回的 `templateVersion`。目录只增、改或停用，类别及项目版本之和作为站内模板版本。若期间有维护，需刷新后重填。首次保存后只按当时的模板填写和读取，不再跟随目录变化。续填带月报本身的 `version`，成功后加一。
 - 字段、结果或筛选条件无效返回 400，越权 403，记录不存在或编号不属于当前站点 404，重复月份、版本冲突、空模板和修改已提交记录返回 409。
+
+## 回查、汇总与导出（本地演示规则）
+
+从类别或检查项目进入历史，按编号追溯。名称、所属类别、版本和填写结果取自对应月份保存的快照。改名、停用或转类不回写旧表。这里的统计仅覆盖自定义月度检查，不计入安全生产检查或隐患治理报表。
+
+| 请求 | 范围与结果 |
+| --- | --- |
+| GET /history | 返回 `stationId,options,reports,summary`。列表含草稿，汇总仅计已提交记录 |
+| GET /export | 按相同筛选导出已提交的匹配项目，每个项目每月一行。没有可导出数据返回 404 |
+| GET /reports/{id}/export | 按站内记录编号导出该月全部提交项目，不传筛选参数。草稿返回 409 |
+
+列表、历史和筛选导出都支持组合 `project`（项目部全名）、`month=YYYY-MM`、`status=draft|submitted`、`categoryId`、`itemId`。类别和项目须匹配同一条历史明细。省略筛选表示不限，筛选导出始终排除草稿，显式要求导出草稿返回 409。
+
+- `options.projects`、`options.categories[{id,names}]`、`options.items[{id,names,categoryIds}]` 来自本站已保存快照。名称按最近出现的月份倒序去重。项目按历史所属类别联动。`options.months` 是除年月外其余条件匹配的月份。
+- `reports` 在原摘要上增加 `matched`，表示该月命中项目的统计。`summary` 含匹配的已提交表数 `reportCount` 和分类明细 `categories`。分类按快照的 `categoryId,category` 分组，分类下 `reports[{id,month}]` 可直接打开原表。同一月表出现于多个类别时，整表数只计一次。
+- 三处统计共用 `total,filled,ok,issues,unfilled,completionRate`，分别为应填、已填、正常、异常、未填和完成率（百分数，保留至多两位小数）。正常与异常均算已填。无应填项时完成率为 null。完整填报才能提交，因此正常流程下已提交表的完成率为 100%，异常数另列。
+- CSV 使用带 BOM 的 UTF-8，含虚构样例标记、项目部、年月、提交时间、各层版本、类别和项目编号及名称、结果和备注。引号、逗号和换行按 CSV 编码，易被当作公式的前缀加单引号保护，原记录不变。
+
+初始 S1 请求 `GET /history?categoryId=S1-CKC1&month=2026-10&status=submitted`，应有 1 份、2 项、正常 1 项和异常 1 项。将同一查询串用于 `GET /export` 应有 2 行明细。取记录编号查询 `GET /reports/{id}/export` 应有整表 3 行。改名或停用后重复查询，原表和导出内容应相同。
 
 ## 虚构样例验收
 

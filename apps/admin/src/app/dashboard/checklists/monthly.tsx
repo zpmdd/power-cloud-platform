@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { CircleCheck, CircleDashed, FilePenLine, FileText, Save, Send } from "lucide-react";
+import { FilePenLine, Save, Send } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -18,24 +18,13 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { jsonRequest, stationPath } from "@/lib/api";
 import { monthLabel, timestamp } from "@/lib/power";
 
+import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
-import { Choice } from "./choice";
+import { type HistoryLink, HistoryPanel, type Match, Status, type Summary, useHistory } from "./history";
 
-type Summary = {
-  id: string;
-  project: string;
-  month: string;
-  version: number;
-  templateVersion: number;
-  status: "draft" | "submitted";
-  total: number;
-  filled: number;
-  issues: number;
-  updatedAt: string;
-};
 type Answer = { id: string; result: string; note: string };
-type Item = Answer & { name: string; category: string; version: number; categoryVersion: number };
+type Item = Answer & { categoryId: string; name: string; category: string; version: number; categoryVersion: number };
 type Report = Omit<Summary, "status" | "id" | "updatedAt"> & {
   id: string | null;
   status: Summary["status"] | "pending";
@@ -44,23 +33,18 @@ type Report = Omit<Summary, "status" | "id" | "updatedAt"> & {
   items: Item[];
 };
 
-function Status({ value }: { value: Report["status"] }) {
-  const label = { pending: "待填报", draft: "草稿", submitted: "已提交" }[value];
-  const Icon = value === "submitted" ? CircleCheck : CircleDashed;
-  const color = {
-    pending: "text-muted-foreground",
-    draft: "text-(--series-primary)",
-    submitted: "text-(--series-secondary)",
-  }[value];
-  return (
-    <span className={`inline-flex items-center gap-1 text-[0.8125rem] ${color}`}>
-      <Icon className="size-3.5" />
-      {label}
-    </span>
+function Results({ items, match }: { items: Item[]; match?: Match }) {
+  const highlighted = new Set(
+    items
+      .filter(
+        (item) =>
+          match &&
+          (match.itemId ?? match.categoryId) &&
+          (!match.categoryId || item.categoryId === match.categoryId) &&
+          (!match.itemId || item.id === match.itemId),
+      )
+      .map((item) => item.id),
   );
-}
-
-function Results({ items }: { items: Item[] }) {
   return (
     <div className="overflow-x-auto">
       <table className="data-table">
@@ -73,9 +57,13 @@ function Results({ items }: { items: Item[] }) {
         </thead>
         <tbody>
           {items.map((item) => (
-            <tr key={item.id}>
+            <tr key={item.id} className={highlighted.has(item.id) ? "bg-(--series-primary)/10" : undefined}>
               <td className="w-1/2 min-w-40 [overflow-wrap:anywhere] whitespace-normal">
-                <div className="text-muted-foreground mb-1 text-xs">{item.category}</div>
+                <div className="text-muted-foreground mb-1 text-xs">
+                  {highlighted.has(item.id) && <span className="font-medium text-(--series-primary)">匹配 · </span>}
+                  {item.category}
+                  {match && ` · 类别 V${item.categoryVersion} · 项目 V${item.version}`}
+                </div>
                 <span className="font-medium">{item.name}</span>
               </td>
               <td className="w-20">
@@ -98,7 +86,7 @@ function ReportDialog({
   refresh,
   saved,
 }: {
-  source: string | Report;
+  source: Match | Report;
   close: () => void;
   refresh: () => void;
   saved: (next: Report) => void;
@@ -106,10 +94,10 @@ function ReportDialog({
   const { role, station } = useStation();
   const detail = useResource<Report>(
     role,
-    typeof source === "string" ? stationPath(station.id, `checklists/reports/${source}`) : null,
+    "reportId" in source ? stationPath(station.id, `checklists/reports/${source.reportId}`) : null,
   );
-  const report = typeof source === "string" ? detail.data : source;
-  const [editing, setEditing] = useState(typeof source !== "string");
+  const report = "reportId" in source ? detail.data : source;
+  const [editing, setEditing] = useState(!("reportId" in source));
   const [confirmation, setConfirmation] = useState<"submit" | "discard" | null>(null);
   const [changes, setChanges] = useState<Record<string, Answer>>({});
   const { busy, failure, execute } = useOperation();
@@ -177,6 +165,9 @@ function ReportDialog({
                 <span className="text-muted-foreground">提交于 {timestamp(report.submittedAt)}</span>
               )}
             </div>
+            {!editing && report.status === "submitted" && (
+              <p className="text-muted-foreground text-xs">已锁定提交时的结果和模板，导出包含本月全部项目。</p>
+            )}
             {editing ? (
               <div className="min-h-24 min-w-0 divide-y overflow-y-auto border-y px-1">
                 {items.map((item, index) => (
@@ -225,7 +216,7 @@ function ReportDialog({
                 ))}
               </div>
             ) : (
-              <Results items={items} />
+              <Results items={items} match={"reportId" in source ? source : undefined} />
             )}
             <Failure failure={failure} onRefresh={refresh} />
             {editing && (
@@ -257,6 +248,7 @@ function ReportDialog({
                   <Button variant="outline" disabled={busy} onClick={dismiss}>
                     {editing ? "取消" : "关闭"}
                   </Button>
+                  {report.status === "submitted" && <SnapshotExport report={report} />}
                   {!editing && report.status === "draft" && role === "operator" && (
                     <Button onClick={() => setEditing(true)}>继续填报</Button>
                   )}
@@ -282,16 +274,23 @@ function ReportDialog({
   );
 }
 
-export function Monthly({ manage }: { manage: () => void }) {
+function SnapshotExport({ report }: { report: Report }) {
+  const { station } = useStation();
+  if (!report.id || report.status !== "submitted") return null;
+  return (
+    <FileButton
+      key={report.id}
+      path={stationPath(station.id, `checklists/reports/${report.id}/export`)}
+      filename={`${station.id}-checklists-${report.month}.csv`}
+    />
+  );
+}
+
+export function Monthly({ manage, initial }: { manage: () => void; initial?: HistoryLink }) {
   const { role, station, month } = useStation();
-  const [status, setStatus] = useState("all");
-  const [period, setPeriod] = useState("all");
-  const [source, setSource] = useState<Report | string>();
+  const [source, setSource] = useState<Report | Match>();
   const form = useResource<Report>(role, stationPath(station.id, `checklists/form?month=${month}`));
-  const filters = new URLSearchParams();
-  if (status !== "all") filters.set("status", status);
-  if (period !== "all") filters.set("month", month);
-  const history = useResource<Summary[]>(role, stationPath(station.id, `checklists/reports?${filters.toString()}`));
+  const history = useHistory(initial);
   const current = form.data;
 
   function refresh() {
@@ -308,7 +307,7 @@ export function Monthly({ manage }: { manage: () => void }) {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="flex min-w-0 flex-col gap-5">
       <section className="panel overflow-hidden">
         {!current && <Pending {...form} />}
         {current && (
@@ -338,6 +337,7 @@ export function Monthly({ manage }: { manage: () => void }) {
                     </div>
                   </div>
                 )}
+                <SnapshotExport report={current} />
                 {current.total > 0 && current.status !== "submitted" && role === "operator" && (
                   <Button onClick={() => setSource(current)}>
                     <FilePenLine />
@@ -367,95 +367,7 @@ export function Monthly({ manage }: { manage: () => void }) {
         )}
       </section>
 
-      <section className="panel overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 @xl:px-5">
-          <h2 className="panel-title">填报记录</h2>
-          <div className="flex flex-wrap items-center gap-2">
-            <Choice
-              label="记录月份"
-              value={period}
-              onChange={setPeriod}
-              options={[
-                ["all", "全部月份"],
-                ["selected", monthLabel(month)],
-              ]}
-            />
-            <Choice
-              label="填报状态"
-              value={status}
-              onChange={setStatus}
-              options={[
-                ["all", "全部状态"],
-                ["draft", "草稿"],
-                ["submitted", "已提交"],
-              ]}
-            />
-          </div>
-        </div>
-        {!history.data && <Pending {...history} />}
-        {history.data &&
-          (history.data.length ? (
-            <div className="overflow-x-auto">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>年月</th>
-                    <th className="hidden @2xl:table-cell">项目部</th>
-                    <th>填报状态</th>
-                    <th className="hidden @md:table-cell">已填 / 总项</th>
-                    <th className="hidden @lg:table-cell">异常</th>
-                    <th className="hidden @4xl:table-cell">更新时间</th>
-                    <th className="text-right">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {history.data.map((record) => (
-                    <tr key={record.id}>
-                      <td className="font-medium">{record.month}</td>
-                      <td className="hidden @2xl:table-cell">{record.project}</td>
-                      <td>
-                        <Status value={record.status} />
-                      </td>
-                      <td className="hidden @md:table-cell">
-                        {record.filled} / {record.total}
-                      </td>
-                      <td className="hidden @lg:table-cell">{record.issues}</td>
-                      <td className="text-muted-foreground hidden @4xl:table-cell">{timestamp(record.updatedAt)}</td>
-                      <td className="text-right">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-(--series-primary)"
-                          aria-label={`${record.month} 填报详情`}
-                          onClick={() => setSource(record.id)}
-                        >
-                          <FileText />
-                          详情
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty>
-              暂无符合条件的填报记录。
-              {(status !== "all" || period !== "all") && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setPeriod("all");
-                    setStatus("all");
-                  }}
-                >
-                  清除筛选
-                </Button>
-              )}
-            </Empty>
-          ))}
-      </section>
+      <HistoryPanel history={history} open={setSource} initial={initial} />
       {source && <ReportDialog source={source} close={() => setSource(undefined)} refresh={refresh} saved={saved} />}
     </div>
   );

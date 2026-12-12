@@ -1,8 +1,10 @@
 """虚构数据，仅依赖内存 SQLite 和本机接口契约。"""
+import csv
+import io
 import json
 import sqlite3
 import unittest
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 
 from domain import Problem
 from modules import checklists
@@ -254,3 +256,157 @@ class ChecklistsTest(unittest.TestCase):
         self.rejected(404, "reports", {}, method="PUT")
         self.rejected(404, "reports/missing", {}, method="POST")
         self.rejected(400, "reports?status=draft", self.create())
+
+    def test_history_counts_only_submitted_and_preserves_list_contract(self):
+        answers = self.answers(self.call())
+        draft = self.call("reports", self.create(answers=answers[:1]))
+        history = self.call("history")
+        self.assertEqual(history["options"]["projects"], [draft["project"]])
+        self.assertEqual(history["options"]["months"], ["2026-11", "2026-10"])
+        self.assertEqual([{k: v for k, v in row.items() if k != "matched"}
+                          for row in history["reports"]], self.call("reports"))
+        self.assertEqual(history["reports"][0]["matched"]["completionRate"], 33.33)
+        summary = history["summary"]
+        self.assertEqual((summary["reportCount"], summary["total"], summary["filled"],
+                          summary["ok"], summary["issues"], summary["unfilled"],
+                          summary["completionRate"]), (1, 3, 3, 2, 1, 0, 100))
+        self.assertEqual([(row["category"], row["total"], row["issues"]) for row in summary["categories"]],
+                         [("资料归档", 2, 1), ("现场标识", 1, 0)])
+        self.assertEqual(summary["categories"][0]["reports"],
+                         [{"month": "2026-10", "id": history["reports"][1]["id"]}])
+        query = urlencode(dict(month="2026-11", project=draft["project"], status="draft"))
+        drafts = self.call("history?" + query)
+        self.assertEqual(drafts["options"]["months"], ["2026-11"])
+        self.assertEqual([r["id"] for r in drafts["reports"]], [draft["id"]])
+        self.assertEqual(drafts["summary"]["categories"], [])
+        self.assertEqual(drafts["summary"]["reportCount"], 0)
+        self.assertIsNone(drafts["summary"]["completionRate"])
+        self.assertEqual(self.call("reports?" + query)[0]["id"], draft["id"])
+        for query in ("month=2026-09", "project=none", "categoryId=unknown", "itemId=unknown"):
+            self.assertEqual(self.call("reports?" + query), [])
+            self.assertEqual(self.call("history?" + query)["reports"], [])
+            self.rejected(404, "export?" + query)
+
+    def test_reclassification_and_renaming_keep_old_month_and_csv_verbatim(self):
+        old = self.call("form?month=2026-10")
+        path = "reports/" + old["id"] + "/export"
+        csv_before = self.call(path)
+        first, second = self.call("categories")
+        original = self.call("items")[0]
+        self.call("categories/" + first["id"], self.change(first, name="新资料类别（虚构）"))
+        self.call("items/" + original["id"], self.change(
+            original, name="新目录（虚构）", categoryId=second["id"]))
+        self.assertEqual(self.call("history")["options"]["categories"][0]["names"], [first["name"]])
+        created = self.call("reports", self.create(action="submit", answers=self.answers(self.call())))
+        checklists.initialize(self.db)
+        self.assertEqual(self.call(path), csv_before)
+        self.assertEqual(self.call("reports/" + old["id"]), old)
+        all_months = self.call("history")
+        self.assertEqual(all_months["summary"]["reportCount"], 2)
+        self.assertEqual(len(all_months["summary"]["categories"]), 3)
+        group = next(g for g in all_months["summary"]["categories"] if g["categoryId"] == second["id"])
+        self.assertEqual((group["total"], group["ok"]), (3, 3))
+        self.assertEqual([r["id"] for r in group["reports"]], [created["id"], old["id"]])
+        query = "itemId=" + original["id"]
+        item = next(entry for entry in all_months["options"]["items"] if entry["id"] == original["id"])
+        self.assertEqual(item["categoryIds"], [second["id"], first["id"]])
+        self.assertEqual(item["names"], ["新目录（虚构）", original["name"]])
+        selected = self.call("history?" + query)
+        self.assertEqual([r["matched"]["total"] for r in selected["reports"]], [1, 1])
+        self.assertEqual(selected["summary"]["total"], 2)
+        for category, expected in ((first, old), (second, created)):
+            match = query + "&categoryId=" + category["id"]
+            self.assertEqual([r["id"] for r in self.call("reports?" + match)], [expected["id"]])
+            history = self.call("history?" + match)
+            self.assertEqual(history["options"]["months"], [expected["month"]])
+            self.assertEqual([r["id"] for r in history["reports"]], [expected["id"]])
+            self.assertEqual(history["summary"]["total"], 1)
+            csv_rows = self.read_csv(self.call("export?" + match))
+            self.assertEqual(len(csv_rows), 1)
+            self.assertEqual(csv_rows[0]["年月"], expected["month"])
+            self.assertEqual(csv_rows[0]["类别编号"], category["id"])
+            self.assertEqual(csv_rows[0]["项目编号"], original["id"])
+            self.assertEqual(csv_rows[0]["检查项目"], next(
+                row["name"] for row in expected["items"] if row["id"] == original["id"]))
+
+    def read_csv(self, response):
+        filename, mime, text = response
+        self.assertTrue(filename.endswith(".csv"))
+        self.assertEqual(mime, "text/csv")
+        self.assertTrue(text.startswith("\ufeff"))
+        return list(csv.DictReader(io.StringIO(text[1:], newline="")))
+
+    def test_csv_uses_only_submitted_snapshots_and_quotes_text(self):
+        draft = self.call("reports", self.create())
+        self.rejected(409, "reports/" + draft["id"] + "/export")
+        self.rejected(409, "export?status=draft")
+        self.assertEqual(len(self.read_csv(self.call("export"))), 3)
+        group = self.call("categories")[0]
+        item = self.call("items")[0]
+        self.call("categories/" + group["id"], self.change(group, name="＝示例类别"))
+        self.call("items/" + item["id"], self.change(item, name="@示例项目"))
+        form = self.call("form?month=2026-12")
+        answers = self.answers(form)
+        answers[0].update(result="issue", note="\ufeff+虚构备注")
+        answers[1].update(note='含逗号,和"引号"\n第二行')
+        answers[2].update(note="-示例")
+        submitted = self.call("reports", self.create(month=form["month"], templateVersion=form["templateVersion"],
+                                                     action="submit", answers=answers))
+        detail = "reports/" + submitted["id"]
+        result = self.call(detail + "/export", role="reviewer")
+        self.assertEqual(result, self.call("export?month=2026-12&status=submitted", role="manager"))
+        rows = self.read_csv(result)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0]["检查类别"], "'＝示例类别")
+        self.assertEqual(rows[0]["检查项目"], "'@示例项目")
+        self.assertEqual(rows[0]["备注"], "'\ufeff+虚构备注")
+        self.assertEqual(rows[0]["检查结果"], "异常")
+        self.assertEqual(rows[1]["备注"], answers[1]["note"])
+        self.assertEqual(rows[2]["备注"], "'-示例")
+        self.assertEqual(rows[0]["模板版本"], str(submitted["templateVersion"]))
+        self.assertEqual(rows[0]["提交时间"], submitted["submittedAt"])
+        self.assertEqual(self.call(detail), submitted)
+
+    def test_history_and_download_scope_and_input_validation(self):
+        record = self.call("reports")[0]
+        path = "reports/" + record["id"] + "/export"
+        for resource in ("history", "export", path):
+            for role in ("operator", "reviewer"):
+                self.rejected(403, resource, role=role, sid="S2")
+            self.rejected(403, resource, role="unknown")
+        self.rejected(404, path, role="manager", sid="S2")
+        self.rejected(404, "reports/missing/export")
+        self.rejected(400, path + "?month=2026-10")
+        for resource in ("history", "export", "reports"):
+            for query in ("project=", "month=2026-00", "status=submitting", "itemId=x&itemId=y", "unknown=1"):
+                self.rejected(400, resource + "?" + query)
+        site = self.call("history", role="manager", sid="S2")
+        self.assertEqual(site["summary"]["issues"], 0)
+        self.assertNotIn(record["project"], site["options"]["projects"])
+        self.assertNotIn(record["id"], json.dumps(site))
+        self.assertEqual(self.call("history?itemId=S2-CKI1")["reports"], [])
+        self.rejected(404, "export?categoryId=S2-CKC1")
+
+    def test_category_counts_and_export_reconcile_across_months(self):
+        original = self.call("form?month=2026-10")
+        category = original["items"][0]["categoryId"]
+        query = urlencode(dict(categoryId=category, project=original["project"], status="submitted"))
+        self.call("reports", self.create(action="submit", answers=self.answers(self.call())))
+        self.call("reports", self.create(month="2026-12", answers=self.answers(self.call())))
+        data = self.call("history?" + query)
+        self.assertEqual(data["options"]["months"], ["2026-11", "2026-10"])
+        self.assertEqual(data["summary"]["reportCount"], 2)
+        self.assertEqual(len(data["summary"]["categories"]), 1)
+        group = data["summary"]["categories"][0]
+        exported = self.read_csv(self.call("export?" + query))
+        self.assertEqual(group["total"], len(exported))
+        self.assertEqual(group["ok"], sum(row["检查结果"] == "正常" for row in exported))
+        self.assertEqual(group["issues"], sum(row["检查结果"] == "异常" for row in exported))
+        self.assertEqual((group["total"], group["ok"], group["issues"]), (4, 3, 1))
+        self.assertEqual(len(group["reports"]), 2)
+        for ref in group["reports"]:
+            path = "reports/" + ref["id"]
+            full = self.read_csv(self.call(path + "/export"))
+            self.assertEqual(len(full), self.call(path)["total"])
+            self.assertEqual([row for row in full if row["类别编号"] == category],
+                             [row for row in exported if row["年月"] == ref["month"]])

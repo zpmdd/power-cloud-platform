@@ -1,0 +1,331 @@
+import { useState } from "react";
+
+import { CircleCheck, CircleDashed, FileText } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { useResource } from "@/hooks/use-resource";
+import { stationPath } from "@/lib/api";
+import { monthLabel, timestamp } from "@/lib/power";
+
+import { FileButton } from "../_components/controls";
+import { useStation } from "../_components/scope";
+import { Empty, Pending } from "../_components/state";
+import { Choice } from "./choice";
+
+export type Summary = {
+  id: string;
+  project: string;
+  month: string;
+  version: number;
+  templateVersion: number;
+  status: "draft" | "submitted";
+  total: number;
+  filled: number;
+  issues: number;
+  updatedAt: string;
+};
+export function Status({ value }: { value: Summary["status"] | "pending" }) {
+  const label = { pending: "待填报", draft: "草稿", submitted: "已提交" }[value];
+  const Icon = value === "submitted" ? CircleCheck : CircleDashed;
+  const color = {
+    pending: "text-muted-foreground",
+    draft: "text-(--series-primary)",
+    submitted: "text-(--series-secondary)",
+  }[value];
+  return (
+    <span className={`inline-flex items-center gap-1 text-[0.8125rem] ${color}`}>
+      <Icon className="size-3.5" />
+      {label}
+    </span>
+  );
+}
+
+type Totals = {
+  total: number;
+  filled: number;
+  ok: number;
+  issues: number;
+  unfilled: number;
+  completionRate: number | null;
+};
+type HistoricalName = { id: string; names: string[] };
+type Archive = {
+  options: {
+    projects: string[];
+    months: string[];
+    categories: HistoricalName[];
+    items: (HistoricalName & { categoryIds: string[] })[];
+  };
+  reports: (Summary & { matched: Totals })[];
+  summary: Totals & {
+    reportCount: number;
+    categories: (Totals & { categoryId: string; category: string; reports: { id: string; month: string }[] })[];
+  };
+};
+type Filters = Partial<Record<"project" | "month" | "status" | "categoryId" | "itemId", string>>;
+export type HistoryLink = { field: "categoryId" | "itemId"; id: string; name: string };
+export type Match = { reportId: string; categoryId?: string; itemId?: string };
+
+export function useHistory(initial?: HistoryLink) {
+  const { station, role } = useStation();
+  const [filters, setFilters] = useState<Filters>(initial ? { [initial.field]: initial.id } : {});
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
+  const query = params.toString();
+  const resource = useResource<Archive>(role, stationPath(station.id, `checklists/history?${query}`));
+  return { ...resource, filters, setFilters, query };
+}
+
+function names(
+  rows: HistoricalName[],
+  selected: string | undefined,
+  label: string,
+  initial?: HistoryLink,
+): [string, string][] {
+  const options: [string, string][] = [["all", label]];
+  for (const row of rows) options.push([row.id, row.names.join(" / ")]);
+  if (selected && !rows.some((row) => row.id === selected))
+    options.push([selected, `${initial?.name ?? "所选项"}（暂无记录）`]);
+  return options;
+}
+
+function Counts({ values }: { values: Totals }) {
+  return (
+    <>
+      <td className="text-right">
+        {values.filled} / {values.total}
+      </td>
+      <td className="text-right">{values.ok}</td>
+      <td className="text-right">{values.issues}</td>
+      <td className="text-right">{values.unfilled}</td>
+      <td className="text-right">{values.completionRate === null ? "—" : `${values.completionRate}%`}</td>
+    </>
+  );
+}
+
+function Submitted({ history, open }: { history: ReturnType<typeof useHistory>; open: (match: Match) => void }) {
+  const { station } = useStation();
+  const summary = history.data?.summary;
+  if (!summary) return null;
+  return (
+    <section className="panel overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 @xl:px-5">
+        <div className="space-y-1">
+          <h2 className="panel-title">
+            已提交月报汇总{" "}
+            <span className="text-muted-foreground ml-2 text-xs font-normal">{summary.reportCount} 份</span>
+          </h2>
+          <p className="text-muted-foreground text-xs">
+            演示规则 · 按快照中的类别编号和名称分组，正常和异常均算已填。导出仅含匹配的已提交项目。
+          </p>
+        </div>
+        <FileButton
+          key={history.query}
+          path={stationPath(station.id, `checklists/export?${history.query}`)}
+          filename={`${station.id}-checklists${history.filters.month ? `-${history.filters.month}` : ""}.csv`}
+          disabled={!summary.total}
+        />
+      </div>
+      {summary.categories.length ? (
+        <div className="overflow-x-auto">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>检查类别</th>
+                <th className="text-right">已填 / 应填</th>
+                <th className="text-right">正常</th>
+                <th className="text-right">异常</th>
+                <th className="text-right">未填</th>
+                <th className="text-right">完成率</th>
+                <th>查看原表</th>
+              </tr>
+            </thead>
+            <tbody>
+              {summary.categories.map((group) => (
+                <tr key={`${group.categoryId}-${group.category}`}>
+                  <td className="min-w-32 [overflow-wrap:anywhere] whitespace-normal">{group.category}</td>
+                  <Counts values={group} />
+                  <td>
+                    <div className="flex max-w-72 flex-wrap">
+                      {group.reports.map((report) => (
+                        <Button
+                          key={report.id}
+                          variant="link"
+                          size="sm"
+                          className="text-(--series-primary)"
+                          aria-label={`${group.category} ${report.month} 提交快照`}
+                          onClick={() =>
+                            open({ reportId: report.id, categoryId: group.categoryId, itemId: history.filters.itemId })
+                          }
+                        >
+                          {report.month}
+                        </Button>
+                      ))}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              <tr className="bg-muted/30 font-medium">
+                <td>合计</td>
+                <Counts values={summary} />
+                <td>{summary.reportCount} 份</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <Empty>当前筛选范围没有已提交的月报。</Empty>
+      )}
+    </section>
+  );
+}
+
+export function HistoryPanel({
+  history,
+  open,
+  initial,
+}: {
+  history: ReturnType<typeof useHistory>;
+  open: (match: Match) => void;
+  initial?: HistoryLink;
+}) {
+  const { filters, setFilters, data } = history;
+  const options = data?.options;
+  const items =
+    options?.items.filter((item) => !filters.categoryId || item.categoryIds.includes(filters.categoryId)) ?? [];
+  function pick(field: keyof Filters) {
+    return (value: string) => {
+      const next = { ...filters, [field]: value === "all" ? undefined : value };
+      if (field === "categoryId") next.itemId = undefined;
+      setFilters(next);
+    };
+  }
+  const scoped = !!filters.categoryId || !!filters.itemId;
+  const months = options?.months ?? [];
+  const monthOptions: [string, string][] = months.map((month) => [month, monthLabel(month)]);
+  if (filters.month && !months.includes(filters.month)) {
+    monthOptions.unshift([filters.month, `${monthLabel(filters.month)}（无匹配）`]);
+  }
+
+  return (
+    <div className={initial ? "order-first space-y-5" : "space-y-5"}>
+      <section className="panel overflow-hidden">
+        <div className="space-y-3 px-4 py-3.5 @xl:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-baseline gap-3">
+              <h2 className="panel-title">填报记录</h2>
+              {data && (
+                <span className="text-muted-foreground text-xs">
+                  {data.reports.length} 份{scoped && " · 仅统计匹配项目"}
+                </span>
+              )}
+            </div>
+            <Button variant="ghost" size="sm" disabled={!history.query} onClick={() => setFilters({})}>
+              清除筛选
+            </Button>
+          </div>
+          {options && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Choice
+                label="项目部"
+                value={filters.project ?? "all"}
+                onChange={pick("project")}
+                options={[
+                  ["all", "全部项目部"],
+                  ...options.projects.map((project): [string, string] => [project, project]),
+                ]}
+              />
+              <Choice
+                label="记录年月"
+                value={filters.month ?? "all"}
+                onChange={pick("month")}
+                options={[["all", "全部年月"], ...monthOptions]}
+              />
+              <Choice
+                label="填报状态"
+                value={filters.status ?? "all"}
+                onChange={pick("status")}
+                options={[
+                  ["all", "全部状态"],
+                  ["draft", "草稿"],
+                  ["submitted", "已提交"],
+                ]}
+              />
+              <Choice
+                label="历史检查类别"
+                value={filters.categoryId ?? "all"}
+                onChange={pick("categoryId")}
+                options={names(options.categories, filters.categoryId, "全部类别", initial)}
+              />
+              <Choice
+                label="历史检查项目"
+                value={filters.itemId ?? "all"}
+                onChange={pick("itemId")}
+                options={names(items, filters.itemId, "全部检查项", initial)}
+              />
+            </div>
+          )}
+        </div>
+        {scoped && data && (
+          <p className="text-muted-foreground px-4 pb-3 text-xs @xl:px-5">
+            演示规则 · 按编号回查历史名称与所属类别。年月选项随条件变化，详情保留整张原表并标出匹配项。
+          </p>
+        )}
+        {!data && <Pending {...history} />}
+        {data &&
+          (data.reports.length ? (
+            <div className="overflow-x-auto">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>年月</th>
+                    <th>项目部</th>
+                    <th>填报状态</th>
+                    <th>已填 / 应填</th>
+                    <th>异常</th>
+                    <th className="hidden @3xl:table-cell">模板</th>
+                    <th className="hidden @4xl:table-cell">更新时间</th>
+                    <th className="text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.reports.map((record) => (
+                    <tr key={record.id}>
+                      <td className="font-medium">{record.month}</td>
+                      <td>{record.project}</td>
+                      <td>
+                        <Status value={record.status} />
+                      </td>
+                      <td>
+                        {record.matched.filled} / {record.matched.total}
+                      </td>
+                      <td>{record.matched.issues}</td>
+                      <td className="hidden @3xl:table-cell">V{record.templateVersion}</td>
+                      <td className="text-muted-foreground hidden @4xl:table-cell">{timestamp(record.updatedAt)}</td>
+                      <td className="text-right">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-(--series-primary)"
+                          aria-label={`${record.month} 填报详情`}
+                          onClick={() =>
+                            open({ reportId: record.id, categoryId: filters.categoryId, itemId: filters.itemId })
+                          }
+                        >
+                          <FileText />
+                          详情
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <Empty>暂无符合条件的填报记录。</Empty>
+          ))}
+      </section>
+      {data && filters.status !== "draft" && <Submitted history={history} open={open} />}
+    </div>
+  );
+}

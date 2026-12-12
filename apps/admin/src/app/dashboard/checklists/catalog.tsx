@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { ListFilter, PencilLine, Plus, Search } from "lucide-react";
+import { History, ListFilter, PencilLine, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import { jsonRequest, stationPath } from "@/lib/api";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { Choice } from "./choice";
+import type { HistoryLink } from "./history";
 
 type Entry = { id: string; name: string; enabled: boolean; version: number };
 type Category = Entry & { itemCount: number };
@@ -170,7 +171,7 @@ function EntryDialog({
   );
 }
 
-export function Catalog() {
+export function Catalog({ onHistory }: { onHistory: (link: HistoryLink) => void }) {
   const { station, role } = useStation();
   const writable = role === "operator";
   const [edit, setEdit] = useState<Edit>();
@@ -243,6 +244,15 @@ export function Catalog() {
                   {!group.enabled && "停用 · "}
                   {group.itemCount}
                 </span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title="查看该类别的历史填报"
+                aria-label={`查看类别 ${group.name} 的历史填报`}
+                onClick={() => onHistory({ field: "categoryId", id: group.id, name: group.name })}
+              >
+                <History />
               </Button>
               {writable && (
                 <Button
@@ -321,7 +331,7 @@ export function Catalog() {
                     <th>检查项目</th>
                     <th>状态</th>
                     <th className="hidden @4xl:table-cell">版本</th>
-                    {writable && <th className="text-right">操作</th>}
+                    <th className="text-right">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -337,27 +347,37 @@ export function Catalog() {
                         {item.enabled && !item.categoryEnabled && "类别已停用"}
                       </td>
                       <td className="text-muted-foreground hidden @4xl:table-cell">V{item.version}</td>
-                      {writable && (
-                        <td className="text-right">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-(--series-primary)"
-                            aria-label={`编辑 ${item.name}`}
-                            onClick={() => setEdit({ kind: "items", entry: item })}
-                          >
-                            编辑
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label={(item.enabled ? "停用 " : "启用 ") + item.name}
-                            onClick={() => setEdit({ kind: "items", entry: item, toggle: true })}
-                          >
-                            {item.enabled ? "停用" : "启用"}
-                          </Button>
-                        </td>
-                      )}
+                      <td className="text-right">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`查看项目 ${item.name} 的历史填报`}
+                          onClick={() => onHistory({ field: "itemId", id: item.id, name: item.name })}
+                        >
+                          历史
+                        </Button>
+                        {writable && (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-(--series-primary)"
+                              aria-label={`编辑 ${item.name}`}
+                              onClick={() => setEdit({ kind: "items", entry: item })}
+                            >
+                              编辑
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={(item.enabled ? "停用 " : "启用 ") + item.name}
+                              onClick={() => setEdit({ kind: "items", entry: item, toggle: true })}
+                            >
+                              {item.enabled ? "停用" : "启用"}
+                            </Button>
+                          </>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
