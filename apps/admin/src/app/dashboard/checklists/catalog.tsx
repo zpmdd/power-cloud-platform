@@ -351,7 +351,7 @@ export function Catalog({ onHistory }: { onHistory: (link: HistoryLink) => void 
                         <Button
                           variant="ghost"
                           size="sm"
-                          aria-label={`查看项目 ${item.name} 的历史填报`}
+                          aria-label={`查看项目 ${item.category} · ${item.name} 的历史填报`}
                           onClick={() => onHistory({ field: "itemId", id: item.id, name: item.name })}
                         >
                           历史

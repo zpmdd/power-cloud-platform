@@ -28,6 +28,7 @@ import {
   type Item,
   ItemResult,
   type Match,
+  SnapshotIds,
   Status,
   type Summary,
   useHistory,
@@ -74,6 +75,7 @@ function Results({ items, match }: { items: Item[]; match?: Match }) {
                   {match && ` · 类别 V${item.categoryVersion} · 项目 V${item.version}`}
                 </div>
                 <span className="font-medium">{item.name}</span>
+                {match && <SnapshotIds item={item} />}
               </td>
               <td className="w-20">
                 <ItemResult result={item.result} />

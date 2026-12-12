@@ -11,7 +11,7 @@ import { monthLabel, timestamp } from "@/lib/power";
 import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
-import { Choice } from "./choice";
+import { Choice, type ChoiceOption } from "./choice";
 
 export type Summary = {
   id: string;
@@ -56,6 +56,15 @@ export function ItemResult({ result }: { result: string }) {
   return <span className="text-muted-foreground">待填</span>;
 }
 
+export function SnapshotIds({ item }: { item: Item }) {
+  return (
+    <div className="text-muted-foreground flex flex-wrap gap-x-4 text-xs leading-5 [overflow-wrap:anywhere]">
+      <span>项目编号 {item.id}</span>
+      <span>类别编号 {item.categoryId}</span>
+    </div>
+  );
+}
+
 function MatchedItems({ items }: { items: Item[] }) {
   return (
     <ul className="min-w-56 divide-y [overflow-wrap:anywhere] whitespace-normal">
@@ -70,6 +79,7 @@ function MatchedItems({ items }: { items: Item[] }) {
               <ItemResult result={item.result} />
             </span>
           </div>
+          <SnapshotIds item={item} />
           {item.note && <p className="text-muted-foreground whitespace-pre-wrap">{item.note}</p>}
         </li>
       ))}
@@ -117,17 +127,37 @@ export function useHistory(initial?: HistoryLink) {
   return { ...resource, filters, setFilters, query, target };
 }
 
-function names(
-  rows: HistoricalName[],
-  selected: string | undefined,
-  label: string,
-  initial?: HistoryLink,
-): [string, string][] {
-  const options: [string, string][] = [["all", label]];
-  for (const row of rows) options.push([row.id, row.names.join(" / ")]);
-  if (selected && !rows.some((row) => row.id === selected))
-    options.push([selected, `${initial?.name ?? "所选项"}（暂无记录）`]);
-  return options;
+function historyChoices(options: Archive["options"], filters: Filters, initial?: HistoryLink) {
+  const categories: ChoiceOption[] = [["all", "全部类别"]];
+  const items: ChoiceOption[] = [["all", "全部检查项"]];
+  const categoryNames = new Map<string, string>();
+  for (const group of options.categories) {
+    const names = group.names.join(" / ");
+    categoryNames.set(group.id, names);
+    categories.push([group.id, names, `类别编号 ${group.id}`]);
+  }
+  for (const item of options.items) {
+    if (filters.categoryId && !item.categoryIds.includes(filters.categoryId)) continue;
+    // 名称和归属是两组独立的历史值。按编号关联类别，具体月份的配对以原表为准。
+    const groups = item.categoryIds.map((id) => `历史类别 ${categoryNames.get(id) ?? "未记录名称"} · ${id}`);
+    items.push([item.id, item.names.join(" / "), [...groups, `项目编号 ${item.id}`].join("\n")]);
+  }
+  const selected: ChoiceOption[] = [];
+  for (const [field, choices, label] of [
+    ["categoryId", categories, "类别"],
+    ["itemId", items, "项目"],
+  ] as const) {
+    const id = filters[field];
+    if (!id) continue;
+    let choice = choices.find(([key]) => key === id);
+    if (!choice) {
+      const name = initial?.field === field && initial.id === id ? initial.name : `所选${label}`;
+      choice = [id, `${name}（暂无记录）`, `${label}编号 ${id}`];
+      choices.push(choice);
+    }
+    selected.push(choice);
+  }
+  return { categories, items, selected };
 }
 
 function Counts({ values }: { values: Totals }) {
@@ -192,7 +222,10 @@ function Submitted({
             <tbody>
               {summary.categories.map((group) => (
                 <tr key={`${group.categoryId}-${group.category}`}>
-                  <td className="min-w-32 [overflow-wrap:anywhere] whitespace-normal">{group.category}</td>
+                  <td className="min-w-32 [overflow-wrap:anywhere] whitespace-normal">
+                    {group.category}
+                    <p className="text-muted-foreground mt-1 text-xs">类别编号 {group.categoryId}</p>
+                  </td>
                   <Counts values={group} />
                   <td>
                     <div className="flex max-w-72 flex-wrap">
@@ -202,7 +235,7 @@ function Submitted({
                           variant="link"
                           size="sm"
                           className="text-(--series-primary)"
-                          aria-label={`${group.category} ${report.month} 提交快照`}
+                          aria-label={`${group.category} 类别编号 ${group.categoryId} ${report.month} 提交快照`}
                           onClick={() => open(history.target(report.id, group.categoryId))}
                         >
                           {report.month}
@@ -240,8 +273,7 @@ export function HistoryPanel({
   const [keyword, setKeyword] = useState("");
   const pendingQuery = keyword.trim() !== (filters.q ?? "");
   const options = data?.options;
-  const items =
-    options?.items.filter((item) => !filters.categoryId || item.categoryIds.includes(filters.categoryId)) ?? [];
+  const choices = options && historyChoices(options, filters, initial);
   function pick(field: keyof Filters) {
     return (value: string) => {
       const next = { ...filters, q: keyword.trim() || undefined, [field]: value === "all" ? undefined : value };
@@ -306,7 +338,7 @@ export function HistoryPanel({
             </Button>
           </form>
           {pendingQuery && <p className="text-muted-foreground text-xs">关键词已修改，请查询后再导出筛选结果。</p>}
-          {options && (
+          {options && choices && (
             <div className="flex flex-wrap items-center gap-2">
               <Choice
                 label="项目部"
@@ -337,22 +369,29 @@ export function HistoryPanel({
                 label="历史检查类别"
                 value={filters.categoryId ?? "all"}
                 onChange={pick("categoryId")}
-                options={names(options.categories, filters.categoryId, "全部类别", initial)}
+                options={choices.categories}
               />
               <Choice
                 label="历史检查项目"
                 value={filters.itemId ?? "all"}
                 onChange={pick("itemId")}
-                options={names(items, filters.itemId, "全部检查项", initial)}
+                options={choices.items}
               />
             </div>
           )}
         </div>
         {scoped && data && (
-          <p className="text-muted-foreground px-4 pb-3 text-xs @xl:px-5">
-            {filters.q && <span className="text-foreground font-medium">当前关键词「{filters.q}」 · </span>}
-            演示规则 · 关键词匹配当月名称，选择检查项目可按编号对照改名前后的记录。详情展示整表并标出匹配项。
-          </p>
+          <div className="text-muted-foreground space-y-1 px-4 pb-3 text-xs leading-5 @xl:px-5">
+            {choices?.selected.map(([id, name, detail]) => (
+              <p key={id} className="[overflow-wrap:anywhere] whitespace-pre-line">
+                <span className="text-foreground font-medium">{name}</span> · {detail}
+              </p>
+            ))}
+            <p>
+              {filters.q && <span className="text-foreground font-medium">当前关键词「{filters.q}」 · </span>}
+              关键词匹配当月名称。按编号可对照改名或转类前后的记录，详情展示整表并标出匹配项。
+            </p>
+          </div>
         )}
         {!data && <Pending {...history} />}
         {data &&
