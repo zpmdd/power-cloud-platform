@@ -11,6 +11,7 @@ import { ProductionDrafts } from '../src/production-drafts'
 import { lastPhotos, type ProductionPhoto, readOriginal } from '../src/production-photos'
 import * as cards from '../src/sample-photos'
 import { productionRequest } from '../src/tasks'
+import { copy, mockCapture } from './capture-fixture'
 import { pauseDecode, pickFile, sampleFile } from './local-file'
 import { colorBlocks, jpeg, png } from './photo-samples'
 
@@ -298,6 +299,84 @@ it.each(['demo', 'local'])('生产执行 %s 图卡、文件、排序、退回混
   await click('巡检任务')
   expect(URL.revokeObjectURL).toHaveBeenCalled()
   expect(root.querySelector('.photo-tile')).toBeNull()
+})
+
+it.each(['demo', 'local'])('生产拍摄 %s 副本须确认，原件、图卡和副本共三张，退回可沿用或替换', async mode => {
+  mockCapture()
+  await mount(mode)
+  await fill()
+  const camera = () => query<HTMLInputElement>('input[capture="environment"]')
+  const source = sampleFile(png, '虚构待拍纸稿.png')
+  await pickFile(input(), source)
+  await wait('已选 1 / 3')
+  await click('光伏阵列')
+  await pickFile(camera(), source)
+  await wait('核对拍摄副本')
+  expect(button('提交执行结果').disabled).toBe(true)
+  expect(button('巡检任务').disabled).toBe(true)
+  expect(root.querySelectorAll('.photo-tile')).toHaveLength(2)
+  await click('确认添加副本')
+  await wait('已选 3 / 3')
+  expect(camera().disabled).toBe(true)
+  expect(button('拍摄虚构样例').disabled).toBe(true)
+  expect(input().disabled).toBe(true)
+  expect(button('设备铭牌').disabled).toBe(true)
+  expect(JSON.stringify(mode === 'demo' ? localStorage : sessionStorage)).not.toMatch(
+    /拍摄副本|待拍纸稿|data:image|blob:/,
+  )
+  await click('前移第 3 张')
+  await click('提交执行结果')
+  expect(query('.execution-confirm').textContent).toContain(copy.name)
+  expect(posts()).toHaveLength(0)
+  await click('确认提交')
+  await wait('执行结果已提交')
+  expect(JSON.parse(String(posts()[0][1].body)).photos).toEqual([{ ...png, name: source.name }, copy, png])
+  const keep = lastPhotos(row)[1]
+  review('return')
+  await click('刷新工单')
+  await wait('退回原因')
+  await act(() => root.querySelectorAll<HTMLButtonElement>('.photo-tile [aria-pressed]')[1].click())
+  await change('执行说明', '虚构补拍')
+  await pickFile(camera(), sampleFile(jpeg))
+  await wait('核对拍摄副本')
+  await click('确认添加副本')
+  await wait('已选 2 / 3')
+  expect(posts()).toHaveLength(1)
+  await send()
+  await wait('执行结果已提交')
+  expect(JSON.parse(String(posts()[1][1].body)).photos).toEqual([{ id: keep.id }, copy])
+  review('archive')
+  await click('刷新工单')
+  await wait('执行结果已归档')
+  expect(root.querySelector('input[capture]')).toBeNull()
+})
+
+it('生产拍摄核对框直接关闭或离页换人，不写入草稿也不交给下一位', async () => {
+  mockCapture()
+  await mount('local')
+  await fill()
+  const stored = JSON.stringify(sessionStorage)
+  const choose = async () => {
+    await pickFile(query<HTMLInputElement>('input[capture]'), sampleFile(png))
+    await wait('核对拍摄副本')
+  }
+  await choose()
+  await act(() => query<HTMLDialogElement>('.capture-review').close())
+  await vi.waitFor(() => expect(button('提交执行结果').disabled).toBe(false))
+  expect(JSON.stringify(sessionStorage)).toBe(stored)
+  await choose()
+  const stale = button('确认添加副本')
+  await act(() => {
+    window.dispatchEvent(new Event('pagehide'))
+  })
+  await wait('登录')
+  await login(second)
+  await open()
+  await act(() => stale.click())
+  expect(root.querySelector('.capture-review,.photo-tile')).toBeNull()
+  expect(query<HTMLTextAreaElement>('.production-note textarea').value).toBe('')
+  expect(JSON.stringify(sessionStorage)).toBe(stored)
+  expect(posts()).toHaveLength(0)
 })
 
 it('文字稿不落新图和文件名，切页保留顺序，重开需明确补选或放弃，无图仍走原接口', async () => {

@@ -9,6 +9,8 @@ import { type ProductionTask, productionDetail, productionList, submitExecution 
 import { ProductionDrafts } from '../src/production-drafts'
 import * as cards from '../src/sample-photos'
 import { demoClient, type Task } from '../src/tasks'
+import { copy, mockCapture } from './capture-fixture'
+import { pauseDecode, pickFile, sampleFile } from './local-file'
 import { jpeg, png } from './photo-samples'
 
 // 两站的虚构任务故意共用完整单号、版本、计划编号和执行项。
@@ -185,6 +187,97 @@ it('无合法试建站时保留原入口，新增后仅列本站授权的有效�
         url === `${base}/stations/${other.id}/tasks`,
     ),
   ).toBe(true)
+})
+
+const capture = () => field<HTMLInputElement>('input[capture="environment"]')
+
+it('巡检拍摄入口只在手动点击时调用文件控件，确认前不添图，确认后仅提交副本', async () => {
+  mockCapture()
+  const open = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
+  await mount()
+  const camera = capture()
+  expect(camera.accept).toBe('image/png,image/jpeg')
+  expect(camera.multiple).toBe(false)
+  expect(open).not.toHaveBeenCalled()
+  await click('拍摄虚构样例')
+  expect(open.mock.contexts).toEqual([camera])
+  await fill('虚构拍摄记录')
+  const saved = JSON.stringify(localStorage)
+  const file = sampleFile(png, '虚构原名.png')
+  await pickFile(camera)
+  await pickFile(camera, file, file)
+  await wait('每次只能拍摄')
+  await pickFile(camera, new File(['虚构无效'], '虚构.png'))
+  await wait('图片损坏')
+  await pickFile(camera, file)
+  await wait('核对拍摄副本')
+  expect(field('.capture-review[open] img').getAttribute('src')).toBe(copy.dataUrl)
+  expect(field('.capture-review').textContent).toContain(same)
+  expect(text()).not.toContain(file.name)
+  expect(text()).toContain('已选 0 / 3')
+  expect(camera.files?.length).toBe(0)
+  expect(picker().disabled).toBe(true)
+  expect(field<HTMLButtonElement>('.actions .primary').disabled).toBe(true)
+  await click('取消')
+  await wait('提交审核')
+  expect(root.querySelector('.capture-review,.photo-tile')).toBeNull()
+  expect(JSON.stringify(localStorage)).toBe(saved)
+  await pickFile(camera, file)
+  await wait('核对拍摄副本')
+  await click('确认添加副本')
+  await wait('已选 1 / 3')
+  expect(send.mock.calls).toHaveLength(2)
+  expect(JSON.stringify(localStorage)).not.toMatch(/虚构原名|拍摄副本|data:image|blob:/)
+  expect(readDrafts().drafts.get(same)?.missingPhotos).toBe(1)
+  expect(field('.picture-open img').getAttribute('src')).toBe(copy.dataUrl)
+
+  const bytes = Buffer.from(copy.dataUrl.split(',')[1], 'base64')
+  const row = inspection(first.id)
+  row.status = 'submitted'
+  row.version = 2
+  row.result = '虚构拍摄记录'
+  row.photos = [{ id: 'copy', name: copy.name, size: bytes.length, mime: 'image/jpeg' }]
+  row.history.push({ action: 'submit', role: 'operator', note: row.result, at, photos: row.photos })
+  const image = () => new Response(bytes, { headers: { 'Content-Type': 'image/jpeg' } })
+  send.mockResolvedValueOnce(Response.json(row)).mockResolvedValueOnce(image()).mockResolvedValueOnce(image())
+  await click('提交审核')
+  await wait('已提交，等待审核')
+  expect(posts()).toHaveLength(1)
+  expect(JSON.parse(String(posts()[0][1].body)).photos).toEqual([copy])
+  expect(send.mock.calls[3][0]).toBe(`${base}/stations/S1/evidence/${same}/copy`)
+  expect(root.querySelector('input[capture]')).toBeNull()
+  expect(localStorage.length).toBe(0)
+})
+
+it('试建站同号任务不接收已取消的慢拍摄、旧控件或离页时待确认的副本', async () => {
+  const { decode } = mockCapture()
+  const slow = pauseDecode()
+  decode.mockReturnValueOnce(slow.result)
+  await mount()
+  const old = capture()
+  await pickFile(old, sampleFile(png))
+  await vi.waitFor(() => expect(decode).toHaveBeenCalledOnce(), { interval: 5 })
+  expect(picker().disabled).toBe(true)
+  expect(field<HTMLButtonElement>('.row').disabled).toBe(true)
+  await click('取消读取')
+  await switchTo(trial.id)
+  await wait(title(trial.id))
+  await pickFile(old, sampleFile(jpeg))
+  await act(async () => {
+    slow.finish()
+    await slow.result
+  })
+  expect(root.querySelector('.capture-review,.photo-tile')).toBeNull()
+  await pickFile(capture(), sampleFile(png))
+  await wait('核对拍摄副本')
+  expect(field('.capture-review').textContent).toContain(trial.id)
+  await act(() => {
+    window.dispatchEvent(new Event('pagehide'))
+  })
+  await wait('本机读图已取消')
+  expect(root.querySelector('.capture-review,.photo-tile')).toBeNull()
+  expect(localStorage.length).toBe(0)
+  expect(posts()).toHaveLength(0)
 })
 
 it('巡检同号草稿切站前可取消，切回保留本站文字与选图，重开按端口及站号恢复文字', async () => {

@@ -3,7 +3,10 @@ import { MAX_BYTES, type NewPhoto } from './photos'
 export interface FileSelection {
   reading: boolean
   disabled: boolean
-  read: (file: File, add: (photo: NewPhoto) => void) => Promise<void>
+  read: (
+    prepare: (signal: AbortSignal) => Promise<NewPhoto | undefined>,
+    add: (photo: NewPhoto) => void,
+  ) => Promise<void>
   cancel: () => void
 }
 

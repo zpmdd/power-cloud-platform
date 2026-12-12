@@ -85,6 +85,48 @@
   font-size: 15px;
 }
 
+.capture-review {
+  width: min(92vw, 520px);
+  max-height: 90dvh;
+  margin: auto;
+  border: none;
+  border-radius: 16px;
+  padding: clamp(16px, 4vw, 24px);
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.capture-review::backdrop {
+  background: #071f21a1;
+}
+.capture-review h2 {
+  font-size: 20px;
+}
+.capture-review img {
+  display: block;
+  width: 100%;
+  height: clamp(120px, 38dvh, 380px);
+  object-fit: contain;
+  background: #edf4f2;
+  border-radius: 10px;
+  margin-bottom: 10px;
+}
+.capture-review strong {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.capture-review p {
+  margin: 10px 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.capture-review > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+}
+
 .sample-buttons button,
 .photo-tile > button:where(:not(.picture-open)) {
   color: var(--accent);

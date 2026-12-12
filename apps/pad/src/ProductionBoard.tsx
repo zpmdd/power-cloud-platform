@@ -1,6 +1,6 @@
 import { AlertTriangle, ChevronRight, RefreshCw, Search, X } from 'lucide-preact'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { type FileSelection, readLocalPhoto } from './local-photo'
+import type { FileSelection } from './local-photo'
 import { PadHeader, type Session } from './PadHeader'
 import type { ProductionSource } from './PhotoPanel'
 import { ProductionSheet } from './ProductionSheet'
@@ -114,15 +114,15 @@ export function ProductionBoard({ request, session, station, sites, drafts, onEx
   const fileSelection: FileSelection = {
     reading: busy === 'file',
     disabled: !!busy,
-    async read(file, add) {
+    async read(prepare, add) {
       if (operation.current || session?.signal.aborted || !navigator.onLine) return
       const controller = new AbortController()
       const signal = session ? AbortSignal.any([controller.signal, session.signal]) : controller.signal
       operation.current = { controller, writing: true, file: true }
       setBusy('file')
       try {
-        const photo = await readLocalPhoto(file, signal)
-        if (signal.aborted) return
+        const photo = await prepare(signal)
+        if (!photo || signal.aborted) return
         operation.current = undefined
         add(photo)
       } catch (error) {

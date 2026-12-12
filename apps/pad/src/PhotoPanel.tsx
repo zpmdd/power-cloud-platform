@@ -1,7 +1,8 @@
 import { ArrowDown, ArrowUp, FolderOpen, ImagePlus, Maximize2, X } from 'lucide-preact'
 import { type ComponentChildren, createContext } from 'preact'
 import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import type { FileSelection } from './local-photo'
+import { CaptureButton } from './CaptureButton'
+import { type FileSelection, readLocalPhoto } from './local-photo'
 import { MAX_PHOTOS, type NewPhoto, type PhotoInput, type PhotoRef } from './photos'
 import { makeSample, samples } from './sample-photos'
 import { readPhoto, type Task } from './tasks'
@@ -281,9 +282,12 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
     }
     setError('')
     try {
-      await fileSelection.read(files[0], photo => {
-        if (input.current === element) addNew(photo)
-      })
+      await fileSelection.read(
+        signal => readLocalPhoto(files[0], signal),
+        photo => {
+          if (input.current === element) addNew(photo)
+        },
+      )
     } catch (reason) {
       setError(
         reason instanceof Error && !(reason instanceof DOMException) ? reason.message : '读取失败，请重新选择图片。',
@@ -315,8 +319,9 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
           选填 · 已选 {photos.length} / {MAX_PHOTOS}
         </small>
       </h3>
-      <p>仅限虚构样例。请勿选择真实人员或现场照片，原图可能含拍摄时间和位置。</p>
-      <p>PNG 或 JPEG，每张最多 512 KiB。新图只留在本页，提交时才发送，重开草稿需重选。</p>
+      <p>请勿选择真实人员或现场照片，也不能使用真实客户资料。本机选图保留原件，可能含拍摄时间和位置。</p>
+      <p>仅拍纸质虚构样例。设备可能改为选图，拍摄入口会先生成副本供确认。</p>
+      <p>PNG 或 JPEG，每张提交时最多 512 KiB。新图只留在本页，提交时才发送，重开草稿需重选。</p>
       {missing > 0 && (
         <aside role="alert" class="needs-photos">
           <p>草稿中还有 {missing} 张照片需要重新选择。请补选，或明确放弃这部分照片。</p>
@@ -376,6 +381,7 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
             选择本机虚构图片
           </button>
         )}
+        <CaptureButton task={task} selection={fileSelection} disabled={cannotPick} add={addNew} report={setError} />
       </div>
       <div class="sample-buttons">
         {samples.map(name => (

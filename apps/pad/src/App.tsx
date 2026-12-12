@@ -3,7 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { confirmed, type Draft, readDrafts, removeDraft, syncDemoNotice, writeDraft } from './drafts'
 import { IncompleteNotice } from './IncompleteNotice'
 import type { Report } from './inspection'
-import { type FileSelection, readLocalPhoto } from './local-photo'
+import type { FileSelection } from './local-photo'
 import { PadHeader, type Session } from './PadHeader'
 import { PhotoReader } from './PhotoPanel'
 import { ProductionBoard } from './ProductionBoard'
@@ -147,12 +147,12 @@ function StationWork({
   const fileSelection: FileSelection = {
     reading: busy === 'file',
     disabled: !!busy,
-    async read(file, add) {
+    async read(prepare, add) {
       if (pending.current || session?.signal.aborted) return
       const signal = begin('file')
       try {
-        const photo = await readLocalPhoto(file, signal)
-        if (!signal.aborted) add(photo)
+        const photo = await prepare(signal)
+        if (photo && !signal.aborted) add(photo)
       } catch (error) {
         if (!signal.aborted) throw error
       } finally {
