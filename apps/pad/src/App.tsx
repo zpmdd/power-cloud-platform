@@ -49,6 +49,7 @@ export function App() {
   const loading = busy === 'load'
   const sending = busy === 'submit'
   const problem = offline ? '网络已断开。可继续填写，联网后请手动重试。' : issue
+  const incomplete = denied || problem ? 0 : (board?.incompleteCount ?? 0)
   const ready = !!board && !problem && !busy
 
   function updateDraft(task: Task, report: Report) {
@@ -200,6 +201,12 @@ export function App() {
           {warning}
         </div>
       )}
+      {incomplete > 0 && (
+        <div class="notice" role="alert">
+          <AlertTriangle size={20} />
+          <p>本次有 {incomplete} 张巡检单的流转记录不完整，暂不能处理。请核实后刷新。</p>
+        </div>
+      )}
       {unavailable && !denied && (
         <div class="notice" role="alert">
           <AlertTriangle size={20} />
@@ -259,7 +266,15 @@ export function App() {
       ) : (
         <main class="empty">
           <img src="/station.svg" alt="" />
-          <h1>{problem ? '暂未获取巡检任务' : !board ? '正在读取巡检任务' : '暂无巡检任务'}</h1>
+          <h1>
+            {problem
+              ? '暂未获取巡检任务'
+              : !board
+                ? '正在读取巡检任务'
+                : incomplete
+                  ? '暂无可处理的巡检任务'
+                  : '暂无巡检任务'}
+          </h1>
           <p>
             {denied
               ? '请先确认站点和巡检权限。'
@@ -267,7 +282,9 @@ export function App() {
                 ? '连接恢复后，请手动重试。'
                 : !board
                   ? '正在连接巡检服务…'
-                  : '任务从后台派发后，点刷新即可查看。'}
+                  : incomplete
+                    ? '请联系派单人核对流转记录，恢复后刷新任务。'
+                    : '任务从后台派发后，点刷新即可查看。'}
           </p>
           {!problem && (
             <button type="button" class="primary" disabled={loading} onClick={refresh}>

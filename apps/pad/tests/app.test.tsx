@@ -184,7 +184,7 @@ it('同方案按计划日或完整任务号查找，清空筛选、回列表和�
 })
 
 it('旧单按上海派发日查找，退回时间不改变日期归属', async () => {
-  const old = assigned()
+  const old = assigned('legacy')
   old.history[0].at = '2026-11-18T16:05:00Z'
   tasks = [transition(transition(old, 'submit', '虚构记录'), 'return', '补充说明'), structured()]
   await mount()
@@ -782,6 +782,98 @@ it('任务来自其他站点时阻止填报并提示列表异常', async () => {
   expect(text()).toContain('任务列表格式异常')
   expect(root.querySelector('.sheet')).toBeNull()
   expect(posts()).toHaveLength(0)
+})
+
+it('同站混有缺失、空值、空数组和服务标记的流转记录时，仍可处理完整单', async () => {
+  const records = [
+    { ...assigned('missing', '虚构异常甲'), history: undefined },
+    { ...assigned('empty', '虚构异常乙'), history: [] },
+    { ...assigned('null', '虚构异常丙'), history: null },
+    { ...assigned('flagged', '虚构异常丁'), historyIncomplete: true, history: [] },
+    tasks[0],
+  ]
+  request.mockResolvedValueOnce(json([{ id: 'S1', name: '晴川一站（虚构）' }])).mockResolvedValueOnce(json(records))
+  await mount()
+  expect(text()).toContain('4 张巡检单的流转记录不完整')
+  expect(text()).not.toContain('虚构异常')
+  expect(root.querySelectorAll('.row')).toHaveLength(1)
+  await type('正常虚构记录')
+  await click('提交审核')
+  await contains('已提交，等待审核')
+  expect(posts().map(([url]) => url)).toEqual([`${api}/S1/tasks/demo01/actions`])
+  expect(text()).toContain('4 张巡检单的流转记录不完整')
+})
+
+it('流转记录全部缺失时明确告知数量并允许刷新恢复', async () => {
+  const original = assigned()
+  tasks = [{ ...original, history: [] }]
+  await mount()
+  expect(text()).toContain('1 张巡检单的流转记录不完整')
+  expect(text()).not.toContain('暂无巡检任务')
+  expect(root.querySelector('.sheet')).toBeNull()
+  tasks = [original]
+  await click('刷新任务')
+  await contains('逆变器巡检')
+  expect(text()).not.toContain('流转记录不完整')
+  expect(editor()).toBeTruthy()
+  expect(posts()).toHaveLength(0)
+})
+
+it('当前单流转记录缺失时收起详情，其他同名任务可独立填报，原单恢复后再取回草稿及图片', async () => {
+  const original = assigned('first')
+  tasks = [original, assigned('second')]
+  virtualCanvas()
+  await mount()
+  await type('第一单的虚构记录')
+  await click('光伏阵列')
+  tasks[0] = { ...original, history: [], historyIncomplete: true }
+  await click('刷新')
+  await contains('1 张巡检单的流转记录不完整')
+  expect(text()).toContain('草稿已保留')
+  expect(editor()).toBeNull()
+  expect(root.querySelectorAll('.row')).toHaveLength(1)
+  await click('#SECOND')
+  expect(editor()?.value).toBe('')
+  expect(root.querySelector('.picture-open')).toBeNull()
+  await type('第二单的虚构记录')
+  await click('提交审核')
+  await contains('已提交，等待审核')
+  expect(posts().map(([url]) => url)).toEqual([`${api}/S1/tasks/second/actions`])
+  expect(JSON.parse(String(posts()[0][1].body))).not.toHaveProperty('photos')
+  expect([...readDrafts().drafts.keys()]).toEqual(['first'])
+  tasks[0] = original
+  await click('刷新')
+  await contains('#FIRST')
+  expect(text()).not.toContain('流转记录不完整')
+  await click('#FIRST')
+  expect(editor()?.value).toBe('第一单的虚构记录')
+  expect(field('.photo-name').textContent).toContain('光伏阵列')
+})
+
+it('提交时发现流转缺失，手动重试只刷新，权限失效时隐藏原单和异常数量', async () => {
+  const original = tasks[0]
+  await mount()
+  await type('待核对虚构结果')
+  request.mockResolvedValueOnce(json({ error: '巡检流转资料不完整或与当前版本不符，仅可查看，请核实' }, 409))
+  await click('提交审核')
+  await contains('流转记录不完整，暂不能提交')
+  expect(editor()?.readOnly).toBe(true)
+  tasks = [{ ...original, history: [] }]
+  await click('手动重试')
+  await contains('1 张巡检单的流转记录不完整')
+  expect(editor()).toBeNull()
+  request.mockResolvedValueOnce(json({}, 401))
+  await click('刷新任务')
+  await contains('登录已失效')
+  expect(text()).not.toContain(original.id)
+  expect(text()).not.toContain('流转记录不完整')
+  tasks = [original]
+  await click('手动重试')
+  await contains('#DEMO01')
+  expect(editor()).toBeNull()
+  await click('#DEMO01')
+  expect(editor()?.value).toBe('待核对虚构结果')
+  expect(posts()).toHaveLength(1)
 })
 
 it('服务回执缺少历史逐项答案时保留草稿，读取到完整回执再清除', async () => {

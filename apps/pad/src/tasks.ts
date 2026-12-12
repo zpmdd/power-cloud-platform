@@ -38,6 +38,7 @@ export interface Task {
   inspectionItems?: InspectionItem[]
   answers?: Answer[]
   photos?: PhotoRef[]
+  historyIncomplete?: boolean
   history: {
     action: keyof typeof actions
     role: string
@@ -51,6 +52,7 @@ export interface Task {
 export interface Board {
   station: string
   tasks: Task[]
+  incompleteCount: number
 }
 
 export function isDay(value: unknown): value is string {
@@ -69,16 +71,21 @@ export function samePeriod(a: Task, b: Task) {
   return a.plannedDate === b.plannedDate && (a.plannedEndDate ?? a.plannedDate) === (b.plannedEndDate ?? b.plannedDate)
 }
 
-export function isTask(t: Task | null): t is Task {
+type IncomingTask = Omit<Task, 'history'> & { history?: Task['history'] | null }
+
+function validTaskFields(t: IncomingTask) {
   return (
-    !!t &&
     t.stationId === STATION &&
     typeof t.id === 'string' &&
-    t.id.length > 0 &&
+    t.id.trim().length > 0 &&
+    typeof t.planId === 'string' &&
+    t.planId.trim().length > 0 &&
     typeof t.title === 'string' &&
+    t.title.trim().length > 0 &&
     typeof t.result === 'string' &&
-    Number.isInteger(t.version) &&
+    Number.isSafeInteger(t.version) &&
     t.version > 0 &&
+    typeof t.status === 'string' &&
     Object.hasOwn(labels, t.status) &&
     (t.plannedDate === undefined || isDay(t.plannedDate)) &&
     (t.plannedEndDate === undefined ||
@@ -90,22 +97,58 @@ export function isTask(t: Task | null): t is Task {
     (t.inspectionItems === undefined || validItems(t.inspectionItems)) &&
     (t.answers === undefined || validDraftAnswers(t.inspectionItems ?? [], t.answers)) &&
     validPhotoRefs(t.photos) &&
-    Array.isArray(t.history) &&
-    t.history.length > 0 &&
-    t.history.every(
-      event =>
-        event &&
-        Object.hasOwn(actions, event.action) &&
-        typeof event.note === 'string' &&
-        validPhotoRefs(event.photos) &&
-        (event.answers === undefined || validDraftAnswers(t.inspectionItems ?? [], event.answers)) &&
-        typeof event.at === 'string' &&
-        Number.isFinite(Date.parse(event.at)),
-    )
+    (t.historyIncomplete === undefined || typeof t.historyIncomplete === 'boolean')
   )
 }
 
-export const editable = (task: Task) => task.status === 'assigned' || task.status === 'returned'
+interface Transition {
+  role: 'operator' | 'reviewer'
+  from: (Task['status'] | null)[]
+  to: Task['status']
+}
+
+const transitions: Record<keyof typeof actions, Transition> = {
+  assign: { role: 'operator', from: [null], to: 'assigned' },
+  submit: { role: 'operator', from: ['assigned', 'returned'], to: 'submitted' },
+  return: { role: 'reviewer', from: ['submitted'], to: 'returned' },
+  archive: { role: 'reviewer', from: ['submitted'], to: 'archived' },
+}
+
+function checkTask(task: IncomingTask | null) {
+  // 先验证站点及完整业务字段，不能用缺历史掩盖错站、非法答案或格式错误。
+  if (!task || !validTaskFields(task)) return 'invalid'
+  if (task.history == null) return 'incomplete'
+  if (!Array.isArray(task.history)) return 'invalid'
+  if (!task.history.length) return 'incomplete'
+
+  let state: Task['status'] | null = null
+  for (const event of task.history) {
+    if (!event || typeof event.action !== 'string' || !Object.hasOwn(transitions, event.action)) return 'invalid'
+    const step = transitions[event.action]
+    if (
+      event.role !== step.role ||
+      !step.from.includes(state) ||
+      typeof event.note !== 'string' ||
+      typeof event.at !== 'string' ||
+      event.at.length < 16 ||
+      !isDay(event.at.slice(0, 10)) ||
+      !Number.isFinite(Date.parse(event.at)) ||
+      !validPhotoRefs(event.photos) ||
+      (event.answers !== undefined && !validDraftAnswers(task.inspectionItems ?? [], event.answers))
+    )
+      return 'invalid'
+    state = step.to
+  }
+  if (task.historyIncomplete) return 'incomplete'
+  return task.history.length === task.version && state === task.status ? 'complete' : 'invalid'
+}
+
+export function isTask(t: IncomingTask | null): t is Task {
+  return checkTask(t) === 'complete'
+}
+
+export const editable = (task: Task) =>
+  !task.historyIncomplete && !!task.history?.length && (task.status === 'assigned' || task.status === 'returned')
 
 const order = { returned: 0, assigned: 1, submitted: 2, archived: 3 }
 export function prioritize(tasks: Task[]) {
@@ -153,7 +196,13 @@ export function taskClient(base: string, token?: string) {
       signal: AbortSignal.timeout(10000),
       cache: 'no-store',
     })
-    if (response.status === 409) throw new VersionConflict('任务版本已变更，请刷新后核对最新记录。')
+    if (response.status === 409) {
+      const details = await response.json().catch(() => null)
+      if (typeof details?.error === 'string' && details.error.includes('流转资料不完整')) {
+        throw new VersionConflict('任务的流转记录不完整，暂不能提交，请刷新核对。')
+      }
+      throw new VersionConflict('任务版本已变更，请刷新后核对最新记录。')
+    }
     if (response.status === 401) throw new AccessDenied('登录已失效，请重新登录。')
     if (response.status === 403) throw new AccessDenied('当前身份无本站巡检权限。')
     if (response.status === 413) throw new Error('填报内容过大，请联系派单人拆分方案。')
@@ -166,13 +215,23 @@ export function taskClient(base: string, token?: string) {
     const stations: { id: string; name: string }[] = await request('')
     const station = stations.find(item => item.id === STATION)
     if (!station) throw new AccessDenied('当前身份无本站巡检权限。')
-    const tasks = await request(tasksPath)
-    if (!Array.isArray(tasks) || !tasks.every(isTask)) throw new Error('任务列表格式异常，请刷新。')
-    return { station: station.name, tasks }
+    const records = await request(tasksPath)
+    const invalid = '任务列表格式异常，请刷新。'
+    if (!Array.isArray(records)) throw new Error(invalid)
+    const tasks: Task[] = []
+    const ids = new Set<string>()
+    for (const task of records) {
+      const result = checkTask(task)
+      if (result === 'invalid' || ids.has(task.id)) throw new Error(invalid)
+      ids.add(task.id)
+      if (result === 'complete') tasks.push(task)
+    }
+    return { station: station.name, tasks, incompleteCount: records.length - tasks.length }
   }
 
   async function readPhoto(task: Task, photo: PhotoRef, signal?: AbortSignal) {
     if (task.stationId !== STATION) throw new AccessDenied('不能查看其他站点的照片。')
+    if (!isTask(task)) throw new Error('任务资料不完整，无法查看照片。')
     const matches = (ref: PhotoRef) => ref.id === photo.id
     if (!task.photos?.some(matches) && !task.history.some(event => event.photos?.some(matches))) {
       throw new Error('该照片不属于本任务。')
@@ -199,6 +258,7 @@ export function taskClient(base: string, token?: string) {
     photos: PhotoInput[] = [],
   ): Promise<Task> {
     if (task.stationId !== STATION) throw new AccessDenied('无法提交其他站点的任务。')
+    if (!isTask(task)) throw new Error('任务资料不完整，无法提交，请刷新核对。')
     if (!editable(task)) throw new Error('当前任务只读。')
     const text = note.trim()
     if (!text || [...text].length > LIMIT) throw new Error('巡检结果需填写 1 至 1000 字。')

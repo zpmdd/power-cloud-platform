@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -26,9 +26,10 @@ with create_server(db, accounts_path=accounts) as service:
     service.serve_forever()
 `
 
-async function withService(profiles: object[], run: (host: string) => Promise<void>) {
+async function withService(profiles: object[], run: (host: string, db: string) => Promise<void>) {
   const temp = await mkdtemp('node_modules/pad-v1-')
-  const child = spawn('python3', ['-B', '-c', serve, `${temp}/sample.sqlite`])
+  const db = `${temp}/sample.sqlite`
+  const child = spawn('python3', ['-B', '-c', serve, db])
   const output = createInterface({ input: child.stdout })
   const stopped = once(child, 'exit')
   child.stdin.end(JSON.stringify(profiles))
@@ -40,7 +41,7 @@ async function withService(profiles: object[], run: (host: string) => Promise<vo
       }),
     ])
     expect(port).toMatch(/^\d+$/)
-    await run(`http://127.0.0.1:${port}`)
+    await run(`http://127.0.0.1:${port}`, db)
   } finally {
     vi.unstubAllGlobals()
     output.close()
@@ -119,7 +120,7 @@ const path = '/stations/S1/tasks'
 
 async function withStation(
   mode: string,
-  run: (api: ReturnType<typeof taskClient>, call: StationCall) => Promise<void>,
+  run: (api: ReturnType<typeof taskClient>, call: StationCall, db: string) => Promise<void>,
 ) {
   const local = mode === 'local'
   const profiles = local
@@ -131,7 +132,7 @@ async function withStation(
       }))
     : []
 
-  await withService(profiles, async host => {
+  await withService(profiles, async (host, db) => {
     const base = `${host}/api`
     const tokens = new Map<Role, string>()
     for (const { username, password, role } of profiles) {
@@ -162,13 +163,66 @@ async function withStation(
       await expect(taskClient(base, tokens.get('manager')).loadBoard()).rejects.toBeInstanceOf(AccessDenied)
     }
 
-    await run(api, call)
+    await run(api, call, db)
     if (local) {
       for (const role of roles) expect((await call(role, '/logout', {})).status).toBe(200)
       await expect(api.loadBoard()).rejects.toThrow('登录已失效')
     }
   })
 }
+
+// 仅更动本次测试临时库内的虚构任务，模拟历史字段丢失或恢复。
+function setHistory(db: string, task: Task, history: Task['history'] | null | undefined) {
+  const update = `
+import json, sqlite3, sys
+patch = json.load(sys.stdin)
+with sqlite3.connect(sys.argv[1]) as conn:
+    key = (patch["stationId"], patch["id"])
+    raw, = conn.execute("SELECT data FROM tasks WHERE station=? AND id=?", key).fetchone()
+    task = json.loads(raw)
+    if "history" in patch:
+        task["history"] = patch["history"]
+    else:
+        task.pop("history", None)
+    conn.execute("UPDATE tasks SET data=? WHERE station=? AND id=?", (json.dumps(task), *key))
+`
+  execFileSync('python3', ['-B', '-c', update, db], {
+    input: JSON.stringify({ stationId: task.stationId, id: task.id, history }),
+  })
+}
+
+it.each(['demo', 'local'])(
+  '实际服务 %s 隔离流转不全的单据，完整旧单仍可提交，刷新可恢复原任务',
+  async mode => {
+    await withStation(mode, async (api, call, db) => {
+      const damaged: Task[] = []
+      for (const history of [undefined, null, []]) {
+        const task: Task = await (await call('operator', path, { planId: 'S1-P1' })).json()
+        damaged.push(task)
+        setHistory(db, task, history)
+      }
+      const normal: Task = await (await call('operator', path, { planId: 'S1-P1' })).json()
+      const raw: Task[] = await (await call('operator', path)).json()
+      expect(raw.filter(task => task.historyIncomplete)).toHaveLength(3)
+      for (const task of damaged) {
+        expect(raw.find(row => row.id === task.id)).toMatchObject({ historyIncomplete: true, history: [], version: 1 })
+      }
+      expect(await api.loadBoard()).toMatchObject({ tasks: [normal], incompleteCount: 3 })
+      await expect(api.submitTask(damaged[0], '虚构旧版记录')).rejects.toThrow('流转记录不完整')
+      const submitted = await api.submitTask(normal, '虚构正常记录')
+      expect(await api.loadBoard()).toMatchObject({ tasks: [submitted], incompleteCount: 3 })
+      for (const task of damaged) setHistory(db, task, task.history)
+      const recovered = await api.loadBoard()
+      expect(recovered.incompleteCount).toBe(0)
+      expect(recovered.tasks).toHaveLength(4)
+      expect(recovered.tasks.find(row => row.id === damaged[0].id)).toEqual(damaged[0])
+      const updated = await api.submitTask(damaged[0], '虚构恢复记录')
+      expect(updated).toMatchObject({ id: damaged[0].id, status: 'submitted', version: 2 })
+      await expect(api.submitTask(damaged[0], '虚构冲突')).rejects.toThrow('任务版本已变更')
+    })
+  },
+  15000,
+)
 
 it.each(['demo', 'local'])(
   '实际服务 %s 模式可逐项重填，校验版本、权限和跨站限制',
