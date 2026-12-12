@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useOperation, useResource } from "@/hooks/use-resource";
-import { download, stationPath } from "@/lib/api";
+import { download, isSnapshot, stationPath } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
@@ -18,7 +18,7 @@ import type { Reading, Target, Unit } from "./metering";
 export const limitOptions = { all: "全部限电状态", true: "限电", false: "未限电", null: "未填状态" };
 type Limit = keyof typeof limitOptions;
 type Filters = { startDate: string; endDate: string; limit: Limit };
-type DailyResult = { stationId: string; startDate: string; endDate: string; days: Reading[] };
+type DailyResult = { stationId: string; startDate: string; endDate: string; days: Reading[]; snapshot?: string };
 
 function calendarDay(value: string) {
   if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return null;
@@ -59,26 +59,54 @@ function matches(result: DailyResult | null, stationId: string, { startDate, end
   );
 }
 
-function RangeExport({ filters, query, unit, empty }: { filters: Filters; query: string; unit: Unit; empty: boolean }) {
+type DailyExportProps = {
+  unit: Unit;
+  snapshot?: string;
+  empty: boolean;
+  refresh: () => void;
+} & ({ month: string } | { filters: Filters });
+
+export function DailyExport(props: DailyExportProps) {
   const { station, role } = useStation();
-  const { busy, failure, execute } = useOperation();
+  const { busy, failure, execute } = useOperation({ readOnly: true });
+  const { unit, snapshot, empty, refresh } = props;
+  const wholeMonth = "month" in props;
+  const ready = isSnapshot(snapshot);
+  const disabled = busy || !ready || (wholeMonth && empty);
   function save() {
+    if (disabled) return;
+    const query = wholeMonth ? `month=${props.month}` : queryFor(props.filters);
     const scale = unit === "万 kWh" ? "wan" : "kwh";
-    const path = stationPath(station.id, `metering/daily/export?${query}&unit=${scale}`);
-    const filename = `电力云平台-${station.id}-生产日报-${filters.startDate}至${filters.endDate}-${limitOptions[filters.limit]}-${unit}.csv`;
+    const path = stationPath(station.id, `metering/daily/export?${query}&unit=${scale}&snapshot=${snapshot}`);
+    const name = wholeMonth
+      ? `${props.month}-合并生产日报`
+      : `生产日报-${props.filters.startDate}至${props.filters.endDate}-${limitOptions[props.filters.limit]}`;
+    const filename = `电力云平台-${station.id}-${name}-${unit}.csv`;
     void execute(
       (signal) => download(role, path, signal, filename),
       () => toast.success(`已请求下载 ${filename}`),
     );
   }
-  const label = empty ? "导出空表 CSV" : "导出区间 CSV";
+  const rangeLabel = empty ? "导出空表 CSV" : "导出区间 CSV";
+  const label = wholeMonth ? "导出整月合并日报 CSV" : rangeLabel;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button size="sm" variant="outline" onClick={save} disabled={busy}>
+      <Button
+        size="sm"
+        variant={wholeMonth ? "default" : "outline"}
+        onClick={save}
+        disabled={disabled}
+        title={wholeMonth ? "导出本站整月全部日报，包含未选中的日期和限电状态" : undefined}
+      >
         <Download />
         {busy ? "正在导出…" : label}
       </Button>
-      <Failure failure={failure} />
+      {!ready && (
+        <p role="status" className="text-muted-foreground text-xs">
+          当前服务无法核对查询结果的版本，暂不能导出{wholeMonth ? "整月" : "区间"}日报。
+        </p>
+      )}
+      <Failure failure={failure} onRefresh={refresh} />
     </div>
   );
 }
@@ -197,13 +225,21 @@ export function DailyRange({ heading, month, calendarDays, unit, open }: Props) 
                 <p>补录和修订以行内日期为准，保存后返回 {month} 的日报列表。</p>
               )}
             </div>
-            <RangeExport key={query + unit} filters={filters} query={query} unit={unit} empty={!days.length} />
+            <DailyExport
+              key={query + unit}
+              filters={filters}
+              snapshot={result.data?.snapshot}
+              unit={unit}
+              empty={!days.length}
+              refresh={result.reload}
+            />
           </div>
           {days.length ? (
             <DailyTable rows={days} unit={unit} open={open} refresh={result.reload} />
           ) : (
             <Empty>
-              {filters.limit === "all" ? "该站在此区间暂无日报" : "没有符合当前限电状态的日报"}，导出仅含表头。
+              {filters.limit === "all" ? "该站在此区间暂无日报" : "没有符合当前限电状态的日报"}。
+              {isSnapshot(result.data?.snapshot) && "导出仅含表头。"}
             </Empty>
           )}
         </>

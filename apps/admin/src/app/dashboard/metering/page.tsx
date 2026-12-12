@@ -30,19 +30,38 @@ export default function Page() {
   const [target, setTarget] = useState<Target>();
   const year = month.slice(0, 4);
   const isAnnual = view === "annual";
-  const monthly = useResource<Monthly>(role, isAnnual ? null : stationPath(station.id, `metering?month=${month}`));
-  const annual = useResource<Annual & { stationId: string }>(
+  const monthly = useResource<Monthly | null>(
+    role,
+    isAnnual ? null : stationPath(station.id, `metering?month=${month}`),
+  );
+  const annual = useResource<(Annual & { stationId: string }) | null>(
     role,
     isAnnual ? stationPath(station.id, `metering/annual?year=${year}&startMonth=${start}&endMonth=${end}`) : null,
+    month,
   );
+  const data = monthly.data;
   const report = annual.data;
-  const mismatch =
-    report &&
-    (report.stationId !== station.id ||
+  let error = isAnnual ? annual.error : monthly.error;
+  if (
+    data !== undefined &&
+    (data?.stationId !== station.id ||
+      data.month !== month ||
+      !Array.isArray(data.days) ||
+      data.days.some((row) => typeof row.date !== "string" || !row.date.startsWith(`${month}-`)))
+  ) {
+    error = "月报的电站或日期与当前选择不符，请重新加载。";
+  }
+  if (
+    report !== undefined &&
+    (report?.stationId !== station.id ||
       report.year !== year ||
+      !Array.isArray(report.months) ||
       report.months.length !== Number(end) - Number(start) + 1 ||
-      report.months.some((row, i) => row.month !== `${year}-${String(Number(start) + i).padStart(2, "0")}`));
-  const summary = isAnnual ? report?.total : monthly.data;
+      report.months.some((row, i) => row.month !== `${year}-${String(Number(start) + i).padStart(2, "0")}`))
+  ) {
+    error = "年报的电站或月份范围与当前选择不符，请重新加载。";
+  }
+  const summary = isAnnual ? report?.total : data;
 
   function refresh() {
     setTarget(undefined);
@@ -94,15 +113,14 @@ export default function Page() {
             </div>
           )}
         </div>
-        {mismatch && <Pending error="年报的电站或月份范围与当前选择不符，请重新加载。" reload={refresh} />}
-        {!summary && <Pending error={isAnnual ? annual.error : monthly.error} reload={refresh} />}
-        {!mismatch && summary && view !== "daily" && <Overview summary={summary} kind={kind} unit={unit} />}
-        {monthly.data && (
+        {(!summary || error) && <Pending error={error} reload={refresh} />}
+        {!error && summary && view !== "daily" && <Overview summary={summary} kind={kind} unit={unit} />}
+        {!error && data && (
           <>
             <TabsContent value="month" className="space-y-4">
               <MonthReport
                 key={month}
-                data={monthly.data}
+                data={data}
                 kind={kind}
                 choose={setKind}
                 unit={unit}
@@ -111,11 +129,11 @@ export default function Page() {
               />
             </TabsContent>
             <TabsContent value="daily">
-              <Daily key={month} data={monthly.data} unit={unit} open={setTarget} refresh={refresh} />
+              <Daily key={month} data={data} unit={unit} open={setTarget} refresh={refresh} />
             </TabsContent>
           </>
         )}
-        {report && !mismatch && (
+        {!error && report && (
           <TabsContent value="annual">
             <YearReport
               data={report}

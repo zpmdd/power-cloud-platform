@@ -144,10 +144,10 @@ function GenerationPlan({ row, unit }: Props) {
 }
 
 function ExportPlan({ row, unit }: Props) {
-  const { role, station } = useStation();
+  const { role, station, month: workMonth } = useStation();
   const [year, month] = row.month.split("-");
   const path = `metering/annual?year=${year}&startMonth=${month}&endMonth=${month}`;
-  const state = useResource<Annual & { stationId: string }>(role, stationPath(station.id, path));
+  const state = useResource<Annual & { stationId: string }>(role, stationPath(station.id, path), workMonth);
   const plan = state.data?.months[0];
   const valid =
     state.data?.stationId === station.id &&

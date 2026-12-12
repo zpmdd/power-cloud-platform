@@ -33,7 +33,7 @@ export type Summary = {
 
 export type PlanRow = Summary & { month: string; exportPlanVersion: number | null };
 export type Annual = { year: string; months: PlanRow[]; total: Summary };
-export type Monthly = PlanRow & { days: Reading[] };
+export type Monthly = PlanRow & { stationId: string; days: Reading[]; snapshot?: string };
 
 export const labels = {
   kwh: "计划上网电量",
