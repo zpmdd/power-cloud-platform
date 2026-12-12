@@ -448,6 +448,100 @@ class InspectionsTest(unittest.TestCase):
                                      {}, role, body)
         return task
 
+    def assert_incomplete(self, kind, *paths):
+        before = self.db.total_changes
+        for path in paths:
+            with self.subTest(path=path):
+                with self.assertRaises(domain.Problem) as caught:
+                    self.request(path)
+                self.assertEqual(caught.exception.status, 409)
+                self.assertIn(kind, str(caught.exception))
+                self.assertIn("流转", str(caught.exception))
+        self.assertEqual(self.db.total_changes, before)
+
+    def test_missing_assignment_cannot_be_dated_from_submission(self):
+        production.initialize(self.db)
+        task = self.act(self.assign(), "submit")
+        normal = self.assign("S1-P2")
+        other = self.assign("S2-P1")
+        history = task["id"] + "/history"
+        assigned, sent = task.pop("history")
+        for patch_data in ({}, {"history": None}, {"history": []}, {"history": {}},
+                           {"history": [None]}, {"history": [sent]},
+                           {"history": [dict(assigned, at=None), sent]}):
+            with self.subTest(patch_data=patch_data):
+                self.db.execute("UPDATE tasks SET data=? WHERE id=?", (json.dumps({**task, **patch_data}), task["id"]))
+                self.assert_incomplete("巡检", "", "report", history, "?month=2026-11",
+                                       "execution?taskType=inspection&year=2026&endMonth=11",
+                                       "execution/export?year=2026")
+                self.assertEqual(self.request("?planId=S1-P2")["items"][0]["id"], normal["id"])
+                self.assertEqual(self.request("report?status=assigned")["summary"]["total"], 1)
+                self.assertEqual(self.request("?plannedYear=2026")["items"], [])
+                self.assertEqual(self.request(normal["id"] + "/history")["history"], normal["history"])
+                self.assertEqual(self.request("execution?taskType=production")["groups"][0]["summary"]["total"], 0)
+                self.assertEqual(self.request("", "S2", "manager")["items"][0]["id"], other["id"])
+                self.rejected(403, "report", sid="S2")
+                self.rejected(404, history, sid="S2", role="manager")
+
+    def test_partial_inspection_history_only_blocks_matching_period(self):
+        production.initialize(self.db)
+        task = self.act(self.act(self.assign(), "submit"), "archive")
+        normal = self.assign(at="2026-12-01T12:00:00+08:00")
+        first, sent, archived = task["history"]
+        november = "?year=2026&startMonth=11&endMonth=11"
+        december = "?year=2026&startMonth=12&endMonth=12"
+        snapshot = self.request("execution" + november)["snapshot"]
+        for events in ([first, archived], [first, sent, dict(archived, action="return")],
+                       [first, sent, dict(archived, role="operator")], [first, sent, None]):
+            with self.subTest(events=events):
+                self.db.execute("UPDATE tasks SET data=? WHERE id=?",
+                                (json.dumps(dict(task, history=events)), task["id"]))
+                self.assert_incomplete("巡检", task["id"] + "/history", "?month=2026-11",
+                                       "report?year=2026", "execution" + november,
+                                       "execution/export" + november + "&snapshot=" + snapshot)
+                self.assertEqual(self.request("report?startDate=2026-12-01")["summary"]["total"], 1)
+                self.assertEqual(self.request("?month=2026-12")["items"][0]["id"], normal["id"])
+                self.assertEqual(self.request("execution" + december)["groups"][1]["summary"]["total"], 1)
+                self.assertEqual(self.export(december)[-1]["总任务"], "1")
+
+    def test_production_history_checked_only_in_requested_station_type_and_month(self):
+        production.initialize(self.db)
+        task = self.production_task("2026-11-30", "2026-12-02", "submit", "archive")
+        self.production_task("2026-12-15", "2026-12-16")
+        self.assign()
+        first, sent, archived = task["history"]
+        november = "?year=2026&startMonth=11&endMonth=11"
+        snapshot = self.request("execution" + november)["snapshot"]
+        for events in (None, [], [None], [first, archived], [first, sent, dict(archived, role="operator")]):
+            with self.subTest(events=events):
+                self.db.execute("UPDATE production_tasks SET history=? WHERE id=?", (json.dumps(events), task["id"]))
+                self.assert_incomplete("生产", "execution" + november, "execution?taskType=production",
+                                       "execution/export" + november + "&snapshot=" + snapshot)
+                self.assertEqual(self.request("report")["summary"]["total"], 1)
+                self.assertEqual(self.export(november + "&taskType=inspection")[-1]["总任务"], "1")
+                self.assertEqual(self.export("?taskType=production&startMonth=12")[-1]["总任务"], "1")
+                other = self.request("execution" + november, "S2", "manager")
+                self.assertEqual([g["summary"]["total"] for g in other["groups"]], [0, 0])
+                self.rejected(403, "execution/export", sid="S2")
+        self.db.execute("UPDATE production_tasks SET history=? WHERE id=?", ("[", task["id"]))
+        self.assert_incomplete("生产", "execution" + november, "execution/export" + november)
+
+    def test_legacy_production_and_rescheduled_tasks_use_production_history_rules(self):
+        production.initialize(self.db)
+        task = self.production_task("2026-11-01", "2026-11-02")
+        old = task["history"][0]
+        for key in ("planVersion", "description", "project", "approvalRequestId"):
+            old.pop(key, None)
+        self.db.execute("UPDATE production_tasks SET history=? WHERE id=?", (json.dumps([old]), task["id"]))
+        query = "?taskType=production&startMonth=11&endMonth=12"
+        self.assertEqual(self.export(query)[0]["总任务"], "1")
+        moved = production.handle(self.db, "PUT", "S1", ["tasks", task["id"]], {}, "operator",
+                                  dict(startDate="2026-12-01", endDate="2026-12-02", version=1, reason="虚构调期"))
+        self.assertEqual([r["总任务"] for r in self.export(query)], ["0", "1", "1"])
+        moved["history"][-1]["after"] = {}
+        self.db.execute("UPDATE production_tasks SET history=? WHERE id=?", (json.dumps(moved["history"]), task["id"]))
+        self.assert_incomplete("生产", "execution" + query, "execution/export" + query)
+
     def test_grouped_execution_and_weighted_totals(self):
         production.initialize(self.db)
         self.production_task("2026-11-30", "2026-12-02", "submit", "return", "submit", "archive")

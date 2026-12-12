@@ -6,7 +6,7 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
 
-from domain import Problem, SCOPES, check, plans
+from domain import Problem, SCOPES, check, plans, valid_task_history
 from modules import production
 
 from .execution import export_csv, selection
@@ -66,6 +66,22 @@ def _metrics(history):
                 submitCount=actions["submit"], returnCount=actions["return"])
 
 
+def _inspection_metrics(task):
+    check(valid_task_history(task), 409, "巡检工单流转资料不完整或与当前版本不符，请核实后重试")
+    return _metrics(task["history"])
+
+
+def _assigned_day(task):
+    # 先确认能否按派单日排除范围外的单据。不能把缺少首条派单的工单归到提交日。
+    history = task.get("history")
+    first = history[0] if isinstance(history, list) and history else None
+    if isinstance(first, dict) and first.get("action") == "assign" and first.get("role") == "operator":
+        at = first.get("at")
+        if isinstance(at, str) and _valid_day(at[:10]):
+            return at[:10]
+    raise Problem(409, "巡检工单流转资料不完整，无法确认派单日期，请核实后重试")
+
+
 def _matches_period(task, year, lower, upper):
     start = task.get("plannedDate")
     end = task.get("plannedEndDate", start)
@@ -76,7 +92,7 @@ def _matches_period(task, year, lower, upper):
             and (not upper or start <= upper))
 
 
-def _items(db, sid, filters, work_plans=None, plan_ids=None):
+def _items(db, sid, filters, work_plans=None, plan_ids=None, *, months=None):
     period = filters.get("year") or filters.get("month", "")
     start, end = filters.get("startDate"), filters.get("endDate")
     planned_start, planned_end = filters.get("plannedStartDate"), filters.get("plannedEndDate")
@@ -95,12 +111,14 @@ def _items(db, sid, filters, work_plans=None, plan_ids=None):
         if planned_year or planned_start or planned_end:
             if not _matches_period(task, planned_year, planned_start, planned_end):
                 continue
-        history = task.pop("history")
-        # 派单时间由 domain.now() 按东八区写入。后续动作不改变任务所属日期。
-        day = history[0]["at"][:10]
+        day = _assigned_day(task)
         if not day.startswith(period) or (start and day < start) or (end and day > end):
             continue
-        yield {**task, **_metrics(history)}
+        if months is not None and day[:7] not in months:
+            continue
+        metrics = _inspection_metrics(task)
+        del task["history"]
+        yield {**task, **metrics}
 
 
 def _summary(items):
@@ -141,13 +159,16 @@ def _execution(db, sid, role, query, export):
             tasks = production.handle(db, "GET", sid, ["tasks"], {"year": [year]}, role, {})
             date_field = "startDate"
         else:
-            tasks = _items(db, sid, {"year": year})
+            tasks = _items(db, sid, {}, months=months)
             date_field = "assignedAt"
         for task in tasks:
             check(task["stationId"] == sid, 403, "任务不属于当前站点")
             month = task[date_field][:7]
             if month in by_month:
-                counts = _metrics(task["history"]) if task_type == "production" else task
+                counts = task
+                if task_type == "production":
+                    check(production.valid_task_history(task), 409, "生产工单流转资料不完整或与当前版本不符，请核实后重试")
+                    counts = _metrics(task["history"])
                 by_month[month].append(dict(status=task["status"], submitCount=counts["submitCount"],
                                             returnCount=counts["returnCount"]))
 
@@ -177,7 +198,7 @@ def handle(db, method, sid, tail, query, role, body):
         check(row, 404, "任务不存在")
         task = json.loads(row["data"])
         check(task["stationId"] == sid and task["id"] == tail[0], 404, "任务不存在")
-        return {**task, **_metrics(task["history"])}
+        return {**task, **_inspection_metrics(task)}
 
     check(tail in ([], ["report"]), 404, "资源不存在")
     filters = _filters(query)
