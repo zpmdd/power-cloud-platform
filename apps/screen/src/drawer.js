@@ -1,5 +1,6 @@
 import { amount, rate } from './data.js';
 import { monthAlignment, readOperations } from './operations.js';
+import { mountBenefitPanel } from './benefit-panel.js';
 
 const byId = id => document.getElementById(id);
 
@@ -61,6 +62,7 @@ export function mountDrawer(refresh, showWarnings) {
   const retry = /** @type {HTMLButtonElement} */ (byId('retry-operations'));
   const status = byId('ops-state');
   const warningBlock = byId('ops-warnings');
+  const trial = mountBenefitPanel();
   const taskSection = byId('ops-inspections').closest('section');
   taskSection.querySelector('h3').firstChild.textContent = '任务执行与归档 ';
   taskSection.querySelector('h3 span').textContent = '曾提交即计执行';
@@ -75,6 +77,8 @@ export function mountDrawer(refresh, showWarnings) {
 
   function close() {
     reading?.abort();
+    trial.reset();
+    /** @type {HTMLDetailsElement} */ (byId('benefit-trial')).open = false;
     previous = null;
     warningBlock.replaceChildren();
     for (const id of Object.keys(sections)) byId('ops-' + id).replaceChildren();
@@ -106,6 +110,7 @@ export function mountDrawer(refresh, showWarnings) {
   }
 
   function busy() {
+    trial.suspend('正在核对月报与年报');
     retry.disabled = true;
     status.classList.remove('ops-error');
     status.textContent = '正在更新月报和概况';
@@ -168,6 +173,8 @@ export function mountDrawer(refresh, showWarnings) {
     if (alignment === 'mismatch') message = '月报与年报不一致';
     else if (!monthly) message = '月报未更新，累计待核对';
     else if (alignment === 'legacy') message = '缺少明细，累计未核对';
+    const reason = data?.errors?.annual ? '年报' + data.errors.annual : message;
+    trial.update(site.id, month, monthly, data?.annual, reason);
     let failed = false;
     for (const [id, [name, render]] of Object.entries(sections)) {
       const block = byId('ops-' + id);
@@ -205,6 +212,7 @@ export function mountDrawer(refresh, showWarnings) {
   closeButton.onclick = close;
   function clear() {
     reading?.abort();
+    trial.reset();
     previous = site = null;
     trigger.disabled = retry.disabled = true;
     status.textContent = '等待电站清单';
@@ -215,7 +223,11 @@ export function mountDrawer(refresh, showWarnings) {
   }
   return {
     isOpen: () => !drawer.hidden,
-    open, close, start, clear, finish, renderOverview, renderWarnings,
+    open, close, start, clear, renderOverview, renderWarnings,
+    unavailable(message) {
+      trial.update(site?.id, month, null, null, message);
+      finish(message);
+    },
     prepare(station, period) {
       if (site?.id !== station?.id || month !== period) clear();
       if (!drawer.hidden) busy();

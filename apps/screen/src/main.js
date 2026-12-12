@@ -57,6 +57,7 @@ let activeView = 'all';
 let initial = true;
 let pendingDay, pendingDevice, pendingPose, pendingNight;
 let warningTimer;
+let fullscreenNotice;
 const panels = mountPanels(() => scene?.resize(), () => {
   if (drawer.isOpen()) drawer.close();
 });
@@ -380,6 +381,8 @@ byId('retry-detail').onclick = () => readDetail(selected, true);
 byId('close').onclick = () => showView();
 
 function setSync(state, message) {
+  clearTimeout(fullscreenNotice?.timer);
+  fullscreenNotice = null;
   byId('sync').dataset.state = state;
   text('sync', message);
   buttonById('refresh').disabled = state === 'busy';
@@ -462,7 +465,7 @@ async function refresh() {
       if (!report) renderReport(null, '站点读取失败，请刷新');
       deviceFailure('站点读取失败', true);
       if (drawer.isOpen() && buttonById('open-operations').disabled) drawer.close();
-      if (drawer.isOpen()) drawer.finish('电站读取失败，请联合刷新');
+      if (drawer.isOpen()) drawer.unavailable('电站读取失败，请联合刷新');
       region.clear('站点读取失败，请刷新');
       setSync('error', '同步失败 · 数据未更新');
     }
@@ -582,15 +585,26 @@ document.addEventListener('visibilitychange', () => {
 });
 
 byId('fullscreen').hidden = !document.fullscreenEnabled;
+function restoreSync() {
+  if (fullscreenNotice) setSync(fullscreenNotice.state, fullscreenNotice.message);
+}
+
 byId('fullscreen').onclick = async () => {
+  const exiting = Boolean(document.fullscreenElement);
   try {
-    if (document.fullscreenElement) await document.exitFullscreen();
+    if (exiting) await document.exitFullscreen();
     else await document.documentElement.requestFullscreen();
   } catch {
-    setSync('error', '浏览器未允许全屏');
+    // A refused display request must not unlock an in-flight data refresh.
+    restoreSync();
+    const sync = byId('sync');
+    fullscreenNotice = { state: sync.dataset.state, message: sync.textContent, timer: setTimeout(restoreSync, 4000) };
+    sync.dataset.state = 'error';
+    sync.textContent = exiting ? '浏览器未允许退出全屏' : '浏览器未允许全屏';
   }
 };
 document.addEventListener('fullscreenchange', () => {
+  restoreSync();
   const button = byId('fullscreen');
   button.title = document.fullscreenElement ? '退出全屏' : '全屏';
   button.setAttribute('aria-label', button.title);

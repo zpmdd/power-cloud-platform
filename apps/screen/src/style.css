@@ -353,6 +353,7 @@ body.needs-station { height: 100dvh; overflow: hidden; background: radial-gradie
 #operations {
   position: fixed; z-index: 3; right: var(--inset); top: calc(var(--head) + var(--gutter));
   width: min(32em, calc(100% - var(--inset)*2)); max-height: calc(100dvh - var(--head) - var(--gutter) - var(--foot));
+  scroll-padding-block: 6em 4em;
   overflow-y: auto; overscroll-behavior: contain; scrollbar-color: #45657b transparent; scrollbar-width: thin;
   background: linear-gradient(145deg,#153548fa,#0b1f30fc 46%); padding: 0 var(--pad);
   box-shadow: 0 12px 46px #05142270, 0 0 0 1px #0a152447; backdrop-filter: blur(18px)
@@ -397,6 +398,41 @@ body.needs-station { height: 100dvh; overflow: hidden; background: radial-gradie
   background: #10293b; border-top: var(--hair)
 }
 #retry-operations { color: var(--mint); padding: .55em .42em }
+#benefit-trial { border-bottom: var(--hair) }
+#benefit-trial summary {
+  display: flex; gap: .7em; align-items: center; cursor: pointer; list-style: none;
+  padding: 1em 0; font-size: 1.03em; font-weight: 600; color: var(--mint)
+}
+#benefit-trial summary::-webkit-details-marker { display: none }
+#benefit-trial summary::after {
+  content: ""; width: .52em; height: .52em; margin: 0 .4em .3em 0; border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0; transform: rotate(45deg)
+}
+#benefit-trial[open] summary::after { transform: rotate(225deg); margin-bottom: -.2em }
+#benefit-trial summary:focus-visible { outline: 2px solid var(--mint); outline-offset: -2px }
+#benefit-trial summary span { color: var(--amber); margin-left: auto; font: 500 var(--small)/1.5 sans-serif }
+#benefit-form { display: grid; gap: .9em; font-size: var(--small); padding-bottom: 1.2em; overflow-wrap: anywhere }
+#benefit-form > .ops-note { margin-top: 0 }
+.benefit-fields { display: grid; gap: .7em; grid-template-columns: repeat(2,minmax(0,1fr)) }
+.benefit-version { grid-column: 1 / -1 }
+#benefit-form .benefit-fields label { display: grid; gap: .3em; color: var(--muted); min-width: 0 }
+#benefit-form .benefit-fields input, #benefit-form .benefit-fields select {
+  width: 100%; min-width: 0; min-height: 3em; color: var(--ink); font-size: max(12px, 1em);
+  background: #081c2c; border: 1px solid #badff642; border-radius: 6px; padding: .5em .55em
+}
+#benefit-form .benefit-fields input { cursor: text }
+.benefit-fields input::placeholder { color: var(--muted) }
+#benefit-source { color: var(--muted); line-height: 1.7 }
+#benefit-consent { display: flex; align-items: center; gap: .5em; cursor: pointer }
+#benefit-partial { margin: 0; width: 1.3em; height: 1.3em; flex: none; accent-color: var(--mint) }
+.benefit-actions { display: grid; grid-template-columns: 2fr 1fr; gap: .7em }
+#benefit-form .benefit-actions button { min-height: 3em; border: var(--hair); font-weight: 600 }
+#benefit-run { color: #082832; background: var(--mint) }
+#benefit-output { display: grid; gap: .8em; min-width: 0 }
+#benefit-output:empty { display: none }
+#benefit-output > div { padding: .75em; line-height: 1.6; border-left: 2px solid #69efd180; background: #80cde20a }
+#benefit-output p { margin-top: .3em }
+#benefit-output strong { display: block; font-size: 1.65em; color: var(--mint); margin-top: .2em }
 .show-operations .assets { visibility: hidden }
 @media (max-width: 920px), (max-height: 520px) {
   #operations { max-height: calc(100dvh - var(--head) - 2 * var(--gutter)); font-size: 13px }
@@ -413,4 +449,9 @@ body.needs-station { height: 100dvh; overflow: hidden; background: radial-gradie
 @media (max-height: 410px) {
   .ops-head, .ops-foot { padding-block: .3em }
   #operations { max-height: calc(100dvh - var(--head) - var(--gutter)) }
+  #operations:has(#benefit-trial[open]) { scroll-padding-block: .5em }
+  #operations:has(#benefit-trial[open]) :is(.ops-head,.ops-foot) { position: static }
+}
+@media (max-width: 380px) {
+  .benefit-fields { grid-template-columns: minmax(0,1fr) }
 }

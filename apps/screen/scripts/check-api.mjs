@@ -6,6 +6,7 @@ import {
 import { regionData } from '../src/region-data.js';
 import { monthAlignment, readOperations } from '../src/operations.js';
 import { matchDevices } from '../src/layout.js';
+import { benefitSource, estimate } from '../src/benefits.js';
 
 const port = Number(process.argv[2] ?? 5173);
 assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
@@ -85,7 +86,20 @@ for (const { id } of sites) {
     assert.ok(Object.values(overview).every(Boolean));
     const { annual, inspections, production, defects } = overview;
     assert.equal(monthAlignment(annual, report), 'match');
+    const source = benefitSource(id, month, report, annual);
+    const example = {
+      version: '虚构算例', value: '0.125', unit: 'kg CO₂e/kWh', start: '2026-10', end: '2026-12', partial: true
+    };
+    const trialMonth = estimate(source.current, example);
+    const trialYear = estimate(source.selectedYear, example);
     if (days) {
+      const eighth = kwh => (kwh / 8).toLocaleString('zh-CN') + ' kg CO₂e';
+      assert.equal(trialMonth.result, eighth(monthly.actualKwh));
+      assert.equal(trialYear.result, eighth(annual.year.actual));
+      assert.deepEqual(source.selectedYear.reported.map(row => row.month), ['2026-10', '2026-11', '2026-12']);
+      assert.equal(source.selectedYear.days, 92);
+      assert.ok(estimate(source.selectedYear, { ...example, partial: false }).issue);
+      console.log(id, month, '虚构试算 · 当月及选年已报部分', trialMonth.result, trialYear.result);
       actual += report.actualKwh;
       plan += report.planKwh;
       yearActual ??= annual.year.actual;
@@ -94,6 +108,8 @@ for (const { id } of sites) {
       assert.equal(annual.year.actual, yearActual);
       if (month === '2026-12') assert.deepEqual(annual.period, annual.year);
     } else {
+      assert.match(trialMonth.issue, /未报/);
+      assert.match(trialYear.issue, /未报/);
       assert.equal(annual.period.actual, null);
       assert.equal(annual.year.rate, null);
     }

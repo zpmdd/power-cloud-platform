@@ -45,6 +45,7 @@ export function annualSummary(report, site, month) {
   const rows = months.map(row => ({ month: row.month, ...annualValues(row) }));
   return {
     ...scope,
+    months: months.map(({ month, dayCount, actualKwh, hasData }) => ({ month, dayCount, actualKwh, hasData })),
     period: comparableMonths(period, rows.filter(row => row.month <= month)),
     year: comparableMonths(fullYear, rows)
   };

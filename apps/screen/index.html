@@ -166,6 +166,26 @@
         <h3>年度发电 <span>电量单位 kWh</span></h3>
         <div id="ops-annual"></div>
       </section>
+      <details id="benefit-trial">
+        <summary>环境效益试算 <span>虚构演示 · 未核定</span></summary>
+        <form id="benefit-form" autocomplete="off" novalidate>
+          <p class="ops-note">减排量按已报发电量乘以手填系数试算。没有预设标准，结果不计入实绩。选年含所选月之后的已报月份。</p>
+          <div class="benefit-fields">
+            <label>虚构系数<input id="benefit-value" type="text" inputmode="decimal" required placeholder="请输入正数"></label>
+            <label>系数单位<select id="benefit-unit" required><option value="">请选择单位</option></select></label>
+            <label class="benefit-version">版本标识<input id="benefit-version" type="text" required placeholder="请输入虚构版本"></label>
+            <label>起始月（含）<input id="benefit-start" type="month" min="1000-01" max="9999-12" required></label>
+            <label>结束月（含）<input id="benefit-end" type="month" min="1000-01" max="9999-12" required></label>
+          </div>
+          <p id="benefit-source"></p>
+          <label id="benefit-consent"><input id="benefit-partial" type="checkbox">缺报时仅按已报数据试算，不补齐缺报</label>
+          <div class="benefit-actions">
+            <button type="submit" id="benefit-run" disabled>试算减排量</button>
+            <button type="button" id="benefit-clear">清除</button>
+          </div>
+          <div id="benefit-output" role="status"></div>
+        </form>
+      </details>
       <section>
         <h3>设备告警 <span>按本站设备当前状态</span></h3>
         <div id="ops-warnings"></div>
