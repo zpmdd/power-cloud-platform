@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -16,7 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useOperation } from "@/hooks/use-resource";
-import { jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Plan } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
@@ -34,10 +34,17 @@ export type CheckItem = {
 };
 export type Reference = { id: string; version: number };
 export type Revision = Reference & { role: "seed" | "operator"; reason: string; at: string };
-type Framework = Revision & { name: string; inspectionType: string; deviceType: string; sortOrder: number };
+type Framework = Revision & {
+  stationId: string;
+  name: string;
+  inspectionType: string;
+  deviceType: string;
+  sortOrder: number;
+};
 export type Standard = Framework & { items: CheckItem[] };
 export type Configuration = Plan &
   Reference & {
+    stationId: string;
     enabled: boolean;
     cycle: string;
     workPlan: string;
@@ -54,6 +61,7 @@ export type PlanImpact = {
   referenceCounts: (Reference & { taskCount: number })[];
 };
 export type Catalog = {
+  stationId: string;
   deviceTypes: string[];
   plans: Configuration[];
   items: (Framework & { itemCount: number })[];
@@ -187,7 +195,7 @@ export function Items({ standard }: { standard: Standard }) {
 export type EditorActions = {
   close: () => void;
   reload: () => void;
-  saved: (record: Reference) => void;
+  saved: (record: Reference & { name: string }) => void;
 };
 
 export function SaveDialog({
@@ -212,8 +220,52 @@ export function SaveDialog({
 }) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
-  const allowed = role === "operator" && canSave && !busy && !failure?.conflict;
-  const create = path === "standards";
+  const createPlan = path === "standards/plans";
+  const create = path === "standards" || createPlan;
+  const [takenName, setTakenName] = useState<string>();
+  const duplicate = createPlan && takenName === body.name;
+  const allowed = role === "operator" && canSave && !busy && !failure?.conflict && !duplicate;
+
+  async function save(signal: AbortSignal, payload: Record<string, unknown>) {
+    const url = stationPath(station.id, path);
+    if (!createPlan)
+      return jsonRequest<Reference & { name: string }>(role, url, signal, {
+        method: create ? "POST" : "PUT",
+        body: payload,
+      });
+
+    let record: Configuration | null;
+    try {
+      record = await jsonRequest<Configuration | null>(role, url, signal, { method: "POST", body: payload });
+    } catch (error) {
+      // 新建没有待更新的方案版本。同站重名允许直接改名，编辑冲突仍须重新加载。
+      if (error instanceof ApiError && error.status === 409) {
+        setTakenName(String(payload.name));
+        return;
+      }
+      if (error instanceof ApiError && (error.status === 404 || error.status === 405))
+        throw new ApiError("当前服务暂不支持新建巡检方案，已保留填写内容。请核对服务版本。", error.status);
+      throw error;
+    }
+    const bindings = payload.bindings;
+    if (
+      !record?.id ||
+      record.stationId !== station.id ||
+      record.version !== 1 ||
+      record.name !== payload.name ||
+      record.enabled !== payload.enabled ||
+      record.cycle !== payload.cycle ||
+      record.workPlan !== payload.workPlan ||
+      !Array.isArray(bindings) ||
+      !Array.isArray(record.bindings) ||
+      record.bindings.length !== bindings.length ||
+      bindings.some(
+        (ref, index) => ref.id !== record.bindings[index]?.id || ref.version !== record.bindings[index]?.version,
+      )
+    )
+      throw new ApiError("新建回执与本站方案不符，请重新加载并核对方案，避免重复创建。", 409);
+    return record;
+  }
   return (
     <Dialog
       open
@@ -245,12 +297,18 @@ export function SaveDialog({
               return;
             }
             void execute(
-              (signal) =>
-                jsonRequest<Reference>(role, stationPath(station.id, path), signal, {
-                  method: create ? "POST" : "PUT",
-                  body: payload,
-                }),
+              (signal) => save(signal, payload),
               (record) => {
+                if (!record) return;
+                if (createPlan) {
+                  toast.success(`巡检方案「${record.name}」已创建 · V${record.version}`, {
+                    description: body.enabled
+                      ? "方案已启用，尚未派单。请核对项目后手动生成任务。"
+                      : "方案已停用，尚未派单。可在配置中启用。",
+                  });
+                  saved(record);
+                  return;
+                }
                 const isPlan = path.startsWith("standards/plans/");
                 toast.success(`${isPlan ? "巡检方案" : "巡检标准"}已保存 · V${record.version}`, {
                   description: isPlan
@@ -278,6 +336,11 @@ export function SaveDialog({
           </fieldset>
         </form>
         <DialogFooter className="flex-wrap">
+          {duplicate && (
+            <p role="alert" className="text-destructive w-full text-sm">
+              本站已存在同名巡检方案，请核对已有方案或修改名称后重试。
+            </p>
+          )}
           {failure && (
             <div className="w-full">
               <Failure failure={failure} onRefresh={reload} />

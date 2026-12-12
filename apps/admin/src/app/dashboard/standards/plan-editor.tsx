@@ -1,0 +1,311 @@
+import { useState } from "react";
+
+import { PencilLine, Plus } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useOperation, useResource } from "@/hooks/use-resource";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+
+import { useStation } from "../_components/scope";
+import { Failure, Pending } from "../_components/state";
+import { detailProblem } from "../plans/plan-data";
+import { Issued, PlanDiff } from "./changes";
+import {
+  type Catalog,
+  type EditorActions,
+  Items,
+  OrderButtons,
+  Picker,
+  type PlanImpact,
+  SaveDialog,
+  type Standard,
+} from "./shared";
+
+export const planStates = { true: "启用", false: "停用" };
+const cycles = ["每日", "每周", "每月", "每季", "每年"];
+
+function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: PlanImpact; catalog: Catalog }) {
+  const { station, role } = useStation();
+  const plan = impact?.plan;
+  const [name, setName] = useState(plan?.name ?? "");
+  const [workPlan, setWorkPlan] = useState(plan?.workPlan ?? "");
+  const [cycle, setCycle] = useState(plan?.cycle ?? cycles[0]);
+  const [enabled, setEnabled] = useState(plan?.enabled ?? false);
+  const [standards, setStandards] = useState(plan?.standards ?? []);
+  const { busy, failure, execute } = useOperation();
+  const bindings = standards.map(({ id, version }) => ({ id, version }));
+  const candidates = catalog.items.filter(
+    (row) =>
+      (row.itemCount > 0 || plan?.bindings.some((ref) => ref.id === row.id)) &&
+      !bindings.some((ref) => ref.id === row.id),
+  );
+  const duplicate = !plan && catalog.plans.some((row) => row.name.toLowerCase() === name.trim().toLowerCase());
+  const fields = { workPlan: workPlan.trim(), cycle, enabled, bindings };
+  const changed =
+    !plan ||
+    fields.workPlan !== plan.workPlan ||
+    cycle !== plan.cycle ||
+    enabled !== plan.enabled ||
+    JSON.stringify(bindings) !== JSON.stringify(plan.bindings);
+  const names = new Map([...catalog.items, ...(plan?.standards ?? [])].map((row) => [row.id, row.name]));
+
+  function addStandard(id: string) {
+    const source = candidates.find((row) => row.id === id);
+    if (!source || busy) return;
+    const pinned = plan?.standards.find((row) => row.id === id);
+    void execute(
+      async (signal) => {
+        if (pinned) return pinned;
+        const path = stationPath(station.id, `standards/${encodeURIComponent(id)}?version=${source.version}`);
+        const item = await jsonRequest<Standard>(role, path, signal);
+        if (item.stationId !== station.id || item.id !== id || item.version !== source.version)
+          throw new ApiError("所选标准的站点或版本不匹配，未添加。请重新核对标准库。", 400);
+        if (!Array.isArray(item.items) || !item.items.length)
+          throw new ApiError("所选版本没有巡视项目，未添加。请选择其他标准。", 400);
+        return item;
+      },
+      (item) => setStandards((current) => [...current, item]),
+    );
+  }
+
+  return (
+    <SaveDialog
+      {...actions}
+      title={plan ? "配置巡检方案" : "新建巡检方案"}
+      path={plan ? `standards/plans/${plan.id}` : "standards/plans"}
+      canSave={!!name.trim() && !duplicate && !!fields.workPlan && bindings.length > 0 && changed && !busy}
+      submitLabel={plan ? "保存配置" : "创建方案"}
+      detail={
+        plan
+          ? `${plan.name} · 保存后立即生效。停用将阻止新派单，周期不触发自动派单。`
+          : "新方案默认停用。启用后可手动派单，保存和设置周期都不会自动派单。"
+      }
+      body={plan ? { version: plan.version, ...fields } : { name: name.trim(), ...fields }}
+    >
+      {impact ? (
+        <Issued impact={impact} />
+      ) : (
+        <div className="space-y-1.5">
+          <Label htmlFor="plan-name">方案名称</Label>
+          <Input
+            id="plan-name"
+            required
+            maxLength={80}
+            value={name}
+            placeholder="本站唯一，最多 80 字"
+            aria-invalid={duplicate}
+            onChange={(event) => setName(event.target.value)}
+          />
+          {duplicate && (
+            <p role="alert" className="text-destructive text-sm">
+              本站已有同名巡检方案，请修改名称。
+            </p>
+          )}
+        </div>
+      )}
+      <div className="space-y-1.5">
+        <Label htmlFor="work-plan">生产工作计划（演示名称）</Label>
+        <Input
+          id="work-plan"
+          required
+          maxLength={80}
+          value={workPlan}
+          onChange={(event) => setWorkPlan(event.target.value)}
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-1.5">
+          <span className="font-medium">执行周期</span>
+          <Picker
+            label="执行周期"
+            options={Object.fromEntries(cycles.map((value) => [value, value]))}
+            value={cycle}
+            change={setCycle}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <span className="font-medium">派单状态</span>
+          <Picker
+            label="派单状态"
+            options={planStates}
+            value={String(enabled)}
+            change={(value) => setEnabled(value === "true")}
+          />
+        </div>
+      </div>
+      <div className="space-y-2">
+        <h3 className="font-medium">引用标准 · {bindings.length} / 12</h3>
+        <p className="text-muted-foreground text-xs">
+          新任务按下列顺序生成项目。
+          {plan ? "已有标准保留引用版本，请在方案详情中单独确认更新。" : "仅可添加本站含巡视项目的标准。"}
+        </p>
+        {standards.map((ref, index) => {
+          const latest = catalog.items.find((row) => row.id === ref.id);
+          return (
+            <div
+              key={ref.id}
+              className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border p-3"
+            >
+              <div className="min-w-0 flex-1 basis-48 [overflow-wrap:anywhere]">
+                <div>
+                  {index + 1}. {ref.name} · V{ref.version}
+                </div>
+                <div className="text-muted-foreground text-xs">
+                  {ref.deviceType} · {ref.items.length} 项
+                </div>
+              </div>
+              {latest && latest.version > ref.version && (
+                <span className="text-muted-foreground text-xs">
+                  最新 V{latest.version}
+                  {!latest.itemCount && " · 暂无项目"}
+                </span>
+              )}
+              <OrderButtons label={ref.name} rows={standards} index={index} update={setStandards} />
+              <details className="min-w-0 basis-full">
+                <summary className="cursor-pointer text-xs text-(--series-primary)">预览巡视项目</summary>
+                <Items standard={ref} />
+              </details>
+            </div>
+          );
+        })}
+        {busy ? (
+          <p role="status" className="text-muted-foreground text-sm">
+            正在读取巡视项目…
+          </p>
+        ) : (
+          bindings.length < 12 &&
+          candidates.length > 0 && (
+            <Picker
+              label="添加标准"
+              value="add"
+              options={{
+                add: "选择要添加的标准",
+                ...Object.fromEntries(
+                  candidates.map((row) => {
+                    const old = plan?.standards.find((standard) => standard.id === row.id);
+                    return [
+                      row.id,
+                      old
+                        ? `恢复 ${old.name} · V${old.version}`
+                        : `${row.name} · V${row.version} · ${row.itemCount} 项`,
+                    ];
+                  }),
+                ),
+              }}
+              change={addStandard}
+            />
+          )
+        )}
+        <Failure failure={failure} onRefresh={actions.reload} />
+        {!bindings.length && !busy && !failure && (
+          <p className="text-muted-foreground text-sm">
+            {candidates.length
+              ? "请至少引用一项有巡视项目的标准。"
+              : "本站暂无可用标准，请先在巡检标准的标准库中添加巡视项目。"}
+          </p>
+        )}
+      </div>
+      {plan && changed && (
+        <section className="space-y-2">
+          <h3 className="font-medium">保存前核对</h3>
+          <PlanDiff before={plan} after={{ ...plan, ...fields, version: plan.version + 1 }} names={names} />
+        </section>
+      )}
+    </SaveDialog>
+  );
+}
+
+function LoadPlanEditor({ id, ...actions }: EditorActions & { id?: string }) {
+  const { station, role } = useStation();
+  const catalog = useResource<Catalog>(role, stationPath(station.id, "standards"));
+  const detail = useResource<PlanImpact>(
+    role,
+    id ? stationPath(station.id, `standards/plans/${encodeURIComponent(id)}/impact`) : null,
+  );
+  const data = catalog.data;
+  let error = catalog.error ?? detail.error;
+  if (data) {
+    if (
+      data.stationId !== station.id ||
+      data.items.some((row) => row.stationId !== station.id) ||
+      data.plans.some((row) => row.stationId !== station.id)
+    ) {
+      error = "方案或标准与当前站点不匹配，请重新加载。";
+    } else if (!id) {
+      return <PlanEditor catalog={data} {...actions} />;
+    } else if (detail.data) {
+      const listed = data.plans.find((row) => row.id === id);
+      const problem = listed ? detailProblem(listed, detail.data.plan) : "本站方案目录已变化，请重新加载。";
+      if (!problem) return <PlanEditor catalog={data} impact={detail.data} {...actions} />;
+      error = problem;
+    }
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) actions.close();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{id ? "配置巡检方案" : "新建巡检方案"}</DialogTitle>
+          <DialogDescription>{station.name} · 读取方案和最新标准</DialogDescription>
+        </DialogHeader>
+        <Pending
+          error={error}
+          reload={() => {
+            catalog.reload();
+            detail.reload();
+          }}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function PlanAction({ id, saved, reload }: Omit<EditorActions, "close"> & { id?: string }) {
+  const { station, role } = useStation();
+  const [open, setOpen] = useState(false);
+  if (role !== "operator") return null;
+  const close = () => setOpen(false);
+  return (
+    <>
+      {id ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="text-(--series-primary)"
+          onClick={() => setOpen(true)}
+        >
+          <PencilLine />
+          配置
+        </Button>
+      ) : (
+        <Button type="button" onClick={() => setOpen(true)}>
+          <Plus />
+          新建巡检方案
+        </Button>
+      )}
+      {open && (
+        <LoadPlanEditor
+          key={station.id}
+          id={id}
+          close={close}
+          reload={() => {
+            close();
+            reload();
+          }}
+          saved={(record) => {
+            close();
+            saved(record);
+          }}
+        />
+      )}
+    </>
+  );
+}

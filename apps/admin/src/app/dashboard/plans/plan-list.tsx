@@ -14,6 +14,7 @@ import { errorMessage } from "@/lib/api";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { PlanAction, planStates } from "../standards/plan-editor";
 import { Items, Picker } from "../standards/shared";
 import { Assign } from "./assign";
 import { ImportTasks } from "./import-tasks";
@@ -73,7 +74,10 @@ function Preview({ plan, reload }: PlanProps) {
             {!plan.enabled && " · 方案已停用，无法生成任务"}
           </p>
         </div>
-        {count > 0 && <Assign plan={plan} reload={reload} />}
+        <div className="flex flex-wrap items-center gap-2">
+          <PlanAction id={plan.id} saved={reload} reload={reload} />
+          {count > 0 && <Assign plan={plan} reload={reload} />}
+        </div>
       </div>
       {!count && <Empty>方案暂无可执行的巡视项目</Empty>}
       {data.standards.map((standard, index) => (
@@ -91,7 +95,7 @@ function Preview({ plan, reload }: PlanProps) {
       ))}
       {role === "operator" && (
         <p className="text-muted-foreground border-t p-4 text-xs leading-relaxed @xl:px-5">
-          如需调整方案启停、周期或关联版本，请在
+          点击「配置」可调整启停和周期。更新标准引用请在
           <Link className="text-(--series-primary) hover:underline" href="/dashboard/standards">
             「巡检标准」
           </Link>
@@ -119,7 +123,7 @@ function PlanPanel({ plan, reload }: PlanProps) {
         <dl className="flex flex-wrap gap-x-8 gap-y-3 text-[0.8125rem]">
           <div>
             <dt className="text-muted-foreground text-xs">方案编号</dt>
-            <dd className="mt-1">{plan.id}</dd>
+            <dd className="mt-1 [overflow-wrap:anywhere]">{plan.id}</dd>
           </div>
           {!("legacy" in plan) && (
             <>
@@ -184,7 +188,7 @@ function Directory({
                 label="筛选方案状态"
                 value={filter}
                 change={setFilter}
-                options={{ all: "全部状态", true: "启用", false: "停用" }}
+                options={{ all: "全部状态", ...planStates }}
               />
             </div>
           )}
@@ -226,7 +230,16 @@ function Directory({
           按方案累计统计。执行数为至少提交过一次的任务数，退回重提只计一次。
         </p>
       </section>
-      {selected && <PlanPanel key={selected.id} plan={selected} reload={reload} />}
+      {selected && (
+        <PlanPanel
+          key={selected.id}
+          plan={selected}
+          reload={() => {
+            select(selected.id);
+            reload();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -247,6 +260,13 @@ export function PlanList() {
         }
         reload={reload}
       >
+        <PlanAction
+          reload={reload}
+          saved={({ id }) => {
+            select(id);
+            reload();
+          }}
+        />
         {role === "operator" && <ImportTasks key={station.id} reload={reload} />}
         <Button variant="outline" asChild>
           <Link href="/dashboard/tasks">
