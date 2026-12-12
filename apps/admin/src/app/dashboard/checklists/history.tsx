@@ -113,7 +113,7 @@ type Archive = {
 };
 type Filters = Partial<Record<"project" | "month" | "status" | "categoryId" | "itemId" | "q", string>>;
 export type HistoryLink = { field: "categoryId" | "itemId"; id: string; name: string };
-export type Match = { reportId: string; categoryId?: string; itemId?: string; itemIds?: string[] };
+export type Match = { reportId: string; month?: string; categoryId?: string; itemId?: string; itemIds?: string[] };
 
 function matchesHistory(data: Archive | null, stationId: string, filters: Filters) {
   return (
@@ -141,7 +141,13 @@ export function useHistory(initial?: HistoryLink) {
   const error = mismatch ? "填报记录与当前电站或筛选条件不符，请重新查询。" : resource.error;
   function target(reportId: string, categoryId = filters.categoryId): Match {
     const record = data?.reports.find((row) => row.id === reportId);
-    return { reportId, categoryId, itemId: filters.itemId, itemIds: record?.matchingItems?.map((item) => item.id) };
+    return {
+      reportId,
+      month: record?.month,
+      categoryId,
+      itemId: filters.itemId,
+      itemIds: record?.matchingItems?.map((item) => item.id),
+    };
   }
   return { ...resource, data, error, filters, setFilters, query, target };
 }
@@ -456,6 +462,7 @@ export function HistoryPanel({
                       <td>{record.project}</td>
                       <td>
                         <Status value={record.status} />
+                        <span className="text-muted-foreground ml-2 text-xs tabular-nums">记录 V{record.version}</span>
                       </td>
                       {compare && (
                         <td>

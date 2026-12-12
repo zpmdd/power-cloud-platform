@@ -15,7 +15,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useOperation, useResource } from "@/hooks/use-resource";
-import { jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { monthLabel, timestamp } from "@/lib/power";
 
 import { FileButton } from "../_components/controls";
@@ -31,17 +31,19 @@ import {
   type Match,
   SnapshotIds,
   Status,
-  type Summary,
   useHistory,
 } from "./history";
+import { matchesReceipt, matchesReport, type Report } from "./report";
 
-type Report = Omit<Summary, "status" | "id" | "updatedAt"> & {
-  id: string | null;
-  status: Summary["status"] | "pending";
-  updatedAt: string | null;
-  submittedAt: string | null;
-  items: Item[];
-};
+function useReport(target: Match | { month: string } | null) {
+  const { station, role } = useStation();
+  const path = target && ("reportId" in target ? `reports/${target.reportId}` : `form?month=${target.month}`);
+  const result = useResource<Report>(role, path && stationPath(station.id, `checklists/${path}`));
+  if (target && result.data !== undefined && !matchesReport(result.data, station.id, target)) {
+    return { ...result, data: undefined, error: "检查表与所选电站、月份或记录不符，或内容不完整，请重新读取。" };
+  }
+  return result;
+}
 
 function Results({ items, match }: { items: Item[]; match?: Match }) {
   const highlighted = new Set(
@@ -102,10 +104,7 @@ function ReportDialog({
   saved: (next: Report) => void;
 }) {
   const { role, station } = useStation();
-  const detail = useResource<Report>(
-    role,
-    "reportId" in source ? stationPath(station.id, `checklists/reports/${source.reportId}`) : null,
-  );
+  const detail = useReport("reportId" in source ? source : null);
   const report = "reportId" in source ? detail.data : source;
   const [editRequested, setEditRequested] = useState(!("reportId" in source));
   const editing = editRequested && role === "operator" && (report?.status === "pending" || report?.status === "draft");
@@ -114,11 +113,20 @@ function ReportDialog({
   const formId = useId();
   const currentItem = useRef<string | null>(null);
   const { busy, failure, execute } = useOperation();
-  const lock = busy || Boolean(failure?.conflict);
+  const [unverified, setUnverified] = useState(false);
+  const lock = busy || unverified || Boolean(failure?.conflict);
   const dirty = editing && Object.keys(changes).length > 0;
-  const { confirmDiscard, discardDialog } = useDiscardChanges(dirty, "重新加载将放弃本次尚未保存的检查结果和备注。");
-  const notice = busy ? "正在保存月检记录，请等待处理完成。" : "月检记录有未保存的修改，请先保存或取消填写。";
-  useScopeChangeNotice(busy || dirty ? notice : undefined, { month: true, navigation: true });
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    dirty || unverified,
+    unverified
+      ? "重新加载将清除当前输入，请先记下检查结果与备注。重读后核对本月填报记录。"
+      : "重新加载将放弃本次尚未保存的检查结果和备注。",
+  );
+  let notice: string | undefined;
+  if (busy) notice = "正在保存月检记录，请等待处理完成。";
+  else if (unverified) notice = "月检保存结果未确认，请先重新加载并核对填报记录。";
+  else if (dirty) notice = "月检记录有未保存的修改，请先保存或取消填写。";
+  useScopeChangeNotice(notice, { month: true, navigation: true });
   const items = report?.items.map((item) => ({ ...item, ...changes[item.id] })) ?? [];
   const filled = items.filter((item) => item.result).length;
   const issues = items.filter((item) => item.result === "issue").length;
@@ -147,25 +155,43 @@ function ReportDialog({
 
   function dismiss() {
     if (busy) return;
+    if (unverified || failure?.conflict) return confirmDiscard(refresh);
     if (dirty) setConfirmation("discard");
     else close();
   }
 
   function write(action: "save" | "submit") {
-    if (!report || !editing || lock) return;
+    if (!report || !editing || lock || report.stationId !== station.id) return;
     const path = report.id ? `checklists/reports/${report.id}` : "checklists/reports";
     const fields = report.id
       ? { version: report.version }
       : { month: report.month, templateVersion: report.templateVersion };
     setConfirmation(null);
-    void execute(
-      (signal) =>
-        jsonRequest<Report>(role, stationPath(station.id, path), signal, {
+    void execute(async (signal) => {
+      let received = false;
+      try {
+        const receipt = await jsonRequest<Report | null>(role, stationPath(station.id, path), signal, {
           method: report.id ? "PUT" : "POST",
           body: { ...fields, action, answers: Object.values(changes) },
-        }),
-      saved,
-    );
+        });
+        received = true;
+        if (!receipt || !matchesReceipt(receipt, report, items, action)) throw new Error("月检回执不符");
+        if (report.id) return receipt;
+        // 首次保存前还没有单号，按原站月重读，确认新编号属于这张表。
+        const current = await jsonRequest<Report | null>(
+          role,
+          stationPath(station.id, `checklists/form?month=${report.month}`),
+          signal,
+        );
+        if (!current || !matchesReceipt(current, report, items, action) || current.id !== receipt.id)
+          throw new Error("新建月检记录尚未核实");
+        return current;
+      } catch (error) {
+        const rejected = error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
+        if (!signal.aborted && (received || !rejected)) setUnverified(true);
+        throw error;
+      }
+    }, saved);
   }
 
   return (
@@ -184,6 +210,7 @@ function ReportDialog({
               <>
                 {" "}
                 · {monthLabel(report.month)} · {report.project} · 模板 V{report.templateVersion}
+                {report.id && ` · 记录 V${report.version}`}
               </>
             )}
           </DialogDescription>
@@ -284,8 +311,18 @@ function ReportDialog({
             ) : (
               <Results items={items} match={"reportId" in source ? source : undefined} />
             )}
-            <Failure failure={failure} onRefresh={confirmation ? undefined : () => confirmDiscard(refresh)} />
-            {editing && (
+            <Failure
+              failure={
+                unverified
+                  ? {
+                      message: `${monthLabel(report.month)}的保存结果未确认。请重新加载，在填报记录中核对 V${report.version + 1} 的结果与备注，避免重复提交。`,
+                      conflict: true,
+                    }
+                  : failure
+              }
+              onRefresh={confirmation ? undefined : () => confirmDiscard(refresh)}
+            />
+            {editing && !unverified && (
               <p role="status" className="text-muted-foreground text-[0.8125rem]">
                 {!confirmation && "可先保存草稿。全部项目填写后才能提交。"}
                 {confirmation === "submit" &&
@@ -354,9 +391,9 @@ function SnapshotExport({ report }: { report: Report }) {
 }
 
 export function Monthly({ manage, initial }: { manage: () => void; initial?: HistoryLink }) {
-  const { role, station, month } = useStation();
+  const { role, month } = useStation();
   const [source, setSource] = useState<Report | Match>();
-  const form = useResource<Report>(role, stationPath(station.id, `checklists/form?month=${month}`));
+  const form = useReport({ month });
   const history = useHistory(initial);
   const current = form.data;
 
@@ -387,7 +424,12 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
                 </div>
                 <p className="text-muted-foreground text-xs">
                   {current.project} · {current.id ? "模板快照" : "当前模板"} V{current.templateVersion}
-                  {current.updatedAt && <> · 更新于 {timestamp(current.updatedAt)}</>}
+                  {current.updatedAt && (
+                    <>
+                      {" "}
+                      · 记录 V{current.version} · 更新于 {timestamp(current.updatedAt)}
+                    </>
+                  )}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-4">
