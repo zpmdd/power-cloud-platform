@@ -170,7 +170,9 @@ def _changes(sid, resource, tail, result):
     elif resource == "organization":
         labels = {"users": "修订人员档案", "roles": "修订角色档案", "draft": "保存授权草案",
                   "departments": "修订部门"}
-        if tail == ["users"]:
+        if tail == ["menu-layout"]:
+            yield "organization", "保存菜单方案", sid + "-menu", result["version"]
+        elif tail == ["users"]:
             yield "organization", "新增人员档案", result["createdUserId"], result["version"]
         elif tail == ["departments"]:
             yield "organization", "新增部门", result["createdDepartmentId"], result["version"]
