@@ -16,6 +16,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Items, Picker } from "../standards/shared";
 import { Assign } from "./assign";
+import { ImportTasks } from "./import-tasks";
 import { type Details, detailPath, detailProblem, loadPlans, type PlanRow } from "./plan-data";
 
 type PlanProps = { plan: PlanRow; reload: () => void };
@@ -246,6 +247,7 @@ export function PlanList() {
         }
         reload={reload}
       >
+        {role === "operator" && <ImportTasks key={station.id} reload={reload} />}
         <Button variant="outline" asChild>
           <Link href="/dashboard/tasks">
             巡检任务 <ArrowRight />

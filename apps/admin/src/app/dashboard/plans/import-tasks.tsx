@@ -1,0 +1,290 @@
+import { useState } from "react";
+
+import { useRouter } from "next/navigation";
+
+import { ArrowRight, Download, FileUp } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useOperation } from "@/hooks/use-resource";
+import { ApiError } from "@/lib/api";
+import type { Task } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Failure } from "../_components/state";
+import { type CheckedImport, confirmImport, downloadTemplate, type ImportReport, previewImport } from "./import-data";
+
+function Preview({ report, failed }: { report: ImportReport; failed: boolean }) {
+  return (
+    <div className="min-w-0 space-y-3">
+      <div role="status" className="space-y-1">
+        <p className="font-medium tabular-nums">
+          共 {report.total} 行 · 通过 {report.valid} 行 · 错误 {report.invalid} 行
+          {report.duplicates > 0 && `（含重复 ${report.duplicates} 行）`}
+        </p>
+        {report.invalid > 0 ? (
+          <p className="text-destructive">尚未派单。请按行号修正错误，重新选择文件并预检。</p>
+        ) : (
+          !failed && <p className="text-muted-foreground">请逐行核对方案及日期，确认后将为每行生成一张巡检任务。</p>
+        )}
+      </div>
+      <div className="max-h-[46dvh] overflow-auto rounded-lg border">
+        <table className="data-table min-w-[34rem] table-fixed" aria-label="巡检派单预检明细">
+          <thead className="bg-card sticky top-0">
+            <tr>
+              <th className="w-14">行号</th>
+              <th className="w-[34%]">电站 / 方案</th>
+              <th className="w-32">计划日期</th>
+              <th>预检结果</th>
+            </tr>
+          </thead>
+          <tbody className="[overflow-wrap:anywhere] whitespace-normal">
+            {report.rows.map((row) => (
+              <tr key={row.line} className="align-top">
+                <td>{row.line}</td>
+                <td>
+                  <p>{row.planName || "未匹配方案"}</p>
+                  <p className="text-muted-foreground mt-1 text-xs">
+                    {row.stationId || "未填站号"} · {row.planId || "未填方案号"} ·
+                    {row.planVersion === null ? " 版本无效" : ` V${row.planVersion}`}
+                  </p>
+                  {row.currentVersion !== null && row.currentVersion !== row.planVersion && (
+                    <p className="text-muted-foreground text-xs">当前 V{row.currentVersion}</p>
+                  )}
+                </td>
+                <td className="tabular-nums">
+                  {row.startDate || "未填开始日"}
+                  {row.startDate !== row.endDate && <p>至 {row.endDate || "未填结束日"}</p>}
+                </td>
+                <td>
+                  {row.errors.length ? (
+                    <ul className="text-destructive space-y-1">
+                      {row.errors.map((error) => (
+                        <li key={error}>{error}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <span className="text-(--series-secondary)">通过 · {row.itemCount} 项</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function Receipt({ tasks, close }: { tasks: Task[]; close: () => void }) {
+  const { update } = useStation();
+  const router = useRouter();
+  return (
+    <div className="space-y-3">
+      <p role="status" className="text-sm">
+        本批共 {tasks.length} 张巡检任务。可按下方编号在「巡检任务」中查阅。
+      </p>
+      <ol className="max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
+        {tasks.map((task) => (
+          <li key={task.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
+            <div className="min-w-0 space-y-1">
+              <p className="font-medium [overflow-wrap:anywhere]">{task.title}</p>
+              <p className="text-muted-foreground text-xs tabular-nums">
+                {task.plannedDate} · {task.planId} V{task.planVersion} · {task.inspectionItems?.length} 项
+              </p>
+              <p className="text-xs">
+                任务编号 <code className="break-all select-all">{task.id}</code>
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={`查看任务详情 · ${task.id}`}
+              onClick={() => {
+                close();
+                update({ taskId: task.id });
+                router.push("/dashboard/tasks");
+              }}
+            >
+              查看详情 <ArrowRight />
+            </Button>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+type ImportProps = { reload: () => void };
+
+export function ImportTasks({ reload }: ImportProps) {
+  const [open, setOpen] = useState(false);
+  const [round, setRound] = useState(0);
+  return (
+    <ImportDialog
+      key={round}
+      open={open}
+      setOpen={setOpen}
+      reset={() => setRound((value) => value + 1)}
+      reload={reload}
+    />
+  );
+}
+
+function ImportDialog({
+  open,
+  setOpen,
+  reset,
+  reload,
+}: ImportProps & { open: boolean; setOpen: (open: boolean) => void; reset: () => void }) {
+  const { station, role } = useStation();
+  const { execute, busy, failure } = useOperation();
+  const [file, setFile] = useState<File>();
+  const [checked, setChecked] = useState<CheckedImport | null>(null);
+  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [retry, setRetry] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  if (role !== "operator") return null;
+  const title = checked ? "巡检派单预检" : "导入巡检任务";
+  const confirmation = retry ? "按原请求重试" : checked && `确认派单（${checked.report.total} 张）`;
+
+  function changeOpen(next: boolean) {
+    if (busy) return;
+    setOpen(next);
+    if (!next && !retry) reset();
+  }
+
+  function preview() {
+    if (busy || !file || checked) return;
+    setDownloading(false);
+    void execute((signal) => previewImport(role, station.id, file, signal), setChecked);
+  }
+
+  function confirm() {
+    if (busy || tasks || !checked || checked.report.invalid || (failure && !retry)) return;
+    void execute(
+      async (signal) => {
+        try {
+          return await confirmImport(role, station.id, checked, signal);
+        } catch (error) {
+          if (!signal.aborted) setRetry(!(error instanceof ApiError) || error.status === 0 || error.status >= 500);
+          throw error;
+        }
+      },
+      (created) => {
+        setRetry(false);
+        setChecked(null);
+        setFile(undefined);
+        setTasks(created);
+        reload();
+      },
+    );
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={changeOpen}>
+      <DialogTrigger asChild>
+        <Button variant="outline">
+          <FileUp />
+          {retry ? "核对派单结果" : "导入巡检任务"}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[92dvh] grid-cols-1 overflow-y-auto text-sm sm:max-w-2xl" showCloseButton={!busy}>
+        <DialogHeader>
+          <DialogTitle>{tasks ? "巡检派单结果" : title}</DialogTitle>
+          <DialogDescription className="[overflow-wrap:anywhere]">
+            {station.name}（{station.id}）{checked && ` · ${file?.name}`}
+          </DialogDescription>
+        </DialogHeader>
+        <Failure failure={failure} onRefresh={checked ? undefined : reset} />
+        {tasks && <Receipt tasks={tasks} close={() => changeOpen(false)} />}
+        {checked && (
+          <>
+            {failure && (
+              <p role="alert" className="text-destructive">
+                {retry
+                  ? "未确认派单结果。请按原请求重试，或先到巡检任务核对，避免重复导入。"
+                  : "本次预检已失效，请核对最新方案并重新预检。"}
+              </p>
+            )}
+            <Preview report={checked.report} failed={Boolean(failure)} />
+          </>
+        )}
+        {!checked && !tasks && (
+          <div className="space-y-4">
+            <div className="bg-muted/50 flex flex-wrap items-center justify-between gap-3 rounded-lg p-3">
+              <span>请使用本站虚构样表，预检不会生成任务。</span>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setDownloading(true);
+                  void execute(
+                    (signal) => downloadTemplate(role, station.id, signal),
+                    () => toast.success("已请求下载巡检派单样表"),
+                  );
+                }}
+              >
+                <Download />
+                {busy && downloading ? "下载中…" : "下载 CSV 样表"}
+              </Button>
+            </div>
+            <ol className="list-decimal space-y-1.5 pl-5 leading-relaxed">
+              <li>保留五列表头和顺序，填写本站编号、巡检方案编号和当前版本。本站没有启用的方案时，样表只有表头。</li>
+              <li>日期使用 YYYY-MM-DD。每行开始日期和结束日期须相同，不同行可安排在不同日期。</li>
+              <li>同一方案同一天只能出现一次。请先修正所有错误，再整批确认。</li>
+            </ol>
+            <div className="space-y-2">
+              <Label htmlFor="inspection-file">CSV 文件 · UTF-8 · 最多 20 行数据、16 KiB</Label>
+              <Input
+                id="inspection-file"
+                type="file"
+                accept=".csv,text/csv"
+                disabled={busy}
+                onChange={(event) => setFile(event.target.files?.[0])}
+              />
+            </div>
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={() => changeOpen(false)}>
+            {tasks || retry ? "关闭" : "取消"}
+          </Button>
+          {checked && (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                if (failure?.conflict) reload();
+                reset();
+              }}
+            >
+              重选文件
+            </Button>
+          )}
+          {!tasks && !checked && (
+            <Button disabled={!file || busy} onClick={preview}>
+              {busy && !downloading ? "预检中…" : "开始预检"}
+            </Button>
+          )}
+          {checked && !checked.report.invalid && (!failure || retry) && (
+            <Button disabled={busy} onClick={confirm}>
+              {busy ? "派单中…" : confirmation}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
