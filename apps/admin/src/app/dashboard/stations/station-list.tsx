@@ -152,7 +152,7 @@ function StationCard({
   filters: Filters;
   onProfile: (id: string, profile?: SiteProfile) => void;
 }) {
-  const { role, station, month, update } = useStation();
+  const { role, station, month, update, mayLeave } = useStation();
   const profile = useResource<SiteProfile>(role, stationPath(site.id, "sites"));
   const record = profile.data && belongsToSite(site, profile.data) ? profile.data : undefined;
   // 被筛掉的站点仍提供可选项，沿用卡片本次读取的档案。
@@ -165,6 +165,7 @@ function StationCard({
   const selected = station.id === site.id;
   const router = useRouter();
   function go(path: string) {
+    if (!mayLeave()) return;
     update({ stationId: site.id });
     router.push(path);
   }
@@ -235,15 +236,11 @@ function StationCard({
       </div>
       {open && record && (
         <ProfileDialog
+          key={`${role}:${record.stationId}:${record.version}`}
           profile={record}
           close={() => setOpen(false)}
           saved={(next) => {
             setOpen(false);
-            if (!belongsToSite(site, next) || next.version !== record.version + 1) {
-              profile.reload();
-              toast.error("保存结果与站点或版本不符，正在重新读取档案。");
-              return;
-            }
             profile.replace(next);
             toast.success(`${site.name}档案已保存 · V${next.version}`);
           }}
@@ -258,7 +255,7 @@ function StationCard({
 }
 
 export function StationList() {
-  const { stations, role, reload } = useStation();
+  const { stations, role, reload, mayLeave } = useStation();
   const [filters, setFilters] = useState(defaultFilters);
   const [profiles, setProfiles] = useState<Record<string, SiteProfile | undefined>>({});
   const onProfile = useCallback((id: string, record?: SiteProfile) => {
@@ -275,7 +272,9 @@ export function StationList() {
       <PageHeading
         title="站点档案"
         detail={`${roles[role].name}${role === "operator" ? "" : "（只读）"} · 已授权 ${stations.length} 站 · 总装机 ${number(total)} MW`}
-        reload={reload}
+        reload={() => {
+          if (mayLeave()) reload();
+        }}
       >
         <MonthSelect />
       </PageHeading>

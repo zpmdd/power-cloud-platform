@@ -16,12 +16,13 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
-import { jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { number, roles, timestamp } from "@/lib/power";
 
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
-import { type ProfileVersion, profileFacts, type SiteProfile, statusNames } from "./profile";
+import { belongsToSite, type ProfileVersion, profileFacts, type SiteProfile, statusNames } from "./profile";
 
 function ProfileHistory({ stationId }: { stationId: string }) {
   const { role } = useStation();
@@ -91,17 +92,58 @@ export function ProfileDialog({
   const [alias, setAlias] = useState(profile.ownerAlias);
   const [description, setDescription] = useState(profile.description);
   const [status, setStatus] = useState<string>(profile.status);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const { busy, failure, execute } = useOperation();
   const editable = role === "operator";
+  const body = { version: profile.version, status, ownerAlias: alias.trim(), description: description.trim() };
   const changed =
-    status !== profile.status || alias.trim() !== profile.ownerAlias || description.trim() !== profile.description;
-  const valid = Boolean(alias.trim() && description.trim());
+    status !== profile.status || body.ownerAlias !== profile.ownerAlias || body.description !== profile.description;
+  const valid = Boolean(body.ownerAlias && body.description);
   const canSave = editable && valid && changed && !busy && !failure?.conflict;
+  let notice: string | undefined;
+  if (busy) notice = "正在保存站点档案，请稍候。";
+  else if (unconfirmed) notice = "站点档案的保存结果尚未确认，请先核对版本历史。";
+  else if (editable && changed) notice = "站点档案有未保存的修改，请先保存或放弃修改。";
+  useScopeChangeNotice(notice, { navigation: true });
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    Boolean(notice),
+    unconfirmed
+      ? `${profile.name}的保存结果尚未确认。请先核对版本历史，放弃后将清除输入并重新读取档案。`
+      : `继续操作会清除${profile.name}尚未保存的档案修改。`,
+  );
+
+  function requestClose() {
+    if (!busy) confirmDiscard(failure?.conflict ? refresh : close);
+  }
+
+  async function save(signal: AbortSignal) {
+    const next = await jsonRequest<SiteProfile>(role, stationPath(profile.stationId, "sites"), signal, {
+      method: "PUT",
+      body,
+    }).catch((error: unknown) => {
+      if (signal.aborted || (error instanceof ApiError && error.status >= 400 && error.status < 500)) throw error;
+      return undefined;
+    });
+    // 卡片可以是工作台当前站以外的授权站。回执必须与打开的档案和本次提交一致。
+    if (
+      !next ||
+      !belongsToSite({ ...profile, id: profile.stationId }, next) ||
+      next.version !== body.version + 1 ||
+      next.ownerAlias !== body.ownerAlias ||
+      next.description !== body.description ||
+      next.status !== body.status
+    ) {
+      setUnconfirmed(true);
+      throw new ApiError("未能确认本站档案的保存结果，请先查看版本历史并重新加载，避免重复提交。", 409);
+    }
+    return next;
+  }
+
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open) requestClose();
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
@@ -127,19 +169,7 @@ export function ProfileDialog({
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (!canSave) return;
-                  void execute(
-                    (signal) =>
-                      jsonRequest<SiteProfile>(role, stationPath(profile.stationId, "sites"), signal, {
-                        method: "PUT",
-                        body: {
-                          version: profile.version,
-                          status,
-                          ownerAlias: alias.trim(),
-                          description: description.trim(),
-                        },
-                      }),
-                    saved,
-                  );
+                  void execute(save, saved);
                 }}
               >
                 <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
@@ -192,7 +222,7 @@ export function ProfileDialog({
                     请填写业主别名和业务简介，不能仅含空格。
                   </p>
                 )}
-                <Failure failure={failure} onRefresh={refresh} />
+                <Failure failure={failure} onRefresh={requestClose} />
                 {failure?.conflict && (
                   <p className="text-muted-foreground text-xs">
                     可在版本历史中核对最新内容。重新加载会关闭详情并清除本次未保存的修改。
@@ -229,7 +259,7 @@ export function ProfileDialog({
             {history ? <ArrowLeft /> : <History />}
             {history ? "返回档案" : "版本历史"}
           </Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={close}>
+          <Button type="button" variant="outline" disabled={busy} onClick={requestClose}>
             关闭
           </Button>
           {editable && !history && (
@@ -239,6 +269,7 @@ export function ProfileDialog({
           )}
         </DialogFooter>
       </DialogContent>
+      {discardDialog}
     </Dialog>
   );
 }
