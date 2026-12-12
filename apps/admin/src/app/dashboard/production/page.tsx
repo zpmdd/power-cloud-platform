@@ -15,6 +15,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { type ApprovalBatch, batchEnabled } from "./approval-batch";
 import { ApprovalBatchResult } from "./approval-batch-dialog";
+import { CrossDispatchButton } from "./cross-dialog";
 import { CreateByPlanButton } from "./dispatch-dialog";
 import { ImportReceipt } from "./import-receipt";
 import { type ApprovalAnchor, canCreateAndSubmit, matchesLocation, readablePlan } from "./new-plan-approval";
@@ -175,6 +176,12 @@ export default function Page() {
               saved={requestSaved}
             />
           )}
+        {data && !record && versioned && role === "operator" && (
+          <CrossDispatchButton
+            key={JSON.stringify(["dispatch", station.id, role, actorId, username])}
+            refresh={refresh}
+          />
+        )}
         {data && !record && versioned && role === "operator" && (
           <CreateByPlanButton
             key={station.id}
