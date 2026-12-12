@@ -33,6 +33,19 @@ def request_limit(method, parts):
     return 64 * 1024
 
 
+def content_disposition(name, mime):
+    """导出用完整中文名。已有的 ASCII 名保留给旧下载客户端。"""
+    display = name
+    if mime == "text/csv" and not name.startswith("电力云平台-"):
+        display = "电力云平台-" + name
+    parts = ["attachment"]
+    if name.isascii() and all(ch.isalnum() or ch in ".-_" for ch in name):
+        parts.append(f'filename="{name}"')
+    if len(parts) == 1 or display != name:
+        parts.append("filename*=UTF-8''" + quote(display, safe=""))
+    return "; ".join(parts)
+
+
 def route(db, method, url, role, body, allowed_stations=None):
     scope = SCOPES.get(role)
     check(scope, 403, "角色无效")
@@ -113,11 +126,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
             self.send_header("Access-Control-Expose-Headers", "Content-Disposition")
         if name:
-            if name.isascii() and all(ch.isalnum() or ch in ".-_" for ch in name):
-                filename = f'filename="{name}"'
-            else:
-                filename = "filename*=UTF-8''" + quote(name, safe="")
-            self.send_header("Content-Disposition", "attachment; " + filename)
+            self.send_header("Content-Disposition", content_disposition(name, mime))
         self.send_header("Cache-Control", "no-store")
         if mime.startswith("text/") or mime == "application/json":
             mime += "; charset=utf-8"

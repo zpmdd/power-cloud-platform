@@ -1,5 +1,6 @@
 import { createStore } from "zustand/vanilla";
 
+import { downloadName } from "./download-name";
 import { type Role, roles } from "./power";
 
 export const localIdentity = process.env.NEXT_PUBLIC_IDENTITY_MODE === "local";
@@ -161,13 +162,13 @@ export async function fetchFile(role: Role, path: string, signal: AbortSignal) {
   return file;
 }
 
-export async function download(role: Role, path: string, signal: AbortSignal, filename: string) {
+export async function download(role: Role, path: string, signal: AbortSignal, filename: string, attachment = false) {
   const blob = await fetchFile(role, path, signal);
   signal.throwIfAborted();
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = filename;
+  link.download = downloadName(filename, attachment);
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }

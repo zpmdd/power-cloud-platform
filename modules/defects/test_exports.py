@@ -6,7 +6,7 @@ import unittest
 from contextlib import closing
 from http.client import HTTPConnection
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs, unquote, urlencode
 
 import test_accounts_http
 from modules import defects
@@ -242,8 +242,9 @@ class ExportHttpTest(unittest.TestCase):
             response = client.getresponse()
             self.assertEqual(response.status, 200)
             self.assertEqual(response.getheader("Content-Type"), "text/csv; charset=utf-8")
-            self.assertEqual(response.getheader("Content-Disposition"),
-                             f'attachment; filename="{site}-defects-stats.csv"')
+            fallback, encoded = response.getheader("Content-Disposition").split("; filename*=UTF-8''")
+            self.assertEqual(fallback, f'attachment; filename="{site}-defects-stats.csv"')
+            self.assertEqual(unquote(encoded), f"电力云平台-{site}-defects-stats.csv")
             text = response.read().decode("utf-8")
         self.assertTrue(text.startswith("\ufeff"))
         return list(csv.DictReader(io.StringIO(text[1:], newline="")))

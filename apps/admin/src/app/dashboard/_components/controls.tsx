@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useOperation } from "@/hooks/use-resource";
 import { download, stationPath } from "@/lib/api";
+import { downloadName } from "@/lib/download-name";
 import { monthLabel } from "@/lib/power";
 
 import { useStation } from "./scope";
@@ -123,15 +124,16 @@ export function FileButton({
     if (failure) toast.error(failure.message);
   }, [failure]);
   const Icon = attachment ? FileDown : Download;
+  const displayName = downloadName(filename, attachment);
   return (
     <Button
       disabled={busy || disabled}
       variant={attachment ? "outline" : "default"}
-      title={filename}
+      title={displayName}
       onClick={() =>
         void execute(
-          (signal) => download(role, path, signal, filename),
-          () => toast.success(`已请求下载 ${filename}`),
+          (signal) => download(role, path, signal, filename, attachment),
+          () => toast.success(`已请求下载 ${displayName}`),
         )
       }
     >
