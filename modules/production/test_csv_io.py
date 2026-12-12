@@ -57,7 +57,7 @@ class ProductionCsvTest(unittest.TestCase):
 
     def test_sample_preview_direct_dispatch_and_original_retry(self):
         name, mime, text = self.call(IMPORT)
-        self.assertIn("虚构", name)
+        self.assertEqual(name, "生产任务直接下达虚构样表-S1.csv")
         self.assertEqual(mime, "text/csv")
         self.assertTrue(text.replace("\r\n", "\n").startswith("\ufeff" + HEADER))
         data = self.confirmation(text)
@@ -163,6 +163,16 @@ class ProductionCsvTest(unittest.TestCase):
         self.db.rollback()
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0], 0)
 
+    def test_second_station_sample_name_and_rows(self):
+        # 第二站只允许管理者查阅方案，单独核对样表生成，不放开下载权限。
+        self.reject(403, IMPORT, role="manager", sid="S2")
+        catalog = production.handle(self.db, "GET", "S2", [], {}, "manager", {})
+        name, mime, text = production.csv_io.sample("S2", catalog["plans"])
+        self.assertEqual((name, mime), ("生产任务直接下达虚构样表-S2.csv", "text/csv"))
+        self.assertTrue(text.replace("\r\n", "\n").startswith("\ufeff" + HEADER))
+        rows = list(csv.reader(io.StringIO(text[1:])))
+        self.assertEqual([row[:2] for row in rows[1:]], [["S2", "S2-PP1"], ["S2", "S2-PP2"]])
+
     def test_permissions_queries_and_empty_station(self):
         data = self.confirmation(HEADER + ROW)
         for body in (None, dict(csv=data["csv"], preview=True), data):
@@ -173,7 +183,8 @@ class ProductionCsvTest(unittest.TestCase):
         self.reject(405, IMPORT, data, method="PUT")
         self.reject(405, EXPORT, {})
         self.reject(403, EXPORT, sid="S2")
-        other = self.call(EXPORT, role="manager", sid="S2")[2]
+        name, _, other = self.call(EXPORT, role="manager", sid="S2")
+        self.assertEqual(name, "生产方案清单-S2（虚构）.csv")
         self.assertIn("S2-PP1", other)
         self.assertNotIn("S1-PP1", other)
         for suffix in ("?year=2026", "?q=", "?q=1&q=2", "?category=培训&category=培训"):
@@ -211,9 +222,9 @@ class ProductionCsvTest(unittest.TestCase):
         self.assertEqual(self.call("tasks/" + issued["tasks"][1]["id"])["description"], desc)
 
     def test_export_filters_version_item_count_and_safe_cells(self):
-        def download(query="", role="operator"):
-            name, mime, text = self.call(EXPORT + query, role=role)
-            self.assertIn("虚构", name)
+        def download(query="", role="operator", sid="S1"):
+            name, mime, text = self.call(EXPORT + query, role=role, sid=sid)
+            self.assertEqual(name, f"生产方案清单-{sid}（虚构）.csv")
             self.assertEqual(mime, "text/csv")
             self.assertTrue(text.startswith("\ufeff"))
             return list(csv.reader(io.StringIO(text[1:])))
@@ -227,6 +238,7 @@ class ProductionCsvTest(unittest.TestCase):
         self.assertEqual(download("?q=培训&category=培训", "reviewer"), [all_plans[0], all_plans[2]])
         self.assertEqual(download("?q=汇总", "manager"), all_plans[:2])
         self.assertEqual(download("?q=培训&category=资料整理"), all_plans[:1])
+        self.assertEqual(download("?q=培训&category=资料整理", "manager", "S2"), all_plans[:1])
         self.revise(name='=虚构,"计划"', title="+虚构\n标题", category="-类别", cycle="@季度")
         revision = download("?q=虚构&category=-类别")[1]
         self.assertEqual(revision[2:6], ["'=虚构,\"计划\"", "'+虚构\n标题", "'-类别", "'@季度"])

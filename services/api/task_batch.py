@@ -78,7 +78,7 @@ def _sample(db, sid, role):
     for plan in _plans(db, sid, role).values():
         if plan["enabled"]:
             writer.writerow([sid, plan["id"], plan["version"], today, today])
-    return "巡检派单虚构样表.csv", "text/csv", "\ufeff" + output.getvalue()
+    return f"巡检派单-{sid}（虚构样表）.csv", "text/csv", "\ufeff" + output.getvalue()
 
 
 def _read_csv(text):

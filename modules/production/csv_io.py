@@ -34,14 +34,14 @@ def _download(name, header, rows):
     return name, "text/csv", "\ufeff" + output.getvalue()
 
 
-def export(plans):
+def export(sid, plans):
     rows = ((p["stationId"], p["id"], p["name"], p["title"], p["category"], p["cycle"],
              "、".join(map(str, p["months"])), p["version"], len(p["items"]), p["description"])
             for p in plans)
-    return _download("生产方案清单（虚构）.csv", _PLAN_HEADER, rows)
+    return _download(f"生产方案清单-{sid}（虚构）.csv", _PLAN_HEADER, rows)
 
 
-def sample(plans):
+def sample(sid, plans):
     rows = []
     for plan in plans:
         if not plan["months"] or not plan["items"]:
@@ -53,7 +53,7 @@ def sample(plans):
         if len(rows) == 2:
             break
     check(rows, 404, "本站暂无可下达的生产方案，请先维护方案")
-    return _download("生产任务直接下达虚构样表.csv", _HEADER, rows)
+    return _download(f"生产任务直接下达虚构样表-{sid}.csv", _HEADER, rows)
 
 
 def read(sid, body):

@@ -437,11 +437,11 @@ def handle(db, method, sid, tail, query, role, body):
         check(role == "operator", 403, "仅本站运行员可导入生产任务")
         check(not query, 400, "生产任务导入不接受查询参数")
         if method == "GET":
-            return csv_io.sample(templates.plans(db, sid, {}))
+            return csv_io.sample(sid, templates.plans(db, sid, {}))
         check(method == "POST", 405, "请下载样表或提交生产任务 CSV")
     if tail == ["plans", "export"]:
         check(method == "GET", 405, "生产方案清单仅供下载")
-        return csv_io.export(templates.plans(db, sid, query))
+        return csv_io.export(sid, templates.plans(db, sid, query))
     if method == "GET":
         if not tail:
             check(not query)

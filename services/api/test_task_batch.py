@@ -1,4 +1,5 @@
 """在独立临时库中核对虚构巡检任务、旧文字单和事务边界。"""
+import csv
 import json
 import sqlite3
 import tempfile
@@ -93,10 +94,19 @@ class TaskBatchTest(unittest.TestCase):
         self.reject(400, {}, "review", "reviewer", query={"other": [""]})
         self.assertFalse(self.tasks())
 
+    def test_second_station_sample_name_and_rows(self):
+        # 仅在生成层以管理者可读的第二站目录核对文件，接口仍限运行员。
+        self.reject(403, role="manager", sid="S2")
+        name, mime, text = task_batch._sample(self.db, "S2", "manager")
+        self.assertEqual((name, mime), ("巡检派单-S2（虚构样表）.csv", "text/csv"))
+        self.assertTrue(text.startswith("\ufeff" + HEADER))
+        rows = csv.reader(text.splitlines()[1:])
+        self.assertEqual([row[:2] for row in rows], [["S2", "S2-P1"], ["S2", "S2-P2"]])
+
     def test_download_preview_and_ordered_assignment(self):
         before = self.db.total_changes
         name, mime, text = self.call()
-        self.assertIn("虚构", name)
+        self.assertEqual(name, "巡检派单-S1（虚构样表）.csv")
         self.assertEqual(mime, "text/csv")
         self.assertTrue(text.startswith("\ufeff" + HEADER))
         report = self.call(dict(preview=True, csv=text))
