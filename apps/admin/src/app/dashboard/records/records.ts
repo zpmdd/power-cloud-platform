@@ -1,7 +1,8 @@
 import { stationPath } from "@/lib/api";
-import { statusNames, type Task, type TaskStatus } from "@/lib/power";
+import { statusNames, type Task, type TaskStatus, timestamp } from "@/lib/power";
 
 import { type Defect, type Detail as DefectDetail, statuses as defectStatuses, detailPath } from "../defects/defects";
+import { instant } from "../defects/elapsed";
 import type { Inspection, InspectionList } from "../inspections/inspection";
 import { type ProductionTask, taskPath } from "../production/production";
 import { overlapsPeriod, startYear } from "../tasks/_components/plan-period";
@@ -34,7 +35,7 @@ export type Row = Pick<Inspection, "id" | "version" | "title" | "result"> & {
   endDate?: string;
   planName?: string;
   inspectionPlan?: ReturnType<typeof savedInspectionPlan>;
-  defect?: Partial<Pick<Defect, "deviceName" | "description" | "deviceType">>;
+  defect?: { record: Defect; deviceName?: string; description?: string; deviceType?: string };
   status: Status;
 };
 
@@ -97,6 +98,13 @@ export function matches(detail: RecordDetail, station: string, section: Section,
   return detail.stationId === station && detail.id === id && kind(detail) === section;
 }
 
+// 有明确偏移的历史单按东八区报缺日归属。缺时区时只保留原单日期，不推算时刻。
+export function reportedDay(at: string) {
+  const day = savedText(at)?.slice(0, 10);
+  if (!day || !validDay(day)) return "";
+  return at.endsWith("+08:00") || instant(at) === null ? day : timestamp(at).slice(0, 10);
+}
+
 // 生产任务按计划开始日，巡检与缺陷按服务端保存的东八区业务日期归属。
 export function annualRows(data: Source, station: string, section: Section, year: string): Row[] | undefined {
   if (!Array.isArray(data) && (data.stationId !== station || section !== "inspections")) return;
@@ -110,9 +118,9 @@ export function annualRows(data: Source, station: string, section: Section, year
       const description = savedText(item.description);
       rows.push({
         ...fields,
-        day: item.reportedAt.slice(0, 10),
+        day: reportedDay(item.reportedAt),
         title: `${deviceName ?? "设备名未记录"} · ${description ?? "缺陷描述未记录"}`,
-        defect: { deviceName, description, deviceType: savedText(item.deviceType) },
+        defect: { record: item, deviceName, description, deviceType: savedText(item.deviceType) },
       });
     } else if ("startDate" in item) {
       rows.push({

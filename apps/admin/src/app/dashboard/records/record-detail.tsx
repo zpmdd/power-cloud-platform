@@ -2,10 +2,11 @@ import { useState } from "react";
 
 import { type Answer, type InspectionItem, number, type PhotoRef, roles, timestamp } from "@/lib/power";
 
-import { levels } from "../defects/defects";
+import { elapsedText, levels, timeText } from "../defects/defects";
 import type { Item, Results } from "../production/production";
 import { maxPhotoBytes, maxPhotos, supportedImage } from "../tasks/_components/photo-files";
 import { PhotoGallery } from "../tasks/_components/photo-gallery";
+import { DefectAttributes, DefectTimes } from "./defect-summary";
 import { names, type RecordDetail, savedInspectionPlan, savedText } from "./records";
 
 function validPhoto(photo: PhotoRef | null) {
@@ -95,15 +96,15 @@ function Fields({ record }: { record: RecordDetail }) {
   if ("reportedAt" in record) {
     return (
       <>
-        <h3 className="font-medium">
-          {savedText(record.deviceName) ?? "设备名未记录"} · {record.categoryName}
-        </h3>
+        <h3 className="font-medium">{savedText(record.deviceName) ?? "设备名未记录"}</h3>
         <p className="whitespace-pre-wrap">{savedText(record.description) ?? "缺陷描述未记录"}</p>
         <p className="text-muted-foreground">
-          {savedText(record.deviceType) ?? "设备类型未记录"} · {savedText(record.deviceId) ?? "设备编号未记录"} ·{" "}
-          {record.location || "位置未填写"}
+          {savedText(record.deviceType) ?? "设备类型未记录"} · {savedText(record.deviceId) ?? "设备编号未记录"}
         </p>
-        <p>报缺时间 · {timestamp(record.reportedAt)}</p>
+        <DefectAttributes item={record} />
+        <div className="border-y py-3">
+          <DefectTimes item={record} detail />
+        </div>
         <p>
           {levels[record.level]} · {record.shutdown ? "已停机" : "未停机"} · 损失电量{" "}
           {record.lostKwh === null ? "未知" : `${number(record.lostKwh)} kWh`}
@@ -187,6 +188,7 @@ export function RecordBody({ record }: { record: RecordDetail }) {
       <ol className="space-y-4">
         {record.history.map((event, index) => {
           const step = index + 1;
+          const defectEvent = defect ? record.history[index] : undefined;
           if (event.action === "submit") round++;
           const resubmitted =
             event.action === "submit" && record.history.some((past, i) => i < index && past.action === "return");
@@ -200,7 +202,7 @@ export function RecordBody({ record }: { record: RecordDetail }) {
                 </span>
                 <span className="text-muted-foreground text-xs">{roles[event.role].name}</span>
                 <time className="text-muted-foreground text-xs" dateTime={event.at}>
-                  {timestamp(event.at)}
+                  {defect ? timeText(event.at) : timestamp(event.at)}
                 </time>
               </div>
               {event.action === "reschedule" && (
@@ -211,6 +213,15 @@ export function RecordBody({ record }: { record: RecordDetail }) {
                 </p>
               )}
               {event.note && <p className="whitespace-pre-wrap">{event.note}</p>}
+              {defectEvent?.action === "report" && (
+                <p className="text-muted-foreground text-xs">发现时间 {timeText(defectEvent.discoveredAt)}</p>
+              )}
+              {defectEvent?.action === "submit" && (
+                <p className="text-muted-foreground text-xs">
+                  本次恢复时刻 {timeText(defectEvent.recoveredAt)} · 发现至记录恢复{" "}
+                  {elapsedText(defectEvent.recoverySeconds)}
+                </p>
+              )}
               {"itemResults" in event && event.itemResults && "items" in record && (
                 <ProductionItems items={record.items} results={event.itemResults} />
               )}

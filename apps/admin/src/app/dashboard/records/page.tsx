@@ -19,6 +19,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { statuses as defectStatuses } from "../defects/defects";
 import { StationActivity } from "./activity";
+import { DefectAttributes, DefectTimes } from "./defect-summary";
 import { RecordSheet } from "./record-sheet";
 import {
   allPlans,
@@ -246,11 +247,21 @@ function Rows({
       </div>
       {selected.length ? (
         <div className="overflow-x-auto">
-          <table className="data-table @max-2xl:[&_td]:px-2 @max-2xl:[&_th]:px-2" aria-label={view.label}>
-            <thead>
+          <table
+            className={
+              tasks
+                ? "data-table @max-2xl:[&_td]:px-2 @max-2xl:[&_th]:px-2"
+                : "data-table @max-3xl:block @max-3xl:[&_tbody]:block @max-3xl:[&_td]:border-0 @max-3xl:[&_td]:py-1"
+            }
+            aria-label={view.label}
+          >
+            <thead className={tasks ? undefined : "@max-3xl:sr-only"}>
               <tr>
-                <th className="hidden @2xl:table-cell">{section === "production" ? "计划起止日期" : view.date}</th>
+                {tasks && (
+                  <th className="hidden @2xl:table-cell">{section === "production" ? "计划起止日期" : view.date}</th>
+                )}
                 <th>{section === "defects" ? "设备与缺陷 / 编号" : "任务 / 单号"}</th>
+                {!tasks && <th>发现与恢复（东八区）</th>}
                 <th>当前状态</th>
                 <th className="hidden @3xl:table-cell">{section === "defects" ? "最新消缺结果" : "最近填报"}</th>
                 <th className="text-right">操作</th>
@@ -258,35 +269,54 @@ function Rows({
             </thead>
             <tbody>
               {selected.map((item) => (
-                <tr key={item.id}>
-                  <td className="hidden @2xl:table-cell">
-                    <time dateTime={item.day}>{item.day}</time>
-                    {item.endDate && (
-                      <p className="text-muted-foreground mt-1 text-xs">
-                        截止 <time dateTime={item.endDate}>{item.endDate}</time>
-                      </p>
-                    )}
-                  </td>
-                  <td className="max-w-80 min-w-28 [overflow-wrap:anywhere] whitespace-normal">
+                <tr
+                  key={item.id}
+                  className={
+                    item.defect &&
+                    "@max-3xl:grid @max-3xl:grid-cols-[minmax(0,1fr)_auto] @max-3xl:items-center @max-3xl:border-b @max-3xl:py-2 @max-3xl:last:border-0"
+                  }
+                >
+                  {tasks && (
+                    <td className="hidden @2xl:table-cell">
+                      <time dateTime={item.day}>{item.day}</time>
+                      {item.endDate && (
+                        <p className="text-muted-foreground mt-1 text-xs">
+                          截止 <time dateTime={item.endDate}>{item.endDate}</time>
+                        </p>
+                      )}
+                    </td>
+                  )}
+                  <td
+                    className={
+                      item.defect
+                        ? "col-span-full min-w-28 [overflow-wrap:anywhere] whitespace-normal @3xl:max-w-80"
+                        : "max-w-80 min-w-28 [overflow-wrap:anywhere] whitespace-normal"
+                    }
+                  >
                     <p className="line-clamp-2 font-medium">{item.title}</p>
                     <p className="text-muted-foreground mt-1 text-xs tabular-nums select-all">#{item.id}</p>
                     {item.defect && (
-                      <p className="text-muted-foreground mt-1 text-xs whitespace-pre-wrap">
-                        设备类型 {item.defect.deviceType ?? "未记录"}
-                      </p>
+                      <div className="mt-1 space-y-1">
+                        <p className="text-muted-foreground text-xs leading-5 whitespace-pre-wrap">
+                          设备类型 {item.defect.deviceType ?? "未记录"}
+                        </p>
+                        <DefectAttributes item={item.defect.record} />
+                      </div>
                     )}
                     {section === "production" && item.planName && (
                       <p className="text-muted-foreground mt-1 text-xs">生产方案 {item.planName}</p>
                     )}
-                    <p className="text-muted-foreground mt-1 text-xs tabular-nums @2xl:hidden">
-                      {item.inspectionPlan && "派单日 "}
-                      <time dateTime={item.day}>{item.day}</time>
-                      {item.endDate && (
-                        <span className="block">
-                          截止 <time dateTime={item.endDate}>{item.endDate}</time>
-                        </span>
-                      )}
-                    </p>
+                    {tasks && (
+                      <p className="text-muted-foreground mt-1 text-xs tabular-nums @2xl:hidden">
+                        {item.inspectionPlan && "派单日 "}
+                        <time dateTime={item.day}>{item.day}</time>
+                        {item.endDate && (
+                          <span className="block">
+                            截止 <time dateTime={item.endDate}>{item.endDate}</time>
+                          </span>
+                        )}
+                      </p>
+                    )}
                     {item.inspectionPlan && (
                       <div className="text-muted-foreground mt-1 text-xs leading-relaxed">
                         <p>
@@ -296,6 +326,11 @@ function Rows({
                       </div>
                     )}
                   </td>
+                  {item.defect && (
+                    <td className="col-span-full @3xl:w-72">
+                      <DefectTimes item={item.defect.record} />
+                    </td>
+                  )}
                   <td className={item.status === "archived" ? "text-(--series-secondary)" : "font-medium"}>
                     {Object.hasOwn(names, item.status) ? names[item.status] : "状态不明"}
                   </td>
