@@ -140,6 +140,8 @@ export function Statistics({
   onExpand: (expanded: boolean) => void;
 }) {
   const common = { total: stats.total, filters, drill };
+  const statusKeys = Object.keys(statuses) as (keyof typeof statuses)[];
+  const unknown = stats.total - statusKeys.reduce((sum, key) => sum + stats.byStatus[key], 0);
   const names = new Map(categories.map((category) => [category.id, categoryLabel(category)]));
   const equipment = new Map<string, string>();
   for (const item of records) {
@@ -148,7 +150,7 @@ export function Statistics({
   return (
     <section className="panel" aria-label="缺陷统计">
       <div className="grid grid-cols-2 @3xl:grid-cols-4">
-        {(Object.keys(statuses) as (keyof typeof statuses)[]).map((key) => {
+        {statusKeys.map((key) => {
           const Icon = icons[key];
           const active = filters.status === key;
           return (
@@ -174,7 +176,10 @@ export function Statistics({
           <ChartBar className="size-4 text-(--series-primary)" />
           <span className="font-medium">缺陷统计</span>
           <span className="text-muted-foreground text-xs tabular-nums">
-            当前筛选共 {number(stats.total)} 条 · 未归档 {number(stats.open)} 条
+            当前筛选共 {number(stats.total)} 条 ·{" "}
+            {unknown > 0
+              ? `已归档 ${number(stats.byStatus.archived)} 条 · 状态不明 ${number(unknown)} 条（仅统计）`
+              : `未归档 ${number(stats.open)} 条`}
             {stats.byElapsed && <> · 平均流程耗时 {elapsedText(stats.averageElapsedSeconds)}</>}
             {stats.byRecovery && <> · 发现至记录恢复平均 {elapsedText(stats.averageRecoverySeconds)}</>}
           </span>

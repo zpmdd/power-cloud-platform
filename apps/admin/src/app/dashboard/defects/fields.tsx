@@ -65,6 +65,7 @@ const tones = {
 };
 
 export function StatusLabel({ status }: { status: Status }) {
+  if (!Object.hasOwn(statuses, status)) return <span className="text-muted-foreground text-xs">状态不明</span>;
   return (
     <span className={cn("shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium", tones[status])}>
       {statuses[status]}

@@ -297,7 +297,7 @@ function Rows({
                     )}
                   </td>
                   <td className={item.status === "archived" ? "text-(--series-secondary)" : "font-medium"}>
-                    {names[item.status]}
+                    {Object.hasOwn(names, item.status) ? names[item.status] : "状态不明"}
                   </td>
                   <td className="hidden max-w-80 min-w-40 [overflow-wrap:anywhere] whitespace-pre-wrap @3xl:table-cell">
                     <p className="line-clamp-2">{item.result || "—"}</p>

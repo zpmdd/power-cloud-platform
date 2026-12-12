@@ -34,13 +34,13 @@ test("缺失字段和真实的同名类型分开显示，空分组不能充当�
         stationId: "S1",
         total: 2,
         open: 2,
-        byStatus: { reported: 2, submitted: 0, returned: 0, archived: 0 },
+        byStatus: { reported: 1, submitted: 0, returned: 0, archived: 0 },
         byDeviceType: { "": 1, 未记录: 1 },
         byCategory: { "": 2 },
         byDevice: { "": 2 },
       },
       categories: [],
-      records: [item, { ...item, id: "DEMO-02", deviceType: "未记录" }],
+      records: [item, { ...item, id: "DEMO-02", deviceType: "未记录", status: JSON.parse("null") }],
       filters: { deviceType: "", categoryId: "", deviceId: "", status: "", elapsed: "", shutdown: "", recovery: "" },
       expanded: true,
       emptyMessage: "",
@@ -49,6 +49,7 @@ test("缺失字段和真实的同名类型分开显示，空分组不能充当�
     }),
   );
   const buttons = html.match(/<button\b[\s\S]*?<\/button>/g) ?? [];
+  assert.match(html, /状态不明 1 条（仅统计）/);
   const disabled = buttons.filter((part) => part.includes("未记录（仅统计）"));
   assert.equal(disabled.length, 3);
   for (const button of disabled) {

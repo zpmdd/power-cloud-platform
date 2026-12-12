@@ -83,7 +83,9 @@ async function readReport(role: Role, stationId: string, query: string, signal: 
     throw new ApiError(unsupported, 0);
   }
   const counts: Record<Status, number> = { reported: 0, submitted: 0, returned: 0, archived: 0 };
-  for (const item of data.items) counts[item.status]++;
+  for (const item of data.items) {
+    if (Object.hasOwn(counts, item.status)) counts[item.status]++;
+  }
   if (
     data.items.length !== data.stats.total ||
     (Object.keys(statuses) as Status[]).some((key) => counts[key] !== data.stats.byStatus[key])

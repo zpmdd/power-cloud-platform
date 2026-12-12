@@ -169,7 +169,9 @@ export function RecordBody({ record }: { record: RecordDetail }) {
   return (
     <div className="space-y-4 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] tabular-nums">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="bg-muted rounded-md px-2 py-0.5 font-medium">{names[record.status]}</span>
+        <span className="bg-muted rounded-md px-2 py-0.5 font-medium">
+          {Object.hasOwn(names, record.status) ? names[record.status] : "状态不明"}
+        </span>
         <span className="text-muted-foreground">V{record.version}</span>
       </div>
       <div className="space-y-2">

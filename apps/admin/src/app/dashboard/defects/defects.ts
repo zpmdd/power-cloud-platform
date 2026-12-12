@@ -134,7 +134,9 @@ export function permission(role: Role, status: Status) {
 export const detailPath = (stationId: string, id: string) =>
   stationPath(stationId, `defects/${encodeURIComponent(id)}`);
 
-type Report = Pick<Defect, "deviceId" | "categoryId" | "description" | "location" | "level" | "shutdown"> & {
+type Report = Pick<Defect, "description" | "location" | "level" | "shutdown"> & {
+  deviceId: string;
+  categoryId: string;
   lostKwh?: number;
   discoveredAt?: string;
 };
