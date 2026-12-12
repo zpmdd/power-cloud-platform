@@ -21,14 +21,21 @@ import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, Task } from "@/lib/power";
 
-import { useStation } from "../../_components/scope";
+import { useDiscardChanges } from "../../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../../_components/scope";
 import { Empty, Failure } from "../../_components/state";
 import { PlanPeriod, samePeriod } from "./plan-period";
 import { Timeline } from "./task-detail";
 import { taskIssue } from "./task-history";
 
 const limit = 20;
-type ReviewProps = { tasks: Task[]; excluded: string; refresh: () => void };
+type ReviewProps = {
+  tasks: Task[];
+  excluded: string;
+  dirtyCount: number;
+  reload: () => void;
+  saved: (tasks: Task[]) => void;
+};
 type Decision = { action: "return" | "archive"; tasks: Task[] };
 
 async function reviewTasks(role: Role, stationId: string, decision: Decision, note: string, signal: AbortSignal) {
@@ -58,34 +65,56 @@ async function reviewTasks(role: Role, stationId: string, decision: Decision, no
   if (
     !Array.isArray(result?.tasks) ||
     result.tasks.length !== items.length ||
-    result.tasks.some(
-      (task, index) =>
-        task?.stationId !== stationId ||
-        task.id !== items[index].id ||
-        task.version !== items[index].version + 1 ||
-        !samePeriod(decision.tasks[index], task) ||
-        task.status !== expectedStatus,
+    !result.tasks.every(
+      (task, index): task is Task =>
+        task?.stationId === stationId &&
+        task.id === items[index].id &&
+        task.version === items[index].version + 1 &&
+        samePeriod(decision.tasks[index], task) &&
+        task.status === expectedStatus,
     )
   )
     throw new ApiError("返回的审核结果与确认清单不符，请重新加载后核对。", 409);
   for (const task of result.tasks) {
-    const issue = task && taskIssue(task);
+    const issue = taskIssue(task);
     if (issue) throw new ApiError(`审核可能已生效，但返回的${issue.reason}，请重新加载后核对。`, 409);
   }
+  return result.tasks;
 }
 
-export function BatchReview({ tasks, excluded, refresh }: ReviewProps) {
+export function BatchReview({ disabled, ...props }: ReviewProps & { disabled: boolean }) {
+  const { tasks, excluded } = props;
   const [open, setOpen] = useState(false);
-  const emptyReason = excluded ? `待审任务仅可查看（${excluded}）` : "当前筛选下没有待审任务";
+  const [note, setNote] = useState("");
+  const { confirmDiscard, discardDialog } = useDiscardChanges(!!note, "将放弃本次批量审核意见，单笔修改不受影响。");
+  const emptyReason = excluded ? `已排除待审任务（${excluded}）` : "当前筛选下没有待审任务";
+  function close() {
+    setNote("");
+    setOpen(false);
+  }
+  const requestClose = () => confirmDiscard(close);
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => (next ? setOpen(true) : requestClose())}>
       <DialogTrigger asChild>
-        <Button disabled={!tasks.length} title={tasks.length ? undefined : emptyReason}>
+        <Button disabled={disabled || !tasks.length} title={tasks.length ? undefined : emptyReason}>
           <ListChecks />
           批量审核（{tasks.length}）
         </Button>
       </DialogTrigger>
-      {open && <ReviewPanel tasks={tasks} excluded={excluded} refresh={refresh} close={() => setOpen(false)} />}
+      {open && (
+        <ReviewPanel
+          {...props}
+          note={note}
+          setNote={setNote}
+          confirmDiscard={confirmDiscard}
+          close={requestClose}
+          saved={(changed) => {
+            close();
+            props.saved(changed);
+          }}
+        />
+      )}
+      {discardDialog}
     </Dialog>
   );
 }
@@ -143,14 +172,30 @@ function ReviewRow({
   );
 }
 
-function ReviewPanel({ tasks, excluded, refresh, close }: ReviewProps & { close: () => void }) {
+type PanelProps = ReviewProps & {
+  note: string;
+  setNote: (value: string) => void;
+  confirmDiscard: (proceed: () => void) => void;
+  close: () => void;
+};
+
+function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote, confirmDiscard, close }: PanelProps) {
   const { role, station } = useStation();
   const heading = useRef<HTMLHeadingElement>(null);
   const [query, setQuery] = useState("");
   const [checked, setChecked] = useState(() => new Map<string, number>());
   const [decision, setDecision] = useState<Decision | null>(null);
-  const [note, setNote] = useState("");
   const { busy, failure, execute } = useOperation();
+  const notice = note ? "请先提交或放弃批量审核意见后再切换。" : undefined;
+  useScopeChangeNotice(busy ? "批量审核中，请等待结果后再切换。" : notice, { navigation: true });
+  const discarded = [
+    note && "本次批量审核意见",
+    dirtyCount > 0 && `本页全部 ${dirtyCount} 张任务的未提交修改（包括筛选隐藏的任务）`,
+  ].filter(Boolean);
+  const { confirmDiscard: confirmReload, discardDialog } = useDiscardChanges(
+    discarded.length > 0,
+    `重新加载将放弃${discarded.join("及")}，无法恢复。`,
+  );
   const keyword = query.trim().toLowerCase();
   const visible = tasks.filter((task) => [task.title, task.id].some((value) => value.toLowerCase().includes(keyword)));
   const selected = visible.filter((task) => checked.has(task.id));
@@ -194,10 +239,9 @@ function ReviewPanel({ tasks, excluded, refresh, close }: ReviewProps & { close:
     if (!decision || !canReview || invalid || busy || failure) return;
     void execute(
       (signal) => reviewTasks(role, station.id, decision, note, signal),
-      () => {
+      (changed) => {
         toast.success(`已${actionName} ${decision.tasks.length} 张巡检任务`);
-        close();
-        refresh();
+        saved(changed);
       },
     );
   }
@@ -232,7 +276,7 @@ function ReviewPanel({ tasks, excluded, refresh, close }: ReviewProps & { close:
           ) : (
             <>
               可审 {tasks.length} 张{keyword && `，当前匹配 ${visible.length} 张`}。
-              {excluded && `已排除仅可查看的待审任务（${excluded}）。`}
+              {excluded && `已排除待审任务（${excluded}）。`}
               请逐张核对，修改筛选将清空勾选。
             </>
           )}
@@ -277,7 +321,7 @@ function ReviewPanel({ tasks, excluded, refresh, close }: ReviewProps & { close:
         )}
         <Failure
           failure={stale ? { message: "待审任务已变更，请重新加载后重选。", conflict: true } : failure}
-          onRefresh={refresh}
+          onRefresh={() => confirmReload(reload)}
         />
       </DialogHeader>
       <section
@@ -345,7 +389,7 @@ function ReviewPanel({ tasks, excluded, refresh, close }: ReviewProps & { close:
                 关闭
               </Button>
             ) : (
-              <Button variant="outline" disabled={busy} onClick={() => changeStep(null)}>
+              <Button variant="outline" disabled={busy} onClick={() => confirmDiscard(() => changeStep(null))}>
                 返回重选
               </Button>
             )}
@@ -373,6 +417,7 @@ function ReviewPanel({ tasks, excluded, refresh, close }: ReviewProps & { close:
           </>
         )}
       </DialogFooter>
+      {discardDialog}
     </DialogContent>
   );
 }

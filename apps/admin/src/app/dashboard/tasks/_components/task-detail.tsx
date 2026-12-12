@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useState } from "react";
 
 import { Archive, ArrowLeft, ClipboardPlus, CornerUpLeft, Send } from "lucide-react";
 import { toast } from "sonner";
@@ -26,6 +26,7 @@ import {
   timestamp,
 } from "@/lib/power";
 
+import { useDiscardChanges } from "../../_components/discard-changes";
 import { useStation } from "../../_components/scope";
 import { Failure } from "../../_components/state";
 import { answerText, answerValues, checkItems, type Value } from "./answers";
@@ -153,24 +154,43 @@ export type TaskDraft = {
   conflict?: { message: string; conflict: boolean };
 };
 
+export type EditState = { dirty: boolean; preparing: boolean; busy: boolean; conflict: boolean };
+
+function sameValue(value: Value, original?: Value) {
+  if (!value.length) return !original?.length;
+  if (typeof value === "string") return value === original;
+  return (
+    Array.isArray(original) && value.length === original.length && value.every((option) => original.includes(option))
+  );
+}
+
 type DetailProps = {
   task: Task;
   drafts: WeakMap<Task, TaskDraft>;
+  track: (task: Task, state: EditState) => void;
   saved: (task: Task) => void;
   refresh: () => void;
 };
 
-export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
+export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps) {
   const { role, station } = useStation();
   const issue = useMemo(() => taskIssue(task), [task]);
   const complete = !issue;
   const available = complete ? allowedActions(role, task.status) : [];
   const submitting = available.includes("submit");
   const reviewing = available.includes("archive");
+  const original = useMemo(
+    () => ({
+      note: submitting ? task.result : "",
+      selection: initialPhotos(task),
+      values: answerValues(task.answers ?? []),
+    }),
+    [task, submitting],
+  );
   const [draft] = useState(() => (complete ? drafts.get(task) : undefined));
-  const [note, setNote] = useState(draft?.note ?? (submitting ? task.result : ""));
-  const [selection, setSelection] = useState(() => draft?.selection ?? initialPhotos(task));
-  const [values, setValues] = useState(() => draft?.values ?? answerValues(task.answers ?? []));
+  const [note, setNote] = useState(draft?.note ?? original.note);
+  const [selection, setSelection] = useState(draft?.selection ?? original.selection);
+  const [values, setValues] = useState(draft?.values ?? original.values);
   const change = useCallback((id: string, value: Value) => {
     setValues((previous) => new Map(previous).set(id, value));
   }, []);
@@ -179,16 +199,27 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
   const [confirming, setConfirming] = useState(false);
   const { busy, failure: requestFailure, execute } = useOperation();
   const failure = requestFailure ?? draft?.conflict;
-  useEffect(() => {
+  const conflict = Boolean(failure?.conflict);
+  const { preparing, photos, confirmed } = selection;
+  const dirty =
+    note !== original.note ||
+    (submitting &&
+      (preparing ||
+        confirmed ||
+        photos.length !== original.selection.photos.length ||
+        photos.some((photo, index) => photo !== original.selection.photos[index]) ||
+        Array.from(values).some(([id, value]) => !sameValue(value, original.values.get(id)))));
+  const { confirmDiscard, discardDialog } = useDiscardChanges(dirty, "只放弃这张任务的未提交修改，其他任务不受影响。");
+  useLayoutEffect(() => {
     if (!submitting && !reviewing) return;
-    drafts.set(task, {
-      note,
-      values,
-      selection: selection.preparing ? { ...selection, preparing: false } : selection,
-      conflict: failure?.conflict ? failure : undefined,
-    });
-  }, [drafts, task, submitting, reviewing, note, values, selection, failure]);
-  const blocked = busy || Boolean(failure?.conflict);
+    if (dirty || conflict) drafts.set(task, { note, values, selection, conflict: conflict ? failure : undefined });
+    else drafts.delete(task);
+  }, [drafts, task, submitting, reviewing, note, values, selection, failure, dirty, conflict]);
+  // 列表只关心编辑状态，逐字输入不需要重新核对整站的历史。
+  useLayoutEffect(() => {
+    track(task, { dirty, preparing, busy, conflict });
+  }, [track, task, dirty, preparing, busy, conflict]);
+  const blocked = busy || conflict;
   const noteLength = Array.from(note.trim()).length;
   const waiting = task.status === "submitted" ? "等待审核员处理。" : "等待运行员填报巡检结果。";
   const last = issue?.historyIncomplete ? undefined : task.history.at(-1);
@@ -214,7 +245,7 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
       async (signal) => {
         if (action === "submit" && new TextEncoder().encode(JSON.stringify(body)).byteLength > 4 * 1024 * 1024)
           throw new ApiError("本次填报超过 4 MiB，请减少照片、精简内容或拆分巡检方案后重新派单。", 413);
-        const next = await jsonRequest<Task>(
+        const next = await jsonRequest<Task | null>(
           role,
           stationPath(station.id, `tasks/${encodeURIComponent(task.id)}/actions`),
           signal,
@@ -222,14 +253,19 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
             method: "POST",
             body,
           },
-        );
-        if (next.stationId !== station.id || next.id !== task.id)
+        ).catch((error: unknown) => {
+          if (error instanceof ApiError && error.status < 500) throw error;
+          throw new ApiError("未能确认操作结果，请重新加载后核对任务状态。", 409);
+        });
+        if (next?.stationId !== station.id || next.id !== task.id)
           throw new ApiError("返回的任务与当前任务不符，请重新加载后核对。", 409);
         if (next.version !== task.version + 1 || !samePeriod(task, next))
           throw new ApiError("返回的任务版本或计划期与预期不符，请重新加载后核对。", 409);
         const responseIssue = taskIssue(next);
         if (responseIssue)
           throw new ApiError(`操作可能已生效，但返回的${responseIssue.reason}，请重新加载后核对。`, 409);
+        if (next.history.at(-1)?.action !== action)
+          throw new ApiError("返回的处理记录与本次操作不符，请重新加载后核对。", 409);
         if (action === "submit" && (next.photos?.length ?? 0) !== selection.photos.length)
           throw new ApiError("任务可能已提交，但返回的照片数量不符，请重新加载后核对。", 409);
         return next;
@@ -311,6 +347,21 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
               <span className="text-muted-foreground mr-auto text-xs">
                 <PlanPeriod task={task} />
               </span>
+              {dirty && (
+                <Button
+                  variant="outline"
+                  disabled={busy || preparing}
+                  onClick={() =>
+                    confirmDiscard(() => {
+                      setNote(original.note);
+                      setValues(original.values);
+                      setSelection(original.selection);
+                    })
+                  }
+                >
+                  放弃本单修改
+                </Button>
+              )}
               {submitting && (
                 <Button disabled={!canPerform("submit")} onClick={() => perform("submit")}>
                   <Send />
@@ -361,6 +412,7 @@ export function TaskDetail({ task, drafts, saved, refresh }: DetailProps) {
         )}
       </div>
       <Timeline task={task} />
+      {discardDialog}
     </>
   );
 }

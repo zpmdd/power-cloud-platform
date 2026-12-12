@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import Link from "next/link";
 
@@ -15,11 +15,12 @@ import { localIdentity, stationPath } from "@/lib/api";
 import { statusNames, type Task, type TaskStatus, timestamp } from "@/lib/power";
 
 import { PageHeading } from "../../_components/controls";
-import { useStation } from "../../_components/scope";
+import { useDiscardChanges } from "../../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { BatchReview } from "./batch-review";
 import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
-import { TaskDetail, type TaskDraft } from "./task-detail";
+import { type EditState, TaskDetail, type TaskDraft } from "./task-detail";
 import { type TaskIssue, taskIssue } from "./task-history";
 
 const tones = {
@@ -41,10 +42,17 @@ function planValue(value?: string) {
   return value?.trim() ? `value:${value.trim()}` : "missing";
 }
 
-function issueSummary(issues: Iterable<TaskIssue>) {
+function issueSummary(issues: Iterable<Pick<TaskIssue, "reason">>) {
   const counts = new Map<string, number>();
   for (const { reason } of issues) counts.set(reason, (counts.get(reason) ?? 0) + 1);
   return Array.from(counts, ([reason, count]) => `${reason} ${count} 张`).join("，");
+}
+
+function editLabel(state?: EditState) {
+  if (state?.conflict) return "需重新加载核对";
+  if (state?.busy) return "正在提交";
+  if (state?.preparing) return "正在处理照片";
+  return "修改未提交";
 }
 
 function PlanFilter({
@@ -52,12 +60,14 @@ function PlanFilter({
   value,
   options,
   change,
+  disabled,
   quoteNames = false,
 }: {
   label: string;
   value: string;
   options: string[];
   change: (value: string) => void;
+  disabled: boolean;
   quoteNames?: boolean;
 }) {
   const choices: { value: string; title: string; textValue?: string }[] = [
@@ -73,7 +83,7 @@ function PlanFilter({
   return (
     <div className="min-w-0 space-y-1">
       <span className="text-muted-foreground text-xs">{label}</span>
-      <Select value={value} onValueChange={change}>
+      <Select value={value} onValueChange={change} disabled={disabled}>
         <SelectTrigger aria-label={label} title={selected} size="sm" className="w-full min-w-0 text-xs">
           <SelectValue>
             <span className="truncate whitespace-pre">{selected}</span>
@@ -101,7 +111,18 @@ export function TaskBoard() {
   const { station, role, taskId, update } = useStation();
   const tasks = useResource<Task[]>(role, stationPath(station.id, "tasks"));
   // Filtering reuses task objects. A reload, new version or new station gets fresh drafts.
-  const [drafts] = useState(() => new WeakMap<Task, TaskDraft>());
+  const [drafts, setDrafts] = useState(() => new WeakMap<Task, TaskDraft>());
+  const [editing, setEditing] = useState(() => new Map<Task, EditState>());
+  const track = useCallback((task: Task, state: EditState) => {
+    setEditing((previous) => {
+      const active = state.dirty || state.busy || state.conflict;
+      if (!active && !previous.has(task)) return previous;
+      const next = new Map(previous);
+      if (active) next.set(task, state);
+      else next.delete(task);
+      return next;
+    });
+  }, []);
   const [status, setStatus] = useState("all");
   const [year, setYear] = useState("all");
   const [from, setFrom] = useState("");
@@ -110,6 +131,20 @@ export function TaskBoard() {
   const [query, setQuery] = useState("");
   const wrongStation = tasks.data?.some((task) => task.stationId !== station.id);
   const all = wrongStation ? [] : (tasks.data ?? []);
+  const dirty = all.filter((task) => editing.get(task)?.dirty);
+  const busy = all.some((task) => editing.get(task)?.busy);
+  const preparing = all.some((task) => editing.get(task)?.preparing);
+  const locked = busy || preparing;
+  let notice: string | undefined;
+  if (busy) notice = "正在提交操作，请等待结果后再切换。";
+  else if (preparing) notice = "正在处理照片，请等待完成或取消本次添加后再切换。";
+  else if (dirty.length)
+    notice = `本页有 ${dirty.length} 张任务的修改未提交。离页、切站或切换角色前，请先提交或放弃修改。`;
+  useScopeChangeNotice(notice, { navigation: true });
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    dirty.length > 0,
+    `刷新将放弃本页全部 ${dirty.length} 张任务未提交的内容和选图，包括筛选隐藏的任务。重新加载后无法恢复。`,
+  );
   const years = [...new Set(all.map(startYear).filter(Boolean))].sort().reverse();
   const plans = [...new Set(all.map((task) => task.workPlan?.trim() ?? "").filter(Boolean))].sort((a, b) =>
     a.localeCompare(b, "zh-CN"),
@@ -126,13 +161,15 @@ export function TaskBoard() {
   );
   const filtered = matching.filter((task) => status === "all" || task.status === status);
   const incomplete = new Map<Task, TaskIssue>();
-  const excluded: TaskIssue[] = [];
+  const excluded: Pick<TaskIssue, "reason">[] = [];
   const reviewable: Task[] = [];
   for (const task of filtered) {
     const issue = taskIssue(task);
     if (issue) incomplete.set(task, issue);
     if (task.status !== "submitted") continue;
     if (issue) excluded.push(issue);
+    else if (editing.get(task)?.conflict) excluded.push({ reason: "需重新加载核对" });
+    else if (editing.get(task)?.dirty) excluded.push({ reason: "有未提交的单笔审核意见" });
     else reviewable.push(task);
   }
   const selected = filtered.find((task) => task.id === taskId) ?? filtered[0];
@@ -144,23 +181,38 @@ export function TaskBoard() {
     setWorkPlan("all");
     setQuery("");
   }
-  function saved(next: Task) {
-    tasks.replace(all.map((task) => (task.id === next.id ? next : task)));
-    update({ taskId: next.id });
+  function reload() {
+    setDrafts(new WeakMap());
+    setEditing(new Map());
+    tasks.reload();
+  }
+  function refresh() {
+    if (!busy) confirmDiscard(reload);
+  }
+  function saved(changed: Task[]) {
+    const updated = new Map(changed.map((task) => [task.id, task]));
+    for (const task of editing.keys()) {
+      if (updated.has(task.id)) drafts.delete(task);
+    }
+    tasks.replace(all.map((task) => updated.get(task.id) ?? task));
+    setEditing((previous) => new Map(Array.from(previous).filter(([task]) => !updated.has(task.id))));
   }
   return (
     <div className="space-y-5">
       <PageHeading
         title="巡检任务"
         detail={`${station.name} · ${role === "manager" ? "只读" : "按任务追溯填报和审核记录"}`}
-        reload={tasks.reload}
+        reload={busy ? undefined : refresh}
       >
         {role === "reviewer" && tasks.data && !wrongStation && (
           <BatchReview
             key={JSON.stringify([station.id, status, year, from, to, workPlan, query])}
             tasks={reviewable}
             excluded={issueSummary(excluded)}
-            refresh={tasks.reload}
+            disabled={busy}
+            dirtyCount={dirty.length}
+            reload={reload}
+            saved={saved}
           />
         )}
         {role === "operator" && !localIdentity && (
@@ -178,8 +230,34 @@ export function TaskBoard() {
           </Link>
         </Button>
       </PageHeading>
+      {notice && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
+          <p role="status" className="mr-auto">
+            {notice}
+          </p>
+          {dirty.length > 0 && !busy && (
+            <>
+              {!locked && !dirty.includes(selected) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    clear();
+                    update({ taskId: dirty[0].id });
+                  }}
+                >
+                  查看未提交任务
+                </Button>
+              )}
+              <Button size="sm" variant="outline" onClick={refresh}>
+                放弃全部修改并刷新
+              </Button>
+            </>
+          )}
+        </div>
+      )}
       {!tasks.data && <Pending {...tasks} />}
-      {wrongStation && <Pending error="任务列表与当前站点不符，请重新加载。" reload={tasks.reload} />}
+      {wrongStation && <Pending error="任务列表与当前站点不符，请重新加载。" reload={refresh} />}
       {tasks.data && !wrongStation && !all.length && (
         <div className="panel">
           <Empty>
@@ -200,7 +278,7 @@ export function TaskBoard() {
                 <h2 className="panel-title">
                   任务列表 <span className="text-muted-foreground ml-1 text-xs font-normal">{filtered.length}</span>
                 </h2>
-                <Select value={status} onValueChange={setStatus}>
+                <Select value={status} onValueChange={setStatus} disabled={locked}>
                   <SelectTrigger aria-label="任务状态" className="text-xs" size="sm">
                     <SelectValue />
                   </SelectTrigger>
@@ -214,20 +292,28 @@ export function TaskBoard() {
                   </SelectContent>
                 </Select>
               </div>
-              {incomplete.size > 0 && (
+              {(incomplete.size > 0 || (role === "reviewer" && excluded.length > 0)) && (
                 <p
                   role="status"
                   className="rounded-md bg-amber-500/10 p-2 text-xs leading-relaxed text-amber-900 dark:text-amber-200"
                 >
-                  当前筛选中 {incomplete.size} 张任务仅可查看（{issueSummary(incomplete.values())}）。
+                  {incomplete.size > 0 &&
+                    `当前筛选中 ${incomplete.size} 张任务仅可查看（${issueSummary(incomplete.values())}）。`}
                   {role === "reviewer" &&
                     excluded.length > 0 &&
-                    `待审任务已排除 ${excluded.length} 张，可批审 ${reviewable.length} 张。`}
+                    `待审任务已排除 ${excluded.length} 张，可批审 ${reviewable.length} 张。排除原因包括${issueSummary(excluded)}。`}
                 </p>
               )}
               <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
-                <PlanFilter label="计划开始年度" value={year} options={years} change={setYear} />
-                <PlanFilter label="工作计划" value={workPlan} options={plans} change={setWorkPlan} quoteNames />
+                <PlanFilter label="计划开始年度" value={year} options={years} change={setYear} disabled={locked} />
+                <PlanFilter
+                  label="工作计划"
+                  value={workPlan}
+                  options={plans}
+                  change={setWorkPlan}
+                  disabled={locked}
+                  quoteNames
+                />
               </div>
               <details className="space-y-2 text-xs">
                 <summary className="cursor-pointer text-(--series-primary)">
@@ -237,6 +323,7 @@ export function TaskBoard() {
                   <span className="shrink-0">查询开始日</span>
                   <Input
                     id="task-period-from"
+                    disabled={locked}
                     type="date"
                     className="min-w-0 flex-1"
                     value={from}
@@ -249,6 +336,7 @@ export function TaskBoard() {
                   <span className="shrink-0">查询结束日</span>
                   <Input
                     id="task-period-to"
+                    disabled={locked}
                     type="date"
                     className="min-w-0 flex-1"
                     value={to}
@@ -269,6 +357,7 @@ export function TaskBoard() {
                   <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
                   <Input
                     type="search"
+                    disabled={locked}
                     aria-label="搜索任务"
                     className="pl-8"
                     value={query}
@@ -280,7 +369,9 @@ export function TaskBoard() {
                   variant="ghost"
                   size="xs"
                   onClick={clear}
-                  disabled={status === "all" && year === "all" && workPlan === "all" && !query && !from && !to}
+                  disabled={
+                    locked || (status === "all" && year === "all" && workPlan === "all" && !query && !from && !to)
+                  }
                 >
                   清除筛选
                 </Button>
@@ -291,6 +382,7 @@ export function TaskBoard() {
                 <button
                   key={task.id}
                   type="button"
+                  disabled={locked}
                   aria-pressed={task.id === selected?.id}
                   onClick={() => update({ taskId: task.id })}
                   className="hover:bg-muted/50 block w-full space-y-2 px-4 py-3.5 text-left focus-visible:-outline-offset-2 aria-pressed:bg-blue-500/7 aria-pressed:inset-shadow-[3px_0_var(--series-primary)]"
@@ -309,6 +401,11 @@ export function TaskBoard() {
                   <span className="text-muted-foreground block truncate text-xs" title={task.workPlan}>
                     工作计划 {task.workPlan?.trim() || "未记录"}
                   </span>
+                  {editing.has(task) && (
+                    <span className="block text-xs font-medium text-amber-800 dark:text-amber-300">
+                      {editLabel(editing.get(task))}
+                    </span>
+                  )}
                   {incomplete.has(task) && (
                     <span className="block text-xs font-medium text-amber-800 dark:text-amber-300">
                       {incomplete.get(task)?.reason} · 只读
@@ -340,13 +437,18 @@ export function TaskBoard() {
                 key={`${selected.id}:${selected.version}`}
                 task={selected}
                 drafts={drafts}
-                saved={saved}
-                refresh={tasks.reload}
+                track={track}
+                saved={(next) => {
+                  saved([next]);
+                  update({ taskId: next.id });
+                }}
+                refresh={refresh}
               />
             </section>
           )}
         </div>
       )}
+      {discardDialog}
     </div>
   );
 }

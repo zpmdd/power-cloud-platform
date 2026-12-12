@@ -1,10 +1,11 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ImagePlus, Images } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { Task } from "@/lib/power";
 
+import { useDiscardChanges } from "../../_components/discard-changes";
 import { maxPhotos, type Photo, preparePhoto } from "./photo-files";
 import { PhotoGallery } from "./photo-gallery";
 
@@ -33,6 +34,17 @@ export function PhotoPicker({
   const { photos, confirmed, preparing } = selection;
   const chooser = useRef<HTMLInputElement>(null);
   const sequence = useRef(selection.sequence);
+  const attempt = useRef(0);
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    preparing,
+    "只放弃本次添加的照片，保留之前选好的照片和已填写的内容。提交前请重新确认保留的照片。",
+  );
+  useEffect(
+    () => () => {
+      attempt.current++;
+    },
+    [],
+  );
   const [error, setError] = useState("");
   const full = photos.length >= maxPhotos;
 
@@ -48,15 +60,18 @@ export function PhotoPicker({
       return;
     }
     setError("");
+    const current = ++attempt.current;
     update({ ...selection, preparing: true });
     const next = [...photos];
     try {
       for (const file of files) {
         sequence.current += 1;
         next.push(await preparePhoto(sequence.current, file));
+        if (current !== attempt.current) return;
       }
       replace(next);
     } catch (reason) {
+      if (current !== attempt.current) return;
       const message = reason instanceof Error && !(reason instanceof DOMException) ? reason.message : "无法处理图片";
       setError(`${message}。本次选择未添加，请重新选择虚构样例。`);
       update(selection);
@@ -119,9 +134,25 @@ export function PhotoPicker({
           添加虚构示例图
         </Button>
         {preparing && (
-          <span role="status" className="text-muted-foreground text-xs">
-            正在本机处理图片…
-          </span>
+          <>
+            <span role="status" className="text-muted-foreground text-xs">
+              正在本机处理图片…完成后可切换任务。
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                confirmDiscard(() => {
+                  attempt.current++;
+                  setError("");
+                  update({ ...selection, preparing: false, confirmed: false });
+                })
+              }
+            >
+              取消本次添加
+            </Button>
+          </>
         )}
       </div>
       {error && (
@@ -141,6 +172,7 @@ export function PhotoPicker({
           我确认本次提交的照片均为虚构样例
         </label>
       )}
+      {discardDialog}
     </section>
   );
 }
