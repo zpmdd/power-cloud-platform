@@ -1,6 +1,6 @@
 import { type Report, sameAnswers, validDraftAnswers } from './inspection'
 import { MAX_PHOTOS, photosMatch } from './photos'
-import { editable, isTask, LIMIT, ROLE, STATION, type Task } from './tasks'
+import { editable, isTask, LIMIT, ROLE, STATION, samePeriod, type Task } from './tasks'
 
 const prefix = `power-cloud-platform:pad:v1:${ROLE}:${STATION}:`
 
@@ -15,7 +15,7 @@ export function compatibleDraft(task: Task, draft: Draft) {
   const saved = draft.task.inspectionItems ?? []
   return (
     task.id === draft.task.id &&
-    task.plannedDate === draft.task.plannedDate &&
+    samePeriod(task, draft.task) &&
     task.planId === draft.task.planId &&
     task.planVersion === draft.task.planVersion &&
     items.length === saved.length &&

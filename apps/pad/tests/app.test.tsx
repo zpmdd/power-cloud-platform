@@ -66,6 +66,7 @@ function field<T extends HTMLElement>(selector: string) {
   return target
 }
 const editor = () => root.querySelector<HTMLTextAreaElement>('#result')
+const planDay = () => field<HTMLInputElement>('.plan-day input')
 const option = (name: string) => field<HTMLInputElement>(`input[value="${name}"]`)
 const number = () => field<HTMLInputElement>('.number-field input')
 const remark = () => field<HTMLTextAreaElement>('.text-field textarea')
@@ -190,7 +191,142 @@ it('旧单按上海派发日查找，退回时间不改变日期归属', async (
   await type('2026-11-19', field<HTMLInputElement>('.search input'))
   expect(root.querySelectorAll('.row')).toHaveLength(1)
   expect(field('.row').textContent).toContain('派发 2026-11-19')
+  expect(field('.schedule').textContent).toContain('计划日期未记录')
   expect(editor()?.value).toBe('虚构记录')
+  await type('2026-11-19', planDay())
+  expect(text()).toContain('没有匹配的任务')
+  await click('查看全部')
+  expect(planDay().value).toBe('')
+  expect(field<HTMLInputElement>('.search input').value).toBe('')
+  expect(root.querySelectorAll('.row')).toHaveLength(2)
+})
+
+it('跨年单切到多单重叠的中间日和结束日，刷新插单仍复用表单、草稿和图片', async () => {
+  const span = { ...dailyTask('a', '2026-12-31'), plannedEndDate: '2027-01-02' }
+  tasks = [dailyTask('b', '2027-01-01'), span]
+  virtualCanvas()
+  await mount()
+  await type('2026-12-31', planDay())
+  expect(field('.task-head code').textContent).toBe(`#${span.id}`)
+  expect(field('.row').textContent).toContain('至 2027-01-02')
+  expect(field('.schedule').textContent).toContain('至 2027-01-02')
+  const form = editor()
+  await type('2027-01-01', planDay())
+  expect(root.querySelectorAll('.row')).toHaveLength(2)
+  expect(editor()).toBe(form)
+  await type('跨年单草稿')
+  await type('虚构摘录', remark())
+  await click('箱变外观')
+  const picture = field('.picture-open img')
+  const finish = delayStations()
+  await click('刷新')
+  await type('2027-01-02', planDay())
+  tasks.unshift(dailyTask('c', '2027-01-02'))
+  finish()
+  await contains('已连接')
+  expect(root.querySelectorAll('.row')).toHaveLength(2)
+  expect(field('.task-head code').textContent).toBe(`#${span.id}`)
+  expect(editor()).toBe(form)
+  expect(editor()?.value).toBe('跨年单草稿')
+  expect(remark().value).toBe('虚构摘录')
+  expect(field('.picture-open img')).toBe(picture)
+  expect([...readDrafts().drafts.keys()]).toEqual([span.id])
+  await act(() => field<HTMLButtonElement>('[aria-label="清除计划日期"]').click())
+  expect(root.querySelectorAll('.row')).toHaveLength(3)
+  expect(editor()).toBe(form)
+  expect(posts()).toHaveLength(0)
+})
+
+it('结束日提前使原单移出所选日，重选后旧草稿与旧图不能套用', async () => {
+  const span = { ...dailyTask('a', '2027-01-31'), plannedEndDate: '2027-02-02' }
+  tasks = [span]
+  virtualCanvas()
+  await mount()
+  await type('2027-02-02', planDay())
+  await type('虚构延期记录')
+  await click('设备铭牌')
+  tasks = [{ ...span, plannedEndDate: '2027-02-01' }, dailyTask('b', '2027-02-02')]
+  await click('刷新')
+  await contains('请重新选择任务')
+  expect(editor()).toBeNull()
+  await type('2027-02-01', planDay())
+  await click('计划 2027-01-31')
+  expect(field('.old-draft').textContent).toContain('计划日期已变更')
+  expect(text()).not.toContain('采用草稿')
+  expect(field('.old-draft').textContent).toContain('草稿已选 1 张')
+  expect(root.querySelector('.photo-picker .picture-open')).toBeNull()
+  expect(button('提交审核').disabled).toBe(true)
+  expect(posts()).toHaveLength(0)
+})
+
+it('同日只显示一次，跨日提交回执丢失结束日时不清草稿', async () => {
+  const first = dailyTask('a', '2026-12-31')
+  const single = { ...first, plannedEndDate: first.plannedDate, inspectionItems: [items[3]] }
+  tasks = [single]
+  await mount()
+  expect(root.querySelectorAll('.schedule time')).toHaveLength(1)
+  expect(root.querySelectorAll('.row-time time')).toHaveLength(1)
+  tasks = [{ ...single, plannedEndDate: '2027-01-02' }]
+  await click('刷新')
+  await contains('至 2027-01-02')
+  await type('跨年结果')
+  await type('蓝色图例', remark())
+  request.mockResolvedValueOnce(json(transition(single, 'submit', '跨年结果', [answers[3]])))
+  await click('提交审核')
+  await contains('未能确认提交结果')
+  expect(readDrafts().drafts.get(single.id)?.task.plannedEndDate).toBe('2027-01-02')
+  expect(posts()).toHaveLength(1)
+})
+
+it('从已提交任务进入下一项待办时沿用所选计划日，跳过日期外的工单', async () => {
+  const sent = transition(dailyTask('a', '2027-01-01'), 'submit', '虚构记录', answers)
+  const span = { ...dailyTask('b', '2026-12-31'), plannedEndDate: '2027-01-02' }
+  tasks = [dailyTask('c', '2027-01-03'), span, sent]
+  await mount()
+  await type('2027-01-01', planDay())
+  await click('计划 2027-01-01')
+  await click('下一项待办')
+  expect(planDay().value).toBe('2027-01-01')
+  expect(field('.task-head code').textContent).toBe(`#${span.id}`)
+  expect(root.querySelectorAll('.row')).toHaveLength(1)
+  expect(posts()).toHaveLength(0)
+})
+
+it('退回跨日单切日期保留旧图，版本变化后采用旧稿仍须重选当前版本的图', async () => {
+  const span = { ...dailyTask('a', '2026-12-31'), plannedEndDate: '2027-01-02' }
+  function submitWithPhoto(task: Task, id: string) {
+    const submitted = transition(task, 'submit', '虚构照片', answers)
+    submitted.photos = [{ id, name: png.name, mime: 'image/png', size: 102 }]
+    submitted.history[task.version].photos = submitted.photos
+    return submitted
+  }
+  const first = transition(submitWithPhoto(span, 'old'), 'return', '补正图例')
+  tasks = [first]
+  await mount()
+  await type('2027-01-01', planDay())
+  await click('保留此图')
+  await type('跨年补正')
+  await type('2027-01-02', planDay())
+  await click('刷新')
+  await contains('已连接')
+  expect(button('已保留 · 移除').getAttribute('aria-pressed')).toBe('true')
+  expect(readDrafts().drafts.get(span.id)?.photos).toEqual([{ id: 'old' }])
+  const latest = transition(submitWithPhoto(first, 'latest'), 'return', '再次补正图例')
+  tasks = [latest]
+  await click('刷新')
+  await contains('再次补正图例')
+  expect(editor()?.readOnly).toBe(true)
+  await click('采用草稿')
+  expect(button('重新提交').disabled).toBe(true)
+  expect(readDrafts().drafts.get(span.id)).toMatchObject({ photos: [], missingPhotos: 1 })
+  await click('保留此图')
+  expect(readDrafts().drafts.get(span.id)).toMatchObject({
+    task: { id: span.id, version: latest.version, plannedEndDate: span.plannedEndDate },
+    photos: [{ id: 'latest' }],
+    missingPhotos: 0,
+  })
+  expect(button('重新提交').disabled).toBe(false)
+  expect(posts()).toHaveLength(0)
 })
 
 it('未主动点选时刷新收到同名新单，当前详情不跟随首行切换', async () => {

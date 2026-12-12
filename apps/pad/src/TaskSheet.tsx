@@ -16,7 +16,8 @@ import { adoptReport, compatibleDraft, type Draft } from './drafts'
 import { AnswerSummary, InspectionFields, inspectFields } from './InspectionFields'
 import type { Report } from './inspection'
 import { Gallery, HistoryPhotos, PhotoPicker } from './PhotoPanel'
-import { actions, dispatchDate, editable, LIMIT, labels, stamp, type Task } from './tasks'
+import { PlanDates } from './PlanDates'
+import { actions, dispatchDate, editable, LIMIT, labels, samePeriod, stamp, type Task } from './tasks'
 
 interface SheetProps {
   task: Task
@@ -134,12 +135,10 @@ export function TaskSheet(props: SheetProps) {
             </time>
             <span>任务第 {task.version} 版</span>
           </div>
-          {(task.plannedDate || task.planVersion) && (
-            <div class="schedule">
-              {task.plannedDate && <time dateTime={task.plannedDate}>计划日期 {task.plannedDate}</time>}
-              {task.planVersion && <span>方案第 {task.planVersion} 版</span>}
-            </div>
-          )}
+          <div class="schedule">
+            <PlanDates task={task} />
+            {task.planVersion && <span>方案第 {task.planVersion} 版</span>}
+          </div>
         </header>
         <div class="inspection">
           {reason && (
@@ -164,9 +163,7 @@ export function TaskSheet(props: SheetProps) {
                 <AnswerSummary items={draft.task.inspectionItems} answers={draft.answers} />
               ) : null}
               {!compatible && (
-                <p>
-                  {draft.task.plannedDate !== task.plannedDate ? '计划日期已变更' : '巡检项目已变更'}，旧草稿仅供核对。
-                </p>
+                <p>{samePeriod(draft.task, task) ? '巡检项目已变更' : '计划日期已变更'}，旧草稿仅供核对。</p>
               )}
               <div class="line">
                 {canEdit && compatible && (

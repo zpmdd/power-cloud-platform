@@ -33,6 +33,7 @@ export interface Task {
   result: string
   version: number
   plannedDate?: string
+  plannedEndDate?: string
   planVersion?: number
   inspectionItems?: InspectionItem[]
   answers?: Answer[]
@@ -52,6 +53,22 @@ export interface Board {
   tasks: Task[]
 }
 
+export function isDay(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const date = new Date(value)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+// 计划日按日历日期比较，不展开为多张单，也不受设备时区影响。
+export function plannedOn(task: Task, day: string) {
+  const start = task.plannedDate
+  return !!start && start <= day && day <= (task.plannedEndDate ?? start)
+}
+
+export function samePeriod(a: Task, b: Task) {
+  return a.plannedDate === b.plannedDate && (a.plannedEndDate ?? a.plannedDate) === (b.plannedEndDate ?? b.plannedDate)
+}
+
 export function isTask(t: Task | null): t is Task {
   return (
     !!t &&
@@ -63,7 +80,12 @@ export function isTask(t: Task | null): t is Task {
     Number.isInteger(t.version) &&
     t.version > 0 &&
     Object.hasOwn(labels, t.status) &&
-    (t.plannedDate === undefined || /^\d{4}-\d{2}-\d{2}$/.test(t.plannedDate)) &&
+    (t.plannedDate === undefined || isDay(t.plannedDate)) &&
+    (t.plannedEndDate === undefined ||
+      (t.plannedDate !== undefined &&
+        t.planVersion !== undefined &&
+        isDay(t.plannedEndDate) &&
+        t.plannedEndDate >= t.plannedDate)) &&
     (t.planVersion === undefined || (Number.isInteger(t.planVersion) && t.planVersion > 0)) &&
     (t.inspectionItems === undefined || validItems(t.inspectionItems)) &&
     (t.answers === undefined || validDraftAnswers(t.inspectionItems ?? [], t.answers)) &&
@@ -197,6 +219,9 @@ export function taskClient(base: string, token?: string) {
     if (
       !isTask(result) ||
       result.id !== task.id ||
+      result.planId !== task.planId ||
+      result.planVersion !== task.planVersion ||
+      !samePeriod(result, task) ||
       result.status !== 'submitted' ||
       result.version !== task.version + 1 ||
       result.result !== text ||

@@ -37,14 +37,15 @@ export function App() {
   const [unavailable, setUnavailable] = useState('')
   const [tab, setTab] = useState<Tab>('全部')
   const [query, setQuery] = useState('')
+  const [day, setDay] = useState('')
   const [detail, showDetail] = useState(false)
 
   const tasks = denied ? [] : prioritize(board?.tasks ?? Array.from(drafts.values(), draft => draft.task))
-  const visible = filterTasks(tasks, tab, query)
+  const visible = filterTasks(tasks, tab, query, day)
   const current = unavailable ? undefined : (visible.find(task => task.id === selection) ?? visible[0])
-  const view = useRef({ id: current?.id, tab, query })
-  view.current = { id: current?.id, tab, query }
-  const next = tasks.find(editable)
+  const view = useRef({ id: current?.id, tab, query, day })
+  view.current = { id: current?.id, tab, query, day }
+  const next = day ? filterTasks(tasks, '待处理', '', day)[0] : tasks.find(editable)
   const loading = busy === 'load'
   const sending = busy === 'submit'
   const problem = offline ? '网络已断开。可继续填写，联网后请手动重试。' : issue
@@ -74,7 +75,7 @@ export function App() {
       // 筛选可能隐藏上次点选的任务，以响应到达时实际显示的完整编号为准。
       const shown = view.current
       if (shown.id) {
-        const active = filterTasks(latest.tasks, '全部', shown.query).find(task => task.id === shown.id)
+        const active = filterTasks(latest.tasks, '全部', shown.query, shown.day).find(task => task.id === shown.id)
         if (active) {
           select(active.id)
           if (!inTab(active, shown.tab)) setTab('全部')
@@ -152,6 +153,13 @@ export function App() {
     showDetail(true)
   }
 
+  function changeFilter(text: string, date: string) {
+    // 重叠计划切换日期时，即使当前详情是自动显示的，也优先保留原单。
+    if (current && filterTasks([current], tab, text, date).length) select(current.id)
+    setQuery(text)
+    setDay(date)
+  }
+
   return (
     <div class="app">
       <header class="topbar">
@@ -215,11 +223,12 @@ export function App() {
             current={current}
             tab={tab}
             query={query}
+            day={day}
             sending={sending}
             loading={loading}
             onReload={refresh}
             onTab={setTab}
-            onQuery={setQuery}
+            onFilter={changeFilter}
             onPick={open}
           />
           {current ? (

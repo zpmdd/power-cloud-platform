@@ -5,6 +5,40 @@ fieldset.tabs {
   min-width: 0;
 }
 
+.plan-day,
+.plan-day label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.plan-day label,
+.plan-day input {
+  flex: 1;
+  min-width: 0;
+}
+
+.plan-day input {
+  height: 46px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding-inline: 7px;
+  background: white;
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.plan-day button {
+  width: 46px;
+}
+
+.row-time time,
+.schedule time {
+  white-space: nowrap;
+}
+
 .task-head .line,
 .task-head .issued {
   flex-wrap: wrap;

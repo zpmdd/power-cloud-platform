@@ -334,6 +334,65 @@ it.each(['demo', 'local'])(
   15000,
 )
 
+it.each(['demo', 'local'])(
+  '实际服务 %s 的跨年单与跨月导入单重叠，选择不同日期只填报同一工单',
+  async mode => {
+    await withStation(mode, async (api, call) => {
+      const period = { planId: 'S1-P1', planVersion: 1, plannedDate: '2026-12-31', plannedEndDate: '2027-01-02' }
+      expect((await call('operator', path, { ...period, plannedEndDate: '2026-12-30' })).status).toBe(400)
+      expect((await call('operator', '/stations/S2/tasks', period)).status).toBe(403)
+      expect((await call('reviewer', path, period)).status).toBe(403)
+      expect((await api.loadBoard()).tasks).toHaveLength(0)
+      const single = await call('operator', path, period)
+      expect(single.status).toBe(200)
+      const task: Task = await single.json()
+      expect(task).toMatchObject(period)
+      const csv = [
+        '电站编号,巡检方案编号,方案版本,计划开始日期,计划结束日期',
+        'S1,S1-P1,1,2027-01-01,2027-02-01',
+        'S1,S1-P1,1,2027-01-01,2027-01-01',
+      ].join('\n')
+      const imports = `${path}/import`
+      const report = await call('operator', imports, { csv, preview: true })
+      expect(report.status).toBe(200)
+      const { valid, previewId } = await report.json()
+      expect(valid).toBe(2)
+      expect((await api.loadBoard()).tasks).toEqual([task])
+      const batch = await call('operator', imports, { csv, preview: false, previewId, requestId: randomUUID() })
+      expect(batch.status).toBe(200)
+      const [month, day]: Task[] = (await batch.json()).tasks
+      expect(month.plannedEndDate).toBe('2027-02-01')
+      expect(day).not.toHaveProperty('plannedEndDate')
+      const board = (await api.loadBoard()).tasks
+      expect(board).toHaveLength(3)
+      expect(filterTasks(board, '待处理', '', '2027-01-01')).toHaveLength(3)
+      expect(filterTasks(board, '待处理', '', '2027-01-02')).toHaveLength(2)
+      expect(filterTasks(board, '待处理', '', '2027-02-01')).toEqual([month])
+      expect(filterTasks(board, '待处理', '', '2027-02-02')).toEqual([])
+      const [current] = filterTasks(board, '待处理', task.id, '2027-01-01')
+      const answers = sampleAnswers(current)
+      const submitted = await api.submitTask(current, '虚构跨年记录', answers, [png])
+      expect(submitted).toMatchObject({ ...period, id: task.id, version: 2 })
+      const actions = `${path}/${task.id}/actions`
+      const back = await call('reviewer', actions, { action: 'return', version: 2, note: '补充图例' })
+      expect(back.status).toBe(200)
+      const [returned] = filterTasks((await api.loadBoard()).tasks, '待处理', task.id, '2027-01-02')
+      expect(returned).toMatchObject({ ...period, version: 3, answers, photos: submitted.photos })
+      await expect(api.submitTask(current, '虚构旧稿', answers)).rejects.toThrow('任务版本已变更')
+      const photo = returned.photos?.[0]
+      if (!photo) throw new Error('未返回原照片')
+      const revised = await api.submitTask(returned, '已补充图例', answers, [{ id: photo.id }])
+      expect(revised).toMatchObject({ ...period, version: 4, photos: submitted.photos })
+      const latest = (await api.loadBoard()).tasks
+      expect(latest).toHaveLength(3)
+      for (const date of [period.plannedDate, '2027-01-01', period.plannedEndDate]) {
+        expect(filterTasks(latest, '待审核', '', date)).toEqual([revised])
+      }
+    })
+  },
+  15000,
+)
+
 // 虚构的无压缩色块，三张合计超过旧版 1 MiB 限制，不把大图写入仓库。
 it('实际服务接受超过 1 MiB 的三张照片请求', async () => {
   const { crc32, deflateSync } = await import('node:zlib')
