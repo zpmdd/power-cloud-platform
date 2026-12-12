@@ -19,7 +19,7 @@ ZONE = timezone(timedelta(hours=8))
 
 def resource_group(parts, modules):
     # 模块编号来自服务注册表。站号、单号、筛选条件与未知路径均不回显。
-    if parts in (["", "api", "login"], ["", "api", "logout"]):
+    if parts in (["", "api", "login"], ["", "api", "logout"]) or parts[:3] == ["", "api", "trial-access"]:
         return "identity"
     if parts == ["", "api", "reports", "comparison"]:
         return "reports"

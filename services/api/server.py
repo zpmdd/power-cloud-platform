@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from domain import (Problem, SCOPES, STATIONS, change_task, check, check_snapshot, devices,
                     imported_forms, initialize, monthly, plans, report_snapshot, revise, task_summary,
                     trial_sites)
-from identity import Identity
+from identity import AccountDirectory, Identity
 from runtime_log import RuntimeLog, event, resource_group
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -25,6 +25,7 @@ from modules.assets.register import XLSX_MIME
 from modules.sites import trials
 from changes import record_changes
 from inspection import assignment
+import access_trial
 import production_dispatch
 import task_batch
 
@@ -252,28 +253,38 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(size))
                 check(isinstance(body, dict))
             with report_slot(self.server, self.command, segments):
-                stations = actor_id = None
+                account = stations = actor_id = None
+                login = self.command == "POST" and url.path == "/api/login"
                 if self.identity:
                     check("X-Demo-Role" not in self.headers, 403, "账号模式不接受演示角色")
                     authorization = self.headers.get("Authorization")
-                    if self.command == "POST" and url.path == "/api/login":
-                        return self.reply(200, self.identity.login(body))
                     if self.command == "POST" and url.path == "/api/logout":
                         self.identity.logout(authorization)
                         return self.reply(200, {"ok": True})
-                    account = self.identity.current(authorization)
-                    role, stations, actor_id = account["role"], account["stations"], account["actorId"]
                 else:
                     check("Authorization" not in self.headers, 403, "请连接账号服务")
                     role = self.headers.get("X-Demo-Role", "operator")
                 with closing(sqlite3.connect(self.server.db_path)) as db, db:
                     db.row_factory = sqlite3.Row
-                    db.execute("BEGIN" if self.command == "GET" else "BEGIN IMMEDIATE")
+                    db.execute("BEGIN" if self.command == "GET" or login else "BEGIN IMMEDIATE")
+                    if self.identity:
+                        def restrict(actor, sites):
+                            return access_trial.access(db, actor, sites)
+
+                        if login:
+                            return self.reply(200, self.identity.login(body, restrict=restrict))
+                        account = self.identity.current(authorization, restrict=restrict)
+                        role, stations, actor_id = account["role"], account["stations"], account["actorId"]
                     before = db.total_changes
-                    data = route(db, self.command, url, role, body, stations, actor_id)
-                    # 仅记录本次事务的实际写入。预览与相同请求重试都没有新增业务变更。
-                    if self.command != "GET" and db.total_changes > before:
-                        record_changes(db, segments, role, actor_id, data)
+                    if segments[:3] == ["", "api", "trial-access"]:
+                        check(not url.query, 400, "账号演练不接受查询参数")
+                        data = access_trial.handle(db, self.command, segments[3:], body, account,
+                                                   self.server.trial_admin)
+                    else:
+                        data = route(db, self.command, url, role, body, stations, actor_id)
+                        # 仅记录本次事务的实际写入。预览与相同请求重试都没有新增业务变更。
+                        if self.command != "GET" and db.total_changes > before:
+                            record_changes(db, segments, role, actor_id, data)
             self.reply(200, data)
         except Problem as exc:
             self.reply(exc.status, {"error": str(exc)})
@@ -297,17 +308,26 @@ def initialize_business(conn):
         module.initialize(conn)
     task_batch.initialize(conn)
     production_dispatch.initialize(conn)
+    access_trial.initialize(conn)
 
 
-def create_server(db_path: Path, port=0, accounts_path=None, *, runtime_dir=None):
+def create_server(db_path: Path, port=0, accounts_path=None, *, runtime_dir=None, trial_admin=None):
     """CLI 和各端集成测试共用初始化。账号、演示业务、账号业务各用独立库。"""
     db_path = db_path.resolve()
     identity = None
+    admin = None
+    check(trial_admin is None or accounts_path is not None, 400, "虚构账号演练需要独立账号库")
     if accounts_path is not None:
         accounts_path = accounts_path.resolve()
         check(db_path != accounts_path and not (
             db_path.exists() and accounts_path.exists() and db_path.samefile(accounts_path)
         ), 400, "账号库须与业务库分开")
+        if trial_admin is not None:
+            directory = AccountDirectory(accounts_path)
+            operator = directory.get(trial_admin)
+            check(operator["enabled"] and operator["role"] == "operator" and "S1" in operator["stations"],
+                  403, "须指定一站在用运行员的稳定编号")
+            admin = trial_admin, directory
         identity = Identity(accounts_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(db_path)) as conn, conn:
@@ -322,10 +342,14 @@ def create_server(db_path: Path, port=0, accounts_path=None, *, runtime_dir=None
         else:
             check(kind == 0, 400, "演示模式请使用独立演示业务库")
         initialize_business(conn)
+        if admin:
+            check(access_trial.binding(conn, trial_admin)["profileId"] is None,
+                  403, "须指定未关联其他演练档案的运行员")
     server = LocalServer(("127.0.0.1", port), Handler)
     server.report_slots = BoundedSemaphore(2)
     server.db_path = db_path
     server.identity = identity
+    server.trial_admin = admin
     if runtime_dir is not None:
         try:
             server.runtime_log = RuntimeLog(runtime_dir)
@@ -340,13 +364,14 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8100)
     parser.add_argument("--db", type=Path, help="业务数据库")
     parser.add_argument("--accounts", type=Path, help="启用本机账号模式，指定独立账号库")
+    parser.add_argument("--trial-admin", help="仅供隔离演练，指定一站虚构运行员的稳定编号以管理其他虚构账号")
     parser.add_argument("--runtime-dir", type=Path, help="在指定目录下分次保存本机运行记录，默认仅输出到终端")
     args = parser.parse_args()
     if args.accounts and not args.db:
         parser.error("账号模式须用 --db 指定独立业务库")
     try:
         service = create_server(args.db or Path("local/demo.sqlite"), args.port, args.accounts,
-                                runtime_dir=args.runtime_dir)
+                                runtime_dir=args.runtime_dir, trial_admin=args.trial_admin)
     except Problem as exc:
         parser.error(str(exc))
     with service as server:

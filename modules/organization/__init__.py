@@ -47,6 +47,12 @@ def _read(db, sid):
                 savedAt=row["saved_at"])
 
 
+def read_for_access(db):
+    """只供显式关联的一站演练读取档案和部门。草案和岗位预览均不发布。"""
+    data = _read(db, "S1")
+    return {k: data[k] for k in ("version", "users", "departments")}
+
+
 def _snapshot(data):
     return dict(data, menuLayoutEditing=True, loginActions=catalog.login_actions(), loginGuide=catalog.login_guide(),
                 preview=preview(data, data["draft"] or data["baseline"]))

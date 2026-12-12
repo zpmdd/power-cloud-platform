@@ -30,6 +30,7 @@ class _Session:
     version: int
     expires_at: datetime
     deadline: float
+    access_version: object = None
 
     def expired(self, now, elapsed):
         # 与返回的到期时间一致，并限制系统时钟回拨时的最长会话。
@@ -52,8 +53,12 @@ class Identity:
         self._lock = Lock()
         self._sessions = {}
 
-    def login(self, body):
+    def login(self, body, *, restrict=None):
         username, role, stations, actor_id, version = _accounts.authenticate(self._path, body)
+        access_version = None
+        if restrict:
+            selected, access_version = restrict(actor_id, stations)
+            stations = tuple(s for s in stations if s in selected)
         token = secrets.token_urlsafe(32)
         with self._lock:
             now, elapsed = datetime.now(_ZONE), monotonic()
@@ -62,7 +67,7 @@ class Identity:
                     del self._sessions[key]
             expires_at = now.replace(microsecond=0) + _LIFETIME
             session = _Session(username, role, stations, actor_id, version, expires_at,
-                               elapsed + _LIFETIME.total_seconds())
+                               elapsed + _LIFETIME.total_seconds(), access_version)
             self._sessions[_key(token)] = session
         return dict(session.public(), token=token)
 
@@ -83,8 +88,14 @@ class Identity:
             check(valid, 401, _EXPIRED)
             return session
 
-    def current(self, authorization):
-        return self._session(authorization).public()
+    def current(self, authorization, *, restrict=None):
+        session = self._session(authorization)
+        if restrict:
+            sites, version = restrict(session.actor_id, session.stations)
+            if version != session.access_version or any(s not in sites for s in session.stations):
+                self.logout(authorization)
+                check(False, 401, "档案或部门访问范围已变化，请重新登录")
+        return session.public()
 
     def logout(self, authorization):
         self._session(authorization, revoke=True)
