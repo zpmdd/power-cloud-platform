@@ -46,25 +46,43 @@ function PlanFilter({
   value,
   options,
   change,
+  quoteNames = false,
 }: {
   label: string;
   value: string;
   options: string[];
   change: (value: string) => void;
+  quoteNames?: boolean;
 }) {
+  const choices: { value: string; title: string; textValue?: string }[] = [
+    { value: "all", title: "全部" },
+    { value: "missing", title: "未记录" },
+    ...options.map((name) => ({
+      value: planValue(name),
+      title: quoteNames ? `「${name}」` : name,
+      textValue: name,
+    })),
+  ];
+  const selected = choices.find((choice) => choice.value === value)?.title;
   return (
     <div className="min-w-0 space-y-1">
       <span className="text-muted-foreground text-xs">{label}</span>
       <Select value={value} onValueChange={change}>
-        <SelectTrigger aria-label={label} size="sm" className="w-full min-w-0 text-xs">
-          <SelectValue />
+        <SelectTrigger aria-label={label} title={selected} size="sm" className="w-full min-w-0 text-xs">
+          <SelectValue>
+            <span className="truncate whitespace-pre">{selected}</span>
+          </SelectValue>
         </SelectTrigger>
         <SelectContent position="popper" align="start" className="max-w-[min(24rem,90vw)]">
-          <SelectItem value="all">全部</SelectItem>
-          <SelectItem value="missing">未记录</SelectItem>
-          {options.map((option) => (
-            <SelectItem key={option} value={planValue(option)} className="[overflow-wrap:anywhere]">
-              {option === "未记录" || option === "全部" ? `${option}（计划名称）` : option}
+          {choices.map((choice) => (
+            <SelectItem
+              key={choice.value}
+              value={choice.value}
+              title={choice.title}
+              textValue={choice.textValue}
+              className="[overflow-wrap:anywhere] whitespace-pre-wrap"
+            >
+              {choice.title}
             </SelectItem>
           ))}
         </SelectContent>
@@ -197,7 +215,7 @@ export function TaskBoard() {
               )}
               <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
                 <PlanFilter label="计划开始年度" value={year} options={years} change={setYear} />
-                <PlanFilter label="工作计划" value={workPlan} options={plans} change={setWorkPlan} />
+                <PlanFilter label="工作计划" value={workPlan} options={plans} change={setWorkPlan} quoteNames />
               </div>
               <details className="space-y-2 text-xs">
                 <summary className="cursor-pointer text-(--series-primary)">
