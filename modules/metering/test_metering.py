@@ -1,0 +1,253 @@
+"""在虚构内存库中通过实际站点路由验收多口径电量。"""
+import json
+import sqlite3
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+import domain
+import server
+from modules import metering, reports
+
+
+class MeteringTest(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        with self.db:
+            domain.initialize(self.db)
+            metering.initialize(self.db)
+        registry = patch.dict(server.REGISTRY, metering=metering, reports=reports)
+        registry.start()
+        self.addCleanup(registry.stop)
+
+    def request(self, path="metering", method="GET", body=None, role="operator", sid="S1"):
+        url = urlsplit(f"/api/stations/{sid}/{path}")
+        result = server.route(self.db, method, url, role, body or {})
+        return json.loads(json.dumps(result, allow_nan=False))
+
+    def reject(self, status, *args, **kwargs):
+        with self.assertRaises(domain.Problem) as error:
+            self.request(*args, **kwargs)
+        self.assertEqual(error.exception.status, status)
+        self.assertTrue(str(error.exception))
+
+    def test_generation_matches_existing_reports_and_live_revision(self):
+        for sid in ("S1", "S2"):
+            year = self.request("metering/annual", role="manager", sid=sid)
+            existing = self.request("reports/annual", role="manager", sid=sid)
+            self.assertEqual(len(year["months"]), 12)
+            for index, row in enumerate(year["months"]):
+                month = f"2026-{index+1:02}"
+                self.assertEqual(row["month"], month)
+                result = self.request("metering?month=" + month, role="manager", sid=sid)
+                self.assertEqual(row, {k: v for k, v in result.items() if k not in ("stationId", "days")})
+                energy = self.request("energy?month=" + month, role="manager", sid=sid)
+                self.assertEqual(energy["days"], [
+                    dict(date=d["date"], kwh=d["generationKwh"], version=d["generationVersion"])
+                    for d in result["days"]])
+                previous = existing["months"][index]
+                for key, value in row["metrics"]["generation"].items():
+                    if key == "planKwh" and not previous["hasPlan"]:
+                        self.assertIsNone(value)
+                    elif key == "actualKwh" and not previous["hasData"]:
+                        self.assertIsNone(value)
+                    else:
+                        self.assertEqual(previous[key], value)
+            for key, value in year["total"]["metrics"]["generation"].items():
+                self.assertEqual(existing["total"][key], value)
+        before = self.request()
+        day = before["days"][0]
+        change = dict(version=1, reason="虚构核对", kwh=day["generationKwh"] + 19)
+        self.request("energy/" + day["date"], "PUT", change)
+        after = self.request()
+        self.assertEqual(after["days"][0]["generationVersion"], 2)
+        self.assertEqual(after["metrics"]["generation"]["actualKwh"], 5459299)
+        self.assertEqual(self.request("metering/annual")["total"]["metrics"]["generation"]["actualKwh"],
+                         16917187)
+        self.assertEqual(len(self.request("energy/" + day["date"] + "/history")), 1)
+        self.assertEqual(self.request("metering/daily/" + day["date"] + "/history"), [])
+        for kind in ("export", "import", "auxiliary"):
+            self.assertEqual(before["metrics"][kind], after["metrics"][kind])
+        self.assertEqual(before["analysis"], after["analysis"])
+
+    def test_annual_sums_and_distinct_missing_zero_readings(self):
+        result = self.request()
+        self.assertEqual(len({day["date"] for day in result["days"]}), 30)
+        self.assertEqual(result["days"][0]["importKwh"], 0)
+        self.assertIsNone(result["days"][8]["auxiliaryKwh"])
+        self.assertEqual(result["metrics"]["import"]["dayCount"], 30)
+        self.assertEqual(result["metrics"]["auxiliary"]["dayCount"], 29)
+        self.assertEqual(result["analysis"]["limitedDays"], 3)
+        for field in ("curtailedKwh", "faultLossKwh"):
+            self.assertEqual(result["analysis"][field], sum(day[field] for day in result["days"]))
+        annual = self.request("metering/annual")
+        window = self.request("metering/annual?year=2026&startMonth=10&endMonth=12")
+        self.assertEqual(len(window["months"]), 3)
+        self.assertEqual(window["total"]["calendarDays"], 92)
+        self.assertEqual(window["total"]["metrics"], annual["total"]["metrics"])
+        for kind, metric in annual["total"]["metrics"].items():
+            values = []
+            for row in window["months"]:
+                days = self.request("metering?month=" + row["month"])["days"]
+                values.extend(day[kind + "Kwh"] for day in days if day[kind + "Kwh"] is not None)
+            self.assertEqual(metric["dayCount"], len(values))
+            self.assertEqual(metric["actualKwh"], sum(values))
+            if kind in ("import", "auxiliary"):
+                for field in ("planKwh", "deviationKwh", "completionRate"):
+                    self.assertIsNone(metric[field])
+        empty = self.request("metering?month=2026-09")
+        self.assertEqual(empty["days"], [])
+        self.assertIsNone(empty["analysis"]["limitedDays"])
+        for item in empty["metrics"].values():
+            self.assertEqual(item, dict(actualKwh=None, planKwh=None, dayCount=0,
+                                        deviationKwh=None, completionRate=None))
+
+    def test_revise_readings_independently_and_replay_history(self):
+        path = "metering/daily/2026-11-01"
+        before = self.request()
+        other = self.request(role="manager", sid="S2")
+        original = self.request("energy")
+        old = before["days"][0]
+        change = dict(version=1, reason="  虚构校正  ", exportKwh=1, auxiliaryKwh=None)
+        revised = self.request(path, "PUT", change)
+        self.assertEqual(revised["version"], 2)
+        self.assertIsNone(revised["auxiliaryKwh"])
+        self.assertEqual(revised["importKwh"], 0)
+        self.reject(409, path, "PUT", change)
+        self.request(path, "PUT", dict(version=2, reason="虚构补录", limited=True, importKwh=7,
+                                       faultLossKwh=0, curtailedKwh=13))
+        after = self.request()
+        self.assertEqual(len(after["days"]), 30)
+        self.assertEqual(after["days"][0]["version"], 3)
+        self.assertEqual(after["metrics"]["export"]["actualKwh"],
+                         before["metrics"]["export"]["actualKwh"] - old["exportKwh"] + 1)
+        self.assertEqual(after["metrics"]["import"]["actualKwh"], before["metrics"]["import"]["actualKwh"] + 7)
+        self.assertEqual(after["metrics"]["auxiliary"]["dayCount"], 28)
+        self.assertEqual(after["analysis"]["limitedDays"], 4)
+        self.assertEqual(after["analysis"]["curtailedKwh"], before["analysis"]["curtailedKwh"] + 13)
+        self.assertEqual(self.request("energy"), original)
+        self.assertEqual(self.request(role="manager", sid="S2"), other)
+        self.assertEqual(self.request(path + "/history", role="manager", sid="S2"), [])
+        history = self.request(path + "/history", role="reviewer")
+        self.assertEqual([h["version"] for h in history], [2, 3])
+        self.assertEqual(history[0]["before"]["exportKwh"], old["exportKwh"])
+        self.assertEqual(history[0]["after"], history[1]["before"])
+        self.assertEqual(history[1]["after"]["importKwh"], 7)
+        self.assertEqual(history[0]["role"], "operator")
+        self.assertEqual(history[0]["reason"], "虚构校正")
+        self.assertTrue(history[0]["at"].endswith("+08:00"))
+
+    def test_plan_versions_and_unchanged_generation(self):
+        path = "metering/plans/2026-11"
+        original = self.request("reports/annual")
+        before = self.request("metering/annual")
+        actual = before["months"][10]["metrics"]["export"]["actualKwh"]
+        change = dict(version=1, reason="虚构计划调整", kwh=actual)
+        self.request(path, "PUT", change)
+        self.reject(409, path, "PUT", change)
+        after = self.request("metering/annual")
+        exported = after["months"][10]["metrics"]["export"]
+        self.assertEqual(exported["completionRate"], 100)
+        self.assertEqual(exported["deviationKwh"], 0)
+        self.assertEqual(after["months"][10]["exportPlanVersion"], 2)
+        self.assertEqual(after["months"][9], before["months"][9])
+        self.assertEqual(after["months"][11], before["months"][11])
+        self.assertEqual(after["total"]["metrics"]["export"]["planKwh"],
+                         before["total"]["metrics"]["export"]["planKwh"] - 5250000 + actual)
+        self.assertEqual(self.request("reports/annual"), original)
+        self.assertEqual(self.request(path + "/history")[0]["before"], {"kwh": 5250000})
+        self.assertEqual(self.request(path + "/history")[0]["after"], {"kwh": actual})
+        self.assertEqual(self.request(path + "/history", role="manager", sid="S2"), [])
+
+    def test_add_leap_day_zero_plan_and_unpaired_months(self):
+        path = "metering/daily/2028-02-29"
+        new = dict(version=0, reason="虚构补报", exportKwh=1, auxiliaryKwh=0, limited=False)
+        self.reject(404, path, "PUT", new)
+        self.reject(404, path + "/history")
+        self.request(path, "POST", new)
+        self.reject(409, path, "POST", new)
+        self.assertIsNone(self.request(path + "/history")[0]["before"])
+        result = self.request("metering?month=2028-02")
+        self.assertEqual(result["calendarDays"], 29)
+        self.assertIsNone(result["days"][0]["generationKwh"])
+        self.assertEqual(result["analysis"]["limitedDays"], 0)
+        self.assertIsNone(result["analysis"]["curtailedKwh"])
+        self.assertEqual(result["metrics"]["auxiliary"]["actualKwh"], 0)
+        self.assertIsNone(result["metrics"]["import"]["actualKwh"])
+        self.request("metering/plans/2028-01", "POST", dict(version=0, reason="独立计划", kwh=11))
+        annual = self.request("metering/annual?year=2028")
+        self.assertEqual(annual["total"]["metrics"]["export"], dict(
+            planKwh=11, actualKwh=1, dayCount=1, deviationKwh=None, completionRate=None))
+        plan_path = "metering/plans/2028-02"
+        self.request(plan_path, "POST", dict(version=0, reason="虚构计划", kwh=32))
+        self.assertEqual(self.request("metering?month=2028-02")["metrics"]["export"]["completionRate"], 3.13)
+        self.request(plan_path, "PUT", dict(version=1, reason="零计划", kwh=0))
+        zero = self.request("metering?month=2028-02")["metrics"]["export"]
+        self.assertEqual(zero["planKwh"], 0)
+        self.assertEqual(zero["deviationKwh"], 1)
+        self.assertIsNone(zero["completionRate"])
+        self.assertIsNone(self.request("metering/annual?year=2027")["total"]["metrics"]["export"]["actualKwh"])
+
+    def test_reinitialization_rollback_and_original_table_protection(self):
+        # 拒绝本模块写入任何已有业务表，并检查初始化与修订不抢先提交。
+        def allow(action, table, column, dbname, trigger):
+            if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE):
+                if table in ("daily", "plans", "revisions", "tasks"):
+                    return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+        self.db.set_authorizer(allow)
+        before = self.request()
+        self.db.execute("BEGIN")
+        self.request("metering/daily/2026-11-01", "PUT", dict(version=1, reason="虚构复核", exportKwh=0))
+        self.request("metering/plans/2026-11", "PUT", dict(version=1, reason="虚构复核", kwh=0))
+        changed = self.request()
+        metering.initialize(self.db)
+        metering.initialize(self.db)
+        self.assertTrue(self.db.in_transaction)
+        self.assertEqual(changed, self.request())
+        self.db.rollback()
+        self.assertEqual(before, self.request())
+
+    def test_roles_and_station_scope(self):
+        for path in ("metering", "metering/annual", "metering/daily/2026-11-01/history",
+                     "metering/plans/2026-11/history"):
+            for role in ("operator", "reviewer"):
+                self.reject(403, path, role=role, sid="S2")
+            self.reject(403, path, role="unknown")
+            self.request(path, role="reviewer")
+            self.request(path, role="manager", sid="S2")
+        for path in ("metering/daily/2026-11-01", "metering/plans/2026-11"):
+            for method in ("PUT", "POST"):
+                for role in ("reviewer", "manager"):
+                    self.reject(403, path, method, role=role)
+                self.reject(403, path, method, sid="S2")
+        self.reject(405, "metering/annual", "PUT")
+        self.reject(405, "metering/daily/2026-11-01/history", "POST")
+        self.reject(404, "metering/generation/2026-11", "PUT")
+
+    def test_invalid_inputs_have_no_side_effects(self):
+        for suffix in ("?month=2026-9", "?month=2026-13", "?month=", "?month=2026-11&month=2026-10",
+                       "?year=2026", "/annual?year=0000", "/annual?startMonth=05&endMonth=4",
+                       "/annual?endMonth=13", "/annual?startMonth=0", "/daily/2026-02-29/history",
+                       "/plans/2026-13/history", "/daily/2026-11-01/history?x=1"):
+            self.reject(400, "metering" + suffix)
+        original = self.request()
+        path = "metering/daily/2026-11-01"
+        base = dict(version=1, reason="虚构核对", importKwh=12)
+        for patch_values in (dict(generationKwh=10), dict(station="S2"), dict(reason=" "), dict(version=True),
+                             dict(version=1.0), dict(version=-1), dict(reason="文" * 1001), dict(limited=1),
+                             dict(limited="0"), dict(importKwh=0)):
+            self.reject(400, path, "PUT", {**base, **patch_values})
+        for bad in (1.5, True, -1, 10**9 + 1, "1", {}, []):
+            self.reject(400, path, "PUT", dict(base, importKwh=bad))
+            self.reject(400, "metering/plans/2026-11", "PUT", dict(version=1, reason="核对", kwh=bad))
+        self.reject(400, "metering/plans/2026-11", "PUT", dict(version=1, reason="核对", kwh=None))
+        self.reject(400, "metering/daily/2027-01-01", "POST", dict(version=0, reason="空记录", exportKwh=None))
+        self.assertEqual(self.request(), original)
+        self.assertEqual(self.request(path + "/history"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
