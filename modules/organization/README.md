@@ -4,11 +4,11 @@
 
 ## 接口
 
-前缀为 `/api/stations/{sid}/organization`。沿用统一入口的站点限制、JSON 和事务。演示模式由 `X-Demo-Role` 提供请求角色，独立身份模式由统一入口解析角色并限制站点。审核员和管理者只读。仅 `operator` 能试算、维护虚构部门、档案和角色及保存草案。保存成功均返回完整新目录，供前端整体替换。
+前缀为 `/api/stations/{sid}/organization`。沿用统一入口的站点限制、JSON 和事务。演示模式由 `X-Demo-Role` 提供请求角色，独立身份模式由统一入口解析角色并限制站点。审核员和管理者只读。仅 `operator` 能试算、维护虚构部门、档案和角色及保存草案或菜单方案。菜单方案单独返回，其他保存操作返回完整新目录。
 
 | 方法和后缀 | 请求与响应 |
 | --- | --- |
-| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、departmentEditing、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
+| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、departmentEditing、menuLayoutEditing、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
 | GET /departments | 部门数组。id、parentId、name、code、kind、enabled。按父子顺序排列，根的 parentId 为 null。可传 name、code、kind、enabled |
 | POST /departments/preview 或 /departments/{id}/preview | 试算新增或调整部门。返回当前组织版本和拟调整后的人员影响，不保存 |
 | POST /departments | 确认新增，返回新目录和仅本次回执携带的 createdDepartmentId |
@@ -19,6 +19,10 @@
 | GET /users/{id} | id、name、enabled、primaryDepartmentId、otherDepartmentIds、roleIds |
 | GET /roles 或 /roles/{id} | 角色数组或单项。id、code、name、scope、departmentIds、assignable、createdAt、permissions。列表可传 name、code、assignable、createdFrom、createdTo |
 | GET /menus | 树形目录的有序节点数组。id、parentId、name、sort、component、actions。actions 为动作标识到中文名称的映射。可传 roleId，仅保留角色的动作和上级目录。页面同级排序不改变目录 |
+| GET /menu-layout | 本站虚构菜单方案，包含 stationId、fictional、applied、version、savedAt、nodes |
+| GET /menu-layout/navigation | 已存方案的导航预览。可传一个非空的本站岗位编号 roleId。返回 stationId、fictional、applied、version、roleId、nodes |
+| PUT /menu-layout | 仅运行员。提交当前菜单 version 和完整 nodes，成功返回与 GET 同结构的新方案 |
+| GET /menu-layout/history | 按保存后的菜单版本倒序返回历史。每条含 stationId、fictional、applied、version、at、before、after |
 | PUT /users/{id} | version、enabled 布尔值、roleIds 字符串数组。整体替换状态与角色分配。空数组撤销全部角色。停用角色可保留或撤销，不能新分配。可附 name、primaryDepartmentId、otherDepartmentIds，缺省时沿用原值 |
 | POST /users/{id}/preview | 与用户 PUT 同体。只按已存方案比较该档案调整前后的动作、来源及原因，返回 userId、before、after、change、pending、addedPermissions、removedPermissions、stationId、version 和 applied |
 | PUT /roles/{id} | version、name、code、assignable 布尔值。名称和权限字符在本站分别唯一。权限字符以英文字母开头，可含数字、下划线和短横线，限 32 位，转大写。仅作展示查询，不修改角色编号、动作或范围 |
@@ -34,6 +38,19 @@
 方案含三个字符串数组。departmentIds 选定直接授权部门，roleIds 选定允许纳入本站的业务角色，userIds 仅记录个人直授提议。空数组有效。baseline 是固定的虚构基准，draft、savedAt 首次保存前均为 null。时间含东八区偏移。version 是本站部门、档案、角色和草案共用的整数版本。保存后加一，预览后其他人修改了档案也会造成提交冲突。
 
 错误返回 `{"error":"原因"}`。400 表示字段、停用对象、重复项或无变更等问题，403 表示请求角色无权操作，404 表示站内对象或路径不存在，409 表示版本冲突，请重新读取快照并复核。
+
+### 虚构导航预览，未发布
+
+组织快照中 `menuLayoutEditing: true` 表示支持独立菜单方案。旧服务没有该标志时只使用原目录和按岗位筛选，编辑需升级服务。快照中的 `menus`、`GET /menus` 和 `GET /menus?roleId=…` 始终使用完整固定目录及原有岗位动作。调整方案只影响虚构导航预览，保留现有工作台侧栏、登录权限、请求鉴权和站点授权试算。
+
+初始菜单版为 1，`savedAt` 为 null，5 个组和 14 个入口全部启用，共 33 项动作。方案和历史中的节点含 `id, parentId, name, sort, component, actions, enabled`。名称、逻辑组件和动作由固定目录提供。所有方案、预览及历史均标记 `fictional: true`、`applied: false`。
+
+1. 读取本站 `GET /menu-layout`。根组的 `parentId` 固定为 null，入口只能移到已有组，组可以为空。根组和每个组内的入口分别从 1 连续编号，包括停用节点。
+2. 核对预计导航。停用组隐藏本组入口，保留各入口自己的启用状态。未指定岗位时，`roleId` 返回 null，显示所有可见入口的动作。指定本站岗位时仅保留该岗位拥有的动作，仍可检查已停分配岗位。没有动作的入口、没有可见入口的组都会隐藏。预览的 `nodes` 使用原菜单字段，不带 `enabled`，保留方案次序号。无匹配时返回空数组。
+3. 确认后提交 `PUT /menu-layout`，只传菜单的 `version` 和 `nodes`。节点必须各出现一次，每个对象只含 `id, parentId, sort, enabled`，次序为正整数，启用状态为布尔值。传输顺序任意，返回时按序排列，每组后紧跟本组入口。没有实质变化、缺项、重复、层级或次序错误返回 400。无权返回 403，本站查无指定岗位返回 404，版本冲突返回 409，需重读再核对。
+4. 以虚构样例复验时，可将 `daily` 调到 `work` 第一位，原两项顺延，`monthly` 在 `energy` 内排第一位。停用 `energy`，日报填报员仍能在巡检管理预览日报的查看与填报，不能导出，月报隐藏。再停用日报后，该岗位的巡检管理组也会隐藏。
+
+启动只增建 `organization_menu_layouts`，没有保存记录时不写默认行。每次确认只追加本站一条菜单历史，版本加一，保存完整的调整前、后节点，`at` 与该版 `savedAt` 一致。组织版本、授权草案及组织调整历史保持原值。要回用旧版，请选取历史的 `before` 或 `after`，先按当前岗位预览，再提取四项可写字段并用当前菜单版本确认。原历史保留，恢复初始方案也会生成新版本。
 
 ### 维护本站虚构部门
 
@@ -159,7 +176,7 @@ PYTHONPATH=services/api:. python3 -m unittest discover -s modules/organization -
 1. 对 `/preview` 发 POST。试算中小岚拟新增本站动作，小禾拟减少日报和月报导出但仍能查看。小宁已停用，个人提议待确认。再次读取快照，draft 仍为 null。
 2. 对 `/draft` 发 PUT。保存后版本为 2，重新读取及重复初始化后仍可见草案。重复提交版本 1 应返回 409。
 3. 对 `/users/S1-U01` 发 PUT，传 `{"version":2,"enabled":false,"roleIds":["S1-R-OPS"]}`。预览按停用后的档案重算，版本为 3。换为管理者写入应返回 403。
-4. 运行员读取 S2 仍返回 403。管理者可以读取 S2，其独立草案仍为 null。真实身份接入、跨站统一人员库、菜单维护和正式授权发布均不在本模块内。
+4. 运行员读取 S2 仍返回 403。管理者可以读取 S2，其独立草案仍为 null。真实身份接入、跨站统一人员库、工作台导航发布和正式授权发布均不在本模块内。
 
 
 再用全新样例库核对调岗与历史。

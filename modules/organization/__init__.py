@@ -5,12 +5,12 @@ from datetime import date
 
 from domain import SCOPES, STATIONS, Problem, check, now, verify_version
 
-from . import catalog, departments, history
+from . import catalog, departments, history, menu_layout
 from .preview import department_preview, lineage, memberships, preview, profile_preview
 
 
 def initialize(db):
-    # 每个站点共用一个修订号，防止预览后档案已变更时仍保存旧草案。
+    # 部门、人员、角色与授权草案共用站内组织版本，虚构菜单布局独立计版。
     db.execute("""
         CREATE TABLE IF NOT EXISTS organization_state(
             station TEXT PRIMARY KEY, version INTEGER NOT NULL,
@@ -19,6 +19,7 @@ def initialize(db):
     """)
     history.initialize(db)
     departments.initialize(db)
+    menu_layout.initialize(db)
     for station in STATIONS:
         sid = station["id"]
         db.execute("INSERT OR IGNORE INTO organization_state(station,version,profiles) VALUES(?,1,?)",
@@ -43,7 +44,7 @@ def _read(db, sid):
 
 
 def _snapshot(data):
-    return dict(data, loginActions=catalog.login_actions(), loginGuide=catalog.login_guide(),
+    return dict(data, menuLayoutEditing=True, loginActions=catalog.login_actions(), loginGuide=catalog.login_guide(),
                 preview=preview(data, data["draft"] or data["baseline"]))
 
 
@@ -93,6 +94,8 @@ def _filter(data, group, query):
 
 
 def _get(db, data, tail, query):
+    if tail[:1] == ["menu-layout"]:
+        return menu_layout.read(db, data, tail[1:], query)
     if len(tail) == 1 and tail[0] in ("departments", "users", "roles", "menus"):
         return _filter(data, tail[0], query)
     if tail == ["history"]:
@@ -176,6 +179,8 @@ def handle(db, method, sid, tail, query, role, body):
     check(role == "operator", 403, "当前角色只读")
     check(not query and isinstance(body, dict))
     data = _read(db, sid)
+    if method == "PUT" and tail == ["menu-layout"]:
+        return menu_layout.save(db, data, body)
     impact = None
     at = now()
     trial = method == "POST" and tail[-1:] == ["preview"]
