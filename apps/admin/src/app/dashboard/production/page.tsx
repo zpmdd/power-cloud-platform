@@ -13,6 +13,7 @@ import { stationPath } from "@/lib/api";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { CreateByPlanButton } from "./dispatch-dialog";
 import { ImportReceipt } from "./import-receipt";
 import { PlanPanel } from "./plan-panel";
 import { type ApprovalRequest, requestPath } from "./preapproval";
@@ -125,7 +126,16 @@ export default function Page() {
           </>
         }
       >
-        {data && !record && view !== "plans" && role === "operator" && (
+        {data && !record && versioned && role === "operator" && (
+          <CreateByPlanButton
+            key={station.id}
+            plans={data.plans}
+            currentProject={currentProject}
+            refresh={refresh}
+            issued={issued}
+          />
+        )}
+        {data && !record && !versioned && view !== "plans" && role === "operator" && (
           <Button onClick={() => show("plans")}>
             <Plus />
             按方案下达
