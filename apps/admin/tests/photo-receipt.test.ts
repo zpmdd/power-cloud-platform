@@ -1,6 +1,7 @@
 import {
   photoReceiptMatches,
   repeatedPhotoNames,
+  submissionPhotosMatch,
   validPhotoGroup,
 } from "../src/app/dashboard/tasks/_components/photo-checks";
 import { taskIssue } from "../src/app/dashboard/tasks/_components/task-history";
@@ -14,6 +15,17 @@ const blue = { ...red, id: "blue" };
 const previous = [{ photos: [red, green, blue] }, {}, { photos: [red, blue] }];
 const fresh = { name: "新选样例.png", dataUrl: "data:image/png;base64,AQIDBA==", size: 4 };
 const receipt = { ...red, id: "fresh", name: fresh.name };
+
+test("仅有顶层照片的旧单移除后重新选图，回执不得复用原编号", () => {
+  const old = { ...receipt, id: "old" };
+  const entry = { at: "2027-01-01T08:00:00+08:00", role: "operator", action: "submit", note: "虚构填报" } as const;
+  const before = { photos: [old], history: [entry] };
+  const response = (photos: PhotoRef[]) => ({ photos, history: [entry, { ...entry, photos }] });
+  assert.equal(submissionPhotosMatch([fresh], before, response([old])), false);
+  assert.equal(submissionPhotosMatch([fresh], before, response([receipt])), true);
+  assert.equal(submissionPhotosMatch([old], before, response([old])), true);
+  assert.equal(submissionPhotosMatch([], before, response([])), true);
+});
 
 test("重名按显示空白判定，保留各自原名", () => {
   const first = { name: "虚构 样例.png" };

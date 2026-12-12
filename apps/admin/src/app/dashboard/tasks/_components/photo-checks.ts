@@ -79,6 +79,15 @@ function uploadMatches(photo: Upload, ref: PhotoRef) {
   return length % 4 === 0 && (length * 3) / 4 - padding === ref.size;
 }
 
+// 部分旧单只在顶层保留最近一次提交的照片。即使本次已在选图器移除，其编号也不应成为新图编号。
+export function submissionPhotosMatch(
+  selected: Photo[],
+  before: Pick<Task, "history" | "photos">,
+  after: Pick<Task, "history" | "photos">,
+) {
+  return photoReceiptMatches(selected, after.photos, [...before.history, before], after.history.at(-1)?.photos);
+}
+
 // 不按文件名找图。沿用旧图逐个对照编号和原资料，新图不接受已有历史编号。
 export function photoReceiptMatches(
   selected: Selected[],

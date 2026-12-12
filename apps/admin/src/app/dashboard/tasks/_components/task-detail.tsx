@@ -31,7 +31,7 @@ import { useStation } from "../../_components/scope";
 import { Failure } from "../../_components/state";
 import { answerText, answerValues, checkItems, type Value } from "./answers";
 import { InspectionItems } from "./inspection-items";
-import { photoReceiptMatches } from "./photo-checks";
+import { submissionPhotosMatch } from "./photo-checks";
 import { photoPayload } from "./photo-files";
 import { PhotoGallery } from "./photo-gallery";
 import { initialPhotos, PhotoPicker, type PhotoSelection } from "./photo-picker";
@@ -283,10 +283,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
           throw new ApiError(`操作可能已生效，但返回的${responseIssue.reason}，请重新加载后核对。`, 409);
         if (next.history.at(-1)?.action !== action)
           throw new ApiError("返回的处理记录与本次操作不符，请重新加载后核对。", 409);
-        if (
-          action === "submit" &&
-          !photoReceiptMatches(selection.photos, next.photos, task.history, next.history.at(-1)?.photos)
-        )
+        if (action === "submit" && !submissionPhotosMatch(selection.photos, task, next))
           throw new ApiError("任务可能已提交，但返回的照片与选图不符，请重新加载后核对。", 409);
         return next;
       },
