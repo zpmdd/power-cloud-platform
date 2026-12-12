@@ -30,23 +30,46 @@ type Lesson = Entry & {
   status: keyof typeof stages;
 };
 type LessonDetail = Lesson & { attachments: [Attachment, Attachment] };
+type MonthlyReport = { records: Lesson[]; attendees: number; projects?: string[] };
+const projectModes = { projectExact: "项目部全称", project: "项目部关键词" };
+type ProjectMode = keyof typeof projectModes;
+
+function useMonthlyReport(mode: ProjectMode, project: string, keyword: string) {
+  const { station, role, month } = useStation();
+  const path = stationPath(station.id, "training/records");
+  const query = new URLSearchParams({ month });
+  if (project) query.set(mode, project);
+  if (keyword) query.set("keyword", keyword);
+  const report = useResource<MonthlyReport>(role, `${path}?${query}`);
+
+  // 旧服务明确拒绝新条件时，先查包含该名称的记录，再按全称重新核算明细和人次。
+  const legacy = query.has("projectExact") && report.error === "不支持该筛选条件";
+  const fallbackQuery = new URLSearchParams({ month, project });
+  if (keyword) fallbackQuery.set("keyword", keyword);
+  const fallback = useResource<MonthlyReport>(role, legacy ? `${path}?${fallbackQuery}` : null);
+  if (!legacy) return report;
+  if (!fallback.data) return fallback;
+  const records = fallback.data.records.filter((item) => item.project === project);
+  return {
+    ...fallback,
+    data: { ...fallback.data, records, attendees: records.reduce((n, row) => n + row.attendees, 0) },
+  };
+}
 
 export function Records() {
-  const { station, role, month } = useStation();
+  const { role, month } = useStation();
   const editable = role === "operator";
+  const [mode, setMode] = useState<ProjectMode>("projectExact");
   const [project, setProject] = useState("");
   const [keyword, setKeyword] = useState("");
   const [editor, setEditor] = useState<{ entry?: Lesson }>();
   const [detailId, setDetailId] = useState("");
-  const query = new URLSearchParams({ month });
-  if (project.trim()) query.set("project", project.trim());
-  if (keyword.trim()) query.set("keyword", keyword.trim());
-  const report = useResource<{ records: Lesson[]; attendees: number }>(
-    role,
-    stationPath(station.id, `training/records?${query}`),
-  );
+  const report = useMonthlyReport(mode, project.trim(), keyword.trim());
   const data = report.data;
+  const exact = mode === "projectExact";
+  const projects = data?.projects ?? [...new Set(data?.records.map((row) => row.project))];
   function reset() {
+    setMode("projectExact");
     setProject("");
     setKeyword("");
   }
@@ -71,42 +94,69 @@ export function Records() {
         )}
       </Heading>
       <TabsContent value="records" className="panel min-w-0 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-          <div className="flex flex-wrap items-baseline gap-2">
+        <div className="space-y-3 p-4">
+          <div className="flex flex-wrap items-baseline gap-2" aria-live="polite">
             <h2 className="panel-title">{monthLabel(month)}培训记录</h2>
             {data && (
               <span className="text-muted-foreground text-xs tabular-nums">
-                {data.records.length} 场 · 签到 {data.attendees} 人次
+                {data.records.length} 条记录 · 已签到 {data.records.filter((row) => row.attendees > 0).length} 场 · 签到{" "}
+                {data.attendees} 人次
               </span>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <fieldset className="bg-muted flex gap-1 rounded-lg p-1">
+              <legend className="sr-only">项目部匹配方式</legend>
+              {(Object.keys(projectModes) as ProjectMode[]).map((key) => (
+                <Button
+                  key={key}
+                  type="button"
+                  variant={mode === key ? "outline" : "ghost"}
+                  size="sm"
+                  aria-pressed={mode === key}
+                  onClick={() => setMode(key)}
+                >
+                  {projectModes[key]}
+                </Button>
+              ))}
+            </fieldset>
             <Input
               type="search"
-              aria-label="按项目部筛选培训"
-              placeholder="项目部"
+              aria-label={projectModes[mode]}
+              aria-describedby="training-project-help"
+              placeholder={exact ? "选择或输入项目部全称" : "输入部分项目部名称"}
+              list={exact ? "training-project-options" : undefined}
               value={project}
-              className="w-36"
+              className="min-w-0 flex-1 basis-48"
               maxLength={60}
               onChange={(e) => setProject(e.target.value)}
             />
+            <datalist id="training-project-options">
+              {projects.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
             <Input
               type="search"
               aria-label="搜索培训项目、内容或负责人"
               placeholder="培训项目、内容或负责人"
-              className="w-52"
+              className="min-w-0 flex-1 basis-52"
               value={keyword}
               maxLength={100}
               onChange={(e) => setKeyword(e.target.value)}
             />
-            <Button variant="outline" disabled={!project && !keyword} onClick={reset}>
-              重置
+            <Button variant="outline" disabled={exact && !project && !keyword} onClick={reset}>
+              重置筛选
             </Button>
           </div>
+          <p id="training-project-help" className="text-muted-foreground text-xs leading-relaxed">
+            {exact ? "按项目部全称精确匹配，留空查看全部项目部。" : "项目部名称包含该关键词的记录都会计入合计。"}
+            可同时搜索培训项目、内容或负责人。
+          </p>
         </div>
         {!data && <Pending {...report} />}
         {data && !data.records.length && (
-          <Empty>{project || keyword ? "未找到匹配的培训记录" : "该站本月暂无培训记录"}</Empty>
+          <Empty>{project.trim() || keyword.trim() ? "未找到匹配的培训记录" : "该站本月暂无培训记录"}</Empty>
         )}
         {data && data.records.length > 0 && (
           <div className="overflow-x-auto">

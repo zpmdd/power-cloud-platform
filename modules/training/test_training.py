@@ -52,6 +52,37 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(len(self.call(project="一部", keyword="交接")["records"]), 1)
         self.assertEqual(self.call(project="二部")["records"], [])
 
+    def test_exact_project_and_legacy_search_count_only_the_matching_rows(self):
+        month = "2024-02"
+        project = "虚构甲部"
+        body = dict(RECORD, date=month + "-26", project=project, attendees=3)
+        attended = self.call("records", "POST", body)
+        planned = self.call("records", "POST", dict(body, date=month + "-29", attendees=0, title="虚构待签到"))
+        self.call("records", "POST", dict(body, project=project + "二组", attendees=5))
+        self.call("records", "POST", dict(body, date="2024-03-01", project="虚构其他部"))
+        exact = self.call("records", month=month, projectExact="  " + project + "  ")
+        self.assertEqual(exact["records"], [planned, attended])
+        self.assertEqual(exact["attendees"], 3)
+        self.assertEqual(exact["projects"], [project, project + "二组"])
+        self.assertEqual(self.call(month=month, projectExact=project), exact)
+        self.assertEqual(self.call(month=month, project=project)["attendees"], 8)
+        self.assertEqual(self.call(month=month, projectExact=project, keyword="分享会")["records"], [attended])
+        self.assertEqual(self.call(month=month, project=project, keyword="分享会")["attendees"], 8)
+        empty = self.call(month=month, projectExact="虚构甲")
+        self.assertEqual((empty["records"], empty["attendees"], empty["projects"]), ([], 0, exact["projects"]))
+        self.assertEqual(self.call(month=month, sid="S2", role="manager")["projects"], [])
+        for filters in (dict(projectExact=" "), dict(projectExact="甲" * 61),
+                        dict(projectExact=[project, project]), dict(project=project, projectExact=project)):
+            self.rejects(400, "records", month=month, **filters)
+
+    def test_exact_match_preserves_case_and_literal_symbols(self):
+        name = "虚构A部_%"
+        self.call("records", "POST", dict(RECORD, project=name, attendees=2))
+        self.call("records", "POST", dict(RECORD, project=name.lower(), attendees=4))
+        self.assertEqual(self.call(projectExact=name)["attendees"], 2)
+        self.assertEqual(self.call(project=name)["attendees"], 6)
+        self.assertEqual(self.call(projectExact="虚构A部")["records"], [])
+
     def test_initialize_respects_caller_transaction(self):
         self.db.rollback()
         self.db.execute("BEGIN")
@@ -144,6 +175,24 @@ class TrainingTests(unittest.TestCase):
             self.assertEqual(result["summary"]["total"], 1)
             item = result["certificates"][0]
             self.assertEqual((item["daysToReview"], item["urgent"]), (days, urgent))
+
+    def test_past_review_range_uses_current_ledger_not_earlier_versions(self):
+        period = dict(project=CERT["project"], reviewFrom="2024-02-01", reviewTo="2024-02-29")
+        first = self.call("certificates", "POST", dict(CERT, reviewDate="2024-02-29"))
+        second = self.call("certificates", "POST", dict(CERT, number="old-2", reviewDate="2024-02-01"))
+        current = self.call("certificates", **period)
+        self.assertEqual((current["summary"]["people"], current["summary"]["expired"]), (1, 2))
+        period["asOf"] = "2024-02-29"
+        past = self.call("certificates", **period)
+        self.assertEqual((past["summary"]["due"], past["summary"]["expired"]), (1, 1))
+        path = "certificates/" + first["id"]
+        self.call(path, "PUT", dict(CERT, version=1, reviewDate="2025-02-28"))
+        self.rejects(409, "certificates", **period, snapshot=past["snapshot"])
+        self.assertEqual(self.call("certificates", **period)["summary"]["total"], 1)
+        self.call("certificates/" + second["id"] + "/void", "POST",
+                  dict(version=1, confirm=True, reason="虚构重复记录"))
+        self.assertEqual(self.call("certificates", **period)["certificates"], [])
+        self.assertEqual(self.call(path + "/history")[-1]["fields"]["reviewDate"], "2024-02-29")
 
     def test_distinct_people_and_group_totals(self):
         data = self.call("certificates")

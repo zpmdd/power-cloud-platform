@@ -149,9 +149,12 @@ export function Certificates({ statistics }: { statistics: boolean }) {
             <div className="flex flex-wrap items-baseline justify-between gap-2 p-4">
               <h2 className="panel-title">{statistics ? "持证情况统计" : "安全持证管理"}</h2>
               <span className="text-muted-foreground text-xs tabular-nums">
-                {ledger.summary.people} 人 · {ledger.summary.total} 证 · 截至 {ledger.asOf}
+                当前在册 {ledger.summary.people} 人 · {ledger.summary.total} 证 · 状态计算日 {ledger.asOf}
               </span>
             </div>
+            <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed">
+              复审日期只筛选当前在册证件。改期或作废会改变往月查询结果，无法据此还原当月台账或统计换证次数。
+            </p>
             {!ledger.summary.total && <Empty>未找到符合条件的证件</Empty>}
             {ledger.summary.total > 0 &&
               (statistics ? (
@@ -272,7 +275,7 @@ function Details({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle className="pr-5 leading-snug wrap-anywhere">{drill.label}</DialogTitle>
-          <DialogDescription>{station.name} · 证件明细 · 沿用统计筛选条件</DialogDescription>
+          <DialogDescription>{station.name} · 当前在册证件明细 · 沿用统计筛选条件</DialogDescription>
         </DialogHeader>
         {!data &&
           (request.error ? (
@@ -289,7 +292,7 @@ function Details({
           <div className="min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>
-                {data.summary.people} 人 · {data.summary.total} 证 · 截至 {data.asOf}
+                {data.summary.people} 人 · {data.summary.total} 证 · 状态计算日 {data.asOf}
               </span>
               <FileButton
                 path={`${path}/export?${query}`}

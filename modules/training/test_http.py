@@ -15,6 +15,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 import server
+import test_accounts_http
 from modules import training
 
 
@@ -121,6 +122,71 @@ class TrainingHTTPTests(unittest.TestCase):
         self.assertEqual((status, len(row)), (200, len(header)))
         self.assertEqual(row[6], data["certificates"][0]["number"])
         self.assertEqual(self.http("certificates/export" + query, sid="S2")[0], 403)
+
+
+class TrainingProjectHTTPTests(unittest.TestCase):
+    # 真实注册表、独立服务和临时身份库。只借用夹具，不重复执行身份模块用例。
+    setUp = test_accounts_http.AccountServerTest.setUp
+    start = test_accounts_http.AccountServerTest.start
+    login = test_accounts_http.AccountServerTest.login
+    request = test_accounts_http.AccountServerTest.request
+
+    def check_filters(self, local):
+        with patch.object(server, "Handler", QuietHandler):
+            self.start(local=local)
+        auth = {role: dict(token=self.login(role, sid)) if local else dict(headers={"X-Demo-Role": role})
+                for role, sid in (("operator", "S1"), ("reviewer", "S1"), ("manager", "S2"))}
+
+        def call(path, role="reviewer", status=200, **options):
+            result = self.request(path, status=status, **auth[role], **options)
+            if status >= 400:
+                self.assertTrue(result["error"].strip())
+            return result
+
+        base = "stations/S1/training/records"
+        project = "虚构甲部"
+        exact = base + "?" + urlencode(dict(month="2024-02", projectExact=project))
+        partial = base + "?" + urlencode(dict(month="2024-02", project=project))
+        other = exact.replace("/S1/", "/S2/")
+        if local:
+            self.request(exact, status=401)
+            call(exact, "manager", 403)
+        call(other, "operator", 403)
+        call(other, "reviewer", 403)
+        self.assertEqual(call(exact)["projects"], [])
+        body = dict(date="2024-02-26", project=project, title="虚构交流", owner="虚构讲师",
+                    content="虚构资料", attendees=3)
+        call(base, status=403, method="POST", body=body)
+        first = call(base, "operator", method="POST", body=body)
+        planned = call(base, "operator", method="POST",
+                       body=dict(body, date="2024-02-29", attendees=0, title="虚构待签到"))
+        call(base, "operator", method="POST", body=dict(body, project=project + "二组", attendees=5))
+        self.assertEqual(call(partial)["attendees"], 8)
+        report = call(exact)
+        self.assertEqual((report["records"], report["attendees"]), ([planned, first], 3))
+        self.assertEqual(report["projects"], [project, project + "二组"])
+        self.assertEqual(call(exact, "operator"), report)
+        if not local:
+            self.assertEqual(call(exact, "manager"), report)
+        self.assertEqual(call(other, "manager")["projects"], [])
+        keyword = "&" + urlencode(dict(keyword="交流"))
+        self.assertEqual(call(exact + keyword)["records"], [first])
+        self.assertEqual(call(partial + keyword)["attendees"], 8)
+        call(exact + "&project=demo", status=400)
+        edit = dict(body, version=1, project=project + "二组")
+        path = base + "/" + first["id"]
+        call(path, "operator", method="PUT", body=edit)
+        call(path, "operator", 409, method="PUT", body=edit)
+        self.assertEqual(call(exact)["records"], [planned])
+        self.assertEqual(call(exact)["attendees"], 0)
+        self.assertEqual(call(exact + keyword)["records"], [])
+        self.assertEqual(call(partial)["attendees"], 8)
+
+    def test_project_filters_with_demo_roles(self):
+        self.check_filters(local=False)
+
+    def test_project_filters_with_local_accounts(self):
+        self.check_filters(local=True)
 
 
 if __name__ == "__main__":

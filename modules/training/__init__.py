@@ -16,7 +16,7 @@ RECORD = ("date", "project", "title", "owner", "content", "attendees", "assessme
 CERTIFICATE = ("personId", "person", "department", "project", "category", "number", "reviewDate")
 FIELDS = {"records": RECORD, "certificates": CERTIFICATE}
 STATUS = {"valid": "有效", "due": "即将到期", "expired": "已过期"}
-RECORD_QUERY = {"month", "project", "keyword"}
+RECORD_QUERY = {"month", "project", "projectExact", "keyword"}
 CERT_QUERY = {"asOf", "person", "personId", "department", "project", "category", "status",
               "reviewFrom", "reviewTo", "urgent", "snapshot"}
 GROUPS = {"category": ("category",), "department": ("department",),
@@ -233,14 +233,26 @@ def _records(db, sid, query):
     params = _params(query, RECORD_QUERY)
     month = params.get("month", "2026-11")
     _day(month + "-01")
+    exact = params.get("projectExact")
+    check(exact is None or "project" not in params, 400, "项目部全称和项目部关键词只能选择一种")
+    check(exact is None or len(exact) <= 60, 400, "项目部全称不能超过 60 字")
     keyword = params.get("keyword", "").casefold()
     project = params.get("project", "").casefold()
     rows = db.execute("SELECT * FROM training_records WHERE stationId=? AND date LIKE ? ORDER BY date DESC,id",
                       (sid, month + "-%"))
-    items = [_describe("records", row, None) for row in rows
-             if project in row["project"].casefold()
-             and any(keyword in row[key].casefold() for key in ("title", "owner", "content"))]
-    return dict(stationId=sid, month=month, records=items, attendees=sum(item["attendees"] for item in items))
+    # 候选来自本站当月，切换筛选条件时仍可改选其他项目部。
+    projects, items = set(), []
+    for row in rows:
+        projects.add(row["project"])
+        if exact is not None and row["project"] != exact:
+            continue
+        if project and project not in row["project"].casefold():
+            continue
+        if keyword and not any(keyword in row[key].casefold() for key in ("title", "owner", "content")):
+            continue
+        items.append(_describe("records", row, None))
+    return dict(stationId=sid, month=month, projects=sorted(projects), records=items,
+                attendees=sum(item["attendees"] for item in items))
 
 
 def _totals(items):
