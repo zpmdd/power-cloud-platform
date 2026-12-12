@@ -1,6 +1,6 @@
 import '@fontsource/barlow-semi-condensed/latin-600.css';
 import {
-  integer, isMonth, shiftMonth, stations, deviceInfo, linkedScope, scopeURL, reconcileDevices
+  amount, integer, rate, isMonth, shiftMonth, stations, deviceInfo, linkedScope, scopeURL, reconcileDevices
 } from './data.js';
 import { loadOnReload, saveOnReload } from './session.js';
 import { mountDrawer } from './drawer.js';
@@ -98,16 +98,17 @@ function renderReport(next, message = '本月暂无日报') {
   const date = report?.days[activeDay]?.date ?? pendingDay;
   if (next) pendingDay = null;
   report = next;
-  const hasData = Boolean(report?.days.length);
+  const hasData = Boolean(report?.hasData);
   text('report-state', message);
   byId('report-state').hidden = hasData;
-  text('actual', hasData ? integer(report.actualKwh) : '—');
-  text('plan', hasData || report?.planKwh > 0 ? integer(report.planKwh) : '—');
-  text('day-count', hasData ? `${report.days.length} 天` : '');
-  text('rate', report?.completion == null || !hasData ? '—' : `${report.completion.toFixed(2)}%`);
+  text('actual', amount(report?.actual));
+  text('plan', amount(report?.plan));
+  text('day-count', hasData ? `已报 ${report.days.length} 天` : '');
+  text('rate', rate(report?.completion));
+  byId('rate').title = '当月已报发电量 ÷ 整月计划。仅在有日报且计划大于 0 时计算。';
   byId('progress-fill').style.width = `${Math.min(100, report?.completion ?? 0)}%`;
-  text('average', hasData ? integer(report.average) : '—');
-  text('hours', hasData && site.capacityMW > 0 ? (report.actualKwh / site.capacityMW / 1000).toFixed(2) : '—');
+  text('average', amount(report?.average));
+  text('hours', hasData && site.capacityMW > 0 ? (report.actual / site.capacityMW / 1000).toFixed(2) : '—');
   const index = report?.days.findIndex(day => day.date === date);
   selectDay(index >= 0 ? index : (report?.days.length ?? 0) - 1);
 }

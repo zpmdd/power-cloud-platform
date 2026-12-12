@@ -85,6 +85,47 @@ test('年度无日报、实报为零和不可比的计划按服务端口径分�
   assert.equal(annualSummary({ ...annual, total: { ...totals, completionRate: null } }, site, month).year.rate, null);
 });
 
+test('累计和全年分别只取正计划且有日报的月份，按对应电量加权并保留所有独立合计', () => {
+  const period = { ...totals, planKwh: 100, actualKwh: 75, dayCount: 2, completionRate: 75 };
+  const rows = [
+    { month: '2026-01', planKwh: 100, actualKwh: 50, dayCount: 1 },
+    { month: '2026-02', hasPlan: true, planKwh: 0, actualKwh: 25, dayCount: 1, cumulative: period },
+    { month: '2026-03', hasPlan: false, planKwh: 0, actualKwh: 75, dayCount: 1 },
+    { month: '2026-04', planKwh: 300, actualKwh: 0, dayCount: 1 },
+    { month: '2026-05', planKwh: 200, actualKwh: 0, dayCount: 0 }
+  ];
+  const total = { ...totals, planKwh: 600, actualKwh: 150, dayCount: 4, completionRate: null };
+  const data = annualSummary({ ...annual, months: rows, total }, site, '2026-02');
+  assert.deepEqual(data.period, { plan: 100, actual: 75, days: 2, comparable: 1, rate: 50 });
+  assert.deepEqual(data.year, { plan: 600, actual: 150, days: 4, comparable: 2, rate: 12.5 });
+});
+
+test('年报仅有单边记录、零计划或实报零时与站内一致，无可比月就无完成率', () => {
+  for (const [plan, actual, expectedRate] of [[0, null, null], [null, 8, null], [0, 8, null], [32, 0, 0], [32, 1, 3.13]]) {
+    const values = {
+      planKwh: plan ?? 0, hasPlan: plan != null, actualKwh: actual ?? 0, hasData: actual != null,
+      dayCount: actual == null ? 0 : 1, completionRate: null
+    };
+    const data = annualSummary({
+      ...annual, months: [{ month, ...values, cumulative: values }], total: values
+    }, site, month);
+    assert.deepEqual([data.year.plan, data.year.actual, data.year.rate], [plan, actual, expectedRate]);
+    assert.equal(data.period.comparable, expectedRate == null ? 0 : 1);
+    assert.deepEqual(data.period, data.year);
+  }
+});
+
+test('年报缺少计划标志的零值保守留空，拒绝跨年、异站、重复或与合计不符的月行', () => {
+  const value = { planKwh: 0, actualKwh: 1, dayCount: 1, completionRate: 0 };
+  const row = { month, ...value, cumulative: value };
+  const summary = months => annualSummary({ ...annual, months, total: value }, site, month);
+  assert.deepEqual(summary([row]).period, { plan: null, actual: 1, rate: null, comparable: 0, days: 1 });
+  assert.throws(() => summary([row, { ...row, month: '2025-10' }]));
+  assert.throws(() => summary([{ ...row, stationId: 'S2' }]));
+  assert.throws(() => summary([row, row]));
+  assert.throws(() => summary([{ ...row, actualKwh: 2 }]));
+});
+
 test('巡检按派单月，生产按计划开始月分别计算月和年，零分母不显示 0%', () => {
   const counts = inspectionSummary(inspections, site, month);
   assert.deepEqual(counts.period, { total: 0, archived: 0, rate: null });

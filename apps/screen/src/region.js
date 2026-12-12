@@ -1,9 +1,7 @@
-import { integer } from './data.js';
+import { amount, rate } from './data.js';
 import { icon } from './icons.js';
 import { regionData } from './region-data.js';
 import './region.css';
-
-const value = n => n == null ? '—' : integer(n);
 
 // Decorative contour lines only. No basemap, coordinates or remote tiles.
 function relief() {
@@ -36,17 +34,20 @@ function card(row, current) {
   button.dataset.site = row.id;
   button.disabled = row.denied;
   button.setAttribute('aria-current', String(row.id === current));
-  const ready = !row.failed && row.devices && row.actual != null;
+  const ready = !row.failed && row.devices && row.actual != null && row.plan != null;
   button.innerHTML = `
     <span class="surface region-card">
       <span class="region-site"><b></b><span class="availability ${ready ? 'available' : ''}"></span></span>
-      <span class="region-power">装机容量 <strong>${row.capacity ?? '—'}</strong> MW</span>
-      <span class="region-values">
-        <span>月发电量 · kWh<strong>${value(row.actual)}</strong></span>
-        <span>月计划 · kWh<strong>${value(row.plan)}</strong></span>
+      <span class="region-power">
+        <span>装机容量 <strong>${row.capacity ?? '—'}</strong> MW</span>
+        <span>月完成率 <strong>${rate(row.completion)}</strong></span>
       </span>
-      <span class="region-state">正常设备 ${value(row.normal)} / ${value(row.devices)}
-        <span>告警 <b>${value(row.warnings)}</b></span>
+      <span class="region-values">
+        <span>月发电量 · kWh<strong>${amount(row.actual)}</strong></span>
+        <span>月计划 · kWh<strong>${amount(row.plan)}</strong></span>
+      </span>
+      <span class="region-state">正常设备 ${amount(row.normal)} / ${amount(row.devices)}
+        <span>告警 <b>${amount(row.warnings)}</b></span>
       </span>
       <span class="region-enter">${row.denied ? '暂不可进入' : '进入电站'}<i></i></span>
     </span>
@@ -83,7 +84,7 @@ export function mountRegion(onEnter, onOpen) {
       <p class="region-message" role="status"></p>
     </div>
     <div class="surface region-summary"></div>
-    <p class="region-note">仅汇总可见电站。任一站点缺少对应数据时，该项合计显示「—」。可用性指数据读取情况。</p>`;
+    <p class="region-note">仅汇总可见电站，任一站缺项时该项合计显示「—」。月完成率仅在有日报且计划大于 0 时计算。可用性指数据读取情况。</p>`;
   main.after(section);
   const closeButton = /** @type {HTMLButtonElement} */ (section.querySelector('.region-head button'));
   icon(section.querySelector('h2 i'), 'overview');
@@ -154,9 +155,9 @@ export function mountRegion(onEnter, onOpen) {
     summary.innerHTML = `
       <span>可见电站<strong>${sites.length} <small>座</small></strong></span>
       <span>总装机 · MW<strong>${totals.capacity ?? '—'}</strong></span>
-      <span>${month} 发电量 · kWh<strong>${value(totals.actual)}</strong></span>
-      <span>月计划 · kWh<strong>${value(totals.plan)}</strong></span>
-      <span>告警设备<strong>${value(totals.warnings)}</strong></span>`;
+      <span>${month} 发电量 · kWh<strong>${amount(totals.actual)}</strong></span>
+      <span>月计划 · kWh<strong>${amount(totals.plan)}</strong></span>
+      <span>告警设备<strong>${amount(totals.warnings)}</strong></span>`;
     return totals.rows.every(row => !row.failed);
   }
 

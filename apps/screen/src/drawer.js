@@ -1,9 +1,7 @@
-import { integer } from './data.js';
+import { amount, rate } from './data.js';
 import { readOperations } from './operations.js';
 
 const byId = id => document.getElementById(id);
-const amount = value => value == null ? '—' : integer(value);
-const rate = value => value == null ? '—' : value.toFixed(2) + '%';
 
 function comparison(title, period, year, data, rows) {
   const header = `<tr><th scope="col">${title}</th><th scope="col">${period}</th><th scope="col">${year} 全年</th></tr>`;
@@ -14,16 +12,18 @@ function comparison(title, period, year, data, rows) {
 
 function annual(data, month, year) {
   const span = month === 1 ? '1 月累计' : `1–${month} 月累计`;
+  const detailed = data.year.comparable != null;
   const table = comparison('发电指标', span, year, data, [
     ['实际发电', item => amount(item.actual)],
     ['计划电量', item => amount(item.plan)],
-    ['完成率', item => rate(item.rate)],
+    [detailed ? '可比月完成率' : '完成率', item => rate(item.rate)],
+    ...(detailed ? [['可比月数', item => amount(item.comparable)]] : []),
     ['已报天数', item => amount(item.days)]
   ]);
-  const unavailable = [data.period, data.year].some(item => item.rate == null);
-  return table + (unavailable
-    ? '<p class="ops-note">「—」表示数据缺失、计划为零或期间口径不可比。实报零电量显示 0。</p>'
-    : '');
+  const basis = detailed
+    ? '发电量与计划分别合计。可比月完成率取有日报且计划大于 0 的月份，用这些月的发电总量除以计划总量。缺报或零计划时可能与年报完成率不同。'
+    : '未提供各月明细，完成率沿用年报给出的值。';
+  return table + `<p class="ops-note">${basis}缺项或不可比显示「—」，实报零显示 0。</p>`;
 }
 
 function tasks(label, data, month, year) {

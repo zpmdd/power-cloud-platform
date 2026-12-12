@@ -85,7 +85,7 @@
 .availability { color: var(--amber); font-size: var(--small) }
 .availability.available { color: var(--mint) }
 .region-power, .region-state, .region-values { font-size: var(--small); color: var(--muted) }
-.region-power { display: block; margin: .35em 0 .95em }
+.region-power { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3em; margin: .35em 0 .95em }
 .region-power strong { font-size: 1.2em }
 .region-values { display: grid; grid-template-columns: 1fr 1fr; border-block: var(--hair); padding-block: 1em }
 .region-values>span + span { border-left: var(--hair); padding-left: 1.2em }

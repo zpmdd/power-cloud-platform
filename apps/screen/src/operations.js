@@ -1,4 +1,4 @@
-import { read, isMonth, percentage } from './data.js';
+import { read, isMonth, percentage, generationAmounts } from './data.js';
 
 function check(condition) {
   if (!condition) throw new Error('运营数据与查询范围或口径不符');
@@ -6,24 +6,42 @@ function check(condition) {
 const count = value => Number.isSafeInteger(value) && value >= 0;
 
 function annualValues(values) {
-  const { planKwh, actualKwh, hasPlan, hasData, dayCount, completionRate } = values;
-  check(typeof hasPlan === 'boolean' && typeof hasData === 'boolean');
-  check(count(planKwh) && count(actualKwh) && count(dayCount) && hasData === (dayCount > 0));
-  check(completionRate === null || (hasData && hasPlan && planKwh > 0 && Number.isFinite(completionRate)));
-  return {
-    plan: hasPlan ? planKwh : null,
-    actual: hasData ? actualKwh : null,
-    days: dayCount,
-    // The reports service knows which months have comparable plans and actuals.
-    rate: completionRate
-  };
+  const { dayCount, hasData = dayCount > 0, actualKwh, completionRate } = values;
+  check(count(actualKwh) && count(dayCount) && hasData === (dayCount > 0));
+  const { plan, actual } = generationAmounts({ ...values, hasData });
+  check(completionRate == null || Number.isFinite(completionRate));
+  const rate = actual != null && plan > 0 ? completionRate ?? null : null;
+  return { plan, actual, days: dayCount, rate };
+}
+
+function comparableMonths(total, rows) {
+  // Keep the independent totals. Only paired, positive targets and their own
+  // actuals contribute to the rate, including months reporting exactly zero.
+  const sum = (items, key) => items.reduce((n, item) => n + (item[key] ?? 0), 0);
+  check(sum(rows, 'plan') === (total.plan ?? 0) && sum(rows, 'actual') === (total.actual ?? 0)
+    && sum(rows, 'days') === total.days);
+  const paired = rows.filter(row => row.plan > 0 && row.actual != null);
+  const rate = percentage(sum(paired, 'actual'), sum(paired, 'plan'));
+  return { ...total, comparable: paired.length, rate };
 }
 
 export function annualSummary(report, site, month) {
-  check(report.stationId === site && report.year === month.slice(0, 4));
-  const entry = report.months.find(row => row.month === month);
+  const { months, year } = report;
+  check(report.stationId === site && year === month.slice(0, 4) && Array.isArray(months));
+  check(months.every(row => isMonth(row.month) && row.month.startsWith(year) &&
+    (row.stationId == null || row.stationId === site)));
+  check(new Set(months.map(row => row.month)).size === months.length);
+  const entry = months.find(row => row.month === month);
   check(entry?.cumulative);
-  return { period: annualValues(entry.cumulative), year: annualValues(report.total) };
+  const period = annualValues(entry.cumulative);
+  const fullYear = annualValues(report.total);
+  // Legacy summaries can omit monthly details. Do not infer a month count.
+  if (months.every(row => row.dayCount == null)) return { period, year: fullYear };
+  const rows = months.map(row => ({ month: row.month, ...annualValues(row) }));
+  return {
+    period: comparableMonths(period, rows.filter(row => row.month <= month)),
+    year: comparableMonths(fullYear, rows)
+  };
 }
 
 function totals(total, archived) {

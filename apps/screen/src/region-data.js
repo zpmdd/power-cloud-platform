@@ -20,7 +20,7 @@ export function markerFor(site, month, result) {
   const { monthly, assets, denied, conflict } = result;
   const report = denied ? null : monthly.value;
   const list = denied ? null : assets.value;
-  const readings = Boolean(report?.days.length);
+  const readings = report?.hasData;
   const warnings = list?.filter(item => item.status === 'warning').length;
   let availability = '数据可用';
   if (denied) availability = '无访问权限';
@@ -28,13 +28,13 @@ export function markerFor(site, month, result) {
   else if (!report && !list) availability = '数据不可用';
   else if (!report) availability = '月报读取失败';
   else if (!list) availability = '设备读取失败';
-  else if (!readings && !list.length) availability = '暂无月报和设备';
-  else if (!readings) availability = '暂无月报';
+  else if (!readings && !list.length) availability = '暂无日报和设备';
+  else if (!readings) availability = report.hasPlan ? '暂无日报' : '暂无月报';
   else if (!list.length) availability = '暂无设备';
+  else if (!report.hasPlan) availability = '暂无计划';
   return {
     id: site.id, name: site.name, capacity: denied ? null : site.capacityMW ?? null,
-    actual: readings ? report.actualKwh : null,
-    plan: readings || report?.planKwh > 0 ? report.planKwh : null,
+    actual: report?.actual ?? null, plan: report?.plan ?? null, completion: report?.completion ?? null,
     devices: list?.length ?? null, warnings: warnings ?? null,
     normal: list ? list.length - warnings : null,
     availability, denied, failed: !report || !list

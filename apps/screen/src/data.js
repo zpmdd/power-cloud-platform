@@ -1,5 +1,7 @@
 export const DEFAULT_MONTH = '2026-11';
 export const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format;
+export const amount = value => value == null ? '—' : integer(value);
+export const rate = value => value == null ? '—' : value.toFixed(2) + '%';
 export const isMonth = value => /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value);
 
 export function shiftMonth(month, delta) {
@@ -63,8 +65,17 @@ export function percentage(amount, base) {
   return Number(scaled / divisor + halfUp) / 100;
 }
 
-export function summarize({ month, planKwh, actualKwh, days }) {
-  if (!isMonth(month) || !Number.isSafeInteger(planKwh) || planKwh < 0) throw new Error('月计划数据无效');
+// Old responses use 0 for both a missing plan and an explicit zero target.
+// Only a positive amount proves a plan exists when the flag is absent.
+export function generationAmounts({ planKwh, hasPlan = planKwh > 0, actualKwh, hasData }) {
+  if (typeof hasPlan !== 'boolean' || !Number.isSafeInteger(planKwh) || planKwh < 0) {
+    throw new Error('月计划数据无效');
+  }
+  return { plan: hasPlan ? planKwh : null, actual: hasData ? actualKwh : null };
+}
+
+export function summarize({ month, planKwh, hasPlan, actualKwh, days }) {
+  if (!isMonth(month)) throw new Error('月份无效');
   const [year, number] = month.split('-').map(Number);
   const lastDay = new Date(Date.UTC(year, number, 0)).getUTCDate();
   const data = [...days].sort((a, b) => a.date.localeCompare(b.date));
@@ -78,10 +89,13 @@ export function summarize({ month, planKwh, actualKwh, days }) {
     return total;
   });
   if (total !== actualKwh) throw new Error('日报合计与月报不一致');
+  const hasData = data.length > 0;
+  const { plan, actual } = generationAmounts({ planKwh, hasPlan, actualKwh, hasData });
   return {
-    month, planKwh, actualKwh, days: data, cumulative,
-    completion: data.length ? percentage(actualKwh, planKwh) : null,
-    average: data.length ? actualKwh / data.length : null
+    month, planKwh, actualKwh, hasPlan: plan != null, hasData, days: data, cumulative,
+    plan, actual,
+    completion: actual != null && plan > 0 ? percentage(actual, plan) : null,
+    average: hasData ? actualKwh / data.length : null
   };
 }
 

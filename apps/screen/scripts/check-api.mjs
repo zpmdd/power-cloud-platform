@@ -41,12 +41,15 @@ for (const { id } of sites) {
   for (const [month, days] of [['2026-10', 31], ['2026-11', 30], ['2026-12', 31], ['2027-01', 0]]) {
     const report = await energy(id, month, signal);
     if (month === '2026-11') {
-      assert.equal(marker.actual, report.actualKwh);
-      assert.equal(marker.plan, report.planKwh);
+      assert.equal(marker.actual, report.actual);
+      assert.equal(marker.plan, report.plan);
+      assert.equal(marker.completion, report.completion);
     }
     assert.equal(report.days.length, days);
     assert.equal(report.cumulative.at(-1) ?? 0, report.actualKwh);
-    if (!days) assert.equal(report.completion, null);
+    assert.equal(report.actual, days ? report.actualKwh : null);
+    assert.equal(report.plan, report.hasPlan ? report.planKwh : null);
+    if (!days || !report.plan) assert.equal(report.completion, null);
     const overview = await readOperations(id, month, signal);
     assert.ok(Object.values(overview).every(Boolean));
     const { annual, inspections, production, defects } = overview;
@@ -73,7 +76,7 @@ for (const { id } of sites) {
     assert.equal(production.period.total, monthlyPlans.length);
     assert.equal(production.period.archived, monthlyPlans.filter(t => t.status === 'archived').length);
     assert.equal(defects.total, (await get('/defects?month=' + month)).length);
-    console.log(id, month, '日报', days, '实绩/计划', report.actualKwh, report.planKwh, 'kWh',
+    console.log(id, month, '日报', days, '实绩/计划', report.actual ?? '—', report.plan ?? '—', 'kWh',
       '截至当月/全年', annual.period.actual, annual.year.actual, '巡检', inspections.period.total,
       '生产', production.period.total, '当月缺陷', defects.total);
   }

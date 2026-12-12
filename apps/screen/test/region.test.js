@@ -94,13 +94,35 @@ test('无日报、实绩为零与无设备分别展示，单站缺项时不将�
   assert.deepEqual([actual, plan, warnings], [null, null, 0]);
 });
 
+test('同一个计划数值 0 在两站含义不同，缺项不得由其他站记录补齐', async t => {
+  api(t, {
+    '/S1/energy?month=2026-11': { ...mockReport('S1', 41, 0), hasPlan: false },
+    '/S2/energy?month=2026-11': { ...mockReport('S2', null, 0), hasPlan: true }
+  });
+  const { rows, actual, plan } = await regionData(sites, month, new AbortController().signal);
+  assert.deepEqual(rows.map(row => [row.plan, row.actual, row.completion, row.availability]), [
+    [null, 41, null, '暂无计划'], [0, null, null, '暂无日报']
+  ]);
+  assert.deepEqual([actual, plan], [null, null]);
+});
+
+test('区域保留已建的零计划和已报零电量，完成率只在本站有正计划和日报时显示', async t => {
+  api(t, {
+    '/S1/energy?month=2026-11': { ...mockReport('S1', 0, 0), hasPlan: true },
+    '/S2/energy?month=2026-11': { ...mockReport('S2', 0, 32), hasPlan: true }
+  });
+  const { rows, actual, plan } = await regionData(sites, month, new AbortController().signal);
+  assert.deepEqual(rows.map(row => [row.plan, row.actual, row.completion]), [[0, 0, null], [32, 0, 0]]);
+  assert.deepEqual([actual, plan], [0, 32]);
+});
+
 test('401 或 403 时不显示该站业务指标，不回退其他角色', async t => {
   const paths = api(t, { '/S1/devices': 403, '/S2/energy?month=2026-11': 401 });
   const { rows, actual, plan, warnings } = await regionData(sites, month, new AbortController().signal);
   assert.equal(paths.length, 4);
   for (const row of rows) {
     assert.equal(row.denied, true);
-    assert.deepEqual([row.actual, row.plan, row.capacity, row.warnings], [null, null, null, null]);
+    assert.deepEqual([row.actual, row.plan, row.completion, row.capacity, row.warnings], [null, null, null, null, null]);
   }
   assert.deepEqual([actual, plan, warnings], [null, null, null]);
 });

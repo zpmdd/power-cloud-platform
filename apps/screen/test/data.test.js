@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summarize, isMonth, shiftMonth, devices, deviceInfo, energy, stations } from '../src/data.js';
+import { amount, rate, summarize, isMonth, shiftMonth, devices, deviceInfo, energy, stations } from '../src/data.js';
 
 const month = '2026-11';
 const report = {
@@ -38,6 +38,33 @@ test('空月份和零发电量具有不同含义', () => {
   const zero = summarize({ ...report, actualKwh: 0, days: [{ ...report.days[0], kwh: 0 }] });
   assert.equal(zero.average, 0);
   assert.equal(zero.completion, 0);
+});
+
+test('月发电卡将缺计划、已建零计划、无日报与实报零分开，保留接口整数', () => {
+  for (const [plan, actual, expected] of [
+    [null, null, ['—', '—', '—']], [null, 41, ['—', '41', '—']], [null, 0, ['—', '0', '—']],
+    [0, null, ['0', '—', '—']], [0, 41, ['0', '41', '—']], [0, 0, ['0', '0', '—']],
+    [32, null, ['32', '—', '—']], [32, 0, ['32', '0', '0.00%']], [32, 1, ['32', '1', '3.13%']]
+  ]) {
+    const data = summarize({
+      month, hasPlan: plan != null, planKwh: plan ?? 0, actualKwh: actual ?? 0,
+      days: actual == null ? [] : [{ date: month + '-01', kwh: actual, version: 1 }]
+    });
+    assert.deepEqual([data.planKwh, data.actualKwh], [plan ?? 0, actual ?? 0]);
+    assert.deepEqual([data.hasPlan, data.hasData], [plan != null, actual != null]);
+    assert.deepEqual([amount(data.plan), amount(data.actual), rate(data.completion)], expected);
+  }
+});
+
+test('旧服务没有计划标志时仅信任正计划，错误的标志类型拒绝展示', () => {
+  assert.equal(summarize(report).plan, 500);
+  for (const sample of [report, { ...report, actualKwh: 0, days: [] }]) {
+    const old = summarize({ ...sample, planKwh: 0 });
+    assert.equal(old.plan, null);
+    assert.equal(old.completion, null);
+    assert.equal(old.hasPlan, false);
+  }
+  assert.throws(() => summarize({ ...report, hasPlan: 'false' }), /月计划数据无效/);
 });
 
 test('拒绝跨月、重复、负数及日报合计不符的数据', () => {
