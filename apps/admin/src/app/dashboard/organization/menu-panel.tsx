@@ -70,7 +70,10 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps) {
       </div>
       {unconfirmed && (
         <div role="alert" className="bg-muted flex flex-wrap items-center justify-between gap-2 rounded-lg p-3 text-sm">
-          <span>菜单 V{layout.version + 1} 保存结果未确认。请重读核对历史，勿重复提交。</span>
+          <span>
+            菜单 V{layout.version + 1} 保存结果未确认。请重读核对历史，勿重复提交。
+            <span className="text-muted-foreground block text-xs">重读只核对方案内容，无法确认由谁保存。</span>
+          </span>
           <Button size="sm" disabled={busy || failure?.conflict} onClick={() => void editor.persist()}>
             {busy ? "正在重读…" : "重读核对"}
           </Button>

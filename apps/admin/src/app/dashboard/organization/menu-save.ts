@@ -96,11 +96,14 @@ export function useMenuSave({ data, layout, report, reload, replace }: MenuEdito
         setDraft(undefined);
         setSource(undefined);
         replace(latest);
+        const current =
+          latest.version === expected
+            ? "实际工作台导航与登录权限不变。"
+            : `后续还有调整，当前为菜单 V${latest.version}。`;
         toast.success(`已核对菜单 V${expected}，虚构导航未发布`, {
-          description:
-            latest.version === expected
-              ? "实际工作台导航与登录权限不变。"
-              : `后续还有调整，当前为菜单 V${latest.version}。`,
+          description: unconfirmed
+            ? `重读只核对方案内容。账号模式下，管理者可查站内操作记录确认保存人。${current}`
+            : current,
         });
       },
     );
