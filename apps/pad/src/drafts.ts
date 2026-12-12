@@ -4,6 +4,53 @@ import { editable, isTask, LIMIT, ROLE, STATION, samePeriod, type Task } from '.
 
 const prefix = `power-cloud-platform:pad:v1:${ROLE}:${STATION}:`
 
+function draftPrefix(scope?: string) {
+  return scope === undefined ? prefix : `power-cloud-platform:pad:account:v1:${encodeURIComponent(scope)}:`
+}
+
+function storage(scope?: string) {
+  return scope === undefined ? localStorage : sessionStorage
+}
+
+// 账号草稿只保留表单、核对版本所需的任务字段及旧图引用。服务端附加的身份信息不随响应落盘。
+const draftFields = [
+  'task',
+  'savedAt',
+  'note',
+  'answers',
+  'itemId',
+  'value',
+  'photos',
+  'missingPhotos',
+  'id',
+  'stationId',
+  'planId',
+  'planVersion',
+  'title',
+  'status',
+  'result',
+  'version',
+  'plannedDate',
+  'plannedEndDate',
+  'history',
+  'at',
+  'action',
+  'role',
+  'mime',
+  'size',
+  'name',
+  'inspectionItems',
+  'standardId',
+  'standardVersion',
+  'standardName',
+  'target',
+  'standard',
+  'method',
+  'inputType',
+  'options',
+  'example',
+]
+
 export interface Draft extends Report {
   task: Task
   savedAt: string
@@ -67,19 +114,26 @@ function validSavedPhotos(draft: Draft) {
 }
 
 // 仅缓存实际编辑过的任务，可在页面已加载但 API 暂不可用时继续填写。
-export function readDrafts() {
+export function readDrafts(account?: { scope: string; tasks: Task[] }) {
   const drafts = new Map<string, Draft>()
   let warning = ''
   try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i)
-      if (!key?.startsWith(prefix)) continue
+    const store = storage(account?.scope)
+    const base = draftPrefix(account?.scope)
+    // 登录后只按本站已核实的完整任务号读取，避免枚举或离线展示其他账号、其他任务的缓存。
+    const keys = account
+      ? account.tasks.filter(task => task.stationId === STATION).map(task => base + task.id)
+      : Array.from({ length: store.length }, (_, index) => store.key(index))
+    for (const key of keys) {
+      if (!key?.startsWith(base)) continue
       try {
-        const value: Draft = JSON.parse(localStorage.getItem(key) ?? 'null')
+        const raw = store.getItem(key)
+        if (raw === null) continue
+        const value: Draft = JSON.parse(raw)
         if (
           isTask(value?.task) &&
           editable(value.task) &&
-          key === prefix + value.task.id &&
+          key === base + value.task.id &&
           typeof value.note === 'string' &&
           value.note.length <= LIMIT &&
           validDraftAnswers(value.task.inspectionItems ?? [], value.answers ?? []) &&
@@ -100,23 +154,26 @@ export function readDrafts() {
   return { drafts, warning }
 }
 
-export function writeDraft(task: Task, report: Report): Draft {
+export function writeDraft(task: Task, report: Report, scope?: string): Draft {
   const { note, answers, photos = [], missingPhotos = 0 } = report
   const draft = { task, note, answers, photos, missingPhotos, savedAt: new Date().toISOString() }
   // 新图只留在当前页面内存。持久化仅记需要重选的张数和已提交的引用。
   const selected = photos.flatMap(photo => ('id' in photo ? [{ id: photo.id }] : []))
   const stored = { ...draft, photos: selected, missingPhotos: missingPhotos + photos.length - selected.length }
   try {
-    localStorage.setItem(prefix + task.id, JSON.stringify(stored))
+    storage(scope).setItem(
+      draftPrefix(scope) + task.id,
+      JSON.stringify(stored, scope === undefined ? undefined : draftFields),
+    )
     return draft
   } catch {
     return { ...draft, temporary: true }
   }
 }
 
-export function removeDraft(id: string): boolean {
+export function removeDraft(id: string, scope?: string): boolean {
   try {
-    localStorage.removeItem(prefix + id)
+    storage(scope).removeItem(draftPrefix(scope) + id)
     return true
   } catch {
     return false

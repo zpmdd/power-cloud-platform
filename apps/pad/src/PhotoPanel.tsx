@@ -1,10 +1,12 @@
 import { ImagePlus, Maximize2, X } from 'lucide-preact'
-import type { ComponentChildren } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { type ComponentChildren, createContext } from 'preact'
+import { useContext, useEffect, useRef, useState } from 'preact/hooks'
 import { MAX_PHOTOS, type NewPhoto, type PhotoInput, type PhotoRef } from './photos'
 import { makeSample, samples } from './sample-photos'
 import { readPhoto, type Task } from './tasks'
 import './photos.css'
+
+export const PhotoReader = createContext(readPhoto)
 
 interface TileProps {
   task: Task
@@ -13,6 +15,7 @@ interface TileProps {
 }
 
 function PhotoTile({ task, photo, children }: TileProps) {
+  const loadPhoto = useContext(PhotoReader)
   const dialog = useRef<HTMLDialogElement>(null)
   const [preview, setPreview] = useState('')
   const [error, setError] = useState('')
@@ -26,7 +29,7 @@ function PhotoTile({ task, photo, children }: TileProps) {
     let objectUrl = ''
     setPreview('')
     setError('')
-    readPhoto(task, photo, controller.signal)
+    loadPhoto(task, photo, controller.signal)
       .then(blob => {
         if (controller.signal.aborted) return
         objectUrl = URL.createObjectURL(blob)
@@ -40,7 +43,7 @@ function PhotoTile({ task, photo, children }: TileProps) {
       controller.abort()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [task, photo, attempt])
+  }, [task, photo, attempt, loadPhoto])
 
   return (
     <div class="photo-tile">

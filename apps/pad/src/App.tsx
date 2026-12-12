@@ -1,8 +1,10 @@
-import { AlertTriangle, MapPin, RefreshCw, UserRound, Wifi, WifiOff } from 'lucide-preact'
+import { AlertTriangle, LogOut, MapPin, RefreshCw, UserRound, Wifi, WifiOff } from 'lucide-preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { confirmed, readDrafts, removeDraft, writeDraft } from './drafts'
+import type { PadAccount } from './account'
+import { confirmed, type Draft, readDrafts, removeDraft, writeDraft } from './drafts'
 import { IncompleteNotice } from './IncompleteNotice'
 import type { Report } from './inspection'
+import { PhotoReader } from './PhotoPanel'
 import { filterTasks, inTab, type Tab, TaskList } from './TaskList'
 import { TaskSheet } from './TaskSheet'
 import {
@@ -11,6 +13,7 @@ import {
   editable,
   loadBoard,
   prioritize,
+  readPhoto,
   submitTask,
   type Task,
   VersionConflict,
@@ -23,9 +26,25 @@ function message(error: unknown, writing: boolean) {
   return error instanceof Error ? error.message : '操作失败，请稍后重试。'
 }
 
-export function App() {
+const demo = { loadBoard, submitTask, readPhoto }
+
+type Session = { account: PadAccount; signal: AbortSignal; logout: () => void }
+
+export function App({ session }: { session?: Session }) {
+  return (
+    <PhotoReader.Provider value={session ? session.account.client.readPhoto : demo.readPhoto}>
+      <Workspace session={session} />
+    </PhotoReader.Provider>
+  )
+}
+
+function Workspace({ session }: { session?: Session }) {
+  const client = session ? session.account.client : demo
+  const scope = session?.account.draftScope
   const [board, setBoard] = useState<Board>()
-  const [{ drafts, warning }, setLocal] = useState(readDrafts)
+  const [{ drafts, warning }, setLocal] = useState(() =>
+    session ? { drafts: new Map<string, Draft>(), warning: '' } : readDrafts(),
+  )
   const latestDrafts = useRef(drafts)
   latestDrafts.current = drafts
   const [offline, setOffline] = useState(!navigator.onLine)
@@ -41,7 +60,9 @@ export function App() {
   const [day, setDay] = useState('')
   const [detail, showDetail] = useState(false)
 
-  const tasks = denied ? [] : prioritize(board?.tasks ?? Array.from(drafts.values(), draft => draft.task))
+  const tasks = denied
+    ? []
+    : prioritize(board?.tasks ?? (session ? [] : Array.from(drafts.values(), draft => draft.task)))
   const visible = filterTasks(tasks, tab, query, day)
   const current = unavailable ? undefined : (visible.find(task => task.id === selection) ?? visible[0])
   const view = useRef({ id: current?.id, tab, query, day })
@@ -49,18 +70,24 @@ export function App() {
   const next = day ? filterTasks(tasks, '待处理', '', day)[0] : tasks.find(editable)
   const loading = busy === 'load'
   const sending = busy === 'submit'
-  const problem = offline ? '网络已断开。可继续填写，联网后请手动重试。' : issue
+  const problem = offline
+    ? session && !board
+      ? '网络已断开。请联网后手动重试，核对本站任务。'
+      : '网络已断开。可继续填写，联网后请手动重试。'
+    : issue
   const incomplete = denied || problem ? 0 : (board?.incompleteCount ?? 0)
   const ready = !!board && !problem && !busy
 
   function updateDraft(task: Task, report: Report) {
+    if (session?.signal.aborted) return
     select(task.id)
-    const draft = writeDraft(task, report)
+    const draft = writeDraft(task, report, scope)
     setLocal(prev => ({ ...prev, drafts: new Map(prev.drafts).set(task.id, draft) }))
   }
 
   function discard(id: string) {
-    const removed = removeDraft(id)
+    if (session?.signal.aborted) return
+    const removed = removeDraft(id, scope)
     setLocal(prev => {
       const remaining = new Map(prev.drafts)
       remaining.delete(id)
@@ -73,7 +100,8 @@ export function App() {
     locked.current = true
     setBusy('load')
     try {
-      const latest = await loadBoard()
+      const latest = await client.loadBoard()
+      if (session?.signal.aborted) return
       // 筛选可能隐藏上次点选的任务，以响应到达时实际显示的完整编号为准。
       const shown = view.current
       if (shown.id) {
@@ -90,12 +118,21 @@ export function App() {
       setIssue('')
       setDenied(false)
       setConflict('')
+      let local = latestDrafts.current
+      if (session) {
+        const saved = readDrafts({ scope: session.account.draftScope, tasks: latest.tasks })
+        // 当前页内的草稿更新更晚，还可能含有未提交的新照片。
+        for (const [id, draft] of local) saved.drafts.set(id, draft)
+        local = saved.drafts
+        setLocal(saved)
+      }
       // 回执可能丢失。只确认原版本的下一次提交，并与刷新期间仍可编辑的最新草稿核对。
       for (const task of latest.tasks) {
-        const draft = latestDrafts.current.get(task.id)
+        const draft = local.get(task.id)
         if (draft && confirmed(task, draft)) discard(task.id)
       }
     } catch (error) {
+      if (session?.signal.aborted) return
       if (error instanceof AccessDenied) setDenied(true)
       setIssue(message(error, false))
     } finally {
@@ -134,12 +171,14 @@ export function App() {
     setBusy('submit')
     if (!drafts.has(current.id)) updateDraft(current, report)
     try {
-      const updated = await submitTask(current, report.note, report.answers, report.photos)
+      const updated = await client.submitTask(current, report.note, report.answers, report.photos)
+      if (session?.signal.aborted) return
       setBoard({ ...board, tasks: tasks.map(task => (task.id === updated.id ? updated : task)) })
       select(updated.id)
       setTab('全部')
       discard(updated.id)
     } catch (error) {
+      if (session?.signal.aborted) return
       if (error instanceof VersionConflict) setConflict(current.id)
       if (error instanceof AccessDenied) setDenied(true)
       setIssue(message(error, true))
@@ -164,7 +203,7 @@ export function App() {
 
   return (
     <div class="app">
-      <header class="topbar">
+      <header class={session ? 'topbar signed-in' : 'topbar'}>
         <div class="brand">
           <img src="/mark.svg" alt="" width="36" height="36" />
           电力云平台
@@ -172,16 +211,29 @@ export function App() {
         <span class="section-title">现场巡检</span>
         <span class="station">
           <MapPin size={18} />
-          {board?.station ?? '虚构样例'}
+          {board?.station ?? (session ? '核对站点' : '虚构样例')}
         </span>
         <span class={`connection${problem ? ' interrupted' : ''}`} role="status">
           {problem ? <WifiOff size={19} /> : <Wifi size={19} />}
           {offline ? '已离线' : loading ? '连接中' : issue ? '待刷新' : board ? '已连接' : '连接中'}
         </span>
-        <span class="role">
-          <UserRound size={18} />
-          巡检员
-        </span>
+        {session ? (
+          <>
+            <span class="account-name" title={session.account.username}>
+              <UserRound size={18} />
+              <bdi>{session.account.username}</bdi>
+            </span>
+            <button type="button" class="logout" onClick={session.logout}>
+              <LogOut size={18} />
+              退出登录
+            </button>
+          </>
+        ) : (
+          <span class="role">
+            <UserRound size={18} />
+            巡检员
+          </span>
+        )}
       </header>
 
       {problem && (
