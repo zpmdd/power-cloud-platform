@@ -4,74 +4,34 @@ import { CalendarDays, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useResource } from "@/hooks/use-resource";
 import { number } from "@/lib/power";
 
 import { FileButton, MonthSelect } from "../../_components/controls";
 import { useStation } from "../../_components/scope";
 import { Pending } from "../../_components/state";
 import { ReportDetails } from "./report-details";
-import {
-  type Breakdown,
-  type Metric,
-  measures,
-  missingTicketFields,
-  type Overview,
-  type SafetyMetric,
-  stationRows,
-  unverifiedTicket,
-} from "./report-metrics";
+import { type Breakdown, type Metric, measures, type SafetyMetric, stationRows } from "./report-metrics";
 import { CompletionList } from "./report-tickets";
 import { type Kind, type Report, safetyPath, weeksInMonth } from "./safety";
+import type { useSafetyReport } from "./use-safety-report";
 
 type ReportScope = {
-  query: string;
   project: string;
   showStation: () => void;
   openRecord: (kind: Kind, id: string) => void;
 };
 
-function useOverview(report?: Report) {
-  const { station, role } = useStation();
-  const path = report ? safetyPath(station.id, `overview?from=${report.startDate}&to=${report.endDate}`) : null;
-  const enhanced = useResource<Overview>(role, path ? `${path}&includeTicketDetails=1` : null);
-  // 旧版只接受 from 和 to。权限、网络等其他错误直接显示。
-  const unsupported = enhanced.error === "查询条件无效";
-  const original = useResource<Overview>(role, unsupported ? path : null);
-  const resource = unsupported ? original : enhanced;
-  const result = resource.data;
-  const mismatch =
-    result &&
-    (result.stationId !== station.id ||
-      result.from !== report?.startDate ||
-      result.to !== report.endDate ||
-      !Array.isArray(result.events) ||
-      !Array.isArray(result.inspections) ||
-      !Array.isArray(result.tickets) ||
-      result.tickets.some(
-        (row) =>
-          !row ||
-          typeof row.date !== "string" ||
-          row.date < result.from ||
-          row.date > result.to ||
-          (row.type !== "work" && row.type !== "operation"),
-      ));
-  const legacy = unsupported || (!mismatch && result?.tickets.some(missingTicketFields));
-  return {
-    data: mismatch ? undefined : result,
-    legacy,
-    unverified: !mismatch && result?.tickets.some(unverifiedTicket),
-    error: mismatch ? "返回的站点、日期或明细与查询不符，请重试。" : resource.error,
-    reload: enhanced.reload,
-  };
-}
+type ReportResource = ReturnType<typeof useSafetyReport>;
+type ReportOverview = ReportResource["overview"];
 
-type ReportOverview = ReturnType<typeof useOverview>;
-
-function monthRange(month: string) {
-  const [year, index] = month.split("-").map(Number);
-  const end = new Date(Date.UTC(year, index, 0)).toISOString().slice(0, 10);
-  return { start: `${month}-01`, end };
+// 限制文件名长度，替换路径符和控制字符。短版本号同时区分清理或截短后同名的项目部。
+function reportFilename(stationId: string, title: string, period: string, project: string, version?: string) {
+  const clean = (name: string, limit: number) =>
+    Array.from(name.replace(/[<>:"/\\|?*\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "_"))
+      .slice(0, limit)
+      .join("");
+  const scope = project ? `项目部「${clean(project, 24)}」` : "全站";
+  return `电力云平台-${clean(stationId, 12)}-${title}-${period}-${scope}${version ? `-版本${version}` : ""}-虚构.csv`;
 }
 
 export function SafetyReport({
@@ -80,33 +40,25 @@ export function SafetyReport({
   changeWeek,
   ...scope
 }: ReportScope & {
-  report: ReturnType<typeof useResource<Report>>;
+  report: ReportResource;
   week: string;
   changeWeek: (value: string) => void;
 }) {
   const { month, station } = useStation();
   const weeks = weeksInMonth(month);
   const firstWeek = weeks.find((item) => item.start.startsWith(month)) ?? weeks[0];
-  const data = report.data;
+  const { data, snapshot, overview, query } = report;
+  const version = snapshot?.slice(0, 12);
   const title = week ? "安全管理周报" : "安全管理月报";
-  const range = week ? weeks.find((item) => item.value === week) : monthRange(month);
-  const mismatch =
-    data &&
-    (!range ||
-      data.stationId !== station.id ||
-      data.periodType !== (week ? "week" : "month") ||
-      data.period !== (week || month) ||
-      data.startDate !== range.start ||
-      data.endDate !== range.end);
-  const overview = useOverview(scope.project || mismatch ? undefined : data);
-  const exportQuery = scope.project || overview.legacy ? scope.query : `${scope.query}&includeTicketDetails=1`;
-  const canExport = !!data && !mismatch && (!!scope.project || (!!overview.data && !overview.unverified));
+  const exportQuery = scope.project ? query : `${query}&includeTicketDetails=1`;
+  const path =
+    snapshot && !overview.unverified ? safetyPath(station.id, `export?${exportQuery}&snapshot=${snapshot}`) : null;
   return (
     <section className="panel">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 @xl:px-5">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="panel-title">{title}</h2>
-          {data && !mismatch && (
+          {data && (
             <span className="text-muted-foreground inline-flex items-center gap-1.5 text-xs tabular-nums">
               <CalendarDays className="size-3.5" />
               {data.startDate} 至 {data.endDate}
@@ -143,20 +95,29 @@ export function SafetyReport({
             </Select>
           )}
           <FileButton
-            key={canExport ? exportQuery : "disabled"}
-            path={safetyPath(station.id, `export?${exportQuery}`)}
-            filename={`电力云平台-${station.id}-${title}-${week || month}-${scope.project ? "选定项目部" : "全站"}-虚构.csv`}
-            disabled={!canExport}
+            key={path ?? "disabled"}
+            path={path ?? ""}
+            filename={reportFilename(station.id, title, week || month, scope.project, version)}
+            disabled={!path}
           />
         </div>
       </div>
-      {data && !mismatch ? (
-        <ReportSummary key={scope.query} data={data} overview={overview} {...scope} />
+      {data ? (
+        <>
+          {report.legacy ? (
+            <p role="status" className="border-b px-4 py-2 text-xs @xl:px-5">
+              当前服务仅支持旧版查询，无法核对报表版本。仍可查阅统计和明细，升级服务后再导出报表。
+            </p>
+          ) : (
+            <p className="text-muted-foreground border-b px-4 py-2 text-xs @xl:px-5">
+              报表版本 <span className="font-mono">{version}</span> ·
+              导出时核对版本。若记录有变动，请先点“刷新数据”再导出。
+            </p>
+          )}
+          <ReportSummary key={query} data={data} query={query} overview={overview} {...scope} />
+        </>
       ) : (
-        <Pending
-          error={mismatch ? "报表的站点或周期与查询不符，无法核实统计范围，已停止展示和导出。" : report.error}
-          reload={report.reload}
-        />
+        <Pending error={report.error} reload={report.reload} />
       )}
     </section>
   );
@@ -214,7 +175,7 @@ function StationOverview({ overview, view }: { overview: ReportOverview; view: (
       )}
       {overview.legacy && !overview.unverified && (
         <p role="status" className="text-muted-foreground col-span-full border-t px-4 py-2 text-xs @xl:px-5">
-          当前概览接口未完整提供票据项目部、状态和完成时间，报表导出沿用原有列。
+          旧版概览未完整提供票据项目部、状态和完成时间，缺失字段按未提供列示。
         </p>
       )}
       {!result.events.length && !result.tickets.length && !result.inspections.length && (
@@ -233,7 +194,7 @@ function ReportSummary({
   openRecord,
   query,
   overview,
-}: ReportScope & { data: Report; overview: ReportOverview }) {
+}: ReportScope & { data: Report; query: string; overview: ReportOverview }) {
   const [selected, select] = useState<Breakdown | undefined>(undefined);
   function view(metric: SafetyMetric) {
     select({ metric, count: data[metric] });
@@ -243,7 +204,7 @@ function ReportSummary({
     <>
       <div className="bg-muted/30 text-muted-foreground flex flex-wrap items-center justify-between gap-1 px-4 py-2 text-xs @xl:px-5">
         <h3 className="text-foreground font-medium [overflow-wrap:anywhere]">
-          检查与隐患 · {project || "本站全部项目"}
+          检查与隐患 · {project ? `项目部「${project}」` : "本站全部项目"}
         </h3>
         <span>按北京时间统计，点选指标查看明细</span>
       </div>

@@ -23,17 +23,16 @@ import {
   type Hazard,
   type Inspection,
   kindOf,
-  type Report,
-  reportQuery,
   type SafetyRecord,
   safetyPath,
   weeksInMonth,
 } from "./_components/safety";
+import { useSafetyReport } from "./_components/use-safety-report";
 
 const scopeHints = {
   operator: "安排和执行检查、登记隐患、调整责任人与期限、提交整改",
   reviewer: "复查整改、退回补充和归档检查",
-  manager: "跨站查阅 · 只读",
+  manager: "授权站点只读",
 };
 
 const projectLabel = (name: string) => (name ? `「${name}」` : "全部项目部");
@@ -54,8 +53,7 @@ export default function SafetyPage() {
     ).value;
   const inspections = useResource<Inspection[]>(role, safetyPath(station.id, "inspections"));
   const hazards = useResource<Hazard[]>(role, safetyPath(station.id, "hazards"));
-  const query = reportQuery(month, week, project);
-  const report = useResource<Report>(role, safetyPath(station.id, `stats?${query}`));
+  const report = useSafetyReport(week, project);
   const projects = [
     ...new Set(
       [
@@ -147,7 +145,6 @@ export default function SafetyPage() {
         report={report}
         week={week}
         changeWeek={setSelectedWeek}
-        query={query}
         project={project}
         showStation={() => setProject("")}
         openRecord={(kind, id) => setDialog({ type: "detail", kind, id })}

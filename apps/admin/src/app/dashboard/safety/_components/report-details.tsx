@@ -68,7 +68,9 @@ export function ReportDetails({ target, report, project, query, close, openRecor
             {title} · {count} {unit}
           </DialogTitle>
           <DialogDescription className="text-xs leading-relaxed [overflow-wrap:anywhere] tabular-nums">
-            {station.name} · {project || "本站全部项目"} · {report.startDate} 至 {report.endDate}（北京时间）
+            {station.name} · {project ? `项目部「${project}」` : "本站全部项目"} · {report.startDate} 至{" "}
+            {report.endDate}（北京时间）
+            {"count" in target && "。检查与隐患明细按打开时的记录查询，若有变动请刷新报表。"}
           </DialogDescription>
         </DialogHeader>
         {scopeMismatch && <Pending error="明细与所选项目部不符，请重试。" reload={request.reload} />}
