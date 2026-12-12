@@ -5,7 +5,7 @@ import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ApiError, errorMessage, jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, errorMessage, jsonRequest, localIdentity, stationPath } from "@/lib/api";
 import { type Role, roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
@@ -38,7 +38,7 @@ type Activity = {
   stationId: string;
   at: string;
   role: Role;
-  actorId: string | null;
+  actorId: string | null | undefined;
   resource: Resource | null;
   action: string;
   subjectId: string;
@@ -88,7 +88,8 @@ function readPage(page: unknown, stationId: string, query: Query): ActivityPage 
       stationId,
       at: item.at,
       role: item.role,
-      actorId: item.actorId ?? null,
+      // 旧记录可能没有操作人字段，不能据此推断为演示操作。
+      actorId: Object.hasOwn(item, "actorId") ? item.actorId : undefined,
       resource: isResource(item.resource) ? item.resource : null,
       action: item.action,
       subjectId: item.subjectId,
@@ -108,8 +109,11 @@ function activityError(error: unknown, resource: Query["resource"]) {
   return "无法读取本站操作记录，请重试。";
 }
 
-function ActorNumber({ id }: { id: string | null }) {
-  if (id === null) return <span className="text-muted-foreground">演示角色</span>;
+function ActorNumber({ id }: { id: Activity["actorId"] }) {
+  if (id === undefined || id === null) {
+    const label = id === null && !localIdentity ? "演示角色" : "未记录";
+    return <span className="text-muted-foreground">{label}</span>;
+  }
   const short = `${id.slice(0, 6)}…${id.slice(-4)}`;
   return (
     <Popover>
@@ -205,7 +209,7 @@ export function StationActivity() {
         if (signal.aborted) return;
         const parsed = readPage(page, station.id, query);
         if (parsed) setResult({ query, data: parsed });
-        else setResult({ query, error: "操作记录与本站或查询条件不符，请重新加载。" });
+        else setResult({ query, error: "操作记录格式异常或与本站查询条件不符，请重试。" });
       },
       (error) => {
         if (!signal.aborted) setResult({ query, error: activityError(error, query.resource) });
