@@ -33,10 +33,20 @@ function matchesModel(row: Model, detail: Model) {
     row.model === detail.model &&
     row.type === detail.type &&
     row.manufacturer === detail.manufacturer &&
+    row.deviceCount === row.deviceIds.length &&
+    new Set(row.deviceIds).size === row.deviceCount &&
+    detail.deviceIds.length === associated.size &&
     detail.deviceCount === associated.size &&
+    detail.deviceIds.every((id) => typeof id === "string" && id.trim().length > 0) &&
     row.deviceIds.every((id) => associated.has(id)) &&
     !detail.maintenanceRecords?.some((entry) => !associated.has(entry.deviceId))
   );
+}
+
+function stationDevices(root: Area) {
+  const areas = flattenAreas(root);
+  if (areas.every((area) => area.deviceIds === undefined)) return undefined;
+  return new Set(areas.flatMap((area) => area.deviceIds ?? []));
 }
 
 function SpecificationsView({ parameters, maintenanceRecords }: Specifications) {
@@ -212,10 +222,11 @@ export function AssetDetails({
   catalog: { data?: ModelClass[]; error?: string; reload: () => void };
   refresh: () => void;
 }) {
-  const { station, role } = useStation();
+  const { station: site, role } = useStation();
   const [saving, setSaving] = useState(false);
   const titles = { model: "设备型号详情", device: "设备台账详情", binding: "模型分类绑定" };
   const isModel = selection.kind === "model";
+  const station = { ...site, deviceIds: isModel ? stationDevices(root) : undefined };
   const path = stationPath(station.id, `assets/${isModel ? "models/" : ""}${encodeURIComponent(selection.id)}`);
   const detail = useResource<Model | Detail>(role, path);
   const classes = catalog.data ?? [];
@@ -223,7 +234,10 @@ export function AssetDetails({
   const matched =
     data &&
     ("deviceIds" in data
-      ? isModel && data.model === selection.id && matchesModel(selection.row, data)
+      ? isModel &&
+        data.model === selection.id &&
+        matchesModel(selection.row, data) &&
+        data.deviceIds.every((id) => station.deviceIds?.has(id) ?? id.startsWith(`${station.id}-`))
       : !isModel && data.stationId === station.id && data.id === selection.id);
   return (
     <Dialog

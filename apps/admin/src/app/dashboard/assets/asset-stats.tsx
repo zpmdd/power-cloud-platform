@@ -2,6 +2,7 @@ import { Box, CircleAlert, Cpu, MapPin } from "lucide-react";
 
 import { number } from "@/lib/power";
 
+import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
 import { type Area, flattenAreas, type ModelClass, type Stats } from "./assets";
 
@@ -42,6 +43,7 @@ function Distribution({
 }
 
 export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area; classes: ModelClass[] }) {
+  const { station } = useStation();
   const metrics = [
     { label: "设备总数", count: stats.total, detail: `${Object.keys(stats.byType).length} 类设备`, icon: Cpu },
     { label: "告警设备", count: stats.byStatus.warning, detail: `${stats.byStatus.normal} 台正常`, icon: CircleAlert },
@@ -61,7 +63,7 @@ export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area;
   return (
     <>
       <div className="flex flex-wrap gap-x-5 gap-y-1 border-t px-4 py-3 text-[0.8125rem]">
-        <span>{stats.stationName ?? root.name}</span>
+        <span>{station.name}</span>
         <span>能源类型　{stats.energyType ?? "—"}</span>
         <span>业主　{stats.owner ?? "—"}</span>
         <span>全站装机　{number(stats.capacityMW)} MW</span>

@@ -25,6 +25,7 @@ import {
   emptyFilters,
   type Filters,
   type ModelClass,
+  matchesStationName,
   type Stats,
 } from "./assets";
 import { PositionEditor } from "./position-editor";
@@ -112,8 +113,9 @@ export default function AssetsPage() {
     );
   }
   if (
-    (root && root.id !== station.id) ||
-    (stats.data && stats.data.stationId !== station.id) ||
+    (root && (root.id !== station.id || !matchesStationName(station.name, root.name))) ||
+    (stats.data &&
+      (stats.data.stationId !== station.id || !matchesStationName(station.name, stats.data.stationName))) ||
     devices?.some((item) => item.stationId !== station.id)
   ) {
     return <Pending error="台账数据与当前站点不匹配" reload={refresh} />;

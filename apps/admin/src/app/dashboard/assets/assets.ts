@@ -4,6 +4,7 @@ import type { DeviceDetail, Role } from "@/lib/power";
 export type Area = {
   id: string;
   name: string;
+  deviceIds?: string[];
   deviceCount: number;
   children: Area[];
 };
@@ -66,6 +67,11 @@ export type Stats = {
 
 export function flattenAreas(root: Area): Area[] {
   return [root, ...root.children.flatMap(flattenAreas)];
+}
+
+export function matchesStationName(expected: string, reported?: string | null) {
+  if (reported === undefined || reported === null) return true;
+  return typeof reported === "string" && (!reported.trim() || reported.trim() === expected.trim());
 }
 
 export const emptyFilters = { q: "", type: "", model: "", status: "", marking: "", locked: "", modelClassId: "" };

@@ -1,7 +1,7 @@
 import { ApiError, errorMessage, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, Station } from "@/lib/power";
 
-import { type AssetType, assetQuery, type Filters, type Stats } from "./assets";
+import { type AssetType, assetQuery, type Filters, matchesStationName, type Stats } from "./assets";
 
 type Attributes = { stationId: string; owner: string; energyType: string };
 export type StationStats = Stats & Attributes & { stationName: string };
@@ -60,6 +60,9 @@ function count(value: number) {
 
 function checkStats(site: Station, row: Stats) {
   if (row.stationId !== site.id) throw new ApiError("统计结果与请求站点不匹配", 409);
+  if (!matchesStationName(site.name, row.stationName)) {
+    throw new ApiError("统计站名与授权站点不一致，请刷新授权站点", 409);
+  }
   if (!Number.isFinite(row.capacityMW) || row.capacityMW < 0 || row.capacityMW !== site.capacityMW) {
     throw new ApiError("装机容量与站点资料不一致，请刷新授权站点", 409);
   }
@@ -93,14 +96,21 @@ export function comparisonStats(role: Role, sites: Station[], filters: Filters, 
     checkStats(site, row);
     let { owner, energyType } = row;
     if (!owner?.trim() || !energyType?.trim()) {
-      const profile = await jsonRequest<Partial<Attributes>>(role, stationPath(site.id, "sites"), signal);
+      const profile = await jsonRequest<Partial<Attributes> & { name?: string }>(
+        role,
+        stationPath(site.id, "sites"),
+        signal,
+      );
+      if (!matchesStationName(site.name, profile.name)) {
+        throw new ApiError("档案站名与授权站点不一致，请刷新授权站点", 409);
+      }
       if (profile.stationId !== site.id || !profile.owner?.trim() || !profile.energyType?.trim()) {
         throw new ApiError("站点档案缺少对应业主或能源类型", 409);
       }
       owner = profile.owner;
       energyType = profile.energyType;
     }
-    return { ...row, stationName: row.stationName ?? site.name, owner, energyType };
+    return { ...row, stationName: site.name, owner, energyType };
   });
 }
 
