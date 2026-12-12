@@ -24,6 +24,20 @@ import { type Details, detailPath, detailProblem, loadPlans, type PlanRow } from
 
 type PlanProps = { plan: PlanRow; reload: () => void };
 
+const reservedPlanNames = new Map([
+  ["全部工作计划", "全部工作计划（计划名称）"],
+  ["未记录", "未记录（计划名称）"],
+]);
+const reservedLabels = new Set(reservedPlanNames.values());
+
+function workPlanLabel(value?: string) {
+  const name = value?.trim();
+  if (!name) return "未记录";
+  // 与提示文字相同的原名用引号标明。原名自带左引号时也包一层，避免再次撞名。
+  if (reservedLabels.has(name) || name.startsWith("「")) return `「${name}」`;
+  return reservedPlanNames.get(name) ?? name;
+}
+
 function Status({ plan }: Pick<PlanProps, "plan">) {
   if (plan.enabled === undefined) return <span className="text-muted-foreground text-xs">旧版方案</span>;
   return (
@@ -135,7 +149,7 @@ function PlanPanel({ plan, reload }: PlanProps) {
           )}
           <div className="min-w-0">
             <dt className="text-muted-foreground text-xs">生产工作计划</dt>
-            <dd className="mt-1 [overflow-wrap:anywhere]">{plan.workPlan?.trim() || "未记录"}</dd>
+            <dd className="mt-1 [overflow-wrap:anywhere] whitespace-pre-wrap">{workPlanLabel(plan.workPlan)}</dd>
           </div>
         </dl>
       </div>
@@ -167,12 +181,13 @@ function FilterBar({ rows, filters, change }: { rows: PlanRow[]; filters: Filter
   const options: Record<string, string> = { all: "全部工作计划" };
   if (plans.has("") || filters.workPlan === "missing") options.missing = "未记录";
   for (const name of [...plans].filter(Boolean).sort((a, b) => a.localeCompare(b, "zh-CN"))) {
-    options[planValue(name)] = name === "未记录" || name === options.all ? `${name}（计划名称）` : name;
+    options[planValue(name)] = workPlanLabel(name);
   }
-  if (!Object.hasOwn(options, filters.workPlan)) options[filters.workPlan] = filters.workPlan.slice("value:".length);
+  if (!Object.hasOwn(options, filters.workPlan))
+    options[filters.workPlan] = workPlanLabel(filters.workPlan.slice("value:".length));
   return (
     <section aria-label="巡检方案筛选" className="panel flex flex-wrap items-end gap-3 p-4">
-      <div className="min-w-0 flex-1 basis-56 space-y-1.5">
+      <div className="min-w-0 flex-1 basis-56 space-y-1.5" title={options[filters.workPlan]}>
         <span className="text-muted-foreground text-xs">生产工作计划</span>
         <Picker
           label="生产工作计划"
@@ -257,8 +272,8 @@ function Directory({
               <span className="text-sm font-medium [overflow-wrap:anywhere]">{plan.name}</span>
               <Status plan={plan} />
             </span>
-            <span className="text-muted-foreground block text-xs [overflow-wrap:anywhere]">
-              工作计划　{plan.workPlan?.trim() || "未记录"}
+            <span className="text-muted-foreground block text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
+              工作计划　{workPlanLabel(plan.workPlan)}
             </span>
             <span className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
               {!("legacy" in plan) && <span>{plan.cycle}</span>}
