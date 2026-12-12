@@ -56,6 +56,7 @@ export function listCsv(station: Station, rows: Row[]) {
 
 export function ListExport({ title, rows }: { title: string; rows: Row[] }) {
   const { station } = useStation();
+  const filename = `电力云平台-生产任务-${title}-${station.id}（虚构）.csv`;
 
   function save() {
     if (!rows.length) return;
@@ -64,17 +65,17 @@ export function ListExport({ title, rows }: { title: string; rows: Row[] }) {
       const csv = listCsv(station, rows);
       const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
       link.href = url;
-      link.download = `生产任务-${title}-${station.id}（虚构）.csv`;
+      link.download = filename;
       setTimeout(() => URL.revokeObjectURL(url), 30000);
       link.click();
-      toast.success(`已请求导出当前列表，共 ${rows.length} 条`);
+      toast.success(`已请求下载 ${filename}`, { description: `当前列表共 ${rows.length} 条` });
     } catch {
       toast.error("导出失败，请刷新本站列表后重试。");
     }
   }
 
   return (
-    <Button className="ml-auto" size="sm" variant="outline" disabled={!rows.length} onClick={save}>
+    <Button className="ml-auto" size="sm" variant="outline" title={filename} disabled={!rows.length} onClick={save}>
       <Download />
       导出当前列表 CSV
     </Button>
