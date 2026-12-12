@@ -32,7 +32,7 @@ type Preview = {
   rows: { line: number; id: string; assetCode: string; changed: boolean; errors: string[] }[];
 };
 
-function TemplateButton({ disabled }: { disabled: boolean }) {
+function TemplateButton({ disabled, describedBy }: { disabled: boolean; describedBy: string }) {
   const { station, role } = useStation();
   const { busy, failure, execute } = useOperation();
   useEffect(() => {
@@ -41,6 +41,7 @@ function TemplateButton({ disabled }: { disabled: boolean }) {
   return (
     <Button
       variant="outline"
+      aria-describedby={describedBy}
       disabled={disabled || busy}
       onClick={() =>
         void execute(
@@ -56,7 +57,7 @@ function TemplateButton({ disabled }: { disabled: boolean }) {
       }
     >
       <Download />
-      {busy ? "下载中…" : "下载 CSV 样表"}
+      {busy ? "下载中…" : "下载 CSV 样表（含本站现值）"}
     </Button>
   );
 }
@@ -72,38 +73,60 @@ async function readCSV(file: File) {
   }
 }
 
-function PreviewTable({ report }: { report: Preview }) {
+function PreviewTable({ report, previous }: { report: Preview; previous: boolean }) {
+  const [errorsOnly, setErrorsOnly] = useState(report.invalid > 0);
+  const rows = errorsOnly ? report.rows.filter((row) => row.errors.length > 0) : report.rows;
   return (
     <>
       <div role="status" className="space-y-1">
+        {previous && <p className="font-medium">上次预检结果，仅供核对</p>}
         <p>
-          共 {report.total} 行 · 待更新 {report.changed} 行 · 未变更 {report.unchanged} 行 · 错误 {report.invalid} 行
+          共 {report.total} 行 · 有变更 {report.changed} 行 · 未变更 {report.unchanged} 行 · 错误 {report.invalid} 行
         </p>
-        {report.invalid > 0 && <p className="text-destructive">全批暂未写入。请按行号修正后重新预检。</p>}
+        {report.invalid > 0 && (
+          <p className="text-destructive">整批未写入。请按行号修正后重选文件并预检。若记录已变更，请重新下载样表。</p>
+        )}
         {!report.invalid && !report.changed && <p>样表与当前台账一致，无需导入。</p>}
-        {!report.invalid && report.changed > 0 && <p>预检通过。确认后将整批更新，未变更的行会跳过。</p>}
+        {!previous && !report.invalid && report.changed > 0 && <p>预检通过。确认后将整批更新，未变更的行会跳过。</p>}
       </div>
+      {report.invalid > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-muted-foreground text-xs">表头为第 1 行，跨行备注按该条记录的起始行定位。</p>
+          {report.valid > 0 && (
+            <Button size="sm" variant="outline" onClick={() => setErrorsOnly(!errorsOnly)}>
+              {errorsOnly ? `查看全部 ${report.total} 行` : `只看错误 ${report.invalid} 行`}
+            </Button>
+          )}
+        </div>
+      )}
       <div className="max-h-[40dvh] overflow-auto rounded-lg border">
         <table className="data-table">
-          <thead className="bg-background sticky top-0">
+          <caption className="sr-only">{errorsOnly ? "预检错误行" : "全部预检结果"}</caption>
+          <thead className="bg-background sticky top-0 z-10">
             <tr>
-              <th>行号</th>
+              <th className="bg-muted sticky left-0">行号</th>
               <th>设备编号</th>
               <th>资产编号</th>
               <th>预检结果</th>
             </tr>
           </thead>
           <tbody>
-            {report.rows.map((row) => (
+            {rows.map((row) => (
               <tr key={row.line}>
-                <td>{row.line}</td>
+                <th scope="row" className="bg-background sticky left-0">
+                  {row.line}
+                </th>
                 <td className="max-w-40 [overflow-wrap:anywhere] whitespace-normal">{row.id || "—"}</td>
                 <td className="max-w-44 [overflow-wrap:anywhere] whitespace-normal">{row.assetCode || "—"}</td>
-                <td className="min-w-36 whitespace-normal">
+                <td className="min-w-44 whitespace-normal">
                   {row.errors.length ? (
-                    <span className="text-destructive">{row.errors.join("、")}</span>
+                    <ul className="text-destructive space-y-1">
+                      {row.errors.map((message) => (
+                        <li key={message}>{message}</li>
+                      ))}
+                    </ul>
                   ) : (
-                    <span>{row.changed ? "待更新" : "未变更"}</span>
+                    <span>{row.changed ? "有变更" : "未变更"}</span>
                   )}
                 </td>
               </tr>
@@ -116,12 +139,13 @@ function PreviewTable({ report }: { report: Preview }) {
 }
 
 type ImportProps = {
+  disabled: boolean;
   close: (refresh: boolean) => void;
   reset: () => void;
   showBatches: (id?: string) => void;
 };
 
-function ImportDialog({ close, reset, showBatches }: ImportProps) {
+function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
   const [file, setFile] = useState<File | undefined>(undefined);
@@ -193,15 +217,26 @@ function ImportDialog({ close, reset, showBatches }: ImportProps) {
         <DialogHeader>
           <DialogTitle>{report ? "台账导入预检" : "导入台账资料"}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
-            {station.name} · {report ? file?.name : "只更新本站已有设备，整批确认前不会写入。"}
+            {station.name} · {report ? file?.name : "预检不会写入台账。确认后只更新有变更的行。"}
           </DialogDescription>
         </DialogHeader>
+        <Failure failure={failure} onRefresh={report ? undefined : reset} />
+        {report && failure && <p>请先核对导入记录，避免重复提交。如仍需修改，请下载最新样表并重新预检。</p>}
         {report ? (
-          !failure && <PreviewTable report={report} />
+          <PreviewTable report={report} previous={Boolean(failure)} />
         ) : (
           <div className="space-y-3">
-            <p>请下载本站最新样表，可删除无需修改的行。保留表头、设备编号和版本，内部资产编号须在本站唯一。</p>
-            <p>日期请用 YYYY-MM-DD，留空会清除原值。仅填写虚构资料，不含真实人员或现场地址。</p>
+            <div className="bg-muted/50 flex flex-wrap items-center gap-3 rounded-lg p-3">
+              <p id="import-scope" className="min-w-0 flex-1 basis-56 text-sm leading-relaxed">
+                样表含本站全部设备的当前登记值，只能更新已有设备。请填写虚构资料。
+              </p>
+              <TemplateButton disabled={disabled || busy} describedBy="import-scope" />
+            </div>
+            <ol className="list-decimal space-y-1.5 pl-5 leading-relaxed">
+              <li>可删除无需修改的行。保留原表头和 7 列顺序，不改设备编号和版本。每台设备只留一行。</li>
+              <li>资产编号必填，最多 64 字，本站唯一，不区分大小写。运维单位最多 80 字，备注最多 300 字。</li>
+              <li>投运日期和登记日期用 YYYY-MM-DD。日期、运维单位和备注留空会清除原值。</li>
+            </ol>
             <Label htmlFor="register-csv">CSV 样表 · UTF-8 · 最多 100 行数据、24 KiB</Label>
             <Input
               id="register-csv"
@@ -212,13 +247,11 @@ function ImportDialog({ close, reset, showBatches }: ImportProps) {
             />
           </div>
         )}
-        <Failure failure={failure} onRefresh={reset} />
-        {report && failure && <p>请先核对导入记录，再下载最新样表重新预检。</p>}
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={dismiss}>
             取消
           </Button>
-          {report && !failure && (
+          {report && (
             <Button variant="outline" disabled={busy} onClick={reset}>
               重选文件
             </Button>
@@ -247,7 +280,7 @@ export function RegisterActions({ disabled, reload }: { disabled: boolean; reloa
   const [batches, setBatches] = useState<{ id?: string }>();
   return (
     <>
-      <TemplateButton disabled={disabled} />
+      <TemplateButton disabled={disabled} describedBy="register-scope" />
       <Button variant="outline" disabled={disabled} onClick={() => setBatches({})}>
         <History />
         导入记录
@@ -261,6 +294,7 @@ export function RegisterActions({ disabled, reload }: { disabled: boolean; reloa
       {upload && role === "operator" && (
         <ImportDialog
           key={attempt}
+          disabled={disabled}
           close={(refresh) => {
             setUpload(false);
             if (refresh) reload();

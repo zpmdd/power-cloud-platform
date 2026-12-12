@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import type { Device, DeviceDetail } from "@/lib/power";
+import { type Device, type DeviceDetail, roles } from "@/lib/power";
 
 import { FileButton, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
@@ -84,6 +84,9 @@ function DevicePanel({ id, children }: { id: string; children: ReactNode }) {
               <FileText className="text-muted-foreground size-4" />
               {device.attachmentId}.txt
             </div>
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              附件仅含站点编号和所选设备的名称、型号。本站全部登记现值见 CSV 样表。
+            </p>
             <FileButton
               attachment
               path={stationPath(station.id, `attachments/${encodeURIComponent(device.attachmentId)}`)}
@@ -150,10 +153,13 @@ export function DeviceRegister() {
         </Button>
         <RegisterActions disabled={!matched || !devices.length} reload={register.reload} />
       </PageHeading>
-      <p className="text-muted-foreground text-sm">
-        虚构演示 · 仅补充本站已有设备的台账资料，不新增设备，不改变三维展示、告警或装机容量。
-        {role !== "operator" && "当前角色只读。"}
-      </p>
+      <div id="register-scope" className="text-muted-foreground space-y-1 text-sm leading-relaxed">
+        <p>
+          <strong className="text-foreground font-medium">CSV 样表含本站全部设备的当前登记值</strong>
+          ，不受列表筛选影响。仅维护已有设备的虚构资料，不新增设备，不改变三维展示、告警或装机容量。
+        </p>
+        {role !== "operator" && <p>{roles[role].name}只读，可下载样表和查看历史记录，不能修订、预检或导入台账。</p>}
+      </div>
       {!list.data && <Pending {...list} />}
       {list.data && (register.error ?? (register.data && !matched)) && (
         <Pending
