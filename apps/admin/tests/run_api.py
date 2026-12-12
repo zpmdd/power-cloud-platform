@@ -18,6 +18,7 @@ def run():
     with TemporaryDirectory(dir=ADMIN) as folder:
         database = Path(folder) / "demo.sqlite"
         with closing(sqlite3.connect(database)) as db, db:
+            db.row_factory = sqlite3.Row
             initialize(db)
             for module in REGISTRY.values():
                 module.initialize(db)

@@ -79,7 +79,7 @@ export default function AssetsPage() {
   return (
     <div className="space-y-5">
       <PageHeading
-        title="设备台账"
+        title="设备运维中心"
         detail={`${station.name} · 装机 ${number(station.capacityMW)} MW · 设备与点位均为虚构样例${role !== "operator" ? " · 只读" : ""}`}
         reload={refresh}
       >
