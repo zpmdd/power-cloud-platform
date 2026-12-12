@@ -21,7 +21,19 @@ import { maxPhotoBytes, type Photo, supportedImage } from "./photo-files";
 
 type Owner = { taskId: string; defectId?: never } | { defectId: string; taskId?: never };
 
-function Preview({ role, basePath, label, photo }: { role: Role; basePath: string; label: string; photo: Photo }) {
+function Preview({
+  role,
+  basePath,
+  label,
+  photo,
+  position,
+}: {
+  role: Role;
+  basePath: string;
+  label: string;
+  photo: Photo;
+  position: string;
+}) {
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState("");
   const src = "id" in photo ? url : photo.dataUrl;
@@ -87,7 +99,7 @@ function Preview({ role, basePath, label, photo }: { role: Role; basePath: strin
         <button
           type="button"
           className="bg-muted relative block h-24 w-full overflow-hidden rounded-md"
-          aria-label={`放大查看 ${photo.name}`}
+          aria-label={`放大查看 ${photo.name}${position}`}
         >
           <Image unoptimized fill src={src} alt={photo.name} className="object-contain" onError={failed} />
           <Expand className="absolute right-1.5 bottom-1.5 size-5 rounded bg-black/60 p-1 text-white" />
@@ -97,7 +109,8 @@ function Preview({ role, basePath, label, photo }: { role: Role; basePath: strin
         <DialogHeader className="min-w-0 pr-7">
           <DialogTitle className="leading-normal [overflow-wrap:anywhere]">{photo.name}</DialogTitle>
           <DialogDescription>
-            {label} · 虚构样例 · {Math.ceil(size / 1024)} KiB
+            {label}
+            {position} · 虚构样例 · {Math.ceil(size / 1024)} KiB
           </DialogDescription>
         </DialogHeader>
         <div className="bg-muted relative h-[min(65dvh,42rem)] rounded-lg">
@@ -131,21 +144,29 @@ export function PhotoGallery({
   const resource = defectId ? `defects/${encodeURIComponent(id)}/photos` : `evidence/${encodeURIComponent(id)}`;
   const basePath = stationPath(station.id, resource);
   const label = defectId ? "缺陷照片" : "巡检照片";
+  const repeated = new Set(photos.map((photo) => photo.name)).size !== photos.length;
 
   // 切换角色、站点或单据时一并卸载大图和缩略图，即使新旧照片编号相同。
   return (
     <ul key={`${role}:${basePath}`} className="flex flex-wrap gap-2">
-      {photos.map((photo) => (
+      {photos.map((photo, index) => (
         <li
           key={"id" in photo ? `stored:${photo.id}` : `new:${photo.name}`}
           className="w-40 max-w-full space-y-1 rounded-lg border p-1.5"
         >
-          <Preview role={role} basePath={basePath} label={label} photo={photo} />
+          <Preview
+            role={role}
+            basePath={basePath}
+            label={label}
+            photo={photo}
+            position={repeated ? ` · 第 ${index + 1} 张，共 ${photos.length} 张` : ""}
+          />
           <p className="truncate text-xs" title={photo.name}>
             {photo.name}
           </p>
           <div className="flex flex-wrap items-center justify-between gap-1">
             <span className="text-muted-foreground text-xs">
+              {repeated && `${index + 1} / ${photos.length} · `}
               {remove && ("id" in photo ? "沿用 · " : "新图 · ")}
               {Math.ceil(photo.size / 1024)} KiB
             </span>
@@ -155,7 +176,7 @@ export function PhotoGallery({
                 size="xs"
                 variant="ghost"
                 disabled={disabled}
-                aria-label={`移除 ${photo.name}`}
+                aria-label={`移除 ${photo.name}${repeated ? ` · 第 ${index + 1} 张` : ""}`}
                 onClick={() => remove(photo)}
               >
                 <X />

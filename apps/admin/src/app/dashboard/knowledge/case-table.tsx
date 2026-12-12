@@ -238,7 +238,14 @@ export function CaseTable({ rows, manage, refresh, filters }: TableProps) {
           </>
         )}
       </div>
-      {detail && <CaseDetail id={detail} manage={manage} close={() => setDetail(undefined)} />}
+      {detail && (
+        <CaseDetail
+          key={JSON.stringify([role, station.id, manage, detail])}
+          id={detail}
+          manage={manage}
+          close={() => setDetail(undefined)}
+        />
+      )}
       {canWrite && action && <ShareDialog action={action} close={() => setAction(undefined)} refresh={refresh} />}
     </>
   );

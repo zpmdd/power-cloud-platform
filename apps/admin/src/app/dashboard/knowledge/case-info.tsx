@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
@@ -6,7 +8,7 @@ import { type Role, roles, timestamp } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { CasePhotos } from "./case-photos";
-import { duration, matchesCase } from "./case-source";
+import { duration, matchesCase, samePublication } from "./case-source";
 
 export type KnowledgeCase = {
   id: string;
@@ -118,7 +120,20 @@ export function CaseDetail({ id, manage, close }: { id: string; manage: boolean;
   const prefix = manage ? "knowledge/shares/" : "knowledge/";
   const path = stationPath(station.id, prefix + encodeURIComponent(id));
   const detail = useResource<KnowledgeCase>(role, path);
-  const row = detail.data && matchesCase(detail.data, station.id, id, manage) ? detail.data : undefined;
+  const [imagesOpen, setImagesOpen] = useState(false);
+  const original = detail.data && matchesCase(detail.data, station.id, id, manage) ? detail.data : undefined;
+  const check = useResource<KnowledgeCase>(role, imagesOpen && original ? path : null);
+  const changed = original && check.data && !samePublication(original, check.data, station.id, manage);
+  const row = changed || check.error ? undefined : original;
+  function reload() {
+    setImagesOpen(false);
+    detail.reload();
+  }
+  function error() {
+    if (check.error) return `无法核对共享状态（${check.error}），已收起旧详情。请重试。`;
+    if (changed) return "案例已变更，已收起旧详情。请重新加载后再核对原单附图。";
+    return detail.data ? "案例与本站记录不符或已取消共享，请重新加载。" : detail.error;
+  }
   return (
     <Dialog
       open
@@ -136,12 +151,7 @@ export function CaseDetail({ id, manage, close }: { id: string; manage: boolean;
             {row && ` · ${sourceLabel(row)}`}
           </DialogDescription>
         </DialogHeader>
-        {!row && (
-          <Pending
-            reload={detail.reload}
-            error={detail.data ? "案例与本站记录不符或已取消共享，请重新加载。" : detail.error}
-          />
-        )}
+        {!row && <Pending reload={reload} error={error()} />}
         {row && (
           <>
             <dl className="grid min-w-0 gap-3 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere]">
@@ -187,8 +197,10 @@ export function CaseDetail({ id, manage, close }: { id: string; manage: boolean;
               <CasePhotos
                 key={JSON.stringify([role, path, row.version, row.sourceVersion])}
                 row={row}
-                path={path}
-                manage={manage}
+                open={imagesOpen}
+                toggle={() => setImagesOpen(!imagesOpen)}
+                verified={Boolean(check.data)}
+                recheck={check.reload}
               />
             )}
             {manage && <ShareHistory id={row.id} />}
