@@ -184,7 +184,7 @@ function StationDefects({
   const type = deviceOptions.find((device) => device.id === filters.deviceId)?.type ?? filters.deviceType;
   const categoryOptions = (categories ?? [])
     .filter((category) => !type || category.deviceType === type)
-    .map((category) => ({ id: category.id, name: categoryLabel(category, !type) }));
+    .map((category) => ({ id: category.id, name: categoryLabel(category, !type), textValue: category.name }));
   const { setFilters: saveFilters } = criteria;
   const invalidCategory = Boolean(
     readOnly && categories && filters.categoryId && !categoryOptions.some((option) => option.id === filters.categoryId),

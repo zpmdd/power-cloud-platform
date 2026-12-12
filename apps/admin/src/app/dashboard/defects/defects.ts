@@ -86,7 +86,8 @@ export function elapsedText(seconds?: number | null) {
 
 export function categoryLabel(item: Category | ManagedCategory, showType = true) {
   const prefix = showType ? `${item.deviceType} · ` : "";
-  return prefix + item.name + ("enabled" in item && !item.enabled ? "（已停用）" : "");
+  const status = "enabled" in item && !item.enabled ? "（已停用）" : "";
+  return `${prefix}「${item.name}」${status}`;
 }
 
 export const categoryPath = (stationId: string, id: string) =>

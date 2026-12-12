@@ -16,11 +16,13 @@ export function Choice({
   label: string;
   value: string;
   onChange: (value: string) => void;
-  options: { id: string; name: string }[];
+  options: { id: string; name: string; textValue?: string }[];
   required?: boolean;
   disabled?: boolean;
   id?: string;
 }) {
+  const all = `全部${label}`;
+  const selected = value || required ? options.find((item) => item.id === value)?.name : all;
   return (
     <Select
       value={value || (required ? "" : "all")}
@@ -28,21 +30,22 @@ export function Choice({
       disabled={disabled}
       required={required}
     >
-      <SelectTrigger
-        className="w-full min-w-0"
-        aria-label={label}
-        id={id}
-        title={options.find((item) => item.id === value)?.name}
-      >
+      <SelectTrigger className="w-full min-w-0" aria-label={label} id={id} title={selected}>
         <SelectValue placeholder={`请选择${label}`} />
       </SelectTrigger>
       <SelectContent position="popper">
-        {!required && <SelectItem value="all">全部{label}</SelectItem>}
+        {!required && (
+          <SelectItem value="all" title={all}>
+            {all}
+          </SelectItem>
+        )}
         {options.map((option) => (
           <SelectItem
             key={option.id}
             value={option.id}
-            className="max-w-[min(28rem,calc(100vw-2rem))] [overflow-wrap:anywhere]"
+            title={option.name}
+            textValue={option.textValue}
+            className="max-w-[min(28rem,calc(100vw-2rem))] [overflow-wrap:anywhere] whitespace-pre-wrap"
           >
             {option.name}
           </SelectItem>
