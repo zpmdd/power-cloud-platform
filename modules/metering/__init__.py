@@ -11,6 +11,8 @@ from domain import SCOPES, Problem, check, now
 
 YEAR = r"[1-9][0-9]{3}"
 MONTH = YEAR + r"-(?:0[1-9]|1[0-2])"
+MAX_DAILY_DAYS = 366
+LIMITED_FILTERS = {"true": True, "false": False, "null": None}
 TYPES = ("generation", "export", "import", "auxiliary")
 FIELDS = {
     "plans": ("kwh",),
@@ -177,7 +179,7 @@ def _daily_detail(db, sid, day):
     return dict(stationId=sid, day=record, sources=dict(generation=generation, independent=independent))
 
 
-def _daily_export(db, sid, month, unit):
+def _daily_export(sid, rows, label, unit):
     def amount(value):
         if value is None or unit == "kwh":
             return value
@@ -189,13 +191,13 @@ def _daily_export(db, sid, month, unit):
     writer.writerow(["电站（虚构样例）", "日期", "发电量" + suffix, "上网电量" + suffix,
                      "下网电量" + suffix, "综合厂用电量" + suffix, "限电状态",
                      "限电量" + suffix, "故障损失电量" + suffix, "发电日报版本", "独立电量日报版本"])
-    for row in _daily_rows(db, sid, month + "-01", month + "-31"):
+    for row in rows:
         writer.writerow([sid, row["date"], amount(row["generationKwh"]), amount(row["exportKwh"]),
                          amount(row["importKwh"]), amount(row["auxiliaryKwh"]),
                          {True: "限电", False: "未限电", None: ""}[row["limited"]],
                          amount(row["curtailedKwh"]), amount(row["faultLossKwh"]),
                          row["generationVersion"], row["version"]])
-    return f"{sid}-{month}-daily-{unit}.csv", "text/csv", "\ufeff" + output.getvalue()
+    return f"{sid}-{label}-{unit}.csv", "text/csv", "\ufeff" + output.getvalue()
 
 
 def _month_data(db, sid, months):
@@ -243,6 +245,43 @@ def _param(query, key, default, pattern):
     return values[0]
 
 
+def _report_date(value):
+    check(re.fullmatch(MONTH + r"-[0-9]{2}", value), 400, "日报日期无效，请使用 YYYY-MM-DD")
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise Problem(400, "日报日期无效") from None
+
+
+def _daily_range(db, sid, query, *, export):
+    allowed = {"startDate", "endDate", "curtailed"}
+    if export:
+        allowed.add("unit")
+    check("month" not in query, 400, "日报区间查询和限电筛选不能与月份混用")
+    check(set(query) <= allowed, 400, "日报区间查询参数无效")
+    check(len(query.get("startDate", ())) == len(query.get("endDate", ())) == 1,
+          400, "请各提供一次起止日报日期 startDate 和 endDate")
+    start, end = query["startDate"][0], query["endDate"][0]
+    # 存储的日期即东八区日报业务日，只按自然日计数，包含两端。
+    count = (_report_date(end) - _report_date(start)).days + 1
+    check(count > 0, 400, "起始日报日期不能晚于结束日期")
+    check(count <= MAX_DAILY_DAYS, 400, f"本机单次最多查询 {MAX_DAILY_DAYS} 个自然日（含起止日期）")
+
+    rows = _daily_rows(db, sid, start, end)
+    flag = "all"
+    if "curtailed" in query:
+        values = query["curtailed"]
+        check(len(values) == 1 and values[0] in LIMITED_FILTERS,
+              400, "限电筛选 curtailed 仅接受 true、false 或 null")
+        flag = values[0]
+        limited = LIMITED_FILTERS[flag]
+        rows = (row for row in rows if row["limited"] is limited)
+    if export:
+        unit = _param(query, "unit", "kwh", r"kwh|wan")
+        return _daily_export(sid, rows, f"{start}-{end}-daily-{flag}", unit)
+    return dict(stationId=sid, startDate=start, endDate=end, days=list(rows))
+
+
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
     if not tail:
@@ -261,23 +300,22 @@ def handle(db, method, sid, tail, query, role, body):
         months = [f"{year}-{m:02}" for m in range(start, end + 1)]
         rows, _ = _month_data(db, sid, months)
         return dict(stationId=sid, year=year, months=rows, total=_total(rows))
-    if tail == ["daily", "export"]:
-        check(method == "GET", 405, "合并日报仅支持导出")
-        check(set(query) <= {"month", "unit"}, 400, "整月导出仅接受月份和单位")
-        month = _param(query, "month", "2026-11", MONTH)
-        unit = _param(query, "unit", "kwh", r"kwh|wan")
-        return _daily_export(db, sid, month, unit)
+    if tail in (["daily"], ["daily", "export"]):
+        check(method == "GET", 405, "合并日报仅支持查询和导出")
+        export = tail == ["daily", "export"]
+        if export and set(query) <= {"month", "unit"}:
+            month = _param(query, "month", "2026-11", MONTH)
+            unit = _param(query, "unit", "kwh", r"kwh|wan")
+            rows = _daily_rows(db, sid, month + "-01", month + "-31")
+            return _daily_export(sid, rows, f"{month}-daily", unit)
+        return _daily_range(db, sid, query, export=export)
     if tail[0] in FIELDS and (len(tail) == 2 or tail[2:] == ["history"]):
         check(not query)
         kind, period = tail[:2]
         if kind == "plans":
             check(re.fullmatch(MONTH, period), 400, "计划月份无效")
         else:
-            check(re.fullmatch(MONTH + r"-[0-9]{2}", period), 400, "日报日期无效")
-            try:
-                date.fromisoformat(period)
-            except ValueError:
-                raise Problem(400, "日报日期无效") from None
+            _report_date(period)
         if len(tail) == 3:
             check(method == "GET", 405, "历史仅支持查询")
             return _history(db, sid, kind, period)

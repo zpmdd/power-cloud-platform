@@ -125,6 +125,102 @@ class MeteringTest(unittest.TestCase):
         self.reject(405, "metering/daily/export", "POST")
         self.reject(405, "metering/daily/export", "PUT")
 
+    def test_daily_range_matches_months_and_filters_latest_versions(self):
+        start, end = "2026-11-30", "2026-12-01"
+        query = f"?startDate={start}&endDate={end}"
+        daily = "metering/daily"
+        other = self.request(daily + query, role="manager", sid="S2")
+        self.request("energy/" + start, "PUT", dict(version=1, kwh=0, reason="虚构发电复核"))
+        change = dict(version=1, limited=True, curtailedKwh=0, reason="虚构限电复核")
+        self.request(daily + "/" + start, "PUT", change)
+        self.reject(409, daily + "/" + start, "PUT", change)
+        self.request(daily + "/" + start, "PUT", dict(version=2, exportKwh=1, reason="虚构上网复核"))
+        self.db.execute("PRAGMA query_only = ON")
+        expected = [self.request()["days"][-1], self.request("metering?month=2026-12")["days"][0]]
+        self.assertEqual(self.request(daily + query, role="reviewer"),
+                         dict(stationId="S1", startDate=start, endDate=end, days=expected))
+        self.assertEqual(self.request(daily + query, role="manager", sid="S2"), other)
+        self.assertEqual([d["date"] for d in other["days"]], [start, end])
+        self.assertNotEqual(expected[0]["generationKwh"], other["days"][0]["generationKwh"])
+        for flag, days in (("all", expected), ("true", expected[:1]), ("false", expected[1:]), ("null", [])):
+            params = query if flag == "all" else query + "&curtailed=" + flag
+            with self.subTest(flag=flag):
+                self.assertEqual(self.request(daily + params)["days"], days)
+                name, mime, text = self.request(daily + "/export" + params + "&unit=wan", role="reviewer")
+                self.assertEqual((name, mime), (f"S1-{start}-{end}-daily-{flag}-wan.csv", "text/csv"))
+                header, *rows = csv.reader(io.StringIO(text))
+                self.assertTrue(header[0].startswith("\ufeff"))
+                self.assertIn("万 kWh", header[2])
+                self.assertEqual([r[1] for r in rows], [d["date"] for d in days])
+                for row, day in zip(rows, days):
+                    self.assertEqual(row[6], "限电" if day["limited"] else "未限电")
+                    self.assertEqual(row[9:], [str(day["generationVersion"]), str(day["version"])])
+                if flag == "true":
+                    self.assertEqual(rows[0][2:4], ["0.0000", "0.0001"])
+                    self.assertEqual(rows[0][7], "0.0000")
+                    self.assertEqual(rows[0][9:], ["2", "3"])
+
+    def test_daily_range_crosses_year_and_keeps_unknown_distinct_from_false(self):
+        # 模拟历史库仅有发电日报，另一天仅有独立读数，中间无日报。
+        self.db.execute("INSERT INTO daily VALUES ('S1', '2027-01-01', 0, 1)")
+        self.request("metering/daily/2027-01-03", "POST",
+                     dict(version=0, importKwh=0, curtailedKwh=5, reason="虚构独立补录"))
+        query = "?startDate=2026-12-31&endDate=2027-01-03"
+        records = self.request("metering/daily" + query)["days"]
+        self.assertEqual([r["date"] for r in records], ["2026-12-31", "2027-01-01", "2027-01-03"])
+        self.assertEqual(self.request("metering/daily" + query + "&curtailed=false")["days"], records[:1])
+        filtered = query + "&curtailed=null"
+        self.assertEqual(self.request("metering/daily" + filtered)["days"], records[1:])
+        for row in records[1:]:
+            self.assertIsNone(row["limited"])
+            self.assertEqual(row, self.request("metering/daily/" + row["date"])["day"])
+        _, _, text = self.request("metering/daily/export" + filtered)
+        header, *rows = csv.reader(io.StringIO(text))
+        self.assertEqual(header[2], "发电量（kWh）")
+        self.assertEqual(rows, [["S1", "2027-01-01", "0", "", "", "", "", "", "", "1", ""],
+                                ["S1", "2027-01-03", "", "", "0", "", "", "5", "", "", "1"]])
+
+    def test_daily_range_empty_leap_day_and_legacy_exports(self):
+        daily = "metering/daily"
+        export = daily + "/export"
+        self.assertEqual(self.request(export), self.request(export + "?month=2026-11&unit=kwh"))
+        self.assertEqual(self.request(export + "?unit=wan"), self.request(export + "?month=2026-11&unit=wan"))
+        self.assertEqual(self.request(export + "?month=2026-11")[2],
+                         self.request(export + "?startDate=2026-11-01&endDate=2026-11-30")[2])
+        empty = "?startDate=9999-12-31&endDate=9999-12-31"
+        self.assertEqual(self.request(daily + empty)["days"], [])
+        self.assertEqual(len(self.request(export + empty)[2].splitlines()), 1)
+        self.request(daily + "/2028-02-29", "POST", dict(version=0, limited=False, reason="虚构状态"))
+        one = self.request(daily + "?startDate=2028-02-29&endDate=2028-02-29")
+        year = self.request(daily + "?startDate=2028-01-01&endDate=2028-12-31")
+        self.assertEqual([d["date"] for d in year["days"]], ["2028-02-29"])
+        self.assertEqual(one["days"], year["days"])
+
+    def test_daily_range_rejects_mixed_or_invalid_queries_and_wrong_scope(self):
+        query = "startDate=2026-11-30&endDate=2026-12-01"
+        for path in ("metering/daily?", "metering/daily/export?"):
+            for bad in ("endDate=2026-12-01", "startDate=2026-11-30", "curtailed=null",
+                        "startDate=&endDate=2026-12-01", "startDate=2026-11-30&endDate=",
+                        "startDate=2026-02-29&endDate=2026-03-01", "startDate=2026-11-30&endDate=2026-12-1",
+                        "startDate=2028-01-01&endDate=2029-01-01", "startDate=2026-12-01&endDate=2026-11-30",
+                        query + "&month=2026-11", "month=2026-11&curtailed=false", query + "&curtailed=",
+                        query + "&curtailed=all", query + "&curtailed=false&curtailed=true",
+                        query + "&startDate=2026-11-30", query + "&endDate=2026-12-01", query + "&sid=S2"):
+                with self.subTest(path=path, bad=bad):
+                    self.reject(400, path + bad)
+            for role in ("operator", "reviewer"):
+                self.reject(403, path + query, role=role, sid="S2")
+            url = urlsplit("/api/stations/S1/" + path + query)
+            with self.assertRaises(domain.Problem) as error:
+                server.route(self.db, "GET", url, "manager", {}, allowed_stations={"S2"})
+            self.assertEqual(error.exception.status, 403)
+            for method in ("POST", "PUT"):
+                self.reject(405, path + query, method)
+        for suffix in ("", "?month=2026-11", "?" + query + "&unit=kwh"):
+            self.reject(400, "metering/daily" + suffix)
+        for suffix in ("&unit=bad", "&unit=kwh&unit=wan"):
+            self.reject(400, "metering/daily/export?" + query + suffix)
+
     def test_generation_matches_existing_reports_and_live_revision(self):
         for sid in ("S1", "S2"):
             year = self.request("metering/annual", role="manager", sid=sid)
