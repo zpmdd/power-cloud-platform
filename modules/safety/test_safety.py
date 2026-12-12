@@ -1,0 +1,238 @@
+"""虚构样例。使用独立库验证检查、整改、复查和统计。"""
+import json
+import sqlite3
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+from threading import Barrier
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+from domain import Problem
+from modules import safety
+
+
+PLAN = dict(unit="检查组（虚构）", content="标识检查（虚构）",
+            project="示例三部（虚构）", plannedDate="2026-10-31")
+EXECUTE = dict(action="execute", version=1, checkedDate="2026-11-01", note="标识模糊（虚构）")
+HAZARD = dict(location="示例区（虚构）", description="标识模糊（虚构）",
+              owner="示例组（虚构）", dueDate="2026-12-05")
+SUBMIT = dict(action="submit", version=1, note="已更换（虚构）")
+RETURN = dict(action="return", version=2, note="补充复核说明（虚构）")
+ARCHIVE = dict(action="archive", version=2)
+
+
+class SafetyTest(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        with self.db:
+            safety.initialize(self.db)
+        self.db.row_factory = sqlite3.Row
+        clock = patch.object(safety, "now", return_value="2026-11-30T23:59:59+08:00")
+        self.now = clock.start()
+        self.addCleanup(clock.stop)
+
+    def call(self, path, body=None, role="operator", sid="S1"):
+        url = urlsplit(path)
+        tail = url.path.split("/") if url.path else []
+        method = "GET" if body is None else "POST"
+        with self.db:
+            if method == "POST":
+                self.db.execute("BEGIN IMMEDIATE")
+            result = safety.handle(self.db, method, sid, tail,
+                                   parse_qs(url.query, keep_blank_values=True), role, body or {})
+            self.assertEqual(json.loads(json.dumps(result)), result)
+            return result
+
+    def rejected(self, status, *args, **kwargs):
+        with self.assertRaises(Problem) as caught:
+            self.call(*args, **kwargs)
+        self.assertEqual(caught.exception.status, status)
+
+    def test_seed_idempotence_and_caller_transaction(self):
+        self.assertEqual(self.call(""), self.call("stats?month=2026-11"))
+        self.assertEqual(self.call("stats?week=2026-W45"), dict(
+            stationId="S1", periodType="week", period="2026-W45",
+            startDate="2026-11-02", endDate="2026-11-08", inspectionCount=1,
+            hazardCount=1, submissionCount=0, returnCount=0, closedCount=0,
+            openAtStart=0, openAtEnd=1))
+        self.assertEqual(self.call("inspections", role="manager", sid="S2")[0]["status"],
+                         "archived")
+        self.db.execute("BEGIN IMMEDIATE")
+        safety.initialize(self.db)
+        safety.handle(self.db, "POST", "S1", ["hazards", "S1-H1", "actions"], {},
+                      "operator", SUBMIT)
+        self.assertTrue(self.db.in_transaction)
+        self.db.rollback()
+        self.assertEqual(self.call("hazards/S1-H1")["version"], 1)
+        changed = self.call("hazards/S1-H1/actions", SUBMIT)
+        with self.db:
+            safety.initialize(self.db)
+        self.assertEqual(self.call("hazards"), [changed])
+
+    def test_linked_hazards_gate_inspection_archive(self):
+        plan = self.call("inspections", PLAN)
+        path = "inspections/" + plan["id"] + "/actions"
+        linked = dict(HAZARD, inspectionId=plan["id"])
+        self.rejected(409, "hazards", linked)
+        self.rejected(409, path, dict(ARCHIVE, version=1), "reviewer")
+        checked = self.call(path, EXECUTE)
+        self.assertEqual(checked["result"], EXECUTE["note"])
+        self.rejected(409, path, EXECUTE)
+        self.rejected(400, "hazards", dict(linked, project="其他组（虚构）"))
+        self.rejected(400, "hazards", dict(linked, foundDate="2026-11-02"))
+        hazards = [self.call("hazards", linked) for _ in range(2)]
+        self.assertEqual(self.call("hazards?inspectionId=" + plan["id"]), hazards[::-1])
+        for hazard in hazards:
+            self.assertEqual(hazard["foundDate"], checked["checkedDate"])
+            self.assertEqual(hazard["project"], PLAN["project"])
+            actions = "hazards/" + hazard["id"] + "/actions"
+            self.call(actions, SUBMIT)
+            self.rejected(409, path, ARCHIVE, "reviewer")
+            self.call(actions, ARCHIVE, "reviewer")
+        archived = self.call(path, ARCHIVE, "reviewer")
+        self.assertEqual(archived["status"], "archived")
+        self.assertEqual(archived["version"], 3)
+        self.rejected(409, "hazards", linked)
+        self.rejected(409, path, dict(ARCHIVE, version=3), "reviewer")
+
+    def test_inspection_without_hazards(self):
+        plan = self.call("inspections", PLAN)
+        path = "inspections/" + plan["id"] + "/actions"
+        self.rejected(403, path, EXECUTE, "reviewer")
+        self.rejected(400, path, dict(EXECUTE, checkedDate="2026-12-01"))
+        self.rejected(400, path, dict(EXECUTE, note=" "))
+        self.call(path, dict(EXECUTE, note="未发现隐患（虚构）"))
+        result = self.call(path, ARCHIVE, "reviewer")
+        self.assertEqual(result["status"], "archived")
+        self.assertEqual(self.call("hazards?inspectionId=" + plan["id"]), [])
+        report = self.call("stats?project=示例三部（虚构）")
+        self.assertEqual((report["inspectionCount"], report["hazardCount"]), (1, 0))
+
+    def test_return_resubmit_and_cross_period_reconciliation(self):
+        hazard = self.call("hazards", dict(HAZARD, foundDate="2026-11-30", project="T（虚构）"))
+        self.assertIsNone(hazard["inspectionId"])
+        actions = "hazards/" + hazard["id"] + "/actions"
+        self.call(actions, SUBMIT)
+        self.now.return_value = "2026-12-01T00:00:00+08:00"
+        returned = self.call(actions, RETURN, "reviewer")
+        self.assertEqual(returned["status"], "returned")
+        self.rejected(409, actions, dict(ARCHIVE, version=3), "reviewer")
+        self.rejected(409, actions, SUBMIT)
+        revised = self.call(actions, dict(SUBMIT, version=3, note="复核已补（虚构）"))
+        self.assertEqual(revised["rectification"], "复核已补（虚构）")
+        closed = self.call(actions, dict(ARCHIVE, version=4), "reviewer")
+        self.assertEqual(closed["archivedAt"], self.now.return_value)
+        self.assertEqual(closed["version"], 5)
+        self.assertEqual([h["action"] for h in closed["history"]],
+                         ["register", "submit", "return", "submit", "archive"])
+        self.assertEqual(closed["history"][1]["note"], SUBMIT["note"])
+        self.assertEqual(closed["history"][2]["note"], RETURN["note"])
+        self.rejected(409, actions, dict(SUBMIT, version=5))
+        self.assertEqual(self.call("hazards/" + hazard["id"]), closed)
+
+        def counts(period):
+            report = self.call("stats?project=T（虚构）&" + period)
+            return [report[key] for key in ("openAtStart", "hazardCount", "submissionCount",
+                                            "returnCount", "closedCount", "openAtEnd")]
+
+        self.assertEqual(counts("month=2026-11"), [0, 1, 1, 0, 0, 1])
+        self.assertEqual(counts("month=2026-12"), [1, 0, 1, 1, 1, 0])
+        self.assertEqual(counts("week=2026-W49"), [0, 1, 2, 1, 1, 0])
+        self.assertEqual(counts("week=2026-W50"), [0] * 6)
+
+    def test_role_and_station_isolation(self):
+        for role in ("manager", "reviewer"):
+            self.rejected(403, "inspections", PLAN, role)
+            self.rejected(403, "hazards", dict(HAZARD, foundDate="2026-11-30"), role)
+            self.rejected(403, "hazards/S1-H1/actions", SUBMIT, role)
+        for role in ("operator", "manager"):
+            self.rejected(403, "hazards/S1-H1/actions", RETURN, role)
+            self.rejected(403, "inspections/S1-I1/actions", ARCHIVE, role)
+        self.rejected(404, "hazards/S2-H1", role="manager")
+        self.rejected(404, "hazards/S2-H1/actions", SUBMIT)
+        self.rejected(404, "hazards", dict(HAZARD, inspectionId="S2-I1"))
+        self.rejected(404, "hazards?inspectionId=S2-I1")
+        self.rejected(404, "inspections/S1-I1", role="manager", sid="S2")
+        self.assertEqual(self.call("stats", role="manager", sid="S2")["closedCount"], 1)
+        self.assertEqual(self.call("stats", role="reviewer")["closedCount"], 0)
+
+    def test_search_and_calendar_boundaries(self):
+        plan = self.call("inspections", PLAN)
+        self.assertEqual(self.call("inspections?status=planned&q=标识&month=2026-10"), [plan])
+        self.assertEqual(self.call("stats?month=2026-10")["inspectionCount"], 0)
+        self.call("inspections/" + plan["id"] + "/actions", EXECUTE)
+        self.assertEqual(self.call("inspections?month=2026-10"), [])
+        self.assertEqual(self.call("stats?week=2026-W44")["inspectionCount"], 1)
+        self.assertEqual(self.call("stats?week=2026-W45")["inspectionCount"], 1)
+        self.assertEqual(len(self.call("inspections?month=2026-11&project=示例三部（虚构）")), 1)
+        self.assertEqual(self.call("stats?month=2024-02")["endDate"], "2024-02-29")
+        report = self.call("stats?week=2026-W53")
+        self.assertEqual((report["startDate"], report["endDate"]), ("2026-12-28", "2027-01-03"))
+        self.assertEqual(self.call("hazards?q=值班&status=registered")[0]["id"], "S1-H1")
+        self.assertEqual(self.call("hazards?q=不存在"), [])
+
+    def test_reject_bad_filters_and_paths(self):
+        for path in ("stats?week=2025-W53", "stats?week=2026-W00", "stats?week=9999-W52",
+                     "stats?month=2026-13", "stats?month=2026-1", "stats?month=",
+                     "stats?week=2026-W45&month=2026-11", "stats?month=2026-11&month=2026-10",
+                     "inspections?inspectionId=S1-I1", "hazards?status=planned",
+                     "hazards?project=", "hazards?stationId=S2", "hazards?week=2026-01"):
+            with self.subTest(path=path):
+                self.rejected(400, path)
+        for path in ("unknown", "inspections/unknown", "hazards/S1-H1/actions"):
+            self.rejected(404, path)
+
+    def test_invalid_payloads_leave_state_unchanged(self):
+        for bad in (dict(unit=" "), dict(plannedDate="2026-02-29"), dict(status="executed"),
+                    dict(content=["标识"]), dict(project="示" * 1001)):
+            self.rejected(400, "inspections", dict(PLAN, **bad))
+        standalone = dict(HAZARD, foundDate="2026-11-30")
+        for bad in (dict(description="  "), dict(owner=None), dict(inspectionId=[]),
+                    dict(dueDate="2026-11-29"), dict(foundDate="2026-12-01"),
+                    dict(foundDate="2026-11-31"), dict(stationId="S2")):
+            self.rejected(400, "hazards", dict(standalone, **bad))
+        path = "hazards/S1-H1/actions"
+        for bad in (dict(action=[]), dict(action="execute"), dict(version=True),
+                    dict(version=1.0), dict(version="1"), dict(note=" \t"), dict(role="reviewer")):
+            self.rejected(400, path, dict(SUBMIT, **bad))
+        self.rejected(409, path, dict(ARCHIVE, version=1), "reviewer")
+        self.assertEqual(self.call("hazards/S1-H1")["version"], 1)
+        pending = self.call(path, SUBMIT)
+        self.rejected(400, path, dict(RETURN, note=" "), "reviewer")
+        self.rejected(409, path, dict(SUBMIT, version=2))
+        self.assertEqual(self.call("hazards"), [pending])
+
+    def test_two_reviewers_cannot_both_change_same_version(self):
+        gate = Barrier(2, timeout=5)
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
+            path = Path(folder) / "review.sqlite"
+            actions = ["hazards", "S1-H1", "actions"]
+            with closing(sqlite3.connect(path)) as db, db:
+                db.row_factory = sqlite3.Row
+                safety.initialize(db)
+                safety.handle(db, "POST", "S1", actions, {}, "operator", SUBMIT)
+
+            def review(body):
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.row_factory = sqlite3.Row
+                    gate.wait()
+                    db.execute("BEGIN IMMEDIATE")
+                    try:
+                        safety.handle(db, "POST", "S1", actions, {}, "reviewer", body)
+                    except Problem as error:
+                        return error.status
+                    return 200
+
+            with ThreadPoolExecutor(2) as pool:
+                self.assertEqual(sorted(pool.map(review, [RETURN, ARCHIVE])), [200, 409])
+            with closing(sqlite3.connect(path)) as db, db:
+                db.row_factory = sqlite3.Row
+                safety.initialize(db)
+                result = safety.handle(db, "GET", "S1", actions[:2], {}, "manager", {})
+                self.assertIn(result["status"], {"returned", "archived"})
+                self.assertEqual(result["version"], 3)
+                self.assertEqual(len(result["history"]), 3)
