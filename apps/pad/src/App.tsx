@@ -1,11 +1,13 @@
-import { AlertTriangle, LogOut, MapPin, RefreshCw, UserRound, Wifi, WifiOff } from 'lucide-preact'
+import { AlertTriangle, RefreshCw } from 'lucide-preact'
 import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import type { PadAccount } from './account'
 import { confirmed, type Draft, readDrafts, removeDraft, syncDemoNotice, writeDraft } from './drafts'
 import { IncompleteNotice } from './IncompleteNotice'
 import type { Report } from './inspection'
 import { type FileSelection, readLocalPhoto } from './local-photo'
+import { PadHeader, type Session } from './PadHeader'
 import { PhotoReader } from './PhotoPanel'
+import { ProductionBoard } from './ProductionBoard'
+import { ProductionDrafts } from './production-drafts'
 import { filterTasks, inTab, type Tab, TaskList } from './TaskList'
 import { TaskSheet } from './TaskSheet'
 import {
@@ -16,6 +18,7 @@ import {
   loadBoard,
   PhotoCheckFailed,
   prioritize,
+  productionRequest,
   readPhoto,
   submitTask,
   type Task,
@@ -32,14 +35,15 @@ function message(error: unknown, writing: boolean) {
   return error instanceof Error ? error.message : '操作失败，请稍后重试。'
 }
 
-const demo = { loadBoard, submitTask, readPhoto, verifyNewPhotos }
+const demo = { loadBoard, submitTask, readPhoto, verifyNewPhotos, productionRequest }
 
-type Session = { account: PadAccount; signal: AbortSignal; logout: () => void }
 type Operation = 'load' | 'submit' | 'file'
 
 export function App({ session }: { session?: Session }) {
   const client = session ? session.account.client : demo
   const scope = session?.account.draftScope
+  const [production, setProduction] = useState(false)
+  const [productionDrafts] = useState(() => new ProductionDrafts(scope))
   const [board, setBoard] = useState<Board>()
   const [{ drafts, warning }, setLocal] = useState(() =>
     session ? { drafts: new Map<string, Draft>(), warning: '' } : readDrafts(),
@@ -298,21 +302,26 @@ export function App({ session }: { session?: Session }) {
     setDay(date)
   }
 
+  if (production)
+    return (
+      <ProductionBoard
+        request={client.productionRequest}
+        session={session}
+        station={board?.station}
+        drafts={productionDrafts}
+        onExit={() => setProduction(false)}
+      />
+    )
+
   const workspace = (
     <div class="app">
-      <header class={session ? 'topbar signed-in' : 'topbar'}>
-        <div class="brand">
-          <img src="/mark.svg" alt="" width="36" height="36" />
-          电力云平台
-        </div>
-        <span class="section-title">现场巡检</span>
-        <span class="station">
-          <MapPin size={18} />
-          {board?.station ?? (session ? '核对站点' : '虚构样例')}
-        </span>
-        <span class={`connection${problem ? ' interrupted' : ''}`} role="status">
-          {problem ? <WifiOff size={19} /> : <Wifi size={19} />}
-          {offline
+      <PadHeader
+        session={session}
+        station={board?.station}
+        locked={!!busy}
+        problem={!!problem}
+        connection={
+          offline
             ? '已离线'
             : busy === 'check'
               ? '核对新图中'
@@ -322,26 +331,12 @@ export function App({ session }: { session?: Session }) {
                   ? '待刷新'
                   : board
                     ? '已连接'
-                    : '连接中'}
-        </span>
-        {session ? (
-          <>
-            <span class="account-name" title={session.account.username}>
-              <UserRound size={18} />
-              <bdi>{session.account.username}</bdi>
-            </span>
-            <button type="button" class="logout" onClick={session.logout}>
-              <LogOut size={18} />
-              退出登录
-            </button>
-          </>
-        ) : (
-          <span class="role">
-            <UserRound size={18} />
-            巡检员
-          </span>
-        )}
-      </header>
+                    : '连接中'
+        }
+        onSwitch={() => {
+          if (!pending.current) setProduction(true)
+        }}
+      />
 
       {problem && (
         <div class="notice" role="alert">

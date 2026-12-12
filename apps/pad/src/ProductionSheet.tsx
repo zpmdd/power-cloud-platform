@@ -1,0 +1,357 @@
+import { ArrowLeft, CheckCircle, ChevronDown, History, ListChecks, RefreshCw, Send } from 'lucide-preact'
+import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import {
+  canExecute,
+  type Execution,
+  fieldError,
+  initialValues,
+  type ProductionTask,
+  states,
+  steps,
+  submission,
+  validProductionText,
+} from './production'
+import type { ProductionDraft } from './production-drafts'
+import { LIMIT, stamp } from './tasks'
+
+interface SheetProps {
+  task: ProductionTask
+  draft?: ProductionDraft
+  stale: boolean
+  locked: boolean
+  problem: boolean
+  busy: 'read' | 'write' | null
+  notice: string
+  onEdit: (input: Execution) => void
+  onDiscard: () => void
+  onSubmit: () => void
+  onClose: () => void
+  onRead: () => void
+}
+
+function Results({ labels, values }: { labels: Record<string, string>; values: ProductionTask['itemResults'] }) {
+  return (
+    <dl class="production-values">
+      {Object.entries(labels).map(([id, label]) => (
+        <div key={id}>
+          <dt>{label}</dt>
+          <dd>{String(values[id] ?? '') || '未填'}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function ExecutionHistory({ task, labels }: { task: ProductionTask; labels: Record<string, string> }) {
+  return (
+    <details class="timeline">
+      <summary>
+        <History size={19} />
+        流转记录 <span>{task.history.length} 条</span>
+        <ChevronDown class="chevron" size={18} />
+      </summary>
+      <ol>
+        {task.history.map((event, index) => (
+          <li key={event.at + index}>
+            <strong>
+              第 {index + 1} 版 · {steps[event.action]}
+            </strong>
+            <span>{event.role === 'reviewer' ? '审核员' : '运行员'}</span>
+            <time dateTime={event.at}>{stamp(event.at)}</time>
+            {event.action === 'reschedule' && event.before && event.after && (
+              <p>
+                {event.before.startDate} 至 {event.before.endDate} → {event.after.startDate} 至 {event.after.endDate}
+              </p>
+            )}
+            {event.note && <p>{event.note}</p>}
+            {event.action === 'submit' && event.itemResults && <Results labels={labels} values={event.itemResults} />}
+          </li>
+        ))}
+      </ol>
+    </details>
+  )
+}
+
+function ExecutionFields({
+  task,
+  input,
+  locked,
+  onEdit,
+}: {
+  task: ProductionTask
+  input: Execution
+  locked: boolean
+  onEdit: SheetProps['onEdit']
+}) {
+  const done = task.items.filter(item => !fieldError(item, input.values[item.id])).length
+  return (
+    <section class="production-fields">
+      <h3>
+        <ListChecks size={20} />
+        执行项{' '}
+        <small>
+          已填 {done} / {task.items.length}
+        </small>
+      </h3>
+      {task.items.map((item, index) => {
+        const value = input.values[item.id] ?? ''
+        const error = fieldError(item, value)
+        const update = (next: string) => onEdit({ note: input.note, values: { ...input.values, [item.id]: next } })
+        const control = `production-${item.id}`
+        return (
+          <fieldset key={item.id} disabled={locked}>
+            <legend>
+              {index + 1}. {item.label}
+            </legend>
+            {item.type === 'choice' ? (
+              <div class="production-options">
+                {item.options.map(option => (
+                  <label key={option}>
+                    <input
+                      type="radio"
+                      name={control}
+                      checked={value === option}
+                      value={option}
+                      onChange={() => update(option)}
+                    />
+                    {option}
+                  </label>
+                ))}
+              </div>
+            ) : item.type === 'integer' ? (
+              <>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  aria-label={item.label}
+                  value={value}
+                  maxLength={32}
+                  aria-invalid={!!value && !!error}
+                  onInput={event => update(event.currentTarget.value)}
+                />
+                <small>
+                  整数 · {item.min} 至 {item.max}，含上下限
+                </small>
+              </>
+            ) : (
+              <textarea
+                aria-label={item.label}
+                rows={2}
+                aria-invalid={!!value && !!error}
+                placeholder="填写本项结果"
+                value={value}
+                onInput={event => update(event.currentTarget.value)}
+              />
+            )}
+            {value && error && (
+              <p class="field-error" role="alert">
+                {error}
+              </p>
+            )}
+          </fieldset>
+        )
+      })}
+      <label class="production-note">
+        <strong>执行说明</strong>
+        <small>
+          {Array.from(input.note).length} / {LIMIT}
+        </small>
+        <textarea
+          rows={3}
+          aria-label="执行说明"
+          aria-invalid={!!input.note && !validProductionText(input.note)}
+          value={input.note}
+          disabled={locked}
+          placeholder="请填写本次执行情况，仅限虚构内容"
+          onInput={event => onEdit({ note: event.currentTarget.value, values: input.values })}
+        />
+        {input.note && !validProductionText(input.note) && (
+          <p class="field-error" role="alert">
+            执行说明须含有效内容，含首尾空白最多 {LIMIT} 字。
+          </p>
+        )}
+      </label>
+    </section>
+  )
+}
+
+export function ProductionSheet({
+  task,
+  draft,
+  stale,
+  locked,
+  busy,
+  notice,
+  problem,
+  onClose,
+  onDiscard,
+  onEdit,
+  onRead,
+  onSubmit,
+}: SheetProps) {
+  const modal = useRef<HTMLDialogElement>(null)
+  const [confirm, setConfirm] = useState<'submit' | 'discard' | null>(null)
+  const labels = Object.fromEntries(task.items.map(item => [item.id, item.label]))
+  const editable = canExecute(task)
+  const input = draft && !stale ? draft : initialValues(task)
+  const body = submission(task, input)
+  const returned = task.status === 'returned'
+  const last = task.history.at(-1)
+  useLayoutEffect(() => {
+    const dialog = modal.current
+    if (!confirm || !dialog) return
+    dialog.showModal()
+    return () => dialog.close()
+  }, [confirm])
+  useLayoutEffect(() => {
+    if (busy || problem) setConfirm(null)
+  }, [busy, problem])
+  return (
+    <article class="sheet" aria-label="生产工单详情">
+      <button type="button" class="back" disabled={busy === 'write'} onClick={onClose}>
+        <ArrowLeft />
+        生产列表
+      </button>
+      <div class="sheet-scroll">
+        <header class="task-head">
+          <div class="line">
+            <span class={`badge ${task.status}`}>{states[task.status]}</span>
+            <strong>工单第 {task.version} 版</strong>
+          </div>
+          <h2>{task.title}</h2>
+          <p>
+            {task.startDate} 至 {task.endDate}
+          </p>
+          <code>#{task.id}</code>
+        </header>
+        <div class="inspection">
+          {notice && (
+            <p role="status" class="production-notice">
+              {notice}
+            </p>
+          )}
+          {returned && (
+            <aside class="returned-note">
+              <strong>退回原因</strong>
+              <p>{last?.note}</p>
+              <p>已带入上次结果，请核对后重新填报。</p>
+            </aside>
+          )}
+          <section class="production-plan">
+            <h3>{task.planName}</h3>
+            <p>
+              {task.category} · {task.cycle} · {task.planVersion ? `方案第 ${task.planVersion} 版` : '方案版本未记录'}
+            </p>
+            <p>
+              项目部　{task.project ?? '未记录'} · 站点 {task.stationId}
+            </p>
+            <p>方案编号　{task.planId}</p>
+            {task.description && <p>{task.description}</p>}
+            {task.approvalRequestId ? (
+              <p>
+                <strong>预审已通过</strong> · 申请编号 {task.approvalRequestId}
+              </p>
+            ) : (
+              <p>直接下达 · 无预审申请记录</p>
+            )}
+          </section>
+          {stale && draft && (
+            <aside class="old-draft">
+              <strong>保留了第 {draft.version} 版草稿</strong>
+              <p>工单或版本已变化，请先核对原稿。不会覆盖当前结果。</p>
+              <Results labels={draft.labels} values={draft.values} />
+              <p>原说明　{draft.note || '未填'}</p>
+              <button type="button" class="outline" disabled={!!busy || problem} onClick={() => setConfirm('discard')}>
+                舍弃旧稿
+              </button>
+            </aside>
+          )}
+          {editable ? (
+            <ExecutionFields task={task} input={input} locked={locked} onEdit={onEdit} />
+          ) : (
+            <section class="readback">
+              <strong>
+                <CheckCircle size={19} />
+                {task.status === 'submitted' ? '执行结果已提交，等待审核' : '执行结果已归档'}
+              </strong>
+              <Results labels={labels} values={task.itemResults} />
+              <h3>执行说明</h3>
+              <p>{task.result}</p>
+              {task.status === 'archived' && last?.note && <p>审核意见　{last.note}</p>}
+            </section>
+          )}
+          <ExecutionHistory task={task} labels={labels} />
+        </div>
+      </div>
+      <footer class="actions">
+        {editable ? (
+          <>
+            <div class="draft-state">
+              {stale
+                ? '请核对旧稿'
+                : draft?.temporary
+                  ? '仅暂存本页，请勿关闭'
+                  : draft?.pending
+                    ? '提交待核对'
+                    : draft
+                      ? '已保存本机草稿'
+                      : '执行项和说明均为必填'}
+              {draft && !locked && (
+                <button type="button" class="quiet" onClick={() => setConfirm('discard')}>
+                  舍弃草稿
+                </button>
+              )}
+            </div>
+            <button type="button" class="primary" disabled={locked || !body} onClick={() => setConfirm('submit')}>
+              <Send size={18} />
+              {busy === 'write' ? '提交并核对…' : returned ? '重新提交' : '提交执行结果'}
+            </button>
+          </>
+        ) : (
+          <>
+            <span>本工单只读</span>
+            <button type="button" class="outline" disabled={!!busy || problem} onClick={onRead}>
+              <RefreshCw size={18} />
+              刷新工单
+            </button>
+          </>
+        )}
+      </footer>
+      {confirm && (
+        <dialog class="execution-confirm" ref={modal} aria-label="核对生产工单" onCancel={() => setConfirm(null)}>
+          <h2>{confirm === 'submit' ? '确认本次执行结果' : '确认舍弃本机草稿？'}</h2>
+          <p>
+            {task.title} · 第 {confirm === 'submit' ? task.version : draft?.version} 版
+          </p>
+          <code>#{task.id}</code>
+          {confirm === 'submit' && body ? (
+            <>
+              <Results labels={labels} values={body.itemResults} />
+              <p>{body.note}</p>
+            </>
+          ) : (
+            <p>舍弃后无法恢复本次未提交的内容。</p>
+          )}
+          <div class="line">
+            <button type="button" onClick={() => setConfirm(null)}>
+              取消
+            </button>
+            <button
+              type="button"
+              class={confirm === 'submit' ? 'primary' : 'danger'}
+              disabled={!!busy || problem}
+              onClick={() => {
+                setConfirm(null)
+                if (confirm === 'submit') onSubmit()
+                else onDiscard()
+              }}
+            >
+              {confirm === 'submit' ? '确认提交' : '确认舍弃'}
+            </button>
+          </div>
+        </dialog>
+      )}
+    </article>
+  )
+}

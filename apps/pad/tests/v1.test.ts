@@ -6,6 +6,15 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { expect, it, vi } from 'vitest'
 import { openAccount } from '../src/account'
+import {
+  confirmedExecution,
+  initialValues,
+  productionDetail,
+  productionList,
+  submission,
+  submitExecution,
+  taskKey,
+} from '../src/production'
 import { filterTasks } from '../src/TaskList'
 import { AccessDenied, loadBoard, submitTask, type Task, taskClient } from '../src/tasks'
 import { colorBlocks, jpeg, png } from './photo-samples'
@@ -233,6 +242,125 @@ async function withStation(
     }
   })
 }
+
+it.each(['demo', 'local'])(
+  '生产执行 %s 预审下达、退回重填及归档，直接下达的任务仍可独立办理',
+  async mode => {
+    await withStation(mode, async (api, call) => {
+      const request = api.productionRequest
+      const signal = new AbortController().signal
+      const root = '/stations/S1/production'
+      const period = { startDate: '2026-11-26', endDate: '2026-12-02' }
+      const pending = await (
+        await call('operator', `${root}/requests`, {
+          ...period,
+          planId: 'S1-PP2',
+          planVersion: 1,
+          note: '虚构班次',
+          requestId: randomUUID(),
+        })
+      ).json()
+      expect(pending.status).toBe('pending')
+      expect(await productionList(request, signal)).toEqual([])
+      const approved = await (
+        await call('reviewer', `${root}/requests/${pending.id}/actions`, {
+          action: 'approve',
+          version: 1,
+          note: '同意虚构演练',
+        })
+      ).json()
+      const [row] = await productionList(request, signal)
+      expect(row.id).toBe(approved.taskId)
+      const task = await productionDetail(request, row.id, signal)
+      expect(task.approvalRequestId).toBe(pending.id)
+      expect((await call('operator', `/stations/S2/production/tasks/${task.id}`)).status).toBe(403)
+      const input = { note: ' 虚构初报 ', values: { attendees: '0', record: '待补齐' } }
+      const actions = `${root}/tasks/${task.id}/actions`
+      expect((await call('reviewer', actions, submission(task, input))).status).toBe(403)
+      const sent = await submitExecution(request, task, input, signal)
+      expect(sent.itemResults).toEqual({ attendees: 0, record: '待补齐' })
+      await expect(submitExecution(request, task, input, signal)).rejects.toThrow('版本')
+      expect((await call('reviewer', actions, { action: 'return', version: 2, note: '虚构补充' })).status).toBe(200)
+      const returned = await productionDetail(request, task.id, signal)
+      expect(initialValues(returned)).toEqual({ ...input, note: '虚构初报' })
+      const fixed = await submitExecution(
+        request,
+        returned,
+        { note: '虚构补报', values: { attendees: '10000', record: '已整理' } },
+        signal,
+      )
+      expect((await call('reviewer', actions, { action: 'archive', version: fixed.version })).status).toBe(200)
+      const archived = await productionDetail(request, task.id, signal)
+      expect(archived).toMatchObject({
+        version: 5,
+        status: 'archived',
+        itemResults: { attendees: 10000, record: '已整理' },
+      })
+      expect(archived.history.map(row => row.action)).toEqual(['assign', 'submit', 'return', 'submit', 'archive'])
+      expect(submission(archived, input)).toBeUndefined()
+      const direct = await (await call('operator', `${root}/tasks`, { planId: 'S1-PP1', ...period })).json()
+      const text = await productionDetail(request, direct.id, signal)
+      expect(text.approvalRequestId).toBeUndefined()
+      const result = await submitExecution(
+        request,
+        text,
+        { note: '虚构直接填报', values: { summary: ' 图例 ' } },
+        signal,
+      )
+      expect(result.itemResults).toEqual({ summary: '图例' })
+      expect((await api.loadBoard()).tasks).toHaveLength(0)
+    })
+  },
+  15000,
+)
+
+it.each(['demo', 'local'])(
+  '生产文字 %s 特殊首尾空白和字节序标记均与真实服务回执、历史和重读一致',
+  async mode => {
+    await withStation(mode, async (api, call) => {
+      const space = '\u0085\u001c\u001d\u001e\u001f\u3000 '
+      const mark = '\ufeff'
+      const root = '/stations/S1/production/tasks'
+      const create = async () =>
+        (await call('operator', root, { planId: 'S1-PP1', startDate: '2026-11-04', endDate: '2026-11-05' })).json()
+      const signal = new AbortController().signal
+      for (const [raw, expected] of [
+        [`${space}虚构记录${space}`, '虚构记录'],
+        [`${space + mark} 虚构 ${mark}${space}`, `${mark} 虚构 ${mark}`],
+        [mark, mark],
+        [String.fromCodePoint(0x20000).repeat(1000), String.fromCodePoint(0x20000).repeat(1000)],
+      ]) {
+        const task = await create()
+        const input = { note: raw, values: { summary: raw } }
+        const saved = await submitExecution(api.productionRequest, task, input, signal)
+        expect(saved.result).toBe(expected)
+        expect(saved.itemResults).toEqual({ summary: expected })
+        const detail = await productionDetail(api.productionRequest, task.id, signal)
+        expect(detail.history[1]).toMatchObject({ note: expected, itemResults: { summary: expected } })
+        expect(confirmedExecution(detail, task.version, taskKey(task), input)).toBe(true)
+      }
+      const untouched = await create()
+      for (const invalid of [space, ` ${'甲'.repeat(1000)}`]) {
+        for (const [note, summary] of [
+          [invalid, '虚构'],
+          ['虚构', invalid],
+        ]) {
+          const input = { note, values: { summary } }
+          expect(submission(untouched, input)).toBeUndefined()
+          const rejected = await call('operator', `${root}/${untouched.id}/actions`, {
+            action: 'submit',
+            version: 1,
+            note,
+            itemResults: { summary },
+          })
+          expect(rejected.status).toBe(400)
+        }
+      }
+      expect((await productionDetail(api.productionRequest, untouched.id, signal)).version).toBe(1)
+    })
+  },
+  15000,
+)
 
 // 仅更动本次测试临时库内的虚构任务，模拟流转记录或巡检项目丢失及恢复。
 function setTaskField<K extends 'history' | 'inspectionItems'>(

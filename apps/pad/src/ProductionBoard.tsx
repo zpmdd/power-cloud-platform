@@ -1,0 +1,349 @@
+import { AlertTriangle, ChevronRight, RefreshCw, Search, X } from 'lucide-preact'
+import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { PadHeader, type Session } from './PadHeader'
+import { ProductionSheet } from './ProductionSheet'
+import {
+  canExecute,
+  confirmedExecution,
+  type Execution,
+  initialValues,
+  type ProductionRequest,
+  type ProductionTask,
+  productionDetail,
+  productionList,
+  states,
+  submission,
+  submitExecution,
+  taskKey,
+} from './production'
+import type { ProductionDraft, ProductionDrafts } from './production-drafts'
+import { AccessDenied, STATION, VersionConflict } from './tasks'
+import './production.css'
+
+interface Props {
+  request: ProductionRequest
+  session?: Session
+  station?: string
+  drafts: ProductionDrafts
+  onExit: () => void
+}
+
+const tabs = ['全部', '待执行', '待审核', '已归档'] as const
+type Tab = (typeof tabs)[number]
+function matches(task: ProductionTask, tab: Tab, query: string) {
+  const search = query.trim().replace(/^#/, '').toLowerCase()
+  return (
+    (tab === '全部' || (tab === '待执行' ? canExecute(task) : states[task.status] === tab)) &&
+    [task.id, task.title, task.planName, task.approvalRequestId, task.project].some(value =>
+      value?.toLowerCase().includes(search),
+    )
+  )
+}
+
+function priority(task: ProductionTask) {
+  return (canExecute(task) ? 0 : 4) + (task.approvalRequestId ? 0 : 2) + (task.status === 'returned' ? 0 : 1)
+}
+
+export function ProductionBoard({ request, session, station, drafts, onExit }: Props) {
+  const [rows, setRows] = useState<ProductionTask[]>([])
+  const [target, setTarget] = useState('')
+  const [current, setCurrent] = useState<ProductionTask>()
+  const [draft, setDraft] = useState<ProductionDraft>()
+  const [query, setQuery] = useState('')
+  const [tab, setTab] = useState<Tab>('全部')
+  const [busy, setBusy] = useState<'read' | 'write' | null>(null)
+  const [problem, setProblem] = useState('')
+  const [notice, setNotice] = useState('')
+  const [offline, setOffline] = useState(!navigator.onLine)
+  const operation = useRef<{ controller: AbortController; writing: boolean }>()
+  const writing = busy === 'write'
+  const visible = rows.filter(row => matches(row, tab, query)).sort((a, b) => priority(a) - priority(b))
+
+  function cancel() {
+    operation.current?.controller.abort()
+    operation.current = undefined
+    setBusy(null)
+  }
+  function close() {
+    if (operation.current?.writing) return
+    cancel()
+    setTarget('')
+    setCurrent(undefined)
+    setDraft(undefined)
+    setProblem('')
+    setNotice('')
+  }
+  function filter(nextTab: Tab, value: string) {
+    if (operation.current?.writing) return
+    if (target && !rows.some(row => row.id === target && matches(row, nextTab, value))) close()
+    setTab(nextTab)
+    setQuery(value)
+  }
+
+  async function run(write: boolean, work: (signal: AbortSignal) => Promise<void>) {
+    if (operation.current?.writing || session?.signal.aborted || !navigator.onLine) return
+    operation.current?.controller.abort()
+    const controller = new AbortController()
+    const signal = session ? AbortSignal.any([controller.signal, session.signal]) : controller.signal
+    operation.current = { controller, writing: write }
+    setBusy(write ? 'write' : 'read')
+    setProblem('')
+    setNotice('')
+    try {
+      await work(signal)
+    } catch (error) {
+      if (signal.aborted) return
+      if (error instanceof AccessDenied) {
+        setRows([])
+        setCurrent(undefined)
+        setDraft(undefined)
+        setTarget('')
+        setProblem(error.message)
+      } else if (write) {
+        setProblem(
+          error instanceof VersionConflict
+            ? '工单版本或流转状态已变更。草稿已保留，请只读回查。'
+            : '提交结果未核实，服务可能已保存。草稿已保留，请只读回查，勿重复提交。',
+        )
+      } else {
+        setProblem(
+          error instanceof Error &&
+            !(error instanceof TypeError || error instanceof DOMException || error instanceof SyntaxError)
+            ? error.message
+            : '无法读取生产工单，请检查网络后重试。',
+        )
+      }
+    } finally {
+      if (!signal.aborted) {
+        operation.current = undefined
+        setBusy(null)
+      }
+    }
+  }
+
+  function accept(task: ProductionTask, sent?: ProductionDraft) {
+    let saved = sent ?? drafts.read(task)
+    if (saved?.pending) {
+      if (confirmedExecution(task, saved.version, saved.key, saved)) {
+        setNotice(drafts.remove(saved) ? '已核对本次提交与原工单记录。' : '工单已核实，另有草稿未清除，请刷新核对。')
+        saved = undefined
+      } else if (saved.version === task.version && saved.key === taskKey(task)) {
+        setNotice('只读回查未见本次提交。请核实原稿后再决定是否提交。')
+        saved = drafts.save(task, saved, saved)
+      }
+    }
+    setRows(previous => previous.map(row => (row.id === task.id ? task : row)))
+    if (!matches(task, tab, query)) setTab('全部')
+    setDraft(saved)
+    setCurrent(task)
+  }
+
+  function load(id = target, refresh = true) {
+    if (operation.current?.writing || !navigator.onLine) return
+    if (id !== current?.id) {
+      setCurrent(undefined)
+      setDraft(undefined)
+    }
+    setTarget(id)
+    void run(false, async signal => {
+      const list = refresh ? await productionList(request, signal) : rows
+      signal.throwIfAborted()
+      if (refresh) setRows(list)
+      if (!id) return
+      const row = list.find(task => task.id === id)
+      if (!row) throw new Error(`工单 #${id} 已不在本站清单中，请返回列表。原稿仍保留。`)
+      const task = await productionDetail(request, id, signal)
+      signal.throwIfAborted()
+      if (taskKey(row) !== taskKey(task)) throw new Error('生产清单与详情不一致，请只读回查最新版本。')
+      accept(task)
+    })
+  }
+
+  useLayoutEffect(() => {
+    const leave = () => {
+      const sending = operation.current?.writing
+      cancel()
+      setProblem(sending ? '提交结果未核实，服务可能已保存，请只读回查。' : '请联网后只读回查最新工单。')
+    }
+    const disconnect = () => {
+      setOffline(true)
+      leave()
+    }
+    const reconnect = () => setOffline(false)
+    window.addEventListener('offline', disconnect)
+    window.addEventListener('online', reconnect)
+    window.addEventListener('pagehide', leave)
+    if (navigator.onLine) load()
+    else leave()
+    return () => {
+      operation.current?.controller.abort()
+      window.removeEventListener('offline', disconnect)
+      window.removeEventListener('online', reconnect)
+      window.removeEventListener('pagehide', leave)
+    }
+  }, [])
+
+  const stale = !!draft && !!current && (draft.version !== current.version || draft.key !== taskKey(current))
+  const locked = !!busy || !!problem || offline || stale || !!draft?.pending
+  function edit(input: Execution) {
+    if (!current || locked || operation.current || session?.signal.aborted) return
+    setNotice('')
+    setDraft(drafts.save(current, input, draft))
+  }
+  function discard() {
+    if (!draft || operation.current || session?.signal.aborted) return
+    if (drafts.remove(draft)) {
+      setDraft(undefined)
+      setNotice('')
+    } else setProblem('本机草稿已变化或无法清除，请只读回查。')
+  }
+  function submit() {
+    if (!current || locked || operation.current || !navigator.onLine || session?.signal.aborted) return
+    const input = draft ?? initialValues(current)
+    if (!submission(current, input)) return
+    const saved = drafts.save(current, input, draft, true)
+    setDraft(saved)
+    void run(true, async signal => {
+      try {
+        const checked = await submitExecution(request, current, input, signal)
+        signal.throwIfAborted()
+        accept(checked, saved)
+      } catch (error) {
+        // 明确拒绝的提交不能因他人随后填写了同样内容而被认作成功。
+        if (!signal.aborted && error instanceof VersionConflict) setDraft(drafts.save(current, input, saved))
+        throw error
+      }
+    })
+  }
+
+  return (
+    <div class="app production">
+      <PadHeader
+        production
+        station={station ?? STATION}
+        session={session}
+        locked={writing}
+        problem={!!problem || offline}
+        connection={offline ? '已离线' : busy ? '核对中' : problem ? '待核对' : '已连接'}
+        onSwitch={() => {
+          if (!operation.current?.writing) onExit()
+        }}
+      />
+      {problem && (
+        <div class="notice" role="alert">
+          <AlertTriangle size={20} />
+          <span>{problem}</span>
+          <button type="button" class="outline" disabled={offline || !!busy} onClick={() => load()}>
+            {target ? '只读回查' : '重新读取'}
+          </button>
+          {target && (
+            <button type="button" disabled={writing} onClick={close}>
+              返回列表
+            </button>
+          )}
+        </div>
+      )}
+      <main class={`workspace${current ? ' selected' : ''}`}>
+        <aside class="task-list" aria-label="生产任务列表">
+          <div class="list-tools">
+            <div class="list-heading">
+              <h1>
+                生产任务 <span>{rows.length}</span>
+              </h1>
+              <button type="button" disabled={!!busy || offline} onClick={() => load()}>
+                <RefreshCw size={18} />
+                刷新
+              </button>
+            </div>
+            <div class="search">
+              <Search size={19} />
+              <input
+                type="search"
+                value={query}
+                disabled={writing}
+                aria-label="搜索生产任务"
+                placeholder="工单号、名称、项目部或申请号"
+                onInput={event => filter(tab, event.currentTarget.value)}
+              />
+              {query && (
+                <button type="button" aria-label="清空生产搜索" disabled={writing} onClick={() => filter(tab, '')}>
+                  <X size={19} />
+                </button>
+              )}
+            </div>
+            <fieldset class="tabs" aria-label="生产状态">
+              {tabs.map(t => (
+                <button
+                  key={t}
+                  type="button"
+                  disabled={writing}
+                  aria-pressed={t === tab}
+                  onClick={() => filter(t, query)}
+                >
+                  {t}
+                </button>
+              ))}
+            </fieldset>
+          </div>
+          <ul>
+            {visible.map(task => (
+              <li key={task.id}>
+                <button
+                  type="button"
+                  class="row"
+                  disabled={writing || offline}
+                  aria-current={target === task.id}
+                  onClick={() => load(task.id, false)}
+                >
+                  <span class="line">
+                    <span class={`badge ${task.status}`}>{states[task.status]}</span>
+                    <span>{task.approvalRequestId ? '关联预审' : '直接下达'}</span> · 第 {task.version} 版
+                  </span>
+                  <strong>{task.title}</strong>
+                  <span class="row-time">
+                    {task.startDate} 至 {task.endDate}
+                  </span>
+                  <code>#{task.id}</code>
+                  {task.approvalRequestId && <small>申请 {task.approvalRequestId}</small>}
+                  <ChevronRight class="go" size={19} />
+                </button>
+              </li>
+            ))}
+            {!visible.length && (
+              <li class="no-match">
+                {busy
+                  ? '正在读取生产任务…'
+                  : problem
+                    ? '暂未取得生产任务'
+                    : rows.length
+                      ? '没有符合条件的生产任务'
+                      : '暂无已下达的生产任务'}
+              </li>
+            )}
+          </ul>
+        </aside>
+        {current ? (
+          <ProductionSheet
+            key={`${current.id}:${current.version}`}
+            task={current}
+            draft={draft}
+            stale={stale}
+            locked={locked}
+            notice={notice}
+            busy={busy}
+            problem={!!problem}
+            onEdit={edit}
+            onDiscard={discard}
+            onSubmit={submit}
+            onClose={close}
+            onRead={() => load()}
+          />
+        ) : (
+          <div class="no-selection">
+            <p>{busy ? '正在核对本站工单…' : '打开工单即可查看执行详情，无需另行领取。'}</p>
+          </div>
+        )}
+      </main>
+    </div>
+  )
+}

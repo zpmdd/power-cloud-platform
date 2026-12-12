@@ -290,7 +290,17 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
       throw new VersionConflict('任务版本已变更，请刷新后核对最新记录。')
     }
     if (response.status === 401) throw new AccessDenied('登录已失效，请重新登录。')
-    if (response.status === 403) throw new AccessDenied('当前身份无本站巡检权限。')
+    if (response.status === 403)
+      throw new AccessDenied(
+        path.includes('/production/') ? '当前身份无本站生产任务权限。' : '当前身份无本站巡检权限。',
+      )
+    if (path.includes('/production/') && [404, 405].includes(response.status)) {
+      throw new Error(
+        path.endsWith('/tasks')
+          ? '当前服务未提供生产任务，请联系管理员核对版本。'
+          : '未找到对应的生产工单或预审申请，请刷新核对。',
+      )
+    }
     if (response.status === 413) throw new Error('填报内容过大，请联系派单人拆分方案。')
     const data = await response.json()
     active.throwIfAborted()
@@ -430,7 +440,16 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
     await verifyNewPhotos(task.version, attachments, result, signal)
     return result
   }
-  return { loadBoard, submitTask, readPhoto, verifyNewPhotos }
+  // 与巡检使用同一身份和请求时限，不在生产页面另存登录信息。
+  function productionRequest(
+    route: 'tasks' | `tasks/${string}` | `requests/${string}`,
+    signal: AbortSignal,
+    body?: string,
+  ): Promise<unknown> {
+    return request(`/${STATION}/production/${route}`, body, signal)
+  }
+  return { loadBoard, submitTask, readPhoto, verifyNewPhotos, productionRequest }
 }
 
-export const { loadBoard, submitTask, readPhoto, verifyNewPhotos } = taskClient('http://127.0.0.1:8100/api')
+export const { loadBoard, submitTask, readPhoto, verifyNewPhotos, productionRequest } =
+  taskClient('http://127.0.0.1:8100/api')

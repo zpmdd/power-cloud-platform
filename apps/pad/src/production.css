@@ -1,0 +1,197 @@
+.pad-modes {
+  display: flex;
+  align-items: center;
+  gap: clamp(4px, 2vw, 28px);
+  padding-inline: max(var(--gutter), (100% - 1536px) / 2 + var(--gutter));
+  background: white;
+  border-bottom: 1px solid var(--line);
+}
+.pad-modes button {
+  color: var(--muted);
+  min-height: 50px;
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+}
+.pad-modes button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.pad-modes span {
+  margin-left: auto;
+  font-size: 14px;
+  color: #7c4a09;
+}
+.production :where(.row) small,
+.production :where(.row) code,
+.production .sheet,
+.execution-confirm {
+  overflow-wrap: anywhere;
+}
+.production :where(.row) small,
+.production :where(.row) code {
+  color: var(--muted);
+  font-size: 13px;
+}
+.production .line {
+  flex-wrap: wrap;
+}
+.production :where(.row) .line {
+  font-size: 14px;
+}
+.production :where(.task-head) code {
+  display: block;
+  margin-top: 8px;
+  color: var(--muted);
+}
+.production :where(.task-head) .line {
+  color: var(--accent);
+  font-size: 14px;
+}
+.production-plan p {
+  margin-top: 5px;
+  font-size: 15px;
+  color: #365d58;
+}
+.production-plan strong,
+.production-notice {
+  color: var(--accent);
+}
+.production-fields {
+  border-top: 1px solid var(--line);
+  padding-top: 22px;
+}
+.production-fields h3,
+.production-options,
+.production-options label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.production-fields small {
+  font-size: 14px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.production-fields h3 small {
+  margin-left: auto;
+}
+.production-fields fieldset {
+  min-width: 0;
+  margin: 22px 0;
+  border: 0;
+  padding: 0;
+}
+.production-fields legend {
+  padding: 0;
+  font-size: 17px;
+  font-weight: 600;
+  margin-bottom: 9px;
+}
+.production-fields textarea,
+.production-fields input[type="text"] {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  padding: 12px;
+  min-height: 50px;
+  border-radius: 10px;
+  border: 1px solid #afc8bf;
+  font-size: 17px;
+  resize: vertical;
+}
+.production-fields input[type="text"] {
+  max-width: 300px;
+  margin-bottom: 6px;
+}
+.production-options {
+  flex-wrap: wrap;
+}
+.production-options label {
+  border: 1px solid #b8cfc6;
+  border-radius: 10px;
+  padding: 10px 15px;
+  cursor: pointer;
+  min-height: 50px;
+  white-space: pre-wrap;
+}
+.production-options label:has(:checked) {
+  color: var(--accent);
+  background: #e4f6eb;
+  border-color: var(--accent);
+}
+.production-options input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+  flex: none;
+}
+.production-note {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 9px;
+}
+.production-note textarea {
+  grid-column: 1 / -1;
+}
+.production-values {
+  margin-block: 14px;
+}
+.production-values div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  padding-block: 9px;
+  gap: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.production-values dt {
+  color: var(--muted);
+}
+.production-values dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.execution-confirm {
+  margin: auto;
+  width: min(92vw, 520px);
+  max-height: 86dvh;
+  color: var(--ink);
+  border: none;
+  border-radius: 16px;
+  padding: 24px;
+}
+.execution-confirm::backdrop {
+  background: #071f21a1;
+}
+.execution-confirm code {
+  display: block;
+  color: var(--muted);
+}
+.execution-confirm p {
+  margin-block: 9px;
+}
+.execution-confirm .line {
+  margin-top: 20px;
+  justify-content: flex-end;
+}
+@media (max-width: 490px) {
+  .pad-modes button {
+    min-height: 46px;
+    font-size: 15px;
+    padding-inline: 6px;
+  }
+  .pad-modes span {
+    font-size: 12px;
+  }
+  .production .actions .primary {
+    padding-inline: 12px;
+    font-size: 16px;
+  }
+  .production .notice {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 360px) {
+  .pad-modes svg {
+    display: none;
+  }
+}

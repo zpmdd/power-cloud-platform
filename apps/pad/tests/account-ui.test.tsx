@@ -371,6 +371,96 @@ it('提交在途或断网也可立即退出，旧提交和注销回执不能改�
   expect(send.mock.calls.filter(([url]) => url.endsWith('/actions'))).toHaveLength(1)
 })
 
+it.each(['主动退出', '过期'])('生产提交期间%s，迟到回执不能清除原稿或带给下一位', async reason => {
+  const task = {
+    id: original.id,
+    stationId: 'S1',
+    planId: 'S1-PP1',
+    title: '虚构生产工单',
+    planName: '虚构资料整理',
+    startDate: '2026-11-04',
+    endDate: '2026-11-05',
+    cycle: '每月',
+    category: '资料',
+    items: [{ id: 'text', label: '核对记录', type: 'text' }],
+    version: 1,
+    status: 'assigned',
+    result: '',
+    itemResults: {},
+    history: [{ ...original.history[0], note: '虚构资料整理' }],
+  }
+  const path = `${base}/stations/S1/production/tasks`
+  const originalSend = send.getMockImplementation()
+  if (!originalSend) throw new Error('未初始化请求')
+  const slow = pending()
+  let signal: AbortSignal | undefined
+  send.mockImplementation(async (url, init) => {
+    if (url === path) return reply([task])
+    if (url === `${path}/${task.id}`) return reply(task)
+    if (url === `${path}/${task.id}/actions`) {
+      signal = init.signal ?? undefined
+      return slow.result
+    }
+    return originalSend(url, init)
+  })
+  const open = async () => {
+    await click('生产待办')
+    await wait(task.title)
+    await act(() => field<HTMLButtonElement>('.production .row').click())
+    await wait('执行说明')
+  }
+  const note = () => field<HTMLTextAreaElement>('textarea[aria-label=执行说明]')
+  await mount()
+  await enter()
+  await write(editor(), '巡检同编号原稿')
+  await open()
+  await write(field<HTMLTextAreaElement>('textarea[aria-label=核对记录]'), '虚构甲核对')
+  await write(note(), '虚构生产原稿')
+  await click('提交执行结果')
+  await click('确认提交')
+  expect(sessionStorage.length).toBe(2)
+  if (reason === '主动退出') await click('退出登录')
+  else {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120000)
+    await act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    clock.mockRestore()
+    await wait('登录已失效')
+  }
+  expect(signal?.aborted).toBe(true)
+  await enter(second)
+  expect(editor().value).toBe('')
+  await open()
+  expect(note().value).toBe('')
+  await write(note(), '虚构乙生产稿')
+  const itemResults = { text: '虚构甲核对' }
+  await act(async () => {
+    slow.finish(
+      reply({
+        ...task,
+        status: 'submitted',
+        version: 2,
+        itemResults,
+        result: '虚构生产原稿',
+        history: [...task.history, { ...task.history[0], action: 'submit', note: '虚构生产原稿', itemResults }],
+      }),
+    )
+    await slow.result
+  })
+  expect(note().value).toBe('虚构乙生产稿')
+  expect(text()).not.toContain('虚构生产原稿')
+  expect(localStorage.length).toBe(0)
+  const saved = JSON.stringify(sessionStorage)
+  for (const value of [first.username, first.password, first.token]) expect(saved.includes(value)).toBe(false)
+  await click('退出登录')
+  await enter()
+  expect(editor().value).toBe('巡检同编号原稿')
+  await open()
+  expect(note().value).toBe('虚构生产原稿')
+  expect(send.mock.calls.filter(([url]) => url.endsWith('/actions'))).toHaveLength(1)
+})
+
 it.each([401, 403])('刷新时收到 %i，撤下草稿、任务与站点并重新登录', async status => {
   await mount()
   await enter()
