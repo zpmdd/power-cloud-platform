@@ -1,6 +1,6 @@
 # 电力云平台 · 生产计划任务
 
-本机演示使用虚构的计划、执行项、站点和填报数据。每站预置两份可维护的生产方案，每份定义一项工作及其执行项。操作员按方案单笔下达或批量预览后确认下达，未执行时可调整计划。执行结果提交后，审核员可退回补充或归档。保留 assigned、submitted、returned、archived 四种状态。没有自动派单或执行前审批。
+本机演示使用虚构的计划、执行项、站点和填报数据。每站预置两份可维护的生产方案，每份定义一项工作及其执行项。操作员可以单笔直接下达、批量预览后确认下达，也可以选择提请执行前预审。未执行时可调整工单计划。执行结果提交后，审核员可退回补充或归档。工单保留 assigned、submitted、returned、archived 四种状态，不自动排期。
 
 ## 接口
 
@@ -14,13 +14,16 @@
 | POST `/plans` | operator 新增方案，返回带 `version` 的完整方案 |
 | PUT `/plans/{id}` | operator 提交完整可编辑字段、当前 `version` 和必填 `reason`，返回新版方案 |
 | GET `/plans/{id}/history` | 按版本升序返回 `[{version, role, at, reason, plan}]`，plan 为当时的完整方案 |
+| GET `/requests`、`/requests/{id}` | 本站执行前预审申请数组或单条申请，含历次计划、审核意见及通过后生成的工单编号 |
+| POST `/requests` | operator 提请执行前预审，返回申请 |
+| POST `/requests/{id}/actions` | reviewer 通过或退回，operator 修改后重提，均返回最新申请 |
 | GET `/tasks` | 任务数组，后下达的排在前面。支持 `category, q, planId, status, year, month` |
 | GET `/tasks/{id}` | 单个工单，包含下达时的执行项、最新填报和完整历史 |
 | POST `/tasks` | operator 单笔下达。发送 `{"planId":"S1-PP1"}`，可选 `planVersion`、`requestId` 及成对的 `startDate`、`endDate`。返回工单 |
 | POST `/dispatch` | operator 预览或批量下达。返回 `{tasks:[...]}`，顺序与请求一致 |
 | PUT `/tasks/{id}` | operator 仅可调整未执行工单的计划日期。返回最新工单 |
 | POST `/tasks/{id}/actions` | 发送 `action, version, note`，提交时可带 `itemResults`。返回更新后的完整工单 |
-| POST `/review` | reviewer 批量归档或退回，返回 `{tasks:[...]}`，顺序与请求一致 |
+| POST `/review` | reviewer 批量复核执行结果，归档或退回。返回 `{tasks:[...]}`，顺序与请求一致 |
 
 列表筛选按条件交集处理，未选条件直接省略。每个参数只传一次。`q` 按方案名称或工作任务标题做子串匹配。`category`、`planId`、`status` 精确匹配。`year` 和 `month` 按计划开始日期筛选，例如 `GET /tasks?year=2026&month=2026-11&status=submitted`。无匹配结果返回 `[]`。
 
@@ -57,7 +60,26 @@
 | S1-PP1 月度生产资料计划 | 每月 | `summary` 为 `text`。单个文本项可省略整个 `itemResults`，此时用 `note` 填入 |
 | S1-PP2 季度培训计划 | 2、5、8、11 月 | `attendees` 是 `integer`，取值在 `min` 和 `max` 之间，含边界。`record` 是 `choice`，从 `options` 中选一个值 |
 
-## 批量下达、调期与复核
+## 可选试用 · 执行前预审
+
+预审和结果复核分别记录。直接调用 `POST /tasks` 或 `POST /dispatch` 不需要先申请预审。选择预审时，申请通过前不会生成工单，也不计入任务列表和执行统计。
+
+以下示例使用虚构的初始方案。先从根 GET 核对方案当前版本。首次调用 `POST /requests`，后续操作都调用 `POST /requests/{id}/actions`，其中 `id` 取首次响应中的申请编号。
+
+| 操作 | 请求体 | 预期申请状态与版本 |
+| --- | --- | --- |
+| operator 提请 | `{"planId":"S1-PP1","planVersion":1,"startDate":"2026-11-10","endDate":"2026-11-15","note":"提请核对虚构计划","requestId":"fictional-approval-01"}` | pending，1 |
+| reviewer 退回 | `{"action":"return","version":1,"note":"请调整计划日期"}` | returned，2 |
+| operator 修改重提 | `{"action":"resubmit","version":2,"planId":"S1-PP1","planVersion":1,"startDate":"2026-11-16","endDate":"2026-11-20","note":"已调整资料汇总日期"}` | pending，3 |
+| reviewer 通过 | `{"action":"approve","version":3,"note":"同意执行"}` | approved，4 |
+
+申请列表按新建顺序倒排，空列表返回 `[]`。每条申请提供 `id, stationId, requestId, version, status, note, taskId, history` 和当前申请的计划快照。快照包含 `planId, planVersion, planName, title, category, cycle, items, startDate, endDate`。顶层 `note` 是最近一次提请或重提说明。`history` 按版本递增，每条保存当时的计划快照和 `version, action, status, role, at, note, taskId`，动作依次可为 `submit`、`return`、`resubmit`、`approve`。
+
+- 提请须带本站唯一的 `requestId`（非空且最多 128 字符）。同标识、同内容重试返回该申请当前状态，改内容复用标识返回 409。重提保留原申请编号，需提交完整计划字段，可选择本站其他方案。
+- 每次操作均使用申请当前整数版本。说明或意见最多 1000 字，提请、重提和退回时必填，通过时可传空字符串。审核员可直接通过待预审的申请。方案改版后，旧版申请通过时返回 409，仍可退回并由操作员核对最新版本后重提。
+- 通过前 `taskId` 为 null。通过和生成一张 `assigned` 工单在同一事务中完成，工单的 `approvalRequestId` 指向来源申请。用相同申请版本和意见重试通过，仍返回同一结果。之后用 `GET /tasks/{taskId}` 读取工单自己的版本并填报、复核。结果退回或归档不会改写预审历史。
+
+## 批量下达、调期与结果复核
 
 1. 在全新虚构演示库中，向 `POST /dispatch` 发送下列请求。预览不会创建工单或登记请求号。预览行有临时 ID（如 `preview-1`）、`version: 0`、空历史和拟下达状态 `assigned`。确认时保留明细，把 `preview` 改为 `false`。每行都要有方案和起止日期。同一批不可重复提交相同方案及起止日期。单笔或批量明细建议传 `planVersion`，服务会拒绝过期模板。
 
@@ -123,7 +145,7 @@
 
 ## 独立测试
 
-统一服务负责调用 `initialize(db)`，校验站点权限并在写入前开启事务。保留原 `production_plans` 和 `production_tasks` 表结构。新增 `production_plan_revisions` 保存方案快照，`production_dispatch_requests` 保存站内请求与首次响应。在仓库根目录运行以下命令即可用 Python 3.9 标准库验证，测试使用独立内存库及自动清理的临时库。
+统一服务负责调用 `initialize(db)`，校验站点权限并在写入前开启事务。保留原 `production_plans` 和 `production_tasks` 表结构。`production_plan_revisions` 保存方案快照，`production_dispatch_requests` 保存站内下达请求与首次响应。`production_approval_requests` 单独保存执行前预审申请及历史，旧库首次初始化后该表为空。在仓库根目录运行以下命令即可用 Python 3.9 标准库验证，测试使用独立内存库及自动清理的临时库。
 
 ```sh
 PYTHONPATH=services/api:. python3 -m unittest discover -s modules/production -v

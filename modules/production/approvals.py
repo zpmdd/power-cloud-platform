@@ -1,0 +1,131 @@
+"""可选的执行前预审。预审通过才生成生产任务，执行结果仍按原流程复核。"""
+import json
+from uuid import uuid4
+
+from domain import check, now
+
+from . import templates
+
+
+_PLAN_FIELDS = {"planId", "planVersion", "startDate", "endDate"}
+_SNAPSHOT = ("planId", "planVersion", "planName", "title", "category", "cycle", "items",
+             "startDate", "endDate")
+
+
+def initialize(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS production_approval_requests(
+            stationId TEXT NOT NULL, id TEXT NOT NULL, requestId TEXT NOT NULL,
+            version INTEGER NOT NULL, status TEXT NOT NULL, taskId TEXT, history TEXT NOT NULL,
+            PRIMARY KEY(stationId,id), UNIQUE(stationId,requestId), UNIQUE(stationId,taskId),
+            FOREIGN KEY(stationId,taskId) REFERENCES production_tasks(stationId,id),
+            CHECK ((status='approved' AND taskId IS NOT NULL) OR
+                   (status IN ('pending','returned') AND taskId IS NULL)))""")
+
+
+def _snapshot(source):
+    return {key: source[key] for key in _SNAPSHOT}
+
+
+def _decode(row):
+    request = dict(row)
+    events = json.loads(request["history"])
+    latest = next(e for e in reversed(events) if e["action"] in ("submit", "resubmit"))
+    return dict(request, **_snapshot(latest), note=latest["note"], history=events)
+
+
+def read(db, sid, key=None):
+    if key is None:
+        rows = db.execute("""
+            SELECT * FROM production_approval_requests WHERE stationId=? ORDER BY rowid DESC""", (sid,))
+        return [_decode(row) for row in rows]
+    row = db.execute("SELECT * FROM production_approval_requests WHERE stationId=? AND id=?",
+                     (sid, key)).fetchone()
+    check(row, 404, "本站没有该预审申请")
+    return _decode(row)
+
+
+def _event(plan, version, action, status, role, note, task_id=None):
+    return dict(_snapshot(plan), version=version, action=action, status=status, role=role,
+                note=note, at=now(), taskId=task_id)
+
+
+def _proposal(body):
+    check(type(body["planVersion"]) is int and body["planVersion"] > 0, 400, "预审方案版本无效")
+    return {key: body[key] for key in _PLAN_FIELDS}
+
+
+def submit(db, sid, role, body, plan_snapshot):
+    check(role == "operator", 403, "仅运行员可提请执行前预审")
+    check(body.keys() == _PLAN_FIELDS | {"note", "requestId"}, 400, "请完整填写预审计划、说明和请求标识")
+    request_id = body["requestId"]
+    check(isinstance(request_id, str) and request_id.strip() and len(request_id) <= 128,
+          400, "预审请求标识不能为空且最多 128 字")
+    note = templates.text(body["note"], "预审申请说明")
+    fields = _proposal(body)
+    row = db.execute("SELECT * FROM production_approval_requests WHERE stationId=? AND requestId=?",
+                     (sid, request_id)).fetchone()
+    if row:
+        request = _decode(row)
+        # 申请可能已退回重提。重试比对首次提交的内容，返回这份申请的最新状态。
+        first = request["history"][0]
+        check(_proposal(first) == fields and first["note"] == note, 409, "预审请求标识已用于其他申请内容")
+        return request
+
+    plan = plan_snapshot(db, sid, fields)
+    key = "approval-" + uuid4().hex
+    first = _event(plan, 1, "submit", "pending", role, note)
+    db.execute("""
+        INSERT INTO production_approval_requests(stationId,id,requestId,version,status,history)
+        VALUES(?,?,?,1,'pending',?)""", (sid, key, request_id, json.dumps([first])))
+    return read(db, sid, key)
+
+
+def act(db, sid, key, role, body, plan_snapshot, issue):
+    action = body.get("action")
+    check(action in ("approve", "return", "resubmit"), 400, "执行前预审动作无效")
+    resending = action == "resubmit"
+    check(role == ("operator" if resending else "reviewer"), 403, "无权执行该预审操作")
+    fields = {"action", "version", "note"}
+    if resending:
+        fields |= _PLAN_FIELDS
+    check(body.keys() == fields, 400, "请检查预审操作字段和版本")
+    version = body["version"]
+    check(type(version) is int and version > 0, 400, "预审申请版本无效")
+    if action == "approve":
+        check(isinstance(body["note"], str) and len(body["note"]) <= 1000, 400, "预审意见最多 1000 字")
+        note = body["note"].strip()
+    else:
+        note = templates.text(body["note"], "重提说明" if resending else "预审退回意见")
+
+    request = read(db, sid, key)
+    if action == "approve" and request["status"] == "approved":
+        last = request["history"][-1]
+        check(version == request["version"] - 1 and note == last["note"],
+              409, "预审已通过并生成工单，请刷新")
+        return request
+    check(version == request["version"], 409, "预审申请已变更，请刷新")
+    check(request["status"] == ("returned" if resending else "pending"),
+          409, "当前预审状态不允许此操作")
+
+    plan, task_id = request, None
+    if resending:
+        plan = plan_snapshot(db, sid, _proposal(body))
+        status = "pending"
+    elif action == "return":
+        # 模板变更后仍可退回，以便运行员核对最新方案后重提。
+        status = "returned"
+    else:
+        check(templates.version(db, sid, request["planId"]) == request["planVersion"],
+              409, "预审方案已变更，请退回后按最新方案重新提请预审")
+        task = dict(_snapshot(request), stationId=sid, status="assigned", result="", itemResults={}, history=[])
+        issue(db, role, task, approval_id=key)
+        status, task_id = "approved", task["id"]
+
+    request["history"].append(_event(plan, version + 1, action, status, role, note, task_id))
+    changed = db.execute("""
+        UPDATE production_approval_requests SET version=version+1,status=?,taskId=?,history=?
+        WHERE stationId=? AND id=? AND version=? AND status=?""",
+        (status, task_id, json.dumps(request["history"]), sid, key, version, request["status"]))
+    check(changed.rowcount == 1, 409, "预审申请已变更，请刷新")
+    return read(db, sid, key)

@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from domain import Problem, SCOPES, check, now
 
-from . import templates
+from . import approvals, templates
 
 
 _ACTIONS = {
@@ -49,6 +49,7 @@ def initialize(db):
                          dict(id="record", label="培训记录", type="choice", options=["已整理", "待补齐"])])),
         ])
     templates.initialize(db)
+    approvals.initialize(db)
 
 
 def _decode(row):
@@ -57,8 +58,11 @@ def _decode(row):
         if key in data:
             data[key] = json.loads(data[key])
     # 老工单没有记录来源版本，不能用当前模板版本代替。
-    if data.get("history") and "planVersion" in data["history"][0]:
-        data["planVersion"] = data["history"][0]["planVersion"]
+    if data.get("history"):
+        assigned = data["history"][0]
+        for key in ("planVersion", "approvalRequestId"):
+            if key in assigned:
+                data[key] = assigned[key]
     return data
 
 
@@ -108,7 +112,7 @@ def _dates(body):
     return start, end
 
 
-def _draft(db, sid, body, index):
+def _plan_snapshot(db, sid, body):
     check(isinstance(body, dict) and body.keys() <= {"planId", "planVersion", "startDate", "endDate"},
           400, "下达字段无效")
     plan_id = body.get("planId")
@@ -117,21 +121,28 @@ def _draft(db, sid, body, index):
     version = templates.version(db, sid, plan_id)
     if "planVersion" in body:
         check(type(body["planVersion"]) is int, 400, "方案版本须为整数")
-        check(body["planVersion"] == version, 409, "方案已变更，请刷新后重新预览")
+        check(body["planVersion"] == version, 409, "方案已变更，请刷新后核对最新方案")
     check(plan["items"], 400, "生产方案缺少执行项")
     start, end = _dates(body)
     check(start.month in plan["months"], 400, "计划开始日期不在方案执行月份内")
-    return dict(stationId=sid, id=f"preview-{index}", planId=plan_id, planName=plan["name"],
+    return dict(planId=plan_id, planName=plan["name"],
                 planVersion=version, title=plan["title"], category=plan["category"], cycle=plan["cycle"],
-                items=plan["items"], startDate=start.isoformat(), endDate=end.isoformat(),
+                items=plan["items"], startDate=start.isoformat(), endDate=end.isoformat())
+
+
+def _draft(db, sid, body, index):
+    return dict(_plan_snapshot(db, sid, body), stationId=sid, id=f"preview-{index}",
                 status="assigned", result="", itemResults={}, version=0, history=[])
 
 
-def _issue(db, role, task):
+def _issue(db, role, task, *, approval_id=None):
     task["id"] = "prod-" + uuid4().hex
     task["version"] = 1
-    task["history"].append(dict(action="assign", role=role, at=now(), note=task["planName"],
-                                planVersion=task["planVersion"]))
+    event = dict(action="assign", role=role, at=now(), note=task["planName"],
+                 planVersion=task["planVersion"])
+    if approval_id is not None:
+        event["approvalRequestId"] = approval_id
+    task["history"].append(event)
     # 下达时保存工作内容及执行项，后续查询不依赖模板现值。
     db.execute("""
         INSERT INTO production_tasks(
@@ -334,6 +345,9 @@ def handle(db, method, sid, tail, query, role, body):
         if len(tail) == 3 and tail[0] == "plans" and tail[2] == "history":
             check(not query)
             return templates.history(db, sid, tail[1])
+        if tail[0] == "requests" and len(tail) <= 2:
+            check(not query, 400, "预审查询不接受筛选参数")
+            return approvals.read(db, sid, tail[1] if len(tail) == 2 else None)
         if tail[0] in ("plans", "tasks"):
             if len(tail) == 1:
                 return _list(db, sid, tail[0], query)
@@ -350,6 +364,10 @@ def handle(db, method, sid, tail, query, role, body):
                     return _reschedule(db, sid, tail[1], role, body)
             elif tail == ["plans"]:
                 return templates.save(db, sid, role, body)
+            elif tail == ["requests"]:
+                return approvals.submit(db, sid, role, body, _plan_snapshot)
+            elif len(tail) == 3 and tail[0] == "requests" and tail[2] == "actions":
+                return approvals.act(db, sid, tail[1], role, body, _plan_snapshot, _issue)
             elif tail in (["tasks"], ["dispatch"]):
                 return _dispatch(db, sid, role, body, batch=tail == ["dispatch"])
             elif tail == ["review"]:
