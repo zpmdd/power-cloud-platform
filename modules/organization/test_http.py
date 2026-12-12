@@ -129,18 +129,20 @@ class LoginActionsTest(unittest.TestCase):
 
         snapshot = call("operator", "organization")
         matrix = snapshot["loginActions"]
+        guide = snapshot["loginGuide"]
         plan = dict(version=snapshot["version"], departmentIds=[], roleIds=[], userIds=[])
         saved = call("operator", "organization/draft", "PUT", plan)
         self.assertFalse(saved["applied"])
         self.assertFalse(any(row["after"]["permissions"] for row in saved["preview"]["users"]))
         self.assertEqual(saved["loginActions"], matrix)
+        self.assertEqual(saved["loginGuide"], guide)
         call("operator", "organization/draft", "PUT", plan, 409)
         call("operator", "organization", status=403, sid="S2")
         if local:
             call("manager", "organization", status=403, sid="S2")
 
         def change(code, path, body, method="POST"):
-            actor, = [role for role in roles if code in matrix[role]]
+            actor, = [role for role in roles if code in matrix[role] or code in guide["productionPlans"][role]]
             for role in roles:
                 if role != actor:
                     call(role, path, method, body, 403)
@@ -160,6 +162,7 @@ class LoginActionsTest(unittest.TestCase):
         change("device.import", register + "/import", dict(csv=text, preview=False, previewId=trial["previewId"]))
         self.assertEqual(call("reviewer", path)["note"], "虚构导入调整")
 
+        self.check_plans_and_import(guide, call, change)
         direct = change("production.assign", "production/tasks", dict(planId="S1-PP1"))
         adjusted = change("production.reschedule", f"production/tasks/{direct['id']}",
                           dict(version=direct["version"], startDate="2026-11-03", endDate="2026-11-08",
@@ -178,6 +181,39 @@ class LoginActionsTest(unittest.TestCase):
             self.assertEqual(call(role, task)["status"], "archived")
             self.assertEqual(call(role, "organization"), saved)
             self.assertEqual(len(call(role, "organization/history")), 1)
+
+    def check_plans_and_import(self, guide, call, change):
+        plans = "production/plans"
+        template = dict(name="虚构整理方案", title="虚构任务", category="资料", months=[11], cycle="单次",
+                        items=[dict(id="summary", type="text", label="虚构记录")])
+        created = change("production.plan.create", plans, template)
+        path = f"{plans}/{created['id']}"
+        edit = dict(template, title="虚构任务修订", version=created["version"], reason="虚构调整")
+        revised = change("production.plan.update", path, edit, "PUT")
+        self.assertEqual(revised["version"], 2)
+        self.assertIn("刷新", call("operator", path, "PUT", edit, 409)["error"])
+        for role, actions in guide["productionPlans"].items():
+            self.assertIn("production.plan.read", actions)
+            self.assertIn("production.plan.export", actions)
+            self.assertEqual(call(role, path + "/history")[-1]["plan"], revised)
+            self.assertEqual(call(role, path)["title"], revised["title"])
+            self.assertIn(revised["id"], call(role, plans + "/export"))
+            self.assertEqual(call(role, plans + "?q=empty-example"), [])
+            self.assertEqual(len(call(role, plans + "/export?q=empty-example").splitlines()), 1)
+        call("operator", plans + "/export", status=403, sid="S2")
+
+        action = guide["dispatchImportAction"]
+        dispatch = "production/dispatch/import"
+        call("operator", dispatch, status=403, sid="S2")
+        csv = change(action, dispatch, None, "GET")
+        trial = change(action, dispatch, dict(csv=csv, preview=True))
+        self.assertTrue(trial["previewId"])
+        self.assertEqual(call("reviewer", "production/tasks"), [])
+        confirm = dict(csv=csv, preview=False, previewId=trial["previewId"], requestId="fictional-import")
+        result = change(action, dispatch, confirm)
+        self.assertTrue(result["tasks"])
+        self.assertTrue(all(t["status"] == "assigned" and not t.get("approvalRequestId") for t in result["tasks"]))
+        self.assertEqual(call("manager", "production/requests"), [])
 
     def test_demo(self):
         self.exercise(False)

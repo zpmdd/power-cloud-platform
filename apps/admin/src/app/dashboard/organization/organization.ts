@@ -46,6 +46,11 @@ export type Directory = {
   roles: ProfileRole[];
   menus: Menu[];
   loginActions?: Partial<Record<Role, string[]>>;
+  loginGuide?: {
+    version: number;
+    productionPlans: Partial<Record<Role, Record<string, string>>>;
+    dispatchImportAction: string;
+  };
   baseline: Plan;
   draft: Plan | null;
   savedAt: string | null;

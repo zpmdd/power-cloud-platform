@@ -121,6 +121,34 @@ class OrganizationTest(unittest.TestCase):
         self.assertEqual(history, self.call("history", role="reviewer")[1:])
         self.assertEqual([], self.call("history", role="manager", sid="S2"))
 
+    def test_plan_guide_does_not_expand_roles_or_rewrite_saved_actions(self):
+        guide = self.initial["loginGuide"]
+        self.assertEqual(guide["version"], 2)
+        self.assertEqual(guide["dispatchImportAction"], "production.assign")
+        read = {"production.plan.read", "production.plan.export"}
+        maintain = {"production.plan.create", "production.plan.update"}
+        for role in ("operator", "reviewer", "manager"):
+            self.assertEqual(guide, self.call(role=role)["loginGuide"])
+            self.assertEqual(set(guide["productionPlans"][role]), read | maintain if role == "operator" else read)
+            self.assertEqual(guide["dispatchImportAction"] in self.initial["loginActions"][role], role == "operator")
+        self.assertFalse((read | maintain) & {code for r in self.initial["roles"] for code in r["permissions"]})
+        self.reject(400, "draft", "PUT", dict(self.plan, loginGuide=guide))
+        self.call("users/S1-U01", "PUT", dict(version=1, enabled=True, roleIds=["S1-R-PROD"]))
+        saved = self.call("draft", "PUT", dict(self.plan, version=2))
+        old = self.call("history")
+        self.assertNotIn("loginGuide", self.call("preview", "POST", dict(self.plan, version=3)))
+        self.assertEqual(old, self.call("history"))
+        amended = self.call("roles/S1-R-PROD", "PUT",
+                            dict(version=3, code="operator", name="虚构调度岗", assignable=False))
+        self.assertEqual(amended["loginGuide"], guide)
+        self.assertEqual(amended["preview"]["users"], saved["preview"]["users"])
+        history = self.call("history")
+        self.assertEqual(history[1:], old)
+        self.assertEqual(history[0]["before"]["permissions"], history[0]["after"]["permissions"])
+        self.assertNotIn("production.plan.", json.dumps(history))
+        organization.initialize(self.db)
+        self.assertEqual(self.call("history"), history)
+
     def test_legacy_draft_and_custom_codes_do_not_adopt_new_roles(self):
         draft = dict(departmentIds=["S1-PRD"], roleIds=["S1-R-OPS"], userIds=[])
         at = "2026-10-08T09:00:00+08:00"

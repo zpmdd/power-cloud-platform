@@ -19,9 +19,13 @@ import { Users } from "./users";
 function LoginActions({ data }: { data: Directory }) {
   const { role, stations } = useStation();
   const actions = data.loginActions?.[role];
+  const guide = data.loginGuide?.version === 2 ? data.loginGuide : undefined;
+  const plans = Object.values(guide?.productionPlans?.[role] ?? {});
+  const canImport =
+    guide?.dispatchImportAction === "production.assign" && actions?.includes(guide.dispatchImportAction);
   const describe = (prefix: string) => actionNames(data, actions?.filter((code) => code.startsWith(prefix)) ?? []);
   return (
-    <section className="bg-muted/40 space-y-1 rounded-lg border px-4 py-3 text-xs leading-5">
+    <section className="bg-muted/40 space-y-2 rounded-lg border px-4 py-3 text-xs leading-5">
       <div className="flex flex-wrap items-center gap-x-3">
         <h2 className="text-sm font-medium">当前登录权限 · {roles[role].name}</h2>
         <span className="text-muted-foreground">
@@ -30,12 +34,30 @@ function LoginActions({ data }: { data: Directory }) {
       </div>
       {actions ? (
         <>
-          <p>设备台账 · {describe("device.")}</p>
-          <p>生产任务 · {describe("production.")}</p>
-          <p className="text-muted-foreground">预审为可选流程。具体操作还取决于单据状态，保存草案不改变登录权限。</p>
+          <dl className="grid gap-x-5 gap-y-2 @3xl:grid-cols-[1fr_1fr_1.5fr]">
+            <div>
+              <dt className="font-medium">设备登记</dt>
+              <dd>{describe("device.")}</dd>
+            </div>
+            <div>
+              <dt className="font-medium">生产方案</dt>
+              <dd>{plans.length ? plans.join("、") : "当前说明未列出方案操作，请在生产计划任务页核对。"}</dd>
+            </div>
+            <div>
+              <dt className="font-medium">生产申请与工单</dt>
+              <dd>{describe("production.")}</dd>
+              {canImport && <dd>可下载工单 CSV 样表、预检和导入。确认后直接下达，不走可选执行前预审。</dd>}
+            </div>
+          </dl>
+          <p className="text-muted-foreground border-t pt-2">
+            {guide
+              ? "权限说明第 2 版 · 适用于支持生产方案清单导出的服务，仅列本站设备登记、生产方案与工单。"
+              : "基础版说明仅列本站设备登记和生产工单。"}
+            具体操作还取决于单据状态，保存草案不改变登录权限。
+          </p>
         </>
       ) : (
-        <p>当前服务未提供台账与生产任务的权限说明，请在业务页面查看。</p>
+        <p>当前服务未提供登录权限说明，请在业务页面查看。</p>
       )}
     </section>
   );

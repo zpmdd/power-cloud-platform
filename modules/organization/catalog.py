@@ -17,6 +17,18 @@ def login_actions():
     )
 
 
+def login_guide():
+    """生产方案的登录说明独立于工单和虚构岗位。CSV 导入沿用直接下达动作。"""
+    read = {"production.plan.read": "查询生产方案和版本历史",
+            "production.plan.export": "按筛选导出方案清单"}
+    maintain = {"production.plan.create": "新增生产方案", "production.plan.update": "修订生产方案"}
+    return dict(
+        version=2,
+        productionPlans=dict(operator={**read, **maintain}, reviewer=read.copy(), manager=read.copy()),
+        dispatchImportAction="production.assign",
+    )
+
+
 def departments(sid):
     def department(code, parent, name, kind, enabled=True):
         return dict(id=f"{sid}-{code}", parentId=f"{sid}-{parent}" if parent else None,

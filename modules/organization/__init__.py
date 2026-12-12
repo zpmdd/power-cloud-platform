@@ -41,7 +41,7 @@ def _read(db, sid):
 
 
 def _snapshot(data):
-    return dict(data, loginActions=catalog.login_actions(),
+    return dict(data, loginActions=catalog.login_actions(), loginGuide=catalog.login_guide(),
                 preview=preview(data, data["draft"] or data["baseline"]))
 
 

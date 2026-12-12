@@ -8,7 +8,7 @@
 
 | 方法和后缀 | 请求与响应 |
 | --- | --- |
-| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions |
+| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
 | GET /departments | 部门数组。id、parentId、name、code、kind、enabled。按父子顺序排列，根的 parentId 为 null。可传 name、code、kind、enabled |
 | GET /users | 档案数组。可传 name、enabled、departmentId、roleId。部门按主部门或兼职命中该部门及其下级去重 |
 | GET /users/{id} | id、name、enabled、primaryDepartmentId、otherDepartmentIds、roleIds |
@@ -32,20 +32,27 @@
 
 ## 当前登录权限与草案预计
 
-`loginActions` 是按 `operator`、`reviewer`、`manager` 分组的动作标识数组，仅说明已获授权站点内的设备登记和生产任务操作。同站三种角色读取相同的说明，后台按当前请求角色显示，站点列表取自工作台。旧服务缺少此字段时，后台提示到业务页核对。业务接口仍会检查身份、站点、单据状态及版本，不使用组织快照进行鉴权。
+权限说明仅覆盖已获授权站点内的设备登记、生产方案以及生产申请与工单。同站三种角色读取同一份说明，后台按当前请求角色显示，站点列表取自工作台。业务接口仍会检查身份、站点、单据状态及版本，不使用组织快照进行鉴权。
+
+- `loginActions` 保留按 `operator`、`reviewer`、`manager` 分组的设备登记和生产工单动作数组。
+- `loginGuide.version = 2` 标识权限说明第 2 版，适用于支持生产方案版本管理、清单导出与工单 CSV 导入的服务。它与本站组织修订号、方案版本、工单版本相互独立。`loginGuide.productionPlans[角色]` 是生产方案动作标识到中文名称的映射。`loginGuide.dispatchImportAction` 指向原有的 `production.assign`，后台仅在当前登录角色拥有该动作时显示工单导入说明。
+- 旧服务缺少 `loginGuide` 或版本无法识别时，只显示原有设备登记和生产工单说明，不推断 CSV 导入能力。若连 `loginActions` 也缺少，提示到业务页核对。新增说明不进入虚构岗位、预览和历史，不对已存的预计结果补算。
 
 | 业务动作 | 运行员 | 审核员 | 管理者 |
 | --- | --- | --- | --- |
 | 查询台账、查看详情、导出本站登记现值 `device.list`、`device.read`、`device.export` | 可 | 可 | 可 |
 | 修订、预检及导入已有设备资料 `device.update`、`device.import` | 可 | — | — |
+| 查询生产方案和版本历史、按筛选导出方案清单 `production.plan.read`、`production.plan.export` | 可 | 可 | 可 |
+| 新增和修订生产方案 `production.plan.create`、`production.plan.update` | 可 | — | — |
 | 查看生产预审申请和工单 `production.read` | 可 | 可 | 可 |
-| 直接下达、调整未执行工单日期 `production.assign`、`production.reschedule` | 可 | — | — |
+| 直接下达，含下载工单 CSV 样表、预检和确认导入 `production.assign` | 可 | — | — |
+| 调整未执行工单日期 `production.reschedule` | 可 | — | — |
 | 提请执行前预审、退回后重提 `production.request` | 可 | — | — |
 | 执行前预审通过或退回 `production.preapprove` | — | 可 | — |
 | 执行填报、退回后补交 `production.execute` | 可 | — | — |
 | 执行后审核归档或退回 `production.review` | — | 可 | — |
 
-设备样表包含本站登记现值，下载和附件下载分开。生产预审为可选流程，通过后生成工单。执行后审核处理已提交的结果。二者均与巡检的 `inspection.return`、`inspection.archive` 独立。
+设备样表包含本站登记现值，下载和附件下载分开。生产方案维护不创建工单。生产方案清单由 `GET /production/plans/export` 按当前筛选导出。工单 CSV 样表和导入使用 `GET`、`POST /production/dispatch/import`，预检不写入，确认后直接下达，不走可选执行前预审。另行提请预审时，通过后生成工单。执行后审核处理已提交的结果。生产与巡检分别流转，详见[生产计划任务](../production/README.md)。
 
 草案使用虚构岗位。资产管理员可预览设备资料维护、导入和导出。运行观察员可预览设备导出与生产查询。生产任务执行员可预览生产下达、调期、提请和执行，生产任务审核员可预览执行前预审与执行后审核。两个新岗位都可查看生产申请及工单，默认未分配。分配、停用或改名都不会绑定登录角色。多个虚构岗位可合并试算，不能据此推断登录身份能兼任多个角色。
 
