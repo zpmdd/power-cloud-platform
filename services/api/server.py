@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from modules import REGISTRY
 from changes import record_changes
 from inspection import assignment
+import task_batch
 
 ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
            for port in (3100, 5173, 5180)}
@@ -38,6 +39,9 @@ def route(db, method, url, role, body, allowed_stations=None):
     if resource in REGISTRY:
         query = parse_qs(url.query, keep_blank_values=True)
         return REGISTRY[resource].handle(db, method, sid, tail, query, role, body)
+    if resource == "tasks" and tail in (["review"], ["import"]):
+        query = parse_qs(url.query, keep_blank_values=True)
+        return task_batch.handle(db, method, sid, tail, query, role, body)
     if method == "GET":
         if resource == "devices" and not tail:
             return list(devices(sid))
@@ -190,6 +194,7 @@ def create_server(db_path: Path, port=0, accounts_path=None):
         initialize(conn)
         for module in REGISTRY.values():
             module.initialize(conn)
+        task_batch.initialize(conn)
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.db_path = db_path
     server.identity = identity

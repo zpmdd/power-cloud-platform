@@ -63,7 +63,11 @@ def _equipment(tail, result):
 
 def _changes(sid, resource, tail, result):
     if resource == "tasks":
-        yield _event("task", _TASK, result)
+        if tail in (["review"], ["import"]):
+            for task in result["tasks"]:
+                yield _event("task", _TASK, task)
+        else:
+            yield _event("task", _TASK, result)
     elif resource == "production":
         yield from _production(tail, result)
     elif resource == "safety":
