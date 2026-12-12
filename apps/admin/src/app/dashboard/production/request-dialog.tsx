@@ -1,0 +1,331 @@
+import { useState } from "react";
+
+import { CornerUpLeft, History, Send } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { useOperation, useResource } from "@/hooks/use-resource";
+import { ApiError } from "@/lib/api";
+import { roles, timestamp } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Failure, Pending } from "../_components/state";
+import {
+  type ApprovalRequest,
+  actOnRequest,
+  availableActions,
+  requestActions,
+  requestPath,
+  requestStates,
+  submitRequest,
+} from "./preapproval";
+import { datesFor, instruction, type Plan, type Schedule, scheduleError } from "./production";
+import { ScheduleFields } from "./schedule-fields";
+
+type Props = {
+  source: Plan | ApprovalRequest;
+  plans: Plan[];
+  close: () => void;
+  refresh: () => void;
+  saved: (request: ApprovalRequest) => void;
+};
+
+function PlanItems({ plan }: { plan: Plan | ApprovalRequest }) {
+  return (
+    <div className="bg-muted/60 min-w-0 space-y-1.5 rounded-lg p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
+      <p className="font-medium">
+        {"planId" in plan ? `${plan.planName} · V${plan.planVersion}` : `${plan.name} · V${plan.version}`}
+      </p>
+      <p>
+        {plan.title} · {plan.category} · {plan.cycle}
+      </p>
+      {"planId" in plan && (
+        <p className="tabular-nums">
+          {plan.startDate} 至 {plan.endDate}
+        </p>
+      )}
+      <ul className="text-muted-foreground space-y-1 text-xs">
+        {plan.items.map((item) => (
+          <li key={item.id}>
+            {item.label} · {instruction(item)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function RequestHistory({ request }: { request: ApprovalRequest }) {
+  return (
+    <details className="min-w-0 border-t pt-3 text-[0.8125rem]" open={request.status === "approved"}>
+      <summary className="cursor-pointer font-medium">
+        <History className="mr-1 inline size-3.5" />
+        预审记录（{request.history.length}）<span className="text-muted-foreground text-xs font-normal">东八区</span>
+      </summary>
+      <ol className="mt-3 space-y-3">
+        {request.history.map((entry) => (
+          <li key={entry.version} className="space-y-1 border-l-2 pl-3 [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span className="font-medium">{requestActions[entry.action]}</span>
+              <span className="text-muted-foreground text-xs">
+                V{entry.version} · {roles[entry.role].name}
+              </span>
+              <time dateTime={entry.at} className="text-muted-foreground text-xs tabular-nums sm:ml-auto">
+                {timestamp(entry.at)}
+              </time>
+            </div>
+            <p className="whitespace-pre-wrap">{entry.note || "未填写意见"}</p>
+            <p className="text-muted-foreground text-xs tabular-nums">
+              {entry.planName} · 方案 V{entry.planVersion} · {entry.startDate} 至 {entry.endDate}
+            </p>
+            {(entry.action === "submit" || entry.action === "resubmit") && (
+              <details className="text-muted-foreground text-xs">
+                <summary className="cursor-pointer">当次执行内容</summary>
+                <p>
+                  {entry.title} · {entry.category} · {entry.cycle}
+                </p>
+                {entry.items.map((item) => (
+                  <p key={item.id}>
+                    {item.label} · {instruction(item)}
+                  </p>
+                ))}
+              </details>
+            )}
+            {entry.taskId && <p className="text-xs">工单编号　{entry.taskId}</p>}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+export function RequestDialog(props: Props) {
+  const { role, station } = useStation();
+  const { source, close, refresh } = props;
+  const selected = "planId" in source ? source : undefined;
+  const detail = useResource<ApprovalRequest>(role, selected ? requestPath(station.id, selected.id) : null);
+  if (!selected) return <RequestContent {...props} />;
+  if (
+    !detail.data ||
+    detail.data.version !== selected.version ||
+    detail.data.stationId !== station.id ||
+    detail.data.id !== selected.id
+  ) {
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>执行前预审</DialogTitle>
+            <DialogDescription>
+              {station.name} · {selected.planName}
+            </DialogDescription>
+          </DialogHeader>
+          {detail.data ? (
+            <Failure failure={{ message: "申请记录已变化，请重新加载后核对。", conflict: true }} onRefresh={refresh} />
+          ) : (
+            <Pending {...detail} />
+          )}
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  return <RequestContent {...props} source={detail.data} />;
+}
+
+function RequestContent({ source, plans, close, refresh, saved }: Props) {
+  const { role, station, month } = useStation();
+  const request = "planId" in source ? source : undefined;
+  const access = request && availableActions(role, station.id, request, plans);
+  const editing = access ? access.resubmit : role === "operator" && source.stationId === station.id;
+  const [planId, setPlanId] = useState(request?.planId ?? source.id);
+  const options = plans.filter(
+    (item) => item.stationId === station.id && item.version !== undefined && item.items.length,
+  );
+  const plan = options.find((item) => item.id === planId);
+  const [dates, setDates] = useState<Schedule>(() =>
+    request ? { startDate: request.startDate, endDate: request.endDate } : datesFor(month),
+  );
+  const [note, setNote] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const [retryId, setRetryId] = useState("");
+  const { busy, failure, execute } = useOperation();
+  const blocked = busy || Boolean(failure?.conflict);
+  const frozen = blocked || Boolean(retryId) || confirm;
+  const invalid = !plan || Boolean(scheduleError(dates, plan.months)) || !note.trim();
+  const latest = request?.history.at(-1);
+
+  function submit() {
+    if (!editing || blocked || invalid || !plan?.version) return;
+    const fields = { planId: plan.id, planVersion: plan.version, ...dates, note };
+    void execute(async (signal) => {
+      if (request) return actOnRequest(signal, role, request, { action: "resubmit", ...fields });
+      const requestId = retryId || crypto.randomUUID();
+      try {
+        return await submitRequest(signal, role, station.id, { ...fields, requestId });
+      } catch (error) {
+        if (!signal.aborted && (!(error instanceof ApiError) || error.status === 408 || error.status >= 500))
+          setRetryId(requestId);
+        throw error;
+      }
+    }, saved);
+  }
+
+  function decide(action: "approve" | "return") {
+    if (!request || blocked || !access?.review) return;
+    if (action === "approve" ? !access.approve || !confirm : !note.trim()) return;
+    setConfirm(false);
+    void execute((signal) => actOnRequest(signal, role, request, { action, note }), saved);
+  }
+
+  const formTitle = request ? "修改计划并重新送审" : "提请执行前预审";
+  const formNote = request ? "修改说明（必填）" : "申请说明（必填）";
+  let submitLabel = request ? "重新送审" : "提请审核";
+  if (retryId) submitLabel = "重试原申请";
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy && !retryId) close();
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy && !retryId}>
+        <DialogHeader className="pr-6">
+          <DialogTitle>{editing ? formTitle : "执行前预审"}</DialogTitle>
+          <DialogDescription className="[overflow-wrap:anywhere]">
+            {station.name} ·{" "}
+            {request
+              ? `${requestStates[request.status]} · 申请 V${request.version}`
+              : "可选本机试用，预审通过后才下达任务"}
+          </DialogDescription>
+        </DialogHeader>
+        {request && (
+          <div className="min-w-0 space-y-2 text-[0.8125rem] [overflow-wrap:anywhere]">
+            <p className="text-muted-foreground text-xs">申请编号　{request.id}</p>
+            {editing && <h3 className="font-medium">上次送审计划</h3>}
+            <PlanItems plan={request} />
+            <p className="whitespace-pre-wrap">申请说明　{request.note}</p>
+            {latest?.action === "return" && (
+              <p className="rounded-lg bg-red-500/5 p-3 whitespace-pre-wrap text-red-700 dark:text-red-300">
+                退回意见　{latest.note}
+              </p>
+            )}
+            {request.taskId && <p>工单编号　{request.taskId}</p>}
+            {access?.outdated && request.status !== "approved" && (
+              <p role="alert" className="text-destructive">
+                {request.status === "returned"
+                  ? "原方案版本已变化，运行员需核对最新执行内容后重送。"
+                  : "送审版本与当前方案不一致，不能通过。请由审核员退回后按最新方案重送。"}
+              </p>
+            )}
+          </div>
+        )}
+        {editing && (
+          <form
+            id="production-proposal"
+            className="min-w-0 space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit();
+            }}
+          >
+            {request && (
+              <div className="space-y-2">
+                <Label htmlFor="proposal-plan">重送方案</Label>
+                <Select value={plan?.id ?? ""} disabled={frozen} onValueChange={setPlanId}>
+                  <SelectTrigger id="proposal-plan" className="w-full min-w-0">
+                    <SelectValue placeholder="选择本站方案" />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
+                    {options.map((item) => (
+                      <SelectItem key={item.id} value={item.id} className="[overflow-wrap:anywhere]">
+                        {item.name} · V{item.version}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            {plan ? (
+              <PlanItems plan={plan} />
+            ) : (
+              <p role="alert" className="text-destructive text-sm">
+                请选择含执行项的有效方案。
+              </p>
+            )}
+            <ScheduleFields value={dates} change={setDates} months={plan?.months} disabled={frozen} />
+          </form>
+        )}
+        {(editing || access?.review) && (
+          <div className="space-y-2">
+            <Label htmlFor="proposal-note">{editing ? formNote : "预审意见（退回必填）"}</Label>
+            <Textarea
+              form={editing ? "production-proposal" : undefined}
+              id="proposal-note"
+              required={editing}
+              disabled={frozen}
+              value={note}
+              maxLength={1000}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </div>
+        )}
+        {request && <RequestHistory request={request} />}
+        {busy && access?.review && <p role="status">正在保存预审结果…</p>}
+        <Failure failure={failure} onRefresh={refresh} />
+        {retryId && <p role="alert">尚未收到申请回执。重试将沿用本次申请，关闭后请先核对预审记录。</p>}
+        {confirm && <p role="status">确认通过这份计划并下达一张生产工单？执行后还需审核结果。</p>}
+        <DialogFooter>
+          {confirm ? (
+            <>
+              <Button variant="outline" onClick={() => setConfirm(false)}>
+                返回核对
+              </Button>
+              <Button disabled={blocked} onClick={() => decide("approve")}>
+                确认通过并下达
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="outline" disabled={busy} onClick={retryId ? refresh : close}>
+                {retryId ? "关闭并刷新" : "关闭"}
+              </Button>
+              {editing && (
+                <Button form="production-proposal" type="submit" disabled={blocked || invalid}>
+                  <Send />
+                  {busy ? "正在提交…" : submitLabel}
+                </Button>
+              )}
+              {access?.review && (
+                <>
+                  <Button variant="outline" disabled={blocked || !note.trim()} onClick={() => decide("return")}>
+                    <CornerUpLeft />
+                    退回修改
+                  </Button>
+                  <Button disabled={blocked || !access.approve} onClick={() => setConfirm(true)}>
+                    <Send />
+                    通过并下达
+                  </Button>
+                </>
+              )}
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

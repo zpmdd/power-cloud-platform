@@ -3,7 +3,15 @@ import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-export function SearchField({ value, change }: { value: string; change: (value: string) => void }) {
+export function SearchField({
+  value,
+  change,
+  placeholder = "搜索方案名称或任务内容",
+}: {
+  value: string;
+  change: (value: string) => void;
+  placeholder?: string;
+}) {
   return (
     <div className="relative min-w-0 flex-1 basis-44">
       <Search aria-hidden className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
@@ -11,8 +19,8 @@ export function SearchField({ value, change }: { value: string; change: (value: 
         type="search"
         value={value}
         className="pl-8"
-        placeholder="搜索方案名称或任务内容"
-        aria-label="搜索方案名称或任务内容"
+        placeholder={placeholder}
+        aria-label={placeholder}
         onChange={(event) => change(event.target.value)}
       />
     </div>

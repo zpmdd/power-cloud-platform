@@ -34,7 +34,7 @@ import {
 const actionNames = {
   assign: "下达任务",
   reschedule: "调整计划",
-  submit: "提交审核",
+  submit: "提交结果审核",
   return: "退回补充",
   archive: "审核归档",
 };
@@ -265,6 +265,9 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
             计划日期　{task.startDate} 至 {task.endDate}
           </p>
           <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">工单编号　{task.id}</p>
+          {task.approvalRequestId && (
+            <p className="text-muted-foreground text-xs">预审申请　{task.approvalRequestId}</p>
+          )}
         </div>
         {changed && (
           <p role="status" className="text-sm text-(--series-primary)">
@@ -295,7 +298,7 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
         )}
         {(reviewing || (editing && !singleText)) && (
           <div className="space-y-2">
-            <Label htmlFor="production-note">{editing ? "结果说明" : "审核意见"}</Label>
+            <Label htmlFor="production-note">{editing ? "结果说明" : "结果审核意见"}</Label>
             <Textarea
               id="production-note"
               required={editing}
@@ -341,7 +344,7 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed }: Props &
                   }}
                 >
                   <Send />
-                  {task.status === "returned" ? "重新提交" : "提交审核"}
+                  {task.status === "returned" ? "重新提交结果" : "提交结果审核"}
                 </Button>
               )}
               {reviewing && (

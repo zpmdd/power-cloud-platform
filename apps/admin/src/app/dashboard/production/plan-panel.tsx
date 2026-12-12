@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { ChevronRight, History, Layers, PencilLine, Plus, Send } from "lucide-react";
+import { ChevronRight, ClipboardCheck, History, Layers, PencilLine, Plus, Send } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -12,7 +12,9 @@ import { Empty, Pending } from "../_components/state";
 import { DispatchDialog } from "./dispatch-dialog";
 import { Filter, SearchField } from "./filters";
 import { PlanEditor } from "./plan-editor";
-import { type Item, type Plan, type PlanRevision, type ProductionTask, planPath, versionedPlans } from "./production";
+import type { ApprovalRequest } from "./preapproval";
+import { instruction, type Plan, type PlanRevision, type ProductionTask, planPath, versionedPlans } from "./production";
+import { RequestDialog } from "./request-dialog";
 
 type Props = {
   plans: Plan[];
@@ -20,24 +22,19 @@ type Props = {
   refresh: () => void;
   issued: (tasks: ProductionTask[]) => void;
   planSaved: (plan: Plan) => void;
+  requestSaved?: (request: ApprovalRequest) => void;
 };
 
 function monthsOf(plan: Plan) {
   return plan.months.length === 12 ? "每月" : `${plan.months.join("、")} 月`;
 }
 
-function instruction(item: Item) {
-  if (item.type === "integer") return `整数 · ${item.min} 至 ${item.max}`;
-  if (item.type === "choice") return `单选 · ${item.options.join(" / ")}`;
-  return "文本 · 最多 1,000 字";
-}
-
-export function PlanPanel({ plans, initialId, issued, planSaved, refresh }: Props) {
+export function PlanPanel({ plans, initialId, issued, planSaved, requestSaved, refresh }: Props) {
   const { role } = useStation();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [selected, setSelected] = useState(initialId);
-  const [dialog, setDialog] = useState<"new" | "edit" | "history" | "assign" | "batch" | null>(null);
+  const [dialog, setDialog] = useState<"new" | "edit" | "history" | "assign" | "batch" | "request" | null>(null);
   const close = () => setDialog(null);
   const editable = role === "operator" && versionedPlans(plans);
   const matches = plans.filter(
@@ -134,6 +131,12 @@ export function PlanPanel({ plans, initialId, issued, planSaved, refresh }: Prop
                     <Layers />
                     批量下达
                   </Button>
+                  {requestSaved && (
+                    <Button variant="outline" disabled={!plan.items.length} onClick={() => setDialog("request")}>
+                      <ClipboardCheck />
+                      提请审核
+                    </Button>
+                  )}
                   <Button variant="outline" onClick={() => setDialog("edit")}>
                     <PencilLine />
                     编辑方案
@@ -141,6 +144,11 @@ export function PlanPanel({ plans, initialId, issued, planSaved, refresh }: Prop
                 </>
               )}
             </div>
+          )}
+          {editable && requestSaved && (
+            <p className="text-muted-foreground text-xs leading-5">
+              可直接下达，也可提请执行前预审。预审通过后才生成工单。
+            </p>
           )}
           <div>
             <h3 className="mb-2 text-sm font-medium">工作任务执行项</h3>
@@ -158,6 +166,9 @@ export function PlanPanel({ plans, initialId, issued, planSaved, refresh }: Prop
             {!plan.items.length && <Empty>方案缺少执行项，暂时无法下达。</Empty>}
           </div>
           {dialog === "history" && <PlanHistory plan={plan} close={close} />}
+          {editable && requestSaved && dialog === "request" && (
+            <RequestDialog source={plan} plans={plans} close={close} refresh={refresh} saved={requestSaved} />
+          )}
           {(dialog === "assign" || dialog === "batch") && role === "operator" && (
             <DispatchDialog
               plan={plan}

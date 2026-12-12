@@ -20,6 +20,7 @@ export type ProductionTask = Work &
     planId: string;
     planName: string;
     planVersion?: number | null;
+    approvalRequestId?: string | null;
     status: TaskStatus;
     result: string;
     itemResults: Results;
@@ -35,6 +36,12 @@ export type ProductionTask = Work &
   };
 
 export type Production = { stationId: string; plans: Plan[]; tasks: ProductionTask[] };
+
+export function instruction(item: Item) {
+  if (item.type === "integer") return `整数 · ${item.min} 至 ${item.max}`;
+  if (item.type === "choice") return `单选 · ${item.options.join(" / ")}`;
+  return "文本 · 最多 1,000 字";
+}
 
 export function planPath(stationId: string, id?: string) {
   return stationPath(stationId, id ? `production/plans/${encodeURIComponent(id)}` : "production/plans");

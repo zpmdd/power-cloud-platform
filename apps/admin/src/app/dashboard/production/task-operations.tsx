@@ -124,7 +124,7 @@ export function ReviewDialog({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>
-            批量{verb} · {tasks.length} 条
+            结果审核 · 批量{verb} · {tasks.length} 条
           </DialogTitle>
           <DialogDescription>{station.name} · 逐单核对版本，任一工单有变化则整批不保存。</DialogDescription>
         </DialogHeader>

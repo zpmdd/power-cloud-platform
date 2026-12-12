@@ -24,7 +24,7 @@ import {
 import { TaskDialog } from "./task-dialog";
 import { RescheduleDialog, ReviewDialog } from "./task-operations";
 
-const titles = { execute: "待执行任务", review: "待审核任务", history: "生产任务维护" };
+const titles = { execute: "待执行任务", review: "待审核的执行结果", history: "生产任务维护" };
 const tones = {
   assigned: "bg-blue-500/10 text-(--series-primary)",
   submitted: "bg-amber-500/10 text-amber-800 dark:text-amber-300",
@@ -201,7 +201,7 @@ export function TaskList({ mode, data, rows, refresh, saved }: Props) {
                 const latest = task.history[task.history.length - 1];
                 let action = "详情";
                 if (actions.includes("submit")) action = task.status === "returned" ? "重新填报" : "执行填报";
-                if (actions.includes("archive")) action = "审核";
+                if (actions.includes("archive")) action = "审核结果";
                 return (
                   <tr key={task.id}>
                     {batch && (
