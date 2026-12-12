@@ -47,9 +47,8 @@ export function photoSession(role: Role, station: string) {
   function batch(item: PhotoDetail, selected: SelectedPhoto[]) {
     const path = detailPath(station, item.id);
     let sent = false;
-    let receipt: PhotoDetail | undefined;
 
-    async function check(signal: AbortSignal) {
+    async function readBack(signal: AbortSignal, receipt?: PhotoDetail) {
       guard(item, signal);
       const next = await jsonRequest<LessonDetail>(role, path, signal);
       guard(item, signal);
@@ -80,15 +79,15 @@ export function photoSession(role: Role, station: string) {
       });
       guard(item, signal);
       if (!matchesAppend(item, selected, response)) throw new ApiError("追加回执与培训记录或所选图片不符。", 502);
-      receipt = response;
       try {
-        return await check(signal);
+        return await readBack(signal, response);
       } catch (error) {
         guard(item, signal);
         throw new ApiError(error instanceof ApiError ? error.message : "未能重读培训详情。", 502);
       }
     }
-    return { submit, check };
+    // 自动重读先比对回执。若两者冲突，手工核对用最新详情和本轮原件独立确认，不沿用可疑回执。
+    return { submit, check: (signal: AbortSignal) => readBack(signal) };
   }
   return { current, read, batch };
 }

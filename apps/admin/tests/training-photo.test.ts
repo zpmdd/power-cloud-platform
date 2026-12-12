@@ -242,6 +242,35 @@ test("丢回执后两张新图仅交换编号时保留待核对，核对正常�
   assert.deepEqual(calls, ["POST", "GET", "GET", "GET", "GET", "GET", "GET", "GET"]);
 });
 
+test("初次回执错号时自动重读拦截，手工核对不再受错误回执影响", async (t) => {
+  const selected = await pair();
+  const prior = appended(before, selected);
+  const stored = appended(prior, selected);
+  const latest = stored.photos.slice(prior.photos.length);
+  const altered = structuredClone(stored);
+  const [a, b] = altered.photos.slice(prior.photos.length);
+  [a.id, b.id] = [b.id, a.id];
+  const calls: string[] = [];
+  let detail = stored;
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    calls.push(String(options.method));
+    if (options.method === "POST") return Response.json(altered);
+    if (!url.includes("/photos/")) return Response.json(detail);
+    return original(url, latest);
+  });
+  const batch = photoSession("operator", "S1").batch(prior, selected);
+  await assert.rejects(batch.submit(signal), { status: 502 });
+  assert.deepEqual(calls, ["POST", "GET"]);
+  detail = altered;
+  await assert.rejects(batch.check(signal), /原图摘要/);
+  detail = { ...stored, stationId: "S2" };
+  await assert.rejects(batch.check(signal), { status: 409 });
+  detail = stored;
+  assert.deepEqual(await batch.check(signal), stored);
+  await assert.rejects(batch.submit(signal), { status: 409 });
+  assert.deepEqual(calls, ["POST", "GET", "GET", "GET", "GET", "GET", "GET", "GET"]);
+});
+
 test("回执和详情一致但第二个编号读到的原件不符，仍只能只读重核", async (t) => {
   const selected = await pair();
   const stored = appended(before, selected);
