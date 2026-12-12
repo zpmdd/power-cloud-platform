@@ -1,7 +1,8 @@
-"""停服的 SQLite 业务库副本。按主键封存内容摘要，按文件块离线重建。"""
+"""停服的 SQLite 副本。离线重建业务库，按备份时点核对独立双库。"""
 import argparse
 import json
 import os
+import re
 import shutil
 import sqlite3
 import struct
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import time
 from contextlib import closing, contextmanager
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 
@@ -19,6 +21,8 @@ from restore_support import Mismatch, independent, require, snapshot, snapshot_s
 
 
 FORMAT = "business-manifest-v1"
+PAIR_FORMAT = "snapshot-pair-v1"
+PAIR_COMMANDS = ("pair-manifest", "pair-verify")
 MAGIC = b"PCDIFF01"
 HEADER = struct.Struct(">8sQ32sQ32s")
 NUMBER = struct.Struct(">Q")
@@ -92,7 +96,12 @@ def inventory(path):
         }
 
 
-def load_manifest(path):
+def write_manifest(path, data):
+    checksum = sha256(canonical(data)).hexdigest()
+    path.write_bytes(canonical(dict(data, checksum=checksum)) + b"\n")
+
+
+def load_manifest(path, kind=FORMAT):
     invalid = "清单损坏或版本不支持"
     require(path.stat().st_size <= 1024 * 1024, invalid)
     data = path.read_bytes()
@@ -100,11 +109,16 @@ def load_manifest(path):
         payload = json.loads(data)
     except ValueError:
         raise Mismatch(invalid) from None
-    require(isinstance(payload, dict) and payload.get("format") == FORMAT
-            and isinstance(payload.get("tables"), dict) and isinstance(payload.get("file"), dict), invalid)
+    require(isinstance(payload, dict) and payload.get("format") == kind, invalid)
+    if kind == FORMAT:
+        require(isinstance(payload.get("tables"), dict) and isinstance(payload.get("file"), dict), invalid)
     checksum = payload.pop("checksum", None)
     require(checksum == sha256(canonical(payload)).hexdigest()
             and data == canonical(dict(payload, checksum=checksum)) + b"\n", invalid)
+    if kind == PAIR_FORMAT:
+        require(payload.keys() == {"format", "commit", "backupTime", "business", "accounts"}
+                and all(isinstance(payload[k], str) and re.fullmatch(r"[0-9a-f]{64}", payload[k])
+                        for k in ("business", "accounts")), "配对清单字段异常")
     return payload
 
 
@@ -154,6 +168,47 @@ def publish(destination, inputs):
                 os.fsync(stream.fileno())
         check_destination(destination)
         os.link(stage, destination)
+
+
+def pair_hashes(business_path, account_path):
+    # 只辨认两库用途，不调用账号初始化或升级逻辑。整库检查仍用同版业务清单。
+    with snapshot(business_path) as (_, mode, _):
+        require(mode, "请提供账号模式的业务快照")
+    with closing(sqlite3.connect(account_path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        require(db.execute("PRAGMA application_id").fetchone()[0] == 0
+                and tables - {"sqlite_sequence"} == {"identity_accounts", "identity_actors", "identity_versions"},
+                "请提供独立的账号库快照")
+    return {"business": file_hash(business_path).hex(), "accounts": file_hash(account_path).hex()}
+
+
+def pair(args, paths, manifest):
+    require(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.commit) and int(args.commit, 16),
+            "请指定完整的小写程序提交号")
+    invalid_time = "请指定带时区、精确到秒的备份时点"
+    require(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+                         args.backup_time, re.ASCII), invalid_time)
+    try:
+        datetime.fromisoformat(args.backup_time.replace("Z", "+00:00"))
+    except ValueError:
+        raise Mismatch(invalid_time) from None
+    inputs = paths + ([manifest] if manifest else [])
+    require(len({snapshot_state(p)[:2] for p in inputs}) == len(inputs), "双库及配对清单须各自独立")
+    if not manifest:
+        with publish(args.output, inputs) as work:
+            write_manifest(work, dict(format=PAIR_FORMAT, commit=args.commit, backupTime=args.backup_time,
+                                      **pair_hashes(*paths)))
+        print("已生成独立双库配对清单")
+        return
+    with stable(inputs):
+        expected = load_manifest(manifest, PAIR_FORMAT)
+        require(expected["commit"] == args.commit, "程序提交与配对清单不一致")
+        require(expected["backupTime"] == args.backup_time, "备份时点与配对清单不一致")
+        current = pair_hashes(*paths)
+        changed = [name for key, name in (("business", "业务库"), ("accounts", "账号库"))
+                   if current[key] != expected[key]]
+        require(not changed, "、".join(changed) + "字节摘要与配对清单不一致")
+    print("程序提交、备份时点、业务库及账号库字节摘要均与配对清单一致")
 
 
 def difference(base, target, output):
@@ -210,11 +265,20 @@ def apply_delta(path, patch):
 
 def execute(args):
     action = args.action
+    pairing = action in PAIR_COMMANDS
+    if pairing:
+        inputs = [*args.files, args.manifest] if args.manifest else args.files
+        require(not any(p.is_symlink() or p.name.endswith(SIDECARS) for p in inputs),
+                "请直接提供独立快照和清单，不能使用软链接或伴随文件")
     try:
         paths = [p.resolve(strict=True) for p in args.files]
         manifest = args.manifest.resolve(strict=True) if args.manifest else None
     except FileNotFoundError:
+        if pairing:
+            raise Mismatch("请核对业务快照、账号快照及配对清单是否齐全") from None
         raise Mismatch("缺少输入文件，请核对业务副本、清单和所需增量") from None
+    if pairing:
+        return pair(args, paths, manifest)
     if action == "verify":
         with stable([manifest, *paths]):
             require(len({snapshot_state(p)[:2] for p in paths}) == len(paths), "请提供各自独立的副本")
@@ -230,9 +294,7 @@ def execute(args):
         return
     with publish(args.output, paths + ([manifest] if args.manifest else [])) as work:
         if action == "manifest":
-            data = inventory(paths[0])
-            checksum = sha256(canonical(data)).hexdigest()
-            work.write_bytes(canonical(dict(data, checksum=checksum)) + b"\n")
+            write_manifest(work, inventory(paths[0]))
         elif action == "delta":
             difference(*paths, work)
         else:
@@ -253,18 +315,24 @@ def main(argv=None):
     for name, help_text, count in (
         ("manifest", "生成外置内容清单", 1),
         ("verify", "按外置清单核对一份或多份业务副本", "+"),
+        ("pair-manifest", "为账号模式业务库和独立账号快照生成配对清单", 2),
+        ("pair-verify", "核对两库与预留配对清单", 2),
         ("full", "从单文件业务快照生成全量基线", 1),
         ("delta", "按前后两份快照生成增量", 2),
         ("restore", "按全量基线和有序增量重建新副本", "+"),
     ):
         command = commands.add_parser(name, help=help_text)
-        command.add_argument("files", nargs=count, type=Path, metavar="文件")
+        command.add_argument("files", nargs=count, type=Path, metavar="文件",
+                             help="依次指定业务快照、账号快照" if name in PAIR_COMMANDS else None)
         command.set_defaults(manifest=None)
-        if name in ("verify", "restore"):
+        if name in PAIR_COMMANDS:
+            command.add_argument("--commit", required=True, help="快照对应的完整程序提交号")
+            command.add_argument("--backup-time", required=True, help="保管方确认的备份时点，如 2026-11-01T08:00:00+08:00")
+        if name in ("verify", "restore", "pair-verify"):
             command.add_argument("-m", "--manifest", required=True, type=Path, help="对应目标时点的外置清单")
         if name == "verify":
             command.add_argument("--exact", action="store_true", help="同时要求文件逐字节一致")
-        else:
+        elif name != "pair-verify":
             command.add_argument("-o", "--output", required=True, type=Path, help="尚不存在的输出文件")
     args = parser.parse_args(argv)
     start = time.perf_counter()

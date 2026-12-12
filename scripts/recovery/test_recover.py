@@ -1,5 +1,6 @@
 """仅在临时目录生成虚构数据，服务退出后才启动离线核对。"""
 import io
+import json
 import os
 import shutil
 import sqlite3
@@ -18,8 +19,10 @@ if __package__:
     from . import recover
 else:
     import recover
+import identity
 from identity import test_business
 from modules.evidence.test_evidence import png, upload
+from server import ACCOUNT_DATA_ID
 
 
 def backup(source, target):
@@ -225,6 +228,135 @@ class ServiceTest(CommandTest):
             self.assertIn(f"副本 1 {table}", output)
             self.assertIn(f"副本 2 {table}", output)
             self.assertEqual(old, [fingerprint(p) for p in (a, b, manifest)])
+
+
+class PairTest(CommandTest):
+    # 使用所在版本的真实建库函数，历史归档和新版可运行同一组离线测试。
+    commit = "a" * 40
+    stamp = "2026-11-01T08:00:00+08:00"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.db, self.accounts, self.catalog = [self.root / n for n in ("业务 #1", "身份 ?1", "配对")]
+        source, account_db = self.root / "source", self.root / "identity"
+        with closing(sqlite3.connect(source)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute(f"PRAGMA application_id={ACCOUNT_DATA_ID}")
+            recover.business.initialize_business(db)
+        self.username = uuid4().hex
+        identity.create_account(account_db, self.username, uuid4().hex, "operator", ["S1"])
+        backup(source, self.db)
+        backup(account_db, self.accounts)
+        self.options = ["--commit", self.commit, "--backup-time", self.stamp]
+
+    def test_interleaved_recovery(self):
+        directory = identity.AccountDirectory(self.root / "identity")
+        actor = directory.list()[0]["actorId"]
+        menu = {"hidden_pages": ["daily"]} if hasattr(identity, "MENU_PAGE_IDS") else {}
+        directory.update(actor, 1, role="manager", stations=["S2"], **menu)
+        second, third = self.root / "新身份", self.root / "新业务"
+        backup(self.root / "identity", second)
+        with closing(sqlite3.connect(self.root / "source")) as db, db:
+            db.execute("INSERT INTO daily VALUES ('S1','2024-02-29',27,1)")
+        backup(self.root / "source", third)
+        before = {p: fingerprint(p) for p in (self.db, self.accounts, second, third)}
+        # 第一次只换账号，第二次只换业务。未变的另一份沿用原始封存字节。
+        points = [(self.db, self.accounts), (self.db, second), (third, second)]
+        pairs, catalogs = [], {}
+        for i, (business, accounts) in enumerate(points):
+            pair = self.root / f"pair-{i}"
+            flags = ["--commit", self.commit, "--backup-time", f"2026-11-01T0{i}:00:00Z"]
+            self.command("pair-manifest", business, accounts, *flags, "-o", pair)
+            pairs.append([*flags, "-m", pair])
+            data = json.loads(pair.read_bytes())
+            self.assertEqual(set(data), {"format", "commit", "backupTime", "business", "accounts", "checksum"})
+            for key, file in (("business", business), ("accounts", accounts)):
+                self.assertEqual(data[key], sha256(file.read_bytes()).hexdigest())
+            for hidden in (business.name, accounts.name, self.username, actor, str(self.root), "S1-D1"):
+                self.assertNotIn(hidden, pair.read_text())
+            if business not in catalogs:
+                catalogs[business] = self.root / f"business-{i}"
+                self.command("manifest", business, "-o", catalogs[business])
+        base, diff = self.root / "base", self.root / "increment"
+        self.command("full", self.db, "-o", base)
+        self.command("delta", self.db, third, "-o", diff)
+        for i in (2, 1, 0):
+            business, accounts = points[i]
+            recovered, copy = self.root / f"rebuilt-{i}", self.root / f"copy-{i}"
+            self.command("restore", base, *([diff] if i == 2 else []), "-m", catalogs[business], "-o", recovered)
+            shutil.copyfile(accounts, copy)
+            self.command("pair-verify", recovered, copy, *pairs[i])
+            self.command("pair-verify", recovered, second if i == 0 else self.accounts,
+                         *pairs[i], error="账号库字节摘要")
+            self.command("pair-verify", self.db if i == 2 else third, copy, *pairs[i], error="业务库字节摘要")
+        self.command("pair-verify", third, second, *pairs[0], error="业务库、账号库")
+        self.assertEqual(before, {p: fingerprint(p) for p in before})
+
+    def test_reserved_pair_and_metadata(self):
+        create = ["pair-manifest", self.db, self.accounts]
+        verify = ["pair-verify", self.db, self.accounts, "-m", self.catalog]
+        for commit, stamp in (("abc", self.stamp), ("0"*40, self.stamp), (self.commit, "2026-02-29T00:00:00Z"),
+                              (self.commit, "2026-11-01T08:00:00"), (self.commit, "not-a-time")):
+            self.command(*create, "--commit", commit, "--backup-time", stamp, "-o", self.catalog, error="未完成")
+            self.assertFalse(self.catalog.exists())
+        self.command(*create, *self.options, "-o", self.catalog)
+        self.command(*verify, "--commit", "b"*40, "--backup-time", self.stamp, error="程序提交")
+        self.command(*verify, "--commit", self.commit, "--backup-time", "2026-11-02T08:00:00+08:00", error="备份时点")
+        self.command("verify", self.db, "-m", self.catalog, error="清单损坏")
+        original = self.catalog.read_bytes()
+        for data in (b"", original[:-1], original + b"\n", original.replace(b"2026", b"2025")):
+            self.catalog.write_bytes(data)
+            self.command(*verify, *self.options, error="清单损坏")
+        data = json.loads(original)
+        del data["checksum"]
+        for invalid in (dict(data, extra="unexpected"), dict(data, accounts=None), dict(data, business="0")):
+            recover.write_manifest(self.catalog, invalid)
+            self.command(*verify, *self.options, error="字段异常")
+        self.catalog.unlink()
+        self.command("manifest", self.db, "-o", self.catalog)
+        self.command(*verify, *self.options, error="清单损坏")
+
+    def test_roles_aliases_and_changes(self):
+        out = self.catalog
+        create = ["pair-manifest", self.db, self.accounts, *self.options, "-o"]
+        alias, demo = self.root / "alias", self.root / "demo"
+        os.link(self.db, alias)
+        link = self.root / "link"
+        link.symlink_to(self.accounts)
+        backup(self.db, demo)
+        with closing(sqlite3.connect(demo)) as db, db:
+            db.execute("PRAGMA application_id=0")
+        for a, b, reason in ((self.db, alias, "独立"), (demo, self.accounts, "账号模式"),
+                             (self.db, link, "软链接"), (self.db, self.root / "missing", "齐全"),
+                             (self.accounts, self.db, "业务库"), (self.db, demo, "账号库")):
+            self.command("pair-manifest", a, b, *self.options, "-o", out, error=reason)
+            self.assertFalse(out.exists())
+        for conflict in (self.db, alias, self.accounts):
+            self.command(*create, conflict, error="已存在")
+        sidecar = self.root / (self.accounts.name+"-wal")
+        sidecar.touch()
+        self.command(*create, out, error="伴随文件")
+        sidecar.unlink()
+        self.command(*create, out)
+        verify = ["pair-verify", self.db, self.accounts, *self.options, "-m"]
+        self.command(*verify, alias, error="独立")
+        original = recover.file_hash
+        for victim in (out, self.accounts, self.db):
+            def change(path):
+                value = original(path)
+                if path == self.accounts.resolve():
+                    stat = victim.stat()
+                    os.utime(victim, ns=(stat.st_atime_ns, stat.st_mtime_ns-1000000000))
+                return value
+
+            with patch.object(recover, "file_hash", change):
+                self.command(*verify, out, error="输入发生变化")
+                if victim != out:
+                    dest = self.root / "changed"
+                    self.command(*create, dest, error="输入发生变化")
+                    self.assertFalse(dest.exists())
 
 
 class FileTest(CommandTest):
