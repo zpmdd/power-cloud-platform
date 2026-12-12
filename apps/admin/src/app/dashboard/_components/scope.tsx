@@ -1,6 +1,15 @@
 "use client";
 
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
 
 import { toast } from "sonner";
 import { useStore } from "zustand";
@@ -42,6 +51,8 @@ type Scope = Selection & {
   username?: string;
   actorId?: string;
   update: (patch: Partial<Selection>) => void;
+  changeNotice?: string;
+  preventChange: (notice: string) => () => void;
   station?: Station;
   stations: Station[];
   empty: boolean;
@@ -60,6 +71,14 @@ export function useStation() {
   const scope = useScope();
   if (!scope.station) throw new Error("尚未选择站点");
   return { ...scope, station: scope.station };
+}
+
+/** 表单有未保存输入时保护当前站点和演示角色。退出登录及账号到期不受影响。 */
+export function useScopeChangeNotice(notice?: string) {
+  const { preventChange } = useScope();
+  useLayoutEffect(() => {
+    if (notice) return preventChange(notice);
+  }, [notice, preventChange]);
 }
 
 export function ScopeProvider({ children }: { children: ReactNode }) {
@@ -97,6 +116,13 @@ function AccountScope({ children }: { children: ReactNode }) {
 
 function DashboardScope({ account, children }: { account?: Account; children: ReactNode }) {
   const [selected, setSelected] = useState<Selection | null>(null);
+  const [guards, setGuards] = useState<{ notice: string }[]>([]);
+  const changeNotice = guards.at(-1)?.notice;
+  const preventChange = useCallback((notice: string) => {
+    const guard = { notice };
+    setGuards((current) => [...current, guard]);
+    return () => setGuards((current) => current.filter((item) => item !== guard));
+  }, []);
   const selection = selected ?? { ...defaults, role: account?.role ?? defaults.role };
   const { data, error, reload } = useResource<Station[]>(selection.role, selected ? "/stations" : null);
   // 仅切换月份或工单时，授权列表没有变化，无需让统计页重读各站档案。
@@ -127,12 +153,17 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
   function update(patch: Partial<Selection>) {
     const stationId = patch.stationId ?? station?.id ?? "";
     if (account && stationId && !account.stations.includes(stationId)) return;
+    const role = account?.role ?? patch.role ?? selection.role;
+    if (changeNotice && (stationId !== station?.id || role !== selection.role)) {
+      toast.warning(changeNotice);
+      return;
+    }
     setSelected({
       ...selection,
       stationId,
       taskId: stationId === station?.id ? taskId : "",
       ...patch,
-      role: account?.role ?? patch.role ?? selection.role,
+      role,
     });
   }
 
@@ -144,6 +175,8 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
         actorId: account?.actorId,
         taskId,
         update,
+        changeNotice,
+        preventChange,
         station,
         stations: stations ?? [],
         empty: stations?.length === 0,

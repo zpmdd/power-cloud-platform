@@ -323,25 +323,7 @@ function DeviceEditor({
     if (!dirty && !busy) return;
     const notice = busy ? "正在保存位置，请稍候。" : "位置标注尚未保存，请先保存或撤销。";
     reportEdit(notice);
-    // 页头选择器直接更新工作台，没有切站前回调。仅在编辑期间拦住该按钮的打开和键盘选项匹配。
-    const trigger = document.querySelector('header button[aria-label="切换站点"]');
-    const controller = new AbortController();
-    function guard(event: Event) {
-      if (event instanceof KeyboardEvent) {
-        const typing = event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey;
-        if (!typing && ![" ", "Enter", "ArrowUp", "ArrowDown"].includes(event.key)) return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      toast.warning(notice, { id: "position-edit" });
-    }
-    for (const event of ["pointerdown", "click", "keydown"]) {
-      trigger?.addEventListener(event, guard, { signal: controller.signal });
-    }
-    return () => {
-      controller.abort();
-      reportEdit();
-    };
+    return () => reportEdit();
   }, [dirty, busy, reportEdit]);
 
   function place(next: Point) {

@@ -12,7 +12,7 @@ import { stationPath } from "@/lib/api";
 import { number } from "@/lib/power";
 
 import { PageHeading } from "../_components/controls";
-import { useStation } from "../_components/scope";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { AssetDetails, type Selection } from "./asset-details";
 import { AreaTree, AssetFilters, ClassTree } from "./asset-filters";
@@ -54,6 +54,8 @@ export default function AssetsPage() {
   const [display, setDisplay] = useState({ zoom: 100, markers: true, areas: true });
   const [hasCatalog, setHasCatalog] = useState(false);
   const [positionNotice, setPositionNotice] = useState<string>();
+  const switchNotice = dialog?.kind === "binding" ? "请先完成或撤销分类绑定并关闭弹窗，再切换站点。" : positionNotice;
+  useScopeChangeNotice(switchNotice);
 
   const areas = useResource<Area>(role, `${base}/areas`);
   const types = useResource<AssetType[]>(role, `${base}/types`);
@@ -154,12 +156,7 @@ export default function AssetsPage() {
       {root && groups && (
         <div className="grid items-start gap-4 @5xl:grid-cols-[13rem_minmax(0,1fr)]">
           <div className="min-w-0 space-y-4">
-            <AreaTree
-              root={root}
-              selected={areaId}
-              choose={choose}
-              blocked={dialog?.kind === "binding" ? "请先完成或撤销分类绑定并关闭弹窗，再切换站点。" : positionNotice}
-            />
+            <AreaTree root={root} selected={areaId} choose={choose} blocked={switchNotice} />
             {view !== "parts" && classes.length > 0 && (
               <div className="hidden @5xl:block">
                 <ClassTree

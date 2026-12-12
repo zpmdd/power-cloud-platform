@@ -9,7 +9,7 @@ import { pageFor } from "../workspace/navigation";
 import { useWorkspace } from "../workspace/workspace";
 
 export function StationSelect() {
-  const { station, stations, update } = useScope();
+  const { station, stations, update, changeNotice } = useScope();
   const { path } = useWorkspace();
   return (
     <>
@@ -17,9 +17,14 @@ export function StationSelect() {
         {pageFor(path)?.group}
         <ChevronRight className="size-3.5" />
       </span>
-      <Select value={station?.id ?? ""} onValueChange={(id) => update({ stationId: id })} disabled={!station}>
+      <Select
+        value={station?.id ?? ""}
+        onValueChange={(id) => update({ stationId: id })}
+        disabled={!station || Boolean(changeNotice)}
+      >
         <SelectTrigger
           aria-label="切换站点"
+          title={changeNotice}
           className="hover:bg-muted min-w-0 gap-1 border-none px-1.5 text-[0.8125rem] font-medium shadow-none sm:gap-2"
         >
           <Factory className="hidden text-(--series-primary) sm:block" />
