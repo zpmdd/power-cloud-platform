@@ -118,3 +118,8 @@ export function taskIssue(task: Task): TaskIssue | undefined {
   if (itemsIncomplete) fields.push("巡检项目资料");
   return { historyIncomplete, itemsIncomplete, reason: `${fields.join("和")}不完整` };
 }
+
+// 无法比对派单原件的旧表单仍能按现有项目办理。确定缺项时使用只读提示。
+export function needsOriginalCheck(task: Task) {
+  return task.itemsUnverified === true && !!task.inspectionItems?.length && !taskIssue(task);
+}

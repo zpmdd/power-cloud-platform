@@ -25,8 +25,8 @@ import { useDiscardChanges } from "../../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../../_components/scope";
 import { Empty, Failure } from "../../_components/state";
 import { PlanPeriod, samePeriod } from "./plan-period";
-import { Timeline } from "./task-detail";
-import { taskIssue } from "./task-history";
+import { OriginalItemsNotice, Timeline } from "./task-detail";
+import { needsOriginalCheck, taskIssue } from "./task-history";
 
 const limit = 20;
 type ReviewProps = {
@@ -150,6 +150,7 @@ function ReviewRow({
             <span className="text-muted-foreground block text-xs">
               工作计划 {task.workPlan?.trim() || "未记录"} · 执行周期 {task.cycle?.trim() || "未记录"}
             </span>
+            <OriginalItemsNotice task={task} compact />
           </span>
         </label>
         <Button variant="outline" size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -199,6 +200,7 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
   const keyword = query.trim().toLowerCase();
   const visible = tasks.filter((task) => [task.title, task.id].some((value) => value.toLowerCase().includes(keyword)));
   const selected = visible.filter((task) => checked.has(task.id));
+  const unverifiedCount = decision?.tasks.filter(needsOriginalCheck).length ?? 0;
   const stale =
     role !== "reviewer" ||
     selected.length !== checked.size ||
@@ -272,6 +274,11 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
             <>
               {returning ? "运行员须按退回意见补充后重新提交。" : "归档后任务将只读。"}
               意见将写入每张任务。任一任务未通过校验，整批不生效。
+              {unverifiedCount > 0 && (
+                <span className="mt-1 block text-amber-800 dark:text-amber-300">
+                  有 {unverifiedCount} 张任务缺少派单核对依据，请先对照原派单确认项目是否齐全。
+                </span>
+              )}
             </>
           ) : (
             <>
@@ -375,6 +382,7 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
                   <p className="text-muted-foreground text-xs">
                     {task.title} · <PlanPeriod task={task} />
                   </p>
+                  <OriginalItemsNotice task={task} compact />
                 </div>
               </li>
             ))}

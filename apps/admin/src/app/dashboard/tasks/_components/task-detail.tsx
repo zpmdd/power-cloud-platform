@@ -35,7 +35,7 @@ import { photoPayload } from "./photo-files";
 import { PhotoGallery } from "./photo-gallery";
 import { initialPhotos, PhotoPicker, type PhotoSelection } from "./photo-picker";
 import { PlanPeriod, samePeriod } from "./plan-period";
-import { hasTaskHistory, hasTaskItems, taskIssue } from "./task-history";
+import { hasTaskHistory, hasTaskItems, needsOriginalCheck, taskIssue } from "./task-history";
 
 const actions = {
   assign: { name: "生成任务", icon: ClipboardPlus },
@@ -172,6 +172,18 @@ type DetailProps = {
   refresh: () => void;
 };
 
+export function OriginalItemsNotice({ task, compact = false }: { task: Task; compact?: boolean }) {
+  if (!needsOriginalCheck(task)) return null;
+  if (compact) {
+    return <span className="block text-xs font-medium text-amber-800 dark:text-amber-300">请核对原派单项目</span>;
+  }
+  return (
+    <span className="block rounded-lg bg-amber-500/10 p-3 text-left leading-relaxed text-amber-900 dark:text-amber-200">
+      系统未保留足够的派单依据，无法确认项目是否齐全。请对照原派单逐项核对。
+    </span>
+  );
+}
+
 export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps) {
   const { role, station } = useStation();
   const issue = useMemo(() => taskIssue(task), [task]);
@@ -279,6 +291,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
   return (
     <>
       <div className="space-y-4 border-b p-4 text-sm @xl:p-5">
+        <OriginalItemsNotice task={task} />
         {issue && (
           <p role="alert" className="rounded-lg bg-amber-500/10 p-3 leading-relaxed text-amber-900 dark:text-amber-200">
             {issue.reason}，仅可查看现有资料，无法填报或审核。请核实原始记录后刷新数据。
@@ -387,6 +400,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
                           <span className="my-1 block">
                             <PlanPeriod task={task} />
                           </span>
+                          <OriginalItemsNotice task={task} />
                           归档后将保留全部处理记录，无法再次退回。
                         </DialogDescription>
                       </DialogHeader>

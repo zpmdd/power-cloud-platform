@@ -1,4 +1,4 @@
-import { hasTaskItems, taskIssue } from "../src/app/dashboard/tasks/_components/task-history";
+import { hasTaskItems, needsOriginalCheck, taskIssue } from "../src/app/dashboard/tasks/_components/task-history";
 import type { Answer, InspectionItem, Task } from "../src/lib/power";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -45,6 +45,30 @@ const form: Task = {
   answers,
   history: [assign, { ...submit, answers: [...answers].reverse() }],
 };
+
+test("派单依据不足时单列核对提醒，保留原流程且不影响相邻任务与旧文字单", () => {
+  const legacy = { ...form, itemsUnverified: true };
+  assert.equal(needsOriginalCheck(legacy), true);
+  assert.equal(taskIssue(legacy), undefined);
+  assert.equal(needsOriginalCheck({ ...legacy, version: 1, status: "assigned", history: [assign], answers: [] }), true);
+  assert.equal(
+    needsOriginalCheck({ ...legacy, version: 3, status: "returned", history: [...legacy.history, returned] }),
+    true,
+  );
+  assert.equal(needsOriginalCheck({ ...text, itemsUnverified: true }), false);
+  assert.deepEqual([form, legacy, text].filter(needsOriginalCheck), [legacy]);
+});
+
+test("已确认项目或流转不完整时优先显示只读原因", () => {
+  for (const damaged of [
+    { ...form, itemsUnverified: true, itemsIncomplete: true },
+    { ...form, itemsUnverified: true, history: [] },
+    { ...form, itemsUnverified: true, inspectionItems: items.slice(1) },
+  ]) {
+    assert.equal(needsOriginalCheck(damaged), false);
+    assert.ok(taskIssue(damaged));
+  }
+});
 
 test("旧文字单、首次派单和旧版数值示例可读，项目编号和答案顺序互相独立", () => {
   assert.equal(taskIssue(text), undefined);

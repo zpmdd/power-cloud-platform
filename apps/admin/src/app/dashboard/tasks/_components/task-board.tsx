@@ -20,7 +20,7 @@ import { useScopeChangeNotice, useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { BatchReview } from "./batch-review";
 import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
-import { type EditState, TaskDetail, type TaskDraft } from "./task-detail";
+import { type EditState, OriginalItemsNotice, TaskDetail, type TaskDraft } from "./task-detail";
 import { type TaskIssue, taskIssue } from "./task-history";
 
 // 两个页面独立登录，链接只指向对应模式的首页。
@@ -415,6 +415,7 @@ export function TaskBoard() {
                       {incomplete.get(task)?.reason} · 只读
                     </span>
                   )}
+                  <OriginalItemsNotice task={task} compact />
                 </button>
               ))}
               {!filtered.length && !reversed && <Empty>没有符合条件的任务</Empty>}
