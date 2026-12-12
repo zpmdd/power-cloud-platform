@@ -21,8 +21,11 @@ TRANSITIONS = {
         "archive": ("reviewer", {"submitted"}, "archived"),
     },
 }
+PLAN_FIELDS = ("project", "unit", "content", "plannedDate", "inspector")
+ASSIGNMENT_FIELDS = ("owner", "dueDate")
 LABELS = {
     "unit": "检查单位", "project": "项目部", "content": "检查内容", "plannedDate": "计划日期",
+    "inspector": "检查人", "reason": "变更原因",
     "inspectionId": "检查编号", "checkedDate": "检查日期", "location": "隐患位置",
     "description": "隐患内容", "owner": "负责人", "foundDate": "发现日期",
     "dueDate": "整改期限", "action": "动作", "note": "说明",
@@ -46,22 +49,34 @@ def _day(body, key):
         raise Problem(400, f"{LABELS[key]}无效") from None
 
 
-def _record(entry, action, role, at, note, status):
+def _record(entry, action, role, at, note, status, **details):
     entry["status"] = status
-    entry["history"].append(dict(action=action, role=role, at=at, note=note))
+    entry["history"].append(dict(action=action, role=role, at=at, note=note, **details))
     entry["version"] = len(entry["history"])
     if action == "archive":
         entry["archivedAt"] = at
 
 
+def _plan_fields(body):
+    fields = dict(project=_text(body, "project", False), unit=_text(body, "unit"),
+                  content=_text(body, "content"), plannedDate=_day(body, "plannedDate"))
+    if "inspector" in body:
+        fields["inspector"] = _text(body, "inspector", False)
+    return fields
+
+
 def _plan(sid, ident, body, at):
-    check(body.keys() <= {"project", "unit", "content", "plannedDate"})
-    entry = dict(id=ident, stationId=sid, project=_text(body, "project", False),
-                 unit=_text(body, "unit"), content=_text(body, "content"),
-                 plannedDate=_day(body, "plannedDate"), checkedDate=None,
-                 result="", archivedAt=None, history=[])
+    check(body.keys() <= set(PLAN_FIELDS))
+    entry = dict(id=ident, stationId=sid, checkedDate=None, result="", archivedAt=None,
+                 history=[], **_plan_fields(body))
     _record(entry, "plan", "operator", at, entry["content"], "planned")
     return entry
+
+
+def _assignment_fields(body, found):
+    due = _day(body, "dueDate")
+    check(found <= due, 400, "整改期限不能早于发现日期")
+    return dict(owner=_text(body, "owner"), dueDate=due)
 
 
 def _register(sid, ident, body, at, inspection=None):
@@ -76,14 +91,12 @@ def _register(sid, ident, body, at, inspection=None):
         check(body.get("foundDate", found) == found, 400, "发现日期与检查日期不一致")
     else:
         found = _day(body, "foundDate")
-    due = _day(body, "dueDate")
     check(found <= at[:10], 400, "发现日期不能晚于今天")
-    check(found <= due, 400, "整改期限不能早于发现日期")
     entry = dict(id=ident, stationId=sid, project=project,
                  inspectionId=inspection["id"] if inspection else None,
                  location=_text(body, "location"), description=_text(body, "description"),
-                 owner=_text(body, "owner"), foundDate=found, dueDate=due,
-                 rectification="", archivedAt=None, history=[])
+                 foundDate=found, rectification="", archivedAt=None, history=[],
+                 **_assignment_fields(body, found))
     _record(entry, "register", "operator", at, entry["description"], "registered")
     return entry
 
@@ -139,6 +152,37 @@ def _linked(db, sid, inspection_id):
     return (json.loads(row[0]) for row in rows)
 
 
+def _save(db, sid, kind, ident, entry):
+    db.execute("UPDATE safety_records SET data=? WHERE station=? AND kind=? AND id=?",
+               (json.dumps(entry, ensure_ascii=False), sid, kind, ident))
+    return entry
+
+
+def _revise(db, sid, kind, ident, role, body):
+    check(role == "operator", 403, "仅运行员可以修订计划或调整整改安排")
+    entry = _get(db, sid, kind, ident)
+    check(type(body.get("version")) is int and body["version"] > 0, 400, "版本无效")
+    check(body["version"] == entry["version"], 409, "记录已变更，请刷新")
+    if kind == "inspections":
+        check(entry["status"] == "planned", 409, "检查已执行，不能修订计划")
+        action, fields = "revise", PLAN_FIELDS
+    else:
+        check(entry["status"] in {"registered", "returned"}, 409, "仅待整改或已退回的隐患可改派")
+        action, fields = "reassign", ASSIGNMENT_FIELDS
+    check(body.keys() <= {"version", "reason", *fields}, 400, "包含不可修改的字段")
+    reason = _text(body, "reason")
+    # 旧计划可能没有检查人。首次修订在快照中标为空，不回填已有历史。
+    before = {key: entry.get(key, "") for key in fields}
+    values = {**before, **body}
+    after = (_plan_fields(values) if kind == "inspections"
+             else _assignment_fields(values, entry["foundDate"]))
+    check(before != after, 400, "请至少修改一项内容")
+    entry.update(after)
+    _record(entry, action, role, now(), reason, entry["status"],
+            version=entry["version"] + 1, before=before, after=after)
+    return _save(db, sid, kind, ident, entry)
+
+
 def _change(db, sid, kind, ident, role, body):
     action = _text(body, "action")
     check(action in TRANSITIONS[kind], 400, "动作无效")
@@ -164,9 +208,7 @@ def _change(db, sid, kind, ident, role, body):
         check(all(h["status"] == "archived" for h in _linked(db, sid, ident)),
               409, "检查仍有关联隐患未销号")
     _record(entry, action, role, at, note, status)
-    db.execute("UPDATE safety_records SET data=? WHERE station=? AND kind=? AND id=?",
-               (json.dumps(entry, ensure_ascii=False), sid, kind, ident))
-    return entry
+    return _save(db, sid, kind, ident, entry)
 
 
 def _create(db, sid, kind, role, body):
@@ -203,7 +245,7 @@ def _list(db, sid, kind, query):
     check(not status or status in statuses, 400, "状态无效")
     keyword = filters.get("q", "").casefold()
     project = filters.get("project")
-    fields = ("id", "project", "unit", "content", "result", "location",
+    fields = ("id", "project", "unit", "inspector", "content", "result", "location",
               "description", "owner", "rectification")
     dates = period(filters) if "week" in filters or "month" in filters else None
     if "inspectionId" in filters:
@@ -253,6 +295,9 @@ def handle(db, method, sid, tail, query, role, body):
         if len(tail) == 2:
             check(not query)
             return _get(db, sid, kind, tail[1])
+    if method == "PUT" and len(tail) == 2:
+        check(isinstance(body, dict) and not query)
+        return _revise(db, sid, kind, tail[1], role, body)
     if method == "POST":
         check(role in {"operator", "reviewer"}, 403, "无操作权限")
         check(isinstance(body, dict) and not query)

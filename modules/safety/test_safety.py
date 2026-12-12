@@ -35,12 +35,12 @@ class SafetyTest(unittest.TestCase):
         self.now = clock.start()
         self.addCleanup(clock.stop)
 
-    def call(self, path, body=None, role="operator", sid="S1"):
+    def call(self, path, body=None, role="operator", sid="S1", method=None):
         url = urlsplit(path)
         tail = url.path.split("/") if url.path else []
-        method = "GET" if body is None else "POST"
+        method = method or ("GET" if body is None else "POST")
         with self.db:
-            if method == "POST":
+            if method != "GET":
                 self.db.execute("BEGIN IMMEDIATE")
             result = safety.handle(self.db, method, sid, tail,
                                    parse_qs(url.query, keep_blank_values=True), role, body or {})
@@ -111,6 +111,123 @@ class SafetyTest(unittest.TestCase):
         self.assertEqual(self.call("hazards?inspectionId=" + plan["id"]), [])
         report = self.call("stats?project=示例三部（虚构）")
         self.assertEqual((report["inspectionCount"], report["hazardCount"]), (1, 0))
+
+    def test_plan_revisions_preserve_legacy_history_and_freeze_on_execution(self):
+        original = self.call("inspections", PLAN)
+        path = "inspections/" + original["id"]
+        self.assertNotIn("inspector", original)
+        revised = dict(project="示例四部（虚构）", unit="新检查组（虚构）",
+                       content="标识复查（虚构）", plannedDate="2026-11-24",
+                       inspector="示例检查人（虚构）")
+        first = self.call(path, dict(revised, reason="  调整计划（虚构）  ", version=1), method="PUT")
+        self.assertEqual(first["history"][0], original["history"][0])
+        self.assertEqual(first["history"][1], dict(
+            action="revise", at=self.now.return_value, note="调整计划（虚构）", role="operator",
+            version=2, before=dict(PLAN, inspector=""), after=revised))
+        self.assertEqual(self.call("inspections?q=示例检查人&month=2026-11"), [first])
+        self.assertEqual(self.call("inspections?month=2026-10"), [])
+        self.assertEqual(self.call("stats?project=示例四部（虚构）")["inspectionCount"], 0)
+        self.rejected(409, path + "/actions", EXECUTE)
+        edit = dict(version=2, reason="检查人轮换（虚构）", inspector="示例乙（虚构）")
+        second = self.call(path, edit, method="PUT")
+        self.assertEqual(second["history"][:2], first["history"])
+        self.assertEqual(second["history"][2]["before"], revised)
+        self.assertEqual(second["history"][2]["after"], dict(revised, inspector=edit["inspector"]))
+        self.assertEqual((second["version"], second["status"]), (3, "planned"))
+        self.rejected(409, path, edit, method="PUT")
+        executed = self.call(path + "/actions", dict(EXECUTE, checkedDate="2026-11-24", version=3))
+        self.rejected(409, path, dict(edit, version=4, project=""), method="PUT")
+        self.assertEqual(self.call("stats?project=示例四部（虚构）")["inspectionCount"], 1)
+        self.assertEqual(self.call(path), executed)
+        archived = self.call(path + "/actions", dict(ARCHIVE, version=4), "reviewer")
+        self.rejected(409, path, dict(edit, version=5, unit="示例组（虚构）"), method="PUT")
+        with self.db:
+            safety.initialize(self.db)
+        self.assertEqual(self.call(path), archived)
+
+    def test_reassignments_do_not_change_status_or_period_counts(self):
+        path = "hazards/S1-H1"
+        actions = path + "/actions"
+
+        def totals():
+            return [self.call("stats?" + query) for query in
+                    ("week=2026-W45", "week=2026-W49", "month=2026-11", "month=2026-12")]
+
+        initial = self.call(path)
+        baseline = totals()
+        change = dict(owner="接手组（虚构）", version=1, reason="责任调整（虚构）")
+        assigned = self.call(path, change, method="PUT")
+        before = dict(owner=initial["owner"], dueDate=initial["dueDate"])
+        self.assertEqual(assigned["history"][-1], dict(
+            action="reassign", version=2, role="operator", at=self.now.return_value,
+            note=change["reason"], before=before, after=dict(before, owner=change["owner"])))
+        self.assertEqual(assigned["status"], "registered")
+        self.assertEqual(totals(), baseline)
+        self.rejected(409, actions, SUBMIT)
+        self.call(actions, dict(SUBMIT, version=2))
+        self.rejected(409, path, dict(change, version=3, dueDate="2026-12-02"), method="PUT")
+        returned = self.call(actions, dict(RETURN, version=3), "reviewer")
+        self.now.return_value = "2026-12-01T00:00:00+08:00"
+        baseline = totals()
+        revised = self.call(path, dict(version=4, dueDate="2026-12-04", reason="延长（虚构）"),
+                            method="PUT")
+        self.assertEqual(revised["history"][:4], returned["history"])
+        self.assertEqual(revised["history"][-1]["before"], assigned["history"][-1]["after"])
+        self.assertEqual(revised["history"][-1]["after"],
+                         dict(owner=change["owner"], dueDate="2026-12-04"))
+        self.assertEqual(revised["history"][-2]["note"], RETURN["note"])
+        for field in ("id", "status", "owner", "rectification", "inspectionId", "foundDate"):
+            self.assertEqual(revised[field], returned[field])
+        self.assertEqual(totals(), baseline)
+        self.rejected(409, actions, dict(ARCHIVE, version=5), "reviewer")
+        self.call(actions, dict(SUBMIT, version=5))
+        closed = self.call(actions, dict(ARCHIVE, version=6), "reviewer")
+        self.rejected(409, path, dict(change, version=7, owner=initial["owner"]), method="PUT")
+        self.assertEqual(self.call(path), closed)
+        for metric, versions in (("submissionCount", [6, 3]), ("returnCount", [4]),
+                                 ("closedCount", [7])):
+            rows = self.call("stats/details?week=2026-W49&metric=" + metric)
+            self.assertEqual([row["version"] for row in rows], versions)
+            self.assertEqual(self.call("stats?week=2026-W49")[metric], len(versions))
+
+    def test_revision_permissions_validation_and_rollback(self):
+        original = self.call("inspections", dict(PLAN, inspector="示例甲（虚构）"))
+        inspection = "inspections/" + original["id"]
+        hazard = "hazards/S1-H1"
+        reason = "安排变更（虚构）"
+        plan_edit = dict(version=1, reason=reason, inspector="", project="")
+        hazard_edit = dict(version=1, reason=reason, owner="示例乙（虚构）", dueDate="2026-11-03")
+        for path, change in ((inspection, plan_edit), (hazard, hazard_edit)):
+            saved = self.call(path)
+            for role in ("reviewer", "manager"):
+                self.rejected(403, path, change, role, method="PUT")
+            self.rejected(403, path, change, sid="S2", method="PUT")
+            self.rejected(404, path + "-missing", change, method="PUT")
+            self.rejected(404, path, method="DELETE")
+            self.rejected(400, path + "?other=1", change, method="PUT")
+            for invalid in (dict(version=True), dict(version=0), dict(version=1.0), dict(reason=[]),
+                            dict(reason="  "), dict(reason="长" * 1001), dict(stationId="S2"),
+                            dict(history=[]), dict(status="archived"), dict(archivedAt="")):
+                with self.subTest(path=path, invalid=invalid):
+                    self.rejected(400, path, dict(change, **invalid), method="PUT")
+            self.rejected(400, path, dict(version=1, reason=reason), method="PUT")
+            self.db.execute("BEGIN IMMEDIATE")
+            safety.handle(self.db, "PUT", "S1", path.split("/"), {}, "operator", change)
+            self.db.rollback()
+            self.assertEqual(self.call(path), saved)
+        self.rejected(404, "hazards/S2-H1", hazard_edit, method="PUT")
+        for fields in (dict(content=" "), dict(unit=None), dict(plannedDate="2026-02-29"),
+                       dict(inspector=False), dict(owner="示例组（虚构）"), dict(checkedDate="")):
+            self.rejected(400, inspection, dict(fields, version=1, reason=reason), method="PUT")
+        for fields in (dict(owner=" "), dict(dueDate="2026-11-02"), dict(dueDate="2026-11-31"),
+                       dict(inspectionId="S1-I1"), dict(foundDate="2026-11-02"), dict(project=""),
+                       dict(owner=" 值班组（虚构） ")):
+            self.rejected(400, hazard, dict(fields, version=1, reason=reason), method="PUT")
+        plan = self.call(inspection, plan_edit, method="PUT")
+        self.assertEqual((plan["inspector"], plan["project"]), ("", ""))
+        changed = self.call(hazard, hazard_edit, method="PUT")
+        self.assertEqual(changed["owner"], hazard_edit["owner"])
+        self.assertEqual(changed["dueDate"], changed["foundDate"])
 
     def test_return_resubmit_and_cross_period_reconciliation(self):
         hazard = self.call("hazards", dict(HAZARD, foundDate="2026-11-30", project="T（虚构）"))

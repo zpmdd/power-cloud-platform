@@ -1,6 +1,6 @@
 # 电力云平台 · 安全检查与隐患治理
 
-所有示例均为虚构。前缀为 `/api/stations/{sid}/safety`，POST 使用 JSON。演示模式传入 `X-Demo-Role`，本机账号模式使用[统一登录](../../services/api/README.md)并按角色和账号站点交集授权。操作员 `operator`、复查人 `reviewer` 限 S1，`manager` 可只读 S1 和 S2。服务统一校验站点并管理事务。除 CSV 下载外返回 JSON，出错返回 `{"error":"说明"}`。
+所有示例均为虚构。前缀为 `/api/stations/{sid}/safety`，POST 和 PUT 使用 JSON。演示模式传入 `X-Demo-Role`，本机账号模式使用[统一登录](../../services/api/README.md)并按角色和账号站点交集授权。操作员 `operator`、复查人 `reviewer` 限 S1，`manager` 可只读 S1 和 S2。服务统一校验站点并管理事务。除 CSV 下载外返回 JSON，出错返回 `{"error":"说明"}`。
 
 ## 检查和隐患
 
@@ -9,11 +9,13 @@
 | GET /inspections、GET /hazards | 列表，按登记顺序倒序，默认全部日期 |
 | GET /inspections/{id}、GET /hazards/{id} | 单条含完整历史 |
 | POST /inspections | 操作员制订检查计划 |
+| PUT /inspections/{id} | 操作员修订尚未执行的检查计划 |
 | POST /inspections/{id}/actions | 操作员执行 `execute`，复查人归档 `archive` |
 | POST /hazards | 操作员独立上报或关联检查登记、指定责任人和期限 |
+| PUT /hazards/{id} | 操作员调整待整改或已退回隐患的责任人和期限 |
 | POST /hazards/{id}/actions | 操作员提交整改 `submit`，复查人退回 `return` 或验收销号 `archive` |
 
-列表可传 `status`、`project`（项目部精确匹配）、`q`（编号、项目部、检查单位、内容、结果、位置、责任人或整改说明，子串匹配）、`month=2026-11` 或 `week=2026-W45`。时间筛选按实际检查日，待执行时按计划日，隐患按发现日。隐患可传 `inspectionId` 查询某次检查下的所有隐患，如 `GET /hazards?inspectionId=S1-I1&status=registered`。
+列表可传 `status`、`project`（项目部精确匹配）、`q`（编号、项目部、检查单位、检查人、内容、结果、位置、责任人或整改说明，子串匹配）、`month=2026-11` 或 `week=2026-W45`。时间筛选按实际检查日，待执行时按计划日，隐患按发现日。隐患可传 `inspectionId` 查询某次检查下的所有隐患，如 `GET /hazards?inspectionId=S1-I1&status=registered`。
 
 写入成功返回处理后的单条记录，字段和列表项、详情一致。
 
@@ -22,6 +24,21 @@
 - 隐患另有 `inspectionId,location,description,owner,foundDate,dueDate,rectification`。独立上报的 `inspectionId` 为 null。`rectification` 初始为空串，提交后保留最新整改说明。状态从 `registered` 到 `submitted`，复查通过后为 `archived`。退回变为 `returned`，再次提交方可复查。
 - 日期用 `YYYY-MM-DD`，检查日与发现日不能晚于今天，期限不能早于发现日。文本去除首尾空白，输入上限 1000 个字符。项目部可省，归档时说明可省。其余动作说明必填。
 - 参数错误返回 400，越权 403，资源不存在或编号属于另一站 404，版本过期、动作顺序错误或关联隐患未全部销号时归档检查返回 409。冲突后重新获取详情。
+
+## 计划修订与隐患改派
+
+两种 PUT 均需当前正整数 `version` 和非空 `reason`。仅提交变化字段即可，未传字段保持原值。未发生实际变化或包含不可修改字段返回 400。成功返回更新后的单条详情，状态不变，版本加一。后续操作使用新版本。
+
+| 允许的状态 | 可改字段 | 虚构请求示例 |
+| --- | --- | --- |
+| 检查 `planned` | `project,unit,content,plannedDate,inspector` | `{"version":1,"reason":"班次调整（虚构）","plannedDate":"2026-11-05","inspector":"示例甲（虚构）"}` |
+| 隐患 `registered` 或 `returned` | `owner,dueDate`，期限不得早于发现日 | `{"version":3,"reason":"责任调整（虚构）","owner":"示例乙（虚构）","dueDate":"2026-11-10"}` |
+
+新建检查也可填写 `inspector`。检查人和项目部可用空串清除，人员字段为演示文本。执行后计划锁定，待复查或已销号的隐患不能改派。已退回的隐患改派后仍须重新提交，原整改反馈与退回说明保留。无删除接口。
+
+修订历史的 `action` 为 `revise`，改派为 `reassign`。每次在 `history` 末尾追加操作角色、东八区时间、原因 `note`、变更后的 `version`，以及该行全部可改字段的 `before`、`after` 快照。旧记录可无检查人，首次修订时原值按空串列示。旧历史保持原样，缺少版本字段时按数组位置从 1 起算。
+
+验收时可先修订计划，用旧版本执行应返回 409。换新版本执行后，再修订也应返回 409。登记隐患、提交整改、复查退回后改派，核对周报和月报计数不变。修订与改派不计为检查、发现、整改提交、退回或销号，后续动作按实际历史版本下钻。
 
 ## 示例与验收
 
