@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { Download, FileUp, Send } from "lucide-react";
 import { toast } from "sonner";
@@ -55,7 +55,7 @@ export function PreviewRows({ report }: { report: ImportReport }) {
   return (
     <div className="min-w-0 space-y-2">
       <p role="status" className="text-sm tabular-nums">
-        共 {report.total} 行 · 有效 {report.valid} 行 · 错误 {report.invalid} 行 · 重复 {report.duplicates} 行
+        共 {report.total} 行 · 有效 {report.valid} 行 · 错误 {report.invalid} 行 · 本文件内重复 {report.duplicates} 行
       </p>
       {report.invalid > 0 && (
         <p role="alert" className="text-destructive text-sm">
@@ -140,6 +140,7 @@ function ImportStep({
 }: Props & { file?: File; choose: (file?: File) => void }) {
   const { role, station } = useStation();
   const input = useRef<HTMLInputElement>(null);
+  const noticeId = useId();
   const [checked, setChecked] = useState<CheckedImport>();
   const [retryId, setRetryId] = useState("");
   const { busy, failure, execute } = useOperation();
@@ -191,8 +192,9 @@ function ImportStep({
           <div className="min-w-0 space-y-3">
             <p className="text-muted-foreground text-sm leading-6">
               请使用本站任务样表，保留表头和方案版本。日期格式为 YYYY-MM-DD，开始日须在方案执行月份内。
-              同一方案的起止日期不可重复。方案清单不能作为任务样表导入。
+              本文件内，方案编号、开始日期和结束日期均相同的任务只能填写一次。方案清单不能作为任务样表导入。
             </p>
+            <p className="text-sm">查重范围仅限本文件。重新导入同一文件并确认，可能再次下达相同任务。</p>
             <SampleButton disabled={busy} />
             <div className="space-y-2 rounded-lg border border-dashed p-4">
               <input
@@ -228,8 +230,11 @@ function ImportStep({
               {file?.name} · {failure?.conflict ? "预检已失效，以下为上次结果" : "预检记录"}
             </p>
             <PreviewRows report={checked.report} />
-            {allowed && !failure && !busy && (
-              <p className="text-sm">预检通过。请核对计划和站点，确认时将再次检查全部方案版本。</p>
+            {allowed && !blocked && !uncertain && (
+              <p id={noticeId} role="status" className="text-sm leading-6">
+                预检通过，确认时将再次检查方案版本。预检仅在本文件内查重，未比对已有工单。
+                <strong className="font-medium">重新导入同一文件并确认，可能再次下达。</strong>请先核对本站工单。
+              </p>
             )}
             {!allowed && !checked.report.invalid && (
               <p role="alert" className="text-destructive text-sm">
@@ -241,8 +246,9 @@ function ImportStep({
         <Failure failure={failure} />
         {failure?.conflict && <p className="text-sm">请核对最新方案版本和已下达工单，修正文件后重新预检。</p>}
         {uncertain && (
-          <p role="alert" className="text-sm">
-            下达结果尚未确认。重试将沿用原请求，关闭后请先在维护查询中核对工单，避免重复导入。
+          <p id={noticeId} role="alert" className="text-sm">
+            下达结果尚未确认。请点“重试原请求”取回本次结果，已下达的工单不会重复创建。
+            若关闭窗口，请先在“维护查询”核对工单，重新导入可能再次下达。
           </p>
         )}
         {busy && (
@@ -260,12 +266,17 @@ function ImportStep({
             </Button>
           )}
           {allowed && checked ? (
-            <Button disabled={blocked} onClick={confirm}>
+            <Button
+              type="button"
+              disabled={blocked}
+              aria-describedby={blocked ? undefined : noticeId}
+              onClick={confirm}
+            >
               <Send />
               {uncertain ? "重试原请求" : `确认直接下达 ${checked.report.total} 条`}
             </Button>
           ) : (
-            <Button disabled={blocked || !file} onClick={preview}>
+            <Button type="button" disabled={blocked || !file} onClick={preview}>
               {failure || checked ? "重新预检" : "开始预检"}
             </Button>
           )}
