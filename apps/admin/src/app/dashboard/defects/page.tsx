@@ -2,7 +2,17 @@
 
 import { useEffect, useState } from "react";
 
-import { ChartColumn, ClipboardCheck, ClipboardList, ListTree, Plus, RefreshCw, RotateCcw, Search } from "lucide-react";
+import {
+  ChartColumn,
+  ClipboardCheck,
+  ClipboardList,
+  ListTree,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -38,6 +48,7 @@ const defaults = {
   discoveredFrom: "",
   discoveredTo: "",
   keyword: "",
+  description: "",
 };
 
 const searchPrompt = "搜索缺陷描述、设备名称、类别或位置";
@@ -193,11 +204,14 @@ function StationDefects({
   const canLocate = pendingReview && !readOnly;
   const ordinarySelection = records?.find((record) => record.id === selectedId) ?? records?.[0];
   const selected = canLocate && target ? findReview(records ?? [], station.id, target.id) : ordinarySelection;
-  // A pending date range should not remove discovery time from the report form.
+  // Keep supported fields usable while the next query is loading.
   const [supportsRecovery, setSupportsRecovery] = useState(false);
+  const [supportsDescription, setSupportsDescription] = useState(false);
   useEffect(() => {
-    if (stats?.stationId === station.id) setSupportsRecovery(Boolean(stats.byRecovery));
-  }, [stats, station.id]);
+    if (data?.stationId !== station.id) return;
+    setSupportsRecovery(Boolean(data.stats.byRecovery));
+    setSupportsDescription(data.supportsDescriptionFilter === true);
+  }, [data, station.id]);
   const hasRecovery = selected ? "recoveredAt" in selected : supportsRecovery;
   const emptyText = query ? `没有符合条件的${pendingReview ? "待审核" : ""}缺陷记录。` : "本站暂无缺陷记录。";
   const emptyMessage = byDiscovery ? `${emptyText}已排除未记录发现时间的工单。` : emptyText;
@@ -280,6 +294,34 @@ function StationDefects({
               onChange={(event) => setFilters({ ...filters, keyword: event.target.value })}
               placeholder={searchPrompt}
             />
+          </div>
+          <div className="flex min-w-0 flex-[1_1_15rem] items-center gap-2">
+            <label htmlFor="defect-description-filter" className="shrink-0 text-sm">
+              缺陷描述
+            </label>
+            <div className="relative min-w-0 flex-1">
+              <Input
+                id="defect-description-filter"
+                className="pr-8"
+                value={filters.description}
+                maxLength={1000}
+                disabled={!supportsDescription && !filters.description}
+                placeholder={data && !supportsDescription ? "当前服务不支持" : "仅搜索描述内容"}
+                onChange={(event) => setFilters({ ...filters, description: event.target.value })}
+              />
+              {filters.description && (
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="absolute top-1 right-1"
+                  aria-label="清除缺陷描述筛选"
+                  title="清除缺陷描述筛选"
+                  onClick={() => setFilters({ ...filters, description: "" })}
+                >
+                  <X />
+                </Button>
+              )}
+            </div>
           </div>
           {(!legacy || Boolean(stats?.byElapsed) || filters.shutdown || filters.elapsed) && (
             <>

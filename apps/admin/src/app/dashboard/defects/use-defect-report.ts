@@ -11,6 +11,7 @@ type Report = {
   stats: Stats;
   categories: ManagedCategory[];
   snapshot: string;
+  supportsDescriptionFilter?: boolean;
 };
 
 type LegacyReport = Omit<Report, "snapshot" | "categories"> & { snapshot: null; categories: Category[] };
@@ -31,6 +32,8 @@ export function managedCatalog(categories: Category[]): categories is ManagedCat
 
 async function readReport(role: Role, stationId: string, query: string, signal: AbortSignal) {
   const base = stationPath(stationId, "defects");
+  const byDescription = new URLSearchParams(query).has("description");
+  const unsupported = "当前服务不支持按缺陷描述筛选，请清除描述条件后重试。";
   const get = <T>(path: string) => jsonRequest<T>(role, base + path, signal);
   let data: Report | LegacyReport;
   try {
@@ -39,6 +42,15 @@ async function readReport(role: Role, stationId: string, query: string, signal: 
       throw new ApiError("缺陷统计缺少有效的版本信息，请重新加载。", 0);
     }
   } catch (error) {
+    if (byDescription) {
+      if (
+        missingRoute(error) ||
+        (error instanceof ApiError && error.status === 400 && error.message === "筛选项无效")
+      ) {
+        throw new ApiError(unsupported, 400);
+      }
+      throw error;
+    }
     if (!missingRoute(error)) throw error;
     const [items, stats, categories] = await Promise.all([
       get<Defect[]>(query),
@@ -66,6 +78,9 @@ async function readReport(role: Role, stationId: string, query: string, signal: 
     data.items.some((row) => row.stationId !== stationId)
   ) {
     throw new ApiError("返回的缺陷数据与当前站点不符，请重新加载。", 0);
+  }
+  if (byDescription && data.supportsDescriptionFilter !== true) {
+    throw new ApiError(unsupported, 0);
   }
   const counts: Record<Status, number> = { reported: 0, submitted: 0, returned: 0, archived: 0 };
   for (const item of data.items) counts[item.status]++;
