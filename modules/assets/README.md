@@ -1,27 +1,31 @@
 # 电力云平台 · 设备台账
 
-站点、厂家、设备、部件与示意图点位全部为虚构样例。设备编号、名称、类型、型号、状态和附件沿用同站的 `devices(sid)`。站内示意图只接受宽高比例，不接入地理坐标、地图或定位服务。
+站点、业主、厂家、设备、部件、参数、维护记录和示意图点位均为虚构样例。设备编号、名称、类型、型号、状态和附件沿用同站的 `devices(sid)`。站内示意图只接受宽高比例，不接入地理坐标、地图或定位服务。
 
 ## 接入
 
-基址为 `/api/stations/{sid}/assets`。按本地 API 约定传 `X-Demo-Role`。operator 可在 S1 查询和标注，reviewer 仅查询 S1，manager 仅查询 S1、S2。演示角色只用于本机验证。成功直接返回 JSON，失败返回 `{"error":"说明"}`。
+基址为 `/api/stations/{sid}/assets`。演示模式按本地 API 约定传 `X-Demo-Role`，本机账号模式沿用[服务端登录与站点范围](../../services/api/README.md)。operator 可在 S1 查询、标注和调整模型分类，reviewer 仅查询 S1，manager 仅查询 S1、S2。账号模式还受账号授权站点限制。成功直接返回 JSON，失败返回 `{"error":"说明"}`。
 
 |方法和相对路径|返回内容|
 |---|---|
 |GET 基址|设备数组，字段见下方示例|
-|GET `/{deviceId}`|单台设备详情，在列表字段上增加 `components` 部件数组|
+|GET `/{deviceId}`|单台设备详情，含列表字段、部件 `components`、型号参数 `parameters` 和维护记录 `maintenanceRecords`|
 |GET `/areas`|根节点为本站的树。节点含 `id, name, parentId, children, deviceIds, deviceCount`。根 ID 即站点 ID，父 ID 为空值。直属设备在 `deviceIds`，`deviceCount` 包含所有下级|
-|GET `/types`|分类数组，每项含 `type, models, deviceCount`。`models` 为型号字符串数组|
-|GET `/models`，GET `/models/{model}`|型号数组或单个型号，含 `model, type, manufacturer, deviceCount, deviceIds`|
+|GET `/types`|设备类型数组，每项含 `type, models, deviceCount`。`models` 为型号字符串数组|
+|GET `/models`，GET `/models/{model}`|型号数组或单个型号，含 `model, type, manufacturer, deviceCount, deviceIds`。单个型号另含参数和本站该型号设备的维护记录|
+|GET `/model-classes`|模型分类节点数组，每项含 `id, name, type, parentId`，根的 `parentId` 为 `null`|
+|PUT `/{deviceId}/binding`|变更模型分类，返回完整设备详情|
+|GET `/{deviceId}/binding/history`|分类变更记录，按绑定版本倒序，初始返回 `[]`|
 |GET `/components`，GET `/components/{componentId}`|部件数组或单个部件，含 `id, stationId, deviceId, name, model, serialNumber`|
 |GET `/stats`|筛选后的设备与部件数量，字段见下方示例|
 |PUT `/{deviceId}/position`|修改示意图位置或锁定状态，返回更新后的完整设备详情|
 
-设备列表、分类、型号列表、统计共用以下可选参数。多个条件同时生效。每项只能传一次，省略未选条件，参数去除首尾空格后长度为 1 到 100。中文请用 `URLSearchParams` 等进行编码。
+设备列表、`/types`、`/models`、`/stats` 共用以下可选参数。多个条件同时生效。每项只能传一次，省略未选条件，参数去除首尾空格后长度为 1 到 100。中文请用 `URLSearchParams` 等进行编码。
 
 - `areaId` 包含选中区域及下级。设备的 `areaPath` 依次列出站点、各级区域 ID。
+- `modelClassId` 选中通用分类时包含其下级。可与区域和锁定状态组合，例如 `?modelClassId=S1-MC-INV&areaId=S1-A1&locked=false`。
 - `type`、`model`、`manufacturer` 精确匹配。`status` 为 `normal` 或 `warning`，`marked` 和 `locked` 为 `true` 或 `false`。
-- `q` 在设备编号、名称、类型、型号、厂家和直属区域名称中做子串匹配，忽略大小写。
+- `q` 在设备编号、间隔编码、名称、类型、型号、厂家和直属区域名称中做子串匹配，忽略大小写。
 - 部件列表单独支持 `deviceId`、`areaId` 和 `q`，关键词检索部件名称、型号、序列号、部件和设备编号。
 
 ## 查询示例
@@ -33,28 +37,47 @@
   "id": "S1-D3", "stationId": "S1", "name": "逆变器 03",
   "type": "逆变器", "model": "DEMO-03", "manufacturer": "示例电气甲（虚构）",
   "status": "warning", "attachmentId": "S1-F3", "componentCount": 2,
+  "bayCode": "S1-BAY-D3", "binding": {"modelClassId": "S1-MC-INV-B", "version": 1},
   "areaId": "S1-A12", "areaName": "二号方阵", "areaPath": ["S1", "S1-A1", "S1-A12"],
   "marked": true, "locked": false, "position": {"x": 0.16, "y": 0.58},
   "version": 1, "updatedAt": null
 }]
 ```
 
-`GET /api/stations/S1/assets/stats?areaId=S1-A1&status=warning` 使用相同条件。`capacityMW` 始终表示全站容量，`byArea` 按直属区域汇总，每台设备只计一次。无匹配时数量为零，`byStatus` 保留两个状态，其余分组为空对象。
+`GET /api/stations/S1/assets/stats?areaId=S1-A1&status=warning` 使用相同条件。`capacityMW` 始终表示全站容量，`byArea`、`byModelClass` 分别按直属区域和直属模型分类汇总，每台设备在每个维度只计一次。无匹配时数量为零，`byStatus` 保留两个状态，其余分组为空对象。
 
 ```json
 {
   "stationId": "S1", "capacityMW": 48, "total": 1, "componentCount": 2,
+  "stationName": "晴川光伏一站（虚构）", "energyType": "光伏", "owner": "示例业主甲（虚构）",
   "marked": 1, "unmarked": 0, "locked": 0,
   "byStatus": {"normal": 0, "warning": 1}, "byArea": {"S1-A12": 1},
-  "byType": {"逆变器": 1}, "byModel": {"DEMO-03": 1}
+  "byType": {"逆变器": 1}, "byModel": {"DEMO-03": 1}, "byModelClass": {"S1-MC-INV-B": 1}
 }
 ```
+
+## 维护记录与分类绑定
+
+设备和型号详情中的 `parameters` 是带单位的参数数组，如 `{"name":"额定功率","value":250,"unit":"kW"}`。`maintenanceRecords` 是只读的虚构设备维护记录，每项含 `id, deviceId, at, title, result`，按东八区时间从新到旧排列。未收录时返回空数组。调整分类不会改变型号参数、维护记录、站内区域或位置。
+
+每种设备类型有一个通用分类和两个下级分类。先用本站 `/model-classes` 和设备详情选出同类型且不同于当前绑定的节点。通用分类和下级分类都可选。以下示例把 S1-D3 调整至通用分类。
+
+```http
+PUT /api/stations/S1/assets/S1-D3/binding
+Content-Type: application/json
+
+{"modelClassId":"S1-MC-INV","version":1,"reason":"虚构台账复核，调整至通用分类"}
+```
+
+使用详情的 `binding.version` 整数，原因必填且不超过 1000 字。首次初始化的绑定版本为 1，成功后仅绑定版本加一。示例响应的 `binding` 为 `{"modelClassId":"S1-MC-INV","version":2}`。`GET /api/stations/S1/assets/S1-D3/binding/history` 返回变更数组，每项含 `deviceId, beforeModelClassId, modelClassId, version, reason, role, at`，保留变更前后分类 ID、变更后版本及操作角色。
+
+类型不符、重复绑定当前分类或原因无效返回 400。绑定越权返回 403，本站无该设备或分类返回 404。版本过期返回 409，请重新读取详情和历史。失败不追加记录。旧库启动时只补建 `assets_bindings` 和缺少的初始归属，重复初始化保留现有绑定、位置、锁定状态和部件。
 
 ## 标注与锁定
 
 所有区域共用一张站内示意图，左上角为原点，向右、向下为正。将相对示意图左上角的水平、垂直偏移量分别除以示意图宽、高得到 `x, y`。两者必须同时提供，均为闭区间 [0, 1] 内的数字，或同时为 `null` 以清除标注。未标注时 `position` 为 `null`，不能锁定。移动图标不改变区域归属。
 
-以下为新建样例库中连续发送到 `PUT /api/stations/S1/assets/S1-D7/position` 的 JSON 请求。实际使用须读取上次响应中的整数 `version`。
+缩放与标记显隐只影响前端视图，保存时以完整示意图为基准。以下为新建样例库中连续发送到 `PUT /api/stations/S1/assets/S1-D7/position` 的 JSON 请求。实际使用须读取上次响应中的顶层整数 `version`。
 
 |操作|请求体|
 |---|---|
@@ -73,3 +96,4 @@
 2. 按查询示例找到 S1-D3，核对设备详情的部件与 `/components?deviceId=S1-D3` 相同，型号 `/models/DEMO-03` 的设备列表含 S1-D3。
 3. 按表标注并锁定 S1-D7，确认标注总数为 7。重试旧版本、在锁定状态下移动，均应返回 409。解锁并移动，重启服务后确认位置保留，再清除点位。
 4. 用 manager 查询 S2，告警设备应为 S2-D5。查询 S2 下的 S1-D3 应返回 404。用 operator 访问 S2、用 manager 或 reviewer 修改 S1 点位，均应返回 403。
+5. 核对 S1-D3 和 DEMO-03 的参数与单位一致。选中逆变器通用分类，按锁定状态筛选。按示例变更分类并核对历史与分类数量，再用旧版本重试应返回 409。改用当前版本提交箱变分类应返回 400，历史仍仅有一条。

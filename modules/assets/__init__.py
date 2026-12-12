@@ -4,6 +4,8 @@ from collections import Counter, defaultdict
 
 from domain import Problem, SCOPES, STATIONS, check, devices, now, verify_version
 
+from . import catalog
+
 
 # 虚构区域按父节点在前排列。所有点都相对同一张站内示意图。
 _AREAS = (
@@ -31,6 +33,7 @@ _CATALOG = {
     "气象站": ("示例仪表丙（虚构）", (("辐照计", "IR"), ("风速仪", "WS"))),
     "SVG": ("示例电气甲（虚构）", (("功率单元", "PU"), ("控制板", "CB"))),
 }
+_OWNERS = {"S1": "示例业主甲（虚构）", "S2": "示例业主乙（虚构）"}
 
 
 def initialize(db):
@@ -50,6 +53,7 @@ def initialize(db):
             PRIMARY KEY(station, id),
             FOREIGN KEY(station, device) REFERENCES assets_positions(station, device))
     """)
+    catalog.initialize(db)
     for station in STATIONS:
         sid = station["id"]
         for dev in devices(sid):
@@ -59,6 +63,7 @@ def initialize(db):
                 INSERT INTO assets_positions(station, device, area, x, y)
                 VALUES(?,?,?,?,?) ON CONFLICT(station, device) DO NOTHING
             """, (sid, did, f"{sid}-{area}" if area else sid, x, y))
+            catalog.seed_binding(db, dev)
             for i, (name, code) in enumerate(_CATALOG.get(dev["type"], ("", ()))[1], 1):
                 cid = f"{did}-C{i}"
                 db.execute("""
@@ -85,8 +90,15 @@ def _station_assets(db, station):
                    serial AS serialNumber
             FROM assets_components WHERE station=? ORDER BY id""", (sid,)):
         parts[row["deviceId"]].append(dict(row))
-    positions = {r["device"]: r for r in db.execute(
-        "SELECT * FROM assets_positions WHERE station=?", (sid,))}
+    # 从设备出发，按主键取其最新绑定，避免逐条扫描历史版本。
+    positions = {r["device"]: r for r in db.execute("""
+        SELECT p.*, b.model_class, b.version AS binding_version
+        FROM assets_positions AS p JOIN assets_bindings AS b
+          ON b.rowid=(SELECT rowid FROM assets_bindings
+                      WHERE station=p.station AND device=p.device
+                      ORDER BY version DESC LIMIT 1)
+        WHERE p.station=?
+    """, (sid,))}
     items = {}
     for dev in devices(sid):
         did = dev["id"]
@@ -102,6 +114,8 @@ def _station_assets(db, station):
         marked = pos["x"] is not None
         items[did] = dict(
             dev, areaId=aid, areaName=areas[aid]["name"], areaPath=path[::-1],
+            bayCode=f"{sid}-BAY-{did.removeprefix(sid + '-')}",
+            binding=dict(modelClassId=pos["model_class"], version=pos["binding_version"]),
             manufacturer=_CATALOG.get(dev["type"], ("", ()))[0],
             componentCount=len(parts[did]), components=parts[did],
             marked=marked, locked=bool(pos["locked"]), version=pos["version"],
@@ -110,14 +124,15 @@ def _station_assets(db, station):
     return areas, items
 
 
-_FILTERS = {"areaId", "type", "model", "manufacturer", "status", "marked", "locked", "q"}
+_FILTERS = {"areaId", "modelClassId", "type", "model", "manufacturer",
+            "status", "marked", "locked", "q"}
 
 
 def _matches(item, keyword, fields):
     return any(keyword in item[field].casefold() for field in fields)
 
 
-def _filter(items, areas, query, components=False):
+def _filter(sid, items, areas, query, components=False):
     allowed = {"areaId", "deviceId", "q"} if components else _FILTERS
     check(query.keys() <= allowed, 400, "筛选字段无效")
     filters = {}
@@ -126,6 +141,12 @@ def _filter(items, areas, query, components=False):
         filters[key] = values[0].strip()
     aid = filters.pop("areaId", None)
     check(not aid or aid in areas, 404, "区域不存在")
+    class_id = filters.pop("modelClassId", None)
+    if class_id:
+        classes = catalog.model_classes(sid)
+        check(class_id in classes, 404, "模型分类不存在")
+        selected = {class_id} | {key for key, item in classes.items()
+                                 if item["parentId"] == class_id}
     did = filters.pop("deviceId", None)
     check(not did or did in items, 404, "设备不存在")
     keyword = filters.pop("q", "").casefold()
@@ -139,11 +160,13 @@ def _filter(items, areas, query, components=False):
     for dev in items.values():
         if (aid and aid not in dev["areaPath"]) or (did and did != dev["id"]):
             continue
+        if class_id and dev["binding"]["modelClassId"] not in selected:
+            continue
         if components:
             result.extend(part for part in dev["components"] if _matches(
                 part, keyword, ("name", "model", "serialNumber", "id", "deviceId")))
         elif all(dev[key] == value for key, value in filters.items()) and _matches(
-                dev, keyword, ("id", "name", "type", "model", "manufacturer", "areaName")):
+                dev, keyword, ("id", "name", "type", "model", "manufacturer", "areaName", "bayCode")):
             result.append({k: v for k, v in dev.items() if k != "components"})
     return result
 
@@ -154,9 +177,11 @@ def _stats(station, rows):
 
     marked = sum(row["marked"] for row in rows)
     return dict(stationId=station["id"], capacityMW=station["capacityMW"], total=len(rows),
+                stationName=station["name"], energyType="光伏", owner=_OWNERS[station["id"]],
                 componentCount=sum(row["componentCount"] for row in rows),
                 marked=marked, unmarked=len(rows) - marked, locked=sum(row["locked"] for row in rows),
                 byStatus={"normal": 0, "warning": 0, **counts("status")},
+                byModelClass=dict(Counter(row["binding"]["modelClassId"] for row in rows)),
                 byType=counts("type"), byModel=counts("model"), byArea=counts("areaId"))
 
 
@@ -205,13 +230,20 @@ def _update_position(db, dev, body):
     check(result.rowcount == 1, 409, "记录已变更，请刷新")
 
 
+def _detail(dev):
+    return dict(dev, **catalog.details(dev["model"], [dev["id"]]))
+
+
 def handle(db, method, sid, tail, query, role, body):
     check(sid in SCOPES.get(role, ()), 403, "无该站权限")
+    if method == "GET" and tail == ["model-classes"]:
+        check(not query, 400, "此路径不支持筛选")
+        return list(catalog.model_classes(sid).values())
     station = next(site for site in STATIONS if site["id"] == sid)
     areas, items = _station_assets(db, station)
     if method == "GET":
         if not tail or tail in (["stats"], ["types"], ["models"], ["components"]):
-            rows = _filter(items, areas, query, components=tail == ["components"])
+            rows = _filter(sid, items, areas, query, components=tail == ["components"])
             if tail == ["stats"]:
                 return _stats(station, rows)
             if tail == ["types"]:
@@ -224,21 +256,28 @@ def handle(db, method, sid, tail, query, role, body):
             return areas[sid]
         if len(tail) == 1:
             check(tail[0] in items, 404, "设备不存在")
-            return items[tail[0]]
+            return _detail(items[tail[0]])
+        if len(tail) == 3 and tail[1:] == ["binding", "history"]:
+            check(tail[0] in items, 404, "设备不存在")
+            return catalog.binding_history(db, sid, tail[0])
         if len(tail) == 2 and tail[0] == "models":
             models = _models(items.values())
             check(tail[1] in models, 404, "型号不存在")
-            return models[tail[1]]
+            model = models[tail[1]]
+            return dict(model, **catalog.details(model["model"], model["deviceIds"]))
         if len(tail) == 2 and tail[0] == "components":
             for dev in items.values():
                 for part in dev["components"]:
                     if part["id"] == tail[1]:
                         return part
             raise Problem(404, "部件不存在")
-    if method == "PUT" and len(tail) == 2 and tail[1] == "position":
-        check(role == "operator", 403, "无标注权限")
-        check(not query, 400, "标注不支持查询参数")
+    if method == "PUT" and len(tail) == 2 and tail[1] in ("position", "binding"):
+        check(role == "operator", 403, "无标注权限" if tail[1] == "position" else "无模型分类绑定权限")
+        check(not query, 400, "修改不支持查询参数")
         check(tail[0] in items, 404, "设备不存在")
-        _update_position(db, items[tail[0]], body)
-        return _station_assets(db, station)[1][tail[0]]
+        if tail[1] == "position":
+            _update_position(db, items[tail[0]], body)
+        else:
+            catalog.change_binding(db, items[tail[0]], body, role)
+        return _detail(_station_assets(db, station)[1][tail[0]])
     raise Problem(404, "资源不存在")
