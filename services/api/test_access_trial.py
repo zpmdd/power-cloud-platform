@@ -164,6 +164,77 @@ class AccessTrial(unittest.TestCase):
         self.put(self.bind, self.rule(3, "S1-RUN"), 403)
         self.assertEqual(self.login(self.body)["stations"], ["S2"])
 
+    def department(self, key, **changes):
+        current = self.request(self.org, self.editor)
+        item = next(dept for dept in current["departments"] if dept["id"] == key)
+        fields = {k: v for k, v in item.items() if k != "id"}
+        self.put(self.org + "/departments/" + key, {**fields, **changes, "version": current["version"]})
+
+    def test_idle_sessions_lose_access_after_department_returns(self):
+        self.start()
+        self.put(self.bind, self.rule(0, "S1-PRD"))
+        screen = {"Origin": "http://127.0.0.1:3102"}
+        idle = [(self.request("login", method="POST", headers=headers, body=self.body)["token"], headers)
+                for headers in ({}, screen)]
+        active = self.login(self.body)["token"]
+        self.department("S1-RUN", parentId="S1-HQ")
+        self.request("stations", active, status=401)
+        restricted = self.login(self.body)
+        self.assertEqual(restricted["stations"], ["S2"])
+        self.department("S1-RUN", parentId="S1-PRD")
+        for token, headers in idle:
+            self.request("stations", token, headers=headers, status=401)
+            self.request("stations/S1/devices", token, headers=headers, status=401)
+        for token in (active, restricted["token"]):
+            self.request("stations", token, status=401)
+        self.assertEqual(self.login(self.body)["stations"], ["S1", "S2"])
+        self.request("stations", self.control)
+
+    def test_only_a_real_source_change_requires_reauthentication(self):
+        self.start()
+        self.put(self.bind, self.rule(0, "S1-PRD", "S1-DATA"))
+        token = self.login(self.body)["token"]
+        self.department("S1-RUN", name="虚构运行组三")
+        self.department("S1-FIELD", parentId="S1-HQ")
+        self.department("S1-PRD", parentId="S1-DATA")
+        self.request("stations/S1/devices", token)
+        # 上级来源之一短暂消失，另一来源始终在场。即使两站都可见，也须重核授权。
+        self.department("S1-RUN", parentId="S1-HQ")
+        self.assertEqual(self.login(self.body)["stations"], ["S1", "S2"])
+        self.department("S1-RUN", parentId="S1-PRD")
+        self.request("stations", token, status=401)
+
+    def test_idle_grant_then_revocation_while_station_was_hidden(self):
+        self.start()
+        self.put(self.bind, self.rule(0, "S1-FIELD"))
+        restricted = self.login(self.body)
+        self.assertEqual(restricted["stations"], ["S2"])
+        self.department("S1-RUN", parentId="S1-FIELD")
+        self.assertEqual(self.login(self.body)["stations"], ["S1", "S2"])
+        self.department("S1-RUN", parentId="S1-PRD")
+        self.request("stations", restricted["token"], status=401)
+        self.assertEqual(self.login(self.body)["stations"], ["S2"])
+
+    def test_new_unrelated_department_and_changed_grandparent(self):
+        self.start()
+        self.put(self.bind, self.rule(0, "S1-DATA"))
+        token = self.login(self.body)["token"]
+        # 另建虚构组、调整上级。本人主部门直接命中的来源始终未变。
+        self.request(self.org + "/departments", self.editor, method="POST",
+                     body=dict(version=1, name="虚构新组", code="DEMO_NEW", enabled=True,
+                               kind="班组", parentId="S1-HQ"))
+        self.department("S1-PRD", parentId="S1-DATA")
+        self.department("S1-PRD", parentId="S1-HQ")
+        self.request("stations/S1/devices", token)
+        # 另一档案在运行组，部门调整一度新增祖先授权，调回后也需重登。
+        self.put(self.bind, dict(self.rule(1, "S1-DATA", profile="S1-U01"), organizationVersion=4))
+        other = self.login(self.body)
+        self.assertEqual(other["stations"], ["S2"])
+        self.department("S1-PRD", parentId="S1-DATA")
+        self.assertEqual(self.login(self.body)["stations"], ["S1", "S2"])
+        self.department("S1-PRD", parentId="S1-HQ")
+        self.request("stations", other["token"], status=401)
+
     def test_bound_profile_disabled_and_reenabled(self):
         self.start()
         self.put(self.bind, self.rule(0, "S1-RUN"))

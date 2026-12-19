@@ -1,10 +1,18 @@
 """独立本机账号与一站虚构档案的显式关联。默认不开放管理入口。"""
 import json
+from typing import NamedTuple
 
 from domain import check, now
 from identity import MENU_PAGE_IDS
 from modules import organization
 from modules.organization.preview import lineage, memberships
+
+
+class _LinkedVersion(NamedTuple):
+    binding: int
+    profile: object
+    sources: tuple
+    organization: int
 
 
 def initialize(db):
@@ -41,7 +49,7 @@ def _scope(data, rule, stations):
     return [sid for sid in stations if sid != "S1" or sources], True, sources
 
 
-def access(db, actor, stations):
+def access(db, actor, stations, previous=None):
     # 独立账号的岗位、站点先由身份库确认。已绑定的规则在关闭管理入口后仍参与检查。
     rule = binding(db, actor)
     uid = rule["profileId"]
@@ -52,7 +60,18 @@ def access(db, actor, stations):
     check(enabled, 401, "关联档案已停用，请联系演练管理人")
     revision = db.execute("SELECT MAX(version) FROM organization_history WHERE station='S1' AND subject=?",
                           (uid,)).fetchone()[0]
-    return tuple(selected), (rule["version"], revision, tuple(sources))
+    version = _LinkedVersion(rule["version"], revision, tuple(sources), data["version"])
+    if (isinstance(previous, _LinkedVersion) and previous.organization < version.organization
+            and previous._replace(organization=version.organization) == version):
+        # 关联、档案和当前命中都没变，也可能是部门曾被调出授权范围再调回。
+        # 仅在组织改过时回看本次登录之后的树，避免因改名或无关部门调整要求重登。
+        for tree in organization.departments.prior_trees(db, "S1", data["departments"], previous.organization):
+            _, _, earlier = _scope(dict(data, departments=tree), rule, stations)
+            if earlier != sources:
+                break
+        else:
+            version = previous
+    return tuple(selected), version
 
 
 def _entry(db, data, account):

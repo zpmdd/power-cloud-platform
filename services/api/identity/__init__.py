@@ -97,7 +97,7 @@ class Identity:
     def current(self, authorization, *, restrict=None, screen=False):
         session = self._session(authorization, screen=screen)
         if restrict:
-            sites, version = restrict(session.actor_id, session.stations)
+            sites, version = restrict(session.actor_id, session.stations, session.access_version)
             if version != session.access_version or any(s not in sites for s in session.stations):
                 self.logout(authorization, screen=screen)
                 check(False, 401, "档案或部门访问范围已变化，请重新登录")

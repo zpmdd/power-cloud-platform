@@ -78,6 +78,24 @@ def _ordered(items, sid, status):
     return result
 
 
+def prior_trees(db, sid, departments, since):
+    """仅回看指定版本之后影响上下级或启停的调整。历史按保存顺序逆推，不改写当前树。"""
+    nodes = {item["id"]: item for item in departments}
+    rows = db.execute("""SELECT subject,detail FROM organization_history
+                         WHERE station=? AND kind='department' AND version>? ORDER BY version DESC""",
+                      (sid, since))
+    for key, detail in rows:
+        old = json.loads(detail)["before"]
+        current = nodes[key]
+        if old is None:
+            del nodes[key]
+        else:
+            nodes[key] = old
+            if old["parentId"] == current["parentId"] and old["enabled"] == current["enabled"]:
+                continue
+        yield _ordered(list(nodes.values()), sid, 409)
+
+
 def _check_disable(data, key):
     check(all(d["parentId"] != key for d in data["departments"]), 400, "有下级部门，不能停用")
     check(all(key not in memberships(person) for person in data["users"]),

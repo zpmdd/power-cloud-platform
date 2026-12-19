@@ -387,8 +387,8 @@ class Handler(BaseHTTPRequestHandler):
                     role = self.headers.get("X-Demo-Role", "operator")
                 with business_transaction(self.server, write=self.command != "GET" and not login) as db:
                     if self.identity:
-                        def restrict(actor, sites):
-                            return access_trial.access(db, actor, sites)
+                        def restrict(actor, sites, previous=None):
+                            return access_trial.access(db, actor, sites, previous)
 
                         if login:
                             return self.reply(200, self.identity.login(body, restrict=restrict, screen=screen))
