@@ -1,6 +1,8 @@
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Role } from "@/lib/power";
 
+import { taskSnapshot } from "./order";
+import { type Plan, type Planning, planSnapshot, validPlanning } from "./planning";
 import {
   collections,
   type Equipment,
@@ -10,7 +12,10 @@ import {
   identifier,
   type Kind,
   matches,
+  nextDevice,
   type Overview,
+  type PlannedTask,
+  planned,
   type Task,
   validHistory,
   validId,
@@ -19,7 +24,8 @@ import {
 } from "./records";
 
 export type Edit =
-  | { action: "register"; kind: Kind }
+  | { action: "register"; kind: Kind; occurrence?: { plan: Plan; list: Planning } }
+  | { action: "arrival"; target: PlannedTask }
   | { action: "telemetry" | "bind"; target: Equipment }
   | { action: "receipt" | "review"; target: Task };
 export type Operator = { stationId: string; role: Role; actorId?: string };
@@ -37,7 +43,11 @@ export type Draft = {
   note: string;
 };
 export function initialDraft(edit: Edit): Draft {
-  const message = edit.action === "telemetry" || edit.action === "receipt";
+  const message = edit.action === "telemetry" || edit.action === "receipt" || edit.action === "arrival";
+  const task = edit.action === "receipt" ? edit.target : undefined;
+  const plan = task && planned(task);
+  let status: Draft["status"] = task?.progress === 99 ? "completed" : "inProgress";
+  if (task && plan) status = nextDevice(task) ? "failed" : "completed";
   return {
     code: "",
     name: "",
@@ -47,8 +57,8 @@ export function initialDraft(edit: Edit): Draft {
     online: true,
     battery: "",
     signal: "",
-    progress: "",
-    status: edit.action === "receipt" && edit.target.progress === 99 ? "completed" : "inProgress",
+    progress: plan && task ? String(task.progress) : "",
+    status,
     messageId: message ? crypto.randomUUID() : "",
   };
 }
@@ -63,14 +73,14 @@ export function associationChanged(data: Overview, draft: Draft) {
   return !!draft.droneId && data.drones.find((row) => row.id === draft.droneId)?.nestId !== draft.nestId;
 }
 
-function requireField(condition: unknown, error: string): asserts condition {
+export function requireField(condition: unknown, error: string): asserts condition {
   if (!condition) throw new ApiError(error, 400);
 }
 function percent(value: string, label: string) {
   requireField(/^\d+$/.test(value.trim()) && Number(value) <= 100, `${label}须为 0–100 的整数`);
   return Number(value);
 }
-function text(value: string, length: number, label: string) {
+export function text(value: string, length: number, label: string) {
   const trimmed = value.trim();
   requireField(
     trimmed && [...trimmed].length <= length && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value),
@@ -93,7 +103,7 @@ export function prepare(data: Overview, identity: Operator, edit: Edit, draft: D
   const expected: Record<string, unknown> = {
     role,
     actorId: actorId ?? null,
-    action,
+    action: action === "arrival" ? "receipt" : action,
     kind,
     stationId,
     simulation: true,
@@ -102,7 +112,13 @@ export function prepare(data: Overview, identity: Operator, edit: Edit, draft: D
   if (target && action !== "register") {
     const current = findItem(data, kind, target.id);
     if (!current || !matches(current, target)) throw new ApiError("目标或版本已变化，请刷新。", 409);
-    const method = { bind: "binding", telemetry: "telemetry", receipt: "receipts", review: "review" }[action];
+    const method = {
+      bind: "binding",
+      telemetry: "telemetry",
+      receipt: "receipts",
+      review: "review",
+      arrival: "arrivals",
+    }[action];
     path += `/${target.id}/${method}`;
     body.version = target.version;
     Object.assign(expected, {
@@ -113,8 +129,15 @@ export function prepare(data: Overview, identity: Operator, edit: Edit, draft: D
       version: target.version + 1,
       sequence: target.sequence,
     });
-    if (target.kind === "task") Object.assign(expected, { droneId: target.droneId });
-    if (action === "telemetry" || action === "receipt") {
+    if (target.kind === "task") {
+      expected.droneId = target.droneId;
+      if (planned(target))
+        Object.assign(expected, taskSnapshot(target), {
+          visitedDeviceIds: target.visitedDeviceIds,
+          arrivedDeviceId: null,
+        });
+    }
+    if (action === "telemetry" || action === "receipt" || action === "arrival") {
       const messageId = text(draft.messageId, 64, "消息号");
       requireField(identifier.test(messageId), "消息号须以英文字母或数字开头，仅可含英文字母、数字、短横线和下划线。");
       Object.assign(body, { messageId, sequence: target.sequence + 1 });
@@ -131,7 +154,19 @@ export function prepare(data: Overview, identity: Operator, edit: Edit, draft: D
         requireField(findItem(data, "nest", draft.nestId), "请选择本站机巢。");
         body.nestId = draft.nestId;
       }
-      if (kind === "task") {
+      if (edit.occurrence) {
+        const { plan, list } = edit.occurrence;
+        const active = list.plans.find((row) => row.id === plan.id);
+        const due = list.due.find((entry) => entry.planId === plan.id);
+        requireField(
+          kind === "task" && validPlanning(list, data, list.date) && active && matches(active, plan),
+          "所选计划或版本无效，请刷新。",
+        );
+        requireField(due?.status === "ready", due?.reason || "计划未到期、已停用或本期已有任务。");
+        path = `${base}/plans/${plan.id}/tasks`;
+        Object.assign(body, { version: plan.version, date: list.date });
+        Object.assign(expected, planSnapshot(plan, list.date), { visitedDeviceIds: [], arrivedDeviceId: null });
+      } else if (kind === "task") {
         requireField(draft.droneId && !associationChanged(data, draft), "请重新选择本站无人机和对应机巢。");
         Object.assign(body, { droneId: draft.droneId, nestId: draft.nestId });
       }
@@ -164,9 +199,29 @@ export function prepare(data: Overview, identity: Operator, edit: Edit, draft: D
           : ["offline"];
       break;
     }
+    case "arrival": {
+      const task = edit.target;
+      const device = nextDevice(task);
+      requireField(device, "任务已结束或设备已全部到点。");
+      body.deviceId = device.id;
+      body.note = text(draft.note, 200, "到点说明");
+      const visitedDeviceIds = [...task.visitedDeviceIds, device.id];
+      Object.assign(expected, {
+        arrivedDeviceId: device.id,
+        visitedDeviceIds,
+        status: "inProgress",
+        progress: Math.floor((99 * visitedDeviceIds.length) / task.deviceIds.length),
+      });
+      break;
+    }
     case "receipt": {
       const row = edit.target;
       requireField(!ended(row), "任务已结束，不能再提交进度。");
+      if (planned(row))
+        requireField(
+          draft.status === "failed" || (draft.status === "completed" && !nextDevice(row)),
+          "请按任务快照逐台到点，到齐后才能完成。",
+        );
       const progress = draft.status === "completed" ? 100 : percent(draft.progress, "进度");
       requireField(draft.status !== "completed" || row.status === "inProgress", "请先提交进行中的回执。");
       requireField(draft.status === "completed" || progress < 100, "仅完成回执可填 100%。");
@@ -186,14 +241,16 @@ export function prepare(data: Overview, identity: Operator, edit: Edit, draft: D
     }
   }
   for (const [key, value] of Object.entries(body)) {
-    if (key !== "version" && !(action === "review" && key === "note")) expected[key] = value;
+    if (key !== "version" && key !== "date" && key !== "deviceId" && !(action === "review" && key === "note"))
+      expected[key] = value;
   }
   return { role, stationId, kind, base, path, body, expected, target };
 }
 export type Submission = ReturnType<typeof prepare>;
 
 function verified(row: Item, request: Submission) {
-  return validItem(row, request.stationId, request.kind) && matches(row, request.expected);
+  if (!validItem(row, request.stationId, request.kind) || !matches(row, request.expected)) return false;
+  return row.kind !== "task" || planned(row) === !!request.expected.planId;
 }
 
 export function historyPath(item: Item) {
@@ -206,7 +263,12 @@ export async function checkResult(request: Submission, signal: AbortSignal, save
   const data = await jsonRequest<Overview>(role, base, signal);
   if (!validOverview(data, stationId)) throw new ApiError("重读的航巡记录与本站不一致。", 502);
   const id = saved?.id ?? target?.id;
-  const current = data[collections[kind]].find((row) => (id ? row.id === id : row.code === expected.code));
+  const current = data[collections[kind]].find((row) => {
+    if (id) return row.id === id;
+    if (row.kind === "task" && expected.planId)
+      return row.planId === expected.planId && row.plannedDate === expected.plannedDate;
+    return row.code === expected.code;
+  });
   if (!current) return { data };
   const version = target ? target.version + 1 : 1;
   let receipt = current;

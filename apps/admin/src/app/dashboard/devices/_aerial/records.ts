@@ -1,3 +1,5 @@
+import { calendarDay, type TaskOrder, taskSnapshot, validOrder } from "./order";
+
 export const kinds = { nest: "机巢", drone: "无人机", task: "任务" };
 export const collections = { nest: "nests", drone: "drones", task: "tasks" } as const;
 export const actions = {
@@ -19,7 +21,7 @@ export const states = {
 };
 
 export type Kind = keyof typeof kinds;
-type Common = {
+export type Common = {
   stationId: string;
   simulation: true;
   id: string;
@@ -44,15 +46,16 @@ export type Equipment = Common & {
   signal: number | null;
   activeAlerts: AlarmType[];
 };
-export type Task = Common & {
-  kind: "task";
-  nestId: string;
-  droneId: string;
-  status: "registered" | "inProgress" | "completed" | "failed";
-  progress: number;
-  note: string | null;
-  reviewNote: string | null;
-};
+export type Task = Common &
+  Partial<TaskOrder> & {
+    kind: "task";
+    nestId: string;
+    droneId: string;
+    status: "registered" | "inProgress" | "completed" | "failed";
+    progress: number;
+    note: string | null;
+    reviewNote: string | null;
+  };
 export type Item = Equipment | Task;
 type Alarm = {
   id: string;
@@ -81,6 +84,54 @@ export function ended(task: Task) {
   return task.status === "failed" || task.status === "completed";
 }
 
+export type PlannedTask = Task & TaskOrder;
+export function planned(row: Task): row is PlannedTask {
+  return row.planId !== undefined;
+}
+
+export function nextDevice(task: Task) {
+  if (planned(task) && !ended(task)) return task.devices[task.visitedDeviceIds.length];
+}
+
+function validTaskOrder(row: Task) {
+  if (!planned(row))
+    return ![
+      "planId",
+      "planVersion",
+      "plannedDate",
+      "templateId",
+      "templateVersion",
+      "templateName",
+      "devices",
+      "deviceIds",
+      "visitedDeviceIds",
+      "arrivedDeviceId",
+    ].some((k) => k in row);
+  if (
+    !validId(row.planId) ||
+    !number(row.planVersion, 1) ||
+    !calendarDay(row.plannedDate) ||
+    !validId(row.templateId) ||
+    !number(row.templateVersion, 1) ||
+    !named(row.templateName, 60) ||
+    !validOrder(row, row.stationId) ||
+    !Array.isArray(row.visitedDeviceIds)
+  )
+    return false;
+  const count = row.visitedDeviceIds.length;
+  const size = row.deviceIds.length;
+  if (
+    count > size ||
+    row.sequence !== count + (ended(row) ? 1 : 0) ||
+    row.visitedDeviceIds.some((id, index) => id !== row.deviceIds[index])
+  )
+    return false;
+  const progress = Math.floor((99 * count) / size);
+  if (row.status === "inProgress")
+    return count > 0 && row.arrivedDeviceId === row.deviceIds[count - 1] && row.progress === progress;
+  return row.arrivedDeviceId === null && (row.status === "completed" ? count === size : row.progress >= progress);
+}
+
 export function findItem(data: Overview, kind: Kind, id: string) {
   return data[collections[kind]].find((row) => row.id === id);
 }
@@ -92,7 +143,8 @@ export const identifier = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const number = (n: number, minimum: number, maximum = 2147483647) =>
   Number.isSafeInteger(n) && n >= minimum && n <= maximum;
 const named = (s: string | null, length: number) => typeof s === "string" && !!s.trim() && [...s].length <= length;
-const timestamp = (s: string | null) => typeof s === "string" && s.endsWith("+08:00") && Number.isFinite(Date.parse(s));
+export const timestamp = (s: string | null) =>
+  typeof s === "string" && s.endsWith("+08:00") && Number.isFinite(Date.parse(s));
 
 export function validItem(row: Item | null | undefined, stationId: string, kind: Kind) {
   if (
@@ -123,6 +175,7 @@ export function validItem(row: Item | null | undefined, stationId: string, kind:
   if (row.kind === "task") {
     if (
       !validId(row.droneId) ||
+      !validTaskOrder(row) ||
       !number(row.progress, 0, 100) ||
       row.version !== row.sequence + (row.action === "review" ? 2 : 1)
     )
@@ -183,6 +236,7 @@ export function validOverview(data: Overview, stationId: string) {
   )
     return false;
   const records = new Map<string, Item>();
+  const dates = new Set<string>();
   for (const kind of ["nest", "drone", "task"] as const) {
     const rows = data[collections[kind]];
     const codes = new Set<string>();
@@ -191,6 +245,11 @@ export function validOverview(data: Overview, stationId: string) {
       if (!validItem(row, stationId, kind) || records.has(row.id) || codes.has(row.code)) return false;
       if (row.nestId && records.get(row.nestId)?.kind !== "nest") return false;
       if (row.kind === "task") {
+        if (planned(row)) {
+          const key = `${row.planId}:${row.plannedDate}`;
+          if (dates.has(key)) return false;
+          dates.add(key);
+        }
         const drone = records.get(row.droneId);
         // 任务结束后允许无人机改巢，历史任务仍显示登记时的关联。
         if (drone?.kind !== "drone" || (!ended(row) && drone.nestId !== row.nestId)) return false;
@@ -234,10 +293,17 @@ export function validOverview(data: Overview, stationId: string) {
   return !active.size;
 }
 
-export function matches(row: Item, expected: Record<string, unknown>) {
+export function matches(row: Record<string, unknown>, expected: Record<string, unknown>): boolean {
   return Object.entries(expected).every(([key, value]) => {
-    const actual = row[key as keyof Item];
-    return Array.isArray(value) ? JSON.stringify(actual) === JSON.stringify(value) : actual === value;
+    const actual = row[key];
+    if (!Array.isArray(value)) return actual === value;
+    return (
+      Array.isArray(actual) &&
+      value.length === actual.length &&
+      value.every((entry, i) =>
+        typeof entry === "object" && entry ? !!actual[i] && matches(actual[i], entry) : actual[i] === entry,
+      )
+    );
   });
 }
 
@@ -258,7 +324,11 @@ export function validHistory(rows: Item[], current: Item, data: Overview) {
         return false;
       if (
         row.kind === "task" &&
-        (current.kind !== "task" || row.droneId !== current.droneId || row.nestId !== current.nestId)
+        (current.kind !== "task" ||
+          row.droneId !== current.droneId ||
+          row.nestId !== current.nestId ||
+          planned(row) !== planned(current) ||
+          (planned(current) && !matches(row, taskSnapshot(current))))
       )
         return false;
       if (!previous) return true;

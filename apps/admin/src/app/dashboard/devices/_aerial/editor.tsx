@@ -29,9 +29,10 @@ import {
   type Submission,
   save,
 } from "./actions";
-import { actions, kinds, matches, type Overview, states } from "./records";
+import { OrderList } from "./order-list";
+import { actions, findItem, kinds, matches, nextDevice, type Overview, planned, states } from "./records";
 
-function Choice({
+export function Choice({
   label,
   value,
   options,
@@ -77,7 +78,8 @@ function Fields({
   disabled: boolean;
 }) {
   const target = edit.action === "register" ? undefined : edit.target;
-  const message = edit.action === "telemetry" || edit.action === "receipt";
+  const message = edit.action === "telemetry" || edit.action === "receipt" || edit.action === "arrival";
+  const next = edit.action === "arrival" ? nextDevice(edit.target) : undefined;
   const quantity = (name: "battery" | "signal" | "progress", label: string) => (
     <label htmlFor={`aerial-${name}`} className="min-w-0 space-y-1">
       {label}（%）
@@ -134,7 +136,22 @@ function Fields({
           />
         </>
       )}
-      {edit.action === "register" && edit.kind === "task" && (
+      {edit.action === "register" && edit.occurrence && (
+        <div className="space-y-1 text-xs">
+          <p>
+            {edit.occurrence.list.date} · {edit.occurrence.plan.code} V{edit.occurrence.plan.version} ·{" "}
+            {edit.occurrence.plan.name}
+          </p>
+          <p>
+            机巢 {findItem(data, "nest", edit.occurrence.plan.nestId)?.code} · 无人机{" "}
+            {findItem(data, "drone", edit.occurrence.plan.droneId)?.code} · {edit.occurrence.plan.templateName} V
+            {edit.occurrence.plan.templateVersion}
+          </p>
+          <OrderList devices={edit.occurrence.plan.devices} />
+          <p>本期仅可人工登记一次。任务保留以上次序，不会自动执行。</p>
+        </div>
+      )}
+      {edit.action === "register" && edit.kind === "task" && !edit.occurrence && (
         <>
           <Choice
             label="执行无人机"
@@ -187,6 +204,20 @@ function Fields({
           )}
         </>
       )}
+      {edit.action === "arrival" && next && (
+        <div className="space-y-1 rounded-md border p-3">
+          <p>
+            本次到点 · 第 {edit.target.visitedDeviceIds.length + 1} / {edit.target.deviceIds.length} 台
+          </p>
+          <strong>
+            {next.id} · {next.name}
+          </strong>
+          <p>
+            {next.type} · {next.model}
+          </p>
+          <p className="text-muted-foreground text-xs">按登记时的任务快照逐台记录。全部到点后，还需手工登记完成。</p>
+        </div>
+      )}
       {edit.action === "receipt" && (
         <>
           <Choice
@@ -194,15 +225,20 @@ function Fields({
             disabled={disabled}
             value={draft.status}
             options={(["inProgress", "completed", "failed"] as const)
-              .filter((s) =>
-                s === "completed" ? edit.target.status === "inProgress" : s === "failed" || edit.target.progress < 99,
-              )
+              .filter((s) => {
+                if (planned(edit.target)) return s === "failed" || (s === "completed" && !nextDevice(edit.target));
+                return s === "completed"
+                  ? edit.target.status === "inProgress"
+                  : s === "failed" || edit.target.progress < 99;
+              })
               .map((s) => [s, states[s]])}
             change={(v) => change({ status: v as Draft["status"] })}
           />
           {draft.status === "completed" ? <p>完成进度 · 100%</p> : quantity("progress", "任务进度")}
           <p className="text-muted-foreground text-xs">
-            当前进度 {edit.target.progress}%。先登记进行中再完成，进度须递增。失败可保留当前进度，结束后不能继续报送。
+            当前进度 {edit.target.progress}%。
+            {planned(edit.target) ? "按任务次序到齐后才能完成。" : "先登记进行中再完成，进度须递增。"}
+            失败可保留当前进度，结束后不能继续报送。
           </p>
         </>
       )}
@@ -211,7 +247,7 @@ function Fields({
           任务进度 {edit.target.progress}% · {edit.target.note}。复核仅一次，不改变原状态。
         </p>
       )}
-      {(edit.action === "receipt" || edit.action === "review") && (
+      {(edit.action === "receipt" || edit.action === "review" || edit.action === "arrival") && (
         <label htmlFor="aerial-note" className="space-y-1">
           {edit.action === "review" ? "复核说明" : "回执说明"}
           <Input
@@ -244,7 +280,8 @@ export function Editor({
   const [issue, setIssue] = useState<Problem | undefined>(undefined);
   const { blocked, checked, conflict } = issue ?? {};
   const target = edit.action === "register" ? undefined : edit.target;
-  const title = edit.action === "register" ? `登记${kinds[edit.kind]}` : actions[edit.action];
+  const title =
+    edit.action === "register" ? `登记${kinds[edit.kind]}` : { ...actions, arrival: "到点回执" }[edit.action];
   const dirty = draft !== initial || !!blocked;
   const { confirmDiscard, discardDialog } = useDiscardChanges(
     dirty,
@@ -311,8 +348,11 @@ export function Editor({
       setIssue({ message: errorMessage(e) });
     }
   }
-  const unchanged = checked && (!target || (checked.current && matches(checked.current, target)));
-  const replayable = unchanged && !!blocked?.body.messageId && !conflict;
+  const occurrence = edit.action === "register" && edit.occurrence;
+  const unchanged =
+    checked &&
+    (occurrence ? !checked.current && !conflict : !target || (checked.current && matches(checked.current, target)));
+  const replayable = unchanged && (!!blocked?.body.messageId || occurrence) && !conflict;
   const reselect = associationChanged(data, draft);
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>

@@ -15,6 +15,8 @@ import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { bindingBlock, type Edit, historyPath } from "./actions";
 import { Editor } from "./editor";
+import { OrderList } from "./order-list";
+import { Planner } from "./planner";
 import {
   actions,
   collections,
@@ -23,7 +25,9 @@ import {
   type Item,
   type Kind,
   kinds,
+  nextDevice,
   type Overview,
+  planned,
   states,
   validHistory,
   validId,
@@ -50,6 +54,24 @@ function Summary({ row, data }: { row: Item; data: Overview }) {
       )}
       {row.kind === "task" ? (
         <>
+          {planned(row) && (
+            <>
+              <p>
+                计划日期 {row.plannedDate} · 计划 V{row.planVersion}
+              </p>
+              <p>
+                {row.templateName} V{row.templateVersion} · 已到 {row.visitedDeviceIds.length}/{row.deviceIds.length}
+              </p>
+              {row.arrivedDeviceId && <p>本次到点 · {row.arrivedDeviceId}</p>}
+              {nextDevice(row) && <p>下一台 · {nextDevice(row)?.id}</p>}
+              <details>
+                <summary className="cursor-pointer text-(--series-primary)">任务快照</summary>
+                <p>计划编号 · {row.planId}</p>
+                <p>模板编号 · {row.templateId}</p>
+                <OrderList devices={row.devices} visited={row.visitedDeviceIds.length} />
+              </details>
+            </>
+          )}
           {row.note && <p>回执 · {row.note}</p>}
           {row.reviewNote && <p>复核 · {row.reviewNote}</p>}
           {ended(row) && !row.reviewNote && <p>暂无复核说明</p>}
@@ -124,12 +146,13 @@ function Versions({
 
 type ListProps = {
   data: Overview;
+  selectedTask?: string;
   role: Role;
   open: (row: Item) => void;
   edit: (value: Edit) => void;
 };
-export function Records({ kind, data, role, edit, open }: ListProps & { kind: Kind }) {
-  const rows = data[collections[kind]];
+export function Records({ kind, data, role, edit, open, selectedTask }: ListProps & { kind: Kind }) {
+  const rows = selectedTask ? data.tasks.filter((row) => row.id === selectedTask) : data[collections[kind]];
   const operator = role === "operator";
   const needsNest = kind === "drone" && !data.nests.length;
   const needsDrone = kind === "task" && !data.drones.length;
@@ -139,7 +162,7 @@ export function Records({ kind, data, role, edit, open }: ListProps & { kind: Ki
         <h2 className="panel-title">
           {kinds[kind]} · {rows.length}
         </h2>
-        {operator && (
+        {operator && !selectedTask && (
           <Button
             size="sm"
             variant={rows.length ? "outline" : "default"}
@@ -153,7 +176,7 @@ export function Records({ kind, data, role, edit, open }: ListProps & { kind: Ki
       </div>
       {!rows.length && (
         <Empty>
-          本站尚未登记{kinds[kind]}
+          {selectedTask ? "所选任务已不可用，请查看全部任务。" : `本站尚未登记${kinds[kind]}`}
           {needsNest && "，请先登记机巢"}
           {needsDrone && "，请先在设备页登记无人机"}
         </Empty>
@@ -170,6 +193,7 @@ export function Records({ kind, data, role, edit, open }: ListProps & { kind: Ki
           <tbody>
             {rows.map((row) => {
               const block = operator && row.kind === "drone" ? bindingBlock(data, row) : undefined;
+              const finishLabel = row.kind === "task" && nextDevice(row) ? "报告失败" : "结束任务";
               return (
                 <tr key={row.id}>
                   <td className="[overflow-wrap:anywhere] whitespace-normal">
@@ -202,9 +226,14 @@ export function Records({ kind, data, role, edit, open }: ListProps & { kind: Ki
                           改关联
                         </Button>
                       )}
+                      {operator && row.kind === "task" && planned(row) && nextDevice(row) && (
+                        <Button size="xs" onClick={() => edit({ action: "arrival", target: row })}>
+                          登记到点
+                        </Button>
+                      )}
                       {operator && row.kind === "task" && !ended(row) && (
                         <Button size="xs" variant="outline" onClick={() => edit({ action: "receipt", target: row })}>
-                          填进度
+                          {planned(row) ? finishLabel : "填进度"}
                         </Button>
                       )}
                       {role === "reviewer" && row.kind === "task" && ended(row) && !row.reviewNote && (
@@ -279,7 +308,9 @@ function Alerts({ data, open }: Pick<ListProps, "data" | "open">) {
 }
 
 export default function Workbench() {
-  const { role, station, actorId } = useStation();
+  const { role, station, actorId, month } = useStation();
+  const [date, setDate] = useState(`${month}-01`);
+  const [selectedTask, selectTask] = useState<string>();
   const overview = useResource<Overview>(role, stationPath(station.id, "aerial"));
   const [view, setView] = useState("equipment");
   const [edit, setEdit] = useState<Edit>();
@@ -320,10 +351,18 @@ export default function Workbench() {
       )}
       {data && (
         <>
-          <Tabs value={view} onValueChange={setView} className="panel @container min-w-0 gap-0 overflow-hidden">
+          <Tabs
+            value={view}
+            onValueChange={(next) => {
+              selectTask(undefined);
+              setView(next);
+            }}
+            className="panel @container min-w-0 gap-0 overflow-hidden"
+          >
             <div className="overflow-x-auto border-b px-3 pt-2 pb-1">
-              <TabsList variant="line" aria-label="航巡记录">
+              <TabsList variant="line" aria-label="航巡记录" className="h-auto max-w-full flex-wrap">
                 <TabsTrigger value="equipment">设备</TabsTrigger>
+                <TabsTrigger value="planning">计划与模板</TabsTrigger>
                 <TabsTrigger value="tasks">任务 · {data.tasks.length}</TabsTrigger>
                 <TabsTrigger value="alerts">告警 · {active} 未恢复</TabsTrigger>
               </TabsList>
@@ -332,8 +371,29 @@ export default function Workbench() {
               <Records data={data} {...lists} kind="nest" />
               <Records data={data} {...lists} kind="drone" />
             </TabsContent>
+            <TabsContent value="planning">
+              {view === "planning" && (
+                <Planner
+                  data={data}
+                  operator={lists.role === "operator"}
+                  date={date}
+                  setDate={setDate}
+                  refresh={refresh}
+                  showTask={(id, latest) => {
+                    if (latest) overview.replace(latest);
+                    selectTask(id);
+                    setView("tasks");
+                  }}
+                />
+              )}
+            </TabsContent>
             <TabsContent value="tasks">
-              <Records data={data} {...lists} kind="task" />
+              {selectedTask && (
+                <Button variant="outline" size="sm" className="mt-3 ml-4" onClick={() => selectTask(undefined)}>
+                  查看全部任务
+                </Button>
+              )}
+              <Records data={data} {...lists} selectedTask={selectedTask} kind="task" />
             </TabsContent>
             <TabsContent value="alerts">
               <Alerts data={data} open={open} />
