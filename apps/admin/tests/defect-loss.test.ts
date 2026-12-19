@@ -3,7 +3,14 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { ArchiveActions, DefectSummary, LossInput, Timeline } from "../src/app/dashboard/defects/defect-detail";
-import { changeDefect, type Detail, lossForReview, parseLossInput } from "../src/app/dashboard/defects/defects";
+import {
+  changeDefect,
+  type Detail,
+  lossForReview,
+  parseLossInput,
+  reportDefect,
+  saveCategory,
+} from "../src/app/dashboard/defects/defects";
 import { ApiError } from "../src/lib/api";
 import type { Role } from "../src/lib/power";
 import assert from "node:assert/strict";
@@ -38,6 +45,9 @@ function append(before: Detail, event: Pick<Step, "action" | "role" | "status"> 
     ...before,
     version,
     status: event.status,
+    result: event.action === "submit" ? note : before.result,
+    ...(event.action === "start" ? { startedAt: at } : {}),
+    ...(event.action === "archive" ? { archivedAt: at } : {}),
     lostKwh: event.confirmedLostKwh ?? before.lostKwh,
     history: [...before.history, { note, at, version, ...event }],
   };
@@ -147,6 +157,8 @@ test("开始、进展、退回、空白重提和普通归档沿用原正文，�
     [{ ...original, lostKwh: 0 }, undefined],
   ] as const) {
     const sent = submit(before, amount);
+    sent.recoveredAt = at;
+    sent.history[sent.version - 1].recoveredAt = at;
     response = sent;
     await changeDefect("operator", before, signal, "submit", note, at, [], { proposedLostKwh: amount });
     assert.deepEqual(bodies.pop(), {
@@ -157,6 +169,7 @@ test("开始、进展、退回、空白重提和普通归档沿用原正文，�
       ...(amount === undefined ? {} : { proposedLostKwh: amount }),
     });
     response = archive(sent, amount);
+    response.history[response.version - 1].note = "";
     await changeDefect("reviewer", sent, signal, "archive", "", undefined, [], { confirmLostKwh: amount });
     assert.deepEqual(bodies.pop(), {
       action: "archive",
@@ -274,4 +287,172 @@ test("带补报提交仍按编号逐字节核图，旧服务拒绝时不自动�
   await assert.rejects(run(), /核对新附图/);
   await assert.rejects(run(), /不支持损失电量补报.*已保留/);
   assert.equal(writes, 3);
+});
+
+test("切换后被取消的办理、报缺和类别修改回调不再发送请求", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", noop);
+  const stopped = AbortSignal.abort();
+  const cancelled = { name: "AbortError" };
+  const photo = { name: "虚构选图.png", dataUrl: "data:image/png;base64,AQIDBA==" };
+  for (const action of ["start", "progress", "submit"] as const) {
+    await assert.rejects(
+      changeDefect("operator", returned, stopped, action, note, "", action === "start" ? [] : [photo]),
+      cancelled,
+    );
+  }
+  await assert.rejects(changeDefect("reviewer", first, stopped, "return", note), cancelled);
+  await assert.rejects(changeDefect("reviewer", submit(returned), stopped, "archive", ""), cancelled);
+  await assert.rejects(
+    changeDefect("reviewer", first, stopped, "archive", "", undefined, [], { confirmLostKwh: 17 }),
+    cancelled,
+  );
+  assert.throws(
+    () =>
+      reportDefect("operator", "S1", stopped, {
+        description: "虚构报缺",
+        location: "",
+        level: "general",
+        shutdown: false,
+        categoryId: "INV-TEMP",
+        deviceId: "S1-D1",
+        lostKwh: 0,
+      }),
+    cancelled,
+  );
+  const category = { name: "虚构分类", limitHours: 4, deviceType: "逆变器" };
+  assert.throws(() => saveCategory("operator", "S1", stopped, category), cancelled);
+  assert.throws(
+    () =>
+      saveCategory("operator", "S1", stopped, category, {
+        item: { ...category, id: "DEMO", enabled: true, version: 1 },
+        enabled: false,
+        reason: "虚构停用",
+      }),
+    cancelled,
+  );
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("归档须逐版保留提审岗位、退回、说明、时间及全部照片引用，允许对象字段换序", async (t) => {
+  const started = append(original, { action: "start", role: "operator", status: "reported" });
+  const prior = append(submit(started, 17), { action: "return", role: "reviewer", status: "returned" });
+  const pending = submit(prior, 0);
+  const ref = { name: "虚构同名.png", mime: "image/png" as const, size: 4 };
+  pending.history[2].photos = [{ ...ref, id: "first" }];
+  pending.history[4].photos = [
+    { ...ref, id: "next" },
+    { ...ref, id: "another" },
+  ];
+  const done = archive(pending, 0);
+  const run = () => changeDefect("reviewer", pending, signal, "archive", note, "", [], { confirmLostKwh: 0 });
+  let current = done;
+  t.mock.method(globalThis, "fetch", async () => Response.json(current));
+  assert.deepEqual(await run(), done);
+  current = structuredClone(done);
+  current.history = current.history.map((step) => Object.fromEntries(Object.entries(step).reverse()) as Step);
+  current.history[4].photos = [
+    { id: "next", ...ref },
+    { id: "another", ...ref },
+  ];
+  assert.deepEqual(await run(), done);
+  const changes: ((history: Step[]) => void)[] = [
+    (h) => {
+      h[4].role = "reviewer";
+    },
+    (h) => Object.assign(h[3], { action: "archive", status: "archived", confirmedLostKwh: 17 }),
+    (h) => {
+      delete h[4].photos;
+    },
+    (h) => {
+      h[2].photos?.pop();
+    },
+    (h) => {
+      h[4].photos?.reverse();
+    },
+    (h) => {
+      h[1].note = "虚构变更";
+    },
+    (h) => {
+      h[2].at = "2026-11-11T13:00:01+08:00";
+    },
+    (h) => {
+      h[2].status = "archived";
+    },
+    (h) => {
+      h[3].confirmedLostKwh = 17;
+    },
+    (h) => {
+      h[0].discoveredAt = at;
+    },
+    (h) => {
+      h[4].recoveredAt = at;
+    },
+    (h) => {
+      h[4].recoverySeconds = 0;
+    },
+    (h) => {
+      [h[1], h[2]] = [h[2], h[1]];
+    },
+  ];
+  for (const patch of [
+    { id: "other" },
+    { name: "虚构不同名.png" },
+    { mime: "image/jpeg" },
+    { size: 5 },
+    { sha256: "a".repeat(64) },
+  ]) {
+    changes.push((h) => Object.assign(h[4].photos?.[1] ?? {}, patch));
+  }
+  for (const change of changes) {
+    current = structuredClone(done);
+    change(current.history);
+    await assert.rejects(run(), failure(409));
+  }
+});
+
+test("无补报也必须追加完整末版，岗位、动作、状态、文字、恢复时刻及时间一致", async (t) => {
+  const pending = submit(returned);
+  let result: Detail;
+  t.mock.method(globalThis, "fetch", async () => Response.json(result));
+  for (const [before, after] of [
+    [original, append(original, { action: "start", role: "operator", status: "reported" })],
+    [returned, append(returned, { action: "progress", role: "operator", status: "returned" })],
+    [returned, pending],
+    [first, returned],
+    [pending, archive(pending)],
+  ] as const) {
+    const step = after.history[before.version];
+    const action = step.action;
+    assert(action !== "report");
+    const run = () => changeDefect(step.role, before, signal, action, ` ${note} `);
+    result = after;
+    assert.deepEqual(await run(), after);
+    result = { ...after, history: before.history };
+    await assert.rejects(run(), failure(409));
+    for (const patch of [
+      { action: "report" },
+      { version: before.version },
+      { role: "manager" },
+      { note: "虚构另一记录" },
+      { at: "" },
+      { confirmedLostKwh: 0 },
+      { proposedLostKwh: 0 },
+      { recoveredAt: at },
+      { status: after.status === "archived" ? "submitted" : "archived" },
+    ]) {
+      result = structuredClone(after);
+      Object.assign(result.history[before.version], patch);
+      await assert.rejects(run(), failure(409));
+    }
+  }
+  const observed = { ...original, discoveredAt: at };
+  result = submit(observed);
+  const saved = result.history[1];
+  result.recoveredAt = saved.recoveredAt = "2026-11-11T13:01:00+08:00";
+  result.recoverySeconds = saved.recoverySeconds = 60;
+  saved.at = result.recoveredAt;
+  const request = () => changeDefect("operator", observed, signal, "submit", note, "2026-11-11T13:01");
+  assert.deepEqual(await request(), result);
+  saved.recoverySeconds = 0;
+  await assert.rejects(request(), failure(409));
 });

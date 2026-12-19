@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Archive, ClipboardPlus, Clock, CornerUpLeft, History, NotebookPen, Send } from "lucide-react";
 import { toast } from "sonner";
@@ -251,6 +251,14 @@ function Processing({
   guard: ReturnType<typeof useEditGuard>;
 }) {
   const { role, actorId } = useStation();
+  // 切站、换身份或换单会卸载办理区，保存进展则就地换版。旧按钮回调均须失效。
+  const openItem = useRef<Detail | null>(null);
+  useLayoutEffect(() => {
+    openItem.current = item;
+    return () => {
+      openItem.current = null;
+    };
+  }, [item]);
   const access = permission(role, item.status);
   const submitting = access === "submit";
   const [note, setNote] = useState(submitting ? item.result : "");
@@ -326,6 +334,7 @@ function Processing({
   }
 
   function perform(action: Action, content = note, confirmLostKwh?: number) {
+    if (openItem.current !== item) return;
     if (blocked || access !== (action === "return" || action === "archive" ? "review" : "submit")) return;
     if (action === "start" && item.startedAt) return;
     if (action === "submit" && (earlyRecovery || hasProgress || proposal === null)) return;
@@ -335,15 +344,17 @@ function Processing({
     const proposedLostKwh = action === "submit" ? (proposal ?? undefined) : undefined;
     void execute(
       (signal) => {
-        if (proposedLostKwh !== undefined || confirmLostKwh !== undefined) {
-          requireCurrentActor({ stationId: item.stationId, role, actorId }, signal);
-        }
         return changeDefect(role, item, signal, action, content, recoveredAt, photos[action], {
+          actorId,
           proposedLostKwh,
           confirmLostKwh,
+        }).then((saved) => {
+          requireCurrentActor({ stationId: item.stationId, role, actorId }, signal);
+          return saved;
         });
       },
       (updated) => {
+        if (openItem.current !== item) return;
         toast.success(outcomes[action], { description: `${item.deviceName} · ${item.categoryName}` });
         if (action === "progress") clearProgress();
         if (action === "start" || action === "progress") update(updated);

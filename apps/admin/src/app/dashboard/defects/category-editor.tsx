@@ -36,7 +36,7 @@ export function CategoryEditor({
   close: () => void;
   reload: () => void;
 }) {
-  const { role, station } = useStation();
+  const { role, station, actorId } = useStation();
   const { execute, failure, busy } = useOperation();
   const [deviceType, setType] = useState(item?.deviceType ?? "");
   const [name, setName] = useState(item?.name ?? "");
@@ -94,6 +94,7 @@ export function CategoryEditor({
                   signal,
                   { name: name.trim(), limitHours, deviceType },
                   item ? { item, enabled, reason: reason.trim() } : undefined,
+                  actorId,
                 ),
               (saved) => {
                 toast.success(`缺陷类别已${operation}`, {

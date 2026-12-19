@@ -1,5 +1,6 @@
-import { ApiError, fetchFile, jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, fetchFile, jsonRequest, requireCurrentActor, stationPath } from "@/lib/api";
 import { type PhotoRef, type Role, timestamp, validReading } from "@/lib/power";
+import { stripServiceText } from "@/lib/service-text";
 
 import { photoReceiptMatches, uploadedBytesMatch } from "../tasks/_components/photo-checks";
 import type { StepImage } from "./defect-photos";
@@ -105,7 +106,9 @@ export function saveCategory(
   signal: AbortSignal,
   values: Omit<Category, "id">,
   change?: { item: ManagedCategory; enabled: boolean; reason: string },
+  actorId?: string | null,
 ) {
+  requireCurrentActor({ stationId, role, actorId }, signal);
   const { name, limitHours, deviceType } = values;
   if (!change) {
     return jsonRequest<ManagedCategory>(role, stationPath(stationId, "defects/categories"), signal, {
@@ -174,8 +177,50 @@ type Report = Pick<Defect, "description" | "location" | "level" | "shutdown"> & 
   discoveredAt?: string;
 };
 
-export function reportDefect(role: Role, stationId: string, signal: AbortSignal, report: Report) {
+export function reportDefect(
+  role: Role,
+  stationId: string,
+  signal: AbortSignal,
+  report: Report,
+  actorId?: string | null,
+) {
+  requireCurrentActor({ stationId, role, actorId }, signal);
   return jsonRequest<Detail>(role, stationPath(stationId, "defects"), signal, { method: "POST", body: report });
+}
+
+type Event = Detail["history"][number];
+
+// 只允许追加一步。逐字段比对原始记录，照片按原顺序核对全部引用，不依赖对象属性顺序。
+function retainsStep(previous: Event, saved: Event | undefined, version: number) {
+  return (
+    previous.version === version &&
+    saved?.version === version &&
+    saved.action === previous.action &&
+    saved.status === previous.status &&
+    saved.role === previous.role &&
+    saved.at === previous.at &&
+    saved.note === previous.note &&
+    saved.discoveredAt === previous.discoveredAt &&
+    saved.recoveredAt === previous.recoveredAt &&
+    saved.recoverySeconds === previous.recoverySeconds &&
+    saved.proposedLostKwh === previous.proposedLostKwh &&
+    saved.confirmedLostKwh === previous.confirmedLostKwh &&
+    photoReceiptMatches(previous.photos ?? [], saved.photos, [])
+  );
+}
+
+function recoveryMatches(step: Event, item: Detail, recoveredAt?: string) {
+  const local = recoveredAt?.replace(/\+08:00$/, "");
+  const expected = local ? `${local}${local.length === 16 ? ":00" : ""}+08:00` : null;
+  const start = instant(item.discoveredAt);
+  const end = instant(expected);
+  const seconds = start !== null && end !== null && end >= start ? Math.floor((end - start) / 1000) : null;
+  return (
+    (step.recoveredAt ?? null) === expected &&
+    (item.recoveredAt ?? null) === expected &&
+    (step.recoverySeconds ?? null) === seconds &&
+    (item.recoverySeconds ?? null) === seconds
+  );
 }
 
 export async function changeDefect(
@@ -186,7 +231,11 @@ export async function changeDefect(
   note: string,
   recoveredAt?: string,
   photos: StepImage[] = [],
-  { proposedLostKwh, confirmLostKwh }: { proposedLostKwh?: number; confirmLostKwh?: number } = {},
+  {
+    actorId,
+    proposedLostKwh,
+    confirmLostKwh,
+  }: { actorId?: string | null; proposedLostKwh?: number; confirmLostKwh?: number } = {},
 ) {
   if (
     proposedLostKwh !== undefined &&
@@ -194,9 +243,12 @@ export async function changeDefect(
   ) {
     throw new ApiError("仅运行员提交消缺结果时可补报未知损失电量，请填写 0 至 1,000,000,000 的整数。", 400);
   }
+  const review = action === "archive" || action === "return";
+  if (permission(role, item.status) !== (review ? "review" : "submit")) {
+    throw new ApiError("当前身份或工单状态不能办理此操作。", 403);
+  }
   if (action === "archive") {
     const { amount, error } = lossForReview(item);
-    if (permission(role, item.status) !== "review") throw new ApiError("当前身份或状态不能归档。", 403);
     if (error || amount !== confirmLostKwh) {
       throw new ApiError(error ?? "请核对并确认本次提交的补报损失电量。", 409);
     }
@@ -206,11 +258,15 @@ export async function changeDefect(
   if (photos.length && action !== "progress" && action !== "submit") {
     throw new ApiError("仅记录进展和提交处理结果时可以附图。", 400);
   }
-  const updated = await jsonRequest<Detail | null>(role, `${detailPath(item.stationId, item.id)}/actions`, signal, {
+  const scope = { stationId: item.stationId, role, actorId };
+  const path = detailPath(item.stationId, item.id);
+  const content = note.trim();
+  requireCurrentActor(scope, signal);
+  const updated = await jsonRequest<Detail | null>(role, `${path}/actions`, signal, {
     method: "POST",
     body: {
       action,
-      note: note.trim(),
+      note: content,
       version: item.version,
       ...(proposedLostKwh !== undefined ? { proposedLostKwh } : {}),
       ...(confirmLostKwh !== undefined ? { confirmLostKwh } : {}),
@@ -245,40 +301,49 @@ export async function changeDefect(
     throw new ApiError("返回的工单或版本与本次操作不一致，请重新加载核对。", 409);
   }
   const last = updated.history.at(-1);
-  const priorLossChanged = item.history.some((step, index) => {
-    const saved = updated.history[index];
-    return (
-      step.proposedLostKwh !== saved?.proposedLostKwh ||
-      (step.proposedLostKwh !== undefined && (saved.version !== step.version || saved.action !== "submit"))
-    );
-  });
+  const status = {
+    start: item.status,
+    progress: item.status,
+    submit: "submitted",
+    return: "returned",
+    archive: "archived",
+  }[action];
+  const remark = stripServiceText(content);
   if (
-    priorLossChanged ||
+    item.history.length !== item.version ||
+    updated.history.length !== updated.version ||
+    !item.history.every((step, index) => retainsStep(step, updated.history[index], index + 1)) ||
+    last?.version !== updated.version ||
+    last.action !== action ||
+    last.role !== role ||
+    last.status !== status ||
+    updated.status !== status ||
+    last.note !== remark ||
+    instant(last.at) === null ||
+    last.discoveredAt !== undefined ||
+    (action !== "submit" && (last.recoveredAt !== undefined || last.recoverySeconds !== undefined)) ||
+    updated.result !== (action === "submit" ? remark : item.result) ||
+    (action === "submit" && !recoveryMatches(last, updated, recoveredAt)) ||
+    (action === "start" && updated.startedAt !== last.at) ||
+    (action === "archive" && updated.archivedAt !== last.at)
+  ) {
+    throw new ApiError("工单回执与原历史或本次操作不一致，请重新加载核对，避免重复提交。", 409);
+  }
+  if (
     updated.lostKwh !== (confirmLostKwh ?? item.lostKwh) ||
-    last?.proposedLostKwh !== proposedLostKwh ||
-    last?.confirmedLostKwh !== confirmLostKwh ||
-    ((proposedLostKwh !== undefined || confirmLostKwh !== undefined) &&
-      (updated.history.length !== item.history.length + 1 ||
-        last?.version !== updated.version ||
-        last.action !== action ||
-        last.role !== role ||
-        last.status !== updated.status ||
-        updated.status !== (action === "submit" ? "submitted" : "archived")))
+    last.proposedLostKwh !== proposedLostKwh ||
+    last.confirmedLostKwh !== confirmLostKwh
   ) {
     throw new ApiError("损失电量回执与本次操作不一致，请重新加载核对历次记录，避免重复提交。", 409);
   }
-  if (action === "progress" || action === "submit") {
-    const steps = updated.history.filter((event) => event && event.version === updated.version);
-    if (
-      steps.length !== 1 ||
-      steps[0].action !== action ||
-      !photoReceiptMatches(photos, steps[0].photos, item.history)
-    ) {
-      throw new ApiError("服务未确认本步的全部附图，请重新加载核对处理记录，避免重复提交。", 409);
-    }
-    const verified = await uploadedBytesMatch(photos, steps[0].photos, signal, (id, lifetime) =>
-      fetchFile(role, `${detailPath(item.stationId, item.id)}/photos/${encodeURIComponent(id)}`, lifetime),
-    );
+  if (!photoReceiptMatches(photos, last.photos, item.history)) {
+    throw new ApiError("服务未确认本步的全部附图，请重新加载核对处理记录，避免重复提交。", 409);
+  }
+  if (photos.length) {
+    const verified = await uploadedBytesMatch(photos, last.photos, signal, (id, lifetime) => {
+      requireCurrentActor(scope, lifetime);
+      return fetchFile(role, `${path}/photos/${encodeURIComponent(id)}`, lifetime);
+    });
     if (!verified) throw new ApiError("本步可能已保存，未能按编号核对新附图。请重新加载后查看，勿重复提交。", 409);
   }
   return updated;

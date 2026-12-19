@@ -37,7 +37,7 @@ export function ReportDialog({
   close: () => void;
   saved: (item: Detail) => void;
 }) {
-  const { station, role } = useStation();
+  const { station, role, actorId } = useStation();
   const [deviceId, setDevice] = useState(initialDevice);
   const [categoryId, setCategory] = useState("");
   const [level, setLevel] = useState<keyof typeof levels>("general");
@@ -92,16 +92,22 @@ export function ReportDialog({
             void execute(
               async (signal) => {
                 try {
-                  return await reportDefect(role, station.id, signal, {
-                    deviceId,
-                    categoryId,
-                    level,
-                    shutdown,
-                    description: description.trim(),
-                    location: location.trim(),
-                    ...(allowDiscovery && discoveredAt ? { discoveredAt } : {}),
-                    ...(loss === "" ? {} : { lostKwh: Number(loss) }),
-                  });
+                  return await reportDefect(
+                    role,
+                    station.id,
+                    signal,
+                    {
+                      deviceId,
+                      categoryId,
+                      level,
+                      shutdown,
+                      description: description.trim(),
+                      location: location.trim(),
+                      ...(allowDiscovery && discoveredAt ? { discoveredAt } : {}),
+                      ...(loss === "" ? {} : { lostKwh: Number(loss) }),
+                    },
+                    actorId,
+                  );
                 } catch (error) {
                   if (error instanceof ApiError && error.status === 409) return error;
                   throw error;
