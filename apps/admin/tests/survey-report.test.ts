@@ -360,7 +360,14 @@ test("缺复检批、未判读和无工单保留原状，禁用下载，不发�
   assert.equal(stub.mock.callCount(), 0);
 });
 
-const bytes = Uint8Array.of(80, 75, 3, 4, 0, 0);
+// 仅构造客户端要读取的 ZIP 头尾。完整 ZIP 与真实旧包重放由联调验证。
+function envelope(snapshot: string) {
+  const end = new Uint8Array(22);
+  end.set([80, 75, 5, 6]);
+  end[20] = snapshot.length;
+  return Uint8Array.of(80, 75, 3, 4, ...end, ...new TextEncoder().encode(snapshot));
+}
+const bytes = envelope("a".repeat(64));
 const digest = (body: Uint8Array) => `sha-256=:${createHash("sha256").update(body).digest("base64")}:`;
 function response(contentDigest: string | null = digest(bytes), type = "application/zip", body = bytes) {
   const headers = new Headers({ "Content-Type": type });
@@ -406,7 +413,10 @@ test("管理者同条件只读下载，工单更新后旧快照失败，保留�
       const token = searchParams.get("snapshot");
       searchParams.delete("snapshot");
       assert.deepEqual(Object.fromEntries(searchParams), query);
-      return token === current.snapshot ? response() : Response.json({ error: "快照已过期，请刷新" }, { status: 409 });
+      const body = envelope(current.snapshot);
+      return token === current.snapshot
+        ? response(digest(body), "application/zip", body)
+        : Response.json({ error: "快照已过期，请刷新" }, { status: 409 });
     }
     assert.ok(pathname.endsWith("/stations/DEMO/survey-reports"));
     assert.deepEqual(Object.fromEntries(searchParams), query);
@@ -423,6 +433,24 @@ test("管理者同条件只读下载，工单更新后旧快照失败，保留�
   assert.equal(stub.mock.callCount(), 3);
   assert.deepEqual(report, before);
   assert.match((await download(await read())).name, /bbbbbbbb\.zip$/);
+});
+
+test("整份旧包配套旧摘要、仅短号一致、旧版无快照和截断尾部均不可保存", async (t) => {
+  const wrongEnd = bytes.slice();
+  wrongEnd[6] = 0;
+  const wrongLength = bytes.slice();
+  wrongLength[24] = 0;
+  for (const body of [
+    envelope("a".repeat(8) + "b".repeat(56)),
+    envelope(""),
+    bytes.slice(0, -1),
+    wrongEnd,
+    wrongLength,
+  ]) {
+    const stub = t.mock.method(globalThis, "fetch", async () => response(digest(body), "application/zip", body));
+    await assert.rejects(fetchArchive("manager", sid, filters, sample(), signal()), { status: 502, message: /快照/ });
+    stub.mock.restore();
+  }
 });
 
 test("摘要缺失或不符、非 ZIP、站点无权和大小超限均无可保存文件", async (t) => {

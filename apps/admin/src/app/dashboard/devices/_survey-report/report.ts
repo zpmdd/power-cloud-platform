@@ -368,5 +368,15 @@ export async function fetchArchive(role: Role, sid: string, filters: Filters, re
   // 每个可导出的报告至少有一组图件，应当以 ZIP 文件条目开头。
   if (blob.type !== "application/zip" || header.byteLength !== 4 || header.getUint32(0) !== 0x504b0304)
     throw new ApiError("返回的文件不是航巡报告 ZIP，请重新查询。", 502);
+  // 生成端将 64 个 ASCII 字符的完整快照写入 ZIP 注释，紧跟 22 字节的目录结束记录。
+  const end = new DataView(await blob.slice(-(22 + 64)).arrayBuffer());
+  signal.throwIfAborted();
+  if (
+    end.byteLength !== 22 + 64 ||
+    end.getUint32(0) !== 0x504b0506 ||
+    end.getUint16(20, true) !== 64 ||
+    new TextDecoder().decode(new Uint8Array(end.buffer, 22)) !== report.snapshot
+  )
+    throw new ApiError("文件快照与查询结果不符，请重新查询后下载。", 502);
   return { blob, name: downloadName(`航巡报告-${sid}-虚构-${report.snapshot.slice(0, 8)}.zip`) };
 }

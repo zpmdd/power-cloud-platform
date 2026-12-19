@@ -59,6 +59,7 @@ class SurveyHTTPTest(unittest.TestCase):
                 self.assertEqual(int(response.getheader("Content-Length")), len(package))
                 self.assertEqual(response.getheader("Cache-Control"), "no-store")
             with ZipFile(BytesIO(package)) as archive:
+                self.assertEqual(archive.comment, report["snapshot"].encode("ascii"))
                 self.assertIn(report["snapshot"], archive.read("index.html").decode())
                 self.assertEqual(len([p for p in archive.namelist() if p.startswith("images/")]), 4)
             send("defects/" + item["defectId"] + "/actions", dict(version=1, action="start"))

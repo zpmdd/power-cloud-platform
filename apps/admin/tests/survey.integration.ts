@@ -7,6 +7,7 @@ import { fetchArchive, type Report, surveyPath, validReport } from "../src/app/d
 import { ApiError, jsonRequest, stationPath } from "../src/lib/api";
 import type { Role } from "../src/lib/power";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 
 if (
@@ -78,7 +79,7 @@ async function task() {
   return { taskId: id, secondId: second.id };
 }
 
-test("虚构航巡经后台客户端退回更正、复核建单、原图回看与报告下载，工单变化后拒绝旧包", async () => {
+test("虚构航巡经后台客户端退回更正、复核建单、原图回看与报告下载，工单变化后拒绝旧包", async (t) => {
   const { taskId, secondId } = await task();
   const draft: Draft = {
     taskId,
@@ -144,5 +145,18 @@ test("虚构航巡经后台客户端退回更正、复核建单、原图回看�
   const current = await jsonRequest<Report>("manager", root, signal);
   assert.notEqual(current.snapshot, report.snapshot);
   assert.equal(current.items[0].defect?.version, 2);
+  const previousDigest = createHash("sha256")
+    .update(new Uint8Array(await archive.arrayBuffer()))
+    .digest("base64");
+  const replay = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(archive, { headers: { "Content-Digest": `sha-256=:${previousDigest}:` } }),
+  );
+  try {
+    await assert.rejects(download(current), { status: 502, message: /快照/ });
+  } finally {
+    replay.mock.restore();
+  }
   assert.equal((await download(current)).blob.type, "application/zip");
 });

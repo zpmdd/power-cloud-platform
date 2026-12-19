@@ -207,6 +207,9 @@ def build(db, report):
     html = [_HEADER, *_overview(report)]
     checksums = []
     with ZipFile(output, "w") as package:
+        # 使用完整快照作为固定长度的 ZIP 注释，下载端无需解压图件即可核对。
+        package.comment = report["snapshot"].encode("ascii")
+
         def save(path, data, compression=None):
             package.writestr(path, data, compress_type=compression)
             checksums.append(f"{sha256(data).hexdigest()}  {path}\n")
