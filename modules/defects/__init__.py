@@ -1,14 +1,14 @@
 """电力云平台 · 站内缺陷与消缺审核。类别、时限和初始记录均为虚构样例。"""
 
-import json
 import re
 from collections import Counter
 from datetime import date, datetime
-from hashlib import sha256
 from itertools import groupby
 from uuid import uuid4
 
 from domain import station_allowed, STATIONS, Problem, check, devices, note, now, verify_version
+
+from modules import report_encoding
 
 from . import categories, losses, photos
 from .exports import stats_csv
@@ -528,8 +528,7 @@ def _read_records(db, sid, tail, query):
     if not export or expected is not None:
         report = dict(stationId=sid, items=items, stats=stats, categories=catalog)
         # 同样数量和状态的工单仍可能换版。绑定完整结果与规范化查询，空集也区分站点和条件。
-        content = json.dumps([filters, report], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        report["snapshot"] = sha256(content.encode("utf-8")).hexdigest()
+        report["snapshot"] = report_encoding.snapshot(report, filters=filters)
         if not export:
             # 能力标记不参与摘要，未使用新条件时仍能核对升级前的快照。
             report["supportsDescriptionFilter"] = True

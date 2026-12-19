@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 import tempfile
 import unittest
 from contextlib import closing
@@ -10,7 +11,8 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode
 
 import test_accounts_http
-from modules import defects
+from domain import report_snapshot
+from modules import defects, report_encoding
 
 if __package__:
     from .test_defects import DefectCase, DISABLE, REPORT, connect
@@ -26,6 +28,25 @@ class SnapshotTest(DefectCase):
     def export(self, query, sid="S1"):
         return defects.handle(self.db, "GET", sid, ["stats", "export"],
                               parse_qs(query, keep_blank_values=True), "manager", {})
+
+    def test_batched_records_preserve_original_bytes_filtered_snapshot_and_download(self):
+        for size in (0, 1, 16, 17, 32, 33, 129):
+            with self.subTest(size=size):
+                marker = "虚构测试记录"
+                for index in range(size - len(self.call("?keyword=" + marker))):
+                    self.call(body=dict(REPORT, description=f'{marker} 第 {index} 笔 "换行"\n\\转义 🔧',
+                                        lostKwh=0 if index % 2 else None))
+                for query in ("", "keyword=" + marker):
+                    report = self.call(VIEW + "?" + query)
+                    snapshot = report.pop("snapshot")
+                    self.assertTrue(report.pop("supportsDescriptionFilter"))
+                    filters = dict(keyword=marker) if query else {}
+                    self.assertEqual(snapshot, report_snapshot([filters, report]))
+                    if query:
+                        self.assertEqual(report["stats"]["total"], size)
+                    for data in (report, report["items"]):
+                        self.assertEqual(report_encoding.response(data), json.dumps(data).encode())
+                    self.assertEqual(self.export(query + "&snapshot=" + snapshot), self.export(query))
 
     def test_existing_snapshot_of_unchanged_sample_still_exports(self):
         # 修复前，本站仅有初始虚构工单且未加筛选时返回的快照。

@@ -21,10 +21,9 @@ from identity import AccountDirectory, Identity
 from runtime_log import RuntimeLog, event, resource_group, write_console
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from modules import ACTOR_MODULES, REGISTRY
+from modules import ACTOR_MODULES, REGISTRY, report_encoding
 from modules.assets.register import XLSX_MIME
 from modules.sites import trials
-from modules.survey_reports import encoding as survey_encoding
 from changes import record_changes
 from inspection import assignment
 import access_trial
@@ -292,8 +291,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = content if isinstance(content, bytes) else content.encode("utf-8")
         else:
             name, mime = None, "application/json"
-            if status == 200 and self.resource == "surveyReports":
-                payload = survey_encoding.response(data)
+            if status == 200 and self.resource in ("surveyReports", "defects"):
+                payload = report_encoding.response(data)
             else:
                 payload = b"" if status == 204 else json.dumps(data).encode()
         self.responding = True
