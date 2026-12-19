@@ -4,6 +4,7 @@ from contextlib import closing
 from hashlib import sha256
 from http.client import HTTPConnection
 from io import BytesIO
+import json
 import unittest
 from unittest.mock import patch
 from urllib.parse import quote
@@ -46,6 +47,12 @@ class SurveyHTTPTest(unittest.TestCase):
                 send(detail, role="manager", sid="S2", status=404)
             send(root, {}, status=405)
             with closing(HTTPConnection("127.0.0.1", api.port, timeout=10)) as conn:
+                conn.request("GET", "/api/stations/S1/" + detail + q, headers=headers["manager"])
+                response = conn.getresponse()
+                self.assertEqual(response.status, 200)
+                encoded = response.read()
+                self.assertEqual(encoded, json.dumps(report).encode())
+                self.assertEqual(int(response.getheader("Content-Length")), len(encoded))
                 conn.request("GET", "/api/stations/S1/" + download, headers=headers["manager"])
                 response = conn.getresponse()
                 package = response.read()

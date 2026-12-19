@@ -47,6 +47,22 @@ class ReportsTest(unittest.TestCase):
             self.get(*args, **kwargs)
         self.assertEqual(error.exception.status, code, str(error.exception))
 
+    def test_large_lists_keep_the_original_snapshot_and_response_bytes(self):
+        from modules.survey_reports import encoding
+
+        for count in (0, 1, 15, 16, 17, 31, 32, 33, 129):
+            data = {"tasks": [{"name": "虚构中文☀️"}] * (count+1),
+                    "items": [{"id": i, "history": [None, True, False, -7, 2.5, {}, 'a "\\n]\\t']} for i in range(count)],
+                    "summary": {"total": count}, "periods": [], "说明": "虚构样例\n\\\""}
+            with self.subTest(count=count):
+                before = json.dumps(data).encode()
+                self.assertEqual(encoding.response(data), before)
+                self.assertEqual(encoding.snapshot(data), report_snapshot(data))
+                self.assertEqual(json.dumps(data).encode(), before)
+        data["items"][-1]["history"].append(float("nan"))
+        with self.assertRaises(ValueError):
+            encoding.snapshot(data)
+
     def test_empty_and_scope_checked_first(self):
         self.db.execute("PRAGMA query_only=ON")
         survey_reports.initialize(self.db)

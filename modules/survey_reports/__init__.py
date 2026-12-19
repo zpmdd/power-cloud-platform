@@ -2,11 +2,11 @@
 from collections import Counter, defaultdict
 import re
 
-from domain import check, check_snapshot, devices, report_snapshot, station_allowed
+from domain import check, check_snapshot, devices, station_allowed
 from modules import aerial, defects
 from modules.imagery import records, rules
 
-from . import archive
+from . import archive, encoding
 
 NOTICE = "本机虚构演练。仅统计人工登记的影像和意见，不能推断实际覆盖、温度或设备安全状态。"
 STATUSES = tuple(value[2] for value in rules.STEPS.values())
@@ -149,7 +149,7 @@ def handle(db, method, sid, tail, query, role, body):
         filters = _filters(tail[:-1] if export else tail, query, export)
         report = _report(db, sid, role, filters)
         code, report["exportBlocked"] = archive.limit(report["items"])
-        report["snapshot"] = report_snapshot(report)
+        report["snapshot"] = encoding.snapshot(report)
         if not export:
             return report
         check_snapshot(query["snapshot"], report["snapshot"])
