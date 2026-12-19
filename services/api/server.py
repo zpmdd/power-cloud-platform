@@ -32,10 +32,28 @@ import task_batch
 
 ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
            for port in (3100, 5173, 5180)}
+SCREEN_ORIGIN = "http://127.0.0.1:3102"
 ACCOUNT_ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
-                   for port in (3100, 3101)}
+                   for port in (3100, 3101)} | {SCREEN_ORIGIN}
 ACCOUNT_DATA_ID = 0x50434131
 WRITE_WAIT_SECONDS = 5.0
+
+
+def screen_method(url, parts):
+    """账号大屏仅使用单独的登录、注销和展示接口。站点权限仍按每次请求核对。"""
+    if url.path in ("/api/login", "/api/logout") and not url.query:
+        return "POST"
+    if parts[:3] != ["", "api", "stations"]:
+        return None
+    if len(parts) == 3:
+        return "GET"
+    tail = tuple(parts[4:])
+    if tail in (("energy",), ("devices",), ("reports", "annual"), ("defects", "stats"),
+                ("inspections", "execution"), ("inspections", "report"), ("production", "tasks")):
+        return "GET"
+    if len(tail) == 2 and tail[0] == "devices":
+        return "GET"
+    return None
 
 
 def request_limit(method, parts):
@@ -303,7 +321,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origin)
             credential = "Authorization" if self.identity else "X-Demo-Role"
             self.send_header("Access-Control-Allow-Headers", "Content-Type, " + credential)
-            self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
+            if origin != SCREEN_ORIGIN:
+                self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
+            elif self.screen_action:
+                self.send_header("Access-Control-Allow-Methods", self.screen_action + ", OPTIONS")
             self.send_header("Access-Control-Expose-Headers", "Content-Disposition, Content-Digest, X-Request-Id")
         if name:
             self.send_header("Content-Disposition", content_disposition(name, mime))
@@ -323,15 +344,25 @@ class Handler(BaseHTTPRequestHandler):
         self.request_id = token_hex(12)
         self.resource = "other"
         self.responding = False
+        self.screen_action = None
         try:
             origin = self.headers.get("Origin")
             if origin and origin not in self.origins:
                 self.discard_rejected_body()
                 raise Problem(403, "仅允许本机页面")
-            if self.command == "OPTIONS":
-                return self.reply(204, None)
             url = urlsplit(self.path)
             segments = url.path.rstrip("/").split("/")
+            screen = origin == SCREEN_ORIGIN
+            if screen:
+                self.screen_action = screen_method(url, segments)
+                method = self.command
+                if method == "OPTIONS":
+                    method = self.headers.get("Access-Control-Request-Method", self.screen_action)
+                if not self.screen_action or method != self.screen_action:
+                    self.discard_rejected_body()
+                    raise Problem(403, "大屏仅支持查看本站数据")
+            if self.command == "OPTIONS":
+                return self.reply(204, None)
             self.resource = resource_group(segments, REGISTRY)
             body = {}
             if self.command != "GET":
@@ -349,7 +380,7 @@ class Handler(BaseHTTPRequestHandler):
                     check("X-Demo-Role" not in self.headers, 403, "账号模式不接受演示角色")
                     authorization = self.headers.get("Authorization")
                     if self.command == "POST" and url.path == "/api/logout":
-                        self.identity.logout(authorization)
+                        self.identity.logout(authorization, screen=screen)
                         return self.reply(200, {"ok": True})
                 else:
                     check("Authorization" not in self.headers, 403, "请连接账号服务")
@@ -360,8 +391,8 @@ class Handler(BaseHTTPRequestHandler):
                             return access_trial.access(db, actor, sites)
 
                         if login:
-                            return self.reply(200, self.identity.login(body, restrict=restrict))
-                        account = self.identity.current(authorization, restrict=restrict)
+                            return self.reply(200, self.identity.login(body, restrict=restrict, screen=screen))
+                        account = self.identity.current(authorization, restrict=restrict, screen=screen)
                         role, stations, actor_id = account["role"], account["stations"], account["actorId"]
                     before = db.total_changes
                     if segments[:3] == ["", "api", "trial-access"]:

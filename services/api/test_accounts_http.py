@@ -9,7 +9,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 from domain import Problem
-from identity import create_account
+from identity import AccountDirectory, create_account
 from server import REGISTRY, create_server
 
 
@@ -97,6 +97,76 @@ class AccountServerTest(unittest.TestCase):
         self.request("login", method="POST", body={}, status=404)
         self.request("stations", secrets.token_urlsafe(32), status=403)
         self.assertEqual([s["id"] for s in self.request("stations")], ["S1"])
+
+    def test_screen_is_a_separate_manager_session(self):
+        self.start()
+        origin = {"Origin": "http://127.0.0.1:3102"}
+        login = dict(username=secrets.token_hex(12), password=secrets.token_urlsafe(32))
+        create_account(self.accounts, login["username"], login["password"], "manager", ["S2"])
+        headers = self.request("login", method="OPTIONS", headers=origin, status=204)
+        self.assertEqual(headers["Access-Control-Allow-Origin"], origin["Origin"])
+        self.assertIn("POST", headers["Access-Control-Allow-Methods"])
+        self.assertNotIn("PUT", headers["Access-Control-Allow-Methods"])
+        self.assertNotIn("X-Demo-Role", headers["Access-Control-Allow-Headers"])
+        self.request("login", method="POST", body=login, headers={"Origin": "http://127.0.0.1:5173"}, status=403)
+        self.request("login", method="POST", body=login, headers={**origin, "X-Demo-Role": "manager"}, status=403)
+        self.request("stations", headers=origin, status=401)
+        screen = self.request("login", method="POST", body=login, headers=origin)["token"]
+        admin = self.request("login", method="POST", body=login)["token"]
+        self.assertTrue(screen != admin)
+        self.request("stations", admin, headers=origin, status=401)
+        self.request("stations", screen, status=401)
+        self.request("logout", admin, method="POST", body={}, headers=origin, status=401)
+        self.request("logout", screen, method="POST", body={}, status=401)
+        self.assertEqual([s["id"] for s in self.request("stations", screen, headers=origin)], ["S2"])
+        for path in ("energy?month=2026-11", "devices", "devices/S2-D5", "reports/annual?year=2026",
+                     "inspections/execution?year=2026&startMonth=1&endMonth=12&taskType=all",
+                     "inspections/report?year=2026", "production/tasks?year=2026", "defects/stats?month=2026-11"):
+            self.request("stations/S2/" + path, screen, headers=origin)
+            self.request("stations/S1/" + path, screen, headers=origin, status=403)
+        for path in ("trial-access", "stations/S2/export?month=2026-11", "stations/S2/defects",
+                     "stations/S2/devices/S2-D5/photos", "reports/comparison"):
+            self.request(path, screen, headers=origin, status=403)
+        self.request("stations/S2/energy", method="OPTIONS", headers={
+            **origin, "Access-Control-Request-Method": "PUT"}, status=403)
+        for method in ("PUT", "POST"):
+            self.request("stations/S2/energy", screen, method=method, body={}, headers=origin, status=403)
+        self.request("logout", screen, method="POST", body={}, headers=origin)
+        self.request("stations", screen, headers=origin, status=401)
+        self.request("stations", admin)
+        self.start(local=False)
+        self.request("login", method="OPTIONS", headers=origin, status=403)
+        self.request("stations", headers=origin, status=403)
+
+    def test_screen_rechecks_scope_and_role_on_subsequent_reads(self):
+        self.start()
+        body = dict(username=secrets.token_hex(12), password=secrets.token_urlsafe(32))
+        create_account(self.accounts, body["username"], body["password"], "manager", ["S1", "S2"])
+        directory = AccountDirectory(self.accounts)
+        origin = {"Origin": "http://127.0.0.1:3102"}
+        session = self.request("login", method="POST", headers=origin, body=body)
+        actor = session["actorId"]
+        old = session["token"]
+        self.assertEqual(len(self.request("stations", old, headers=origin)), 2)
+        directory.update(actor, 1, role="manager", stations=["S2"])
+        self.request("stations/S1/devices", old, headers=origin, status=401)
+        self.request("stations/S2/devices", old, headers=origin, status=401)
+        new = self.request("login", method="POST", headers=origin, body=body)["token"]
+        self.assertEqual([s["id"] for s in self.request("stations", new, headers=origin)], ["S2"])
+        directory.update(actor, 2, role="operator", stations=["S1"])
+        self.request("stations", new, headers=origin, status=401)
+        self.request("login", method="POST", headers=origin, body=body, status=403)
+
+    def test_screen_denies_other_roles_before_creating_a_session(self):
+        self.start()
+        for role in ("operator", "reviewer"):
+            body = dict(username=secrets.token_hex(12), password=secrets.token_urlsafe(32))
+            create_account(self.accounts, body["username"], body["password"], role, ["S1"])
+            result = self.request("login", method="POST", body=body, status=403,
+                                  headers={"Origin": "http://127.0.0.1:3102"})
+            self.assertNotIn("token", result)
+            token = self.request("login", method="POST", body=body)["token"]
+            self.request("stations", token)
 
     def test_distinct_storage_and_restart(self):
         with create_server(self.business, accounts_path=self.accounts):
