@@ -70,6 +70,18 @@ class LocalHttpsTest(unittest.TestCase):
                 with self.assertRaises(ssl.SSLCertVerificationError):
                     get(ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT), "S1")
                 self.assertEqual(get(trusted, "S2")[0], 403)
+                first = body["days"][0]
+                payload = json.dumps(dict(version=first["version"], kwh=first["kwh"] + 1,
+                                          reason="虚构来源核对")).encode()
+                for method, data in (("PUT", payload), ("POST", b"invalid")):
+                    with closing(HTTPSConnection(*api.server_address, context=trusted, timeout=3)) as client:
+                        client.request(method, "/api/stations/S1/energy/" + first["date"], data,
+                                       {"Origin": "https://example.invalid", "Content-Type": "application/json"})
+                        response = client.getresponse()
+                        self.assertEqual(response.status, 403)
+                        self.assertIsNone(response.getheader("Access-Control-Allow-Origin"))
+                        self.assertEqual(json.loads(response.read()), {"error": "仅允许本机页面"})
+                self.assertEqual(get(trusted, "S1"), (200, body))
             finally:
                 api.shutdown()
                 thread.join()

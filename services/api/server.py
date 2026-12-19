@@ -250,6 +250,22 @@ class Handler(BaseHTTPRequestHandler):
     def origins(self):
         return ACCOUNT_ORIGINS if self.identity else ORIGINS
 
+    def discard_rejected_body(self):
+        # 未读完的请求体可能让系统在关闭连接时截断 403。仅读取有界正文，不解析或执行业务。
+        if self.command not in ("POST", "PUT") or self.headers.get("Expect"):
+            return
+        timeout = self.connection.gettimeout()
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            limit = request_limit(self.command, urlsplit(self.path).path.rstrip("/").split("/"))
+            if 0 < size <= limit:
+                self.connection.settimeout(0.5)
+                self.rfile.read(size)
+        except (ValueError, OSError):
+            pass
+        finally:
+            self.connection.settimeout(timeout)
+
     def reply(self, status, data):
         original_text = False
         if isinstance(data, tuple):
@@ -290,7 +306,9 @@ class Handler(BaseHTTPRequestHandler):
         self.responding = False
         try:
             origin = self.headers.get("Origin")
-            check(not origin or origin in self.origins, 403, "仅允许本机页面")
+            if origin and origin not in self.origins:
+                self.discard_rejected_body()
+                raise Problem(403, "仅允许本机页面")
             if self.command == "OPTIONS":
                 return self.reply(204, None)
             url = urlsplit(self.path)
