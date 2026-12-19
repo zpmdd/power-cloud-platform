@@ -1,3 +1,7 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
 import type { Planning } from "../src/app/dashboard/devices/_aerial/planning";
 import type { Overview as Flights } from "../src/app/dashboard/devices/_aerial/records";
 import type { Overview as Exchange } from "../src/app/dashboard/records/_exchange/protocol";
@@ -6,15 +10,16 @@ import type { DeviceDetail } from "../src/lib/power";
 import assert from "node:assert/strict";
 import test from "node:test";
 
+const base = process.env.POWER_CLOUD_TEST_LOCAL_SERVER;
+if (!base || !/^http:\/\/127\.0\.0\.1:\d+\/api$/.test(base) || !process.env.POWER_CLOUD_TEST_LOGINS)
+  throw new Error("请使用 npm run test:api 启动专用临时库。");
+const users: [string, string][] = JSON.parse(process.env.POWER_CLOUD_TEST_LOGINS);
+delete process.env.POWER_CLOUD_TEST_LOGINS;
+// 每个联调文件在独立进程运行。导入客户端前选用专用的临时账号服务。
+process.env.NEXT_PUBLIC_API_BASE = base;
+process.env.NEXT_PUBLIC_IDENTITY_MODE = "local";
+
 test("同站同岗换人后，旧的采集、两票、机巢和模板请求均不发出，新身份仍可登记", async (t) => {
-  const base = process.env.POWER_CLOUD_TEST_LOCAL_SERVER;
-  if (!base || !/^http:\/\/127\.0\.0\.1:\d+\/api$/.test(base) || !process.env.POWER_CLOUD_TEST_LOGINS)
-    throw new Error("请使用 npm run test:api 启动专用临时库。");
-  const users: [string, string][] = JSON.parse(process.env.POWER_CLOUD_TEST_LOGINS);
-  delete process.env.POWER_CLOUD_TEST_LOGINS;
-  // 每个联调文件在独立进程运行。导入客户端前选用专用的临时账号服务。
-  process.env.NEXT_PUBLIC_API_BASE = base;
-  process.env.NEXT_PUBLIC_IDENTITY_MODE = "local";
   const { identityState, jsonRequest, login, logout, stationPath, localIdentity } = await import("../src/lib/api");
   const exchange = await import("../src/app/dashboard/records/_exchange/actions");
   const tickets = await import("../src/app/dashboard/tickets/_drills/submit");
@@ -110,4 +115,81 @@ test("同站同岗换人后，旧的采集、两票、机巢和模板请求均�
   assert.ok(receipt.kind === "saved" && receipt.row.history[0].actorId === current.actorId);
   assert.equal((await flights.save(fresh.nest, signal)).confirmed?.actorId, current.actorId);
   assert.equal((await plans.saveChange(fresh.template, signal)).actorId, current.actorId);
+});
+
+type Operation = typeof import("../src/hooks/use-resource").useOperation;
+type Execute = ReturnType<Operation>["execute"];
+
+function Panel({
+  useOperation,
+  readOnly,
+  receive,
+}: {
+  useOperation: Operation;
+  readOnly: boolean;
+  receive: (execute: Execute) => void;
+}) {
+  receive(useOperation({ readOnly }).execute);
+  return null;
+}
+
+test("工作台旧操作在换人或重新登录后失效，未完成的请求不能沿用新会话", async (t) => {
+  const { login, logout, jsonRequest, stationPath } = await import("../src/lib/api");
+  const { useOperation } = await import("../src/hooks/use-resource");
+  // 在组件中取得真实的执行函数。只核对请求和完成回调，不依赖某个浏览器的页面时序。
+  function open(readOnly = false) {
+    let start!: Execute;
+    renderToStaticMarkup(
+      createElement(Panel, {
+        useOperation,
+        readOnly,
+        receive: (fn) => {
+          start = fn;
+        },
+      }),
+    );
+    return start;
+  }
+  const path = stationPath("S1", "defects");
+  const control = new AbortController().signal;
+  const list = (signal: AbortSignal) => jsonRequest<unknown[]>("operator", path, signal);
+  const write = (signal: AbortSignal) =>
+    jsonRequest("operator", path, signal, {
+      method: "POST",
+      body: { deviceId: "S1-D1", categoryId: "INV-TEMP", description: "虚构换班核查" },
+    });
+  t.after(() => logout());
+  await login(...users[0], control);
+  const before = (await list(control)).length;
+  const oldRead = open(true);
+  const oldWrite = open();
+  const pause = Promise.withResolvers<void>();
+  const finished = t.mock.fn();
+  const pending = open()(async (signal) => {
+    await pause.promise;
+    return await write(signal);
+  }, finished);
+  const late = Promise.withResolvers<number>();
+  const awaiting = open(true)(() => late.promise, finished);
+  await logout();
+  await login(...users[1], control);
+  const transport = t.mock.method(globalThis, "fetch");
+  try {
+    pause.resolve();
+    late.resolve(1);
+    await Promise.all([pending, awaiting, oldRead(list, finished), oldWrite(write, finished)]);
+    assert.equal(transport.mock.callCount(), 0);
+    assert.equal(finished.mock.callCount(), 0);
+  } finally {
+    transport.mock.restore();
+  }
+  assert.equal((await list(control)).length, before);
+  const previousLogin = open();
+  await logout();
+  await login(...users[1], control);
+  await previousLogin(write, finished);
+  assert.equal((await list(control)).length, before);
+  await open()(write, finished);
+  assert.equal(finished.mock.callCount(), 1);
+  assert.equal((await list(control)).length, before + 1);
 });

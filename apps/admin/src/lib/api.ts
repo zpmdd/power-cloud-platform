@@ -81,6 +81,12 @@ export function checkExpiry() {
   if (account && account.expiresAt <= Date.now()) clearSession(expired);
 }
 
+// 只公开会话结束信号。相同账号重新登录也会得到新的信号。
+export function sessionSignal() {
+  if (!localIdentity) return undefined;
+  return active?.controller.signal ?? AbortSignal.abort();
+}
+
 // 比对准备操作时的身份。两个旧参数即使彼此匹配，也不能沿用另一个人的登录会话。
 export function requireCurrentActor(
   scope: { role: Role; stationId: string; actorId: string | null | undefined },
@@ -168,6 +174,7 @@ export async function logout() {
 }
 
 async function request(role: Role, path: string, signal: AbortSignal, change?: Change) {
+  signal.throwIfAborted();
   checkExpiry();
   const session = active;
   if (localIdentity && !session) throw new ApiError(expired, 401);
