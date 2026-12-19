@@ -1,6 +1,8 @@
 import { ClipboardCheck, ListChecks, LogOut, MapPin, UserRound, Wifi, WifiOff } from 'lucide-preact'
 import type { PadAccount } from './account'
+import { StartCheck } from './StartCheck'
 import { StationPicker, type StationSwitch } from './StationPicker'
+import { STATION } from './tasks'
 
 export type Session = { account: PadAccount; signal: AbortSignal; logout: () => void }
 
@@ -25,6 +27,8 @@ export function PadHeader({
   locked,
   onSwitch,
 }: HeaderProps) {
+  const stationId = sites?.current ?? STATION
+  const name = sites ? sites.choices.find(site => site.id === stationId)?.name : station
   return (
     <>
       <header class={session ? 'topbar signed-in' : 'topbar'}>
@@ -59,27 +63,35 @@ export function PadHeader({
           </span>
         )}
       </header>
-      <nav class="pad-modes" aria-label="现场任务类型">
-        <button
-          type="button"
-          disabled={production && locked}
-          aria-pressed={!production}
-          onClick={() => production && onSwitch()}
-        >
-          <ClipboardCheck size={19} />
-          巡检任务
-        </button>
-        <button
-          type="button"
-          disabled={!production && locked}
-          aria-pressed={production}
-          onClick={() => !production && onSwitch()}
-        >
-          <ListChecks size={19} />
-          生产待办
-        </button>
-        <span>本机虚构演练</span>
-      </nav>
+      <div class="pad-tools">
+        <nav class="pad-modes" aria-label="现场任务类型">
+          <button
+            type="button"
+            disabled={production && locked}
+            aria-pressed={!production}
+            onClick={() => production && onSwitch()}
+          >
+            <ClipboardCheck size={19} />
+            巡检任务
+          </button>
+          <button
+            type="button"
+            disabled={!production && locked}
+            aria-pressed={production}
+            onClick={() => !production && onSwitch()}
+          >
+            <ListChecks size={19} />
+            生产待办
+          </button>
+          <span>本机虚构演练</span>
+        </nav>
+        <StartCheck
+          key={`${stationId}:${production}`}
+          station={name && name !== stationId ? `${name} · ${stationId}` : stationId}
+          connection={connection}
+          session={session?.signal}
+        />
+      </div>
     </>
   )
 }
