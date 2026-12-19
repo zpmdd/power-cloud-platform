@@ -4,13 +4,17 @@ from contextlib import closing
 from http.client import HTTPConnection
 import json
 from secrets import token_hex
+import sqlite3
 from threading import Event, Thread
 import unittest
+from unittest.mock import patch
 
+import access_trial
 import test_accounts_http
 from domain import Problem
 from identity import AccountDirectory, create_account
-from server import create_server
+from modules.organization import departments
+from server import business_transaction, create_server
 
 
 class AccessTrial(unittest.TestCase):
@@ -169,6 +173,101 @@ class AccessTrial(unittest.TestCase):
         item = next(dept for dept in current["departments"] if dept["id"] == key)
         fields = {k: v for k, v in item.items() if k != "id"}
         self.put(self.org + "/departments/" + key, {**fields, **changes, "version": current["version"]})
+
+    def test_history_progress_is_per_login_and_still_checks_current_scope(self):
+        self.start()
+        self.put(self.bind, self.rule(0, "S1-PRD"))
+        first, second = [self.login(self.body)["token"] for _ in range(2)]
+        self.department("S1-FIELD", parentId="S1-HQ")
+        self.department("S1-FIELD", parentId="S1-PRD")
+        with patch.object(departments, "prior_trees", wraps=departments.prior_trees) as history:
+            self.request("stations", first)
+            with patch.object(access_trial, "_scope", wraps=access_trial._scope) as scope:
+                self.request("stations/S1/devices", first)
+                self.request("stations/S2/devices", first)
+                self.request("stations", self.control)
+                self.assertEqual(scope.call_count, 2)
+            self.request("stations", second)
+            self.request("logout", second, method="POST", body={})
+            self.request("stations", second, status=401)
+            fresh = self.login(self.body)["token"]
+            self.request("stations", fresh)
+            self.department("S1-FIELD", name="虚构班组三")
+            self.request("stations", first)
+            self.request("stations", first)
+            self.assertEqual([call.args[-1] for call in history.call_args_list], [1, 1, 3])
+            self.department("S1-RUN", parentId="S1-HQ")
+            self.department("S1-RUN", parentId="S1-PRD")
+            self.request("stations", first, status=401)
+            self.assertEqual(history.call_args.args[-1], 4)
+            self.request("stations", first, status=401)
+
+    def test_interrupted_review_does_not_mark_history_checked(self):
+        self.start()
+        self.put(self.bind, self.rule(0, "S1-PRD"))
+        token = self.login(self.body)["token"]
+        self.department("S1-RUN", parentId="S1-HQ")
+        self.department("S1-RUN", parentId="S1-PRD")
+        self.department("S1-FIELD", parentId="S1-HQ")
+        original = departments.prior_trees
+
+        def interrupted(*args):
+            yield next(original(*args))
+            raise sqlite3.OperationalError()
+
+        with patch.object(departments, "prior_trees", interrupted):
+            self.request("stations", token, status=503)
+        self.request("stations", token, status=401)
+
+    def test_parallel_older_read_cannot_overwrite_later_progress(self):
+        self.start()
+        self.put(self.bind, self.rule(0, "S1-PRD"))
+        token = self.login(self.body)["token"]
+        with closing(sqlite3.connect(self.business)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        self.department("S1-FIELD", parentId="S1-HQ")
+        original = departments.prior_trees
+        paused, resume = Event(), Event()
+
+        def hold_first(*args):
+            yield from original(*args)
+            if not paused.is_set():
+                paused.set()
+                self.assertTrue(resume.wait(4))
+
+        with patch.object(departments, "prior_trees", hold_first), ThreadPoolExecutor(1) as pool:
+            older = pool.submit(self.request, "stations", token)
+            try:
+                self.assertTrue(paused.wait(3))
+                self.department("S1-FIELD", parentId="S1-PRD")
+                latest = self.request("stations", token)
+            finally:
+                resume.set()
+            self.assertEqual(older.result(timeout=3), latest)
+        with patch.object(departments, "prior_trees", wraps=original) as history:
+            self.request("stations", token)
+            history.assert_not_called()
+            self.department("S1-FIELD", parentId="S1-HQ")
+            self.request("stations", token)
+            self.assertEqual(history.call_args.args[-1], 3)
+        AccountDirectory(self.accounts).update(self.target, 1, enabled=False)
+        self.request("stations", token, status=401)
+
+    def test_snapshot_older_than_completed_review_requires_login(self):
+        server = self.start()
+        self.put(self.bind, self.rule(0, "S1-PRD"))
+        token = self.login(self.body)["token"]
+        with closing(sqlite3.connect(self.business)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        with business_transaction(server, write=False) as snapshot:
+            self.assertEqual(access_trial.organization.read_for_access(snapshot)["version"], 1)
+            self.department("S1-FIELD", parentId="S1-HQ")
+            self.request("stations", token)
+            with self.assertRaises(Problem) as caught:
+                server.identity.current("Bearer " + token, restrict=lambda *args: access_trial.access(snapshot, *args))
+            self.assertEqual(caught.exception.status, 401)
+        self.request("stations", token, status=401)
+        self.assertEqual(self.login(self.body)["stations"], ["S1", "S2"])
 
     def test_idle_sessions_lose_access_after_department_returns(self):
         self.start()

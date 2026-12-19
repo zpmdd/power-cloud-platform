@@ -1,6 +1,6 @@
 """独立本机账号与一站虚构档案的显式关联。默认不开放管理入口。"""
 import json
-from typing import NamedTuple
+from threading import Lock
 
 from domain import check, now
 from identity import MENU_PAGE_IDS
@@ -8,11 +8,14 @@ from modules import organization
 from modules.organization.preview import lineage, memberships
 
 
-class _LinkedVersion(NamedTuple):
-    binding: int
-    profile: object
-    sources: tuple
-    organization: int
+class _LinkedVersion:
+    # 每次登录独有。身份层按对象比较，只有核对通过才复用原对象。
+    def __init__(self, binding, profile, sources, organization):
+        self.binding = binding
+        self.profile = profile
+        self.sources = sources
+        self.organization = self.checked = organization
+        self.lock = Lock()
 
 
 def initialize(db):
@@ -50,6 +53,11 @@ def _scope(data, rule, stations):
 
 
 def access(db, actor, stations, previous=None):
+    # 在第一次读库前取进度。并行请求可以各自核对自己的快照，读库期间不持锁。
+    since = None
+    if isinstance(previous, _LinkedVersion):
+        with previous.lock:
+            since = previous.checked
     # 独立账号的岗位、站点先由身份库确认。已绑定的规则在关闭管理入口后仍参与检查。
     rule = binding(db, actor)
     uid = rule["profileId"]
@@ -60,18 +68,21 @@ def access(db, actor, stations, previous=None):
     check(enabled, 401, "关联档案已停用，请联系演练管理人")
     revision = db.execute("SELECT MAX(version) FROM organization_history WHERE station='S1' AND subject=?",
                           (uid,)).fetchone()[0]
-    version = _LinkedVersion(rule["version"], revision, tuple(sources), data["version"])
-    if (isinstance(previous, _LinkedVersion) and previous.organization < version.organization
-            and previous._replace(organization=version.organization) == version):
-        # 关联、档案和当前命中都没变，也可能是部门曾被调出授权范围再调回。
-        # 仅在组织改过时回看本次登录之后的树，避免因改名或无关部门调整要求重登。
-        for tree in organization.departments.prior_trees(db, "S1", data["departments"], previous.organization):
+    current = data["version"]
+    if (since is not None and since <= current and previous.binding == rule["version"]
+            and previous.profile == revision and previous.sources == tuple(sources)):
+        if since == current:
+            return tuple(selected), previous
+        # 当前命中相同也可能中途调出又调回。只有整段核完才推进，晚完成的旧读不能回退进度。
+        for tree in organization.departments.prior_trees(db, "S1", data["departments"], since):
             _, _, earlier = _scope(dict(data, departments=tree), rule, stations)
             if earlier != sources:
                 break
         else:
-            version = previous
-    return tuple(selected), version
+            with previous.lock:
+                previous.checked = max(previous.checked, current)
+            return tuple(selected), previous
+    return tuple(selected), _LinkedVersion(rule["version"], revision, tuple(sources), current)
 
 
 def _entry(db, data, account):
