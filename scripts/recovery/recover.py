@@ -361,6 +361,12 @@ def pair(args):
                     source, reference = current_files
                     trusted = load_manifest(reference, PAIR_FORMAT)
                     validate_point(trusted["commit"], trusted["backupTime"])
+                    if args.current_point:
+                        commit, stamp = args.current_point
+                        validate_point(commit, stamp)
+                        require(trusted["commit"] == commit, "当前程序提交与当前配对清单不一致")
+                        require(trusted["backupTime"] == stamp, "当前备份时点与当前配对清单不一致")
+                        success += "\n已核对当前配对清单的程序提交和备份时点。"
                     require(account_hash(source) == trusted["accounts"], "当前账号库与预留配对清单不一致")
                     notice = access_difference(account_access(source), account_access(paths[1]))
                     success += "\n" + notice
@@ -509,10 +515,14 @@ def main(argv=None):
             command.add_argument("--business-manifest", action=SingleValue, required=True, type=Path, help="预留的业务基准清单")
             command.add_argument("--compare-current", action=SingleValue, nargs=2, type=Path, metavar=("当前账号快照", "当前配对清单"),
                                  help="另列从当前账号库回到拟恢复时点的授权变化数量")
+            command.add_argument("--current-point", action=SingleValue, nargs=2, metavar=("当前提交号", "当前备份时点"),
+                                 help="与 --compare-current 同用，按独立保管记录核对当前配对清单")
             command.add_argument("--pair-manifest", action=SingleValue, dest="manifest", required=True, type=Path, help="预留的双库配对清单")
         elif name != "pair-verify":
             command.add_argument("-o", "--output", action=SingleValue, required=True, type=Path, help="尚不存在的输出文件")
     args = parser.parse_args(argv)
+    if args.action == "preflight" and args.current_point and not args.compare_current:
+        parser.error("--current-point 须与 --compare-current 同用")
     start = time.perf_counter()
     try:
         execute(args)

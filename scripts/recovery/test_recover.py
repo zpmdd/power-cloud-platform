@@ -467,6 +467,33 @@ class PairTest(CommandTest):
         self.command(*args, "--compare-current", self.accounts, reference, error="当前账号库与预留")
         self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
 
+    def test_preflight_can_check_the_current_point_against_separate_records(self):
+        current, reference, baseline = (self.root / n for n in ("当前", "当前配对", "基准"))
+        backup(self.accounts, current)
+        self.command("manifest", self.db, "-o", baseline)
+        self.command("pair-manifest", self.db, self.accounts, *self.options, "-o", self.catalog)
+        commit, stamp = "b" * 64, "2026-11-02T08:30:00+08:00"
+        self.command("pair-manifest", self.db, current, "--commit", commit, "--backup-time", stamp, "-o", reference)
+        args = ["preflight", self.db, self.accounts, *self.options, "--business-manifest", baseline,
+                "--pair-manifest", self.catalog, "--compare-current", current, reference]
+        before = {p: fingerprint(p) for p in self.root.iterdir()}
+        self.assertNotIn("已核对当前", self.command(*args))
+        result = self.command(*args, "--current-point", commit, stamp)
+        self.assertIn("已核对当前", result)
+        self.assertIn("重新启用 0 个", result)
+        for key, time, reason in (
+            (self.commit, stamp, "当前程序提交"),
+            (commit, self.stamp, "当前备份时点"),
+            (commit, "2026-11-02T00:30:00Z", "当前备份时点"),
+            (commit, "2026-11-31T08:30:00+08:00", "带时区"),
+            ("0" * 40, stamp, "完整的小写"),
+        ):
+            with self.subTest(reason=reason):
+                error = self.command(*args, "--current-point", key, time, error=reason)
+                for hidden in ("预检通过", "重新启用", key, time, self.username):
+                    self.assertNotIn(hidden, error)
+        self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
+
     def test_preflight_access_requires_a_stable_and_valid_current_account_copy(self):
         original = self.root / "业务原单"
         current = self.root / "虚构现账号"
@@ -511,7 +538,11 @@ class PairTest(CommandTest):
         pair = ["--pair-manifest", self.catalog]
         extra = self.root / "虚构多余参数"
         for options in (reference, pair, [*reference, *pair, "-o", extra],
-                        [*reference, *pair, "--compare-current", extra]):
+                        [*reference, *pair, "--compare-current", extra],
+                        [*reference, *pair, "--current-point", self.commit, self.stamp],
+                        [*reference, *pair, "--compare-current", extra, self.catalog, "--current-point", self.commit],
+                        [*reference, *pair, "--compare-current", extra, self.catalog,
+                         "--current-point", self.commit, self.stamp, "--current-point", self.commit, self.stamp]):
             result = subprocess.run([*args, *options], cwd=self.root, capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 2)
             self.assertFalse(result.stdout)
