@@ -179,11 +179,60 @@ function DailyChecks({ data, unit }: { data: Reconciliation; unit: Unit }) {
   );
 }
 
+type Comparison = { asOf: string; plans: Reconciliation["plans"] };
+
+function LastReading({ previous, plans, unit }: { previous: Comparison; plans: Comparison["plans"]; unit: Unit }) {
+  const changes = plans.flatMap((row) => {
+    const old = previous.plans.find((p) => p.kind === row.kind);
+    if (
+      !old ||
+      (old.count === row.count &&
+        old.actualKwh === row.actualKwh &&
+        old.planKwh === row.planKwh &&
+        old.version === row.version)
+    )
+      return [];
+    return [
+      { row, old, delta: old.actualKwh === null || row.actualKwh === null ? null : row.actualKwh - old.actualKwh },
+    ];
+  });
+  if (!changes.length) return null;
+  function plan(row: Comparison["plans"][number]) {
+    return row.planKwh === null ? "未建" : `${amount(row.planKwh, unit)} V${row.version}`;
+  }
+  return (
+    <section className="bg-muted/50 mx-4 mt-3 space-y-2 rounded-md p-3 text-sm leading-6 tabular-nums @xl:mx-5">
+      <h3 className="font-medium">上次核对 → 本次核对（{unit}）</h3>
+      <p className="text-muted-foreground text-xs leading-5">
+        上次截至 {previous.asOf.slice(0, 19).replace("T", " ")}（东八区）。只对照两次查询，未锁定结月版本。
+      </p>
+      <dl className="grid gap-3 @xl:grid-cols-2">
+        {changes.map(({ row, old, delta }) => (
+          <div key={row.kind} className="min-w-0 [overflow-wrap:anywhere]">
+            <dt className="font-medium">{row.name}</dt>
+            <dd>
+              实绩 {reportedAmount(old.actualKwh, unit)}（{old.count} 天）→ {reportedAmount(row.actualKwh, unit)}（
+              {row.count} 天）
+            </dd>
+            <dd>
+              计划 {plan(old)} → {plan(row)}
+            </dd>
+            <dd>
+              已报合计变化 {delta === null ? "缺报，暂不计算" : `${delta > 0 ? "+" : ""}${amount(delta, unit)} ${unit}`}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 type Result = {
   report: GridReport;
   data?: Reconciliation;
   error?: string;
   changed?: boolean;
+  previous?: Comparison;
   asOf?: string;
   snapshot?: string;
 };
@@ -202,7 +251,9 @@ export function GridReconciliation({
   const { station, role, month } = useStation();
   const [result, setResult] = useState<Result | undefined>(undefined);
   // 复查失败时撤下明细，保留同一查询上次成功的版本，供手动重读后比较。
-  const lastSources = useRef<{ sources: Reconciliation["sources"]; snapshot?: string } | undefined>(undefined);
+  const lastSources = useRef<
+    { sources: Reconciliation["sources"]; snapshot?: string; summary?: Comparison } | undefined
+  >(undefined);
   useEffect(() => {
     if (!report?.months.length) return;
     const controller = new AbortController();
@@ -217,11 +268,21 @@ export function GridReconciliation({
           previous &&
           (previous.sources.some((value, index) => value !== data.sources[index]) ||
             (previous.snapshot !== undefined && snapshot !== undefined && previous.snapshot !== snapshot));
-        lastSources.current = { sources: data.sources, snapshot };
-        setResult({ report, data, changed, asOf, snapshot });
+        const summary = asOf && snapshot ? { asOf, plans: data.plans } : undefined;
+        lastSources.current = { sources: data.sources, snapshot, summary };
+        setResult({
+          report,
+          data,
+          changed,
+          asOf,
+          snapshot,
+          previous: changed && summary ? previous.summary : undefined,
+        });
       },
       (error) => {
-        if (!signal.aborted) setResult({ report, error: errorMessage(error) });
+        if (signal.aborted) return;
+        if (lastSources.current) lastSources.current.summary = undefined;
+        setResult({ report, error: errorMessage(error) });
       },
     );
     return () => controller.abort();
@@ -247,6 +308,7 @@ export function GridReconciliation({
           data={data}
           unit={unit}
           changed={current.changed}
+          previous={current.previous}
           asOf={current.asOf}
           snapshot={current.snapshot}
         />
@@ -259,12 +321,14 @@ export function ReconciliationDetails({
   data,
   unit,
   changed,
+  previous,
   asOf,
   snapshot,
 }: {
   data: Reconciliation;
   unit: Unit;
   changed?: boolean;
+  previous?: Comparison;
   asOf?: string;
   snapshot?: string;
 }) {
@@ -296,6 +360,9 @@ export function ReconciliationDetails({
           {data.missing > 0 && `有 ${data.missing} 天缺项或未核，合计只含已填值。`}
         </p>
       </div>
+      {previous && changed && asOf && snapshot && !data.issues.length && (
+        <LastReading previous={previous} plans={data.plans} unit={unit} />
+      )}
       <PlanChecks data={data} unit={unit} />
       <MonthChecks data={data} unit={unit} />
       <div className="space-y-1.5 px-4 py-3 text-sm leading-6 tabular-nums @xl:px-5">

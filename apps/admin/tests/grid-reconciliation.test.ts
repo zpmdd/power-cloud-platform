@@ -11,6 +11,7 @@ import {
   type TicketReport,
 } from "../src/app/dashboard/reports/grid-reconciliation";
 import { ReconciliationDetails } from "../src/app/dashboard/reports/grid-reconciliation-panel";
+import { assumeTransfer } from "../src/app/dashboard/reports/grid-reconciliation-trial";
 import type { GridReport } from "../src/app/dashboard/reports/grid-report";
 import { ApiError } from "../src/lib/api";
 import assert from "node:assert/strict";
@@ -485,6 +486,86 @@ test("同次核对独立显示发电和上网首版，零、断档、旧服务�
     const current = await read({ generation: 100, export: 80 });
     assert.equal(current.match(/首版 V1/g)?.length, 1);
   }
+});
+
+test("仅取两侧全报日，同一日部分工单缺值时排除整天，零损失仍是可比日", () => {
+  const x = sample();
+  x.defects.items.push({ ...x.defects.items[0], id: "B", lostKwh: 2 });
+  x.defects.stats.total++;
+  assert.deepEqual(reconcileMonth(x).pairedLoss, { daily: 5, tickets: 5 });
+  x.defects.items[0].lostKwh = null;
+  assert.equal(reconcileMonth(x).pairedLoss, null);
+  x.defects.items[0].lostKwh = 0;
+  assert.deepEqual(reconcileMonth(x).pairedLoss, { daily: 5, tickets: 2 });
+});
+
+test("闰日跨月只移动所选工单的已填量，原月与次月合计不变，未知基数不按零填", async () => {
+  const x = sample();
+  x.defects.items[0].lostKwh = 15;
+  x.defects.items.push({ ...x.defects.items[0], id: "B", reportedAt: "2028-02-29T23:59:59+08:00", lostKwh: 7 });
+  x.defects.stats.total++;
+  const next = { stationId: x.stationId, month: "2028-03", known: 1, total: 2, reportedKwh: 81 };
+  const read = (nextMonthLoss: unknown) =>
+    readGridReconciliation(
+      x.stationId,
+      x.month,
+      x.grid,
+      singleMonth,
+      async <T>() => ({ ...combined(x), nextMonthLoss }) as T,
+    );
+  const report = await read(next);
+  const copy = structuredClone(report);
+  const { data } = report;
+  assert.deepEqual(assumeTransfer(data, "B", "4"), { retained: 3, shifted: 4, current: 18, following: 85 });
+  assert.deepEqual(assumeTransfer(data, "B", "0"), { retained: 7, shifted: 0, current: 22, following: 81 });
+  assert.deepEqual(assumeTransfer(data, "B", "7"), { retained: 0, shifted: 7, current: 15, following: 88 });
+  assert.equal(assumeTransfer(data, "B", ""), null);
+  assert.equal(assumeTransfer(data, "unknown", "2"), null);
+  for (const text of ["8", "-1", "1.5", "1e0", " 2", "2,000", "9007199254740993"])
+    assert.ok(assumeTransfer(data, "B", text)?.error);
+  assert.deepEqual(copy, report);
+  const html = renderToStaticMarkup(createElement(ReconciliationDetails, { ...report, unit: "kWh" }));
+  assert.match(html, /工单试算.*只比较.*1 天.*5 kWh.*15 kWh.*分摊至2028 年 3 月.*选择分摊工单/);
+  const missing = (await read({ ...next, known: 0, reportedKwh: null })).data;
+  assert.equal(assumeTransfer(missing, "B", "4")?.following, null);
+  const zero = (await read({ ...next, reportedKwh: 0 })).data;
+  assert.equal(assumeTransfer(zero, "B", "4")?.following, 4);
+  for (const legacy of [null, undefined]) assert.equal(assumeTransfer((await read(legacy)).data, "B", "2"), null);
+  for (const patch of [
+    { stationId: "S2" },
+    { month: "2028-02" },
+    { month: "2028-04" },
+    { known: 3 },
+    { known: 0 },
+    { total: -1 },
+    { total: 1.2 },
+    { reportedKwh: null },
+    { reportedKwh: -1 },
+    { reportedKwh: 1_000_000_001 },
+  ])
+    await assert.rejects(read({ ...next, ...patch }), /次月/);
+});
+
+test("相邻两次同月核对列出实绩和计划版次的变化，分次读取及未变化时不保留旧值", async () => {
+  const x = sample();
+  const report = await readGridReconciliation(
+    x.stationId,
+    x.month,
+    x.grid,
+    singleMonth,
+    async <T>() => combined(x) as T,
+  );
+  const previous = { asOf: "2028-02-29T23:30:00+08:00", plans: structuredClone(report.data.plans) };
+  const show = (changed: boolean, asOf?: string) =>
+    renderToStaticMarkup(createElement(ReconciliationDetails, { ...report, unit: "kWh", previous, changed, asOf }));
+  assert.doesNotMatch(show(true, report.asOf), /上次核对 →/);
+  Object.assign(previous.plans[0], { actualKwh: 62, version: 2 });
+  const html = show(true, report.asOf);
+  assert.match(html, /上次核对 → 本次核对.*2028-02-29 23:30:00.*实绩 62.*81.*100 V2 → 100 V3.*\+19 kWh/);
+  assert.doesNotMatch(show(false, report.asOf), /上次核对 →/);
+  assert.doesNotMatch(show(true), /上次核对 →|工单试算/);
+  Object.assign(previous.plans[0], { actualKwh: null, count: 0 });
+  assert.match(show(true, report.asOf), /实绩 未报.*缺报，暂不计算/);
 });
 
 test("同次查询只接受本站单月和合法快照，错站、跨月、重复参数或条件不符均不发起读取", async () => {

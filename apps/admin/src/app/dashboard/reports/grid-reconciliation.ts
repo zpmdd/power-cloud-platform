@@ -23,6 +23,7 @@ export type TicketReport = {
 };
 
 type Value = number | null;
+type NextMonthLoss = { stationId: string; month: string; total: number; known: number; reportedKwh: Value };
 type Source = {
   stationId: string;
   month: string;
@@ -31,6 +32,7 @@ type Source = {
   generation?: GenerationPlan;
   defects?: TicketReport;
   firstPlans?: { generation: Value; export: Value };
+  nextMonthLoss?: NextMonthLoss | null;
 };
 
 function requireSource(condition: unknown, message: string): asserts condition {
@@ -153,7 +155,33 @@ function compare(
   return { key, isDays, value, count, reported, reportedDays, delta: difference(value, reported), mismatch };
 }
 
-export function reconcileMonth({ stationId, month, grid, meter, generation, defects, firstPlans }: Source) {
+function followingLoss(source: Source) {
+  const row = source.nextMonthLoss;
+  if (row == null) return null;
+  const [year, month] = source.month.split("-").map(Number);
+  const next = month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, "0")}`;
+  const { total, known, reportedKwh } = row;
+  requireSource(
+    row.stationId === source.stationId &&
+      source.month !== "9999-12" &&
+      row.month === next &&
+      Number.isSafeInteger(total) &&
+      Number.isSafeInteger(known) &&
+      known >= 0 &&
+      known <= total &&
+      (known === 0
+        ? reportedKwh === null
+        : reportedKwh !== null &&
+          Number.isSafeInteger(reportedKwh) &&
+          reportedKwh >= 0 &&
+          reportedKwh <= known * 1_000_000_000),
+    "次月工单损失汇总与本次核对不符，请重新核对。",
+  );
+  return row;
+}
+
+export function reconcileMonth(source: Source) {
+  const { stationId, month, grid, meter, generation, defects, firstPlans } = source;
   const n = daysInMonth(month);
   const row = grid.months[0];
   requireSource(
@@ -287,16 +315,20 @@ export function reconcileMonth({ stationId, month, grid, meter, generation, defe
   if (plans.some((p) => p.available && p.mismatch)) issues.push("计划值、版本、偏差或完成率与月报不一致。");
   if (checks.some((c) => c.mismatch)) issues.push("日报合计或已报天数与月报不一致，或月报缺少对应字段。");
   const paired = days.filter((d) => d.delta !== null);
+  const dailyLoss = reportedSum(paired.map((d) => d.fault));
+  const workOrderLoss = reportedSum(paired.map((d) => d.ticketLoss));
   return {
     days,
     plans,
     checks,
     issues,
     paired: paired.length,
-    lossDelta: reportedSum(paired.map((d) => d.delta)),
+    pairedLoss: paired.length ? { daily: dailyLoss, tickets: workOrderLoss } : null,
+    lossDelta: difference(dailyLoss, workOrderLoss),
     ticketCount: defects?.items.length,
     knownCount: days.reduce((sum, d) => sum + d.known, 0),
     ticketLoss: reportedSum(days.map((d) => d.ticketLoss)),
+    nextMonthLoss: followingLoss(source),
     overlap: days.some(
       (d) => (d.limited !== null || d.curtailed !== null) && (d.fault !== null || d.ticketLoss !== null),
     )
@@ -399,6 +431,7 @@ type ReconciliationReport = {
   generation: GenerationPlan;
   defects: TicketReport;
   firstPlans?: Source["firstPlans"];
+  nextMonthLoss?: Source["nextMonthLoss"];
 };
 
 function validReading(day: Reading) {
@@ -478,7 +511,16 @@ function checkedReport(report: ReconciliationReport | null, stationId: string, m
       "下网或厂用电日报与月报不一致，请重新核对。",
     );
   }
-  const data = reconcileMonth({ stationId, month, grid, meter, generation, defects, firstPlans: report.firstPlans });
+  const data = reconcileMonth({
+    stationId,
+    month,
+    grid,
+    meter,
+    generation,
+    defects,
+    firstPlans: report.firstPlans,
+    nextMonthLoss: report.nextMonthLoss,
+  });
   requireSource(!data.issues.length, `${data.issues.join(" ")} 请重新核对。`);
   return { data, asOf, snapshot };
 }

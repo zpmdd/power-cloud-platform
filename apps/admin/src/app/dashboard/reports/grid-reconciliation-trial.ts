@@ -1,6 +1,6 @@
 import { isSnapshot } from "@/lib/api";
 
-import type { ReconciliationDay } from "./grid-reconciliation";
+import type { Reconciliation, ReconciliationDay } from "./grid-reconciliation";
 import { daysInMonth } from "./report";
 
 type Quantity = "supplied" | "generation" | "curtailed" | "fault";
@@ -112,6 +112,19 @@ export function trialForMonth({ days, issues }: TrialSource, snapshot?: string) 
 }
 
 export type Trial = Extract<ReturnType<typeof trialForMonth>, { month: string }>;
+
+export function assumeTransfer(data: Reconciliation, id: string, text: string) {
+  const { nextMonthLoss: next, ticketLoss } = data;
+  if (!text || !id || !next || ticketLoss === null || data.issues.length) return null;
+  const ticket = data.days.flatMap((day) => day.tickets ?? []).find((item) => item.id === id);
+  if (!ticket?.lostKwh || ticket.stationId !== next.stationId) return null;
+  const shifted = Number(text);
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(shifted) || shifted > ticket.lostKwh)
+    return { error: "请输入不超过该单损失量的整数 kWh。" };
+  const following = next.reportedKwh === null ? null : next.reportedKwh + shifted;
+  if (following !== null && !Number.isSafeInteger(following)) return { error: "超出可核对范围。" };
+  return { retained: ticket.lostKwh - shifted, shifted, current: ticketLoss - shifted, following };
+}
 
 export function assumeOverlap(range: NonNullable<Trial["range"]>, text: string) {
   if (text === "") return null;

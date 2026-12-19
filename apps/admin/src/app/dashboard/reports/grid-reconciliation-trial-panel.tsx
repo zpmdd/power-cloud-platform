@@ -6,6 +6,7 @@ import { monthLabel } from "@/lib/power";
 
 import { amount, type Unit } from "../metering/metering";
 import type { Reconciliation } from "./grid-reconciliation";
+import { LossTrial } from "./grid-reconciliation-losses";
 import { PlanTrial } from "./grid-reconciliation-plans";
 import { assumeOverlap, type Trial, type TrialSource, trialForMonth } from "./grid-reconciliation-trial";
 
@@ -131,14 +132,15 @@ export function ReconciliationTrial({
   snapshot,
   unit,
 }: {
-  data: TrialSource & Partial<Pick<Reconciliation, "plans">>;
+  data: TrialSource | Reconciliation;
   snapshot?: string;
   unit: Unit;
 }) {
   const trial = trialForMonth(data, snapshot);
   return (
     <>
-      {!("error" in trial) && data.plans && <PlanTrial trial={trial} plans={data.plans} unit={unit} />}
+      {!("error" in trial) && "plans" in data && <PlanTrial trial={trial} plans={data.plans} unit={unit} />}
+      {!("error" in trial) && "plans" in data && !!data.ticketCount && <LossTrial data={data} unit={unit} />}
       <details className="border-t px-4 py-3 text-sm leading-6 @xl:px-5">
         <summary className="cursor-pointer font-medium text-(--series-primary)">口径试算 · 限电率与日报损失</summary>
         {"error" in trial ? (
