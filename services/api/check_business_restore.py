@@ -144,7 +144,7 @@ def check_drills(db, account_mode):
             "演练身份与业务库模式不一致")
     require(expected == Counter(map(tuple, recorded)), "演练历史与站内操作记录不一致")
 
-    # 航巡复核只产生第一版，此后处理沿用缺陷操作。后续历史只含角色，可核对身份模式。
+    # 建单已在上面核对。其余操作逐笔和后续历史比对，不能漏掉多出的首版或无版本操作。
     steps = db.execute("""
         SELECT h.stationId,h.defectId,h.version,h.role,h.action FROM defects_history h
         JOIN imagery_cases c ON h.stationId=c.stationId AND h.defectId=c.defectId
@@ -154,7 +154,7 @@ def check_drills(db, account_mode):
     followups = db.execute("""
         SELECT a.stationId,a.subjectId,a.version,a.role,a.action,a.actorId IS NOT NULL
         FROM activity_records a JOIN imagery_cases c ON a.stationId=c.stationId AND a.subjectId=c.defectId
-        WHERE a.resource='defect' AND a.version>1""")
+        WHERE a.resource='defect' AND a.action<>?""", (SURVEY_DEFECT_ACTION,))
     require(expected_followups == Counter(map(tuple, followups)), "航巡消缺历史与站内操作记录不一致")
 
 

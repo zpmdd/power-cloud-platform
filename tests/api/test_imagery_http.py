@@ -112,6 +112,20 @@ class ImageryHTTPTest(unittest.TestCase):
         shutil.copyfile(api.demo, duplicate)
         with self.assertRaisesRegex(Mismatch, "航巡消缺历史"):
             compare(duplicate, api.demo)
+        # 同一张单不能同时有航巡建单和普通报缺。无版本、零版本也不能被当成无关操作。
+        for version in (1, None, 0, 2):
+            with self.subTest(extra=version):
+                shutil.copyfile(healthy, api.demo)
+                with closing(sqlite3.connect(api.demo)) as db, db:
+                    added = db.execute("""
+                        INSERT INTO activity_records(stationId,at,role,actorId,resource,action,subjectId,version)
+                        SELECT stationId,at,role,actorId,resource,'登记缺陷',subjectId,?
+                        FROM activity_records WHERE resource='defect' AND subjectId=? AND version=2""",
+                        (version, did))
+                    self.assertEqual(added.rowcount, 1)
+                shutil.copyfile(api.demo, duplicate)
+                with self.assertRaisesRegex(Mismatch, "航巡消缺历史"):
+                    compare(duplicate, api.demo)
         for version in (4, 6):
             with self.subTest(version=version):
                 shutil.copyfile(healthy, api.demo)
