@@ -30,6 +30,42 @@ function readData(file: File, signal: AbortSignal) {
   })
 }
 
+function imageMime(head: string, tail = head) {
+  if (head.startsWith('\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR') && tail.endsWith('\x00\x00\x00\x00IEND\xaeB\x60\x82'))
+    return 'image/png'
+  if (head.startsWith('\xff\xd8\xff') && tail.endsWith('\xff\xd9')) return 'image/jpeg'
+}
+
+async function decodeImage(src: string, signal?: AbortSignal) {
+  const image = new Image()
+  const release = () => image.removeAttribute('src')
+  signal?.addEventListener('abort', release, { once: true })
+  try {
+    image.src = src
+    await image.decode()
+    signal?.throwIfAborted()
+  } catch {
+    signal?.throwIfAborted()
+    throw new Error(invalid)
+  } finally {
+    signal?.removeEventListener('abort', release)
+    release()
+  }
+}
+
+// 本机选图与按号取回的图片使用同一套格式检查。网页在确认沿用前还要实际解码。
+export async function checkOriginal(blob: Blob, bytes: Uint8Array, retained: boolean, signal?: AbortSignal) {
+  const mime = imageMime(String.fromCharCode(...bytes.subarray(0, 16)), String.fromCharCode(...bytes.slice(-12)))
+  if (mime !== blob.type) throw new Error('照片与记录不符。')
+  if (!retained || typeof Image === 'undefined') return
+  const url = URL.createObjectURL(blob)
+  try {
+    await decodeImage(url, signal)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
 // 原图只读一次。页面解码预览和最终发送共用同一段 Base64，保留原始字节和元信息。
 export async function readLocalPhoto(file: File, signal: AbortSignal): Promise<NewPhoto> {
   signal.throwIfAborted()
@@ -51,25 +87,9 @@ export async function readLocalPhoto(file: File, signal: AbortSignal): Promise<N
   signal.throwIfAborted()
   const bytes = atob(encoded)
   if (bytes.length !== file.size) throw new Error(unreadable)
-  const png =
-    bytes.startsWith('\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR') && bytes.endsWith('\x00\x00\x00\x00IEND\xaeB\x60\x82')
-  const jpeg = bytes.startsWith('\xff\xd8\xff') && bytes.endsWith('\xff\xd9')
-  const mime = png ? 'image/png' : jpeg ? 'image/jpeg' : undefined
+  const mime = imageMime(bytes)
   if (!mime || (file.type && file.type !== mime)) throw new Error(invalid)
   const dataUrl = `data:${mime};base64,${encoded}`
-  const image = new Image()
-  const release = () => image.removeAttribute('src')
-  signal.addEventListener('abort', release, { once: true })
-  try {
-    image.src = dataUrl
-    await image.decode()
-    signal.throwIfAborted()
-    return { name, dataUrl }
-  } catch {
-    signal.throwIfAborted()
-    throw new Error(invalid)
-  } finally {
-    signal.removeEventListener('abort', release)
-    release()
-  }
+  await decodeImage(dataUrl, signal)
+  return { name, dataUrl }
 }

@@ -39,6 +39,7 @@ const draftFields = [
   'role',
   'mime',
   'size',
+  'sha256',
   'name',
   'inspectionItems',
   'itemsUnverified',
@@ -83,7 +84,7 @@ export function compatibleDraft(task: Task, draft: Draft) {
   )
 }
 
-// 仅匹配流转、文字和引用。含新图时，清稿前还须按本轮照片编号核对实际字节。
+// 仅匹配流转、文字和引用。清稿前还须按本轮编号读取全部照片，核对新图字节和已有摘要。
 export function confirmed(task: Task, draft: Draft) {
   const event = task.history[draft.task.version]
   return (

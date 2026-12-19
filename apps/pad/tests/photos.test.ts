@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { confirmed } from '../src/drafts'
 import { MAX_BYTES, type PhotoRef, photoInfo, photoPayload, photosMatch, validPhotoRefs } from '../src/photos'
 import { isTask, type Task, taskClient } from '../src/tasks'
-import { jpeg, png } from './photo-samples'
+import { colorBlocks, jpeg, png } from './photo-samples'
 
 const previous: PhotoRef = { id: 'sample', name: png.name, mime: 'image/png', size: 102 }
 const other = { ...previous, id: 'other' }
@@ -81,7 +81,7 @@ it('允许原图连续沿用，明确移除后不能重新出现，旧版仅有�
   for (const result of [receipt(refs, refs), receipt(refs), receipt(undefined, refs)]) {
     const { api, paths } = submitClient(result)
     expect(await api.submitTask(returned, event.note, [], chosen)).toEqual(result)
-    expect(paths).toEqual(['/api/stations/S1/evidence/sample-task/fresh'])
+    expect(paths).toEqual(refs.map(ref => `/api/stations/S1/evidence/sample-task/${ref.id}`))
   }
   expect(isTask(receipt())).toBe(true)
   expect(isTask(receipt([], [previous]))).toBe(false)
@@ -134,7 +134,21 @@ it('旧单仅顶层留图，移除后同名同大小新图不得复用旧编号'
   }
 })
 
-it('纯文字、只保留旧图均不附加读图，旧图留在提交历史中', async () => {
+it('沿用照片回执不能串用同号的其他退回记录，最新文字矛盾也不清稿', async () => {
+  const photos = [{ id: previous.id }]
+  const draft = { task: returned, savedAt: event.at, note: event.note, answers: [], photos }
+  const good = receipt([previous], [previous])
+  const wrong = receipt([previous], [previous])
+  wrong.history[4] = { ...wrong.history[4], note: '虚构另一轮退回' }
+  for (const result of [wrong, { ...good, result: '虚构其他结果' }, { ...good, stationId: 'S2' }]) {
+    expect(confirmed(result, draft)).toBe(false)
+    const { api, paths } = submitClient(result)
+    await expect(api.submitTask(returned, event.note, [], photos)).rejects.toThrow('未能确认提交结果')
+    expect(paths).toEqual([])
+  }
+})
+
+it('纯文字不取图，仅沿用时按所选顺序逐张读回，不读已移除的旧图', async () => {
   for (const refs of [[], [other, previous]]) {
     const { api, paths } = submitClient(receipt(refs, refs))
     const sent = await api.submitTask(
@@ -143,9 +157,101 @@ it('纯文字、只保留旧图均不附加读图，旧图留在提交历史中'
       [],
       refs.map(({ id }) => ({ id })),
     )
-    expect(paths).toEqual([])
+    expect(paths).toEqual(refs.map(ref => `/api/stations/S1/evidence/sample-task/${ref.id}`))
     expect(sent.history[1].photos).toEqual(returned.history[1].photos)
   }
+})
+
+it('写入时服务明确拒绝不完整的原件，提示核实原件，不重送或读取其他图片', async () => {
+  const send = vi.fn(async () =>
+    Response.json({ error: '巡检照片原件缺失、损坏或与提交记录不符，请核实' }, { status: 409 }),
+  )
+  const api = taskClient(base, undefined, send)
+  await expect(api.submitTask(returned, event.note, [], [{ id: other.id }])).rejects.toThrow('核实原件后刷新')
+  expect(send).toHaveBeenCalledTimes(1)
+})
+
+it('只有历史资料时仍检查可读性和下载摘要，任何一张缺失、格式错误或失权都不确认', async () => {
+  const refs = [other, previous]
+  const headers = { 'Content-Type': previous.mime }
+  for (const response of [
+    new Response(null, { status: 404 }),
+    new Response(bytes, { headers: { ...headers, 'Content-Digest': 'sha-256=:bad:' } }),
+    new Response(bytes, { headers: { 'Content-Type': 'image/jpeg' } }),
+    new Response(bytes.subarray(1), { headers }),
+    new Response(Buffer.alloc(bytes.length), { headers }),
+    new Response(null, { status: 403 }),
+  ]) {
+    const send = vi.fn(async (url: string, init: RequestInit) => {
+      if (init.method === 'POST') return Response.json(receipt(refs, refs))
+      return url.endsWith(previous.id) ? response : new Response(bytes, { headers })
+    })
+    const api = taskClient(base, undefined, send)
+    const sent = api.submitTask(
+      returned,
+      event.note,
+      [],
+      refs.map(({ id }) => ({ id })),
+    )
+    await expect(sent).rejects.toThrow(response.status === 403 ? '无权' : '沿用照片未核实')
+    expect(send.mock.calls.map(([, init]) => init.method ?? 'GET')).toEqual(['POST', 'GET', 'GET'])
+  }
+})
+
+it('旧服务无下载摘要也要核对已预览的原件，同号错图不覆盖依据，换任务和客户端互不借用', async () => {
+  const [first, second] = (await colorBlocks(4, 3)).map(photo => Buffer.from(photo.dataUrl.split(',')[1], 'base64'))
+  const ref = { ...previous, size: first.length }
+  const before: Task = {
+    ...returned,
+    photos: [ref],
+    history: returned.history.map(entry => ({ ...entry, photos: undefined })),
+  }
+  const result = { ...receipt([ref]), history: [...before.history, { ...event, action: 'submit' as const }] }
+  const sent = [{ id: ref.id }]
+  let content = first
+  const send = vi.fn(async (_url: string, init: RequestInit) =>
+    init.method === 'POST' ? Response.json(result) : new Response(content, { headers: { 'Content-Type': ref.mime } }),
+  )
+  const api = taskClient(base, undefined, send)
+  await api.readPhoto(before, ref)
+  content = second
+  await expect(api.submitTask(before, event.note, [], sent)).rejects.toThrow('沿用照片未核实')
+  await expect(api.verifyNewPhotos(before, sent, result)).rejects.toThrow('沿用照片未核实')
+  await expect(api.readPhoto(before, ref)).rejects.toThrow('先前读取')
+  await api.readPhoto({ ...before, id: 'another' }, ref)
+  await taskClient(base, undefined, send).readPhoto(before, ref)
+  content = first
+  await api.verifyNewPhotos(before, sent, result)
+  expect(send.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(1)
+})
+
+it('旧服务无摘要且当前环境无法计算摘要时，可预览但不能把读过的旧图当成已比对', async () => {
+  const { api, paths } = submitClient(receipt([previous]))
+  vi.stubGlobal('crypto', undefined)
+  try {
+    await api.readPhoto(returned, previous)
+    await expect(api.submitTask(returned, event.note, [], [{ id: previous.id }])).rejects.toThrow('沿用照片未核实')
+    expect(paths).toHaveLength(2)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('原引用有摘要时即使回执省略也须与下载比对，矛盾摘要不能降级为仅核对大小', async () => {
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  const bad = { ...previous, sha256: '0'.repeat(64) }
+  const good = { ...previous, sha256 }
+  const chosen = [{ id: previous.id }]
+  expect(validPhotoRefs([{ ...previous, sha256: 'bad' }])).toBe(false)
+  expect(isTask(receipt([good], [bad]))).toBe(false)
+  const before = { ...returned, photos: [bad, other] }
+  const { api, paths } = submitClient(receipt([previous]))
+  await expect(api.submitTask(before, event.note, [], chosen)).rejects.toThrow('沿用照片未核实')
+  expect(paths).toHaveLength(1)
+  const conflict = submitClient(receipt([good]))
+  await expect(conflict.api.submitTask(before, event.note, [], chosen)).rejects.toThrow('未能确认提交结果')
+  expect(conflict.paths).toEqual([])
+  await api.submitTask({ ...before, photos: [good, other] }, event.note, [], chosen)
 })
 
 it('按发送时的图片核对，读回中断、无内容或不可读都不能确认，不能重发提交', async () => {

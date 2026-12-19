@@ -285,8 +285,8 @@ export function TaskSheet(props: SheetProps) {
             {props.fileSelection.reading
               ? '正在读图…'
               : sending
-                ? photos.some(photo => 'dataUrl' in photo)
-                  ? '提交并核对新图…'
+                ? photos.length
+                  ? '提交并核对照片…'
                   : '提交中…'
                 : returned
                   ? '重新提交'

@@ -336,6 +336,7 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
             点「保留此图」复用上次的照片，未选的仍可从历史查看。
             {production ? '可以在下方调整本次顺序。' : '新旧照片一起按本次选择顺序提交。'}
           </p>
+          {!production && <p>提交后会按编号读回沿用图。若无历史摘要且本页没读过原图，只能核对照片资料和可读性。</p>}
           <div class="photo-grid">
             {previous.map((photo, index) => {
               const retained = photos.find(entry => 'id' in entry && entry.id === photo.id)

@@ -8,10 +8,12 @@ import {
   validDraftAnswers,
   validItems,
 } from './inspection'
+import { checkOriginal } from './local-photo'
 import {
   consistentPhotos,
   type PhotoInput,
   type PhotoRef,
+  photoDigest,
   photoPayload,
   photoReceiptMatches,
   receiptPhotos,
@@ -254,8 +256,11 @@ export function dispatchDate(task: Task) {
 
 export class VersionConflict extends Error {}
 export class PhotoCheckFailed extends VersionConflict {
-  constructor(readonly taskId: string) {
-    super(`任务 #${taskId} 的新照片未核实。服务可能已保存，请手动重试核对，勿重复提交。`)
+  constructor(
+    readonly taskId: string,
+    retained = false,
+  ) {
+    super(`任务 #${taskId} 的${retained ? '沿用照片' : '新照片'}未核实。服务可能已保存，请手动重试核对，勿重复提交。`)
   }
 }
 export class AccessDenied extends Error {}
@@ -302,13 +307,18 @@ export function taskClient(base: string, token?: string, send: Transport = (url,
   return stationClient(base, token, send, STATION)
 }
 
-export function demoClient(stationId: string, onStations: (stations: Station[]) => void) {
+export function demoClient(
+  stationId: string,
+  onStations: (stations: Station[]) => void,
+  digests?: Map<string, string | undefined>,
+) {
   return stationClient(
     demoBase(),
     undefined,
     (url, init) => fetch(url, { ...init, credentials: 'omit', redirect: 'error' }),
     stationId,
     onStations,
+    digests,
   )
 }
 
@@ -318,6 +328,7 @@ function stationClient(
   send: Transport,
   stationId: string,
   onStations?: (stations: Station[]) => void,
+  digests = new Map<string, string | undefined>(),
 ) {
   const trial = stationId !== STATION
   const trialDenied = '当前试建站已停用或无权访问，请重新读取站点。'
@@ -360,6 +371,9 @@ function stationClient(
       }
       if (typeof details?.error === 'string' && details.error.includes('巡检项目不完整')) {
         throw new VersionConflict('派单时的巡检项目不完整，暂不能提交，请刷新核对。')
+      }
+      if (typeof details?.error === 'string' && details.error.includes('巡检照片原件')) {
+        throw new VersionConflict('巡检照片原件缺失或与记录不符，请核实原件后刷新。')
       }
       throw new VersionConflict('任务版本已变更，请刷新后核对最新记录。')
     }
@@ -423,13 +437,34 @@ function stationClient(
   }
 
   async function readPhoto(task: Task, photo: PhotoRef, signal?: AbortSignal) {
+    return checkedPhoto(task, photo, signal)
+  }
+
+  async function checkedPhoto(task: Task, photo: PhotoRef, signal?: AbortSignal, sent?: PhotoInput, prior?: string) {
     if (task.stationId !== stationId) throw new AccessDenied('不能查看其他站点的照片。')
     if (!isStationTask(task, stationId)) throw new Error('任务资料不完整，无法查看照片。')
     const matches = (ref: PhotoRef) => samePhoto(ref, photo)
     if (!task.photos?.some(matches) && !task.history.some(event => event.photos?.some(matches))) {
       throw new Error('该照片不属于本任务。')
     }
-    return downloadPhoto(`evidence/${encodeURIComponent(task.id)}/${encodeURIComponent(photo.id)}`, photo, signal)
+    const path = `evidence/${encodeURIComponent(task.id)}/${encodeURIComponent(photo.id)}`
+    const key = `${base}/stations/${stationId}/${path}`
+    const expected = photoDigest(task, photo.id) ?? prior
+    const { blob, bytes, digest } = await downloadPhoto(path, photo, signal, expected)
+    signal?.throwIfAborted()
+    if (sent && 'dataUrl' in sent) {
+      const original = atob(sent.dataUrl.slice(sent.dataUrl.indexOf(',') + 1))
+      if (bytes.length !== original.length || bytes.some((value, i) => value !== original.charCodeAt(i)))
+        throw new PhotoCheckFailed(task.id)
+    } else await checkOriginal(blob, bytes, !!sent, signal)
+    signal?.throwIfAborted()
+    // 客户端按身份隔离。解码期间也可能完成另一笔读取，不能用迟到的响应覆盖先前的摘要。
+    const known = digests.get(key)
+    if (known && digest !== known) throw new Error('照片与本页先前读取的原件不符，请重新读取。')
+    // 没有 Web Crypto 的旧环境仍可查看无摘要图片，但已读过又无法比对时不能确认沿用。
+    if (sent && 'id' in sent && !known && digests.has(key)) throw new PhotoCheckFailed(task.id, true)
+    digests.set(key, digest)
+    return blob
   }
 
   async function downloadPhoto(path: string, photo: PhotoRef, signal?: AbortSignal, sha256?: string) {
@@ -447,40 +482,43 @@ function stationClient(
     const blob = await response.blob()
     active.throwIfAborted()
     if (blob.type !== photo.mime || blob.size !== photo.size) throw new Error('照片与记录不符。')
+    const content = await blob.arrayBuffer()
+    active.throwIfAborted()
     const expected = response.headers.get('Content-Digest')
-    if (expected !== null || sha256 !== undefined) {
-      if (!globalThis.crypto?.subtle) throw new Error('当前环境无法核对照片摘要。')
-      const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
+    let digest: string | undefined
+    if (globalThis.crypto?.subtle) {
+      const hash = await crypto.subtle.digest('SHA-256', content)
       active.throwIfAborted()
       const bytes = new Uint8Array(hash)
       const actual = btoa(String.fromCharCode(...bytes))
       if (expected !== null && expected !== `sha-256=:${actual}:`)
         throw new Error('照片摘要与本次下载不符，请重新读取。')
-      if (sha256 !== undefined && Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('') !== sha256)
-        throw new Error('照片原件与工单记录的摘要不符，请重新读取。')
-    }
-    return blob
+      digest = Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('')
+      if (sha256 !== undefined && digest !== sha256) throw new Error('照片原件与工单记录的摘要不符，请重新读取。')
+    } else if (expected !== null || sha256 !== undefined) throw new Error('当前环境无法核对照片摘要。')
+    return { blob, digest, bytes: new Uint8Array(content) }
   }
 
-  // 引用先由 photoReceiptMatches 核对。按提交顺序只读新图，不使用预览缓存或后续轮次的照片。
-  async function verifyNewPhotos(version: number, sent: PhotoInput[], task: Task, signal?: AbortSignal) {
+  // 引用先由 photoReceiptMatches 核对。按本次提交顺序独立取回每张原件，不能用预览或末轮照片替代。
+  async function verifyNewPhotos(before: Task | number, sent: PhotoInput[], task: Task, signal?: AbortSignal) {
     signal?.throwIfAborted()
-    if (!sent.some(photo => 'dataUrl' in photo)) return
-    const refs = receiptPhotos(version, task)
+    if (!sent.length) return
+    // 兼容只传版本号的旧调用。提交与重查均传入原任务，以便使用退回时已有的摘要。
+    const refs = receiptPhotos(typeof before === 'number' ? before : before.version, task)
     const group = new AbortController()
     const active = signal ? AbortSignal.any([signal, group.signal]) : group.signal
     try {
       await Promise.all(
         sent.map(async (photo, index) => {
-          if ('id' in photo) return
           const ref = refs?.[index]
-          if (!ref) throw new PhotoCheckFailed(task.id)
-          const original = atob(photo.dataUrl.slice(photo.dataUrl.indexOf(',') + 1))
-          const file = await readPhoto(task, ref, active)
-          const bytes = new Uint8Array(await file.arrayBuffer())
-          active.throwIfAborted()
-          if (bytes.length !== original.length || bytes.some((value, i) => value !== original.charCodeAt(i))) {
-            throw new PhotoCheckFailed(task.id)
+          const retained = 'id' in photo
+          if (!ref || (retained && photo.id !== ref.id)) throw new PhotoCheckFailed(task.id, retained)
+          try {
+            const prior = retained && typeof before !== 'number' ? photoDigest(before, ref.id) : undefined
+            await checkedPhoto(task, ref, active, photo, prior)
+          } catch (error) {
+            if (error instanceof AccessDenied) throw error
+            throw new PhotoCheckFailed(task.id, retained)
           }
         }),
       )
@@ -488,8 +526,7 @@ function stationClient(
     } catch (error) {
       group.abort()
       signal?.throwIfAborted()
-      if (error instanceof AccessDenied) throw error
-      throw new PhotoCheckFailed(task.id)
+      throw error
     }
   }
 
@@ -536,7 +573,7 @@ function stationClient(
     ) {
       throw new VersionConflict('未能确认提交结果。服务可能已保存，请先刷新核对。')
     }
-    await verifyNewPhotos(task.version, attachments, result, signal)
+    await verifyNewPhotos(task, attachments, result, signal)
     return result
   }
   // 与巡检使用同一身份和请求时限，不在生产页面另存登录信息。
@@ -548,7 +585,7 @@ function stationClient(
   ): Promise<unknown> {
     // 即使上次只有一站，也要在读取演示生产清单时发现新建、停用或重新启用的站点。
     if (onStations && (route === 'tasks' || (trial && body))) await checkStation(signal, productionDenied)
-    if (photo) return downloadPhoto(`production/${route}`, photo, signal, photo.sha256)
+    if (photo) return (await downloadPhoto(`production/${route}`, photo, signal, photo.sha256)).blob
     return request(`/${stationId}/production/${route}`, body, signal, productionDenied)
   }
   // 清单、详情、回执和原图依据请求客户端绑定的站号核对，不从回包反推目标站。

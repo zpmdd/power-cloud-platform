@@ -39,6 +39,7 @@ type Operation = 'load' | 'submit' | 'file'
 
 type LocalWork = {
   inspections: Map<string, Draft>
+  photoDigests: Map<string, string | undefined>
   production: ProductionDrafts
 }
 
@@ -48,7 +49,11 @@ export function App({ session }: { session?: Session }) {
   const id = session ? STATION : (active?.id ?? STATION)
   let local = work.current.get(id)
   if (!local) {
-    local = { inspections: new Map(), production: new ProductionDrafts(session?.account.draftScope, id) }
+    local = {
+      inspections: new Map(),
+      photoDigests: new Map(),
+      production: new ProductionDrafts(session?.account.draftScope, id),
+    }
     work.current.set(id, local)
   }
   return (
@@ -82,7 +87,7 @@ function StationWork({
 }) {
   const trial = stationId !== STATION
   const [stations, setStations] = useState<Station[]>([])
-  const [client] = useState(() => session?.account.client ?? demoClient(stationId, setStations))
+  const [client] = useState(() => session?.account.client ?? demoClient(stationId, setStations, local.photoDigests))
   const scope = session?.account.draftScope
   const [production, setProduction] = useState(startInProduction)
   const productionDrafts = local.production
@@ -209,13 +214,17 @@ function StationWork({
     try {
       const latest = await client.loadBoard(signal)
       signal.throwIfAborted()
-      // 只有当前页还持有新图字节。先核对原提交，读图期间仍可改稿，不能用旧结果删除新输入。
+      // 核准站点及任务后再读本机旧稿。即使只保留了旧图引用，清稿前也必须按号取回原件。
+      // 已在页内的草稿以实时编辑为准，不能用读取前的存储快照恢复刚舍弃的旧稿。
+      const saved = verifyFirst
+        ? readDrafts({ scope, stationId, tasks: latest.tasks.filter(task => !latestDrafts.current.has(task.id)) })
+        : undefined
       const verified = new Set<Draft>()
       for (const task of latest.tasks) {
-        const draft = latestDrafts.current.get(task.id)
-        if (!draft?.photos?.some(photo => 'dataUrl' in photo) || !confirmed(task, draft)) continue
+        const draft = latestDrafts.current.get(task.id) ?? saved?.drafts.get(task.id)
+        if (!draft?.photos?.length || !confirmed(task, draft)) continue
         setBusy('check')
-        await client.verifyNewPhotos(draft.task.version, draft.photos, task, signal)
+        await client.verifyNewPhotos(draft.task, draft.photos, task, signal)
         signal.throwIfAborted()
         verified.add(draft)
       }
@@ -236,8 +245,7 @@ function StationWork({
       setDenied(false)
       setConflict('')
       let working = latestDrafts.current
-      if (verifyFirst) {
-        const saved = readDrafts({ scope, stationId, tasks: latest.tasks })
+      if (saved) {
         // 当前页内的草稿更新更晚，还可能含有未提交的新照片。
         for (const [id, draft] of working) saved.drafts.set(id, draft)
         working = saved.drafts
@@ -247,8 +255,7 @@ function StationWork({
       for (const task of latest.tasks) {
         const draft = working.get(task.id)
         if (!draft) continue
-        if (confirmed(task, draft) && (!draft.photos?.some(photo => 'dataUrl' in photo) || verified.has(draft)))
-          discard(task.id, draft)
+        if (confirmed(task, draft) && (!draft.photos?.length || verified.has(draft))) discard(task.id, draft)
         else if (!session) {
           const updated = syncDemoNotice(task, draft)
           if (updated !== draft) setLocal(prev => ({ ...prev, drafts: new Map(prev.drafts).set(task.id, updated) }))
@@ -396,7 +403,7 @@ function StationWork({
           offline
             ? '已离线'
             : busy === 'check'
-              ? '核对新图中'
+              ? '核对照片中'
               : loading
                 ? '连接中'
                 : issue

@@ -5,6 +5,7 @@ export interface PhotoRef {
   name: string
   mime: 'image/png' | 'image/jpeg'
   size: number
+  sha256?: string
 }
 
 export interface NewPhoto {
@@ -33,6 +34,7 @@ export function validPhotoRefs(refs: PhotoRef[] | undefined) {
         Number.isInteger(ref.size) &&
         ref.size > 0 &&
         ref.size <= MAX_BYTES &&
+        (ref.sha256 === undefined || (typeof ref.sha256 === 'string' && /^[a-f0-9]{64}$/.test(ref.sha256))) &&
         !('dataUrl' in ref),
     ) &&
     new Set(refs.map(ref => ref.id)).size === refs.length
@@ -40,7 +42,21 @@ export function validPhotoRefs(refs: PhotoRef[] | undefined) {
 }
 
 export function samePhoto(a: PhotoRef, b: PhotoRef) {
-  return a.id === b.id && a.name === b.name && a.mime === b.mime && a.size === b.size
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.mime === b.mime &&
+    a.size === b.size &&
+    (!a.sha256 || !b.sha256 || a.sha256 === b.sha256)
+  )
+}
+
+// 旧服务没有历史摘要。仅一处带摘要时也不能因另一处省略而跳过核对。
+export function photoDigest(task: Task, id: string) {
+  for (const group of [task, ...task.history]) {
+    const digest = group.photos?.find(ref => ref.id === id)?.sha256
+    if (digest) return digest
+  }
 }
 
 function sameGroup(a: PhotoRef[], b: PhotoRef[]) {
@@ -60,11 +76,11 @@ export function consistentPhotos(photos: PhotoRef[] | undefined, history: Task['
     for (const ref of refs) {
       const prior = known.get(ref.id)
       if (prior && (!samePhoto(prior, ref) || (previous && !previous.some(photo => photo.id === ref.id)))) return false
-      known.set(ref.id, ref)
+      if (!prior?.sha256) known.set(ref.id, ref)
     }
     previous = refs
   }
-  return true
+  return !photos || photos.every(ref => samePhoto(known.get(ref.id) ?? ref, ref))
 }
 
 export function photoInfo(dataUrl: string) {
@@ -107,6 +123,7 @@ export function receiptPhotos(version: number, after: Task) {
   const event = after.history[version]
   if (event?.action !== 'submit') return
   const latest = !after.history.slice(version + 1).some(entry => entry.action === 'submit')
+  if (latest && event.note !== after.result) return
   if (latest && after.photos && event.photos && !sameGroup(after.photos, event.photos)) return
   return event.photos ?? (latest ? after.photos : undefined) ?? []
 }
@@ -117,11 +134,17 @@ export function photoReceiptMatches(before: Task, sent: PhotoInput[], after: Tas
   if (!refs || !photosMatch(sent, refs)) return false
   const prior = new Set(before.photos?.map(photo => photo.id))
   for (const [index, entry] of before.history.entries()) {
-    const saved = after.history[index]?.photos
+    const step = after.history[index]
+    if (sent.length && (!step || step.action !== entry.action || step.at !== entry.at || step.note !== entry.note))
+      return false
+    const saved = step?.photos
     if (entry.photos && saved && !sameGroup(entry.photos, saved)) return false
     for (const ref of entry.photos ?? saved ?? []) prior.add(ref.id)
   }
-  return sent.every((photo, index) =>
-    'id' in photo ? before.photos?.some(old => samePhoto(old, refs[index])) : !prior.has(refs[index].id),
-  )
+  return sent.every((photo, index) => {
+    if (!('id' in photo)) return !prior.has(refs[index].id)
+    const original = photoDigest(before, photo.id)
+    const reported = photoDigest(after, photo.id)
+    return (!original || !reported || original === reported) && before.photos?.some(old => samePhoto(old, refs[index]))
+  })
 }

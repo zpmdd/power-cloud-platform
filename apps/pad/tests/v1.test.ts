@@ -1008,6 +1008,52 @@ it.each(['demo', 'local'])(
 )
 
 it.each(['demo', 'local'])(
+  '实际服务 %s 只沿用同名等长图，原件与摘要一起错换也须保稿，归档后只读核对原轮次',
+  async mode => {
+    await withStation(mode, async (api, call) => {
+      const task = await (await call('operator', path, { planId: 'S1-P1' })).json()
+      const images = (await colorBlocks(4, 3)).map(photo => ({ ...photo, name: '虚构同名图.png' }))
+      const initial = await api.submitTask(task, '虚构初检', [], images)
+      const [a, b, c] = initial.photos ?? []
+      const actions = `${path}/${task.id}/actions`
+      const back = await call('reviewer', actions, { action: 'return', version: 2, note: '虚构补正' })
+      const before: Task = await back.json()
+      const chosen = [{ id: c.id }, { id: a.id }]
+      const http = globalThis.fetch
+      const reads: string[] = []
+      let swap = true
+      let writes = 0
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        if (init.method === 'POST') writes++
+        if (url.includes('/evidence/')) {
+          expect(init.cache).toBe('no-store')
+          reads.push(new URL(url).pathname)
+          // 同任务的另一张真图，下载摘要与该响应完全一致。
+          if (swap && url.endsWith(c.id)) return http(url.replace(c.id, b.id), init)
+        }
+        return http(url, init)
+      })
+      try {
+        await expect(api.submitTask(before, '虚构重提', [], chosen)).rejects.toThrow('沿用照片未核实')
+        const paths = chosen.map(photo => `/api/stations/S1/evidence/${task.id}/${photo.id}`)
+        expect(reads).toEqual(paths)
+        expect(writes).toBe(1)
+        swap = false
+        expect((await call('reviewer', actions, { action: 'archive', version: 4 })).status).toBe(200)
+        const [closed] = (await api.loadBoard()).tasks
+        expect(closed.history[3].photos).toEqual([c, a])
+        await api.verifyNewPhotos(before, chosen, closed)
+        expect(reads.slice(2)).toEqual(paths)
+        expect(writes).toBe(2) // 重交、审核归档各一次
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+  },
+  15000,
+)
+
+it.each(['demo', 'local'])(
   '实际服务 %s 仅互换同名等长新图编号时拒绝确认，按正确轮次重读不再提交',
   async mode => {
     await withStation(mode, async (api, call) => {
@@ -1042,10 +1088,10 @@ it.each(['demo', 'local'])(
         expect(saved.version).toBe(4)
         expect(saved.photos?.[1]).toEqual(old)
         const route = `/api/stations/S1/evidence/${task.id}/`
-        const paths = [route + saved.photos?.[0].id, route + saved.photos?.[2].id]
+        const paths = [route + saved.photos?.[0].id, route + old.id, route + saved.photos?.[2].id]
         expect(reads).toEqual([...paths].reverse())
         await api.verifyNewPhotos(before.version, chosen, saved)
-        expect(reads.slice(2)).toEqual(paths)
+        expect(reads.slice(3)).toEqual(paths)
         expect(writes).toBe(1)
       } finally {
         vi.unstubAllGlobals()
@@ -1053,7 +1099,7 @@ it.each(['demo', 'local'])(
       const archived = await call('reviewer', actions, { action: 'archive', version: 4 })
       expect(archived.status).toBe(200)
       const [closed] = (await api.loadBoard()).tasks
-      await api.verifyNewPhotos(before.version, chosen, closed)
+      await api.verifyNewPhotos(before, chosen, closed)
       expect(closed.version).toBe(5)
     })
   },

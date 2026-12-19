@@ -1642,6 +1642,47 @@ it('丢失回执后两处引用一起互换新图号，重读必须核对每个�
   expect(posts()).toHaveLength(1)
 })
 
+it('仅沿用旧图时缺件、解码失败均保稿，重查依据原轮次，不以归档末轮同名图代替', async () => {
+  const before = transition(withPhotos(assigned(), [originalPhoto]), 'return', '虚构退回')
+  const sent = withPhotos(before, [originalPhoto])
+  const later = withPhotos(transition(sent, 'return', '虚构再退回'), [{ ...originalPhoto, id: 'last' }])
+  tasks = [before]
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  const path = `${api}/S1/evidence/${before.id}/first`
+  const make = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sample')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  request.mockImplementation(async (url, init) => {
+    if (url.endsWith('/actions')) return json(sent)
+    if (url === path) return posts().length && tasks[0] === before ? json({}, 404) : photoResponse()
+    return fallback(url, init)
+  })
+  await mount()
+  await vi.waitFor(() => expect(make).toHaveBeenCalledTimes(1))
+  await click('保留此图')
+  await click('重新提交')
+  await contains('沿用照片未核实')
+  expect(checkedPaths().map(([url]) => url)).toEqual([path, path])
+  expect(button('重新提交').disabled).toBe(true)
+  expect(readDrafts().drafts.get(before.id)?.photos).toEqual([{ id: 'first' }])
+  tasks = [transition(later, 'archive', '虚构归档')]
+  const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockRejectedValueOnce(new Error('损坏'))
+  await click('手动重试')
+  await vi.waitFor(() => expect(decode).toHaveBeenCalledTimes(1))
+  await contains('沿用照片未核实')
+  expect(revoke).toHaveBeenCalledWith('blob:sample')
+  expect(readDrafts().drafts.size).toBe(1)
+  await click('手动重试')
+  await contains('审核通过，已归档')
+  expect(
+    checkedPaths()
+      .slice(0, 4)
+      .map(([url]) => url),
+  ).toEqual([path, path, path, path])
+  expect(readDrafts().drafts.size).toBe(0)
+  expect(posts()).toHaveLength(1)
+})
+
 it('回执丢失再经历多轮退回，只校验原版本紧随的照片，不能以末轮同名图确认', async () => {
   const sent = withPhotos(assigned(), [uploaded])
   const next = withPhotos(transition(sent, 'return', '虚构退回'), [{ ...uploaded, id: 'later' }])
@@ -1685,7 +1726,7 @@ it('恢复读图期间继续编辑时不清新稿，重新加载后没有原字�
   if (!fallback) throw new Error('未初始化请求')
   request.mockImplementation(async (url, init) => (url.includes('/evidence/') ? pending : fallback(url, init)))
   await click('手动重试')
-  await contains('核对新图中')
+  await contains('核对照片中')
   await type('虚构补充')
   await type('虚构附图')
   await act(async () => {

@@ -11,7 +11,7 @@ import * as cards from '../src/sample-photos'
 import { demoClient, type Task } from '../src/tasks'
 import { copy, mockCapture } from './capture-fixture'
 import { pauseDecode, pickFile, sampleFile } from './local-file'
-import { jpeg, png } from './photo-samples'
+import { colorBlocks, jpeg, png } from './photo-samples'
 
 // 两站的虚构任务故意共用完整单号、版本、计划编号和执行项。
 const first = { id: 'S1', name: '虚构一站' }
@@ -551,6 +551,70 @@ it('试建站巡检版本冲突后切回只读对照，不清除一站同号同�
   await wait(title(first.id))
   expect(input().value).toBe('虚构记录一')
   expect(localStorage.length).toBe(2)
+  expect(posts()).toHaveLength(1)
+})
+
+it('仅沿用图重查中切站，迟到原图不清稿，两站同号同名图分开核对', async () => {
+  const [a, b] = (await colorBlocks(4, 3)).map(photo =>
+    Uint8Array.from(atob(photo.dataUrl.split(',')[1]), c => c.charCodeAt(0)),
+  )
+  const photos = [{ id: 'previous', name: '虚构同名.png', mime: 'image/png' as const, size: a.length }]
+  const initial = { action: 'submit', role: 'operator', at, note: '虚构初检', photos } as const
+  const before = (id: string): Task => ({
+    ...inspection(id),
+    version: 3,
+    status: 'returned',
+    result: initial.note,
+    photos,
+    history: [...inspection(id).history, initial, { action: 'return', role: 'reviewer', at, note: '虚构补正' }],
+  })
+  const saved: Task = {
+    ...before(first.id),
+    version: 4,
+    status: 'submitted',
+    history: [...before(first.id).history, initial],
+  }
+  const slow = pause()
+  const image = (bytes: Uint8Array<ArrayBuffer>) => new Response(bytes, { headers: { 'Content-Type': 'image/png' } })
+  const old = `${base}/stations/S1/evidence/${same}/previous`
+  const reads = () => send.mock.calls.filter(([url]) => url === old)
+  send.mockImplementation(async url => {
+    if (url.endsWith('/stations')) return Response.json(catalog)
+    if (url.endsWith('/actions')) throw new TypeError('offline')
+    if (url.endsWith('/tasks')) {
+      if (url.includes(trial.id)) return Response.json([before(trial.id)])
+      return Response.json([posts().length ? saved : before(first.id)])
+    }
+    if (url === old) {
+      if (reads().length === 2) return slow.pending
+      return image(reads().length === 3 ? b : a)
+    }
+    if (url === old.replace(first.id, trial.id)) return image(b)
+    throw new Error('未知请求')
+  })
+  await mount()
+  await vi.waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1))
+  await click('保留此图')
+  await click('重新提交')
+  await wait('提交结果尚未确认')
+  await click('手动重试')
+  await wait('核对照片中')
+  const signal = reads()[1][1].signal
+  await switchTo(trial.id)
+  await wait(title(trial.id))
+  expect(signal?.aborted).toBe(true)
+  slow.finish(image(a))
+  await vi.waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(2))
+  await fill('虚构试建站记录')
+  expect(readDrafts().drafts.get(same)?.photos).toEqual([{ id: 'previous' }])
+  await switchTo(first.id)
+  await wait('沿用照片未核实')
+  expect(text()).not.toContain('已提交，等待审核')
+  expect(localStorage.length).toBe(2)
+  await click('手动重试')
+  await wait('已提交，等待审核')
+  expect(readDrafts().drafts.size).toBe(0)
+  expect(localStorage.length).toBe(1)
   expect(posts()).toHaveLength(1)
 })
 
