@@ -299,6 +299,32 @@ class ReportsTest(unittest.TestCase):
             self.assertEqual([o["id"] for o in selected], [manual["id"]])
             self.db.rollback()
 
+    def test_validation_only_compares_each_order_with_its_own_complete_history(self):
+        ids = sorted((case["defectId"] for case in self.survey_cases()), reverse=True)
+
+        def validate():
+            return defects.survey_orders(self.db, "S1", ids, validate_only=True)
+
+        self.assertEqual(validate(), {})
+        orders = defects.survey_orders(self.db, "S1", ids)
+        self.assertEqual(set(orders), set(ids))
+        for key, (item, _) in orders.items():
+            self.assertEqual((key, item["version"]), (item["id"], len(item["history"])))
+        for did in (ids[0], ids[2], ids[-1]):
+            with self.subTest(did=did):
+                self.db.execute("DELETE FROM defects_event_times WHERE stationId='S1' AND defectId=?", (did,))
+                self.db.execute("DELETE FROM defects_history WHERE stationId='S1' AND defectId=?", (did,))
+                for read in (validate, lambda: defects.survey_orders(self.db, "S1", ids)):
+                    with self.assertRaises(Problem) as error:
+                        read()
+                    self.assertEqual(error.exception.status, 409)
+                self.db.rollback()
+        self.assertEqual(validate(), {})
+        for combined in (ids + ["missing"], ["missing"]):
+            with self.assertRaises(Problem) as error:
+                defects.survey_orders(self.db, "S1", combined, validate_only=True)
+            self.assertEqual(error.exception.status, 409)
+
     def test_batch_reads_preserve_case_order_and_out_of_filter_checks(self):
         # 同一类别、不同任务及工单，任务筛选仍需核对不在结果集中的其他影像。
         cases = self.survey_cases()

@@ -2,9 +2,10 @@
 
 import json
 import re
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import date, datetime
 from hashlib import sha256
+from itertools import groupby
 from uuid import uuid4
 
 from domain import station_allowed, STATIONS, Problem, check, devices, note, now, verify_version
@@ -188,38 +189,43 @@ BAD_SURVEY_ORDER = "航巡关联工单与处理记录不一致，请核对原始
 SURVEY_BATCH_SIZE = 128
 
 
-def survey_orders(db, sid, ids):
-    """按站点读取一批工单。返回处理记录和仅供建单核对的来源，消缺照片不在本次范围。"""
+def survey_orders(db, sid, ids, *, validate_only=False):
+    """按工单号对齐两个有序游标。列表只校验，影像查询另保留来源和历史。"""
     if not ids:
         return {}
     markers = ",".join("?" for _ in ids)
     params = (sid, *ids)
-    events = defaultdict(list)
-    for did, *event in db.execute(f"""
+    events = db.execute(f"""
             SELECT defectId,version,action,status,role,at,note FROM defects_history
-            WHERE stationId=? AND defectId IN ({markers}) ORDER BY defectId,version""", params):
-        events[did].append(event)
+            WHERE stationId=? AND defectId IN ({markers}) ORDER BY defectId,version""", params)
+    groups = groupby(events, key=lambda event: event[0])
     orders = {}
+    pending = set(ids)
     for row in db.execute(f"""
             SELECT d.id,d.categoryId,d.categoryName,d.status,d.version,d.reportedAt,d.result,
                    d.deviceId,d.description,d.location,t.observedAt
             FROM defects_records d LEFT JOIN defects_event_times t
               ON t.stationId=d.stationId AND t.defectId=d.id AND t.version=1
-            WHERE d.stationId=? AND d.id IN ({markers})""", params):
-        did = row[0]
-        orders[did] = _survey_order(row[:7], events[did]), row[7:]
-    check(orders.keys() == set(ids), 409, BAD_SURVEY_ORDER)
+            WHERE d.stationId=? AND d.id IN ({markers}) ORDER BY d.id""", params):
+        did, history = next(groups, (None, ()))
+        check(did == row[0] and did in pending, 409, BAD_SURVEY_ORDER)
+        item = _survey_order(row[:7], history, validate_only)
+        pending.remove(did)
+        if not validate_only:
+            orders[did] = item, row[7:]
+    check(not pending, 409, BAD_SURVEY_ORDER)
     return orders
 
 
-def _survey_order(row, events):
+def _survey_order(row, events, validate_only):
     item = dict(zip(("id", "categoryId", "categoryName", "status", "version", "reportedAt", "result"), row))
     history = []
+    count = 0
     current, result = None, ""
     started = False
-    for version, action, status, role, at, note in events:
-        check(version == len(history) + 1 and isinstance(note, str) and local_time(at) is not None, 409, BAD_SURVEY_ORDER)
-        if not history:
+    for count, (_, version, action, status, role, at, note) in enumerate(events, 1):
+        check(version == count and isinstance(note, str) and local_time(at) is not None, 409, BAD_SURVEY_ORDER)
+        if count == 1:
             check((action, status, role) == ("report", "reported", "reviewer"), 409, BAD_SURVEY_ORDER)
             check(at == item["reportedAt"], 409, BAD_SURVEY_ORDER)
         else:
@@ -234,8 +240,9 @@ def _survey_order(row, events):
         current = status
         if action == "submit":
             result = note
-        history.append(dict(version=version, action=action, status=status, role=role, at=at, note=note))
-    check(history and (len(history), current, result) == (item["version"], item["status"], item["result"]),
+        if not validate_only:
+            history.append(dict(version=version, action=action, status=status, role=role, at=at, note=note))
+    check(count and (count, current, result) == (item["version"], item["status"], item["result"]),
           409, BAD_SURVEY_ORDER)
     return dict(item, history=history)
 
@@ -268,7 +275,7 @@ def checked_survey_rows(db, sid, rows, *, source=None):
     while batch := rows.fetchmany(SURVEY_BATCH_SIZE):
         ids = [r["id"] for r in batch if (source is None or r["source"] == source)
                and _survey_link(r, links) is not None]
-        survey_orders(db, sid, ids)
+        survey_orders(db, sid, ids, validate_only=True)
         yield from batch
 
 
@@ -278,7 +285,7 @@ def _record(db, sid, did):
     item = _item(row)
     source = _survey_link(item, survey_links(db, sid, did))
     if source is not None:
-        survey_orders(db, sid, [did])
+        survey_orders(db, sid, [did], validate_only=True)
         item["imageryId"] = source
     return item
 
