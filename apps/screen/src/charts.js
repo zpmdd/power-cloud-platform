@@ -18,6 +18,12 @@ export function mountChart(host, onSelect) {
   let activeDay = -1;
 
   function draw() {
+    if (!report?.days.length) {
+      chart?.dispose();
+      chart = undefined;
+      document.getElementById('chart-unit').textContent = 'kWh';
+      return;
+    }
     if (!host.clientWidth || !host.clientHeight) return;
     if (!chart) {
       chart = init(host, null, { devicePixelRatio: Math.min(window.devicePixelRatio, 2) });
@@ -26,10 +32,6 @@ export function mountChart(host, onSelect) {
         if (!report?.days.length || !chart.containPixel('grid', pixel)) return;
         onSelect(chart.convertFromPixel({ xAxisIndex: 0 }, offsetX));
       });
-    }
-    if (!report?.days.length) {
-      chart.clear();
-      return;
     }
     const labels = report.days.map(day => day.date.slice(-2));
     const values = running ? report.cumulative : report.days.map(day => day.kwh);

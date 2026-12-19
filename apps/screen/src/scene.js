@@ -210,6 +210,7 @@ export function createScene(host, layer, onSelect, onClear, onState) {
   function setModel(next) {
     if (next?.id === site?.id) return false;
     if (model) scene.remove(model);
+    if (!next && !lost) renderer.clear?.();
     site = next;
     model = null;
     controls.enabled = Boolean(site);

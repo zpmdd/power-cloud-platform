@@ -1,0 +1,41 @@
+body.screen-locked { height: auto; overflow: auto }
+body.screen-locked > :not(#screen-login) { display: none }
+#screen-login {
+  min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: clamp(14px, 4vw, 60px);
+  background:
+    radial-gradient(ellipse at 75% 15%, #18626870, transparent 58%),
+    linear-gradient(148deg, #0c2336, #071421 65%);
+  font-size: 15px;
+}
+.signin-box {
+  width: min(100%, 420px); min-width: 0; padding: clamp(22px, 4vw, 38px);
+  background: linear-gradient(145deg, #153449, #081b2c 72%);
+  box-shadow: 0 20px 60px #0005; border: 1px solid #93d0e33d; border-radius: 16px;
+}
+.signin-brand { display: flex; align-items: center; gap: .7em; color: var(--mint); font-size: 17px; letter-spacing: .08em }
+.signin-box h1 { font-size: 28px; margin: 1em 0 .22em }
+.signin-box p { color: var(--muted); font-size: 14px; line-height: 1.65 }
+.signin-box label { display: grid; gap: .5em; margin-top: 1.3em }
+.signin-box input {
+  width: 100%; min-width: 0; height: 46px; cursor: text; padding-inline: 12px;
+  font-size: 16px; border-radius: 8px; border: 1px solid #badff64a; background: #051828;
+}
+.signin-box input:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px }
+.signin-box button { width: 100%; min-height: 44px; margin-top: .8em }
+.signin-box button[type=submit] { color: #082832; background: var(--mint); margin-top: 1.65em; font-weight: 650 }
+.signin-box button[type=submit]:hover { background: #95ffe5 }
+.signin-box .signin-status:not(:empty) { margin-top: 1em; color: var(--amber) }
+.signin-box .signin-foot { border-top: var(--hair); margin-top: 1.6em; padding-top: 1em; font-size: 12px }
+#logout { width: auto; padding-inline: .75em }
+@media (max-width: 1120px) and (min-width: 921px) and (min-height: 521px) {
+  header:has(#logout) { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: .8em }
+  header:has(#logout) .picker { min-width: 0 }
+}
+@media (max-width: 580px) {
+  header:has(#logout) .brand span, header:has(#logout) #open-layout i { display: none }
+  #logout { padding-inline: .45em }
+}
+@media (max-width: 365px) {
+  header:has(#logout) .brand img { display: none }
+  header:has(#logout) #sync { left: var(--inset) }
+}

@@ -35,14 +35,15 @@ export function writeLayout(previous, next) {
   }
 }
 
-export function mountPanels(resize, beforePreview) {
+export function mountPanels(resize, beforePreview, temporary = false) {
   const el = id => document.getElementById(id);
   const body = document.body.classList;
   const open = el('open-layout');
   const clean = /** @type {HTMLButtonElement} */ (el('panels'));
   const monthly = /** @type {HTMLInputElement} */ (el('layout-monthly'));
   const devices = /** @type {HTMLInputElement} */ (el('layout-devices'));
-  let saved = readLayout();
+  let saved = temporary ? { value: defaults } : readLayout();
+  if (temporary) el('layout-reset').title = '恢复本次登录的默认布局';
   let preview;
   let mode = 'saved';
   let revealed = false;
@@ -93,23 +94,23 @@ export function mountPanels(resize, beforePreview) {
   function commit(reset) {
     if (!preview) return;
     const value = reset ? defaults : { monthly: monthly.checked, devices: devices.checked };
-    const error = writeLayout(preview.raw, reset ? null : value);
+    const error = !temporary && writeLayout(preview.raw, reset ? null : value);
     if (error) return bar(error, true);
     saved = { value, raw: reset ? null : JSON.stringify(value) };
     preview = null;
     mode = 'saved';
     revealed = false;
-    bar(reset ? '已恢复默认布局' : '布局已保存到当前浏览器');
+    bar(reset ? '已恢复默认布局' : temporary ? '布局仅本次登录有效' : '布局已保存到当前浏览器');
     open.focus({ preventScroll: true });
   }
 
   open.onclick = () => {
     if (cancel()) return;
     beforePreview();
-    preview = readLayout();
+    preview = temporary ? saved : readLayout();
     monthly.checked = preview.value.monthly;
     devices.checked = preview.value.devices;
-    bar(preview.error || '单站布局预览 · 仅当前浏览器', Boolean(preview.error));
+    bar(preview.error || (temporary ? '单站布局预览 · 仅本次登录' : '单站布局预览 · 仅当前浏览器'), Boolean(preview.error));
     monthly.focus({ preventScroll: true });
   };
   monthly.onchange = devices.onchange = render;
@@ -134,6 +135,14 @@ export function mountPanels(resize, beforePreview) {
   bar(saved.error, Boolean(saved.error));
   return {
     cancel,
+    resetSession() {
+      saved = { value: defaults };
+      preview = null;
+      mode = 'saved';
+      revealed = false;
+      monthly.checked = devices.checked = true;
+      bar();
+    },
     isWide: () => mode === 'wide',
     restoreWide() {
       if (saved.value.monthly || saved.value.devices) mode = 'wide';

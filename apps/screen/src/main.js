@@ -1,8 +1,9 @@
 import '@fontsource/barlow-semi-condensed/latin-600.css';
 import {
   amount, integer, rate, isMonth, shiftMonth, stations, deviceInfo, DeviceMismatch, reconcileDevices,
-  deviceMatches, deviceSummary, InvalidDeviceList
+  deviceMatches, deviceSummary, InvalidDeviceList, access
 } from './data.js';
+import { mountSignIn } from './signin.js';
 import { readAddress, writeAddress } from './navigation.js';
 import { loadOnReload, saveOnReload } from './session.js';
 import { mountPanels } from './panels.js';
@@ -61,12 +62,13 @@ let reading;
 let detailRequest;
 let activeView = 'all';
 let initial = true;
+let sessionVersion = 0;
 let pendingDay, pendingDevice, pendingPose, pendingNight;
 let warningTimer;
 let fullscreenNotice;
 const panels = mountPanels(() => scene?.resize(), () => {
   if (drawer.isOpen()) drawer.close();
-});
+}, access.local);
 
 function linkWarning(message = '') {
   clearTimeout(warningTimer);
@@ -78,7 +80,7 @@ function linkWarning(message = '') {
 window.addEventListener('pagehide', () => {
   reading?.abort();
   detailRequest?.abort();
-  if (!site) return;
+  if (!site || access.local) return;
   saveOnReload({
     site: site.id, month: month.value, filter, typeFilter, view: activeView, pose: scene?.pose(),
     day: report?.days[activeDay]?.date, device: selected?.id, cumulative,
@@ -101,6 +103,7 @@ function applyCamera() {
 
 function restorePage(scope) {
   pendingDevice = scope.device ?? null;
+  if (access.local) return;
   const saved = loadOnReload(site.id, month.value, pendingDevice);
   if (!saved || scope.deviceWarning) return;
   pendingDay = saved.day;
@@ -238,6 +241,8 @@ function displaySelection(scroll = false) {
   syncSelectionFilter();
   if (!selected) {
     for (const field of ['name', 'status', 'code', 'type', 'model']) text('selected-' + field, '');
+    byId('selected-icon').replaceChildren();
+    delete byId('selection').dataset.status;
     byId('retry-detail').hidden = true;
     return;
   }
@@ -396,7 +401,7 @@ function setSync(state, message) {
 function updateLink(push = false) {
   writeAddress(window, {
     station: site?.id, month: month.value, device: selected?.id ?? pendingDevice, regional: region.isOpen()
-  }, push);
+  }, push && !access.local);
 }
 
 function resetSite(next) {
@@ -450,6 +455,7 @@ function clearScope(message, choices = []) {
 }
 
 async function refresh() {
+  if (!access.active()) return;
   reading?.abort();
   reading = new AbortController();
   const { signal } = reading;
@@ -464,6 +470,7 @@ async function refresh() {
   } catch (error) {
     if (signal.aborted) return;
     if (accessDenied(error)) clearScope('无访问权限');
+    else if (access.local) clearScope('电站清单暂不可用，请刷新重试');
     else if (!site) clearScope('电站读取失败');
     else {
       if (!report) renderReport(null, '站点读取失败，请刷新');
@@ -500,7 +507,7 @@ async function refresh() {
   if (initial) {
     initial = false;
     restorePage(scope);
-    initScene();
+    if (!scene) initScene();
   } else syncDevice(scope.device);
   updateLink();
   const request = readStation(site.id, month.value, signal);
@@ -527,7 +534,7 @@ async function refresh() {
   const ok = monthly.status === 'fulfilled' && assets.status === 'fulfilled';
   if (monthly.status === 'fulfilled') {
     if (JSON.stringify(report) !== JSON.stringify(monthly.value)) renderReport(monthly.value);
-  } else if (!report) renderReport(null, '月报读取失败，请刷新');
+  } else if (!report || access.local) renderReport(null, '月报读取失败，请刷新');
   if (assets.status === 'fulfilled') renderDevices(assets.value);
   else if (assets.reason?.status === 409) deviceFailure('版本冲突');
   else deviceFailure(assets.reason instanceof InvalidDeviceList ? '设备读取失败，台账无效' : '设备读取失败');
@@ -557,6 +564,7 @@ function setMonth(value) {
 }
 
 function followAddress() {
+  if (!access.active()) return;
   detailRequest?.abort();
   linkWarning();
   const scope = readAddress(window, sites);
@@ -581,7 +589,29 @@ window.addEventListener('popstate', followAddress);
 window.addEventListener('pageshow', event => {
   if (event.persisted) followAddress();
 });
-followAddress();
+function leaveAccount() {
+  sessionVersion++;
+  reading?.abort();
+  detailRequest?.abort();
+  initial = true;
+  pendingNight = null;
+  if (scene && byId('light').getAttribute('aria-pressed') === 'true') toggleLight();
+  byId('labels').hidden = false;
+  pressed(byId('tags'), true);
+  if (cumulative) byId('daily').click();
+  clearScope('请重新登录');
+  panels.resetSession();
+  document.body.classList.remove('needs-station');
+  linkWarning();
+  month.defaultValue = month.value = '';
+  text('display-month', '');
+  history.replaceState(null, '', location.pathname);
+}
+
+if (access.local) {
+  readAddress(window, []);
+  mountSignIn(access, followAddress, leaveAccount);
+} else followAddress();
 setInterval(() => {
   if (!document.hidden && !buttonById('refresh').disabled) refresh();
 }, 30000);
@@ -647,18 +677,21 @@ function sceneState(message) {
 }
 
 async function initScene() {
+  const version = sessionVersion;
   try {
     const { createScene } = await import('./scene.js');
+    if (version !== sessionVersion || !access.active()) return;
     scene = createScene(byId('viewport'), byId('labels'), chooseDevice, showView, sceneState);
     syncModel();
     applyCamera();
   } catch (error) {
+    if (version !== sessionVersion) return;
     console.error('三维场景初始化失败', error);
     sceneState('三维场景不可用，请检查 WebGL 2 支持');
   }
 }
 byId('retry-scene').onclick = () => location.reload();
-byId('light').onclick = () => {
+function toggleLight() {
   if (!scene) return;
   const night = scene.toggleLight();
   const button = byId('light');
@@ -666,7 +699,8 @@ byId('light').onclick = () => {
   button.querySelector('span').textContent = night ? '日景' : '夜景';
   button.setAttribute('aria-label', night ? '切换日景' : '切换夜景');
   pressed(button, night);
-};
+}
+byId('light').onclick = toggleLight;
 byId('tags').onclick = () => {
   byId('labels').hidden = !byId('labels').hidden;
   pressed(byId('tags'), !byId('labels').hidden);

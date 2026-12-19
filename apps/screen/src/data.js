@@ -1,3 +1,5 @@
+import { createAccess } from './account.js';
+
 export const DEFAULT_MONTH = '2026-11';
 export const integer = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format;
 export const amount = value => value == null ? '—' : integer(value);
@@ -11,15 +13,8 @@ export function shiftMonth(month, delta) {
   return isMonth(next) ? next : month;
 }
 
-export async function read(path, signal) {
-  const response = await fetch('/api/stations' + path, {
-    headers: { 'X-Demo-Role': 'manager' },
-    cache: 'no-store',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)])
-  });
-  if (!response.ok) throw Object.assign(new Error(`接口返回 ${response.status}`), { status: response.status });
-  return response.json();
-}
+export const access = createAccess(globalThis.__SCREEN_MODE__, globalThis.__SCREEN_API__);
+export const read = access.read;
 
 export async function stations(signal) {
   const list = await read('', signal);
