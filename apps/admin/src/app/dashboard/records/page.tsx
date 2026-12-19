@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 
 import { ArrowUpRight, RotateCcw, Search } from "lucide-react";
@@ -32,6 +33,10 @@ import {
   sections,
   summarize,
 } from "./records";
+
+const Exchange = dynamic(() => import("./_exchange/exchange"), {
+  loading: () => <p role="status">正在加载本站采集与共享演练…</p>,
+});
 
 function Rows({
   data,
@@ -362,23 +367,24 @@ function Rows({
 }
 
 export default function Page() {
-  const { station, role, month } = useStation();
-  const [tab, setTab] = useState<Section | "activity">("production");
+  const { station, role, month, actorId, username } = useStation();
+  const [tab, setTab] = useState<Section | "activity" | "exchange">("production");
   const [year, setYear] = useState(month.slice(0, 4));
   const section = tab === "activity" && role !== "manager" ? "production" : tab;
-  const view = section === "activity" ? null : sections[section];
+  const view = section === "activity" || section === "exchange" ? null : sections[section];
   const url = {
     production: `production/tasks?year=${year}`,
     inspections: `inspections?year=${year}`,
     defects: "defects",
     activity: null,
+    exchange: null,
   }[section];
   const response = useResource<Source>(role, url && stationPath(station.id, url));
   return (
     <div className="space-y-5">
       <PageHeading
         title="站内记录"
-        detail={`${station.name} · 虚构演示 · ${view ? "东八区日期，状态以查询时为准" : "东八区时间，管理者只读"}`}
+        detail={`${station.name} · 虚构演示 · ${section === "activity" ? "东八区时间，管理者只读" : "东八区日期，状态以查询时为准"}`}
         reload={view ? response.reload : undefined}
       >
         {view && (
@@ -400,6 +406,7 @@ export default function Page() {
                 </TabsTrigger>
               ))}
               {role === "manager" && <TabsTrigger value="activity">本站操作记录</TabsTrigger>}
+              <TabsTrigger value="exchange">采集与共享</TabsTrigger>
             </TabsList>
           </div>
           {view && (
@@ -428,9 +435,9 @@ export default function Page() {
           )}
         </div>
         <TabsContent value={section} className="min-w-0">
-          {section === "activity" ? (
-            <StationActivity key={station.id} />
-          ) : (
+          {section === "activity" && <StationActivity key={station.id} />}
+          {section === "exchange" && <Exchange key={JSON.stringify([station.id, role, actorId, username])} />}
+          {section !== "activity" && section !== "exchange" && (
             <Rows key={`${station.id}:${section}:${year}`} section={section} year={year} {...response} />
           )}
         </TabsContent>
