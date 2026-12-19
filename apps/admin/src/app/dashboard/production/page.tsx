@@ -98,6 +98,7 @@ export default function Page() {
   const initial = { operator: execution.length ? "execute" : "plans", reviewer: "review", manager: "history" };
   const current = tab && (tab !== "requests" || versioned) ? tab : initial[role];
   const view = record ? "history" : current;
+  const menuEntry = view === "requests" ? "requests" : "tasks";
   const missing = record && data && !tasks.some((task) => task.id === record.id);
   const linkError = record?.error ?? (missing ? "本站未找到该生产工单，请在站内记录核对编号。" : "");
 
@@ -157,7 +158,7 @@ export default function Page() {
         <RecordLink stationId={station.id} open={setRecord} />
         <MenuDestination
           section="production"
-          current={data ? (view === "requests" ? "requests" : "tasks") : undefined}
+          current={data ? menuEntry : undefined}
           onSelect={(entry) => show(entry === "requests" ? "requests" : "")}
         />
       </Suspense>

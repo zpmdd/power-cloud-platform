@@ -223,7 +223,8 @@ test("下达事件夹带提交照片时只读核对不报成功，后续提交�
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     assert.equal(init.method, "GET");
     if (url.endsWith(requestId)) return Response.json(fault === "receipt" ? { ...reply, tasks: [wrong, two] } : reply);
-    return Response.json(url.endsWith(one.id) ? (fault === "current" ? wrong : submitted) : two);
+    if (!url.endsWith(one.id)) return Response.json(two);
+    return Response.json(fault === "current" ? wrong : submitted);
   });
   for (fault of ["receipt", "current", "later"]) {
     const value = await resolveDispatch(attempt(), "lookup", new AbortController().signal);
