@@ -213,7 +213,7 @@ def survey_orders(db, sid, ids, *, validate_only=False):
             WHERE d.stationId=? AND d.id IN ({markers}) ORDER BY d.id""", params):
         did, history = next(groups, (None, ()))
         check(did == row[0] and did in pending, 409, BAD_SURVEY_ORDER)
-        item = _survey_order(row[:7], history, validate_only)
+        item = _survey_order(row[:7], row[8], history, validate_only)
         pending.remove(did)
         if not validate_only:
             orders[did] = item, row[7:]
@@ -221,7 +221,7 @@ def survey_orders(db, sid, ids, *, validate_only=False):
     return orders
 
 
-def _survey_order(row, events, validate_only):
+def _survey_order(row, description, events, validate_only):
     item = dict(zip(("id", "categoryId", "categoryName", "status", "version", "reportedAt", "result"), row))
     history = []
     count = 0
@@ -231,7 +231,7 @@ def _survey_order(row, events, validate_only):
         check(version == count and isinstance(note, str) and local_time(at) is not None, 409, BAD_SURVEY_ORDER)
         if count == 1:
             check((action, status, role) == ("report", "reported", "reviewer"), 409, BAD_SURVEY_ORDER)
-            check(at == item["reportedAt"], 409, BAD_SURVEY_ORDER)
+            check(at == item["reportedAt"] and note == description, 409, BAD_SURVEY_ORDER)
         else:
             check(action in TRANSITIONS, 409, BAD_SURVEY_ORDER)
             owner, sources, target = TRANSITIONS[action]

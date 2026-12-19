@@ -298,6 +298,15 @@ class ReportsTest(unittest.TestCase):
             selected = defects.handle(self.db, "GET", "S1", [], {"description": ["虚构人工记录"]}, "operator", {})
             self.assertEqual([o["id"] for o in selected], [manual["id"]])
             self.db.rollback()
+            self.db.execute("UPDATE defects_history SET note=? WHERE defectId=? AND version=1",
+                            ("虚构错配的首步说明", ids[0]))
+            for route in (lambda: self.send("defects"), lambda: self.send("defects/" + ids[0]),
+                          lambda: self.send("defects/stats"), library):
+                with self.assertRaises(Problem) as mismatch:
+                    route()
+                self.assertEqual(mismatch.exception.status, 409)
+            self.db.rollback()
+            self.assertEqual(read(), (orders, examples))
 
     def test_validation_only_compares_each_order_with_its_own_complete_history(self):
         ids = sorted((case["defectId"] for case in self.survey_cases()), reverse=True)
