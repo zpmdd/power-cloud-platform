@@ -12,7 +12,7 @@ from restore_support import Mismatch, independent, require, snapshot
 from server import initialize_business
 from production_dispatch import read_receipt
 from changes import PROJECT_DISPATCH_ACTION, REGISTER_ATTACHMENT_ACTION
-from modules import production, sites
+from modules import evidence, production, sites
 from modules.assets import register_attachments
 from modules.production import photos
 
@@ -60,6 +60,15 @@ def _check_inspections(db, registered):
         require(isinstance(task, dict) and task.get("stationId") == sid and task.get("id") == key
                 and valid_task_history(task), "巡检工单流转记录与当前版本或状态不符")
         require(valid_task_items(task, forms.get(key)), "巡检项目与派单快照或历次答案不符")
+        try:
+            evidence.require_available(db, sid, key, task)
+        except Problem:
+            raise Mismatch("巡检照片原件与历次提交记录不符") from None
+    require(not db.execute("""
+        SELECT 1 FROM evidence_photos p WHERE NOT EXISTS (
+            SELECT 1 FROM tasks t WHERE t.station=p.station AND t.id=p.task
+        ) LIMIT 1
+    """).fetchone(), "巡检照片缺少对应站点的工单")
     require(not db.execute("""
         SELECT 1 FROM task_item_snapshots s WHERE NOT EXISTS (
             SELECT 1 FROM tasks t WHERE t.id=s.task AND t.station=s.station

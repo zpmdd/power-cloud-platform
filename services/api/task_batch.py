@@ -10,7 +10,7 @@ from collections import defaultdict
 import domain
 from domain import Problem, SCOPES, check
 from inspection import assignment, valid_day
-from modules import standards
+from modules import evidence, standards
 
 
 _HEADER = ["电站编号", "巡检方案编号", "方案版本", "计划开始日期", "计划结束日期"]
@@ -27,7 +27,8 @@ def initialize(db):
 
 def _change(db, sid, role, label, tid, body, snapshot=None, *, forms=None):
     try:
-        return domain.change_task(db, sid, tid, role, body, snapshot=snapshot, forms=forms)
+        return domain.change_task(db, sid, tid, role, body, snapshot=snapshot, forms=forms,
+                                  check_photos=evidence.require_available)
     except Problem as exc:
         raise Problem(exc.status, f"{label}，{exc}") from None
     except sqlite3.Error as exc:

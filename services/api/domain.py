@@ -357,7 +357,7 @@ def task_summary(task, original=None):
     return _item_notice(task, original)
 
 
-def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, forms=None):
+def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, check_photos=None, forms=None):
     details = {}
     if tid is None:
         check(role == "operator", 403, "无派单权限")
@@ -385,6 +385,10 @@ def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, fo
         check(valid_task_items(task, original), 409, "派单时的巡检项目不完整，仅可查看，请核实原方案记录")
         check(task["status"] in allowed, 409, "当前状态不允许此操作")
         remark = note(body, required=action != "archive")
+        # 带照片的填报由保存函数在写入前核对，审核和无图填报也不能跳过旧轮原件。
+        save_refs = action == "submit" and ("photos" in body or "photos" in task)
+        if check_photos is not None and not save_refs:
+            check_photos(db, sid, tid, task)
         if action == "submit" and task.get("inspectionItems"):
             answers = _answers(task["inspectionItems"], body.get("answers"))
             task["answers"] = answers
@@ -393,7 +397,7 @@ def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, fo
             check("answers" not in body, 400, "本次操作不接受逐项填报")
         if action == "submit":
             task["result"] = remark
-            if "photos" in body or "photos" in task:
+            if save_refs:
                 check(save_photos is not None, 503, "照片暂不可用，请稍后重试")
                 refs = save_photos(db, sid, tid, task["version"] + 1, body.get("photos", []))
                 task["photos"] = refs

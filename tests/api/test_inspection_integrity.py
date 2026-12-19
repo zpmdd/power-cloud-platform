@@ -69,12 +69,22 @@ class InspectionIntegrityTest(unittest.TestCase):
                                    FROM evidence_photos ORDER BY id""").fetchall()
             return tasks, photos
 
-    def verify_photo(self, task, side):
+    def verify_photo(self, task, side=None):
         ref, = task["photos"]
         path = f"/api/stations/S1/evidence/{task['id']}/{ref['id']}"
         with closing(HTTPConnection("127.0.0.1", self.port, timeout=5)) as client:
             client.request("GET", path, headers=self.headers["reviewer"])
             reply = client.getresponse()
+            if side is None:
+                self.assertEqual(reply.status, 409)
+                self.assertEqual(reply.headers.get_content_type(), "application/json")
+                self.assertNotIn("Content-Disposition", reply.headers)
+                self.assertNotIn("Content-Digest", reply.headers)
+                error = json.load(reply)
+                self.assertEqual(set(error), {"error"})
+                self.assertNotIn(ref["name"], error["error"])
+                self.assertNotIn(ref["id"], error["error"])
+                return
             self.assertEqual(reply.status, 200)
             self.assertEqual(reply.headers.get_content_type(), "image/png")
             self.assertEqual(reply.read(), sample(side))
@@ -215,7 +225,7 @@ class InspectionIntegrityTest(unittest.TestCase):
                         self.assertIn("流转", error)
                         self.verify(before, good, isolated(bad))
                         self.verify_photo(good, 2)
-                        self.verify_photo(bad, 3)
+                        self.verify_photo(bad)
 
                 # 上批正常行未消耗版本，原版本仍可单独归档。旧请求不得重复生效。
                 body = review("archive", [good])
@@ -229,6 +239,38 @@ class InspectionIntegrityTest(unittest.TestCase):
                 self.assertEqual(after[1], before[1])
                 self.send("tasks/review", body, 409, role="reviewer")
                 self.verify(after, done, isolated(bad))
+
+    def test_damaged_old_photo_blocks_review_and_rolls_back_an_earlier_row(self):
+        for demo in (True, False):
+            with self.subTest(demo=demo), self.station(demo):
+                self.storage = self.demo if demo else self.business
+                good = self.submit(self.assign(planVersion=1), 2)
+                first = self.submit(self.assign(planVersion=1), 3)
+                returned = self.send(actions(first), dict(action="return", version=2, note="虚构补录"),
+                                     role="reviewer")
+                self.changed("task", ("退回巡检结果", first["id"], 3, "reviewer"))
+                current = self.submit(returned, 4)
+                # 新轮照片存在且可解码，旧轮原件独立损坏。
+                with closing(sqlite3.connect(self.storage)) as db, db:
+                    count = db.execute("UPDATE evidence_photos SET content=zeroblob(length(content)) WHERE id=?",
+                                       (first["photos"][0]["id"],)).rowcount
+                    self.assertEqual(count, 1)
+                before = self.snapshot()
+                for action in ("archive", "return"):
+                    single = dict(action=action, version=current["version"], note="虚构审核")
+                    error = self.send(actions(current), single, 409, role="reviewer")["error"]
+                    self.assertIn("照片", error)
+                    mixed = review(action, [good, current])
+                    failed = self.send("tasks/review", mixed, 409, role="reviewer")["error"]
+                    self.assertIn("第 2 行", failed)
+                    self.assertIn("照片", failed)
+                    self.verify(before, good, current)
+                self.verify_photo(first)
+                self.verify_photo(current)
+                self.verify_photo(good, 2)
+                done = self.send(actions(good), dict(action="archive", version=good["version"]), role="reviewer")
+                self.assertEqual(done["status"], "archived")
+                self.changed("task", ("巡检归档", good["id"], 3, "reviewer"))
 
     def test_incomplete_assignment_and_return_cannot_save_answers_or_photos(self):
         for demo in (True, False):
@@ -261,7 +303,7 @@ class InspectionIntegrityTest(unittest.TestCase):
                         error = self.send(actions(returned), revised, 409)["error"]
                         self.assertIn("流转", error)
                         self.verify(before, isolated(pending), isolated(returned))
-                        self.verify_photo(returned, 2)
+                        self.verify_photo(returned)
 
     def test_legacy_tasks_survive_restart_alongside_incomplete_history(self):
         for demo in (True, False):

@@ -4,6 +4,7 @@ import io
 import unittest
 from collections import Counter
 from contextlib import closing
+from hashlib import sha256
 from http.client import HTTPConnection
 
 if __package__:
@@ -170,8 +171,9 @@ class BatchInspectionLinkTest(unittest.TestCase):
             self.unchanged()
         saved = self.send(path, body)
         ref = saved["photos"][0]
+        original = test_inspection_photos.sample(side)
         self.assertEqual(ref, dict(id=ref["id"], name="虚构样例.png", mime="image/png",
-                                   size=len(test_inspection_photos.sample(side))))
+                                   size=len(original), sha256=sha256(original).hexdigest()))
         refs = [ref] + (task["photos"] if retain else [])
         event = dict(action="submit", note=note, role="operator", at=saved["history"][-1]["at"],
                      answers=answers, photos=refs)

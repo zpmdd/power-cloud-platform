@@ -114,6 +114,33 @@ class BusinessRestoreTest(unittest.TestCase):
                     right.write_bytes(left.read_bytes())
                     self.compare(left, right, 1, reason)
 
+    def test_inspection_photos_must_match_even_when_both_copies_are_identical(self):
+        for demo in (True, False):
+            with self.service(demo=demo):
+                task = self.request("operator", test_business.TASKS, {"planId": "S1-P1"})
+                path = f"{test_business.TASKS}/{task['id']}/actions"
+                for version in (1, 3):
+                    if version == 3:
+                        self.request("reviewer", path, dict(version=2, action="return", note="虚构补录"))
+                    self.request("operator", path, dict(version=version, action="submit",
+                                 note="虚构核对", photos=[upload(png(200))]))
+                self.request("reviewer", path, dict(version=4, action="archive", note="虚构归档"))
+            source = self.demo if demo else self.business
+            self.compare(source, self.backup(source), 0, "结构和内容一致")
+            for change, values in (
+                ("DELETE FROM evidence_photos WHERE version=2", ()),
+                ("DELETE FROM evidence_photos WHERE version=4", ()),
+                ("UPDATE evidence_photos SET content=? WHERE version=4", (png(200, b"\\0abc"),)),
+                ("UPDATE evidence_photos SET version=3 WHERE version=2", ()),
+                ("UPDATE evidence_photos SET mime='image/jpeg'", ()),
+                ("DELETE FROM tasks WHERE id=?", (task["id"],)),
+            ):
+                with self.subTest(demo=demo, change=change):
+                    left = self.backup(source, change, values)
+                    right = left.with_name("第二份副本.sqlite")
+                    right.write_bytes(left.read_bytes())
+                    self.compare(left, right, 1, "巡检照片")
+
     def test_order_statistics_and_version_marker(self):
         with create_server(self.demo):
             pass

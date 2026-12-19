@@ -147,7 +147,9 @@ def route(db, method, url, role, body, allowed_stations=None, actor_id=None):
         if not tail:
             return change_task(db, sid, None, role, body, snapshot=assignment(db, sid, role, body))
         if len(tail) == 2 and tail[1] == "actions":
-            return change_task(db, sid, tail[0], role, body, save_photos=REGISTRY["evidence"].save)
+            evidence = REGISTRY["evidence"]
+            return change_task(db, sid, tail[0], role, body, save_photos=evidence.save,
+                               check_photos=evidence.require_available)
     raise Problem(404, "资源不存在")
 
 
