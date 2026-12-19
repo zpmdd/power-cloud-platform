@@ -5,7 +5,16 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import type { Pair } from "./photos";
-import { type Case, type Channel, channelName, channels, isMark, type Overview, taskName } from "./records";
+import {
+  type Case,
+  type Channel,
+  channelName,
+  channels,
+  includesDevice,
+  isMark,
+  type Overview,
+  taskName,
+} from "./records";
 import type { Draft } from "./submission";
 import { Target } from "./viewer";
 
@@ -57,6 +66,11 @@ export function Capture({
   generate: () => void;
   reserve?: Pair;
 }) {
+  const tasks = second ? data.tasks.filter((t) => includesDevice(t, draft.deviceId)) : data.tasks;
+  const current = tasks.find((t) => t.id === draft.taskId);
+  const devices = current?.deviceIds
+    ? current.deviceIds.flatMap((id) => data.devices.filter((d) => d.id === id))
+    : data.devices;
   const duplicate =
     !second && data.items.some((item) => item.deviceId === draft.deviceId && item.taskId === draft.taskId);
   return (
@@ -66,23 +80,32 @@ export function Capture({
           label={second ? "复检任务" : "已完成任务"}
           value={draft.taskId}
           disabled={disabled}
-          options={data.tasks.map((t) => [t.id, taskName(data, t.id)])}
-          change={(taskId) => change({ taskId })}
+          options={tasks.map((t) => [t.id, taskName(data, t.id)])}
+          change={(taskId) => {
+            const choice = tasks.find((t) => t.id === taskId);
+            if (!choice) return;
+            change({ taskId, deviceId: includesDevice(choice, draft.deviceId) ? draft.deviceId : "" });
+          }}
         />
         <Choice
           label="设备"
           value={draft.deviceId}
           disabled={disabled || second}
-          options={data.devices.map((d) => [d.id, `${d.name} · ${d.id}`])}
+          options={devices.map((d) => [d.id, `${d.name} · ${d.id}`])}
           change={(deviceId) => change({ deviceId })}
         />
       </div>
+      {current?.deviceIds && (
+        <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
+          任务登记时的设备次序　{current.deviceIds.join(" → ")}
+        </p>
+      )}
       {duplicate && (
         <p role="alert" className="text-destructive">
           此任务的该设备已有记录，请从清单继续。
         </p>
       )}
-      {second && <p className="text-muted-foreground text-xs">复检可改选本站其他已完成任务，设备沿用首批。</p>}
+      {second && <p className="text-muted-foreground text-xs">复检沿用首批设备，只能选择包含此设备的已完成任务。</p>}
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" disabled={disabled} onClick={generate}>
           <WandSparkles />

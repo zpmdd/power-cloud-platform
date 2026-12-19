@@ -43,11 +43,43 @@ async function task() {
       note: "虚构回执",
     });
   }
-  return id;
+  const date = "2028-02-29";
+  const template = await post("aerial/templates", { code: "R-1", name: "虚构复检次序", deviceIds: ["S1-D1"] });
+  const plan = await post("aerial/plans", {
+    code: "P-1",
+    name: "虚构复检计划",
+    templateId: template.id,
+    templateVersion: 1,
+    nestId,
+    droneId,
+    schedule: "once",
+    startDate: date,
+    endDate: date,
+    intervalDays: null,
+    enabled: true,
+  });
+  const second = await post(`aerial/plans/${plan.id}/tasks`, { version: 1, date, code: "T-2", name: "虚构计划复检" });
+  await post(`aerial/tasks/${second.id}/arrivals`, {
+    version: 1,
+    sequence: 1,
+    messageId: "a-1",
+    deviceId: "S1-D1",
+    note: "虚构到点",
+  });
+  await post(`aerial/tasks/${second.id}/receipts`, {
+    version: 2,
+    sequence: 2,
+    messageId: "a-2",
+    status: "completed",
+    progress: 100,
+    note: "虚构完成",
+  });
+  await post(`aerial/templates/${template.id}/revisions`, { version: 1, name: "虚构新版", deviceIds: ["S1-D3"] });
+  return { taskId: id, secondId: second.id };
 }
 
 test("虚构航巡经后台客户端退回更正、复核建单、原图回看与报告下载，工单变化后拒绝旧包", async () => {
-  const taskId = await task();
+  const { taskId, secondId } = await task();
   const draft: Draft = {
     taskId,
     deviceId: "S1-D1",
@@ -71,6 +103,7 @@ test("虚构航巡经后台客户端退回更正、复核建单、原图回看�
   await write("capture");
   await write("interpret");
   draft.photos = { visible: await sample(2), thermal: await sample(3) };
+  draft.taskId = secondId;
   await write("recapture");
   await write("compare");
   await write("return", "reviewer");
@@ -91,6 +124,12 @@ test("虚构航巡经后台客户端退回更正、复核建单、原图回看�
   const root = surveyPath("S1", filters);
   const report = await jsonRequest<Report>("manager", root, signal);
   assert.ok(validReport(report, "S1", filters));
+  assert.equal(report.items[0].recaptureTaskId, secondId);
+  const planned = report.tasks.find((t) => t.id === secondId);
+  assert.deepEqual(planned?.deviceIds, ["S1-D1"]);
+  assert.equal(planned?.templateVersion, 1);
+  assert.equal(planned?.templateName, "虚构复检次序");
+  assert.equal(report.tasks.find((t) => t.id === taskId)?.deviceIds, undefined);
   assert.deepEqual(
     report.items.map((item) => item.defectId),
     [order.id],

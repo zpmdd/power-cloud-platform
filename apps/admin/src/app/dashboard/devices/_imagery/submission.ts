@@ -6,6 +6,7 @@ import {
   type Case,
   can,
   channels,
+  includesDevice,
   isBatch,
   type Mark,
   type Overview,
@@ -55,10 +56,8 @@ export function prepare(scope: Scope, data: Overview, row: Case | undefined, act
     path += `/${row.id}/${action === "recapture" ? "recapture" : "actions"}`;
   }
   if (action === "capture" || action === "recapture") {
-    requireInput(
-      data.tasks.some((t) => t.id === taskId),
-      "请选择已完成的本站航巡任务。",
-    );
+    const task = data.tasks.find((t) => t.id === taskId);
+    requireInput(task, "请选择已完成的本站航巡任务。");
     requireInput(
       data.devices.some((d) => d.id === deviceId) && (!row || row.deviceId === deviceId),
       "请选择本站设备，两批必须为同一设备。",
@@ -67,6 +66,7 @@ export function prepare(scope: Scope, data: Overview, row: Case | undefined, act
       !!row || !data.items.some((r) => r.taskId === taskId && r.deviceId === deviceId),
       "本任务的该设备已有首批影像，请打开已有记录。",
     );
+    requireInput(includesDevice(task, deviceId), "请核对任务登记时的设备清单。");
     requireInput(photos.visible && photos.thermal, "请选择可见光和红外两张虚构图片。");
     const prior = row?.history.filter(isBatch).flatMap((b) => channels.map((k) => b[k].sha256)) ?? [];
     const hashes = [...prior, photos.visible.sha256, photos.thermal.sha256];

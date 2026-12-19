@@ -7,6 +7,7 @@ import {
   type Batch,
   type Case,
   channels,
+  includesDevice,
   type Mark,
   type Overview,
   type Step,
@@ -15,6 +16,7 @@ import {
   validName,
   validNote,
   validPoint,
+  validTaskDevices,
 } from "../_imagery/records";
 
 export const findings = { clear: "正常", abnormal: "异常", unknown: "未判读" };
@@ -24,6 +26,12 @@ export type Filters = Partial<
 >;
 type Task = Overview["tasks"][number] & {
   version: number;
+  planId?: string;
+  planVersion?: number;
+  plannedDate?: string;
+  templateId?: string;
+  templateVersion?: number;
+  templateName?: string;
   nestId: string;
   droneId: string;
   note: string;
@@ -250,6 +258,26 @@ function validSummary(s: Summary | undefined, rows: Item[], report: Report) {
   );
 }
 
+function validTaskScope(task: Task, sid: string) {
+  const { deviceIds, planId, planVersion, plannedDate, templateId, templateVersion, templateName } = task;
+  if (deviceIds === undefined)
+    return [planId, planVersion, plannedDate, templateId, templateVersion, templateName].every((v) => v === undefined);
+  return (
+    validTaskDevices(deviceIds, sid) &&
+    validId(planId) &&
+    validId(templateId) &&
+    text(templateName) &&
+    Number.isSafeInteger(planVersion) &&
+    (planVersion ?? 0) > 0 &&
+    Number.isSafeInteger(templateVersion) &&
+    (templateVersion ?? 0) > 0 &&
+    text(plannedDate) &&
+    /^[1-9]\d{3}-\d{2}-\d{2}$/.test(plannedDate) &&
+    instant(plannedDate) &&
+    new Date(plannedDate).toISOString().slice(0, 10) === plannedDate
+  );
+}
+
 export function validReport(data: Report | null, sid: string, filters: Filters) {
   if (
     data?.stationId !== sid ||
@@ -269,6 +297,7 @@ export function validReport(data: Report | null, sid: string, filters: Filters) 
     !Array.isArray(data.periods)
   )
     return false;
+  const taskById = new Map(data.tasks.map((t) => [t.id, t]));
   const tasks = new Map(data.tasks.map((t) => [t.id, 0])),
     devices = new Map(data.devices.map((d) => [d.id, 0]));
   if ((filters.taskId && !tasks.has(filters.taskId)) || (filters.deviceId && !devices.has(filters.deviceId)))
@@ -298,7 +327,8 @@ export function validReport(data: Report | null, sid: string, filters: Filters) 
     )
       return false;
     for (const id of ids) {
-      if (!tasks.has(id)) return false;
+      const task = taskById.get(id);
+      if (!task || !includesDevice(task, row.deviceId)) return false;
       tasks.set(id, (tasks.get(id) ?? 0) + 1);
     }
     devices.set(row.deviceId, (devices.get(row.deviceId) ?? 0) + 1);
@@ -310,6 +340,7 @@ export function validReport(data: Report | null, sid: string, filters: Filters) 
     data.tasks.every(
       (t) =>
         validId(t.id) &&
+        validTaskScope(t, sid) &&
         text(t.code) &&
         text(t.name) &&
         text(t.note) &&

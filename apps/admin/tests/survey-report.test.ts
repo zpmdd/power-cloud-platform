@@ -154,6 +154,38 @@ function sample(): Report {
   };
 }
 
+test("单独核对两批的计划版次与设备范围，兼容无计划的手工任务", () => {
+  const data = sample();
+  const plan = {
+    planId: "5".repeat(32),
+    planVersion: 2,
+    templateId: "6".repeat(32),
+    templateVersion: 4,
+    templateName: "虚构次序",
+    plannedDate: "2024-02-29",
+    deviceIds: [deviceId],
+  };
+  Object.assign(data.tasks[1], plan);
+  assert.ok(validReport(data, sid, filters));
+  const row = renderToStaticMarkup(createElement(Cases, { data, only: () => undefined }));
+  assert.match(row, /计划日期 2024-02-29.*计划 V2.*虚构次序 V4.*任务登记时的设备次序.*DEMO-D1/);
+  for (const invalid of [
+    { deviceIds: ["OTHER-D1"] },
+    { deviceIds: [deviceId, deviceId] },
+    { deviceIds: [sid + "-D2"] },
+    { deviceIds: undefined },
+    { templateVersion: 0 },
+    { planVersion: undefined },
+    { plannedDate: "2023-02-29" },
+  ]) {
+    Object.assign(data.tasks[1], plan, invalid);
+    assert.equal(validReport(data, sid, filters), false, JSON.stringify(invalid));
+  }
+  Object.assign(data.tasks[1], plan);
+  Object.assign(data.tasks[0], plan, { deviceIds: [sid + "-D3"] });
+  assert.equal(validReport(data, sid, filters), false);
+});
+
 const archiveMarkup = (data: Report) =>
   renderToStaticMarkup(
     createElement(Archive, { data, role: "manager", sid, filters: data.filters, reload: () => undefined }),

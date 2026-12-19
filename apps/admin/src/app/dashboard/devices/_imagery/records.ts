@@ -62,7 +62,7 @@ export type Overview = {
   stationId: string;
   simulation: true;
   notice: string;
-  tasks: { id: string; code: string; name: string }[];
+  tasks: { id: string; code: string; name: string; deviceIds?: string[] }[];
   devices: Pick<Device, "id" | "type" | "name">[];
   categories: { id: string; deviceType: string; name: string; version: number }[];
   items: Case[];
@@ -114,6 +114,21 @@ export function can(scope: Scope, action: Action, row?: Case) {
     )
   );
 }
+export function validTaskDevices(ids: string[] | undefined, sid: string) {
+  return (
+    ids === undefined ||
+    (Array.isArray(ids) &&
+      ids.length > 0 &&
+      ids.length <= 99 &&
+      new Set(ids).size === ids.length &&
+      ids.every((id) => text(id) && id.startsWith(`${sid}-`)))
+  );
+}
+
+export function includesDevice(task: Overview["tasks"][number], deviceId: string) {
+  return task.deviceIds === undefined || (Array.isArray(task.deviceIds) && task.deviceIds.includes(deviceId));
+}
+
 export function taskName(data: Overview, id: string) {
   const task = data.tasks.find((t) => t.id === id);
   return task ? `${task.code} · ${task.name}` : id;
@@ -161,7 +176,7 @@ export function validCase(row: Case | null, data: Overview) {
       if (
         s.deviceId !== row.deviceId ||
         (!index && s.taskId !== row.taskId) ||
-        !data.tasks.some((t) => t.id === s.taskId)
+        !data.tasks.some((t) => t.id === s.taskId && includesDevice(t, row.deviceId))
       )
         return false;
       for (const key of channels) {
@@ -208,7 +223,7 @@ export function validOverview(data: Overview, sid: string) {
     data.stationId === sid &&
     text(data.notice) &&
     distinct(data.tasks) &&
-    data.tasks.every((t) => validId(t.id) && text(t.name) && text(t.code)) &&
+    data.tasks.every((t) => validId(t.id) && text(t.name) && text(t.code) && validTaskDevices(t.deviceIds, sid)) &&
     distinct(data.devices) &&
     data.devices.every((d) => d.id.startsWith(`${sid}-`) && text(d.name) && text(d.type)) &&
     distinct(data.categories) &&

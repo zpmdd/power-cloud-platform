@@ -125,6 +125,20 @@ function row(version: number): Case {
 }
 const fresh = () => new AbortController().signal;
 
+test("计划已改版也按原任务设备清单核对首批、复检和历史", () => {
+  const first = { ...data.tasks[0], deviceIds: ["S1-D1", "S1-D3"] };
+  const other = { ...data.tasks[1], deviceIds: ["S1-D2"] };
+  const scoped = { ...data, tasks: [first, other] };
+  assert.ok(validOverview(scoped, "S1"));
+  assert.ok(prepare(operator, scoped, undefined, "capture", draft));
+  assert.throws(() => prepare(operator, scoped, undefined, "capture", { ...draft, taskId: other.id }), /任务登记时/);
+  assert.throws(() => prepare(operator, scoped, row(2), "recapture", { ...draft, taskId: other.id }), /任务登记时/);
+  assert.equal(validOverview({ ...scoped, items: [row(7)] }, "S1"), false);
+  for (const ids of [[], ["S2-D1"], ["S1-D1", "S1-D1"]]) {
+    assert.equal(validOverview({ ...data, tasks: [{ ...first, deviceIds: ids }] }, "S1"), false);
+  }
+});
+
 test("缺陷回看仅接受本站本设备已复核的唯一关联单，菜单不可见时不显示跳转", () => {
   const saved = row(7);
   const context = { ...data, items: [saved] };

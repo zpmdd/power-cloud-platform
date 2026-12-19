@@ -121,6 +121,7 @@ function History({ row, number, tasks }: { row: Item; number: string; tasks: Map
       </div>
       <ol className="space-y-3 border-l pl-3">
         {row.history.map((s, i) => {
+          const task = "visible" in s ? tasks.get(s.taskId) : undefined;
           const correction = s.action === "compare" && row.history[i - 1]?.action === "return";
           return (
             <li key={s.version} className="space-y-1">
@@ -135,8 +136,19 @@ function History({ row, number, tasks }: { row: Item; number: string; tasks: Map
               {"visible" in s ? (
                 <>
                   <p>
-                    {tasks.get(s.taskId)?.code} · {tasks.get(s.taskId)?.name} · {s.taskId}
+                    {task?.code} · {task?.name} · {s.taskId}
                   </p>
+                  {task?.deviceIds && (
+                    <div className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
+                      <p>
+                        计划日期 {task.plannedDate} · 计划 V{task.planVersion}（{task.planId}）
+                      </p>
+                      <p>
+                        模板 {task.templateName} V{task.templateVersion}（{task.templateId}）
+                      </p>
+                      <p>任务登记时的设备次序　{task.deviceIds.join(" → ")}</p>
+                    </div>
+                  )}
                   <div className="grid min-w-0 gap-2 @2xl:grid-cols-2">
                     {channels.map((key, index) => {
                       const file = s[key];
