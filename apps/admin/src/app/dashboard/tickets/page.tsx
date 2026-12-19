@@ -2,10 +2,13 @@
 
 import { useEffect, useState } from "react";
 
+import dynamic from "next/dynamic";
+
 import { FileText, History } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { ApiError, errorMessage, jsonRequest, stationPath } from "@/lib/api";
 import type { Role } from "@/lib/power";
@@ -24,6 +27,10 @@ import {
   types,
 } from "./archive-filters";
 import { AttachmentPreview, type TicketAttachment } from "./attachment-preview";
+
+const Drills = dynamic(() => import("./_drills/drills"), {
+  loading: () => <p role="status">正在加载本机虚构演练，不构成作业许可。</p>,
+});
 
 type Detail = Ticket & { stationName: string; attachment: TicketAttachment };
 type ProjectOptions = { data?: string[]; unsupported?: boolean; error?: string };
@@ -317,6 +324,25 @@ function TicketArchive() {
 }
 
 export default function Page() {
-  const { station, role } = useStation();
-  return <TicketArchive key={`${role}/${station.id}`} />;
+  const { station, role, username, actorId } = useStation();
+  return <TicketTabs key={JSON.stringify([station.id, role, username, actorId])} />;
+}
+
+function TicketTabs() {
+  const { mayLeave } = useStation();
+  const [tab, setTab] = useState("archive");
+  return (
+    <Tabs value={tab} onValueChange={(next) => mayLeave() && setTab(next)} className="gap-4">
+      <TabsList aria-label="两票档案">
+        <TabsTrigger value="archive">档案查询</TabsTrigger>
+        <TabsTrigger value="drills">流程演练</TabsTrigger>
+      </TabsList>
+      <TabsContent value="archive" className="min-w-0">
+        <TicketArchive />
+      </TabsContent>
+      <TabsContent value="drills" className="min-w-0">
+        {tab === "drills" && <Drills />}
+      </TabsContent>
+    </Tabs>
+  );
 }

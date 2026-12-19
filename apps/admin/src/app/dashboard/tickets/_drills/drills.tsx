@@ -1,0 +1,147 @@
+import { useState } from "react";
+
+import { Plus } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { useResource } from "@/hooks/use-resource";
+import { stationPath } from "@/lib/api";
+import { type DeviceDetail, timestamp } from "@/lib/power";
+
+import { PageHeading } from "../../_components/controls";
+import { useStation } from "../../_components/scope";
+import { Empty, Pending } from "../../_components/state";
+import { types } from "../archive-filters";
+import { DrillDialog } from "./drill-dialog";
+import { allowed, type Context, type Drill, deviceNames, type List, notice, states, validList } from "./records";
+
+export default function Drills() {
+  const { station, role, username, actorId } = useStation();
+  const devices = useResource<DeviceDetail[]>(role, stationPath(station.id, "devices"));
+  const list = useResource<List>(role, stationPath(station.id, "permit-drills"));
+  const [selected, select] = useState<Drill | null>();
+  const names = devices.data !== undefined ? deviceNames(devices.data, station.id) : undefined;
+  const ctx: Context = { stationId: station.id, role, actorId: username ? actorId : null, devices: names ?? new Map() };
+  const rows = names && list.data !== undefined && validList(ctx, list.data) ? list.data.items : undefined;
+  const error =
+    devices.error ??
+    list.error ??
+    (devices.data !== undefined && !names ? "设备清单与本站不符，请重新读取。" : undefined) ??
+    (names && list.data !== undefined && !rows ? "演练记录与本站设备、身份或历史版本不符，请刷新核对。" : undefined);
+
+  function refresh() {
+    select(undefined);
+    devices.reload();
+    list.reload();
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageHeading
+        title="两票流程演练"
+        detail={
+          <>
+            {station.name} · {role === "manager" && "只读 · "}
+            {rows ? list.data?.notice : notice}
+            <p>只记录流程回执，不控制设备。演练归档不计入两票档案、导出或报表。</p>
+          </>
+        }
+        reload={refresh}
+      >
+        {role === "operator" && (
+          <Button disabled={!rows || !allowed(ctx, null).length} onClick={() => select(null)}>
+            <Plus />
+            填票演练
+          </Button>
+        )}
+      </PageHeading>
+      <section className="panel overflow-hidden" aria-label="本站演练记录">
+        {!rows ? (
+          <Pending error={error} reload={refresh} />
+        ) : (
+          <>
+            <div className="flex flex-wrap items-baseline gap-2 border-b px-4 py-3">
+              <h2 className="panel-title">演练记录</h2>
+              <span className="text-muted-foreground text-xs" aria-live="polite">
+                共 {rows.length} 条 · 最近更新在前
+              </span>
+            </div>
+            {ctx.actorId === undefined && (
+              <p role="status" className="px-4 pt-3 text-sm">
+                未能确认账号身份，暂只可查看。请重新登录。
+              </p>
+            )}
+            {!names?.size && <Empty>本站暂无可选设备，暂不能填票。</Empty>}
+            {names?.size && !rows.length ? (
+              <Empty>本站暂无流程演练。{allowed(ctx, null).length > 0 && "可点击「填票演练」开始。"}</Empty>
+            ) : null}
+            {rows.length > 0 && (
+              <table className="data-table daily-table">
+                <caption className="sr-only">本站虚构演练，按最近更新时间排列</caption>
+                <thead>
+                  <tr>
+                    <th>演练主题 / 设备</th>
+                    <th className="hidden @xl:table-cell">票种</th>
+                    <th>进度</th>
+                    <th className="hidden @3xl:table-cell" aria-sort="descending">
+                      更新时间
+                    </th>
+                    <th className="text-right">明细</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.id}>
+                      <td>
+                        <p className="font-medium wrap-anywhere whitespace-normal">{row.title}</p>
+                        <p className="text-muted-foreground text-xs wrap-anywhere whitespace-normal">
+                          <span className="@xl:hidden">{types[row.type]} · </span>
+                          {ctx.devices.get(row.deviceId)} · {row.deviceId}
+                          <span title={row.id}> · 编号末八位 {row.id.slice(-8)}</span>
+                        </p>
+                        <p className="text-muted-foreground text-xs whitespace-normal @3xl:hidden">
+                          {timestamp(row.updatedAt)}
+                        </p>
+                      </td>
+                      <td className="hidden @xl:table-cell">{types[row.type]}</td>
+                      <td className="whitespace-normal">
+                        {states[row.status]}
+                        <p className="text-muted-foreground text-xs">V{row.version}</p>
+                      </td>
+                      <td className="hidden @3xl:table-cell">{timestamp(row.updatedAt)}</td>
+                      <td className="text-right">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-(--series-primary)"
+                          aria-label={`${types[row.type]} · ${row.title} · ${row.id} 演练明细`}
+                          onClick={() => select(row)}
+                        >
+                          {allowed(ctx, row).length ? "办理" : "查看"}
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </>
+        )}
+      </section>
+      {selected !== undefined && (
+        <DrillDialog
+          key={selected ? `${selected.id}:${selected.version}` : "fill"}
+          ctx={ctx}
+          selected={selected}
+          close={() => select(undefined)}
+          refresh={refresh}
+          saved={(row, version) => {
+            toast.success(`已核对演练回执 V${version} · 当前 V${row.version} ${states[row.status]}`);
+            select(row);
+            list.reload();
+          }}
+        />
+      )}
+    </div>
+  );
+}
