@@ -4,7 +4,7 @@
 
 ## 站内接口
 
-以下路径相对 `/api/stations/{sid}/permit-drills`，均不带查询参数。运行员、审核员和管理者均可在授权站查阅。管理者只读。设备从同站 `GET /api/stations/{sid}/devices` 选择。
+以下路径相对 `/api/stations/{sid}/permit-drills`。运行员、审核员和管理者均可在授权站查阅。管理者只读。设备从同站 `GET /api/stations/{sid}/devices` 选择。下表四个原接口均不带查询参数。
 
 | 请求 | 返回 |
 | --- | --- |
@@ -67,6 +67,52 @@
 - 同站同一身份、同一请求号与相同提交内容重试，返回该演练的当前记录，不重复流转。可按历史中的 `requestId` 核对原步骤。重用请求号改变内容或目标、版本过期、跳步或归档后再次流转均返回 409。收到冲突请重读核对。
 - 身份由服务提供。演示模式按角色区分，`actorId` 为 null。账号模式使用稳定的 `actorId`，同一身份不得在同一演练兼任运行员和审核员。两模式不能接续对方的演练。请求体不接受操作者、状态或时间。
 - 错误返回 `{"error":"说明"}`。格式错误 400，无权限 403，本站设备或演练不存在 404，不支持的方法 405，历史不完整 409。遇到资料异常请停止该演练并核对记录。
+
+## 只读流转回查和 CSV
+
+三类角色在授权站均可调用下列 GET。仅核对本站虚构演练，界面请保留 `notice`。回查仅列岗位，省略身份编号、请求号及可操作项。
+
+1. `GET /receipts?type=work&status=returned&deviceId=S1-D1`。可选条件为 `id`（完整演练记录号）、`type`（票种）、`status`（上表当前状态代码）、`deviceId`（本站当前设备编号）。各项精确匹配，多项取交集。不限时省略该参数。更正前的设备可在该票的历史中核对。
+2. `GET /receipts/export?type=work&status=returned&deviceId=S1-D1&snapshot=<列表返回值>`。沿用列表的站点和全部条件，额外必传单个 `snapshot`。CSV 按列表顺序逐步输出，下载文件名为 `电力云平台-两票虚构演练回执-{sid}.csv`，含 UTF-8 BOM。空结果仍可下载带声明的表头。
+
+列表响应示例如下，快照为虚构占位值，下载时须取实际响应的 64 位小写十六进制串。
+
+```json
+{
+  "stationId":"S1",
+  "notice":"电力云平台 · 仅供本机虚构演练，不构成作业许可。",
+  "filters":{"type":"work","status":"returned","deviceId":"S1-D1"},
+  "recordCount":1,
+  "stepCount":2,
+  "snapshot":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "items":[{
+    "stationId":"S1","id":"drill-0123456789abcdef0123456789abcdef",
+    "type":"work","status":"returned","version":2,"deviceId":"S1-D1","title":"资料核对（虚构）",
+    "createdAt":"2026-11-06T09:00:00+08:00","updatedAt":"2026-11-06T09:01:00+08:00",
+    "history":[
+      {"version":1,"action":"fill","status":"pending","role":"operator","at":"2026-11-06T09:00:00+08:00","deviceId":"S1-D1","title":"资料核对（虚构）","note":"首次演练"},
+      {"version":2,"action":"return","status":"returned","role":"reviewer","at":"2026-11-06T09:01:00+08:00","deviceId":"S1-D1","title":"资料核对（虚构）","note":"请补充虚构主题"}
+    ],
+    "corrections":[{
+      "before":{"version":1,"action":"fill","status":"pending","role":"operator","at":"2026-11-06T09:00:00+08:00","deviceId":"S1-D1","title":"资料核对（虚构）","note":"首次演练"},
+      "returned":{"version":2,"action":"return","status":"returned","role":"reviewer","at":"2026-11-06T09:01:00+08:00","deviceId":"S1-D1","title":"资料核对（虚构）","note":"请补充虚构主题"},
+      "after":null
+    }]
+  }]
+}
+```
+
+- `items` 最近更新在前。每票 `history` 按版本升序，`corrections` 按退回先后列出每轮原送审、退回和更正重送三步。未退回为 `[]`。每轮 `before` 取紧邻的填票或上轮重送，`returned.note` 是本轮退回原因，`after` 是紧随的重送步骤，尚未重送为 `null`。时间取原回执的服务时间。
+- 每步一行，退回行同时列出更正前后版本、岗位、时间、设备、主题和说明，标明已重送或待重送。表格公式前缀加单引号，仅影响 CSV。每行均标注平台及演练声明。
+- 两接口每次最多 200 张、合计 1,000 步，CSV 含表头和 BOM 最多 2 MiB。过限返回 413，请缩小范围，不截断。未知、重复、空白或非法参数、缺少下载快照返回 400，无站点权限 403，非本站设备 404。更换站点、条件或命中记录发生变化时，旧快照返回 409，请重新查询。历史不完整同样返回 409。
+
+上例 CSV 节选。退回原因保留在本步的说明列，待重送时更正后各列为空。
+
+```csv
+演练声明,演练动作,版本,岗位,说明,更正情况,更正前版本,更正前说明,更正后版本,更正后说明
+电力云平台 · 仅供本机虚构演练，不构成作业许可。,填票送审,1,运行员,首次演练,,,,,
+电力云平台 · 仅供本机虚构演练，不构成作业许可。,审核退回,2,审核员,请补充虚构主题,待重送,1,首次演练,,
+```
 
 ## 事务和恢复核对
 

@@ -7,11 +7,14 @@ from uuid import uuid4
 
 from domain import Problem, STATIONS, check, devices, now, report_snapshot, station_allowed
 
+from . import receipts
+
 
 NOTICE = "仅供本机虚构演练，不构成作业许可。"
 _DAMAGED = "两票演练资料不完整或不一致，请核对演练记录"
 _CONFLICT = "演练记录已变更，请刷新后核对"
 _REQUEST = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_DRILL_ID = re.compile(r"drill-[0-9a-f]{32}")
 _TYPES = ("work", "operation")
 # 每一步的前置状态、演练角色和回执状态同时用于写入、可操作项和恢复核验。
 _STEPS = {
@@ -65,7 +68,7 @@ def _snapshot(sid, key, kind, history):
 
 
 def _verify(sid, key, kind, version, status, snapshot, history):
-    check(isinstance(key, str) and re.fullmatch("drill-[0-9a-f]{32}", key) and kind in _TYPES
+    check(isinstance(key, str) and _DRILL_ID.fullmatch(key) and kind in _TYPES
           and type(version) is int and version == len(history) > 0, 409, _DAMAGED)
     previous = None
     actors = {}
@@ -229,11 +232,38 @@ def _write(db, sid, key, body, fields, role, actor):
     return row
 
 
+def _receipts(db, sid, query, download):
+    check(isinstance(query, dict) and query.keys() <= {"id", "type", "status", "deviceId", "snapshot"},
+          400, "演练回执查询参数无效")
+    check(("snapshot" in query) == download, 400, "仅下载时须提供列表快照")
+    filters = {}
+    for key, values in query.items():
+        check(isinstance(values, list) and len(values) == 1 and isinstance(values[0], str)
+              and values[0] and values[0].strip() == values[0], 400, "请提供单个非空的演练回执参数")
+        filters[key] = values[0]
+    snapshot = filters.pop("snapshot", None)
+    if download:
+        check(re.fullmatch("[a-f0-9]{64}", snapshot), 400, "请提供有效的演练回执快照")
+    if "id" in filters:
+        check(_DRILL_ID.fullmatch(filters["id"]), 400, "请提供完整的演练记录号")
+    if "type" in filters:
+        check(filters["type"] in _TYPES, 400, "请选择工作票或操作票演练")
+    if "status" in filters:
+        check(any(filters["status"] == state for _, _, state in _STEPS.values()), 400, "请选择有效的演练状态")
+    if "deviceId" in filters:
+        check(any(d["id"] == filters["deviceId"] for d in devices(sid)), 404, "未找到本站设备")
+    rows = _records(db, sid, filters.get("id"))
+    return receipts.report(sid, rows, filters, snapshot, "电力云平台 · " + NOTICE)
+
+
 def handle(db, method, sid, tail, query, role, body, *, actor_id=None):
     """站点与身份由统一入口提供。请求号重试不新增回执或操作记录。"""
     check(isinstance(role, str) and isinstance(sid, str) and station_allowed(db, role, sid),
           403, "无该站权限")
     check(_actor_ok(actor_id), 403, "演练身份无效")
+    if tail in (["receipts"], ["receipts", "export"]):
+        check(method == "GET", 405, "演练回执仅支持查询和下载")
+        return _receipts(db, sid, query, len(tail) == 2)
     check(not query, 400, "两票演练不接受查询参数")
     if method == "GET":
         if not tail:
