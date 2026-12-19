@@ -192,6 +192,32 @@ it('本机账号即使收到额外试建站与二站也只显示一站，巡检�
   ])
 })
 
+it.each(['巡检任务', '生产待办'])('账号%s开工检查只使用本次登录确认的站名，离线和换人不沿用', async mode => {
+  await mount()
+  await enter()
+  if (mode === '生产待办') {
+    send.mockResolvedValueOnce(reply([]))
+    await click(mode)
+    await wait('暂无已下达的生产任务')
+  }
+  await click('开工检查')
+  const label = () => field('.start-summary strong').textContent
+  expect(label()).toBe('虚构一站 · S1')
+  await act(() => {
+    window.dispatchEvent(new Event('offline'))
+  })
+  expect(label()).toBe('S1')
+  await click('退出登录')
+  expect(root.querySelector('.start-check')).toBeNull()
+  await wait('已退出登录')
+  send.mockResolvedValueOnce(ticket(second)).mockResolvedValueOnce(reply([{ id: 'S1', name: '虚构新站名' }]))
+  await enter(second)
+  await click('开工检查')
+  expect(label()).toBe('虚构新站名 · S1')
+  expect(text()).not.toContain('虚构一站')
+  expect(root.querySelector('select[aria-label=作业站点]')).toBeNull()
+})
+
 it('登录失败、角色或站点受限均回到清空的表单，不能显示原始错误或任务', async () => {
   await mount()
   expect(send).not.toHaveBeenCalled()

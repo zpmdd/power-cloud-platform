@@ -278,6 +278,7 @@ function StationWork({
   useLayoutEffect(() => {
     const disconnect = () => {
       if (pending.current?.action !== 'file') stop()
+      setStations([])
       setOffline(true)
     }
     const leave = () => {
@@ -357,6 +358,10 @@ function StationWork({
     setDay(date)
   }
 
+  // 演示生产页可直接切站，未必读过巡检清单。即使只剩一站，也以当前授权清单为准。
+  const stationName = session
+    ? (problem ? undefined : board?.station)
+    : stations.find(site => site.id === stationId)?.name
   const sites: StationSwitch | undefined =
     !session && (trial || stations.length > 1)
       ? {
@@ -377,7 +382,7 @@ function StationWork({
       <ProductionBoard
         request={client.productionRequest}
         session={session}
-        station={board?.station}
+        station={stationName}
         sites={sites}
         drafts={productionDrafts}
         onExit={() => {
@@ -396,7 +401,7 @@ function StationWork({
       <PadHeader
         session={session}
         sites={sites}
-        station={board?.station}
+        station={stationName}
         locked={!!busy}
         problem={!!problem}
         connection={

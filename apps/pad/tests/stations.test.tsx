@@ -366,6 +366,83 @@ it.each(['初次建站', '停用后重新启用'])('一站生产待办直接刷�
   expect(posts()).toHaveLength(0)
 })
 
+it.each(['巡检任务', '生产待办'])('%s从停用站返回一站，开工检查随单站清单更新站名', async mode => {
+  const production = mode === '生产待办'
+  await mount()
+  if (production) {
+    await click(mode)
+    await wait(job(first.id).title)
+  }
+  await switchTo(trial.id)
+  if (production) await openProduction(trial.id)
+  else await wait(title(trial.id))
+  await click('开工检查')
+  const label = () => field('.start-summary strong').textContent
+  expect(label()).toBe(`${trial.name} · ${trial.id}`)
+  catalog = [first]
+  await click('刷新')
+  await wait('试建站已停用')
+  expect(label()).toBe(trial.id)
+  const before = send.mock.calls.length
+  await click('返回一站')
+  await wait(production ? job(first.id).title : title(first.id))
+  const list = `${base}/stations/S1/${production ? 'production/' : ''}tasks`
+  expect(send.mock.calls.slice(before).map(([url]) => url)).toEqual([`${base}/stations`, list])
+  if (production) await openProduction(first.id)
+  expect(field('.start-check').hidden).toBe(true)
+  await click('开工检查')
+  expect(label()).toBe(`${first.name} · S1`)
+  expect(text()).not.toContain(trial.name)
+  const renamed = '虚构更名一站'
+  catalog = [{ ...first, name: renamed }]
+  await click('刷新')
+  await wait('已连接')
+  expect(label()).toBe(`${renamed} · S1`)
+  expect(field('.station').textContent).toBe(renamed)
+  expect(root.querySelector('select[aria-label=作业站点]')).toBeNull()
+  if (production) {
+    await click('巡检任务')
+    await wait(title(first.id))
+    await click(mode)
+    await wait(job(first.id).title)
+    await click('开工检查')
+    expect(label()).toBe(`${renamed} · S1`)
+  }
+  expect(posts()).toHaveLength(0)
+})
+
+it('一站生产使用当前授权站名，清单失联后不回退到巡检读过的旧名称', async () => {
+  catalog = [first]
+  await mount()
+  const renamed = '虚构新站名'
+  catalog = [{ ...first, name: renamed }]
+  await click('生产待办')
+  await wait(job(first.id).title)
+  await click('开工检查')
+  const label = () => field('.start-summary strong').textContent
+  expect(label()).toBe(`${renamed} · S1`)
+  send.mockRejectedValueOnce(new TypeError('offline'))
+  await click('刷新')
+  await wait('待核对')
+  expect(label()).toBe(first.id)
+  expect(text()).not.toContain(first.name)
+  catalog = [first, trial]
+  await click('重新读取')
+  await wait('已连接')
+  expect(label()).toBe(`${first.name} · S1`)
+  await act(() => {
+    window.dispatchEvent(new Event('offline'))
+  })
+  expect(label()).toBe(first.id)
+  await act(() => {
+    window.dispatchEvent(new Event('online'))
+  })
+  expect(label()).toBe(first.id)
+  await click('重新读取')
+  await wait('已连接')
+  expect(label()).toBe(`${first.name} · S1`)
+})
+
 it('一站生产刷新抢先选单后，迟到的试建站清单不能重开停用站或覆盖新清单', async () => {
   await mount()
   await click('生产待办')
@@ -396,6 +473,7 @@ it('一站生产刷新失去站点授权后只查站点并隐藏表单，重读�
   await click('生产待办')
   await openProduction(first.id)
   await fill('虚构重读原稿', note)
+  await click('开工检查')
   for (const denied of [Response.json({}, { status: 403 }), Response.json([trial])]) {
     const before = send.mock.calls.length
     send.mockResolvedValueOnce(denied)
@@ -403,8 +481,10 @@ it('一站生产刷新失去站点授权后只查站点并隐藏表单，重读�
     await wait('当前身份无本站生产任务权限')
     expect(send.mock.calls.slice(before).map(([url]) => url)).toEqual([`${base}/stations`])
     expect(root.querySelector('.row,.sheet,select[aria-label=作业站点]')).toBeNull()
+    expect(field('.start-summary strong').textContent).toBe(first.id)
     await click('重新读取')
     await openProduction(first.id)
+    expect(field('.start-summary strong').textContent).toBe(`${first.name} · S1`)
     expect(input(note).value).toBe('虚构重读原稿')
   }
   expect(posts()).toHaveLength(0)
