@@ -1,8 +1,8 @@
 import { stationPath } from "@/lib/api";
-import { statusNames, type Task, type TaskStatus, timestamp } from "@/lib/power";
+import { statusNames, type Task, type TaskStatus } from "@/lib/power";
 
 import { type Defect, type Detail as DefectDetail, statuses as defectStatuses, detailPath } from "../defects/defects";
-import { instant } from "../defects/elapsed";
+import { localTimeText } from "../defects/elapsed";
 import type { Inspection, InspectionList } from "../inspections/inspection";
 import { type ProductionTask, taskPath } from "../production/production";
 import { overlapsPeriod, startYear } from "../tasks/_components/plan-period";
@@ -102,7 +102,7 @@ export function matches(detail: RecordDetail, station: string, section: Section,
 export function reportedDay(at: string) {
   const day = savedText(at)?.slice(0, 10);
   if (!day || !validDay(day)) return "";
-  return at.endsWith("+08:00") || instant(at) === null ? day : timestamp(at).slice(0, 10);
+  return localTimeText(at)?.slice(0, 10) ?? day;
 }
 
 // 生产任务按计划开始日，巡检与缺陷按服务端保存的东八区业务日期归属。
