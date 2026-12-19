@@ -1,10 +1,10 @@
 import { ApiError, fetchFile, jsonRequest, requireCurrentActor, stationPath } from "@/lib/api";
-import { type PhotoRef, type Role, timestamp, validReading } from "@/lib/power";
+import { type PhotoRef, type Role, validReading } from "@/lib/power";
 import { stripServiceText } from "@/lib/service-text";
 
 import { photoReceiptMatches, uploadedBytesMatch } from "../tasks/_components/photo-checks";
 import type { StepImage } from "./defect-photos";
-import { instant } from "./elapsed";
+import { firstRecovery, instant, localTimeText } from "./elapsed";
 
 export const levels = { general: "一般", major: "重大", critical: "紧急" };
 export const statuses = { reported: "待消缺", submitted: "待审核", returned: "已退回", archived: "已归档" };
@@ -81,7 +81,7 @@ export type Stats = {
 
 export function timeText(at?: string | null) {
   if (!at) return "未记录";
-  return instant(at) === null ? "时刻或时区不明" : timestamp(at);
+  return localTimeText(at) ?? "时刻或时区不明";
 }
 
 export function elapsedText(seconds?: number | null) {
@@ -212,7 +212,7 @@ function retainsStep(previous: Event, saved: Event | undefined, version: number)
 function recoveryMatches(step: Event, item: Detail, recoveredAt?: string) {
   const local = recoveredAt?.replace(/\+08:00$/, "");
   const expected = local ? `${local}${local.length === 16 ? ":00" : ""}+08:00` : null;
-  const start = instant(item.discoveredAt);
+  const start = firstRecovery(item.discoveredAt);
   const end = instant(expected);
   const seconds = start !== null && end !== null && end >= start ? Math.floor((end - start) / 1000) : null;
   return (
@@ -296,6 +296,7 @@ export async function changeDefect(
     !Array.isArray(updated.history) ||
     updated.stationId !== item.stationId ||
     updated.id !== item.id ||
+    (updated.discoveredAt ?? null) !== (item.discoveredAt ?? null) ||
     updated.version !== item.version + 1
   ) {
     throw new ApiError("返回的工单或版本与本次操作不一致，请重新加载核对。", 409);

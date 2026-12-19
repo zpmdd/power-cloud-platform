@@ -23,7 +23,9 @@ def local_time(value):
         clock += "." + fraction.ljust(6, "0")
     try:
         stamp = datetime.fromisoformat(clock + ("+00:00" if offset == "Z" else offset))
-        return stamp.astimezone(_EAST)
+        # 两端都是固定偏移，直接平移，避免合法的年初时间先换算到 UTC 时跨过年份下界。
+        delta = _EAST.utcoffset(None) - stamp.utcoffset()
+        return stamp.replace(tzinfo=_EAST) + delta
     except (ValueError, OverflowError):
         return None
 
@@ -32,7 +34,7 @@ def elapsed(start, end):
     begin, finish = local_time(start), local_time(end)
     if begin is None or finish is None or finish < begin:
         return None
-    return int((finish - begin).total_seconds())
+    return (finish - begin) // timedelta(seconds=1)
 
 
 def local_day_sql(column):
@@ -45,9 +47,11 @@ def local_day_sql(column):
         WHEN {column} GLOB '*[+-][0-2][0-9]:[0-5][0-9]' AND substr({column},-5,2)<='23'
         THEN (substr({column},-5,2)*60+substr({column},-2)) *
              (CASE WHEN substr({column},-6,1)='-' THEN -1 ELSE 1 END) END"""
+    # 原年份至少 0001，东八区最多前移一天。排除 SQLite 允许但业务日期无效的 0000 年末。
+    shifted = f"date(substr({column},1,16), (480-({offset})) || ' minutes')"
     return f"""CASE WHEN {day} >= '0001-01-01' AND date({day}, '+0 days')={day}
         AND substr({column},11,6) GLOB '[T ][0-2][0-9]:[0-5][0-9]' AND substr({column},12,2)<='23'
         AND ({seconds}='' OR {seconds} GLOB ':[0-5][0-9]' OR
             ({seconds} GLOB ':[0-5][0-9].*' AND length({seconds}) BETWEEN 5 AND 10
              AND substr({seconds},5) NOT GLOB '*[^0-9]*'))
-        THEN date(substr({column},1,16), (480-({offset})) || ' minutes') END"""
+        THEN nullif({shifted},'0000-12-31') END"""

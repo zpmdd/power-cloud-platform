@@ -5,7 +5,7 @@ from datetime import date
 
 from domain import station_allowed, STATIONS, Problem, check, devices, note, now, verify_version
 from modules import defects
-from modules.defects.timestamps import elapsed, local_day_sql
+from modules.defects.timestamps import elapsed, local_day_sql, local_time
 
 
 # 仅用于演示，依次为设备序号、类别、位置、现象、处理结果、报缺及归档时间。
@@ -189,6 +189,11 @@ def _checked_cases(db, sid, rows, catalog):
         yield _case(row, catalog)
 
 
+def _archive_key(case):
+    stamp = local_time(case["archivedAt"])
+    return stamp.isoformat(timespec="microseconds") if stamp else ""
+
+
 def _read(db, sid, role, management, case_id, query):
     check(case_id is None or not query, 400, "详情不接受筛选项")
     for values in query.values():
@@ -200,13 +205,14 @@ def _read(db, sid, role, management, case_id, query):
         args["id"] = case_id
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     catalog = _catalog(db, sid, role)
-    rows = db.execute(_cases(db) + where + " ORDER BY c.archivedAt DESC, c.id", args)
+    rows = db.execute(_cases(db) + where + " ORDER BY c.id", args)
     cases = _checked_cases(db, sid, rows, catalog)
     if case_id is not None:
         case = next(cases, None)
         check(case, 404, "案例不存在")
         return case
-    return list(cases)
+    # 相同时刻沿用编号升序。历史原文可能带不同的时区和小数位数。
+    return sorted(cases, key=_archive_key, reverse=True)
 
 
 def _preview(db, sid, role, body):

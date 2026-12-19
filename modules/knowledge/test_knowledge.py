@@ -316,6 +316,17 @@ class KnowledgeTest(unittest.TestCase):
             self.reject(403, "shares", change(False, first[0]), role)
         self.reject(403, "shares", change(False, second[0]), "manager", "S2")
 
+    def test_archive_order_uses_actual_time_then_id(self):
+        early = self.archive(archived="2026-12-02T00:01:00+08:00")
+        late = self.archive(archived="2026-12-01T16:01:00.000001Z")
+        same = self.archive(archived="2026-12-01T11:01:00-05:00")
+        unknown = self.archive(archived="2026-12-03T00:01:00")
+        expected = [late["id"], *sorted([early["id"], same["id"]]), unknown["id"]]
+        managed = self.call("shares?month=2026-12")
+        self.assertEqual([r["id"] for r in managed], expected)
+        self.call("shares", change(True, *managed))
+        self.assertEqual([r["id"] for r in self.call("?month=2026-12")], expected)
+
     def test_report_submit_archive_publish_withdraw_republish(self):
         original = self.archive()
         did = original["id"]

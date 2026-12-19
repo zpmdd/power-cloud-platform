@@ -20,6 +20,11 @@ function timeline(history: Detail["history"], newestFirst = false) {
   return renderToStaticMarkup(createElement(Timeline, { defectId: "DEMO-01", history, newestFirst }));
 }
 
+test("早年记录固定按东八区显示，不受历史夏令时影响", () => {
+  const html = timeline([{ ...report, at: "1990-06-30T15:30:00Z" }]);
+  assert.match(html, /1990-06-30 23:30:00/);
+});
+
 test("缺时区、无效日期和空值不补时间，也不标记为可解析的时间元素", () => {
   const html = timeline([
     report,

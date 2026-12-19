@@ -455,4 +455,12 @@ test("无补报也必须追加完整末版，岗位、动作、状态、文字�
   assert.deepEqual(await request(), result);
   saved.recoverySeconds = 0;
   await assert.rejects(request(), failure(409));
+  observed.discoveredAt = "2026-11-11T05:00:00.000001Z";
+  result.discoveredAt = observed.discoveredAt;
+  result.recoverySeconds = saved.recoverySeconds = 59;
+  assert.deepEqual(await request(), result);
+  result.recoverySeconds = saved.recoverySeconds = 60;
+  await assert.rejects(request(), failure(409));
+  result.discoveredAt = at;
+  await assert.rejects(request(), failure(409));
 });

@@ -336,8 +336,10 @@ def _change(db, sid, did, role, body):
     remark = note(body, required=action not in ("start", "archive"))
     at = now()
     recovered = _observed_at(body.get("recoveredAt"), "恢复时间", at)
-    if recovered and item["discoveredAt"]:
-        check(recovered >= item["discoveredAt"], 400, "恢复时间不能早于发现时间")
+    if recovered and item["discoveredAt"] is not None:
+        discovered = local_time(item["discoveredAt"])
+        check(discovered is not None, 400, "原发现时间或时区无效，请先核对或留空恢复时间")
+        check(local_time(recovered) >= discovered, 400, "恢复时间不能早于发现时间")
     supplement = losses.prepare(db, item, body)
     prepared = photos.prepare(body.get("photos", []))
     result = remark if action == "submit" else item["result"]

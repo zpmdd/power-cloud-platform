@@ -1,4 +1,10 @@
-import { instant, runningPeriod, secondsSinceDiscovery } from "../src/app/dashboard/defects/elapsed";
+import {
+  firstRecovery,
+  instant,
+  localTimeText,
+  runningPeriod,
+  secondsSinceDiscovery,
+} from "../src/app/dashboard/defects/elapsed";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -15,6 +21,29 @@ test("缺陷时间按明确偏移比较，东八区月末、UTC 与负偏移表�
   }
   assert.equal(instant("2024-03-01T00:00+08:00"), start + 5000);
   assert.equal(instant("2024-03-01T00:00:00.123456+08:00"), start + 5123);
+});
+
+test("发现时刻进位到下个整秒，日期显示采用固定东八区", () => {
+  const end = Date.UTC(2024, 1, 29, 16);
+  assert.equal(firstRecovery("2024-02-29T15:59:59.000001Z"), end);
+  assert.equal(firstRecovery("2024-03-01T08:00:00+16:00"), end);
+  assert.equal(firstRecovery("2024-02-29T15:59:59.000000Z"), end - 1000);
+  assert.equal(firstRecovery("2024-02-29T23:59:59"), null);
+  assert.equal(localTimeText("1991-06-30T15:59:59.999999Z"), "1991-06-30 23:59:59");
+  assert.equal(localTimeText("0001-01-01T00:00+09:00"), null);
+  assert.equal(localTimeText("9999-12-31T16:00Z"), null);
+});
+
+test("本机时钟区分同毫秒内的旧记录，不提前跨秒计时", () => {
+  const discoveredAt = "2024-02-29T15:59:58.000001Z";
+  const reportedAt = "2024-02-29T15:59:58.000002Z";
+  const period = runningPeriod({ ...item, discoveredAt, reportedAt });
+  assert.ok(period);
+  const now = Date.UTC(2024, 1, 29, 15, 59, 58);
+  assert.equal(secondsSinceDiscovery(period, now), null);
+  assert.equal(secondsSinceDiscovery(period, now + 1000), 0);
+  assert.equal(secondsSinceDiscovery(period, now + 1001), 1);
+  assert.equal(runningPeriod({ ...item, discoveredAt: reportedAt, reportedAt: discoveredAt }), null);
 });
 
 test("不推断缺失的时区和无效日期，发现晚于报缺时不显示当前估算", () => {

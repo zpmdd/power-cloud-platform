@@ -41,7 +41,7 @@ import {
   timeText,
   validLoss,
 } from "./defects";
-import { instant } from "./elapsed";
+import { firstRecovery, instant } from "./elapsed";
 import { StatusLabel } from "./fields";
 import { SurveyEvidence } from "./survey-evidence";
 
@@ -304,8 +304,10 @@ function Processing({
   );
   const returned = item.status === "returned" && item.history.findLast((event) => event.action === "return");
   const previous = returned && item.history.findLast((event) => event.action === "submit");
+  const earliest = firstRecovery(item.discoveredAt);
+  const recoveryMin = earliest === null ? undefined : new Date(earliest + 8 * 3_600_000).toISOString().slice(0, 19);
   const earlyRecovery = Boolean(
-    recoveredAt && item.discoveredAt && Date.parse(`${recoveredAt}+08:00`) < Date.parse(item.discoveredAt),
+    recoveredAt && item.discoveredAt != null && (earliest === null || Date.parse(`${recoveredAt}+08:00`) < earliest),
   );
   const discardMessage = submitting
     ? "继续操作将清除当前工单未保存的文字、恢复时刻、补报电量和选图。请先留存需要的内容。"
@@ -500,7 +502,7 @@ function Processing({
                   id="defect-recovered"
                   type="datetime-local"
                   step={1}
-                  min={item.discoveredAt?.slice(0, 19)}
+                  min={recoveryMin}
                   className="max-w-sm"
                   value={recoveredAt}
                   disabled={blocked}
@@ -509,7 +511,9 @@ function Processing({
                 />
                 {earlyRecovery ? (
                   <p role="alert" className="text-destructive text-xs">
-                    恢复时刻不能早于发现时间。
+                    {earliest === null
+                      ? "原发现时间或时区不明，请核对或留空恢复时间。"
+                      : `恢复时刻不能早于 ${recoveryMin?.replace("T", " ")}。`}
                   </p>
                 ) : (
                   <p className="text-muted-foreground text-xs">仅在有明确恢复时间时填写，归档不会自动补记。</p>

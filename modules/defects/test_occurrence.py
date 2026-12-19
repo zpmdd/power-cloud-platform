@@ -27,6 +27,39 @@ class OccurrenceTest(DefectCase):
         self.assertEqual(result["history"][:-1], item["history"])
         return result
 
+    def test_legacy_date_bounds_and_long_fractional_duration(self):
+        from modules.defects.timestamps import elapsed, local_day_sql, local_time
+
+        for stamp, expected in (("0001-01-01T00:00+08:00", "0001-01-01"),
+                                ("0001-01-01T00:00+08:01", None),
+                                ("9999-12-31T15:59:59.999999Z", "9999-12-31"),
+                                ("9999-12-31T16:00Z", None)):
+            parsed = local_time(stamp)
+            self.assertEqual(parsed and parsed.date().isoformat(), expected)
+            day = self.db.execute(f"SELECT {local_day_sql('v')} FROM (SELECT ? AS v)", (stamp,))
+            self.assertEqual(day.fetchone()[0], expected)
+        days = (datetime(2400, 1, 1) - datetime(2000, 1, 1)).days
+        self.assertEqual(elapsed("2000-01-01T00:00:00.000001Z", "2400-01-01T00:00Z"), days * 86400 - 1)
+
+    def test_recovery_compares_exact_instants_for_legacy_events(self):
+        for stamp, valid, seconds in (
+                ("2026-10-31T16:00:00.000001Z", "2026-11-01T00:01:00", 59),
+                ("2026-11-01T08:00:00+16:00", "2026-11-01T00:00:00", 0),
+                ("2026-10-31T16:00:00", None, None)):
+            item = self.call(body=dict(REPORT, discoveredAt="2026-11-01T00:00"))
+            with self.db:
+                self.db.execute("UPDATE defects_event_times SET observedAt=? WHERE defectId=?",
+                                (stamp, item["id"]))
+            item = self.call(item["id"])
+            rejected = "2026-11-01T00:00:00" if seconds == 59 else "2026-10-31T23:59:59"
+            body = dict(version=1, action="submit", note="虚构复测", recoveredAt=rejected)
+            self.reject(400, item["id"] + "/actions", body)
+            self.assertEqual(self.call(item["id"]), item)
+            saved = self.action(item, "submit", note="虚构复核", recoveredAt=valid)
+            self.assertEqual(saved["discoveredAt"], stamp)
+            self.assertEqual(saved["recoverySeconds"], seconds)
+            self.assertEqual(saved["history"][-1]["recoverySeconds"], seconds)
+
     def test_discovery_start_progress_and_two_submissions(self):
         equipment = list(devices("S1"))
         item = self.call(body=dict(REPORT, discoveredAt="2026-10-31T23:50"))

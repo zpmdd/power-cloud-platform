@@ -3,11 +3,11 @@ import { useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { type Role, roles, timestamp } from "@/lib/power";
+import { type Role, roles } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
-import { instant } from "../defects/elapsed";
+import { localTimeText } from "../defects/elapsed";
 import { CasePhotos } from "./case-photos";
 import { duration, matchesCase, samePublication } from "./case-source";
 
@@ -49,7 +49,7 @@ type Change = {
 };
 
 export function recorded(at: string | null | undefined, missing = "未记录") {
-  return at && instant(at) !== null ? timestamp(at) : missing;
+  return localTimeText(at) ?? missing;
 }
 
 export function sourceLabel(row: KnowledgeCase) {
