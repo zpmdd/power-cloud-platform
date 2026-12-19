@@ -3,6 +3,7 @@ import shutil
 import sqlite3
 import unittest
 from contextlib import closing
+from datetime import datetime, timedelta
 
 if __package__:
     from . import test_activity_link
@@ -143,6 +144,53 @@ class DrillActivityTest(unittest.TestCase):
                 self.assertEqual(final["days"], initial["days"])
                 self.assertEqual(api.request("manager", "/stations/S2/exchange/inbox"), [])
                 api.check_pages(2, "exchange")
+            self.check_copy(demo)
+
+    def test_five_sources_of_records_preserve_receipts_and_delay_recovery(self):
+        api = self.api
+        for demo in (True, False):
+            with self.subTest(demo=demo), api.station(demo):
+                task = api.send("tasks", {"planId": "S1-P1"})
+                api.changed("task", ("巡检派单", task["id"], task["version"], "operator"))
+                overview = "exchange/overview"
+                payloads = {}
+                initial = api.send(overview)
+                for choice in initial["candidates"]:
+                    payloads.setdefault(choice["kind"], choice)
+                day = initial["days"][0]
+                payloads["energy"] = dict(kind="energy", deviceId="S1-D1", date=day["date"],
+                                          dailyVersion=day["version"], kwh=21)
+                labels = {"station": "模拟站点消息", "device": "模拟设备消息", "defect": "模拟缺陷消息",
+                          "inspection": "模拟巡检消息", "energy": "模拟读数"}
+                self.assertEqual(set(labels), set(payloads))
+                late = (datetime.fromisoformat(initial["serverTime"]) - timedelta(
+                    seconds=initial["delayThresholdSeconds"] + 1)).isoformat()
+                messages = "exchange/messages"
+                accepted = {}
+                for kind, body in payloads.items():
+                    sample = dict(body, messageNo=kind, source=initial["sources"][0], occurredAt=late)
+                    api.request("operator", "/stations/S2/" + messages, sample, 403)
+                    api.send(messages, sample, status=403, role=api.reader)
+                    row = self.saved(messages, sample, "exchange", "接收" + labels[kind])
+                    self.assertTrue(row["delayed"])
+                    self.assertTrue(api.send(messages, sample)["replayed"])
+                    accepted[kind] = row["id"]
+                current = api.send(overview, role=api.reader)
+                self.assertEqual({a["subjectId"] for a in current["alerts"]}, set(accepted.values()))
+                self.assertEqual(api.send("exchange/messages"), [])
+                # 不同来源的同类别及时数据不应恢复原迟到告警。
+                good = dict(payloads["station"], occurredAt=current["serverTime"], source=initial["sources"][1],
+                            messageNo="other-source")
+                self.saved(messages, good, "exchange", "接收模拟站点消息")
+                bad = dict(good, source=initial["sources"][0], value="invalid", messageNo="bad-value")
+                rejected = self.saved(messages, bad, "exchange", "拒收模拟站点消息")
+                self.assertTrue(all(a["status"] == "open" for a in api.send(overview + "/alerts")))
+                fixed = dict(good, source=initial["sources"][0], messageNo="corrected", correctsId=rejected["id"])
+                repair = self.saved(messages, fixed, "exchange", "纠正模拟站点消息")
+                alerts = api.send(overview + "/alerts", role=api.reader)
+                recovered = {a["subjectId"] for a in alerts if a["recoveryId"] == repair["id"]}
+                self.assertEqual(recovered, {accepted["station"], rejected["id"]})
+                self.assertEqual(sum(a["status"] == "open" for a in alerts), 4)
             self.check_copy(demo)
 
     def test_recording_failure_rolls_back_all_three_writes(self):

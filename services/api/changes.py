@@ -139,9 +139,12 @@ def _checklist(tail, result):
 
 def _exchange(collection, result):
     if collection == "messages":
+        kind = result.get("kind") or "energy"
+        label = {"station": "模拟站点消息", "device": "模拟设备消息", "defect": "模拟缺陷消息",
+                 "inspection": "模拟巡检消息", "energy": "模拟读数"}[kind]
         if result["status"] == "rejected":
-            return "拒收模拟读数"
-        return "纠正模拟读数" if result["correctsId"] else "接收模拟读数"
+            return "拒收" + label
+        return ("纠正" if result["correctsId"] else "接收") + label
     if collection == "subscriptions":
         return "订阅本地收件箱"
     attempt = "重试本地投递" if result["version"] > 1 else "本地投递"
@@ -163,11 +166,13 @@ def drill_operations(db):
         item = json.loads(raw)
         yield "aerial", sid, key, version, item["role"], item["actorId"], _AERIAL[item["kind"], item["action"]]
     for collection, query in (
-            ("messages", "SELECT stationId,id,version,role,actorId,status,correctsId FROM exchange_messages"),
+            ("messages", """SELECT m.stationId,m.id,m.version,m.role,m.actorId,m.status,m.correctsId,e.kind
+                            FROM exchange_messages m LEFT JOIN exchange_events e
+                            ON e.stationId=m.stationId AND e.messageId=m.id"""),
             ("subscriptions", "SELECT stationId,id,version,role,actorId FROM exchange_subscriptions"),
             ("publications", "SELECT stationId,publicationId,version,role,actorId,status FROM exchange_attempts")):
         for row in db.execute(query):
-            yield "exchange", *tuple(row)[:5], _exchange(collection, row)
+            yield "exchange", *tuple(row)[:5], _exchange(collection, dict(row))
 
 
 def _changes(sid, resource, tail, result):

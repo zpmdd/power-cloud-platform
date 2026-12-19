@@ -124,7 +124,8 @@ class ImageryHTTPTest(unittest.TestCase):
                     compare(duplicate, api.demo)
                 with api.service(demo=True):
                     for route in (defect, defect + "/history", "defects?status=archived", "defects/stats",
-                                  "defects/stats/export", path, path + "/evidence", "survey-reports"):
+                                  "defects/stats/export", path, path + "/evidence", "survey-reports",
+                                  "exchange/overview"):
                         api.send(route, status=409)
                     api.send(path + "/actions", step(4, "approve"), status=409, role="reviewer")
                     self.assertEqual(api.send("defects?status=reported")[0]["status"], "reported")
