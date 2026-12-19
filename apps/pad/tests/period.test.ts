@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { filterTasks } from '../src/TaskList'
-import { isTask, samePeriod, type Task } from '../src/tasks'
+import { dispatchDate, isTask, samePeriod, stamp, type Task } from '../src/tasks'
 import { items } from './samples'
 
 const old: Task = {
@@ -16,6 +16,37 @@ const old: Task = {
 const first = { ...old, id: 'first', planVersion: 1, plannedDate: '2026-12-31', inspectionItems: items, answers: [] }
 const span = { ...first, id: 'span', plannedEndDate: '2027-01-02' }
 const second = { ...first, id: 'second', plannedDate: '2027-01-01', plannedEndDate: '2027-02-01' }
+
+function dispatched(at: string): Task {
+  return { ...old, history: [{ ...old.history[0], at }] }
+}
+
+it.each([
+  ['1991-06-30T23:59:59+08:00', '1991-06-30', '06/30 23:59'],
+  ['1991-06-30T15:59:59Z', '1991-06-30', '06/30 23:59'],
+  ['1991-07-01T00:59:59+09:00', '1991-06-30', '06/30 23:59'],
+  ['1991-06-30T16:00:00Z', '1991-07-01', '07/01 00:00'],
+  ['2026-12-31T08:05:42+08:00', '2026-12-31', '12/31 08:05'],
+])('派发日和流转时刻按固定东八区显示，保留原时间 %s', (at, day, time) => {
+  const task = dispatched(at)
+  expect(isTask(task)).toBe(true)
+  expect(dispatchDate(task)).toBe(day)
+  expect(stamp(task.history[0].at)).toBe(time)
+  expect(task.history[0].at).toBe(at)
+})
+
+it('夏令时期间跨月前后相邻两秒按东八区派发日检索，计划日仍独立筛选', () => {
+  const june = dispatched('1991-06-30T23:59:59+08:00')
+  const july = { ...dispatched('1991-06-30T16:00:00Z'), id: 'july' }
+  const planned = { ...first, history: june.history, plannedDate: '1991-07-01' }
+  const all = [june, july, planned]
+  expect(all.every(isTask)).toBe(true)
+  expect(filterTasks(all, '待处理', '派发 1991-06-30')).toEqual([june, planned])
+  expect(filterTasks(all, '待处理', '派发 1991-07-01')).toEqual([july])
+  expect(filterTasks(all, '全部', '1991-06-30')).toEqual([june])
+  expect(filterTasks(all, '全部', '1991-07-01')).toEqual([july, planned])
+  expect(filterTasks(all, '全部', '', '1991-07-01')).toEqual([planned])
+})
 
 it('计划日命中跨月跨年任务的起止日和中间日，重叠期间每单只列一次', () => {
   const all = [old, first, span, second]

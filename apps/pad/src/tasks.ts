@@ -231,12 +231,14 @@ export function prioritize(tasks: Task[]) {
   return [...tasks].sort((a, b) => order[a.status] - order[b.status])
 }
 
+// 站内记录按固定东八区归档。Etc/GMT 的符号相反，-8 表示 UTC+08:00，历史日期也不加夏令时。
+const stationTimeZone = 'Etc/GMT-8'
 const localTime = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
   day: '2-digit',
   hour: '2-digit',
   minute: '2-digit',
-  timeZone: 'Asia/Shanghai',
+  timeZone: stationTimeZone,
   hourCycle: 'h23',
 })
 export function stamp(date: string) {
@@ -247,7 +249,7 @@ const localDate = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',
-  timeZone: 'Asia/Shanghai',
+  timeZone: stationTimeZone,
 })
 
 export function dispatchDate(task: Task) {
