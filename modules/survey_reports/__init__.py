@@ -14,7 +14,6 @@ FINDINGS = ("clear", "abnormal", "unknown")
 DEFECTS = (*defects.STATUSES, "none")
 CHOICES = {"status": STATUSES, "finding": FINDINGS, "defectStatus": DEFECTS}
 MONTH = re.compile(r"[1-9][0-9]{3}-(?:0[1-9]|1[0-2])")
-DAMAGED = "关联工单与处理记录不一致，请核对原始记录"
 
 
 def initialize(db):
@@ -49,39 +48,11 @@ def _filters(path, query, export):
     return filters
 
 
-def _defect(db, sid, did):
-    # 只投影关联单和处理记录。缺陷详情还会加载消缺附图，不属于航巡原图。
-    row = db.execute("""
-        SELECT id,categoryId,categoryName,status,version,reportedAt,result
-        FROM defects_records WHERE stationId=? AND id=?""", (sid, did)).fetchone()
-    check(row, 409, DAMAGED)
-    item = dict(zip(("id", "categoryId", "categoryName", "status", "version", "reportedAt", "result"), row))
-    history = []
-    current, result = None, ""
-    for version, action, status, role, at, note in db.execute("""
-            SELECT version,action,status,role,at,note FROM defects_history
-            WHERE stationId=? AND defectId=? ORDER BY version""", (sid, did)):
-        check(version == len(history) + 1 and isinstance(note, str) and isinstance(at, str), 409, DAMAGED)
-        if not history:
-            check((action, status, role) == ("report", "reported", "reviewer"), 409, DAMAGED)
-        else:
-            check(action in defects.TRANSITIONS, 409, DAMAGED)
-            owner, sources, target = defects.TRANSITIONS[action]
-            check(role == owner and current in sources and status == (target or current), 409, DAMAGED)
-        current = status
-        if action == "submit":
-            result = note
-        history.append(dict(version=version, action=action, status=status, role=role, at=at, note=note))
-    check(history and (len(history), current, result) == (item["version"], item["status"], item["result"]),
-          409, DAMAGED)
-    return dict(item, history=history)
-
-
 def _task_ids(item):
     return {item["taskId"], item["recaptureTaskId"]} - {None}
 
 
-def _select(db, sid, case, filters):
+def _select(case, filters):
     steps = case["history"]
     month = steps[0]["at"][:7]
     if not filters.get("startMonth", "") <= month <= filters.get("endMonth", "9999-12"):
@@ -96,7 +67,7 @@ def _select(db, sid, case, filters):
     finding = next((s["finding"] for s in reversed(steps) if s["action"] == "compare"), None)
     if "finding" in filters and filters["finding"] != (finding or "unknown"):
         return None
-    linked = _defect(db, sid, case["defectId"]) if case["defectId"] else None
+    linked = case["defect"]
     if "defectStatus" in filters and filters["defectStatus"] != (linked["status"] if linked else "none"):
         return None
     history = [{k: v for k, v in s.items() if k not in ("requestId", "actorId")} for s in steps]
@@ -145,13 +116,13 @@ def _report(db, sid, role, filters):
     if "deviceId" in filters:
         check(filters["deviceId"] in device_ids, 404, "本站没有该设备")
         device_ids = {filters["deviceId"]}
-    cases = records.read(db, sid, tasks=tasks)
+    cases = records.read(db, sid, tasks=tasks, include_defect=True)
     if "caseId" in filters:
         check(any(c["id"] == filters["caseId"] for c in cases), 404, "本站没有该影像单")
     items, months = [], defaultdict(list)
     task_counts, device_counts = Counter(), Counter()
     for case in cases:
-        item = _select(db, sid, case, filters)
+        item = _select(case, filters)
         if item:
             items.append(item)
             months[item["capturedAt"][:7]].append(item)

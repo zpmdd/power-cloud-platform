@@ -196,6 +196,14 @@ def _filters(filters, management):
     return clauses, args
 
 
+def _checked_cases(db, sid, rows, catalog):
+    links = defects.survey_links(db, sid)
+    for row in rows:
+        if row["source"] == "defect":
+            defects.check_survey_link(db, sid, row, links)
+        yield _case(row, catalog)
+
+
 def _read(db, sid, role, management, case_id, query):
     check(case_id is None or not query, 400, "详情不接受筛选项")
     for values in query.values():
@@ -208,11 +216,12 @@ def _read(db, sid, role, management, case_id, query):
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     catalog = _catalog(db, sid, role)
     rows = db.execute(_cases(db) + where + " ORDER BY c.archivedAt DESC, c.id", args)
+    cases = _checked_cases(db, sid, rows, catalog)
     if case_id is not None:
-        row = rows.fetchone()
-        check(row, 404, "案例不存在")
-        return _case(row, catalog)
-    return [_case(row, catalog) for row in rows]
+        case = next(cases, None)
+        check(case, 404, "案例不存在")
+        return case
+    return list(cases)
 
 
 def _preview(db, sid, role, body):
@@ -233,7 +242,7 @@ def _preview(db, sid, role, body):
     clauses.append("c.id IN (" + ",".join(":" + key for key in ids) + ")")
     rows = db.execute(_cases(db) + " WHERE " + " AND ".join(clauses), dict(args, **ids, sid=sid))
     catalog = _catalog(db, sid, role)
-    current = {row["id"]: _case(row, catalog) for row in rows}
+    current = {case["id"]: case for case in _checked_cases(db, sid, rows, catalog)}
     for case_id, ref in refs.items():
         if case_id not in current:
             exists = db.execute("""SELECT 1 FROM defects_records WHERE stationId=? AND id=?

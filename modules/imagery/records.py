@@ -98,9 +98,10 @@ def _defect(db, sid, key, did, history):
         draft["deviceId"], draft["categoryId"], history[-2]["categoryName"], draft["description"],
         draft["location"], last["at"], "report", last["role"], last["at"],
         draft["description"], draft["discoveredAt"]))
+    return defects.survey_order(db, sid, did)
 
 
-def _replay(db, sid, row, tasks, types, full):
+def _replay(db, sid, row, tasks, types, full, include_defect):
     key, task, device, status, version, did, digest = row
     require(rules.valid_id(key) and task in tasks and device in types)
     history = []
@@ -130,11 +131,13 @@ def _replay(db, sid, row, tasks, types, full):
                 status=status, defectId=did, history=history)
     require(report_snapshot(item) == digest)
     _files(db, sid, key, history, full)
-    _defect(db, sid, key, did, history)
+    order = _defect(db, sid, key, did, history)
+    if include_defect:
+        item["defect"] = order
     return item
 
 
-def read(db, sid, key=None, *, full=False, tasks=None):
+def read(db, sid, key=None, *, full=False, tasks=None, include_defect=False):
     if tasks is None:
         tasks = aerial.completed_tasks(db, sid)
     task_ids = {t["id"] for t in tasks}
@@ -142,9 +145,13 @@ def read(db, sid, key=None, *, full=False, tasks=None):
     sql = "SELECT id,taskId,deviceId,status,version,defectId,snapshot FROM imagery_cases WHERE stationId=?"
     if key is not None:
         sql += " AND id=?"
-    rows = db.execute(sql + " ORDER BY rowid DESC", (sid,) if key is None else (sid, key))
+    else:
+        # 同秒按最后一步实际追加顺序排列。重放不写新步骤，不改变顺序。
+        sql += """ ORDER BY (SELECT s.rowid FROM imagery_steps s WHERE s.stationId=imagery_cases.stationId
+                    AND s.caseId=imagery_cases.id AND s.version=imagery_cases.version) DESC"""
+    rows = db.execute(sql, (sid,) if key is None else (sid, key))
     try:
-        items = [_replay(db, sid, row, task_ids, types, full) for row in rows]
+        items = [_replay(db, sid, row, task_ids, types, full, include_defect) for row in rows]
     except (Problem, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
         raise Problem(409, DAMAGED) from None
     if key is not None:

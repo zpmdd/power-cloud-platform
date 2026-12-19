@@ -91,6 +91,48 @@ class ImageryHTTPTest(unittest.TestCase):
             with self.assertRaisesRegex(Mismatch, "站内操作记录"):
                 compare(source, copy)
 
+    def test_damaged_defect_return_or_archive_blocks_reads_and_identical_restore(self):
+        api = self.api
+        with api.service(demo=True):
+            path = submit(api.send)
+            approved = api.send(path + "/actions", step(4, "approve"), role="reviewer")
+            did = approved["defectId"]
+            defect = "defects/" + did
+            for version, action in enumerate(("start", "submit", "return", "submit", "archive"), 1):
+                role = "reviewer" if action in ("return", "archive") else "operator"
+                api.send(defect + "/actions", dict(version=version, action=action, note="虚构复查"), role=role)
+            self.assertEqual(api.send(defect)["status"], "archived")
+        healthy = api.demo.with_suffix(".baseline")
+        duplicate = api.demo.with_suffix(".duplicate")
+        shutil.copyfile(api.demo, healthy)
+        with closing(sqlite3.connect(api.demo)) as db, db:
+            deleted = db.execute("DELETE FROM activity_records WHERE resource='defect' AND subjectId=? AND version=4",
+                                 (did,))
+            self.assertEqual(deleted.rowcount, 1)
+        shutil.copyfile(api.demo, duplicate)
+        with self.assertRaisesRegex(Mismatch, "航巡消缺历史"):
+            compare(duplicate, api.demo)
+        for version in (4, 6):
+            with self.subTest(version=version):
+                shutil.copyfile(healthy, api.demo)
+                with closing(sqlite3.connect(api.demo)) as db, db:
+                    deleted = db.execute("DELETE FROM defects_history WHERE stationId='S1' AND defectId=? AND version=?",
+                                         (did, version))
+                    self.assertEqual(deleted.rowcount, 1)
+                shutil.copyfile(api.demo, duplicate)
+                with self.assertRaises(Mismatch):
+                    compare(duplicate, api.demo)
+                with api.service(demo=True):
+                    for route in (defect, defect + "/history", "defects?status=archived", "defects/stats",
+                                  "defects/stats/export", path, path + "/evidence", "survey-reports"):
+                        api.send(route, status=409)
+                    api.send(path + "/actions", step(4, "approve"), status=409, role="reviewer")
+                    self.assertEqual(api.send("defects?status=reported")[0]["status"], "reported")
+                    api.send("knowledge/shares/" + did, status=409 if version == 4 else 404)
+                    selection = dict(shared=True, items=[dict(id=did, version=0)])
+                    for route in ("knowledge/shares/preview", "knowledge/shares"):
+                        api.send(route, selection, status=409)
+
     def test_defect_activity_failure_rolls_back_case_and_order(self):
         api = self.api
         with api.service(demo=True):

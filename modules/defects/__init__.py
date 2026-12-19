@@ -184,21 +184,76 @@ def _item(row):
                 elapsedSeconds=_elapsed(row["reportedAt"], row["archivedAt"]))
 
 
+BAD_SURVEY_ORDER = "航巡关联工单与处理记录不一致，请核对原始记录"
+
+
+def survey_order(db, sid, did):
+    # 只投影关联单和处理记录。缺陷详情还会加载消缺附图，不属于航巡原图。
+    row = db.execute("""
+        SELECT id,categoryId,categoryName,status,version,reportedAt,result
+        FROM defects_records WHERE stationId=? AND id=?""", (sid, did)).fetchone()
+    check(row, 409, BAD_SURVEY_ORDER)
+    item = dict(zip(("id", "categoryId", "categoryName", "status", "version", "reportedAt", "result"), row))
+    history = []
+    current, result = None, ""
+    started = False
+    for version, action, status, role, at, note in db.execute("""
+            SELECT version,action,status,role,at,note FROM defects_history
+            WHERE stationId=? AND defectId=? ORDER BY version""", (sid, did)):
+        check(version == len(history) + 1 and isinstance(note, str) and local_time(at) is not None, 409, BAD_SURVEY_ORDER)
+        if not history:
+            check((action, status, role) == ("report", "reported", "reviewer"), 409, BAD_SURVEY_ORDER)
+            check(at == item["reportedAt"], 409, BAD_SURVEY_ORDER)
+        else:
+            check(action in TRANSITIONS, 409, BAD_SURVEY_ORDER)
+            owner, sources, target = TRANSITIONS[action]
+            check(role == owner and current in sources and status == (target or current), 409, BAD_SURVEY_ORDER)
+            if action == "start":
+                check(not started, 409, BAD_SURVEY_ORDER)
+                started = True
+            if action in ("submit", "return", "progress"):
+                check(note.strip(), 409, BAD_SURVEY_ORDER)
+        current = status
+        if action == "submit":
+            result = note
+        history.append(dict(version=version, action=action, status=status, role=role, at=at, note=note))
+    check(history and (len(history), current, result) == (item["version"], item["status"], item["result"]),
+          409, BAD_SURVEY_ORDER)
+    return dict(item, history=history)
+
+
+def survey_links(db, sid, did=None):
+    # 老库和独立缺陷模块没有影像表，普通历史工单沿用原有查询规则。
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imagery_cases'").fetchone():
+        return {}
+    sql = "SELECT defectId,id,deviceId,status FROM imagery_cases WHERE stationId=? AND defectId IS NOT NULL"
+    if did is not None:
+        sql += " AND defectId=?"
+    rows = db.execute(sql, (sid,) if did is None else (sid, did))
+    return {key: (case, device, status) for key, case, device, status in rows}
+
+
+def check_survey_link(db, sid, item, links):
+    link = links.get(item["id"])
+    if link:
+        key, device, status = link
+        check(status == "approved" and device == item["deviceId"], 409, BAD_SURVEY_ORDER)
+        survey_order(db, sid, item["id"])
+        return key
+
+
 def _record(db, sid, did):
     row = db.execute(_RECORDS + " WHERE d.stationId=? AND d.id=?", (sid, did)).fetchone()
     check(row, 404, "缺陷不存在")
-    return _item(row)
+    item = _item(row)
+    source = check_survey_link(db, sid, item, survey_links(db, sid, did))
+    if source:
+        item["imageryId"] = source
+    return item
 
 
 def _detail(db, sid, did):
     item = _record(db, sid, did)
-    # 关联只取同站已复核的结构化记录。独立缺陷模块或旧库可能没有影像表。
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imagery_cases'").fetchone():
-        source = db.execute("""SELECT id FROM imagery_cases
-            WHERE stationId=? AND defectId=? AND deviceId=? AND status='approved'""",
-            (sid, did, item["deviceId"])).fetchone()
-        if source:
-            item["imageryId"] = source[0]
     item["history"] = []
     rows = db.execute("""
         SELECT h.version,h.action,h.status,h.role,h.at,h.note,t.observedAt
@@ -359,8 +414,10 @@ def _matching(db, sid, filters):
     if "description" in filters:
         clauses.append("instr(lower(d.description),lower(:description))>0")
     sql = _RECORDS + " WHERE " + " AND ".join(clauses) + " ORDER BY d.rowid DESC"
+    links = survey_links(db, sid)
     for row in db.execute(sql, params):
         item = _item(row)
+        check_survey_link(db, sid, item, links)
         if (_matches_time(item["elapsedSeconds"], elapsed)
                 and _matches_time(item["recoverySeconds"], recovery)):
             yield item

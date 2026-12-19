@@ -1,6 +1,7 @@
 """仅使用独立业务库、虚构任务及程序生成的四种色块。"""
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from domain import Problem
 from modules import aerial, defects, imagery
@@ -68,6 +69,19 @@ class ImageryTest(unittest.TestCase):
         with self.assertRaises(Problem) as caught:
             self.send(*args, **kwargs)
         self.assertEqual(caught.exception.status, code, str(caught.exception))
+
+    def test_same_second_order_follows_last_step_not_creation_or_replay(self):
+        first, second = register(self.send), register(self.send, "2")
+        with patch.object(imagery, "now", return_value="2026-11-20T08:55:00+08:00"):
+            a = self.send("imagery", batch(first))
+            original = dict(batch(second, 3), requestId="other-case")
+            b = self.send("imagery", original)
+            self.assertEqual([i["id"] for i in self.send("imagery")["items"]], [b["id"], a["id"]])
+            path = "imagery/" + a["id"]
+            self.send(path + "/actions", step(1, "interpret"))
+            self.send(path + "/recapture", batch(second, 2))
+            self.assertEqual(self.send("imagery", original), b)
+            self.assertEqual([i["id"] for i in self.send("imagery")["items"]], [a["id"], b["id"]])
 
     def test_two_rounds_return_approve_replay_and_follow_defect(self):
         path = submit(self.send)

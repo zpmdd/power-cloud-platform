@@ -12,7 +12,8 @@ from domain import STATIONS, Problem, imported_forms, valid_task_history, valid_
 from restore_support import Mismatch, independent, require, snapshot
 from server import initialize_business
 from production_dispatch import read_receipt
-from changes import PROJECT_DISPATCH_ACTION, REGISTER_ATTACHMENT_ACTION, SURVEY_DEFECT_ACTION, drill_operations
+from changes import (DEFECT_ACTIONS, PROJECT_DISPATCH_ACTION, REGISTER_ATTACHMENT_ACTION,
+                     SURVEY_DEFECT_ACTION, drill_operations)
 from modules import ACTOR_MODULES, evidence, production, sites
 from modules.assets import register_attachments
 from modules.defects import photos as defect_photos
@@ -142,6 +143,19 @@ def check_drills(db, account_mode):
     require(all((actor is not None) == account_mode for _, _, _, _, _, actor, _ in expected),
             "演练身份与业务库模式不一致")
     require(expected == Counter(map(tuple, recorded)), "演练历史与站内操作记录不一致")
+
+    # 航巡复核只产生第一版，此后处理沿用缺陷操作。后续历史只含角色，可核对身份模式。
+    steps = db.execute("""
+        SELECT h.stationId,h.defectId,h.version,h.role,h.action FROM defects_history h
+        JOIN imagery_cases c ON h.stationId=c.stationId AND h.defectId=c.defectId
+        WHERE h.version>1""")
+    expected_followups = Counter((sid, did, v, role, DEFECT_ACTIONS[action], account_mode)
+                                 for sid, did, v, role, action in steps)
+    followups = db.execute("""
+        SELECT a.stationId,a.subjectId,a.version,a.role,a.action,a.actorId IS NOT NULL
+        FROM activity_records a JOIN imagery_cases c ON a.stationId=c.stationId AND a.subjectId=c.defectId
+        WHERE a.resource='defect' AND a.version>1""")
+    require(expected_followups == Counter(map(tuple, followups)), "航巡消缺历史与站内操作记录不一致")
 
 
 def check_records(db, mode):
