@@ -90,7 +90,8 @@ export function allowedActions(role: Role, status: TaskStatus): TaskAction[] {
 export const number = (value: number) => value.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 export const signed = (value: number) => (value > 0 ? "+" : "") + number(value);
 export const monthLabel = (month: string) => `${month.slice(0, 4)} 年 ${Number(month.slice(5))} 月`;
-export const timestamp = (at: string) => new Date(at).toLocaleString("sv-SE", { timeZone: "Asia/Shanghai" });
+// 业务日期按固定东八区归档。Etc/GMT 使用反向符号，-8 表示 UTC+08:00，不应用历史夏令时。
+export const timestamp = (at: string) => new Date(at).toLocaleString("sv-SE", { timeZone: "Etc/GMT-8" });
 
 export function reconcile(energy: Energy) {
   const [year, month] = energy.month.split("-").map(Number);

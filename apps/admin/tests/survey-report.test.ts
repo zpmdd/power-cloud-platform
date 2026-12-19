@@ -265,6 +265,25 @@ test("跨月明细只列首批月，按原图顺序保留退回、更正、复�
   assert.doesNotMatch(archiveMarkup(data), /<button[^>]* disabled=/);
 });
 
+test("航巡报告首批、复核和关联缺陷单按原单东八区展示，历史六月末不跳月", () => {
+  const data = sample();
+  const time = "1991-06-30T23:59:59+08:00";
+  data.filters = { ...data.filters, startMonth: "1991-06", endMonth: "1991-06" };
+  data.periods[0].month = "1991-06";
+  const item = data.items[0];
+  item.capturedAt = time;
+  item.updatedAt = time;
+  for (const step of item.history) step.at = time;
+  assert.ok(item.defect);
+  item.defect.reportedAt = time;
+  for (const step of item.defect.history) step.at = time;
+  assert.ok(validReport(data, sid, data.filters));
+  const row = renderToStaticMarkup(createElement(Cases, { data, only: () => undefined }));
+  assert.match(row, /首批 1991-06-30 23:59:59/);
+  assert.match(row, /报缺于 1991-06-30 23:59:59/);
+  assert.doesNotMatch(row, /1991-07-01/);
+});
+
 test("报告内两批四张图的摘要必须各不相同", () => {
   for (const which of [0, 2]) {
     const report = sample();

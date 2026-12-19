@@ -4,10 +4,18 @@ import {
   tabGroups,
   visit,
 } from "../src/app/dashboard/_components/workspace/navigation";
-import { allowedActions, type Energy, reconcile, validReading } from "../src/lib/power";
+import { allowedActions, type Energy, reconcile, timestamp, validReading } from "../src/lib/power";
 import { normalizePreferences } from "../src/lib/preferences/preferences-config";
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("报表与业务记录按固定东八区显示，历史夏令时不推到次月", () => {
+  for (const value of ["1991-06-30T23:59:59+08:00", "1991-06-30T15:59:59.999Z", "1991-06-30T08:59:59-07:00"])
+    assert.equal(timestamp(value), "1991-06-30 23:59:59");
+  assert.equal(timestamp("1991-06-30T16:00:00Z"), "1991-07-01 00:00:00");
+  assert.equal(timestamp("2024-02-29T15:59:59Z"), "2024-02-29 23:59:59");
+  assert.equal(timestamp("2024-12-31T16:00:00Z"), "2025-01-01 00:00:00");
+});
 
 test("计划偏差和日报对账差额分别计算，闰年按日历天数分摊", () => {
   const energy: Energy = {
