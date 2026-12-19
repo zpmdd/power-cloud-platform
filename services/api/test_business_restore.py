@@ -141,6 +141,28 @@ class BusinessRestoreTest(unittest.TestCase):
                     right.write_bytes(left.read_bytes())
                     self.compare(left, right, 1, "巡检照片")
 
+    def test_defect_photo_gaps_and_lost_round_before_sealing(self):
+        with self.service(demo=True):
+            path = "/stations/S1/defects"
+            case = self.request("operator", path)[0]
+            self.request("operator", f"{path}/{case['id']}/actions",
+                         dict(version=case["version"], action="progress", note="虚构附图",
+                              photos=[upload(png(200)), upload(png(300))]))
+        self.compare(self.demo, self.backup(self.demo), 0, "结构和内容一致")
+        for change, values in (
+            ("DELETE FROM defects_photos WHERE position=1", ()),
+            ("DELETE FROM defects_photos WHERE position=2", ()),
+            ("DELETE FROM defects_photos", ()),
+            ("UPDATE defects_photos SET content=zeroblob(length(content))", ()),
+            ("UPDATE defects_photos SET content=? WHERE position=1", (png(200, b"\\0abc"),)),
+            ("DELETE FROM defects_photo_rounds", ()),
+        ):
+            with self.subTest(change=change):
+                left = self.backup(self.demo, change, values)
+                right = left.with_name("损坏前未封存的副本.sqlite")
+                right.write_bytes(left.read_bytes())
+                self.compare(left, right, 1, "消缺附图")
+
     def test_order_statistics_and_version_marker(self):
         with create_server(self.demo):
             pass

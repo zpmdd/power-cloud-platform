@@ -14,6 +14,7 @@ from production_dispatch import read_receipt
 from changes import PROJECT_DISPATCH_ACTION, REGISTER_ATTACHMENT_ACTION
 from modules import evidence, production, sites
 from modules.assets import register_attachments
+from modules.defects import photos as defect_photos
 from modules.production import photos
 
 
@@ -88,6 +89,10 @@ def check_project_records(db):
         registered.update(sid for (sid,) in db.execute("SELECT station FROM trial_stations")
                           if isinstance(sid, str) and sid.strip())
         _check_inspections(db, registered)
+        try:
+            defect_photos.check_restore(db)
+        except Problem:
+            raise Mismatch("消缺附图与处理记录不符") from None
         for row in db.execute("SELECT * FROM production_tasks"):
             task = dict(row)
             require(task["stationId"] in registered, "生产工单站点无效")
