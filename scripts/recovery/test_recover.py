@@ -68,6 +68,28 @@ class ServiceTest(CommandTest):
         self.assertNotIn(str(self.root), result.stdout)
         return seconds
 
+    def test_drill_history_required_before_sealing_a_manifest(self):
+        for demo in (True, False):
+            with self.subTest(demo=demo), self.service(demo=demo):
+                self.request("operator", "/stations/S1/permit-drills", dict(
+                    requestId="sample", type="work", deviceId="S1-D1", title="虚构核对"))
+                self.request("operator", "/stations/S1/aerial/nests", dict(code="N1", name="虚构甲巢"))
+                self.request("operator", "/stations/S1/exchange/subscriptions", dict(
+                    source="meter-a", subscriber="local-ops"))
+            source = self.demo if demo else self.business
+            manifest = source.with_suffix(".manifest")
+            self.command("manifest", source, "-o", manifest)
+            self.command("verify", source, "-m", manifest, "--exact")
+            for table, warning in (("permit_drill_steps", "permit-drills"), ("aerial_history", "aerial"),
+                                   ("exchange_subscriptions", "站内操作记录"), ("activity_records", "站内操作记录")):
+                faulty = source.with_suffix(".faulty")
+                backup(source, faulty)
+                with closing(sqlite3.connect(faulty)) as db, db:
+                    self.assertGreater(db.execute("DELETE FROM " + table).rowcount, 0)
+                output = source.with_suffix(".invalid")
+                self.command("manifest", faulty, "-o", output, error=warning)
+                self.assertFalse(output.exists())
+
     def test_two_offline_chains(self):
         for demo in (True, False):
             with self.subTest(demo=demo):

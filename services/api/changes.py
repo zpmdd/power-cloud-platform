@@ -1,4 +1,6 @@
 """从已保存的业务结果提取操作元数据。只处理明确列出的资源，不保存请求体。"""
+import json
+
 from modules import activity
 
 
@@ -19,6 +21,13 @@ _EVENT = {"report": "登记不安全事件", "correct": "更正不安全事件",
           "analyze": "分析事件", "investigate": "调查事件",
           "plan": "制定事件处理计划", "submit": "提交事件处理结果", "evaluate": "评价事件处理结果",
           "return": "退回事件处理结果", "close": "关闭事件"}
+_DRILL = {"fill": "演练填票送审", "return": "演练审核退回", "resubmit": "演练更正重送",
+          "approve": "演练审核通过", "issue": "模拟签发", "permit": "模拟许可",
+          "execute": "模拟执行", "finish": "演练终结", "archive": "演练归档"}
+_AERIAL = {("nest", "register"): "登记虚构机巢", ("drone", "register"): "登记虚构无人机",
+           ("drone", "bind"): "调整虚构机巢关联", ("nest", "telemetry"): "录入机巢模拟回执",
+           ("drone", "telemetry"): "录入无人机模拟回执", ("task", "register"): "登记航巡演练任务",
+           ("task", "receipt"): "录入航巡进度回执", ("task", "review"): "记录航巡复核说明"}
 
 
 def _event(resource, labels, result):
@@ -125,8 +134,41 @@ def _checklist(tail, result):
         yield "checkItem", action, result["id"], result["version"]
 
 
+def _exchange(collection, result):
+    if collection == "messages":
+        if result["status"] == "rejected":
+            return "拒收模拟读数"
+        return "纠正模拟读数" if result["correctsId"] else "接收模拟读数"
+    if collection == "subscriptions":
+        return "订阅本地收件箱"
+    attempt = "重试本地投递" if result["version"] > 1 else "本地投递"
+    return attempt + ("成功" if result["status"] == "delivered" else "失败")
+
+
+def drill_operations(db):
+    """恢复核对专用。按已校验的业务历史还原每次落库应该留下的操作。"""
+    for sid, key, version, role, actor, action in db.execute(
+            "SELECT stationId,drillId,version,role,actorId,action FROM permit_drill_steps"):
+        yield "permitDrills", sid, key, version, role, actor, _DRILL[action]
+    for sid, key, version, raw in db.execute("SELECT stationId,id,version,snapshot FROM aerial_history"):
+        item = json.loads(raw)
+        yield "aerial", sid, key, version, item["role"], item["actorId"], _AERIAL[item["kind"], item["action"]]
+    for collection, query in (
+            ("messages", "SELECT stationId,id,version,role,actorId,status,correctsId FROM exchange_messages"),
+            ("subscriptions", "SELECT stationId,id,version,role,actorId FROM exchange_subscriptions"),
+            ("publications", "SELECT stationId,publicationId,version,role,actorId,status FROM exchange_attempts")):
+        for row in db.execute(query):
+            yield "exchange", *tuple(row)[:5], _exchange(collection, row)
+
+
 def _changes(sid, resource, tail, result):
-    if resource == "tasks":
+    if resource == "permit-drills":
+        yield _event("permitDrills", _DRILL, result)
+    elif resource == "aerial":
+        yield "aerial", _AERIAL[result["kind"], result["action"]], result["id"], result["version"]
+    elif resource == "exchange":
+        yield "exchange", _exchange(tail[0], result), result["id"], result["version"]
+    elif resource == "tasks":
         if tail in (["review"], ["import"]):
             for task in result["tasks"]:
                 yield _event("task", _TASK, task)

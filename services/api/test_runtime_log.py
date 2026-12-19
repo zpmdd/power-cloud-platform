@@ -71,6 +71,15 @@ class RuntimeTest(unittest.TestCase):
         for private in (saved["id"], "S1", "manager", "private-failure", "localhost", str(self.root)):
             self.assertNotIn(private, raw)
 
+    def test_permit_category_keeps_station_and_record_out_of_runtime_log(self):
+        self.serve()
+        reference = token_hex(16)
+        key, _ = self.send("stations/S1/permit-drills/drill-" + reference, 404)
+        self.assertEqual(summarize(self.folder, key)["resource"], "permitDrills")
+        raw = (self.folder / "requests.log").read_text()
+        self.assertNotIn(reference, raw)
+        self.assertNotIn("S1", raw)
+
     def test_parallel_reads_and_unknown_resources(self):
         self.serve()
         with ThreadPoolExecutor(6) as pool:

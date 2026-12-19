@@ -1,12 +1,20 @@
 """站点业务路由。统一入口在调用各模块之前校验角色与站点。"""
 from . import (
-    activity, assessments, assets, checklists, defects, equipment, evidence, generation,
-    inspections, knowledge, metering, organization, production,
+    activity, aerial, assessments, assets, checklists, defects, equipment, evidence, exchange, generation,
+    inspections, knowledge, metering, organization, permit_drills, production,
     reports, safety, sites, standards, terminals, tickets,
     training,
 )
 
+# 以下模块同时保存角色与登录身份，并在恢复时重放各自的记录。
+ACTOR_MODULES = {
+    "aerial": aerial,
+    "exchange": exchange,
+    "permit-drills": permit_drills,
+}
+
 REGISTRY = {
+    **ACTOR_MODULES,
     "activity": activity,
     "assessments": assessments,
     "assets": assets,

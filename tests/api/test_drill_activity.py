@@ -1,0 +1,194 @@
+"""虚构演练经站点 HTTP 入口、真实身份与演示角色两种模式核对。"""
+import shutil
+import sqlite3
+import unittest
+from contextlib import closing
+
+if __package__:
+    from . import test_activity_link
+else:
+    import test_activity_link
+
+from check_business_restore import compare
+from restore_support import Mismatch
+
+
+class DrillActivityTest(unittest.TestCase):
+    def setUp(self):
+        self.api = test_activity_link.ActivityLinkTest()
+        self.addCleanup(self.api.doCleanups)
+        self.api.setUp()
+
+    def saved(self, path, body, resource, label, role="operator"):
+        row = self.api.send(path, body, role=role)
+        self.api.changed(resource, (label, row["id"], row["version"], role))
+        step = row["history"][-1] if "history" in row else row
+        self.assertEqual((step["role"], step["actorId"]), (role, self.api.actors[role]))
+        return row
+
+    def check_copy(self, demo):
+        source = self.api.demo if demo else self.api.business
+        copy = source.with_suffix(".copy")
+        shutil.copyfile(source, copy)
+        self.assertGreater(compare(source, copy)[1], 0)
+
+    def test_permit_roles_replay_and_archive(self):
+        api = self.api
+        for demo in (True, False):
+            with self.subTest(demo=demo), api.station(demo):
+                path = "permit-drills"
+                body = dict(requestId="sample-fill", type="work", deviceId="S1-D1", title="虚构核对")
+                api.send(path, body, 403, role=api.reader)
+                api.request("operator", "/stations/S2/" + path, body, 403)
+                api.send(path, dict(body, actorId="0" * 32), 400)
+                drill = self.saved(path, body, "permitDrills", "演练填票送审")
+                target = path + "/" + drill["id"]
+                actions = target + "/actions"
+                api.send(actions, dict(requestId="skip", version=1, action="permit"), 409, role="reviewer")
+                for action, label, role in [
+                        ("return", "演练审核退回", "reviewer"), ("resubmit", "演练更正重送", "operator"),
+                        ("approve", "演练审核通过", "reviewer"), ("issue", "模拟签发", "reviewer"),
+                        ("permit", "模拟许可", "reviewer"), ("execute", "模拟执行", "operator"),
+                        ("finish", "演练终结", "operator"), ("archive", "演练归档", "reviewer")]:
+                    change = dict(requestId="sample-" + action, version=drill["version"],
+                                  action=action, note="虚构说明")
+                    if action == "resubmit":
+                        change.update(title="更正后的虚构核对", deviceId="S1-D2")
+                    drill = self.saved(actions, change, "permitDrills", label, role)
+                    self.assertEqual(api.send(actions, change, role=role), drill)
+                    api.unchanged()
+                self.assertEqual((drill["status"], drill["version"]), ("archived", 9))
+                self.assertEqual(api.send(path, body), drill)
+                self.assertEqual(api.send(target, role=api.reader)["history"], drill["history"])
+                self.assertEqual(api.request("manager", "/stations/S2/permit-drills")["items"], [])
+                api.check_pages(3, "permitDrills")
+            self.check_copy(demo)
+
+    def test_restore_rejects_even_two_identical_incomplete_copies(self):
+        with self.api.station(True):
+            self.saved("permit-drills", dict(requestId="sample", type="operation",
+                       deviceId="S1-D1", title="虚构演练"), "permitDrills", "演练填票送审")
+        source = self.api.demo
+        with closing(sqlite3.connect(source)) as db, db:
+            self.assertEqual(db.execute("DELETE FROM permit_drill_steps").rowcount, 1)
+        copy = source.with_suffix(".copy")
+        shutil.copyfile(source, copy)
+        with self.assertRaisesRegex(Mismatch, "permit-drills"):
+            compare(source, copy)
+
+    def test_aerial_device_alerts_progress_and_review(self):
+        api = self.api
+        for demo in (True, False):
+            with self.subTest(demo=demo), api.station(demo):
+                nest = dict(code="N-1", name="虚构甲巢")
+                api.send("aerial/nests", nest, 403, role=api.reader)
+                api.request("operator", "/stations/S2/aerial/nests", nest, 403)
+                n = self.saved("aerial/nests", nest, "aerial", "登记虚构机巢")["id"]
+                d = self.saved("aerial/drones", dict(code="D-1", name="虚构巡查机", nestId=n),
+                               "aerial", "登记虚构无人机")["id"]
+                path = f"aerial/drones/{d}/telemetry"
+                low = dict(version=1, messageId="sample-1", sequence=1, online=True, battery=20, signal=90)
+                event = self.saved(path, low, "aerial", "录入无人机模拟回执")
+                self.assertEqual(event["activeAlerts"], ["lowBattery"])
+                api.send(path, dict(low, battery=92), 409)
+                clear = dict(low, messageId="sample-2", sequence=2, version=2, battery=92)
+                self.saved(path, clear, "aerial", "录入无人机模拟回执")
+                self.assertEqual(api.send(path, low), event)
+                self.assertEqual(api.send("aerial/alerts", role=api.reader)[0]["status"], "recovered")
+                task = self.saved("aerial/tasks", dict(code="T-1", name="虚构任务", nestId=n, droneId=d),
+                                  "aerial", "登记航巡演练任务")
+                base = "aerial/tasks/" + task["id"]
+                for index, status, progress in [(1, "inProgress", 30), (2, "completed", 100)]:
+                    self.saved(base + "/receipts", dict(version=index, messageId=f"task-{index}", sequence=index,
+                               status=status, progress=progress, note="虚构进度"), "aerial", "录入航巡进度回执")
+                review = dict(version=3, note="虚构复核")
+                api.send(base + "/review", review, 403)
+                self.saved(base + "/review", review, "aerial", "记录航巡复核说明", "reviewer")
+                self.assertEqual(len(api.send(base + "/history", role=api.reader)), 4)
+                self.assertEqual(api.request("manager", "/stations/S2/aerial")["tasks"], [])
+                api.check_pages(2, "aerial")
+            self.check_copy(demo)
+
+    def test_exchange_rejection_correction_failed_delivery_retry_and_replay(self):
+        api = self.api
+        for demo in (True, False):
+            with self.subTest(demo=demo), api.station(demo):
+                initial = api.send("exchange")
+                day = initial["days"][0]
+                path = "exchange/messages"
+                sample = dict(source=initial["sources"][0], deviceId="S1-D1", messageNo="bad-sample",
+                              date=day["date"], dailyVersion=day["version"], kwh="虚构异常读数")
+                api.send(path, sample, 403, role=api.reader)
+                api.request("operator", "/stations/S2/" + path, sample, 403)
+                rejected = self.saved(path, sample, "exchange", "拒收模拟读数")
+                self.assertIsNone(rejected["kwh"])
+                self.assertNotIn("虚构异常读数", str(api.send("exchange")))
+                retry = dict(sample, messageNo="corrected", kwh=38, correctsId=rejected["id"])
+                accepted = self.saved(path, retry, "exchange", "纠正模拟读数")
+                self.assertTrue(api.send(path, retry)["replayed"])
+                api.send(path, dict(retry, kwh=39), 409)
+                sub = self.saved("exchange/subscriptions", dict(source=sample["source"],
+                                 subscriber=initial["subscribers"][0]), "exchange", "订阅本地收件箱")
+                body = dict(messageId=accepted["id"], subscriptionId=sub["id"], simulateFailure=True)
+                failed = self.saved("exchange/publications", body, "exchange", "本地投递失败")
+                self.assertEqual(api.send("exchange/inbox"), [])
+                path = "exchange/publications/" + failed["id"] + "/retry"
+                change = dict(version=1, simulateFailure=False)
+                self.saved(path, change, "exchange", "重试本地投递成功")
+                api.send(path, change, 409)
+                self.assertTrue(api.send("exchange/publications", body)["replayed"])
+                final = api.send("exchange", role=api.reader)
+                self.assertEqual([p["messageId"] for p in final["inbox"]], [accepted["id"]])
+                self.assertEqual([row["status"] for row in final["alerts"]], ["recovered", "recovered"])
+                self.assertEqual(final["days"], initial["days"])
+                self.assertEqual(api.request("manager", "/stations/S2/exchange/inbox"), [])
+                api.check_pages(2, "exchange")
+            self.check_copy(demo)
+
+    def test_recording_failure_rolls_back_all_three_writes(self):
+        api = self.api
+        with api.station(True):
+            before = {path: api.send(path) for path in ("permit-drills", "exchange", "aerial")}
+            with closing(sqlite3.connect(api.demo)) as db, db:
+                db.execute("CREATE TRIGGER stop_activity BEFORE INSERT ON activity_records "
+                           "BEGIN SELECT RAISE(ABORT, 'sample'); END")
+            api.send("permit-drills", dict(requestId="sample", type="work",
+                     deviceId="S1-D1", title="虚构演练"), 503)
+            api.send("exchange/subscriptions", dict(source="meter-a", subscriber="local-ops"), 503)
+            api.send("aerial/nests", dict(code="N-1", name="虚构甲巢"), 503)
+            self.assertEqual({path: api.send(path) for path in before}, before)
+            with closing(sqlite3.connect(api.demo)) as db, db:
+                db.execute("DROP TRIGGER stop_activity")
+                db.execute("CREATE TRIGGER ignore_activity BEFORE INSERT ON activity_records "
+                           "BEGIN SELECT RAISE(IGNORE); END")
+            api.send("aerial/nests", dict(code="N-2", name="虚构乙巢"), 503)
+            api.send("tasks", dict(planId="S1-P1"), 503)
+            self.assertEqual(api.send("aerial"), before["aerial"])
+            self.assertEqual(api.send("tasks"), [])
+
+    def test_deactivated_station_keeps_history_and_rejects_requests(self):
+        api = self.api
+        with api.service(demo=True):
+            trials = "/stations/S1/sites/trials"
+            details = api.request("operator", trials, dict(name="青渠", projectMode="shared", capacityMW=2,
+                                                         requestId="sample-drill-station"))
+            sid = details["stationId"]
+            base = f"/stations/{sid}/"
+            api.request("operator", base + "exchange/subscriptions", dict(source="meter-a", subscriber="local-ops"))
+            api.request("operator", base + "aerial/nests", dict(code="N-1", name="虚构甲巢"))
+            api.request("operator", base + "permit-drills", dict(requestId="sample", type="operation",
+                        deviceId=sid + "-D1", title="虚构演练"))
+            events = api.request("manager", base + "activity")["items"]
+            self.assertEqual({row["resource"] for row in events}, {"aerial", "exchange", "permitDrills"})
+            change = dict(version=1, ownerAlias="虚构", description="虚构演练", status="inactive")
+            api.request("operator", trials + "/" + sid, change, method="PUT")
+            for role in ("operator", "reviewer", "manager"):
+                for resource in ("permit-drills", "aerial", "exchange"):
+                    api.request(role, base + resource, status=403)
+        self.check_copy(True)
+        with closing(sqlite3.connect(api.demo)) as db, db:
+            self.assertEqual(db.execute("DELETE FROM activity_records WHERE resource='aerial'").rowcount, 1)
+        copy = api.demo.with_suffix(".copy")
+        shutil.copyfile(api.demo, copy)
+        with self.assertRaisesRegex(Mismatch, "站内操作记录"):
+            compare(api.demo, copy)

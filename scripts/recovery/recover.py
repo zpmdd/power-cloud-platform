@@ -73,8 +73,7 @@ def inventory(path):
         schema = business.schema(template)
         require(business.schema(db) == schema, "业务库结构不匹配，请使用配套版本")
         require(not db.execute("PRAGMA foreign_key_check").fetchone(), "业务库外键检查未通过")
-        business.check_register_attachments(db)
-        business.check_project_records(db)
+        business.check_records(db, mode)
         training.inspect(path)
         tables = {}
         for kind, name, _, _ in schema:

@@ -21,7 +21,7 @@ from identity import AccountDirectory, Identity
 from runtime_log import RuntimeLog, event, resource_group, write_console
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from modules import REGISTRY
+from modules import ACTOR_MODULES, REGISTRY
 from modules.assets.register import XLSX_MIME
 from modules.sites import trials
 from changes import record_changes
@@ -99,6 +99,8 @@ def route(db, method, url, role, body, allowed_stations=None, actor_id=None):
         return trials.handle(db, method, tail[1:], parse_qs(url.query, keep_blank_values=True), role, body)
     if resource in REGISTRY:
         query = parse_qs(url.query, keep_blank_values=True)
+        if resource in ACTOR_MODULES:
+            return REGISTRY[resource].handle(db, method, sid, tail, query, role, body, actor_id=actor_id)
         return REGISTRY[resource].handle(db, method, sid, tail, query, role, body)
     if resource == "tasks" and tail in (["review"], ["import"]):
         query = parse_qs(url.query, keep_blank_values=True)

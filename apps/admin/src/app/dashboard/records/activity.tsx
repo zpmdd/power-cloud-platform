@@ -37,6 +37,9 @@ const resources = {
   monthlyCheck: "月检填报",
   training: "培训记录",
   certificate: "持证管理",
+  permitDrills: "两票流程演练",
+  aerial: "航巡演练",
+  exchange: "采集与共享演练",
 };
 
 type Resource = keyof typeof resources;

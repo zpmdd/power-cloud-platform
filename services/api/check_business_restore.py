@@ -3,6 +3,7 @@ import argparse
 import json
 import sqlite3
 import sys
+from collections import Counter
 from contextlib import closing
 from itertools import zip_longest
 from pathlib import Path
@@ -11,8 +12,8 @@ from domain import STATIONS, Problem, imported_forms, valid_task_history, valid_
 from restore_support import Mismatch, independent, require, snapshot
 from server import initialize_business
 from production_dispatch import read_receipt
-from changes import PROJECT_DISPATCH_ACTION, REGISTER_ATTACHMENT_ACTION
-from modules import evidence, production, sites
+from changes import PROJECT_DISPATCH_ACTION, REGISTER_ATTACHMENT_ACTION, drill_operations
+from modules import ACTOR_MODULES, evidence, production, sites
 from modules.assets import register_attachments
 from modules.defects import photos as defect_photos
 from modules.production import photos
@@ -125,6 +126,30 @@ def _check_batches(db):
     require(sorted(linked) == actions, message)
 
 
+def check_drills(db, account_mode):
+    for resource, module in ACTOR_MODULES.items():
+        try:
+            module.check_restore(db)
+        except Problem:
+            raise Mismatch(f"{resource} 演练记录或历史关联不一致") from None
+    # 两份副本可能同时丢失一条操作、一次回执甚至整张单。双向核对，重放只应有一次操作。
+    recorded = db.execute("""
+        SELECT resource,stationId,subjectId,version,role,actorId,action
+        FROM activity_records WHERE resource IN ('permitDrills','aerial','exchange')
+    """)
+    expected = Counter(drill_operations(db))
+    require(all((actor is not None) == account_mode for _, _, _, _, _, actor, _ in expected),
+            "演练身份与业务库模式不一致")
+    require(expected == Counter(map(tuple, recorded)), "演练历史与站内操作记录不一致")
+
+
+def check_records(db, mode):
+    """整库比对与离线清单共用同一套业务核对。"""
+    check_register_attachments(db)
+    check_project_records(db)
+    check_drills(db, bool(mode))
+
+
 def compare(reference, restored):
     left, right = independent(reference, restored)
     with snapshot(left) as (before, source_mode, _), snapshot(right) as (after, target_mode, _), \
@@ -153,8 +178,7 @@ def compare(reference, restored):
                 rows += 1
             tables += 1
         # 已逐字段核对两份副本相同，恢复件只需额外校验一次。
-        check_register_attachments(after)
-        check_project_records(after)
+        check_records(after, target_mode)
         return tables, rows
 
 

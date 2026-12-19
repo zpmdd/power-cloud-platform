@@ -42,6 +42,9 @@ def resource_group(parts, modules):
         return "stations"
     if len(parts) >= 5 and parts[:3] == ["", "api", "stations"]:
         item = parts[4]
+        if item == "permit-drills" and item in modules:
+            # 运行记录只接受字母分类，与本站操作记录使用同一分类名。
+            return "permitDrills"
         if item in modules or item in ("tasks", "energy", "export", "plans", "attachments", "devices"):
             return item
     return "other"

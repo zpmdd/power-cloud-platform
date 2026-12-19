@@ -7,7 +7,8 @@ from domain import station_allowed, check, now
 RESOURCES = ("task", "production", "request", "energy", "plan", "asset",
              "organization", "site", "defect", "safety", "hazard", "event", "tool",
              "standard", "inspectionPlan", "gridPlan", "reading", "terminal", "assessment",
-             "share", "checkCategory", "checkItem", "monthlyCheck", "training", "certificate")
+             "share", "checkCategory", "checkItem", "monthlyCheck", "training", "certificate",
+             "permitDrills", "aerial", "exchange")
 _MAX_INTEGER = 2**63 - 1
 _COLUMNS = ("id", "stationId", "at", "role", "actorId", "resource", "action", "subjectId", "version")
 
@@ -45,10 +46,13 @@ def append(db, sid, role, actor_id, resource, action, subject_id, version=None):
           400, "业务编号或日期无效")
     check(version is None or type(version) is int and 0 <= version <= _MAX_INTEGER,
           400, "业务版本无效")
-    return db.execute("""
+    saved = db.execute("""
         INSERT INTO activity_records(stationId, at, role, actorId, resource, action, subjectId, version)
         VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-    """, (sid, now(), role, actor_id, resource, action, subject_id, version)).lastrowid
+    """, (sid, now(), role, actor_id, resource, action, subject_id, version))
+    # 被触发器跳过时 lastrowid 仍可能指向前一次写入。
+    check(saved.rowcount == 1, 503, "操作记录未保存，本次变更已取消")
+    return saved.lastrowid
 
 
 def _positive(value, maximum, message):
