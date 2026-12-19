@@ -3,10 +3,17 @@ import base64
 import json
 import sqlite3
 import struct
+import sys
 import unittest
 import zlib
 from contextlib import closing
+from hashlib import sha256
 from http.client import HTTPConnection
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+from identity import AccountDirectory, test_business
+from modules.evidence.test_evidence import png, upload
 
 if __package__:
     from . import test_inspection_forms
@@ -63,7 +70,7 @@ class InspectionPhotoTest(unittest.TestCase):
         self.assertNotIn("dataUrl", json.dumps(submitted))
         first, second = submitted["photos"]
         self.assertEqual(first, dict(id=first["id"], name="虚构样例.png", mime="image/png",
-                                    size=len(sample())))
+                                    size=len(sample()), sha256=sha256(sample()).hexdigest()))
         pid = first["id"]
         base = "/S1/evidence/" + task["id"] + "/"
         self.assertEqual(self.download(base + pid), sample())
@@ -110,6 +117,14 @@ class InspectionPhotoTest(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as db, db:
             self.assertEqual(db.execute("SELECT count(*) FROM evidence_photos").fetchone()[0], 0)
             db.execute("DROP TRIGGER abort_write")
+            db.execute("""CREATE TRIGGER abort_second BEFORE INSERT ON evidence_photos
+                          WHEN EXISTS(SELECT 1 FROM evidence_photos)
+                          BEGIN SELECT RAISE(ABORT, '虚构第二张写入异常'); END""")
+        self.submit(task, status=503, photos=[photo(), photo(3)])
+        self.assertEqual(self.get(self.tasks), [task])
+        with closing(sqlite3.connect(self.db)) as db, db:
+            self.assertEqual(db.execute("SELECT count(*) FROM evidence_photos").fetchone()[0], 0)
+            db.execute("DROP TRIGGER abort_second")
         self.submit(task, photos=[photo()])
         self.submit(task, status=409, photos=[photo()])
         with closing(sqlite3.connect(self.db)) as db:
@@ -123,3 +138,101 @@ class InspectionPhotoTest(unittest.TestCase):
         self.assertEqual(len(saved["photos"]), 3)
         self.assertNotIn("answers", saved)
         self.assertEqual(self.action(saved, "archive")["history"][1]["photos"], saved["photos"])
+
+
+class InspectionOriginalTest(unittest.TestCase):
+    setUp = test_business.BusinessTest.setUp
+    service = test_business.BusinessTest.service
+    request = test_business.BusinessTest.request
+
+    def action(self, task, action, status=200, **fields):
+        path = f"{test_business.TASKS}/{task['id']}/actions"
+        body = dict(action=action, version=task["version"], note="虚构巡检填报", **fields)
+        return self.request("operator" if action == "submit" else "reviewer", path, body, status)
+
+    def original(self, task, ref, expected=None, role="reviewer", status=200):
+        path = f"/api/stations/S1/evidence/{task['id']}/{ref['id']}"
+        with closing(HTTPConnection("127.0.0.1", self.port, timeout=5)) as client:
+            client.request("GET", path, headers=self.headers[role])
+            reply = client.getresponse()
+            raw = reply.read()
+            self.assertEqual(reply.status, status)
+            if status == 200:
+                self.assertEqual(raw, expected)
+            else:
+                self.assertNotIn("Content-Digest", reply.headers)
+                self.assertNotIn("Content-Disposition", reply.headers)
+                self.assertEqual(reply.headers.get_content_type(), "application/json")
+                self.assertEqual(set(json.loads(raw)), {"error"})
+                for field in ("id", "name", "sha256"):
+                    if field in ref:
+                        self.assertNotIn(ref[field], json.loads(raw)["error"])
+
+    def test_legacy_and_new_in_one_round_survive_restart_and_revocation(self):
+        old, new = png(128), png(128, pixels=b"\0\xab\x29\x13")
+        for demo in (True, False):
+            with self.subTest(demo=demo):
+                with self.service(demo=demo):
+                    task = self.request("operator", test_business.TASKS, dict(planId="S1-P1"))
+                    sent = self.action(task, "submit", photos=[upload(old)])
+                    # 仅在临时库模拟旧版写入，任务与历史都只有四字段。
+                    for record in (sent, sent["history"][1]):
+                        del record["photos"][0]["sha256"]
+                    with closing(sqlite3.connect(self.demo if demo else self.business)) as db, db:
+                        db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?",
+                                   (json.dumps(sent), "S1", task["id"]))
+                    legacy, = sent["photos"]
+                    self.original(sent, legacy, old)
+                    returned = self.action(sent, "return")
+                    revised = self.action(returned, "submit", photos=[upload(new), dict(id=legacy["id"])])
+                    added, kept = revised["photos"]
+                    self.assertEqual(kept, legacy)
+                    self.assertEqual(added["sha256"], sha256(new).hexdigest())
+                    self.assertEqual(revised["history"][1], sent["history"][1])
+                    self.assertEqual(revised["history"][3]["photos"], [added, legacy])
+
+                with self.service(demo=demo):
+                    self.assertEqual(self.request("operator", test_business.TASKS), [revised])
+                    self.original(revised, added, new)
+                    self.original(revised, legacy, old)
+                    returned = self.action(revised, "return")
+                    cleared = self.action(returned, "submit")
+                    archived = self.action(cleared, "archive")
+                    detail = self.request("reviewer", f"/stations/S1/inspections/{task['id']}/history")
+                    self.assertEqual(detail["history"], archived["history"])
+                    self.assertEqual([e.get("photos") for e in detail["history"] if e["action"] == "submit"],
+                                     [[legacy], [added, legacy], []])
+                    self.original(archived, legacy, old)
+                    self.original(archived, added, new)
+                    if not demo:
+                        directory = AccountDirectory(self.accounts)
+                        actor, = [a for a in directory.list() if a["role"] == "reviewer"]
+                        directory.update(actor["actorId"], actor["version"], enabled=False)
+                        self.original(archived, legacy, status=401)
+                        self.original(archived, added, status=401)
+                        self.original(archived, added, new, role="operator")
+
+    def test_same_name_same_size_swap_and_missing_original_stop_read_and_reuse(self):
+        initial, swapped = png(128), png(128, pixels=b"\0\xab\x29\x13")
+        self.assertEqual(len(initial), len(swapped))
+        self.assertNotEqual(initial, swapped)
+        for demo in (True, False):
+            with self.subTest(demo=demo), self.service(demo=demo):
+                task = self.request("operator", test_business.TASKS, dict(planId="S1-P1"))
+                sent = self.action(task, "submit", photos=[upload(initial)])
+                ref, = sent["photos"]
+                returned = self.action(sent, "return")
+                self.original(returned, ref, initial)
+                other = self.request("operator", test_business.TASKS, dict(planId="S1-P1"))
+                good = self.action(other, "submit", photos=[upload(swapped)])
+                with closing(sqlite3.connect(self.demo if demo else self.business)) as db:
+                    for sql, values in (("UPDATE evidence_photos SET content=? WHERE id=?", (swapped, ref["id"])),
+                                        ("DELETE FROM evidence_photos WHERE id=?", (ref["id"],))):
+                        with db:
+                            db.execute(sql, values)
+                        before = db.execute("PRAGMA data_version").fetchone()
+                        self.original(returned, ref, status=409)
+                        self.original(good, good["photos"][0], swapped)
+                        self.action(returned, "submit", 409, photos=[photo(), dict(id=ref["id"])])
+                        self.assertEqual(db.execute("PRAGMA data_version").fetchone(), before)
+                self.assertEqual(self.action(good, "archive")["status"], "archived")

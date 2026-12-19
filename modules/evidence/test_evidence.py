@@ -5,6 +5,9 @@ import sqlite3
 import struct
 import unittest
 import zlib
+from hashlib import sha256
+from threading import Lock
+from unittest.mock import patch
 
 import domain
 from modules import evidence
@@ -75,6 +78,16 @@ class EvidenceTest(unittest.TestCase):
     def count(self):
         return self.db.execute("SELECT count(*) FROM evidence_photos").fetchone()[0]
 
+    def assert_unavailable(self, task, pid):
+        tid = self.task["id"]
+        self.db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?", (json.dumps(task), "S1", tid))
+        before = self.db.total_changes
+        self.rejected(409, evidence.require_available, self.db, "S1", tid, task)
+        self.rejected(409, self.read, tid, pid)
+        self.rejected(409, evidence.save, self.db, "S1", tid, task["version"] + 1,
+                      [upload(png()), dict(id=pid)])
+        self.assertEqual(self.db.total_changes, before)
+
     def test_original_bytes_and_public_references(self):
         images = [("png", png()), ("jpeg", jpeg()), ("jpeg", jpeg(True))]
         task = self.act(self.task, "submit", photos=[upload(content, kind) for kind, content in images])
@@ -83,7 +96,7 @@ class EvidenceTest(unittest.TestCase):
         self.assertNotIn("dataUrl", json.dumps(task))
         for ref, (kind, content) in zip(task["photos"], images):
             self.assertEqual(ref, dict(id=ref["id"], name="虚构色块." + kind,
-                                       mime="image/" + kind, size=len(content)))
+                                       mime="image/" + kind, size=len(content), sha256=sha256(content).hexdigest()))
             for role in ("operator", "reviewer", "manager"):
                 name, mime, raw = self.read(task["id"], ref["id"], role)
                 self.assertTrue(name.endswith(".png" if kind == "png" else ".jpg"))
@@ -112,6 +125,102 @@ class EvidenceTest(unittest.TestCase):
         self.assertFalse(archived["history"][5].get("photos"))
         for ref in (first, second):
             self.assertEqual(self.read(archived["id"], ref["id"])[1], ref["mime"])
+
+    def test_original_submission_and_order_are_checked_on_every_read_and_reuse(self):
+        first = self.act(self.task, "submit", photos=[upload(png())])
+        pid = first["photos"][0]["id"]
+        again = self.act(self.act(first, "return"), "submit", photos=[upload(png()), dict(id=pid)])
+        returned = self.act(again, "return")
+        self.assertIsNone(evidence.require_available(self.db, "S1", returned["id"], returned))
+        self.assertEqual(self.read(returned["id"], pid)[2], png())
+
+        def changed_event(index, photos):
+            history = list(returned["history"])
+            history[index] = dict(history[index], photos=photos)
+            return dict(returned, history=history)
+
+        new, kept = returned["photos"]
+        legacy = kept.copy()
+        del legacy["sha256"]
+        missing = returned.copy()
+        del missing["photos"]
+        for case, task in (
+            ("错站", dict(returned, stationId="S2")),
+            ("错单", dict(returned, id="无关工单")),
+            ("缺历史", dict(returned, history=None)),
+            ("顶层顺序错", dict(returned, photos=[kept, new])),
+            ("缺顶层", missing),
+            ("错报原始版本", changed_event(1, [])),
+            ("同组重复", dict(changed_event(3, [kept, kept]), photos=[kept, kept])),
+            ("退回时挂图", changed_event(2, [kept])),
+            ("首次缺摘要", changed_event(1, [legacy])),
+            ("末次缺摘要", dict(changed_event(3, [new, legacy]), photos=[new, legacy])),
+            ("空摘要", changed_event(1, [dict(kept, sha256=None)])),
+            ("大小非整数", dict(returned, photos=[new, dict(kept, size=float(len(png())))])),
+            ("额外字段", changed_event(1, [dict(kept, extra=True)])),
+            ("无效组", changed_event(3, None)),
+            ("原件没有引用", dict(changed_event(3, []), photos=[])),
+        ):
+            with self.subTest(case=case):
+                self.assert_unavailable(task, pid)
+
+    def test_duplicate_generated_id_leaves_no_partial_batch(self):
+        with patch.object(evidence, "uuid4") as make_id:
+            make_id.return_value.hex = "a" * 32
+            with self.assertRaises(sqlite3.IntegrityError):
+                evidence.save(self.db, "S1", self.task["id"], 2, [upload(png())] * 2)
+        self.assertEqual(self.count(), 0)
+
+    def test_rows_must_match_the_first_version_and_all_references(self):
+        sent = self.act(self.task, "submit", photos=[upload(png())])
+        pid = sent["photos"][0]["id"]
+        again = self.act(self.act(sent, "return"), "submit", photos=[dict(id=pid)])
+        returned = self.act(again, "return")
+        other = domain.change_task(self.db, "S1", None, "operator", {"planId": "S1-P2"})
+        for field, wrong in (("version", 4), ("name", "虚构替换.png"), ("mime", "image/jpeg"),
+                             ("id", "无关编号"), ("station", "S2"), ("task", other["id"]),
+                             ("content", png()[:-1]), ("content", "非图片")):
+            with self.subTest(field=field):
+                self.db.execute("SAVEPOINT damaged")
+                try:
+                    self.db.execute(f"UPDATE evidence_photos SET {field}=?", (wrong,))
+                    self.assert_unavailable(returned, pid)
+                    if field == "task":
+                        self.rejected(409, self.read, other["id"], pid)
+                finally:
+                    self.db.execute("ROLLBACK TO damaged")
+                    self.db.execute("RELEASE damaged")
+        self.db.execute("DELETE FROM evidence_photos")
+        self.assert_unavailable(returned, pid)
+
+    def test_no_reappearance_after_a_submission_without_photos(self):
+        first = self.act(self.task, "submit", photos=[upload(png())])
+        empty = self.act(self.act(first, "return"), "submit")
+        final = self.act(self.act(empty, "return"), "submit")
+        returned = self.act(final, "return")
+        returned["photos"] = returned["history"][-2]["photos"] = first["photos"]
+        self.assert_unavailable(returned, first["photos"][0]["id"])
+
+    def test_format_rechecked_for_changed_bytes_even_when_digests_match(self):
+        data = jpeg()
+        sent = self.act(self.task, "submit", photos=[upload(data, "jpeg")])
+        task = self.act(sent, "return")
+        tid, pid = task["id"], task["photos"][0]["id"]
+        # 模拟新进程。热读只复用格式结论，原件变化后即使登记摘要也被同步改写仍需验图。
+        with patch.object(evidence, "_FORMATS", ((Lock(), {}),)), \
+                patch.object(evidence, "verify", wraps=evidence.verify) as verify:
+            for _ in range(2):
+                self.assertEqual(self.read(tid, pid)[2], data)
+            self.assertEqual(verify.call_count, 1)
+            bad = data[:-2] + b"xx"
+            self.db.execute("UPDATE evidence_photos SET content=?", (bad,))
+            for group in (task, task["history"][1]):
+                group["photos"][0]["sha256"] = sha256(bad).hexdigest()
+            self.assert_unavailable(task, pid)
+            self.assertEqual(verify.call_count, 4)
+            for group in (task, task["history"][1]):
+                del group["photos"][0]["sha256"]
+            self.assert_unavailable(task, pid)
 
     def test_wrong_station_task_role_and_version(self):
         task = self.act(self.task, "submit", photos=[upload(png())])

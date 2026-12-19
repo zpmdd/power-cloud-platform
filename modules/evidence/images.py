@@ -13,11 +13,15 @@ MAX_BYTES = 512 * 1024
 TYPES = {"data:image/png;base64": "image/png", "data:image/jpeg;base64": "image/jpeg"}
 
 
+def valid_name(name):
+    return (isinstance(name, str) and bool(name.strip()) and name.isprintable()
+            and not any(c in name for c in "/\\"))
+
+
 def decode(photo):
     check(photo.keys() == {"name", "dataUrl"}, 400, "请提供照片名称和数据")
     name, url = photo["name"], photo["dataUrl"]
-    check(isinstance(name, str) and name.strip() and name.isprintable()
-          and not any(c in name for c in "/\\"), 400, "请使用不含路径的照片名称")
+    check(valid_name(name), 400, "请使用不含路径的照片名称")
     check(isinstance(url, str), 400, "照片数据无效")
     header, _, payload = url.partition(",")
     check(header in TYPES and payload, 400, "请选择 PNG 或 JPEG 格式的照片")
@@ -29,11 +33,16 @@ def decode(photo):
     check(len(data) <= MAX_BYTES, 400, "每张照片不能超过 512 KiB")
     check(base64.b64encode(data).decode("ascii") == payload, 400, "照片编码无效，请重新选择")
     mime = TYPES[header]
+    verify(mime, data)
+    return name.strip(), mime, data
+
+
+def verify(mime, data):
     if mime == "image/png":
         _png(data)
     else:
+        check(mime == "image/jpeg", 400, "请选择 PNG 或 JPEG 格式的照片")
         jpeg.verify(data)
-    return name.strip(), mime, data
 
 
 def _valid(condition):

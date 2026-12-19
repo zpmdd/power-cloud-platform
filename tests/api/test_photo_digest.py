@@ -97,7 +97,10 @@ class PhotoDigestTest(unittest.TestCase):
         self.assertEqual(len({ref["id"] for ref in refs}), len(files))
         for ref, picture, (kind, raw) in zip(refs, pictures, files):
             pid, mime = ref["id"], "image/" + kind
-            self.assertEqual(ref, dict(id=pid, name=picture["name"], mime=mime, size=len(raw)))
+            expected = dict(id=pid, name=picture["name"], mime=mime, size=len(raw))
+            if inspection:
+                expected["sha256"] = hashlib.sha256(raw).hexdigest()
+            self.assertEqual(ref, expected)
             extension = "jpg" if kind == "jpeg" else "png"
             disposition = f'attachment; filename="{pid}.{extension}"'
             for role, origin in (("operator", pad), ("reviewer", ADMIN), (reader, ADMIN)):
