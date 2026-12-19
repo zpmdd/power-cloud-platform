@@ -208,9 +208,10 @@ test("按日追查未填工单，实报零可比，只有本站有入口时提�
   assert.match(html, /只看未填损失量（1 天，2 单）/);
   assert.equal(html.match(/href="\/dashboard\/defects"/g)?.length, 3);
   assert.match(html, /定位本站工单 DEMO-02/);
+  assert.match(html, /点击单号定位本站工单/);
   assert.match(html, /DEMO-03[\s\S]*?未报/);
   for (const inaccessible of [render(), render("S2")]) {
-    assert.doesNotMatch(inaccessible, /\/dashboard\/defects/);
+    assert.doesNotMatch(inaccessible, /\/dashboard\/defects|点击单号定位本站工单/);
     assert.match(inaccessible, /DEMO-02/);
   }
 });

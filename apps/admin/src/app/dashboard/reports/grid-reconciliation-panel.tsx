@@ -157,6 +157,16 @@ function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; 
   const rows = { all: data.days, review, unfilled: onlyMissing ? unfilled : data.days }[view];
   return (
     <>
+      {trace &&
+        rows.some((day) =>
+          day.tickets?.some(
+            (ticket) => ticket.stationId === trace.stationId && (!onlyMissing || ticket.lostKwh == null),
+          ),
+        ) && (
+          <p className="text-muted-foreground px-4 pb-3 text-xs @xl:px-5">
+            在当前标签页点击单号定位本站工单。这里保留核对时的版本，工单页显示最新记录。
+          </p>
+        )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-y px-4 py-3 @xl:px-5">
         <h3 className="text-sm font-medium">逐日来源 · {rows.length} 天</h3>
         <div className="flex flex-wrap gap-2">
@@ -442,11 +452,6 @@ export function ReconciliationDetails({
         </p>
       </div>
       <ReconciliationTrial key={snapshot} data={data} unit={unit} snapshot={asOf ? snapshot : undefined} />
-      {trace && !!data.ticketCount && (
-        <p className="text-muted-foreground px-4 pb-3 text-xs @xl:px-5">
-          在当前标签页点击单号定位本站工单。这里保留核对时的版本，工单页显示最新记录。
-        </p>
-      )}
       <DailyChecks data={data} unit={unit} trace={trace} />
     </>
   );
