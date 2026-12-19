@@ -6,7 +6,7 @@
 python3 -B scripts/verify/verify.py
 ```
 
-支持 macOS 和 Linux。需要 Git、Python 3.9 以上版本及其标准库 SQLite。前端验证还需要 Node.js 22.12 以上版本和 npm。无需先安装项目依赖或启动开发服务。
+支持 macOS 和 Linux。需要 Git、Python 3.9 以上版本及其标准库 SQLite 和 SSL。本机 HTTPS 联测用 `openssl` 在临时目录生成一次性回环证书，缺少该命令时会跳过这项联测。前端验证还需要 Node.js 22.12 以上版本和 npm。无需先安装项目依赖或启动开发服务。
 
 ## 选择版本和范围
 

@@ -94,6 +94,9 @@ it('同一操作人重新登录可匹配自己的草稿，另一人和另一服�
   const first = await scope()
   vi.stubEnv('VITE_API_BASE', `${base}/`)
   expect(await scope()).toBe(first)
+  vi.stubEnv('VITE_API_BASE', 'https://127.0.0.1:8101/api')
+  expect(await scope()).not.toBe(first)
+  vi.stubEnv('VITE_API_BASE', base)
   actor = randomUUID().replaceAll('-', '')
   expect(await scope()).not.toBe(first)
   actor = actorId

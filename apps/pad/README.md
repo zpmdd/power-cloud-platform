@@ -14,7 +14,7 @@ VITE_IDENTITY_MODE=demo VITE_API_BASE=http://127.0.0.1:8100/api npm --prefix app
 
 打开 [演示现场巡检](http://127.0.0.1:5180/)。演示客户端默认请求 `http://127.0.0.1:8100/api`，每次携带 `X-Demo-Role: operator`。要在独立临时库中联调，可用 `python3 scripts/dev/dev.py start api admin pad --temp-db --api-port 18100`。巡检、生产和附图共用同一个本机 API。不同 API 地址的演示草稿分开保存，默认地址能继续读原草稿。同一个地址先后换库时，应先核对未提交的草稿。
 
-直接运行 npm 命令可能沿用终端或 `apps/pad/.env*` 中的配置。开发或构建时显式指定上面的变量。本机服务地址只支持 HTTP 的 `127.0.0.1` 或 `localhost` 和 `/api` 路径。配置有误时停止加载。切换配置后重启开发服务或重新构建。`dev` 和 `preview` 脚本使用演示端口 5180，端口已占用时启动失败。账号服务不接受来自 5180 的请求。
+直接运行 npm 命令可能沿用终端或 `apps/pad/.env*` 中的配置。开发或构建时显式指定上面的变量。本机服务地址只支持 `127.0.0.1` 或 `localhost` 和 `/api` 路径，可使用 HTTP 或[本机 HTTPS](../../services/api/README.md#可选的本机-https)。协议不同的服务分别保存草稿。配置有误时停止加载。切换配置后重启开发服务或重新构建。`dev` 和 `preview` 脚本使用演示端口 5180，端口已占用时启动失败。账号服务不接受来自 5180 的请求。
 
 ## 到虚构试建站作业
 

@@ -3,6 +3,7 @@ import argparse
 import base64
 import json
 import sqlite3
+import ssl
 import sys
 from contextlib import closing, contextmanager, nullcontext
 from hashlib import sha256
@@ -153,10 +154,39 @@ def route(db, method, url, role, body, allowed_stations=None, actor_id=None):
     raise Problem(404, "资源不存在")
 
 
+def local_tls(cert, key):
+    if cert is None and key is None:
+        return None
+    check(cert is not None and key is not None, 400, "HTTPS 须同时指定证书链和私钥文件")
+    try:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        # 不从终端请求口令，不在参数中接收口令。
+        context.load_cert_chain(cert, key, password=lambda: b"")
+        return context
+    except (OSError, ValueError):
+        raise Problem(400, "HTTPS 初始化失败，请核对本机证书链、私钥文件和运行环境") from None
+
+
 class LocalServer(ThreadingHTTPServer):
     # 兼容默认监听队列较短的 Python 版本，多个工作台同时打开时避免建连重试。
     request_queue_size = max(ThreadingHTTPServer.request_queue_size, 128)
     runtime_log = None
+    tls_context = None
+
+    def finish_request(self, request, client_address):
+        if self.tls_context is None:
+            return super().finish_request(request, client_address)
+        # 在工作线程握手，单个尚未发起握手的连接不阻塞其他请求。
+        timeout = request.gettimeout()
+        request.settimeout(5)
+        try:
+            secure = self.tls_context.wrap_socket(request, server_side=True)
+        except OSError:
+            return
+        with secure:
+            secure.settimeout(timeout)
+            super().finish_request(secure, client_address)
 
     def server_close(self):
         super().server_close()
@@ -330,7 +360,7 @@ def initialize_business(conn):
     access_trial.initialize(conn)
 
 
-def create_server(db_path: Path, port=0, accounts_path=None, *, runtime_dir=None, trial_admin=None):
+def create_server(db_path: Path, port=0, accounts_path=None, *, runtime_dir=None, trial_admin=None, tls_context=None):
     """CLI 和各端集成测试共用初始化。账号、演示业务、账号业务各用独立库。"""
     db_path = db_path.resolve()
     identity = None
@@ -365,6 +395,7 @@ def create_server(db_path: Path, port=0, accounts_path=None, *, runtime_dir=None
             check(access_trial.binding(conn, trial_admin)["profileId"] is None,
                   403, "须指定未关联其他演练档案的运行员")
     server = LocalServer(("127.0.0.1", port), Handler)
+    server.tls_context = tls_context
     server.report_slots = BoundedSemaphore(2)
     server.writer = Lock()
     server.db_path = db_path
@@ -383,6 +414,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8100)
     parser.add_argument("--db", type=Path, help="业务数据库")
+    parser.add_argument("--tls-cert", type=Path, help="启用本机 HTTPS，指定 PEM 证书链")
+    parser.add_argument("--tls-key", type=Path, help="与本机 HTTPS 证书匹配的 PEM 私钥文件")
     parser.add_argument("--accounts", type=Path, help="启用本机账号模式，指定独立账号库")
     parser.add_argument("--trial-admin", help="仅供隔离演练，指定一站虚构运行员的稳定编号以管理其他虚构账号")
     parser.add_argument("--runtime-dir", type=Path, help="在指定目录下分次保存本机运行记录，默认仅输出到终端")
@@ -391,7 +424,8 @@ if __name__ == "__main__":
         parser.error("账号模式须用 --db 指定独立业务库")
     try:
         service = create_server(args.db or Path("local/demo.sqlite"), args.port, args.accounts,
-                                runtime_dir=args.runtime_dir, trial_admin=args.trial_admin)
+                                runtime_dir=args.runtime_dir, trial_admin=args.trial_admin,
+                                tls_context=local_tls(args.tls_cert, args.tls_key))
     except Problem as exc:
         parser.error(str(exc))
     with service as server:

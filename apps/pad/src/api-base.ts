@@ -1,7 +1,7 @@
 const defaultDemo = 'http://127.0.0.1:8100/api'
 
 function localApi(raw: unknown, mode: string) {
-  if (typeof raw === 'string' && /^http:\/\/(?:127\.0\.0\.1|localhost)(?::[1-9]\d{0,4})?\/api\/?$/.test(raw)) {
+  if (typeof raw === 'string' && /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::[1-9]\d{0,4})?\/api\/?$/.test(raw)) {
     if (URL.canParse(raw)) return `${new URL(raw).origin}/api`
   }
   throw new Error(`请配置本机${mode}服务地址后重新启动。`)
