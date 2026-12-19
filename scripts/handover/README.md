@@ -1,0 +1,54 @@
+# 电力云平台 · 接收后在本机试启
+
+拿到可信的本地 Git 仓库和交付提交号后，在仓库根目录运行。需要 macOS 或 Linux、Git、Python 3.9 或更高版本（含 SQLite、SSL）。试启三端还需要 Node.js 22.12 或更高版本、配套 npm 及同平台的 npm 缓存。无需事先安装项目依赖或停止在用服务。
+
+```sh
+python3 -B scripts/handover/handover.py HEAD
+```
+
+示例用本机 `HEAD`。核对交付件时，把 `HEAD` 换成独立取得的**完整提交号**，核对开头显示的完整号。也接受本地唯一的小写十六进制短号（至少七位）。工具只解析一次提交，用 `git archive` 取出源码和锁文件。业务和前端取自该提交，编排工具取自运行命令的仓库。请使用配套工具，仅运行可信代码。
+
+| 接收时的情况 | 在仓库根目录执行 |
+| --- | --- |
+| 先检查环境和全部离线依赖，不启动服务 | `python3 -B scripts/handover/handover.py HEAD --check-only` |
+| 还没有 Node.js 或前端缓存，先试服务端 | `python3 -B scripts/handover/handover.py HEAD --api-only` |
+| 只检查服务端依赖，不监听端口 | `python3 -B scripts/handover/handover.py HEAD --api-only --check-only` |
+| 试启 API 和三端并保留本地摘要 | `python3 -B scripts/handover/handover.py HEAD --json ../handover.json` |
+
+## 核对结果
+
+- **预检**在仓库外创建临时主目录和源码副本，检查 API 导入、Node.js 版本、npm 和缓存位置。逐端用锁文件执行 `npm ci --offline --no-audit --no-fund --ignore-scripts`，复用开发启动器检查直接依赖及命令入口，再导入 Next.js 或 Vite。跳过安装脚本，不联网补包，不复用工作区的 `node_modules`。仅预检时也需要安装到临时目录的空间。
+- **试启**由系统为每个服务在 `127.0.0.1` 分配临时端口。API 使用新建的虚构演示库，核对一站范围、2026 年 11 月 30 条日报合计 5,459,280 kWh，以及越站请求返回 403。后台核对首页跳转和月度对账 HTML。PAD 和大屏核对首页及 JavaScript 入口。大屏的运行时代理仅指向本次 API，再以管理者读取两个虚构站点。
+- **退出**在成功、步骤失败、超时、Ctrl+C 或收到终止信号时清理本次进程组和临时副本。不会按端口查杀进程。单端离线安装限时 240 秒，单次启动和 HTTP 请求各限时 60 秒。断电或强制杀死主进程时无法保证清理。
+- **摘要**包含完整提交号、范围、模式、已检测的工具版本、步骤状态和耗时（毫秒）。失败时按步骤提示，未执行的步骤不计入分母。按需指定 `--json`，只在仓库外已有目录写一个新文件，需要支持硬链接。不会覆盖已有文件或软链接。摘要不保存路径、账号、凭据、端口、响应内容或原始日志。提交解析失败时提交号为空。
+- 退出码为 `0` 表示所选范围通过，`1` 表示检查、清理或写结果失败，`2` 表示命令参数格式错误，`130` 表示中断。仅 API 或仅预检的通过结果不能用来确认三端已启动。
+
+## 缺依赖时
+
+先用 `node --version` 和 `npm --version` 核实当前终端。工具默认读取本机 npm 默认缓存，也可把 `npm_config_cache` 指向仓库外已有的缓存目录。不继承个人 npm 配置文件。若缓存缺包，试启前会停止并指出失败的应用。
+
+若需准备新缓存，请在**允许联网的准备机**使用相同系统、处理器架构、Node.js、npm 和目标提交的干净副本。将 `CACHE` 指向仓库外新建的专用空目录，以下准备步骤会重新安装该副本的依赖。接收机的试启命令不会执行这些联网准备步骤。
+
+```sh
+(
+  set -eu
+  export npm_config_cache="${CACHE:?}"
+  for app in admin pad screen; do
+    npm --prefix "apps/$app" ci --ignore-scripts --no-audit --no-fund
+  done
+)
+```
+
+按允许的方式提供该专用缓存中的 `_cacache` 目录，保留目录名，避免携带个人配置和日志。在接收机将 `CACHE` 设为 `_cacache` 的上一级目录，再对指定提交重试。
+
+```sh
+npm_config_cache="${CACHE:?}" python3 -B scripts/handover/handover.py HEAD
+```
+
+## 验证边界与复跑
+
+这里验证的是本机开发服务的 HTTP 响应。不会打开浏览器、执行页面交互、做生产构建、恢复既有数据库或切换服务。浏览器跨域、WebGL、真实设备、账号授权、部署环境、回退及现场签收需另行验证。离线参数约束依赖安装，不提供不可信代码的网络沙箱。
+
+- 用 `python3 -B -m unittest discover -s scripts/handover -v` 单独运行工具自测。使用当前本地提交的真实临时 API，模拟前端依赖命令，覆盖失败清理、版本、摘要和防覆盖。三端实际试启按页首命令复跑。
+- [全量验证](../verify/README.md)负责自动化、静态检查、生产构建及许可核对。需要时另跑 `python3 -B scripts/verify/verify.py HEAD --offline`。
+- [本机开发](../dev/README.md)负责保留服务供交互使用。[离线恢复](../recovery/README.md)负责已封存快照、清单与恢复件核对。
