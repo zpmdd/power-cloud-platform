@@ -1,3 +1,14 @@
+import {
+  allowed,
+  type Context,
+  type Drill,
+  type Action as DrillAction,
+  deviceNames,
+  type List,
+  steps,
+  validList,
+} from "../src/app/dashboard/tickets/_drills/records";
+import { prepare, resolveRequest } from "../src/app/dashboard/tickets/_drills/submit";
 import { ApiError, fetchFile, jsonRequest, stationPath } from "../src/lib/api";
 import {
   allowedActions,
@@ -23,6 +34,58 @@ const signal = new AbortController().signal;
 const path = (resource: string) => stationPath("S1", resource);
 const read = <T>(role: Role, resource: string) => jsonRequest<T>(role, path(resource), signal);
 const status = (expected: number) => (error: unknown) => error instanceof ApiError && error.status === expected;
+
+test("两种虚构演练票按各角色实际回执退回重送并归档，既有档案不变", async () => {
+  const devices = deviceNames(await read<DeviceDetail[]>("operator", "devices"), "S1");
+  assert.ok(devices?.size);
+  const before = await read("manager", "tickets");
+  const manager: Context = { stationId: "S1", actorId: null, role: "manager", devices };
+  const actions: DrillAction[] = [
+    "fill",
+    "return",
+    "resubmit",
+    "approve",
+    "issue",
+    "permit",
+    "execute",
+    "finish",
+    "archive",
+  ];
+  for (const type of ["work", "operation"] as const) {
+    let row: Drill | null = null;
+    for (const [index, action] of actions.entries()) {
+      const ctx: Context = { ...manager, role: steps[action].role };
+      if (row) row = await read<Drill>(ctx.role, `permit-drills/${row.id}`);
+      const request = prepare(ctx, row, action, {
+        type,
+        deviceId: "S1-D1",
+        title: index < 2 ? "虚构初稿" : "虚构更正稿",
+        note: "虚构核对",
+      });
+      assert.ok(typeof request !== "string");
+      assert.equal((await resolveRequest(manager, request, signal, false)).kind, "conflict");
+      const saved = await resolveRequest(ctx, request, signal, false);
+      assert.ok(saved.kind === "saved");
+      assert.deepEqual(await resolveRequest(ctx, request, signal, true), saved);
+      assert.equal(saved.row.version, index + 1);
+      assert.equal(saved.row.status, steps[action].to);
+      row = saved.row;
+    }
+    assert.ok(row);
+    const sealed = await read<Drill>("manager", `permit-drills/${row.id}`);
+    assert.equal(sealed.title, "虚构更正稿");
+    assert.deepEqual(allowed(manager, sealed), []);
+    assert.deepEqual(
+      sealed.history.map((event) => event.action),
+      actions,
+    );
+    await assert.rejects(jsonRequest("operator", stationPath("S2", `permit-drills/${row.id}`), signal), status(403));
+  }
+  const list = await read<List>("manager", "permit-drills");
+  assert.ok(validList(manager, list));
+  assert.equal(list.items.length, 2);
+  assert.deepEqual(await read("manager", "tickets"), before);
+});
 
 test("运行员修订一天，核对月报、计划、历史、CSV 和版本冲突", async () => {
   const url = "energy?month=2026-11";
