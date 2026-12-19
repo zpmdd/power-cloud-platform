@@ -18,6 +18,24 @@ test("按响应原始字节核对 CSV，保留无摘要旧服务兼容", async (
   assert.match(await (await read()).text(), /虚构工作票/);
 });
 
+test("按列表摘要下载时，整份旧表及配套旧摘要也不能替代新表", async (t) => {
+  const original = createHash("sha256").update(csv).digest("hex");
+  const next = createHash("sha256").update(csv.replace("工作票", "操作票")).digest("hex");
+  const check = (expected: string) =>
+    fetchFile("manager", "/stations/S1/permit-drills/receipts/export", new AbortController().signal, expected);
+  const mock = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(csv, { headers: { "Content-Digest": digest } }),
+  );
+  await assert.rejects(check(""), /校验信息无效/);
+  assert.equal(mock.mock.callCount(), 0);
+  assert.equal((await check(original)).size, new TextEncoder().encode(csv).length);
+  await assert.rejects(check(next), /当前清单/);
+  mock.mock.mockImplementation(async () => new Response(csv));
+  await assert.rejects(check(original), /缺少校验信息/);
+});
+
 test("航巡报告必须按二进制内容核对下载摘要", async (t) => {
   const bytes = new Uint8Array([0x50, 0x4b, 3, 4, 0, 255, 128]);
   const archive = () => fetchFile("manager", "/stations/S1/survey-reports/export", new AbortController().signal);

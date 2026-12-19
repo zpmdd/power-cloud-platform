@@ -195,21 +195,30 @@ export async function jsonRequest<T>(role: Role, path: string, signal: AbortSign
   return data;
 }
 
-export async function fetchFile(role: Role, path: string, signal: AbortSignal) {
+export async function fetchFile(role: Role, path: string, signal: AbortSignal, expectedSha256?: string) {
+  if (expectedSha256 !== undefined && !isSnapshot(expectedSha256))
+    throw new ApiError("清单中的文件校验信息无效，请重新查询。", 502);
   const { response, lifetime } = await request(role, path, signal);
   const file = await response.blob();
   lifetime.throwIfAborted();
   const expected = response.headers.get("Content-Digest");
+  if (expected === null && expectedSha256 !== undefined) throw new ApiError("下载文件缺少校验信息，请重新查询。", 502);
   if (expected === null && file.type === "application/zip") {
     throw new ApiError("报告压缩包缺少校验信息，请重新查询后下载。", 502);
   }
   if (expected !== null) {
     const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
     lifetime.throwIfAborted();
-    const actual = btoa(String.fromCharCode(...new Uint8Array(hash)));
+    const bytes = new Uint8Array(hash);
+    const actual = btoa(String.fromCharCode(...bytes));
     if (expected !== `sha-256=:${actual}:`) {
       throw new ApiError("下载内容与本次响应不符，请刷新后重试。", 502);
     }
+    if (
+      expectedSha256 !== undefined &&
+      Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("") !== expectedSha256
+    )
+      throw new ApiError("下载文件与当前清单不符，请重新查询后下载。", 502);
   }
   return file;
 }

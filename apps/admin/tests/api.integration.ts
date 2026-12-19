@@ -74,6 +74,24 @@ test("两种虚构演练票按各角色实际回执退回重送并归档，既�
     assert.ok(row);
     const sealed = await read<Drill>("manager", `permit-drills/${row.id}`);
     assert.equal(sealed.title, "虚构更正稿");
+    const query = `type=${type}&id=${sealed.id}`;
+    const view = await read<{ recordCount: number; stepCount: number; snapshot: string; csvSha256: string }>(
+      "manager",
+      `permit-drills/receipts?${query}`,
+    );
+    assert.deepEqual([view.recordCount, view.stepCount], [1, 9]);
+    assert.match(view.csvSha256, /^[a-f0-9]{64}$/);
+    const receipt = await fetchFile(
+      "manager",
+      path(`permit-drills/receipts/export?${query}&snapshot=${view.snapshot}`),
+      signal,
+      view.csvSha256,
+    );
+    assert.match(receipt.type, /^text\/csv(?:;|$)/);
+    const lines = (await receipt.text()).trimEnd().split("\r\n");
+    assert.equal(lines.length, 10);
+    assert.match(lines[2], /审核退回.*虚构初稿.*虚构更正稿/);
+    assert.ok(lines[9].includes("演练归档") && lines[9].includes(sealed.id));
     assert.deepEqual(allowed(manager, sealed), []);
     assert.deepEqual(
       sealed.history.map((event) => event.action),
