@@ -12,7 +12,7 @@ from modules import report_encoding
 
 from . import categories, losses, photos
 from .exports import stats_csv
-from .timestamps import elapsed as _elapsed, local_day_sql, local_time
+from .timestamps import elapsed as _elapsed, in_report_month_sql, local_day_sql, local_time
 
 
 CATEGORIES = (
@@ -433,7 +433,7 @@ def _matching(db, sid, filters):
         check("startDate" not in filters and "endDate" not in filters,
               400, "报缺月份与报缺日期范围不能同时使用")
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", filters["month"]), 400, "报缺月份无效")
-        clauses.append(f"substr({local_day_sql('d.reportedAt')},1,7)=:month")
+        clauses.append(in_report_month_sql("d.reportedAt"))
     else:
         clauses.extend(_date_range(filters, "startDate", "endDate", "d.reportedAt", "报缺"))
     # 只取首次报缺事件的发现时间，缺失时不命中任一边界。

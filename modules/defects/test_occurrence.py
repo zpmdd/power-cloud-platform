@@ -27,6 +27,24 @@ class OccurrenceTest(DefectCase):
         self.assertEqual(result["history"][:-1], item["history"])
         return result
 
+    def test_month_filter_keeps_local_boundary_days_at_extreme_offsets(self):
+        from modules.defects.timestamps import in_report_month_sql
+
+        sql = f"SELECT 1 FROM (SELECT :stamp AS v) WHERE {in_report_month_sql('v')}"
+        for month, stamp, selected in (
+                ("1000-01", "0999-12-30T16:01:00-23:59", True),
+                ("2024-02", "2024-01-30T16:00:59.999999-23:59", False),
+                ("2024-02", "2024-01-30 16:01-23:59", True),
+                ("2024-02", "2024-02-29T15:59:59.999999Z", True),
+                ("2024-02", "2024-03-01T15:58:59+23:59", True),
+                ("2024-02", "2024-03-01T15:59:00+23:59", False),
+                ("2024-02", "2024-02-30T00:00:00+08:00", False),
+                ("9999-12", "9999-12-31T15:59:59Z", True),
+                ("9999-12", "9999-12-31T16:00:00Z", False)):
+            with self.subTest(month=month, stamp=stamp):
+                row = self.db.execute(sql, {"stamp": stamp, "month": month}).fetchone()
+                self.assertEqual(row is not None, selected)
+
     def test_legacy_date_bounds_and_long_fractional_duration(self):
         from modules.defects.timestamps import elapsed, local_day_sql, local_time
 

@@ -37,6 +37,14 @@ def elapsed(start, end):
     return (finish - begin) // timedelta(seconds=1)
 
 
+def in_report_month_sql(column):
+    # :month 已校验为 1000-01 至 9999-12。原偏移在 ±23:59 内，换到东八区
+    # 最多往后跨两日或往前跨一日。先排除远期记录，再对候选做完整校验和换算。
+    return f"""({column} >= date(:month || '-01', '-2 days')
+        AND (:month='9999-12' OR {column} < date(:month || '-01', '+1 month', '+1 day'))
+        AND substr({local_day_sql(column)},1,7)=:month)"""
+
+
 def local_day_sql(column):
     # 日期归属只依赖整分钟。先验证原日期和秒，避免无效日、24 时或小数舍入挤到下月。
     day = f"substr({column},1,10)"

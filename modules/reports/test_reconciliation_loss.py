@@ -84,6 +84,15 @@ class ReconciliationLossTest(unittest.TestCase):
         self.assertEqual(self.month()["nextMonthLoss"], following)
         self.assertEqual(self.month(3), self.march)
 
+    def test_same_offset_boundaries_for_current_and_next_month(self):
+        ids = []
+        for self.stamp in ("2028-01-30T16:01:00-23:59", "2028-03-01T15:58:59.999999+23:59"):
+            ids.append(self.report(2))
+        self.assertCountEqual([item["id"] for item in self.month()["defects"]["items"]], ids)
+        following = self.month(1)["nextMonthLoss"]
+        self.assertEqual((following["total"], following["known"], following["reportedKwh"]), (2, 2, 4))
+        self.assertEqual(self.month()["nextMonthLoss"]["reportedKwh"], 13)
+
     def test_redacted_or_changed_pair_never_alters_month_or_next_month_totals_silently(self):
         did = self.report()
         path = f"defects/{did}/actions"
