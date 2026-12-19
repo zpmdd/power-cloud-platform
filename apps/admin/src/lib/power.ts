@@ -52,7 +52,7 @@ export type InspectionItem = {
   example: string;
 };
 export type Answer = { itemId: string; value: string | string[] };
-export type PhotoRef = { id: string; name: string; mime: "image/png" | "image/jpeg"; size: number };
+export type PhotoRef = { id: string; name: string; mime: "image/png" | "image/jpeg"; size: number; sha256?: string };
 export type Task = {
   plannedDate?: string;
   planVersion?: number;

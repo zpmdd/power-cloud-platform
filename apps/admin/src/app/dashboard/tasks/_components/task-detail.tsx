@@ -15,7 +15,6 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation } from "@/hooks/use-resource";
-import { ApiError, fetchFile, jsonRequest, stationPath } from "@/lib/api";
 import {
   type Answer,
   allowedActions,
@@ -31,11 +30,11 @@ import { useStation } from "../../_components/scope";
 import { Failure } from "../../_components/state";
 import { answerText, answerValues, checkItems, type Value } from "./answers";
 import { InspectionItems } from "./inspection-items";
-import { submissionPhotosMatch, uploadedBytesMatch } from "./photo-checks";
-import { photoPayload } from "./photo-files";
+import { latestPhotos, taskPhotosConsistent } from "./photo-checks";
 import { PhotoGallery } from "./photo-gallery";
 import { initialPhotos, PhotoPicker, type PhotoSelection } from "./photo-picker";
-import { PlanPeriod, samePeriod } from "./plan-period";
+import { PlanPeriod } from "./plan-period";
+import { PendingReceipt, taskAction } from "./task-action";
 import { hasTaskHistory, hasTaskItems, needsOriginalCheck, taskIssue } from "./task-history";
 
 const actions = {
@@ -62,29 +61,33 @@ function RecordedAnswers({ answers, expanded = false }: { answers: Answer[]; exp
 }
 
 function SubmissionDetails({
-  taskId,
+  task,
+  validPhotos,
   version,
   items,
   entry,
 }: {
-  taskId: string;
+  task: Task;
+  validPhotos: boolean;
   version: number;
   items: InspectionItem[];
   entry: Task["history"][number];
 }) {
   const [open, setOpen] = useState(false);
-  const photos = entry.photos ?? [];
+  const photos = validPhotos ? (entry.photos ?? []) : [];
   if (!items.length && !photos.length && !entry.answers?.length) {
-    return entry.photos ? <p className="text-muted-foreground mt-1 text-xs">本次未附照片。</p> : null;
+    return validPhotos && entry.photos ? <p className="text-muted-foreground mt-1 text-xs">本次未附照片。</p> : null;
   }
   const values = open && items.length && entry.answers?.length ? answerValues(entry.answers) : null;
   return (
     <details className="mt-2 space-y-2 text-[0.8125rem]" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer text-(--series-primary)">
         本次填报明细{(items.length > 0 || !!entry.answers?.length) && ` · ${entry.answers?.length ?? 0} 项`}
-        {entry.photos && ` · 照片 ${photos.length} 张`}
+        {validPhotos && entry.photos && ` · 照片 ${photos.length} 张`}
       </summary>
-      {open && photos.length > 0 && <PhotoGallery taskId={taskId} photos={photos} origin={`提交 V${version}`} />}
+      {open && photos.length > 0 && (
+        <PhotoGallery task={task} taskId={task.id} photos={photos} origin={`提交 V${version}`} />
+      )}
       {open && !items.length && !!entry.answers?.length && <RecordedAnswers answers={entry.answers} expanded />}
       {open && items.length > 0 && !values && <p className="text-muted-foreground text-xs">本次未记录逐项答案。</p>}
       {values && (
@@ -105,6 +108,7 @@ function SubmissionDetails({
 
 export const Timeline = memo(function Timeline({ task }: { task: Task }) {
   if (!hasTaskHistory(task)) return null;
+  const validPhotos = taskPhotosConsistent(task);
   const items = hasTaskItems(task) ? (task.inspectionItems ?? []) : [];
   return (
     <details open className="space-y-4 p-4 @xl:p-5">
@@ -139,7 +143,13 @@ export const Timeline = memo(function Timeline({ task }: { task: Task }) {
                   </p>
                 )}
                 {entry.action === "submit" && (
-                  <SubmissionDetails taskId={task.id} version={index + 1} items={items} entry={entry} />
+                  <SubmissionDetails
+                    task={task}
+                    validPhotos={validPhotos}
+                    version={index + 1}
+                    items={items}
+                    entry={entry}
+                  />
                 )}
               </div>
             </li>
@@ -157,6 +167,7 @@ export type TaskDraft = {
   values: Map<string, Value>;
   selection: PhotoSelection;
   conflict?: { message: string; conflict: boolean };
+  pending?: TaskAction;
 };
 
 export type EditState = { dirty: boolean; preparing: boolean; busy: boolean; conflict: boolean };
@@ -214,8 +225,11 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
   const items = issue?.itemsIncomplete ? undefined : (task.inspectionItems ?? undefined);
   const inspection = useMemo(() => checkItems(items, values), [items, values]);
   const [confirming, setConfirming] = useState(false);
-  const { busy, failure: requestFailure, execute } = useOperation();
-  const failure = requestFailure ?? draft?.conflict;
+  const write = useOperation();
+  const read = useOperation({ readOnly: true });
+  const [pending, setPending] = useState(draft?.pending);
+  const busy = write.busy || read.busy;
+  const failure = write.failure ?? draft?.conflict;
   const conflict = Boolean(failure?.conflict);
   const { preparing, photos, confirmed } = selection;
   const dirty =
@@ -229,9 +243,10 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
   const { confirmDiscard, discardDialog } = useDiscardChanges(dirty, "只放弃这张任务的未提交修改，其他任务不受影响。");
   useLayoutEffect(() => {
     if (!submitting && !reviewing) return;
-    if (dirty || conflict) drafts.set(task, { note, values, selection, conflict: conflict ? failure : undefined });
+    if (dirty || conflict)
+      drafts.set(task, { note, values, selection, pending, conflict: conflict ? failure : undefined });
     else drafts.delete(task);
-  }, [drafts, task, submitting, reviewing, note, values, selection, failure, dirty, conflict]);
+  }, [drafts, task, submitting, reviewing, note, values, selection, pending, failure, dirty, conflict]);
   // 列表只关心编辑状态，逐字输入不需要重新核对整站的历史。
   useLayoutEffect(() => {
     track(task, { dirty, preparing, busy, conflict });
@@ -248,59 +263,27 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
     return inspection.remaining === 0 && !selection.preparing && (!selection.photos.length || selection.confirmed);
   }
 
-  function perform(action: TaskAction) {
-    if (!canPerform(action)) return;
-    const body = {
-      action,
-      note: note.trim(),
-      version: task.version,
-      ...(action === "submit" && inspection.total > 0 && { answers: inspection.answers }),
-      ...(action === "submit" && selection.photos.length > 0 && { photos: selection.photos.map(photoPayload) }),
-    };
+  function perform(action: TaskAction, readOnly = false) {
+    if (readOnly ? busy || action !== pending : !canPerform(action)) return;
+    const operation = { action, note: note.trim(), photos, answers: inspection.answers };
     setConfirming(false);
+    const { execute } = readOnly ? read : write;
     void execute(
       async (signal) => {
-        if (action === "submit" && new TextEncoder().encode(JSON.stringify(body)).byteLength > 4 * 1024 * 1024)
-          throw new ApiError("本次填报超过 4 MiB，请减少照片、精简内容或拆分巡检方案后重新派单。", 413);
-        const next = await jsonRequest<Task | null>(
-          role,
-          stationPath(station.id, `tasks/${encodeURIComponent(task.id)}/actions`),
-          signal,
-          {
-            method: "POST",
-            body,
-          },
-        ).catch((error: unknown) => {
-          if (error instanceof ApiError && error.status < 500) throw error;
-          throw new ApiError("未能确认操作结果，请重新加载后核对任务状态。", 409);
-        });
-        if (next?.stationId !== station.id || next.id !== task.id)
-          throw new ApiError("返回的任务与当前任务不符，请重新加载后核对。", 409);
-        if (next.version !== task.version + 1 || !samePeriod(task, next))
-          throw new ApiError("返回的任务版本或计划期与预期不符，请重新加载后核对。", 409);
-        const responseIssue = taskIssue(next);
-        if (responseIssue)
-          throw new ApiError(`操作可能已生效，但返回的${responseIssue.reason}，请重新加载后核对。`, 409);
-        if (next.history.at(-1)?.action !== action)
-          throw new ApiError("返回的处理记录与本次操作不符，请重新加载后核对。", 409);
-        if (action === "submit") {
-          if (!submissionPhotosMatch(selection.photos, task, next))
-            throw new ApiError("任务可能已提交，但返回的照片与选图不符，请重新加载后核对。", 409);
-          const path = stationPath(station.id, `evidence/${encodeURIComponent(task.id)}`);
-          const verified = await uploadedBytesMatch(selection.photos, next.photos, signal, (id, lifetime) =>
-            fetchFile(role, `${path}/${encodeURIComponent(id)}`, lifetime),
-          );
-          if (!verified)
-            throw new ApiError("任务可能已提交，未能按编号核对新照片。请重新加载后查看，勿重复提交。", 409);
+        try {
+          return await taskAction(signal, role, station.id, task, operation, readOnly);
+        } catch (error) {
+          if (!signal.aborted && error instanceof PendingReceipt) setPending(action);
+          throw error;
         }
-        return next;
       },
       (next) => {
         saved(next);
-        toast.success(resultText[action]);
+        toast.success(readOnly ? "已核对本次处理记录" : resultText[action]);
       },
     );
   }
+  const recent = issue?.photosIncomplete ? [] : latestPhotos(task);
   return (
     <>
       <div className="space-y-4 border-b p-4 text-sm @xl:p-5">
@@ -330,13 +313,13 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
           </div>
         )}
         {submitting && <PhotoPicker task={task} selection={selection} update={setSelection} disabled={blocked} />}
-        {!submitting && !issue?.photosIncomplete && !!task.photos?.length && (
+        {!submitting && !!recent.length && (
           <div className="space-y-2">
             <h3 className="font-medium">巡检照片 · 虚构样例</h3>
-            <PhotoGallery taskId={task.id} photos={task.photos} origin="最近一次填报" />
+            <PhotoGallery task={task} taskId={task.id} photos={recent} origin="最近一次填报" />
           </div>
         )}
-        {complete && !submitting && task.status !== "assigned" && !task.photos?.length && (
+        {complete && !submitting && task.status !== "assigned" && !recent.length && (
           <p className="text-muted-foreground text-xs">本次未附照片。</p>
         )}
         {available.length > 0 && (
@@ -368,7 +351,18 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
                 </p>
               )}
             </div>
-            <Failure failure={failure} onRefresh={refresh} />
+            <Failure
+              failure={pending ? (read.failure ?? failure) : failure}
+              onRefresh={busy || pending ? undefined : refresh}
+            />
+            {pending && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" variant="outline" disabled={busy} onClick={() => perform(pending, true)}>
+                  {read.busy ? "正在核对…" : "只读核对本次操作"}
+                </Button>
+                <span className="text-muted-foreground text-xs">保留本页草稿，仅查询处理记录和本次提交的原图。</span>
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-end gap-2">
               <span className="text-muted-foreground mr-auto text-xs">
                 <PlanPeriod task={task} />
@@ -379,6 +373,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
                   disabled={busy || preparing}
                   onClick={() =>
                     confirmDiscard(() => {
+                      setPending(undefined);
                       setNote(original.note);
                       setValues(original.values);
                       setSelection(original.selection);

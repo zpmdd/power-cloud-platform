@@ -1,0 +1,140 @@
+import { ApiError, errorMessage, identityState, jsonRequest, stationPath } from "@/lib/api";
+import { type Answer, allowedActions, type Role, type Task, type TaskAction } from "@/lib/power";
+
+import { answerValues } from "./answers";
+import { latestPhotos, retainsPhotos, submissionPhotosMatch } from "./photo-checks";
+import { type Photo, photoPayload } from "./photo-files";
+import { readTaskPhoto, requireTaskScope } from "./photo-originals";
+import { samePeriod } from "./plan-period";
+import { taskIssue } from "./task-history";
+
+type Operation = {
+  action: TaskAction;
+  note: string;
+  answers: Answer[];
+  photos: Photo[];
+};
+
+export class PendingReceipt extends ApiError {
+  constructor(message: string) {
+    super(`${message} 操作可能已生效，请只读核对，勿重复提交。`, 409);
+  }
+}
+
+function sameAnswers(sent: Answer[] = [], saved: Answer[] = []) {
+  if (sent.length !== saved.length) return false;
+  if (!sent.length) return true;
+  const values = answerValues(saved);
+  return sent.every(({ itemId, value }) => JSON.stringify(value) === JSON.stringify(values.get(itemId)));
+}
+
+// 只读核对使用本站列表，绝不重放写请求，也不以整站结果替换其他任务的草稿。
+async function readReceipt(role: Role, task: Task, signal: AbortSignal) {
+  const tasks = await jsonRequest<(Task | null)[]>(role, stationPath(task.stationId, "tasks"), signal);
+  if (!Array.isArray(tasks) || tasks.some((item) => item?.stationId !== task.stationId)) return;
+  const found = tasks.filter((item) => item?.id === task.id);
+  return found.length === 1 ? found[0] : undefined;
+}
+
+export async function taskAction(
+  signal: AbortSignal,
+  role: Role,
+  stationId: string,
+  task: Task,
+  operation: Operation,
+  readOnly = false,
+) {
+  const { account } = identityState.getState();
+  const { action, note, answers, photos } = operation;
+  requireTaskScope(account, role, stationId, signal);
+  if (task.stationId !== stationId || !allowedActions(role, task.status).includes(action))
+    throw new ApiError("当前站点或身份无法办理这张任务。", 403);
+  if (taskIssue(task)) throw new ApiError("任务资料不完整，请重新核对。", 409);
+  let next: Task | null | undefined;
+  if (readOnly) {
+    next = await readReceipt(role, task, signal);
+  } else {
+    const body = {
+      action,
+      note,
+      version: task.version,
+      ...(action === "submit" && answers.length && { answers }),
+      ...(action === "submit" && photos.length && { photos: photos.map(photoPayload) }),
+    };
+    if (action === "submit" && new TextEncoder().encode(JSON.stringify(body)).byteLength > 4 * 1024 * 1024)
+      throw new ApiError("本次填报超过 4 MiB，请减少照片、精简内容或拆分巡检方案后重新派单。", 413);
+    next = await jsonRequest<Task | null>(
+      role,
+      stationPath(stationId, `tasks/${encodeURIComponent(task.id)}/actions`),
+      signal,
+      {
+        method: "POST",
+        body,
+      },
+    ).catch((error: unknown) => {
+      signal.throwIfAborted();
+      if (error instanceof ApiError && error.status < 500 && error.status !== 408) throw error;
+      throw new PendingReceipt("未能确认操作结果。");
+    });
+  }
+  try {
+    requireTaskScope(account, role, stationId, signal);
+    if (
+      next?.stationId !== stationId ||
+      next.id !== task.id ||
+      next.planId !== task.planId ||
+      next.planVersion !== task.planVersion ||
+      next.version !== task.version + 1 ||
+      !samePeriod(task, next)
+    )
+      throw new PendingReceipt("未找到与本次操作相符的任务版本。");
+    const issue = taskIssue(next);
+    if (issue) throw new PendingReceipt(`返回的${issue.reason}。`);
+    const last = next.history[task.version];
+    if (
+      last.action !== action ||
+      last.role !== role ||
+      last.note !== note ||
+      next.result !== (action === "submit" ? note : task.result) ||
+      !sameAnswers(action === "submit" ? answers : task.answers, next.answers) ||
+      !task.history.every((entry, index) => {
+        const step = next.history[index];
+        return (
+          entry.at === step.at &&
+          entry.role === step.role &&
+          entry.note === step.note &&
+          sameAnswers(entry.answers, step.answers)
+        );
+      })
+    )
+      throw new PendingReceipt("处理记录或填报结果与本次操作不符。");
+    if (action === "submit") {
+      if (!submissionPhotosMatch(photos, task, next)) throw new PendingReceipt("返回的照片与选图或原记录不符。");
+      const refs = latestPhotos(next);
+      for (const [index, photo] of photos.entries()) {
+        requireTaskScope(account, role, stationId, signal);
+        try {
+          await readTaskPhoto(
+            role,
+            stationId,
+            task.id,
+            refs[index],
+            signal,
+            task,
+            "dataUrl" in photo ? photo.dataUrl : undefined,
+          );
+        } catch (error) {
+          throw new PendingReceipt(
+            `第 ${index + 1} 张${"id" in photo ? "沿用图" : "新图"}未通过核对。${errorMessage(error)}`,
+          );
+        }
+      }
+    } else if (!retainsPhotos(task, next)) throw new PendingReceipt("原有照片记录已变化。");
+    requireTaskScope(account, role, stationId, signal);
+    return next;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof PendingReceipt) throw error;
+    throw new PendingReceipt("未能核对处理记录。");
+  }
+}

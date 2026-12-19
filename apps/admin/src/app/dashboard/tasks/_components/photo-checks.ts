@@ -1,3 +1,4 @@
+import { isSnapshot } from "@/lib/api";
 import type { PhotoRef, Task } from "@/lib/power";
 
 import { maxPhotoBytes, maxPhotos, type Photo, supportedImage } from "./photo-files";
@@ -21,6 +22,7 @@ function validRef(photo: PhotoRef | null) {
     Number.isSafeInteger(photo.size) &&
     photo.size > 0 &&
     photo.size <= maxPhotoBytes &&
+    (photo.sha256 === undefined || isSnapshot(photo.sha256)) &&
     !("dataUrl" in photo)
   );
 }
@@ -48,7 +50,13 @@ export function validPhotoGroup(photos: (Photo | null)[]) {
 }
 
 function sameRef(left: PhotoRef, right: PhotoRef) {
-  return left.id === right.id && left.name === right.name && left.mime === right.mime && left.size === right.size;
+  return (
+    left.id === right.id &&
+    left.name === right.name &&
+    left.mime === right.mime &&
+    left.size === right.size &&
+    left.sha256 === right.sha256
+  );
 }
 
 function storedGroup(photos: PhotoRef[]) {
@@ -62,13 +70,50 @@ function sameGroup(left: PhotoRef[], right: PhotoRef[]) {
 export function taskPhotosConsistent(task: { photos?: PhotoRef[]; history: (Task["history"][number] | null)[] }) {
   if (task.photos !== undefined && !storedGroup(task.photos)) return false;
   if (!Array.isArray(task.history)) return true;
+  const last = task.history.findLast((event) => event?.action === "submit");
+  if (!last)
+    return !task.history.length || (!task.photos?.length && task.history.every((event) => event?.photos === undefined));
+  // 旧版允许只在一处留存四字段引用。显式的空数组和缺少字段含义不同。
+  if (last.photos !== undefined && !storedGroup(last.photos)) return false;
+  if (task.photos && last.photos) {
+    if (!sameGroup(task.photos, last.photos)) return false;
+  } else if ((task.photos ?? last.photos)?.some((photo) => photo.sha256)) return false;
+  const seen = new Map<string, PhotoRef>();
   let latest: PhotoRef[] | undefined;
   for (const event of task.history) {
-    if (event?.photos !== undefined && !storedGroup(event.photos)) return false;
-    if (event?.action === "submit") latest = event.photos;
+    if (event?.action !== "submit") {
+      if (event?.photos !== undefined) return false;
+      continue;
+    }
+    if (event !== last && event.photos !== undefined && !storedGroup(event.photos)) return false;
+    const photos = event === last ? (event.photos ?? task.photos) : event.photos;
+    for (const ref of photos ?? []) {
+      const first = seen.get(ref.id);
+      if (first && (!sameRef(first, ref) || !latest?.some((prior) => prior.id === ref.id))) return false;
+      seen.set(ref.id, ref);
+    }
+    latest = photos;
   }
-  // 旧版可能只带一处引用；有两处记录时必须对应同一次提交，空数组也参与核对。
-  return task.photos === undefined || latest === undefined || sameGroup(task.photos, latest);
+  return true;
+}
+
+type PhotoRecord = Pick<Task, "history" | "photos">;
+
+export function latestPhotos(task: PhotoRecord) {
+  if (task.photos) return task.photos;
+  if (!Array.isArray(task.history)) return [];
+  return task.history.findLast((event) => event?.action === "submit")?.photos ?? [];
+}
+
+// 服务器只应追加一轮。即使新一轮不再带图，回执也不能改写或移除先前的原图记录。
+export function retainsPhotos(before: PhotoRecord, after: PhotoRecord) {
+  return (
+    before.history.every((event, index) => {
+      const next = after.history[index];
+      return next?.action === event.action && sameGroup(event.photos ?? [], next.photos ?? []);
+    }) &&
+    (after.history.at(-1)?.action === "submit" || sameGroup(latestPhotos(before), latestPhotos(after)))
+  );
 }
 
 function uploadMatches(photo: Upload, ref: PhotoRef) {
@@ -85,7 +130,13 @@ export function submissionPhotosMatch(
   before: Pick<Task, "history" | "photos">,
   after: Pick<Task, "history" | "photos">,
 ) {
-  return photoReceiptMatches(selected, after.photos, [...before.history, before], after.history.at(-1)?.photos);
+  const previous = latestPhotos(before);
+  return (
+    taskPhotosConsistent(after) &&
+    retainsPhotos(before, after) &&
+    selected.every((photo) => !("id" in photo) || previous.some((ref) => sameRef(photo, ref))) &&
+    photoReceiptMatches(selected, latestPhotos(after), [...before.history, before], after.history.at(-1)?.photos)
+  );
 }
 
 // 不按文件名找图。沿用旧图逐个对照编号和原资料，新图不接受已有历史编号。

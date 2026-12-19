@@ -24,6 +24,7 @@ import type { Role, Task } from "@/lib/power";
 import { useDiscardChanges } from "../../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../../_components/scope";
 import { Empty, Failure } from "../../_components/state";
+import { latestPhotos, retainsPhotos } from "./photo-checks";
 import { PlanPeriod, samePeriod } from "./plan-period";
 import { OriginalItemsNotice, Timeline } from "./task-detail";
 import { needsOriginalCheck, taskIssue } from "./task-history";
@@ -56,7 +57,7 @@ async function reviewTasks(role: Role, stationId: string, decision: Decision, no
       if (missingRoute || [405, 501].includes(error.status)) {
         throw new ApiError("当前服务不支持批量审核，请关闭后逐单审核。", error.status);
       }
-      if (error.status < 500) throw error;
+      if (error.status < 500 && error.status !== 408) throw error;
       throw new ApiError(`${error.message} 请重新加载后核对。`, 409);
     }
     throw new ApiError("未能确认批量审核结果，请重新加载后核对每张任务。", 409);
@@ -75,9 +76,11 @@ async function reviewTasks(role: Role, stationId: string, decision: Decision, no
     )
   )
     throw new ApiError("返回的审核结果与确认清单不符，请重新加载后核对。", 409);
-  for (const task of result.tasks) {
+  for (const [index, task] of result.tasks.entries()) {
     const issue = taskIssue(task);
     if (issue) throw new ApiError(`审核可能已生效，但返回的${issue.reason}，请重新加载后核对。`, 409);
+    if (!retainsPhotos(decision.tasks[index], task))
+      throw new ApiError(`任务 ${task.id} 的原有照片记录已变化，审核可能已生效，请重新加载核对，勿重复审核。`, 409);
   }
   return result.tasks;
 }
@@ -131,6 +134,7 @@ function ReviewRow({
   toggle: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const photos = latestPhotos(task);
   return (
     <li className="space-y-2 p-3 has-checked:bg-blue-500/5">
       <div className="flex flex-wrap items-start gap-2">
@@ -160,7 +164,7 @@ function ReviewRow({
       <div className="text-muted-foreground space-y-1 pl-6 text-xs">
         <p>
           最新提交{task.answers?.length ? ` · 填报 ${task.answers.length} 项` : ""}
-          {task.photos?.length ? ` · 照片 ${task.photos.length} 张` : " · 未附照片"}
+          {photos.length ? ` · 照片 ${photos.length} 张` : " · 未附照片"}
         </p>
         {task.result && <p className="line-clamp-2 whitespace-pre-wrap">{task.result}</p>}
       </div>

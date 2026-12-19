@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import Image from "next/image";
 
-import { Expand, RefreshCw, X } from "lucide-react";
+import { Download, Expand, RefreshCw, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -14,29 +14,33 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { ApiError, errorMessage, fetchFile, stationPath } from "@/lib/api";
-import type { Role } from "@/lib/power";
+import type { Task } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { repeatedPhotoNames, validPhotoGroup } from "./photo-checks";
 import { maxPhotoBytes, type Photo, supportedImage } from "./photo-files";
+import { readTaskPhoto } from "./photo-originals";
 
-type Owner = { taskId: string; defectId?: never } | { defectId: string; taskId?: never };
+type Owner = { taskId: string; task?: Task; defectId?: never } | { defectId: string; taskId?: never; task?: never };
 
 function Preview({
-  role,
+  taskId,
+  task,
   basePath,
   label,
   photo,
   position,
   source,
 }: {
-  role: Role;
+  taskId?: string;
+  task?: Task;
   basePath: string;
   label: string;
   photo: Photo;
   position: string;
   source: string;
 }) {
+  const { role, station } = useStation();
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState("");
   const src = "id" in photo ? url : photo.dataUrl;
@@ -45,11 +49,14 @@ function Preview({
   const size = photo.size;
 
   useEffect(() => {
-    if (!path || error) return;
+    if (!path || error || !("id" in photo)) return;
     const controller = new AbortController();
     const { signal } = controller;
     let objectUrl: string | undefined;
-    void fetchFile(role, path, signal)
+    const original = taskId
+      ? readTaskPhoto(role, station.id, taskId, photo, signal, task)
+      : fetchFile(role, path, signal);
+    void original
       .then((blob) => {
         if (signal.aborted) return;
         if (!supportedImage(blob.type) || blob.type !== mime || blob.size !== size || blob.size > maxPhotoBytes)
@@ -64,7 +71,7 @@ function Preview({
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [role, path, mime, size, error]);
+  }, [role, path, station.id, taskId, task, photo, mime, size, error]);
 
   if (error) {
     return (
@@ -97,36 +104,68 @@ function Preview({
     );
   const failed = () => setError("照片无法显示。");
   return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <button
-          type="button"
-          className="bg-muted relative block h-24 w-full overflow-hidden rounded-md"
-          aria-label={`放大查看 ${photo.name}${position}${source}`}
-        >
-          <Image unoptimized fill src={src} alt={photo.name} className="object-contain" onError={failed} />
-          <Expand className="absolute right-1.5 bottom-1.5 size-5 rounded bg-black/60 p-1 text-white" />
-        </button>
-      </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
-        <DialogHeader className="min-w-0 pr-7">
-          <DialogTitle className="leading-normal [overflow-wrap:anywhere]">{photo.name}</DialogTitle>
-          <DialogDescription>
-            {label}
-            {source}
-            {position} · 虚构样例 · {Math.ceil(size / 1024)} KiB
-          </DialogDescription>
-        </DialogHeader>
-        <div className="bg-muted relative h-[min(65dvh,42rem)] rounded-lg">
-          <Image unoptimized fill src={src} alt={photo.name} className="object-contain" onError={failed} />
+    <>
+      <Dialog>
+        <DialogTrigger asChild>
+          <button
+            type="button"
+            className="bg-muted relative block h-24 w-full overflow-hidden rounded-md"
+            aria-label={`放大查看 ${photo.name}${position}${source}`}
+          >
+            <Image unoptimized fill src={src} alt={photo.name} className="object-contain" onError={failed} />
+            <Expand className="absolute right-1.5 bottom-1.5 size-5 rounded bg-black/60 p-1 text-white" />
+          </button>
+        </DialogTrigger>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
+          <DialogHeader className="min-w-0 pr-7">
+            <DialogTitle className="leading-normal [overflow-wrap:anywhere]">{photo.name}</DialogTitle>
+            <DialogDescription>
+              {label}
+              {source}
+              {position} · 虚构样例 · {Math.ceil(size / 1024)} KiB
+            </DialogDescription>
+          </DialogHeader>
+          <div className="bg-muted relative h-[min(65dvh,42rem)] rounded-lg">
+            <Image unoptimized fill src={src} alt={photo.name} className="object-contain" onError={failed} />
+          </div>
+          {taskId && "id" in photo && (
+            <div className="text-muted-foreground space-y-1 text-xs break-all select-all">
+              <p>
+                图号 {photo.id} · {photo.mime} · {photo.size} 字节
+              </p>
+              <p>
+                {photo.sha256
+                  ? `SHA-256 已核对 · ${photo.sha256}`
+                  : "旧图未留存提交摘要，无法确认与首次提交的字节一致。"}
+              </p>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+      {taskId && "id" in photo && (
+        <div className="mt-1 space-y-1">
+          <p className="text-muted-foreground text-xs">
+            {photo.sha256 ? "SHA-256 已核对" : "旧图无提交摘要，仅核对格式和大小"}
+          </p>
+          <Button size="xs" variant="outline" asChild>
+            <a
+              href={src}
+              download={`电力云平台-巡检原图-${photo.id}.${photo.mime === "image/png" ? "png" : "jpg"}`}
+              aria-label={`下载巡检原图 ${photo.name}${position}${source}`}
+            >
+              <Download />
+              下载原图
+            </a>
+          </Button>
         </div>
-      </DialogContent>
-    </Dialog>
+      )}
+    </>
   );
 }
 
 export function PhotoGallery({
   taskId,
+  task,
   defectId,
   photos,
   remove,
@@ -140,7 +179,11 @@ export function PhotoGallery({
 }) {
   const { role, station } = useStation();
   const id = defectId ?? taskId;
-  if (!id?.trim() || (defectId !== undefined && taskId !== undefined))
+  if (
+    !id?.trim() ||
+    (defectId !== undefined && taskId !== undefined) ||
+    (task && (task.stationId !== station.id || task.id !== taskId))
+  )
     return (
       <p role="alert" className="text-destructive text-xs">
         照片所属单据无效，请重新加载。
@@ -164,11 +207,16 @@ export function PhotoGallery({
     <ul key={`${role}:${basePath}:${source}`} className="flex flex-wrap gap-2">
       {photos.map((photo, index) => (
         <li
-          key={"id" in photo ? `stored:${photo.id}` : `new:${photo.name}:${repeated ? index : ""}`}
+          key={
+            "id" in photo
+              ? JSON.stringify([photo.id, photo.mime, photo.size, photo.sha256, photo.name])
+              : `new:${photo.name}:${repeated ? index : ""}`
+          }
           className="w-40 max-w-full space-y-1 rounded-lg border p-1.5"
         >
           <Preview
-            role={role}
+            taskId={taskId}
+            task={task}
             basePath={basePath}
             label={label}
             source={source}

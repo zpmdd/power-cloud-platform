@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import type { Task } from "@/lib/power";
 
 import { useDiscardChanges } from "../../_components/discard-changes";
+import { latestPhotos } from "./photo-checks";
 import { maxPhotos, type Photo, preparePhoto } from "./photo-files";
 import { PhotoGallery } from "./photo-gallery";
 
@@ -13,7 +14,7 @@ export type PhotoSelection = { photos: Photo[]; confirmed: boolean; preparing: b
 
 export function initialPhotos(task: Task): PhotoSelection {
   return {
-    photos: task.status === "returned" ? (task.photos ?? []) : [],
+    photos: task.status === "returned" ? latestPhotos(task) : [],
     confirmed: false,
     preparing: false,
     sequence: (task.version - 1) * maxPhotos,
@@ -88,11 +89,17 @@ export function PhotoPicker({
       </div>
       <p className="text-muted-foreground text-xs leading-relaxed">
         仅限虚构样例，请勿选择真实现场照片。PNG 或 JPEG 将在本机重命名并压缩至每张 512 KiB 以内。
-        {task.status === "returned" && !!task.photos?.length && "移除只影响本次提交，原图可在处理记录中查看。"}
+        {task.status === "returned" && !!latestPhotos(task).length && "移除只影响本次提交，不会删除之前的原图。"}
       </p>
+      {photos.some((photo) => "id" in photo && !photo.sha256) && (
+        <p className="text-muted-foreground text-xs leading-relaxed">
+          旧图未留存提交摘要。重提会按编号读取并核对格式、大小和本页已读内容，无法确认与首次提交的字节一致。
+        </p>
+      )}
       {photos.length > 0 && (
         <PhotoGallery
           taskId={task.id}
+          task={task}
           origin={task.status === "returned" ? "本次重提选图" : "本次填报选图"}
           photos={photos}
           disabled={disabled || preparing}
