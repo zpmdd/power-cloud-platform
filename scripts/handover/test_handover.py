@@ -79,6 +79,20 @@ class HandoverTest(unittest.TestCase):
                 self.assertEqual(closed.returncode, expected)
         self.assertEqual(list(self.work.iterdir()), [])
 
+    def test_bad_arguments_do_not_echo_values_or_replace_a_report_destination(self):
+        other = self.work / "fictional-marker.json"
+        base = [sys.executable, "-B", str(h.HERE / "handover.py"), "HEAD", "--check-only", "--api-only"]
+        for flags in (["--unknown", str(other)], ["--json", str(other), f"--json={self.report}"]):
+            with self.subTest(option=flags[0]):
+                process = subprocess.run(base + flags, cwd=self.work, env=dict(os.environ, **self.env),
+                                         text=True, capture_output=True, timeout=30)
+                self.assertEqual(process.returncode, 2)
+                self.assertFalse(process.stdout)
+                self.assertNotIn(str(self.work), process.stderr)
+                self.assertNotIn("fictional-marker", process.stderr)
+                self.assertIn("--help", process.stderr)
+                self.assertEqual(list(self.work.iterdir()), [])
+
     def test_closed_progress_pipe_preserves_outcome_and_cleanup(self):
         for phase, revision, expected in (("before", self.commit, 0), ("probe", self.commit, 0),
                                           ("failure", "fictional-marker", 1)):

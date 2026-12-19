@@ -254,7 +254,8 @@ class HandoverParser(argparse.ArgumentParser):
 
     def error(self, message):
         announce(self.format_usage().rstrip("\n"), file=sys.stderr)
-        announce(f"{self.prog}: error: {message}", file=sys.stderr)
+        # argparse 的错误消息可能含调用方输入的完整路径。
+        announce("请核对提交号、选项及唯一的摘要路径，详见 --help", file=sys.stderr)
         self.exit(2)
 
 
@@ -263,8 +264,12 @@ def main():
     parser.add_argument("commit", help="本地提交号（至少七位），或 HEAD")
     parser.add_argument("--check-only", action="store_true", help="仅预检，不监听端口")
     parser.add_argument("--api-only", action="store_true", help="仅检查 API，无需 Node.js 或 npm")
-    parser.add_argument("--json", type=Path, metavar="FILE", help="另存仓库外的新 JSON 文件")
+    parser.add_argument("--json", action="append", type=Path, metavar="FILE", help="另存仓库外的新 JSON 文件，只能指定一次")
     args = parser.parse_args()
+    if args.json:
+        if len(args.json) != 1:
+            parser.error("重复指定摘要路径")
+        args.json = args.json[0]
     result = dict(commit=None, scope="api" if args.api_only else "all",
                   mode="check" if args.check_only else "smoke", versions=dict(python=sys.version.split()[0]),
                   checks=[], status="failed")
