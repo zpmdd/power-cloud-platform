@@ -246,8 +246,20 @@ def execute(args, result):
             folder.cleanup()
 
 
+class HandoverParser(argparse.ArgumentParser):
+    """帮助和参数错误出现在试启之前，也沿用相同的管道处理。"""
+
+    def print_help(self, file=None):
+        announce(self.format_help().rstrip("\n"), file=file)
+
+    def error(self, message):
+        announce(self.format_usage().rstrip("\n"), file=sys.stderr)
+        announce(f"{self.prog}: error: {message}", file=sys.stderr)
+        self.exit(2)
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = HandoverParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("commit", help="本地提交号（至少七位），或 HEAD")
     parser.add_argument("--check-only", action="store_true", help="仅预检，不监听端口")
     parser.add_argument("--api-only", action="store_true", help="仅检查 API，无需 Node.js 或 npm")

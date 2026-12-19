@@ -62,6 +62,23 @@ class HandoverTest(unittest.TestCase):
         self.assertTrue(all(item["status"] == "passed" for item in data["checks"]))
         self.assertIn("跨站拒绝", process.stdout)
 
+    def test_cli_help_and_bad_arguments_with_closed_pipes(self):
+        for flags, expected in ((["--help"], 0), ([], 2), (["HEAD", "--unknown"], 2),
+                                (["HEAD", "--json"], 2)):
+            with self.subTest(flags=flags):
+                args = [sys.executable, "-B", str(h.HERE / "handover.py"), *flags]
+                env = dict(os.environ, **self.env)
+                normal = subprocess.run(args, cwd=self.work, env=env, capture_output=True, timeout=10)
+                self.assertEqual(normal.returncode, expected)
+                self.assertIn(b"--api-only", normal.stderr if expected else normal.stdout)
+                self.assertFalse(normal.stdout if expected else normal.stderr)
+                read, write = os.pipe()
+                os.close(read)
+                with os.fdopen(write, "wb") as pipe:
+                    closed = subprocess.run(args, cwd=self.work, env=env, stdout=pipe, stderr=pipe, timeout=10)
+                self.assertEqual(closed.returncode, expected)
+        self.assertEqual(list(self.work.iterdir()), [])
+
     def test_closed_progress_pipe_preserves_outcome_and_cleanup(self):
         for phase, revision, expected in (("before", self.commit, 0), ("probe", self.commit, 0),
                                           ("failure", "fictional-marker", 1)):
