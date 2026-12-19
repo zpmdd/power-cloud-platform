@@ -1,4 +1,4 @@
-import { ApiError, checkExpiry, identityState, jsonRequest, localIdentity, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, requireCurrentActor, stationPath } from "@/lib/api";
 
 import type { Pair, Selected } from "./photos";
 import {
@@ -127,24 +127,11 @@ export function confirmed(request: Submission, row: Case) {
   );
 }
 
-function checkScope(scope: Scope, signal: AbortSignal) {
-  signal.throwIfAborted();
-  checkExpiry();
-  const account = identityState.getState().account;
-  if (
-    localIdentity &&
-    (!account ||
-      account.actorId !== scope.actorId ||
-      account.role !== scope.role ||
-      !account.stations.includes(scope.stationId))
-  )
-    throw new ApiError("当前账号或站点授权已变化，请重新进入影像演练。", 403);
-}
 export async function recheck(request: Submission, signal: AbortSignal, receipt = request.receipt) {
   const { scope, base, requestId, row, body } = request;
-  checkScope(scope, signal);
+  requireCurrentActor(scope, signal);
   const data = await jsonRequest<Overview>(scope.role, base, signal);
-  checkScope(scope, signal);
+  requireCurrentActor(scope, signal);
   if (!validOverview(data, scope.stationId)) throw new ApiError("重读的影像清单与本站不符。", 502);
   const found = data.items.find((r) => r.history.some((s) => s.requestId === requestId));
   if (found && confirmed(request, found) && (!receipt || extendsHistory(found, receipt))) return { data, saved: found };
@@ -159,9 +146,9 @@ export async function recheck(request: Submission, signal: AbortSignal, receipt 
 
 export async function submit(request: Submission, signal: AbortSignal, received?: (receipt: Case) => void) {
   const { scope, path, body } = request;
-  checkScope(scope, signal);
+  requireCurrentActor(scope, signal);
   const receipt = await jsonRequest<Case>(scope.role, path, signal, { method: "POST", body });
-  checkScope(scope, signal);
+  requireCurrentActor(scope, signal);
   if (!confirmed(request, receipt)) throw new ApiError("回执与本站影像、身份或操作不符，请按原请求号重读核对。", 502);
   received?.(receipt);
   try {

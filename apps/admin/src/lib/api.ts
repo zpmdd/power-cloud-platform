@@ -81,6 +81,24 @@ export function checkExpiry() {
   if (account && account.expiresAt <= Date.now()) clearSession(expired);
 }
 
+// 比对准备操作时的身份。两个旧参数即使彼此匹配，也不能沿用另一个人的登录会话。
+export function requireCurrentActor(
+  scope: { role: Role; stationId: string; actorId: string | null | undefined },
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  if (!localIdentity) return;
+  checkExpiry();
+  const account = identity.getState().account;
+  if (
+    !account?.actorId ||
+    account.actorId !== scope.actorId ||
+    account.role !== scope.role ||
+    !account.stations.includes(scope.stationId)
+  )
+    throw new ApiError("当前账号或站点授权已变化，请重新读取本站记录。", 403);
+}
+
 function send(path: string, headers: Headers, signal: AbortSignal, change?: Change) {
   if (change) headers.set("Content-Type", "application/json");
   return fetch(apiBase() + path, {

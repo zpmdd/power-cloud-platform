@@ -1,4 +1,4 @@
-import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, requireCurrentActor, stationPath } from "@/lib/api";
 import type { Role } from "@/lib/power";
 
 import { taskSnapshot } from "./order";
@@ -244,7 +244,7 @@ export function prepare(data: Overview, identity: Operator, edit: Edit, draft: D
     if (key !== "version" && key !== "date" && key !== "deviceId" && !(action === "review" && key === "note"))
       expected[key] = value;
   }
-  return { role, stationId, kind, base, path, body, expected, target };
+  return { role, stationId, actorId, kind, base, path, body, expected, target };
 }
 export type Submission = ReturnType<typeof prepare>;
 
@@ -260,6 +260,7 @@ export function historyPath(item: Item) {
 export type Recheck = { data: Overview; current?: Item; confirmed?: Item };
 export async function checkResult(request: Submission, signal: AbortSignal, saved?: Item): Promise<Recheck> {
   const { role, base, stationId, kind, target, expected } = request;
+  requireCurrentActor(request, signal);
   const data = await jsonRequest<Overview>(role, base, signal);
   if (!validOverview(data, stationId)) throw new ApiError("重读的航巡记录与本站不一致。", 502);
   const id = saved?.id ?? target?.id;
@@ -274,6 +275,7 @@ export async function checkResult(request: Submission, signal: AbortSignal, save
   let receipt = current;
   // 相同消息的重放返回原版，不能用它覆盖已经更新的概览。
   if (current.version > version) {
+    requireCurrentActor(request, signal);
     const history = await jsonRequest<Item[]>(role, historyPath(current), signal);
     if (!validHistory(history, current, data)) throw new ApiError("版本历史与当前记录不符，请重新核对。", 502);
     receipt = history[version - 1];
@@ -283,6 +285,7 @@ export async function checkResult(request: Submission, signal: AbortSignal, save
 }
 
 export async function save(request: Submission, signal: AbortSignal) {
+  requireCurrentActor(request, signal);
   const saved = await jsonRequest<Item>(request.role, request.path, signal, { method: "POST", body: request.body });
   if (!verified(saved, request)) throw new ApiError("服务回执与当前站点、身份或提交内容不匹配。", 502);
   try {

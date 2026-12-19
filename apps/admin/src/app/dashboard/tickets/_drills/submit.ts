@@ -1,4 +1,4 @@
-import { ApiError, errorMessage, jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, errorMessage, jsonRequest, requireCurrentActor, stationPath } from "@/lib/api";
 import { stripServiceText } from "@/lib/service-text";
 
 import {
@@ -82,6 +82,12 @@ export async function resolveRequest(
     !allowed(ctx, before).includes(request.action)
   )
     return { kind: "conflict", message: "站点、身份或可操作步骤已变化，请重新读取演练。" };
+  try {
+    requireCurrentActor(ctx, signal);
+  } catch (error) {
+    if (error instanceof ApiError) return { kind: "conflict", message: error.message };
+    throw error;
+  }
   const base = stationPath(ctx.stationId, "permit-drills");
   const target = before ? `${base}/${encodeURIComponent(before.id)}` : base;
   try {

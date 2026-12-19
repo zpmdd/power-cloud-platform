@@ -1,4 +1,4 @@
-import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, requireCurrentActor, stationPath } from "@/lib/api";
 import type { Role } from "@/lib/power";
 
 import {
@@ -300,6 +300,7 @@ export async function submit(scope: Scope, data: Overview, request: Request, sig
   const { role, station } = scope;
   if (role !== "operator" || station.id !== data.stationId || !data.simulation)
     throw new ApiError("仅本站运行员可操作演练。", 403);
+  requireCurrentActor({ role, stationId: station.id, actorId: scope.actorId }, signal);
   if (!allowed(data, request)) throw new ApiError("当前记录或操作条件已变更，请刷新核对。", 409);
   const path = request.kind === "retry" ? `publications/${encodeURIComponent(request.id)}/retry` : request.kind;
   const response = await jsonRequest<unknown>(role, stationPath(station.id, `exchange/${path}`), signal, {

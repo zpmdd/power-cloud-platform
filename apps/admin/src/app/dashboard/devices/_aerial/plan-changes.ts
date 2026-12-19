@@ -1,4 +1,4 @@
-import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, requireCurrentActor, stationPath } from "@/lib/api";
 
 import { type Operator, requireField, text } from "./actions";
 import { inCatalog, templateRef } from "./order";
@@ -148,12 +148,13 @@ export function prepareChange(
   }
   const version = (row?.version ?? 0) + 1;
   Object.assign(expected, body, { version });
-  return { stationId, role, kind, path, base, body, expected, version, code, id: row?.id };
+  return { stationId, role, actorId, kind, path, base, body, expected, version, code, id: row?.id };
 }
 export type Request = ReturnType<typeof prepareChange>;
 
 export async function checkChange(request: Request, signal: AbortSignal, reply?: Revision) {
   const { role, base, stationId, kind, version, code } = request;
+  requireCurrentActor(request, signal);
   const rows = await jsonRequest<Revision[]>(role, base, signal);
   if (
     !Array.isArray(rows) ||
@@ -167,6 +168,7 @@ export async function checkChange(request: Request, signal: AbortSignal, reply?:
     return { current, confirmed: false };
   let recorded = current;
   if (current.version > version) {
+    requireCurrentActor(request, signal);
     const history = await jsonRequest<Revision[]>(role, `${base}/${current.id}/history`, signal);
     if (!revisionHistory(history, current)) throw new ApiError("记录历史不完整，请刷新后核对。", 502);
     recorded = history[version - 1];
@@ -175,6 +177,7 @@ export async function checkChange(request: Request, signal: AbortSignal, reply?:
 }
 
 export async function saveChange(request: Request, signal: AbortSignal) {
+  requireCurrentActor(request, signal);
   const reply = await jsonRequest<Revision>(request.role, request.path, signal, { method: "POST", body: request.body });
   if (!validRevision(reply, request.stationId, request.kind) || !matches(reply, request.expected))
     throw new ApiError("服务回执与本站提交内容不符。", 502);

@@ -172,7 +172,7 @@ test("单独核对两批的计划版次与设备范围，兼容无计划的手�
   for (const invalid of [
     { deviceIds: ["OTHER-D1"] },
     { deviceIds: [deviceId, deviceId] },
-    { deviceIds: [sid + "-D2"] },
+    { deviceIds: [`${sid}-D2`] },
     { deviceIds: undefined },
     { templateVersion: 0 },
     { planVersion: undefined },
@@ -182,7 +182,7 @@ test("单独核对两批的计划版次与设备范围，兼容无计划的手�
     assert.equal(validReport(data, sid, filters), false, JSON.stringify(invalid));
   }
   Object.assign(data.tasks[1], plan);
-  Object.assign(data.tasks[0], plan, { deviceIds: [sid + "-D3"] });
+  Object.assign(data.tasks[0], plan, { deviceIds: [`${sid}-D3`] });
   assert.equal(validReport(data, sid, filters), false);
 });
 
