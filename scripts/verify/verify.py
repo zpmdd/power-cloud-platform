@@ -111,11 +111,11 @@ def run(label, command, cwd, env, verbose, *, unittest=False):
         raise RuntimeError(f"{label} 失败（退出码 {process.returncode}） · {' '.join(command)}")
     if verbose:
         print(output, end="")
-    summary = re.search(r"(?m)^Ran (\d+) tests? in |^(?:#|ℹ) tests (\d+)|^\s*Tests\s+(\d+) passed", output)
-    count = next(filter(None, summary.groups())) if summary else None
-    if count == "0" or (unittest and count is None):
+    summaries = re.findall(r"(?m)^Ran (\d+) tests? in |^(?:#|ℹ) tests (\d+)|^\s*Tests\s+(\d+) passed", output)
+    counts = [int(next(filter(None, group))) for group in summaries]
+    if 0 in counts or (unittest and not counts):
         raise RuntimeError(f"{label} 未发现测试或缺少测试结果")
-    details = f" · {count} 项测试" if count else ""
+    details = f" · {sum(counts)} 项测试" if counts else ""
     print(f"  通过{details} · {time.monotonic() - started:.1f} 秒", flush=True)
 
 

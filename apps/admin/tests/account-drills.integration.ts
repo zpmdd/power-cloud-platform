@@ -8,14 +8,32 @@ import type { Overview as Exchange } from "../src/app/dashboard/records/_exchang
 import type { List } from "../src/app/dashboard/tickets/_drills/records";
 import type { DeviceDetail } from "../src/lib/power";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const base = process.env.POWER_CLOUD_TEST_LOCAL_SERVER;
-if (!base || !/^http:\/\/127\.0\.0\.1:\d+\/api$/.test(base) || !process.env.POWER_CLOUD_TEST_LOGINS)
+if (!base || !/^http:\/\/127\.0\.0\.1:\d+\/api$/.test(base) || process.stdin.isTTY)
   throw new Error("请使用 npm run test:api 启动专用临时库。");
-const users: [string, string][] = JSON.parse(process.env.POWER_CLOUD_TEST_LOGINS);
-delete process.env.POWER_CLOUD_TEST_LOGINS;
-// 每个联调文件在独立进程运行。导入客户端前选用专用的临时账号服务。
+
+function readUsers(): [string, string][] {
+  try {
+    const rows: unknown = JSON.parse(readFileSync(0, "utf8"));
+    if (
+      Array.isArray(rows) &&
+      rows.length === 2 &&
+      rows.every(
+        (row) => Array.isArray(row) && row.length === 2 && row.every((v) => typeof v === "string" && v.length > 0),
+      )
+    )
+      return rows;
+  } catch {
+    // JSON 解析错误可能带有输入片段。
+  }
+  throw new Error("临时身份输入不可用，请重新运行 npm run test:api。");
+}
+
+const users = readUsers();
+// 导入客户端前选用专用的临时账号服务。
 process.env.NEXT_PUBLIC_API_BASE = base;
 process.env.NEXT_PUBLIC_IDENTITY_MODE = "local";
 
