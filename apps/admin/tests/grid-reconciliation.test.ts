@@ -170,6 +170,51 @@ test("同日多张单有一笔未知时只列已填合计，不算该日差额�
   assert.deepEqual([none.ticketCount, none.ticketLoss, none.lossDelta], [0, null, null]);
 });
 
+test("同日复核生成未填损失量的航巡单，保留已填 5 kWh，原日差 3 kWh 转为待核", () => {
+  const x = sample();
+  x.meter.days[0].faultLossKwh = 8;
+  const first = x.defects.items[0];
+  x.defects.items.push({ ...first, id: "DEMO-02", lostKwh: 2 });
+  x.defects.stats.total++;
+  const before = reconcileMonth(x);
+  assert.equal(before.days[0].delta, 3);
+  assert.equal(before.paired, 1);
+  x.defects.items.push({ ...first, id: "DEMO-SURVEY", lostKwh: null });
+  x.defects.stats.total++;
+  const after = reconcileMonth(x);
+  assert.deepEqual([after.knownCount, after.ticketCount, after.ticketLoss], [2, 3, 5]);
+  assert.deepEqual([after.paired, after.days[0].delta, after.lossDelta], [0, null, null]);
+  assert.ok(after.days[0].notes.includes("工单损失未填全"));
+});
+
+test("按日追查未填工单，实报零可比，只有本站有入口时提供定位链接", () => {
+  const x = sample();
+  const render = (stationId?: string) =>
+    renderToStaticMarkup(
+      createElement(ReconciliationDetails, {
+        data: reconcileMonth(x),
+        unit: "kWh",
+        trace: stationId ? { stationId, locate: () => assert.fail("静态呈现不应定位工单") } : undefined,
+      }),
+    );
+  x.defects.items[0].lostKwh = 0;
+  assert.doesNotMatch(render("S1"), /只看未填损失量/);
+  x.defects.items.push(
+    { ...x.defects.items[0], id: "DEMO-02", lostKwh: null },
+    { ...x.defects.items[0], id: "DEMO-03", lostKwh: null },
+  );
+  x.defects.stats.total = 3;
+  const html = render("S1");
+  assert.match(html, /只看未填损失量（1 天，2 单）/);
+  assert.equal(html.match(/href="\/dashboard\/defects"/g)?.length, 3);
+  assert.match(html, /定位本站工单 DEMO-02/);
+  assert.match(html, /DEMO-03[\s\S]*?未报/);
+  for (const inaccessible of [render(), render("S2")]) {
+    assert.doesNotMatch(inaccessible, /\/dashboard\/defects/);
+    assert.match(inaccessible, /DEMO-02/);
+  }
+});
+
 test("两站分开核算，拒绝混站、混月、无时区、重复日报与重复工单", () => {
   const y = sample("S2");
   y.meter.days[0].exportKwh = 10;

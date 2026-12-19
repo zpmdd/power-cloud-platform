@@ -4,6 +4,8 @@ import { originals, selectImage } from "../src/app/dashboard/devices/_imagery/ph
 import { type Action, type Overview, validOverview } from "../src/app/dashboard/devices/_imagery/records";
 import { type Draft, prepare, submit } from "../src/app/dashboard/devices/_imagery/submission";
 import { fetchArchive, type Report, surveyPath, validReport } from "../src/app/dashboard/devices/_survey-report/report";
+import { readGridReconciliation } from "../src/app/dashboard/reports/grid-reconciliation";
+import type { GridReport } from "../src/app/dashboard/reports/grid-report";
 import { ApiError, jsonRequest, stationPath } from "../src/lib/api";
 import type { Role } from "../src/lib/power";
 import assert from "node:assert/strict";
@@ -113,6 +115,21 @@ test("虚构航巡经后台客户端退回更正、复核建单、原图回看�
   const approved = await write("approve", "reviewer");
   assert.ok(approved.defectId);
   const order = await jsonRequest<Detail>("manager", site(`defects/${approved.defectId}`), signal);
+  const date = order.reportedAt.slice(0, 10);
+  const month = date.slice(0, 7);
+  const index = Number(month.slice(5));
+  const query = `year=${month.slice(0, 4)}&startMonth=${index}&endMonth=${index}&status=all`;
+  const read = <T>(path: string) => jsonRequest<T>("manager", site(path), signal);
+  const grid = await read<GridReport>(`reports/grid?${query}`);
+  const before = await readGridReconciliation("S1", month, grid, query, read);
+  const day = before.data.days.find((d) => d.date === date);
+  assert.ok(day);
+  assert.deepEqual(
+    day.tickets?.filter((t) => t.id === order.id).map((t) => t.lostKwh),
+    [null],
+  );
+  assert.ok(day.notes.includes("工单损失未填全"));
+  assert.equal(day.delta, null);
   const evidence = `imagery/${approved.id}/evidence`;
   const data = await jsonRequest<Overview>("manager", site(evidence), signal);
   const linked = associatedSurvey(data, order);
@@ -142,6 +159,13 @@ test("虚构航巡经后台客户端退回更正、复核建单、原图回看�
   assert.deepEqual([...new Uint8Array(await archive.slice(0, 4).arrayBuffer())], [80, 75, 3, 4]);
   await post(`defects/${order.id}/actions`, { version: order.version, action: "start" });
   await assert.rejects(download(report), rejected(409));
+  const revised = await readGridReconciliation("S1", month, grid, query, read);
+  assert.notEqual(revised.snapshot, before.snapshot);
+  const entries = revised.data.days.flatMap((d) => d.tickets ?? []).filter((t) => t.id === order.id);
+  assert.deepEqual(
+    entries.map((t) => [t.version, t.lostKwh]),
+    [[2, null]],
+  );
   const current = await jsonRequest<Report>("manager", root, signal);
   assert.notEqual(current.snapshot, report.snapshot);
   assert.equal(current.items[0].defect?.version, 2);

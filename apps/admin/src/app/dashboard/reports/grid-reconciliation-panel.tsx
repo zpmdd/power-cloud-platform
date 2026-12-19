@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
+import Link from "next/link";
+
 import { RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -8,6 +10,8 @@ import { monthLabel } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { useMenuApplication } from "../_components/workspace/menu-application";
+import { pageFor } from "../_components/workspace/navigation";
 import { amount, flag, rate, type Unit } from "../metering/metering";
 import { type Reconciliation, type ReconciliationDay, readGridReconciliation } from "./grid-reconciliation";
 import { ReconciliationTrial } from "./grid-reconciliation-trial-panel";
@@ -99,34 +103,82 @@ function MonthChecks({ data, unit }: { data: Reconciliation; unit: Unit }) {
   );
 }
 
-function TicketLoss({ day, unit }: { day: ReconciliationDay; unit: Unit }) {
+type TicketTrace = { stationId: string; locate: (id: string) => void };
+
+function TicketLoss({
+  day,
+  unit,
+  trace,
+  expanded,
+}: {
+  day: ReconciliationDay;
+  unit: Unit;
+  trace?: TicketTrace;
+  expanded: boolean;
+}) {
   if (!day.tickets) return "未核";
   if (!day.tickets.length) return "无工单";
   return (
-    <details>
+    <details open={expanded || undefined}>
       <summary className="cursor-pointer text-(--series-primary)">
         {reportedAmount(day.ticketLoss, unit)} · 已填 {day.known}/{day.tickets.length} 单
       </summary>
-      {day.tickets.map((ticket) => (
-        <p className="mt-1 text-xs" key={ticket.id}>
-          {ticket.id} · {version(ticket.version)} · {reportedAmount(ticket.lostKwh ?? null, unit)}
-        </p>
-      ))}
+      {day.tickets
+        .filter((ticket) => !expanded || ticket.lostKwh == null)
+        .map((ticket) => (
+          <p className="mt-1 text-xs" key={ticket.id}>
+            {trace && trace.stationId === ticket.stationId ? (
+              <Link
+                href="/dashboard/defects"
+                prefetch={false}
+                aria-label={`定位本站工单 ${ticket.id}`}
+                className="text-(--series-primary) underline underline-offset-4"
+                onNavigate={() => trace.locate(ticket.id)}
+              >
+                {ticket.id}
+              </Link>
+            ) : (
+              ticket.id
+            )}{" "}
+            · {version(ticket.version)} · {reportedAmount(ticket.lostKwh ?? null, unit)}
+          </p>
+        ))}
     </details>
   );
 }
 
-function DailyChecks({ data, unit }: { data: Reconciliation; unit: Unit }) {
-  const [attention, setAttention] = useState(false);
+function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; trace?: TicketTrace }) {
+  const [view, setView] = useState<"all" | "review" | "unfilled">("all");
   const review = data.days.filter((day) => day.missing || day.notes.length);
-  const rows = attention ? review : data.days;
+  const unfilled = data.days.filter((day) => day.tickets && day.tickets.length > day.known);
+  const missingCount = (data.ticketCount ?? 0) - data.knownCount;
+  const attention = view === "review";
+  const onlyMissing = view === "unfilled" && unfilled.length > 0;
+  const rows = { all: data.days, review, unfilled: onlyMissing ? unfilled : data.days }[view];
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2 border-y px-4 py-3 @xl:px-5">
         <h3 className="text-sm font-medium">逐日来源 · {rows.length} 天</h3>
-        <Button size="sm" variant="outline" aria-pressed={attention} onClick={() => setAttention(!attention)}>
-          {attention ? "查看全部日期" : `只看缺项或待核（${review.length}）`}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {missingCount > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-pressed={onlyMissing}
+              onClick={() => setView(onlyMissing ? "all" : "unfilled")}
+            >
+              {onlyMissing ? "查看全部日期" : `只看未填损失量（${unfilled.length} 天，${missingCount} 单）`}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            aria-pressed={attention}
+            onClick={() => setView(attention ? "all" : "review")}
+          >
+            {attention ? "查看全部日期" : `只看缺项或待核（${review.length}）`}
+          </Button>
+        </div>
       </div>
       <div className="max-h-96 overflow-auto">
         <table className="data-table text-right tabular-nums" aria-label="逐日发电、独立日报和缺陷工单">
@@ -157,7 +209,7 @@ function DailyChecks({ data, unit }: { data: Reconciliation; unit: Unit }) {
                 <td>{reportedAmount(day.curtailed, unit)}</td>
                 <td>{reportedAmount(day.fault, unit)}</td>
                 <td>
-                  <TicketLoss day={day} unit={unit} />
+                  <TicketLoss day={day} unit={unit} trace={trace} expanded={onlyMissing} />
                 </td>
                 <td>{amount(day.delta, unit)}</td>
                 <td className="text-left text-xs">
@@ -248,7 +300,8 @@ export function GridReconciliation({
   unit: Unit;
   refresh: () => void;
 }) {
-  const { station, role, month } = useStation();
+  const { station, role, month, update } = useStation();
+  const menu = useMenuApplication();
   const [result, setResult] = useState<Result | undefined>(undefined);
   // 复查失败时撤下明细，保留同一查询上次成功的版本，供手动重读后比较。
   const lastSources = useRef<
@@ -311,6 +364,11 @@ export function GridReconciliation({
           previous={current.previous}
           asOf={current.asOf}
           snapshot={current.snapshot}
+          trace={
+            menu && pageFor("/dashboard/defects", menu.available)
+              ? { stationId: station.id, locate: (id) => update({ recordDefectId: id }) }
+              : undefined
+          }
         />
       )}
     </section>
@@ -324,8 +382,10 @@ export function ReconciliationDetails({
   previous,
   asOf,
   snapshot,
+  trace,
 }: {
   data: Reconciliation;
+  trace?: TicketTrace;
   unit: Unit;
   changed?: boolean;
   previous?: Comparison;
@@ -382,7 +442,12 @@ export function ReconciliationDetails({
         </p>
       </div>
       <ReconciliationTrial key={snapshot} data={data} unit={unit} snapshot={asOf ? snapshot : undefined} />
-      <DailyChecks data={data} unit={unit} />
+      {trace && !!data.ticketCount && (
+        <p className="text-muted-foreground px-4 pb-3 text-xs @xl:px-5">
+          在当前标签页点击单号定位本站工单。这里保留核对时的版本，工单页显示最新记录。
+        </p>
+      )}
+      <DailyChecks data={data} unit={unit} trace={trace} />
     </>
   );
 }

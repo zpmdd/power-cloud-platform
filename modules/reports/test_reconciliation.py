@@ -8,7 +8,8 @@ from urllib.parse import urlsplit
 
 import domain
 import server
-from modules import metering
+from modules import aerial, defects, imagery, metering
+from modules.imagery.test_imagery import batch, register, step
 
 
 PERIOD = "year=2026&startMonth=11&endMonth=11&status=all"
@@ -36,6 +37,58 @@ class MonthlySourcesTest(unittest.TestCase):
 
     def read(self, version=None):
         return self.get("/reconciliation?" + PERIOD + "&snapshot=" + (version or self.version))
+
+    def test_survey_without_loss_reopens_the_daily_comparison_only_in_its_station(self):
+        self.writer.row_factory = sqlite3.Row
+        period = "year=2028&startMonth=2&endMonth=2&status=all"
+        stamp = "2028-02-29T17:30:00+08:00"
+
+        def send(path, body, role="operator"):
+            with self.writer:
+                return server.route(self.writer, "POST", urlsplit("/api/stations/S1/" + path), role, body)
+
+        def read(sid):
+            base = f"/api/stations/{sid}/reports/grid"
+            role = "manager"
+            grid = server.route(self.reader, "GET", urlsplit(base + "?" + period), role, {})
+            target = urlsplit(base + "/reconciliation?" + period + "&snapshot=" + grid["snapshot"])
+            return server.route(self.reader, "GET", target, role, {})
+
+        def review(finding):
+            task = register(send, finding)
+            def record(path, body, role="operator"):
+                return send(path, dict(body, requestId=finding + "-" + body["requestId"]), role)
+            key = record("imagery", batch(task))["id"]
+            path = "imagery/" + key
+            record(path + "/actions", step(1, "interpret"))
+            record(path + "/recapture", batch(task, 2))
+            record(path + "/actions", step(3, "compare", finding))
+            approved = record(path + "/actions", step(4, "approve"), "reviewer")
+            self.assertEqual(approved, record(path + "/actions", step(4, "approve"), "reviewer"))
+            return approved["defectId"]
+
+        second = read("S2")
+        with patch.object(aerial, "now", return_value=stamp), patch.object(imagery, "now", return_value=stamp), \
+                patch.object(defects, "now", return_value=stamp):
+            send("metering/daily/2028-02-29", dict(version=0, reason="虚构损失对照", faultLossKwh=8))
+            for loss in (2, 3):
+                send("defects", dict(deviceId="S1-D1", categoryId="INV-TEMP", lostKwh=loss,
+                                     description=f"虚构普通报缺 {loss}"))
+            before = read("S1")
+            daily = before["meter"]["days"][-1]
+            self.assertEqual((daily["date"], daily["faultLossKwh"]), ("2028-02-29", 8))
+            self.assertEqual(daily["faultLossKwh"] - sum(r["lostKwh"] for r in before["defects"]["items"]), 3)
+            self.assertIsNone(review("clear"))
+            self.assertEqual(read("S1")["snapshot"], before["snapshot"])
+            new_id = review("abnormal")
+        after = read("S1")
+        self.assertEqual(after["gridSnapshot"], before["gridSnapshot"])
+        self.assertNotEqual(after["snapshot"], before["snapshot"])
+        self.assertEqual(after["defects"]["stats"]["total"], 3)
+        amounts = {r["id"]: r["lostKwh"] for r in after["defects"]["items"]}
+        self.assertIsNone(amounts.pop(new_id))
+        self.assertEqual(sorted(amounts.values()), [2, 3])
+        self.assertEqual(read("S2")["snapshot"], second["snapshot"])
 
     def test_writer_commits_between_sources(self):
         baseline = self.read()
