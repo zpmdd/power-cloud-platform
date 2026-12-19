@@ -15,7 +15,7 @@ from modules.evidence.test_evidence import png, upload
 
 
 def run():
-    with TemporaryDirectory(dir=ADMIN) as folder:
+    with TemporaryDirectory(prefix="power-admin-test-") as folder:
         database = Path(folder) / "demo.sqlite"
         with create_server(database) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)

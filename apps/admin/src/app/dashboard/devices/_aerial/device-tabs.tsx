@@ -17,6 +17,10 @@ const Imagery = dynamic(() => import("../_imagery/imagery").then((module) => mod
   loading: () => <p role="status">正在加载影像判读…</p>,
 });
 
+const SurveyReport = dynamic(() => import("../_survey-report/survey-report").then((module) => module.SurveyReport), {
+  loading: () => <p role="status">正在加载航巡报告…</p>,
+});
+
 export function DeviceTabs() {
   const { station, role, username, actorId, mayLeave } = useStation();
   const [view, setView] = useState("devices");
@@ -26,6 +30,7 @@ export function DeviceTabs() {
         <TabsTrigger value="devices">设备台账</TabsTrigger>
         <TabsTrigger value="aerial">航巡演练</TabsTrigger>
         <TabsTrigger value="imagery">影像判读</TabsTrigger>
+        <TabsTrigger value="report">航巡报告</TabsTrigger>
       </TabsList>
       <TabsContent value="devices" className="min-w-0">
         <DeviceRegister />
@@ -35,6 +40,9 @@ export function DeviceTabs() {
       </TabsContent>
       <TabsContent value="imagery" className="min-w-0">
         {view === "imagery" && <Imagery />}
+      </TabsContent>
+      <TabsContent value="report" className="min-w-0">
+        {view === "report" && <SurveyReport />}
       </TabsContent>
     </Tabs>
   );

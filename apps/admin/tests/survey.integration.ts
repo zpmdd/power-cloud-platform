@@ -3,7 +3,8 @@ import { associatedSurvey } from "../src/app/dashboard/defects/survey-gallery";
 import { originals, selectImage } from "../src/app/dashboard/devices/_imagery/photos";
 import { type Action, type Overview, validOverview } from "../src/app/dashboard/devices/_imagery/records";
 import { type Draft, prepare, submit } from "../src/app/dashboard/devices/_imagery/submission";
-import { ApiError, fetchFile, jsonRequest, stationPath } from "../src/lib/api";
+import { fetchArchive, type Report, surveyPath, validReport } from "../src/app/dashboard/devices/_survey-report/report";
+import { ApiError, jsonRequest, stationPath } from "../src/lib/api";
 import type { Role } from "../src/lib/power";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -86,16 +87,23 @@ test("虚构航巡经后台客户端退回更正、复核建单、原图回看�
   const images = await originals({ stationId: "S1", role: "manager", actorId: null }, linked, signal);
   assert.equal(images.size, 4);
   await assert.rejects(jsonRequest("operator", stationPath("S2", evidence), signal), rejected(403));
-  const root = site(`survey-reports/tasks/${taskId}`);
-  const report = await jsonRequest<{ snapshot: string; items: { defectId: string }[] }>("manager", root, signal);
+  const filters = { taskId, deviceId: draft.deviceId };
+  const root = surveyPath("S1", filters);
+  const report = await jsonRequest<Report>("manager", root, signal);
+  assert.ok(validReport(report, "S1", filters));
   assert.deepEqual(
     report.items.map((item) => item.defectId),
     [order.id],
   );
-  const download = `${root}/export?snapshot=${report.snapshot}`;
-  const archive = await fetchFile("manager", download, signal);
+  const download = (version: Report) => fetchArchive("manager", "S1", filters, version, signal);
+  const { blob: archive, name } = await download(report);
+  assert.equal(name, `电力云平台-航巡报告-S1-虚构-${report.snapshot.slice(0, 8)}.zip`);
   assert.equal(archive.type, "application/zip");
   assert.deepEqual([...new Uint8Array(await archive.slice(0, 4).arrayBuffer())], [80, 75, 3, 4]);
   await post(`defects/${order.id}/actions`, { version: order.version, action: "start" });
-  await assert.rejects(fetchFile("manager", download, signal), rejected(409));
+  await assert.rejects(download(report), rejected(409));
+  const current = await jsonRequest<Report>("manager", root, signal);
+  assert.notEqual(current.snapshot, report.snapshot);
+  assert.equal(current.items[0].defect?.version, 2);
+  assert.equal((await download(current)).blob.type, "application/zip");
 });
