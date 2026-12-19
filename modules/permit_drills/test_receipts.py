@@ -4,6 +4,7 @@ import io
 import json
 import sqlite3
 import unittest
+from hashlib import sha256
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -50,6 +51,7 @@ class ReceiptTest(unittest.TestCase):
         name, mime, data = self.read(result["filters"], result["snapshot"], **kwargs)
         self.assertEqual(name, f"电力云平台-两票虚构演练回执-{result['stationId']}.csv")
         self.assertEqual(mime, "text/csv")
+        self.assertEqual(sha256(data.encode("utf-8")).hexdigest(), result["csvSha256"])
         self.assertTrue(data.startswith("\ufeff"))
         reader = csv.DictReader(io.StringIO(data[1:], newline=""))
         self.assertIn(result["notice"], reader.fieldnames[0])

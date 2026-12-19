@@ -201,8 +201,10 @@ class LocalServer(ThreadingHTTPServer):
 
 
 def report_slot(server, method, parts):
-    # 电量报表与航巡报告共用计算名额。排队时不占数据库事务，发送响应时已归还名额。
-    station_report = parts[:3] == ["", "api", "stations"] and parts[4:5] in (["reports"], ["survey-reports"])
+    # 站内报表和演练回执共用计算名额。排队不占数据库事务，发送响应时已归还名额。
+    station_report = parts[:3] == ["", "api", "stations"] and (
+        parts[4:5] in (["reports"], ["survey-reports"]) or parts[4:6] == ["permit-drills", "receipts"]
+    )
     if method == "GET" and (station_report or parts == ["", "api", "reports", "comparison"]):
         return getattr(server, "report_slots", None) or nullcontext()
     return nullcontext()

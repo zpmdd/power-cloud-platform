@@ -1,11 +1,14 @@
 """虚构演练经站点 HTTP 入口、真实身份与演示角色两种模式核对。"""
+import csv
 import shutil
+from base64 import b64encode
+from hashlib import sha256
 import sqlite3
 import unittest
 from contextlib import closing
 from datetime import datetime, timedelta
 from http.client import HTTPConnection
-from io import BytesIO
+from io import BytesIO, StringIO
 from zipfile import ZipFile
 
 if __package__:
@@ -47,6 +50,10 @@ class DrillActivityTest(unittest.TestCase):
                 api.request("operator", "/stations/S2/" + path, body, 403)
                 api.send(path, dict(body, actorId="0" * 32), 400)
                 drill = self.saved(path, body, "permitDrills", "演练填票送审")
+                receipts = path + "/receipts"
+                filters = "?type=work&id=" + drill["id"]
+                first = api.send(receipts + filters, role=api.reader)
+                self.assertEqual((first["recordCount"], first["stepCount"]), (1, 1))
                 target = path + "/" + drill["id"]
                 actions = target + "/actions"
                 api.send(actions, dict(requestId="skip", version=1, action="permit"), 409, role="reviewer")
@@ -67,7 +74,42 @@ class DrillActivityTest(unittest.TestCase):
                 self.assertEqual(api.send(target, role=api.reader)["history"], drill["history"])
                 self.assertEqual(api.request("manager", "/stations/S2/permit-drills")["items"], [])
                 api.check_pages(3, "permitDrills")
+                self.permit_receipt(receipts, filters, first["snapshot"])
             self.check_copy(demo)
+
+    def permit_receipt(self, path, filters, previous):
+        api = self.api
+        view = api.send(path + filters, role=api.reader)
+        self.assertEqual((view["recordCount"], view["stepCount"]), (1, 9))
+        item, = view["items"]
+        pair, = item["corrections"]
+        self.assertEqual([pair[k]["deviceId"] for k in ("before", "returned", "after")],
+                         ["S1-D1", "S1-D1", "S1-D2"])
+        self.assertFalse(any("actorId" in step or "requestId" in step for step in item["history"]))
+        self.assertEqual(api.send(path + "?deviceId=S1-D1")["items"], [])
+        self.assertEqual(api.send(path + "?deviceId=S1-D2")["items"], [item])
+        download = path + "/export" + filters + "&snapshot="
+        api.send(download + previous, status=409, role=api.reader)
+        api.send(download + view["snapshot"] + "&type=work", status=400)
+        api.request("operator", "/stations/S2/" + download + view["snapshot"], status=403)
+        api.send(path + "?id=" + item["id"] + "&status=unknown", status=400)
+        url = "/api/stations/S1/" + download + view["snapshot"]
+        with closing(HTTPConnection("127.0.0.1", api.port, timeout=10)) as client:
+            client.request("GET", url, headers=api.headers[api.reader])
+            response = client.getresponse()
+            content = response.read()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.getheader("Cache-Control"), "no-store")
+            self.assertTrue(response.getheader("Content-Type").startswith("text/csv"))
+            digest = sha256(content).digest()
+            self.assertEqual(digest.hex(), view["csvSha256"])
+            self.assertEqual(response.getheader("Content-Digest"), f"sha-256=:{b64encode(digest).decode()}:")
+        rows = list(csv.DictReader(StringIO(content.decode("utf-8-sig"))))
+        self.assertEqual(len(rows), 9)
+        self.assertTrue(all(r["记录号"] == item["id"] and "不构成作业许可" in r["演练声明"] for r in rows))
+        self.assertEqual((rows[1]["更正前设备编号"], rows[1]["更正后设备编号"]), ("S1-D1", "S1-D2"))
+        self.assertEqual(rows[-1]["演练动作"], "演练归档")
+        api.unchanged()
 
     def test_restore_rejects_even_two_identical_incomplete_copies(self):
         with self.api.station(True):

@@ -2,6 +2,7 @@
 import csv
 import io
 import unicodedata
+from hashlib import sha256
 
 from domain import check, check_snapshot, report_snapshot
 
@@ -91,4 +92,5 @@ def report(sid, rows, filters, snapshot, notice):
     if snapshot is not None:
         return download
     return dict(stationId=sid, notice=notice, filters=filters, recordCount=len(items),
-                stepCount=count, snapshot=actual, items=items)
+                stepCount=count, snapshot=actual, items=items,
+                csvSha256=sha256(download[2].encode("utf-8")).hexdigest())

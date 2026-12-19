@@ -75,7 +75,7 @@
 1. `GET /receipts?type=work&status=returned&deviceId=S1-D1`。可选条件为 `id`（完整演练记录号）、`type`（票种）、`status`（上表当前状态代码）、`deviceId`（本站当前设备编号）。各项精确匹配，多项取交集。不限时省略该参数。更正前的设备可在该票的历史中核对。
 2. `GET /receipts/export?type=work&status=returned&deviceId=S1-D1&snapshot=<列表返回值>`。沿用列表的站点和全部条件，额外必传单个 `snapshot`。CSV 按列表顺序逐步输出，下载文件名为 `电力云平台-两票虚构演练回执-{sid}.csv`，含 UTF-8 BOM。空结果仍可下载带声明的表头。
 
-列表响应示例如下，快照为虚构占位值，下载时须取实际响应的 64 位小写十六进制串。
+列表响应示例如下，快照为虚构占位值，下载时须取实际响应的 64 位小写十六进制串。`csvSha256` 为当前筛选结果对应的 CSV 原始字节摘要，包含 UTF-8 BOM。保存前同时核对下载响应的 `Content-Digest` 和列表中的 `csvSha256`，以便识别与旧摘要同时误送的旧文件。
 
 ```json
 {
@@ -84,6 +84,7 @@
   "filters":{"type":"work","status":"returned","deviceId":"S1-D1"},
   "recordCount":1,
   "stepCount":2,
+  "csvSha256":"c8a1b6680557eea17c977da7f50dda8daea315bc84b64223bd0f0dd1bff090aa",
   "snapshot":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "items":[{
     "stationId":"S1","id":"drill-0123456789abcdef0123456789abcdef",
