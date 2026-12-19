@@ -150,13 +150,19 @@ function TicketLoss({
 }
 
 function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; trace?: TicketTrace }) {
-  const [view, setView] = useState<"all" | "review" | "unfilled">("all");
+  const [view, setView] = useState<"all" | "review" | "unfilled" | "difference">("all");
   const review = data.days.filter((day) => day.missing || day.notes.length);
   const unfilled = data.days.filter((day) => day.tickets && day.tickets.length > day.known);
   const missingCount = (data.ticketCount ?? 0) - data.knownCount;
   const attention = view === "review";
   const onlyMissing = view === "unfilled" && unfilled.length > 0;
-  const rows = { all: data.days, review, unfilled: onlyMissing ? unfilled : data.days }[view];
+  const onlyDifferences = view === "difference" && data.differences.length > 0;
+  const rows = {
+    all: data.days,
+    review,
+    unfilled: onlyMissing ? unfilled : data.days,
+    difference: onlyDifferences ? data.differences : data.days,
+  }[view];
   return (
     <>
       {trace &&
@@ -172,6 +178,16 @@ function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; 
       <div className="flex flex-wrap items-center justify-between gap-2 border-y px-4 py-3 @xl:px-5">
         <h3 className="text-sm font-medium">逐日来源 · {rows.length} 天</h3>
         <div className="flex flex-wrap gap-2">
+          {data.differences.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-pressed={onlyDifferences}
+              onClick={() => setView(onlyDifferences ? "all" : "difference")}
+            >
+              {onlyDifferences ? "查看全部日期" : `只看损失差额（${data.differences.length} 天）`}
+            </Button>
+          )}
           {missingCount > 0 && (
             <Button
               size="sm"
@@ -559,8 +575,16 @@ export function ReconciliationDetails({
             {data.paired} 天 · 日报减工单 {amount(data.lossDelta, unit)}
           </p>
         )}
+        {data.differences.length > 0 && (
+          <p className="font-medium">
+            {data.higher.days > 0 && `日报高于工单 ${data.higher.days} 天（+${amount(data.higher.kwh, unit)} ${unit}）`}
+            {data.higher.days > 0 && data.lower.days > 0 && " · "}
+            {data.lower.days > 0 && `日报低于工单 ${data.lower.days} 天（${amount(data.lower.kwh, unit)} ${unit}）`}
+            {data.lossDelta === 0 && "。正负差额相抵，请逐日核对。"}
+          </p>
+        )}
         <p className="text-muted-foreground text-xs leading-5">
-          工单按东八区报缺日列示，可展开查看编号和版本。仅当日报有值且当日所有工单都填有损失量时计算差额。限电标记为是或限电量为正，且同日任一来源报损大于零时提示同日。同日不代表同一事件。未核定去重、跨月归属、限电率分母和外因，不合并损失或加回实绩。
+          工单按东八区报缺日列示，可展开查看编号和版本。仅当日报有值、当天有工单且全部填有损失量时计算差额。限电标记为是或限电量为正，且同日任一来源报损大于零时提示同日。同日不代表同一事件。未核定去重、跨月归属、限电率分母和外因，不合并损失或加回实绩。
         </p>
       </div>
       <ReconciliationTrial key={snapshot} data={data} unit={unit} snapshot={asOf ? snapshot : undefined} />

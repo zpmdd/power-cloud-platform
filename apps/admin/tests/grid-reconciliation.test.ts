@@ -171,6 +171,68 @@ test("同日多张单有一笔未知时只列已填合计，不算该日差额�
   assert.deepEqual([none.ticketCount, none.ticketLoss, none.lossDelta], [0, null, null]);
 });
 
+test("正负日差相抵时仍能定位两天，不把相符、无单或工单未填全的日期算作差额", () => {
+  const x = sample();
+  for (const [day, fault, loss] of [
+    ["07", 0, 0],
+    ["08", 5, null],
+    ["09", 3, undefined],
+    ["29", 2, 4],
+  ] as const) {
+    const date = `2028-02-${day}`;
+    x.meter.days.push({
+      ...x.meter.days[0],
+      date,
+      generationKwh: null,
+      generationVersion: null,
+      exportKwh: null,
+      limited: null,
+      curtailedKwh: null,
+      faultLossKwh: fault,
+    });
+    if (loss !== undefined)
+      x.defects.items.push({
+        ...x.defects.items[0],
+        id: `DEMO-${day}`,
+        reportedAt: `${date}T00:00:00+08:00`,
+        lostKwh: loss,
+      });
+  }
+  x.defects.stats.total = x.defects.items.length;
+  for (const report of [x.meter, x.grid.months[0], x.grid.total])
+    Object.assign(report.analysis, { faultLossDays: 5, faultLossKwh: 15 });
+  const data = reconcileMonth(x);
+  assert.deepEqual(data.issues, []);
+  assert.deepEqual([data.paired, data.lossDelta], [3, 0]);
+  assert.deepEqual(
+    data.differences.map((d) => [d.date, d.delta]),
+    [
+      ["2028-02-01", 2],
+      ["2028-02-29", -2],
+    ],
+  );
+  assert.deepEqual(data.higher, { days: 1, kwh: 2 });
+  assert.deepEqual(data.lower, { days: 1, kwh: -2 });
+  const html = renderToStaticMarkup(createElement(ReconciliationDetails, { data, unit: "万 kWh" }));
+  assert.match(html, /日报高于工单 1 天（\+0\.0002 万 kWh）/);
+  assert.match(html, /日报低于工单 1 天（-0\.0002 万 kWh）/);
+  assert.match(html, /正负差额相抵，请逐日核对/);
+  assert.match(html, /只看损失差额（2 天）/);
+  assert.match(html, /只看未填损失量（1 天，1 单）/);
+});
+
+test("只有完全填报且日差非零才提供差额筛选，重新核对后不留旧提示", () => {
+  const x = sample();
+  const render = () =>
+    renderToStaticMarkup(createElement(ReconciliationDetails, { data: reconcileMonth(x), unit: "kWh" }));
+  assert.match(render(), /日报高于工单 1 天（\+2 kWh）/);
+  assert.doesNotMatch(render(), /正负差额相抵|日报低于工单/);
+  x.defects.items[0].lostKwh = 5;
+  assert.doesNotMatch(render(), /只看损失差额|日报高于工单|日报低于工单|正负差额相抵/);
+  x.meter.days[0].faultLossKwh = null;
+  assert.doesNotMatch(render(), /只看损失差额|日报低于工单/);
+});
+
 test("同日复核生成未填损失量的航巡单，保留已填 5 kWh，原日差 3 kWh 转为待核", () => {
   const x = sample();
   x.meter.days[0].faultLossKwh = 8;

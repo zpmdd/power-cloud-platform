@@ -315,6 +315,10 @@ export function reconcileMonth(source: Source) {
   if (plans.some((p) => p.available && p.mismatch)) issues.push("计划值、版本、偏差或完成率与月报不一致。");
   if (checks.some((c) => c.mismatch)) issues.push("日报合计或已报天数与月报不一致，或月报缺少对应字段。");
   const paired = days.filter((d) => d.delta !== null);
+  // 不同日期的正负差额可能抵消，保留可追查的原始日行。
+  const differences = paired.filter((d) => d.delta !== 0);
+  const higher = differences.filter((d) => d.delta !== null && d.delta > 0);
+  const lower = differences.filter((d) => d.delta !== null && d.delta < 0);
   const dailyLoss = reportedSum(paired.map((d) => d.fault));
   const workOrderLoss = reportedSum(paired.map((d) => d.ticketLoss));
   return {
@@ -323,6 +327,9 @@ export function reconcileMonth(source: Source) {
     checks,
     issues,
     paired: paired.length,
+    differences,
+    higher: { days: higher.length, kwh: reportedSum(higher.map((d) => d.delta)) },
+    lower: { days: lower.length, kwh: reportedSum(lower.map((d) => d.delta)) },
     pairedLoss: paired.length ? { daily: dailyLoss, tickets: workOrderLoss } : null,
     lossDelta: difference(dailyLoss, workOrderLoss),
     ticketCount: defects?.items.length,
