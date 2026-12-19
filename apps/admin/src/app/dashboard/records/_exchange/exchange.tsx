@@ -51,23 +51,33 @@ function Workspace({
     void execute(
       (signal) => submit(scope, data, request, signal),
       (row) => {
-        const draft = fromForm ? { ...view.draft, reading: "", messageNo: "", correctsId: null } : view.draft;
+        let draft = view.draft;
+        if (fromForm && "messageNo" in row) {
+          const next = draftFor(data, row);
+          draft = {
+            ...next,
+            messageNo: "",
+            correctsId: null,
+            occurredAt: row.replayed ? (data.serverTime ?? row.at) : row.at,
+          };
+          if ("reading" in draft) draft = { ...draft, kind: "energy", reading: "" };
+        }
         change({ draft, notice: receiptText(row) });
         reload();
       },
     );
   }
-  function openMessage(message: Message) {
+  function openMessage(message: Message, timely = false) {
     if (!editable || disabled) return;
-    if (message.status === "rejected") {
-      change({ tab: "messages", draft: draftFor(data, message) });
+    const capturing = message.status === "rejected" || timely;
+    if (capturing) {
+      const draft = draftFor(data, message);
+      change({ tab: "messages", draft: { ...draft, messageNo: `demo-${Date.now()}` } });
     } else {
       change({ tab: "sharing", selection: selectMessage(data, message) });
     }
     requestAnimationFrame(() =>
-      panel.current
-        ?.querySelector<HTMLElement>(message.status === "rejected" ? "#exchange-no" : "#exchange-share")
-        ?.focus(),
+      panel.current?.querySelector<HTMLElement>(capturing ? "#exchange-no" : "#exchange-share")?.focus(),
     );
   }
   const writer = editable ? { disabled, send } : undefined;
@@ -80,7 +90,10 @@ function Workspace({
             本站虚构演练 · {roles[scope.role].name}
             {editable ? "可操作" : "只读"}
           </h2>
-          <p className="text-muted-foreground">仅手动演练，不连接设备、不向外投递。日报、缺陷和巡检等原业务只读。</p>
+          <p className="text-muted-foreground">仅手动演练，不连接设备、不向外投递。所有原业务只读。</p>
+          <p className="text-muted-foreground">
+            超过 {data.delayThresholdSeconds} 秒为延迟。同来源、同类别下一条及时接收的消息会恢复延迟告警。
+          </p>
         </div>
         <Button variant="outline" size="sm" disabled={busy} onClick={refresh}>
           <RefreshCw />
@@ -146,8 +159,8 @@ function Workspace({
 // 只保留同一站点和身份下的输入。重读总览时卸载操作区，旧请求及冲突锁随之释放。
 export default function Exchange() {
   const { role, station } = useStation();
-  const { data: raw, error, reload } = useResource<unknown>(role, stationPath(station.id, "exchange"));
-  const data = useMemo(() => (validOverview(raw, station.id) ? raw : null), [raw, station.id]);
+  const { data: raw, error, reload } = useResource<unknown>(role, stationPath(station.id, "exchange/overview"));
+  const data = useMemo(() => (validOverview(raw, station.id, true) ? raw : null), [raw, station.id]);
   const [view, setView] = useState<View | null>(null);
   if (raw === undefined) return <Pending error={error} reload={reload} />;
   if (!data) return <Pending error="采集与共享数据与本站或关联记录不符，请重试。" reload={reload} />;

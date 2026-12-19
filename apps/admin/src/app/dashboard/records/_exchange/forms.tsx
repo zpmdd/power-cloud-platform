@@ -6,8 +6,25 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import { Empty } from "../../_components/state";
-import { type Draft, draftFor, publicationFor, type Request, type Selection, sampleFor } from "./actions";
-import { type Overview, validReading } from "./protocol";
+import {
+  type Draft,
+  draftFor,
+  type EnergyDraft,
+  publicationFor,
+  type Request,
+  type Selection,
+  sampleFor,
+  timePreset,
+} from "./actions";
+import {
+  type BusinessSample,
+  categories,
+  findCandidate,
+  type Kind,
+  type Message,
+  type Overview,
+  validReading,
+} from "./protocol";
 
 export type Writer = { disabled: boolean; send: (request: Request, fromForm?: boolean) => void };
 
@@ -62,54 +79,17 @@ export function Picker({
   );
 }
 
-export function ReceiveForm({
-  data,
-  draft,
-  change,
-  writer,
-}: {
-  data: Overview;
-  draft: Draft;
-  change: (draft: Draft) => void;
-  writer: Writer;
-}) {
-  const { disabled, send } = writer;
-  const update = (fields: Partial<Draft>) => change({ ...draft, ...fields });
-  const original = data.messages.find((m) => m.id === draft.correctsId);
-  const locked = disabled || !!draft.correctsId;
+type Fields<T> = { data: Overview; draft: T; change: (draft: T) => void; disabled: boolean; locked: boolean };
+
+function EnergyFields({ data, draft, change, disabled, locked }: Fields<EnergyDraft>) {
+  const update = (fields: Partial<EnergyDraft>) => change({ ...draft, ...fields });
   const day = data.days.find((d) => d.date === draft.date);
   const defects = data.defects.filter((d) => d.deviceId === draft.deviceId);
-  const result = sampleFor(data, draft);
-  const action = "body" in result && !validReading(result.body.kwh) ? "模拟拒收" : "接收样例";
-  if (!data.days.length || !data.devices.length || !data.sources.length)
-    return <Empty>采集需要本站已有的日报、设备和来源，请补齐业务记录后刷新。</Empty>;
+  if (!data.days.length || !data.devices.length)
+    return <Empty>采集电量需要本站已有的日报和设备，请补齐后刷新，或选择其他类别。</Empty>;
   return (
-    <form
-      className="panel min-w-0 space-y-4 p-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!disabled && "body" in result) send({ kind: "messages", body: result.body }, true);
-      }}
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-medium">
-          {draft.correctsId ? `纠正拒收消息 · ${original?.messageNo ?? draft.correctsId}` : "接收虚构样例"}
-        </h3>
-        {draft.correctsId && (
-          <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => change(draftFor(data))}>
-            取消纠正
-          </Button>
-        )}
-      </div>
-      {draft.correctsId && <p>已锁定原关联。请核对当前日报，使用新消息号提交有效读数。</p>}
+    <>
       <div className="grid min-w-0 gap-4 @lg:grid-cols-2 @4xl:grid-cols-3">
-        <Picker
-          label="采集来源"
-          value={draft.source}
-          options={data.sources.map((s) => [s, sourceName(s)])}
-          disabled={locked}
-          change={(source) => update({ source })}
-        />
         <Picker
           label="关联设备"
           value={draft.deviceId}
@@ -143,7 +123,7 @@ export function ReceiveForm({
       </div>
       {day && day.version !== draft.dailyVersion && (
         <div role="alert" className="flex flex-wrap items-center gap-2">
-          报表从 V{draft.dailyVersion} 变更为 V{day.version}，请核对上方电量。
+          日报从 V{draft.dailyVersion} 变更为 V{day.version}，请核对上方电量。
           <Button
             type="button"
             variant="outline"
@@ -155,7 +135,196 @@ export function ReceiveForm({
           </Button>
         </div>
       )}
-      <div className="grid gap-4 @2xl:grid-cols-2">
+
+      <div className="min-w-0 space-y-2">
+        <Label htmlFor="exchange-kwh">设备读数（kWh）</Label>
+        <div className="flex gap-2">
+          <Input
+            id="exchange-kwh"
+            disabled={disabled}
+            autoComplete="off"
+            inputMode="decimal"
+            placeholder="例如 72"
+            value={draft.reading}
+            onChange={(e) => update({ reading: e.target.value })}
+          />
+          {!draft.correctsId && (
+            <Button type="button" variant="outline" disabled={disabled} onClick={() => update({ reading: "-1" })}>
+              填入坏读数
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <p className="text-muted-foreground text-xs">有效读数为 0 至 1,000,000,000 的整数，坏读数将被拒收并触发告警。</p>
+    </>
+  );
+}
+
+function RecordFields({ data, draft, change, disabled, locked }: Fields<BusinessSample>) {
+  const rows = data.candidates?.filter((c) => c.kind === draft.kind) ?? [];
+  const current = findCandidate(data, draft.kind, draft.recordId);
+  const stale = current && current.recordVersion !== draft.recordVersion;
+  const selectRecord = (id: string) => {
+    const row = rows.find((c) => c.recordId === id);
+    if (row) change({ ...draft, recordId: row.recordId, recordVersion: row.recordVersion, value: row.value });
+  };
+  if (!rows.length) return <Empty>本站暂无可关联的{categories[draft.kind]}，可切换类别或刷新演练。</Empty>;
+  return (
+    <>
+      <Picker
+        label={`关联${categories[draft.kind]}`}
+        value={draft.recordId}
+        options={rows.map((c) => [c.recordId, `${c.recordId} · V${c.recordVersion} · ${c.value}`])}
+        disabled={locked}
+        change={selectRecord}
+      />
+      {current && (
+        <div className="bg-muted/50 grid gap-2 rounded-lg p-3 @lg:grid-cols-2">
+          <p>
+            当前业务原值 · V{current.recordVersion}
+            <span className="block font-mono">{current.value}</span>
+          </p>
+          <p>
+            本次推送值 · V{draft.recordVersion}
+            <span className="block font-mono">{draft.value}</span>
+          </p>
+        </div>
+      )}
+      {stale && (
+        <p role="alert" className="text-destructive">
+          业务记录已更新，请核对原值并使用当前版本。
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={disabled || !current}
+          onClick={() => selectRecord(draft.recordId)}
+        >
+          使用当前版本原值
+        </Button>
+        {!draft.correctsId && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={disabled || !current || !!stale}
+            onClick={() => change({ ...draft, value: "demo-mismatch" })}
+          >
+            填入不匹配样例
+          </Button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Occurrence({
+  data,
+  value = "",
+  change,
+  disabled,
+}: {
+  data: Overview;
+  value?: string;
+  change: (value: string) => void;
+  disabled: boolean;
+}) {
+  if (!data.serverTime) return null;
+  return (
+    <div className="space-y-2">
+      <Label htmlFor="exchange-time">发生时间（东八区）</Label>
+      <div className="flex flex-wrap gap-2">
+        <Input
+          type="datetime-local"
+          id="exchange-time"
+          step={1}
+          className="w-full min-w-0 @xl:w-auto"
+          value={value.slice(0, 19)}
+          max={data.serverTime.slice(0, 19)}
+          disabled={disabled}
+          onChange={(e) => {
+            const stamp = e.target.value;
+            change(stamp ? `${stamp}${stamp.length === 16 ? ":00" : ""}+08:00` : "");
+          }}
+        />
+        <Button type="button" variant="outline" disabled={disabled} onClick={() => change(timePreset(data, false))}>
+          及时样例
+        </Button>
+        <Button type="button" variant="outline" disabled={disabled} onClick={() => change(timePreset(data, true))}>
+          延迟样例
+        </Button>
+      </div>
+      <p className="text-muted-foreground text-xs">
+        样例以总览服务时间 {data.serverTime.slice(0, 19).replace("T", " ")}{" "}
+        为准。停留较久请刷新演练后重新选择，实际延迟按接收时刻计算。
+      </p>
+    </div>
+  );
+}
+
+export function ReceiveForm({
+  data,
+  draft,
+  change,
+  writer,
+}: {
+  data: Overview;
+  draft: Draft;
+  change: (draft: Draft) => void;
+  writer: Writer;
+}) {
+  const { disabled, send } = writer;
+  const original = data.messages.find((m) => m.id === draft.correctsId);
+  const locked = disabled || !!draft.correctsId;
+  const result = sampleFor(data, draft);
+  const kind = draft.kind ?? "energy";
+  const record = "recordId" in draft;
+  const mismatch = record ? draft.value === "demo-mismatch" : !validReading(Number(draft.reading));
+  const action = mismatch ? "模拟拒收" : "接收样例";
+  const props = { data, change, disabled, locked };
+  if (!data.sources.length) return <Empty>本站暂无采集来源，请刷新演练。</Empty>;
+  return (
+    <form
+      className="panel min-w-0 space-y-4 p-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!disabled && "body" in result) send({ kind: "messages", body: result.body }, true);
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="font-medium">
+          {draft.correctsId ? `纠正拒收消息 · ${original?.messageNo ?? draft.correctsId}` : "接收虚构样例"}
+        </h3>
+        {draft.correctsId && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            onClick={() => change(draftFor(data, undefined, kind))}
+          >
+            取消纠正
+          </Button>
+        )}
+      </div>
+      {draft.correctsId && <p>已锁定原来源、类别与关联。请核对当前版本，使用新消息号提交有效值。</p>}
+      <div className="grid min-w-0 gap-4 @lg:grid-cols-2 @4xl:grid-cols-3">
+        <Picker
+          label="推送类别"
+          value={kind}
+          options={Object.entries(categories)}
+          disabled={locked}
+          change={(next) => change({ ...draftFor(data, undefined, next as Kind), source: draft.source })}
+        />
+        <Picker
+          label="采集来源"
+          value={draft.source}
+          options={data.sources.map((s) => [s, sourceName(s)])}
+          disabled={locked}
+          change={(source) => change({ ...draft, source })}
+        />
         <div className="min-w-0 space-y-2">
           <Label htmlFor="exchange-no">{draft.correctsId ? "新消息号" : "消息号"}</Label>
           <div className="flex gap-2">
@@ -165,46 +334,37 @@ export function ReceiveForm({
               disabled={disabled}
               value={draft.messageNo}
               placeholder="例如 demo-001"
-              onChange={(e) => update({ messageNo: e.target.value })}
+              onChange={(e) => change({ ...draft, messageNo: e.target.value })}
             />
             <Button
               type="button"
               variant="outline"
               disabled={disabled}
-              onClick={() => update({ messageNo: `demo-${Date.now()}` })}
+              onClick={() => change({ ...draft, messageNo: `demo-${Date.now()}` })}
             >
               生成样例号
             </Button>
           </div>
         </div>
-        <div className="min-w-0 space-y-2">
-          <Label htmlFor="exchange-kwh">设备读数（kWh）</Label>
-          <div className="flex gap-2">
-            <Input
-              id="exchange-kwh"
-              disabled={disabled}
-              autoComplete="off"
-              inputMode="decimal"
-              placeholder="例如 72"
-              value={draft.reading}
-              onChange={(e) => update({ reading: e.target.value })}
-            />
-            {!draft.correctsId && (
-              <Button type="button" variant="outline" disabled={disabled} onClick={() => update({ reading: "-1" })}>
-                填入坏读数
-              </Button>
-            )}
-          </div>
-        </div>
       </div>
+      {record ? <RecordFields {...props} draft={draft} /> : <EnergyFields {...props} draft={draft} />}
+      {"occurredAt" in draft && (
+        <Occurrence
+          data={data}
+          value={draft.occurredAt}
+          change={(occurredAt) => change({ ...draft, occurredAt })}
+          disabled={disabled}
+        />
+      )}
+      {data.serverTime && !("occurredAt" in draft) && <p>旧版电量纠正不补发生时间，不参与延迟监控。</p>}
       <p className="text-muted-foreground text-xs">
-        同一来源按消息号判重。有效读数为 0 至 1,000,000,000 的整数，坏读数将被拒收并触发告警。
+        同一来源五类共用消息号。仅填写虚构编号，不匹配的值会触发拒收告警。
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={disabled || "error" in result}>
           {draft.correctsId ? "提交纠正" : action}
         </Button>
-        {"error" in result && (draft.reading || draft.messageNo) && (
+        {"error" in result && draft.messageNo && (
           <span role="status" className="text-muted-foreground">
             {result.error}
           </span>
@@ -212,6 +372,12 @@ export function ReceiveForm({
       </div>
     </form>
   );
+}
+
+function messageLabel(m: Message) {
+  if ("recordId" in m)
+    return `${m.messageNo} · ${categories[m.kind]} · ${m.recordId} · V${m.recordVersion} · ${m.value}`;
+  return `${m.messageNo} · 电量 · ${m.deviceId} · ${m.date} · ${m.kwh} kWh`;
 }
 
 export function ShareForm({
@@ -265,7 +431,7 @@ export function ShareForm({
         label="同来源已接收消息"
         value={messageId}
         disabled={disabled}
-        options={options.map((m) => [m.id, `${m.messageNo} · ${m.deviceId} · ${m.date} · ${m.kwh} kWh`])}
+        options={options.map((m) => [m.id, messageLabel(m)])}
         change={(id) => change({ ...selection, messageId: id })}
       />
       <div className="flex flex-wrap items-center gap-2">

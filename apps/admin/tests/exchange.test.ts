@@ -14,11 +14,13 @@ import {
   sampleFor,
   selectMessage,
   submit,
+  timePreset,
 } from "../src/app/dashboard/records/_exchange/actions";
 import { ReceiveForm, ShareForm } from "../src/app/dashboard/records/_exchange/forms";
 import { Alerts, Messages, Publications } from "../src/app/dashboard/records/_exchange/monitor";
 import {
   type Alert,
+  type Candidate,
   type Message,
   matchingInbox,
   type Overview,
@@ -53,7 +55,9 @@ const base: Overview = {
   alerts: [],
   inbox: [],
 };
-const broken = { ...draftFor(base), messageNo: "demo-bad", defectId: "demo-f", taskId: "demo-t", reading: "-1" };
+const initial = draftFor(base);
+assert.ok("reading" in initial);
+const broken = { ...initial, messageNo: "demo-bad", defectId: "demo-f", taskId: "demo-t", reading: "-1" };
 const bad: Message = {
   ...stamp,
   stationId: "S1",
@@ -137,9 +141,301 @@ function published(p: Publication): Overview {
 const writer = { disabled: false, send: () => assert.fail("渲染不应提交") };
 const change = () => assert.fail("渲染不应自动更改选择");
 
+const site: Candidate = { kind: "station", recordId: "S1", recordVersion: 1, value: "active" };
+const device: Candidate = { kind: "device", recordId: "S1-D1", recordVersion: 1, value: "S1-MC-INV-A" };
+const streams: Overview = {
+  ...base,
+  serverTime: stamp.at,
+  delayThresholdSeconds: 300,
+  candidates: [
+    site,
+    device,
+    { kind: "defect", recordId: "demo-f", recordVersion: 1, value: "reported" },
+    { kind: "inspection", recordId: "demo-t", recordVersion: 1, value: "assigned" },
+  ],
+};
+const late = "2026-11-01T11:54:59+08:00";
+const threshold = "2026-11-01T11:55:00+08:00";
+function event(sequence: number, delaySeconds: number, c: Candidate = site): Message {
+  return {
+    ...stamp,
+    ...c,
+    source: "meter-a",
+    stationId: "S1",
+    id: `m-${String(sequence).padStart(32, "0")}`,
+    version: 1,
+    messageNo: `demo-${sequence}`,
+    status: "accepted",
+    reason: null,
+    correctsId: null,
+    expectedValue: c.value,
+    receivedAt: stamp.at,
+    occurredAt: delaySeconds === 301 ? late : threshold,
+    delaySeconds,
+    delayed: delaySeconds > 300,
+    sequence,
+  };
+}
+function delayIssue(m: Message, recovery?: Message): Alert {
+  return {
+    ...alert,
+    subjectId: m.id,
+    kind: "delay",
+    reason: "超过虚构演练延迟阈值 300 秒",
+    status: recovery ? "recovered" : "open",
+    recoveryId: recovery?.id ?? null,
+    recoveredAt: recovery?.at ?? null,
+  };
+}
+
+test("五类样例按本站候选生成独立字段，非电量不依赖日报且不能混用单位", async (t) => {
+  const snapshot = { ...streams, days: [] };
+  assert.ok(validOverview(snapshot, "S1", true));
+  const rows = snapshot.candidates ?? [];
+  assert.equal(rows.length, 4);
+  let index = 0;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const candidate = rows[index++];
+    assert.ok(url.endsWith("/stations/S1/exchange/messages"));
+    const expected = {
+      ...candidate,
+      messageNo: `demo-${index}`,
+      source: "meter-a",
+      occurredAt: threshold,
+      correctsId: null,
+    };
+    assert.deepEqual(JSON.parse(String(init.body)), expected);
+    return Response.json({ ...event(index, 300, candidate), replayed: false });
+  });
+  for (const candidate of rows) {
+    const draft = {
+      ...draftFor(snapshot, undefined, candidate.kind),
+      messageNo: `demo-${index + 1}`,
+      occurredAt: threshold,
+    };
+    const sample = sampleFor(snapshot, draft);
+    assert.ok("body" in sample);
+    const response = await submit(
+      scope,
+      snapshot,
+      { kind: "messages", body: sample.body },
+      new AbortController().signal,
+    );
+    assert.ok("messageNo" in response && "recordId" in response);
+    assert.equal(response.expectedValue, candidate.value);
+    const view = { ...snapshot, messages: [response] };
+    const html =
+      renderToStaticMarkup(createElement(ReceiveForm, { data: view, draft, writer, change })) +
+      renderToStaticMarkup(createElement(Messages, { data: view, openMessage: change }));
+    assert.ok(html.includes(candidate.recordId) && html.includes(candidate.value));
+    assert.match(html, /及时样例/);
+    assert.match(html, /延迟样例/);
+    assert.match(html, /接收快照/);
+    assert.doesNotMatch(html, /kWh|填入坏读数/);
+  }
+  const energy = draftFor(streams);
+  assert.ok("reading" in energy);
+  const sample = sampleFor(streams, { ...energy, messageNo: "demo-energy", reading: "0" });
+  assert.ok("body" in sample && "kwh" in sample.body);
+  assert.equal(sample.body.kind, "energy");
+  assert.equal(sample.body.occurredAt, stamp.at);
+  assert.equal(sample.body.kwh, 0);
+  assert.ok(!("value" in sample.body));
+  const empty = { ...snapshot, candidates: [] };
+  const selection = draftFor(empty, undefined, "device");
+  assert.ok("error" in sampleFor(empty, { ...selection, messageNo: "demo-empty" }));
+  assert.match(
+    renderToStaticMarkup(createElement(ReceiveForm, { data: empty, draft: selection, writer, change })),
+    /暂无可关联/,
+  );
+});
+
+test("东八区时刻和阈值边界，跨年样例与本机时区无关，异常时刻不得提交", () => {
+  assert.equal(timePreset(streams, true), late);
+  assert.equal(timePreset(streams, false), stamp.at);
+  assert.equal(timePreset({ ...streams, serverTime: "2027-01-01T00:00:10+08:00" }, true), "2026-12-31T23:55:09+08:00");
+  const draft = draftFor(streams, undefined, "station");
+  for (const occurredAt of [
+    "",
+    "2026-02-29T12:00:00+08:00",
+    "2026-11-01T12:00:01+08:00",
+    "2026-11-01T12:00:00",
+    "2026-11-01T04:00:00Z",
+  ]) {
+    assert.ok("error" in sampleFor(streams, { ...draft, messageNo: "demo-time", occurredAt }));
+  }
+  const m = event(1, 300);
+  assert.ok(validOverview({ ...streams, messages: [m] }, "S1", true));
+  for (const patch of [
+    { delayed: true },
+    { receivedAt: late },
+    { delaySeconds: 299 },
+    { sequence: 2 },
+    { sequence: null },
+    { expectedValue: "inactive" },
+    { kwh: 0 },
+    { stationId: "S2" },
+  ]) {
+    assert.ok(!validOverview({ ...streams, messages: [{ ...m, ...patch }] }, "S1", true));
+  }
+  for (const c of [
+    null,
+    { ...site, recordId: "S2" },
+    { ...device, value: "S2-MC-INV-A" },
+    { ...site, value: null },
+    { ...device, stationId: "S2" },
+    { ...site, recordVersion: 0 },
+    { ...device, kind: "other" },
+  ]) {
+    assert.ok(!validOverview({ ...streams, candidates: [c] }, "S1", true));
+  }
+  assert.ok(!validOverview(base, "S1", true));
+});
+
+test("同秒按序号取同来源同类首条及时回执，跨来源、跨类别、拒收及重放均不可恢复", () => {
+  const first = event(1, 301),
+    second = event(2, 301);
+  const wrongSource = { ...event(3, 300), source: "meter-b" };
+  const wrongType = event(4, 300, device);
+  const invalid = { ...event(5, 300), status: "rejected", value: null, reason: "虚构推送值不符" } as const;
+  const rejectedIssue = { ...alert, subjectId: invalid.id, reason: invalid.reason };
+  const pending = {
+    ...streams,
+    messages: [invalid, second, wrongSource, first, wrongType],
+    alerts: [delayIssue(first), delayIssue(second), rejectedIssue],
+  };
+  assert.ok(validOverview(pending, "S1", true));
+  const sample = replaySample(first);
+  assert.ok(sample && matchingReceipt(pending, { kind: "messages", body: sample }, { ...first, replayed: true }, null));
+  const timely = event(6, 300),
+    later = event(7, 300);
+  const full = {
+    ...pending,
+    messages: [later, ...pending.messages, timely],
+    alerts: [delayIssue(first, timely), delayIssue(second, timely), rejectedIssue],
+  };
+  assert.ok(validOverview(full, "S1", true));
+  for (const wrong of [wrongSource, wrongType, invalid, later, undefined]) {
+    assert.ok(
+      !validOverview(
+        { ...full, alerts: [delayIssue(first, wrong), delayIssue(second, timely), rejectedIssue] },
+        "S1",
+        true,
+      ),
+    );
+  }
+  const html = renderToStaticMarkup(createElement(Alerts, { data: pending, openMessage: change, writer }));
+  assert.match(html, /准备及时样例/);
+  assert.match(html, /未恢复/);
+  const monitor = renderToStaticMarkup(createElement(Alerts, { data: full, openMessage: change }));
+  assert.match(monitor, /首条及时消息 demo-6/);
+  assert.doesNotMatch(monitor, /准备及时样例|纠正推送/);
+  const next = draftFor(pending, first);
+  assert.equal(next.correctsId, null);
+  assert.equal(next.occurredAt, stamp.at);
+  assert.equal(next.source, first.source);
+});
+
+test("设备改版后纠正仍关联原单，保留接收快照和当前原值，换类同号及异站回执均拒绝", () => {
+  const bad = { ...event(1, 300, device), value: null, status: "rejected", reason: "虚构推送值不符" } as const;
+  const updated = { ...device, recordVersion: 2, value: "S1-MC-INV-B" };
+  const snapshot = {
+    ...streams,
+    candidates: [site, updated],
+    messages: [bad],
+    alerts: [{ ...alert, subjectId: bad.id, reason: bad.reason }],
+  };
+  assert.ok(validOverview(snapshot, "S1", true));
+  const draft = draftFor(snapshot, bad);
+  assert.ok("recordId" in draft);
+  assert.equal(draft.recordVersion, 2);
+  assert.equal(draft.value, updated.value);
+  assert.equal(draft.correctsId, bad.id);
+  const fixed = { ...draft, messageNo: "demo-2", occurredAt: threshold };
+  for (const patch of [
+    { recordVersion: 1 },
+    { value: device.value },
+    { recordId: "S2-D1" },
+    { source: "meter-b" },
+    { messageNo: bad.messageNo },
+  ]) {
+    assert.ok("error" in sampleFor(snapshot, { ...fixed, ...patch }));
+  }
+  const other = draftFor(snapshot, undefined, "station");
+  assert.ok("error" in sampleFor(snapshot, { ...other, messageNo: bad.messageNo }));
+  const result = sampleFor(snapshot, fixed);
+  assert.ok("body" in result);
+  const req: Request = { kind: "messages", body: result.body };
+  const receipt = { ...event(2, 300, updated), correctsId: bad.id, replayed: false };
+  assert.ok(matchingReceipt(snapshot, req, receipt, null));
+  for (const change of [
+    { sequence: 1 },
+    { recordVersion: 1 },
+    { value: device.value },
+    { stationId: "S2" },
+    { correctsId: null },
+    { occurredAt: late },
+  ]) {
+    assert.ok(!matchingReceipt(snapshot, req, { ...receipt, ...change }, null));
+  }
+  const html = renderToStaticMarkup(createElement(Messages, { data: snapshot, openMessage: change, writer }));
+  assert.ok(html.includes(device.value) && html.includes(updated.value));
+  assert.match(html, /已拒收，不留原值/);
+  const accepted = event(1, 300, device);
+  const revised = { ...snapshot, messages: [accepted], alerts: [] };
+  const old = replaySample(accepted);
+  assert.ok(old && allowed(revised, { kind: "messages", body: old }));
+  assert.ok(matchingReceipt(revised, { kind: "messages", body: old }, { ...accepted, replayed: true }, null));
+});
+
+test("新版总览的旧电量不推测发生时间，按原格式重放和纠正，不能消除新电量延迟", () => {
+  const legacy = {
+    kind: "energy",
+    occurredAt: null,
+    receivedAt: stamp.at,
+    delaySeconds: null,
+    delayed: null,
+    sequence: null,
+  } as const;
+  const old = { ...good, ...legacy };
+  const timed: Message = {
+    ...old,
+    id: `m-${"6".repeat(32)}`,
+    messageNo: "demo-late",
+    correctsId: null,
+    occurredAt: late,
+    delaySeconds: 301,
+    delayed: true,
+    sequence: 1,
+  };
+  const snapshot = {
+    ...streams,
+    messages: [old, { ...bad, ...legacy }, timed],
+    alerts: [...received.alerts, delayIssue(timed)],
+  };
+  assert.ok(validOverview(snapshot, "S1", true));
+  const original = replaySample(old);
+  assert.ok(original && !("kind" in original) && !("occurredAt" in original));
+  assert.ok(matchingReceipt(snapshot, { kind: "messages", body: original }, { ...good, replayed: true }, null));
+  const v = { ...streams, messages: [{ ...bad, ...legacy }], alerts: [alert] };
+  const draft = draftFor(v, v.messages[0]);
+  assert.ok("reading" in draft);
+  const result = sampleFor(v, { ...draft, messageNo: good.messageNo, reading: "0" });
+  assert.deepEqual(result, { body: original });
+  assert.ok(
+    "error" in sampleFor(v, { ...draft, kind: "energy", occurredAt: stamp.at, messageNo: "fix", reading: "0" }),
+  );
+  const updated = { ...snapshot, days: [{ ...day, version: 2, kwh: 0 }] };
+  const html = renderToStaticMarkup(createElement(Messages, { data: updated, openMessage: change }));
+  assert.match(html, /接收时站点电量 246 kWh/);
+  assert.match(html, /当前日报 V2 · 0 kWh/);
+  assert.match(html, /发生时间与延迟未记录/);
+  assert.match(html, /0 kWh/);
+});
+
 test("坏读数按拒收处理，纠正保留原关联，必须换号并核对日报新版本", () => {
   const result = sampleFor(base, broken);
-  assert.ok("body" in result);
+  assert.ok("body" in result && "kwh" in result.body);
   assert.equal(result.body.kwh, -1);
   const small = sampleFor(base, { ...broken, reading: "0.0000001" });
   assert.ok("body" in small && allowed(base, { kind: "messages", body: small.body }));
@@ -148,7 +444,9 @@ test("坏读数按拒收处理，纠正保留原关联，必须换号并核对�
   assert.equal(replaySample(bad), null);
   assert.match(receiptText({ ...bad, replayed: false }), /已拒收/);
   const updated = { ...rejected, days: [{ ...day, kwh: 123, version: 2 }] };
-  const draft = { ...draftFor(updated, bad), messageNo: good.messageNo, reading: "0" };
+  const correction = draftFor(updated, bad);
+  assert.ok("reading" in correction);
+  const draft = { ...correction, messageNo: good.messageNo, reading: "0" };
   const expected = replaySample(good);
   assert.ok(expected);
   assert.deepEqual(sampleFor(updated, draft), { body: { ...expected, dailyVersion: 2 } });

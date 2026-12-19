@@ -2,6 +2,10 @@ import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Role } from "@/lib/power";
 
 import {
+  type BusinessSample,
+  type EnergySample,
+  findCandidate,
+  type Kind,
   type Message,
   type Overview,
   type Publication,
@@ -14,6 +18,7 @@ import {
   validPublication,
   validReading,
   validSubscription,
+  validTime,
 } from "./protocol";
 
 export type Request =
@@ -22,7 +27,8 @@ export type Request =
   | { kind: "publications"; body: { messageId: string; subscriptionId: string; simulateFailure: boolean } }
   | { kind: "retry"; id: string; body: { version: number; simulateFailure: boolean } };
 
-export type Draft = Omit<Sample, "kwh"> & { reading: string };
+export type EnergyDraft = Omit<EnergySample, "kwh"> & { reading: string };
+export type Draft = EnergyDraft | BusinessSample;
 
 export type Selection = { source: string; subscriber: string; messageId: string };
 export function selectMessage(data: Overview, message?: Message): Selection {
@@ -43,29 +49,67 @@ export function publicationFor(data: Overview, selection: Selection) {
   return { options, subscription, pair, sent };
 }
 
-// 只重放有原读数的已接收样例，沿用接收当时的日报版本。
+// 旧无时间电量重放和纠正均不得补类别、发生时间；其他消息保留原发生时间。
 export function replaySample(m: Message): Sample | null {
-  if (m.status !== "accepted" || m.kwh === null) return null;
-  const { source, messageNo, date, dailyVersion, deviceId, defectId, taskId, correctsId, kwh } = m;
-  return { source, messageNo, date, dailyVersion, deviceId, defectId, taskId, correctsId, kwh };
+  if (m.status !== "accepted") return null;
+  const { source, messageNo, correctsId, occurredAt } = m;
+  if ("recordId" in m) {
+    const { kind, recordId, recordVersion, value } = m;
+    return value !== null && occurredAt
+      ? { kind, source, messageNo, recordId, recordVersion, value, occurredAt, correctsId }
+      : null;
+  }
+  const { date, dailyVersion, deviceId, defectId, taskId, kwh } = m;
+  if (kwh === null) return null;
+  const body = { source, messageNo, date, dailyVersion, deviceId, defectId, taskId, correctsId, kwh };
+  return occurredAt ? { ...body, kind: "energy", occurredAt } : body;
 }
 
-export function draftFor(data: Overview, old?: Message): Draft {
-  const day = old ? data.days.find((d) => d.date === old.date) : data.days[0];
-  return {
+export function timePreset(data: Overview, late: boolean) {
+  if (!data.serverTime || !data.delayThresholdSeconds) return "";
+  if (!late) return data.serverTime;
+  const when = Date.parse(data.serverTime) - (data.delayThresholdSeconds + 1) * 1000;
+  const local = new Date(when + 8 * 3_600_000);
+  if (!Number.isFinite(local.getTime())) return "";
+  return `${local.toISOString().slice(0, 19)}+08:00`;
+}
+
+export function draftFor(data: Overview, old?: Message, kind: Kind = old?.kind ?? "energy"): Draft {
+  const common = {
     source: old?.source ?? data.sources[0] ?? "",
-    deviceId: old?.deviceId ?? data.devices[0]?.id ?? "",
-    defectId: old?.defectId ?? null,
-    taskId: old?.taskId ?? null,
-    correctsId: old?.id ?? null,
+    messageNo: "",
+    correctsId: old?.status === "rejected" ? old.id : null,
+  };
+  if (kind !== "energy") {
+    const id =
+      old && "recordId" in old ? old.recordId : (data.candidates?.find((c) => c.kind === kind)?.recordId ?? "");
+    const record = findCandidate(data, kind, id);
+    return {
+      ...common,
+      kind,
+      recordId: id,
+      recordVersion: record?.recordVersion ?? 0,
+      value: record?.value ?? "",
+      occurredAt: timePreset(data, false),
+    };
+  }
+  const original = old && "deviceId" in old ? old : undefined;
+  const day = original ? data.days.find((d) => d.date === original.date) : data.days[0];
+  const draft: EnergyDraft = {
+    ...common,
+    deviceId: original?.deviceId ?? data.devices[0]?.id ?? "",
+    defectId: original?.defectId ?? null,
+    taskId: original?.taskId ?? null,
     date: day?.date ?? "",
     dailyVersion: day?.version ?? 0,
-    messageNo: "",
-    reading: "",
+    reading: original?.kwh?.toString() ?? "",
   };
+  if (!data.serverTime || (original && !original.occurredAt)) return draft;
+  return { ...draft, kind: "energy", occurredAt: timePreset(data, false) };
 }
 
 export function sampleFor(data: Overview, draft: Draft) {
+  if ("recordId" in draft) return checkedSample(data, draft);
   const { reading, ...fields } = draft;
   if (!/^-?\d+(\.\d+)?$/.test(reading)) return { error: "请填写数字读数，或填入坏读数样例。" };
   const kwh = Number(reading);
@@ -73,37 +117,66 @@ export function sampleFor(data: Overview, draft: Draft) {
   return checkedSample(data, { ...fields, kwh });
 }
 
-function checkedSample(data: Overview, sample: Sample): { error: string } | { body: Sample } {
-  const { kwh, ...fields } = sample;
-  if (!Number.isFinite(kwh)) return { error: "读数超出可提交范围，请重新填写。" };
-  if (!data.sources.includes(fields.source) || !data.devices.some((d) => d.id === fields.deviceId))
-    return { error: "请选择本站来源和设备。" };
-  const day = data.days.find((d) => d.date === fields.date);
-  if (!day || day.version !== fields.dailyVersion) return { error: "日报已变更，请重新选择并核对版本。" };
-  if (fields.defectId !== null && !data.defects.some((d) => d.deviceId === fields.deviceId && d.id === fields.defectId))
-    return { error: "缺陷与当前设备不符，请重新选择。" };
-  if (fields.taskId !== null && !data.tasks.some((t) => t.id === fields.taskId))
-    return { error: "请核对本站巡检工单。" };
-  if (!validNumber(fields.messageNo))
+function matchesSample(m: Message, b: Sample) {
+  if (
+    !sameLinks(m, b) ||
+    m.messageNo !== b.messageNo ||
+    m.correctsId !== b.correctsId ||
+    (m.occurredAt ?? undefined) !== b.occurredAt
+  )
+    return false;
+  if ("recordId" in m)
+    return (
+      "recordId" in b &&
+      m.recordVersion === b.recordVersion &&
+      (m.status === "accepted" ? m.value === b.value : b.value !== m.expectedValue)
+    );
+  return (
+    "kwh" in b &&
+    m.dailyVersion === b.dailyVersion &&
+    (m.status === "accepted" ? m.kwh === b.kwh : !validReading(b.kwh))
+  );
+}
+
+function energyIssue(data: Overview, b: EnergySample): string | undefined {
+  if (!Number.isFinite(b.kwh)) return "读数超出可提交范围，请重新填写。";
+  if (!data.devices.some((d) => d.id === b.deviceId)) return "请选择本站设备。";
+  const day = data.days.find((d) => d.date === b.date);
+  if (!day || day.version !== b.dailyVersion) return "日报已变更，请重新选择并核对版本。";
+  if (b.defectId !== null && !data.defects.some((d) => d.deviceId === b.deviceId && d.id === b.defectId))
+    return "缺陷与当前设备不符，请重新选择。";
+  if (b.taskId !== null && !data.tasks.some((t) => t.id === b.taskId)) return "请核对本站巡检工单。";
+  if (b.correctsId !== null && !validReading(b.kwh)) return "纠正读数须为 0 至 1000000000 的整数。";
+  return undefined;
+}
+
+function checkedSample(data: Overview, b: Sample): { error: string } | { body: Sample } {
+  if (!data.sources.includes(b.source)) return { error: "请选择本站来源。" };
+  if (!validNumber(b.messageNo))
     return { error: "消息号须以字母或数字开头，限 1–40 位，可用英文字母、数字、短横线和下划线。" };
-  const duplicate = data.messages.find((m) => m.source === fields.source && m.messageNo === fields.messageNo);
-  if (fields.correctsId !== null) {
-    const old = data.messages.find((m) => m.id === fields.correctsId);
-    if (old?.status !== "rejected" || !sameLinks(old, fields) || data.messages.some((m) => m.correctsId === old.id))
+  if (b.kind !== undefined) {
+    if (!data.serverTime || !validTime(b.occurredAt) || b.occurredAt > data.serverTime)
+      return { error: "请选择不晚于总览服务时间的东八区整秒时间，或刷新后重新选择。" };
+  } else if (b.occurredAt !== undefined || (data.serverTime && !b.correctsId)) return { error: "新消息需要发生时间。" };
+  if ("recordId" in b) {
+    const record = findCandidate(data, b.kind, b.recordId);
+    if (!record || record.recordVersion !== b.recordVersion)
+      return { error: "业务记录或版本已变更，请核对当前原值和版本。" };
+    if (!b.value || (b.correctsId !== null && b.value !== record.value))
+      return { error: "请使用当前业务版本的原值纠正。" };
+  } else {
+    const error = energyIssue(data, b);
+    if (error) return { error };
+  }
+  const duplicate = data.messages.find((m) => m.source === b.source && m.messageNo === b.messageNo);
+  if (b.correctsId !== null) {
+    const old = data.messages.find((m) => m.id === b.correctsId);
+    if (old?.status !== "rejected" || !sameLinks(old, b) || data.messages.some((m) => m.correctsId === old.id))
       return { error: "原拒收记录已恢复或关联不符，请取消纠正后核对。" };
     if (duplicate) return { error: "纠正须使用该来源下的新消息号。" };
-    if (!validReading(kwh)) return { error: "纠正读数须为 0 至 1000000000 的整数。" };
-  } else if (duplicate) {
-    const changed = duplicate.status === "accepted" ? duplicate.kwh !== kwh : validReading(kwh);
-    if (
-      changed ||
-      duplicate.correctsId ||
-      duplicate.dailyVersion !== fields.dailyVersion ||
-      !sameLinks(duplicate, fields)
-    )
-      return { error: "该来源的消息号已使用，变更内容请换号。纠正读数请从拒收回执进入。" };
-  }
-  return { body: sample };
+  } else if (duplicate && !matchesSample(duplicate, b))
+    return { error: "该来源的消息号已使用。换类别、时间或内容请用新号。" };
+  return { body: b };
 }
 
 export function canRetry(p: Publication) {
@@ -114,16 +187,9 @@ export function allowed(data: Overview, request: Request) {
   const { messages, subscriptions, publications } = data;
   switch (request.kind) {
     case "messages": {
-      const { kwh, ...fields } = request.body;
-      const old = messages.find((m) => m.source === fields.source && m.messageNo === fields.messageNo);
-      if (old && old.status === "accepted")
-        return (
-          sameLinks(old, fields) &&
-          old.kwh === kwh &&
-          old.dailyVersion === fields.dailyVersion &&
-          old.correctsId === fields.correctsId
-        );
-      return "body" in checkedSample(data, request.body);
+      const b = request.body;
+      const old = messages.find((m) => m.source === b.source && m.messageNo === b.messageNo);
+      return old ? matchesSample(old, b) : "body" in checkedSample(data, b);
     }
     case "subscriptions":
       return data.sources.includes(request.body.source) && data.subscribers.includes(request.body.subscriber);
@@ -152,32 +218,29 @@ export function matchingReceipt(
     return false;
   if (request.kind === "messages") {
     const b = request.body;
-    if (
-      !("messageNo" in row) ||
-      !validMessage(data, row) ||
-      !sameLinks(row, b) ||
-      row.messageNo !== b.messageNo ||
-      row.dailyVersion !== b.dailyVersion ||
-      row.correctsId !== b.correctsId
-    )
+    if (!("messageNo" in row) || row.kind !== b.kind || !validMessage(data, row) || !matchesSample(row, b))
       return false;
-    if (validReading(b.kwh) ? row.status !== "accepted" || row.kwh !== b.kwh : row.status !== "rejected") return false;
     const old = data.messages.find(
       (m) => m.id === row.id || (m.source === row.source && m.messageNo === row.messageNo),
     );
+    if (!old) {
+      const seq = row.sequence;
+      return !seq || !data.messages.some((m) => m.sequence && (m.sequence >= seq || m.at > row.at));
+    }
+    const sameSnapshot =
+      "recordId" in old
+        ? "recordId" in row && old.expectedValue === row.expectedValue
+        : "dailyKwh" in row && old.dailyKwh === row.dailyKwh;
     return (
-      !old ||
-      (row.replayed &&
-        old.id === row.id &&
-        old.at === row.at &&
-        old.actorId === row.actorId &&
-        old.dailyKwh === row.dailyKwh &&
-        old.status === row.status &&
-        old.kwh === row.kwh &&
-        sameLinks(old, row) &&
-        old.messageNo === row.messageNo &&
-        old.dailyVersion === row.dailyVersion &&
-        old.correctsId === row.correctsId)
+      row.replayed &&
+      old.id === row.id &&
+      old.at === row.at &&
+      old.actorId === row.actorId &&
+      old.status === row.status &&
+      old.reason === row.reason &&
+      sameSnapshot &&
+      matchesSample(old, b) &&
+      (old.sequence ?? null) === (row.sequence ?? null)
     );
   }
   if (request.kind === "subscriptions") {
@@ -254,7 +317,9 @@ export function receiptText(row: Receipt) {
   if ("messageNo" in row) {
     if (row.status === "rejected")
       return `${prefix}${row.messageNo} 已拒收 · ${row.reason}。请在告警记录中核对恢复状态。`;
-    return prefix + row.messageNo + (row.correctsId ? " 已纠正，原告警已恢复。" : " 已接收，可选择订阅发布。");
+    const accepted = row.correctsId ? "已纠正，原拒收告警已恢复。" : "已接收，可选择订阅发布。";
+    const timing = row.delayed ? `本次延迟 ${row.delaySeconds} 秒，请核对延迟告警。` : "";
+    return `${prefix}${row.messageNo} ${accepted}${timing}`;
   }
   if (row.status === "delivered") return `${prefix}已送达本地收件箱 · V${row.version}`;
   return `${prefix + row.reason} · 剩余 ${row.retriesLeft} 次人工重试`;

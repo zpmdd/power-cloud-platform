@@ -9,7 +9,15 @@ import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { canRetry, replaySample } from "./actions";
 import { inboxName, Picker, sourceName, type Writer } from "./forms";
-import { type Alert, type Message, matchingInbox, type Overview, type Publication } from "./protocol";
+import {
+  type Alert,
+  categories,
+  findCandidate,
+  type Message,
+  matchingInbox,
+  type Overview,
+  type Publication,
+} from "./protocol";
 
 function Table({ label, headers, children }: { label: string; headers: string[]; children: ReactNode }) {
   return (
@@ -43,32 +51,74 @@ function Time({ value }: { value: string }) {
 }
 
 function Links({ data, message: m }: { data: Overview; message: Message }) {
-  const device = data.devices.find((d) => d.id === m.deviceId);
+  const current = "recordId" in m ? findCandidate(data, m.kind, m.recordId) : null;
+  const day = "date" in m ? data.days.find((d) => d.date === m.date) : null;
   return (
     <>
       <td>
         <p className="font-medium">{m.messageNo}</p>
         <p>
-          {sourceName(m.source)} · {m.kwh === null ? "拒收" : `${m.kwh} kWh`}
+          {sourceName(m.source)} · {categories[m.kind ?? "energy"]}
         </p>
-        <Time value={m.at} />
+        {m.occurredAt && (
+          <p>
+            发生 <Time value={m.occurredAt} />
+          </p>
+        )}
+        <p>
+          接收 <Time value={m.at} />
+        </p>
+        {m.sequence ? (
+          <p className={m.delayed ? "text-destructive" : "text-muted-foreground"}>
+            序号 {m.sequence} · {m.delayed ? "延迟" : "及时"}（{m.delaySeconds} 秒）
+          </p>
+        ) : (
+          <p className="text-muted-foreground text-xs">旧版电量 · 发生时间与延迟未记录</p>
+        )}
         <details className="mt-1 text-xs">
           <summary className="cursor-pointer">消息编号与关联</summary>
           <p>消息 {m.id}</p>
-          <p>缺陷 {m.defectId ?? "未关联"}</p>
-          <p>巡检 {m.taskId ?? "未关联"}</p>
+          {"deviceId" in m && (
+            <>
+              <p>缺陷 {m.defectId ?? "未关联"}</p>
+              <p>巡检 {m.taskId ?? "未关联"}</p>
+            </>
+          )}
           {m.correctsId && <p>纠正原消息 {m.correctsId}</p>}
         </details>
       </td>
       <td>
-        <p>
-          {device?.name} · {m.deviceId}
-        </p>
-        <p>
-          日报 {m.date} · V{m.dailyVersion}
-        </p>
-        <p className="text-muted-foreground text-xs">接收时站点电量 {m.dailyKwh} kWh</p>
-        {m.correctsId && <p>纠正自 {data.messages.find((r) => r.id === m.correctsId)?.messageNo}</p>}
+        {"recordId" in m ? (
+          <>
+            <p>{m.recordId}</p>
+            <p>
+              接收快照 V{m.recordVersion} · {m.expectedValue}
+            </p>
+            <p>推送值 {m.value ?? "已拒收，不留原值"}</p>
+            {current && (
+              <p className="text-muted-foreground text-xs">
+                当前业务原值 V{current.recordVersion} · {current.value}
+              </p>
+            )}
+          </>
+        ) : (
+          <>
+            <p>
+              {data.devices.find((d) => d.id === m.deviceId)?.name} · {m.deviceId}
+            </p>
+            <p>设备读数 {m.kwh === null ? "已拒收，不留原值" : `${m.kwh} kWh`}</p>
+            <p>
+              日报 {m.date} · V{m.dailyVersion}
+            </p>
+            <p>接收时站点电量 {m.dailyKwh} kWh</p>
+            {day && (
+              <p className="text-muted-foreground text-xs">
+                当前日报 V{day.version} · {day.kwh} kWh
+              </p>
+            )}
+          </>
+        )}
+        {m.correctsId && <p>纠正自 {data.messages.find((row) => row.id === m.correctsId)?.messageNo}</p>}
       </td>
     </>
   );
@@ -112,13 +162,13 @@ function Delivery({ p, writer }: { p: Publication; writer?: Writer }) {
   );
 }
 
-type Props = { data: Overview; writer?: Writer; openMessage: (m: Message) => void };
+type Props = { data: Overview; writer?: Writer; openMessage: (m: Message, timely?: boolean) => void };
 
 function Correction({ writer, openMessage, m }: { writer?: Writer; openMessage: Props["openMessage"]; m: Message }) {
   return (
     writer && (
       <Button size="sm" variant="outline" disabled={writer.disabled} onClick={() => openMessage(m)}>
-        纠正读数
+        {"recordId" in m ? "纠正推送" : "纠正读数"}
       </Button>
     )
   );
@@ -129,7 +179,7 @@ export function Messages({ data, writer, openMessage }: Props) {
   return (
     <Table
       label={`采集回执 · ${data.messages.length} 条`}
-      headers={["消息号 / 来源 / 读数", "关联设备 / 日报", "接收状态", "后续处理"]}
+      headers={["消息 / 来源 / 延迟", "业务关联 / 接收快照", "接收状态", "后续处理"]}
     >
       {data.messages.map((m) => {
         const corrected = data.messages.find((row) => row.correctsId === m.id);
@@ -198,7 +248,7 @@ export function Publications({ data, writer, inbox }: { data: Overview; writer?:
   return (
     <Table
       label={inbox ? `已入箱 · ${rows.length} 条` : `投递监控 · 每条最多手动重试 ${data.maxRetries} 次`}
-      headers={["消息号 / 来源 / 读数", "关联设备 / 日报", "本地收件箱 / 最近投递", "状态与历史"]}
+      headers={["消息 / 来源 / 延迟", "业务关联 / 接收快照", "本地收件箱 / 最近投递", "状态与历史"]}
     >
       {rows.map((p) => {
         const message = data.messages.find((m) => m.id === p.messageId);
@@ -228,18 +278,32 @@ function Recovery({ a, data }: { a: Alert; data: Overview }) {
   return (
     <>
       <p className="font-medium">
-        {a.recoveredAt ? "已恢复" : "未恢复"} · {a.kind === "message" ? "采集拒收" : "投递失败"}
+        {a.recoveredAt ? "已恢复" : "未恢复"} ·{" "}
+        {{ message: "采集拒收", publication: "投递失败", delay: "接收延迟" }[a.kind]}
       </p>
       <p>{a.reason}</p>
       <p>
-        发生 <Time value={a.at} />
+        告警 <Time value={a.at} />
       </p>
       {a.recoveredAt && (
         <>
           <p>
             恢复 <Time value={a.recoveredAt} />
           </p>
-          <p>{correction ? `纠正消息 ${correction.messageNo}` : "重试已送达"}</p>
+          {a.kind === "publication" && <p>重试已送达</p>}
+          {a.kind === "message" && correction && <p>纠正消息 {correction.messageNo}</p>}
+          {a.kind === "delay" && correction && (
+            <p>
+              首条及时消息 {correction.messageNo} · 序号 {correction.sequence} · {correction.delaySeconds} 秒
+            </p>
+          )}
+          {correction && (
+            <p>
+              {"recordId" in correction
+                ? `${correction.recordId} · V${correction.recordVersion} · ${correction.value}`
+                : `${correction.deviceId} · ${correction.date} · 日报 V${correction.dailyVersion} · 设备读数 ${correction.kwh} kWh`}
+            </p>
+          )}
           <p className="text-muted-foreground text-xs">恢复编号 {a.recoveryId}</p>
         </>
       )}
@@ -250,7 +314,7 @@ function Recovery({ a, data }: { a: Alert; data: Overview }) {
 export function Alerts({ data, writer, openMessage }: Props) {
   if (!data.alerts.length) return <Empty>暂无采集或投递告警。</Empty>;
   return (
-    <Table label="告警与恢复记录" headers={["消息号 / 来源 / 读数", "关联设备 / 日报", "原因与恢复", "处理记录"]}>
+    <Table label="告警与恢复记录" headers={["消息 / 来源 / 延迟", "业务关联 / 接收快照", "原因与恢复", "处理记录"]}>
       {data.alerts.map((a) => {
         const p = data.publications.find((row) => row.id === a.subjectId);
         const m = data.messages.find((row) => row.id === (p?.messageId ?? a.subjectId));
@@ -265,13 +329,29 @@ export function Alerts({ data, writer, openMessage }: Props) {
               <td>
                 {subscriber && <p>{inboxName(subscriber)}</p>}
                 {p && <Delivery p={p} writer={writer} />}
-                {!p && a.status === "open" && (
+                {a.kind === "delay" && a.status === "open" && (
+                  <>
+                    <p>待同来源、同类的及时消息。重放不会恢复。</p>
+                    {writer && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={writer.disabled}
+                        onClick={() => openMessage(m, true)}
+                      >
+                        准备及时样例
+                      </Button>
+                    )}
+                  </>
+                )}
+                {a.kind === "delay" && a.status === "recovered" && <p>已收到及时消息</p>}
+                {a.kind === "message" && a.status === "open" && (
                   <>
                     <p>待纠正</p>
                     <Correction m={m} writer={writer} openMessage={openMessage} />
                   </>
                 )}
-                {!p && a.status === "recovered" && <p>原拒收回执已保留</p>}
+                {a.kind === "message" && a.status === "recovered" && <p>原拒收回执已保留</p>}
               </td>
             </tr>
           )
@@ -283,7 +363,7 @@ export function Alerts({ data, writer, openMessage }: Props) {
 
 export function Inbox({ data, refresh }: { data: Overview; refresh: () => void }) {
   const { role } = useStation();
-  const query = useResource<unknown>(role, stationPath(data.stationId, "exchange/inbox"));
+  const query = useResource<unknown>(role, stationPath(data.stationId, "exchange/overview/inbox"));
   const [box, setBox] = useState("");
   if (query.data === undefined) return <Pending error={query.error} reload={query.reload} />;
   if (!matchingInbox(data, query.data))
