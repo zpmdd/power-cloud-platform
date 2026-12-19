@@ -104,8 +104,10 @@ def _summary(items, task_ids, device_ids):
 
 def _report(db, sid, role, filters):
     # 一次重放已完成任务，保留任务回执说明和版本，供两个批次共同查证。
-    tasks = [dict(id=t["id"], code=t["code"], name=t["name"], version=t["version"], nestId=t["nestId"],
-                  droneId=t["droneId"], note=t["note"], reviewNote=t["reviewNote"])
+    # 计划任务保留登记时的计划、模板版本与设备范围，不能套用当前模板。
+    task_fields = ("id", "code", "name", "version", "nestId", "droneId", "note", "reviewNote",
+                   "planId", "planVersion", "plannedDate", "templateId", "templateVersion", "templateName", "deviceIds")
+    tasks = [{k: t[k] for k in task_fields if k in t}
              for t in aerial.handle(db, "GET", sid, ["tasks"], {}, role, None) if t["status"] == "completed"]
     equipment = [dict(id=d["id"], name=d["name"], type=d["type"]) for d in devices(sid)]
     task_ids = {t["id"] for t in tasks}

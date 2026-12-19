@@ -28,6 +28,7 @@
 ## 返回字段
 
 - 顶层 `{stationId,simulation:true,notice,filters,tasks,devices,summary,periods,items,snapshot,exportBlocked}`。filters 仅含生效条件。snapshot 为 64 位小写十六进制。exportBlocked 为 null 或不可下载原因，非空时禁用导出。字节内容在实际下载时逐图核验。
+- 计划任务另外返回 `planId,planVersion,plannedDate,templateId,templateVersion,templateName,deviceIds`，按任务登记时的版本和清单核对。每批原图在 HTML 和 CSV 内分别保留计划日期、计划与模板版本和原设备次序。手工任务不带这些字段。
 - tasks 为本站全部已完成任务选项 `{id,code,name,nestId,droneId,version,note,reviewNote,count}`，note 为完成说明，reviewNote 可空。devices 为本站设备选项 `{id,name,type,count}`。count 为筛选命中的关联影像单数，保留零。跨任务复检会在两个任务下各关联一次，不能将各任务 count 相加当总数。单任务详情也保留两批所需的选项。
 - items 按最近更新在前。每项含 `id,stationId,taskId,recaptureTaskId,deviceId,status,version,capturedAt,updatedAt,initialFinding,finding,returnCount,history,defectId,defect`。taskId 指首批，recaptureTaskId 未登记时为 null。初判和最近复检意见未填时为 null。时间为东八区 ISO 字符串。history 依版本升序保留[影像流程](../imagery/README.md)各步业务字段和 version、action、at、role，不含请求号和人员编号。每次 compare 均保留，return 表示退回，后续 compare 为更正。原图按同站 `/imagery/{影像单id}/photos/{图id}` 读取，图号取自 capture 和 recapture 两步的 visible、thermal。
 - defectId、defect 无单时均为 null。有单时 defect 为 `{id,categoryId,categoryName,status,version,reportedAt,result,history}`，result 可空，history 各项含 `version,action,status,role,at,note`。仅展示对应工单，可按同站 `/defects/{defectId}` 追查消缺附图。

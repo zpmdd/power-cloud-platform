@@ -109,6 +109,8 @@ _COLUMNS = {
     "progress": "处理状态", "note": "说明", "finding": "判读", "x": "横向标记", "y": "纵向标记",
     "categoryId": "类别编号", "categoryName": "类别名称", "categoryVersion": "类别版本",
     "tag": "图件标号", "channel": "图种", "batchTask": "批次任务号", "taskCode": "任务编码", "taskName": "任务名称",
+    "planId": "计划编号", "planVersion": "计划版本", "plannedDate": "计划日期",
+    "templateId": "模板编号", "templateVersion": "模板版本", "deviceOrder": "任务设备次序",
     "photoId": "原图编号", "filename": "原文件名", "mime": "格式", "size": "字节数", "sha256": "SHA-256", "path": "包内路径",
 }
 
@@ -140,6 +142,13 @@ def _case(db, item, number, device, tasks, save, writer, report):
         if action in rules.CAPTURES:
             task = tasks[step["taskId"]]
             yield f'<h3>{label} · {_h(task["code"])} · {_h(task["name"])}</h3>'
+            planned = {}
+            if "deviceIds" in task:
+                planned = {k: task[k] for k in ("planId", "planVersion", "plannedDate", "templateId", "templateVersion")}
+                planned["deviceOrder"] = " → ".join(task["deviceIds"])
+                yield (f'<p>计划 {_h(task["planId"])} · V{task["planVersion"]} · {_h(task["plannedDate"])}<br>'
+                       f'设备次序模板 {_h(task["templateName"])} · {_h(task["templateId"])} · V{task["templateVersion"]}<br>'
+                       f'登记时设备次序　{_h(planned["deviceOrder"])}</p>')
             yield (f'<small>任务 {_h(task["id"])} · V{task["version"]} · 机巢 {_h(task["nestId"])} · '
                    f'无人机 {_h(task["droneId"])}</small><p>完成说明　{_h(task["note"])}\n'
                    f'任务处置　{_h(task["reviewNote"])}</p><div class=pair>')
@@ -153,7 +162,7 @@ def _case(db, item, number, device, tasks, save, writer, report):
                 tags.append(tag)
                 row("原图", event, tag=tag, channel=kind, batchTask=task["id"], taskCode=task["code"],
                     taskName=task["name"], photoId=ref["id"], filename=ref["name"], mime=mime,
-                    size=len(content), path=path, sha256=ref["sha256"])
+                    size=len(content), path=path, sha256=ref["sha256"], **planned)
                 yield (f'<figure><img src="{path}" alt="图 {tag} {kind}"><figcaption>图 {tag} · {kind} · '
                        f'{_h(ref["name"])} · {len(content)} 字节<br>原图 {_h(ref["id"])}<br>'
                        f'SHA-256 {_h(ref["sha256"])}</figcaption></figure>')

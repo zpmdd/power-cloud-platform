@@ -118,6 +118,7 @@ def _replay(db, sid, row, tasks, types, full, include_defect):
         rules.validate(action, fields)
         if action in rules.CAPTURES:
             require(fields["taskId"] in tasks and fields["deviceId"] == device)
+            require(rules.includes_device(tasks[fields["taskId"]], device))
             if action == "capture":
                 require(fields["taskId"] == task)
         if "categoryId" in fields:
@@ -140,7 +141,7 @@ def _replay(db, sid, row, tasks, types, full, include_defect):
 def read(db, sid, key=None, *, full=False, tasks=None, include_defect=False):
     if tasks is None:
         tasks = aerial.completed_tasks(db, sid)
-    task_ids = {t["id"] for t in tasks}
+    by_id = {t["id"]: t for t in tasks}
     types = {d["id"]: d["type"] for d in devices(sid)}
     sql = "SELECT id,taskId,deviceId,status,version,defectId,snapshot FROM imagery_cases WHERE stationId=?"
     if key is not None:
@@ -151,7 +152,7 @@ def read(db, sid, key=None, *, full=False, tasks=None, include_defect=False):
                     AND s.caseId=imagery_cases.id AND s.version=imagery_cases.version) DESC"""
     rows = db.execute(sql, (sid,) if key is None else (sid, key))
     try:
-        items = [_replay(db, sid, row, task_ids, types, full, include_defect) for row in rows]
+        items = [_replay(db, sid, row, by_id, types, full, include_defect) for row in rows]
     except (Problem, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
         raise Problem(409, DAMAGED) from None
     if key is not None:

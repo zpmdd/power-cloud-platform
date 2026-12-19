@@ -19,6 +19,7 @@
 | POST /{id}/actions | 审核员 | return 退回。传 version、action、note。运行员更正后再次 compare | returned 待更正 |
 | POST /{id}/actions | 审核员 | approve 复核通过。传 version、action、note。正常结束，异常一次建单 | approved 已复核 |
 
+- 计划任务的 `deviceIds` 保留任务登记时的设备编号和次序。首批和复检分别核对所选任务的原清单。清单外设备返回 409，修改模板不会追溯改动历史范围。未带 `deviceIds` 的手工任务仍可选择本站设备。
 - 任务从本站已完成的航巡任务中选。首批按任务和设备唯一，复检必须是同一设备，可关联同一任务或另一已完成的任务。两批的可见光和红外示意图均为 `{"name":"虚构样例.png","dataUrl":"data:image/png;base64,…"}`。仅 PNG 或 JPEG，每张最多 512 KiB，请用四张内容不同的图。文件名至多 100 个字符，不带路径。
 - x 和 y 均为 0 至 1000 的整数。左上角为 (0,0)，右下角为 (1000,1000)。本机演练假定同批两幅图已对齐。finding 为 clear 或 abnormal。note 必填，1 至 300 字的虚构说明。复检为 abnormal 时选择适用本站该设备类型的启用类别并带上版本，类别变更后需要退回重新核对。
 - 各次动作只提交表中所需字段和请求号，capture 和 recapture 由请求路径确定，无需传 action。服务端填入角色、身份和时间。演示模式的 actorId 为 null，账号模式使用当前账号的公开编号。审核员不能兼任本单运行员。

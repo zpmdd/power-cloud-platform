@@ -30,7 +30,18 @@ _DRILL = {"fill": "演练填票送审", "return": "演练审核退回", "resubmi
 _AERIAL = {("nest", "register"): "登记虚构机巢", ("drone", "register"): "登记虚构无人机",
            ("drone", "bind"): "调整虚构机巢关联", ("nest", "telemetry"): "录入机巢模拟回执",
            ("drone", "telemetry"): "录入无人机模拟回执", ("task", "register"): "登记航巡演练任务",
-           ("task", "receipt"): "录入航巡进度回执", ("task", "review"): "记录航巡复核说明"}
+           ("task", "receipt"): "录入航巡进度回执", ("task", "review"): "记录航巡复核说明",
+           ("template", "register"): "登记航巡设备次序", ("template", "revise"): "调整航巡设备次序",
+           ("plan", "register"): "登记航巡计划", ("plan", "revise"): "修订航巡计划"}
+
+
+def _aerial(item):
+    if item["kind"] == "task" and item.get("planId"):
+        if item["action"] == "register":
+            return "按计划登记航巡任务"
+        if item["action"] == "receipt" and item["status"] == "inProgress" and item["arrivedDeviceId"]:
+            return "登记航巡设备到点"
+    return _AERIAL[item["kind"], item["action"]]
 
 
 def _event(resource, labels, result):
@@ -164,7 +175,7 @@ def drill_operations(db):
         yield "permitDrills", sid, key, version, role, actor, _DRILL[action]
     for sid, key, version, raw in db.execute("SELECT stationId,id,version,snapshot FROM aerial_history"):
         item = json.loads(raw)
-        yield "aerial", sid, key, version, item["role"], item["actorId"], _AERIAL[item["kind"], item["action"]]
+        yield "aerial", sid, key, version, item["role"], item["actorId"], _aerial(item)
     for collection, query in (
             ("messages", """SELECT m.stationId,m.id,m.version,m.role,m.actorId,m.status,m.correctsId,e.kind
                             FROM exchange_messages m LEFT JOIN exchange_events e
@@ -183,7 +194,7 @@ def _changes(sid, resource, tail, result):
         if result["history"][-1]["action"] == "approve" and result["defectId"]:
             yield "defect", SURVEY_DEFECT_ACTION, result["defectId"], 1
     elif resource == "aerial":
-        yield "aerial", _AERIAL[result["kind"], result["action"]], result["id"], result["version"]
+        yield "aerial", _aerial(result), result["id"], result["version"]
     elif resource == "exchange":
         yield "exchange", _exchange(tail[0], result), result["id"], result["version"]
     elif resource == "tasks":

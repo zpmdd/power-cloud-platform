@@ -49,8 +49,9 @@ def _category(db, sid, device, fields):
 
 def _capture(db, sid, item, fields):
     check(item["deviceId"] == fields["deviceId"], 409, "两批影像必须对应同一设备")
-    check(any(t["id"] == fields["taskId"] for t in aerial.completed_tasks(db, sid)),
-          404, "请选择本站已完成的航巡任务")
+    task = next((t for t in aerial.completed_tasks(db, sid) if t["id"] == fields["taskId"]), None)
+    check(task, 404, "请选择本站已完成的航巡任务")
+    check(rules.includes_device(task, item["deviceId"]), 409, "此设备不在该航巡任务登记时的设备清单内")
     digests = {s[kind]["sha256"] for s in item["history"] if s["action"] in rules.CAPTURES
                for kind in rules.CHANNELS}
     for kind in rules.CHANNELS:

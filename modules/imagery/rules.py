@@ -19,6 +19,11 @@ STEPS = {
 }
 
 
+def includes_device(task, device):
+    """仅计划任务附有登记时的设备次序。手工任务保留原本站设备范围。"""
+    return "deviceIds" not in task or device in task["deviceIds"]
+
+
 def valid_id(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value)
 

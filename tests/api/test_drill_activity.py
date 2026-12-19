@@ -4,6 +4,9 @@ import sqlite3
 import unittest
 from contextlib import closing
 from datetime import datetime, timedelta
+from http.client import HTTPConnection
+from io import BytesIO
+from zipfile import ZipFile
 
 if __package__:
     from . import test_activity_link
@@ -11,6 +14,7 @@ else:
     import test_activity_link
 
 from check_business_restore import compare
+from modules.imagery.test_imagery import batch, step
 from restore_support import Mismatch
 
 
@@ -108,6 +112,75 @@ class DrillActivityTest(unittest.TestCase):
                 self.assertEqual(len(api.send(base + "/history", role=api.reader)), 4)
                 self.assertEqual(api.request("manager", "/stations/S2/aerial")["tasks"], [])
                 api.check_pages(2, "aerial")
+            self.check_copy(demo)
+
+    def test_planned_aerial_receipts_and_imagery_use_device_order_at_registration(self):
+        api = self.api
+
+        def aerial(path, body, label):
+            return self.saved("aerial/" + path, body, "aerial", label)["id"]
+
+        for demo in (True, False):
+            with self.subTest(demo=demo), api.station(demo):
+                n = aerial("nests", dict(code="N", name="虚构机巢"), "登记虚构机巢")
+                d = aerial("drones", dict(code="D", name="虚构巡查机", nestId=n), "登记虚构无人机")
+                route = dict(name="虚构设备次序", deviceIds=["S1-D1", "S1-D3"])
+                template = aerial("templates", dict(route, code="R"), "登记航巡设备次序")
+                fields = dict(name="虚构周期巡查", templateId=template, templateVersion=1, nestId=n,
+                              droneId=d, schedule="interval", startDate="2028-02-27", endDate="2028-03-04",
+                              intervalDays=2, enabled=True)
+                plan = aerial("plans", dict(fields, code="P"), "登记航巡计划")
+                issue = "plans/" + plan + "/tasks"
+                day = "aerial/planning?date=2028-02-29"
+                body = dict(version=1, date="2028-02-29", code="T", name="虚构当日任务")
+                self.assertEqual(api.send(day, role=api.reader)["due"][0]["status"], "ready")
+                api.send("aerial/" + issue, body, 403, role="reviewer")
+                api.request("operator", "/stations/S2/" + issue, body, 403)
+                task = aerial(issue, body, "按计划登记航巡任务")
+                self.assertEqual(api.send("aerial/" + issue, body)["id"], task)
+                self.assertEqual(api.send(day)["due"][0]["taskId"], task)
+                aerial("templates/" + template + "/revisions", dict(route, deviceIds=["S1-D2"], version=1),
+                       "调整航巡设备次序")
+                aerial("plans/" + plan + "/revisions", dict(fields, templateVersion=2, version=1), "修订航巡计划")
+                api.send("aerial/" + issue, dict(body, version=2, code="T2"), 409)
+                base = "tasks/" + task
+                for i, device in enumerate(route["deviceIds"], 1):
+                    point = dict(version=i, sequence=i, messageId="pt-" + str(i), deviceId=device, note="虚构到点")
+                    api.send("aerial/" + base + "/arrivals", dict(point, deviceId="S1-D2"), 409)
+                    aerial(base + "/arrivals", point, "登记航巡设备到点")
+                    self.assertEqual(api.send("aerial/" + base + "/arrivals", point)["version"], i+1)
+                api.send("imagery", batch(task), 404)
+                finish = dict(version=3, sequence=3, messageId="done", status="completed", progress=100, note="虚构完成")
+                aerial(base + "/receipts", finish, "录入航巡进度回执")
+                # 现行计划只含设备二，旧任务仍然仅属设备一、三。
+                api.send("imagery", dict(batch(task), deviceId="S1-D2"), 409)
+                shot = self.saved("imagery", batch(task), "imagery", "登记航巡首批影像")
+                self.assertEqual(shot["taskId"], task)
+                next_task = aerial(issue, dict(body, version=2, date="2028-03-02", code="T2"), "按计划登记航巡任务")
+                prefix = "tasks/" + next_task
+                aerial(prefix + "/arrivals", dict(version=1, sequence=1, messageId="pt-3", deviceId="S1-D2",
+                                                   note="虚构到点"), "登记航巡设备到点")
+                aerial(prefix + "/receipts", dict(finish, version=2, sequence=2, messageId="done-2"), "录入航巡进度回执")
+                case = "imagery/" + shot["id"]
+                self.saved(case + "/actions", step(1, "interpret"), "imagery", "标注航巡初判")
+                api.send(case + "/recapture", batch(next_task, 2), 409)
+                self.saved(case + "/recapture", batch(task, 2), "imagery", "登记航巡复检影像")
+                report = api.send("survey-reports/tasks/" + task, role=api.reader)
+                self.assertEqual(report["items"][0]["id"], shot["id"])
+                saved = next(row for row in report["tasks"] if row["id"] == task)
+                self.assertEqual((saved["deviceIds"], saved["planVersion"], saved["templateVersion"]),
+                                 (route["deviceIds"], 1, 1))
+                url = f"/api/stations/S1/survey-reports/tasks/{task}/export?snapshot=" + report["snapshot"]
+                with closing(HTTPConnection("127.0.0.1", api.port, timeout=10)) as client:
+                    client.request("GET", url, headers=api.headers[api.reader])
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 200)
+                    with ZipFile(BytesIO(response.read())) as package:
+                        for name in ("index.html", "details.csv"):
+                            content = package.read(name).decode("utf-8-sig")
+                            self.assertIn("S1-D1 → S1-D3", content)
+                            self.assertIn(plan, content)
+                            self.assertIn("2028-02-29", content)
             self.check_copy(demo)
 
     def test_exchange_rejection_correction_failed_delivery_retry_and_replay(self):
