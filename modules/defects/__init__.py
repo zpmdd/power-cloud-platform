@@ -185,6 +185,7 @@ def _item(row):
 
 
 BAD_SURVEY_ORDER = "航巡关联工单与处理记录不一致，请核对原始记录"
+SURVEY_BATCH_SIZE = 128
 
 
 def survey_orders(db, sid, ids):
@@ -250,21 +251,34 @@ def survey_links(db, sid, did=None):
     return {key: (case, device, status) for key, case, device, status in rows}
 
 
-def check_survey_link(db, sid, item, links):
+def _survey_link(item, links):
     link = links.get(item["id"])
     if link:
         key, device, status = link
         check(status == "approved" and device == item["deviceId"], 409, BAD_SURVEY_ORDER)
-        survey_orders(db, sid, [item["id"]])
         return key
+
+
+def checked_survey_rows(db, sid, rows, *, source=None):
+    """只核对原查询命中的关联工单，排除知识库自带案例，保留原排序。"""
+    links = survey_links(db, sid)
+    if not links:
+        yield from rows
+        return
+    while batch := rows.fetchmany(SURVEY_BATCH_SIZE):
+        ids = [r["id"] for r in batch if (source is None or r["source"] == source)
+               and _survey_link(r, links) is not None]
+        survey_orders(db, sid, ids)
+        yield from batch
 
 
 def _record(db, sid, did):
     row = db.execute(_RECORDS + " WHERE d.stationId=? AND d.id=?", (sid, did)).fetchone()
     check(row, 404, "缺陷不存在")
     item = _item(row)
-    source = check_survey_link(db, sid, item, survey_links(db, sid, did))
-    if source:
+    source = _survey_link(item, survey_links(db, sid, did))
+    if source is not None:
+        survey_orders(db, sid, [did])
         item["imageryId"] = source
     return item
 
@@ -431,10 +445,8 @@ def _matching(db, sid, filters):
     if "description" in filters:
         clauses.append("instr(lower(d.description),lower(:description))>0")
     sql = _RECORDS + " WHERE " + " AND ".join(clauses) + " ORDER BY d.rowid DESC"
-    links = survey_links(db, sid)
-    for row in db.execute(sql, params):
+    for row in checked_survey_rows(db, sid, db.execute(sql, params)):
         item = _item(row)
-        check_survey_link(db, sid, item, links)
         if (_matches_time(item["elapsedSeconds"], elapsed)
                 and _matches_time(item["recoverySeconds"], recovery)):
             yield item

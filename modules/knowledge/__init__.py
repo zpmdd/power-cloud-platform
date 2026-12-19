@@ -197,10 +197,7 @@ def _filters(filters, management):
 
 
 def _checked_cases(db, sid, rows, catalog):
-    links = defects.survey_links(db, sid)
-    for row in rows:
-        if row["source"] == "defect":
-            defects.check_survey_link(db, sid, row, links)
+    for row in defects.checked_survey_rows(db, sid, rows, source="defect"):
         yield _case(row, catalog)
 
 

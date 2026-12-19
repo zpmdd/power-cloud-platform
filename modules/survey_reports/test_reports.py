@@ -12,7 +12,7 @@ from urllib.parse import parse_qs
 from zipfile import ZipFile
 
 from domain import Problem, report_snapshot
-from modules import defects, imagery, survey_reports
+from modules import defects, imagery, knowledge, survey_reports
 from modules.evidence.test_evidence import jpeg, png, upload
 from modules.imagery import test_imagery as samples
 from modules.survey_reports import archive
@@ -239,8 +239,7 @@ class ReportsTest(unittest.TestCase):
         self.db.rollback()
         self.assertTrue(self.get(download)[2])
 
-    def test_batch_reads_preserve_case_order_and_out_of_filter_checks(self):
-        # 同一类别、不同任务及工单，任务筛选仍需核对不在结果集中的其他影像。
+    def survey_cases(self):
         cases = []
         for index in range(6):
             def send(path, body, role="operator"):
@@ -257,6 +256,52 @@ class ReportsTest(unittest.TestCase):
                 self.send("defects/" + case["defectId"] + "/actions", dict(action="start", version=1))
             cases.append(case)
         self.db.commit()
+        return cases
+
+    def test_defect_and_knowledge_lists_check_only_matching_survey_orders_in_batches(self):
+        knowledge.initialize(self.db)
+        cases = self.survey_cases()
+        for i, case in enumerate(cases):
+            path = "defects/" + case["defectId"] + "/actions"
+            version = 1 + i % 2
+            self.send(path, dict(action="submit", version=version, note="虚构处理"))
+            self.send(path, dict(action="archive", version=version+1), "reviewer")
+        manual = self.send("defects", dict(deviceId="S1-D1", categoryId="INV-TEMP", description="虚构人工记录"))
+        self.db.commit()
+
+        def library():
+            return knowledge.handle(self.db, "GET", "S1", ["shares"], {}, "reviewer", {})
+
+        def read():
+            return self.send("defects"), library()
+
+        queries = []
+        self.db.set_trace_callback(queries.append)
+        try:
+            orders, examples = read()
+        finally:
+            self.db.set_trace_callback(None)
+        ids = [case["defectId"] for case in cases]
+        self.assertEqual([o["id"] for o in orders if o["id"] in ids], list(reversed(ids)))
+        self.assertEqual({o["id"] for o in examples if o["id"] in ids}, set(ids))
+        self.assertIn(manual["id"], [o["id"] for o in orders])
+        history = [q for q in queries if "from defects_history" in q.lower() and "defectid in (" in q.lower()]
+        self.assertEqual(len(history), 2)
+        with patch.object(defects, "SURVEY_BATCH_SIZE", 2):
+            self.assertEqual(read(), (orders, examples))
+            self.db.execute("UPDATE defects_history SET note='' WHERE defectId=? AND action='submit'", (ids[-1],))
+            for route in (lambda: self.send("defects"), library):
+                with self.assertRaises(Problem) as problem:
+                    route()
+                self.assertEqual(problem.exception.status, 409)
+            self.assertEqual(self.send("defects/" + manual["id"])["description"], "虚构人工记录")
+            selected = defects.handle(self.db, "GET", "S1", [], {"description": ["虚构人工记录"]}, "operator", {})
+            self.assertEqual([o["id"] for o in selected], [manual["id"]])
+            self.db.rollback()
+
+    def test_batch_reads_preserve_case_order_and_out_of_filter_checks(self):
+        # 同一类别、不同任务及工单，任务筛选仍需核对不在结果集中的其他影像。
+        cases = self.survey_cases()
         query = "tasks/" + cases[0]["taskId"]
         statements = []
         self.db.set_trace_callback(statements.append)
