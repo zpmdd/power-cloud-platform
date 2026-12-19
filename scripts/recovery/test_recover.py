@@ -436,12 +436,82 @@ class PairTest(CommandTest):
         check("独立", reference=catalog)
         check("独立", pair=complete)
 
+    def test_preflight_compares_restored_access_without_disclosing_accounts(self):
+        source = self.root / "identity"
+        directory = identity.AccountDirectory(source)
+        actor = directory.list()[0]["actorId"]
+        identity.create_account(source, uuid4().hex, uuid4().hex, "manager", ["S1", "S2"])
+        manager, = (r["actorId"] for r in directory.list() if r["role"] == "manager")
+        target = self.root / "拟恢复"
+        backup(source, target)
+        directory.update(actor, 1, enabled=False)
+        directory.update(manager, 1, role="manager", stations=["S2"])
+        identity.create_account(source, uuid4().hex, uuid4().hex, "reviewer", ["S1"])
+        current = self.root / "当前"
+        backup(source, current)
+        reference = self.root / "当前清单"
+        baseline = self.root / "业务清单"
+        self.command("manifest", self.db, "-o", baseline)
+        self.command("pair-manifest", self.db, target, *self.options, "-o", self.catalog)
+        self.command("pair-manifest", self.db, current, *self.options, "-o", reference)
+        args = ["preflight", self.db, target, *self.options, "--business-manifest", baseline,
+                "--pair-manifest", self.catalog]
+        before = {p: fingerprint(p) for p in self.root.iterdir()}
+        self.assertNotIn("重新启用", self.command(*args))
+        result = self.command(*args, "--compare-current", current, reference)
+        for expected in ("重新启用 1 个", "不再可用 1 个", "新增 2 对", "移除 1 对"):
+            self.assertIn(expected, result)
+        for hidden in (actor, manager, self.username, "S1", "S2", "reviewer", "operator"):
+            self.assertNotIn(hidden, result)
+        self.command(*args, "--compare-current", current, self.catalog, error="各自独立")
+        self.command(*args, "--compare-current", self.accounts, reference, error="当前账号库与预留")
+        self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
+
+    def test_preflight_access_requires_a_stable_and_valid_current_account_copy(self):
+        original = self.root / "业务原单"
+        current = self.root / "虚构现账号"
+        reference = self.root / "虚构现清单"
+        backup(self.accounts, current)
+        self.command("manifest", self.db, "-o", original)
+        self.command("pair-manifest", self.db, self.accounts, *self.options, "-o", self.catalog)
+        self.command("pair-manifest", self.db, current, *self.options, "-o", reference)
+        args = ["preflight", self.db, self.accounts, *self.options, "--business-manifest", original,
+                "--pair-manifest", self.catalog, "--compare-current", current, reference]
+        self.assertIn("新增 0 对，移除 0 对", self.command(*args))
+        report = recover.access_difference
+        for victim in (current, reference):
+            def change(*values):
+                stat = victim.stat()
+                os.utime(victim, ns=(stat.st_atime_ns, stat.st_mtime_ns - 1000000000))
+                return report(*values)
+
+            with patch.object(recover, "access_difference", change):
+                log = self.command(*args, error="输入发生变化")
+                self.assertNotIn("预检通过", log)
+                self.assertNotIn("重新启用", log)
+        with closing(sqlite3.connect(current)) as db, db:
+            db.execute("UPDATE identity_versions SET stations='invalid'")
+        # 即使账号快照与重新制出的清单一致，非法范围也不能进入比较结果。
+        bad_manifest = self.root / "重制"
+        self.command("pair-manifest", self.db, current, *self.options, "-o", bad_manifest)
+        log = self.command(*args[:-1], bad_manifest, error="授权变化")
+        self.assertNotIn("invalid", log)
+        self.assertNotIn("预检通过", log)
+
+    def test_access_changes_count_active_accounts_and_stations_separately(self):
+        old = dict(enabled=True, role="operator", stations=["S1"])
+        current = dict(old, role="manager", stations=["S1", "S2"], hiddenPages=["daily"])
+        message = recover.access_difference({"a": current}, {"a": old, "b": old})
+        for text in ("换岗 1 个", "新增可用账号 1 个", "新增 1 对", "移除 1 对", "菜单变化 1 个"):
+            self.assertIn(text, message)
+
     def test_preflight_cli_requires_both_manifests(self):
         args = [sys.executable, "-E", "-B", recover.__file__, "preflight", self.db, self.accounts, *self.options]
         reference = ["--business-manifest", self.root / "虚构基准"]
         pair = ["--pair-manifest", self.catalog]
         extra = self.root / "虚构多余参数"
-        for options in (reference, pair, [*reference, *pair, "-o", extra]):
+        for options in (reference, pair, [*reference, *pair, "-o", extra],
+                        [*reference, *pair, "--compare-current", extra]):
             result = subprocess.run([*args, *options], cwd=self.root, capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 2)
             self.assertFalse(result.stdout)

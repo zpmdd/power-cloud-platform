@@ -281,20 +281,66 @@ def pair_input(path, label):
         return path.resolve(strict=True)
 
 
-def pair(args):
-    require(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.commit) and int(args.commit, 16),
+def account_access(path):
+    """只读各账号末版。独立快照不能通过 AccountDirectory 打开，否则可能触发升级。"""
+    from identity.lifecycle import _public
+
+    records = {}
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only=ON")
+        columns = {r["name"] for r in db.execute("PRAGMA table_info(identity_versions)")}
+        menu = "hidden_pages" if "hidden_pages" in columns else "NULL AS hidden_pages"
+        for row in db.execute(f"""
+            SELECT actor_id, version, enabled, role, stations, {menu}
+            FROM identity_versions JOIN (
+                SELECT actor_id, MAX(version) AS version FROM identity_versions GROUP BY actor_id
+            ) USING(actor_id, version)
+        """):
+            require(re.fullmatch("[0-9a-f]{32}", row["actor_id"]) and row["enabled"] in (0, 1),
+                    "账号授权字段异常")
+            record = _public(row)
+            records[record["actorId"]] = record
+    return records
+
+
+def access_difference(current, restored):
+    """比较方向为当前到拟恢复。菜单仅影响页面显示，不能算作站点授权。"""
+    active = {key for key, row in current.items() if row["enabled"]}
+    target = {key for key, row in restored.items() if row["enabled"]}
+    both = active & target
+    enabled = (target - active) & current.keys()
+    new = target - current.keys()
+    roles = sum(current[k]["role"] != restored[k]["role"] for k in both)
+    menus = sum(current[k].get("hiddenPages", []) != restored[k].get("hiddenPages", []) for k in both)
+    before = {(k, s) for k in active for s in current[k]["stations"]}
+    after = {(k, s) for k in target for s in restored[k]["stations"]}
+    return (f"当前至拟恢复，重新启用 {len(enabled)} 个，新增可用账号 {len(new)} 个，"
+            f"不再可用 {len(active-target)} 个，换岗 {roles} 个。"
+            f"账号与站点授权新增 {len(after-before)} 对，移除 {len(before-after)} 对。"
+            f"菜单变化 {menus} 个。仅比较账号库末版，另核组织关联及业务访问权限。")
+
+
+def validate_point(commit, stamp):
+    require(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) and int(commit, 16),
             "请指定完整的小写程序提交号")
     invalid_time = "请指定带时区、精确到秒的备份时点"
     require(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
-                         args.backup_time, re.ASCII), invalid_time)
+                         stamp, re.ASCII), invalid_time)
     try:
-        datetime.fromisoformat(args.backup_time.replace("Z", "+00:00"))
+        datetime.fromisoformat(stamp.replace("Z", "+00:00"))
     except ValueError:
         raise Mismatch(invalid_time) from None
+
+
+def pair(args):
+    validate_point(args.commit, args.backup_time)
     paths = [pair_input(args.files[0], "业务库"), pair_input(args.files[1], "账号库")]
     manifest = pair_input(args.manifest, "配对清单") if args.manifest else None
     baseline = pair_input(args.business_manifest, "业务基准清单") if args.action == "preflight" else None
-    inputs = [p for p in (*paths, manifest, baseline) if p is not None]
+    compare = getattr(args, "compare_current", None)
+    current_files = [pair_input(p, label) for p, label in zip(compare or (), ("当前账号库", "当前配对清单"))]
+    inputs = [p for p in (*paths, manifest, baseline, *current_files) if p is not None]
     require(len({snapshot_state(p)[:2] for p in inputs}) == len(inputs), "双库及清单须各自独立")
     if not manifest:
         with publish(args.output, inputs) as work:
@@ -310,6 +356,14 @@ def pair(args):
         if baseline:
             preflight(*paths, baseline, expected)
             success = "双库恢复预检通过。程序提交、备份时点、整库内容及双库字节均与预留清单一致"
+            if current_files:
+                with checking("授权变化"):
+                    source, reference = current_files
+                    trusted = load_manifest(reference, PAIR_FORMAT)
+                    validate_point(trusted["commit"], trusted["backupTime"])
+                    require(account_hash(source) == trusted["accounts"], "当前账号库与预留配对清单不一致")
+                    notice = access_difference(account_access(source), account_access(paths[1]))
+                    success += "\n" + notice
         else:
             current = pair_hashes(*paths)
             changed = [name for key, name in (("business", "业务库"), ("accounts", "账号库"))
@@ -444,6 +498,8 @@ def main(argv=None):
             command.add_argument("--exact", action="store_true", help="同时要求文件逐字节一致")
         elif name == "preflight":
             command.add_argument("--business-manifest", required=True, type=Path, help="预留的业务基准清单")
+            command.add_argument("--compare-current", nargs=2, type=Path, metavar=("当前账号快照", "当前配对清单"),
+                                 help="另列从当前账号库回到拟恢复时点的授权变化数量")
             command.add_argument("--pair-manifest", dest="manifest", required=True, type=Path, help="预留的双库配对清单")
         elif name != "pair-verify":
             command.add_argument("-o", "--output", required=True, type=Path, help="尚不存在的输出文件")

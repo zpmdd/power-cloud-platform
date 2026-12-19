@@ -93,6 +93,19 @@ python3 -B scripts/recovery/recover.py restore "${STORE:?}/base.sqlite" "$STORE/
 
 **回退会恢复旧时点的授权。** 重新开放前复核此后发生的停用、换岗、站点撤权和组织关联变化，另核菜单显示与实际业务权限。
 
+可选用 `--compare-current` 预先找出权限变化。准备当前停写后的独立账号快照 `CURRENT_ACCOUNTS` 和它对应的预留配对清单 `CURRENT_PAIR`。先按保管记录核对这两份文件的来源和时点。其余参数仍指向拟恢复版本，六个输入文件各自独立。
+
+```sh
+python3 -B scripts/recovery/recover.py preflight "${RESTORED_BUSINESS:?}" "${RESTORED_ACCOUNTS:?}" \
+  --business-manifest "${BUSINESS_MANIFEST:?}" --pair-manifest "${PAIR:?}" \
+  --commit "${COMMIT:?}" --backup-time "${BACKUP_TIME:?}" \
+  --compare-current "${CURRENT_ACCOUNTS:?}" "${CURRENT_PAIR:?}"
+```
+
+命令先核对拟恢复的整套副本，再核对当前账号快照与其清单。按稳定账号编号比较两个时点的末版，只输出汇总数量。举例说，当前账号只可查二站，恢复后能查一站和二站，新增授权计 1 对。当前已停用而恢复后可用计为重新启用，该账号恢复的站点也计入新增授权。换岗和菜单仅对两边都可用的账号计数。
+
+预检通过只说明所核文件及内容一致，出现授权变化仍须逐项复核。即使新增数为零，组织、人员档案关联和实际可见业务范围也要另查。请保持恢复件隔离，在运行副本中按最新授权处理，再按角色验证可访问和应拒绝的入口。保留原快照，不把业务库和不同时间的账号库直接混用。
+
 ```sh
 python3 -B -m unittest discover -s scripts/recovery -v
 ```
