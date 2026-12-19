@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from domain import Problem, check, devices, now, station_allowed, verify_version
 
-from . import records
+from . import records, snapshots
 from .records import check_restore, initialize
 
 _REQUIRED = {"source", "messageNo", "deviceId", "date", "dailyVersion", "kwh"}
@@ -28,17 +28,41 @@ def _alerts(messages, publications):
         if first["status"] == "failed":
             recovery = item if item["status"] == "delivered" else None
             result.append(alert("publication", item, first["at"], first["reason"], recovery))
+    # 逆序扫描，记住每个来源和类别紧接其后的第一条及时回执。
+    timely = {}
+    timed = (m for m in messages if m.get("sequence") and m["status"] == "accepted")
+    for item in sorted(timed, key=lambda m: m["sequence"], reverse=True):
+        key = (item["source"], item["kind"])
+        if item["delayed"]:
+            reason = f"超过虚构演练延迟阈值 {snapshots.THRESHOLD} 秒"
+            result.append(alert("delay", item, item["at"], reason, timely.get(key)))
+        else:
+            timely[key] = item
     return sorted(result, key=lambda a: a["at"], reverse=True)
 
 
 def _get(db, sid, tail, state):
     messages, subscriptions, publications = (
         sorted(rows.values(), key=lambda r: r["at"], reverse=True) for rows in state)
+    extended = tail[:1] == ["overview"]
+    if extended:
+        tail = tail[1:]
+        messages = [m if "kind" in m else dict(m, kind="energy", occurredAt=None, receivedAt=m["at"],
+                                                 delaySeconds=None, delayed=None, sequence=None) for m in messages]
+        messages.sort(key=lambda m: (m["at"], m["sequence"] or 0), reverse=True)
+    else:
+        # 旧端只懂无发生时间的电量，且会用消息逐条核对入箱和告警。
+        messages = [m for m in messages if "kind" not in m]
+        visible = {m["id"] for m in messages}
+        publications = [p for p in publications if p["messageId"] in visible]
     result = dict(messages=messages, subscriptions=subscriptions, publications=publications,
                   inbox=[p for p in publications if p["status"] == "delivered"],
                   alerts=_alerts(messages, publications))
     if tail:
         return result[tail[0]]
+    if extended:
+        result.update(delayThresholdSeconds=snapshots.THRESHOLD, serverTime=now(),
+                      candidates=snapshots.candidates(db, sid))
     defects = []
     if records.has_table(db, "defects_records"):
         defects = [dict(id=key, deviceId=device) for key, device in db.execute(
@@ -56,48 +80,93 @@ def _id(prefix):
     return prefix + "-" + uuid4().hex
 
 
-def _receive(db, sid, body, stamp, messages):
-    check(_REQUIRED <= body.keys() <= _REQUIRED | _OPTIONAL, 400, "请核对采集字段")
+def _parse(body, stamp):
+    kind = body.get("kind", "energy")
+    typed = kind in snapshots.KINDS
+    check(typed or kind == "energy", 400, "请选择有效的推送类别")
+    timed = "kind" in body or "occurredAt" in body
+    delay = snapshots.elapsed(body.get("occurredAt"), stamp["at"]) if timed else None
+    if typed:
+        fields = {"source", "messageNo", "kind", "recordId", "recordVersion", "value", "occurredAt"}
+        check(fields <= body.keys() <= fields | {"correctsId"}, 400, "请核对业务推送字段")
+        check(type(body["recordVersion"]) is int and body["recordVersion"] > 0, 400, "请核对业务版本")
+        links = dict(recordId=body["recordId"], recordVersion=body["recordVersion"])
+    else:
+        check(_REQUIRED <= body.keys() <= _REQUIRED | _OPTIONAL | {"kind", "occurredAt"}, 400, "请核对采集字段")
+        check(records.valid_date(body["date"]) and type(body["dailyVersion"]) is int and body["dailyVersion"] > 0,
+              400, "请核对日报日期及版本")
+        links = dict(deviceId=body["deviceId"], date=body["date"], dailyVersion=body["dailyVersion"],
+                     defectId=body.get("defectId"), taskId=body.get("taskId"))
     check(body["source"] in records.SOURCES and records.valid_no(body["messageNo"]), 400, "来源或消息号无效")
-    check(records.valid_date(body["date"]) and type(body["dailyVersion"]) is int and body["dailyVersion"] > 0,
-          400, "请核对日报日期及版本")
-    for key in ("deviceId", "defectId", "taskId", "correctsId"):
+    for key in ("deviceId", "defectId", "taskId", "correctsId", "recordId"):
         value = body.get(key)
-        if key != "deviceId" and value is None:
+        if key != ("recordId" if typed else "deviceId") and value is None:
             continue
         check(isinstance(value, str) and 0 < len(value) <= 80 and value.isascii() and value.isprintable(),
               400, "请核对关联编号")
-    fields = {k: body.get(k) for k in sorted((_REQUIRED | _OPTIONAL) - {"kwh"})}
+    if timed:
+        links.update(kind=kind, occurredAt=body["occurredAt"])
+    links.update(source=body["source"], messageNo=body["messageNo"], correctsId=body.get("correctsId"))
+    return links, body["value" if typed else "kwh"], delay
+
+
+def _receive(db, sid, body, stamp, messages):
+    fields, value, delay = _parse(body, stamp)
     try:
-        fingerprint = records.digest(body["kwh"])
+        fingerprint = records.digest(value)
     except (ValueError, TypeError, RecursionError):
-        raise Problem(400, "读数格式无效") from None
+        raise Problem(400, "推送值格式无效") from None
     prior = db.execute("""
         SELECT id,readingHash FROM exchange_messages WHERE stationId=? AND source=? AND messageNo=?
-    """, (sid, body["source"], body["messageNo"])).fetchone()
+    """, (sid, fields["source"], fields["messageNo"])).fetchone()
     if prior:
         old = messages[prior[0]]
-        check(prior[1] == fingerprint and all(old[k] == v for k, v in fields.items()),
-              409, "该来源的消息号已用于其他内容")
+        check(prior[1] == fingerprint and old.get("kind") == fields.get("kind")
+              and all(old[k] == v for k, v in fields.items()), 409, "该来源的消息号已用于其他内容")
         return dict(old, replayed=True)
 
-    records.check_links(db, sid, fields)
-    values = records.day_values(db, sid, fields["date"])
-    check(fields["dailyVersion"] == max(values), 409, "日报版本已变更，请刷新")
-    accepted = records.valid_reading(body["kwh"])
+    expected = None
+    if fields.get("kind") in snapshots.KINDS:
+        expected = snapshots.expected(db, sid, fields["kind"], fields["recordId"], fields["recordVersion"])
+        accepted = value == expected
+        reading = snapshots.NO_DAY
+        reason = snapshots.MISMATCH
+    else:
+        records.check_links(db, sid, fields)
+        values = records.day_values(db, sid, fields["date"])
+        check(fields["dailyVersion"] == max(values), 409, "日报版本已变更，请刷新")
+        accepted = records.valid_reading(value)
+        reading = dict(deviceId=fields["deviceId"], date=fields["date"], dailyVersion=fields["dailyVersion"],
+                       dailyKwh=values[fields["dailyVersion"]], kwh=value if accepted else None,
+                       defectId=fields["defectId"], taskId=fields["taskId"])
+        reason = records.BAD_READING
     target = fields["correctsId"]
     if target is not None:
         old = messages.get(target)
         check(old and records.same_sample(old, fields), 404, "没有匹配该来源和业务记录的拒收消息")
         check(old["status"] == "rejected" and not any(m["correctsId"] == target for m in messages.values()),
               409, "仅可纠正尚未恢复的拒收消息")
-        check(accepted, 400, records.BAD_READING)
+        check(accepted, 400, reason)
         records.require(stamp["at"] >= old["at"])
-    item = dict(fields, **stamp, stationId=sid, id=_id("m"), version=1,
-                kwh=body["kwh"] if accepted else None, status="accepted" if accepted else "rejected",
-                dailyKwh=values[fields["dailyVersion"]])
-    records.append(db, "messages", dict(item, readingHash=fingerprint))
-    return dict(item, reason=None if accepted else records.BAD_READING, replayed=False)
+    item = dict(reading, **stamp, stationId=sid, id=_id("m"), version=1, source=fields["source"],
+                messageNo=fields["messageNo"], correctsId=target, status="accepted" if accepted else "rejected")
+    event = None
+    if delay is not None:
+        last = max(messages.values(), key=lambda m: m.get("sequence", 0), default={})
+        records.require("sequence" not in last or last["at"] <= stamp["at"])
+        event = dict(stationId=sid, messageId=item["id"], sequence=last.get("sequence", 0) + 1,
+                     kind=fields["kind"], recordId=fields.get("recordId"), recordVersion=fields.get("recordVersion"),
+                     expectedValue=expected, occurredAt=fields["occurredAt"], delaySeconds=delay)
+    records.append(db, "messages", dict(item, readingHash=fingerprint), event)
+    if event:
+        saved = db.execute("""
+            INSERT INTO exchange_events(stationId,messageId,sequence,kind,recordId,recordVersion,
+                                        expectedValue,occurredAt,delaySeconds)
+            VALUES(:stationId,:messageId,:sequence,:kind,:recordId,:recordVersion,
+                   :expectedValue,:occurredAt,:delaySeconds)
+        """, event)
+        records.require(saved.rowcount == 1)
+    return dict(snapshots.message(item, event), reason=None if accepted else reason, replayed=False)
 
 
 def _subscribe(db, sid, body, stamp, subscriptions):
@@ -163,7 +232,8 @@ def handle(db, method, sid, tail, query, role, body, *, actor_id=None):
     check(not query, 400, "本地交换不接受查询条件")
     collection = len(tail) == 1 and tail[0] in _COLLECTIONS
     retry = len(tail) == 3 and tail[0] == "publications" and tail[2] == "retry"
-    check(not tail or collection or retry, 404, "本地交换路径不存在")
+    overview = tail[:1] == ["overview"] and (len(tail) == 1 or len(tail) == 2 and tail[1] in _COLLECTIONS)
+    check(not tail or collection or retry or overview, 404, "本地交换路径不存在")
     if method == "GET":
         check(not retry, 405, "请使用 POST 重试")
         return _get(db, sid, tail, records.read(db, sid))

@@ -9,6 +9,8 @@ from hashlib import sha256
 
 from domain import SCOPES, Problem, check, devices, valid_task_history
 
+from . import snapshots
+
 SOURCES = ("meter-a", "meter-b")
 SUBSCRIBERS = ("local-ops", "local-review")
 MAX_RETRIES = 2
@@ -50,6 +52,14 @@ def initialize(db):
             status TEXT NOT NULL, at TEXT NOT NULL, role TEXT NOT NULL, actorId TEXT,
             checksum TEXT NOT NULL, PRIMARY KEY(stationId,publicationId,version),
             FOREIGN KEY(stationId,publicationId) REFERENCES exchange_publications(stationId,id))
+    """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS exchange_events(
+            stationId TEXT NOT NULL, messageId TEXT NOT NULL, sequence INTEGER NOT NULL,
+            kind TEXT NOT NULL, recordId TEXT, recordVersion INTEGER, expectedValue TEXT,
+            occurredAt TEXT NOT NULL, delaySeconds INTEGER NOT NULL,
+            PRIMARY KEY(stationId,sequence), UNIQUE(stationId,messageId),
+            FOREIGN KEY(stationId,messageId) REFERENCES exchange_messages(stationId,id))
     """)
 
 
@@ -131,6 +141,10 @@ def check_links(db, sid, item):
 
 
 def same_sample(original, item):
+    if original.get("kind") != item.get("kind"):
+        return False
+    if item.get("kind") in snapshots.KINDS:
+        return original["source"] == item["source"] and original["recordId"] == item["recordId"]
     return all(original[key] == item[key] for key in ("source", "deviceId", "date", "defectId", "taskId"))
 
 
@@ -143,38 +157,64 @@ def _check_entry(row, links=None):
 
 
 def _rows(db, sid, table):
-    order = "publicationId,version" if table == "attempts" else "id"
+    order = {"attempts": "publicationId,version", "events": "sequence"}.get(table, "id")
     cursor = db.execute(f"SELECT * FROM exchange_{table} WHERE stationId=? ORDER BY {order}", (sid,))
     cursor.row_factory = sqlite3.Row
     for row in cursor:
         yield dict(row)
 
 
+def _snapshot_value(db, sid, item, event, cache):
+    if event:
+        require(snapshots.elapsed(event["occurredAt"], item["at"]) == event["delaySeconds"])
+        if event["kind"] != "energy":
+            require(event["kind"] in snapshots.KINDS and event["recordId"] and event["recordVersion"]
+                    and all(item[k] == v for k, v in snapshots.NO_DAY.items()))
+            key = event["kind"], event["recordId"], event["recordVersion"]
+            if key not in cache:
+                cache[key] = snapshots.expected(db, sid, *key, historical=True)
+            require(cache[key] == event["expectedValue"])
+            return cache[key]
+        require(all(event[k] is None for k in ("recordId", "recordVersion", "expectedValue")))
+    check_links(db, sid, item)
+    day = item["date"]
+    require(valid_date(day))
+    if day not in cache:
+        cache[day] = day_values(db, sid, day)
+    require(cache[day].get(item["dailyVersion"]) == item["dailyKwh"])
+    return item["kwh"]
+
+
 def _messages(db, sid):
-    messages, days = {}, {}
+    messages, cache, events = {}, {}, {}
+    for sequence, event in enumerate(_rows(db, sid, "events"), 1):
+        require(event["sequence"] == sequence)
+        events[event["messageId"]] = event
     for item in _rows(db, sid, "messages"):
-        _check_entry(item)
+        event = events.pop(item["id"], None)
+        _check_entry(item, event)
         require(re.fullmatch("m-[0-9a-f]{32}", item["id"]) and item["version"] == 1
-                and item["source"] in SOURCES and valid_no(item["messageNo"]) and valid_date(item["date"]))
-        check_links(db, sid, item)
-        day = item["date"]
-        if day not in days:
-            days[day] = day_values(db, sid, day)
-        require(days[day].get(item["dailyVersion"]) == item["dailyKwh"])
+                and item["source"] in SOURCES and valid_no(item["messageNo"]))
+        value = _snapshot_value(db, sid, item, event, cache)
         fingerprint = item.pop("readingHash")
         if item["status"] == "rejected":
             require(item["correctsId"] is None and item["kwh"] is None and re.fullmatch("[0-9a-f]{64}", fingerprint))
-            item["reason"] = BAD_READING
+            require(value is None or fingerprint != digest(value))
+            item["reason"] = BAD_READING if value is None else snapshots.MISMATCH
         else:
-            require(item["status"] == "accepted" and valid_reading(item["kwh"])
-                    and fingerprint == digest(item["kwh"]))
+            require(item["status"] == "accepted" and (isinstance(value, str) or valid_reading(value))
+                    and fingerprint == digest(value))
             item["reason"] = None
-        messages[item["id"]] = item
+        messages[item["id"]] = snapshots.message(item, event)
+    require(not events)
+    ordered = sorted((m for m in messages.values() if "sequence" in m), key=lambda m: m["sequence"])
+    require(all(before["at"] <= after["at"] for before, after in zip(ordered, ordered[1:])))
     for item in messages.values():
         if item["correctsId"] is not None:
             original = messages.get(item["correctsId"])
             require(original and original["status"] == "rejected" and same_sample(original, item)
-                    and original["at"] <= item["at"])
+                    and original["at"] <= item["at"]
+                    and ("sequence" not in item or original["sequence"] < item["sequence"]))
     return messages
 
 
@@ -238,6 +278,7 @@ def check_restore(db):
         for (sid,) in db.execute("""
                 SELECT stationId FROM exchange_messages UNION SELECT stationId FROM exchange_subscriptions
                 UNION SELECT stationId FROM exchange_publications UNION SELECT stationId FROM exchange_attempts
+                UNION SELECT stationId FROM exchange_events
         """):
             require(sid in registered)
             read(db, sid)
