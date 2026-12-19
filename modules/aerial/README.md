@@ -103,6 +103,7 @@ R、P、N、D、T 分别代指已有模板、计划、机巢、无人机、任�
 - 模板的 `deviceIds` 选取本站目录内 1–99 个不同设备，保证每次到点的整数进度都能递增。快照另带按次序排列的 `devices`，每项含 id、name、type、model。计划保留所选模板的 `templateId,templateVersion,templateName,deviceIds,devices`、无人机最近一次关联时的 `bindingVersion` 和请求中的计划字段。当前机巢和无人机须匹配。改巢再改回、模板改版或所选设备档案变化都会阻止新登记，单纯更新遥测不影响计划。可仅停用原计划或核对后改版。
 - `once` 起止同日且 intervalDays 为 null。`interval` 从 startDate 开始每 1–365 天到期一次，含起止日且不晚于 endDate。停用请改版传 enabled=false。人工登记须传当前计划 version。每站同一计划同一日期最多一张任务，跨版本也不重复。同人同内容重试返回初次登记的任务快照，其余重复或变更冲突返回 409。
 - 计划任务含原任务全部字段，额外含 `planId,planVersion,plannedDate,templateId,templateVersion,templateName,deviceIds,devices,visitedDeviceIds,arrivedDeviceId`。初始 visitedDeviceIds 为 []，每次按固定次序追加一个设备编号。仅当次到点的 arrivedDeviceId 非空。到点与进度回执共用任务版本、连续 sequence 和全站消息号。到点时状态为 inProgress，进度为向下取整的 99 × 已到数 / 设备总数。到齐后用原回执登记 completed，未结束也可按原规则登记 failed。计划任务不接受普通 inProgress 跳步。终态禁止再到点。旧手工任务无这些新增字段，保留原进度流程。
+- 日期查询中 `due[].planVersion` 是当前计划版本。已有任务和报告的 `planVersion` 是登记时的版本。例如日期列表显示 V3 时，原来的 V1 任务仍按 V1 核对。请按 `taskId` 查看原任务。
 - 任务生成后，计划改版或停用均不改动原次序。任务设备的编号、名称、类型或型号与登记时不符时，暂停接受新到点，可按实际演练结果登记失败。已完成的任务仍可通过影像及报告模块读取。供影像登记与恢复核对使用的 `completed_tasks(db, sid)` 对计划任务返回 `id,code,name,deviceIds`，设备范围为任务登记时的快照。手工任务仍仅返回 `id,code,name`。
 
 本次复用两张原表，不改库结构，不补写老任务。离线核对按站内写入顺序重建每一版模板、计划、当期任务、到点及最终状态，使用当时保存的设备档案。日期查询、重启和恢复检查都不会创建任务。

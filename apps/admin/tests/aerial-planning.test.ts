@@ -412,7 +412,18 @@ test("计划和任务按权限显示入口，区分空白、未到期、已有�
   assert.doesNotMatch(render(list, false), /登记任务|改版|停用|登记计划/);
   assert.match(render({ ...list, plans: [], templates: [], due: [] }, true), /尚未登记模板/);
   assert.match(render({ ...list, due: [], date: "2028-02-28" }, true), /未到期/);
-  assert.match(render({ ...list, due: [registered] }, false, issued(first)), /查看任务/);
+  const same = render({ ...list, due: [registered] }, false, issued(first));
+  assert.match(same, /查看任务/);
+  assert.doesNotMatch(same, /登记时的设备次序/);
+  const revised: Planning = {
+    ...list,
+    plans: [{ ...plan, version: 3, action: "revise" }],
+    due: [{ ...registered, planVersion: 3 }],
+  };
+  assert.ok(validPlanning(revised, issued(first), date));
+  const changed = render(revised, false, issued(first));
+  assert.match(changed, /当前计划 V3.*登记时计划 V1.*按任务登记时的设备次序核对/);
+  assert.doesNotMatch(changed, /登记任务/);
   const rows = (row: Task) =>
     renderToStaticMarkup(
       createElement(Records, { kind: "task", role: "operator", data: issued(row), open: noop, edit: noop }),

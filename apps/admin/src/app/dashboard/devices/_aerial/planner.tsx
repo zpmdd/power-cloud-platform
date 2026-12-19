@@ -208,7 +208,7 @@ export function PlanTables({
                     <td className="space-y-1 [overflow-wrap:anywhere] whitespace-normal">
                       <strong>{row.name}</strong>
                       <p>
-                        {row.code} · V{row.version}
+                        {row.code} · 当前计划 V{row.version}
                       </p>
                       <RevisionInfo row={row} data={data} />
                     </td>
@@ -219,7 +219,10 @@ export function PlanTables({
                       )}
                       {existing && (
                         <p className="text-xs">
-                          {existing.code} · 登记自 V{existing.planVersion}
+                          {existing.code} · 登记时计划 V{existing.planVersion}
+                          {existing.planVersion !== row.version && (
+                            <span className="block text-muted-foreground">按任务登记时的设备次序核对。</span>
+                          )}
                         </p>
                       )}
                     </td>
