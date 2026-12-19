@@ -3,6 +3,7 @@ import re
 
 from domain import check, now, report_snapshot
 from modules import defects, generation, metering
+from modules.defects import losses
 from modules.defects.timestamps import local_day_sql
 
 from .grid import grid_report
@@ -39,11 +40,13 @@ def _next_month_loss(db, sid, month, tickets):
     year, number = map(int, month.split("-"))
     following = f"{year + number // 12:04}-{number % 12 + 1:02}"
     rows = db.execute(f"""
-        SELECT lostKwh, version FROM defects_records
-        WHERE stationId=? AND substr({local_day_sql('reportedAt')},1,7)=?
+        SELECT d.lostKwh, d.version, proposal.kwh, confirmation.kwh
+        FROM defects_records d {losses.JOINS}
+        WHERE d.stationId=? AND substr({local_day_sql('d.reportedAt')},1,7)=?
     """, (sid, following))
     total = known = amount = 0
-    for loss, version in rows:
+    for initial, version, proposal, confirmation in rows:
+        loss = losses.reported(initial, proposal, confirmation)
         if type(version) is not int or version < 1:
             return None
         total += 1

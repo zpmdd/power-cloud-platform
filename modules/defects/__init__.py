@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from domain import station_allowed, STATIONS, Problem, check, devices, note, now, verify_version
 
-from . import categories, photos
+from . import categories, losses, photos
 from .exports import stats_csv
 from .timestamps import local_day_sql, local_time
 
@@ -58,6 +58,7 @@ def initialize(db):
             FOREIGN KEY (stationId, defectId, version)
                 REFERENCES defects_history(stationId, defectId, version))""")
     photos.initialize(db)
+    losses.initialize(db)
     for site in STATIONS:
         sid = site["id"]
         enabled = {c["id"] for c in categories.current(db, sid) if c["enabled"]}
@@ -117,7 +118,7 @@ def _report(db, sid, body, did, at, *, role="operator"):
     shutdown = body.get("shutdown", False)
     lost = body.get("lostKwh")
     check(level in LEVELS and type(shutdown) is bool)
-    check(lost is None or (type(lost) is int and 0 <= lost <= 10**9))
+    check(lost is None or losses.valid(lost))
     inserted = db.execute("""
         INSERT INTO defects_records
             (stationId,id,deviceId,deviceType,deviceName,categoryId,categoryName,
@@ -141,7 +142,8 @@ def report_reviewed_survey(db, sid, body, role, at):
 
 # 只看当前提交版本。退回后或重报时留空，不回退到早先的恢复记录。
 _RECORDS = """
-    SELECT d.*, h.at AS archivedAt, discovery.observedAt AS discoveredAt,
+    SELECT d.*, proposal.kwh AS proposed, confirmation.kwh AS confirmed,
+           h.at AS archivedAt, discovery.observedAt AS discoveredAt,
            recovery.observedAt AS recoveredAt,
            (SELECT s.at FROM defects_history s
             WHERE s.stationId=d.stationId AND s.defectId=d.id AND s.version<=d.version
@@ -155,7 +157,7 @@ _RECORDS = """
     LEFT JOIN defects_event_times recovery ON recovery.stationId=d.stationId
         AND recovery.defectId=d.id AND recovery.version>1
         AND recovery.version=CASE WHEN d.status='submitted' THEN d.version
-                                  WHEN h.version IS NOT NULL THEN h.version-1 END"""
+                                  WHEN h.version IS NOT NULL THEN h.version-1 END""" + losses.JOINS
 
 
 def _elapsed(start, end):
@@ -180,9 +182,11 @@ def _matches_time(seconds, group):
 
 
 def _item(row):
-    return dict(row, shutdown=bool(row["shutdown"]),
+    item = dict(row, shutdown=bool(row["shutdown"]),
                 recoverySeconds=_elapsed(row["discoveredAt"], row["recoveredAt"]),
                 elapsedSeconds=_elapsed(row["reportedAt"], row["archivedAt"]))
+    item["lostKwh"] = losses.reported(item["lostKwh"], item.pop("proposed"), item.pop("confirmed"))
+    return item
 
 
 BAD_SURVEY_ORDER = "航巡关联工单与处理记录不一致，请核对原始记录"
@@ -308,6 +312,7 @@ def _detail(db, sid, did):
             event["recoveredAt"] = observed
             event["recoverySeconds"] = _elapsed(item["discoveredAt"], observed)
         item["history"].append(event)
+    losses.attach(db, item)
     photos.attach(db, sid, did, item["history"])
     return item
 
@@ -323,7 +328,9 @@ def _change(db, sid, did, role, body):
     else:
         check("photos" not in body, 400, "仅记录处理进展或提交结果时可附图")
     if action == "submit":
-        fields.add("recoveredAt")
+        fields.update(("recoveredAt", "proposedLostKwh"))
+    elif action == "archive":
+        fields.add("confirmLostKwh")
     check(body.keys() <= fields, 400, "当前操作不支持该字段")
     item = _record(db, sid, did)
     verify_version(body, item["version"])
@@ -337,6 +344,7 @@ def _change(db, sid, did, role, body):
     recovered = _observed_at(body.get("recoveredAt"), "恢复时间", at)
     if recovered and item["discoveredAt"]:
         check(recovered >= item["discoveredAt"], 400, "恢复时间不能早于发现时间")
+    supplement = losses.prepare(db, item, body)
     prepared = photos.prepare(body.get("photos", []))
     result = remark if action == "submit" else item["result"]
     version = item["version"] + 1
@@ -353,6 +361,8 @@ def _change(db, sid, did, role, body):
             (dest, result, sid, did, item["version"]))
         check(changed.rowcount == 1, 409, "记录已变更，请刷新")
         _event(db, sid, did, version, action, dest, role, at, remark, recovered)
+        if supplement is not None:
+            db.execute("INSERT INTO defects_loss_entries VALUES (?,?,?,?)", (sid, did, version, supplement))
         photos.save(db, sid, did, version, action, prepared)
         return _detail(db, sid, did)
     except Exception:

@@ -141,6 +141,42 @@ class BusinessRestoreTest(unittest.TestCase):
                     right.write_bytes(left.read_bytes())
                     self.compare(left, right, 1, "巡检照片")
 
+    def test_supplemented_loss_survives_restart_and_mismatched_pairs_block_restore(self):
+        for demo, database in ((True, self.demo), (False, self.business)):
+            path = "/stations/S1/defects"
+            with self.service(demo=demo):
+                row = self.request("operator", path, dict(deviceId="S1-D1", categoryId="INV-TEMP",
+                                                          description="虚构待核缺陷"))
+                order = f"{path}/{row['id']}"
+                submitted = self.request("operator", order + "/actions", dict(
+                    version=1, action="submit", note="虚构复核", proposedLostKwh=0, photos=[upload(png(200))]))
+                self.assertIsNone(submitted["lostKwh"])
+                self.request("reviewer", order + "/actions", dict(version=2, action="archive"), 409)
+                self.request("reviewer", order + "/actions", dict(version=2, action="return", note="虚构退回"))
+                self.request("operator", order + "/actions", dict(
+                    version=3, action="submit", note="虚构修订", proposedLostKwh=3))
+                self.request("reviewer", order + "/actions",
+                             dict(version=4, action="archive", confirmLostKwh=0), 409)
+                done = self.request("reviewer", order + "/actions",
+                                    dict(version=4, action="archive", confirmLostKwh=3))
+            with self.service(demo=demo):
+                self.assertEqual(self.request("operator", order), done)
+                self.assertEqual(done["lostKwh"], 3)
+                self.assertEqual(done["history"][1]["proposedLostKwh"], 0)
+                self.assertEqual(done["history"][-1]["confirmedLostKwh"], 3)
+                self.assertEqual(len(done["history"][1]["photos"]), 1)
+            self.compare(database, self.backup(database), 0, "结构和内容一致")
+            for change in ("DELETE FROM defects_loss_entries WHERE version=5",
+                           "DELETE FROM defects_loss_entries WHERE version=4",
+                           "UPDATE defects_loss_entries SET kwh=2 WHERE version=4",
+                           "UPDATE defects_loss_entries SET version=3 WHERE version=2",
+                           "UPDATE defects_records SET lostKwh=3 WHERE version=5"):
+                with self.subTest(demo=demo, change=change):
+                    left = self.backup(database, change)
+                    right = left.with_name("同损副本.sqlite")
+                    right.write_bytes(left.read_bytes())
+                    self.compare(left, right, 1, "消缺补报损失")
+
     def test_defect_photo_gaps_and_lost_round_before_sealing(self):
         with self.service(demo=True):
             path = "/stations/S1/defects"

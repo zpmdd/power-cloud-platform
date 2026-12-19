@@ -16,7 +16,7 @@ from changes import (DEFECT_ACTIONS, PROJECT_DISPATCH_ACTION, REGISTER_ATTACHMEN
                      SURVEY_DEFECT_ACTION, drill_operations)
 from modules import ACTOR_MODULES, evidence, production, sites
 from modules.assets import register_attachments
-from modules.defects import photos as defect_photos
+from modules.defects import losses as defect_losses, photos as defect_photos
 from modules.production import photos
 
 
@@ -95,6 +95,10 @@ def check_project_records(db):
             defect_photos.check_restore(db)
         except Problem:
             raise Mismatch("消缺附图与处理记录不符") from None
+        try:
+            defect_losses.check_restore(db)
+        except Problem:
+            raise Mismatch("消缺补报损失电量与处理记录不符") from None
         for row in db.execute("SELECT * FROM production_tasks"):
             task = dict(row)
             require(task["stationId"] in registered, "生产工单站点无效")
