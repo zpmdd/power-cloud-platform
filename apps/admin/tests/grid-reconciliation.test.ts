@@ -603,6 +603,9 @@ test("相邻两次同月核对列出实绩和计划版次的变化，分次读�
   );
   const previous = readingSummary(structuredClone(report.data), "2028-02-29T23:30:00+08:00", report.snapshot);
   assert.ok(previous);
+  assert.equal(readingSummary(report.data, report.asOf), undefined);
+  assert.equal(readingSummary(report.data, undefined, report.snapshot), undefined);
+  assert.equal(readingSummary({ ...report.data, issues: ["合计不符"] }, report.asOf, report.snapshot), undefined);
   const show = (changed: boolean, asOf?: string) =>
     renderToStaticMarkup(createElement(ReconciliationDetails, { ...report, unit: "kWh", previous, changed, asOf }));
   assert.doesNotMatch(show(true, report.asOf), /上次核对 →/);

@@ -371,9 +371,9 @@ export function GridReconciliation({
   const menu = useMenuApplication();
   const [result, setResult] = useState<Result | undefined>(undefined);
   // 只对照同一查询下连续两次有效的合并读取。失败时撤下明细并清除对照值。
-  const lastSources = useRef<
-    { sources: Reconciliation["sources"]; snapshot?: string; summary?: Comparison } | undefined
-  >(undefined);
+  const lastReading = useRef<{ sources: Reconciliation["sources"]; snapshot: string; summary: Comparison } | undefined>(
+    undefined,
+  );
   useEffect(() => {
     if (!report?.months.length) return;
     const controller = new AbortController();
@@ -383,25 +383,24 @@ export function GridReconciliation({
     ).then(
       ({ data, snapshot, asOf }) => {
         if (signal.aborted) return;
-        const previous = lastSources.current;
+        const summary = readingSummary(data, asOf, snapshot);
+        const previous = summary && lastReading.current;
         const changed =
           previous &&
-          (previous.sources.some((value, index) => value !== data.sources[index]) ||
-            (previous.snapshot !== undefined && snapshot !== undefined && previous.snapshot !== snapshot));
-        const summary = readingSummary(data, asOf, snapshot);
-        lastSources.current = { sources: data.sources, snapshot, summary };
+          (previous.snapshot !== snapshot || previous.sources.some((value, index) => value !== data.sources[index]));
+        lastReading.current = summary && snapshot ? { sources: data.sources, snapshot, summary } : undefined;
         setResult({
           report,
           data,
           changed,
           asOf,
           snapshot,
-          previous: changed && summary ? previous.summary : undefined,
+          previous: changed ? previous.summary : undefined,
         });
       },
       (error) => {
         if (signal.aborted) return;
-        if (lastSources.current) lastSources.current.summary = undefined;
+        lastReading.current = undefined;
         setResult({ report, error: errorMessage(error) });
       },
     );

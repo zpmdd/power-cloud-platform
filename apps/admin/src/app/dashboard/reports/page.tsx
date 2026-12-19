@@ -348,10 +348,11 @@ export default function ReportsPage() {
               }}
             />
           )}
-          {view === "grid-month" && (
+          {/* 正常加载保留上次核对，失败、错站或筛选无结果时卸载并清空对照。 */}
+          {view === "grid-month" && grid.error === undefined && !gridMismatch && grid.data?.months.length !== 0 && (
             <GridReconciliation
               key={`${role}:${station.id}:${month}:${period.query}`}
-              report={gridMismatch ? undefined : grid.data}
+              report={grid.data}
               query={period.query}
               unit={filters.unit}
               refresh={refresh}
