@@ -2,8 +2,12 @@
 
 import json
 import sqlite3
+from contextlib import contextmanager
+from uuid import uuid4
 
+from domain import Problem
 from modules import defects
+from modules.defects import photos
 from modules.evidence.images import MAX_BYTES
 from modules.evidence.test_evidence import jpeg, png, upload
 
@@ -31,6 +35,150 @@ class DefectPhotoTest(DefectCase):
 
     def read(self, pid, role="operator"):
         return defects.handle(self.db, "GET", "S1", [self.did, "photos", pid], {}, role, {})
+
+    @contextmanager
+    def damaged(self, sql, *args):
+        self.db.execute("SAVEPOINT fixture")
+        try:
+            self.assertGreater(self.db.execute(sql, args).rowcount, 0)
+            yield
+        finally:
+            self.db.execute("ROLLBACK TO fixture")
+            self.db.execute("RELEASE fixture")
+
+    def mismatch(self, fn, *args):
+        with self.assertRaises(Problem) as caught:
+            fn(*args)
+        self.assertEqual((caught.exception.status, str(caught.exception)), (409, "消缺附图与原记录不符"))
+
+    def test_round_proof_checks_the_whole_step_and_all_previous_submissions(self):
+        raw = png(1024)
+        replacement = png(1024, pixels=b"\0\x10\x20\x30")
+        self.assertNotEqual(raw, replacement)
+        self.assertEqual(len(raw), len(replacement))
+        progress = self.step(self.record, "progress", photos=[upload(raw), upload(replacement)])
+        original = self.step(progress, "submit", photos=[upload(raw)])
+        returned = self.step(original, "return")
+        current = self.step(returned, "submit", photos=[upload(jpeg(), "jpeg")])
+        current_pid = current["history"][-1]["photos"][0]["id"]
+        first, second = (p["id"] for p in progress["history"][-1]["photos"])
+        changed_id = ("0" if first[0] != "0" else "1") + first[1:]
+        self.assertIsNone(photos.check_restore(self.db))
+        for sql, args, survivor in (
+            ("DELETE FROM defects_photos WHERE version=2 AND position=1", (), second),
+            ("DELETE FROM defects_photos WHERE version=2 AND position=2", (), first),
+            ("DELETE FROM defects_photos WHERE version=2", (), None),
+            ("DELETE FROM defects_photos WHERE version=3", (), None),
+            ("DELETE FROM defects_photo_rounds WHERE version=2", (), second),
+            ("UPDATE defects_photo_rounds SET manifest='[]' WHERE version=2", (), second),
+            ("UPDATE defects_photos SET id=? WHERE version=2 AND position=1", (changed_id,), second),
+            ("UPDATE defects_photos SET name='虚构更名.png' WHERE version=2", (), second),
+            ("UPDATE defects_photos SET content=? WHERE version=2 AND position=1", (replacement,), second),
+            ("UPDATE defects_photos SET content=zeroblob(1024) WHERE version=2 AND position=1", (), second),
+        ):
+            with self.subTest(sql=sql), self.damaged(sql, *args):
+                self.mismatch(photos.check_restore, self.db)
+                if survivor:
+                    self.mismatch(self.read, survivor)
+                self.assertEqual(self.read(current_pid)[2], jpeg())
+                self.mismatch(defects.handle, self.db, "POST", "S1", [self.did, "actions"], {},
+                              "reviewer", dict(action="archive", version=5))
+                self.assertEqual(tuple(self.db.execute(
+                    "SELECT status,version FROM defects_records WHERE id=?", (self.did,)).fetchone()),
+                    ("submitted", 5))
+        with self.damaged("UPDATE defects_photos SET position=3 WHERE version=2 AND position=1"):
+            self.db.execute("UPDATE defects_photos SET position=1 WHERE version=2 AND position=2")
+            self.db.execute("UPDATE defects_photos SET position=2 WHERE version=2 AND position=3")
+            self.mismatch(photos.check_restore, self.db)
+        with self.damaged("DELETE FROM defects_photos WHERE version=2"):
+            self.db.execute("DELETE FROM defects_photo_rounds WHERE version=2")
+            # 两侧都消失后与原本无图的进展不可区分。
+            self.assertIsNone(photos.check_restore(self.db))
+        self.step(current, "archive")
+        self.assertIsNone(photos.check_restore(self.db))
+
+    def test_old_step_never_backfilled_but_still_checks_bytes_and_links(self):
+        item = self.step(self.record, "progress")
+        old = [uuid4().hex, uuid4().hex]
+        with self.db:
+            self.db.execute("DROP TABLE defects_photo_rounds")
+            self.db.executemany("INSERT INTO defects_photos VALUES ('S1',?,2,?,?,?,'image/png',?)",
+                                [(self.did, n, pid, "虚构旧图", png(1024)) for n, pid in enumerate(old, 1)])
+        self.db.execute("PRAGMA query_only=ON")
+        self.assertIsNone(photos.check_restore(self.db))
+        self.assertEqual(self.read(old[0])[2], png(1024))
+        self.db.execute("PRAGMA query_only=OFF")
+        with self.db:
+            defects.initialize(self.db)
+            defects.initialize(self.db)
+        self.assertFalse(self.db.execute("SELECT 1 FROM defects_photo_rounds").fetchone())
+        self.assertIsNone(photos.check_restore(self.db))
+        for field, value in (("name", " "), ("name", " 图"), ("name", "虚构/图"), ("name", "图" * 129),
+                             ("id", "虚构坏编号"), ("mime", "image/gif"), ("mime", "image/jpeg"),
+                             ("content", "非原图"), ("content", b""), ("content", png(MAX_BYTES + 1)),
+                             ("content", bytes(1024)), ("position", 2.5)):
+            with self.subTest(field=field), self.damaged(
+                    f"UPDATE defects_photos SET {field}=? WHERE position=1", value):
+                self.mismatch(photos.check_restore, self.db)
+                self.mismatch(self.read, old[1])
+        with self.damaged("DELETE FROM defects_photos WHERE position=1"):
+            self.mismatch(photos.check_restore, self.db)
+        # 仅据旧图无法检出末张丢失或同格式有效替换。不能由当前所剩内容补造依据。
+        with self.damaged("DELETE FROM defects_photos WHERE position=2"):
+            self.assertIsNone(photos.check_restore(self.db))
+        with self.damaged("UPDATE defects_photos SET content=?", png(1024, pixels=b"\0\x01\x02\x03")):
+            self.assertIsNone(photos.check_restore(self.db))
+        submitted = self.step(self.call(self.did), "submit", photos=[upload(png())])
+        self.assertEqual([r[0] for r in self.db.execute("SELECT version FROM defects_photo_rounds")],
+                         [item["version"] + 1])
+        self.step(submitted, "archive")
+        self.assertIsNone(photos.check_restore(self.db))
+
+    def test_orphan_wrong_station_version_and_action_are_rejected(self):
+        self.step(self.record, "progress", photos=[upload(png())])
+        self.db.execute("PRAGMA foreign_keys=OFF")
+        for sql in (
+            "DELETE FROM defects_records WHERE version=2",
+            "DELETE FROM defects_history WHERE version=2",
+            "UPDATE defects_records SET version=1 WHERE version=2",
+            "UPDATE defects_records SET version=3 WHERE version=2",
+            "UPDATE defects_history SET action='start' WHERE version=2",
+            "UPDATE defects_history SET role='reviewer' WHERE version=2",
+            "UPDATE defects_photos SET version=1",
+            "UPDATE defects_photos SET stationId='S2'",
+            "UPDATE defects_photos SET defectId='missing'",
+        ):
+            with self.subTest(sql=sql), self.damaged(sql):
+                self.mismatch(photos.check_restore, self.db)
+        # 原件和校验记录一起错挂至另一个真实存在的进展，仍须从原轮次依据判错。
+        other = self.call(body=REPORT)
+        self.call(other["id"] + "/actions", dict(action="progress", version=1, note="虚构对照"))
+        with self.damaged("UPDATE defects_photos SET defectId=?", other["id"]):
+            self.db.execute("UPDATE defects_photo_rounds SET defectId=?", (other["id"],))
+            self.mismatch(photos.check_restore, self.db)
+        self.assertIsNone(photos.check_restore(self.db))
+
+    def test_failed_manifest_write_is_atomic_and_lists_do_not_load_photos(self):
+        self.db.execute("""
+            CREATE TEMP TRIGGER reject_round BEFORE INSERT ON defects_photo_rounds
+            BEGIN SELECT RAISE(ABORT, '虚构校验记录失败'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.step(self.record, "submit", photos=[upload(jpeg(), "jpeg")],
+                      recoveredAt="2024-12-01T00:00")
+        self.assertEqual(self.call(self.did), self.record)
+        for table in ("defects_photos", "defects_photo_rounds"):
+            self.assertFalse(self.db.execute("SELECT 1 FROM " + table).fetchone())
+        self.db.execute("DROP TRIGGER reject_round")
+        self.step(self.record, "progress", photos=[upload(png())])
+
+        def deny_photo_reads(action, table, *_):
+            if action == sqlite3.SQLITE_READ and table in ("defects_photos", "defects_photo_rounds"):
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        self.db.set_authorizer(deny_photo_reads)
+        for route in ("", "stats", "stats/report"):
+            self.assertTrue(self.call(route))
 
     def test_order_and_binary_are_preserved_only_on_their_own_step(self):
         samples = [(jpeg(), "jpeg"), (png(MAX_BYTES), "png"), (jpeg(progressive=True), "jpeg")]

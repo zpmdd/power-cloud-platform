@@ -82,6 +82,9 @@ class DefectPhotoTest(unittest.TestCase):
             stored = db.execute("SELECT id FROM defects_photos WHERE stationId=? AND defectId=?",
                                 ("S1", item["id"]))
             self.assertEqual({row[0] for row in stored}, ids)
+            rounds = db.execute("""SELECT version FROM defects_photo_rounds
+                                   WHERE stationId='S1' AND defectId=? ORDER BY version""", (item["id"],))
+            self.assertEqual([r[0] for r in rounds], list(images))
 
     def workflow(self, item, other, foreign, demo):
         shots = pictures(160, 3, 12)
@@ -204,6 +207,52 @@ class DefectPhotoTest(unittest.TestCase):
 
     def test_independent_accounts(self):
         self.exercise(demo=False)
+
+    def test_bad_earlier_round_after_restart_blocks_download_and_archive_only_for_its_owner(self):
+        for demo in (True, False):
+            with self.subTest(demo=demo):
+                self.restart_with_damage(demo)
+
+    def restart_with_damage(self, demo):
+        def activity_count():
+            with closing(sqlite3.connect(self.db)) as db:
+                return db.execute("SELECT count(*) FROM activity_records WHERE resource='defect'").fetchone()[0]
+
+        self.db = self.demo if demo else self.business
+        with self.service(demo=demo):
+            first = self.request("operator", DEFECTS, REPORT)
+            progress = self.action(first, "progress", photos=pictures(4, 5))
+            item = self.action(progress, "submit", photos=pictures(6))
+            other = self.action(self.request("operator", DEFECTS, REPORT), "submit", photos=pictures(7))
+            before = activity_count()
+        refs = progress["history"][-1]["photos"]
+        path = f"{DEFECTS}/{item['id']}"
+        sibling = path + "/photos/" + refs[1]["id"]
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE defects_photos SET content=zeroblob(length(content)) WHERE id=?",
+                       (refs[0]["id"],))
+        with self.service(demo=demo):
+            for ref in refs:
+                result = self.request("reviewer", path + "/photos/" + ref["id"], status=409)
+                self.assertEqual(result, {"error": "消缺附图与原记录不符"})
+            self.request("operator", sibling.replace("/S1/", "/S2/"), status=403)
+            self.request("reviewer", sibling.replace(item["id"], other["id"]), status=404)
+            if not demo:
+                self.request(None, sibling, status=401)
+                self.request("manager", sibling, status=403)
+            self.request("operator", path + "/actions", dict(action="archive", version=3), 403)
+            self.assertNotEqual(self.action(progress, "archive", 409)["error"], result["error"])
+            self.assertEqual(self.action(item, "archive", 409), result)
+            self.assertEqual(self.request("reviewer", path), item)
+            self.assertEqual(activity_count(), before)
+            self.download("operator", path + "/photos/" + item["history"][-1]["photos"][0]["id"],
+                          sample(6))
+            self.assertEqual(self.action(other, "archive")["status"], "archived")
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE defects_photos SET content=? WHERE id=?", (sample(4), refs[0]["id"]))
+        with self.service(demo=demo):
+            self.download("reviewer", sibling, sample(5))
+            self.assertEqual(self.action(item, "archive")["status"], "archived")
 
 
 if __name__ == "__main__":

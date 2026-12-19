@@ -180,6 +180,14 @@
 
 仅附图的时间线条目返回 `photos`，按选择顺序列出 `id`、`name`、`mime` 和字节数 `size`。退回重报后原图仍在原步骤，新步骤须重新选图。详情顶层、列表、统计、导出、知识共享和操作记录均不附图片引用。三种角色在授权站点内可按工单号和图片编号读取原图。成功响应为 PNG 或 JPEG 二进制，站点越权返回 403，本单没有对应图片返回 404。
 
+#### 附图核对与恢复
+
+新进展或提交有图时，工单、历史、原件与一条 `defects_photo_rounds` 校验记录在同一事务中保存。该记录绑定站点、工单、版本和动作，按顺序保存各图的序号、编号、名称、类型、字节数和 SHA-256 摘要。新旧编号均为 32 位小写十六进制。旧图使用 UUIDv4，新图使用 UUIDv8，后者缺少对应校验记录时拒绝通过。校验信息只留在库内。
+
+下载前核对所在步骤的全部原件，归档前核对本单每次进展和提交，包括退回前的原图。可定位的步骤若缺图、顺序错误、内容损坏或与记录不符，返回 409「消缺附图与原记录不符」，归档失败不增加版本。列表和统计不读取附图，时间线只读引用，能看到引用不代表原件已通过核对。
+
+离线恢复时调用 `modules.defects.photos.check_restore(db)`。该函数只读，逐轮核对已登记站点、工单、动作和版本、连续序号、名称、大小及 PNG/JPEG 实际格式，成功返回 `None`，失败抛出 `domain.Problem`（409）。初始化仅增建轮次表，不为旧图补写依据。旧图仍可发现断号、格式损坏等问题，无法据此识别末图丢失后序号仍连续、整轮丢失或有效图替换。新图与同轮校验记录一起丢失时，也无法从可选附图的历史还原原貌。请事前独立保留可信快照和完整清单，按对应版本核对。
+
 ### 从统计查明细
 
 保持原查询条件，将所选分组的键作为下表对应的筛选值，同时查询列表和 `/stats`。例如 `?deviceId=S1-D1&status=archived&shutdown=false&elapsed=lt1h` 可核对上例工单。
@@ -231,6 +239,7 @@
 
 ```sh
 PYTHONPATH=services/api:. python3 -m unittest discover -s modules/defects -v -b
+PYTHONPATH=services/api:tests/api:. python3 -m unittest -v -b test_defect_photos
 ```
 
-HTTP 服务通过 `modules.REGISTRY` 注册 `defects` 后调用 `initialize(db)`，再将站内请求交给 `handle(db, method, sid, tail, query, role, body)`。连接使用 `sqlite3.Row`，站点鉴权和写事务由服务统一处理。初始化按需创建分类快照表 `defects_category_versions`、时间记录表 `defects_event_times` 和独立附图表 `defects_photos`。时间和附图按站点、工单及动作版本关联，附图另存步内顺序。既有工单表和时间线表结构保持不变，未填时间不回填，无图历史不增加字段。内置 `CATEGORIES` 仍供虚构样例初始化使用。
+HTTP 服务通过 `modules.REGISTRY` 注册 `defects` 后调用 `initialize(db)`，再将站内请求交给 `handle(db, method, sid, tail, query, role, body)`。连接使用 `sqlite3.Row`，站点鉴权和写事务由服务统一处理。初始化按需创建分类快照表 `defects_category_versions`、时间记录表 `defects_event_times`、附图表 `defects_photos` 和轮次校验表 `defects_photo_rounds`。时间和附图按站点、工单及动作版本关联，附图另存步内顺序。既有工单表和时间线表结构保持不变，未填时间不回填，无图历史不增加字段。内置 `CATEGORIES` 仍供虚构样例初始化使用。

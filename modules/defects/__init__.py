@@ -236,13 +236,16 @@ def _change(db, sid, did, role, body):
         db.execute("BEGIN IMMEDIATE")
     db.execute("SAVEPOINT defects_action")
     try:
+        if action == "archive":
+            photos.require_available(db, sid, did)
         changed = db.execute("""
             UPDATE defects_records SET status=?,result=?,version=version+1
             WHERE stationId=? AND id=? AND version=?""",
             (dest, result, sid, did, item["version"]))
         check(changed.rowcount == 1, 409, "记录已变更，请刷新")
         _event(db, sid, did, version, action, dest, role, at, remark, recovered)
-        photos.save(db, sid, did, version, prepared)
+        photos.save(db, sid, did, version, action, prepared)
+        return _detail(db, sid, did)
     except Exception:
         db.execute("ROLLBACK TO defects_action")
         raise
@@ -453,6 +456,5 @@ def handle(db, method, sid, tail, query, role, body):
             _report(db, sid, body, did, now())
             return _detail(db, sid, did)
         if len(tail) == 2 and tail[1] == "actions":
-            _change(db, sid, tail[0], role, body)
-            return _detail(db, sid, tail[0])
+            return _change(db, sid, tail[0], role, body)
     raise Problem(404, "资源不存在")
