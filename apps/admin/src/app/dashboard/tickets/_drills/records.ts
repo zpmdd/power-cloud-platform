@@ -104,14 +104,16 @@ function validTime(at: string) {
   return Number.isFinite(local.getTime()) && local.toISOString().slice(0, 19) === at.slice(0, 19);
 }
 
-function sameStep(a: Version, b: Version) {
+export type ReceiptStep = Omit<Version, "requestId" | "actorId">;
+export type Flow = Omit<Drill, "notice" | "allowedActions" | "history"> & { history: ReceiptStep[] };
+export const drillId = /^drill-[0-9a-f]{32}$/;
+
+export function sameStep(a: ReceiptStep, b: ReceiptStep) {
   return (
     a.version === b.version &&
     a.action === b.action &&
-    a.requestId === b.requestId &&
     a.status === b.status &&
     a.role === b.role &&
-    a.actorId === b.actorId &&
     a.at === b.at &&
     a.title === b.title &&
     a.deviceId === b.deviceId &&
@@ -119,29 +121,22 @@ function sameStep(a: Version, b: Version) {
   );
 }
 
-// 明细可能比列表新，但已展示的每一版都应保留。
-export function validRecord(ctx: Context, row: Drill, before?: Drill | null) {
+// 流转回查只提供岗位，和办理页共用相同的状态、设备及逐版内容校验。
+export function validFlow(ctx: Context, row: Flow) {
   if (
     !row ||
     row.stationId !== ctx.stationId ||
-    row.notice !== notice ||
     typeof row.id !== "string" ||
-    !/^drill-[0-9a-f]{32}$/.test(row.id) ||
+    !drillId.test(row.id) ||
     typeof row.type !== "string" ||
     !Object.hasOwn(types, row.type) ||
     !Array.isArray(row.history) ||
     !row.history.length ||
-    row.version !== row.history.length ||
-    !Array.isArray(row.allowedActions) ||
-    new Set(row.allowedActions).size !== row.allowedActions.length ||
-    row.allowedActions.some((a) => typeof a !== "string" || !Object.hasOwn(steps, a) || steps[a].from !== row.status) ||
-    (before && (row.id !== before.id || row.type !== before.type || row.version < before.version))
+    row.version !== row.history.length
   )
     return false;
 
-  const actors = new Map<string, Role>();
-  const requests = new Set<string>();
-  let last: Version | undefined;
+  let last: ReceiptStep | undefined;
   for (const [i, event] of row.history.entries()) {
     if (
       !event ||
@@ -151,10 +146,6 @@ export function validRecord(ctx: Context, row: Drill, before?: Drill | null) {
       steps[event.action].from !== (last?.status ?? null) ||
       steps[event.action].role !== event.role ||
       steps[event.action].to !== event.status ||
-      typeof event.requestId !== "string" ||
-      !/^[A-Za-z0-9_-]{1,128}$/.test(event.requestId) ||
-      requests.has(event.requestId) ||
-      (event.actorId === null) !== (row.history[0].actorId === null) ||
       !validTime(event.at) ||
       !ctx.devices.has(event.deviceId) ||
       !validText(event.title, 100, true) ||
@@ -163,8 +154,42 @@ export function validRecord(ctx: Context, row: Drill, before?: Drill | null) {
       event.note !== stripServiceText(event.note) ||
       (last &&
         (last.at > event.at ||
-          (event.action !== "resubmit" && (last.deviceId !== event.deviceId || last.title !== event.title)))) ||
-      (before?.history[i] && !sameStep(before.history[i], event))
+          (event.action !== "resubmit" && (last.deviceId !== event.deviceId || last.title !== event.title))))
+    )
+      return false;
+    last = event;
+  }
+  return (
+    last?.status === row.status &&
+    row.createdAt === row.history[0].at &&
+    row.updatedAt === last.at &&
+    row.title === last.title &&
+    row.deviceId === last.deviceId
+  );
+}
+
+// 明细可能比列表新，但已展示的每一版都应保留，身份与请求号也必须一致。
+export function validRecord(ctx: Context, row: Drill, before?: Drill | null) {
+  if (
+    !validFlow(ctx, row) ||
+    row.notice !== notice ||
+    !Array.isArray(row.allowedActions) ||
+    new Set(row.allowedActions).size !== row.allowedActions.length ||
+    row.allowedActions.some((a) => typeof a !== "string" || !Object.hasOwn(steps, a) || steps[a].from !== row.status) ||
+    (before && (row.id !== before.id || row.type !== before.type || row.version < before.version))
+  )
+    return false;
+
+  const actors = new Map<string, Role>();
+  const requests = new Set<string>();
+  for (const [i, event] of row.history.entries()) {
+    const prior = before?.history[i];
+    if (
+      typeof event.requestId !== "string" ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(event.requestId) ||
+      requests.has(event.requestId) ||
+      (event.actorId === null) !== (row.history[0].actorId === null) ||
+      (prior && (prior.actorId !== event.actorId || prior.requestId !== event.requestId || !sameStep(prior, event)))
     )
       return false;
     if (event.actorId !== null) {
@@ -177,16 +202,8 @@ export function validRecord(ctx: Context, row: Drill, before?: Drill | null) {
       actors.set(event.actorId, event.role);
     }
     requests.add(event.requestId);
-    last = event;
   }
-  return (
-    last?.status === row.status &&
-    row.createdAt === row.history[0].at &&
-    row.updatedAt === last.at &&
-    row.title === last.title &&
-    row.deviceId === last.deviceId &&
-    (ctx.actorId === undefined || allowed(ctx, row).length === row.allowedActions.length)
-  );
+  return ctx.actorId === undefined || allowed(ctx, row).length === row.allowedActions.length;
 }
 
 export function validList(ctx: Context, data: List) {

@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Plus } from "lucide-react";
+import { History, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -13,12 +13,14 @@ import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { types } from "../archive-filters";
 import { DrillDialog } from "./drill-dialog";
+import { Receipts } from "./receipts";
 import { allowed, type Context, type Drill, deviceNames, type List, notice, states, validList } from "./records";
 
 export default function Drills() {
   const { station, role, username, actorId } = useStation();
+  const [receiptId, showReceipts] = useState<string | undefined>(undefined);
   const devices = useResource<DeviceDetail[]>(role, stationPath(station.id, "devices"));
-  const list = useResource<List>(role, stationPath(station.id, "permit-drills"));
+  const list = useResource<List>(role, receiptId === undefined ? stationPath(station.id, "permit-drills") : null);
   const [selected, select] = useState<Drill | null>();
   const names = devices.data !== undefined ? deviceNames(devices.data, station.id) : undefined;
   const ctx: Context = { stationId: station.id, role, actorId: username ? actorId : null, devices: names ?? new Map() };
@@ -35,6 +37,18 @@ export default function Drills() {
     list.reload();
   }
 
+  if (receiptId !== undefined && names) {
+    return (
+      <Receipts
+        key={JSON.stringify([station.id, role, username, actorId])}
+        ctx={ctx}
+        stationName={station.name}
+        initialId={receiptId}
+        close={() => showReceipts(undefined)}
+      />
+    );
+  }
+
   return (
     <div className="space-y-5">
       <PageHeading
@@ -43,11 +57,15 @@ export default function Drills() {
           <>
             {station.name} · {role === "manager" && "只读 · "}
             {rows ? list.data?.notice : notice}
-            <p>只记录流程回执，不控制设备。演练归档不计入两票档案、导出或报表。</p>
+            <p>只记录流程回执，不控制设备。演练回执单独导出，不计入两票档案或报表。</p>
           </>
         }
         reload={refresh}
       >
+        <Button variant="outline" disabled={!names} onClick={() => showReceipts("")}>
+          <History />
+          流转回查
+        </Button>
         {role === "operator" && (
           <Button disabled={!rows || !allowed(ctx, null).length} onClick={() => select(null)}>
             <Plus />
@@ -97,7 +115,15 @@ export default function Drills() {
                         <p className="text-muted-foreground text-xs wrap-anywhere whitespace-normal">
                           <span className="@xl:hidden">{types[row.type]} · </span>
                           {ctx.devices.get(row.deviceId)} · {row.deviceId}
-                          <span title={row.id}> · 编号末八位 {row.id.slice(-8)}</span>
+                          <button
+                            type="button"
+                            className="ml-1 inline-flex items-center py-1 text-(--series-primary) hover:underline"
+                            title={row.id}
+                            aria-label={`回查演练记录 ${row.id}`}
+                            onClick={() => showReceipts(row.id)}
+                          >
+                            回查 · 末八位 {row.id.slice(-8)}
+                          </button>
                         </p>
                         <p className="text-muted-foreground text-xs whitespace-normal @3xl:hidden">
                           {timestamp(row.updatedAt)}
