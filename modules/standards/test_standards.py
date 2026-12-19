@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import domain
 import server
 from identity import test_business
-from modules import standards
+from modules import evidence, standards
 
 
 def draft(**changes):
@@ -48,6 +48,7 @@ class StandardsTest(unittest.TestCase):
         self.db.row_factory = sqlite3.Row
         domain.initialize(self.db)
         standards.initialize(self.db)
+        evidence.initialize(self.db)
 
     def call(self, path="", method="GET", body=None, role="operator", sid="S1", **query):
         return standards.handle(self.db, method, sid, path.split("/") if path else [],
