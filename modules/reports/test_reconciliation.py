@@ -130,6 +130,47 @@ class MonthlySourcesTest(unittest.TestCase):
         self.assertEqual(third["firstPlans"], {"generation": None, "export": None})
         self.assertEqual(third["generation"]["planKwh"], 1800)
 
+    def test_next_month_loss_uses_local_report_dates_and_only_the_same_station(self):
+        self.assertIsNone(self.read()["nextMonthLoss"])
+        with self.writer:
+            self.writer.execute("UPDATE defects_records SET lostKwh=7 WHERE stationId='S1'")
+        empty = dict(stationId="S1", month="2026-12", total=0, known=0, reportedKwh=None)
+        self.assertEqual(self.read()["nextMonthLoss"], empty)
+        with self.writer:
+            # 东八区 12 月 1 日 00:00:00，1 月 1 日 00:00:00，及另一站同日。
+            self.writer.executemany("""
+                INSERT INTO defects_records(stationId,id,reportedAt,lostKwh,version)
+                VALUES(?,?,?,?,1)
+            """, [("S1", "sample-1", "2026-11-30T16:00:00Z", 81),
+                  ("S1", "sample-2", "2026-12-31T15:59:59Z", 0),
+                  ("S1", "sample-3", "2026-12-01T13:00:00+08:00", None),
+                  ("S1", "sample-4", "2026-12-31T16:00:00Z", 500),
+                  ("S2", "sample-5", "2026-12-01T00:00:00+08:00", 900)])
+        expected = dict(empty, total=3, known=2, reportedKwh=81)
+        self.reader.execute("BEGIN")
+        first = self.read()
+        self.assertEqual(first["nextMonthLoss"], expected)
+        with self.writer:
+            self.writer.execute("UPDATE defects_records SET lostKwh=0 WHERE id='sample-1'")
+        self.assertEqual(self.read()["nextMonthLoss"], expected)
+        self.reader.rollback()
+        refreshed = self.read()
+        self.assertEqual(refreshed["nextMonthLoss"], dict(expected, reportedKwh=0))
+        self.assertNotEqual(refreshed["snapshot"], first["snapshot"])
+        self.assertEqual(refreshed["gridSnapshot"], first["gridSnapshot"])
+        with self.writer:
+            self.writer.execute("UPDATE defects_records SET version=0 WHERE id='sample-1'")
+        damaged = self.read()
+        self.assertIsNone(damaged["nextMonthLoss"])
+        self.assertEqual(damaged["defects"], first["defects"])
+
+    def test_december_loss_preview_rolls_to_january_and_skips_unrepresentable_dates(self):
+        from .reconciliation import _next_month_loss
+        rows = [dict(lostKwh=7)]
+        self.assertEqual(_next_month_loss(self.reader, "S1", "2028-12", rows)["month"], "2029-01")
+        self.assertIsNone(_next_month_loss(self.reader, "S1", "9999-12", rows))
+        self.assertIsNone(_next_month_loss(self.reader, "S1", "2028-12", [dict(lostKwh=0)]))
+
     def test_outer_transaction_and_ticket_only_revision(self):
         self.reader.execute("BEGIN")
         first = self.read()

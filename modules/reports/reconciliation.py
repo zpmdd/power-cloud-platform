@@ -3,6 +3,7 @@ import re
 
 from domain import check, now, report_snapshot
 from modules import defects, generation, metering
+from modules.defects.timestamps import local_day_sql
 
 from .grid import grid_report
 
@@ -31,6 +32,29 @@ def _first_plans(db, sid, month, role, plan, meter):
             "export": _first_plan(exported, meter["exportPlanVersion"], meter["metrics"]["export"]["planKwh"])}
 
 
+def _next_month_loss(db, sid, month, tickets):
+    """只有当月存在可分摊的工单时，才汇总本站下月已填量。不返回下月明细。"""
+    if month == "9999-12" or not any(type(t["lostKwh"]) is int and t["lostKwh"] > 0 for t in tickets):
+        return None
+    year, number = map(int, month.split("-"))
+    following = f"{year + number // 12:04}-{number % 12 + 1:02}"
+    rows = db.execute(f"""
+        SELECT lostKwh, version FROM defects_records
+        WHERE stationId=? AND substr({local_day_sql('reportedAt')},1,7)=?
+    """, (sid, following))
+    total = known = amount = 0
+    for loss, version in rows:
+        if type(version) is not int or version < 1:
+            return None
+        total += 1
+        if loss is not None:
+            if type(loss) is not int or not 0 <= loss <= 10**9:
+                return None
+            amount += loss
+            known += 1
+    return dict(stationId=sid, month=following, total=total, known=known, reportedKwh=amount if known else None)
+
+
 def reconcile(db, sid, query, role):
     check(query.keys() == {"year", "startMonth", "endMonth", "status", "snapshot"}
           and all(len(values) == 1 for values in query.values()),
@@ -54,6 +78,7 @@ def reconcile(db, sid, query, role):
         plan = generation.handle(db, "GET", sid, [], period, role, {})
         first_plans = _first_plans(db, sid, month, role, plan, meter)
         tickets = defects.handle(db, "GET", sid, ["stats", "report"], period, role, {})
+        following = _next_month_loss(db, sid, month, tickets["items"])
     finally:
         db.execute("RELEASE grid_reconciliation")
 
@@ -63,6 +88,7 @@ def reconcile(db, sid, query, role):
                   stats={k: tickets["stats"][k] for k in ("stationId", "total")},
                   items=[{k: item[k] for k in fields} for item in tickets["items"]])
     snapshot = report_snapshot(dict(stationId=sid, month=month, grid=expected, meter=meter["snapshot"],
-                                    planVersion=plan["planVersion"], firstPlans=first_plans, defects=losses["snapshot"]))
+                                    planVersion=plan["planVersion"], firstPlans=first_plans,
+                                    defects=losses["snapshot"], nextMonthLoss=following))
     return dict(stationId=sid, month=month, asOf=as_of, gridSnapshot=expected, snapshot=snapshot,
-                meter=meter, generation=plan, firstPlans=first_plans, defects=losses)
+                meter=meter, generation=plan, firstPlans=first_plans, defects=losses, nextMonthLoss=following)
