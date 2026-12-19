@@ -70,6 +70,23 @@ class ReconciliationLossTest(unittest.TestCase):
         result.pop("asOf")
         return result
 
+    def test_redacted_or_changed_pair_never_alters_month_or_next_month_totals_silently(self):
+        did = self.report()
+        path = f"defects/{did}/actions"
+        self.call(path, dict(action="submit", version=1, note="虚构测算", proposedLostKwh=0))
+        self.call(path, dict(action="archive", version=2, confirmLostKwh=0), "reviewer")
+        for change in ("UPDATE defects_loss_entries SET kwh=7", "DELETE FROM defects_loss_entries"):
+            with self.subTest(change=change):
+                with self.db:
+                    self.db.execute(change)
+                self.reject(409, "defects?month=2028-02")
+                for month in (1, 2):
+                    with self.assertRaises(domain.Problem) as error:
+                        self.month(month)
+                    self.assertEqual(error.exception.status, 409)
+                self.assertEqual(self.month(sid="S2"), self.other)
+                self.assertEqual(self.month(3), self.march)
+
     def check_day(self, expected, delta):
         """从真实明细独立算日差。后端只提供来源，未齐填时不把未知当零。"""
         current = self.month()

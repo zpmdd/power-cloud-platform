@@ -40,13 +40,13 @@ def _next_month_loss(db, sid, month, tickets):
     year, number = map(int, month.split("-"))
     following = f"{year + number // 12:04}-{number % 12 + 1:02}"
     rows = db.execute(f"""
-        SELECT d.lostKwh, d.version, proposal.kwh, confirmation.kwh
+        SELECT d.lostKwh, d.version, {losses.COLUMNS}
         FROM defects_records d {losses.JOINS}
         WHERE d.stationId=? AND substr({local_day_sql('d.reportedAt')},1,7)=?
     """, (sid, following))
     total = known = amount = 0
-    for initial, version, proposal, confirmation in rows:
-        loss = losses.reported(initial, proposal, confirmation)
+    for initial, version, proposal, confirmation, matched in rows:
+        loss = losses.reported(initial, proposal, confirmation, matched)
         if type(version) is not int or version < 1:
             return None
         total += 1

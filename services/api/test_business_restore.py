@@ -166,7 +166,14 @@ class BusinessRestoreTest(unittest.TestCase):
                 self.assertEqual(done["history"][-1]["confirmedLostKwh"], 3)
                 self.assertEqual(len(done["history"][1]["photos"]), 1)
             self.compare(database, self.backup(database), 0, "结构和内容一致")
-            for change in ("DELETE FROM defects_loss_entries WHERE version=5",
+            for change in ("DELETE FROM defects_loss_entries",
+                           "DELETE FROM defects_loss_entries WHERE version=2",
+                           "UPDATE defects_loss_entries SET kwh=8 WHERE version=2",
+                           "DELETE FROM defects_loss_entries WHERE version>=4",
+                           "UPDATE defects_loss_entries SET kwh=8 WHERE version>=4",
+                           "DELETE FROM defects_loss_receipts WHERE version=2",
+                           "UPDATE defects_loss_receipts SET kwh=9 WHERE version>=4",
+                           "DELETE FROM defects_loss_entries WHERE version=5",
                            "DELETE FROM defects_loss_entries WHERE version=4",
                            "UPDATE defects_loss_entries SET kwh=2 WHERE version=4",
                            "UPDATE defects_loss_entries SET version=3 WHERE version=2",

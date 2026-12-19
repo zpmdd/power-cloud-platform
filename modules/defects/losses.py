@@ -14,6 +14,32 @@ def initialize(db):
             FOREIGN KEY (stationId, defectId, version)
                 REFERENCES defects_history(stationId, defectId, version))""")
 
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='defects_loss_receipts'").fetchone():
+        return
+    # 升级仅登记当时可见的旧值。重启不补缺行，不能把事后登记当作当时的处理回执。
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    db.execute("""
+        CREATE TABLE defects_loss_receipts (
+            stationId TEXT NOT NULL, defectId TEXT NOT NULL, version INTEGER NOT NULL,
+            kwh INTEGER NOT NULL CHECK(typeof(kwh)='integer' AND kwh BETWEEN 0 AND 1000000000),
+            source TEXT NOT NULL CHECK(source IN ('action','upgrade')),
+            PRIMARY KEY (stationId, defectId, version),
+            FOREIGN KEY (stationId, defectId, version)
+                REFERENCES defects_history(stationId, defectId, version))""")
+    migrated = db.execute("""
+        INSERT INTO defects_loss_receipts
+        SELECT stationId,defectId,version,kwh,'upgrade' FROM defects_loss_entries""")
+    if migrated.rowcount:
+        check_restore(db)
+
+
+def save(db, sid, did, version, amount):
+    if amount is not None:
+        values = sid, did, version, amount
+        db.execute("INSERT INTO defects_loss_entries VALUES (?,?,?,?)", values)
+        db.execute("INSERT INTO defects_loss_receipts VALUES (?,?,?,?,'action')", values)
+
 
 def valid(value):
     return type(value) is int and 0 <= value <= 10**9
@@ -38,14 +64,23 @@ def prepare(db, item, body):
 
 
 # 列表、导出和月报均取报缺原值，或归档时明确确认的末次补报。待审及退回不采用。
+COLUMNS = """proposal.kwh AS proposed, confirmation.kwh AS confirmed,
+    (proposal.kwh IS submitted_receipt.kwh AND confirmation.kwh IS archived_receipt.kwh) AS lossMatched"""
 JOINS = """
     LEFT JOIN defects_loss_entries proposal ON d.status='archived'
         AND proposal.stationId=d.stationId AND proposal.defectId=d.id AND proposal.version=d.version-1
     LEFT JOIN defects_loss_entries confirmation ON d.status='archived'
-        AND confirmation.stationId=d.stationId AND confirmation.defectId=d.id AND confirmation.version=d.version"""
+        AND confirmation.stationId=d.stationId AND confirmation.defectId=d.id AND confirmation.version=d.version
+    LEFT JOIN defects_loss_receipts submitted_receipt ON d.status='archived'
+        AND submitted_receipt.stationId=d.stationId AND submitted_receipt.defectId=d.id
+        AND submitted_receipt.version=d.version-1
+    LEFT JOIN defects_loss_receipts archived_receipt ON d.status='archived'
+        AND archived_receipt.stationId=d.stationId AND archived_receipt.defectId=d.id
+        AND archived_receipt.version=d.version"""
 
 
-def reported(initial, proposed, confirmed):
+def reported(initial, proposed, confirmed, matched):
+    check(matched, 409, MISMATCH)
     if proposed is None and confirmed is None:
         return initial
     check(initial is None and valid(confirmed) and proposed == confirmed, 409, MISMATCH)
@@ -54,19 +89,25 @@ def reported(initial, proposed, confirmed):
 
 def verified_entries(db, owner=()):
     """详情和恢复共用，逐一核实补报当步、相邻的审核动作以及确认值。"""
+    missing = db.execute("""
+        SELECT 1 FROM defects_loss_receipts r
+        LEFT JOIN defects_loss_entries e USING(stationId,defectId,version)
+        WHERE e.version IS NULL""" + (" AND r.stationId=? AND r.defectId=?" if owner else "") + " LIMIT 1", owner)
+    check(missing.fetchone() is None, 409, MISMATCH)
     where = "WHERE e.stationId=? AND e.defectId=?" if owner else ""
     rows = db.execute("""
         SELECT d.lostKwh,d.status,d.version,e.version,e.kwh,h.action,h.role,h.status,
-               n.action,n.role,n.status,p.kwh
+               n.action,n.role,n.status,p.kwh,r.kwh
         FROM defects_loss_entries e
+        LEFT JOIN defects_loss_receipts r USING(stationId,defectId,version)
         LEFT JOIN defects_records d ON d.stationId=e.stationId AND d.id=e.defectId
         LEFT JOIN defects_history h ON h.stationId=e.stationId AND h.defectId=e.defectId AND h.version=e.version
         LEFT JOIN defects_history n ON n.stationId=e.stationId AND n.defectId=e.defectId
             AND n.version=CASE h.action WHEN 'submit' THEN e.version+1 ELSE e.version-1 END
         LEFT JOIN defects_loss_entries p ON p.stationId=n.stationId AND p.defectId=n.defectId AND p.version=n.version
         """ + where, owner)
-    for original, state, last, version, amount, action, role, status, adjacent, other_role, other_state, other in rows:
-        check(original is None and valid(amount) and type(last) is int and type(version) is int
+    for original, state, last, version, amount, action, role, status, adjacent, other_role, other_state, other, recorded in rows:
+        check(original is None and valid(amount) and amount == recorded and type(last) is int and type(version) is int
               and 1 < version <= last, 409, MISMATCH)
         step = (action, role, status)
         peer = (adjacent, other_role, other_state)

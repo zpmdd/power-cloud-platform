@@ -141,8 +141,8 @@ def report_reviewed_survey(db, sid, body, role, at):
 
 
 # 只看当前提交版本。退回后或重报时留空，不回退到早先的恢复记录。
-_RECORDS = """
-    SELECT d.*, proposal.kwh AS proposed, confirmation.kwh AS confirmed,
+_RECORDS = f"""
+    SELECT d.*, {losses.COLUMNS},
            h.at AS archivedAt, discovery.observedAt AS discoveredAt,
            recovery.observedAt AS recoveredAt,
            (SELECT s.at FROM defects_history s
@@ -185,7 +185,8 @@ def _item(row):
     item = dict(row, shutdown=bool(row["shutdown"]),
                 recoverySeconds=_elapsed(row["discoveredAt"], row["recoveredAt"]),
                 elapsedSeconds=_elapsed(row["reportedAt"], row["archivedAt"]))
-    item["lostKwh"] = losses.reported(item["lostKwh"], item.pop("proposed"), item.pop("confirmed"))
+    item["lostKwh"] = losses.reported(item["lostKwh"], item.pop("proposed"), item.pop("confirmed"),
+                                      item.pop("lossMatched"))
     return item
 
 
@@ -361,8 +362,7 @@ def _change(db, sid, did, role, body):
             (dest, result, sid, did, item["version"]))
         check(changed.rowcount == 1, 409, "记录已变更，请刷新")
         _event(db, sid, did, version, action, dest, role, at, remark, recovered)
-        if supplement is not None:
-            db.execute("INSERT INTO defects_loss_entries VALUES (?,?,?,?)", (sid, did, version, supplement))
+        losses.save(db, sid, did, version, supplement)
         photos.save(db, sid, did, version, action, prepared)
         return _detail(db, sid, did)
     except Exception:

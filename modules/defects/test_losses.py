@@ -1,6 +1,7 @@
 """消缺时只能补报未知损失。初报、每次送审和最终确认可分别核对。"""
 from unittest.mock import patch
 
+from domain import Problem
 from modules import defects
 
 if __package__:
@@ -49,6 +50,64 @@ class LossTest(DefectCase):
             with self.db:
                 defects.initialize(self.db)
             self.assertEqual(self.call(item["id"]), done)
+
+    def test_each_supplement_keeps_a_separate_record_even_after_return(self):
+        for change in ("DELETE FROM defects_loss_entries WHERE version=2",
+                       "UPDATE defects_loss_entries SET kwh=7 WHERE version=2",
+                       "DELETE FROM defects_loss_entries WHERE version>=4",
+                       "UPDATE defects_loss_entries SET kwh=8 WHERE version>=4",
+                       "DELETE FROM defects_loss_entries",
+                       "DELETE FROM defects_loss_receipts",
+                       "UPDATE defects_loss_receipts SET kwh=1"):
+            with self.subTest(change=change):
+                first = self.step(self.call(body=REPORT), "submit", proposedLostKwh=0)
+                returned = self.step(first, "return")
+                proposed = self.step(returned, "submit", proposedLostKwh=3)
+                done = self.step(proposed, "archive", confirmLostKwh=3)
+                with self.db:
+                    self.db.execute(change)
+                    defects.initialize(self.db)
+                self.reject(409, done["id"])
+                self.reject(409, done["id"] + "/history")
+                if not change.endswith("version=2"):
+                    self.reject(409, "stats/report")
+                self.assertTrue(self.call(sid="S2", role="manager"))
+                with self.db:
+                    self.db.execute("DELETE FROM defects_loss_entries")
+                    self.db.execute("DELETE FROM defects_loss_receipts")
+
+    def test_missing_pending_supplement_blocks_blank_confirmation_and_rolls_back(self):
+        submitted = self.step(self.call(body=REPORT), "submit", proposedLostKwh=0)
+        with self.db:
+            self.db.execute("DELETE FROM defects_loss_entries")
+        self.reject(409, submitted["id"] + "/actions", dict(action="archive", version=2), "reviewer")
+        self.assertEqual(tuple(self.db.execute("SELECT version,status FROM defects_records WHERE id=?",
+                                              (submitted["id"],)).fetchone()), (2, "submitted"))
+
+    def test_legacy_proposal_survives_upgrade_without_inventing_an_original_receipt(self):
+        submitted = self.step(self.call(body=REPORT), "submit", proposedLostKwh=0)
+        with self.db:
+            self.db.execute("DROP TABLE defects_loss_receipts")
+            defects.initialize(self.db)
+        self.assertEqual(self.call(submitted["id"]), submitted)
+        self.step(submitted, "archive", confirmLostKwh=0)
+        with self.db:
+            defects.initialize(self.db)
+        self.assertEqual([tuple(r) for r in self.db.execute(
+            "SELECT version,kwh,source FROM defects_loss_receipts ORDER BY version")],
+            [(2, 0, "upgrade"), (3, 0, "action")])
+
+    def test_inconsistent_old_pair_rolls_back_upgrade(self):
+        submitted = self.step(self.call(body=REPORT), "submit", proposedLostKwh=1)
+        self.step(submitted, "archive", confirmLostKwh=1)
+        with self.db:
+            self.db.execute("DROP TABLE defects_loss_receipts")
+            self.db.execute("DELETE FROM defects_loss_entries WHERE version=2")
+        with self.assertRaises(Problem) as failure, self.db:
+            defects.initialize(self.db)
+        self.assertEqual(failure.exception.status, 409)
+        self.assertFalse(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='defects_loss_receipts'").fetchone())
+        self.assertEqual(self.db.execute("SELECT count(*) FROM defects_loss_entries").fetchone()[0], 1)
 
     def test_return_never_carries_forward_a_proposal(self):
         first = self.step(self.call(body=REPORT), "submit", proposedLostKwh=9)
