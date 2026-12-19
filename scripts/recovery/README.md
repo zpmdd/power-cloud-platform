@@ -4,7 +4,7 @@
 
 ## 准备与保管
 
-1. 按[升级和恢复](../../services/api/README.md#升级和恢复)停止写入，记下程序版本和备份时点。由 SQLite 备份功能生成独立快照。账号模式另存同一时点的账号库。只有下文的配对命令接收账号快照，业务库的全量、增量和重建流程保持独立。不要直接复制在用库或删除伴随日志。
+1. 按[升级和恢复](../../services/api/README.md#升级和恢复)停止写入，记下程序版本和备份时点。由 SQLite 备份功能生成独立快照。账号模式另存同一时点的账号库。下文的配对命令和[双库恢复预检](#双库恢复预检)接收账号快照，业务库的全量、增量和重建流程保持独立。不要直接复制在用库或删除伴随日志。
 2. 为每个需要恢复的时点，**在独立可信的业务快照上先生成清单**。将清单与程序版本、时点和制品顺序保存在另一处受保护的位置。保留基准原件。若两份恢复件都少一条附件及对应操作，两两核对可能相同，分别与事先留存的清单比对可检出。用缺失后的副本补做清单无法证明原先完整。
 3. 全量和增量都含原始业务字节，可能包括已删除数据所占的残留页。按整库敏感程度隔离、加密保管，清单也要限制访问。工具只做摘要校验，未提供签名、加密或独立的可信时间证明。有人能同时改写清单和制品时，摘要无法证明来源。
 4. 使用仓库外、空间充足、支持创建硬链接的本地目录。输出目录必须已存在。工具只读输入，拒绝伴随 `-wal`、`-shm`、`-journal` 的文件。输出先写在同目录下的临时目录内，再以新名字发布。已有文件、软链接、输出伴随文件或中途检测到输入变动都会阻止发布。它不能检测所有正在使用的库，停写和隔离仍是前提。
@@ -53,7 +53,7 @@ python3 -B scripts/recovery/recover.py pair-manifest "${BUSINESS:?}" "${ACCOUNTS
   --commit "${COMMIT:?}" --backup-time "${BACKUP_TIME:?}" -o "${PAIR:?}"
 ```
 
-恢复时，先按业务清单重建并执行 `verify --exact`，账号库另取同一时点封存件的逐字节副本。启动前用预留的 `PAIR` 核对这两个恢复件，不能从待验件补制清单。
+仅需核对双库配对关系时，仍可用 `pair-verify`。它不读取业务基准清单，也不检查整库业务约束。启动前请直接执行下文的双库恢复预检。
 
 ```sh
 python3 -B scripts/recovery/recover.py pair-verify "${RESTORED_BUSINESS:?}" "${RESTORED_ACCOUNTS:?}" \
@@ -61,6 +61,20 @@ python3 -B scripts/recovery/recover.py pair-verify "${RESTORED_BUSINESS:?}" "${R
 ```
 
 配对清单只保存格式、程序提交、备份时点、两份文件各自的 SHA-256 和清单校验和。命令只读快照，不升级账号库。请直接指定不同的普通文件，避免软链接及伴随文件。提交、时点、任一文件字节不符，或输入变化、清单损坏、输出冲突时，命令返回非零。相同字节无法区分来源时点。工具不会查询 Git 或推断两库是否同时备份，摘要不能认证来源。保留独立的业务清单、账号备份和保管记录。
+
+## 双库恢复预检
+
+账号模式下，先将业务库重建到新文件 `RESTORED_BUSINESS`，另取同一时点账号库封存件的逐字节副本 `RESTORED_ACCOUNTS`。保持停写、关闭连接。按保管记录取回**事前独立留存**的业务基准清单 `BUSINESS_MANIFEST`（由 `manifest` 生成，如上例的 `t2.json`）和配对清单 `PAIR`（由 `pair-manifest` 生成）。使用登记的完整 `COMMIT` 和带时区的 `BACKUP_TIME` 原文。不要从待验件补制清单。
+
+```sh
+python3 -B scripts/recovery/recover.py preflight "${RESTORED_BUSINESS:?}" "${RESTORED_ACCOUNTS:?}" \
+  --business-manifest "${BUSINESS_MANIFEST:?}" --pair-manifest "${PAIR:?}" \
+  --commit "${COMMIT:?}" --backup-time "${BACKUP_TIME:?}"
+```
+
+一次执行覆盖 `verify --exact` 和 `pair-verify`。四个输入必须是各自独立的普通文件。预检先核对提交、时点和两份清单中的业务库摘要，再核对整库结构、完整性、外键、业务历史、原件与逐表内容，执行账号库结构及版本连续性检查。两个文件均须与封存字节一致，逻辑内容相同但文件字节不同也会失败。演示模式只使用业务库，继续用 `verify --exact`。
+
+只有全部检查通过且输入状态未变才返回 0。核验失败返回 1，按提示核对输入、清单、提交、备份时点、业务库或账号库。参数错误返回 2。失败时保留原件，先核实保管记录，另取独立副本复验。命令不输出文件名、身份或业务值，不写文件、不启动服务、不自动切换。预检无法推断未留存的末版，也无法证明真实备份来源或当前运行的程序版本。
 
 ## 回退和复验
 
@@ -81,7 +95,7 @@ python3 -B scripts/recovery/recover.py restore "${STORE:?}/base.sqlite" "$STORE/
 python3 -B -m unittest discover -s scripts/recovery -v
 ```
 
-三表版本单跑配对测试用 `python3 -B -m unittest scripts.recovery.test_recover.PairTest -v`。测试用所在版本的模块创建虚构双库，先只变账号库，再只变业务库，逆序重建并逐库检查错配。另测制单前损坏、摘要匹配但外键或字段异常、缺映射、缺全部历史、缺首版或中间版、仅缺末版时预留清单的作用，以及拒绝后原件及清单未变。
+三表版本单跑配对和预检测试用 `python3 -B -m unittest scripts.recovery.test_recover.PairTest -v`。测试用所在版本的模块创建虚构双库，先只变账号库，再只变业务库，逆序重建并逐库检查错配。另测制单前损坏、摘要匹配但外键或字段异常、缺映射、缺全部历史、缺首版或中间版、仅缺末版时预留清单的作用，以及拒绝后原件及清单未变。预检还覆盖两份清单冲突、缺参数、同内容不同字节和读取中输入变动。完整测试另用真实恢复件预检，并验证摘要均匹配时仍能发现生产工单历史或附图异常。
 
 复验两代三表格式时，分别在空临时目录中解出对应提交的 `services/api` 和 `modules`，各放入本版 `scripts/recovery` 后执行该命令。`7bbe151` 仅运行拒绝两表的边界用例 `python3 -B -m unittest scripts.recovery.test_recover.PairTest.test_two_table_boundary -v`。
 

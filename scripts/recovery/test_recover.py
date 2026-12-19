@@ -146,6 +146,12 @@ class ServiceTest(CommandTest):
         artifacts = {p: fingerprint(p) for p in (full, one, two, result, *manifests)}
         runtime_accounts = folder / "identity-copy"
         backup(self.accounts, runtime_accounts)
+        if not demo:
+            pair = folder / "pair"
+            options = ["--commit", PairTest.commit, "--backup-time", PairTest.stamp]
+            self.cli("pair-manifest", latest, runtime_accounts, *options, "-o", pair)
+            self.cli("preflight", result, runtime_accounts, *options,
+                     "--business-manifest", manifests[2], "--pair-manifest", pair)
         for i, before in enumerate((first, added, latest)):
             recovered = result
             if i < 2:
@@ -191,6 +197,16 @@ class ServiceTest(CommandTest):
             output = folder / "invalid.json"
             self.command("manifest", damaged, "-o", output, error=reason)
             self.assertFalse(output.exists())
+            if not demo and reason in ("生产工单流转", "生产附图"):
+                # 模拟两份摘要都匹配、封存前却漏查业务约束的旧件。
+                reference = folder / f"reference-{index}"
+                prior = folder / f"prior-{index}"
+                with patch.object(recover.business, "check_project_records"):
+                    self.command("manifest", damaged, "-o", reference)
+                self.command("pair-manifest", damaged, runtime_accounts, *options, "-o", prior)
+                self.command("pair-verify", damaged, runtime_accounts, *options, "-m", prior)
+                self.command("preflight", damaged, runtime_accounts, *options,
+                             "--business-manifest", reference, "--pair-manifest", prior, error=reason)
             if reason in ("生产工单流转", "生产工单执行项", "巡检工单站点", "巡检项目缺少"):
                 # 不能先复制异常件，把它自身当成新基准。
                 for operation, inputs in (("full", [damaged]), ("delta", [first, damaged]),
@@ -332,6 +348,114 @@ class PairTest(CommandTest):
         with closing(sqlite3.connect(old)) as db, db:
             db.execute("DROP TABLE IF EXISTS identity_versions")
         self.reject_account(old, "两表")
+
+    def test_preflight(self):
+        complete, actor = self.three_versions()
+        baseline = self.root / "基准 #1"
+        catalog = self.root / "独立原单 #2"
+        self.command("manifest", self.db, "-o", baseline)
+        self.command("pair-manifest", self.db, complete, *self.options, "-o", catalog)
+        shorter, other = self.root / "少末版", self.root / "不同业务"
+        shutil.copyfile(complete, shorter)
+        with closing(sqlite3.connect(shorter)) as db, db:
+            deleted = db.execute("DELETE FROM identity_versions WHERE actor_id=? AND version=3", (actor,))
+            self.assertEqual(deleted.rowcount, 1)
+        gap, prior = self.root / "缺中间版", self.root / "旧单"
+        shutil.copyfile(complete, gap)
+        with closing(sqlite3.connect(gap)) as db, db:
+            db.execute("DELETE FROM identity_versions WHERE actor_id=? AND version=2", (actor,))
+        payload = recover.load_manifest(catalog, recover.PAIR_FORMAT)
+        recover.write_manifest(prior, dict(payload, accounts=recover.file_hash(gap).hex()))
+        shutil.copyfile(self.db, other)
+        with closing(sqlite3.connect(other)) as db, db:
+            db.execute("ANALYZE")
+        self.assertIn("文件字节不同", self.command("verify", other, "-m", baseline))
+        alternate = self.root / "另一业务清单"
+        self.command("manifest", other, "-o", alternate)
+        wrong_size = self.root / "标记异常"
+        payload = recover.load_manifest(baseline)
+        payload["file"]["bytes"] = float(payload["file"]["bytes"])
+        recover.write_manifest(wrong_size, payload)
+        broken = self.root / "虚构受损文件"
+        broken.write_text("虚构敏感值")
+        for path in self.root.iterdir():
+            path.chmod(0o400)
+        before = {p: fingerprint(p) for p in self.root.iterdir()}
+
+        def check(reason=None, business=self.db, accounts=complete, reference=baseline, pair=catalog,
+                  commit=self.commit, stamp=self.stamp):
+            log = self.command("preflight", business, accounts, "--business-manifest", reference,
+                               "--pair-manifest", pair, "--commit", commit, "--backup-time", stamp, error=reason)
+            for private in (self.username, actor, commit, stamp, "虚构敏感值", business.name, accounts.name,
+                            reference.name, pair.name):
+                self.assertNotIn(private, log)
+            if reason:
+                self.assertNotIn("预检通过", log)
+            else:
+                self.assertIn("预检通过", log)
+            self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
+
+        check()
+        check("账号库字节摘要", accounts=self.accounts)
+        check("账号库字节摘要", accounts=shorter)
+        check("版本历史", accounts=gap, pair=prior)
+        check("业务库", business=other)
+        check("两份清单", reference=alternate)
+        check("文件长度", reference=wrong_size)
+        check("程序提交", commit="b" * 40)
+        check("提交号", commit="abc")
+        check("备份时点", stamp="2026-11-02T08:00:00+08:00")
+        check("时区", stamp="2026-11-01T08:00:00")
+        check("业务库", business=broken)
+        check("账号库", accounts=broken)
+        check("配对清单", pair=broken)
+        check("业务基准清单", reference=broken)
+        check("业务基准清单", reference=self.root / "虚构未提供文件")
+        check("独立", reference=catalog)
+        check("独立", pair=complete)
+
+    def test_preflight_cli_requires_both_manifests(self):
+        args = [sys.executable, "-E", "-B", recover.__file__, "preflight", self.db, self.accounts, *self.options]
+        reference = ["--business-manifest", self.root / "虚构基准"]
+        pair = ["--pair-manifest", self.catalog]
+        extra = self.root / "虚构多余参数"
+        for options in (reference, pair, [*reference, *pair, "-o", extra]):
+            result = subprocess.run([*args, *options], cwd=self.root, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(result.stdout)
+            self.assertIn("预检参数", result.stderr)
+            self.assertNotIn(str(self.root), result.stderr)
+            self.assertNotIn(extra.name, result.stderr)
+            self.assertFalse(extra.exists())
+
+    def test_preflight_protects_all_inputs(self):
+        reference = self.root / "基准"
+        self.command("manifest", self.db, "-o", reference)
+        self.command("pair-manifest", self.db, self.accounts, *self.options, "-o", self.catalog)
+        args = ["preflight", self.db, self.accounts, *self.options, "--pair-manifest", self.catalog,
+                "--business-manifest"]
+        alias = self.root / "别名"
+        alias.symlink_to(reference)
+        self.command(*args, alias, error="软链接")
+        alias.unlink()
+        os.link(self.db, alias)
+        self.command(*args, alias, error="独立")
+        sidecar = self.root / (self.accounts.name + "-wal")
+        sidecar.touch()
+        self.command(*args, reference, error="伴随文件")
+        sidecar.unlink()
+        original = recover.file_hash
+        for victim in (reference, self.catalog, self.db, self.accounts):
+            def change(path):
+                value = original(path)
+                if path == self.accounts.resolve():
+                    stat = victim.stat()
+                    os.utime(victim, ns=(stat.st_atime_ns, stat.st_mtime_ns - 1000000000))
+                return value
+
+            with patch.object(recover, "file_hash", change):
+                log = self.command(*args, reference, error="输入发生变化")
+                self.assertNotIn("预检通过", log)
 
     def test_account_damaged_before_pairing(self):
         broken = self.root / "损坏副本"

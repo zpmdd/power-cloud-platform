@@ -22,7 +22,7 @@ from restore_support import Mismatch, independent, require, snapshot, snapshot_s
 
 FORMAT = "business-manifest-v1"
 PAIR_FORMAT = "snapshot-pair-v1"
-PAIR_COMMANDS = ("pair-manifest", "pair-verify")
+PAIR_COMMANDS = ("pair-manifest", "pair-verify", "preflight")
 MAGIC = b"PCDIFF01"
 HEADER = struct.Struct(">8sQ32sQ32s")
 NUMBER = struct.Struct(">Q")
@@ -239,14 +239,50 @@ def check_account_snapshot(path):
         raise Mismatch("账号库完整性或结构检查未通过") from None
 
 
+def account_hash(path):
+    check_account_snapshot(path)
+    return file_hash(path).hex()
+
+
 def pair_hashes(business_path, account_path):
     with snapshot(business_path) as (_, mode, _):
         require(mode, "请提供账号模式的业务快照")
-    check_account_snapshot(account_path)
-    return {"business": file_hash(business_path).hex(), "accounts": file_hash(account_path).hex()}
+    return {"business": file_hash(business_path).hex(), "accounts": account_hash(account_path)}
 
 
-def pair(args, paths, manifest):
+@contextmanager
+def checking(stage):
+    try:
+        yield
+    except Mismatch as exc:
+        raise Mismatch(f"{stage}核对失败。{exc}") from None
+    except Exception:
+        # 库、清单和文件系统的原始异常可能带有字段值或路径。
+        raise Mismatch(f"{stage}核对失败，请检查文件及配套版本") from None
+
+
+def preflight(business_path, account_path, baseline, expected):
+    with checking("业务基准清单"):
+        reference = load_manifest(baseline)
+        require(reference.get("mode") == "account", "请提供账号模式的业务基准清单")
+        require(type(reference["file"].get("bytes")) is int, "文件长度字段异常")
+        require(reference["file"].get("sha256") == expected["business"], "两份清单的业务库字节摘要不一致")
+    with checking("业务库"):
+        # 两份清单已指向相同字节，只需做一次整库核验和文件摘要计算。
+        verify_file(business_path, reference, exact=True)
+    with checking("账号库"):
+        require(account_hash(account_path) == expected["accounts"], "账号库字节摘要与配对清单不一致")
+
+
+def pair_input(path, label):
+    with checking(label):
+        require(not path.is_symlink() and not path.name.endswith(SIDECARS),
+                "请直接提供独立快照和清单，不能使用软链接或伴随文件")
+        require(path.is_file(), "请核对输入文件是否齐全")
+        return path.resolve(strict=True)
+
+
+def pair(args):
     require(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.commit) and int(args.commit, 16),
             "请指定完整的小写程序提交号")
     invalid_time = "请指定带时区、精确到秒的备份时点"
@@ -256,8 +292,11 @@ def pair(args, paths, manifest):
         datetime.fromisoformat(args.backup_time.replace("Z", "+00:00"))
     except ValueError:
         raise Mismatch(invalid_time) from None
-    inputs = paths + ([manifest] if manifest else [])
-    require(len({snapshot_state(p)[:2] for p in inputs}) == len(inputs), "双库及配对清单须各自独立")
+    paths = [pair_input(args.files[0], "业务库"), pair_input(args.files[1], "账号库")]
+    manifest = pair_input(args.manifest, "配对清单") if args.manifest else None
+    baseline = pair_input(args.business_manifest, "业务基准清单") if args.action == "preflight" else None
+    inputs = [p for p in (*paths, manifest, baseline) if p is not None]
+    require(len({snapshot_state(p)[:2] for p in inputs}) == len(inputs), "双库及清单须各自独立")
     if not manifest:
         with publish(args.output, inputs) as work:
             write_manifest(work, dict(format=PAIR_FORMAT, commit=args.commit, backupTime=args.backup_time,
@@ -265,14 +304,20 @@ def pair(args, paths, manifest):
         print("已生成独立双库配对清单")
         return
     with stable(inputs):
-        expected = load_manifest(manifest, PAIR_FORMAT)
+        with checking("配对清单"):
+            expected = load_manifest(manifest, PAIR_FORMAT)
         require(expected["commit"] == args.commit, "程序提交与配对清单不一致")
         require(expected["backupTime"] == args.backup_time, "备份时点与配对清单不一致")
-        current = pair_hashes(*paths)
-        changed = [name for key, name in (("business", "业务库"), ("accounts", "账号库"))
-                   if current[key] != expected[key]]
-        require(not changed, "、".join(changed) + "字节摘要与配对清单不一致")
-    print("程序提交、备份时点、业务库及账号库字节摘要均与配对清单一致")
+        if baseline:
+            preflight(*paths, baseline, expected)
+            success = "双库恢复预检通过。程序提交、备份时点、整库内容及双库字节均与预留清单一致"
+        else:
+            current = pair_hashes(*paths)
+            changed = [name for key, name in (("business", "业务库"), ("accounts", "账号库"))
+                       if current[key] != expected[key]]
+            require(not changed, "、".join(changed) + "字节摘要与配对清单不一致")
+            success = "程序提交、备份时点、业务库及账号库字节摘要均与配对清单一致"
+    print(success)
 
 
 def difference(base, target, output):
@@ -329,20 +374,13 @@ def apply_delta(path, patch):
 
 def execute(args):
     action = args.action
-    pairing = action in PAIR_COMMANDS
-    if pairing:
-        inputs = [*args.files, args.manifest] if args.manifest else args.files
-        require(not any(p.is_symlink() or p.name.endswith(SIDECARS) for p in inputs),
-                "请直接提供独立快照和清单，不能使用软链接或伴随文件")
+    if action in PAIR_COMMANDS:
+        return pair(args)
     try:
         paths = [p.resolve(strict=True) for p in args.files]
         manifest = args.manifest.resolve(strict=True) if args.manifest else None
     except FileNotFoundError:
-        if pairing:
-            raise Mismatch("请核对业务快照、账号快照及配对清单是否齐全") from None
         raise Mismatch("缺少输入文件，请核对业务副本、清单和所需增量") from None
-    if pairing:
-        return pair(args, paths, manifest)
     if action == "verify":
         with stable([manifest, *paths]):
             require(len({snapshot_state(p)[:2] for p in paths}) == len(paths), "请提供各自独立的副本")
@@ -373,14 +411,23 @@ def execute(args):
     print(f"已生成独立文件，{size} 字节")
 
 
+class PreflightParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse 的默认错误会回显多余参数，可能包含恢复件路径。
+        super().error("请核对恢复预检参数，参见 preflight --help")
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    argv = sys.argv[1:] if argv is None else argv
+    parser_type = PreflightParser if argv and argv[0] == "preflight" else argparse.ArgumentParser
+    parser = parser_type(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     for name, help_text, count in (
         ("manifest", "生成外置内容清单", 1),
         ("verify", "按外置清单核对一份或多份业务副本", "+"),
         ("pair-manifest", "为账号模式业务库和独立账号快照生成配对清单", 2),
         ("pair-verify", "核对两库与预留配对清单", 2),
+        ("preflight", "按两份预留清单只读预检账号模式的整套恢复件", 2),
         ("full", "从单文件业务快照生成全量基线", 1),
         ("delta", "按前后两份快照生成增量", 2),
         ("restore", "按全量基线和有序增量重建新副本", "+"),
@@ -396,6 +443,9 @@ def main(argv=None):
             command.add_argument("-m", "--manifest", required=True, type=Path, help="对应目标时点的外置清单")
         if name == "verify":
             command.add_argument("--exact", action="store_true", help="同时要求文件逐字节一致")
+        elif name == "preflight":
+            command.add_argument("--business-manifest", required=True, type=Path, help="预留的业务基准清单")
+            command.add_argument("--pair-manifest", dest="manifest", required=True, type=Path, help="预留的双库配对清单")
         elif name != "pair-verify":
             command.add_argument("-o", "--output", required=True, type=Path, help="尚不存在的输出文件")
     args = parser.parse_args(argv)
