@@ -171,6 +171,31 @@ class EvidenceTest(unittest.TestCase):
                 evidence.save(self.db, "S1", self.task["id"], 2, [upload(png())] * 2)
         self.assertEqual(self.count(), 0)
 
+    def test_four_field_round_retains_both_originals_without_adding_digests(self):
+        # 早期服务一次上传的两张虚构图，均没有摘要。新版混排时只给新图留摘要。
+        ids = ("490636f95c104213bb9db856b3a6c4c6", "324d0458a5e247a8a9e704a267931789")
+        data = (png(128), png(128, b"\0abc"))
+        refs = [dict(id=pid, name="虚构色块.png", mime="image/png", size=128) for pid in ids]
+        sent = self.act(self.task, "submit")
+        sent["photos"] = sent["history"][1]["photos"] = refs
+        self.db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?", (json.dumps(sent), "S1", sent["id"]))
+        for ref, raw in zip(refs, data):
+            self.db.execute("INSERT INTO evidence_photos VALUES(?,?,?,?,?,?,?)",
+                            ("S1", sent["id"], ref["id"], 2, ref["name"], ref["mime"], raw))
+        returned = self.act(sent, "return")
+        mixed = self.act(returned, "submit", photos=[dict(id=ids[1]), upload(png()), dict(id=ids[0])])
+        self.assertEqual(mixed["history"][1]["photos"], refs)
+        self.assertEqual(mixed["photos"][::2], refs[::-1])
+        self.assertEqual(mixed["photos"][1]["sha256"], sha256(png()).hexdigest())
+        again = self.act(mixed, "return")
+        self.assertIsNone(evidence.require_available(self.db, "S1", sent["id"], again))
+        # 即使同一编号的每处引用都被补上正确摘要，仍与同轮另一件的留存规则不符。
+        for group in [again, *again["history"]]:
+            for ref in group.get("photos", []):
+                if ref["id"] == ids[0]:
+                    ref["sha256"] = sha256(data[0]).hexdigest()
+        self.assert_unavailable(again, ids[0])
+
     def test_missing_digest_or_unknown_id_version_blocks_resubmission(self):
         sent = self.act(self.task, "submit", photos=[upload(png())])
         returned = self.act(sent, "return")

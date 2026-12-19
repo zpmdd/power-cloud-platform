@@ -12,8 +12,10 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+from check_business_restore import check_project_records
 from identity import AccountDirectory, test_business
 from modules.evidence.test_evidence import png, upload
+from restore_support import Mismatch
 
 if __package__:
     from . import test_inspection_forms
@@ -214,12 +216,15 @@ class InspectionOriginalTest(unittest.TestCase):
                     self.original(revised, prior, signed)
                     self.original(revised, legacy, old)
                     returned = self.action(revised, "return")
-                    cleared = self.action(returned, "submit")
+                    kept = [legacy, prior, added]
+                    reused = self.action(returned, "submit", photos=[dict(id=p["id"]) for p in kept])
+                    self.assertEqual(reused["photos"], kept)
+                    cleared = self.action(self.action(reused, "return"), "submit")
                     archived = self.action(cleared, "archive")
                     detail = self.request("reviewer", f"/stations/S1/inspections/{task['id']}/history")
                     self.assertEqual(detail["history"], archived["history"])
                     self.assertEqual([e.get("photos") for e in detail["history"] if e["action"] == "submit"],
-                                     [[legacy], [legacy, prior], [prior, added, legacy], []])
+                                     [[legacy], [legacy, prior], [prior, added, legacy], kept, []])
                     self.original(archived, legacy, old)
                     self.original(archived, added, new)
                     self.original(archived, prior, signed)
@@ -230,6 +235,62 @@ class InspectionOriginalTest(unittest.TestCase):
                         self.original(archived, legacy, status=401)
                         self.original(archived, added, status=401)
                         self.original(archived, added, new, role="operator")
+
+    def assert_blocked(self, db, good, current, ref):
+        before = db.execute("PRAGMA data_version").fetchone()
+        self.original(current, ref, status=409)
+        self.original(current, current["photos"][0], status=409)
+        items = [dict(id=t["id"], version=t["version"]) for t in (good, current)]
+        for action in ("archive", "return"):
+            self.action(current, action, 409)
+            body = dict(action=action, note="虚构审核", items=items)
+            result = self.request("reviewer", test_business.TASKS + "/review", body, 409)
+            self.assertIn("第 2 行", result["error"])
+            self.assertIn(current["id"], result["error"])
+        self.assertEqual(db.execute("PRAGMA data_version").fetchone(), before)
+        with self.assertRaisesRegex(Mismatch, "巡检照片"):
+            check_project_records(db)
+
+    def test_partial_digest_loss_in_a_legacy_upload_round(self):
+        # 旧版同轮首传两个虚构色块的真实编号和文件。下一轮保留第二张，再加一张新图。
+        data = (png(128), png(128, b"\0abc"))
+        ids = ("d25b370315b84bdaa9dde524c5ff07a0", "0b042349c3214dfeb2acf2d8f5fe8003")
+        refs = [dict(id=pid, name="虚构色块.png", mime="image/png", size=len(raw), sha256=sha256(raw).hexdigest())
+                for pid, raw in zip(ids, data)]
+        for demo in (True, False):
+            with self.subTest(demo=demo), self.service(demo=demo), \
+                    closing(sqlite3.connect(self.demo if demo else self.business)) as db:
+                db.row_factory = sqlite3.Row
+                good = self.request("operator", test_business.TASKS, dict(planId="S1-P1"))
+                good = self.action(good, "submit", photos=[photo()])
+                task = self.request("operator", test_business.TASKS, dict(planId="S1-P1"))
+                first = self.action(task, "submit")
+                first["photos"] = first["history"][1]["photos"] = refs
+                with db:
+                    for ref, raw in zip(refs, data):
+                        db.execute("INSERT INTO evidence_photos VALUES(?,?,?,?,?,?,?)",
+                                   ("S1", task["id"], ref["id"], 2, ref["name"], ref["mime"], raw))
+                    db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?",
+                               (json.dumps(first), "S1", task["id"]))
+                returned = self.action(first, "return")
+                current = self.action(returned, "submit", photos=[upload(png(128, b"\0xyz")), dict(id=ids[1])])
+                check_project_records(db)
+                self.original(current, refs[0], data[0])
+                for index, swap in ((0, False), (0, True), (1, False)):
+                    with self.subTest(index=index, swap=swap):
+                        # 第一张只剩一处引用。第二张有三处，全部移除后也应由同批首传图识别。
+                        damaged = json.loads(json.dumps(current))
+                        for row in [damaged, *damaged["history"]]:
+                            for ref in row.get("photos", []):
+                                if ref["id"] == ids[index]:
+                                    del ref["sha256"]
+                        with db:
+                            db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?",
+                                       (json.dumps(damaged), "S1", task["id"]))
+                            db.execute("UPDATE evidence_photos SET content=? WHERE id=?",
+                                       (data[1] if swap else data[0], ids[0]))
+                        self.assert_blocked(db, good, damaged, refs[index])
+                self.assertEqual(self.action(good, "archive")["status"], "archived")
 
     def test_missing_only_or_all_digests_blocks_history_and_rolls_back_batch(self):
         for demo in (True, False):
@@ -253,20 +314,11 @@ class InspectionOriginalTest(unittest.TestCase):
                         for copy in copies:
                             del copy["sha256"]
                         with closing(sqlite3.connect(self.demo if demo else self.business)) as db:
+                            db.row_factory = sqlite3.Row
                             with db:
                                 db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?",
                                            (json.dumps(current), "S1", task["id"]))
-                            before = db.execute("PRAGMA data_version").fetchone()
-                            self.original(current, ref, status=409)
-                            self.original(current, current["photos"][0], status=409)
-                            items = [dict(id=t["id"], version=t["version"]) for t in (good, current)]
-                            for action in ("archive", "return"):
-                                self.action(current, action, 409)
-                                body = dict(action=action, note="虚构审核", items=items)
-                                result = self.request("reviewer", test_business.TASKS + "/review", body, 409)
-                                self.assertIn("第 2 行", result["error"])
-                                self.assertIn(task["id"], result["error"])
-                            self.assertEqual(db.execute("PRAGMA data_version").fetchone(), before)
+                            self.assert_blocked(db, good, current, ref)
                 self.assertEqual(self.action(good, "archive")["status"], "archived")
 
     def test_same_name_same_size_swap_and_missing_original_stop_read_and_reuse(self):

@@ -76,6 +76,9 @@ def _originals(task):
             check("photos" not in event, 409, _UNAVAILABLE)
             continue
         latest = _group(event)
+        # 同一次上传的新图由同一版服务生成。沿用图保留原始字段，不参加本轮比较。
+        new_digest_flags = {"sha256" in ref for ref in latest if ref["id"] not in originals}
+        check(len(new_digest_flags) <= 1, 409, _UNAVAILABLE)
         current = set()
         for ref in latest:
             pid = ref["id"]
