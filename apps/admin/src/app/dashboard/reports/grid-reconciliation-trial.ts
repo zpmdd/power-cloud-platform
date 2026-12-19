@@ -19,13 +19,38 @@ function monthly(days: readonly Day[], key: Quantity) {
   return { count, value: count === days.length ? sum : null };
 }
 
-// 先按整数分数求差，再将百分数或百分点四舍五入到五位。两个分母的乘积可超出安全整数。
-function percent(numerator: bigint, denominator: bigint) {
+// 先按整数分数求差，最后一次舍入。两个分母的乘积可超出安全整数。
+function percent(numerator: bigint, denominator: bigint, places: 3 | 5 = 5) {
   const negative = numerator < 0;
   const magnitude = negative ? -numerator : numerator;
-  const rounded = (magnitude * BigInt(10_000_000) + denominator / BigInt(2)) / denominator;
-  const digits = rounded.toString().padStart(6, "0");
-  return `${negative && rounded > 0 ? "-" : ""}${digits.slice(0, -5)}.${digits.slice(-5)}`;
+  const rounded = (magnitude * BigInt(100 * 10 ** places) + denominator / BigInt(2)) / denominator;
+  const digits = rounded.toString().padStart(places + 1, "0");
+  return `${negative && rounded > 0 ? "-" : ""}${digits.slice(0, -places)}.${digits.slice(-places)}`;
+}
+
+export function planProgress(actual: number | null, plan: number | null, complete: boolean) {
+  if (actual === null || plan === null || plan <= 0) return null;
+  return {
+    rate: percent(BigInt(actual), BigInt(plan), 3),
+    delta: actual - plan,
+    reached: complete ? actual >= plan : null,
+  };
+}
+
+export function assumeCurtailment(trial: Trial, plan: number | null, text: string) {
+  const actual = trial.supplied.value;
+  const limit = trial.curtailed.value;
+  if (actual === null || plan === null || plan <= 0 || limit === null || text === "") return null;
+  const value = Number(text);
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(value) || value > limit)
+    return { error: "请输入范围内的整数 kWh。" };
+  const rate = (a: number, b: number) => (b > 0 ? percent(BigInt(a), BigInt(b)) : null);
+  return {
+    value,
+    unchanged: rate(actual, plan),
+    added: rate(actual + value, plan),
+    deducted: rate(actual, plan - value),
+  };
 }
 
 function ratio(actual: ReturnType<typeof monthly>, curtailed: number | null) {

@@ -2,7 +2,13 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { assumeOverlap, type TrialSource, trialForMonth } from "../src/app/dashboard/reports/grid-reconciliation-trial";
+import {
+  assumeCurtailment,
+  assumeOverlap,
+  planProgress,
+  type TrialSource,
+  trialForMonth,
+} from "../src/app/dashboard/reports/grid-reconciliation-trial";
 import { ReconciliationTrial } from "../src/app/dashboard/reports/grid-reconciliation-trial-panel";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -35,6 +41,54 @@ function calculate(data: TrialSource) {
   if ("error" in result) assert.fail(result.error);
   return result;
 }
+
+test("完成率显示舍入到 100% 仍按整数电量判断，缺报只展示进度", () => {
+  assert.deepEqual(planProgress(99_999, 100_000, true), { rate: "99.999", delta: -1, reached: false });
+  assert.deepEqual(planProgress(999_999_999, 1_000_000_000, true), { rate: "100.000", delta: -1, reached: false });
+  assert.deepEqual(planProgress(2, 2, true), { rate: "100.000", delta: 0, reached: true });
+  assert.deepEqual(planProgress(9, 8, false), { rate: "112.500", delta: 1, reached: null });
+  assert.deepEqual(planProgress(0, 8, true), { rate: "0.000", delta: -8, reached: false });
+  assert.equal(planProgress(2, 0, true), null);
+  assert.equal(planProgress(2, null, true), null);
+  assert.equal(planProgress(null, 8, false), null);
+});
+
+test("限电调整仅改分子或分母，保留原值及五位小数，不改动日报或计划", () => {
+  const data = sample();
+  Object.assign(data.days[0], { supplied: 4_597_225, curtailed: 7_927 });
+  const trial = calculate(data);
+  const before = structuredClone(trial);
+  const plan = 5_250_000;
+  assert.deepEqual(assumeCurtailment(trial, plan, "7928"), {
+    value: 7928,
+    unchanged: "87.56619",
+    added: "87.71720",
+    deducted: "87.69862",
+  });
+  assert.deepEqual(assumeCurtailment(trial, plan, "0"), {
+    value: 0,
+    unchanged: "87.56619",
+    added: "87.56619",
+    deducted: "87.56619",
+  });
+  assert.equal(assumeCurtailment(trial, plan, ""), null);
+  assert.equal(assumeCurtailment(trial, 0, "0"), null);
+  assert.equal(assumeCurtailment(trial, null, "0"), null);
+  for (const v of ["-1", "7929", "2.5", "1e3", "NaN", " 1", "7,928", "9007199254740993"])
+    assert.ok(assumeCurtailment(trial, plan, v)?.error);
+  for (const v of ["500", "501"]) assert.equal(assumeCurtailment(trial, 500, v)?.deducted, null);
+  assert.deepEqual(trial, before);
+});
+
+test("上网或限电任一项缺一天不调整，不因发电缺报屏蔽齐全的上网量", () => {
+  for (const field of ["supplied", "curtailed", "generation"] as const) {
+    const data = sample();
+    data.days[3][field] = null;
+    const result = assumeCurtailment(calculate(data), 20, "2");
+    if (field === "generation") assert.equal(result?.added, "70.00000");
+    else assert.equal(result, null);
+  }
+});
 
 test("限电量分别除以上网加限电和发电加限电，百分点差由原始分数求得", () => {
   const data = sample();

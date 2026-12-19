@@ -458,6 +458,35 @@ test("同一次查询绑定原筛选、站月和报表快照，显示服务截�
   }
 });
 
+test("同次核对独立显示发电和上网首版，零、断档、旧服务和缺报均不冒认", async () => {
+  for (const station of ["S1", "S2"]) {
+    const x = sample(station);
+    const read = async (firstPlans?: unknown) => {
+      const result = await readGridReconciliation(
+        station,
+        x.month,
+        x.grid,
+        singleMonth,
+        async <T>() => ({ ...combined(x), firstPlans }) as T,
+      );
+      return renderToStaticMarkup(createElement(ReconciliationDetails, { ...result, unit: "kWh" }));
+    };
+    const html = await read({ generation: 0, export: 100 });
+    assert.match(html, /计划试算.*已报 1\/29 天.*当前 V3.*81\.000%.*首版 V1 · 0 kWh.*零计划/);
+    assert.match(html, /当前 V2.*87\.500%.*首版 V1 · 100 kWh.*70\.000%.*补齐前不判达标/);
+    assert.doesNotMatch(html, /按全额试算/);
+    const partial = await read({ generation: 50, export: null });
+    assert.match(partial, /首版 V1 · 50 kWh.*162\.000%.*补齐前不判达标.*首版计划未核/);
+    assert.doesNotMatch(await read(), /首版 V1/);
+    for (const first of [null, [], {}, { generation: -1, export: 5 }, { generation: 1, export: 0.5 }])
+      await assert.rejects(read(first), /月计划首版/);
+    x.generation.planVersion = 1;
+    await assert.rejects(read({ generation: 99, export: 80 }), /月计划首版/);
+    const current = await read({ generation: 100, export: 80 });
+    assert.equal(current.match(/首版 V1/g)?.length, 1);
+  }
+});
+
 test("同次查询只接受本站单月和合法快照，错站、跨月、重复参数或条件不符均不发起读取", async () => {
   const x = sample();
   let calls = 0;

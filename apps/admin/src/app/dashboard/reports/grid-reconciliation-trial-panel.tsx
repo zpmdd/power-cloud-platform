@@ -5,6 +5,8 @@ import { Label } from "@/components/ui/label";
 import { monthLabel } from "@/lib/power";
 
 import { amount, type Unit } from "../metering/metering";
+import type { Reconciliation } from "./grid-reconciliation";
+import { PlanTrial } from "./grid-reconciliation-plans";
 import { assumeOverlap, type Trial, type TrialSource, trialForMonth } from "./grid-reconciliation-trial";
 
 function RateComparison({ trial, unit }: { trial: Trial; unit: Unit }) {
@@ -124,23 +126,34 @@ function LossRange({ trial, unit }: { trial: Trial; unit: Unit }) {
   );
 }
 
-export function ReconciliationTrial({ data, snapshot, unit }: { data: TrialSource; snapshot?: string; unit: Unit }) {
+export function ReconciliationTrial({
+  data,
+  snapshot,
+  unit,
+}: {
+  data: TrialSource & Partial<Pick<Reconciliation, "plans">>;
+  snapshot?: string;
+  unit: Unit;
+}) {
   const trial = trialForMonth(data, snapshot);
   return (
-    <details className="border-t px-4 py-3 text-sm leading-6 @xl:px-5">
-      <summary className="cursor-pointer font-medium text-(--series-primary)">口径试算 · 限电率与日报损失</summary>
-      {"error" in trial ? (
-        <p className="text-muted-foreground mt-2">{trial.error}</p>
-      ) : (
-        <div className="mt-3 min-w-0 space-y-3 [overflow-wrap:anywhere] tabular-nums">
-          <p className="text-muted-foreground text-xs leading-5">
-            本站 {monthLabel(trial.month)} ·
-            仅用本次核对中报齐全月的电量。以下假设不作正式口径，不计入实绩，不保存、不导出。
-          </p>
-          <RateComparison trial={trial} unit={unit} />
-          <LossRange trial={trial} unit={unit} />
-        </div>
-      )}
-    </details>
+    <>
+      {!("error" in trial) && data.plans && <PlanTrial trial={trial} plans={data.plans} unit={unit} />}
+      <details className="border-t px-4 py-3 text-sm leading-6 @xl:px-5">
+        <summary className="cursor-pointer font-medium text-(--series-primary)">口径试算 · 限电率与日报损失</summary>
+        {"error" in trial ? (
+          <p className="text-muted-foreground mt-2">{trial.error}</p>
+        ) : (
+          <div className="mt-3 min-w-0 space-y-3 [overflow-wrap:anywhere] tabular-nums">
+            <p className="text-muted-foreground text-xs leading-5">
+              本站 {monthLabel(trial.month)} ·
+              仅用本次核对中报齐全月的电量。以下假设不作正式口径，不计入实绩，不保存、不导出。
+            </p>
+            <RateComparison trial={trial} unit={unit} />
+            <LossRange trial={trial} unit={unit} />
+          </div>
+        )}
+      </details>
+    </>
   );
 }

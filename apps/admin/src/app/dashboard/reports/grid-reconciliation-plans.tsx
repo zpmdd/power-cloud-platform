@@ -1,0 +1,138 @@
+import { useId, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+
+import { amount, type Unit } from "../metering/metering";
+import type { Reconciliation } from "./grid-reconciliation";
+import { assumeCurtailment, planProgress, type Trial } from "./grid-reconciliation-trial";
+
+type Plan = Reconciliation["plans"][number];
+
+function Completion({ row, days, unit }: { row: Plan; days: number; unit: Unit }) {
+  function comparison(plan: number | null) {
+    if (plan === null) return "未建计划";
+    if (!plan) return "零计划，暂不计算";
+    const result = planProgress(row.actualKwh, plan, row.count === days);
+    if (!result) return "实绩未报";
+    const gap = amount(Math.abs(result.delta), unit);
+    if (result.reached === null) return `${result.rate}% · 仅为已报进度，补齐前不判达标`;
+    let note = result.reached ? `超出 ${gap} ${unit}` : `还差 ${gap} ${unit}`;
+    if (!result.delta) note = "实绩与计划相同";
+    return `${result.rate}% · ${note}`;
+  }
+  return (
+    <section className="bg-muted/50 min-w-0 space-y-2 rounded-md p-3">
+      <h4 className="font-medium">
+        {row.name} · 已报 {row.count}/{days} 天
+      </h4>
+      <p className="text-muted-foreground text-xs">
+        已报合计 {row.actualKwh === null ? "未报" : `${amount(row.actualKwh, unit)} ${unit}`}
+      </p>
+      <dl className="space-y-2">
+        <div>
+          <dt>{row.planKwh === null ? "当前计划" : `当前 V${row.version} · ${amount(row.planKwh, unit)} ${unit}`}</dt>
+          <dd className="font-medium">{comparison(row.planKwh)}</dd>
+        </div>
+        {row.planKwh !== null && row.version !== 1 && (
+          <div className="border-t pt-2">
+            {row.firstKwh == null ? (
+              <dt className="text-muted-foreground">首版计划未核，暂不对比。</dt>
+            ) : (
+              <>
+                <dt>
+                  首版 V1 · {amount(row.firstKwh, unit)} {unit}
+                </dt>
+                <dd className="font-medium">{comparison(row.firstKwh)}</dd>
+              </>
+            )}
+          </div>
+        )}
+      </dl>
+    </section>
+  );
+}
+
+function Curtailment({ trial, plan, unit }: { trial: Trial; plan: number | null; unit: Unit }) {
+  const [text, setText] = useState("");
+  const id = useId();
+  const limit = trial.curtailed.value;
+  const actual = trial.supplied.value;
+  const result = assumeCurtailment(trial, plan, text);
+  if (actual === null || plan === null || plan <= 0 || limit === null)
+    return <p className="text-muted-foreground">全月上网量、限电量均报齐且上网计划为正时，可试算限电调整。</p>;
+  if (limit === 0) return <p className="text-muted-foreground">本月实报限电量为零，调整前后相同。</p>;
+
+  return (
+    <section className="space-y-2 border-t pt-3">
+      <h4 className="font-medium">限电对上网完成率的影响</h4>
+      <p>以当前上网计划为准，结果保留五位小数。只有在计量范围一致时，才可假设限电量中的一部分可以调整。</p>
+      <Label htmlFor={id}>假设可认定的限电量（kWh）</Label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          id={id}
+          className="max-w-52"
+          inputMode="numeric"
+          autoComplete="off"
+          value={text}
+          onChange={(event) => setText(event.currentTarget.value)}
+          aria-invalid={!!result?.error}
+          aria-describedby={`${id}-help`}
+        />
+        <Button size="sm" variant="outline" onClick={() => setText(String(limit))}>
+          按全额试算
+        </Button>
+        <Button size="sm" variant="ghost" disabled={!text} onClick={() => setText("")}>
+          清空假设
+        </Button>
+      </div>
+      <p className="text-muted-foreground text-xs" id={`${id}-help`}>
+        可输入 0 至 {amount(limit, "kWh")} 的整数，输入单位固定为 kWh。
+      </p>
+      <div aria-live="polite">
+        {result?.error && <p className="text-destructive">{result.error}</p>}
+        {result && !("error" in result) && (
+          <dl className="grid gap-2 @2xl:grid-cols-3">
+            {(
+              [
+                ["保持原值", actual, plan, result.unchanged],
+                ["仅加回上网量", actual + result.value, plan, result.added],
+                ["仅扣减计划", actual, plan - result.value, result.deducted],
+              ] as const
+            ).map(([title, numerator, denominator, value]) => (
+              <div key={title} className="bg-muted/50 min-w-0 rounded-md p-3">
+                <dt>{title}</dt>
+                <dd className="font-semibold">{value === null ? "分母非正，暂不计算" : `${value}%`}</dd>
+                <dd className="text-muted-foreground text-xs">
+                  {amount(numerator, unit)} ÷ {amount(denominator, unit)}（{unit}）
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function PlanTrial({ trial, plans, unit }: { trial: Trial; plans: Plan[]; unit: Unit }) {
+  const supplied = plans.find((row) => row.kind === "export");
+  return (
+    <details className="border-t px-4 py-3 text-sm leading-6 @xl:px-5">
+      <summary className="cursor-pointer font-medium text-(--series-primary)">计划试算 · 首版对照与限电调整</summary>
+      <div className="mt-3 min-w-0 space-y-3 [overflow-wrap:anywhere] tabular-nums">
+        <p className="text-muted-foreground text-xs leading-5">
+          使用同一次核对的已报合计，缺报不补零。计划进度保留三位小数，是否达到计划以整数 kWh
+          的差额为准。试算不改变月报或考核结果，不保存、不导出。
+        </p>
+        <div className="grid gap-3 @xl:grid-cols-2">
+          {plans.map((row) => (
+            <Completion key={row.kind} row={row} days={trial.count} unit={unit} />
+          ))}
+        </div>
+        {supplied && <Curtailment trial={trial} plan={supplied.planKwh} unit={unit} />}
+      </div>
+    </details>
+  );
+}

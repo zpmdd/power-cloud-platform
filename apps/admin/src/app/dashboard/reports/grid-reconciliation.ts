@@ -30,6 +30,7 @@ type Source = {
   meter: Monthly | null;
   generation?: GenerationPlan;
   defects?: TicketReport;
+  firstPlans?: { generation: Value; export: Value };
 };
 
 function requireSource(condition: unknown, message: string): asserts condition {
@@ -152,7 +153,7 @@ function compare(
   return { key, isDays, value, count, reported, reportedDays, delta: difference(value, reported), mismatch };
 }
 
-export function reconcileMonth({ stationId, month, grid, meter, generation, defects }: Source) {
+export function reconcileMonth({ stationId, month, grid, meter, generation, defects, firstPlans }: Source) {
   const n = daysInMonth(month);
   const row = grid.months[0];
   requireSource(
@@ -251,6 +252,14 @@ export function reconcileMonth({ stationId, month, grid, meter, generation, defe
     const fromGeneration = kind === "generation";
     const plan = (fromGeneration ? generation?.planKwh : meter.metrics.export.planKwh) ?? null;
     const version = fromGeneration ? generation?.planVersion : meter.exportPlanVersion;
+    const first = firstPlans?.[kind];
+    if (firstPlans !== undefined)
+      requireSource(
+        first !== undefined &&
+          validAmount(first) &&
+          (first === null || (plan !== null && (version !== 1 || first === plan))),
+        "月计划首版与本次数据不符，请重新核对。",
+      );
     const metric = row.metrics[kind];
     const { value, count } = checks[index];
     requireSource(validAmount(plan), "月计划数值异常，请重新核对。");
@@ -264,6 +273,8 @@ export function reconcileMonth({ stationId, month, grid, meter, generation, defe
       computed.deviationKwh !== metric?.deviationKwh;
     return {
       ...computed,
+      kind,
+      firstKwh: first,
       count,
       version,
       mismatch,
@@ -387,6 +398,7 @@ type ReconciliationReport = {
   meter: Monthly;
   generation: GenerationPlan;
   defects: TicketReport;
+  firstPlans?: Source["firstPlans"];
 };
 
 function validReading(day: Reading) {
@@ -466,7 +478,7 @@ function checkedReport(report: ReconciliationReport | null, stationId: string, m
       "下网或厂用电日报与月报不一致，请重新核对。",
     );
   }
-  const data = reconcileMonth({ stationId, month, grid, meter, generation, defects });
+  const data = reconcileMonth({ stationId, month, grid, meter, generation, defects, firstPlans: report.firstPlans });
   requireSource(!data.issues.length, `${data.issues.join(" ")} 请重新核对。`);
   return { data, asOf, snapshot };
 }
