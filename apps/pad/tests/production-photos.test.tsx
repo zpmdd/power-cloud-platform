@@ -131,12 +131,14 @@ const first = session(),
 let onPost: ((data: ProductionTask) => Response) | undefined
 let onRead: ((photo: NewPhoto) => Response | Promise<Response>) | undefined
 let reject = 0
+let stationName = ''
 beforeEach(() => {
   row = assigned()
   neighbors = []
   onPost = undefined
   onRead = undefined
   reject = 0
+  stationName = '虚构站'
   originals.clear()
   sender.mockReset().mockImplementation(async (url, init) => {
     const endpoint = url.slice(base.length)
@@ -145,7 +147,7 @@ beforeEach(() => {
       return Response.json(account)
     }
     if (endpoint === '/logout') return Response.json({ ok: true })
-    if (endpoint === '/stations') return Response.json([{ id: 'S1', name: '虚构站' }])
+    if (endpoint === '/stations') return Response.json([{ id: 'S1', name: stationName }])
     if (endpoint === '/stations/S1/tasks') return Response.json([])
     if (endpoint === path) return Response.json([...neighbors, row])
     const task = `${path}/${row.id}`
@@ -201,6 +203,173 @@ async function send() {
   await click(row.status === 'returned' ? '重新提交' : '提交执行结果')
   await click('确认提交')
 }
+
+const stationLabel = () => query('.start-summary strong').textContent
+const reconnect = async () => {
+  const before = sender.mock.calls.length
+  await act(() => {
+    window.dispatchEvent(new Event('offline'))
+  })
+  expect(stationLabel()).toBe('S1')
+  await act(() => {
+    window.dispatchEvent(new Event('online'))
+  })
+  expect(stationLabel()).toBe('S1')
+  expect(sender.mock.calls).toHaveLength(before)
+}
+
+it('账号生产复联后只读回查本站及当前单，不加载巡检、不改文字与待交照片', async () => {
+  await mount('local')
+  await fill()
+  await click('光伏阵列')
+  const saved = JSON.stringify(sessionStorage)
+  await click('开工检查')
+  expect(stationLabel()).toBe('虚构站 · S1')
+  await reconnect()
+  const before = sender.mock.calls.length
+  stationName = '虚构更名站'
+  await click('只读回查')
+  await wait('已连接')
+  expect(stationLabel()).toBe('虚构更名站 · S1')
+  expect(query('.station').textContent).toBe('虚构更名站')
+  expect(root.textContent).not.toContain('虚构二站')
+  expect(root.querySelector('select[aria-label=作业站点]')).toBeNull()
+  expect(sender.mock.calls.slice(before).map(([url, init]) => [init.method, url])).toEqual([
+    ['GET', base + '/stations'],
+    ['GET', base + path],
+    ['GET', base + path + '/' + row.id],
+  ])
+  expect(query<HTMLTextAreaElement>('[aria-label=执行说明]').value).toBe(fields.note)
+  expect(query<HTMLTextAreaElement>('[aria-label=虚构记录]').value).toBe(fields.values.summary)
+  expect(query('.picture-open img').getAttribute('src')).toBe(png.dataUrl)
+  expect(JSON.stringify(sessionStorage)).toBe(saved)
+  expect(posts()).toHaveLength(0)
+  await click('巡检任务')
+  await click('开工检查')
+  expect(stationLabel()).toBe('虚构更名站 · S1')
+})
+
+it('账号生产复联前已丢失带图回执，核名不重发也不清除对照稿', async () => {
+  await mount('local')
+  await fill()
+  await click('光伏阵列')
+  onPost = () => {
+    throw new TypeError('offline')
+  }
+  await send()
+  await wait('提交结果未核实')
+  await click('开工检查')
+  await reconnect()
+  const before = sender.mock.calls.length
+  stationName = '虚构恢复站'
+  await click('只读回查')
+  await wait('无法确认提交人')
+  expect(stationLabel()).toBe('虚构恢复站 · S1')
+  const detail = `${base}${path}/${row.id}`
+  expect(sender.mock.calls.slice(before).map(([url, init]) => [init.method ?? 'GET', url])).toEqual([
+    ['GET', base + '/stations'],
+    ['GET', base + path],
+    ['GET', detail],
+    ['GET', `${detail}/photos/${lastPhotos(row)[0].id}`],
+  ])
+  expect(root.textContent).not.toContain('已核对本次提交')
+  expect(root.querySelectorAll('.old-draft .photo-tile')).toHaveLength(1)
+  expect(sessionStorage.length).toBe(1)
+  expect(posts()).toHaveLength(1)
+})
+
+it('账号生产复联时清单暂不可用，保稿留在本页，重新读取及刷新均能核名', async () => {
+  await mount('local')
+  await fill()
+  const saved = JSON.stringify(sessionStorage)
+  await click('开工检查')
+  await reconnect()
+  const before = sender.mock.calls.length
+  sender.mockRejectedValueOnce(new TypeError('offline'))
+  await click('只读回查')
+  await wait('待核对')
+  expect(sender.mock.calls.slice(before).map(([url]) => url)).toEqual([base + '/stations'])
+  expect(stationLabel()).toBe('S1')
+  expect(JSON.stringify(sessionStorage)).toBe(saved)
+  await click('返回列表')
+  await reconnect()
+  sender.mockResolvedValueOnce(Response.json([{ id: 'S2', name: '虚构二站' }, { id: 'S1', name: '虚构恢复站' }]))
+  await click('重新读取')
+  await wait('已连接')
+  expect(stationLabel()).toBe('虚构恢复站 · S1')
+  expect(root.textContent).not.toContain('虚构二站')
+  expect(root.querySelector('select[aria-label=作业站点]')).toBeNull()
+  stationName = '虚构再更名站'
+  await click('刷新')
+  await wait('已连接')
+  expect(stationLabel()).toBe('虚构再更名站 · S1')
+  expect(JSON.stringify(sessionStorage)).toBe(saved)
+  expect(posts()).toHaveLength(0)
+})
+
+it.each(['无本站', '站号重复', '站名为空', '401', '403'])('账号生产复联核名遇到%s时撤下作业页且不取生产单', async cause => {
+  await mount('local')
+  await fill()
+  const saved = JSON.stringify(sessionStorage)
+  await click('开工检查')
+  await reconnect()
+  const before = sender.mock.calls.length
+  const site = { id: 'S1', name: '虚构失效站' }
+  const rows =
+    cause === '站号重复' ? [site, site] : cause === '站名为空' ? [{ ...site, name: ' ' }] : [{ ...site, id: 'S2' }]
+  sender.mockResolvedValueOnce(Response.json(rows, { status: Number(cause) || 200 }))
+  await click('只读回查')
+  await wait('本机账号登录')
+  expect(root.querySelector('.production,.start-check')).toBeNull()
+  expect(root.textContent).not.toContain(site.name)
+  expect(sender.mock.calls.slice(before).map(([url]) => url)).toEqual([base + '/stations', base + '/logout'])
+  expect(JSON.stringify(sessionStorage)).toBe(saved)
+  expect(posts()).toHaveLength(0)
+})
+
+it.each(['再次断网', '退出换人', '返回巡检'])('账号生产复联核名时%s，迟到响应不换名也不再取单', async event => {
+  await mount('local')
+  await fill()
+  await click('开工检查')
+  await reconnect()
+  const slow = pauseDecode()
+  sender.mockImplementationOnce(async () => {
+    await slow.result
+    return Response.json([{ id: 'S1', name: '虚构迟到站' }])
+  })
+  await click('只读回查')
+  const [url, init] = sender.mock.calls.at(-1)!
+  expect(url).toBe(base + '/stations')
+  if (event === '再次断网') {
+    await reconnect()
+    stationName = '虚构恢复站'
+    await click('只读回查')
+    await wait('已连接')
+    expect(stationLabel()).toBe('虚构恢复站 · S1')
+  } else if (event === '退出换人') {
+    await click('退出登录')
+    await wait('已退出登录')
+    await login(second)
+    await open()
+    await click('开工检查')
+    expect(stationLabel()).toBe('虚构站 · S1')
+    expect(query<HTMLTextAreaElement>('[aria-label=执行说明]').value).toBe('')
+  } else {
+    await click('巡检任务')
+    await click('开工检查')
+    expect(stationLabel()).toBe('S1')
+  }
+  expect(init.signal?.aborted).toBe(true)
+  const label = stationLabel()
+  const before = sender.mock.calls.length
+  await act(async () => {
+    slow.finish()
+    await slow.result
+  })
+  expect(stationLabel()).toBe(label)
+  expect(sender.mock.calls).toHaveLength(before)
+  expect(posts()).toHaveLength(0)
+})
 
 it.each(['demo', 'local'])('生产清单 %s 逐单隔离异常，正常待办可以附图提交', async mode => {
   write([png])

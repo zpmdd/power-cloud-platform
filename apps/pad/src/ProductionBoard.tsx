@@ -29,6 +29,7 @@ import './production.css'
 
 interface Props {
   request: ProductionRequest
+  verifyStation?: (signal: AbortSignal) => Promise<void>
   session?: Session
   station?: string
   sites?: StationSwitch
@@ -52,7 +53,7 @@ function priority(task: ProductionTask) {
   return (canExecute(task) ? 0 : 4) + (task.approvalRequestId ? 0 : 2) + (task.status === 'returned' ? 0 : 1)
 }
 
-export function ProductionBoard({ request, session, station, sites, drafts, onExit }: Props) {
+export function ProductionBoard({ request, verifyStation, session, station, sites, drafts, onExit }: Props) {
   const [rows, setRows] = useState<ProductionTask[]>([])
   const [isolated, setIsolated] = useState<ProductionIssue[]>([])
   const photoIssues = rows.filter(row => row.photosUnavailable).length
@@ -228,7 +229,7 @@ export function ProductionBoard({ request, session, station, sites, drafts, onEx
     setCurrent(task)
   }
 
-  function load(id = target, refresh = true) {
+  function load(id = target, action: 'initial' | 'refresh' | 'open' = 'refresh') {
     if (operation.current?.writing || !navigator.onLine) return
     if (id !== current?.id) {
       setCurrent(undefined)
@@ -237,7 +238,12 @@ export function ProductionBoard({ request, session, station, sites, drafts, onEx
     setTarget(id)
     void run(false, async signal => {
       // 刷新未完成就改选时，新选择也须经过新一轮清单核对。
-      const reload = refresh || busy === 'read'
+      const reload = action !== 'open' || busy === 'read' || (!!session && !station)
+      // 首次进入可沿用本次登录已核实的站名。复联后只在手动读取时核对本站。
+      if (verifyStation && reload && (action !== 'initial' || !station)) {
+        await verifyStation(signal)
+        signal.throwIfAborted()
+      }
       const list = reload ? await productionList(request, signal, setIsolated) : rows
       signal.throwIfAborted()
       if (reload) setRows(list)
@@ -291,7 +297,7 @@ export function ProductionBoard({ request, session, station, sites, drafts, onEx
     window.addEventListener('offline', disconnect)
     window.addEventListener('online', reconnect)
     window.addEventListener('pagehide', leave)
-    if (navigator.onLine) load()
+    if (navigator.onLine) load('', 'initial')
     else leave()
     return () => {
       operation.current?.controller.abort()
@@ -427,7 +433,7 @@ export function ProductionBoard({ request, session, station, sites, drafts, onEx
                   class="row"
                   disabled={writing || offline}
                   aria-current={target === task.id}
-                  onClick={() => load(task.id, false)}
+                  onClick={() => load(task.id, 'open')}
                 >
                   <span class="line">
                     <span class={`badge ${task.status}`}>{states[task.status]}</span>

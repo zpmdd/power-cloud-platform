@@ -241,6 +241,7 @@ function StationWork({
         }
       }
       setBoard(latest)
+      if (session) setStations([{ id: stationId, name: latest.station }])
       setIssue('')
       setDenied(false)
       setConflict('')
@@ -263,6 +264,7 @@ function StationWork({
       }
     } catch (error) {
       if (signal.aborted) return
+      if (session) setStations([])
       if (error instanceof PhotoCheckFailed) setConflict(error.taskId)
       // 换站或引用冲突时撤下旧图，草稿留待本次列表重新核实。
       if (error instanceof AccessDenied || error instanceof InvalidTaskList) {
@@ -358,10 +360,14 @@ function StationWork({
     setDay(date)
   }
 
-  // 演示生产页可直接切站，未必读过巡检清单。即使只剩一站，也以当前授权清单为准。
-  const stationName = session
-    ? (problem ? undefined : board?.station)
-    : stations.find(site => site.id === stationId)?.name
+  // 站名只取本次授权结果。生产页核对账号所属站时不加载巡检任务，也不恢复旧站名。
+  async function verifyAccountStation(signal: AbortSignal) {
+    setStations([])
+    const verified = await client.loadStation(signal)
+    signal.throwIfAborted()
+    setStations([verified])
+  }
+  const stationName = stations.find(site => site.id === stationId)?.name
   const sites: StationSwitch | undefined =
     !session && (trial || stations.length > 1)
       ? {
@@ -381,6 +387,7 @@ function StationWork({
     return (
       <ProductionBoard
         request={client.productionRequest}
+        verifyStation={session ? verifyAccountStation : undefined}
         session={session}
         station={stationName}
         sites={sites}

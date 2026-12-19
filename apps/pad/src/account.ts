@@ -138,9 +138,9 @@ export async function openAccount(
     }
     return result
   })
-  const loadBoard = async (signal?: AbortSignal) => {
+  async function requireAccess<T>(read: Promise<T>) {
     try {
-      return await client.loadBoard(signal)
+      return await read
     } catch (error) {
       if (error instanceof AccessDenied) end(error.message)
       throw error
@@ -151,7 +151,11 @@ export async function openAccount(
     actorId,
     expiresAt,
     draftScope: `${base}:${actorId}:${ROLE}:${STATION}:`,
-    client: { ...client, loadBoard },
+    client: {
+      ...client,
+      loadBoard: signal => requireAccess(client.loadBoard(signal)),
+      loadStation: signal => requireAccess(client.loadStation(signal)),
+    },
     logout,
   }
 }

@@ -592,7 +592,8 @@ function stationClient(
   const bound: typeof productionRequest & { readonly stationId?: string } = Object.freeze(
     Object.assign(productionRequest, { stationId }),
   )
-  return { loadBoard, submitTask, readPhoto, verifyNewPhotos, productionRequest: bound }
+  const loadStation = (signal?: AbortSignal) => checkStation(signal, productionDenied)
+  return { loadStation, loadBoard, submitTask, readPhoto, verifyNewPhotos, productionRequest: bound }
 }
 
 // 进入演示后才解析配置，非法值由入口提示，不在模块加载时抛错或改用另一套库。

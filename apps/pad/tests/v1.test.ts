@@ -113,13 +113,16 @@ it('账号现场端与后台独立登录，巡检提交、照片回看和注销�
       const operatorPad = await openAccount(operator.username, operator.password, ended)
       try {
         expect(operatorPad.actorId).toBe(admin.actorId)
-        const [task] = (await operatorPad.client.loadBoard()).tasks
+        const inspection = await operatorPad.client.loadBoard()
+        expect(await operatorPad.client.loadStation()).toEqual({ id: 'S1', name: inspection.station })
+        const [task] = inspection.tasks
         expect(task.id).toEqual((await assigned.json()).id)
         const submitted = await operatorPad.client.submitTask(task, '本机虚构填报', [], [png])
         expect(submitted.status).toBe('submitted')
         const [photo] = submitted.photos ?? []
         expect((await operatorPad.client.readPhoto(submitted, photo)).size).toBe(photo.size)
         expect(await operatorPad.logout()).toBe(true)
+        await expect(operatorPad.client.loadStation()).rejects.toThrow()
         await expect(operatorPad.client.loadBoard()).rejects.toThrow()
         const board = await http(tasks, { headers })
         expect((await board.json())[0].result).toBe('本机虚构填报')
