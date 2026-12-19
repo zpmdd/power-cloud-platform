@@ -265,6 +265,42 @@ test("跨月明细只列首批月，按原图顺序保留退回、更正、复�
   assert.doesNotMatch(archiveMarkup(data), /<button[^>]* disabled=/);
 });
 
+test("报告内两批四张图的摘要必须各不相同", () => {
+  for (const which of [0, 2]) {
+    const report = sample();
+    const source = report.items[0].history[0];
+    const other = report.items[0].history[which];
+    assert.ok("visible" in source && "thermal" in other);
+    other.thermal.sha256 = source.visible.sha256;
+    assert.equal(validReport(report, sid, filters), false);
+  }
+});
+
+test("工单按动作核对每一步状态，允许退回再提交，不能重复开始或归档后继续", () => {
+  const data = sample();
+  const order = data.items[0].defect;
+  assert.ok(order);
+  const [report, submit, archive] = order.history;
+  const begin = { ...submit, action: "start" as const, status: "reported" as const, note: "" };
+  const returned = { ...archive, action: "return" as const, status: "returned" as const, note: "虚构退回" };
+  const progress = { ...begin, action: "progress" as const, status: "returned" as const, note: "虚构进展" };
+  const check = (...steps: (typeof submit)[]) => {
+    order.history = steps.map((s, i) => ({ ...s, version: i + 1 }));
+    order.version = steps.length;
+    return validReport(data, sid, filters);
+  };
+  assert.ok(check(report, begin, submit, returned, progress, submit, archive));
+  assert.ok(check(report, submit, returned, { ...begin, status: "returned" }, submit, archive));
+  assert.equal(check(report, { ...begin, status: "archived" }, submit, archive), false);
+  assert.equal(check(report, begin, begin, submit, archive), false);
+  assert.equal(check(report, report, submit, archive), false);
+  assert.equal(check(report, submit, archive, submit, archive), false);
+  assert.equal(check(report, returned, submit, archive), false);
+  assert.equal(check(report, submit, submit, archive), false);
+  assert.equal(check(report, submit, returned, { ...progress, status: "reported" }, submit, archive), false);
+  assert.equal(check(report, { ...submit, note: "" }, archive), false);
+});
+
 test("影像或工单历史错版、跨站、错误条件、批次、分组、快照缺失均拒绝", () => {
   const bad: ((r: Report) => void)[] = [
     (r) => {

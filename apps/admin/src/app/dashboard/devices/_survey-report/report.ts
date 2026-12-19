@@ -121,6 +121,7 @@ function validHistory(row: Item) {
     returns = 0,
     second = null;
   const originals = new Set<string>();
+  const hashes = new Set<string>();
   for (const [i, s] of row.history.entries()) {
     const allowed: string[] = i ? after[row.history[i - 1].action] : ["capture"];
     if (
@@ -142,6 +143,7 @@ function validHistory(row: Item) {
           originals.has(file.id) ||
           !validName(file.name) ||
           !isSnapshot(file.sha256) ||
+          hashes.has(file.sha256) ||
           !["image/png", "image/jpeg"].includes(file.mime) ||
           !Number.isSafeInteger(file.size) ||
           file.size <= 0 ||
@@ -149,6 +151,7 @@ function validHistory(row: Item) {
         )
           return false;
         originals.add(file.id);
+        hashes.add(file.sha256);
       }
     } else {
       if ("visible" in s || "thermal" in s || !("note" in s) || !validNote(s.note)) return false;
@@ -183,6 +186,33 @@ export const actions = {
   return: "退回",
   archive: "归档",
 };
+function validDefectHistory(steps: Linked["history"]) {
+  let started = false;
+  for (const [i, s] of steps.entries()) {
+    if (s?.version !== i + 1 || !instant(s.at) || typeof s.note !== "string") return false;
+    if (i === 0) {
+      if (s.action !== "report" || s.role !== "reviewer" || s.status !== "reported") return false;
+      continue;
+    }
+    const previous = steps[i - 1].status;
+    if (previous === "submitted") {
+      if (s.role !== "reviewer") return false;
+      if (s.action === "return") {
+        if (s.status !== "returned" || !text(s.note)) return false;
+      } else if (s.action !== "archive" || s.status !== "archived") return false;
+      continue;
+    }
+    if ((previous !== "reported" && previous !== "returned") || s.role !== "operator") return false;
+    if (s.action === "start") {
+      if (started || s.status !== previous) return false;
+      started = true;
+    } else if (s.action === "progress") {
+      if (!text(s.note) || s.status !== previous) return false;
+    } else if (s.action !== "submit" || s.status !== "submitted" || !text(s.note)) return false;
+  }
+  return true;
+}
+
 function validLink(row: Item) {
   const d = row.defect;
   if (row.status !== "approved" || row.finding !== "abnormal") return d === null && row.defectId === null;
@@ -201,16 +231,7 @@ function validLink(row: Item) {
   )
     return false;
   return (
-    d.history.every(
-      (s, i) =>
-        s?.version === i + 1 &&
-        instant(s.at) &&
-        typeof s.note === "string" &&
-        Object.hasOwn(actions, s.action) &&
-        Object.hasOwn(statuses, s.status) &&
-        s.role === (["report", "return", "archive"].includes(s.action) ? "reviewer" : "operator"),
-    ) &&
-    d.history[0].action === "report" &&
+    validDefectHistory(d.history) &&
     d.history[0].at === d.reportedAt &&
     d.history.at(-1)?.status === d.status &&
     d.result === (d.history.findLast((s) => s.action === "submit")?.note ?? "")
