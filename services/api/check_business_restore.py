@@ -12,7 +12,7 @@ from domain import STATIONS, Problem, imported_forms, valid_task_history, valid_
 from restore_support import Mismatch, independent, require, snapshot
 from server import initialize_business
 from production_dispatch import read_receipt
-from changes import PROJECT_DISPATCH_ACTION, REGISTER_ATTACHMENT_ACTION, drill_operations
+from changes import PROJECT_DISPATCH_ACTION, REGISTER_ATTACHMENT_ACTION, SURVEY_DEFECT_ACTION, drill_operations
 from modules import ACTOR_MODULES, evidence, production, sites
 from modules.assets import register_attachments
 from modules.defects import photos as defect_photos
@@ -135,8 +135,9 @@ def check_drills(db, account_mode):
     # 两份副本可能同时丢失一条操作、一次回执甚至整张单。双向核对，重放只应有一次操作。
     recorded = db.execute("""
         SELECT resource,stationId,subjectId,version,role,actorId,action
-        FROM activity_records WHERE resource IN ('permitDrills','aerial','exchange')
-    """)
+        FROM activity_records WHERE resource IN ('permitDrills','aerial','exchange','imagery')
+            OR (resource='defect' AND action=?)
+    """, (SURVEY_DEFECT_ACTION,))
     expected = Counter(drill_operations(db))
     require(all((actor is not None) == account_mode for _, _, _, _, _, actor, _ in expected),
             "演练身份与业务库模式不一致")

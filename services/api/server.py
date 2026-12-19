@@ -40,6 +40,10 @@ WRITE_WAIT_SECONDS = 5.0
 
 def request_limit(method, parts):
     """图片、台账附件和 Excel 工作簿单独限长。普通表单仍用原上限。"""
+    if (method == "POST" and len(parts) in (5, 7) and parts[:3] == ["", "api", "stations"]
+            and parts[3] and parts[4] == "imagery" and
+            (len(parts) == 5 or parts[5] and parts[6] == "recapture")):
+        return 2 * 1024 * 1024  # 每批两幅 512 KiB 以内的图和 Base64 编码开销。
     if method == "POST" and len(parts) >= 7 and parts[:3] == ["", "api", "stations"] and parts[3]:
         if len(parts) == 7 and parts[4] in ("tasks", "defects") and parts[5] and parts[6] == "actions":
             return 4 * 1024 * 1024
@@ -253,16 +257,24 @@ class Handler(BaseHTTPRequestHandler):
         return ACCOUNT_ORIGINS if self.identity else ORIGINS
 
     def discard_rejected_body(self):
-        # 未读完的请求体可能让系统在关闭连接时截断 403。仅读取有界正文，不解析或执行业务。
+        # 拒绝后立即关闭连接可能截断 400 或 403。限时分块丢弃，不解析、不占用写事务。
         if self.command not in ("POST", "PUT") or self.headers.get("Expect"):
             return
         timeout = self.connection.gettimeout()
         try:
-            size = int(self.headers.get("Content-Length", "0"))
-            limit = request_limit(self.command, urlsplit(self.path).path.rstrip("/").split("/"))
-            if 0 < size <= limit:
-                self.connection.settimeout(0.5)
-                self.rfile.read(size)
+            remaining = int(self.headers.get("Content-Length", "0"))
+            if not 0 < remaining <= 8 * 1024 * 1024:
+                return
+            deadline = perf_counter() + 0.5
+            while remaining:
+                wait = deadline - perf_counter()
+                if wait <= 0:
+                    break
+                self.connection.settimeout(wait)
+                chunk = self.rfile.read1(min(remaining, 64 * 1024))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
         except (ValueError, OSError):
             pass
         finally:
@@ -320,7 +332,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.command != "GET":
                 size = int(self.headers.get("Content-Length", "0"))
                 limit = request_limit(self.command, segments)
-                check(0 < size <= limit, 400, "请求长度无效或超出限制")
+                if not 0 < size <= limit:
+                    self.discard_rejected_body()
+                    raise Problem(400, "请求长度无效或超出限制")
                 body = json.loads(self.rfile.read(size))
                 check(isinstance(body, dict))
             with report_slot(self.server, self.command, segments):

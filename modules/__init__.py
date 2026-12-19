@@ -1,7 +1,7 @@
 """站点业务路由。统一入口在调用各模块之前校验角色与站点。"""
 from . import (
     activity, aerial, assessments, assets, checklists, defects, equipment, evidence, exchange, generation,
-    inspections, knowledge, metering, organization, permit_drills, production,
+    imagery, inspections, knowledge, metering, organization, permit_drills, production,
     reports, safety, sites, standards, terminals, tickets,
     training,
 )
@@ -10,6 +10,7 @@ from . import (
 ACTOR_MODULES = {
     "aerial": aerial,
     "exchange": exchange,
+    "imagery": imagery,
     "permit-drills": permit_drills,
 }
 

@@ -81,6 +81,13 @@ class LocalHttpsTest(unittest.TestCase):
                         self.assertEqual(response.status, 403)
                         self.assertIsNone(response.getheader("Access-Control-Allow-Origin"))
                         self.assertEqual(json.loads(response.read()), {"error": "仅允许本机页面"})
+                oversized = b"x" * (2 * 1024 * 1024 + 1)
+                for headers, status in (({}, 400), ({"Origin": "https://example.invalid"}, 403)):
+                    with closing(HTTPSConnection(*api.server_address, context=trusted, timeout=3)) as client:
+                        client.request("POST", "/api/stations/S1/imagery", oversized, headers)
+                        response = client.getresponse()
+                        self.assertEqual(response.status, status)
+                        self.assertIn("error", json.loads(response.read()))
                 self.assertEqual(get(trusted, "S1"), (200, body))
             finally:
                 api.shutdown()

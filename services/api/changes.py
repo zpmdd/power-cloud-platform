@@ -6,6 +6,9 @@ from modules import activity
 
 REGISTER_ATTACHMENT_ACTION = "追加设备台账资料"
 PROJECT_DISPATCH_ACTION = "按项目部批量下达"
+SURVEY_DEFECT_ACTION = "航巡复核建单"
+_IMAGERY = {"capture": "登记航巡首批影像", "interpret": "标注航巡初判", "recapture": "登记航巡复检影像",
+            "compare": "提交航巡比对", "return": "退回航巡比对", "approve": "通过航巡复核"}
 _TASK = {"assign": "巡检派单", "submit": "提交巡检结果", "return": "退回巡检结果", "archive": "巡检归档"}
 _PRODUCTION = {"assign": "下达生产任务", "reschedule": "调整生产任务日期",
                "submit": "提交生产结果", "return": "退回生产结果", "archive": "生产任务归档"}
@@ -147,6 +150,12 @@ def _exchange(collection, result):
 
 def drill_operations(db):
     """恢复核对专用。按已校验的业务历史还原每次落库应该留下的操作。"""
+    for sid, key, version, role, actor, action, defect in db.execute("""
+            SELECT s.stationId,s.caseId,s.version,s.role,s.actorId,s.action,c.defectId
+            FROM imagery_steps s JOIN imagery_cases c ON s.stationId=c.stationId AND s.caseId=c.id"""):
+        yield "imagery", sid, key, version, role, actor, _IMAGERY[action]
+        if action == "approve" and defect:
+            yield "defect", sid, defect, 1, role, actor, SURVEY_DEFECT_ACTION
     for sid, key, version, role, actor, action in db.execute(
             "SELECT stationId,drillId,version,role,actorId,action FROM permit_drill_steps"):
         yield "permitDrills", sid, key, version, role, actor, _DRILL[action]
@@ -164,6 +173,10 @@ def drill_operations(db):
 def _changes(sid, resource, tail, result):
     if resource == "permit-drills":
         yield _event("permitDrills", _DRILL, result)
+    elif resource == "imagery":
+        yield _event("imagery", _IMAGERY, result)
+        if result["history"][-1]["action"] == "approve" and result["defectId"]:
+            yield "defect", SURVEY_DEFECT_ACTION, result["defectId"], 1
     elif resource == "aerial":
         yield "aerial", _AERIAL[result["kind"], result["action"]], result["id"], result["version"]
     elif resource == "exchange":

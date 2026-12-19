@@ -99,7 +99,7 @@ def _event(db, sid, did, version, action, status, role, at, remark, observed_at=
                    (sid, did, version, observed_at))
 
 
-def _report(db, sid, body, did, at):
+def _report(db, sid, body, did, at, *, role="operator"):
     check("photos" not in body, 400, "仅记录处理进展或提交结果时可附图")
     check(body.keys() <= {"deviceId", "categoryId", "description", "location",
                           "level", "shutdown", "lostKwh", "discoveredAt"})
@@ -126,7 +126,16 @@ def _report(db, sid, body, did, at):
         (sid, did, device["id"], device["type"], device["name"], category_id,
          category["name"], description, location, level, shutdown, lost, at))
     if inserted.rowcount:
-        _event(db, sid, did, 1, "report", "reported", "operator", at, description, discovered)
+        _event(db, sid, did, 1, "report", "reported", role, at, description, discovered)
+    return inserted.rowcount
+
+
+def report_reviewed_survey(db, sid, body, role, at):
+    """仅供航巡复核事务内调用，沿用报缺校验，保留实际复核角色。"""
+    check(role == "reviewer" and station_allowed(db, role, sid), 403, "仅本站审核员可复核航巡判读")
+    did = uuid4().hex
+    check(_report(db, sid, body, did, at, role=role) == 1, 409, "航巡建单未完成")
+    return did
 
 
 # 只看当前提交版本。退回后或重报时留空，不回退到早先的恢复记录。

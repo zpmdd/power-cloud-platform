@@ -8,7 +8,7 @@ RESOURCES = ("task", "production", "request", "energy", "plan", "asset",
              "organization", "site", "defect", "safety", "hazard", "event", "tool",
              "standard", "inspectionPlan", "gridPlan", "reading", "terminal", "assessment",
              "share", "checkCategory", "checkItem", "monthlyCheck", "training", "certificate",
-             "permitDrills", "aerial", "exchange")
+             "permitDrills", "aerial", "exchange", "imagery")
 _MAX_INTEGER = 2**63 - 1
 _COLUMNS = ("id", "stationId", "at", "role", "actorId", "resource", "action", "subjectId", "version")
 

@@ -134,6 +134,12 @@ def _load(db, sid):
     return state
 
 
+def completed_tasks(db, sid):
+    """供本站影像登记与离线核验使用。只取通过回执重放的已完成任务。"""
+    return [dict(id=item["id"], code=item["code"], name=item["name"])
+            for item in _load(db, sid).read(["tasks"]) if item["status"] == "completed"]
+
+
 def check_restore(db):
     """只读检查每个站的两侧记录、历史状态、回执与关联，保留停用演练站的历史。"""
     try:

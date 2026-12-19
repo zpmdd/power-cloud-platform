@@ -39,6 +39,7 @@ const resources = {
   certificate: "持证管理",
   permitDrills: "两票流程演练",
   aerial: "航巡演练",
+  imagery: "航巡影像与复核",
   exchange: "采集与共享演练",
 };
 
