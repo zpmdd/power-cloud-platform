@@ -221,7 +221,7 @@ export function PlanTables({
                         <p className="text-xs">
                           {existing.code} · 登记时计划 V{existing.planVersion}
                           {existing.planVersion !== row.version && (
-                            <span className="block text-muted-foreground">按任务登记时的设备次序核对。</span>
+                            <span className="text-muted-foreground block">按任务登记时的设备次序核对。</span>
                           )}
                         </p>
                       )}
