@@ -35,6 +35,17 @@ STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 VITE_ENTRIES = {"screen": "src/main.js", "pad": "src/main.tsx"}
 
 
+def announce(*values, file=None, flush=True):
+    """进度由调用方选读。管道断开后，仍要执行核验、清理并按实际结果退出。"""
+    stream = sys.stdout if file is None else file
+    try:
+        print(*values, file=stream, flush=flush)
+    except BrokenPipeError:
+        # 仅替换本进程中已断开的输出，避免解释器退出时再次刷新而把状态码改为 120。
+        with open(os.devnull, "wb") as sink:
+            os.dup2(sink.fileno(), stream.fileno())
+
+
 def require(condition):
     if not condition:
         raise RuntimeError()
@@ -44,7 +55,7 @@ def require(condition):
 def step(result, name, hint):
     # 输出管道被提前关闭也要能进入清理步骤。
     with suppress(OSError):
-        print("→", name, flush=True)
+        announce("→", name)
     start = time.monotonic()
     item = dict(name=name, status="failed")
     result["checks"].append(item)
@@ -216,7 +227,7 @@ def execute(args, result):
             work = Path(folder.name)
             env = dict(verify.environment(work), npm_config_offline="true", npm_config_update_notifier="false")
             selection = argparse.Namespace(commit=args.commit, frontend_only=False, backend_only=args.api_only)
-            source, sha = verify.snapshot(work, selection, env)
+            source, sha = verify.snapshot(work, selection, env, announce)
             require(args.commit == "HEAD" or sha.startswith(args.commit))
             result["commit"] = sha
             require((source / "services/api/server.py").is_file())
@@ -253,7 +264,7 @@ def main():
             require(args.json.suffix == ".json" and verify.ROOT not in args.json.parents)
             require(args.json.parent.is_dir() and not os.path.lexists(args.json))
         except (OSError, RuntimeError):
-            print("请指定仓库外已有目录中的新 .json 文件", file=sys.stderr)
+            announce("请指定仓库外已有目录中的新 .json 文件", file=sys.stderr)
             return 1
     try:
         execute(args, result)
@@ -266,7 +277,7 @@ def main():
         code = 1
     for item in result["checks"]:
         if "hint" in item:
-            print("失败 ·", item["name"], "·", item["hint"], file=sys.stderr)
+            announce("失败 ·", item["name"], "·", item["hint"], file=sys.stderr)
     if args.json:
         try:
             # 完成写入后才发布，目标被抢先创建时也不能覆盖。
@@ -276,13 +287,13 @@ def main():
                 path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", "utf-8")
                 os.link(path, args.json)
         except OSError:
-            print("结果未能写入，请检查目录权限及文件名是否已占用", file=sys.stderr)
+            announce("结果未能写入，请检查目录权限及文件名是否已占用", file=sys.stderr)
             return 1
     passed = sum(item["status"] == "passed" for item in result["checks"])
     scope = "仅 API" if args.api_only else "API 和三端"
     mode = "仅预检" if args.check_only else "预检和试启"
-    print(" · ".join(f"{name} {version}" for name, version in result["versions"].items()))
-    print(f"本机虚构演练 · {scope} · {mode} · {result['status']} · 已通过 {passed}/{len(result['checks'])} 项")
+    announce(" · ".join(f"{name} {version}" for name, version in result["versions"].items()))
+    announce(f"本机虚构演练 · {scope} · {mode} · {result['status']} · 已通过 {passed}/{len(result['checks'])} 项")
     return code
 
 

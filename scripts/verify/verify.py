@@ -41,14 +41,14 @@ def environment(work):
                 GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
 
 
-def snapshot(work, args, env):
+def snapshot(work, args, env, announce=print):
     git = ["git", "--no-replace-objects", "-C", str(ROOT)]
     revision = subprocess.run(git + ["rev-parse", "--verify", "--quiet", "--end-of-options",
                                     args.commit + "^{commit}"], env=env, text=True, stdout=subprocess.PIPE)
     sha = revision.stdout.strip()
     if revision.returncode or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
         raise RuntimeError("找不到指定的本地提交，请检查提交号或引用")
-    print(f"电力云平台 · 验证提交 {sha}", flush=True)
+    announce(f"电力云平台 · 验证提交 {sha}", flush=True)
     paths = [".gitignore", "services/api", "modules"]
     if not args.frontend_only:
         paths.extend(["tests/api", "scripts/dev"])

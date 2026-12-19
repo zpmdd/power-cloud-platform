@@ -62,6 +62,38 @@ class HandoverTest(unittest.TestCase):
         self.assertTrue(all(item["status"] == "passed" for item in data["checks"]))
         self.assertIn("跨站拒绝", process.stdout)
 
+    def test_closed_progress_pipe_preserves_outcome_and_cleanup(self):
+        for phase, revision, expected in (("before", self.commit, 0), ("probe", self.commit, 0),
+                                          ("failure", "fictional-marker", 1)):
+            with self.subTest(phase=phase):
+                target = self.work / (phase + ".json")
+                args = [sys.executable, "-B", str(h.HERE / "handover.py"), revision,
+                        "--api-only", "--json", str(target)]
+                env = dict(os.environ, **self.env)
+                if phase == "probe":
+                    with subprocess.Popen(args, cwd=self.work, env=env, stdout=subprocess.PIPE,
+                                          stderr=subprocess.PIPE) as proc:
+                        for line in proc.stdout:
+                            if line.startswith("→ API 站点".encode()):
+                                break
+                        else:
+                            self.fail("未进入 API 试启")
+                        proc.stdout.close()
+                        code = proc.wait(timeout=60)
+                        self.assertNotIn(b"BrokenPipeError", proc.stderr.read())
+                else:
+                    read, write = os.pipe()
+                    os.close(read)
+                    with os.fdopen(write, "wb") as pipe:
+                        code = subprocess.run(args, cwd=self.work, env=env, stdout=pipe, stderr=pipe,
+                                              timeout=60).returncode
+                result = json.loads(target.read_text("utf-8"))
+                self.assertEqual(code, expected)
+                self.assertEqual(result["status"], "failed" if expected else "passed")
+                self.assertEqual(result["checks"][-1]["name"], "清理临时目录")
+                self.assertEqual(result["checks"][-1]["status"], "passed")
+                self.assertFalse(any(self.work.glob("pch-*")))
+
     def test_bad_revision_never_runs_or_echoes_input(self):
         with patch.object(h, "dependencies") as install:
             self.cli("fictional-marker", expected=1)
