@@ -113,7 +113,8 @@ def run(label, command, cwd, env, verbose, *, unittest=False):
         print(output, end="")
     summaries = re.findall(r"(?m)^Ran (\d+) tests? in |^(?:#|ℹ) tests (\d+)|^\s*Tests\s+(\d+) passed", output)
     counts = [int(next(filter(None, group))) for group in summaries]
-    if 0 in counts or (unittest and not counts):
+    expects_tests = unittest or command in (["npm", "test"], ["npm", "run", "test:api"])
+    if 0 in counts or (expects_tests and not counts):
         raise RuntimeError(f"{label} 未发现测试或缺少测试结果")
     details = f" · {sum(counts)} 项测试" if counts else ""
     print(f"  通过{details} · {time.monotonic() - started:.1f} 秒", flush=True)

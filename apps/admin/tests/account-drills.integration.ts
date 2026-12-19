@@ -21,6 +21,7 @@ function readUsers(): [string, string][] {
     if (
       Array.isArray(rows) &&
       rows.length === 2 &&
+      rows[0]?.[0] !== rows[1]?.[0] &&
       rows.every(
         (row) => Array.isArray(row) && row.length === 2 && row.every((v) => typeof v === "string" && v.length > 0),
       )
@@ -99,7 +100,7 @@ test("同站同岗换人后，旧的采集、两票、机巢和模板请求均�
   const previous = pending(old);
   await logout();
   const current = await enter(1);
-  assert.notEqual(old.actorId, current.actorId);
+  assert.ok(old.actorId !== current.actorId, "换人核验须使用两个不同身份");
   const transport = t.mock.method(globalThis, "fetch");
   try {
     const results = await Promise.allSettled([
@@ -128,11 +129,11 @@ test("同站同岗换人后，旧的采集、两票、机巢和模板请求均�
   assert.equal((await get<Planning>(url)).templates.length, 0);
   const fresh = pending(current);
   const accepted = await exchange.submit(fresh.scope, data, message, signal);
-  assert.equal(accepted.actorId, current.actorId);
+  assert.ok(accepted.actorId === current.actorId, "登记回执身份不符");
   const receipt = await tickets.resolveRequest(fresh.ctx, fresh.drill, signal, false);
   assert.ok(receipt.kind === "saved" && receipt.row.history[0].actorId === current.actorId);
-  assert.equal((await flights.save(fresh.nest, signal)).confirmed?.actorId, current.actorId);
-  assert.equal((await plans.saveChange(fresh.template, signal)).actorId, current.actorId);
+  assert.ok((await flights.save(fresh.nest, signal)).confirmed?.actorId === current.actorId, "机巢回执身份不符");
+  assert.ok((await plans.saveChange(fresh.template, signal)).actorId === current.actorId, "模板回执身份不符");
 });
 
 type Operation = typeof import("../src/hooks/use-resource").useOperation;

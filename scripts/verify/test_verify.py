@@ -71,6 +71,15 @@ class VerifyTest(unittest.TestCase):
             with self.subTest(result=result), self.assertRaisesRegex(RuntimeError, "未发现测试"):
                 run(result)
 
+    def test_frontend_tests_must_report_results_even_after_exit_zero(self):
+        for command in (["npm", "test"], ["npm", "run", "test:api"]):
+            with self.subTest(command=command), redirect_stdout(io.StringIO()), patch.object(verify.subprocess, "Popen") as popen:
+                process = popen.return_value.__enter__.return_value
+                process.returncode = 0
+                process.communicate.return_value = ("没有运行用例", None)
+                with self.assertRaisesRegex(RuntimeError, "缺少测试结果"):
+                    verify.run("前端用例", command, None, os.environ, False)
+
     def test_default_stops_on_first_failure(self):
         self.assertEqual(self.cli(failures={"services/api": RuntimeError("测试失败")}), 1)
         self.assertEqual(self.started, ["services/api"])

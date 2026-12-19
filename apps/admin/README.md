@@ -62,7 +62,7 @@ NEXT_PUBLIC_IDENTITY_MODE=demo NEXT_PUBLIC_API_BASE=http://127.0.0.1:8100/api NE
 | --- | --- |
 | `npm run check` | Biome 与 TypeScript |
 | `npm test` | 对账、读数、状态、标签与偏好单元测试 |
-| `npm run test:api` | 使用 Python 3.9 以上版本启动独立临时库和随机端口，验证后台客户端、真实 API、CSV 和附件 |
+| `npm run test:api` | 使用 Python 3.9 以上版本启动独立临时库和随机端口，逐个运行基础、航巡和账号用例，验证后台客户端、真实 API、CSV 和附件。任一文件缺少测试结果、未执行或未全部通过都会报错 |
 | `npm run build` | Next.js 生产构建 |
 | `npm start` | 在 3100 端口启动构建产物，先停止同端口的开发服务 |
 
