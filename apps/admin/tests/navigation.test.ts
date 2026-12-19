@@ -58,6 +58,19 @@ test("按业务入口定位，完整名称首先命中承载该功能的页面",
   }
 });
 
+test("演练查询服从原页面可见范围，隐藏后最近记录不再命中", () => {
+  for (const [word, id, topic] of [
+    ["低电告警", "devices", "航巡演练"],
+    ["数据监控", "records", "采集与共享"],
+    ["模拟许可", "tickets", "两票流程演练"],
+  ]) {
+    const first = results(word)[0];
+    assert.deepEqual([first.page.id, first.topic], [id, topic]);
+    const visible = pages.filter((page) => page.id !== id);
+    assert.deepEqual(searchGroups(word, [first.page.url], visible), []);
+  }
+});
+
 test("别名返回对应主题和分组，兼容中英文间隔、全角与词序", () => {
   for (const [query, title, topic, group] of [
     ["审核 消缺", "缺陷与消缺", "消缺审核", "缺陷管理"],
