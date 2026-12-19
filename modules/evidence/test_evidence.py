@@ -95,6 +95,7 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(task["history"][-1]["photos"], task["photos"])
         self.assertNotIn("dataUrl", json.dumps(task))
         for ref, (kind, content) in zip(task["photos"], images):
+            self.assertRegex(ref["id"], r"^[0-9a-f]{12}8[0-9a-f]{19}$")
             self.assertEqual(ref, dict(id=ref["id"], name="虚构色块." + kind,
                                        mime="image/" + kind, size=len(content), sha256=sha256(content).hexdigest()))
             for role in ("operator", "reviewer", "manager"):
@@ -165,11 +166,26 @@ class EvidenceTest(unittest.TestCase):
                 self.assert_unavailable(task, pid)
 
     def test_duplicate_generated_id_leaves_no_partial_batch(self):
-        with patch.object(evidence, "uuid4") as make_id:
-            make_id.return_value.hex = "a" * 32
+        with patch.object(evidence, "new_photo_id", return_value=evidence.new_photo_id()):
             with self.assertRaises(sqlite3.IntegrityError):
                 evidence.save(self.db, "S1", self.task["id"], 2, [upload(png())] * 2)
         self.assertEqual(self.count(), 0)
+
+    def test_missing_digest_or_unknown_id_version_blocks_resubmission(self):
+        sent = self.act(self.task, "submit", photos=[upload(png())])
+        returned = self.act(sent, "return")
+        original, = returned["photos"]
+        # 两个位置和原件行保持一致，单独考察版本位与摘要要求。
+        for marker, keep in (("8", False), ("7", True), ("7", False)):
+            with self.subTest(marker=marker, keep=keep):
+                task = json.loads(json.dumps(returned))
+                pid = original["id"][:12] + marker + original["id"][13:]
+                self.db.execute("UPDATE evidence_photos SET id=?", (pid,))
+                for group in (task, task["history"][1]):
+                    group["photos"][0]["id"] = pid
+                    if not keep:
+                        del group["photos"][0]["sha256"]
+                self.assert_unavailable(task, pid)
 
     def test_rows_must_match_the_first_version_and_all_references(self):
         sent = self.act(self.task, "submit", photos=[upload(png())])
@@ -218,9 +234,6 @@ class EvidenceTest(unittest.TestCase):
                 group["photos"][0]["sha256"] = sha256(bad).hexdigest()
             self.assert_unavailable(task, pid)
             self.assertEqual(verify.call_count, 4)
-            for group in (task, task["history"][1]):
-                del group["photos"][0]["sha256"]
-            self.assert_unavailable(task, pid)
 
     def test_wrong_station_task_role_and_version(self):
         task = self.act(self.task, "submit", photos=[upload(png())])

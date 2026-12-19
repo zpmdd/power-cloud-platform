@@ -4,7 +4,6 @@ import json
 import re
 import sqlite3
 from hashlib import sha256
-from uuid import uuid4
 
 from domain import STATIONS, Problem, check
 from modules.evidence import images
@@ -42,12 +41,6 @@ def prepare(photos):
     return prepared
 
 
-def _new_id():
-    # 旧图使用 UUIDv4。新图以 UUIDv8 标识须有校验依据，避免依据单独丢失时降为旧图。
-    value = uuid4().hex
-    return value[:12] + "8" + value[13:]
-
-
 def _manifest(key, action, rows):
     refs = [[pos, pid, name, mime, len(content), sha256(content).hexdigest()]
             for pos, pid, name, mime, content in rows]
@@ -58,7 +51,7 @@ def save(db, sid, did, version, action, prepared):
     if not prepared:
         return
     key = sid, did, version
-    rows = [(pos, _new_id(), *photo) for pos, photo in enumerate(prepared, 1)]
+    rows = [(pos, images.new_photo_id(), *photo) for pos, photo in enumerate(prepared, 1)]
     saved = db.executemany("""
         INSERT INTO defects_photos(stationId,defectId,version,position,id,name,mime,content)
         VALUES (?,?,?,?,?,?,?,?)""", ((*key, *row) for row in rows))

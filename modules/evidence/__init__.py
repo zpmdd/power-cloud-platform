@@ -3,11 +3,10 @@ import json
 import re
 from hashlib import sha256
 from threading import Lock
-from uuid import uuid4
 
 from domain import Problem, check, station_allowed, valid_task_history
 
-from .images import MAX_BYTES, decode, valid_name, verify
+from .images import MAX_BYTES, decode, new_photo_id, valid_name, verify
 
 
 _UNAVAILABLE = "巡检照片原件缺失、损坏或与提交记录不符，请核实"
@@ -57,8 +56,10 @@ def _group(record):
     refs = record.get("photos", [])
     check(isinstance(refs, list) and len(refs) <= 3, 409, _UNAVAILABLE)
     for ref in refs:
+        # 旧编号可能早于摘要字段，也可能已带摘要。新编号的每一处引用都必须有摘要。
         check(isinstance(ref, dict) and ref.keys() in (_LEGACY, _FIELDS)
               and isinstance(ref["id"], str) and re.fullmatch(r"[0-9a-f]{32}", ref["id"])
+              and (ref["id"][12] == "4" or (ref["id"][12] == "8" and "sha256" in ref))
               and valid_name(ref["name"]) and ref["name"] == ref["name"].strip()
               and ref["mime"] in ("image/png", "image/jpeg")
               and type(ref["size"]) is int and 0 < ref["size"] <= MAX_BYTES
@@ -133,7 +134,7 @@ def save(db, sid, tid, version, photos):
             refs.append(reusable.pop(pid).copy())
         else:
             name, mime, content = decode(photo)
-            pid = uuid4().hex
+            pid = new_photo_id()
             refs.append(dict(id=pid, name=name, mime=mime, size=len(content),
                              sha256=_digest(mime, content, decoded=True)))
             additions.append((sid, tid, pid, version, name, mime, content))

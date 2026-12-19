@@ -169,31 +169,49 @@ class InspectionOriginalTest(unittest.TestCase):
                         self.assertNotIn(ref[field], json.loads(raw)["error"])
 
     def test_legacy_and_new_in_one_round_survive_restart_and_revocation(self):
-        old, new = png(128), png(128, pixels=b"\0\xab\x29\x13")
+        old, signed, new = png(128), png(128, b"\0abc"), png(128, b"\0xyz")
+        # 两代旧服务依次写入虚构色块所得的引用。旧编号在引入摘要后仍沿用过一段时间。
+        legacy = dict(id="d8f3c93035fc4cf8b86f8962643f1c5d", name="虚构色块.png", mime="image/png", size=128)
+        prior = dict(id="f19c84bec1274b9a8ab1a727a7cfbc18", name="虚构色块.png", mime="image/png", size=128,
+                     sha256=sha256(signed).hexdigest())
         for demo in (True, False):
             with self.subTest(demo=demo):
                 with self.service(demo=demo):
                     task = self.request("operator", test_business.TASKS, dict(planId="S1-P1"))
-                    sent = self.action(task, "submit", photos=[upload(old)])
-                    # 仅在临时库模拟旧版写入，任务与历史都只有四字段。
-                    for record in (sent, sent["history"][1]):
-                        del record["photos"][0]["sha256"]
+                    first = self.action(task, "submit")
+                    sent = self.action(self.action(first, "return"), "submit")
+                    sent["history"][1]["photos"] = [legacy]
+                    sent["photos"] = sent["history"][3]["photos"] = [legacy, prior]
                     with closing(sqlite3.connect(self.demo if demo else self.business)) as db, db:
+                        for version, ref, data in ((2, legacy, old), (4, prior, signed)):
+                            db.execute("INSERT INTO evidence_photos VALUES(?,?,?,?,?,?,?)",
+                                       ("S1", task["id"], ref["id"], version, ref["name"], ref["mime"], data))
                         db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?",
                                    (json.dumps(sent), "S1", task["id"]))
-                    legacy, = sent["photos"]
                     self.original(sent, legacy, old)
+                    self.original(sent, prior, signed)
+                    # 四字段也须能解码，带摘要的旧编号还须拒绝同名同长的另一张有效图。
+                    with closing(sqlite3.connect(self.demo if demo else self.business)) as db:
+                        for ref, raw, wrong in ((legacy, old, bytes(128)), (prior, signed, new)):
+                            with db:
+                                db.execute("UPDATE evidence_photos SET content=? WHERE id=?", (wrong, ref["id"]))
+                            self.original(sent, ref, status=409)
+                            with db:
+                                db.execute("UPDATE evidence_photos SET content=? WHERE id=?", (raw, ref["id"]))
                     returned = self.action(sent, "return")
-                    revised = self.action(returned, "submit", photos=[upload(new), dict(id=legacy["id"])])
-                    added, kept = revised["photos"]
-                    self.assertEqual(kept, legacy)
+                    revised = self.action(returned, "submit", photos=[
+                        dict(id=prior["id"]), upload(new), dict(id=legacy["id"])])
+                    added = revised["photos"][1]
+                    self.assertEqual(added["id"][12], "8")
                     self.assertEqual(added["sha256"], sha256(new).hexdigest())
-                    self.assertEqual(revised["history"][1], sent["history"][1])
-                    self.assertEqual(revised["history"][3]["photos"], [added, legacy])
+                    self.assertEqual(revised["photos"], [prior, added, legacy])
+                    self.assertEqual(revised["history"][:4], sent["history"])
+                    self.assertEqual(revised["history"][5]["photos"], [prior, added, legacy])
 
                 with self.service(demo=demo):
                     self.assertEqual(self.request("operator", test_business.TASKS), [revised])
                     self.original(revised, added, new)
+                    self.original(revised, prior, signed)
                     self.original(revised, legacy, old)
                     returned = self.action(revised, "return")
                     cleared = self.action(returned, "submit")
@@ -201,9 +219,10 @@ class InspectionOriginalTest(unittest.TestCase):
                     detail = self.request("reviewer", f"/stations/S1/inspections/{task['id']}/history")
                     self.assertEqual(detail["history"], archived["history"])
                     self.assertEqual([e.get("photos") for e in detail["history"] if e["action"] == "submit"],
-                                     [[legacy], [added, legacy], []])
+                                     [[legacy], [legacy, prior], [prior, added, legacy], []])
                     self.original(archived, legacy, old)
                     self.original(archived, added, new)
+                    self.original(archived, prior, signed)
                     if not demo:
                         directory = AccountDirectory(self.accounts)
                         actor, = [a for a in directory.list() if a["role"] == "reviewer"]
@@ -211,6 +230,44 @@ class InspectionOriginalTest(unittest.TestCase):
                         self.original(archived, legacy, status=401)
                         self.original(archived, added, status=401)
                         self.original(archived, added, new, role="operator")
+
+    def test_missing_only_or_all_digests_blocks_history_and_rolls_back_batch(self):
+        for demo in (True, False):
+            with self.subTest(demo=demo), self.service(demo=demo):
+                good = self.request("operator", test_business.TASKS, dict(planId="S1-P1"))
+                good = self.action(good, "submit", photos=[photo()])
+                for keep in (False, True):
+                    with self.subTest(keep=keep):
+                        task = self.request("operator", test_business.TASKS, dict(planId="S1-P1"))
+                        first = self.action(task, "submit", photos=[upload(png(128))])
+                        ref, = first["photos"]
+                        replacement = [upload(png(128, b"\0abc"))]
+                        if keep:
+                            replacement.append(dict(id=ref["id"]))
+                        current = self.action(self.action(first, "return"), "submit", photos=replacement)
+                        self.original(current, ref, png(128))
+                        # 图已被移除时只剩首次历史。沿用时同时损坏两轮历史及顶层，原件均未改。
+                        copies = [p for row in [current, *current["history"]]
+                                  for p in row.get("photos", []) if p["id"] == ref["id"]]
+                        self.assertEqual(len(copies), 3 if keep else 1)
+                        for copy in copies:
+                            del copy["sha256"]
+                        with closing(sqlite3.connect(self.demo if demo else self.business)) as db:
+                            with db:
+                                db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?",
+                                           (json.dumps(current), "S1", task["id"]))
+                            before = db.execute("PRAGMA data_version").fetchone()
+                            self.original(current, ref, status=409)
+                            self.original(current, current["photos"][0], status=409)
+                            items = [dict(id=t["id"], version=t["version"]) for t in (good, current)]
+                            for action in ("archive", "return"):
+                                self.action(current, action, 409)
+                                body = dict(action=action, note="虚构审核", items=items)
+                                result = self.request("reviewer", test_business.TASKS + "/review", body, 409)
+                                self.assertIn("第 2 行", result["error"])
+                                self.assertIn(task["id"], result["error"])
+                            self.assertEqual(db.execute("PRAGMA data_version").fetchone(), before)
+                self.assertEqual(self.action(good, "archive")["status"], "archived")
 
     def test_same_name_same_size_swap_and_missing_original_stop_read_and_reuse(self):
         initial, swapped = png(128), png(128, pixels=b"\0\xab\x29\x13")

@@ -3,6 +3,7 @@ import base64
 import binascii
 import struct
 import zlib
+from uuid import uuid4
 
 from domain import Problem, check
 
@@ -11,6 +12,12 @@ from . import jpeg
 
 MAX_BYTES = 512 * 1024
 TYPES = {"data:image/png;base64": "image/png", "data:image/jpeg;base64": "image/jpeg"}
+
+
+def new_photo_id():
+    """保留 32 位十六进制编号，用 UUIDv8 区分必须带校验依据的新图和旧版 UUIDv4。"""
+    value = uuid4().hex
+    return value[:12] + "8" + value[13:]
 
 
 def valid_name(name):
