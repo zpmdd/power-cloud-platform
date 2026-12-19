@@ -21,6 +21,7 @@ API_COMMAND = [sys.executable, "-B", "services/api/server.py"]
 HOST = "127.0.0.1"
 PORTS = {"api": 8100, "admin": 3100, "screen": 5173, "pad": 5180}
 ACCOUNT_PAD_PORT = 3101
+ACCOUNT_SCREEN_PORT = 3102
 DEFAULT = ("api", "admin", "screen")
 START_TIMEOUT = 60
 STOP_TIMEOUT = 5
@@ -31,10 +32,10 @@ def options():
     parser.add_argument("action", choices=("start", "check", "stop"), nargs="?", default="start",
                         help="前台启动（默认）、只检查或请求停止")
     parser.add_argument("modules", metavar="模块", nargs="*",
-                        help="按需指定 api admin screen pad，默认启动前三项，stop 默认全部")
+                        help="按需指定 api admin screen pad，演示默认前三项，账号默认前两项，stop 默认全部")
     parser.add_argument("--with-pad", action="store_true", help="同时选择 PAD（演示 5180，账号 3101）")
     parser.add_argument("--accounts", type=Path, metavar="PATH",
-                        help="本机账号库，默认 api 和 admin，可选 pad，不支持 screen")
+                        help="本机账号库，可显式选择 screen（3102）和 pad（3101）")
     parser.add_argument("--temp-db", action="store_true", help="使用退出即清理的独立业务库，保留账号库")
     parser.add_argument("--api-port", type=int, default=PORTS["api"], help="指定 API 端口")
     args = parser.parse_intermixed_args()
@@ -45,17 +46,18 @@ def options():
     unknown = set(names) - PORTS.keys()
     if unknown:
         parser.error("未知模块 " + ", ".join(sorted(unknown)))
-    if args.accounts and (args.action == "stop" or "screen" in names):
-        parser.error("--accounts 仅适用于启动或检查 api、admin、pad，不能选择 screen")
+    if args.accounts and args.action == "stop":
+        parser.error("--accounts 只用于启动或检查，停止时只需指定模块")
     if args.temp_db and ("api" not in names or args.action == "stop"):
         parser.error("--temp-db 需与 api 一起启动或检查")
     if not 1 <= args.api_port <= 65535:
         parser.error("API 端口应在 1 到 65535 之间")
-    if args.api_port != PORTS["api"] and (args.action == "stop" or "screen" in names):
-        parser.error("--api-port 只用于启动或检查。大屏使用默认 API 端口")
+    if args.api_port != PORTS["api"] and (args.action == "stop" or ("screen" in names and not args.accounts)):
+        parser.error("--api-port 只用于启动或检查。演示大屏使用默认 API 端口")
     ports = dict(PORTS, api=args.api_port)
     if args.accounts:
         ports["pad"] = ACCOUNT_PAD_PORT
+        ports["screen"] = ACCOUNT_SCREEN_PORT
     args.ports = {name: port for name, port in ports.items() if name in names}
     # 前端单独启动时也不能把 API 指向自己的监听端口。
     for name, port in args.ports.items():
@@ -146,11 +148,25 @@ def try_lock(handle):
         return False
 
 
+def require_lock(handle, name):
+    if not try_lock(handle):
+        raise RuntimeError(f"{name} 已由本仓库的启动器管理")
+
+
+def check_locks(names):
+    # 不同模式共用模块锁，即使端口不同也不能同时启动。预检不创建或清空锁文件。
+    for name in names:
+        try:
+            with (STATE / f"{name}.lock").open("rb") as handle:
+                require_lock(handle, name)
+        except FileNotFoundError:
+            continue
+
+
 def reserve(stack, name):
     # 启动器持锁至回收完成。锁内空文件表示运行，stop 写入请求，无需保存或信任 PID。
     handle = stack.enter_context((STATE / f"{name}.lock").open("ab", buffering=0))
-    if not try_lock(handle):
-        raise RuntimeError(f"{name} 已由本仓库的启动器管理")
+    require_lock(handle, name)
     handle.truncate(0)
     return handle
 
@@ -184,11 +200,11 @@ def request_stop(names):
                 time.sleep(0.1)
 
 
-def launch(name, port, api_port, db, accounts=None, *, with_pad=False):
+def launch(name, port, api_port, db, accounts=None, *, with_pad=False, with_screen=False):
     cwd = ROOT
     env = os.environ.copy()
     for key in ("NEXT_PUBLIC_IDENTITY_MODE", "NEXT_PUBLIC_API_BASE", "NEXT_PUBLIC_ACCOUNT_PAD",
-                "VITE_IDENTITY_MODE", "VITE_API_BASE"):
+                "NEXT_PUBLIC_ACCOUNT_SCREEN", "VITE_IDENTITY_MODE", "VITE_API_BASE"):
         env.pop(key, None)
     if name == "api":
         cmd = API_COMMAND + ["--port", str(port), "--db", str(db)]
@@ -203,11 +219,12 @@ def launch(name, port, api_port, db, accounts=None, *, with_pad=False):
             env["NEXT_PUBLIC_API_BASE"] = base
             env["NEXT_PUBLIC_IDENTITY_MODE"] = mode
             env["NEXT_PUBLIC_ACCOUNT_PAD"] = "1" if accounts and with_pad else "0"
+            env["NEXT_PUBLIC_ACCOUNT_SCREEN"] = "1" if accounts and with_screen else "0"
             cmd = ["node", "node_modules/.bin/next", "dev", "--hostname", HOST, "--port", str(port)]
         else:
-            if name == "pad":
-                env["VITE_IDENTITY_MODE"] = mode
-                env["VITE_API_BASE"] = base
+            env["VITE_IDENTITY_MODE"] = mode
+            # 演示大屏只走 Vite 的同源代理。
+            env["VITE_API_BASE"] = "" if name == "screen" and not accounts else base
             cmd = ["node", "node_modules/.bin/vite", "--host", HOST, "--port", str(port), "--strictPort"]
     return subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True, stdin=subprocess.PIPE)
 
@@ -287,7 +304,8 @@ def supervise(args):
         for name, port in args.ports.items():
             if stopping:
                 return
-            children[name] = launch(name, port, args.api_port, db, args.accounts, with_pad="pad" in args.ports)
+            children[name] = launch(name, port, args.api_port, db, args.accounts,
+                                    with_pad="pad" in args.ports, with_screen="screen" in args.ports)
         deadline = time.monotonic() + START_TIMEOUT
         waiting = set(children)
         while children and not stopping:
@@ -323,6 +341,7 @@ def main():
             check_databases(args)
             check_dependencies(args.ports)
             check_ports(args.ports)
+            check_locks(args.ports)
             mode = "本机账号" if args.accounts else "演示角色"
             print(f"{mode}模式检查通过 " + " ".join(f"{key}={port}" for key, port in args.ports.items()), flush=True)
             if args.action == "start":
