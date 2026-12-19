@@ -63,7 +63,7 @@ class MonthlySourcesTest(unittest.TestCase):
             same = self.read()
         self.assertEqual(changed[:2], [1, 1])
         self.assertGreater(changed[2], 0)
-        for name in ("gridSnapshot", "meter", "generation", "defects", "snapshot"):
+        for name in ("gridSnapshot", "meter", "generation", "firstPlans", "defects", "snapshot"):
             self.assertEqual(same[name], baseline[name], name)
         self.assertFalse(self.reader.in_transaction)
         with self.assertRaises(domain.Problem) as error:
@@ -75,6 +75,60 @@ class MonthlySourcesTest(unittest.TestCase):
         self.assertEqual(current["generation"]["planKwh"], baseline["generation"]["planKwh"] + 19)
         self.assertNotEqual(current["defects"]["snapshot"], baseline["defects"]["snapshot"])
         self.assertNotEqual(current["snapshot"], baseline["snapshot"])
+
+    def revise(self, source, version, value, month="2026-11"):
+        self.writer.row_factory = sqlite3.Row
+        path = urlsplit(f"/api/stations/S1/{source}/plans/{month}")
+        method = "POST" if source == "metering" and version == 0 else "PUT"
+        with self.writer:
+            server.route(self.writer, method, path, "operator",
+                         dict(version=version, kwh=value, reason="虚构计划修订依据"))
+
+    def test_first_plan_uses_same_month_and_includes_seeded_versions(self):
+        origin = {"generation": 5616000, "export": 5250000}
+        self.assertEqual(self.read()["firstPlans"], origin)
+        for source in ("generation", "metering"):
+            self.revise(source, 1, 0)
+            self.revise(source, 2, 90000)
+        with self.assertRaises(domain.Problem) as conflict:
+            self.read()
+        self.assertEqual(conflict.exception.status, 409)
+        result = self.read(self.get("?" + PERIOD)["snapshot"])
+        self.assertEqual(result["firstPlans"], origin)
+        self.assertEqual(result["generation"]["planKwh"], 90000)
+        self.assertEqual(result["meter"]["metrics"]["export"]["planKwh"], 90000)
+        self.assertNotIn("虚构计划修订依据", str(result))
+
+    def test_missing_new_zero_and_revised_plan(self):
+        period = "year=2028&startMonth=2&endMonth=2&status=all"
+
+        def origins():
+            snap = self.get("?" + period)["snapshot"]
+            return self.get("/reconciliation?" + period + "&snapshot=" + snap)["firstPlans"]
+
+        self.assertEqual(origins(), {"generation": None, "export": None})
+        self.revise("generation", 0, 0, "2028-02")
+        self.revise("metering", 0, 100000, "2028-02")
+        self.revise("generation", 1, 500, "2028-02")
+        self.revise("metering", 1, 90000, "2028-02")
+        self.assertEqual(origins(), {"generation": 0, "export": 100000})
+
+    def test_incomplete_history_only_suppresses_affected_comparison(self):
+        for source in ("generation", "metering"):
+            self.revise(source, 1, 1500)
+            self.revise(source, 2, 1800)
+        grid = self.get("?" + PERIOD)["snapshot"]
+        first = self.read(grid)
+        with self.writer:
+            self.writer.execute("DELETE FROM metering_plans WHERE station='S1' AND period='2026-11' AND version=2")
+        second = self.read(grid)
+        self.assertEqual(second["firstPlans"], {"generation": 5616000, "export": None})
+        self.assertNotEqual(first["snapshot"], second["snapshot"])
+        with self.writer:
+            self.writer.execute("UPDATE generation_history SET beforeKwh=19 WHERE station='S1' AND period='2026-11' AND version=3")
+        third = self.read(grid)
+        self.assertEqual(third["firstPlans"], {"generation": None, "export": None})
+        self.assertEqual(third["generation"]["planKwh"], 1800)
 
     def test_outer_transaction_and_ticket_only_revision(self):
         self.reader.execute("BEGIN")

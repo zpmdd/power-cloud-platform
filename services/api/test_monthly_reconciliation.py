@@ -26,6 +26,7 @@ class ReconciliationHTTP(unittest.TestCase):
         self.assertRegex(data["asOf"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+08:00$")
         self.assertRegex(data["snapshot"], r"^[a-f0-9]{64}$")
         self.assertEqual(data["gridSnapshot"], grid["snapshot"])
+        self.assertEqual(data["firstPlans"], {"generation": 5616000, "export": 5250000})
         self.assertEqual(data["meter"], self.as_operator("stations/S1/metering?month=2026-11"))
         self.assertEqual(data["generation"], self.as_operator("stations/S1/generation?month=2026-11"))
         report = self.as_operator("stations/S1/defects/stats/report?month=2026-11")
@@ -87,3 +88,5 @@ class ReconciliationHTTP(unittest.TestCase):
         for key in ("generation", "defects", "meter"):
             self.assertEqual(report[key]["stationId"], "S2")
         self.assertEqual(report["meter"]["metrics"]["generation"]["actualKwh"], 4094460)
+        self.assertEqual(report["firstPlans"]["export"], 3921183)
+        self.assertEqual(report["firstPlans"]["generation"], report["generation"]["planKwh"])
