@@ -1,4 +1,5 @@
 """按站点和影像单回放历史，核对两个批次、原图、类别及关联工单。"""
+from collections import defaultdict
 from datetime import datetime
 from hashlib import sha256
 import json
@@ -10,6 +11,7 @@ from modules.evidence import images
 from . import rules
 
 DAMAGED = "影像、判读历史或关联工单不一致，请核对备份"
+BATCH_SIZE = 128
 
 
 def initialize(db):
@@ -44,14 +46,11 @@ def _original(ref, content):
     images.verify(ref["mime"], content)
 
 
-def _files(db, sid, key, history, full):
+def _files(rows, history, full):
     refs = {(step["version"], k): step[k] for step in history if step["action"] in rules.CAPTURES
             for k in rules.CHANNELS}
     require(len({r["sha256"] for r in refs.values()}) == len(refs))
-    # 总览只读元数据和长度。下载、后续判读和恢复核验时另核对字节与图像格式。
-    column = "content" if full else "length(content)"
-    for version, kind, pid, value in db.execute(f"""
-            SELECT version,kind,id,{column} FROM imagery_files WHERE stationId=? AND caseId=?""", (sid, key)):
+    for version, kind, pid, value in rows:
         ref = refs.pop((version, kind), None)
         require(ref and pid == ref["id"])
         if full:
@@ -80,35 +79,29 @@ def original(db, item, pid):
     raise Problem(404, "本单没有该影像")
 
 
-def _defect(db, sid, key, did, history):
+def _defect(item, orders):
+    history, did = item["history"], item["defectId"]
     last = history[-1]
     if last["action"] != "approve" or history[-2]["finding"] != "abnormal":
         require(did is None)
         return
     require(rules.valid_id(did))
-    draft = rules.defect_fields(key, history[:-1])
-    linked = db.execute("""
-        SELECT d.deviceId,d.categoryId,d.categoryName,d.description,d.location,d.reportedAt,
-               h.action,h.role,h.at,h.note,t.observedAt
-        FROM defects_records d JOIN defects_history h
-        ON h.stationId=d.stationId AND h.defectId=d.id AND h.version=1
-        JOIN defects_event_times t ON t.stationId=d.stationId AND t.defectId=d.id AND t.version=1
-        WHERE d.stationId=? AND d.id=?""", (sid, did)).fetchone()
-    require(linked and tuple(linked) == (
-        draft["deviceId"], draft["categoryId"], history[-2]["categoryName"], draft["description"],
-        draft["location"], last["at"], "report", last["role"], last["at"],
-        draft["description"], draft["discoveredAt"]))
-    return defects.survey_order(db, sid, did)
+    draft = rules.defect_fields(item["id"], history[:-1])
+    order, source = orders[did]
+    require(source == (draft["deviceId"], draft["description"], draft["location"], draft["discoveredAt"]))
+    require(order["categoryId"] == draft["categoryId"] and order["categoryName"] == history[-2]["categoryName"])
+    # 工单重放已核对第一步为审核员报缺，且时间与 reportedAt 相同。
+    first = order["history"][0]
+    require(first["at"] == last["at"] and first["role"] == last["role"] and first["note"] == draft["description"])
+    return order
 
 
-def _replay(db, sid, row, tasks, types, full, include_defect):
+def _replay(sid, row, steps, tasks, types, categories):
     key, task, device, status, version, did, digest = row
     require(rules.valid_id(key) and task in tasks and device in types)
     history = []
     state = None
-    for v, number, action, at, role, actor, raw in db.execute("""
-            SELECT version,requestId,action,at,role,actorId,fields FROM imagery_steps
-            WHERE stationId=? AND caseId=? ORDER BY version""", (sid, key)):
+    for v, number, action, at, role, actor, raw in steps:
         require(v == len(history) + 1 and (actor is None or rules.valid_id(actor)))
         require(action in rules.allowed(state, history, role, actor))
         rules.request_number(number)
@@ -122,20 +115,59 @@ def _replay(db, sid, row, tasks, types, full, include_defect):
             if action == "capture":
                 require(fields["taskId"] == task)
         if "categoryId" in fields:
-            options = defects.categories.history(db, sid, fields["categoryId"])
-            require(any(c["version"] == fields["categoryVersion"] and c["deviceType"] == types[device]
-                        and c["enabled"] and c["name"] == fields["categoryName"] for c in options))
+            categories.add((fields["categoryId"], fields["categoryVersion"], types[device], fields["categoryName"]))
         history.append(dict(fields, version=v, requestId=number, action=action, at=at, role=role, actorId=actor))
         state = rules.STEPS[action][2]
     require(history and len(history) == version and state == status)
     item = dict(stationId=sid, id=key, simulation=True, taskId=task, deviceId=device, version=version,
                 status=status, defectId=did, history=history)
     require(report_snapshot(item) == digest)
-    _files(db, sid, key, history, full)
-    order = _defect(db, sid, key, did, history)
-    if include_defect:
-        item["defect"] = order
     return item
+
+
+def _check_categories(db, sid, expected):
+    # 一张单可能有多轮退回与更正。核对每次判读时引用的版本，不要求它仍是当前版本。
+    ids = list({row[0] for row in expected})
+    for start in range(0, len(ids), BATCH_SIZE):
+        batch = ids[start:start + BATCH_SIZE]
+        markers = ",".join("?" for _ in batch)
+        for cid, version, device, name, enabled in db.execute(f"""
+                SELECT id,version,deviceType,name,enabled FROM defects_category_versions
+                WHERE stationId=? AND id IN ({markers})""", (sid, *batch)):
+            if enabled:
+                expected.discard((cid, version, device, name))
+    require(not expected)
+
+
+def _batch(db, sid, rows, tasks, types, full, include_defect):
+    keys = [row[0] for row in rows]
+    markers = ",".join("?" for _ in keys)
+    steps, files = defaultdict(list), defaultdict(list)
+    for key, *step in db.execute(f"""
+            SELECT caseId,version,requestId,action,at,role,actorId,fields FROM imagery_steps
+            WHERE stationId=? AND caseId IN ({markers}) ORDER BY caseId,version""", (sid, *keys)):
+        steps[key].append(step)
+    if not full:
+        for key, *ref in db.execute(f"""
+                SELECT caseId,version,kind,id,length(content) FROM imagery_files
+                WHERE stationId=? AND caseId IN ({markers})""", (sid, *keys)):
+            files[key].append(ref)
+    categories = set()
+    items = [_replay(sid, row, steps[row[0]], tasks, types, categories) for row in rows]
+    _check_categories(db, sid, categories)
+    ids = [item["defectId"] for item in items if item["defectId"] is not None]
+    orders = defects.survey_orders(db, sid, ids)
+    for item in items:
+        key = item["id"]
+        # 全量恢复和办理仍逐张读原图，避免把整批二进制常驻内存。
+        refs = db.execute("""
+            SELECT version,kind,id,content FROM imagery_files WHERE stationId=? AND caseId=?""",
+            (sid, key)) if full else files[key]
+        _files(refs, item["history"], full)
+        order = _defect(item, orders)
+        if include_defect:
+            item["defect"] = order
+    return items
 
 
 def read(db, sid, key=None, *, full=False, tasks=None, include_defect=False):
@@ -152,7 +184,9 @@ def read(db, sid, key=None, *, full=False, tasks=None, include_defect=False):
                     AND s.caseId=imagery_cases.id AND s.version=imagery_cases.version) DESC"""
     rows = db.execute(sql, (sid,) if key is None else (sid, key))
     try:
-        items = [_replay(db, sid, row, by_id, types, full, include_defect) for row in rows]
+        items = []
+        while batch := rows.fetchmany(BATCH_SIZE):
+            items.extend(_batch(db, sid, batch, by_id, types, full, include_defect))
     except (Problem, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
         raise Problem(409, DAMAGED) from None
     if key is not None:

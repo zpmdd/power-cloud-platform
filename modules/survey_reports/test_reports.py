@@ -239,6 +239,52 @@ class ReportsTest(unittest.TestCase):
         self.db.rollback()
         self.assertTrue(self.get(download)[2])
 
+    def test_batch_reads_preserve_case_order_and_out_of_filter_checks(self):
+        # 同一类别、不同任务及工单，任务筛选仍需核对不在结果集中的其他影像。
+        cases = []
+        for index in range(6):
+            def send(path, body, role="operator"):
+                return self.send(path, dict(body, requestId=f'{index}-{body["requestId"]}'), role)
+
+            task = samples.register(self.send, str(index))
+            first = send("imagery", samples.batch(task))
+            path = "imagery/" + first["id"]
+            send(path + "/actions", samples.step(1, "interpret"))
+            send(path + "/recapture", samples.batch(task, 2))
+            send(path + "/actions", samples.step(3, "compare", note=f"虚构批次 {index}"))
+            case = send(path + "/actions", samples.step(4, "approve"), "reviewer")
+            if index % 2:
+                self.send("defects/" + case["defectId"] + "/actions", dict(action="start", version=1))
+            cases.append(case)
+        self.db.commit()
+        query = "tasks/" + cases[0]["taskId"]
+        statements = []
+        self.db.set_trace_callback(statements.append)
+        try:
+            report = self.get()
+            selected = self.get(query)
+        finally:
+            self.db.set_trace_callback(None)
+        self.assertEqual([c["id"] for c in report["items"]], [c["id"] for c in reversed(cases)])
+        self.assertEqual(selected["items"], [report["items"][-1]])
+        self.assertEqual([len(c["defect"]["history"]) for c in report["items"]], [2, 1]*3)
+        for table in ("imagery_steps", "imagery_files", "defects_records", "defects_history",
+                      "defects_category_versions"):
+            reads = [q for q in statements if "from " + table in q.lower() and "from imagery_cases" not in q.lower()]
+            self.assertEqual(len(reads), 2, table)
+
+        with patch.object(imagery.records, "BATCH_SIZE", 2):
+            self.assertEqual(self.get(), report)
+            self.assertEqual(self.get(query), selected)
+            self.db.row_factory = None
+            self.assertEqual(self.get(), report)
+            self.db.row_factory = sqlite3.Row
+            self.db.execute("DELETE FROM defects_event_times WHERE defectId=? AND version=1",
+                            (cases[-1]["defectId"],))
+            self.reject(409, query)
+            self.db.rollback()
+            self.assertEqual(self.get(query), selected)
+
     def test_export_bounds_and_selected_files_only(self):
         for i in range(8):
             task = samples.register(self.send, str(i))

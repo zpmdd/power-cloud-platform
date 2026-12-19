@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import date, datetime
 from hashlib import sha256
 from uuid import uuid4
@@ -187,19 +187,36 @@ def _item(row):
 BAD_SURVEY_ORDER = "航巡关联工单与处理记录不一致，请核对原始记录"
 
 
-def survey_order(db, sid, did):
-    # 只投影关联单和处理记录。缺陷详情还会加载消缺附图，不属于航巡原图。
-    row = db.execute("""
-        SELECT id,categoryId,categoryName,status,version,reportedAt,result
-        FROM defects_records WHERE stationId=? AND id=?""", (sid, did)).fetchone()
-    check(row, 409, BAD_SURVEY_ORDER)
+def survey_orders(db, sid, ids):
+    """按站点读取一批工单。返回处理记录和仅供建单核对的来源，消缺照片不在本次范围。"""
+    if not ids:
+        return {}
+    markers = ",".join("?" for _ in ids)
+    params = (sid, *ids)
+    events = defaultdict(list)
+    for did, *event in db.execute(f"""
+            SELECT defectId,version,action,status,role,at,note FROM defects_history
+            WHERE stationId=? AND defectId IN ({markers}) ORDER BY defectId,version""", params):
+        events[did].append(event)
+    orders = {}
+    for row in db.execute(f"""
+            SELECT d.id,d.categoryId,d.categoryName,d.status,d.version,d.reportedAt,d.result,
+                   d.deviceId,d.description,d.location,t.observedAt
+            FROM defects_records d LEFT JOIN defects_event_times t
+              ON t.stationId=d.stationId AND t.defectId=d.id AND t.version=1
+            WHERE d.stationId=? AND d.id IN ({markers})""", params):
+        did = row[0]
+        orders[did] = _survey_order(row[:7], events[did]), row[7:]
+    check(orders.keys() == set(ids), 409, BAD_SURVEY_ORDER)
+    return orders
+
+
+def _survey_order(row, events):
     item = dict(zip(("id", "categoryId", "categoryName", "status", "version", "reportedAt", "result"), row))
     history = []
     current, result = None, ""
     started = False
-    for version, action, status, role, at, note in db.execute("""
-            SELECT version,action,status,role,at,note FROM defects_history
-            WHERE stationId=? AND defectId=? ORDER BY version""", (sid, did)):
+    for version, action, status, role, at, note in events:
         check(version == len(history) + 1 and isinstance(note, str) and local_time(at) is not None, 409, BAD_SURVEY_ORDER)
         if not history:
             check((action, status, role) == ("report", "reported", "reviewer"), 409, BAD_SURVEY_ORDER)
@@ -238,7 +255,7 @@ def check_survey_link(db, sid, item, links):
     if link:
         key, device, status = link
         check(status == "approved" and device == item["deviceId"], 409, BAD_SURVEY_ORDER)
-        survey_order(db, sid, item["id"])
+        survey_orders(db, sid, [item["id"]])
         return key
 
 
