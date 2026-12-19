@@ -1,5 +1,5 @@
 import { ApiError, fetchFile, jsonRequest, stationPath } from "@/lib/api";
-import { type PhotoRef, type Role, timestamp } from "@/lib/power";
+import { type PhotoRef, type Role, timestamp, validReading } from "@/lib/power";
 
 import { photoReceiptMatches, uploadedBytesMatch } from "../tasks/_components/photo-checks";
 import type { StepImage } from "./defect-photos";
@@ -57,6 +57,8 @@ export type Detail = Defect & {
     role: Role;
     at: string;
     note: string;
+    proposedLostKwh?: number;
+    confirmedLostKwh?: number;
     photos?: PhotoRef[];
   })[];
 };
@@ -132,6 +134,36 @@ export function permission(role: Role, status: Status) {
   return null;
 }
 
+export function canProposeLoss(role: Role, item: Defect) {
+  return item.lostKwh === null && permission(role, item.status) === "submit";
+}
+
+export function validLoss(value: number) {
+  return Number.isSafeInteger(value) && validReading(String(value));
+}
+
+export function parseLossInput(value: string) {
+  const text = value.trim();
+  if (!text) return undefined;
+  return validReading(text) ? Number(text) : null;
+}
+
+// 只认待审末版。退回前的补报仅供历史对照，不能作为本轮确认值。
+export function lossForReview(item: Detail): { amount?: number; error?: string } {
+  if (item.status !== "submitted") return {};
+  const step = item.history.at(-1);
+  if (
+    step?.action !== "submit" ||
+    step.version !== item.version ||
+    step.status !== "submitted" ||
+    step.role !== "operator" ||
+    (step.proposedLostKwh !== undefined && (item.lostKwh !== null || !validLoss(step.proposedLostKwh)))
+  ) {
+    return { error: "待审核版本或补报电量异常，请重新加载核对后再归档。" };
+  }
+  return { amount: step.proposedLostKwh };
+}
+
 export const detailPath = (stationId: string, id: string) =>
   stationPath(stationId, `defects/${encodeURIComponent(id)}`);
 
@@ -154,7 +186,23 @@ export async function changeDefect(
   note: string,
   recoveredAt?: string,
   photos: StepImage[] = [],
+  { proposedLostKwh, confirmLostKwh }: { proposedLostKwh?: number; confirmLostKwh?: number } = {},
 ) {
+  if (
+    proposedLostKwh !== undefined &&
+    (action !== "submit" || !canProposeLoss(role, item) || !validLoss(proposedLostKwh))
+  ) {
+    throw new ApiError("仅运行员提交消缺结果时可补报未知损失电量，请填写 0 至 1,000,000,000 的整数。", 400);
+  }
+  if (action === "archive") {
+    const { amount, error } = lossForReview(item);
+    if (permission(role, item.status) !== "review") throw new ApiError("当前身份或状态不能归档。", 403);
+    if (error || amount !== confirmLostKwh) {
+      throw new ApiError(error ?? "请核对并确认本次提交的补报损失电量。", 409);
+    }
+  } else if (confirmLostKwh !== undefined) {
+    throw new ApiError("仅审核归档时可确认补报损失电量。", 400);
+  }
   if (photos.length && action !== "progress" && action !== "submit") {
     throw new ApiError("仅记录进展和提交处理结果时可以附图。", 400);
   }
@@ -164,10 +212,20 @@ export async function changeDefect(
       action,
       note: note.trim(),
       version: item.version,
+      ...(proposedLostKwh !== undefined ? { proposedLostKwh } : {}),
+      ...(confirmLostKwh !== undefined ? { confirmLostKwh } : {}),
       ...(action === "submit" && recoveredAt ? { recoveredAt } : {}),
       ...(photos.length ? { photos: photos.map(({ name, dataUrl }) => ({ name, dataUrl })) } : {}),
     },
   }).catch((error) => {
+    if (
+      (proposedLostKwh !== undefined || confirmLostKwh !== undefined) &&
+      error instanceof ApiError &&
+      error.status === 400 &&
+      error.message === "当前操作不支持该字段"
+    ) {
+      throw new ApiError("当前服务不支持损失电量补报，请更新服务后重试。本次填写和选图已保留。", 400);
+    }
     if (photos.length && error instanceof ApiError && error.status === 400) {
       const message =
         error.message === "当前操作不支持该字段"
@@ -179,16 +237,38 @@ export async function changeDefect(
   });
   if (
     !updated ||
+    !Array.isArray(updated.history) ||
     updated.stationId !== item.stationId ||
     updated.id !== item.id ||
     updated.version !== item.version + 1
   ) {
     throw new ApiError("返回的工单或版本与本次操作不一致，请重新加载核对。", 409);
   }
+  const last = updated.history.at(-1);
+  const priorLossChanged = item.history.some((step, index) => {
+    const saved = updated.history[index];
+    return (
+      step.proposedLostKwh !== saved?.proposedLostKwh ||
+      (step.proposedLostKwh !== undefined && (saved.version !== step.version || saved.action !== "submit"))
+    );
+  });
+  if (
+    priorLossChanged ||
+    updated.lostKwh !== (confirmLostKwh ?? item.lostKwh) ||
+    last?.proposedLostKwh !== proposedLostKwh ||
+    last?.confirmedLostKwh !== confirmLostKwh ||
+    ((proposedLostKwh !== undefined || confirmLostKwh !== undefined) &&
+      (updated.history.length !== item.history.length + 1 ||
+        last?.version !== updated.version ||
+        last.action !== action ||
+        last.role !== role ||
+        last.status !== updated.status ||
+        updated.status !== (action === "submit" ? "submitted" : "archived")))
+  ) {
+    throw new ApiError("损失电量回执与本次操作不一致，请重新加载核对历次记录，避免重复提交。", 409);
+  }
   if (action === "progress" || action === "submit") {
-    const steps = Array.isArray(updated.history)
-      ? updated.history.filter((event) => event && event.version === updated.version)
-      : [];
+    const steps = updated.history.filter((event) => event && event.version === updated.version);
     if (
       steps.length !== 1 ||
       steps[0].action !== action ||

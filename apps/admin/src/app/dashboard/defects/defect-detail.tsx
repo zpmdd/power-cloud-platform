@@ -17,7 +17,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
-import { number, roles } from "@/lib/power";
+import { requireCurrentActor } from "@/lib/api";
+import { number, type Role, roles } from "@/lib/power";
 
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
@@ -25,6 +26,7 @@ import { CurrentDuration } from "./current-duration";
 import { DefectPhotoPicker, DefectPhotos, type StepImage } from "./defect-photos";
 import {
   type Action,
+  canProposeLoss,
   categoryLabel,
   changeDefect,
   type Defect,
@@ -32,9 +34,12 @@ import {
   detailPath,
   elapsedText,
   levels,
+  lossForReview,
   type ManagedCategory,
+  parseLossInput,
   permission,
   timeText,
+  validLoss,
 } from "./defects";
 import { instant } from "./elapsed";
 import { StatusLabel } from "./fields";
@@ -57,6 +62,10 @@ const outcomes = {
   archive: "缺陷已归档",
 };
 
+function lossText(value: number) {
+  return validLoss(value) ? `${number(value)} kWh` : "数值异常";
+}
+
 export function Timeline({
   defectId,
   history,
@@ -67,12 +76,14 @@ export function Timeline({
   newestFirst?: boolean;
 }) {
   const firstSubmission = history.find((event) => event.action === "submit");
+  const hasProposals = history.some((event) => event.proposedLostKwh !== undefined);
   const events = newestFirst ? [...history].reverse() : history;
   if (!events.length) return <p className="text-muted-foreground text-sm">暂无处理记录。</p>;
   return (
     <ol>
-      {events.map((event) => {
+      {events.map((event, index) => {
         const { label, icon: Icon } = actions[event.action];
+        const next = events[index + (newestFirst ? -1 : 1)];
         const resubmitted = event.action === "submit" && event !== firstSubmission;
         const at = timeText(event.at);
         return (
@@ -109,6 +120,22 @@ export function Timeline({
                   {event.recoveredAt && <> · 发现至记录恢复 {elapsedText(event.recoverySeconds)}</>}
                 </p>
               )}
+              {event.action === "submit" && hasProposals && (
+                <p className="mt-1 text-xs leading-relaxed tabular-nums">
+                  {event.proposedLostKwh === undefined
+                    ? "本次未补报损失电量"
+                    : `补报损失电量 ${lossText(event.proposedLostKwh)}`}
+                  {event.proposedLostKwh !== undefined && next?.action === "return" && " · 已退回，未采用"}
+                  {event.proposedLostKwh !== undefined && !next && " · 待确认"}
+                  {event.proposedLostKwh !== undefined &&
+                    next?.action === "archive" &&
+                    next.confirmedLostKwh === event.proposedLostKwh &&
+                    " · 已确认归档"}
+                </p>
+              )}
+              {event.action === "archive" && event.confirmedLostKwh !== undefined && (
+                <p className="mt-1 text-xs tabular-nums">归档确认损失电量 {lossText(event.confirmedLostKwh)}</p>
+              )}
               {(event.action === "progress" || event.action === "submit") && event.photos && (
                 <section aria-label={`V${event.version} · ${label}附图`}>
                   <DefectPhotos defectId={defectId} photos={event.photos} origin={`${label} V${event.version}`} />
@@ -119,6 +146,83 @@ export function Timeline({
         );
       })}
     </ol>
+  );
+}
+
+export function LossInput({
+  role,
+  item,
+  value,
+  onChange,
+  disabled,
+}: {
+  role: Role;
+  item: Defect;
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+}) {
+  if (!canProposeLoss(role, item)) return null;
+  const invalid = parseLossInput(value) === null;
+  return (
+    <div className="space-y-2">
+      <Label htmlFor="defect-loss">补报损失电量（选填，kWh）</Label>
+      <Input
+        id="defect-loss"
+        inputMode="numeric"
+        className="max-w-sm"
+        value={value}
+        disabled={disabled}
+        placeholder="未知请留空，无损失填 0"
+        aria-invalid={invalid}
+        aria-describedby="defect-loss-help"
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {invalid ? (
+        <p id="defect-loss-help" role="alert" className="text-destructive text-xs">
+          请输入 0 至 1,000,000,000 的整数。
+        </p>
+      ) : (
+        <p id="defect-loss-help" className="text-muted-foreground text-xs leading-relaxed">
+          仅随本次处理结果提交，审核员确认归档前不计入演示月报。
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function ArchiveActions({
+  amount,
+  cancel,
+  confirm,
+}: {
+  amount?: number;
+  cancel: () => void;
+  confirm: (value?: number) => void;
+}) {
+  const [checked, setChecked] = useState(false);
+  return (
+    <>
+      {amount !== undefined && (
+        <Label className="flex items-start gap-2 leading-relaxed">
+          <input
+            type="checkbox"
+            className="accent-primary mt-1 size-4 shrink-0"
+            checked={checked}
+            onChange={(e) => setChecked(e.target.checked)}
+          />
+          我已核对本次补报的损失电量为 {number(amount)} kWh，确认归档后采用此值。
+        </Label>
+      )}
+      <DialogFooter>
+        <Button variant="outline" onClick={cancel}>
+          取消
+        </Button>
+        <Button disabled={amount !== undefined && !checked} onClick={() => confirm(checked ? amount : undefined)}>
+          确认归档
+        </Button>
+      </DialogFooter>
+    </>
   );
 }
 
@@ -146,7 +250,7 @@ function Processing({
   refresh: () => void;
   guard: ReturnType<typeof useEditGuard>;
 }) {
-  const { role } = useStation();
+  const { role, actorId } = useStation();
   const access = permission(role, item.status);
   const submitting = access === "submit";
   const [note, setNote] = useState(submitting ? item.result : "");
@@ -158,6 +262,9 @@ function Processing({
   const [discard, setDiscard] = useState<"progress" | "all" | null>(null);
   const discardProgress = discard === "progress";
   const [recoveredAt, setRecoveredAt] = useState("");
+  const [loss, setLoss] = useState("");
+  const proposal = parseLossInput(loss);
+  const review = lossForReview(item);
   const [confirming, setConfirming] = useState(false);
   const { busy, failure, execute } = useOperation();
   const saving = busy || preparingProgress || preparingResult;
@@ -165,7 +272,7 @@ function Processing({
   const progressNote = progress?.trim() ?? "";
   const hasProgress = Boolean(progressNote || progressPhotos.length);
   const hasDraft =
-    hasProgress || Boolean(resultPhotos.length || recoveredAt || note !== (submitting ? item.result : ""));
+    hasProgress || Boolean(resultPhotos.length || recoveredAt || loss || note !== (submitting ? item.result : ""));
   const draftNotice = submitting
     ? "当前工单还有未保存的内容，请先保存或放弃草稿。"
     : "当前工单还有未提交的审核意见，请先完成审核或放弃草稿。";
@@ -193,7 +300,7 @@ function Processing({
     recoveredAt && item.discoveredAt && Date.parse(`${recoveredAt}+08:00`) < Date.parse(item.discoveredAt),
   );
   const discardMessage = submitting
-    ? "继续操作将清除当前工单未保存的文字、恢复时刻和选图。请先留存需要的内容。"
+    ? "继续操作将清除当前工单未保存的文字、恢复时刻、补报电量和选图。请先留存需要的内容。"
     : "继续操作将清除当前工单未提交的审核意见。";
 
   function clearProgress() {
@@ -211,21 +318,31 @@ function Processing({
     if (!discardProgress) {
       setNote(submitting ? item.result : "");
       setRecoveredAt("");
+      setLoss("");
       setResultPhotos([]);
       guard.pending?.();
     }
     cancelDiscard();
   }
 
-  function perform(action: Action, content = note) {
+  function perform(action: Action, content = note, confirmLostKwh?: number) {
     if (blocked || access !== (action === "return" || action === "archive" ? "review" : "submit")) return;
     if (action === "start" && item.startedAt) return;
-    if (action === "submit" && (earlyRecovery || hasProgress)) return;
+    if (action === "submit" && (earlyRecovery || hasProgress || proposal === null)) return;
     if (action !== "archive" && action !== "start" && !content.trim()) return;
     setConfirming(false);
     const photos: Partial<Record<Action, StepImage[]>> = { progress: progressPhotos, submit: resultPhotos };
+    const proposedLostKwh = action === "submit" ? (proposal ?? undefined) : undefined;
     void execute(
-      (signal) => changeDefect(role, item, signal, action, content, recoveredAt, photos[action]),
+      (signal) => {
+        if (proposedLostKwh !== undefined || confirmLostKwh !== undefined) {
+          requireCurrentActor({ stationId: item.stationId, role, actorId }, signal);
+        }
+        return changeDefect(role, item, signal, action, content, recoveredAt, photos[action], {
+          proposedLostKwh,
+          confirmLostKwh,
+        });
+      },
       (updated) => {
         toast.success(outcomes[action], { description: `${item.deviceName} · ${item.categoryName}` });
         if (action === "progress") clearProgress();
@@ -249,6 +366,11 @@ function Processing({
               上次提交的恢复时刻 {timeText(previous.recoveredAt)}。修订时需重新确认，留空不沿用。
             </p>
           )}
+          {previous && previous.proposedLostKwh !== undefined && (
+            <p className="text-xs leading-relaxed">
+              上次补报 {lossText(previous.proposedLostKwh)} 已退回。本次如需补报，请重新填写，留空不沿用。
+            </p>
+          )}
         </div>
       )}
       {item.result && !submitting && (
@@ -256,6 +378,16 @@ function Processing({
           <h3 className="font-medium">最新处理结果</h3>
           <p className="[overflow-wrap:anywhere] whitespace-pre-wrap text-(--axis-ink)">{item.result}</p>
         </div>
+      )}
+      {review.error && (
+        <p role="alert" className="text-destructive">
+          {review.error}
+        </p>
+      )}
+      {review.amount !== undefined && (
+        <p className="bg-muted/50 rounded-lg p-3 leading-relaxed tabular-nums">
+          本次补报损失电量 <strong>{number(review.amount)} kWh</strong>，待审核员确认。归档前不计入演示月报。
+        </p>
       )}
       {access && (
         <>
@@ -373,6 +505,7 @@ function Processing({
                 )}
               </div>
             )}
+            <LossInput role={role} item={item} value={loss} onChange={setLoss} disabled={blocked} />
             {submitting && (
               <fieldset className="min-w-0 space-y-2">
                 <legend className="sr-only">本次处理结果附图</legend>
@@ -432,7 +565,7 @@ function Processing({
               <Button
                 type="submit"
                 form="defect-processing"
-                disabled={blocked || !note.trim() || earlyRecovery || hasProgress}
+                disabled={blocked || !note.trim() || earlyRecovery || hasProgress || proposal === null}
               >
                 <Send />
                 {item.status === "returned" ? "重新提交" : "提交审核"}
@@ -443,7 +576,7 @@ function Processing({
                   <CornerUpLeft />
                   退回补充
                 </Button>
-                <Button disabled={blocked} onClick={() => setConfirming(true)}>
+                <Button disabled={blocked || !!review.error} onClick={() => setConfirming(true)}>
                   <Archive />
                   审核归档
                 </Button>
@@ -456,12 +589,14 @@ function Processing({
                         。本次恢复时刻 {timeText(item.recoveredAt)}。归档后保留全部记录，无法再退回。
                       </DialogDescription>
                     </DialogHeader>
-                    <DialogFooter>
-                      <Button variant="outline" onClick={() => setConfirming(false)}>
-                        取消
-                      </Button>
-                      <Button onClick={() => perform("archive")}>确认归档</Button>
-                    </DialogFooter>
+                    {confirming && (
+                      <ArchiveActions
+                        key={`${item.version}:${review.amount}`}
+                        amount={review.amount}
+                        cancel={() => setConfirming(false)}
+                        confirm={(value) => perform("archive", note, value)}
+                      />
+                    )}
                   </DialogContent>
                 </Dialog>
               </>
@@ -493,8 +628,8 @@ export function DefectDetail({
   guard: ReturnType<typeof useEditGuard>;
   reviewVersion?: number;
 }) {
-  const { station, role } = useStation();
-  const detail = useResource<Detail>(role, detailPath(station.id, id));
+  const { station, role, actorId } = useStation();
+  const detail = useResource<Detail>(role, detailPath(station.id, id), actorId);
   const item = detail.data;
   if (!item) return <Pending {...detail} />;
   if (item.id !== id || item.stationId !== station.id) {
@@ -511,7 +646,13 @@ export function DefectDetail({
           <SurveyEvidence key={item.id} item={item} />
         </div>
       )}
-      <Processing item={item} update={detail.replace} refresh={refresh} guard={guard} />
+      <Processing
+        key={JSON.stringify([station.id, role, actorId, id])}
+        item={item}
+        update={detail.replace}
+        refresh={refresh}
+        guard={guard}
+      />
       <div className="space-y-4 p-4 @xl:px-5">
         <h3 className="panel-title">
           处理时间线 <span className="text-muted-foreground ml-1 text-xs font-normal">东八区</span>
@@ -531,11 +672,12 @@ export function DefectSummary({
   currentCategory?: ManagedCategory;
   history?: Detail["history"];
 }) {
+  const unknownLoss = item.status === "archived" ? "未知（未报）" : "初报未知";
   const fields = [
     ["所属设备", `${item.deviceName || "设备名未记录"} · ${item.deviceId?.trim() ? item.deviceId : "编号未记录"}`],
     ["缺陷等级", levels[item.level]],
     ["缺陷位置", item.location || "未填写"],
-    ["损失电量", item.lostKwh === null ? "未知" : `${number(item.lostKwh)} kWh`],
+    ["损失电量", item.lostKwh === null ? unknownLoss : lossText(item.lostKwh)],
     ["报缺时停机情况", item.shutdown ? "已停机" : "未停机"],
     ["开始处理", timeText(item.startedAt)],
     ["发现时间", timeText(item.discoveredAt)],
