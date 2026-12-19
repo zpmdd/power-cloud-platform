@@ -30,6 +30,7 @@ python3 -B scripts/verify/verify.py
 - **管理后台**执行 `biome check src tests`、`tsc --noEmit --incremental false`、`npm run test:api`、`npm test` 和 `npm run build`。提交中包含 `scripts/check-licenses.mjs` 时，加上 `--media` 只读核对依赖声明和构建字体。
 - **PAD**执行 `npm test` 和 `npm run build`，包括临时 API 联调和类型检查。构建后逐字节比较 `dist/THIRD-PARTY-NOTICES.txt` 与 `public/THIRD-PARTY-NOTICES.txt`。
 - **大屏**执行 `npm test`、`scripts/check-api.mjs` 和 `npm run build`。`screen.py` 只在该检查的 Node 进程内将原本发往大屏开发代理的 API 请求送到独立的随机端口。它覆盖大屏客户端与实际 API 的数据核对，Vite 代理和浏览器渲染仍需另验。
+- 包含 `src/account.js` 的大屏版本另起独立的账号库和业务库，临时创建虚构身份。用该版本的实际大屏客户端按 3102 来源联调，验证岗位、单站与双站、不可见深链、设备、月报与运营数据、注销后停止请求。Node 请求显式带来源，浏览器预检、图形渲染和真实窗口另验。
 - 包含 `scripts/check-imagery.mjs` 的版本额外验证航巡联动。临时库先写入两批虚构色块，复核建单并重放同一回执。大屏以管理者身份在报缺、归档后各读一次，按报缺月核对数量、设备明细、影像与任务关联和跨站隔离。该步骤不会写入在用的演示库。
 
 大屏构建后，验证器按 `package-lock.json` 核对实装包名和版本，再按 Vite 插件的拼接顺序逐字节核对 `dist/licenses.txt`。六段原文依次为 Three.js 许可、Apache ECharts 的 NOTICE 和许可、ZRender 许可、tslib 许可及 Barlow Semi Condensed 字体许可。标题、分隔符和原文换行均参与比较。
