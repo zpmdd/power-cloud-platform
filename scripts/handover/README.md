@@ -47,6 +47,8 @@ npm_config_cache="${CACHE:?}" python3 -B scripts/handover/handover.py HEAD
 
 ## 验证边界与复跑
 
+完成试启后，可对相同完整提交号执行[测试和构建验证](../verify/README.md)。两条命令都从含该提交的 Git 仓库运行。
+
 这里验证的是本机开发服务的 HTTP 响应。不会打开浏览器、执行页面交互、做生产构建、恢复既有数据库或切换服务。浏览器跨域、WebGL、真实设备、账号授权、部署环境、回退及现场签收需另行验证。离线参数约束依赖安装，不提供不可信代码的网络沙箱。
 
 - 用 `python3 -B -m unittest discover -s scripts/handover -v` 单独运行工具自测。使用当前本地提交的真实临时 API，模拟前端依赖命令，覆盖失败清理、版本、摘要和防覆盖。三端实际试启按页首命令复跑。
