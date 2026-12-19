@@ -464,6 +464,15 @@ def execute(args):
     print(f"已生成独立文件，{size} 字节")
 
 
+class SingleValue(argparse.Action):
+    """同一选项重复时，避免最后一组值静默取代先前的恢复依据。"""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error(f"{option_string} 只能指定一次")
+        setattr(namespace, self.dest, values)
+
+
 class PreflightParser(argparse.ArgumentParser):
     def error(self, message):
         # argparse 的默认错误会回显多余参数，可能包含恢复件路径。
@@ -490,19 +499,19 @@ def main(argv=None):
                              help="依次指定业务快照、账号快照" if name in PAIR_COMMANDS else None)
         command.set_defaults(manifest=None)
         if name in PAIR_COMMANDS:
-            command.add_argument("--commit", required=True, help="快照对应的完整程序提交号")
-            command.add_argument("--backup-time", required=True, help="保管方确认的备份时点，如 2026-11-01T08:00:00+08:00")
+            command.add_argument("--commit", action=SingleValue, required=True, help="快照对应的完整程序提交号")
+            command.add_argument("--backup-time", action=SingleValue, required=True, help="保管方确认的备份时点，如 2026-11-01T08:00:00+08:00")
         if name in ("verify", "restore", "pair-verify"):
-            command.add_argument("-m", "--manifest", required=True, type=Path, help="对应目标时点的外置清单")
+            command.add_argument("-m", "--manifest", action=SingleValue, required=True, type=Path, help="对应目标时点的外置清单")
         if name == "verify":
             command.add_argument("--exact", action="store_true", help="同时要求文件逐字节一致")
         elif name == "preflight":
-            command.add_argument("--business-manifest", required=True, type=Path, help="预留的业务基准清单")
-            command.add_argument("--compare-current", nargs=2, type=Path, metavar=("当前账号快照", "当前配对清单"),
+            command.add_argument("--business-manifest", action=SingleValue, required=True, type=Path, help="预留的业务基准清单")
+            command.add_argument("--compare-current", action=SingleValue, nargs=2, type=Path, metavar=("当前账号快照", "当前配对清单"),
                                  help="另列从当前账号库回到拟恢复时点的授权变化数量")
-            command.add_argument("--pair-manifest", dest="manifest", required=True, type=Path, help="预留的双库配对清单")
+            command.add_argument("--pair-manifest", action=SingleValue, dest="manifest", required=True, type=Path, help="预留的双库配对清单")
         elif name != "pair-verify":
-            command.add_argument("-o", "--output", required=True, type=Path, help="尚不存在的输出文件")
+            command.add_argument("-o", "--output", action=SingleValue, required=True, type=Path, help="尚不存在的输出文件")
     args = parser.parse_args(argv)
     start = time.perf_counter()
     try:

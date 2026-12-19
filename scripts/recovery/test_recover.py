@@ -520,6 +520,35 @@ class PairTest(CommandTest):
             self.assertNotIn(extra.name, result.stderr)
             self.assertFalse(extra.exists())
 
+    def test_duplicate_options_never_replace_a_previous_snapshot(self):
+        original, current, reference = (self.root / n for n in ("基准", "当前", "当前配对"))
+        backup(self.accounts, current)
+        self.command("manifest", self.db, "-o", original)
+        self.command("pair-manifest", self.db, self.accounts, *self.options, "-o", self.catalog)
+        self.command("pair-manifest", self.db, current, *self.options, "-o", reference)
+        args = ["preflight", self.db, self.accounts, *self.options,
+                "--business-manifest", original, "--pair-manifest", self.catalog,
+                "--compare-current", current, reference]
+        extra = self.root / "虚构错误输入"
+        before = {p: fingerprint(p) for p in self.root.iterdir()}
+        for duplicate in (["--compare-current", extra, reference], ["--compare-current", current, reference],
+                          ["--compare-curr", extra, reference], ["--business-manifest", extra], [f"--pair-manifest={extra}"],
+                          ["--commit", "b"*40], ["--backup-time", "2026-11-02T08:00:00+08:00"]):
+            with self.subTest(flag=duplicate[0]):
+                result = subprocess.run([sys.executable, "-B", recover.__file__, "preflight",
+                                         *duplicate, *args[1:]], capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("预检参数", result.stderr)
+                self.assertNotIn(str(self.root), result.stderr)
+        for argv in (["verify", self.db, "-m", extra, "--manifest", original],
+                     ["manifest", self.db, "--output", extra, "-o", self.root / "新清单"]):
+            with self.subTest(action=argv[0]), redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    recover.main(list(map(str, argv)))
+                self.assertEqual(error.exception.code, 2)
+        self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
+
     def test_preflight_protects_all_inputs(self):
         reference = self.root / "基准"
         self.command("manifest", self.db, "-o", reference)
