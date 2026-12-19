@@ -1,10 +1,11 @@
 """电力云平台 · 本站缺陷知识库。样例为虚构案例，与缺陷工单分开存储。"""
 
 import re
-from datetime import date, datetime
+from datetime import date
 
 from domain import station_allowed, STATIONS, Problem, check, devices, note, now, verify_version
 from modules import defects
+from modules.defects.timestamps import elapsed, local_day_sql
 
 
 # 仅用于演示，依次为设备序号、类别、位置、现象、处理结果、报缺及归档时间。
@@ -128,28 +129,16 @@ def _catalog(db, sid, role):
     return {(c["id"], c["deviceType"]): c for c in _categories(db, sid, role, {}, True)}
 
 
-def _elapsed(start, end):
-    try:
-        reported, archived = datetime.fromisoformat(start), datetime.fromisoformat(end)
-        if reported.tzinfo is None or archived.tzinfo is None:
-            return None
-        seconds = (archived - reported).total_seconds()
-        return int(seconds) if seconds >= 0 else None
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
 def _case(row, catalog):
     # 保留工单当时的类别名称。时限只与本站当前类别对照，不倒推历史考核。
     category = catalog.get((row["categoryId"], row["deviceType"]), {})
     limit = category.get("limitHours")
-    elapsed = _elapsed(row["reportedAt"], row["archivedAt"])
-    # 恢复历时沿用原工单的时区与整秒算法。早期缺陷模块尚无该函数。
-    recovery = getattr(defects, "_elapsed", _elapsed)(row["discoveredAt"], row["recoveredAt"])
+    duration = elapsed(row["reportedAt"], row["archivedAt"])
+    recovery = elapsed(row["discoveredAt"], row["recoveredAt"])
     comparison = None
-    if elapsed is not None and limit is not None:
-        comparison = "over" if elapsed > limit * 3600 else "within"
-    return dict(row, shared=bool(row["shared"]), elapsedSeconds=elapsed, recoverySeconds=recovery,
+    if duration is not None and limit is not None:
+        comparison = "over" if duration > limit * 3600 else "within"
+    return dict(row, shared=bool(row["shared"]), elapsedSeconds=duration, recoverySeconds=recovery,
                 currentCategoryName=category.get("name"), categoryVersion=category.get("version"),
                 categoryEnabled=category.get("enabled"), limitHours=limit, limitStatus=comparison)
 
@@ -176,15 +165,14 @@ def _filters(filters, management):
             f"instr(lower(c.{field}),lower(:keyword))>0" for field in fields) + ")")
     if "month" in args:
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", args["month"]), 400, "报缺月份无效")
-        clauses.append("substr(c.reportedAt,1,7)=:month")
+        clauses.append(f"substr({local_day_sql('c.reportedAt')},1,7)=:month")
     for key, op in (("discoveredFrom", ">="), ("discoveredTo", "<=")):
         if key in args:
             try:
                 check(date.fromisoformat(args[key]).isoformat() == args[key], 400, "发现日期无效")
             except ValueError:
                 raise Problem(400, "发现日期无效") from None
-            # 缺陷服务固定按东八区写入。NULL 不命中任一端，日期比较含首尾两天。
-            clauses.append(f"substr(c.discoveredAt,1,10){op}:{key}")
+            clauses.append(f"{local_day_sql('c.discoveredAt')}{op}:{key}")
     if "discoveredFrom" in args and "discoveredTo" in args:
         check(args["discoveredFrom"] <= args["discoveredTo"], 400, "发现开始日期不能晚于结束日期")
     if not management:

@@ -12,7 +12,7 @@ from domain import station_allowed, STATIONS, Problem, check, devices, note, now
 
 from . import categories, losses, photos
 from .exports import stats_csv
-from .timestamps import local_day_sql, local_time
+from .timestamps import elapsed as _elapsed, local_day_sql, local_time
 
 
 CATEGORIES = (
@@ -158,13 +158,6 @@ _RECORDS = f"""
         AND recovery.defectId=d.id AND recovery.version>1
         AND recovery.version=CASE WHEN d.status='submitted' THEN d.version
                                   WHEN h.version IS NOT NULL THEN h.version-1 END""" + losses.JOINS
-
-
-def _elapsed(start, end):
-    begin, finish = local_time(start), local_time(end)
-    if begin is None or finish is None or finish < begin:
-        return None
-    return int((finish - begin).total_seconds())
 
 
 def _elapsed_group(seconds):

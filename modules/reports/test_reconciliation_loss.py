@@ -70,6 +70,20 @@ class ReconciliationLossTest(unittest.TestCase):
         result.pop("asOf")
         return result
 
+    def test_invalid_legacy_report_days_do_not_spill_into_following_month(self):
+        # 闰日最后一秒计入二月。旧记录中的无效日、24 时或无偏移不补作三月一日。
+        self.stamp = "2028-02-29T15:59:59Z"
+        valid = self.report(7)
+        before = self.month()
+        following = before["nextMonthLoss"]
+        self.assertEqual(following["reportedKwh"], 13)
+        for stamp in ("2028-02-30T00:00:00+08:00", "2028-02-29T24:00:00Z", "2028-03-01T00:00:00"):
+            self.stamp = stamp
+            self.report(999)
+        self.assertEqual([row["id"] for row in self.month()["defects"]["items"]], [valid])
+        self.assertEqual(self.month()["nextMonthLoss"], following)
+        self.assertEqual(self.month(3), self.march)
+
     def test_redacted_or_changed_pair_never_alters_month_or_next_month_totals_silently(self):
         did = self.report()
         path = f"defects/{did}/actions"

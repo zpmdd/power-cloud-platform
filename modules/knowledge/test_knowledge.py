@@ -108,6 +108,48 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(self.call("shares?discoveredTo=2026-10-31&month=2026-12"), [])
         self.assertEqual(row["elapsedSeconds"], 420)
 
+    def test_old_offsets_use_the_defect_day_in_lists_preview_and_publication(self):
+        original = self.archive(discovered="2026-11-30T23:58:00", reported="2026-12-01T00:00:00+08:00",
+                                archived="2026-12-01T00:01:00+08:00")
+        did = original["id"]
+        # 同一个瞬间，源记录是 UTC，发现时刻在另一时区。只调整测试库中两项的表示方式。
+        with self.db:
+            self.db.execute("UPDATE defects_records SET reportedAt=? WHERE stationId='S1' AND id=?",
+                            ("2026-11-30T16:00:00Z", did))
+            self.db.execute("UPDATE defects_history SET at=? WHERE stationId='S1' AND defectId=? AND version=1",
+                            ("2026-11-30T16:00:00Z", did))
+            self.db.execute("UPDATE defects_event_times SET observedAt=? WHERE stationId='S1' AND defectId=? AND version=1",
+                            ("2026-12-01T00:58:00+09:00", did))
+        row = self.call("shares/" + did)
+        self.assertEqual((row["reportedAt"], row["discoveredAt"]), ("2026-11-30T16:00:00Z", "2026-12-01T00:58:00+09:00"))
+        query = "month=2026-12&discoveredFrom=2026-11-30&discoveredTo=2026-11-30"
+        self.assertEqual([item["id"] for item in self.call("?" + query, module=defects)], [did])
+        self.assertEqual(self.call("shares?" + query), [row])
+        self.assertEqual(row["elapsedSeconds"], 60)
+        self.assertEqual(self.call("shares?shared=false&month=2026-11"), [])
+        filters = dict(month="2026-12", discoveredFrom="2026-11-30", discoveredTo="2026-11-30")
+        payload = dict(versioned(True, row), filters=filters)
+        for path in ("shares/preview", "shares"):
+            self.reject(409, path, dict(payload, filters=dict(filters, month="2026-11")))
+        self.assertEqual(self.call("shares/preview", payload)["items"], [row])
+        self.call("shares", payload)
+        self.assertEqual([item["id"] for item in self.call("?month=2026-12", role="reviewer")], [did])
+        self.assertNotIn(did, [item["id"] for item in self.call("?month=2026-11")])
+        self.assertEqual(self.call("shares/" + did)["reportedAt"], row["reportedAt"])
+
+    def test_invalid_or_naive_history_remains_visible_only_without_date_conditions(self):
+        record = self.archive(discovered="2026-10-01T10:00")
+        for value in ("2026-11-31T02:00:00+08:00", "2026-12-01T12:00:00", "2026-11-30T24:00:00Z"):
+            with self.subTest(value=value), self.db:
+                self.db.execute("UPDATE defects_records SET reportedAt=? WHERE id=?", (value,record["id"]))
+                self.db.execute("UPDATE defects_event_times SET observedAt=? WHERE version=1 AND defectId=?",
+                                (value,record["id"]))
+            current = self.call("shares?shared=false")[0]
+            self.assertEqual((current["reportedAt"], current["discoveredAt"]), (value, value))
+            self.assertIsNone(current["elapsedSeconds"])
+            for query in ("month=2026-11", "month=2026-12", "discoveredTo=2026-12-31", "discoveredFrom=2026-10-01"):
+                self.assertEqual(self.call("shares?shared=false&" + query), [])
+
     def test_recovery_matches_original_time_zones_zero_and_unknown_duration(self):
         original = self.archive(discovered="2026-11-30T23:59:59", recovered="2026-11-30T23:59:59")
         did = original["id"]

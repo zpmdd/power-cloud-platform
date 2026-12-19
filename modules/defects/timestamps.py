@@ -1,23 +1,53 @@
 """只读换算有明确时区的缺陷时间，保留数据库原值。"""
 
+import re
 from datetime import datetime, timedelta, timezone
 
 
 _EAST = timezone(timedelta(hours=8))
+_STAMP = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2})?)"
+    r"(?:\.([0-9]{1,6}))?(Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
+)
 
 
 def local_time(value):
-    if not isinstance(value, str):
+    match = _STAMP.fullmatch(value) if isinstance(value, str) else None
+    if not match:
         return None
+    clock, fraction, offset = match.groups()
+    if fraction:
+        if len(clock) != 19:
+            return None
+        # Python 3.9 只接受三位或六位小数，且不识别 UTC 末尾的 Z。
+        clock += "." + fraction.ljust(6, "0")
     try:
-        # Python 3.9 的 fromisoformat 还不识别 UTC 末尾的 Z。
-        stamp = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
-        return stamp.astimezone(_EAST) if stamp.tzinfo is not None else None
+        stamp = datetime.fromisoformat(clock + ("+00:00" if offset == "Z" else offset))
+        return stamp.astimezone(_EAST)
     except (ValueError, OverflowError):
         return None
 
 
+def elapsed(start, end):
+    begin, finish = local_time(start), local_time(end)
+    if begin is None or finish is None or finish < begin:
+        return None
+    return int((finish - begin).total_seconds())
+
+
 def local_day_sql(column):
-    # SQLite 会把无时区值当作 UTC。仅对显式带 Z 或 ±HH:MM 的时间求东八区日期。
-    return f"""CASE WHEN {column} GLOB '*Z' OR {column} GLOB '*[+-]??:??'
-               THEN date({column}, '+8 hours') END"""
+    # 日期归属只依赖整分钟。先验证原日期和秒，避免无效日、24 时或小数舍入挤到下月。
+    day = f"substr({column},1,10)"
+    utc = f"substr({column},-1)='Z'"
+    seconds = f"substr({column},17,length({column})-16-(CASE WHEN {utc} THEN 1 ELSE 6 END))"
+    # 偏移可含半小时或负零小时。按分钟换算，不依赖 SQLite 对时区范围的取值限制。
+    offset = f"""CASE WHEN {utc} THEN 0
+        WHEN {column} GLOB '*[+-][0-2][0-9]:[0-5][0-9]' AND substr({column},-5,2)<='23'
+        THEN (substr({column},-5,2)*60+substr({column},-2)) *
+             (CASE WHEN substr({column},-6,1)='-' THEN -1 ELSE 1 END) END"""
+    return f"""CASE WHEN {day} >= '0001-01-01' AND date({day}, '+0 days')={day}
+        AND substr({column},11,6) GLOB '[T ][0-2][0-9]:[0-5][0-9]' AND substr({column},12,2)<='23'
+        AND ({seconds}='' OR {seconds} GLOB ':[0-5][0-9]' OR
+            ({seconds} GLOB ':[0-5][0-9].*' AND length({seconds}) BETWEEN 5 AND 10
+             AND substr({seconds},5) NOT GLOB '*[^0-9]*'))
+        THEN date(substr({column},1,16), (480-({offset})) || ' minutes') END"""

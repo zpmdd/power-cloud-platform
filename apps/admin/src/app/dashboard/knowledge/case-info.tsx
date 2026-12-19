@@ -7,6 +7,7 @@ import { type Role, roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { instant } from "../defects/elapsed";
 import { CasePhotos } from "./case-photos";
 import { duration, matchesCase, samePublication } from "./case-source";
 
@@ -48,7 +49,7 @@ type Change = {
 };
 
 export function recorded(at: string | null | undefined, missing = "未记录") {
-  return at && /(?:Z|[+-]\d{2}:\d{2})$/.test(at) && Number.isFinite(Date.parse(at)) ? timestamp(at) : missing;
+  return at && instant(at) !== null ? timestamp(at) : missing;
 }
 
 export function sourceLabel(row: KnowledgeCase) {

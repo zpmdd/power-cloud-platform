@@ -1,5 +1,5 @@
 import type { Detail } from "../src/app/dashboard/defects/defects";
-import type { KnowledgeCase } from "../src/app/dashboard/knowledge/case-info";
+import { type KnowledgeCase, recorded } from "../src/app/dashboard/knowledge/case-info";
 import {
   duration,
   finalSubmission,
@@ -9,6 +9,14 @@ import {
 } from "../src/app/dashboard/knowledge/case-source";
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("知识共享按东八区显示历史时刻，缺时区或无效日期不能顺延", () => {
+  assert.equal(recorded("2026-11-30T16:00:00Z"), "2026-12-01 00:00:00");
+  assert.equal(recorded("2026-12-01T00:58:00+09:00"), "2026-11-30 23:58:00");
+  for (const value of ["2026-11-31T02:00:00+08:00", "2026-11-30T24:00:00Z", "2026-12-01T12:00:00"]) {
+    assert.equal(recorded(value, "未知"), "未知");
+  }
+});
 
 const source: KnowledgeCase = {
   id: "sample-case-01",
