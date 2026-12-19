@@ -5,11 +5,13 @@ import re
 from domain import check, verify_version
 
 LOW_BATTERY = 20
-COLLECTIONS = {"nests": "nest", "drones": "drone", "tasks": "task"}
+COLLECTIONS = {"nests": "nest", "drones": "drone", "tasks": "task", "templates": "template", "plans": "plan"}
 ACTIONS = {
     "nest": {"telemetry": "telemetry"},
     "drone": {"telemetry": "telemetry", "binding": "bind"},
-    "task": {"receipts": "receipt", "review": "review"},
+    "task": {"receipts": "receipt", "review": "review", "arrivals": "arrival"},
+    "template": {"revisions": "revise"},
+    "plan": {"revisions": "revise"},
 }
 _FINISHED = ("completed", "failed")
 _COMMON = {"version", "messageId", "sequence"}
@@ -17,12 +19,17 @@ _FIELDS = {
     "telemetry": _COMMON | {"online", "battery", "signal"},
     "bind": {"version", "nestId"},
     "receipt": _COMMON | {"status", "progress", "note"},
+    "arrival": _COMMON | {"deviceId", "note"},
+    "generate": {"version", "planId", "date", "name", "code"},
     "review": {"version", "note"},
 }
 _REGISTER = {
     "nest": {"name", "code"},
     "drone": {"name", "code", "nestId"},
     "task": {"name", "code", "nestId", "droneId"},
+    "template": {"name", "code", "deviceIds"},
+    "plan": {"name", "code", "templateId", "templateVersion", "nestId", "droneId",
+             "schedule", "startDate", "endDate", "intervalDays", "enabled"},
 }
 
 
@@ -46,9 +53,13 @@ def _number(value, minimum, maximum, label):
 
 
 def normalize(kind, action, body):
-    check(kind in _REGISTER and (action == "register" or action in ACTIONS[kind].values()),
+    check(kind in _REGISTER and (action == "register" or action in ACTIONS[kind].values()
+                                 or (kind, action) == ("task", "generate")),
           400, "演练记录类别或操作无效")
-    fields = _REGISTER[kind] if action == "register" else _FIELDS[action]
+    if action == "revise":
+        fields = _REGISTER[kind] - {"code"} | {"version"}
+    else:
+        fields = _REGISTER[kind] if action == "register" else _FIELDS[action]
     check(isinstance(body, dict) and body.keys() == fields, 400, "请只提供本次演练所需的完整字段")
     data = body.copy()
     for field, limit, label in (("code", 32, "编码"), ("messageId", 64, "消息号")):
@@ -59,13 +70,15 @@ def normalize(kind, action, body):
     for field, limit, label in (("name", 60, "名称"), ("note", 200, "说明")):
         if field in data:
             data[field] = _text(data[field], limit, label)
-    for field in ("nestId", "droneId"):
+    for field in ("nestId", "droneId", "templateId", "planId"):
         if field in data:
-            check(valid_id(data[field]), 400, "请选择本站登记的机巢或无人机")
-    for field, label in (("version", "版本"), ("sequence", "回执序号")):
+            check(valid_id(data[field]), 400, "请选择本站有效的关联记录")
+    for field, label in (("version", "版本"), ("sequence", "回执序号"), ("templateVersion", "模板版本")):
         if field in data:
             _number(data[field], 1, 2**31 - 1, label)
-    if action == "telemetry":
+    if action == "arrival":
+        check(isinstance(data["deviceId"], str) and data["deviceId"], 400, "请选择到点设备")
+    elif action == "telemetry":
         check(type(data["online"]) is bool, 400, "请明确是否在线")
         if data["online"]:
             _number(data["battery"], 0, 100, "电量")
@@ -113,11 +126,26 @@ def _telemetry(item, data):
 
 
 def _task(item, data, action):
+    if "planId" in item:
+        item["arrivedDeviceId"] = None
     if action == "review":
         check(item["status"] in _FINISHED and item["reviewNote"] is None, 409, "仅可为已结束的任务登记一次处置")
         item["reviewNote"] = data["note"]
         return
     check(item["status"] not in _FINISHED, 409, "任务已结束，无法再接收进度")
+    if action == "arrival":
+        check("planId" in item, 409, "仅计划任务可登记到点")
+        index = len(item["visitedDeviceIds"])
+        check(index < len(item["deviceIds"]) and data["deviceId"] == item["deviceIds"][index],
+              409, "请按任务快照中的设备次序登记到点")
+        item.update(status="inProgress", progress=99 * (index + 1) // len(item["deviceIds"]),
+                    visitedDeviceIds=item["deviceIds"][:index + 1], arrivedDeviceId=data["deviceId"],
+                    note=data["note"])
+        return
+    if "planId" in item:
+        check(data["status"] != "inProgress", 409, "计划任务请通过到点回执更新进度")
+        check(data["status"] == "failed" or item["visitedDeviceIds"] == item["deviceIds"],
+              409, "仍有设备没有到点回执，无法登记完成")
     check(item["status"] == "inProgress" or data["status"] != "completed", 409, "缺少进行中的进度回执")
     check(data["progress"] >= item["progress"] and not (
         item["status"] == data["status"] and data["progress"] == item["progress"]),
@@ -137,7 +165,7 @@ def apply(current, sid, key, kind, action, data, role, actor_id, at):
         if action == "bind":
             find(current, "nest", data["nestId"])
             check(item["nestId"] != data["nestId"], 409, "已关联此机巢")
-            check(not any(t.get("droneId") == key and t["status"] not in _FINISHED
+            check(not any(t["kind"] == "task" and t["droneId"] == key and t["status"] not in _FINISHED
                           for t in current.values()), 409, "该无人机仍有关联任务未结束")
             item["nestId"] = data["nestId"]
         elif action == "telemetry":
@@ -145,5 +173,6 @@ def apply(current, sid, key, kind, action, data, role, actor_id, at):
         else:
             _task(item, data, action)
         item["version"] += 1
-    item.update(action=action, at=at, role=role, actorId=actor_id, messageId=data.get("messageId"))
+    item.update(action="receipt" if action == "arrival" else action,
+                at=at, role=role, actorId=actor_id, messageId=data.get("messageId"))
     return item
