@@ -367,6 +367,11 @@ def pair(args):
                         require(trusted["commit"] == commit, "当前程序提交与当前配对清单不一致")
                         require(trusted["backupTime"] == stamp, "当前备份时点与当前配对清单不一致")
                         success += "\n已核对当前配对清单的程序提交和备份时点。"
+                    if args.expect_current_pair_sha256 is not None:
+                        digest = args.expect_current_pair_sha256
+                        require(re.fullmatch(r"[0-9a-f]{64}", digest), "请提供 64 位小写十六进制文件摘要")
+                        require(file_hash(reference).hex() == digest, "当前配对清单文件摘要不一致")
+                        success += "\n已核对当前配对清单文件摘要。"
                     require(account_hash(source) == trusted["accounts"], "当前账号库与预留配对清单不一致")
                     notice = access_difference(account_access(source), account_access(paths[1]))
                     success += "\n" + notice
@@ -517,12 +522,15 @@ def main(argv=None):
                                  help="另列从当前账号库回到拟恢复时点的授权变化数量")
             command.add_argument("--current-point", action=SingleValue, nargs=2, metavar=("当前提交号", "当前备份时点"),
                                  help="与 --compare-current 同用，按独立保管记录核对当前配对清单")
+            command.add_argument("--expect-current-pair-sha256", action=SingleValue, metavar="文件摘要",
+                                 help="与 --compare-current 同用，核对独立留存的当前配对清单文件 SHA-256")
             command.add_argument("--pair-manifest", action=SingleValue, dest="manifest", required=True, type=Path, help="预留的双库配对清单")
         elif name != "pair-verify":
             command.add_argument("-o", "--output", action=SingleValue, required=True, type=Path, help="尚不存在的输出文件")
     args = parser.parse_args(argv)
-    if args.action == "preflight" and args.current_point and not args.compare_current:
-        parser.error("--current-point 须与 --compare-current 同用")
+    if args.action == "preflight" and not args.compare_current:
+        if args.current_point or args.expect_current_pair_sha256 is not None:
+            parser.error("当前对照依据须与 --compare-current 同用")
     start = time.perf_counter()
     try:
         execute(args)

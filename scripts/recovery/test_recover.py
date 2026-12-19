@@ -494,6 +494,39 @@ class PairTest(CommandTest):
                     self.assertNotIn(hidden, error)
         self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
 
+    def test_preflight_can_pin_one_of_two_valid_current_pairs_at_the_same_point(self):
+        baseline, another, current, pinned, alternate = (
+            self.root / name for name in ("业务清单", "另份账号", "现行账号", "现行配对", "另份配对"))
+        self.command("manifest", self.db, "-o", baseline)
+        self.command("pair-manifest", self.db, self.accounts, *self.options, "-o", self.catalog)
+        backup(self.accounts, another)
+        source = self.root / "identity"
+        directory = identity.AccountDirectory(source)
+        directory.update(directory.list()[0]["actorId"], 1, enabled=False)
+        backup(source, current)
+        for account, manifest in ((another, alternate), (current, pinned)):
+            self.command("pair-manifest", self.db, account, *self.options, "-o", manifest)
+        record = sha256(pinned.read_bytes()).hexdigest()
+        before = {p: fingerprint(p) for p in self.root.iterdir()}
+        args = ["preflight", self.db, self.accounts, *self.options,
+                "--business-manifest", baseline, "--pair-manifest", self.catalog, "--compare-current"]
+        point = ["--current-point", self.commit, self.stamp]
+        binding = ["--expect-current-pair-sha256", record]
+        self.assertIn("重新启用 0 个", self.command(*args, another, alternate, *point))
+        for extra in ([], point):
+            result = self.command(*args, current, pinned, *extra, *binding)
+            self.assertIn("重新启用 1 个", result)
+            self.assertIn("已核对当前配对清单文件摘要", result)
+            error = self.command(*args, another, alternate, *extra, *binding, error="当前配对清单文件摘要不一致")
+            for hidden in ("重新启用", "预检通过", record, self.username):
+                self.assertNotIn(hidden, error)
+            self.assertNotIn(record, result)
+        for invalid in ("", "A" * 64, "x" * 64, "1" * 63, "1" * 65):
+            error = self.command(*args, current, pinned, binding[0], invalid, error="64 位")
+            if invalid:
+                self.assertNotIn(invalid, error)
+        self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
+
     def test_preflight_access_requires_a_stable_and_valid_current_account_copy(self):
         original = self.root / "业务原单"
         current = self.root / "虚构现账号"
@@ -540,6 +573,9 @@ class PairTest(CommandTest):
         for options in (reference, pair, [*reference, *pair, "-o", extra],
                         [*reference, *pair, "--compare-current", extra],
                         [*reference, *pair, "--current-point", self.commit, self.stamp],
+                        [*reference, *pair, "--expect-current-pair-sha256", "c"*64],
+                        [*reference, *pair, "--compare-current", extra, self.catalog,
+                         "--expect-current-pair-sha256", "c"*64, "--expect-current-pair-sha256", "d"*64],
                         [*reference, *pair, "--compare-current", extra, self.catalog, "--current-point", self.commit],
                         [*reference, *pair, "--compare-current", extra, self.catalog,
                          "--current-point", self.commit, self.stamp, "--current-point", self.commit, self.stamp]):
