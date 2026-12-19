@@ -241,10 +241,24 @@ function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; 
   );
 }
 
-type Comparison = { asOf: string; plans: Reconciliation["plans"] };
+// 只保留上次合并核对的日合计，不复制工单、图片或试算输入。
+export function readingSummary(data: Reconciliation, asOf?: string, snapshot?: string) {
+  if (!asOf || !snapshot || data.issues.length) return;
+  const losses = data.days.map(({ date, fault, ticketLoss, known, tickets, delta }) => ({
+    date,
+    fault,
+    ticketLoss,
+    known,
+    total: tickets?.length,
+    delta,
+  }));
+  return { asOf, plans: data.plans, losses };
+}
 
-function LastReading({ previous, plans, unit }: { previous: Comparison; plans: Comparison["plans"]; unit: Unit }) {
-  const changes = plans.flatMap((row) => {
+type Comparison = NonNullable<ReturnType<typeof readingSummary>>;
+
+function LastReading({ previous, data, unit }: { previous: Comparison; data: Reconciliation; unit: Unit }) {
+  const changes = data.plans.flatMap((row) => {
     const old = previous.plans.find((p) => p.kind === row.kind);
     if (
       !old ||
@@ -258,7 +272,19 @@ function LastReading({ previous, plans, unit }: { previous: Comparison; plans: C
       { row, old, delta: old.actualKwh === null || row.actualKwh === null ? null : row.actualKwh - old.actualKwh },
     ];
   });
-  if (!changes.length) return null;
+  const days = data.days.flatMap((day) => {
+    const old = previous.losses.find((entry) => entry.date === day.date);
+    if (!old || old.total === undefined || !day.tickets) return [];
+    if (
+      old.fault === day.fault &&
+      old.known === day.known &&
+      old.total === day.tickets.length &&
+      old.ticketLoss === day.ticketLoss
+    )
+      return [];
+    return [{ day, old, total: day.tickets.length }];
+  });
+  if (!changes.length && !days.length) return null;
   function plan(row: Comparison["plans"][number]) {
     return row.planKwh === null ? "未建" : `${amount(row.planKwh, unit)} V${row.version}`;
   }
@@ -268,23 +294,54 @@ function LastReading({ previous, plans, unit }: { previous: Comparison; plans: C
       <p className="text-muted-foreground text-xs leading-5">
         上次截至 {previous.asOf.slice(0, 19).replace("T", " ")}（东八区）。只对照两次查询，未锁定结月版本。
       </p>
-      <dl className="grid gap-3 @xl:grid-cols-2">
-        {changes.map(({ row, old, delta }) => (
-          <div key={row.kind} className="min-w-0 [overflow-wrap:anywhere]">
-            <dt className="font-medium">{row.name}</dt>
-            <dd>
-              实绩 {reportedAmount(old.actualKwh, unit)}（{old.count} 天）→ {reportedAmount(row.actualKwh, unit)}（
-              {row.count} 天）
-            </dd>
-            <dd>
-              计划 {plan(old)} → {plan(row)}
-            </dd>
-            <dd>
-              已报合计变化 {delta === null ? "缺报，暂不计算" : `${delta > 0 ? "+" : ""}${amount(delta, unit)} ${unit}`}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      {changes.length > 0 && (
+        <dl className="grid gap-3 @xl:grid-cols-2">
+          {changes.map(({ row, old, delta }) => (
+            <div key={row.kind} className="min-w-0 [overflow-wrap:anywhere]">
+              <dt className="font-medium">{row.name}</dt>
+              <dd>
+                实绩 {reportedAmount(old.actualKwh, unit)}（{old.count} 天）→ {reportedAmount(row.actualKwh, unit)}（
+                {row.count} 天）
+              </dd>
+              <dd>
+                计划 {plan(old)} → {plan(row)}
+              </dd>
+              <dd>
+                已报合计变化{" "}
+                {delta === null ? "缺报，暂不计算" : `${delta > 0 ? "+" : ""}${amount(delta, unit)} ${unit}`}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {days.length > 0 && (
+        <details open={days.length <= 3}>
+          <summary className="cursor-pointer font-medium text-(--series-primary)">损失变化 · {days.length} 天</summary>
+          <ul className="mt-1 divide-y">
+            {days.map(({ day, old, total }) => (
+              <li key={day.date} className="flex flex-wrap gap-x-5 py-1">
+                <time dateTime={day.date} className="font-medium">
+                  {day.date}
+                </time>
+                <span>
+                  日报损失 {reportedAmount(old.fault, unit)} → {reportedAmount(day.fault, unit)}
+                </span>
+                <span>
+                  工单已填 {old.known}/{old.total} → {day.known}/{total} 单
+                </span>
+                <span>
+                  已填合计 {old.total ? reportedAmount(old.ticketLoss, unit) : "无工单"} →{" "}
+                  {total ? reportedAmount(day.ticketLoss, unit) : "无工单"}
+                </span>
+                <span>
+                  日报减工单 {old.delta === null ? "未核" : amount(old.delta, unit)} →{" "}
+                  {day.delta === null ? "未核" : amount(day.delta, unit)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }
@@ -313,7 +370,7 @@ export function GridReconciliation({
   const { station, role, month, update } = useStation();
   const menu = useMenuApplication();
   const [result, setResult] = useState<Result | undefined>(undefined);
-  // 复查失败时撤下明细，保留同一查询上次成功的版本，供手动重读后比较。
+  // 只对照同一查询下连续两次有效的合并读取。失败时撤下明细并清除对照值。
   const lastSources = useRef<
     { sources: Reconciliation["sources"]; snapshot?: string; summary?: Comparison } | undefined
   >(undefined);
@@ -331,7 +388,7 @@ export function GridReconciliation({
           previous &&
           (previous.sources.some((value, index) => value !== data.sources[index]) ||
             (previous.snapshot !== undefined && snapshot !== undefined && previous.snapshot !== snapshot));
-        const summary = asOf && snapshot ? { asOf, plans: data.plans } : undefined;
+        const summary = readingSummary(data, asOf, snapshot);
         lastSources.current = { sources: data.sources, snapshot, summary };
         setResult({
           report,
@@ -431,7 +488,7 @@ export function ReconciliationDetails({
         </p>
       </div>
       {previous && changed && asOf && snapshot && !data.issues.length && (
-        <LastReading previous={previous} plans={data.plans} unit={unit} />
+        <LastReading previous={previous} data={data} unit={unit} />
       )}
       <PlanChecks data={data} unit={unit} />
       <MonthChecks data={data} unit={unit} />

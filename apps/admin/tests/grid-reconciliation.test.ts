@@ -10,7 +10,7 @@ import {
   reconcileMonth,
   type TicketReport,
 } from "../src/app/dashboard/reports/grid-reconciliation";
-import { ReconciliationDetails } from "../src/app/dashboard/reports/grid-reconciliation-panel";
+import { ReconciliationDetails, readingSummary } from "../src/app/dashboard/reports/grid-reconciliation-panel";
 import { assumeTransfer } from "../src/app/dashboard/reports/grid-reconciliation-trial";
 import type { GridReport } from "../src/app/dashboard/reports/grid-report";
 import { ApiError } from "../src/lib/api";
@@ -601,7 +601,8 @@ test("相邻两次同月核对列出实绩和计划版次的变化，分次读�
     singleMonth,
     async <T>() => combined(x) as T,
   );
-  const previous = { asOf: "2028-02-29T23:30:00+08:00", plans: structuredClone(report.data.plans) };
+  const previous = readingSummary(structuredClone(report.data), "2028-02-29T23:30:00+08:00", report.snapshot);
+  assert.ok(previous);
   const show = (changed: boolean, asOf?: string) =>
     renderToStaticMarkup(createElement(ReconciliationDetails, { ...report, unit: "kWh", previous, changed, asOf }));
   assert.doesNotMatch(show(true, report.asOf), /上次核对 →/);
@@ -612,6 +613,53 @@ test("相邻两次同月核对列出实绩和计划版次的变化，分次读�
   assert.doesNotMatch(show(true), /上次核对 →|工单试算/);
   Object.assign(previous.plans[0], { actualKwh: null, count: 0 });
   assert.match(show(true, report.asOf), /实绩 未报.*缺报，暂不计算/);
+});
+
+test("重新核对显示损失变化，实报零、未核和跨日变动按东八区逐日对照", async () => {
+  const x = sample();
+  const read = () =>
+    readGridReconciliation(x.stationId, x.month, x.grid, singleMonth, async <T>() => structuredClone(combined(x)) as T);
+  const first = await read();
+  const ticket = { ...x.defects.items[0], id: "DEMO-02", lostKwh: null };
+  x.defects.items.push(ticket);
+  x.defects.stats.total++;
+  const pending = await read();
+  const render = (before: typeof pending, after: typeof pending, unit: "kWh" | "万 kWh" = "kWh") =>
+    renderToStaticMarkup(
+      createElement(ReconciliationDetails, {
+        ...after,
+        unit,
+        changed: true,
+        previous: readingSummary(before.data, before.asOf, before.snapshot),
+      }),
+    );
+  const pendingHtml = render(first, pending);
+  const corrected = structuredClone(first);
+  corrected.data.days[0].fault = 3;
+  corrected.data.days[0].delta = 0;
+  assert.match(render(first, corrected), /日报损失 5 → 3.*工单已填 1\/1 → 1\/1 单.*日报减工单 2 → 0/);
+  assert.doesNotMatch(render(first, { ...corrected, data: { ...corrected.data, issues: ["金额不符"] } }), /损失变化 ·/);
+  assert.match(pendingHtml, /损失变化 · 1 天.*2028-02-01.*已填 1\/1 → 1\/2 单.*日报减工单 2 → 未核/);
+  assert.doesNotMatch(render(pending, pending), /损失变化 ·/);
+  // 退回重提只加版本，尚未确认电量时不推算损失变化。
+  ticket.version += 2;
+  assert.doesNotMatch(render(pending, await read()), /损失变化 ·/);
+  x.defects.items[1].lostKwh = 0;
+  const zero = await read();
+  assert.match(render(pending, zero), /已填 1\/2 → 2\/2 单.*已填合计 3 → 3.*日报减工单 未核 → 2/);
+  x.defects.items[1].lostKwh = 4;
+  const confirmed = await read();
+  assert.match(render(pending, confirmed), /已填合计 3 → 7.*日报减工单 未核 → -2/);
+  assert.match(render(pending, confirmed, "万 kWh"), /已填合计 0\.0003 → 0\.0007.*日报减工单 未核 → -0\.0002/);
+  x.defects.items[1].reportedAt = "2028-02-28T16:00:00Z";
+  const moved = await read();
+  assert.match(render(confirmed, moved), /损失变化 · 2 天.*2028-02-01.*2028-02-29.*无工单 → 4.*日报减工单 未核 → 未核/);
+  for (const bad of [{ asOf: undefined }, { snapshot: undefined }, { data: { ...pending.data, issues: ["未核"] } }]) {
+    const unverified = { ...pending, ...bad };
+    assert.doesNotMatch(render(unverified, confirmed), /损失变化 ·/);
+    assert.doesNotMatch(render(confirmed, unverified), /损失变化 ·/);
+  }
+  assert.equal(first.data.days[0].ticketLoss, 3);
 });
 
 test("同次查询只接受本站单月和合法快照，错站、跨月、重复参数或条件不符均不发起读取", async () => {

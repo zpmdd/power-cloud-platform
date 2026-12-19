@@ -1,3 +1,7 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
 import type { Detail } from "../src/app/dashboard/defects/defects";
 import { associatedSurvey } from "../src/app/dashboard/defects/survey-gallery";
 import { originals, selectImage } from "../src/app/dashboard/devices/_imagery/photos";
@@ -5,6 +9,7 @@ import { type Action, type Overview, validOverview } from "../src/app/dashboard/
 import { type Draft, prepare, submit } from "../src/app/dashboard/devices/_imagery/submission";
 import { fetchArchive, type Report, surveyPath, validReport } from "../src/app/dashboard/devices/_survey-report/report";
 import { readGridReconciliation } from "../src/app/dashboard/reports/grid-reconciliation";
+import { ReconciliationDetails, readingSummary } from "../src/app/dashboard/reports/grid-reconciliation-panel";
 import type { GridReport } from "../src/app/dashboard/reports/grid-report";
 import { ApiError, jsonRequest, stationPath } from "../src/lib/api";
 import type { Role } from "../src/lib/power";
@@ -183,4 +188,34 @@ test("虚构航巡经后台客户端退回更正、复核建单、原图回看�
     replay.mock.restore();
   }
   assert.equal((await download(current)).blob.type, "application/zip");
+
+  const path = `defects/${order.id}/actions`;
+  await post(path, { version: 2, action: "submit", note: "虚构消缺核对", proposedLostKwh: 0 });
+  const pending = await readGridReconciliation("S1", month, grid, query, read);
+  const summary = readingSummary(pending.data, pending.asOf, pending.snapshot);
+  assert.ok(summary);
+  assert.equal(pending.data.knownCount, revised.data.knownCount);
+  await jsonRequest("reviewer", site(path), signal, {
+    method: "POST",
+    body: { version: 3, action: "archive", confirmLostKwh: 0 },
+  });
+  const closed = await readGridReconciliation("S1", month, grid, query, read);
+  assert.notEqual(closed.snapshot, pending.snapshot);
+  assert.equal(closed.data.ticketCount, pending.data.ticketCount);
+  assert.equal(closed.data.knownCount, pending.data.knownCount + 1);
+  const latest = closed.data.days.find((d) => d.date === date);
+  assert.ok(latest?.tickets);
+  assert.equal(latest.tickets.find((ticket) => ticket.id === order.id)?.lostKwh, 0);
+  const html = renderToStaticMarkup(
+    createElement(ReconciliationDetails, {
+      ...closed,
+      unit: "kWh",
+      changed: true,
+      previous: summary,
+    }),
+  );
+  assert.ok(html.includes("损失变化 · 1 天"));
+  const count = latest.tickets.length;
+  assert.ok(html.includes(`工单已填 ${day.known}/${count} → ${latest.known}/${count} 单`));
+  await assert.rejects(download(current), rejected(409));
 });
