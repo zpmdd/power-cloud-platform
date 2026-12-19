@@ -1,5 +1,6 @@
 import {
   latestPhotos,
+  photoReceiptMatches,
   retainsPhotos,
   submissionPhotosMatch,
   validPhotoGroup,
@@ -104,6 +105,20 @@ test("旧四字段可单处留存，带摘要的两处引用须逐位一致，�
   assert.equal(submissionPhotosMatch([a], returned(a), task([b], [a])), false);
   assert.equal(submissionPhotosMatch([], returned(a), task([b], [])), false);
   assert.equal(submissionPhotosMatch([a], returned(b), task([b], [a])), false);
+});
+
+test("新巡检图即使已不再沿用也不能丢摘要，旧图及消缺四字段回执仍可读取", async (t) => {
+  const legacy = { ...old, id: "11111111111141118111111111111111" };
+  const missing = { ...old, id: "11111111111181118111111111111111" };
+  const current = { ...missing, sha256: a.sha256 };
+  assert.equal(taskIssue(task([legacy, current], [legacy])), undefined);
+  assert.equal(taskIssue(task([legacy, missing], [legacy]))?.photosIncomplete, true);
+  assert.equal(taskIssue(task([missing]))?.photosIncomplete, true);
+  assert.equal(submissionPhotosMatch([fresh], returned(legacy), task([legacy], [missing])), false);
+  assert.equal(photoReceiptMatches([fresh], [missing], []), true);
+  const mock = t.mock.method(globalThis, "fetch", async () => image(blue));
+  await assert.rejects(readTaskPhoto("operator", "S1", "sample", missing, signal), { status: 409 });
+  assert.equal(mock.mock.callCount(), 0);
 });
 
 test("原图核对提交摘要和响应摘要，拒绝等长替换、坏格式及跨站错单", async (t) => {

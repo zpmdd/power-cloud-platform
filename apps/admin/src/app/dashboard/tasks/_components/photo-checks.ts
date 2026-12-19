@@ -63,18 +63,23 @@ function storedGroup(photos: PhotoRef[]) {
   return Array.isArray(photos) && validPhotoGroup(photos) && photos.every(validRef);
 }
 
+// 巡检新图的每一处引用都带摘要。消缺使用独立的按轮记录，仍可返回四字段引用。
+export function validTaskPhotos(photos: PhotoRef[]) {
+  return storedGroup(photos) && !photos.some((photo) => !photo.sha256 && /^[0-9a-f]{12}8[0-9a-f]{19}$/.test(photo.id));
+}
+
 function sameGroup(left: PhotoRef[], right: PhotoRef[]) {
   return left.length === right.length && left.every((ref, index) => sameRef(ref, right[index]));
 }
 
 export function taskPhotosConsistent(task: { photos?: PhotoRef[]; history: (Task["history"][number] | null)[] }) {
-  if (task.photos !== undefined && !storedGroup(task.photos)) return false;
+  if (task.photos !== undefined && !validTaskPhotos(task.photos)) return false;
   if (!Array.isArray(task.history)) return true;
   const last = task.history.findLast((event) => event?.action === "submit");
   if (!last)
     return !task.history.length || (!task.photos?.length && task.history.every((event) => event?.photos === undefined));
   // 旧版允许只在一处留存四字段引用。显式的空数组和缺少字段含义不同。
-  if (last.photos !== undefined && !storedGroup(last.photos)) return false;
+  if (last.photos !== undefined && !validTaskPhotos(last.photos)) return false;
   if (task.photos && last.photos) {
     if (!sameGroup(task.photos, last.photos)) return false;
   } else if ((task.photos ?? last.photos)?.some((photo) => photo.sha256)) return false;
@@ -85,7 +90,7 @@ export function taskPhotosConsistent(task: { photos?: PhotoRef[]; history: (Task
       if (event?.photos !== undefined) return false;
       continue;
     }
-    if (event !== last && event.photos !== undefined && !storedGroup(event.photos)) return false;
+    if (event !== last && event.photos !== undefined && !validTaskPhotos(event.photos)) return false;
     const photos = event === last ? (event.photos ?? task.photos) : event.photos;
     for (const ref of photos ?? []) {
       const first = seen.get(ref.id);

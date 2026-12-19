@@ -237,6 +237,24 @@ it('旧服务无摘要且当前环境无法计算摘要时，可预览但不能�
   }
 })
 
+it('新编号巡检图每处引用均须保留摘要，未沿用的历史图也需核对', async () => {
+  const old = { ...previous, id: '11111111111141118111111111111111' }
+  const missing = { ...fresh, id: '11111111111181118111111111111111' }
+  const good = { ...missing, sha256: createHash('sha256').update(bytes).digest('hex') }
+  expect(isTask(receipt([old, good], [old, good]))).toBe(true)
+  expect(isTask(receipt([missing], [missing]))).toBe(false)
+  expect(isTask(receipt([good], [missing]))).toBe(false)
+  expect(isTask(receipt([missing], [good]))).toBe(false)
+  expect(isTask(receipt([good]))).toBe(false)
+  expect(isTask(receipt(undefined, [good]))).toBe(false)
+  const earlier = receipt([previous], [previous])
+  earlier.history = earlier.history.map((entry, i) => (i === 1 ? { ...entry, photos: [previous, other, missing] } : entry))
+  expect(isTask(earlier)).toBe(false)
+  const { api, paths } = submitClient(receipt([missing], [missing]))
+  await expect(api.submitTask(returned, event.note, [], [png])).rejects.toThrow()
+  expect(paths).toHaveLength(0)
+})
+
 it('原引用有摘要时即使回执省略也须与下载比对，矛盾摘要不能降级为仅核对大小', async () => {
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   const bad = { ...previous, sha256: '0'.repeat(64) }

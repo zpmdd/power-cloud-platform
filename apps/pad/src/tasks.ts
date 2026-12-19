@@ -18,7 +18,7 @@ import {
   photoReceiptMatches,
   receiptPhotos,
   samePhoto,
-  validPhotoRefs,
+  validTaskPhotos,
 } from './photos'
 import type { ProductionPhoto } from './production-photos'
 
@@ -111,7 +111,7 @@ function validTaskFields(t: IncomingTask, stationId: string) {
         isDay(t.plannedEndDate) &&
         t.plannedEndDate >= t.plannedDate)) &&
     (t.planVersion === undefined || (Number.isInteger(t.planVersion) && t.planVersion > 0)) &&
-    validPhotoRefs(t.photos) &&
+    validTaskPhotos(t.photos) &&
     (t.itemsIncomplete === undefined || typeof t.itemsIncomplete === 'boolean') &&
     (t.itemsUnverified === undefined || typeof t.itemsUnverified === 'boolean') &&
     (t.historyIncomplete === undefined || typeof t.historyIncomplete === 'boolean')
@@ -199,7 +199,7 @@ function checkTask(task: IncomingTask | null, stationId: string) {
       event.at.length < 16 ||
       !isDay(event.at.slice(0, 10)) ||
       !Number.isFinite(Date.parse(event.at)) ||
-      !validPhotoRefs(event.photos) ||
+      !validTaskPhotos(event.photos) ||
       !validRecordedAnswers(items, event.answers, incomplete && event.action === 'submit')
     )
       return 'invalid'

@@ -41,6 +41,13 @@ export function validPhotoRefs(refs: PhotoRef[] | undefined) {
   )
 }
 
+// 新巡检图的每处引用均有摘要。旧服务的图号及生产附图另按原约定校验。
+const needsDigest = (photo: PhotoRef) => /^[0-9a-f]{12}8[0-9a-f]{19}$/.test(photo.id)
+
+export function validTaskPhotos(refs: PhotoRef[] | undefined) {
+  return validPhotoRefs(refs) && !refs?.some(ref => !ref.sha256 && needsDigest(ref))
+}
+
 export function samePhoto(a: PhotoRef, b: PhotoRef) {
   return (
     a.id === b.id &&
@@ -67,7 +74,9 @@ function sameGroup(a: PhotoRef[], b: PhotoRef[]) {
 export function consistentPhotos(photos: PhotoRef[] | undefined, history: Task['history']) {
   const rounds = history.filter(entry => entry.action === 'submit')
   const latest = rounds.at(-1)?.photos
-  if (photos && latest && !sameGroup(photos, latest)) return false
+  if (photos && latest) {
+    if (!sameGroup(photos, latest)) return false
+  } else if ((photos ?? latest)?.some(needsDigest)) return false
   const known = new Map<string, PhotoRef>()
   let previous: PhotoRef[] | undefined
   for (const round of rounds) {

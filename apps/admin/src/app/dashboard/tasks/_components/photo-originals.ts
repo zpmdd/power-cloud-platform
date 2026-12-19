@@ -1,7 +1,7 @@
 import { type Account, ApiError, checkExpiry, fetchFile, identityState, localIdentity, stationPath } from "@/lib/api";
 import type { PhotoRef, Role, Task } from "@/lib/power";
 
-import { validPhotoGroup } from "./photo-checks";
+import { validTaskPhotos } from "./photo-checks";
 
 // 仅在本页这张任务存活期间记住已读旧图的摘要。避免把本次响应的摘要当成提交时的凭据。
 const observed = new WeakMap<Task, Map<string, string>>();
@@ -46,7 +46,7 @@ export async function readTaskPhoto(
   requireTaskScope(account, role, stationId, signal);
   if (task && (task.stationId !== stationId || task.id !== taskId))
     throw new ApiError("原图不属于当前站点或巡检任务。", 403);
-  if (!validPhotoGroup([photo])) throw new ApiError("原图引用无效，请核对记录。", 409);
+  if (!validTaskPhotos([photo])) throw new ApiError("原图引用无效，请核对记录。", 409);
   if (photo.sha256 && !globalThis.crypto?.subtle) throw new ApiError("当前环境无法核对原图摘要。", 409);
   const path = stationPath(stationId, `evidence/${encodeURIComponent(taskId)}/${encodeURIComponent(photo.id)}`);
   const blob = await fetchFile(role, path, signal);
