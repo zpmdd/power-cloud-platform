@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import Link from "next/link";
 
-import { RefreshCw } from "lucide-react";
+import { Download, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { useOperation } from "@/hooks/use-resource";
 import { errorMessage, jsonRequest, stationPath } from "@/lib/api";
 import { monthLabel } from "@/lib/power";
 
@@ -14,6 +15,7 @@ import { useMenuApplication } from "../_components/workspace/menu-application";
 import { pageFor } from "../_components/workspace/navigation";
 import { amount, flag, rate, type Unit } from "../metering/metering";
 import { type Reconciliation, type ReconciliationDay, readGridReconciliation } from "./grid-reconciliation";
+import { canExportDays, type DailyExport, exportGridDays } from "./grid-reconciliation-export";
 import { ReconciliationTrial } from "./grid-reconciliation-trial-panel";
 import type { GridReport } from "./grid-report";
 
@@ -346,6 +348,47 @@ function LastReading({ previous, data, unit }: { previous: Comparison; data: Rec
   );
 }
 
+function DailyDownload({ source }: { source: DailyExport }) {
+  const download = useOperation({ readOnly: true });
+  const mounted = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    mounted.current = controller;
+    return () => controller.abort();
+  }, []);
+
+  function save() {
+    const signal = mounted.current?.signal;
+    if (!signal || signal.aborted) return;
+    void download.execute(
+      (operation) => exportGridDays(source, AbortSignal.any([signal, operation])),
+      ({ name, href }) => {
+        if (signal.aborted) return;
+        const link = document.createElement("a");
+        link.download = name;
+        link.href = href;
+        link.click();
+      },
+    );
+  }
+
+  if (!canExportDays(source)) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2 text-xs @xl:px-5">
+      <Button size="sm" type="button" variant="outline" disabled={download.busy} onClick={save}>
+        <Download />
+        {download.busy ? "正在核对版本…" : "导出整月逐日核对表"}
+      </Button>
+      <span className="text-muted-foreground">CSV · 整月所有日期，以 kWh 计。未报留空，实报零保留 0。</span>
+      {download.failure && (
+        <p role="alert" className="text-destructive w-full">
+          未导出。{download.failure.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
 type Result = {
   report: GridReport;
   data?: Reconciliation;
@@ -367,7 +410,7 @@ export function GridReconciliation({
   unit: Unit;
   refresh: () => void;
 }) {
-  const { station, role, month, update } = useStation();
+  const { station, role, month, actorId, update } = useStation();
   const menu = useMenuApplication();
   const [result, setResult] = useState<Result | undefined>(undefined);
   // 只对照同一查询下连续两次有效的合并读取。失败时撤下明细并清除对照值。
@@ -422,6 +465,19 @@ export function GridReconciliation({
         </div>
       </div>
       {!data && <Pending error={current?.error} reload={refresh} />}
+      {data && (
+        <DailyDownload
+          source={{
+            role,
+            actorId,
+            stationId: station.id,
+            month,
+            query,
+            grid: report,
+            reading: { data, asOf: current.asOf, snapshot: current.snapshot },
+          }}
+        />
+      )}
       {data && (
         <ReconciliationDetails
           data={data}

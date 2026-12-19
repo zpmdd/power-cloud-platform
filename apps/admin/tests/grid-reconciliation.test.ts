@@ -10,6 +10,7 @@ import {
   reconcileMonth,
   type TicketReport,
 } from "../src/app/dashboard/reports/grid-reconciliation";
+import { canExportDays, exportGridDays } from "../src/app/dashboard/reports/grid-reconciliation-export";
 import { ReconciliationDetails, readingSummary } from "../src/app/dashboard/reports/grid-reconciliation-panel";
 import { assumeTransfer } from "../src/app/dashboard/reports/grid-reconciliation-trial";
 import type { GridReport } from "../src/app/dashboard/reports/grid-report";
@@ -483,6 +484,146 @@ function combined(x: ReturnType<typeof sample>) {
     defects: x.defects,
   };
 }
+
+async function exportSample(x: ReturnType<typeof sample>) {
+  const reading = await readGridReconciliation(
+    x.stationId,
+    x.month,
+    x.grid,
+    singleMonth,
+    async <T>() => structuredClone(combined(x)) as T,
+  );
+  return {
+    stationId: x.stationId,
+    month: x.month,
+    role: "manager" as const,
+    actorId: null,
+    grid: x.grid,
+    query: singleMonth,
+    reading,
+  };
+}
+
+test("逐日导出按原筛选复查，整闰月保留东八区日期、整数、零和空白，只列核对数据", async (t) => {
+  const x = sample();
+  x.defects.items[0].lostKwh = 7;
+  for (const [index, lostKwh] of [0, null, 0].entries()) {
+    x.defects.items.push({
+      stationId: x.stationId,
+      id: `虚构记录${index}`,
+      version: 1,
+      reportedAt: index === 2 ? "2028-02-29T15:59:59Z" : "2028-02-01T16:00:00Z",
+      lostKwh,
+    });
+  }
+  x.defects.stats.total = x.defects.items.length;
+  const source = await exportSample(x);
+  const newerTime = "2028-03-01T10:10:20+08:00";
+  const replay = t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    assert.equal(
+      new URL(url).pathname + new URL(url).search,
+      `/api/stations/S1/reports/grid/reconciliation?${singleMonth}&snapshot=${x.grid.snapshot}`,
+    );
+    assert.equal(options.method, "GET");
+    return Response.json({ ...combined(x), asOf: newerTime });
+  });
+  const file = await exportGridDays(source, new AbortController().signal);
+  assert.equal(replay.mock.callCount(), 1);
+  assert.equal(file.name, "电力云平台-2028-02-逐日核对-dddddddd-虚构.csv");
+  assert.match(file.href, /^data:text\/csv;charset=utf-8,%EF%BB%BF/);
+  const csv = decodeURIComponent(file.href.split(",")[1]);
+  assert.ok(csv.endsWith("\r\n"));
+  assert.doesNotMatch(csv, /虚构记录|DEMO-01|试算|10:10:20|undefined|null/);
+  const lines = csv.slice(1, -2).split("\r\n");
+  assert.equal(lines.length, 30);
+  assert.match(lines[0], /虚构样例.*东八区.*kWh.*日报减工单.*核对快照/);
+  assert.ok(lines.every((l) => l.split(",").length === 16));
+  assert.deepEqual(lines[1].split(","), [
+    '"S1"',
+    '"2028-02-01"',
+    "81",
+    "2",
+    "70",
+    "4",
+    '"限电"',
+    "8",
+    "5",
+    "1",
+    "1",
+    "7",
+    "-2",
+    '"有差额"',
+    '"2028-03-01T00:01:02+08:00"',
+    `"${combined(x).snapshot}"`,
+  ]);
+  assert.deepEqual(lines[2].split(",").slice(2, 14), [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "2",
+    "1",
+    "0",
+    "",
+    '"日报未报且工单未填全"',
+  ]);
+  assert.deepEqual(lines[3].split(",").slice(9, 14), ["0", "0", "", "", '"无工单"']);
+  assert.match(lines[29], /2028-02-29.*1,1,0,,"日报未报"/);
+});
+
+test("逐日导出拒绝来源变化、同快照不同日值、错站月、分次读取和取消", async (t) => {
+  const x = sample();
+  const source = await exportSample(x);
+  const run = (params = source, signal = new AbortController().signal) => exportGridDays(params, signal);
+  let reply = () => Response.json(combined(x));
+  const replay = t.mock.method(globalThis, "fetch", async () => reply());
+  for (const patch of [
+    { asOf: undefined },
+    { asOf: "2028-02-30T12:00:00+08:00" },
+    { snapshot: "缺失" },
+    { data: { ...source.reading.data, issues: ["未核"] } },
+  ]) {
+    const invalid = { ...source, reading: { ...source.reading, ...patch } };
+    assert.equal(canExportDays(invalid), false);
+    await assert.rejects(run(invalid), /重新核对/);
+  }
+  await assert.rejects(run({ ...source, stationId: "S2" }), /当前电站/);
+  await assert.rejects(run({ ...source, month: "2028-03" }), /当前电站/);
+  await assert.rejects(run({ ...source, query: singleMonth.replace("behind", "reached") }), /当前电站/);
+  await assert.rejects(run(source, AbortSignal.abort()), { name: "AbortError" });
+  assert.equal(replay.mock.callCount(), 0);
+  for (const patch of [
+    { snapshot: "e".repeat(64) },
+    { stationId: "S2" },
+    { month: "2028-03" },
+    { gridSnapshot: "9".repeat(64) },
+  ]) {
+    reply = () => Response.json({ ...combined(x), ...patch });
+    await assert.rejects(run(), /重新核对/);
+  }
+  reply = () => Response.json(combined(x));
+  x.defects.items[0].lostKwh = 4;
+  await assert.rejects(run(), { status: 409 });
+  x.defects.items[0].lostKwh = 3;
+  x.meter.days[0].version = 8;
+  await assert.rejects(run(), { status: 409 });
+  x.meter.days[0].version = 4;
+  for (const status of [404, 403, 409, 503]) {
+    const n = replay.mock.callCount();
+    reply = () => Response.json({ error: "虚构复查失败" }, { status });
+    await assert.rejects(run(), status === 404 ? /无法核实/ : /虚构复查失败/);
+    assert.equal(replay.mock.callCount(), n + 1);
+  }
+  const controller = new AbortController();
+  reply = () => {
+    controller.abort();
+    return Response.json(combined(x));
+  };
+  await assert.rejects(run(source, controller.signal), { name: "AbortError" });
+});
 
 test("同一次查询绑定原筛选、站月和报表快照，显示服务截至时间，工单损失空和零保留各自含义", async () => {
   for (const station of ["S1", "S2"]) {

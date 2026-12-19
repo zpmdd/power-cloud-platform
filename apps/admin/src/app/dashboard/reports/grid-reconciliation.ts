@@ -469,6 +469,10 @@ function sameSummary(meter: Partial<Summary>, summary: Partial<Summary> | undefi
   );
 }
 
+export function isReportTime(value?: string): value is string {
+  return typeof value === "string" && instant(value) !== null && /T\d\d:\d\d:\d\d\+08:00$/.test(value);
+}
+
 function checkedReport(report: ReconciliationReport | null, stationId: string, month: string, grid: GridReport) {
   requireSource(
     report?.stationId === stationId &&
@@ -482,10 +486,7 @@ function checkedReport(report: ReconciliationReport | null, stationId: string, m
     "核对结果的站点、月份或来源快照与月报不符，请重新核对。",
   );
   const { asOf, snapshot, meter, generation, defects } = report;
-  requireSource(
-    instant(asOf) !== null && /T\d\d:\d\d:\d\d\+08:00$/.test(asOf),
-    "核对结果缺少有效的东八区截至时间，请重新核对。",
-  );
+  requireSource(isReportTime(asOf), "核对结果缺少有效的东八区截至时间，请重新核对。");
   requireSource(
     generation &&
       generation.planKwh !== undefined &&
@@ -531,6 +532,7 @@ export async function readGridReconciliation(
   grid: GridReport,
   query: string,
   read: Read,
+  purpose: "view" | "export" = "view",
 ): Promise<{ data: Reconciliation; asOf?: string; snapshot?: string }> {
   const params = new URLSearchParams(query);
   const status = params.get("status");
@@ -551,6 +553,7 @@ export async function readGridReconciliation(
     "请选择与当前电站、月份及完成情况相符的单月报表，再重新核对。",
   );
   async function separateReads() {
+    requireSource(purpose === "view", "当前服务只能分次读取，无法核实整月逐日核对表的版本。");
     return { data: await readReconciliation(stationId, month, grid, query, read) };
   }
   if (grid.snapshot === undefined) return separateReads();

@@ -9,6 +9,7 @@ import { type Action, type Overview, validOverview } from "../src/app/dashboard/
 import { type Draft, prepare, submit } from "../src/app/dashboard/devices/_imagery/submission";
 import { fetchArchive, type Report, surveyPath, validReport } from "../src/app/dashboard/devices/_survey-report/report";
 import { readGridReconciliation } from "../src/app/dashboard/reports/grid-reconciliation";
+import { exportGridDays } from "../src/app/dashboard/reports/grid-reconciliation-export";
 import { ReconciliationDetails, readingSummary } from "../src/app/dashboard/reports/grid-reconciliation-panel";
 import type { GridReport } from "../src/app/dashboard/reports/grid-report";
 import { ApiError, jsonRequest, stationPath } from "../src/lib/api";
@@ -127,6 +128,9 @@ test("虚构航巡经后台客户端退回更正、复核建单、原图回看�
   const read = <T>(path: string) => jsonRequest<T>("manager", site(path), signal);
   const grid = await read<GridReport>(`reports/grid?${query}`);
   const before = await readGridReconciliation("S1", month, grid, query, read);
+  const dailyCsv = (reading: typeof before) =>
+    exportGridDays({ role: "manager", actorId: null, stationId: "S1", month, grid, query, reading }, signal);
+  assert.ok((await dailyCsv(before)).name.includes("逐日核对"));
   const day = before.data.days.find((d) => d.date === date);
   assert.ok(day);
   assert.deepEqual(
@@ -164,6 +168,8 @@ test("虚构航巡经后台客户端退回更正、复核建单、原图回看�
   assert.deepEqual([...new Uint8Array(await archive.slice(0, 4).arrayBuffer())], [80, 75, 3, 4]);
   await post(`defects/${order.id}/actions`, { version: order.version, action: "start" });
   await assert.rejects(download(report), rejected(409));
+  // 开工只改流程版本，已填损失量和月度合计都未变化。
+  await assert.rejects(dailyCsv(before), rejected(409));
   const revised = await readGridReconciliation("S1", month, grid, query, read);
   assert.notEqual(revised.snapshot, before.snapshot);
   const entries = revised.data.days.flatMap((d) => d.tickets ?? []).filter((t) => t.id === order.id);
@@ -201,11 +207,21 @@ test("虚构航巡经后台客户端退回更正、复核建单、原图回看�
   });
   const closed = await readGridReconciliation("S1", month, grid, query, read);
   assert.notEqual(closed.snapshot, pending.snapshot);
+  await assert.rejects(dailyCsv(pending), rejected(409));
+  const lines = decodeURIComponent((await dailyCsv(closed)).href.split(",")[1]).split("\r\n");
+  assert.equal(lines.length, closed.data.days.length + 2);
+  const record = lines[Number(date.slice(8))].split(",");
+  assert.equal(record[1], `"${date}"`);
   assert.equal(closed.data.ticketCount, pending.data.ticketCount);
   assert.equal(closed.data.knownCount, pending.data.knownCount + 1);
   const latest = closed.data.days.find((d) => d.date === date);
   assert.ok(latest?.tickets);
   assert.equal(latest.tickets.find((ticket) => ticket.id === order.id)?.lostKwh, 0);
+  assert.deepEqual(record.slice(9, 12), [
+    String(latest.tickets.length),
+    String(latest.known),
+    String(latest.ticketLoss),
+  ]);
   const html = renderToStaticMarkup(
     createElement(ReconciliationDetails, {
       ...closed,
