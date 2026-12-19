@@ -1,6 +1,7 @@
 """月报与下载按同一站点、月份、版本和日值核对。"""
 import sqlite3
 import unittest
+from datetime import date, timedelta
 from urllib.parse import urlsplit
 
 import domain
@@ -53,6 +54,29 @@ class MonthSnapshotTest(unittest.TestCase):
         self.reject("export?month=2026-11&snapshot=" + report["snapshot"], 409)
         self.assertEqual(self.read("export?month=2026-11&snapshot=" + current["snapshot"]),
                          self.read("export?month=2026-11"))
+
+    def test_month_read_is_bounded_when_older_years_are_added(self):
+        self.db.executemany("INSERT INTO daily VALUES(?,?,?,1)", [
+            ("S1", "2024-03-01", 30), ("S1", "2024-02-29", 0), ("S1", "2024-02-01", 15),
+            ("S1", "2024-01-31", 10), ("S2", "2024-02-01", 99),
+        ])
+        url = "energy?month=2024-02&includeGeneration=1"
+        expected = self.read(url)
+        self.assertEqual([(d["date"], d["kwh"]) for d in expected["days"]],
+                         [("2024-02-01", 15), ("2024-02-29", 0)])
+        download = "export?month=2024-02&snapshot=" + expected["snapshot"]
+        original = self.read(download)
+        self.db.executemany("INSERT INTO daily VALUES('S1',?,1,1)", (
+            ((date(2019, 1, 1) + timedelta(days=i)).isoformat(),) for i in range(1800)))
+        # 按整千步计，留足少量查询开销，同时识别逐日遍历整站历史的退化。
+        ticks = []
+        self.db.set_progress_handler(lambda: ticks.append(1), 1000)
+        try:
+            self.assertEqual(self.read(url), expected)
+            self.assertEqual(self.read(download), original)
+        finally:
+            self.db.set_progress_handler(None, 0)
+        self.assertLess(len(ticks), 5)
 
     def test_reject_wrong_parameters_station_and_month(self):
         self.reject(self.url + "&includeGeneration=0", 400)

@@ -129,8 +129,8 @@ def monthly(db, sid, month):
     plan = db.execute("SELECT kwh FROM plans WHERE station=? AND month=?",
                       (sid, month)).fetchone()
     days = [dict(r) for r in db.execute(
-        "SELECT day AS date,kwh,version FROM daily WHERE station=? AND day LIKE ? ORDER BY day",
-        (sid, month + "-%"))]
+        "SELECT day AS date,kwh,version FROM daily WHERE station=? AND day BETWEEN ? AND ? ORDER BY day",
+        (sid, month + "-01", month + "-31"))]
     return dict(stationId=sid, month=month, hasPlan=plan is not None, planKwh=plan[0] if plan else 0,
                 actualKwh=sum(d["kwh"] for d in days), days=days)
 
