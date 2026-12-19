@@ -364,6 +364,35 @@ class PairTest(CommandTest):
         self.command("pair-verify", self.db, short, *self.options, "-m", later)
         self.assertEqual(before, [fingerprint(p) for p in (complete, short, self.catalog)])
 
+    def test_preflight_keeps_six_column_account_snapshots_read_only(self):
+        old, current, reference, baseline = (self.root / n for n in ("六列", "当前业务", "当前清单", "业务清单"))
+        backup(self.accounts, old)
+        backup(self.db, current)
+        # 在临时副本重建六列旧表，兼容没有 DROP COLUMN 的 SQLite。
+        with closing(sqlite3.connect(old)) as db, db:
+            db.execute("ALTER TABLE identity_versions RENAME TO temporary_versions")
+            db.execute("""
+                CREATE TABLE identity_versions(
+                    actor_id TEXT NOT NULL REFERENCES identity_actors(actor_id),
+                    version INTEGER NOT NULL CHECK(version > 0),
+                    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+                    role TEXT NOT NULL, stations TEXT NOT NULL, changed_at TEXT,
+                    PRIMARY KEY(actor_id,version)) WITHOUT ROWID
+            """)
+            db.execute("""INSERT INTO identity_versions
+                          SELECT actor_id,version,enabled,role,stations,changed_at FROM temporary_versions""")
+            db.execute("DROP TABLE temporary_versions")
+        original = fingerprint(old)
+        self.command("manifest", self.db, "-o", baseline)
+        self.command("pair-manifest", self.db, old, *self.options, "-o", self.catalog)
+        self.command("pair-manifest", current, self.accounts, *self.options, "-o", reference)
+        result = self.command("preflight", self.db, old, *self.options, "--business-manifest", baseline,
+                              "--pair-manifest", self.catalog, "--compare-current", self.accounts, reference,
+                              "--current-business", current)
+        self.assertIn("菜单变化 0 个", result)
+        self.assertIn("有效站点授权新增 0 对，移除 0 对", result)
+        self.assertEqual(fingerprint(old), original)
+
     def test_two_table_boundary(self):
         old = self.root / "旧格式副本"
         shutil.copyfile(self.accounts, old)
@@ -466,6 +495,93 @@ class PairTest(CommandTest):
         self.command(*args, "--compare-current", current, self.catalog, error="各自独立")
         self.command(*args, "--compare-current", self.accounts, reference, error="当前账号库与预留")
         self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
+
+    def test_preflight_can_compare_department_scope_with_identical_account_grants(self):
+        actor, = recover.account_access(self.accounts)
+        current, accounts, reference, baseline = (self.root / n for n in ("当前业务", "当前账号", "当前配对", "业务清单"))
+        backup(self.db, current)
+        backup(self.accounts, accounts)
+        with closing(sqlite3.connect(current)) as db, db:
+            # 虚构一站运行员关联到未命中获准部门的档案。账号库本身没有变化。
+            db.execute("INSERT INTO trial_account_bindings VALUES(?,?,?,?,?,?,?)",
+                       (actor, 1, "S1-U03", '["S1-RUN"]', 1, uuid4().hex, self.stamp))
+        self.command("manifest", self.db, "-o", baseline)
+        self.command("pair-manifest", self.db, self.accounts, *self.options, "-o", self.catalog)
+        self.command("pair-manifest", current, accounts, *self.options, "-o", reference)
+        args = ["preflight", self.db, self.accounts, *self.options, "--business-manifest", baseline,
+                "--pair-manifest", self.catalog, "--compare-current", accounts, reference]
+        before = {p: fingerprint(p) for p in self.root.iterdir()}
+        old = self.command(*args)
+        self.assertIn("账号与站点授权新增 0 对，移除 0 对", old)
+        self.assertNotIn("有效站点授权", old)
+        result = self.command(*args, "--current-business", current, "--current-point", self.commit, self.stamp,
+                              "--expect-current-pair-sha256", sha256(reference.read_bytes()).hexdigest())
+        self.assertIn("账号与站点授权新增 0 对，移除 0 对", result)
+        self.assertIn("有效站点授权新增 1 对，移除 0 对", result)
+        self.assertIn("关联或命中来源变化 1 个", result)
+        for hidden in (actor, "S1", self.username, current.name, self.commit):
+            self.assertNotIn(hidden, result)
+        self.command(*args, "--current-business", self.db, error="各自独立")
+        self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
+        reverse = self.root / "另一基准"
+        self.command("manifest", current, "-o", reverse)
+        result = self.command("preflight", current, accounts, *self.options, "--business-manifest", reverse,
+                              "--pair-manifest", reference, "--compare-current", self.accounts, self.catalog,
+                              "--current-business", self.db)
+        self.assertIn("有效站点授权新增 0 对，移除 1 对", result)
+
+    def test_linked_scope_counts_a_station_once_and_honors_both_disable_flags(self):
+        actor, = recover.account_access(self.accounts)
+        active = {actor: dict(actorId=actor, enabled=True, stations=["S1", "S2"])}
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.row_factory = sqlite3.Row
+            for version, (uid, departments, expected) in enumerate((
+                ("S1-U04", ["S1-PRD", "S1-RUN"], ["S1", "S2"]),  # 兼职组及其上级同时命中
+                ("S1-U04", ["S1-FIELD"], ["S2"]),
+                ("S1-U07", ["S1-RUN"], []),  # 停用档案同时失去两站
+                (None, [], ["S1", "S2"]),
+            ), 1):
+                db.execute("INSERT INTO trial_account_bindings VALUES(?,?,?,?,?,?,?)",
+                           (actor, version, uid, json.dumps(departments), 1, uuid4().hex, self.stamp))
+                grants, _ = recover.linked_scope(db, active)
+                self.assertEqual(grants, {(actor, sid) for sid in expected})
+                disabled = {actor: dict(active[actor], enabled=False)}
+                self.assertEqual(recover.linked_scope(db, disabled)[0], set())
+
+    def test_current_business_must_match_pair_and_have_resolvable_bindings(self):
+        current, accounts, reference, baseline = (self.root / n for n in ("当前业务", "当前账号", "当前配对", "业务清单"))
+        backup(self.db, current)
+        backup(self.accounts, accounts)
+        self.command("manifest", self.db, "-o", baseline)
+        self.command("pair-manifest", self.db, self.accounts, *self.options, "-o", self.catalog)
+        self.command("pair-manifest", current, accounts, *self.options, "-o", reference)
+        args = ["preflight", self.db, self.accounts, *self.options, "--business-manifest", baseline,
+                "--pair-manifest", self.catalog, "--current-business", current, "--compare-current", accounts]
+        self.assertIn("有效站点授权新增 0 对，移除 0 对", self.command(*args, reference))
+        sidecar = self.root / (current.name + "-wal")
+        sidecar.touch()
+        self.command(*args, reference, error="伴随文件")
+        sidecar.unlink()
+        original = recover.linked_difference
+
+        def changed(*files):
+            notice = original(*files)
+            os.utime(current, ns=(current.stat().st_atime_ns, current.stat().st_mtime_ns - 1000000000))
+            return notice
+
+        with patch.object(recover, "linked_difference", changed):
+            self.assertNotIn("预检通过", self.command(*args, reference, error="输入发生变化"))
+
+        actor, = recover.account_access(accounts)
+        with closing(sqlite3.connect(current)) as db, db:
+            db.execute("INSERT INTO trial_account_bindings VALUES(?,?,?,?,?,?,?)",
+                       (actor, 1, "未知档案", '["S1-RUN"]', 1, uuid4().hex, self.stamp))
+        self.assertNotIn("预检通过", self.command(*args, reference, error="当前业务库与预留"))
+        other = self.root / "错档配对"
+        self.command("pair-manifest", current, accounts, *self.options, "-o", other)
+        message = self.command(*args, other, error="关联")
+        for hidden in ("预检通过", "新增", "未知档案", "S1", actor):
+            self.assertNotIn(hidden, message)
 
     def test_preflight_can_check_the_current_point_against_separate_records(self):
         current, reference, baseline = (self.root / n for n in ("当前", "当前配对", "基准"))
@@ -573,6 +689,9 @@ class PairTest(CommandTest):
         for options in (reference, pair, [*reference, *pair, "-o", extra],
                         [*reference, *pair, "--compare-current", extra],
                         [*reference, *pair, "--current-point", self.commit, self.stamp],
+                        [*reference, *pair, "--current-business", extra],
+                        [*reference, *pair, "--compare-current", extra, self.catalog,
+                         "--current-business", extra, "--current-business", self.db],
                         [*reference, *pair, "--expect-current-pair-sha256", "c"*64],
                         [*reference, *pair, "--compare-current", extra, self.catalog,
                          "--expect-current-pair-sha256", "c"*64, "--expect-current-pair-sha256", "d"*64],

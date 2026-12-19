@@ -321,6 +321,51 @@ def access_difference(current, restored):
             f"菜单变化 {menus} 个。仅比较账号库末版，另核组织关联及业务访问权限。")
 
 
+def linked_scope(db, accounts):
+    """与演练管理页共用档案和部门命中规则。只在内存中保留对照键。"""
+    import access_trial
+    from modules import organization
+    from modules.organization.preview import memberships
+
+    data = organization.read_for_access(db)
+    users = {u["id"]: u for u in data["users"]}
+    departments = {d["id"] for d in data["departments"]}
+    invalid = "档案或部门关联异常，请核对配套双库"
+    require(len(users) == len(data["users"]), invalid)
+    for actor, first, last, count, revision in db.execute("""
+        SELECT actor, MIN(version), MAX(version), COUNT(*), MAX(organization_version)
+        FROM trial_account_bindings GROUP BY actor
+    """):
+        require(actor in accounts and first == 1 and last == count and 1 <= revision <= data["version"], invalid)
+
+    grants, links = set(), {}
+    for actor, account in accounts.items():
+        entry = access_trial._entry(db, data, account)
+        rule = entry["binding"]
+        uid, allowed = rule["profileId"], rule["departmentIds"]
+        require(isinstance(allowed, list) and len(allowed) == len(set(allowed))
+                and set(allowed) <= departments, invalid)
+        if uid is None:
+            require(not allowed, invalid)
+        else:
+            require(uid in users and type(users[uid]["enabled"]) is bool, invalid)
+            require(set(memberships(users[uid])) <= departments, invalid)
+        grants.update((actor, station) for station in entry["effectiveStations"])
+        links[actor] = (uid, tuple(sorted(allowed)), entry["profileEnabled"], tuple(entry["sourceIds"]))
+    return grants, links
+
+
+def linked_difference(source, current, target, restored):
+    with snapshot(source) as (before, mode, _), snapshot(target) as (after, _, _):
+        require(mode and business.schema(before) == business.schema(after),
+                "当前业务库须为配套结构的账号模式快照")
+        active, old = linked_scope(before, current)
+        effective, new = linked_scope(after, restored)
+    changed = sum(old[k] != new[k] for k in old.keys() & new.keys())
+    return (f"结合组织关联后，有效站点授权新增 {len(effective-active)} 对，移除 {len(active-effective)} 对。"
+            f"两边共有的账号中，关联或命中来源变化 {changed} 个。请按岗位复核实际业务入口。")
+
+
 def validate_point(commit, stamp):
     require(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) and int(commit, 16),
             "请指定完整的小写程序提交号")
@@ -340,7 +385,9 @@ def pair(args):
     baseline = pair_input(args.business_manifest, "业务基准清单") if args.action == "preflight" else None
     compare = getattr(args, "compare_current", None)
     current_files = [pair_input(p, label) for p, label in zip(compare or (), ("当前账号库", "当前配对清单"))]
-    inputs = [p for p in (*paths, manifest, baseline, *current_files) if p is not None]
+    extra = getattr(args, "current_business", None)
+    current_business = pair_input(extra, "当前业务库") if extra else None
+    inputs = [p for p in (*paths, manifest, baseline, *current_files, current_business) if p is not None]
     require(len({snapshot_state(p)[:2] for p in inputs}) == len(inputs), "双库及清单须各自独立")
     if not manifest:
         with publish(args.output, inputs) as work:
@@ -373,8 +420,11 @@ def pair(args):
                         require(file_hash(reference).hex() == digest, "当前配对清单文件摘要不一致")
                         success += "\n已核对当前配对清单文件摘要。"
                     require(account_hash(source) == trusted["accounts"], "当前账号库与预留配对清单不一致")
-                    notice = access_difference(account_access(source), account_access(paths[1]))
-                    success += "\n" + notice
+                    active, restored = account_access(source), account_access(paths[1])
+                    success += "\n" + access_difference(active, restored)
+                    if current_business:
+                        require(file_hash(current_business).hex() == trusted["business"], "当前业务库与预留配对清单不一致")
+                        success += "\n" + linked_difference(current_business, active, paths[0], restored)
         else:
             current = pair_hashes(*paths)
             changed = [name for key, name in (("business", "业务库"), ("accounts", "账号库"))
@@ -520,6 +570,8 @@ def main(argv=None):
             command.add_argument("--business-manifest", action=SingleValue, required=True, type=Path, help="预留的业务基准清单")
             command.add_argument("--compare-current", action=SingleValue, nargs=2, type=Path, metavar=("当前账号快照", "当前配对清单"),
                                  help="另列从当前账号库回到拟恢复时点的授权变化数量")
+            command.add_argument("--current-business", action=SingleValue, type=Path, metavar="当前业务快照",
+                                 help="与 --compare-current 同用，另核组织档案和部门限制后的有效站点")
             command.add_argument("--current-point", action=SingleValue, nargs=2, metavar=("当前提交号", "当前备份时点"),
                                  help="与 --compare-current 同用，按独立保管记录核对当前配对清单")
             command.add_argument("--expect-current-pair-sha256", action=SingleValue, metavar="文件摘要",
@@ -529,7 +581,7 @@ def main(argv=None):
             command.add_argument("-o", "--output", action=SingleValue, required=True, type=Path, help="尚不存在的输出文件")
     args = parser.parse_args(argv)
     if args.action == "preflight" and not args.compare_current:
-        if args.current_point or args.expect_current_pair_sha256 is not None:
+        if args.current_business or args.current_point or args.expect_current_pair_sha256 is not None:
             parser.error("当前对照依据须与 --compare-current 同用")
     start = time.perf_counter()
     try:
