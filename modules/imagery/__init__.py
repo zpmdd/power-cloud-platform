@@ -16,6 +16,16 @@ def _view(item, role, actor):
 
 
 def _get(db, sid, tail, role, actor):
+    if len(tail) == 2 and tail[1] == "evidence":
+        # 从工单回看，仅返回这张已复核影像单与它实际引用的任务和设备。
+        tasks = aerial.completed_tasks(db, sid)
+        row = records.read(db, sid, tail[0], tasks=tasks)
+        check(row["status"] == "approved" and row["defectId"], 404, "该影像没有关联缺陷工单")
+        references = {step["taskId"] for step in row["history"] if step["action"] in rules.CAPTURES}
+        return dict(stationId=sid, simulation=True, notice=NOTICE, items=[_view(row, role, actor)],
+                    tasks=[t for t in tasks if t["id"] in references], categories=[],
+                    devices=[dict(id=d["id"], name=d["name"], type=d["type"])
+                             for d in devices(sid) if d["id"] == row["deviceId"]])
     if tail:
         check(len(tail) == 1 or len(tail) == 3 and tail[1] == "photos", 404, "影像路径不存在")
         row = records.read(db, sid, tail[0])

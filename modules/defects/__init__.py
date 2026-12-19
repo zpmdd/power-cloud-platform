@@ -192,6 +192,13 @@ def _record(db, sid, did):
 
 def _detail(db, sid, did):
     item = _record(db, sid, did)
+    # 关联只取同站已复核的结构化记录。独立缺陷模块或旧库可能没有影像表。
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imagery_cases'").fetchone():
+        source = db.execute("""SELECT id FROM imagery_cases
+            WHERE stationId=? AND defectId=? AND deviceId=? AND status='approved'""",
+            (sid, did, item["deviceId"])).fetchone()
+        if source:
+            item["imageryId"] = source[0]
     item["history"] = []
     rows = db.execute("""
         SELECT h.version,h.action,h.status,h.role,h.at,h.note,t.observedAt

@@ -23,6 +23,7 @@
 
 - GET 根路径返回 `{stationId,simulation:true,notice,tasks,devices,categories,items}`。tasks 只列已完成任务，包含 id、code、name。devices 含 id、name、type。categories 只列启用类别，含 id、name、deviceType、version。items 是本站所有完整影像记录，最近更新在前。
 - GET /{id} 返回单条影像记录，与写操作成功时的结构相同。按返回的 allowedActions 提供后续操作。获准角色可以根据 history 回看以前的标注、退回和修订。复核通过后若有 defectId，可用本站 GET /defects/{defectId} 追查。
+- 从缺陷工单详情取 `imageryId`，请求 GET /{imageryId}/evidence 可按总览结构回看该单的证据。仅含该设备、首批与复检批的关联任务和一张已建单的判读记录。无关联时返回 404。请同时核对站号、设备、影像编号和缺陷单号。
 - GET /{id}/photos/{photoId} 读取本单对应的图片二进制，沿用站点身份验证，保存前可按 size 和 sha256 核对。照片标识只取自本单历史。
 
 首批记录结构示例，编号和摘要作缩写。真实图片编号、影像记录号、任务号均为 32 位小写十六进制，sha256 为 64 位小写十六进制。

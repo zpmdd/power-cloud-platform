@@ -86,10 +86,12 @@ class ImageryTest(unittest.TestCase):
         defect = "defects/" + final["defectId"]
         linked = self.send(defect)
         self.assertEqual(linked["deviceId"], final["deviceId"])
+        self.assertEqual(linked["imageryId"], final["id"])
         self.assertEqual(linked["history"][0]["role"], "reviewer")
         self.reject(403, "defects", dict(deviceId="S1-D1", categoryId="INV-TEMP", description="虚构"), "reviewer")
         self.send(defect + "/actions", dict(action="submit", note="虚构处理", version=1))
-        self.send(defect + "/actions", dict(action="archive", note="虚构归档", version=2), "reviewer")
+        archived = self.send(defect + "/actions", dict(action="archive", note="虚构归档", version=2), "reviewer")
+        self.assertEqual(archived["imageryId"], final["id"])
         imagery.check_restore(self.db)
         self.assertEqual(self.send("imagery")["items"], [final])
         self.assertEqual(self.send("defects/stats")["total"], len(self.original) + 1)

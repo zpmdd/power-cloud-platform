@@ -44,6 +44,7 @@ class ImageryHTTPTest(unittest.TestCase):
             with self.subTest(demo=demo), api.service(demo=demo):
                 original = api.send("defects/stats")["total"]
                 path = submit(api.send, size=512 * 1024)
+                api.send(path + "/evidence", status=404)
                 api.request("operator", "/stations/S2/" + path, status=403)
                 api.request("manager", "/stations/S2/" + path, status=404)
                 body = step(4, "approve")
@@ -57,6 +58,12 @@ class ImageryHTTPTest(unittest.TestCase):
                 self.assertEqual(api.send("defects/stats")["total"], original+1)
                 defect = api.send("defects/" + row["defectId"])
                 self.assertEqual(defect["deviceId"], row["deviceId"])
+                self.assertEqual(defect["imageryId"], row["id"])
+                trace = api.send(path + "/evidence")
+                self.assertEqual(trace["items"], [row])
+                self.assertEqual([d["id"] for d in trace["devices"]], [defect["deviceId"]])
+                self.assertEqual([t["id"] for t in trace["tasks"]], [row["taskId"]])
+                api.request("manager", "/stations/S2/" + path + "/evidence", status=404)
                 self.assertEqual(defect["history"][0]["role"], "reviewer")
                 for index in (0, 2):
                     for kind in ("visible", "thermal"):
@@ -76,6 +83,7 @@ class ImageryHTTPTest(unittest.TestCase):
             self.assertGreater(compare(source, copy)[1], 0)
             with api.service(demo=demo):
                 self.assertEqual(api.send(path, role="reviewer"), row)
+                self.assertEqual(api.send("defects/" + row["defectId"])["imageryId"], row["id"])
                 self.assertEqual(api.send(path + "/actions", body, role="reviewer"), row)
             with closing(sqlite3.connect(source)) as db, db:
                 self.assertEqual(db.execute("DELETE FROM activity_records WHERE resource='defect'").rowcount, 1)
