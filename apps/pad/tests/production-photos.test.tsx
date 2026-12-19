@@ -642,6 +642,26 @@ it('已收到回执但原件读取时退出，迟到结果不清稿，原人重�
   expect(posts()).toHaveLength(1)
 })
 
+it.each(['demo', 'local'])('生产 %s 退回后切换旧图不能减少待补新图', async mode => {
+  write([png])
+  review('return')
+  await mount(mode)
+  await click('保留此图')
+  await click('光伏阵列')
+  await unmount()
+  await mount(mode)
+  await wait('需重选 1 张')
+  await click('已保留 · 移除')
+  await click('保留此图')
+  expect(root.textContent).toContain('还有 1 张照片需要重新选择')
+  expect(button('重新提交').disabled).toBe(true)
+  await click('光伏阵列')
+  await send()
+  await wait('执行结果已提交')
+  expect(posts()).toHaveLength(1)
+  expect(JSON.parse(String(posts()[0][1].body)).photos).toHaveLength(2)
+})
+
 it('退回稿重开只保留本单引用和待补张数，重排后可只发引用', async () => {
   write([png, jpeg])
   const old = lastPhotos(row)

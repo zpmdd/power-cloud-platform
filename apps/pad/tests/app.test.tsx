@@ -1521,6 +1521,59 @@ function photoResponse(valid = true) {
 
 const uploaded = { ...originalPhoto, name: png.name }
 
+it('退回草稿重开，旧图移除再保留不能抵扣待补新图，满三张时为重选留位', async () => {
+  const first = transition(structured(), 'submit', '虚构初检', answers)
+  first.photos = [uploaded, similarPhoto]
+  first.history[1].photos = first.photos
+  tasks = [transition(first, 'return', '虚构补图')]
+  virtualCanvas()
+  await mount()
+  await click('保留此图')
+  await click('光伏阵列')
+  await click('设备铭牌')
+  await unmount()
+  await mount()
+  await contains('还有 2 张照片需要重新选择')
+  await click('已保留 · 移除')
+  await click('保留此图')
+  expect(readDrafts().drafts.get(first.id)).toMatchObject({ missingPhotos: 2, photos: [{ id: uploaded.id }] })
+  expect(button('重新提交').disabled).toBe(true)
+  expect(button('保留此图').disabled).toBe(true)
+  await click('光伏阵列')
+  expect(text()).toContain('还有 1 张照片需要重新选择')
+  expect(button('重新提交').disabled).toBe(true)
+  await click('本次不补这 1 张')
+  expect(button('保留此图').disabled).toBe(false)
+  await click('保留此图')
+  expect(button('重新提交').disabled).toBe(false)
+  expect(posts()).toHaveLength(0)
+})
+
+it('采用跨版草稿时分开核实失效旧图和重开后待补新图，编辑和重开后仍能区分', async () => {
+  const first = transition(withPhotos(assigned(), [originalPhoto]), 'return', '更正图片')
+  tasks = [first]
+  virtualCanvas()
+  await mount()
+  await click('保留此图')
+  await click('光伏阵列')
+  await unmount()
+  tasks = [transition(withPhotos(first, [similarPhoto]), 'return', '再次更正')]
+  await mount()
+  await click('采用草稿')
+  await type('虚构补充')
+  await unmount()
+  await mount()
+  await contains('还有 2 张照片需要重新选择')
+  await click('保留此图')
+  expect(text()).toContain('还有 1 张照片需要重新选择')
+  await click('已保留 · 移除')
+  await click('保留此图')
+  expect(button('重新提交').disabled).toBe(true)
+  await click('光伏阵列')
+  expect(button('重新提交').disabled).toBe(false)
+  expect(posts()).toHaveLength(0)
+})
+
 it('逐项退回后本机 JPEG、旧图、PNG 混合提交，回读原字节后清稿，归档仍能查到两轮', async () => {
   const first = transition(structured(), 'submit', '虚构初检', answers)
   first.photos = [originalPhoto]

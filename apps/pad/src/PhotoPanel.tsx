@@ -161,8 +161,9 @@ interface PickerProps {
   fileSelection: FileSelection
   photos: PhotoInput[]
   missing: number
+  missingReferences?: number
   locked: boolean
-  onChange: (photos: PhotoInput[], missing: number) => void
+  onChange: (photos: PhotoInput[], missing: number, references: number) => void
 }
 
 // 选图身份随本页的草稿对象保留，切回任务时仍能识别图卡。文件可以重名，也可以和图卡同名。
@@ -231,13 +232,18 @@ export function PhotoOrder({
   )
 }
 
-export function PhotoPicker({ task, fileSelection, photos, missing, locked, onChange }: PickerProps) {
+export function PhotoPicker({
+  task, fileSelection, photos, missing, missingReferences = 0, locked, onChange,
+}: PickerProps) {
   const [error, setError] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const production = 'readOriginal' in task
   const title = production ? '生产执行照片' : '巡检照片'
   const previous = task.status === 'returned' ? (task.photos ?? []) : []
   const full = photos.length >= MAX_PHOTOS
+  // 已丢失的新图只允许重选或明确放弃，不能让旧图占满它们的名额。
+  const missingNew = missing - missingReferences
+  const cannotRetain = photos.length + missingNew >= MAX_PHOTOS
   const cannotPick = locked || full || fileSelection.disabled
   const fresh = photos.filter((photo): photo is NewPhoto => 'dataUrl' in photo)
   const round = task.history.filter(event => event.action === 'submit').length
@@ -252,14 +258,21 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
 
   function add(photo: PhotoInput) {
     setError('')
-    onChange([...photos, photo], Math.max(0, missing - 1))
+    if ('id' in photo) {
+      if (cannotRetain) return
+      const remaining = Math.max(0, missingReferences - 1)
+      onChange([...photos, photo], missingNew + remaining, remaining)
+    } else {
+      const remaining = Math.max(0, missing - 1)
+      onChange([...photos, photo], remaining, Math.min(remaining, missingReferences))
+    }
   }
 
   function move(index: number, delta: number) {
     const next = [...photos]
     const [item] = next.splice(index, 1)
     next.splice(index + delta, 0, item)
-    onChange(next, missing)
+    onChange(next, missing, missingReferences)
   }
 
   function addNew(photo: NewPhoto, sample?: string) {
@@ -300,6 +313,7 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
     onChange(
       photos.filter(entry => entry !== photo),
       missing,
+      missingReferences,
     )
   }
 
@@ -325,7 +339,9 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
       {missing > 0 && (
         <aside role="alert" class="needs-photos">
           <p>草稿中还有 {missing} 张照片需要重新选择。请补选，或明确放弃这部分照片。</p>
-          <button type="button" class="outline" disabled={locked} onClick={() => onChange(photos, 0)}>
+          {missingNew > 0 && previous.length > 0 && <p>已为 {missingNew} 张新图留位。保留旧图不能代替重选新图。</p>}
+          {missingReferences > 0 && <p>有 {missingReferences} 张旧图已失效，可改选上次提交的照片或新图。</p>}
+          <button type="button" class="outline" disabled={locked} onClick={() => onChange(photos, 0, 0)}>
             本次不补这 {missing} 张
           </button>
         </aside>
@@ -347,7 +363,7 @@ export function PhotoPicker({ task, fileSelection, photos, missing, locked, onCh
                     type="button"
                     aria-label={`${retained ? '移除' : '保留此图'} ${photoLabel(photo.name, previousLabels[index], order)}`}
                     aria-pressed={!!retained}
-                    disabled={locked || (!retained && full)}
+                    disabled={locked || (!retained && cannotRetain)}
                     onClick={() => (retained ? remove(retained) : add({ id: photo.id }))}
                   >
                     {retained ? '已保留 · 移除' : '保留此图'}

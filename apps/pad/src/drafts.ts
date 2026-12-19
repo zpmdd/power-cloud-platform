@@ -23,6 +23,7 @@ const draftFields = [
   'value',
   'photos',
   'missingPhotos',
+  'missingReferences',
   'id',
   'stationId',
   'planId',
@@ -106,15 +107,23 @@ export function adoptReport(task: Task, draft: Draft): Report {
     const kept = draft.task.photos?.find(ref => ref.id === photo.id)
     return kept && task.photos?.some(ref => samePhoto(kept, ref))
   })
-  return { note, answers, photos: available, missingPhotos: missingPhotos + photos.length - available.length }
+  const expired = photos.length - available.length
+  return {
+    note, answers, photos: available,
+    missingPhotos: missingPhotos + expired,
+    missingReferences: (draft.missingReferences ?? 0) + expired || undefined,
+  }
 }
 
 function validSavedPhotos(draft: Draft) {
-  const { photos = [], missingPhotos = 0 } = draft
+  const { photos = [], missingPhotos = 0, missingReferences = 0 } = draft
   if (
     !Array.isArray(photos) ||
     !Number.isInteger(missingPhotos) ||
     missingPhotos < 0 ||
+    !Number.isInteger(missingReferences) ||
+    missingReferences < 0 ||
+    missingReferences > missingPhotos ||
     photos.length + missingPhotos > MAX_PHOTOS
   )
     return false
@@ -165,8 +174,8 @@ export function readDrafts(verified?: { scope?: string; stationId?: string; task
 }
 
 export function writeDraft(task: Task, report: Report, scope?: string): Draft {
-  const { note, answers, photos = [], missingPhotos = 0 } = report
-  return saveDraft({ task, note, answers, photos, missingPhotos, savedAt: new Date().toISOString() }, scope)
+  const { note, answers, photos = [], missingPhotos = 0, missingReferences } = report
+  return saveDraft({ task, note, answers, photos, missingPhotos, missingReferences, savedAt: new Date().toISOString() }, scope)
 }
 
 // 演示页断网重开时仅有草稿。刷新发现核对标记变化时，原样保留输入、照片选择和编辑时间。

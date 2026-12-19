@@ -104,8 +104,9 @@ export function TaskSheet(props: SheetProps) {
   const stale = draft && (draft.task.version !== task.version || !compatible)
   const locked = sending || conflict || !!stale || props.fileSelection.reading
   const report: Report = draft && !stale ? draft : { note: task.result, answers: task.answers ?? [] }
-  const { note, answers, photos = [], missingPhotos = 0 } = report
-  const change = (patch: Partial<Report>) => onChange({ note, answers, photos, missingPhotos, ...patch })
+  const { note, answers, photos = [], missingPhotos = 0, missingReferences } = report
+  const change = (patch: Partial<Report>) =>
+    onChange({ note, answers, photos, missingPhotos, missingReferences, ...patch })
   const fields = inspectFields(items, answers)
   const incomplete = fields.some(field => field.error)
   const returned = task.status === 'returned'
@@ -241,8 +242,11 @@ export function TaskSheet(props: SheetProps) {
               fileSelection={props.fileSelection}
               photos={photos}
               missing={missingPhotos}
+              missingReferences={missingReferences}
               locked={locked}
-              onChange={(selected, missing) => change({ photos: selected, missingPhotos: missing })}
+              onChange={(selected, missing, references) =>
+                change({ photos: selected, missingPhotos: missing, missingReferences: references || undefined })
+              }
             />
           ) : task.photos?.length ? (
             <section class="submitted-photos">

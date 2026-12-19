@@ -24,6 +24,8 @@ export interface Report {
   answers: Answer[]
   photos?: PhotoInput[]
   missingPhotos?: number
+  // 待补总数中，因跨版采用草稿而失效的旧图引用可改选当前照片。
+  missingReferences?: number
 }
 
 export const inputLabels = { choice: '单选', multiChoice: '多选', number: '数字', text: '文本' }
