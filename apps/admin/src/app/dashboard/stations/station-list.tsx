@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useRouter } from "next/navigation";
 
-import { ArrowRight, ChevronRight, Factory, FlaskConical, Monitor } from "lucide-react";
+import { ArrowRight, ChevronRight, Factory, FlaskConical } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { type Energy, number, reconcile, roles, type Station } from "@/lib/power
 
 import { ExportButton, MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
+import { ScreenLink } from "../_components/screen-link";
 import { Empty, Pending } from "../_components/state";
 import type { MonthlyReport } from "../reports/report";
 import {
@@ -218,20 +219,7 @@ function StationCard({
         <Button variant="ghost" onClick={() => go("/dashboard/energy")}>
           月度对账
         </Button>
-        {role === "manager" && !localIdentity && (
-          <Button asChild variant="outline">
-            <a
-              href={`http://127.0.0.1:5173/?station=${encodeURIComponent(site.id)}&month=${encodeURIComponent(month)}`}
-              rel="noopener noreferrer"
-              target="_blank"
-              aria-label={`打开${site.name}大屏`}
-              title={`${site.name} · ${month}`}
-            >
-              <Monitor />
-              电站大屏
-            </a>
-          </Button>
-        )}
+        <ScreenLink role={role} site={site} month={month} />
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {energy && !snapshot && <span className="text-muted-foreground text-xs">无法核对月报版本，暂不能导出。</span>}
           <ExportButton site={site.id} snapshot={snapshot} disabled={!energy?.days.length} />

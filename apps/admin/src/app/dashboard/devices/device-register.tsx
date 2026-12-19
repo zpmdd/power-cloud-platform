@@ -5,17 +5,18 @@ import { type ReactNode, useState } from "react";
 import Link from "next/link";
 
 import { cn } from "cn";
-import { ChevronRight, Cpu, Factory, FileText, Monitor, Search } from "lucide-react";
+import { ChevronRight, Cpu, Factory, FileText, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useResource } from "@/hooks/use-resource";
-import { localIdentity, stationPath } from "@/lib/api";
+import { stationPath } from "@/lib/api";
 import { type Device, type DeviceDetail, roles } from "@/lib/power";
 
 import { FileButton, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
+import { ScreenLink } from "../_components/screen-link";
 import { Empty, Pending } from "../_components/state";
 import { RegisterDetails, type RegisterRow } from "./register-details";
 import { RegisterActions } from "./register-import";
@@ -78,31 +79,12 @@ function DevicePanel({
   if (device.stationId !== station.id || device.id !== id) {
     return <Pending error="设备与当前站点不匹配" reload={details.reload} />;
   }
-  const canLocate =
-    role === "manager" &&
-    !localIdentity &&
-    id.startsWith(`${station.id}-`) &&
-    id.length > station.id.length + 1 &&
-    !/\s/.test(id);
   return (
     <section className="panel" aria-label="设备详情">
       <div className="space-y-4 border-b p-4 @xl:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="panel-title">设备详情</h2>
-          {canLocate && (
-            <Button asChild size="sm" variant="outline">
-              <a
-                href={`http://127.0.0.1:5173/?${new URLSearchParams({ station: station.id, month, device: device.id })}`}
-                rel="noopener noreferrer"
-                target="_blank"
-                aria-label={`在大屏定位${device.name}（${device.id}）`}
-                title={`${station.name} · ${month} · ${device.id}`}
-              >
-                <Monitor />
-                大屏定位
-              </a>
-            </Button>
-          )}
+          <ScreenLink role={role} site={station} month={month} device={device} />
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <span className="grid size-11 place-items-center rounded-xl bg-blue-500/10 text-(--series-primary)">
