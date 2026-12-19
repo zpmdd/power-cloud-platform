@@ -80,6 +80,15 @@ class RuntimeTest(unittest.TestCase):
         self.assertNotIn(reference, raw)
         self.assertNotIn("S1", raw)
 
+    def test_survey_report_category_omits_task_and_snapshot(self):
+        self.serve()
+        reference = token_hex(16)
+        key, _ = self.send("stations/S1/survey-reports/tasks/" + reference + "/export?snapshot=" + reference * 2, 404)
+        self.assertEqual(summarize(self.folder, key)["resource"], "surveyReports")
+        raw = (self.folder / "requests.log").read_text()
+        self.assertNotIn(reference, raw)
+        self.assertNotIn("S1", raw)
+
     def test_parallel_reads_and_unknown_resources(self):
         self.serve()
         with ThreadPoolExecutor(6) as pool:

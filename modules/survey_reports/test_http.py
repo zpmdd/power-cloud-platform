@@ -1,14 +1,16 @@
 """两种身份模式下的真实回环下载，使用独立虚构站库。"""
+from base64 import b64encode
 from contextlib import closing
+from hashlib import sha256
 from http.client import HTTPConnection
 from io import BytesIO
 import unittest
 from unittest.mock import patch
+from urllib.parse import quote
 from zipfile import ZipFile
 
 import server
 import test_accounts_http
-from modules import survey_reports
 from modules.imagery.test_imagery import step, submit
 
 
@@ -49,7 +51,11 @@ class SurveyHTTPTest(unittest.TestCase):
                 package = response.read()
                 self.assertEqual(response.status, 200)
                 self.assertEqual(response.getheader("Content-Type"), "application/zip")
-                self.assertIn('attachment; filename="survey-report.zip"', response.getheader("Content-Disposition"))
+                disposition = response.getheader("Content-Disposition")
+                self.assertIn('attachment; filename="survey-report.zip"', disposition)
+                self.assertIn("filename*=UTF-8''" + quote("电力云平台-survey-report.zip"), disposition)
+                digest = b64encode(sha256(package).digest()).decode("ascii")
+                self.assertEqual(response.getheader("Content-Digest"), f"sha-256=:{digest}:")
                 self.assertEqual(int(response.getheader("Content-Length")), len(package))
                 self.assertEqual(response.getheader("Cache-Control"), "no-store")
             with ZipFile(BytesIO(package)) as archive:
@@ -62,9 +68,7 @@ class SurveyHTTPTest(unittest.TestCase):
             api.doCleanups()
 
     def test_authenticated_and_demo_downloads(self):
-        # 集成路由由站点入口单独注册。独立测试时只在本进程临时挂入该模块。
-        temporary = {} if "survey-reports" in server.REGISTRY else {"survey-reports": survey_reports}
-        with patch.dict(server.REGISTRY, temporary), patch.object(server.Handler, "log_message", lambda *args: None):
+        with patch.object(server.Handler, "log_message", lambda *args: None):
             for local in (False, True):
                 with self.subTest(local=local):
                     self.exercise(local)

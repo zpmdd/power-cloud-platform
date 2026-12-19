@@ -72,7 +72,8 @@ class ReportQueueTest(unittest.TestCase):
     def test_limits_apply_to_reports_and_are_returned_after_errors(self):
         self.assertGreaterEqual(self.http.request_queue_size, 128)
         for path in ("/api/stations/S1/reports", "/api/stations/S1/reports/annual",
-                     "/api/stations/S1/reports/grid/export", "/api/reports/comparison"):
+                     "/api/stations/S1/reports/grid/export", "/api/reports/comparison",
+                     "/api/stations/S1/survey-reports", "/api/stations/S1/survey-reports/tasks/T1/export"):
             self.assertIs(server.report_slot(self.http, "GET", path.split("/")), self.http.report_slots)
         for path in ("/api/stations/S1/energy", "/api/stations/S1/tasks", "/api/stations/S1/checklists/reports"):
             self.assertIsNot(server.report_slot(self.http, "GET", path.split("/")), self.http.report_slots)

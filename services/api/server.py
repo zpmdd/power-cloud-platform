@@ -62,7 +62,7 @@ def request_limit(method, parts):
 def content_disposition(name, mime):
     """导出用完整中文名。已有的 ASCII 名保留给旧下载客户端。"""
     display = name
-    if mime == "text/csv" and not name.startswith("电力云平台-"):
+    if mime in ("text/csv", "application/zip") and not name.startswith("电力云平台-"):
         display = "电力云平台-" + name
     parts = ["attachment"]
     if name.isascii() and all(ch.isalnum() or ch in ".-_" for ch in name):
@@ -201,8 +201,8 @@ class LocalServer(ThreadingHTTPServer):
 
 
 def report_slot(server, method, parts):
-    # 仅约束并行生成的电量报表。排队时不占数据库事务，发送响应时已归还名额。
-    station_report = parts[:3] == ["", "api", "stations"] and parts[4:5] == ["reports"]
+    # 电量报表与航巡报告共用计算名额。排队时不占数据库事务，发送响应时已归还名额。
+    station_report = parts[:3] == ["", "api", "stations"] and parts[4:5] in (["reports"], ["survey-reports"])
     if method == "GET" and (station_report or parts == ["", "api", "reports", "comparison"]):
         return getattr(server, "report_slots", None) or nullcontext()
     return nullcontext()
@@ -302,7 +302,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Expose-Headers", "Content-Disposition, Content-Digest, X-Request-Id")
         if name:
             self.send_header("Content-Disposition", content_disposition(name, mime))
-        if original_text or mime in ("text/csv", "image/png", "image/jpeg", XLSX_MIME):
+        if original_text or mime in ("text/csv", "application/zip", "image/png", "image/jpeg", XLSX_MIME):
             digest = base64.b64encode(sha256(payload).digest()).decode("ascii")
             self.send_header("Content-Digest", f"sha-256=:{digest}:")
         self.send_header("Cache-Control", "no-store")

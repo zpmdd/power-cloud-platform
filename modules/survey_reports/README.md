@@ -10,7 +10,7 @@
 | --- | --- |
 | 根路径 | 总览、统计、任务及影像明细，空站也返回完整结构 |
 | `/tasks/{taskId}` | 指定本站已完成任务的明细，结构同总览，等价于根路径传 taskId |
-| `/export` 或 `/tasks/{taskId}/export` | 原查询条件加必填的 `snapshot`，返回 `application/zip`，建议保存为 `survey-report.zip` |
+| `/export` 或 `/tasks/{taskId}/export` | 原查询条件加必填的 `snapshot`，返回 `application/zip`，响应带 SHA-256 摘要和下载名 `电力云平台-survey-report.zip` |
 
 所有筛选均可省略，多个条件同时满足。不传表示全部。空值、重复、未知参数和任务路径再次传 taskId 均为 400。
 

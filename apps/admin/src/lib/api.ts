@@ -182,6 +182,9 @@ export async function fetchFile(role: Role, path: string, signal: AbortSignal) {
   const file = await response.blob();
   lifetime.throwIfAborted();
   const expected = response.headers.get("Content-Digest");
+  if (expected === null && file.type === "application/zip") {
+    throw new ApiError("报告压缩包缺少校验信息，请重新查询后下载。", 502);
+  }
   if (expected !== null) {
     const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
     lifetime.throwIfAborted();

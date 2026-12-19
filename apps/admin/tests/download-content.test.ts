@@ -18,6 +18,18 @@ test("按响应原始字节核对 CSV，保留无摘要旧服务兼容", async (
   assert.match(await (await read()).text(), /虚构工作票/);
 });
 
+test("航巡报告必须按二进制内容核对下载摘要", async (t) => {
+  const bytes = new Uint8Array([0x50, 0x4b, 3, 4, 0, 255, 128]);
+  const archive = () => fetchFile("manager", "/stations/S1/survey-reports/export", new AbortController().signal);
+  const headers = new Headers({ "Content-Type": "application/zip" });
+  t.mock.method(globalThis, "fetch", async () => new Response(bytes, { headers }));
+  await assert.rejects(archive(), /缺少校验信息/);
+  headers.set("Content-Digest", digest);
+  await assert.rejects(archive(), /下载内容与本次响应不符/);
+  headers.set("Content-Digest", `sha-256=:${createHash("sha256").update(bytes).digest("base64")}:`);
+  assert.deepEqual(new Uint8Array(await (await archive()).arrayBuffer()), bytes);
+});
+
 test("收到不同票种的旧表或传输内容不完整时不交给下载按钮", async (t) => {
   const mock = t.mock.method(globalThis, "fetch");
   for (const other of [csv.replace("工作票", "操作票"), csv.slice(1), csv.slice(0, -1)]) {

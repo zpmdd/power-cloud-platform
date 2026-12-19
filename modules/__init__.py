@@ -2,7 +2,7 @@
 from . import (
     activity, aerial, assessments, assets, checklists, defects, equipment, evidence, exchange, generation,
     imagery, inspections, knowledge, metering, organization, permit_drills, production,
-    reports, safety, sites, standards, terminals, tickets,
+    reports, safety, sites, standards, survey_reports, terminals, tickets,
     training,
 )
 
@@ -30,6 +30,7 @@ REGISTRY = {
     "organization": organization,
     "production": production,
     "reports": reports,
+    "survey-reports": survey_reports,
     "safety": safety,
     "sites": sites,
     "standards": standards,
