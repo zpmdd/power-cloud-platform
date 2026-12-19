@@ -38,6 +38,7 @@ import {
 } from "./defects";
 import { instant } from "./elapsed";
 import { StatusLabel } from "./fields";
+import { SurveyEvidence } from "./survey-evidence";
 
 const actions = {
   report: { label: "设备报缺", icon: ClipboardPlus },
@@ -505,6 +506,11 @@ export function DefectDetail({
   return (
     <section className="panel">
       <DefectSummary item={item} currentCategory={currentCategory} history={item.history} />
+      {item.imageryId && (
+        <div className="px-4 @xl:px-5">
+          <SurveyEvidence key={item.id} item={item} />
+        </div>
+      )}
       <Processing item={item} update={detail.replace} refresh={refresh} guard={guard} />
       <div className="space-y-4 p-4 @xl:px-5">
         <h3 className="panel-title">

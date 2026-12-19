@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 
-import { ArrowLeft, Copy, Plus } from "lucide-react";
+import Link from "next/link";
+
+import { ArrowLeft, ArrowUpRight, Copy, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -13,6 +15,8 @@ import { roles } from "@/lib/power";
 import { PageHeading } from "../../_components/controls";
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
+import { useMenuApplication } from "../../_components/workspace/menu-application";
+import { pageFor } from "../../_components/workspace/navigation";
 import { Editor } from "./editor";
 import type { Pair } from "./photos";
 import {
@@ -29,7 +33,20 @@ import {
   validOverview,
 } from "./records";
 
+function DefectLink({ id, stationId }: { id: string; stationId: string }) {
+  const { update, station } = useStation();
+  if (station.id !== stationId) return null;
+  return (
+    <Button size="sm" variant="outline" asChild>
+      <Link href="/dashboard/defects" onNavigate={() => update({ recordDefectId: id })}>
+        查看缺陷单 <ArrowUpRight />
+      </Link>
+    </Button>
+  );
+}
+
 export function History({ row, data }: { row: Case; data: Overview }) {
+  const menu = useMenuApplication();
   const defect = row.defectId;
   return (
     <section className="panel min-w-0 space-y-3 p-4 [overflow-wrap:anywhere]">
@@ -56,6 +73,9 @@ export function History({ row, data }: { row: Case; data: Overview }) {
             <Copy />
             复制单号
           </Button>
+          {menu && pageFor("/dashboard/defects", menu.available) && (
+            <DefectLink id={defect} stationId={row.stationId} />
+          )}
         </div>
       )}
       <ol className="divide-y">

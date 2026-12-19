@@ -51,6 +51,7 @@ export type Defect = {
   result: string;
 };
 export type Detail = Defect & {
+  imageryId?: string;
   history: (Pick<Defect, "version" | "status" | "discoveredAt" | "recoveredAt" | "recoverySeconds"> & {
     action: "report" | Action;
     role: Role;

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { type Answer, type InspectionItem, number, type PhotoRef, roles, timestamp } from "@/lib/power";
 
 import { elapsedText, levels, timeText } from "../defects/defects";
+import { SurveyEvidence } from "../defects/survey-evidence";
 import type { Item, Results } from "../production/production";
 import { maxPhotoBytes, maxPhotos, supportedImage } from "../tasks/_components/photo-files";
 import { PhotoGallery } from "../tasks/_components/photo-gallery";
@@ -102,6 +103,7 @@ function Fields({ record }: { record: RecordDetail }) {
           {savedText(record.deviceType) ?? "设备类型未记录"} · {savedText(record.deviceId) ?? "设备编号未记录"}
         </p>
         <DefectAttributes item={record} />
+        {record.imageryId && <SurveyEvidence key={record.id} item={record} />}
         <div className="border-y py-3">
           <DefectTimes item={record} detail />
         </div>

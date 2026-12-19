@@ -2,6 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { associatedSurvey } from "../src/app/dashboard/defects/survey-gallery";
 import { CaseList, History } from "../src/app/dashboard/devices/_imagery/imagery";
 import {
   move,
@@ -123,6 +124,20 @@ function row(version: number): Case {
   };
 }
 const fresh = () => new AbortController().signal;
+
+test("缺陷回看仅接受本站本设备已复核的唯一关联单，菜单不可见时不显示跳转", () => {
+  const saved = row(7);
+  const context = { ...data, items: [saved] };
+  const order = { stationId: data.stationId, deviceId: saved.deviceId, id: id(9), imageryId: saved.id };
+  assert.equal(associatedSurvey(context, order), saved);
+  for (const changed of [{ stationId: "S2" }, { deviceId: "S1-D2" }, { id: id(8) }, { imageryId: id(8) }]) {
+    assert.equal(associatedSurvey(context, { ...order, ...changed }), undefined);
+  }
+  for (const items of [[], [row(6)], [saved, saved]]) {
+    assert.equal(associatedSurvey({ ...data, items }, order), undefined);
+  }
+  assert.doesNotMatch(renderToStaticMarkup(createElement(History, { row: saved, data: context })), /查看缺陷单/);
+});
 
 test("按任务、设备和顺序登记双图，复检可改任务，拒绝异设备与跨批复用", () => {
   const first = prepare(operator, data, undefined, "capture", draft);
