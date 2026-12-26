@@ -14,6 +14,9 @@
   transition: none;
   width: var(--drag-width);
 }
+.shell[data-resizing] :is(.find, .account, .marker) {
+  transition: none;
+}
 .handle {
   position: absolute;
   top: 0;

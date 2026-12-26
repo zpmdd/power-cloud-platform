@@ -86,9 +86,12 @@ export function AppSidebar() {
             onClick={menu.restore}
           >
             <RotateCcw />
-            <span className={styles.long}>
-              {menu.status.layout ? `本机 V${menu.status.layout.version} · 恢复默认` : "清除本机导航设置"}
-            </span>
+            <span className={styles.long}>{menu.status.layout ? "恢复默认" : "清除本机导航设置"}</span>
+            {menu.status.layout && (
+              <span className={`${styles.long} ml-auto truncate text-xs tabular-nums`}>
+                本机 V{menu.status.layout.version}
+              </span>
+            )}
             <span className={styles.short}>恢复</span>
           </Button>
         )}
