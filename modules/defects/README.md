@@ -10,7 +10,7 @@
 
 | 方法 | 相对路径 | 成功结果 |
 | --- | --- | --- |
-| GET | `/categories` | 可报缺类别数组，可按 `deviceId`、`deviceType`、类别名 `keyword` 筛选 |
+| GET | `/categories` | 可报缺类别数组，可按 `deviceId`、`deviceType`、类别名 `keyword` 筛选。加 `includeVersion=1` 时每项另含 `version` |
 | GET | `/categories/manage` | 全部类别，含停用项，支持上述条件和 `enabled=true` 或 `enabled=false` |
 | POST | `/categories` | 运行员新增类别，返回当前类别 |
 | PUT | `/categories/{id}` | 运行员修改名称、时限或启用状态，返回新版本 |
@@ -63,6 +63,14 @@
 3. 以版本 2 再次修改，设置 `enabled=true` 并填写原因。随后新工单使用新名称。用 `GET /categories/{id}/history` 查看三个快照。每条含管理列表的六个字段，另有动作 `action`、原因 `reason`、角色 `role` 和时间 `at`。初始虚构类别为 `seed`、`system`，新增和调整分别是 `create`、`update`，角色为 `operator`。
 
 新增与修改请求的示例字段均为必填。设备类型来自本站设备，创建后不可更换。类别名去首尾空白后为 1 至 80 字符，同站同类型下不区分大小写，停用项也占用名称。消缺时限为 1 至 8760 的整数小时。启用状态须为布尔值。变更原因去首尾空白后为 1 至 1000 字符。无实际变更返回 400，重名或版本过期返回 409。查询历史工单请按稳定的 `categoryId` 筛选。
+
+### 核对报缺时选中的类别
+
+例如，在虚构站点读取 `GET /categories?deviceId=S1-D1&includeVersion=1`。若选中项为 `{"id":"INV-COMM","deviceType":"逆变器","name":"通信中断","limitHours":4,"version":1}`，报缺时向根路径提交 `{"deviceId":"S1-D1","categoryId":"INV-COMM","categoryVersion":1,"description":"虚构样例 · 通信告警"}`。请用选中时返回的版本。普通候选只列启用项，`includeVersion` 只接受单个 `1`，类别管理和知识库查询均不接受该参数。
+
+`categoryVersion` 是可选的类别版本，与工单处理版本相互独立。显式提交时须为正整数，传入 `null`、布尔值、字符串等均返回 400。若同一类别改名、只改时限或停用后按原名恢复，提交旧版返回 409「缺陷类别已变更，请重新选择」。仍停用时返回 409「该缺陷类别已停用，请重新选择」。两种冲突都不会建单。请保留其他填写内容，刷新候选并重新选择，勿自动改用新版或去掉版本重试。
+
+省略 `includeVersion` 时仍返回原四字段。省略 `categoryVersion` 时仍按提交时本站当前启用类别校验并保存名称。版本仅用于提交前核对，既有工单和时限对照规则保持不变。
 
 ### 虚构报缺示例
 

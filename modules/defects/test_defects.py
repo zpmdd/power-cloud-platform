@@ -55,6 +55,59 @@ class DefectCase(unittest.TestCase):
 
 
 class CategoryTest(DefectCase):
+    def test_choice_version_is_opt_in_and_only_for_enabled_categories(self):
+        path = "categories?deviceId=S1-D1&deviceType=逆变器&keyword=通信"
+        old = [dict(id="INV-COMM", name="通信中断", deviceType="逆变器", limitHours=4)]
+        self.assertEqual(self.call(path), old)
+        self.assertEqual(self.call(path + "&includeVersion=1"), [dict(old[0], version=1)])
+        self.assertEqual(self.call("categories?includeVersion=1"),
+                         [dict(c, version=1) for c in defects.CATEGORIES])
+        for value in ("", "0", "true", "01", "+1", "1&includeVersion=1"):
+            self.reject(400, "categories?includeVersion=" + value)
+        self.reject(400, "categories/manage?includeVersion=1")
+        self.reject(403, path + "&includeVersion=1", sid="S2")
+        self.reject(404, "categories?deviceId=S2-D1&includeVersion=1")
+
+    def test_report_rechecks_selection_even_when_name_is_unchanged(self):
+        created = self.call("categories", NEW_CATEGORY)
+        cid = created["id"]
+        draft = dict(REPORT, categoryId=cid, categoryVersion=created["version"])
+        choices = "categories?deviceId=S1-D1&keyword=虚构采集&includeVersion=1"
+        path = "categories/" + cid
+        original = self.call(body=draft)
+        for change in (dict(limitHours=9), dict(enabled=False), dict(enabled=True),
+                       dict(name="虚构采集复查")):
+            edit = {key: created[key] for key in ("name", "limitHours", "enabled", "version")}
+            created = self.call(path, dict(edit, **change, reason="虚构分类调整"), method="PUT")
+            before = self.db.total_changes
+            with self.assertRaises(Problem) as caught:
+                self.call(body=draft)
+            self.assertEqual(caught.exception.status, 409)
+            expected = "缺陷类别已变更，请重新选择" if created["enabled"] else "该缺陷类别已停用，请重新选择"
+            self.assertEqual(str(caught.exception), expected)
+            self.assertEqual(self.db.total_changes, before)
+            if not created["enabled"]:
+                self.assertEqual(self.call(choices), [])
+                continue
+            selected, = self.call(choices)
+            self.assertEqual(selected, {k: v for k, v in created.items() if k != "enabled"})
+            draft["categoryVersion"] = selected["version"]
+            saved = self.call(body=draft)
+            self.assertEqual(saved["categoryName"], selected["name"])
+            self.assertEqual((saved["version"], len(saved["history"])), (1, 1))
+        self.assertEqual(self.call(original["id"]), original)
+        self.assertEqual(self.call(body=dict(REPORT, categoryId=cid))["categoryName"], created["name"])
+
+    def test_invalid_report_category_version_never_writes(self):
+        before = self.db.total_changes
+        for value in (None, True, False, 0, -1, 1.0, "1", [], {}):
+            self.reject(400, body=dict(REPORT, categoryVersion=value))
+        self.reject(409, body=dict(REPORT, categoryVersion=2))
+        for role in ("manager", "reviewer"):
+            self.reject(403, body=dict(REPORT, categoryVersion=1), role=role)
+        self.reject(403, body=dict(REPORT, categoryVersion=1), sid="S2")
+        self.assertEqual(self.db.total_changes, before)
+
     def test_edit_disable_and_resume_preserve_reports_and_versions(self):
         initial = list(defects.CATEGORIES)
         self.assertEqual(self.call("categories"), initial)

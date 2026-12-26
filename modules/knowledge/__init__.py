@@ -114,6 +114,7 @@ def _cases(db):
 
 
 def _categories(db, sid, role, query, management):
+    check("includeVersion" not in query, 400, "筛选项无效")
     if management:
         try:
             return defects.handle(db, "GET", sid, ["categories", "manage"], query, role, {})

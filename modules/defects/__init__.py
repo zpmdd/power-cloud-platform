@@ -103,14 +103,19 @@ def _event(db, sid, did, version, action, status, role, at, remark, observed_at=
 
 def _report(db, sid, body, did, at, *, role="operator"):
     check("photos" not in body, 400, "仅记录处理进展或提交结果时可附图")
-    check(body.keys() <= {"deviceId", "categoryId", "description", "location",
+    check(body.keys() <= {"deviceId", "categoryId", "categoryVersion", "description", "location",
                           "level", "shutdown", "lostKwh", "discoveredAt"})
+    category_version = body.get("categoryVersion")
+    if "categoryVersion" in body:
+        check(role == "operator")
+        check(type(category_version) is int and category_version > 0, 400, "缺陷类别版本须为正整数")
     device = _device(sid, body.get("deviceId"))
     category_id = body.get("categoryId")
     check(isinstance(category_id, str) and category_id.strip(), 400, "请选择缺陷类别")
     category = categories.get(db, sid, category_id)
     check(category["enabled"], 409, "该缺陷类别已停用，请重新选择")
     check(category["deviceType"] == device["type"], 400, "该类别不适用于所选设备")
+    check(category_version is None or category_version == category["version"], 409, "缺陷类别已变更，请重新选择")
     description = note(body, "description")
     discovered = _observed_at(body.get("discoveredAt"), "发现时间", at)
     location = note(body, "location", required=False)
@@ -382,8 +387,13 @@ def _filters(query, allowed):
 
 def _categories(db, sid, query, manage):
     allowed = {"deviceId", "deviceType", "keyword"}
+    fields = ("id", "deviceType", "name", "limitHours")
     if manage:
         allowed.add("enabled")
+    elif "includeVersion" in query:
+        check(query["includeVersion"] == ["1"], 400, "includeVersion 只接受单个 1")
+        allowed.add("includeVersion")
+        fields += ("version",)
     filters = _filters(query, allowed)
     if "enabled" in filters:
         check(filters["enabled"] in ("true", "false"), 400, "启用状态无效")
@@ -398,8 +408,7 @@ def _categories(db, sid, query, manage):
     if manage:
         return [c for c in choices if "enabled" not in filters
                 or c["enabled"] == (filters["enabled"] == "true")]
-    return [{key: c[key] for key in ("id", "deviceType", "name", "limitHours")}
-            for c in choices if c["enabled"]]
+    return [{key: c[key] for key in fields} for c in choices if c["enabled"]]
 
 
 def _date_range(filters, start, end, column, name):

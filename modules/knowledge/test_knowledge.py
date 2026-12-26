@@ -284,6 +284,8 @@ class KnowledgeTest(unittest.TestCase):
             self.assertEqual(self.call(path), [dict(c, enabled=True) for c in choices])
             self.assertTrue(all(c["limitHours"] > 0 for c in choices))
         self.reject(404, "categories?deviceId=S2-D1", role="manager")
+        self.reject(400, "categories?deviceId=S1-D1&includeVersion=1")
+        self.reject(400, "categories/manage?includeVersion=1")
         self.reject(404, "categories", {"enabled": False})
         self.assertNotIn("enabled", defects.CATEGORIES[0])
 
