@@ -1,11 +1,11 @@
 # 电力云平台 HTTP 回归
 
-在仓库根目录使用 Python 3.9 或以上版本运行。只依赖标准库，所有站点、角色及业务数据均为虚构样例。
+在仓库根目录使用 Python 3.9 或以上版本运行。常规回归使用标准库，所有站点、角色及业务数据均为虚构样例。
 
-运行全套回归，或用脚本名选择一组。
+运行常规回归，或用脚本名选择一组。请先确认未设置 `POWER_TEST_DATABASE`、`POWER_TEST_MIGRATION` 和 `POWER_TEST_BOUNDARIES`。
 
 ```sh
-# 全套
+# 常规回归
 python3 -B -m unittest discover -s tests/api -v
 # 基础接口
 python3 -B tests/api/test_http.py
@@ -13,7 +13,9 @@ python3 -B tests/api/test_http.py
 python3 -B tests/api/test_modules.py
 ```
 
-每个用例启动独立的 `services/api/server.py` 子进程，使用回环地址上的空闲端口和新的临时 SQLite 库。所有业务操作和断言都走 HTTP。需要检查持久化时，测试会用同一个临时库重启服务。用例结束时停止子进程并清理临时库。
+常规 HTTP 测试使用回环地址、动态端口和隔离的临时 SQLite 库。持久化测试用同一临时库重启服务。配置测试可在进程内独立运行。用例结束时清理本次创建的临时文件和进程。
+
+实际服务默认连接 MySQL，也支持达梦。原生库业务、迁移和边界测试默认跳过。按[数据库手册](../../scripts/database/README.md#复验)逐项启用，每次使用新的独立空库和配套驱动。测试会写入虚构记录，不要指向已有业务库或账号库。
 
 | 范围 | 关键断言 |
 | --- | --- |
