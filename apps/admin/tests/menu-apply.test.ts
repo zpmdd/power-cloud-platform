@@ -1,5 +1,6 @@
 import {
   accountGroups,
+  deviceSearch,
   menuMarker,
   menuScope,
   menuSelection,
@@ -269,6 +270,41 @@ test("仅报表完整搜索词指定页签，核对原入口、可见性和作�
     }
     for (const query of ["", "月报", "上网", "业主", "月度电量分析统计", "电量 上网月报", "上网电量年报", "生产月报"]) {
       assert.equal(reportSearch(reports, query), undefined);
+    }
+  }
+});
+
+test("设备登记、导入与航巡按当前入口完整词定位，清单和模糊搜索不切换页签", () => {
+  for (const source of [defaultGroups, groups]) {
+    const available = source.flatMap((group) => group.items);
+    const hidden = accountGroups(source, ["devices"]).flatMap((group) => group.items);
+    const devices = pageFor("/dashboard/devices", available);
+    const assets = pageFor("/dashboard/assets", available);
+    assert.ok(devices && assets);
+    for (const [entry, words] of [
+      ["devices", "设备登记 设备登记资料 设备登记维护 导入台账 台账导入 设备台账导入 设备导入 设备附件"],
+      ["aerial", "航巡演练 低电告警 到点回执 周期计划"],
+      ["imagery", "影像判读 航巡影像 红外复检"],
+      ["report", "航巡报告 复检趋势 航巡报告下载"],
+    ]) {
+      for (const word of words.split(" ")) {
+        const [first] = searchGroups(word, [], available)[0].links;
+        assert.equal(first.page, devices, word);
+        assert.equal(deviceSearch(assets, word), undefined);
+        const match = deviceSearch(first.page, `　${word} `);
+        assert.ok(match);
+        assert.equal(match.entry, entry);
+        assert.equal(match.href, `/dashboard/devices?menu=search-${entry}`);
+        const target = { ...match, scope: key };
+        assert.equal(searchDestination(target, match.href, key, available), target);
+        assert.equal(searchDestination(target, match.href, marker, available), undefined);
+        assert.equal(searchDestination(target, match.href, key, hidden), undefined);
+        assert.equal(searchDestination(undefined, match.href, key, available), undefined);
+      }
+    }
+    assert.equal(deviceSearch(devices, "设备台账")?.entry, source === defaultGroups ? "devices" : undefined);
+    for (const word of ["", "设备", "导入", "台账", "航巡", "报告", "航巡 报告", "登记", "设备清单"]) {
+      assert.equal(deviceSearch(devices, word), undefined);
     }
   }
 });

@@ -235,7 +235,7 @@ export function MenuDestination({
   current,
   onSelect,
 }: {
-  section: "organization" | "production" | "reports";
+  section: "organization" | "production" | "reports" | "devices";
   current?: string;
   onSelect: (entry: string) => void;
 }) {
@@ -283,7 +283,7 @@ export function MenuDestination({
         onSelect(target.entry);
         return;
       }
-      if (section === "reports") return;
+      if (section !== "production") return;
     }
     if (!entry || !menu.status?.layout || !pageFor(href, menu.available)) return;
     menu.select(url.pathname, href);

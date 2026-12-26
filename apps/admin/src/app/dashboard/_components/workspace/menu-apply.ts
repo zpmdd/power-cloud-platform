@@ -157,7 +157,8 @@ const production = "/dashboard/production";
 // 搜索定位只在当前工作台消费一次。标签和最近访问保留原入口，不存搜索参数。
 export type ProductionSearch = { entry: "review" | "requests"; url: string; href: string };
 type ReportTab = "grid-month" | "grid-year" | "generation" | "owners";
-export type SearchTarget = ProductionSearch | { entry: ReportTab; url: string; href: string };
+type DeviceTab = "devices" | "aerial" | "imagery" | "report";
+export type SearchTarget = ProductionSearch | { entry: ReportTab | DeviceTab; url: string; href: string };
 
 const reportTabs = new Map<string, ReportTab>([
   ["上网月报", "grid-month"],
@@ -173,6 +174,19 @@ export function reportSearch(page: Page, query: string): SearchTarget | undefine
   if (page.id !== "reports" || page.url !== "/dashboard/reports") return;
   const entry = reportTabs.get(query.normalize("NFKC").trim());
   if (entry) return { entry, url: page.url, href: `${page.url}?menu=search-${entry}` };
+}
+
+// 只使用当前设备入口保留的完整词。定制菜单的“设备台账”可能指向另一张清单。
+export function deviceSearch(page: Page, query: string): SearchTarget | undefined {
+  if (page.id !== "devices" || page.url !== "/dashboard/devices") return;
+  const term = query.normalize("NFKC").trim();
+  const topic = page.topics.find((words) => words.includes(term))?.[0];
+  if (!topic && term !== "设备登记") return;
+  let entry: DeviceTab = "devices";
+  if (topic === "航巡演练") entry = "aerial";
+  if (topic === "影像判读") entry = "imagery";
+  if (topic === "航巡报告") entry = "report";
+  return { entry, url: page.url, href: `${page.url}?menu=search-${entry}` };
 }
 
 export function productionSearch(page: Page, topic: string): ProductionSearch | undefined {

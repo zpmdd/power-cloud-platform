@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useLayoutEffect, useRef, useState } from "react";
 
 import dynamic from "next/dynamic";
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { useStation } from "../../_components/scope";
+import { MenuDestination, useMenuApplication } from "../../_components/workspace/menu-application";
 import { DeviceRegister } from "../device-register";
 
 const Aerial = dynamic(() => import("./workbench"), {
@@ -23,10 +24,34 @@ const SurveyReport = dynamic(() => import("../_survey-report/survey-report").the
 
 export function DeviceTabs() {
   const { station, role, username, actorId, mayLeave } = useStation();
+  const menu = useMenuApplication();
+  const tabList = useRef<HTMLDivElement>(null);
+  const searchTab = useRef<string | undefined>(undefined);
   const [view, setView] = useState("devices");
+
+  function show(next: string, fromSearch = false) {
+    if (!fromSearch) menu?.prepareSearch();
+    // 菜单核对期间可能新增了待确认或未保存的输入。
+    if (next === view || !mayLeave()) return;
+    searchTab.current = fromSearch ? next : undefined;
+    setView(next);
+  }
+
+  useLayoutEffect(() => {
+    if (searchTab.current !== view) return;
+    searchTab.current = undefined;
+    const list = tabList.current;
+    if (list?.querySelector('[role="tab"][aria-selected="false"]:focus')) {
+      list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+    }
+  }, [view]);
+
   return (
-    <Tabs className="min-w-0 gap-4" value={view} onValueChange={(next) => mayLeave() && setView(next)}>
-      <TabsList aria-label="设备台账模块" className="h-auto max-w-full flex-wrap">
+    <Tabs className="min-w-0 gap-4" value={view} onValueChange={show}>
+      <Suspense fallback={null}>
+        <MenuDestination section="devices" onSelect={(next) => show(next, true)} />
+      </Suspense>
+      <TabsList ref={tabList} aria-label="设备台账模块" className="h-auto max-w-full flex-wrap">
         <TabsTrigger value="devices">设备台账</TabsTrigger>
         <TabsTrigger value="aerial">航巡演练</TabsTrigger>
         <TabsTrigger value="imagery">影像判读</TabsTrigger>
