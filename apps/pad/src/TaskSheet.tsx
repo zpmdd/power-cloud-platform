@@ -12,14 +12,14 @@ import {
   Undo2,
 } from 'lucide-preact'
 import { useRef, useState } from 'preact/hooks'
-import { adoptReport, compatibleDraft, type Draft } from './drafts'
+import { adoptReport, type Draft, draftMismatch } from './drafts'
 import { OriginalItemsNotice } from './IncompleteNotice'
 import { AnswerSummary, InspectionFields, inspectFields } from './InspectionFields'
 import type { Report } from './inspection'
 import type { FileSelection } from './local-photo'
 import { Gallery, HistoryPhotos, PhotoPicker } from './PhotoPanel'
 import { PlanDates } from './PlanDates'
-import { actions, dispatchDate, editable, LIMIT, labels, samePeriod, stamp, type Task } from './tasks'
+import { actions, dispatchDate, editable, LIMIT, labels, stamp, type Task } from './tasks'
 
 interface SheetProps {
   task: Task
@@ -100,8 +100,8 @@ export function TaskSheet(props: SheetProps) {
   const input = useRef<HTMLTextAreaElement>(null)
   const canEdit = editable(task)
   const items = task.inspectionItems ?? []
-  const compatible = !draft || compatibleDraft(task, draft)
-  const stale = draft && (draft.task.version !== task.version || !compatible)
+  const mismatch = draft && draftMismatch(task, draft)
+  const stale = draft && (draft.task.version !== task.version || !!mismatch)
   const locked = sending || conflict || !!stale || props.fileSelection.reading
   const report: Report = draft && !stale ? draft : { note: task.result, answers: task.answers ?? [] }
   const { note, answers, photos = [], missingPhotos = 0, missingReferences } = report
@@ -186,11 +186,14 @@ export function TaskSheet(props: SheetProps) {
               {draft.task.inspectionItems?.length ? (
                 <AnswerSummary items={draft.task.inspectionItems} answers={draft.answers} />
               ) : null}
-              {!compatible && (
-                <p>{samePeriod(draft.task, task) ? '巡检项目已变更' : '计划日期已变更'}，旧草稿仅供核对。</p>
+              {mismatch && (
+                <p>
+                  {mismatch}，旧草稿仅供核对。
+                  {canEdit && '请先另存需要的内容，确认舍弃后再按当前记录填写。'}
+                </p>
               )}
               <div class="line">
-                {canEdit && compatible && !draft.diverged && (
+                {canEdit && !mismatch && !draft.diverged && (
                   <button type="button" class="outline" onClick={() => onChange(adoptReport(task, draft))}>
                     采用草稿
                   </button>

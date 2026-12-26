@@ -1,6 +1,15 @@
 import { AlertTriangle, RefreshCw } from 'lucide-preact'
 import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { checkDraft, confirmed, type Draft, readDrafts, removeDraft, syncDemoNotice, writeDraft } from './drafts'
+import {
+  checkDraft,
+  confirmed,
+  type Draft,
+  draftMismatch,
+  readDrafts,
+  removeDraft,
+  syncDemoNotice,
+  writeDraft,
+} from './drafts'
 import { IncompleteNotice } from './IncompleteNotice'
 import type { Report } from './inspection'
 import type { FileSelection } from './local-photo'
@@ -365,6 +374,8 @@ function StationWork({
     try {
       const updated = await client.submitTask(current, report.note, report.answers, report.photos, signal)
       if (signal.aborted) return
+      const mismatch = draftMismatch(updated, draft)
+      if (mismatch) throw new VersionConflict(`${mismatch}，无法核实本次回执。请先刷新核对，勿重复提交。`)
       setBoard({ ...board, tasks: tasks.map(task => (task.id === updated.id ? updated : task)) })
       select(updated.id)
       setTab('全部')

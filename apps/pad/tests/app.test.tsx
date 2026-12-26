@@ -5,7 +5,7 @@ import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
-import { readDrafts, writeDraft } from '../src/drafts'
+import { checkDraft, compatibleDraft, confirmed, readDrafts, writeDraft } from '../src/drafts'
 import type { Answer } from '../src/inspection'
 import * as samplePhotos from '../src/sample-photos'
 import type { Task } from '../src/tasks'
@@ -739,6 +739,134 @@ it('四种控件保留部分输入、待填进度、退回修正与每次提交�
   const history = [...root.querySelectorAll('.timeline .answer-summary')].map(list => list.textContent)
   expect(history[0]).toContain('绿色图例')
   expect(history[1]).toContain('蓝色图例')
+})
+
+function returnedForm(color: string, reason: string) {
+  const entries = answers.map(answer => (answer.itemId === 'remark' ? { ...answer, value: color } : answer))
+  return transition(transition(structured(), 'submit', '虚构初报', entries), 'return', reason)
+}
+
+it.each(['刷新', '重开'])('%s同号同版异历史，展示本次原答并保留旧稿，不能采用或重交', async path => {
+  const first = returnedForm('蓝色图例', '虚构补编号')
+  tasks = [first]
+  await mount()
+  await type('虚构甲编号补正')
+  const saved = JSON.stringify(localStorage)
+  tasks = [returnedForm('红色图例', '虚构补颜色')]
+  if (path === '刷新') await click('刷新')
+  else {
+    await unmount()
+    await mount()
+  }
+  await contains('虚构补颜色')
+  expect(remark().value).toBe('红色图例')
+  expect(editor()?.value).toBe('虚构初报')
+  expect(editor()?.readOnly).toBe(true)
+  expect(field('.old-draft').textContent).toMatch(/虚构甲编号补正.*蓝色图例/)
+  expect(text()).toContain('办理记录已变更')
+  expect(text()).not.toMatch(/采用草稿|巡检项目已变更|计划日期已变更/)
+  expect(button('重新提交').disabled).toBe(true)
+  await click('重新提交')
+  expect(posts()).toHaveLength(0)
+  expect(JSON.stringify(localStorage)).toBe(saved)
+  tasks = [first]
+  await click('刷新')
+  await contains('虚构补编号')
+  expect(editor()?.value).toBe('虚构甲编号补正')
+  expect(button('重新提交').disabled).toBe(false)
+})
+
+it('异历史继续退回后仍不能采用旧稿，明确舍弃后按当前答案重交', async () => {
+  tasks = [returnedForm('蓝色图例', '虚构补编号')]
+  await mount()
+  await type('虚构旧稿')
+  const other = returnedForm('红色图例', '虚构补颜色')
+  tasks = [transition(transition(other, 'submit', '虚构再次填报', other.answers), 'return', '虚构再次补充')]
+  await click('刷新')
+  await contains('虚构再次补充')
+  expect(text()).toContain('办理记录已变更')
+  expect(text()).not.toContain('采用草稿')
+  expect(button('重新提交').disabled).toBe(true)
+  await click('舍弃草稿')
+  expect(readDrafts().drafts.get(other.id)?.note).toBe('虚构旧稿')
+  await click('确认舍弃')
+  expect(editor()?.value).toBe('虚构再次填报')
+  expect(remark().value).toBe('红色图例')
+  await type('虚构本次补充')
+  await click('重新提交')
+  await contains('已提交，等待审核')
+  expect(posts()).toHaveLength(1)
+  expect(tasks[0]).toMatchObject({ result: '虚构本次补充', answers: other.answers, version: 6 })
+})
+
+it('账号重读草稿依据仍能识别同号不同历史，答案顺序不影响核对', () => {
+  const first = returnedForm('蓝色图例', '虚构补正')
+  const scope = '虚构会话'
+  try {
+    writeDraft(first, { note: '虚构补正', answers }, undefined, scope)
+    const other = returnedForm('红色图例', '虚构补正')
+    const saved = readDrafts({ scope, tasks: [other] }).drafts.get(first.id)!
+    expect(checkDraft(other, saved, scope)).toBe('changed')
+    expect(confirmed(transition(other, 'submit', saved.note, answers), saved)).toBe(false)
+    const reordered = structuredClone(first)
+    reordered.answers!.reverse()
+    expect(checkDraft(reordered, saved, scope)).toBe('same')
+    expect(confirmed(transition(reordered, 'submit', saved.note, answers), saved)).toBe(true)
+    expect(localStorage.length).toBe(0)
+  } finally {
+    sessionStorage.clear()
+  }
+})
+
+it('异历史的直接回执和随后回查即使新报完全相同也不能清稿，同一历史推进可核实', async () => {
+  const first = returnedForm('蓝色图例', '虚构补正')
+  tasks = [first]
+  await mount()
+  await type('虚构补记')
+  const saved = JSON.stringify(localStorage)
+  const other = returnedForm('红色图例', '虚构补正')
+  tasks = [other]
+  await click('重新提交')
+  await contains('办理记录已变更')
+  expect(button('重新提交').disabled).toBe(true)
+  expect(JSON.stringify(localStorage)).toBe(saved)
+  await click('手动重试')
+  await contains('已提交，等待审核')
+  expect(field('.old-draft').textContent).toContain('办理记录已变更')
+  expect(JSON.stringify(localStorage)).toBe(saved)
+  tasks = [transition(transition(first, 'submit', '虚构补记', answers), 'archive', '虚构核准')]
+  await click('刷新')
+  await contains('审核通过，已归档')
+  expect(localStorage.length).toBe(0)
+  expect(posts()).toHaveLength(1)
+})
+
+it('草稿依据逐项核对原结果、历史意见、时间和照片，跨版本只认原有前缀', () => {
+  const first = returnedForm('蓝色图例', '虚构补记')
+  first.photos = [{ ...originalPhoto, sha256: 'a'.repeat(64) }]
+  first.history[1].photos = first.photos
+  const saved = writeDraft(first, { note: '虚构补正', answers })
+  const red = returnedForm('红色图例', '虚构补记').answers
+  const [assign, submit, returned] = first.history
+  const receipt = transition(first, 'submit', saved.note, answers)
+  for (const other of [
+    { ...first, result: '虚构另一结果' },
+    { ...first, answers: red },
+    { ...first, history: [assign, { ...submit, answers: red }, returned] },
+    { ...first, history: [assign, submit, { ...returned, note: '虚构另一意见' }] },
+    { ...first, history: [{ ...assign, at: '2026-11-20T08:11:00+08:00' }, submit, returned] },
+    { ...first, photos: [{ ...originalPhoto, sha256: 'b'.repeat(64) }] },
+    { ...first, history: [assign, { ...submit, photos: [similarPhoto] }, returned] },
+  ]) {
+    expect(compatibleDraft(other, saved)).toBe(false)
+    expect(checkDraft(other, saved)).toBe('changed')
+    expect(confirmed(receipt, { ...saved, task: other })).toBe(false)
+  }
+  expect(checkDraft(first, saved)).toBe('same')
+  expect(confirmed(receipt, saved)).toBe(true)
+  expect(confirmed({ ...receipt, answers: red }, saved)).toBe(false)
+  const later = transition(receipt, 'return', '虚构补充')
+  expect(confirmed(transition(later, 'submit', '虚构后续记录', red), saved)).toBe(true)
 })
 
 it('同总结不同答案不能确认回执，冲突前后只读直至人工核对草稿', async () => {

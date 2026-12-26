@@ -1,6 +1,6 @@
 import { demoDraftPrefix } from './api-base'
-import { type Report, sameAnswers, validDraftAnswers } from './inspection'
-import { MAX_PHOTOS, photoReceiptMatches, samePhoto } from './photos'
+import { type Answer, type Report, sameAnswers, validDraftAnswers } from './inspection'
+import { MAX_PHOTOS, type PhotoRef, photoReceiptMatches, samePhoto } from './photos'
 import { editable, isStationTask, LIMIT, ROLE, STATION, samePeriod, type Task } from './tasks'
 
 function draftPrefix(scope?: string, stationId: string = STATION) {
@@ -66,13 +66,12 @@ export interface Draft extends Report {
 // 不同页面可能在同一毫秒保存。用实际读写的存储内容判断是否仍是同一稿，不含新图原文。
 const snapshots = new WeakMap<Draft, string>()
 
-export function compatibleDraft(task: Task, draft: Draft) {
+function sameItems(task: Task, draft: Draft) {
   const items = task.inspectionItems ?? []
   const saved = draft.task.inspectionItems ?? []
   return (
     task.stationId === draft.task.stationId &&
     task.id === draft.task.id &&
-    samePeriod(task, draft.task) &&
     task.planId === draft.task.planId &&
     task.planVersion === draft.task.planVersion &&
     items.length === saved.length &&
@@ -90,6 +89,65 @@ export function compatibleDraft(task: Task, draft: Draft) {
   )
 }
 
+// 旧记录可能只有部分答案，不能按一份待提交的完整表单校验。答案按项目比对，照片保留顺序。
+function sameRecordedAnswers(a: Answer[] = [], b: Answer[] = []) {
+  if (a.length !== b.length) return false
+  if (!a.length) return true
+  const values = new Map(b.map(answer => [answer.itemId, answer.value]))
+  return a.every(({ itemId, value }) => {
+    const other = values.get(itemId)
+    return Array.isArray(value)
+      ? Array.isArray(other) && value.length === other.length && value.every(option => other.includes(option))
+      : value === other
+  })
+}
+
+function samePhotos(a: PhotoRef[] = [], b: PhotoRef[] = []) {
+  return a.length === b.length && a.every((photo, index) => samePhoto(photo, b[index]))
+}
+
+function sameHistory(task: Task, saved: Task) {
+  if (task.version < saved.version) return false
+  // 同版核对当前结果。版本推进后，顶层已是新结果，只比较原提交轮仍有记录的字段。
+  if (task.version === saved.version) {
+    if (
+      task.result !== saved.result ||
+      !sameRecordedAnswers(saved.answers, task.answers) ||
+      !samePhotos(saved.photos, task.photos)
+    )
+      return false
+  } else if (saved.status === 'returned') {
+    const prior = task.history[saved.version - 2]
+    if (
+      saved.result !== prior?.note ||
+      (saved.answers && prior.answers && !sameRecordedAnswers(saved.answers, prior.answers)) ||
+      (saved.photos && prior.photos && !samePhotos(saved.photos, prior.photos))
+    )
+      return false
+  }
+  return saved.history.every((entry, index) => {
+    const step = task.history[index]
+    return (
+      entry.action === step?.action &&
+      entry.role === step.role &&
+      entry.at === step.at &&
+      entry.note === step.note &&
+      sameRecordedAnswers(entry.answers, step.answers) &&
+      samePhotos(entry.photos, step.photos)
+    )
+  })
+}
+
+export function draftMismatch(task: Task, draft: Draft) {
+  if (!samePeriod(task, draft.task)) return '计划日期已变更'
+  if (!sameItems(task, draft)) return '巡检项目已变更'
+  if (!sameHistory(task, draft.task)) return '办理记录已变更'
+}
+
+export function compatibleDraft(task: Task, draft: Draft) {
+  return !draftMismatch(task, draft)
+}
+
 // 仅匹配流转、文字和引用。清稿前还须按本轮编号读取全部照片，核对新图字节和已有摘要。
 export function confirmed(task: Task, draft: Draft) {
   const event = task.history[draft.task.version]
@@ -101,7 +159,10 @@ export function confirmed(task: Task, draft: Draft) {
     event.note === draft.note.trim() &&
     !draft.missingPhotos &&
     photoReceiptMatches(draft.task, draft.photos ?? [], task) &&
-    sameAnswers(draft.task.inspectionItems ?? [], draft.answers, event.answers)
+    sameAnswers(draft.task.inspectionItems ?? [], draft.answers, event.answers) &&
+    (!task.answers ||
+      task.history.slice(draft.task.version + 1).some(step => step.action === 'submit') ||
+      sameRecordedAnswers(event.answers, task.answers))
   )
 }
 
@@ -205,7 +266,7 @@ export function syncDemoNotice(task: Task, draft: Draft): Draft {
 }
 
 export function checkDraft(task: Task, previous?: Draft, scope?: string) {
-  if (previous?.diverged) return 'changed'
+  if (previous && (previous.diverged || !compatibleDraft(task, previous))) return 'changed'
   try {
     const expected = previous && snapshots.get(previous)
     const raw = storage(scope).getItem(draftPrefix(scope, task.stationId) + task.id)
