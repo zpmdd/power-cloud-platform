@@ -17,6 +17,7 @@ import { stationPath } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { assetDevicePage, type DevicePageSelection } from "./asset-device-page";
 import { Choice, Keyword } from "./asset-filters";
 import { type Asset, type Model, type ModelClass, type OpenDevice, type Part, positionLabel } from "./assets";
 import { bindingClass } from "./class-binding";
@@ -42,22 +43,79 @@ export function RunState({ status }: { status: Asset["status"] }) {
   );
 }
 
-export function DeviceTable({
-  devices,
-  open,
-  locate,
-  onMap,
-  classes,
-  binding,
-}: {
+type DeviceTableProps = {
   devices: Asset[];
   open: OpenDevice;
   locate: (id: string) => void;
   onMap: (id: string) => void;
   classes: ModelClass[];
   binding: (id: string) => void;
-}) {
+};
+
+export function DeviceTable(props: DeviceTableProps) {
+  const { devices } = props;
+  const [selection, setSelection] = useState<DevicePageSelection>();
+  // 清除旧页码，恢复同一份清单时也从第一页开始。
+  if (selection && selection.devices !== devices) setSelection(undefined);
   if (!devices.length) return <Empty>该区域没有符合筛选条件的设备</Empty>;
+  const { current, pages, start, rows } = assetDevicePage(devices, selection);
+  function changePage(page: number) {
+    if (page >= 1 && page <= pages) setSelection({ devices, page });
+  }
+  return (
+    <>
+      {pages > 1 && (
+        <nav
+          aria-label="设备清单分页"
+          className="text-muted-foreground flex flex-wrap items-center gap-2 border-b px-4 py-2.5 text-xs tabular-nums"
+        >
+          <span role="status" className="mr-auto">
+            第 {start + 1}–{start + rows.length} 台，共 {devices.length} 台
+          </span>
+          <div className="flex min-w-0 items-center gap-2">
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="outline"
+              aria-label="上一页"
+              aria-disabled={current === 1}
+              className="aria-disabled:opacity-50"
+              onClick={() => changePage(current - 1)}
+            >
+              <ChevronLeft />
+            </Button>
+            <select
+              aria-label="设备清单页码"
+              className="border-input bg-background text-foreground h-7 min-w-0 rounded-md border px-1.5"
+              value={current}
+              onChange={(event) => changePage(Number(event.currentTarget.value))}
+            >
+              {Array.from({ length: pages }, (_, i) => i + 1).map((page) => (
+                <option key={page} value={page}>
+                  {page} / {pages} 页
+                </option>
+              ))}
+            </select>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="outline"
+              aria-label="下一页"
+              aria-disabled={current === pages}
+              className="aria-disabled:opacity-50"
+              onClick={() => changePage(current + 1)}
+            >
+              <ChevronRight />
+            </Button>
+          </div>
+        </nav>
+      )}
+      <DeviceRows key={current} {...props} devices={rows} />
+    </>
+  );
+}
+
+function DeviceRows({ devices, open, locate, onMap, classes, binding }: DeviceTableProps) {
   const display = classLabels(classes);
   return (
     <div className="overflow-x-auto">
