@@ -1,0 +1,119 @@
+import type { Station } from "@/lib/power";
+
+import type { Stats } from "../../assets/assets";
+import type { Summary } from "../../inspections/inspection";
+import type { SiteProfile } from "../../stations/profile";
+
+export const sources = ["风电", "光伏", "储能"] as const;
+
+export function capacityMix(sites: Pick<SiteProfile, "capacityMW" | "energyType">[]) {
+  const counts = { 风电: 0, 光伏: 0, 储能: 0, 其他: 0 };
+  const mw = { 风电: 0, 光伏: 0, 储能: 0 };
+  for (const site of sites) {
+    const name = site.energyType?.trim();
+    if (!name || name === "未提供") return;
+    const source = sources.find((item) => item === name);
+    if (source) {
+      counts[source]++;
+      mw[source] += site.capacityMW;
+    } else {
+      counts.其他++;
+    }
+  }
+  return { counts, mw };
+}
+
+export function gigawatts(mw: number) {
+  return (mw / 1000).toLocaleString("zh-CN", { maximumFractionDigits: 6 });
+}
+
+function count(n: number) {
+  return Number.isSafeInteger(n) && n >= 0;
+}
+
+export function equipment(site: Station, data?: Stats) {
+  if (
+    !data ||
+    data.stationId !== site.id ||
+    data.capacityMW !== site.capacityMW ||
+    (data.stationName !== undefined && data.stationName !== site.name) ||
+    !count(data.total) ||
+    !data.byType ||
+    typeof data.byType !== "object" ||
+    Array.isArray(data.byType)
+  )
+    return;
+  const values = Object.values(data.byType);
+  if (values.every(count) && values.reduce((sum, n) => sum + n, 0) === data.total) return data;
+}
+
+type Counts = Pick<Summary, "total" | "byStatus"> & { inProgressCount: number };
+export type Execution = {
+  stationId: string;
+  year: string;
+  startMonth: number;
+  endMonth: number;
+  taskType: "all";
+  groups: {
+    taskType: "production" | "inspection";
+    dateField: "startDate" | "assignedAt";
+    summary: Counts;
+    byMonth: (Counts & { month: string })[];
+  }[];
+};
+
+const tasks = [
+  { key: "production", title: "生产任务", field: "startDate", basis: "计划开始日" },
+  { key: "inspection", title: "巡检任务", field: "assignedAt", basis: "派单日" },
+] as const;
+
+export function taskGroups(data: Execution, id: string, month: string, annual: boolean) {
+  if (
+    data.stationId !== id ||
+    data.year !== month.slice(0, 4) ||
+    data.startMonth !== 1 ||
+    data.endMonth !== 12 ||
+    data.taskType !== "all" ||
+    !Array.isArray(data.groups) ||
+    data.groups.length !== 2
+  )
+    return;
+  const rows = [];
+  for (const { key, title, field, basis } of tasks) {
+    const group = data.groups.find((item) => item.taskType === key);
+    if (group?.dateField !== field || !Array.isArray(group.byMonth) || group.byMonth.length !== 12) return;
+    const selected = group.byMonth[Number(month.slice(5)) - 1];
+    if (selected?.month !== month) return;
+    const row = annual ? group.summary : selected;
+    if (!row?.byStatus) return;
+    const {
+      total,
+      byStatus: { archived, submitted, assigned, returned },
+      inProgressCount,
+    } = row;
+    if (
+      ![total, archived, submitted, assigned, returned, inProgressCount].every(count) ||
+      assigned + returned !== inProgressCount ||
+      archived + submitted + inProgressCount !== total
+    )
+      return;
+    const parts = [
+      { label: "已归档", value: archived, color: "var(--done)" },
+      { label: "执行中", value: inProgressCount, color: "var(--active)" },
+      { label: "待审核", value: submitted, color: "var(--review)" },
+    ].map((item) => ({ ...item, percent: total ? Math.round((item.value * 10000) / total) / 100 : null }));
+    rows.push({ title, basis, total, parts });
+  }
+  return rows;
+}
+
+// 手填千克系数最多六位小数，保留原始千瓦时参与计算。
+export function carbonTrial(kwh: number, factor: string) {
+  if (!count(kwh) || !/^\d{1,6}(?:\.\d{1,6})?$/.test(factor)) return;
+  const [whole, fraction = ""] = factor.split(".");
+  const units = BigInt(whole + fraction.padEnd(6, "0"));
+  if (!units) return;
+  const grams = (BigInt(kwh) * units + BigInt(500)) / BigInt(1000);
+  const integer = (grams / BigInt(1000)).toLocaleString("zh-CN");
+  return `${integer}.${String(grams % BigInt(1000)).padStart(3, "0")}`;
+}
