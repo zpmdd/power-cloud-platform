@@ -16,6 +16,9 @@ def initialize(db):
             role TEXT, at TEXT, reason TEXT NOT NULL, snapshot TEXT NOT NULL,
             PRIMARY KEY(stationId,planId,version),
             FOREIGN KEY(stationId,planId) REFERENCES production_plans(stationId,id))""")
+
+
+def seed_revisions(db):
     # 老库和预置方案没有创建人、时间。只补首版，不推测历史。
     rows = db.execute("""
         SELECT p.* FROM production_plans p WHERE NOT EXISTS (

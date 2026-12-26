@@ -1,9 +1,9 @@
 """显式新建的虚构站跨功能回读，不扩大预置站及账号访问。"""
-from contextlib import closing
 from secrets import token_hex
-import sqlite3
 import unittest
 
+import database
+import testkit
 import test_accounts_http
 from identity import create_account
 
@@ -76,13 +76,12 @@ class TrialStations(unittest.TestCase):
                            ("capacityMW", 0.00001), ("requestId", "short"), ("stationId", "S2")):
             self.send(self.catalog, self.new(**{key: value}), 400)
         self.send("stations/S2/sites/trials", code=403, role="manager")
-        with closing(sqlite3.connect(self.demo)) as db, db:
-            db.execute("CREATE TRIGGER stop_trial BEFORE INSERT ON activity_records "
-                       "BEGIN SELECT RAISE(ABORT,'rollback'); END")
+        with database.session(self.demo, "demo", write=True) as db:
+            testkit.reject_write(db, "stop_trial", "activity_records")
         self.send(self.catalog, self.new(), 503)
         self.assertEqual(self.send(self.catalog), [])
-        with closing(sqlite3.connect(self.demo)) as db, db:
-            db.execute("DROP TRIGGER stop_trial")
+        with database.session(self.demo, "demo", write=True) as db:
+            testkit.allow_write(db, "stop_trial")
             self.assertEqual(db.execute("SELECT count(*) FROM assets_positions").fetchone()[0], 16)
         second = self.send(self.catalog, self.new(projectMode="own"))
         self.assertNotEqual(second["projectId"], "PROJECT-S1")

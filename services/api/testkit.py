@@ -129,3 +129,18 @@ def trace(db):
 
     with patch.object(db, "run", track):
         yield commands
+
+
+def reject_write(db, name, table, condition="TRUE", *, update=False):
+    """让隔离库在指定写入点真实报错，验证事务和接口错误处理。"""
+    db.commit()  # MySQL 的触发器 DDL 会提交，必须在待测业务开始之前安装。
+    event = "UPDATE" if update else "INSERT"
+    db._query(f"""CREATE TRIGGER `{name}` BEFORE {event} ON `{table}` FOR EACH ROW
+                  BEGIN IF {condition} THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='private-failure';
+                  END IF; END""")
+
+
+def allow_write(db, name):
+    db.commit()
+    db._query(f"DROP TRIGGER `{name}`")

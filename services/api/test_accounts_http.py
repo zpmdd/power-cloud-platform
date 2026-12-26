@@ -1,13 +1,12 @@
 """通过实际本机 HTTP 服务核对独立的虚构身份和站点。"""
 import json
 import secrets
-import tempfile
 import threading
 import unittest
 from contextlib import closing
 from http.client import HTTPConnection
-from pathlib import Path
 
+import testkit
 from domain import Problem
 from identity import AccountDirectory, create_account
 from server import REGISTRY, create_server
@@ -15,11 +14,9 @@ from server import REGISTRY, create_server
 
 class AccountServerTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.accounts = Path(tmp.name) / "accounts.sqlite"
-        self.business = Path(tmp.name) / "business.sqlite"
-        self.demo = Path(tmp.name) / "demo.sqlite"
+        self.accounts = testkit.fresh(self)
+        self.business = testkit.fresh(self)
+        self.demo = testkit.fresh(self)
 
     def start(self, local=True):
         server = (create_server(self.business, accounts_path=self.accounts)

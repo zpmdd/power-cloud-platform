@@ -40,6 +40,7 @@ def initialize(db):
         CREATE TABLE IF NOT EXISTS production_dispatch_requests(
             stationId TEXT NOT NULL, requestId TEXT NOT NULL, payload TEXT NOT NULL,
             response TEXT NOT NULL, PRIMARY KEY(stationId,requestId))""")
+    templates.initialize(db)
     seed_plans(db, ("S1", "S2"))
     approvals.initialize(db)
     photos.initialize(db)
@@ -56,7 +57,7 @@ def seed_plans(db, stations):
              json.dumps([dict(id="attendees", label="实到人数", type="integer", min=0, max=10000),
                          dict(id="record", label="培训记录", type="choice", options=["已整理", "待补齐"])])),
         ])
-    templates.initialize(db)
+    templates.seed_revisions(db)
 
 
 def _finite_number(value):
