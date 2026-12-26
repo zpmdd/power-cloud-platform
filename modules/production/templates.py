@@ -181,6 +181,12 @@ def _check_fields(body, editing):
           400, "请检查生产方案字段是否齐全")
 
 
+def _plan_text(value, label):
+    value = text(value, label)
+    check(len(value) <= 224, 400, f"{label}最多 224 字（不计首尾空白）")
+    return value
+
+
 def _values(body, previous_description=""):
     description = body.get("description", previous_description)
     check(isinstance(description, str) and len(description) <= 300,
@@ -189,10 +195,12 @@ def _values(body, previous_description=""):
     check(isinstance(months, list) and months and
           all(type(m) is int and 1 <= m <= 12 for m in months)
           and len(months) == len(set(months)), 400, "请填写不重复的 1 至 12 月执行月份")
-    return dict(name=text(body["name"], "方案名称"),
+    return dict(name=_plan_text(body["name"], "方案名称"),
                 description=description.strip(),
-                title=text(body["title"], "任务标题"), category=text(body["category"], "任务类别"),
-                cycle=text(body["cycle"], "执行周期"), months=sorted(months), items=_items(body["items"]))
+                title=text(body["title"], "任务标题"),
+                category=_plan_text(body["category"], "任务类别"),
+                cycle=_plan_text(body["cycle"], "执行周期"),
+                months=sorted(months), items=_items(body["items"]))
 
 
 def initial_for_retry(db, sid, plan_id, body):

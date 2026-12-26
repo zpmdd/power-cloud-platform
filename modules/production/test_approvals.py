@@ -126,6 +126,27 @@ class ApprovalTest(unittest.TestCase):
             self.reject(409, url, dict(batch, **change), "reviewer")
         self.assertEqual(len(self.call("tasks")), 2)
 
+    def test_new_plan_text_limits_on_submit_and_retry(self):
+        path, body = "requests/with-plan", from_blank()
+        value = "𠀀" * 224
+        plan = dict(body["plan"], name=value, category=value, cycle=value)
+
+        def reject_overflow():
+            before = testkit.contents(self.db)
+            for key, label in (("name", "方案名称"), ("category", "任务类别"), ("cycle", "执行周期")):
+                invalid = dict(plan, **{key: value + "字"})
+                message = self.reject(400, path, dict(body, plan=invalid))
+                self.assertIn(label + "最多 224 字", message)
+            self.assertEqual(testkit.contents(self.db), before)
+
+        reject_overflow()
+        saved = self.call(path, dict(body, plan=dict(plan, name=" " + value + "　")))
+        reject_overflow()
+        self.assertEqual(self.call(path, dict(body, plan=plan)), saved)
+        approved = self.call(actions(saved["request"]), dict(action="approve", version=1, note=""), "reviewer")
+        task = self.call("tasks/" + approved["taskId"])
+        self.assertEqual((task["planName"], task["category"], task["cycle"]), (value, value, value))
+
     def test_new_plan_is_reusable_and_replay_uses_the_first_version(self):
         path, body = "requests/with-plan", from_blank()
         before = self.call("")

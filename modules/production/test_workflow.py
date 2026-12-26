@@ -41,6 +41,7 @@ class WorkflowTest(unittest.TestCase):
             self.call(*args, **kwargs)
         self.assertEqual(caught.exception.status, status)
         self.assertTrue(str(caught.exception).strip())
+        return str(caught.exception)
 
     def submit(self, task, **fields):
         return self.call(f"tasks/{task['id']}/actions",
@@ -74,6 +75,38 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(len(self.call("plans/S1-PP1/history")), 1)
         self.assertEqual(len(self.call("plans")), 2)
         self.assertEqual(self.call("plans", dict(example(), description="字" * 300))["description"], "字" * 300)
+
+    def test_plan_text_limits_and_frozen_revisions(self):
+        title = "题" * 1000
+        first = dict(example(), name="　" + "名" * 224 + " " * 775, category="类" * 224,
+                     cycle="期" * 224, title=title)
+        plan = self.call("plans", first)
+        path = "plans/" + plan["id"]
+        original = self.call("tasks", dict(order(plan["id"]), planVersion=1))
+        second = dict(first, name="𠀀" * 224, category="类 " + "𠀀" * 222, cycle="期" + "𠀀" * 223,
+                      version=1, reason="虚构修订")
+        revised = self.call(path, second, method="PUT")
+        latest = self.call("tasks", dict(order(plan["id"]), planVersion=2))
+        self.assertEqual([row["plan"] for row in self.call(path + "/history")], [plan, revised])
+        for version, fields, task in ((1, first, original), (2, second, latest)):
+            frozen = self.call("tasks/" + task["id"])
+            self.assertEqual((frozen["planVersion"], frozen["planName"], frozen["category"],
+                              frozen["cycle"], frozen["title"]),
+                             (version, fields["name"].strip(), fields["category"], fields["cycle"], title))
+
+    def test_plan_text_overflow_rejects_create_and_edit_without_writes(self):
+        before = testkit.contents(self.db)
+        for key, label in (("name", "方案名称"), ("category", "任务类别"), ("cycle", "执行周期")):
+            for value, limit in (("汉" * 225, 224), (" " + "𠀀" * 225 + "　", 224),
+                                 (" " * 777 + "汉" * 224, 1000)):
+                with self.subTest(field=key, size=len(value)):
+                    fields = dict(example(), **{key: value})
+                    edit = dict(fields, version=1, reason="虚构修订")
+                    for message in (self.reject(400, "plans", fields),
+                                    self.reject(400, "plans/S1-PP1", edit, method="PUT")):
+                        self.assertIn(label, message)
+                        self.assertIn(str(limit), message)
+        self.assertEqual(testkit.contents(self.db), before)
 
     def test_description_frozen_on_single_and_batch_orders(self):
         plan = self.call("plans", dict(example(), description="按原版汇总（虚构）"))
