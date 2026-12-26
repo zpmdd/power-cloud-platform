@@ -445,13 +445,15 @@ def _matching(db, sid, filters):
         reported = _date_range(filters, "startDate", "endDate", "d.reportedAt", "报缺")
     # 只取首次报缺事件的发现时间，缺失时不命中任一边界。
     observed = _date_range(filters, "discoveredFrom", "discoveredTo", "discovery.observedAt", "发现")
-    if reported and observed:
+    if reported and len(observed) > 1:
         # 保留发现原日期的粗筛。即使 SQLite 先扫发现记录，也只给报缺日期匹配的工单换算发现日。
         exact_day = observed.pop()
         clauses.extend(observed)
         clauses.append(f"CASE WHEN {' AND '.join(reported)} THEN {exact_day} END")
     else:
-        clauses.extend(reported or observed)
+        # 仅有发现日精确条件时，报缺筛选仍可在联表之前执行。
+        clauses.extend(reported)
+        clauses.extend(observed)
     params = dict(filters, stationId=sid)
     elapsed = params.pop("elapsed", None)
     recovery = params.pop("recovery", None)
