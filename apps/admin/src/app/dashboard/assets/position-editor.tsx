@@ -22,6 +22,7 @@ import { useOperation } from "@/hooks/use-resource";
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { AreaFrames, AreaKey, buildAreaFrames, validPositions } from "./area-frames";
+import { devicePageSize } from "./asset-device-page";
 import { boundaryRelation, type Control, frameView, markerGroups, pickedPoint, stationOutline } from "./asset-map";
 import { type Probe, ReferenceKey, ReferenceLayer } from "./asset-map-layer";
 import { RunState } from "./asset-tables";
@@ -37,6 +38,7 @@ import {
   positionLabel,
   savePosition,
 } from "./assets";
+import { MapDevicePicker } from "./map-device-picker";
 import { focusMapDevice, MapGroup } from "./map-groups";
 
 export const initialDisplay = { zoom: 100, markers: true, areas: true, boundary: true, controls: true };
@@ -445,20 +447,31 @@ function DeviceBar({
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
-        <Select value={asset.id} onValueChange={select} disabled={disabled}>
-          <SelectTrigger aria-label={reading ? "选择地图设备" : "选择标注设备"} className="max-w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper" collisionPadding={8} className="max-w-[calc(100vw-2rem)]">
-            {devices.map((item) => (
-              <SelectItem key={item.id} value={item.id}>
-                {item.name} · {item.id}
-                {verified && !item.marked && " · 未标注"}
-                {verified && item.locked && " · 已锁定"}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        {devices.length > devicePageSize ? (
+          <MapDevicePicker
+            label={reading ? "选择地图设备" : "选择标注设备"}
+            asset={asset}
+            devices={devices}
+            disabled={disabled}
+            verified={verified}
+            select={select}
+          />
+        ) : (
+          <Select value={asset.id} onValueChange={select} disabled={disabled}>
+            <SelectTrigger aria-label={reading ? "选择地图设备" : "选择标注设备"} className="max-w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper" collisionPadding={8} className="max-w-[calc(100vw-2rem)]">
+              {devices.map((item) => (
+                <SelectItem key={item.id} value={item.id}>
+                  {item.name} · {item.id}
+                  {verified && !item.marked && " · 未标注"}
+                  {verified && item.locked && " · 已锁定"}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
         <RunState status={asset.status} />
         <Button size="sm" variant="outline" disabled={disabled} onClick={() => switchMap(asset.id)}>
           {reading ? "查看位置标注" : "在业务地图查看"}
