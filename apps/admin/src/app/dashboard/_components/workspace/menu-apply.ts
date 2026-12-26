@@ -158,7 +158,17 @@ const production = "/dashboard/production";
 export type ProductionSearch = { entry: "review" | "requests"; url: string; href: string };
 type ReportTab = "grid-month" | "grid-year" | "generation" | "owners";
 type DeviceTab = "devices" | "aerial" | "imagery" | "report";
-type SafetyTab = "events" | "tools" | "inspections" | "hazards" | "records" | "certificates" | "statistics";
+export type SafetySection = "equipment" | "safety" | "checklists" | "training";
+type SafetyTab =
+  | "events"
+  | "tools"
+  | "inspections"
+  | "hazards"
+  | "catalog"
+  | "monthly"
+  | "records"
+  | "certificates"
+  | "statistics";
 export type SearchTarget = ProductionSearch | { entry: ReportTab | DeviceTab | SafetyTab; url: string; href: string };
 
 const reportTabs = new Map<string, ReportTab>([
@@ -196,6 +206,10 @@ const safetyTabs: Record<string, Partial<Record<SafetyTab, string[]>>> = {
   safety: {
     inspections: ["安全生产检查", "安全检查"],
     hazards: ["隐患排查治理", "安全隐患排查", "隐患治理", "隐患整改"],
+  },
+  checklists: {
+    catalog: ["其他检查项维护", "检查项管理"],
+    monthly: ["月度检查填报", "月检填报", "月度检查表"],
   },
   training: {
     records: ["培训工作填报", "培训记录", "月度培训"],

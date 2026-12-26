@@ -28,6 +28,7 @@ import {
   menuSelection,
   type PendingOrganizationTab,
   pendingOrganizationTab,
+  type SafetySection,
   type SearchTarget,
   type Selections,
   searchDestination,
@@ -235,7 +236,7 @@ export function MenuDestination({
   current,
   onSelect,
 }: {
-  section: "organization" | "production" | "reports" | "devices" | "equipment" | "safety" | "training";
+  section: "organization" | "production" | "reports" | "devices" | SafetySection;
   current?: string;
   onSelect: (entry: string) => void;
 }) {

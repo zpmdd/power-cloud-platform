@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
+import { useSafetyTabs } from "../_components/workspace/safety-tabs";
 import { Catalog } from "./catalog";
 import type { HistoryLink } from "./history";
 import { Monthly } from "./monthly";
@@ -23,15 +24,16 @@ function Checklists() {
   const [initial, setInitial] = useState<HistoryLink>();
   const [revision, setRevision] = useState(0);
   const scope = [station.id, role, revision].join("-");
+  const tabs = useSafetyTabs("checklists", tab, selectTab);
 
   function selectTab(next: string, link?: HistoryLink) {
-    if (!mayLeave()) return;
     setInitial(link);
     setTab(next);
   }
 
   return (
-    <div className="space-y-5">
+    <div {...tabs.interactions} className="space-y-5">
+      {tabs.destination}
       <PageHeading
         title="检查项与月度填报"
         detail={
@@ -46,7 +48,7 @@ function Checklists() {
       >
         {tab === "monthly" && <MonthSelect />}
       </PageHeading>
-      <Tabs value={tab} onValueChange={selectTab} className="gap-4">
+      <Tabs value={tab} onValueChange={tabs.onValueChange} className="gap-4">
         <TabsList aria-label="检查管理">
           <TabsTrigger value="monthly">
             <ClipboardList />
@@ -58,10 +60,10 @@ function Checklists() {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="monthly">
-          <Monthly scope={scope} initial={initial} manage={() => selectTab("catalog")} />
+          <Monthly scope={scope} initial={initial} manage={() => tabs.onValueChange("catalog")} />
         </TabsContent>
         <TabsContent value="catalog">
-          <Catalog key={scope} onHistory={(link) => selectTab("monthly", link)} />
+          <Catalog key={scope} onHistory={(link) => mayLeave() && selectTab("monthly", link)} />
         </TabsContent>
       </Tabs>
     </div>

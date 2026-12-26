@@ -319,6 +319,8 @@ test("安全业务按完整名称定位可见页签，字段、泛词、周月�
       ["equipment", "tools", "安全工器具管理 安全工器具 工器具台账"],
       ["safety", "inspections", "安全生产检查 安全检查"],
       ["safety", "hazards", "隐患排查治理 安全隐患排查 隐患治理 隐患整改"],
+      ["checklists", "catalog", "其他检查项维护 检查项管理"],
+      ["checklists", "monthly", "月度检查填报 月检填报 月度检查表"],
       ["training", "records", "培训工作填报 培训记录 月度培训"],
       ["training", "certificates", "安全持证管理 证件台账 证书管理"],
       ["training", "statistics", "持证情况统计 持证统计 证件统计"],
@@ -352,7 +354,10 @@ test("安全业务按完整名称定位可见页签，字段、泛词、周月�
       "证件类别",
       "安全管理周报",
       "安全管理月报",
-      "月度检查填报",
+      "月度检查",
+      "检查类别",
+      "检查月报",
+      "历史月份",
     ]) {
       assert.ok(
         available.every((page) => !safetySearch(page, query)),
