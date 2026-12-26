@@ -172,10 +172,11 @@ class Connection:
             raise sqlite3.OperationalError("未适配的表变更")
         self.in_transaction = False
 
-    def prepare(self, purpose, existing=False):
+    def prepare(self, purpose, existing=False, fresh=False):
         self._objects_cache = {kind: {r[0] for r in self._query(self._objects(kind))}
                                for kind in ("TABLE", "INDEX", "TRIGGER")}
         tables = self._objects_cache["TABLE"]
+        check(not fresh or not tables, 400, "迁移目标必须是独立空库")
         if "pc_storage" not in tables:
             check(not tables and not existing, 400, "请指定独立的空库或已初始化的对应数据库")
             self.execute("CREATE TABLE pc_storage(id INTEGER PRIMARY KEY, purpose TEXT NOT NULL)")
@@ -255,7 +256,7 @@ class Connection:
 
 
 @contextmanager
-def session(config, purpose, *, write=False, prepare=False, existing=False):
+def session(config, purpose, *, write=False, prepare=False, existing=False, fresh=False):
     with closing(connect(config)) as raw:
         db = Connection(raw, config)
         try:
@@ -263,11 +264,14 @@ def session(config, purpose, *, write=False, prepare=False, existing=False):
                 db._query("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 db._query("SET SESSION innodb_lock_wait_timeout=5")
             if prepare:
-                db.prepare(purpose, existing)
+                db.prepare(purpose, existing, fresh)
             else:
                 db.begin(write, purpose)
             yield db
-            db.commit()
+            if write or prepare:
+                db.commit()
+            else:
+                db.rollback()
         except Exception:
             db.rollback()
             raise

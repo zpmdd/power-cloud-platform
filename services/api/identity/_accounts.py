@@ -91,51 +91,55 @@ def prepare(path, *, existing=False):
     if not isinstance(path, Database):
         path = _file(path, existing)
     with _connect(path, "rw", setup=True, existing=existing) as db:
-        db.execute("BEGIN IMMEDIATE")
-        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        check(tables <= {"identity_accounts", "identity_actors", "identity_versions", "sqlite_sequence"},
-              400, "账号库须与业务库分开")
-        check(not existing or "identity_accounts" in tables, 400, "请指定已有的本机账号库")
-        if "identity_versions" in tables:
-            check({"identity_accounts", "identity_actors"} <= tables, 503, _UNAVAILABLE)
-            if "hidden_pages" not in {r["name"] for r in db.execute("PRAGMA table_info(identity_versions)")}:
-                db.execute("ALTER TABLE identity_versions ADD COLUMN hidden_pages TEXT")
-            return path
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS identity_accounts(
-                username TEXT PRIMARY KEY NOT NULL, role TEXT NOT NULL,
-                stations TEXT NOT NULL, salt BLOB NOT NULL,
-                iterations INTEGER NOT NULL, password_hash BLOB NOT NULL)
-        """)
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS identity_actors(
-                username TEXT PRIMARY KEY NOT NULL
-                    REFERENCES identity_accounts(username) ON DELETE CASCADE,
-                actor_id TEXT NOT NULL UNIQUE
-                    CHECK(length(actor_id)=32 AND actor_id NOT GLOB '*[^0-9a-f]*'))
-        """)
-        # 旧账号库在同一写事务中补齐映射，重复启动保留已经分配的编号。
-        missing = db.execute("""
-            SELECT username FROM identity_accounts LEFT JOIN identity_actors USING(username)
-            WHERE actor_id IS NULL
-        """).fetchall()
-        for row in missing:
-            _assign_actor(db, row["username"])
-        # 初次升级只复制岗位与站点。原表没有建号时间，不补造历史时间。
-        db.execute("""
-            CREATE TABLE identity_versions(
-                actor_id TEXT NOT NULL REFERENCES identity_actors(actor_id),
-                version INTEGER NOT NULL CHECK(version > 0),
-                enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
-                role TEXT NOT NULL, stations TEXT NOT NULL, changed_at TEXT, hidden_pages TEXT,
-                PRIMARY KEY(actor_id,version)) WITHOUT ROWID
-        """)
-        db.execute("""
-            INSERT INTO identity_versions(actor_id,version,enabled,role,stations,changed_at)
-            SELECT actor_id,1,1,role,stations,NULL
-            FROM identity_accounts JOIN identity_actors USING(username)
-        """)
+        initialize_schema(db, existing=existing)
     return path
+
+
+def initialize_schema(db, *, existing=False):
+    db.execute("BEGIN IMMEDIATE")
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    check(tables <= {"identity_accounts", "identity_actors", "identity_versions", "sqlite_sequence"},
+          400, "账号库须与业务库分开")
+    check(not existing or "identity_accounts" in tables, 400, "请指定已有的本机账号库")
+    if "identity_versions" in tables:
+        check({"identity_accounts", "identity_actors"} <= tables, 503, _UNAVAILABLE)
+        if "hidden_pages" not in {r["name"] for r in db.execute("PRAGMA table_info(identity_versions)")}:
+            db.execute("ALTER TABLE identity_versions ADD COLUMN hidden_pages TEXT")
+        return
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS identity_accounts(
+            username TEXT PRIMARY KEY NOT NULL, role TEXT NOT NULL,
+            stations TEXT NOT NULL, salt BLOB NOT NULL,
+            iterations INTEGER NOT NULL, password_hash BLOB NOT NULL)
+    """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS identity_actors(
+            username TEXT PRIMARY KEY NOT NULL
+                REFERENCES identity_accounts(username) ON DELETE CASCADE,
+            actor_id TEXT NOT NULL UNIQUE
+                CHECK(length(actor_id)=32 AND actor_id NOT GLOB '*[^0-9a-f]*'))
+    """)
+    # 旧账号库在同一写事务中补齐映射，重复启动保留已经分配的编号。
+    missing = db.execute("""
+        SELECT username FROM identity_accounts LEFT JOIN identity_actors USING(username)
+        WHERE actor_id IS NULL
+    """).fetchall()
+    for row in missing:
+        _assign_actor(db, row["username"])
+    # 初次升级只复制岗位与站点。原表没有建号时间，不补造历史时间。
+    db.execute("""
+        CREATE TABLE identity_versions(
+            actor_id TEXT NOT NULL REFERENCES identity_actors(actor_id),
+            version INTEGER NOT NULL CHECK(version > 0),
+            enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+            role TEXT NOT NULL, stations TEXT NOT NULL, changed_at TEXT, hidden_pages TEXT,
+            PRIMARY KEY(actor_id,version)) WITHOUT ROWID
+    """)
+    db.execute("""
+        INSERT INTO identity_versions(actor_id,version,enabled,role,stations,changed_at)
+        SELECT actor_id,1,1,role,stations,NULL
+        FROM identity_accounts JOIN identity_actors USING(username)
+    """)
 
 
 def _credentials(username, password):
