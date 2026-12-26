@@ -37,7 +37,7 @@ import {
   positionLabel,
   savePosition,
 } from "./assets";
-import { MapGroup } from "./map-groups";
+import { focusMapDevice, MapGroup } from "./map-groups";
 
 export const initialDisplay = { zoom: 100, markers: true, areas: true, boundary: true, controls: true };
 type Display = typeof initialDisplay;
@@ -94,6 +94,11 @@ function StationGrid({
   const viewport = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const focus = useRef<Point | null>(null);
+  function selectPin(id: string) {
+    const panel = grid.current?.closest('[role="tabpanel"]');
+    select(id);
+    if (panel) requestAnimationFrame(() => focusMapDevice(panel, id));
+  }
   function resize(next: number, point = probe ?? preview) {
     if (zoom === next) centerGrid(viewport.current, grid.current, zoom, point);
     else {
@@ -327,7 +332,7 @@ function StationGrid({
                   aria-label={title}
                   aria-pressed={selected}
                   disabled={disabled}
-                  onClick={() => select(device.id)}
+                  onClick={() => selectPin(device.id)}
                   className={cn(
                     "bg-card absolute grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-current text-xs font-semibold shadow-sm hover:z-20 focus-visible:z-20",
                     code.length > 3 && "w-auto min-w-7 px-1",
@@ -375,7 +380,7 @@ function StationGrid({
               variant={asset?.id === item.id ? "default" : "outline"}
               aria-pressed={asset?.id === item.id}
               title={`${item.name} · X ${asPercent(point.x)}% · Y ${asPercent(point.y)}%`}
-              onClick={() => select(item.id)}
+              onClick={() => selectPin(item.id)}
             >
               {item.id} · {control ? `与 ${control} 同址` : item.areaName}
               {item.locked && <LockKeyhole aria-label="已锁定" />}

@@ -20,7 +20,7 @@ import {
   positionLabel,
   savePosition,
 } from "../src/app/dashboard/assets/assets";
-import { GroupMembers } from "../src/app/dashboard/assets/map-groups";
+import { GroupMembers, groupOffset } from "../src/app/dashboard/assets/map-groups";
 import { initialDisplay, PositionEditor } from "../src/app/dashboard/assets/position-editor";
 import { Dialog } from "../src/components/ui/dialog";
 import assert from "node:assert/strict";
@@ -191,6 +191,29 @@ test("控制点和图面选点完整替换显示相同的旧轴，手工改轴�
   const next = positionDraft(clicked);
   assert.equal(old.x, next.x);
   assert.deepEqual(read(next), { x: 0.375, y: 0.625 });
+});
+
+test("虚构窄图的候选位置都受限时，组数字仍避开当前设备和控制点中心", () => {
+  const controls = stationOutline("S1");
+  assert.ok(controls);
+  for (const [width, height, x, y, pinX, pinY] of [
+    [129, 180, 0.5, 0.25, 0.522, 0.269],
+    [129, 180, 0.5, 0.75, 0.501, 0.749],
+    [199, 180, 0.75, 0.25, 0.774, 0.269],
+    [199, 180, 0.75, 0.25, 0.753, 0.269],
+    [368, 330, 5 / 6, 1 / 6, 0.837, 0.173],
+  ]) {
+    const pin = Object.freeze({ x: pinX, y: pinY });
+    const [dx, dy] = groupOffset({ x, y }, { width, height }, [pin, ...controls]);
+    const left = x * width + dx;
+    const top = y * height + dy;
+    assert.ok(Math.abs(pinY * height - top) >= 26);
+    for (const p of controls) assert.ok(Math.abs(p.x * width - left) > 10 || Math.abs(p.y * height - top) > 10);
+  }
+  const center = { x: 0.5, y: 0.5 };
+  const size = { width: 773, height: 372 };
+  assert.deepEqual(groupOffset(center, size, [...controls]), [0, 0]);
+  assert.deepEqual(groupOffset(center, size, [center, ...controls]), [0, 30]);
 });
 
 test("虚构千点按图面分组，缩放后每台仍唯一，边界和同址保留原值，筛选后恢复单台", () => {

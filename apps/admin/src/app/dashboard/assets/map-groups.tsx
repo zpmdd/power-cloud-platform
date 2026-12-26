@@ -32,6 +32,31 @@ const labelOffsets = [
   [24, 30],
 ];
 
+// 优先沿用首个无碰撞位置。窄图放不下时，选与最近标记间隔最大的位置。
+export function groupOffset({ x, y }: Point, size: { width: number; height: number }, anchors: Point[]) {
+  let best = labelOffsets[0];
+  let clearance = -1;
+  for (const offset of labelOffsets) {
+    const [left, top] = offset;
+    const gap = Math.min(
+      ...anchors.map((p) =>
+        Math.max(Math.abs((p.x - x) * size.width - left) / 48, Math.abs((p.y - y) * size.height - top) / 30),
+      ),
+    );
+    if (gap >= 1) return offset;
+    if (gap > clearance) {
+      best = offset;
+      clearance = gap;
+    }
+  }
+  return best;
+}
+
+export function focusMapDevice(panel: Element, id: string) {
+  const pin = panel.querySelector<HTMLButtonElement>('button[data-device-id][aria-pressed="true"]');
+  if (pin?.dataset.deviceId === id) pin.focus({ preventScroll: true });
+}
+
 export function GroupMembers({ members, selected, locate }: Selection & { members: MapMarker[] }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -136,13 +161,7 @@ export function MapGroup({
   const label =
     `第 ${index} 组 · ${members.length} 台 · 告警 ${warnings} 台` +
     (controls.length ? ` · 含与 ${controls.join("、")} 同址的设备` : "");
-  // 数量标签避开当前设备与控制点，定位仍取组内每一台的原值。
-  const [dx, dy] =
-    labelOffsets.find(([left, top]) =>
-      anchors.every(
-        (p) => Math.abs((p.x - x) * size.width - left) >= 48 || Math.abs((p.y - y) * size.height - top) >= 30,
-      ),
-    ) ?? labelOffsets[0];
+  const [dx, dy] = groupOffset(group, size, anchors);
   return (
     <Dialog>
       <DialogTrigger asChild>
@@ -180,8 +199,7 @@ export function MapGroup({
           if (!target) return;
           pending.current = null;
           event.preventDefault();
-          const pin = target.panel.querySelector<HTMLButtonElement>('button[data-device-id][aria-pressed="true"]');
-          if (pin?.dataset.deviceId === target.id) pin.focus({ preventScroll: true });
+          focusMapDevice(target.panel, target.id);
         }}
       >
         <DialogHeader>
