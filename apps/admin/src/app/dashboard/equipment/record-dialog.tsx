@@ -19,7 +19,8 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { jsonRequest, stationPath } from "@/lib/api";
 import { roles, timestamp } from "@/lib/power";
 
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import {
   actionLabels,
@@ -394,7 +395,11 @@ type DialogProps = {
 export function RecordDialog({ kind, id, project, close, saved, refresh }: DialogProps) {
   const { station, role } = useStation();
   const [editing, setEditing] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const { busy, failure, execute } = useOperation();
+  const { confirmDiscard, discardDialog } = useDiscardChanges(dirty);
+  const notice = dirty ? "有未保存的输入，请先核对当前记录。" : undefined;
+  useScopeChangeNotice(busy ? "正在保存记录，请稍候。" : notice, { navigation: true });
   const detail = useResource<Detail>(
     role,
     id ? stationPath(station.id, `equipment/${kind}/${encodeURIComponent(id)}`) : null,
@@ -421,6 +426,17 @@ export function RecordDialog({ kind, id, project, close, saved, refresh }: Dialo
   if (id) title = kind === "events" ? "事件详情与跟踪" : "工器具详情";
   if (editing) title = kind === "events" ? "更正事件基本资料" : "维护工器具台账";
 
+  function dismiss() {
+    if (!busy) confirmDiscard(close);
+  }
+
+  function edit() {
+    confirmDiscard(() => {
+      setDirty(false);
+      setEditing(true);
+    });
+  }
+
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!canSave || disabled) return;
@@ -432,7 +448,7 @@ export function RecordDialog({ kind, id, project, close, saved, refresh }: Dialo
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open) dismiss();
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
@@ -450,25 +466,20 @@ export function RecordDialog({ kind, id, project, close, saved, refresh }: Dialo
             reload={detail.reload}
           />
         ) : (
-          <form onSubmit={submit} className="min-w-0 space-y-4">
+          <form onChange={() => setDirty(true)} onSubmit={submit} className="min-w-0 space-y-4">
             <fieldset disabled={disabled} className="min-w-0 space-y-4">
               {kind === "events" && (!id || (editing && canCorrect)) && <EventEditor project={project} event={event} />}
               {event && !editing && <EventTracking event={event} />}
               {kind === "tools" && (!id || editing) && <ToolEditor project={project} tool={tool} />}
               {tool && !editing && <ToolProfile tool={tool} />}
             </fieldset>
-            <Failure failure={failure} onRefresh={refresh} />
+            <Failure failure={failure} onRefresh={() => confirmDiscard(refresh)} />
             <DialogFooter>
-              <Button type="button" variant="outline" disabled={busy} onClick={close}>
+              <Button type="button" variant="outline" disabled={busy} onClick={dismiss}>
                 {canSave ? "取消" : "关闭"}
               </Button>
               {(canEditTool || canCorrect) && !editing && (
-                <Button
-                  type="button"
-                  variant={canCorrect ? "outline" : "default"}
-                  disabled={disabled}
-                  onClick={() => setEditing(true)}
-                >
+                <Button type="button" variant={canCorrect ? "outline" : "default"} disabled={disabled} onClick={edit}>
                   <PencilLine />
                   {canCorrect ? "更正资料" : "维护台账"}
                 </Button>
@@ -482,6 +493,7 @@ export function RecordDialog({ kind, id, project, close, saved, refresh }: Dialo
           </form>
         )}
       </DialogContent>
+      {discardDialog}
     </Dialog>
   );
 }

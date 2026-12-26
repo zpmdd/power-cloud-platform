@@ -114,9 +114,12 @@ function LoanDialog({ tool, close, reload }: { tool: Tool; close: () => void; re
               台账{toolStatuses[tool.status]} · 下次校验 {tool.nextCheckDate ?? "未登记"}
             </p>
             {returning && (
-              <p>
-                领用人 {returning.borrower} · {timestamp(returning.borrowedAt)}（东八区）
-              </p>
+              <>
+                <p>
+                  领用人 {returning.borrower} · {timestamp(returning.borrowedAt)}（东八区）
+                </p>
+                <p>领用记录号 {returning.loanId}</p>
+              </>
             )}
           </div>
           <form className="space-y-4" onSubmit={submit}>
@@ -196,7 +199,10 @@ function RecordsDialog({ close }: { close: () => void }) {
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>领还记录</DialogTitle>
-          <DialogDescription>{station.name} · 本站虚构演练，按操作时的资料查询，时间为东八区。</DialogDescription>
+          <DialogDescription>
+            {station.name} ·
+            本站虚构演练，按操作时的资料查询，时间为东八区。编号变更后，可用领用记录号查同一笔领用和归还。
+          </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
           <Input
