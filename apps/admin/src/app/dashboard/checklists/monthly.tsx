@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 
-import { FilePenLine, Save, Send } from "lucide-react";
+import { Check, FilePenLine, Save, Send, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -47,6 +47,46 @@ function useReport(target: Match | { month: string } | null, scope?: string) {
     return { ...result, data: undefined, error: "检查表与所选电站、月份或记录不符，或内容不完整，请重新读取。" };
   }
   return result;
+}
+
+export function ResultPicker({
+  item,
+  disabled,
+  onValueChange,
+}: {
+  item: Pick<Item, "category" | "name" | "result">;
+  disabled: boolean;
+  onValueChange: (result: string) => void;
+}) {
+  // 只在月检覆盖预设的通用选中色，保留键盘焦点与选中状态的区别。
+  const option =
+    "w-16 px-1 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground focus-visible:ring-0";
+  return (
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      size="sm"
+      value={item.result}
+      disabled={disabled}
+      aria-label={`${item.category} · ${item.name}的检查结果`}
+      onValueChange={onValueChange}
+    >
+      <ToggleGroupItem
+        value="ok"
+        className={`${option} data-[state=on]:bg-teal-800! data-[state=on]:text-white! dark:data-[state=on]:bg-teal-300! dark:data-[state=on]:text-teal-950!`}
+      >
+        {item.result === "ok" && <Check aria-hidden />}
+        正常
+      </ToggleGroupItem>
+      <ToggleGroupItem
+        value="issue"
+        className={`${option} data-[state=on]:bg-red-800! data-[state=on]:text-white! dark:data-[state=on]:bg-red-300! dark:data-[state=on]:text-red-950!`}
+      >
+        {item.result === "issue" && <TriangleAlert aria-hidden />}
+        异常
+      </ToggleGroupItem>
+    </ToggleGroup>
+  );
 }
 
 function Results({ items, match }: { items: Item[]; match?: Match }) {
@@ -290,28 +330,11 @@ function ReportDialog({
                           {index + 1}. {item.name}
                         </p>
                       </div>
-                      <ToggleGroup
-                        type="single"
-                        variant="outline"
-                        size="sm"
-                        value={item.result}
+                      <ResultPicker
+                        item={item}
                         disabled={lock || !!confirmation}
-                        aria-label={`${item.category} · ${item.name}的检查结果`}
                         onValueChange={(result) => change({ ...item, result })}
-                      >
-                        <ToggleGroupItem
-                          value="ok"
-                          className="data-[state=on]:text-background px-4 data-[state=on]:bg-(--series-secondary)"
-                        >
-                          正常
-                        </ToggleGroupItem>
-                        <ToggleGroupItem
-                          value="issue"
-                          className="data-[state=on]:bg-destructive px-4 data-[state=on]:text-white"
-                        >
-                          异常
-                        </ToggleGroupItem>
-                      </ToggleGroup>
+                      />
                     </div>
                     <Textarea
                       rows={1}

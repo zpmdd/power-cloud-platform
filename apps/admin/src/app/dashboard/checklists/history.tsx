@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { CircleCheck, CircleDashed, FileText, RefreshCw, Search } from "lucide-react";
+import { CircleCheck, CircleDashed, FileText, RefreshCw, Search, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -72,7 +72,13 @@ export type Item = Answer & {
 };
 
 export function ItemResult({ result }: { result: string }) {
-  if (result === "issue") return <span className="text-destructive font-medium">异常</span>;
+  if (result === "issue")
+    return (
+      <span className="inline-flex items-center gap-1 font-medium text-red-800 dark:text-red-200">
+        <TriangleAlert aria-hidden className="size-3.5" />
+        异常
+      </span>
+    );
   if (result === "ok") return <span className="text-(--series-secondary)">正常</span>;
   return <span className="text-muted-foreground">待填</span>;
 }

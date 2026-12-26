@@ -3,7 +3,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { DepartmentNotice, isReportAvailable } from "../src/app/dashboard/checklists/department";
-import { changeHistoryFilter } from "../src/app/dashboard/checklists/history";
+import { changeHistoryFilter, ItemResult } from "../src/app/dashboard/checklists/history";
+import { ResultPicker } from "../src/app/dashboard/checklists/monthly";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -37,4 +38,35 @@ test("项目部已占用或尚未核实的空模板不展示本站进度，已�
   assert.ok(isReportAvailable("pending", { state: "legacy" }));
   assert.ok(isReportAvailable("draft", { state: "loading" }));
   assert.ok(isReportAvailable("submitted", { state: "loading" }));
+});
+
+test("月检选中项保留单选名称和标志，浅深色均覆盖通用选中色", () => {
+  for (const result of ["", "ok", "issue"]) {
+    const html = renderToStaticMarkup(
+      createElement(ResultPicker, {
+        item: { category: "虚构资料", name: "交接", result },
+        disabled: false,
+        onValueChange: assert.fail,
+      }),
+    );
+    assert.match(html, /role="radiogroup".*aria-label="虚构资料 · 交接的检查结果"/);
+    const buttons = html.match(/<button .*?<\/button>/g) ?? [];
+    assert.equal(buttons.length, 2);
+    for (const [index, button] of buttons.entries()) {
+      const checked = result === (index ? "issue" : "ok");
+      const color = index ? "red" : "teal";
+      assert.match(button, /role="radio"/);
+      assert.ok(button.includes(`aria-checked="${checked}"`));
+      assert.equal(/<svg [^>]*aria-hidden="true"/.test(button), checked);
+      assert.ok(button.endsWith(index ? "异常</button>" : "正常</button>"));
+      assert.ok(button.includes(`data-[state=on]:bg-${color}-800!`));
+      assert.ok(button.includes("data-[state=on]:text-white!"));
+      assert.ok(button.includes(`dark:data-[state=on]:bg-${color}-300!`));
+      assert.ok(button.includes(`dark:data-[state=on]:text-${color}-950!`));
+      assert.ok(button.includes("focus-visible:outline-solid"));
+    }
+  }
+  const issue = renderToStaticMarkup(createElement(ItemResult, { result: "issue" }));
+  assert.match(issue, /text-red-800 dark:text-red-200/);
+  assert.match(issue, /异常/);
 });
