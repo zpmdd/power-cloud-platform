@@ -11,6 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useMenuWorkspace } from "../workspace/menu-application";
 import { shortGroupLabel } from "../workspace/navigation";
 import styles from "./sidebar.module.css";
+import { shrinkOffset } from "./sidebar-scroll";
 
 function revealHeading(scroller: HTMLElement, heading: HTMLButtonElement) {
   const { top, bottom } = scroller.getBoundingClientRect();
@@ -71,7 +72,21 @@ export function NavMain() {
       mark.style.transform = `translate3d(0,${b.top - a.top}px,0)`;
     }
     place();
-    const observer = new ResizeObserver(place);
+    let height = scroller?.getBoundingClientRect().height ?? 0;
+    const observer = new ResizeObserver(() => {
+      if (scroller) {
+        const view = scroller.getBoundingClientRect();
+        if (view.height < height) {
+          const focus = nav.ownerDocument.activeElement;
+          const focused = focus && nav.contains(focus) ? focus.getBoundingClientRect() : undefined;
+          const delta = shrinkOffset(height, view, focused, target?.getBoundingClientRect());
+          if (delta) scroller.scrollTop += delta;
+        }
+        height = view.height;
+      }
+      place();
+    });
+    if (scroller) observer.observe(scroller);
     observer.observe(nav);
     if (target) observer.observe(target);
     return () => observer.disconnect();
