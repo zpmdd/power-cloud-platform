@@ -208,6 +208,11 @@ function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; 
           </Button>
         </div>
       </div>
+      {onlyMissing && (
+        <p role="status" className="text-muted-foreground px-4 py-2 text-xs leading-5 @xl:px-5">
+          明细只列未填损失量的工单。合计和已填笔数按当天全部工单统计，导出仍包含整月。
+        </p>
+      )}
       <div className="max-h-96 overflow-auto">
         <table className="data-table text-right tabular-nums" aria-label="逐日发电、独立日报和缺陷工单">
           <thead className="bg-card sticky top-0 z-10">
@@ -598,7 +603,11 @@ export function ReconciliationDetails({
           </p>
         )}
         <p className="text-muted-foreground text-xs leading-5">
-          工单按东八区报缺日列示，可展开查看编号和版本。仅当日报有值、当天有工单且全部填有损失量时计算差额。限电标记为是或限电量为正，且同日任一来源报损大于零时提示同日。同日不代表同一事件。未核定去重、跨月归属、限电率分母和外因，不合并损失或加回实绩。
+          工单按东八区报缺日列示，可展开核对单号和版本。初报有值（含
+          0）即计入已填，无需等到归档。初报留空时，只计归档确认的最后一次补报，待审或退回仍算未填。
+        </p>
+        <p className="text-muted-foreground text-xs leading-5">
+          当天有工单，且日报和每张工单都已填损失量时，才计算差额。限电标记为是或限电量为正，且当天任一来源报损大于零时提示同日。同日不代表同一事件。未核定去重、跨月归属、限电率分母和外因，不合并损失或加回实绩。
         </p>
       </div>
       <ReconciliationTrial key={snapshot} data={data} unit={unit} snapshot={asOf ? snapshot : undefined} />
