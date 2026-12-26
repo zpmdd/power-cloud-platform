@@ -4,9 +4,11 @@ import { Suspense, type SyntheticEvent, useLayoutEffect, useRef } from "react";
 
 import { useStation } from "../scope";
 import { MenuDestination, useMenuApplication } from "./menu-application";
-import type { SafetySection } from "./menu-apply";
+import type { SearchTabSection } from "./menu-apply";
 
-export function useSafetyTabs(section: SafetySection, value: string, select: (next: string) => void) {
+export { useSearchTabs as useSafetyTabs };
+
+export function useSearchTabs(section: SearchTabSection, value: string, select: (next: string) => void) {
   const { mayLeave } = useStation();
   const menu = useMenuApplication();
   const ref = useRef<HTMLDivElement>(null);

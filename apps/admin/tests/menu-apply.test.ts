@@ -6,6 +6,7 @@ import {
   menuSelection,
   pendingOrganizationTab,
   productionSearch,
+  recordSearch,
   reportSearch,
   safetySearch,
   searchDestination,
@@ -307,6 +308,56 @@ test("设备登记、导入与航巡按当前入口完整词定位，清单和�
     for (const word of ["", "设备", "导入", "台账", "航巡", "报告", "航巡 报告", "登记", "设备清单"]) {
       assert.equal(deviceSearch(devices, word), undefined);
     }
+  }
+});
+
+test("站内记录只按已登记的完整词切换外层页签，限定当前入口和身份", () => {
+  const custom = workspaceGroups({ ...layout, nodes: nodes.map((node) => ({ ...node, enabled: true })) });
+  for (const source of [defaultGroups, custom]) {
+    const available = source.flatMap((group) => group.items);
+    const hidden = accountGroups(source, ["records"]).flatMap((group) => group.items);
+    const records = available.find((page) => page.id === "records");
+    assert.ok(records);
+    for (const [entry, terms] of [
+      ["production", "年度生产任务 年度生产记录"],
+      ["inspections", "年度巡检任务 年度巡检记录"],
+      ["defects", "缺陷记录 站内缺陷记录"],
+      ["exchange", "采集与共享 数据采集 数据共享 数据监控 订阅 本地投递 收件箱 拒收告警 延迟告警 投递监控"],
+    ]) {
+      for (const word of terms.split(" ")) {
+        const [first] = searchGroups(word, [], available)[0].links;
+        assert.equal(first.page.id, records.id, word);
+        const target = recordSearch(first.page, `　${word} `);
+        assert.ok(target);
+        assert.equal(target.entry, entry);
+        assert.equal(target.href, `/dashboard/records?menu=search-${entry}`);
+        const pending = { ...target, scope: key };
+        assert.equal(searchDestination(pending, target.href, key, available), pending);
+        assert.equal(searchDestination(pending, target.href, marker, available), undefined);
+        assert.equal(searchDestination(pending, target.href, key, hidden), undefined);
+        assert.equal(searchDestination(undefined, target.href, key, available), undefined);
+        assert.equal(searchDestination(pending, `${target.href}&other=1`, key, available), undefined);
+        assert.ok(available.every((page) => page.id === records.id || !recordSearch(page, word)));
+      }
+    }
+    for (const query of [
+      "",
+      records.group,
+      records.title,
+      "年度",
+      "生产任务",
+      "巡检",
+      "缺陷",
+      "记录",
+      "采集",
+      "共享",
+      "年度 巡检任务",
+      "本站操作记录",
+    ]) {
+      assert.equal(recordSearch(records, query), undefined, query);
+    }
+    assert.equal(recordSearch({ ...records, topics: [] }, "缺陷记录"), undefined);
+    assert.equal(recordSearch({ ...records, url: "/dashboard/safety" }, "年度巡检任务"), undefined);
   }
 });
 

@@ -158,7 +158,8 @@ const production = "/dashboard/production";
 export type ProductionSearch = { entry: "review" | "requests"; url: string; href: string };
 type ReportTab = "grid-month" | "grid-year" | "generation" | "owners";
 type DeviceTab = "devices" | "aerial" | "imagery" | "report";
-export type SafetySection = "equipment" | "safety" | "checklists" | "training";
+export type SearchTabSection = "equipment" | "safety" | "checklists" | "training" | "records";
+type RecordTab = "production" | "inspections" | "defects" | "exchange";
 type SafetyTab =
   | "events"
   | "tools"
@@ -169,7 +170,9 @@ type SafetyTab =
   | "records"
   | "certificates"
   | "statistics";
-export type SearchTarget = ProductionSearch | { entry: ReportTab | DeviceTab | SafetyTab; url: string; href: string };
+export type SearchTarget =
+  | ProductionSearch
+  | { entry: ReportTab | DeviceTab | SafetyTab | RecordTab; url: string; href: string };
 
 const reportTabs = new Map<string, ReportTab>([
   ["上网月报", "grid-month"],
@@ -198,6 +201,22 @@ export function deviceSearch(page: Page, query: string): SearchTarget | undefine
   if (topic === "影像判读") entry = "imagery";
   if (topic === "航巡报告") entry = "report";
   return { entry, url: page.url, href: `${page.url}?menu=search-${entry}` };
+}
+
+const recordTabs = new Map<string, RecordTab>([
+  ["年度生产任务", "production"],
+  ["年度巡检任务", "inspections"],
+  ["缺陷记录", "defects"],
+  ["采集与共享", "exchange"],
+]);
+
+// 只认当前入口登记的完整别名。采集类词仅切换外层页签，保留内层表单和选项。
+export function recordSearch(page: Page, query: string): SearchTarget | undefined {
+  if (page.id !== "records" || page.url !== "/dashboard/records") return;
+  const term = query.normalize("NFKC").trim();
+  const topic = page.topics.find((words) => words.includes(term))?.[0];
+  const entry = topic && recordTabs.get(topic);
+  if (entry) return { entry, url: page.url, href: `${page.url}?menu=search-${entry}` };
 }
 
 // 仅业务名称能切换页签。字段、周月报和模糊词仍沿用当前视图。

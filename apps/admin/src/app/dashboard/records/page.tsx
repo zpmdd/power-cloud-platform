@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -18,6 +18,8 @@ import { statusNames } from "@/lib/power";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useMenuApplication } from "../_components/workspace/menu-application";
+import { useSearchTabs } from "../_components/workspace/safety-tabs";
 import { statuses as defectStatuses } from "../defects/defects";
 import { StationActivity } from "./activity";
 import { DefectAttributes, DefectTimes } from "./defect-summary";
@@ -368,10 +370,17 @@ function Rows({
 
 export default function Page() {
   const { station, role, month, actorId, username } = useStation();
-  const [tab, setTab] = useState<Section | "activity" | "exchange">("production");
+  const [tab, setTab] = useState<Section | "activity" | "exchange" | null>(null);
+  const checking = useMenuApplication()?.status?.checking;
+  // 首次直达先让菜单定位，避免提前读取年度生产。手选和已定位的页签优先。
+  useEffect(() => {
+    if (checking && window.location.search.startsWith("?menu=search-")) return;
+    setTab((current) => current ?? "production");
+  }, [checking]);
   const [year, setYear] = useState(month.slice(0, 4));
-  const section = tab === "activity" && role !== "manager" ? "production" : tab;
-  const view = section === "activity" || section === "exchange" ? null : sections[section];
+  const section = !tab || (tab === "activity" && role !== "manager") ? "production" : tab;
+  const tabs = useSearchTabs("records", section, (value) => setTab(value as typeof tab));
+  const view = !tab || section === "activity" || section === "exchange" ? null : sections[section];
   const url = {
     production: `production/tasks?year=${year}`,
     inspections: `inspections?year=${year}`,
@@ -379,7 +388,7 @@ export default function Page() {
     activity: null,
     exchange: null,
   }[section];
-  const response = useResource<Source>(role, url && stationPath(station.id, url));
+  const response = useResource<Source>(role, tab && url ? stationPath(station.id, url) : null);
   return (
     <div className="space-y-5">
       <PageHeading
@@ -396,7 +405,8 @@ export default function Page() {
           </Button>
         )}
       </PageHeading>
-      <Tabs value={section} onValueChange={(value) => setTab(value as typeof tab)} className="min-w-0 gap-4">
+      <Tabs {...tabs.interactions} value={section} onValueChange={tabs.onValueChange} className="min-w-0 gap-4">
+        {tabs.destination}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 overflow-x-auto">
             <TabsList aria-label="站内记录类型">
