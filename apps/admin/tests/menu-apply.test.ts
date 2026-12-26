@@ -129,6 +129,81 @@ test("紧凑侧栏可区分定制生产计划组和默认生产巡检组", () =>
   assert.equal(new Set(labels).size, labels.length);
 });
 
+test("短组名跟随跨组后的可见分栏，组内同分按菜单顺序", () => {
+  const moved = nodes.map((node) => {
+    if (node.id === "departments") return { ...node, parentId: "production", sort: 3 };
+    if (node.id === "roles") return { ...node, parentId: "work", sort: 4 };
+    return node;
+  });
+  const current = workspaceGroups({ ...layout, nodes: moved }).flatMap((group) => group.items);
+  for (const [query, section] of [
+    ["计划 部门", "departments"],
+    ["部门管理 计划", "departments"],
+    ["生产计划任务 部门管理", "departments"],
+    ["巡检 角色", "roles"],
+    ["巡检 角色管理", "roles"],
+  ]) {
+    const result = searchGroups(query, [], current)[0].links[0];
+    assert.equal(result.page.url, `${organization}?menu=${section}`, query);
+    assert.equal(result.topic, result.page.title);
+  }
+  assert.deepEqual(searchGroups("计划 部门", [], visible), []);
+  assert.deepEqual(searchGroups("计划 用户", [], current), []);
+  assert.deepEqual(
+    searchGroups("生产计划任务", [], current)[0].links.map(({ page }) => page.id),
+    ["production/requests", "organization/departments"],
+  );
+});
+
+test("审核旧名保留两个目标，预审送审与结果审核分别跟随所属入口", () => {
+  const lookup = (disabled: string, query: string) => {
+    const available = workspaceGroups({
+      ...layout,
+      nodes: nodes.map((node) => ({ ...node, enabled: node.component !== disabled })),
+    }).flatMap((group) => group.items);
+    return searchGroups(query, [], available).flatMap((group) => group.links.map(({ page }) => page.id));
+  };
+  const requests = "production/requests";
+  const tasks = "production/tasks";
+  assert.deepEqual(lookup("", "生产任务审核"), [tasks, requests]);
+  for (const id of [requests, tasks]) {
+    const other = id === requests ? tasks : requests;
+    assert.deepEqual(lookup(other, "生产任务审核"), [id]);
+    for (const query of id === requests ? ["执行前预审", "新建方案并送审", "提请审核"] : ["结果审核", "生产任务执行"]) {
+      assert.deepEqual(lookup(other, query), [id]);
+      assert.deepEqual(lookup(id, query), []);
+    }
+  }
+});
+
+test("默认和定制均只索引可见的台账、类别、预审和审核入口", () => {
+  const custom = workspaceGroups({ ...layout, nodes: nodes.map((node) => ({ ...node, enabled: true })) });
+  for (const source of [defaultGroups, custom]) {
+    const lookup = (query: string, hidden: string[] = []) =>
+      searchGroups(
+        query,
+        [],
+        accountGroups(source, hidden).flatMap((group) => group.items),
+      ).flatMap((group) => group.links.map(({ page }) => page.id));
+    assert.deepEqual(lookup("设备台账"), source === custom ? ["assets", "devices"] : ["devices", "assets"]);
+    assert.deepEqual(lookup("缺陷故障类别"), ["knowledge", "defects"]);
+    for (const [query, id, other, old] of [
+      ["导入台账", "devices", "assets", "设备台账"],
+      ["设备清单", "assets", "devices", "设备台账"],
+      ["缺陷类别管理", "defects", "knowledge", "缺陷故障类别"],
+      ["查看案例", "knowledge", "defects", "缺陷故障类别"],
+    ]) {
+      assert.deepEqual(lookup(query, [other]), [id]);
+      assert.deepEqual(lookup(query, [id]), []);
+      assert.deepEqual(lookup(old, [other]), [id]);
+    }
+    for (const query of ["生产任务审核", "执行前预审", "结果审核", "新建方案并送审"]) {
+      assert.ok(lookup(query).length);
+      assert.deepEqual(lookup(query, ["production"]), []);
+    }
+  }
+});
+
 test("停用上级、单项、共享页面的子项均不出现在搜索和最近入口", () => {
   const recent = [
     "/dashboard/reports",

@@ -42,10 +42,13 @@ function entry(component: string, title: string, group: string): Page | undefine
   let topics = page.topics;
   const section = organizationTopics.get(component);
   if (section) topics = [section.split(" ")];
-  else if (component === "production/requests") topics = [["执行前预审", "生产预审", "生产申请"]];
-  else if (component === "devices") {
-    // 应用后的“设备台账”由 assets 承接，登记页只保留资料及附件主题。
-    topics = topics.map((words) => words.filter((word) => !/^设备台[账帐]/.test(word)));
+  else if (component === "production/requests" || component === "production/tasks") {
+    const requests = component === "production/requests";
+    topics = topics.filter(([topic]) => (topic === "执行前预审") === requests);
+    if (requests) topics = topics.map((words) => [...words, "生产任务审核"]);
+  } else if (component === "devices") {
+    // 清单页承接台账详情，登记页仍可从原台账名称找到导入入口。
+    topics = topics.map((words) => words.filter((word) => !/^设备台[账帐](详情)?$/.test(word)));
   } else if (page.title !== title) topics = [[page.title], ...topics];
   return {
     ...page,

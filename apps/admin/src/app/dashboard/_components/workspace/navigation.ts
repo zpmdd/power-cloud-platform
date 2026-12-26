@@ -113,7 +113,9 @@ export const sidebarItems = [
           "生产方案 生产方案管理 工作任务执行项 执行项 任务清单",
           "工作任务下达 下达生产任务 生产任务下达 生产任务下发 生产派单 工作计划 周期任务",
           "生产任务新建 新建生产任务 创建生产任务 新增生产任务",
+          "执行前预审 生产预审 生产任务预审 生产申请 新建方案并送审 提请审核 提请执行前预审",
           "生产任务审核 审核生产任务 生产审核 批量审核",
+          "结果审核 生产任务结果审核 生产任务执行后审核",
           "生产任务执行 执行生产任务 生产填报",
           "生产任务维护 维护生产任务 维护查询 生产任务调整",
         ),
@@ -181,7 +183,8 @@ export const sidebarItems = [
         short: "运维",
         icon: Network,
         ...topics(
-          "设备运维中心 站内区域 区域树 电站概览树 基础数据 设备清单 设备运维与缺陷知识",
+          "设备运维中心 站内区域 区域树 电站概览树 基础数据 设备运维与缺陷知识",
+          "设备清单",
           "设备台账详情 间隔编码 设备参数 部件台账 设备部件",
           "设备型号 设备型号详情 型号参数 厂家",
           "设备模型分类 电站模型管理 模型分类绑定 模型树",
@@ -196,6 +199,8 @@ export const sidebarItems = [
         icon: Cpu,
         ...topics(
           "设备台账 设备台帐 设备明细 设备详情 设备台账详情 设备编号 型号 运行状态",
+          "导入台账 设备台账导入 台账导入 设备导入",
+          "设备登记资料 设备登记维护",
           "设备附件 附件下载 设备资料",
           "航巡演练 机巢 无人机 航巡任务 低电告警 回执记录 航巡计划 设备次序 周期计划 到点回执",
           "影像判读 航巡影像 可见光 红外复检 复核建单",
@@ -238,7 +243,7 @@ export const sidebarItems = [
         ...topics(
           "缺陷故障管理 故障管理 缺陷工单 设备报缺 缺陷登记 故障等级 停机 待消缺 消缺处理",
           "消缺审核 审核消缺 缺陷审核 审核类型 缺陷描述",
-          "缺陷类别管理 类别维护 消缺时限",
+          "缺陷类别管理 缺陷故障类别 类别维护 消缺时限",
           "缺陷统计 消缺统计 按设备类型 按缺陷类别",
         ),
       },
@@ -250,6 +255,7 @@ export const sidebarItems = [
         ...topics(
           "缺陷知识中心 知识中心 故障知识 共享案例 故障描述 消缺耗时 设备运维与缺陷知识",
           "缺陷故障类别 故障分类 故障类别 消缺时限",
+          "查看案例 故障类别案例",
           "缺陷共享管理 共享管理 批量共享 撤销共享",
         ),
       },
@@ -391,6 +397,18 @@ export function searchGroups(
   // Each route has a single keyboard target. Keep sidebar order for equal matches.
   const matches: (SearchLink & { rank: number })[] = [];
   for (const { page, context, entries } of available === pages ? catalog : catalogFor(available)) {
+    // 只把组名与入口名的两词组合当作精确命中，单独输入短名仍按原主题匹配。
+    if (
+      parts.length === 2 &&
+      parts.some(
+        (part, index) =>
+          (part === normalize(page.group) || part === normalize(shortGroupLabel(page.group))) &&
+          entries[0].words.includes(parts[1 - index]),
+      )
+    ) {
+      matches.push({ page, topic: page.title, rank: 0 });
+      continue;
+    }
     const terms = parts.length > 1 ? parts.filter((part) => !context.includes(part)) : [];
     let rank = Infinity;
     let topic = "";

@@ -76,6 +76,13 @@ test("演练查询服从原页面可见范围，隐藏后最近记录不再命�
   }
 });
 
+test("默认导航的组名组合兼容全称、短名、词序和全角输入", () => {
+  for (const query of ["电站 终端", "电站 ＰＡＤ终端", "终端 电站与设备", "电站与设备 PAD终端"]) {
+    assert.equal(results(query)[0].page.id, "terminals", query);
+  }
+  assert.deepEqual(results("计划 部门"), []);
+});
+
 test("别名返回对应主题和分组，兼容中英文间隔、全角与词序", () => {
   for (const [query, title, topic, group] of [
     ["审核 消缺", "缺陷与消缺", "消缺审核", "缺陷管理"],
