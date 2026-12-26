@@ -16,7 +16,7 @@ import { useSidebar } from "@/components/ui/sidebar";
 
 import { useScope } from "../scope";
 import { useMenuWorkspace } from "../workspace/menu-application";
-import { deviceSearch, productionSearch, recordSearch, reportSearch, safetySearch } from "../workspace/menu-apply";
+import { deviceSearch, namedTabSearch, productionSearch, recordSearch, reportSearch } from "../workspace/menu-apply";
 import { searchGroups } from "../workspace/navigation";
 import { useWorkspace } from "../workspace/workspace";
 
@@ -43,7 +43,7 @@ function SearchMenu() {
                       ? (reportSearch(page, query) ??
                         deviceSearch(page, query) ??
                         recordSearch(page, query) ??
-                        safetySearch(page, query) ??
+                        namedTabSearch(page, query) ??
                         productionSearch(page, topic))
                       : undefined;
                   if ((target || page.url !== path) && !mayLeave()) return;

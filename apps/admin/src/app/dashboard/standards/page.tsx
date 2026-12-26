@@ -14,6 +14,7 @@ import { timestamp } from "@/lib/power";
 import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useSearchTabs } from "../_components/workspace/safety-tabs";
 import { PlanList } from "./plans";
 import { Preview, type PreviewTarget } from "./preview";
 import { type Catalog, Items, Picker, type Standard } from "./shared";
@@ -259,6 +260,7 @@ function Library() {
 export default function Page() {
   const { station, role, month } = useStation();
   const [tab, setTab] = useState("library");
+  const tabs = useSearchTabs("standards", tab, setTab);
   const [refresh, setRefresh] = useState(0);
   return (
     <div className="space-y-5">
@@ -275,8 +277,9 @@ export default function Page() {
       >
         {tab === "plans" && <MonthSelect />}
       </PageHeading>
-      <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-4">
-        <TabsList>
+      <Tabs {...tabs.interactions} value={tab} onValueChange={tabs.onValueChange} className="min-w-0 gap-4">
+        {tabs.destination}
+        <TabsList aria-label="巡检标准与方案">
           <TabsTrigger value="library">标准库</TabsTrigger>
           <TabsTrigger value="plans">巡检方案</TabsTrigger>
         </TabsList>

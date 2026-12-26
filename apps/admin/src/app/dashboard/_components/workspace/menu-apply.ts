@@ -158,9 +158,11 @@ const production = "/dashboard/production";
 export type ProductionSearch = { entry: "review" | "requests"; url: string; href: string };
 type ReportTab = "grid-month" | "grid-year" | "generation" | "owners";
 type DeviceTab = "devices" | "aerial" | "imagery" | "report";
-export type SearchTabSection = "equipment" | "safety" | "checklists" | "training" | "records";
+export type SearchTabSection = "equipment" | "safety" | "checklists" | "training" | "records" | "standards";
 type RecordTab = "production" | "inspections" | "defects" | "exchange";
-type SafetyTab =
+type NamedTab =
+  | "library"
+  | "plans"
   | "events"
   | "tools"
   | "inspections"
@@ -172,7 +174,7 @@ type SafetyTab =
   | "statistics";
 export type SearchTarget =
   | ProductionSearch
-  | { entry: ReportTab | DeviceTab | SafetyTab | RecordTab; url: string; href: string };
+  | { entry: ReportTab | DeviceTab | NamedTab | RecordTab; url: string; href: string };
 
 const reportTabs = new Map<string, ReportTab>([
   ["上网月报", "grid-month"],
@@ -220,7 +222,11 @@ export function recordSearch(page: Page, query: string): SearchTarget | undefine
 }
 
 // 仅业务名称能切换页签。字段、周月报和模糊词仍沿用当前视图。
-const safetyTabs: Record<string, Partial<Record<SafetyTab, string[]>>> = {
+const namedTabs: Record<string, Partial<Record<NamedTab, string[]>>> = {
+  standards: {
+    library: ["巡检标准", "标准库", "巡视标准", "标准版本"],
+    plans: ["巡检方案配置", "方案启停", "关联标准", "标准引用"],
+  },
   equipment: { events: ["不安全事件", "安全事件"], tools: ["安全工器具管理", "安全工器具", "工器具台账"] },
   safety: {
     inspections: ["安全生产检查", "安全检查"],
@@ -237,11 +243,11 @@ const safetyTabs: Record<string, Partial<Record<SafetyTab, string[]>>> = {
   },
 };
 
-export function safetySearch(page: Page, query: string): SearchTarget | undefined {
-  const tabs = safetyTabs[page.id];
+export function namedTabSearch(page: Page, query: string): SearchTarget | undefined {
+  const tabs = namedTabs[page.id];
   if (!tabs || page.url !== `/dashboard/${page.id}`) return;
   const term = query.normalize("NFKC").trim();
-  const entry = (Object.keys(tabs) as SafetyTab[]).find((key) => tabs[key]?.includes(term));
+  const entry = (Object.keys(tabs) as NamedTab[]).find((key) => tabs[key]?.includes(term));
   if (entry) return { entry, url: page.url, href: `${page.url}?menu=search-${entry}` };
 }
 

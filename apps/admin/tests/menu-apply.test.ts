@@ -4,11 +4,11 @@ import {
   menuMarker,
   menuScope,
   menuSelection,
+  namedTabSearch,
   pendingOrganizationTab,
   productionSearch,
   recordSearch,
   reportSearch,
-  safetySearch,
   searchDestination,
   verifyMenu,
   visibleWorkspace,
@@ -361,11 +361,13 @@ test("站内记录只按已登记的完整词切换外层页签，限定当前�
   }
 });
 
-test("安全业务按完整名称定位可见页签，字段、泛词、周月报及其他页面保持原行为", () => {
+test("巡检标准和安全业务按完整名称定位可见页签，字段、泛词、周月报及其他页面保持原行为", () => {
   const custom = workspaceGroups({ ...layout, nodes: nodes.map((node) => ({ ...node, enabled: true })) });
   for (const source of [defaultGroups, custom]) {
     const available = source.flatMap((group) => group.items);
     for (const [id, entry, terms] of [
+      ["standards", "library", "巡检标准 标准库 巡视标准 标准版本"],
+      ["standards", "plans", "巡检方案配置 方案启停 关联标准 标准引用"],
       ["equipment", "events", "不安全事件 安全事件"],
       ["equipment", "tools", "安全工器具管理 安全工器具 工器具台账"],
       ["safety", "inspections", "安全生产检查 安全检查"],
@@ -380,7 +382,7 @@ test("安全业务按完整名称定位可见页签，字段、泛词、周月�
       for (const word of terms.split(" ")) {
         const [first] = searchGroups(word, [], available)[0].links;
         assert.equal(first.page.id, id, word);
-        const target = safetySearch(first.page, `　${word} `);
+        const target = namedTabSearch(first.page, `　${word} `);
         assert.ok(target);
         assert.equal(target.entry, entry);
         assert.equal(target.href, `/dashboard/${id}?menu=search-${entry}`);
@@ -391,10 +393,14 @@ test("安全业务按完整名称定位可见页签，字段、泛词、周月�
         assert.equal(searchDestination(undefined, target.href, key, available), undefined);
         assert.equal(searchDestination(pending, `${target.href}&other=1`, key, available), undefined);
         assert.deepEqual(searchGroups(word, [target.url], hidden), []);
-        assert.ok(available.every((page) => page.id === id || !safetySearch(page, word)));
+        assert.ok(available.every((page) => page.id === id || !namedTabSearch(page, word)));
       }
     }
     for (const query of [
+      "巡检方案",
+      "标准",
+      "方案",
+      "版本对比",
       "事件",
       "工器具",
       "培训",
@@ -411,7 +417,7 @@ test("安全业务按完整名称定位可见页签，字段、泛词、周月�
       "历史月份",
     ]) {
       assert.ok(
-        available.every((page) => !safetySearch(page, query)),
+        available.every((page) => !namedTabSearch(page, query)),
         query,
       );
     }
