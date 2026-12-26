@@ -166,8 +166,12 @@ def period_versions(db, sid, first, last):
     """读取已授权站点在起止月（含首尾）的日报版本，按日期排列，缺报的一侧保留空值。"""
     check(all(isinstance(m, str) and re.fullmatch(MONTH, m) for m in (first, last)) and first <= last,
           400, "请提供有效的起止月份")
+    return daily_versions(_daily_rows(db, sid, first + "-01", last + "-31"))
+
+
+def daily_versions(days):
     return [dict(date=row["date"], generationVersion=row["generationVersion"], version=row["version"])
-            for row in _daily_rows(db, sid, first + "-01", last + "-31")]
+            for row in days]
 
 
 def _daily_detail(db, sid, day):
@@ -265,9 +269,30 @@ def _monthly(db, sid, query):
     check(set(query) <= {"month"})
     month = _param(query, "month", "2026-11", MONTH)
     rows, grouped = _month_data(db, sid, [month])
-    report = dict(stationId=sid, **rows[0], days=grouped[month])
+    return monthly_report(sid, rows[0], grouped[month])
+
+
+def monthly_report(sid, row, days):
+    report = dict(stationId=sid, **row, days=days)
     report["snapshot"] = report_snapshot(report)
     return report
+
+
+def _annual(db, sid, query):
+    check(set(query) <= {"year", "startMonth", "endMonth"})
+    year = _param(query, "year", "2026", YEAR)
+    start = int(_param(query, "startMonth", "1", r"0?[1-9]|1[0-2]"))
+    end = int(_param(query, "endMonth", "12", r"0?[1-9]|1[0-2]"))
+    check(start <= end, 400, "起始月不能晚于结束月")
+    months = [f"{year}-{m:02}" for m in range(start, end + 1)]
+    rows, grouped = _month_data(db, sid, months)
+    return dict(stationId=sid, year=year, months=rows, total=_total(rows)), grouped
+
+
+def annual_with_days(db, sid, query, role):
+    """供站内报表在本次读取中复用逐日来源，年报接口仍只返回汇总。"""
+    check(station_allowed(db, role, sid), 403, "无该站权限")
+    return _annual(db, sid, query)
 
 
 def _daily_range(db, sid, query):
@@ -302,14 +327,7 @@ def handle(db, method, sid, tail, query, role, body):
         return _monthly(db, sid, query)
     if tail == ["annual"]:
         check(method == "GET", 405, "年报仅支持查询")
-        check(set(query) <= {"year", "startMonth", "endMonth"})
-        year = _param(query, "year", "2026", YEAR)
-        start = int(_param(query, "startMonth", "1", r"0?[1-9]|1[0-2]"))
-        end = int(_param(query, "endMonth", "12", r"0?[1-9]|1[0-2]"))
-        check(start <= end, 400, "起始月不能晚于结束月")
-        months = [f"{year}-{m:02}" for m in range(start, end + 1)]
-        rows, _ = _month_data(db, sid, months)
-        return dict(stationId=sid, year=year, months=rows, total=_total(rows))
+        return _annual(db, sid, query)[0]
     if tail in (["daily"], ["daily", "export"]):
         check(method == "GET", 405, "合并日报仅支持查询和导出")
         if tail == ["daily"]:

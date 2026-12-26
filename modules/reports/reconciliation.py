@@ -6,7 +6,7 @@ from modules import defects, generation, metering
 from modules.defects import losses
 from modules.defects.timestamps import in_report_month_sql
 
-from .grid import grid_report
+from .grid import grid_with_days
 
 
 def _first_plan(entries, version, current):
@@ -72,12 +72,12 @@ def reconcile(db, sid, query, role):
     db.execute("SAVEPOINT grid_reconciliation")
     try:
         as_of = now()
-        grid = grid_report(db, sid, filters, role, export=False)
+        grid, grouped = grid_with_days(db, sid, filters, role)
         check(expected == grid["snapshot"], 409, "月报或筛选条件已变更，请刷新后重新核对")
         check(len(grid["months"]) == 1, 400, "当前筛选未选中该月，请查看全部情况")
         month = grid["months"][0]["month"]
         period = {"month": [month]}
-        meter = metering.handle(db, "GET", sid, [], period, role, {})
+        meter = metering.monthly_report(sid, grid["months"][0], grouped[month])
         plan = generation.handle(db, "GET", sid, [], period, role, {})
         first_plans = _first_plans(db, sid, month, role, plan, meter)
         tickets = defects.handle(db, "GET", sid, ["stats", "report"], period, role, {})

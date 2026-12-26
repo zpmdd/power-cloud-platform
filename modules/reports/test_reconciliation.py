@@ -38,6 +38,41 @@ class MonthlySourcesTest(unittest.TestCase):
     def read(self, version=None):
         return self.get("/reconciliation?" + PERIOD + "&snapshot=" + (version or self.version))
 
+    def test_one_daily_read_per_grid_request(self):
+        with self.writer:
+            self.writer.executemany("INSERT INTO daily(station,day,kwh,version) VALUES('S1',?,?,1)",
+                                    [("2028-02-29", 0), ("2028-03-01", 17)])
+            self.writer.execute("""
+                INSERT INTO metering_daily(station,period,exportKwh,version)
+                VALUES('S1','2028-02-01',0,1)
+            """)
+        query = "?year=2028&startMonth=2&endMonth=2&status=unknown"
+        version = self.get(query)["snapshot"]
+        pinned = query + "&snapshot=" + version
+        for path in (query, "/export" + pinned, "/reconciliation" + pinned):
+            with self.subTest(path=path.split("?")[0]):
+                sql = []
+                self.reader.set_trace_callback(sql.append)
+                try:
+                    result = self.get(path)
+                finally:
+                    self.reader.set_trace_callback(None)
+                self.assertEqual(sum("FROM daily " in s and "kwh" in s for s in sql), 1)
+                self.assertEqual(sum("FROM metering_daily " in s for s in sql), 1)
+                if path.startswith("/reconciliation"):
+                    meter = metering.handle(self.reader, "GET", "S1", [], {"month": ["2028-02"]}, "operator", {})
+                    self.assertEqual(result["meter"], meter)
+                    self.assertEqual([(r["date"], r["generationKwh"], r["exportKwh"]) for r in meter["days"]],
+                                     [("2028-02-01", None, 0), ("2028-02-29", 0, None)])
+
+        # 数值未变也必须重新读取新版本，不能复用上一次请求的日报。
+        with self.writer:
+            self.writer.execute("UPDATE daily SET version=2 WHERE station='S1' AND day='2028-02-29'")
+        with self.assertRaises(domain.Problem) as stale:
+            self.get("/reconciliation" + pinned)
+        self.assertEqual(stale.exception.status, 409)
+        self.assertNotEqual(self.get(query)["snapshot"], version)
+
     def test_survey_without_loss_reopens_the_daily_comparison_only_in_its_station(self):
         self.writer.row_factory = sqlite3.Row
         period = "year=2028&startMonth=2&endMonth=2&status=all"
@@ -92,27 +127,26 @@ class MonthlySourcesTest(unittest.TestCase):
 
     def test_writer_commits_between_sources(self):
         baseline = self.read()
-        handle = metering.handle
+        monthly_report = metering.monthly_report
         changed = []
 
-        def update_after_grid(db, method, sid, tail, query, role, body):
-            if tail == []:
-                self.assertTrue(db.in_transaction)
-                with self.writer as writer:
-                    changed.append(writer.execute("""
-                        UPDATE daily SET kwh=kwh+17, version=version+1
-                        WHERE station='S1' AND day='2026-11-01'
-                    """).rowcount)
-                    changed.append(writer.execute("""
-                        UPDATE plans SET kwh=kwh+19 WHERE station='S1' AND month='2026-11'
-                    """).rowcount)
-                    changed.append(writer.execute("""
-                        UPDATE defects_records SET lostKwh=COALESCE(lostKwh,0)+7, version=version+1
-                        WHERE stationId='S1' AND reportedAt LIKE '2026-11-%'
-                    """).rowcount)
-            return handle(db, method, sid, tail, query, role, body)
+        def update_after_grid(sid, row, days):
+            self.assertTrue(self.reader.in_transaction)
+            with self.writer as writer:
+                changed.append(writer.execute("""
+                    UPDATE daily SET kwh=kwh+17, version=version+1
+                    WHERE station='S1' AND day='2026-11-01'
+                """).rowcount)
+                changed.append(writer.execute("""
+                    UPDATE plans SET kwh=kwh+19 WHERE station='S1' AND month='2026-11'
+                """).rowcount)
+                changed.append(writer.execute("""
+                    UPDATE defects_records SET lostKwh=COALESCE(lostKwh,0)+7, version=version+1
+                    WHERE stationId='S1' AND reportedAt LIKE '2026-11-%'
+                """).rowcount)
+            return monthly_report(sid, row, days)
 
-        with patch.object(metering, "handle", update_after_grid):
+        with patch.object(metering, "monthly_report", update_after_grid):
             same = self.read()
         self.assertEqual(changed[:2], [1, 1])
         self.assertGreater(changed[2], 0)

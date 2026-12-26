@@ -69,7 +69,7 @@ def _export(report, filename):
     return filename, "text/csv", "\ufeff" + output.getvalue()
 
 
-def _snapshot(db, annual, status):
+def _snapshot(db, annual, status, grouped):
     sid, months = annual["stationId"], annual["months"]
     first, last = months[0]["month"], months[-1]["month"]
     # 年报已有上网计划版本。发电旧计划无历史时为初版，缺计划时为零。
@@ -85,11 +85,16 @@ def _snapshot(db, annual, status):
         for row in months
     }
     # 完整年报含站点、年份和规范化的起止月份。按原区间核对，不能遗漏筛选外的修订。
+    days = (day for row in months for day in grouped[row["month"]])
     return report_snapshot(dict(grid=annual, status=status, generationPlanVersions=plan_versions,
-                                dailyVersions=metering.period_versions(db, sid, first, last)))
+                                dailyVersions=metering.daily_versions(days)))
 
 
 def grid_report(db, sid, query, role, export):
+    return grid_with_days(db, sid, query, role, export)[0]
+
+
+def grid_with_days(db, sid, query, role, export=False):
     periods = query.copy()
     expected = periods.pop("snapshot", None) if export else None
     values = periods.pop("status", ["all"])
@@ -97,8 +102,8 @@ def grid_report(db, sid, query, role, export):
           "请指定单个完成情况 all、behind、reached 或 unknown")
     status = values[0]
     # 由计量模块校验起止月，读取独立上网计划和各项最新读数。
-    annual = metering.handle(db, "GET", sid, ["annual"], periods, role, {})
-    snapshot = _snapshot(db, annual, status)
+    annual, grouped = metering.annual_with_days(db, sid, periods, role)
+    snapshot = _snapshot(db, annual, status, grouped)
     if export:
         check_snapshot(expected, snapshot)
     months = annual["months"]
@@ -107,6 +112,6 @@ def grid_report(db, sid, query, role, export):
     report = dict(annual, months=selected, total=_total(selected, annual["total"]))
     if export:
         span = f"{months[0]['month']}-{months[-1]['month']}"
-        return _export(report, f"{sid}-grid-{span}-{status}.csv")
+        return _export(report, f"{sid}-grid-{span}-{status}.csv"), grouped
     report["snapshot"] = snapshot
-    return report
+    return report, grouped
