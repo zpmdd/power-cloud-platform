@@ -29,7 +29,7 @@ export const PREFERENCE_REGISTRY = {
 
   theme_preset: definePreference({
     values: THEME_PRESET_VALUES,
-    defaultValue: "default",
+    defaultValue: "government-blue",
     attribute: "data-theme-preset",
   }),
 

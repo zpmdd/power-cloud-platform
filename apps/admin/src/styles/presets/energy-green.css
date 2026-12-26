@@ -1,0 +1,70 @@
+/*
+label: 绿色能源
+value: energy-green
+*/
+
+:root[data-theme-preset="energy-green"] {
+  --background: #eff7f0;
+  --foreground: #102f29;
+  --card: #ffffff;
+  --primary: #087253;
+  --primary-foreground: #ffffff;
+  --primary-hover: #0e5947;
+  --secondary: #f4faf6;
+  --muted: #e0f0e5;
+  --muted-foreground: #48665b;
+  --accent: #e5f3eb;
+  --accent-foreground: #0d483a;
+  --border: #d5e6da;
+  --input: #b9d6c5;
+  --row-selected: #ddf3e7;
+  --cell-selected: #d0f3e1;
+  --axis-ink: #314f44;
+  --chart-1: #087253;
+  --chart-2: #123f37;
+  --chart-3: #527267;
+  --chart-4: #2a60a4;
+  --chart-5: #8e5718;
+  --color-blue-500: #098459;
+  --color-blue-600: #087253;
+  --color-blue-700: #0e5947;
+
+  --sidebar: #0d483a;
+  --sidebar-foreground: #e3f7e8;
+  --sidebar-primary: #ffffff;
+  --sidebar-primary-foreground: #087253;
+  --sidebar-field: #125342;
+  --sidebar-quiet: #b7dbcb;
+  --sidebar-accent: #165f49;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #588878;
+  --sidebar-ring: #61e1ad;
+}
+
+.dark:root[data-theme-preset="energy-green"] {
+  --background: #0b1b17;
+  --foreground: #e2f5eb;
+  --card: #102f29;
+  --primary: #61e1ad;
+  --primary-foreground: #082f24;
+  --primary-hover: #90ecc9;
+  --secondary: #153831;
+  --muted: #1f4239;
+  --muted-foreground: #b4d3c4;
+  --accent: #1b4036;
+  --accent-foreground: #dbf8e9;
+  --border: #2d5147;
+  --input: #52776b;
+  --row-selected: #164737;
+  --cell-selected: #1c523e;
+  --axis-ink: #c5e1d4;
+  --chart-1: #61e1ad;
+  --chart-2: #f1fff9;
+  --chart-3: #9cc4b4;
+  --chart-4: #92c5ff;
+  --chart-5: #fac482;
+  --color-blue-500: #42c995;
+  --sidebar: #0b342b;
+  --sidebar-field: #124637;
+  --sidebar-accent: #115640;
+}

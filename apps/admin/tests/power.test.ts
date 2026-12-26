@@ -5,7 +5,13 @@ import {
   visit,
 } from "../src/app/dashboard/_components/workspace/navigation";
 import { allowedActions, type Energy, reconcile, timestamp, validReading } from "../src/lib/power";
-import { normalizePreferences } from "../src/lib/preferences/preferences-config";
+import {
+  GUEST_PREFERENCES_KEY,
+  normalizePreferences,
+  PREFERENCE_DEFAULTS,
+} from "../src/lib/preferences/preferences-config";
+import { THEME_PRESET_OPTIONS } from "../src/lib/preferences/theme";
+import { createPreferencesStore } from "../src/stores/preferences/preferences-store";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -70,7 +76,32 @@ test("工作台只接收已注册的页面，重新打开移出关闭记录并�
   assert.deepEqual(tabGroups(state, daily).find((group) => group.label === "固定")?.items, [energy]);
 });
 
-test("偏好白名单保留有效选项并丢弃无效宽度和模式", () => {
+test("六套主题按展示顺序排列，保留原有四个预设键和显示模式", () => {
+  const presets = [
+    ["government-blue", "政务蓝"],
+    ["energy-green", "绿色能源"],
+    ["default", "原项目配色"],
+    ["brutalist", "粗犷"],
+    ["soft-pop", "柔和"],
+    ["tangerine", "柑橘"],
+  ];
+  assert.deepEqual(
+    THEME_PRESET_OPTIONS.map(({ value, label }) => [value, label]),
+    presets,
+  );
+  for (const [theme_preset] of presets) {
+    for (const theme_mode of ["light", "dark", "system"]) {
+      const saved = { theme_preset, theme_mode, sidebar_width: 196, font_size: "medium", sidebar_variant: "inset" };
+      assert.deepEqual(normalizePreferences(saved), { ...PREFERENCE_DEFAULTS, ...saved });
+    }
+  }
+});
+
+test("新用户和无效预设回退到政务蓝，独立保留有效偏好", () => {
+  assert.equal(PREFERENCE_DEFAULTS.theme_preset, "government-blue");
+  for (const raw of [null, undefined, {}, { theme_preset: "" }, { theme_preset: ["default"] }]) {
+    assert.equal(normalizePreferences(raw).theme_preset, "government-blue");
+  }
   const normalized = normalizePreferences({
     theme_mode: "dark",
     sidebar_width: 500,
@@ -78,9 +109,35 @@ test("偏好白名单保留有效选项并丢弃无效宽度和模式", () => {
     font_size: "large",
   });
   assert.equal(normalized.theme_mode, "dark");
-  assert.equal(normalized.theme_preset, "default");
+  assert.equal(normalized.theme_preset, "government-blue");
   assert.equal(normalized.font_size, "large");
   assert.equal(normalized.sidebar_width, 236);
+});
+
+test("读取旧预设不覆盖，切换后可刷新，恢复默认设置写回政务蓝", (t) => {
+  const storage = new Map([[GUEST_PREFERENCES_KEY, JSON.stringify({ theme_preset: "default" })]]);
+  const attributes = new Map([["data-theme-mode", "light"]]);
+  const documentElement = {
+    getAttribute: attributes.get.bind(attributes),
+    setAttribute: attributes.set.bind(attributes),
+    classList: { contains: () => false },
+  };
+  const localStorage = { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) };
+  Object.assign(globalThis, { document: { documentElement }, window: { localStorage } });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "document");
+    Reflect.deleteProperty(globalThis, "window");
+  });
+  const store = createPreferencesStore();
+  const { refresh, setPreference, resetPreferences } = store.getState();
+  refresh();
+  assert.equal(attributes.get("data-theme-preset"), "default");
+  setPreference("theme_preset", "energy-green");
+  refresh();
+  assert.equal(store.getState().values.theme_preset, "energy-green");
+  resetPreferences();
+  assert.equal(attributes.get("data-theme-preset"), "government-blue");
+  assert.equal(storage.get(GUEST_PREFERENCES_KEY), JSON.stringify(PREFERENCE_DEFAULTS));
 });
 
 test("发电计划完成率按整数电量计算，百分数恰逢半分位向上取整", () => {

@@ -1,0 +1,70 @@
+/*
+label: 政务蓝
+value: government-blue
+*/
+
+:root[data-theme-preset="government-blue"] {
+  --background: #edf4fb;
+  --foreground: #142339;
+  --card: #ffffff;
+  --primary: #116cc1;
+  --primary-foreground: #ffffff;
+  --primary-hover: #0b62ae;
+  --secondary: #f4f8fc;
+  --muted: #e1edf9;
+  --muted-foreground: #495f77;
+  --accent: #e4eff9;
+  --accent-foreground: #1f3a5f;
+  --border: #d4e1ef;
+  --input: #bbcfe4;
+  --row-selected: #e3f1fd;
+  --cell-selected: #d5eafd;
+  --axis-ink: #344c67;
+  --chart-1: #0b62ae;
+  --chart-2: #1f3a5f;
+  --chart-3: #5f7a9a;
+  --chart-4: #00766f;
+  --chart-5: #89580e;
+  --color-blue-500: #1277c8;
+  --color-blue-600: #116cc1;
+  --color-blue-700: #0b5297;
+
+  --sidebar: #1f3a5f;
+  --sidebar-foreground: #d8e6f6;
+  --sidebar-primary: #ffffff;
+  --sidebar-primary-foreground: #2196f3;
+  --sidebar-field: #28496f;
+  --sidebar-quiet: #adcaea;
+  --sidebar-accent: #31557f;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #5f7a9a;
+  --sidebar-ring: #8ccbff;
+}
+
+.dark:root[data-theme-preset="government-blue"] {
+  --background: #0c1728;
+  --foreground: #e5effb;
+  --card: #142339;
+  --primary: #8ccbff;
+  --primary-foreground: #0d263e;
+  --primary-hover: #b5deff;
+  --secondary: #192b44;
+  --muted: #213650;
+  --muted-foreground: #b2c8df;
+  --accent: #20344e;
+  --accent-foreground: #daedff;
+  --border: #304860;
+  --input: #526e8c;
+  --row-selected: #1d3858;
+  --cell-selected: #234568;
+  --axis-ink: #c7daee;
+  --chart-1: #8ccbff;
+  --chart-2: #ebf5ff;
+  --chart-3: #9bb4cc;
+  --chart-4: #6ce0cb;
+  --chart-5: #f5c476;
+  --color-blue-500: #57aff5;
+  --sidebar: #102540;
+  --sidebar-field: #1d3958;
+  --sidebar-accent: #27496f;
+}

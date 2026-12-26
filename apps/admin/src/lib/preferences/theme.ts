@@ -12,7 +12,17 @@ export type ResolvedThemeMode = "light" | "dark";
 
 export const THEME_PRESET_OPTIONS = [
   {
-    label: "默认",
+    label: "政务蓝",
+    value: "government-blue",
+    primary: { light: "#116cc1", dark: "#8ccbff" },
+  },
+  {
+    label: "绿色能源",
+    value: "energy-green",
+    primary: { light: "#087253", dark: "#61e1ad" },
+  },
+  {
+    label: "原项目配色",
     value: "default",
     primary: {
       light: "oklch(0.205 0 0)",

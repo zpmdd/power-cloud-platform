@@ -3,6 +3,8 @@
 @import "shadcn/tailwind.css";
 
 /* Theme preset styles: these override CSS variables based on the selected data-theme-preset */
+@import "../styles/presets/government-blue.css";
+@import "../styles/presets/energy-green.css";
 @import "../styles/presets/brutalist.css";
 @import "../styles/presets/soft-pop.css";
 @import "../styles/presets/tangerine.css";
@@ -52,8 +54,7 @@
   --font-sans: var(--font-sans);
 }
 
-/* Default theme styles (used when no data-theme-preset is set or when 'default' is selected).
-These serve as the fallback; there is no separate default.css file. */
+/* The original palette keeps its saved "default" key. The preference registry sets the initial preset. */
 :root {
   --radius: 0.625rem;
   --card: oklch(1 0 0);
@@ -125,6 +126,122 @@ These serve as the fallback; there is no separate default.css file. */
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+}
+
+/* Only the two new palettes share these surface and interaction colors. */
+:root:is([data-theme-preset="government-blue"], [data-theme-preset="energy-green"]) {
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --secondary-foreground: var(--foreground);
+  --ring: var(--chart-1);
+  --series-primary: var(--chart-1);
+  --series-secondary: var(--chart-2);
+  --series-muted: var(--muted-foreground);
+
+  /* The generation chart uses the blue scale for its bars, legend and active day. */
+  --color-blue-400: var(--color-blue-500);
+  --color-blue-300: var(--accent-foreground);
+
+  [data-slot="sidebar-inset"] > header {
+    --background: var(--card);
+    background-color: var(--card);
+  }
+
+  [data-slot="sidebar-inset"] > header > nav {
+    background-color: var(--secondary);
+  }
+
+  [data-slot="sidebar-inset"]
+    :is(button, a)[data-variant="outline"]:not(:hover, [aria-expanded="true"], [aria-pressed="true"]),
+  [data-slot="sidebar-inset"]
+    :is([data-slot="select-trigger"]:not(:hover), [data-slot="input"], [data-slot="textarea"]) {
+    background-color: var(--card);
+  }
+
+  [data-slot="sidebar-inset"] :is(button, a)[data-variant="outline"]:not(:focus-visible, [aria-invalid="true"]) {
+    border-color: var(--input);
+  }
+
+  [data-variant="default"].bg-primary:hover {
+    background-color: var(--primary-hover);
+  }
+
+  [data-slot="tabs-list"][data-variant="default"] [aria-selected="true"] {
+    background-color: var(--card);
+    color: var(--accent-foreground);
+  }
+
+  [data-slot="toggle-group-item"][data-state="on"] {
+    background-color: var(--cell-selected);
+    color: var(--accent-foreground);
+  }
+
+  :is(button, a, input, textarea, select, [role="combobox"]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .data-table th:not(.bg-muted) {
+    background-color: var(--accent);
+  }
+
+  .data-table tr[class~="bg-muted/35"]:not(:hover) {
+    background-color: var(--secondary);
+  }
+
+  .data-table tr[class~="bg-(--series-primary)/8"] {
+    background-color: var(--row-selected);
+  }
+
+  .data-table [aria-pressed="true"][class~="bg-(--series-primary)/10"] {
+    background-color: var(--cell-selected);
+    color: var(--series-primary);
+  }
+
+  /* Keep navigation colors local, including the mobile drawer rendered outside the workspace. */
+  [data-slot="sidebar-inner"] {
+    background-color: var(--sidebar);
+  }
+
+  :is([data-slot="sidebar-header"], [data-slot="sidebar-content"], [data-slot="sidebar-footer"]) {
+    --background: var(--sidebar-field);
+    --foreground: var(--sidebar-accent-foreground);
+    --muted: var(--sidebar-accent);
+    --muted-foreground: var(--sidebar-quiet);
+    --border: var(--sidebar-border);
+    --ring: var(--sidebar-ring);
+    --series-primary: var(--sidebar-ring);
+    --nav-hover: var(--sidebar-field);
+    color: var(--sidebar-foreground);
+  }
+
+  [data-slot="sidebar"] :is(button, a):focus-visible {
+    outline-offset: -2px;
+  }
+
+  [data-slot="sidebar-header"] a,
+  [data-slot="sidebar-content"] nav button[aria-expanded] {
+    color: var(--sidebar-accent-foreground);
+  }
+
+  [data-slot="sidebar-header"] a > span:first-child {
+    background-color: var(--sidebar-primary);
+    color: var(--sidebar-primary-foreground);
+  }
+
+  [data-slot="sidebar-header"] kbd {
+    background-color: var(--sidebar);
+  }
+
+  [data-slot="sidebar-content"] nav [data-selected="true"] {
+    color: var(--sidebar-accent-foreground);
+  }
+
+  [data-slot="sidebar-content"] nav > [aria-hidden="true"] {
+    background-color: var(--sidebar-accent);
+    box-shadow: none;
+  }
 }
 
 @layer base {
