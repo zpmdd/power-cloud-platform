@@ -118,7 +118,7 @@
   border-radius: 8px;
   padding: 0 calc(var(--gutter) - 1px);
   gap: var(--icon-gap);
-  color: var(--muted-foreground);
+  color: color-mix(in srgb, var(--muted-foreground) 70%, var(--sidebar-foreground));
   background: var(--background);
   justify-content: flex-start;
   font-size: 0.8125rem;
@@ -211,7 +211,7 @@
   background: var(--nav-hover, var(--muted));
 }
 .menu [data-selected="true"] {
-  color: var(--ink);
+  color: color-mix(in srgb, var(--ink) 65%, var(--sidebar-foreground));
 }
 .row[data-selected="true"] {
   font-weight: 620;
