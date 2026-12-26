@@ -1,7 +1,6 @@
-"""只用内存库和程序生成的虚构色块。"""
+"""只用隔离库和程序生成的虚构色块。"""
 import base64
 import json
-import sqlite3
 import struct
 import unittest
 import zlib
@@ -9,6 +8,8 @@ from hashlib import sha256
 from threading import Lock
 from unittest.mock import patch
 
+import database
+import testkit
 import domain
 from modules import evidence
 
@@ -53,10 +54,8 @@ def upload(data, kind="png"):
 
 class EvidenceTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             domain.initialize(self.db)
             self.task = domain.change_task(self.db, "S1", None, "operator", {"planId": "S1-P1"})
         evidence.initialize(self.db)
@@ -167,7 +166,7 @@ class EvidenceTest(unittest.TestCase):
 
     def test_duplicate_generated_id_leaves_no_partial_batch(self):
         with patch.object(evidence, "new_photo_id", return_value=evidence.new_photo_id()):
-            with self.assertRaises(sqlite3.IntegrityError):
+            with self.assertRaises(database.IntegrityError):
                 evidence.save(self.db, "S1", self.task["id"], 2, [upload(png())] * 2)
         self.assertEqual(self.count(), 0)
 
@@ -291,7 +290,7 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(task["photos"][0]["size"], 524288)
 
     def test_reinitialization_rollback_and_legacy_submission(self):
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db.begin_write()
         task = self.act(self.task, "submit", photos=[upload(png())])
         evidence.initialize(self.db)
         self.assertTrue(self.db.in_transaction)
