@@ -2,6 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { DrillLookup } from "../src/app/dashboard/tickets/_drills/drills";
 import {
   fetchReceipt,
   filterError,
@@ -92,10 +93,24 @@ function sample(): ReceiptView {
     notice: receiptNotice,
     recordCount: 1,
     stepCount: 4,
-    snapshot: "1".repeat(64),
+    snapshot: `0123456789ab${"1".repeat(52)}`,
     csvSha256: digest(csv).digest("hex"),
   };
 }
+
+test("同尾号按钮正文和辅助标签均显示完整演练号，回查传回各自完整号", () => {
+  const ids = [id, id.replace("drill-c", "drill-d")];
+  const selected: string[] = [];
+  for (const value of ids) {
+    const button = DrillLookup({ id: value, showReceipts: (key) => selected.push(key) });
+    const html = renderToStaticMarkup(button);
+    assert.equal(html.replace(/<[^>]*>/g, ""), `回查 · ${value}`);
+    assert(html.includes(`aria-label="回查演练记录 ${value}"`));
+    assert(html.includes(`title="${value}"`));
+    button.props.onClick();
+  }
+  assert.deepEqual(selected, ids);
+});
 
 test("原设备只出现在历史内，四项精确匹配，清空筛选不拼空参数", () => {
   const view = sample();
@@ -238,13 +253,29 @@ test("下载仅带本站同一组条件和完整快照，文件名与原字节�
       `/stations/S1/permit-drills/receipts/export?id=${id}&type=operation&status=returned&deviceId=S1-D2&snapshot=${view.snapshot}`,
     ),
   );
-  assert.equal(result.name, "电力云平台-两票虚构演练回执-S1.csv");
+  assert.equal(result.name, "电力云平台-两票虚构演练回执-S1-0123456789ab.csv");
   assert.deepEqual(new Uint8Array(await result.blob.arrayBuffer()), new TextEncoder().encode(csv));
   await assert.rejects(fetchReceipt(ctx, initial, view, signal));
   await assert.rejects(fetchReceipt({ ...ctx, stationId: "S2" }, filters, view, signal));
   await assert.rejects(fetchReceipt(ctx, filters, { ...view, csvSha256: "" }, signal));
   await assert.rejects(fetchReceipt(ctx, filters, view, AbortSignal.abort()), { name: "AbortError" });
   assert.equal(calls.length, 1);
+});
+
+test("同站回执按快照前十二位辨认，界面与下载同名，同版重下不变", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => response(csv));
+  const view = sample();
+  const current = await fetchReceipt(ctx, filters, view, signal);
+  assert.equal((await fetchReceipt(ctx, filters, view, signal)).name, current.name);
+  const next = { ...view, filters: {}, snapshot: `fedcba987654${view.snapshot.slice(12)}` };
+  const other = await fetchReceipt(ctx, initial, next, signal);
+  assert.notEqual(current.name, other.name);
+  assert.equal(other.name, "电力云平台-两票虚构演练回执-S1-fedcba987654.csv");
+  const html = renderToStaticMarkup(
+    createElement(Results, { ctx, filters: initial, view: next, reload: () => undefined }),
+  );
+  assert(html.includes(other.name));
+  assert(!html.includes(next.snapshot));
 });
 
 test("同时拒绝缺少响应摘要、错摘要、完整旧表及旧摘要、无 BOM 的换包、错误文件类型和过期快照", async (t) => {

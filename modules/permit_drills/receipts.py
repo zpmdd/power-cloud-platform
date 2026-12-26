@@ -70,7 +70,7 @@ def _csv(sid, items, notice):
             writer.writerow((*base, _ACTIONS[action], _STATES[step["status"]], *_values(step), *comparison))
     data = output.getvalue()
     check(len(data.encode("utf-8")) <= _MAX_BYTES, 413, _TOO_LARGE)
-    return f"电力云平台-两票虚构演练回执-{sid}.csv", "text/csv", data
+    return data
 
 
 def report(sid, rows, filters, snapshot, notice):
@@ -88,9 +88,9 @@ def report(sid, rows, filters, snapshot, notice):
         check_snapshot([snapshot], actual)
     items = [_item(row) for row in matched]
     # 返回快照前也核对转义后的实际下载体积，避免给出无法下载的结果。
-    download = _csv(sid, items, notice)
+    data = _csv(sid, items, notice)
     if snapshot is not None:
-        return download
+        return f"电力云平台-两票虚构演练回执-{sid}-{actual[:12]}.csv", "text/csv", data
     return dict(stationId=sid, notice=notice, filters=filters, recordCount=len(items),
                 stepCount=count, snapshot=actual, items=items,
-                csvSha256=sha256(download[2].encode("utf-8")).hexdigest())
+                csvSha256=sha256(data.encode("utf-8")).hexdigest())

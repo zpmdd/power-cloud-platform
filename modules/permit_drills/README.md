@@ -73,7 +73,7 @@
 三类角色在授权站均可调用下列 GET。仅核对本站虚构演练，界面请保留 `notice`。回查仅列岗位，省略身份编号、请求号及可操作项。
 
 1. `GET /receipts?type=work&status=returned&deviceId=S1-D1`。可选条件为 `id`（完整演练记录号）、`type`（票种）、`status`（上表当前状态代码）、`deviceId`（本站当前设备编号）。各项精确匹配，多项取交集。不限时省略该参数。更正前的设备可在该票的历史中核对。
-2. `GET /receipts/export?type=work&status=returned&deviceId=S1-D1&snapshot=<列表返回值>`。沿用列表的站点和全部条件，额外必传单个 `snapshot`。CSV 按列表顺序逐步输出，下载文件名为 `电力云平台-两票虚构演练回执-{sid}.csv`，含 UTF-8 BOM。空结果仍可下载带声明的表头。
+2. `GET /receipts/export?type=work&status=returned&deviceId=S1-D1&snapshot=<列表返回值>`。沿用列表的站点和全部条件，额外必传单个 `snapshot`。CSV 按列表顺序逐步输出，含 UTF-8 BOM。下载文件名为 `电力云平台-两票虚构演练回执-{sid}-{snapshot前12位}.csv`。短标识仅供与回查页显示的文件名比对，下载仍校验完整快照和文件摘要。空结果仍可下载带声明的表头。
 
 列表响应示例如下，快照为虚构占位值，下载时须取实际响应的 64 位小写十六进制串。`csvSha256` 为当前筛选结果对应的 CSV 原始字节摘要，包含 UTF-8 BOM。保存前同时核对下载响应的 `Content-Digest` 和列表中的 `csvSha256`，以便识别与旧摘要同时误送的旧文件。
 

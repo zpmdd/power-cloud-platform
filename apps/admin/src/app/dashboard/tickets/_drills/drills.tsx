@@ -16,6 +16,20 @@ import { DrillDialog } from "./drill-dialog";
 import { Receipts } from "./receipts";
 import { allowed, type Context, type Drill, deviceNames, type List, notice, states, validList } from "./records";
 
+export function DrillLookup({ id, showReceipts }: { id: string; showReceipts: (id: string) => void }) {
+  return (
+    <button
+      type="button"
+      className="block max-w-full py-1 text-left wrap-anywhere whitespace-normal text-(--series-primary) hover:underline"
+      title={id}
+      aria-label={`回查演练记录 ${id}`}
+      onClick={() => showReceipts(id)}
+    >
+      回查 · {id}
+    </button>
+  );
+}
+
 export default function Drills() {
   const { station, role, username, actorId } = useStation();
   const [receiptId, showReceipts] = useState<string | undefined>(undefined);
@@ -115,15 +129,7 @@ export default function Drills() {
                         <p className="text-muted-foreground text-xs wrap-anywhere whitespace-normal">
                           <span className="@xl:hidden">{types[row.type]} · </span>
                           {ctx.devices.get(row.deviceId)} · {row.deviceId}
-                          <button
-                            type="button"
-                            className="ml-1 inline-flex items-center py-1 text-(--series-primary) hover:underline"
-                            title={row.id}
-                            aria-label={`回查演练记录 ${row.id}`}
-                            onClick={() => showReceipts(row.id)}
-                          >
-                            回查 · 末八位 {row.id.slice(-8)}
-                          </button>
+                          <DrillLookup id={row.id} showReceipts={showReceipts} />
                         </p>
                         <p className="text-muted-foreground text-xs whitespace-normal @3xl:hidden">
                           {timestamp(row.updatedAt)}

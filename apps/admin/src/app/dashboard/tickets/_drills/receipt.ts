@@ -97,6 +97,10 @@ export function validReceipts(ctx: Context, filters: Filters, view: ReceiptView)
   return count === view.stepCount;
 }
 
+export function receiptFilename(view: ReceiptView) {
+  return `电力云平台-两票虚构演练回执-${view.stationId}-${view.snapshot.slice(0, 12)}.csv`;
+}
+
 export async function fetchReceipt(ctx: Context, filters: Filters, view: ReceiptView, signal: AbortSignal) {
   requireCurrentActor(ctx, signal);
   if (!validReceipts(ctx, filters, view)) throw new ApiError("回执与站点、筛选或流转记录不符，请重新查询。", 409);
@@ -105,5 +109,5 @@ export async function fetchReceipt(ctx: Context, filters: Filters, view: Receipt
   requireCurrentActor(ctx, signal);
   if (!/^text\/csv(?:;\s*charset=(?:utf-8|"utf-8"))?$/i.test(blob.type) || !blob.size || blob.size > 2 * 1024 * 1024)
     throw new ApiError("演练回执的文件类型或大小异常，已取消下载，请重新查询。", 502);
-  return { blob, name: `电力云平台-两票虚构演练回执-${ctx.stationId}.csv` };
+  return { blob, name: receiptFilename(view) };
 }

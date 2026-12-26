@@ -20,6 +20,7 @@ import {
   initial,
   type Receipt,
   type ReceiptView,
+  receiptFilename,
   receiptNotice,
   receiptPath,
   validReceipts,
@@ -165,11 +166,12 @@ export function Results({ ctx, filters, view, reload }: ResultProps) {
     <>
       <section className="space-y-2" aria-label="演练回执下载">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="text-sm">
+          <div className="min-w-0 text-sm">
             <p aria-live="polite">
               共 {view.recordCount} 条演练 · {view.stepCount} 步
             </p>
             <p className="text-muted-foreground text-xs">{view.notice}</p>
+            <p className="text-muted-foreground text-xs wrap-anywhere">文件名 · {receiptFilename(view)}</p>
           </div>
           <Button
             ref={button}

@@ -49,7 +49,7 @@ class ReceiptTest(unittest.TestCase):
 
     def download(self, result, **kwargs):
         name, mime, data = self.read(result["filters"], result["snapshot"], **kwargs)
-        self.assertEqual(name, f"电力云平台-两票虚构演练回执-{result['stationId']}.csv")
+        self.assertEqual(name, f"电力云平台-两票虚构演练回执-{result['stationId']}-{result['snapshot'][:12]}.csv")
         self.assertEqual(mime, "text/csv")
         self.assertEqual(sha256(data.encode("utf-8")).hexdigest(), result["csvSha256"])
         self.assertTrue(data.startswith("\ufeff"))
@@ -135,6 +135,23 @@ class ReceiptTest(unittest.TestCase):
         self.assertEqual([r["演练动作"] for r in rows],
                          ["填票送审", "审核通过", "模拟签发", "模拟许可", "模拟执行", "终结", "演练归档"])
         self.assertTrue(all(r["记录号"] == second["id"] and r["当前版本"] == "7" for r in rows))
+
+    def test_filename_identifies_query_and_version_but_requires_full_snapshot(self):
+        row = self.write()
+        filters = {"id": row["id"]}
+        token = self.read(filters)["snapshot"]
+        first = self.read(filters, token)
+        self.assertEqual(first, self.read(filters, token, role="manager"))
+        self.assertEqual(first[0], f"电力云平台-两票虚构演练回执-S1-{token[:12]}.csv")
+        same_rows = self.read(snapshot=self.read()["snapshot"])
+        self.assertEqual(first[1:], same_rows[1:])
+        self.assertNotEqual(first[0], same_rows[0])
+        self.reject(400, filters, token[:12])
+        self.reject(409, filters, token[:-1] + ("0" if token[-1] != "0" else "1"))
+        self.write(row, "return", note="虚构退回")
+        self.reject(409, filters, token)
+        latest = self.read(filters)["snapshot"]
+        self.assertNotEqual(first[0], self.read(filters, latest)[0])
 
     def test_csv_neutralizes_formulas_in_every_column_and_preserves_original_text(self):
         title, note = '＝虚构,"甲"\r\n乙', "+虚构\n说明"
