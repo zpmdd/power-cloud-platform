@@ -129,16 +129,20 @@ function StationGrid({
 
   const markers = devices.flatMap((item) => {
     const point = item.id === asset?.id ? preview : item.position;
-    return point ? [{ item, point }] : [];
+    if (!point) return [];
+    // 百分比显示会舍入，同址只认当前图层中两轴都相等的点。
+    const control = controls && visible ? points?.find((p) => p.x === point.x && p.y === point.y)?.label : undefined;
+    return [{ item, point, control }];
   });
   const overlaps = markers.filter(
-    ({ item, point }) =>
-      size.width &&
-      markers.some(
-        (other) =>
-          other.item.id !== item.id &&
-          Math.hypot((point.x - other.point.x) * size.width, (point.y - other.point.y) * size.height) < 30,
-      ),
+    ({ item, point, control }) =>
+      control ||
+      (size.width &&
+        markers.some(
+          (other) =>
+            other.item.id !== item.id &&
+            Math.hypot((point.x - other.point.x) * size.width, (point.y - other.point.y) * size.height) < 30,
+        )),
   );
 
   function pick(event: MouseEvent<HTMLButtonElement>) {
@@ -287,9 +291,11 @@ function StationGrid({
             />
           )}
           {visible &&
-            markers.map(({ item: device, point }) => {
+            markers.map(({ item: device, point, control }) => {
               const selected = device.id === asset?.id;
-              const title = `${device.name} · ${device.id} · ${device.areaName}${device.locked ? " · 已锁定" : ""}`;
+              const title =
+                `${device.name} · ${device.id} · ${device.areaName}${device.locked ? " · 已锁定" : ""}` +
+                (control ? ` · 与控制点 ${control} 同址` : "");
               return (
                 <button
                   key={device.id}
@@ -313,9 +319,12 @@ function StationGrid({
                   {overlaps.some((other) => other.item === device) && (
                     <span
                       aria-hidden
-                      className="bg-foreground text-background absolute -top-2 -right-2 rounded-full px-1 text-[0.625rem] leading-4"
+                      className={cn(
+                        "bg-foreground text-background absolute rounded-full px-1 text-[0.625rem] leading-4",
+                        control ? "bottom-full left-1/2 -translate-x-1/2" : "-top-2 -right-2",
+                      )}
                     >
-                      叠
+                      {control ?? "叠"}
                     </span>
                   )}
                 </button>
@@ -325,8 +334,10 @@ function StationGrid({
       </div>
       {visible && overlaps.length > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
-          <span>标记重叠，可在此选择</span>
-          {overlaps.map(({ item, point }) => (
+          <span>
+            {overlaps.some((marker) => marker.control) ? "重叠设备 · 控制点可在图例下方定位" : "标记重叠，可在此选择"}
+          </span>
+          {overlaps.map(({ item, point, control }) => (
             <Button
               key={item.id}
               disabled={disabled}
@@ -336,7 +347,7 @@ function StationGrid({
               title={`${item.name} · X ${asPercent(point.x)}% · Y ${asPercent(point.y)}%`}
               onClick={() => select(item.id)}
             >
-              {item.id} · {item.areaName}
+              {item.id} · {control ? `与 ${control} 同址` : item.areaName}
               {item.locked && <LockKeyhole aria-label="已锁定" />}
             </Button>
           ))}

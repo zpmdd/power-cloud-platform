@@ -185,6 +185,70 @@ test("控制点和图面选点完整替换显示相同的旧轴，手工改轴�
   assert.deepEqual(read(next), { x: 0.375, y: 0.625 });
 });
 
+test("虚构地图只配对同站同址的可见标记，保留各设备与控制点的独立入口", () => {
+  const noop = () => undefined;
+  const p1 = { x: 0.05, y: 0.1 };
+  function render(
+    positions: NonNullable<Asset["position"]>[],
+    display: Partial<typeof initialDisplay> = {},
+    sid = "S1",
+  ) {
+    const devices = positions.map((position, i) => ({
+      ...asset,
+      id: `${sid}-D${i + 1}`,
+      stationId: sid,
+      areaId: sid,
+      areaPath: [sid],
+      position,
+      locked: i === 1,
+    }));
+    return renderToStaticMarkup(
+      createElement(PositionEditor, {
+        mode: "map",
+        root: { id: sid, name: "虚构站", children: [], deviceCount: devices.length },
+        areaId: sid,
+        asset: devices[0],
+        devices,
+        positions: { data: devices, reload: noop },
+        display: { ...initialDisplay, ...display },
+        select: noop,
+        update: noop,
+        open: noop,
+        switchMap: noop,
+        refresh: noop,
+        reportEdit: noop,
+      }),
+    );
+  }
+
+  const shared = render([p1, p1, { x: 0.8, y: 0.1 }], { boundary: false, areas: false, zoom: 200 });
+  assert.match(
+    shared,
+    /data-device-id="S1-D1" data-position-version="3" style="left:5%;top:10%">D1<span[^>]*>P1<\/span>/,
+  );
+  assert.match(shared, /aria-label="定位控制点 P1，X 5% · Y 10%"[^>]*style="left:5%;top:10%"/);
+  assert.match(shared, /<button[^>]*>P1 \(5, 10\)<\/button>/);
+  assert.match(shared, /<button[^>]*aria-pressed="true"[^>]*>S1-D1 · 与 P1 同址<\/button>/);
+  assert.match(shared, /<button[^>]*aria-pressed="false"[^>]*>S1-D2 · 与 P1 同址<svg[^>]*aria-label="已锁定"/);
+  assert.match(shared, /S1-D3 · 与 P2 同址/);
+
+  const hidden = render([p1], { markers: false });
+  assert.match(hidden, /定位控制点 P1/);
+  assert.doesNotMatch(hidden, /同址|data-device-id/);
+  const noControls = render([p1], { controls: false });
+  assert.match(noControls, /data-device-id="S1-D1"/);
+  assert.doesNotMatch(noControls, /同址|定位控制点/);
+  for (const near of [
+    { ...p1, x: 0.049999997 },
+    { ...p1, y: 0.099999997 },
+  ]) {
+    assert.equal(positionLabel({ ...asset, position: near }), "X 5% · Y 10%");
+    assert.doesNotMatch(render([near]), /同址/);
+  }
+  assert.doesNotMatch(render([p1], {}, "S2"), /同址/);
+  assert.match(render([{ x: 0.1, y: 0.2 }], {}, "S2"), /S2-D1 · 与 P1 同址/);
+});
+
 test("区域显隐不影响两份位置核对，错版、错锁、错坐标和读取失败时没有旧标记和编辑入口", () => {
   const noop = () => undefined;
   const render = (mode: "map" | "positions", areas: boolean, data?: Asset[], error?: string) =>
