@@ -169,6 +169,10 @@ test("审核旧名保留两个目标，预审送审与结果审核分别跟随�
   const requests = "production/requests";
   const tasks = "production/tasks";
   assert.deepEqual(lookup("", "生产任务审核"), [tasks, requests]);
+  for (const query of ["计划 结果审核", "结果审核　计划", "生产计划任务 结果审核"]) {
+    assert.deepEqual(lookup("", query), [tasks], query);
+    assert.deepEqual(lookup(tasks, query), [], query);
+  }
   for (const id of [requests, tasks]) {
     const other = id === requests ? tasks : requests;
     assert.deepEqual(lookup(other, "生产任务审核"), [id]);

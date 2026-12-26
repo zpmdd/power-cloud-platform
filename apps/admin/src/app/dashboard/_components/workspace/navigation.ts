@@ -397,19 +397,21 @@ export function searchGroups(
   // Each route has a single keyboard target. Keep sidebar order for equal matches.
   const matches: (SearchLink & { rank: number })[] = [];
   for (const { page, context, entries } of available === pages ? catalog : catalogFor(available)) {
+    const shortGroup = normalize(shortGroupLabel(page.group));
     // 只把组名与入口名的两词组合当作精确命中，单独输入短名仍按原主题匹配。
     if (
       parts.length === 2 &&
       parts.some(
         (part, index) =>
-          (part === normalize(page.group) || part === normalize(shortGroupLabel(page.group))) &&
-          entries[0].words.includes(parts[1 - index]),
+          (part === normalize(page.group) || part === shortGroup) && entries[0].words.includes(parts[1 - index]),
       )
     ) {
       matches.push({ page, topic: page.title, rank: 0 });
       continue;
     }
     const terms = parts.length > 1 ? parts.filter((part) => !context.includes(part)) : [];
+    // 紧凑组名也能限定主题，如「计划 结果审核」。保留仅剩的关键词。
+    if (terms.length === 2 && terms.includes(shortGroup)) terms.splice(terms.indexOf(shortGroup), 1);
     let rank = Infinity;
     let topic = "";
     for (const entry of entries) {
