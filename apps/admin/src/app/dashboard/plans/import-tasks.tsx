@@ -1,7 +1,5 @@
 import { useState } from "react";
 
-import { useRouter } from "next/navigation";
-
 import { ArrowRight, Download, FileUp } from "lucide-react";
 import { toast } from "sonner";
 
@@ -22,6 +20,7 @@ import { ApiError } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
+import { useWorkspace } from "../_components/workspace/workspace";
 import { type CheckedImport, confirmImport, downloadTemplate, type ImportReport, previewImport } from "./import-data";
 import { type PlannedTask, periodLabel } from "./plan-dates";
 
@@ -95,7 +94,7 @@ function Preview({ report, failed }: { report: ImportReport; failed: boolean }) 
 
 function Receipt({ tasks, close }: { tasks: PlannedTask[]; close: () => void }) {
   const { update } = useStation();
-  const router = useRouter();
+  const { openPage } = useWorkspace();
   return (
     <div className="space-y-3">
       <p role="status" className="text-sm">
@@ -121,7 +120,7 @@ function Receipt({ tasks, close }: { tasks: PlannedTask[]; close: () => void }) 
               onClick={() => {
                 close();
                 update({ taskId: task.id });
-                router.push("/dashboard/tasks");
+                openPage("/dashboard/tasks");
               }}
             >
               查看详情 <ArrowRight />

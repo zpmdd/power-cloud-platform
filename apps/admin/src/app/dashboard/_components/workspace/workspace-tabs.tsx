@@ -2,8 +2,6 @@
 
 import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
 
-import Link from "next/link";
-
 import { Pin, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -12,6 +10,7 @@ import { useScope } from "../scope";
 import { useMenuWorkspace } from "./menu-application";
 import { pageFor, pathOf } from "./navigation";
 import { TabManager } from "./tab-manager";
+import { WorkspaceLink } from "./workspace";
 
 function showEdges(strip: HTMLElement) {
   strip.toggleAttribute("data-start", strip.scrollLeft > 1);
@@ -128,10 +127,9 @@ export function WorkspaceTabs() {
               data-active={active}
               className="text-muted-foreground hover:bg-muted data-[active=true]:border-border data-[active=true]:bg-background flex h-8 max-w-full shrink-0 items-center rounded-lg border border-transparent text-[0.8125rem] data-[active=true]:font-medium data-[active=true]:text-(--series-primary) data-[active=true]:shadow-xs"
             >
-              <Link
+              <WorkspaceLink
                 prefetch={false}
                 href={href}
-                onNavigate={(event) => openPage(href, event)}
                 aria-current={active ? "page" : undefined}
                 aria-keyshortcuts={fixed || tabs.length === 1 ? undefined : "Delete"}
                 tabIndex={active || (!current && index === 0) ? 0 : -1}
@@ -150,7 +148,7 @@ export function WorkspaceTabs() {
               >
                 {Icon && <Icon className="size-3.5 shrink-0" />}
                 <span className="truncate">{page.title}</span>
-              </Link>
+              </WorkspaceLink>
 
               {!fixed && tabs.length > 1 && (
                 <Button

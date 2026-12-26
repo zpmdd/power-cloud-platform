@@ -1,13 +1,12 @@
 import { type ReactNode, useState } from "react";
 
-import Link from "next/link";
-
 import { ArrowUpRight, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
 import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
+import { WorkspaceLink } from "../_components/workspace/workspace";
 import { Choice, CsvButton } from "./controls";
 import { DailyExport, DailyRange, limitOptions } from "./daily-range";
 import { DailyTable } from "./daily-range-table";
@@ -131,10 +130,10 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
           独立日报已报 {existing.size} / {data.calendarDays} 天。留空为缺报，实报为零显示数值。
         </span>
         <Button size="sm" variant="ghost" asChild className="text-(--series-primary)">
-          <Link href="/dashboard/daily">
+          <WorkspaceLink href="/dashboard/daily">
             发电量与修订记录
             <ArrowUpRight />
-          </Link>
+          </WorkspaceLink>
         </Button>
         {role === "operator" && selectedDate && (
           <div className="flex flex-wrap items-center gap-2">

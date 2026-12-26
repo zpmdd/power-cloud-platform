@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  type ComponentProps,
   createContext,
   type Dispatch,
   type ReactNode,
@@ -12,6 +13,7 @@ import {
   useTransition,
 } from "react";
 
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
 import { useStore } from "zustand";
@@ -37,6 +39,23 @@ export function useWorkspace() {
   const value = useContext(WorkspaceContext);
   if (!value) throw new Error("缺少工作台上下文");
   return value;
+}
+
+type WorkspaceLinkProps = ComponentProps<"a"> & { href: string; prefetch?: boolean; onNavigate?: () => void };
+
+// 只有 Next 接管本站跳转时才定位记录和保护旧表单，保留另开标签及下载行为。
+export function WorkspaceLink({ href, onNavigate, ...props }: WorkspaceLinkProps) {
+  const { openPage } = useWorkspace();
+  return (
+    <Link
+      {...props}
+      href={href}
+      onNavigate={(event) => {
+        onNavigate?.();
+        openPage(href, event);
+      }}
+    />
+  );
 }
 
 function toggle(list: string[], value: string) {

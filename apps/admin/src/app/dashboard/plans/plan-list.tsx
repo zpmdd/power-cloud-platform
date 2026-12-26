@@ -2,8 +2,6 @@
 
 import { useEffect, useState } from "react";
 
-import Link from "next/link";
-
 import { cn } from "cn";
 import { ArrowRight, ChevronDown, ClipboardList, RotateCw } from "lucide-react";
 
@@ -16,6 +14,7 @@ import { errorMessage } from "@/lib/api";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { WorkspaceLink } from "../_components/workspace/workspace";
 import { PlanAction, planStates } from "../standards/plan-editor";
 import { Items, Picker } from "../standards/shared";
 import { Assign } from "./assign";
@@ -112,9 +111,9 @@ function Preview({ plan, reload }: PlanProps) {
       {role === "operator" && (
         <p className="text-muted-foreground border-t p-4 text-xs leading-relaxed @xl:px-5">
           点击「配置」可调整启停和周期。更新标准引用请在
-          <Link className="text-(--series-primary) hover:underline" href="/dashboard/standards">
+          <WorkspaceLink className="text-(--series-primary) hover:underline" href="/dashboard/standards">
             「巡检标准」
-          </Link>
+          </WorkspaceLink>
           中选择「巡检方案」。
         </p>
       )}
@@ -348,9 +347,9 @@ function StationPlans() {
           <ImportTasks visibleIds={new Set(visible.map((row) => row.id))} reload={() => reload()} />
         )}
         <Button variant="outline" asChild>
-          <Link href="/dashboard/tasks">
+          <WorkspaceLink href="/dashboard/tasks">
             巡检任务 <ArrowRight />
-          </Link>
+          </WorkspaceLink>
         </Button>
       </PageHeading>
       {!rows && <Pending error={error} reload={() => reload(request.focus)} />}

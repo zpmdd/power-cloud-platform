@@ -1,8 +1,6 @@
 "use client";
 import { useLayoutEffect, useRef, useState } from "react";
 
-import Link from "next/link";
-
 import { ChevronDown } from "lucide-react";
 
 import { useSidebar } from "@/components/ui/sidebar";
@@ -10,6 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 import { useMenuWorkspace } from "../workspace/menu-application";
 import { shortGroupLabel } from "../workspace/navigation";
+import { WorkspaceLink } from "../workspace/workspace";
 import styles from "./sidebar.module.css";
 import { shrinkOffset } from "./sidebar-scroll";
 
@@ -28,7 +27,7 @@ function iconOnly(width = 0) {
 }
 
 export function NavMain() {
-  const { current, groups, folded, toggleGroup, openPage } = useMenuWorkspace();
+  const { current, groups, folded, toggleGroup } = useMenuWorkspace();
   const { setOpenMobile, isMobile } = useSidebar();
   const menu = useRef<HTMLElement>(null);
   const marker = useRef<HTMLDivElement>(null);
@@ -140,9 +139,8 @@ export function NavMain() {
               items.map(({ id, url, title, short, icon: Icon }) => {
                 return (
                   <div key={id} className={styles.row} data-selected={url === current?.url}>
-                    <Link
+                    <WorkspaceLink
                       href={url}
-                      onNavigate={(event) => openPage(url, event)}
                       className={styles.target}
                       aria-current={url === current?.url ? "page" : undefined}
                       aria-label={title}
@@ -152,7 +150,7 @@ export function NavMain() {
                       <Icon />
                       <span className={styles.long}>{title}</span>
                       <span className={styles.short}>{short}</span>
-                    </Link>
+                    </WorkspaceLink>
                   </div>
                 );
               })}

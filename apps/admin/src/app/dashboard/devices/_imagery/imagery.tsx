@@ -2,8 +2,6 @@
 
 import { useState } from "react";
 
-import Link from "next/link";
-
 import { ArrowLeft, ArrowUpRight, Copy, Plus } from "lucide-react";
 import { toast } from "sonner";
 
@@ -17,6 +15,7 @@ import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { useMenuApplication } from "../../_components/workspace/menu-application";
 import { pageFor } from "../../_components/workspace/navigation";
+import { WorkspaceLink } from "../../_components/workspace/workspace";
 import { Editor } from "./editor";
 import type { Pair } from "./photos";
 import {
@@ -38,9 +37,9 @@ function DefectLink({ id, stationId }: { id: string; stationId: string }) {
   if (station.id !== stationId) return null;
   return (
     <Button size="sm" variant="outline" asChild>
-      <Link href="/dashboard/defects" onNavigate={() => update({ recordDefectId: id })}>
+      <WorkspaceLink href="/dashboard/defects" onNavigate={() => update({ recordDefectId: id })}>
         查看缺陷单 <ArrowUpRight />
-      </Link>
+      </WorkspaceLink>
     </Button>
   );
 }

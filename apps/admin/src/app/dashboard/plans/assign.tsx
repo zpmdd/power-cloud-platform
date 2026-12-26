@@ -1,7 +1,5 @@
 import { useState } from "react";
 
-import { useRouter } from "next/navigation";
-
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
 
@@ -21,12 +19,13 @@ import { useOperation } from "@/hooks/use-resource";
 
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
+import { useWorkspace } from "../_components/workspace/workspace";
 import { canAssign, createTask, type PlanRow } from "./plan-data";
 import { dateProblem, matchesPeriod, periodLabel } from "./plan-dates";
 
 export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) {
   const { role, station, update } = useStation();
-  const router = useRouter();
+  const { openPage } = useWorkspace();
   const { busy, failure, execute } = useOperation();
   const [open, setOpen] = useState(false);
   const [start, setStart] = useState("");
@@ -90,7 +89,7 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
                     description: `计划日期 · ${periodLabel(task.plannedDate, task.plannedEndDate)}`,
                   });
                 }
-                router.push("/dashboard/tasks");
+                openPage("/dashboard/tasks");
               },
             );
           }}

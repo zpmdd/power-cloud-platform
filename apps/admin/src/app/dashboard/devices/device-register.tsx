@@ -2,8 +2,6 @@
 
 import { type ReactNode, useState } from "react";
 
-import Link from "next/link";
-
 import { cn } from "cn";
 import { ChevronRight, Cpu, Factory, FileText, Search } from "lucide-react";
 
@@ -18,6 +16,7 @@ import { FileButton, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { ScreenLink } from "../_components/screen-link";
 import { Empty, Pending } from "../_components/state";
+import { WorkspaceLink } from "../_components/workspace/workspace";
 import { RegisterDetails, type RegisterRow } from "./register-details";
 import { RegisterActions } from "./register-import";
 
@@ -214,10 +213,10 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
         }}
       >
         <Button variant="outline" asChild>
-          <Link href="/dashboard/stations">
+          <WorkspaceLink href="/dashboard/stations">
             <Factory />
             站点档案
-          </Link>
+          </WorkspaceLink>
         </Button>
         <RegisterActions disabled={!matched || !devices.length} reload={register.reload} />
       </PageHeading>

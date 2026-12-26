@@ -1,7 +1,5 @@
 "use client";
 
-import Link from "next/link";
-
 import { RotateCcw, Search, X, Zap } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -12,12 +10,10 @@ import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
 import { RoleMenu } from "../header/role-menu";
 import { useMenuApplication } from "../workspace/menu-application";
-import { useWorkspace } from "../workspace/workspace";
+import { useWorkspace, WorkspaceLink } from "../workspace/workspace";
 import { NavMain } from "./nav-main";
 import { ResizeHandle } from "./resize-handle";
 import styles from "./sidebar.module.css";
-
-const home = "/dashboard/energy";
 
 export function AppSidebar() {
   const { variant, collapsible } = usePreferencesStore(
@@ -27,17 +23,16 @@ export function AppSidebar() {
     })),
   );
   const { isMobile, setOpenMobile } = useSidebar();
-  const { setSearchOpen, openPage } = useWorkspace();
+  const { setSearchOpen } = useWorkspace();
   const menu = useMenuApplication();
 
   return (
     <NavigationSidebar label="电力云平台导航" variant={variant} collapsible={collapsible}>
       <SidebarHeader className={`${styles.section} gap-0 p-0 pb-2`}>
         <div className="flex items-center">
-          <Link
+          <WorkspaceLink
             prefetch={false}
-            href={home}
-            onNavigate={(event) => openPage(home, event)}
+            href="/dashboard/energy"
             aria-label="电力云平台"
             className={styles.brand}
             onClick={() => setOpenMobile(false)}
@@ -47,7 +42,7 @@ export function AppSidebar() {
             </span>
             <span className={styles.long}>电力云平台</span>
             <span className={styles.short}>电力云平台</span>
-          </Link>
+          </WorkspaceLink>
           {isMobile && (
             <Button
               size="icon-sm"

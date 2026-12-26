@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { useRouter } from "next/navigation";
-
 import { ArrowRight, ChevronRight, Factory, FlaskConical } from "lucide-react";
 import { toast } from "sonner";
 
@@ -16,6 +14,7 @@ import { ExportButton, MonthSelect, PageHeading } from "../_components/controls"
 import { useStation } from "../_components/scope";
 import { ScreenLink } from "../_components/screen-link";
 import { Empty, Pending } from "../_components/state";
+import { useWorkspace } from "../_components/workspace/workspace";
 import type { MonthlyReport } from "../reports/report";
 import {
   capacity,
@@ -167,11 +166,11 @@ function StationCard({
   );
   const [open, setOpen] = useState(false);
   const selected = station.id === site.id;
-  const router = useRouter();
+  const { openPage } = useWorkspace();
   function go(path: string) {
     if (!mayLeave()) return;
     update({ stationId: site.id });
-    router.push(path);
+    openPage(path);
   }
   const profileError =
     profile.data !== undefined && !record
