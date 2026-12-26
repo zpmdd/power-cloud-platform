@@ -152,6 +152,30 @@ export async function verifyMenu(
 }
 
 export type Selections = Record<string, string>;
+const production = "/dashboard/production";
+
+// 搜索定位只在当前工作台消费一次。标签和最近访问保留原入口，不存搜索参数。
+export type ProductionSearch = { entry: "review" | "requests"; url: string; href: string };
+
+export function productionSearch(page: Page, topic: string): ProductionSearch | undefined {
+  const review = topic === "结果审核" || topic === "生产任务审核";
+  if (!review && topic !== "执行前预审") return;
+  const entry = review ? "review" : "requests";
+  const component = review ? "production/tasks" : "production/requests";
+  if (page.id !== "production" && page.id !== component) return;
+  return { entry, url: page.url, href: `${production}?menu=search-${entry}` };
+}
+
+export function searchDestination(
+  target: (ProductionSearch & { scope: string }) | undefined,
+  href: string,
+  scope: string,
+  available: Page[],
+) {
+  if (target?.href !== href || target.scope !== scope) return;
+  if (available.some((page) => page.url === target.url)) return target;
+}
+
 const initialEntries: Selections = {
   "/dashboard/organization": "/dashboard/organization?menu=users",
   "/dashboard/production": "/dashboard/production?menu=tasks",
@@ -172,9 +196,14 @@ export function pendingOrganizationTab(
   if (last?.marker === marker && pageFor(last.href, available)) return last;
 }
 
-// 调整历史没有独立的菜单入口。优先保留最近的可见组织项，重新应用方案后也要核对它仍可见。
 export function menuSelection(path: string, current: string, available: Page[], previous?: string) {
   const target = `${path}?menu=${current}`;
+  // 生产共页只剩一个入口时，切换页内分栏仍沿用该入口。
+  if (path === production) {
+    if (current !== "tasks" && current !== "requests") return;
+    return (pageFor(target, available) ?? available.find((page) => pathOf(page.url) === path))?.url;
+  }
+  // 调整历史没有独立的菜单入口。优先保留最近的可见组织项，重新应用方案后也要核对它仍可见。
   if (path !== "/dashboard/organization" || pageFor(target, available)) return target;
   if (previous && pathOf(previous) === path && pageFor(previous, available)) return previous;
   if (current === "history") return available.find((page) => pathOf(page.url) === path)?.url;

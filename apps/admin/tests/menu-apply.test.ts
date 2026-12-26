@@ -4,6 +4,8 @@ import {
   menuScope,
   menuSelection,
   pendingOrganizationTab,
+  productionSearch,
+  searchDestination,
   verifyMenu,
   visibleWorkspace,
   workspaceGroups,
@@ -16,6 +18,7 @@ import {
   searchGroups,
   shortGroupLabel,
   tabGroups,
+  visit,
 } from "../src/app/dashboard/_components/workspace/navigation";
 import { type LayoutNode, type MenuLayout, menuProjection } from "../src/app/dashboard/organization/menu-navigation";
 import { consumeRecordTarget } from "../src/app/dashboard/production/record-link";
@@ -172,6 +175,75 @@ test("审核旧名保留两个目标，预审送审与结果审核分别跟随�
     for (const query of id === requests ? ["执行前预审", "新建方案并送审", "提请审核"] : ["结果审核", "生产任务执行"]) {
       assert.deepEqual(lookup(other, query), [id]);
       assert.deepEqual(lookup(id, query), []);
+    }
+  }
+});
+
+test("同页和跨页审核搜索都携带一次性目标，仅当前可见的原入口可消费", () => {
+  const both = workspaceGroups({ ...layout, nodes: nodes.map((node) => ({ ...node, enabled: true })) }).flatMap(
+    (group) => group.items,
+  );
+  for (const available of [pages, both, visible, both.filter((page) => page.id !== "production/requests")]) {
+    for (const query of ["执行前预审", "预审", "结果审核", "生产任务结果审核", "生产任务审核"]) {
+      const hits = searchGroups(query, [], available).flatMap((group) => group.links);
+      for (const { page, topic } of hits) {
+        const match = productionSearch(page, topic);
+        assert.ok(match);
+        assert.equal(match.url, page.url);
+        assert.equal(match.entry, page.id.endsWith("/requests") || query.includes("预审") ? "requests" : "review");
+        assert.notEqual(match.href, production);
+        assert.notEqual(match.href, page.url);
+        const target = { ...match, scope: key };
+        assert.equal(searchDestination(target, match.href, key, available), target);
+        for (const from of [production, organization]) {
+          const state = { ...visit(visit(initialWorkspace, from), production), path: production };
+          const view = visibleWorkspace(state, available, { [production]: target.url });
+          assert.equal(view.current?.url, page.url);
+          assert.deepEqual(
+            view.tabs.filter((href) => href.startsWith(production)),
+            [page.url],
+          );
+          assert.equal(view.recent[0], page.url);
+        }
+        assert.equal(searchDestination(undefined, match.href, key, available), undefined);
+        assert.equal(searchDestination(target, match.href, marker, available), undefined);
+        const hidden = available.filter((item) => item !== page);
+        assert.equal(searchDestination(target, match.href, key, hidden), undefined);
+        for (const href of [
+          page.url,
+          `${match.href}&menu=tasks`,
+          `${match.href}&station=S1`,
+          `${match.href}&extra=1`,
+        ]) {
+          assert.equal(searchDestination(target, href, key, available), undefined);
+        }
+      }
+    }
+  }
+  for (const query of ["生产任务", "生产任务执行", "生产方案", "缺陷审核"]) {
+    const { page, topic } = searchGroups(query, [])[0].links[0];
+    assert.equal(productionSearch(page, topic), undefined);
+  }
+});
+
+test("单栏切换始终保留唯一可见入口，全部隐藏时不恢复标签", () => {
+  const state = { ...initialWorkspace, path: production, tabs: [production], recent: [production] };
+  for (const enabled of ["tasks", "requests", "none"]) {
+    const available = workspaceGroups({
+      ...layout,
+      nodes: nodes.map((node) => ({
+        ...node,
+        enabled: !node.component?.startsWith("production/") || node.component === `production/${enabled}`,
+      })),
+    }).flatMap((group) => group.items);
+    const expected = enabled === "none" ? undefined : `${production}?menu=${enabled}`;
+    for (const tab of ["requests", "tasks"]) {
+      const target = menuSelection(production, tab, available);
+      assert.equal(target, expected);
+      const view = visibleWorkspace(state, available, target ? { [production]: target } : {});
+      assert.equal(view.current?.url, expected);
+      assert.deepEqual(view.tabs, expected ? [expected] : []);
+      assert.deepEqual(view.recent, view.tabs);
     }
   }
 });

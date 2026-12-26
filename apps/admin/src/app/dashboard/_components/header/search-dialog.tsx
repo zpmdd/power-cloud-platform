@@ -18,11 +18,12 @@ import { useSidebar } from "@/components/ui/sidebar";
 
 import { useScope } from "../scope";
 import { useMenuWorkspace } from "../workspace/menu-application";
+import { productionSearch } from "../workspace/menu-apply";
 import { searchGroups } from "../workspace/navigation";
 import { useWorkspace } from "../workspace/workspace";
 
 function SearchMenu() {
-  const { setSearchOpen, recent, path, available } = useMenuWorkspace();
+  const { setSearchOpen, recent, path, available, prepareSearch } = useMenuWorkspace();
   const { mayLeave } = useScope();
   const router = useRouter();
   const [query, setQuery] = useState("");
@@ -40,8 +41,10 @@ function SearchMenu() {
                 value={`${title}:${page.id}`}
                 onSelect={() => {
                   setSearchOpen(false);
-                  if (page.url !== path && !mayLeave()) return;
-                  router.push(page.url);
+                  const target = query.trim() && prepareSearch ? productionSearch(page, topic) : undefined;
+                  if ((target || page.url !== path) && !mayLeave()) return;
+                  prepareSearch?.(target);
+                  router.push(target?.href ?? page.url);
                 }}
               >
                 <page.icon />
@@ -86,7 +89,12 @@ export function SearchDialog() {
           opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         }}
         onCloseAutoFocus={(event) => {
-          restoreFocus(event, opener.current);
+          // 自动激活的页签重新获焦会撤销刚完成的跳转。
+          const previous = opener.current;
+          const focus = previous?.matches('[role="tab"][aria-selected="false"]')
+            ? previous.closest('[role="tablist"]')?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+            : previous;
+          restoreFocus(event, focus);
           opener.current = null;
         }}
       >

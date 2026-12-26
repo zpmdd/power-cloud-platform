@@ -27,8 +27,10 @@ import {
   menuScope,
   menuSelection,
   type PendingOrganizationTab,
+  type ProductionSearch,
   pendingOrganizationTab,
   type Selections,
+  searchDestination,
   verifyMenu,
   visibleWorkspace,
   workspaceGroups,
@@ -51,6 +53,8 @@ type Application = {
   available: Page[];
   selections: Selections;
   select: (path: string, href: string) => void;
+  prepareSearch: (target?: ProductionSearch) => void;
+  takeSearch: (href: string) => ProductionSearch | undefined;
   check: (expected?: MenuLayout) => void;
   restore: () => void;
 };
@@ -68,6 +72,7 @@ export function MenuApplicationProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Status | undefined>(undefined);
   const [selections, setSelections] = useState<Selections>({});
   const pending = useRef<AbortController | null>(null);
+  const search = useRef<(ProductionSearch & { scope: string }) | undefined>(undefined);
   const status = state?.key === key ? state : undefined;
 
   const check = useCallback(
@@ -126,6 +131,7 @@ export function MenuApplicationProvider({ children }: { children: ReactNode }) {
   );
 
   useLayoutEffect(() => {
+    search.current = undefined;
     setSelections({});
     if (!key) {
       setState(undefined);
@@ -151,6 +157,7 @@ export function MenuApplicationProvider({ children }: { children: ReactNode }) {
 
   function restore() {
     if (!key) return;
+    search.current = undefined;
     pending.current?.abort();
     pending.current = null;
     try {
@@ -178,8 +185,20 @@ export function MenuApplicationProvider({ children }: { children: ReactNode }) {
     [groups],
   );
   const select = (path: string, href: string) => setSelections((previous) => ({ ...previous, [path]: href }));
+  // 旧服务无稳定身份时只在当前登录实例内按站点和岗位核对，不保存本机方案。
+  const searchScope = () => (layout && key && menuMarker(key, layout)) ?? key ?? JSON.stringify([stationId, role]);
+  function prepareSearch(target?: ProductionSearch) {
+    search.current = target ? { ...target, scope: searchScope() } : undefined;
+  }
+  function takeSearch(href: string) {
+    const target = search.current;
+    search.current = undefined;
+    return target && searchDestination(target, href, searchScope(), available);
+  }
   return (
-    <ApplicationContext.Provider value={{ key, status, groups, available, selections, select, check, restore }}>
+    <ApplicationContext.Provider
+      value={{ key, status, groups, available, selections, select, check, restore, prepareSearch, takeSearch }}
+    >
       {children}
     </ApplicationContext.Provider>
   );
@@ -195,6 +214,7 @@ export function useMenuWorkspace() {
     ...ws,
     ...view,
     available,
+    prepareSearch: menu?.prepareSearch,
     groups: menu?.groups ?? defaultGroups,
     closeTabs: (paths: string[]) => ws.closeTabs(paths, view.tabs),
   };
@@ -216,12 +236,17 @@ export function MenuDestination({
   useEffect(() => {
     const last = pending.current;
     pending.current = undefined;
-    if (!menu?.status) return;
+    if (!menu || (!menu.status && (menu.key || section !== "production"))) return;
     const url = new URL(window.location.href);
-    if (url.pathname !== `/dashboard/${section}` || url.searchParams.toString() !== search.toString()) return;
+    if (url.pathname !== `/dashboard/${section}`) return;
     // 记录链接（包括缺项、错站）由 RecordLink 一次处理，避免两个分栏同时接管。
-    if (section === "production" && (search.has("taskId") || search.has("station"))) return;
+    if (section === "production" && (search.has("taskId") || search.has("station"))) {
+      menu.prepareSearch();
+      return;
+    }
+    if (url.searchParams.toString() !== search.toString()) return;
     if (!search.has("menu")) {
+      if (!menu.status) return;
       const { key, layout, checking } = menu.status;
       if (!layout || !current) return;
       const recent =
@@ -237,12 +262,20 @@ export function MenuDestination({
       if (target && previous !== target) menu.select(url.pathname, target);
       return;
     }
-    if (menu.status.checking) return;
+    if (menu.status?.checking) return;
     const href = url.pathname + url.search;
     const entry = search.get("menu");
     url.searchParams.delete("menu");
     window.history.replaceState(null, "", url);
-    if (!entry || !menu.status.layout || !pageFor(href, menu.available)) return;
+    if (section === "production") {
+      const target = menu.takeSearch(href);
+      if (target) {
+        if (menu.status?.layout) menu.select(url.pathname, target.url);
+        onSelect(target.entry);
+        return;
+      }
+    }
+    if (!entry || !menu.status?.layout || !pageFor(href, menu.available)) return;
     menu.select(url.pathname, href);
     onSelect(entry);
   }, [menu, search, section, current, onSelect]);

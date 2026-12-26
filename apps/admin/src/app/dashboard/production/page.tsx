@@ -159,7 +159,7 @@ export default function Page() {
         <MenuDestination
           section="production"
           current={data ? menuEntry : undefined}
-          onSelect={(entry) => show(entry === "requests" ? "requests" : "")}
+          onSelect={(entry) => show(entry === "requests" || entry === "review" ? entry : "")}
         />
       </Suspense>
       <PageHeading
