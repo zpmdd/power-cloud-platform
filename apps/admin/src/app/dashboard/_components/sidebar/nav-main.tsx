@@ -64,7 +64,6 @@ export function NavMain() {
       }
     }
     previous.current = { url: current?.url, target };
-    mark.hidden = !target;
     let icons = iconOnly(nav);
     let row: Bounds | undefined;
     let focusRow: Bounds | undefined;
@@ -88,7 +87,9 @@ export function NavMain() {
       mark.style.height = `${b.height}px`;
       mark.style.transform = `translate3d(0,${row.top}px,0)`;
     }
+    // 首次先定位再显示，避免从导航顶部滑过其他菜单。
     place();
+    mark.hidden = !target;
     let height = scroller?.getBoundingClientRect().height ?? 0;
     const observer = new ResizeObserver(() => {
       if (scroller) {
