@@ -22,6 +22,7 @@ export interface ProductionDraft extends DraftCopy {
 
 // 比对本页实际读写的内容。即使存储暂时不可用，也不能把原先有稿当成从未保存。
 const snapshots = new WeakMap<ProductionDraft, string>()
+const nextRevision = () => crypto.getRandomValues(new Uint32Array(4)).join('-')
 
 // 新图和含其文件名的待核回执仅在本页内存中使用。持久化时逐轮剔除，并保留需补选的数量。
 function textCopy(copy: DraftCopy) {
@@ -191,7 +192,7 @@ export class ProductionDrafts {
       pending,
       receiptKey,
       retained: retained.length ? retained : undefined,
-      revision: crypto.randomUUID(),
+      revision: nextRevision(),
     }
     const expected = previous && snapshots.get(previous)
     let checked = false
@@ -227,7 +228,7 @@ export class ProductionDrafts {
     const remaining = [...retained, current].filter(copy => copy.version !== version)
     if (remaining.length === retained.length + 1) return false
     const latest = remaining.pop()
-    const next = latest && { ...latest, retained: remaining, revision: crypto.randomUUID() }
+    const next = latest && { ...latest, retained: remaining, revision: nextRevision() }
     if (draft.temporary && this.memory.get(draft.id) === draft) {
       if (next) {
         const kept = { ...next, temporary: true }

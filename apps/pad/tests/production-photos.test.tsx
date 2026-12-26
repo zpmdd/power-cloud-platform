@@ -1000,3 +1000,71 @@ it.each(['demo', 'local'])('生产 %s 刷新时读不到本机稿，保留本页
   expect(JSON.stringify(store)).toBe(raw)
   expect(posts()).toHaveLength(0)
 })
+
+function withoutUUID() {
+  vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto), subtle: crypto.subtle })
+}
+
+it.each(['demo', 'local'])('无 randomUUID 时 %s 首次修订退回稿可正常核对、提交和清稿', async mode => {
+  withoutUUID()
+  write()
+  review('return')
+  await mount(mode)
+  const store = mode === 'demo' ? localStorage : sessionStorage
+  await change('执行说明', '虚构补正')
+  expect(store.length).toBe(1)
+  await click('重新提交')
+  expect(query('dialog').textContent).toContain('虚构补正')
+  await click('确认提交')
+  await wait('已核对本次提交')
+  expect(posts()).toHaveLength(1)
+  expect(row.result).toBe('虚构补正')
+  expect(store.length).toBe(0)
+})
+
+it('无 randomUUID 时同一毫秒等量换图可区分，旧稿不能删除新稿', async () => {
+  const [a, b] = await colorBlocks(16, 12)
+  const replacement = { ...b, name: a.name }
+  expect(bytes(a).length).toBe(bytes(replacement).length)
+  expect(a.dataUrl).not.toBe(replacement.dataUrl)
+  withoutUUID()
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const page = new ProductionDrafts()
+    const first = page.save(row, { ...fields, photos: [a] })
+    const original = new ProductionDrafts().read(row)!
+    const next = page.save(row, { ...fields, photos: [replacement] }, first)
+    expect(next.revision).not.toBe(first.revision)
+    expect(page.remove(first)).toBe(false)
+    expect(new ProductionDrafts().read(row)).toEqual({ ...original, revision: next.revision })
+    expect(original.missingPhotos).toBe(1)
+    expect(JSON.stringify(localStorage)).not.toMatch(/dataUrl|base64|虚构色块/)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('无 randomUUID 时读取旧版多轮稿，只清指定轮并更新修订号', () => {
+  const seed = new ProductionDrafts()
+  const first = seed.save(row, fields, undefined, true)
+  write()
+  review('return')
+  const second = seed.save(row, { ...fields, note: '虚构第二轮' }, first, true)
+  write()
+  review('return')
+  seed.save(row, { ...fields, note: '虚构第三轮' }, second)
+  const key = localStorage.key(0)!
+  const old = JSON.parse(localStorage.getItem(key)!)
+  old.revision = randomUUID()
+  for (const copy of old.retained) copy.revision = randomUUID()
+  localStorage.setItem(key, JSON.stringify(old))
+
+  withoutUUID()
+  const page = new ProductionDrafts()
+  const saved = page.read(row)!
+  expect(saved).toEqual(old)
+  expect(page.remove(saved, 3)).toBe(true)
+  const remaining = new ProductionDrafts().read(row)!
+  expect(remaining.revision).not.toBe(old.revision)
+  expect(remaining).toEqual({ ...old, revision: remaining.revision, retained: [old.retained[0]] })
+})
