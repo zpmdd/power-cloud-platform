@@ -22,7 +22,7 @@ import { FileButton } from "../_components/controls";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
-import { DepartmentNotice, mayFill, useDepartment } from "./department";
+import { DepartmentNotice, isReportAvailable, mayFill, useDepartment } from "./department";
 import {
   type Answer,
   type HistoryLink,
@@ -38,11 +38,11 @@ import {
 import { matchesReceipt, matchesReport, type Report, sameSavedRecord } from "./report";
 import { ReviewPanel, useReview } from "./review-panel";
 
-function useReport(target: Match | { month: string } | null) {
+function useReport(target: Match | { month: string } | null, scope?: string) {
   const { station, role } = useStation();
   const path =
     target && ("reportId" in target ? `reports/${encodeURIComponent(target.reportId)}` : `form?month=${target.month}`);
-  const result = useResource<Report>(role, path && stationPath(station.id, `checklists/${path}`));
+  const result = useResource<Report>(role, path && stationPath(station.id, `checklists/${path}`), scope);
   if (target && result.data !== undefined && !matchesReport(result.data, station.id, target)) {
     return { ...result, data: undefined, error: "检查表与所选电站、月份或记录不符，或内容不完整，请重新读取。" };
   }
@@ -413,19 +413,20 @@ function SnapshotExport({ report }: { report: Report }) {
   );
 }
 
-export function Monthly({ manage, initial }: { manage: () => void; initial?: HistoryLink }) {
+export function Monthly({ scope, manage, initial }: { scope: string; manage: () => void; initial?: HistoryLink }) {
   const { role, month } = useStation();
-  const [selection, setSelection] = useState<{ month: string; source?: Report | Match }>({ month });
-  if (selection.month !== month) setSelection({ month });
+  const key = `${scope}-${month}`;
+  const [selection, setSelection] = useState<{ key: string; source?: Report | Match }>({ key });
+  if (selection.key !== key) setSelection({ key });
   const { source } = selection;
   function setSource(next?: Report | Match) {
-    setSelection({ month, source: next });
+    setSelection({ key, source: next });
   }
-  const form = useReport({ month });
-  const history = useHistory(initial);
+  const form = useReport({ month }, key);
+  const history = useHistory(key, initial);
   const current = form.data;
   const department = useDepartment(current, role);
-  const blocked = department.state === "ready" && department.blocked;
+  const progress = current && isReportAvailable(current.status, department);
 
   function reviewed() {
     form.reload();
@@ -454,7 +455,7 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
               <div className="min-w-0 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-3">
                   <h2 className="panel-title">{monthLabel(month)}检查表</h2>
-                  {!blocked && <Status value={current.status} />}
+                  {progress && <Status value={current.status} />}
                   {current.status === "submitted" && <ReviewStage review={current.review} />}
                 </div>
                 <p className="text-muted-foreground text-xs">
@@ -469,7 +470,7 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
                 <DepartmentNotice check={department} refresh={reviewed} />
               </div>
               <div className="flex flex-wrap items-center gap-4">
-                {current.total > 0 && (
+                {progress && current.total > 0 && (
                   <div className="space-y-1.5">
                     <p className="text-xs tabular-nums">
                       已填 {current.filled} / {current.total} 项 · 异常 {current.issues} 项
@@ -512,7 +513,7 @@ export function Monthly({ manage, initial }: { manage: () => void; initial?: His
                 </Button>
               </Empty>
             )}
-            {!blocked && current.status !== "submitted" && current.total > 0 && (
+            {progress && current.status !== "submitted" && current.total > 0 && (
               <p className="text-muted-foreground border-t px-4 py-3 text-xs">
                 {current.id
                   ? "本月已保留首次保存时的检查项，后续维护不会修改本表。"

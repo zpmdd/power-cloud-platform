@@ -1,0 +1,40 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { DepartmentNotice, isReportAvailable } from "../src/app/dashboard/checklists/department";
+import { changeHistoryFilter } from "../src/app/dashboard/checklists/history";
+import assert from "node:assert/strict";
+import test from "node:test";
+
+test("维护跳转后改选项目只更新当前条件，保留已查询的词和历史月份", () => {
+  const filters = {
+    month: "2027-02",
+    project: "虚构项目部",
+    categoryId: "sample",
+    itemId: "first",
+    status: "submitted",
+    reviewStatus: "pending",
+    q: "归档",
+  };
+  const selected = changeHistoryFilter(filters, "itemId", "second");
+  assert.deepEqual(selected, { ...filters, itemId: "second" });
+  const cleared = changeHistoryFilter(selected, "categoryId", "all");
+  assert.deepEqual(cleared, { ...filters, categoryId: undefined, itemId: undefined });
+  assert.equal(changeHistoryFilter(cleared, "month", "all").itemId, undefined);
+  assert.deepEqual(changeHistoryFilter({}, "status", "draft"), { status: "draft" });
+});
+
+test("项目部已占用或尚未核实的空模板不展示本站进度，已有月检照常展示", () => {
+  const check = { state: "ready", projectId: "PROJECT-sample", blocked: true } as const;
+  const html = renderToStaticMarkup(createElement(DepartmentNotice, { check, refresh: () => undefined }));
+  assert.match(html, /本站本月仅显示空模板/);
+  assert.match(html, /填报记录与汇总仅含本站数据/);
+  assert.ok(!isReportAvailable("pending", check));
+  assert.ok(!isReportAvailable("pending", { state: "loading" }));
+  assert.ok(!isReportAvailable("pending", { state: "error", message: "虚构错误" }));
+  assert.ok(isReportAvailable("pending", { ...check, blocked: false }));
+  assert.ok(isReportAvailable("pending", { state: "legacy" }));
+  assert.ok(isReportAvailable("draft", { state: "loading" }));
+  assert.ok(isReportAvailable("submitted", { state: "loading" }));
+});

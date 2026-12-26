@@ -58,7 +58,7 @@ function Checklists() {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="monthly">
-          <Monthly key={scope} initial={initial} manage={() => selectTab("catalog")} />
+          <Monthly scope={scope} initial={initial} manage={() => selectTab("catalog")} />
         </TabsContent>
         <TabsContent value="catalog">
           <Catalog key={scope} onHistory={(link) => selectTab("monthly", link)} />

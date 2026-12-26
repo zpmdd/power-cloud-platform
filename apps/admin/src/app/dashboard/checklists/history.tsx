@@ -272,13 +272,19 @@ export function matchesHistory(data: Archive | null, stationId: string, filters:
   );
 }
 
-export function useHistory(initial?: HistoryLink) {
-  const { station, role, month } = useStation();
+export function changeHistoryFilter(filters: Filters, field: Exclude<keyof Filters, "q">, value: string) {
+  const next = { ...filters, [field]: value === "all" ? undefined : value };
+  if (field === "categoryId") next.itemId = undefined;
+  return next;
+}
+
+export function useHistory(scope: string, initial?: HistoryLink) {
+  const { station, role } = useStation();
   const [filters, setFilters] = useState<Filters>(initial ? { [initial.field]: initial.id } : {});
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
   const query = params.toString();
-  const resource = useResource<Archive>(role, stationPath(station.id, `checklists/history?${query}`), month);
+  const resource = useResource<Archive>(role, stationPath(station.id, `checklists/history?${query}`), scope);
   const mismatch = resource.data !== undefined && !matchesHistory(resource.data, station.id, filters);
   const data = mismatch ? undefined : resource.data;
   const error = mismatch ? "填报记录与当前电站或筛选条件不符，请重新查询。" : resource.error;
@@ -465,12 +471,8 @@ export function HistoryPanel({
   const pendingQuery = keyword.trim() !== (filters.q ?? "");
   const options = data?.options;
   const choices = options && historyChoices(options, filters, initial);
-  function pick(field: keyof Filters) {
-    return (value: string) => {
-      const next = { ...filters, q: keyword.trim() || undefined, [field]: value === "all" ? undefined : value };
-      if (field === "categoryId") next.itemId = undefined;
-      setFilters(next);
-    };
+  function pick(field: Exclude<keyof Filters, "q">) {
+    return (value: string) => setFilters(changeHistoryFilter(filters, field, value));
   }
   const scoped = !!filters.categoryId || !!filters.itemId || !!filters.q;
   const compare = scoped && data?.reports.some((record) => record.matchingItems);
@@ -528,7 +530,11 @@ export function HistoryPanel({
               查询
             </Button>
           </form>
-          {pendingQuery && <p className="text-muted-foreground text-xs">关键词已修改，请查询后再导出筛选结果。</p>}
+          {pendingQuery && (
+            <p role="status" className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
+              {filters.q ? `当前按「${filters.q}」筛选` : "当前未按关键词筛选"}，新输入尚未应用。请先查询再导出。
+            </p>
+          )}
           {options && choices && (
             <div className="flex flex-wrap items-center gap-2">
               <Choice
@@ -590,7 +596,11 @@ export function HistoryPanel({
               </p>
             ))}
             <p>
-              {filters.q && <span className="text-foreground font-medium">当前关键词「{filters.q}」 · </span>}
+              {filters.q && !pendingQuery && (
+                <span className="text-foreground font-medium [overflow-wrap:anywhere]">
+                  已应用关键词「{filters.q}」 ·{" "}
+                </span>
+              )}
               关键词匹配当月名称。按编号可对照改名或转类前后的记录，详情展示整表并标出匹配项。
             </p>
           </div>

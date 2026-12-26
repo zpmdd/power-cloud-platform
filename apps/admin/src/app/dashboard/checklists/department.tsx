@@ -55,9 +55,13 @@ export function useDepartment(report: Report | undefined, role: Role): Check {
   return { state: "loading" };
 }
 
+export function isReportAvailable(status: Report["status"], check: Check) {
+  return status !== "pending" || check.state === "legacy" || (check.state === "ready" && !check.blocked);
+}
+
 export function mayFill(report: Report, role: Role, check: Check) {
   if (role !== "operator" || !report.total || report.status === "submitted") return false;
-  return report.status === "draft" || check.state === "legacy" || (check.state === "ready" && !check.blocked);
+  return isReportAvailable(report.status, check);
 }
 
 export function DepartmentNotice({ check, refresh }: { check: Check; refresh: () => void }) {
@@ -85,7 +89,7 @@ export function DepartmentNotice({ check, refresh }: { check: Check; refresh: ()
       <span className="[overflow-wrap:anywhere]">项目部编号 {check.projectId}</span>
       {check.blocked ? (
         <span role="status" className="text-destructive">
-          本项目部该月已有月检，不能重复填报。
+          本项目部该月已有月检，不能重复填报。本站本月仅显示空模板，填报记录与汇总仅含本站数据。
         </span>
       ) : (
         <span>每个项目部每月限一份月检，含草稿。</span>
