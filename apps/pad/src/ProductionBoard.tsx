@@ -3,7 +3,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'preact/
 import type { FileSelection } from './local-photo'
 import { PadHeader, type Session } from './PadHeader'
 import type { ProductionSource } from './PhotoPanel'
-import { ProductionSheet } from './ProductionSheet'
+import { ProductionSheet, productionVersions } from './ProductionSheet'
 import {
   canExecute,
   confirmedExecution,
@@ -467,7 +467,8 @@ export function ProductionBoard({ request, verifyStation, session, station, site
                 >
                   <span class="line">
                     <span class={`badge ${task.status}`}>{states[task.status]}</span>
-                    <span>{task.approvalRequestId ? '关联预审' : '直接下达'}</span> · 第 {task.version} 版
+                    <span>{task.approvalRequestId ? '关联预审' : '直接下达'}</span>
+                    <span>{productionVersions(task)}</span>
                   </span>
                   <strong>{task.title}</strong>
                   {task.photosUnavailable && <span class="field-error">照片异常 · 仅可查看</span>}

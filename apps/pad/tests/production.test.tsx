@@ -143,6 +143,29 @@ async function typeReport() {
   await act(() => q<HTMLInputElement>('input[value=齐全]').click())
 }
 
+it.each([2, undefined])('同题同日工单在列表、详情与提交确认区分方案版号 %s', async planVersion => {
+  rows[0].planVersion = 1
+  rows[0].history[0].planVersion = 1
+  if (planVersion !== undefined) {
+    rows[1].planVersion = planVersion
+    rows[1].history[0].planVersion = planVersion
+  }
+  const label = planVersion === undefined ? '工单第 1 版 · 方案版本未记录' : '工单第 1 版 · 方案第 2 版'
+  await list()
+  const cards = root.querySelectorAll('.production .row')
+  expect(cards[0].textContent).toContain('工单第 1 版 · 方案第 1 版')
+  expect(cards[1].textContent).toContain(label)
+  expect(cards[1].querySelector('code')?.textContent).toBe(`#${rows[1].id}`)
+  await open(1)
+  expect(q('.task-head').textContent).toContain(label)
+  await typeReport()
+  await click('提交执行结果')
+  expect(q('dialog.execution-confirm').textContent).toContain(label)
+  expect(q('dialog.execution-confirm code').textContent).toBe(`#${rows[1].id}`)
+  await click('取消')
+  expect(writes()).toHaveLength(0)
+})
+
 it('演示生产与巡检始终请求同一配置，原服务同号生产草稿不会串到独立库', async () => {
   vi.stubEnv('VITE_IDENTITY_MODE', 'demo')
   vi.stubEnv('VITE_API_BASE', base)

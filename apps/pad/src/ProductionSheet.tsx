@@ -38,6 +38,11 @@ interface SheetProps {
   onRead: () => void
 }
 
+export function productionVersions({ version, planVersion }: ProductionTask) {
+  const plan = planVersion === undefined ? '方案版本未记录' : `方案第 ${planVersion} 版`
+  return `工单第 ${version} 版 · ${plan}`
+}
+
 function Results({ labels, values }: { labels: Record<string, string>; values: ProductionTask['itemResults'] }) {
   return (
     <dl class="production-values">
@@ -256,7 +261,7 @@ export function ProductionSheet({
         <header class="task-head">
           <div class="line">
             <span class={`badge ${task.status}`}>{states[task.status]}</span>
-            <strong>工单第 {task.version} 版</strong>
+            <strong>{productionVersions(task)}</strong>
           </div>
           <h2>{task.title}</h2>
           <p>
@@ -300,7 +305,7 @@ export function ProductionSheet({
           <section class="production-plan">
             <h3>{task.planName}</h3>
             <p>
-              {task.category} · {task.cycle} · {task.planVersion ? `方案第 ${task.planVersion} 版` : '方案版本未记录'}
+              {task.category} · {task.cycle}
             </p>
             <p>
               项目部　{task.project ?? '未记录'} · 站点 {task.stationId}
@@ -460,7 +465,7 @@ export function ProductionSheet({
             </p>
           )}
           <p>
-            {task.title} · 第 {confirm === 'submit' ? task.version : confirm} 版
+            {task.title} · {confirm === 'submit' ? productionVersions(task) : `第 ${confirm} 版`}
           </p>
           <code>#{task.id}</code>
           {confirm === 'submit' && body ? (
