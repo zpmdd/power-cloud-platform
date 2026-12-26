@@ -23,8 +23,11 @@ export type DailyExport = {
   reading: Reading;
 };
 
-export function canExportDays({ grid, reading }: DailyExport) {
+export function canExportDays({ stationId, grid, reading }: DailyExport) {
   return (
+    typeof stationId === "string" &&
+    /^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$/.test(stationId) &&
+    stationId === grid.stationId &&
     isSnapshot(grid.snapshot) &&
     isSnapshot(reading.snapshot) &&
     isReportTime(reading.asOf) &&
@@ -83,7 +86,8 @@ export async function exportGridDays(source: DailyExport, signal: AbortSignal) {
   requireCurrentActor(source, signal);
   const { stationId, month, grid, query, reading } = source;
   const { asOf, snapshot, data } = reading;
-  if (!canExportDays(source) || !asOf || !snapshot) throw new ApiError("请先重新核对当月数据，再导出逐日核对表。", 0);
+  if (!canExportDays(source) || !asOf || !snapshot)
+    throw new ApiError("请先重新核对当前电站的当月数据，再导出逐日核对表。", 0);
 
   const current = await readGridReconciliation(
     stationId,
@@ -106,7 +110,7 @@ export async function exportGridDays(source: DailyExport, signal: AbortSignal) {
   const lines = [columns, ...rows.map((row) => [stationId, ...row, asOf, snapshot])];
   const csv = lines.map((row) => row.map(csvCell).join(",")).join("\r\n");
   return {
-    name: `电力云平台-${month}-逐日核对-${snapshot.slice(0, 8)}-虚构.csv`,
+    name: `电力云平台-${stationId}-${month}-逐日核对-${snapshot.slice(0, 8)}-虚构.csv`,
     href: `data:text/csv;charset=utf-8,${encodeURIComponent(`\uFEFF${csv}\r\n`)}`,
   };
 }

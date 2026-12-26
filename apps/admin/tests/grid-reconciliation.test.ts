@@ -597,7 +597,7 @@ test("逐日导出按原筛选复查，整闰月保留东八区日期、整数�
   });
   const file = await exportGridDays(source, new AbortController().signal);
   assert.equal(replay.mock.callCount(), 1);
-  assert.equal(file.name, "电力云平台-2028-02-逐日核对-dddddddd-虚构.csv");
+  assert.equal(file.name, "电力云平台-S1-2028-02-逐日核对-dddddddd-虚构.csv");
   assert.match(file.href, /^data:text\/csv;charset=utf-8,%EF%BB%BF/);
   const csv = decodeURIComponent(file.href.split(",")[1]);
   assert.ok(csv.endsWith("\r\n"));
@@ -640,6 +640,37 @@ test("逐日导出按原筛选复查，整闰月保留东八区日期、整数�
   ]);
   assert.deepEqual(lines[3].split(",").slice(9, 14), ["0", "0", "", "", '"无工单"']);
   assert.match(lines[29], /2028-02-29.*1,1,0,,"日报未报"/);
+});
+
+test("同月同快照前缀的逐日文件按复查站号区分，文件名与整月首列一致", async (t) => {
+  const samples = ["S1", "S2", "T012345abcdef"].map(sample);
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    const station = samples.find(
+      (x) => new URL(url).pathname === `/api/stations/${x.stationId}/reports/grid/reconciliation`,
+    );
+    assert.ok(station);
+    return Response.json(combined(station));
+  });
+  for (const x of samples) {
+    const source = await exportSample(x);
+    const file = await exportGridDays(source, new AbortController().signal);
+    assert.equal(file.name, `电力云平台-${x.stationId}-2028-02-逐日核对-dddddddd-虚构.csv`);
+    const rows = decodeURIComponent(file.href.split(",")[1]).split("\r\n").slice(1, -1);
+    assert.equal(rows.length, 29);
+    assert.ok(rows.every((row) => row.startsWith(`"${x.stationId}",`)));
+  }
+});
+
+test("逐日导出不截断或改写不安全站号，站号与月报不符时也不复查", async (t) => {
+  const source = await exportSample(sample());
+  const replay = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  for (const stationId of ["", " S1", "S1/其他", "S1\\S2", "..", "S1\n", "S1\u202e", "虚构站", "A".repeat(17)]) {
+    const invalid = { ...source, stationId, grid: { ...source.grid, stationId } };
+    assert.equal(canExportDays(invalid), false);
+    await assert.rejects(exportGridDays(invalid, new AbortController().signal), /重新核对/);
+  }
+  assert.equal(canExportDays({ ...source, stationId: "S2" }), false);
+  assert.equal(replay.mock.callCount(), 0);
 });
 
 test("月报和逐日导出只在已知快照冲突后要求重读，其他失败允许重试", async (t) => {
