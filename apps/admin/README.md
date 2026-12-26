@@ -64,11 +64,13 @@ NEXT_PUBLIC_IDENTITY_MODE=demo NEXT_PUBLIC_API_BASE=http://127.0.0.1:8100/api NE
 
 ## 验证
 
+以下命令在 `apps/admin` 执行。接口联调先安装 [Python 依赖](../../services/api/requirements.txt)，准备 Docker 和本机 `mysql:8.0.36` 镜像。用隔离脚本启动一次性 MySQL，结束后自动移除容器。无需开发库配置。
+
 | 命令 | 用途 |
 | --- | --- |
 | `npm run check` | Biome 与 TypeScript |
 | `npm test` | 对账、读数、状态、标签与偏好单元测试 |
-| `npm run test:api` | 按[验证说明](../../scripts/verify/README.md)准备独立测试库，使用 Python 3.9 以上版本和随机端口，逐个运行基础、航巡和账号用例，验证后台客户端、真实 API、CSV 和附件。任一文件缺少测试结果、未执行或未全部通过都会报错 |
+| `python3 -B ../../scripts/database/isolated.py npm run test:api` | 使用独立演示库、账号业务库、身份库和随机回环端口，逐个运行基础、航巡和账号用例，验证后台客户端、真实 API、CSV 和附件。任一文件缺少测试结果、未执行或未全部通过都会报错 |
 | `npm run build` | Next.js 生产构建 |
 | `npm start` | 在 3100 端口启动构建产物，先停止同端口的开发服务 |
 

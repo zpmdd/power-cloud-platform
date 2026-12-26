@@ -1,9 +1,9 @@
 """在大屏快照目录运行接口检查，临时 API 只绑定回环地址随机端口。"""
 import json
+import os
 import secrets
 import subprocess
 import sys
-import tempfile
 import threading
 from contextlib import closing, contextmanager
 from http.client import HTTPConnection
@@ -22,6 +22,11 @@ globalThis.fetch = (input, init) => {
 };
 await import('./scripts/check-api.mjs');
 """
+
+
+def node(*args, **kwargs):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("POWER_")}
+    return subprocess.run(["node", *args], env=env, **kwargs)
 
 
 def check_imagery(port):
@@ -54,14 +59,15 @@ def check_imagery(port):
             send(action, dict(action="archive", version=2, note="虚构归档"), "reviewer")
         fixture = dict(month=month, order=row["defectId"], task=row["taskId"], device=row["deviceId"],
                        caseId=row["id"], status=status, prior=prior)
-        subprocess.run(["node", "scripts/check-imagery.mjs", str(port), json.dumps(fixture)], check=True)
+        node("scripts/check-imagery.mjs", str(port), json.dumps(fixture), check=True)
 
 
 @contextmanager
-def api(path, **options):
+def api(accounts=None):
     from server import create_server
+    from testkit import fresh
 
-    with create_server(path, **options) as server:
+    with create_server(fresh(), accounts_path=accounts) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -71,19 +77,20 @@ def api(path, **options):
             thread.join()
 
 
-def check_accounts(root):
+def check_accounts():
     from identity import create_account
+    from testkit import fresh
 
-    accounts = root / "accounts.sqlite"
+    accounts = fresh()
     users = []
     for role, sites in (("operator", ["S1"]), ("manager", ["S2"]), ("manager", ["S1", "S2"])):
         pair = [secrets.token_hex(12), secrets.token_urlsafe(32)]
         create_account(accounts, *pair, role, sites)
         users.append(pair)
-    with api(root / "business.sqlite", accounts_path=accounts) as port:
+    with api(accounts) as port:
         # 临时登录信息仅通过标准输入传入。校验完成标记，空脚本、未执行或异常均失败。
-        result = subprocess.run(["node", str(Path(__file__).with_name("account-screen.mjs")), str(port)],
-                                input=json.dumps(users).encode(), capture_output=True, timeout=60)
+        result = node(str(Path(__file__).with_name("account-screen.mjs")), str(port),
+                      input=json.dumps(users).encode(), capture_output=True, timeout=60)
     if result.returncode or result.stdout.strip() != b"screen-account:ok":
         raise RuntimeError("账号大屏联调未通过，请核对独立登录、授权站点、站月及运营数据")
     print("账号大屏 · 岗位、单站与双站、深链、月报、运营及注销核对通过")
@@ -91,16 +98,14 @@ def check_accounts(root):
 
 def main():
     sys.path.insert(0, str(Path.cwd().parents[1] / "services/api"))
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        with api(root / "demo.sqlite") as port:
-            result = subprocess.run(["node", "--input-type=module", "--eval", CHECK, str(port)])
-            if result.returncode:
-                return result.returncode
-            if Path("scripts/check-imagery.mjs").is_file():
-                check_imagery(port)
-        if Path("src/account.js").is_file():
-            check_accounts(root)
+    with api() as port:
+        result = node("--input-type=module", "--eval", CHECK, str(port))
+        if result.returncode:
+            return result.returncode
+        if Path("scripts/check-imagery.mjs").is_file():
+            check_imagery(port)
+    if Path("src/account.js").is_file():
+        check_accounts()
     return 0
 
 

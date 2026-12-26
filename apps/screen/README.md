@@ -120,13 +120,15 @@ python3 scripts/dev/dev.py start api admin screen --account-mode --api-port 8101
 
 ## 验证与构建
 
+在 `apps/screen` 执行。先安装 [Python 依赖](../../services/api/requirements.txt)，准备 Docker 和本机 `mysql:8.0.36` 镜像。第二条命令使用一次性 MySQL 和随机回环 API，分别验证演示、航巡建单与归档、账号权限。无需开发库配置或启动开发代理，结束后容器自动移除。
+
 ```sh
 npm test
-node scripts/check-api.mjs
+python3 -B ../../scripts/database/isolated.py python3 -B ../../scripts/verify/screen.py
 npm run build
 ```
 
-`npm test` 覆盖虚构数据汇总、错误响应、月份边界、设备分类和深链接、镜头恢复和多种高宽比下的 Three.js 射线点选。第二项默认通过 5173 只读验证两座预置站和全部启用试建站的设备链接、示意布局和详情，按 `assets/stats` 核对容量、设备分类台数、总数与告警数量，按 `reports?month=YYYY-MM` 核对月报和完成率，并独立复核运营概况。预置站仍严格核对原样例天数、空月份和选年 92 天。试建站按实际报送天数、月年累计和缺报情况核对。可用 `node scripts/check-api.mjs <端口>` 在独立本机演示库建站前、建站后、补报后和停用后分别执行，核对输出站号随可见清单变化。停止开发服务后可运行 `npm run preview` 检查构建结果。
+`npm test` 覆盖虚构数据汇总、错误响应、月份边界、设备分类和深链接、镜头恢复和多种高宽比下的 Three.js 射线点选。第二项中的大屏客户端只读验证两座预置站和全部启用试建站的设备链接、示意布局和详情，按 `assets/stats` 核对容量、设备分类台数、总数与告警数量，按 `reports?month=YYYY-MM` 核对月报和完成率，并独立复核运营概况。预置站仍严格核对原样例天数、空月份和选年 92 天。试建站按实际报送天数、月年累计和缺报情况核对。可用 `node scripts/check-api.mjs <端口>` 在独立本机演示库建站前、建站后、补报后和停用后分别执行，核对输出站号随可见清单变化。停止开发服务后可运行 `npm run preview` 检查构建结果。
 
 ## 第三方许可
 

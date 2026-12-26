@@ -134,10 +134,10 @@ python3 scripts/dev/dev.py start --account-mode --api-port 8101 --with-pad
 
 ## 验证
 
-运行含 HTTP 联调的测试前，按[验证说明](../../scripts/verify/README.md)准备独立测试库。
+在仓库根目录执行。先安装 [Python 依赖](../../services/api/requirements.txt)，准备 Docker 和本机 `mysql:8.0.36` 镜像。测试共用一次性 MySQL 容器，每次启动 API 都使用独立随机库，账号场景另建身份库。结束后容器自动移除，无需开发库配置。
 
 ```sh
-npm --prefix apps/pad test
+python3 -B scripts/database/isolated.py npm --prefix apps/pad test
 VITE_IDENTITY_MODE=demo VITE_API_BASE=http://127.0.0.1:8100/api npm --prefix apps/pad run build
 ```
 

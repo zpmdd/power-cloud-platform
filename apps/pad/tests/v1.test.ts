@@ -1,8 +1,7 @@
 /// <reference types="node" />
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { expect, it, vi } from 'vitest'
 import { openAccount } from '../src/account'
@@ -29,45 +28,75 @@ import {
 } from '../src/tasks'
 import { colorBlocks, jpeg, png } from './photo-samples'
 
-// 独立随机端口和一次性虚构数据，测试不连接开发库。
+// 每个服务在本次测试容器内分配独立库。虚构身份和巡检记录只走标准输入。
 const serve = `
-import sys, json
-from pathlib import Path
+import json, sys, threading
 sys.path.insert(0, "../../services/api")
 from server import create_server
 from identity import create_account
-db = Path(sys.argv[1])
-profiles = json.load(sys.stdin)
-accounts = db.parent / ".secrets" / "identity.sqlite" if profiles else None
+from database import session
+from testkit import fresh
+
+profiles = json.loads(sys.stdin.readline())
+db = fresh()
+accounts = fresh() if profiles else None
 for profile in profiles:
     create_account(accounts, **profile)
 with create_server(db, accounts_path=accounts) as service:
+    threading.Thread(target=service.serve_forever, daemon=True).start()
     print(service.server_port, flush=True)
-    service.serve_forever()
+    for line in sys.stdin:
+        patch = json.loads(line)
+        key = (patch["stationId"], patch["id"])
+        with session(db, "business" if profiles else "demo", write=True) as conn:
+            raw, = conn.execute("SELECT data FROM tasks WHERE station=? AND id=?", key).fetchone()
+            task = json.loads(raw)
+            if "value" in patch:
+                task[patch["field"]] = patch["value"]
+            else:
+                task.pop(patch["field"], None)
+            if patch["legacy"]:
+                del task["inspectionSnapshot"]
+                conn.execute("DELETE FROM task_item_snapshots WHERE station=? AND task=?", key)
+            conn.execute("UPDATE tasks SET data=? WHERE station=? AND id=?", (json.dumps(task), *key))
+        print("ok", flush=True)
 `
 
-async function withService(profiles: object[], run: (host: string, db: string) => Promise<void>) {
-  const temp = await mkdtemp('node_modules/pad-v1-')
-  const db = `${temp}/sample.sqlite`
-  const child = spawn('python3', ['-B', '-c', serve, db])
+type SetTaskField = <K extends 'history' | 'inspectionItems'>(
+  task: Task,
+  field: K,
+  value: Task[K] | null | undefined,
+  legacy?: boolean,
+) => Promise<void>
+
+async function withService(profiles: object[], run: (host: string, setTaskField: SetTaskField) => Promise<void>) {
+  if (!process.env.POWER_TEST_MYSQL_PORT || !process.env.POWER_TEST_MYSQL_PASSWORD) {
+    throw new Error('请通过 scripts/database/isolated.py 在隔离容器内运行 PAD 测试。')
+  }
+  const child = spawn('python3', ['-B', '-c', serve])
   const output = createInterface({ input: child.stdout })
+  const lines = output[Symbol.asyncIterator]()
   const stopped = once(child, 'exit')
-  child.stdin.end(JSON.stringify(profiles))
+  child.stderr.resume()
+  async function send(message: object) {
+    child.stdin.write(JSON.stringify(message) + '\n')
+    const line = await lines.next()
+    if (line.done) throw new Error('临时 API 已退出，请检查测试容器及服务依赖。')
+    return line.value
+  }
+  const setTaskField: SetTaskField = async (task, field, value, legacy = false) => {
+    // 收到确认时事务已提交，后续 HTTP 查询才能看到本轮虚构记录。
+    expect(await send({ stationId: task.stationId, id: task.id, field, value, legacy })).toBe('ok')
+  }
   try {
-    const [port] = await Promise.race([
-      once(output, 'line'),
-      stopped.then(() => {
-        throw new Error('临时 API 未能启动。')
-      }),
-    ])
+    const port = await send(profiles)
     expect(port).toMatch(/^\d+$/)
-    await run(`http://127.0.0.1:${port}`, db)
+    await run(`http://127.0.0.1:${port}`, setTaskField)
   } finally {
     vi.unstubAllGlobals()
     output.close()
     child.kill()
     await stopped
-    await rm(temp, { recursive: true })
   }
 }
 
@@ -342,7 +371,7 @@ const path = '/stations/S1/tasks'
 
 async function withStation(
   mode: string,
-  run: (api: ReturnType<typeof taskClient>, call: StationCall, db: string) => Promise<void>,
+  run: (api: ReturnType<typeof taskClient>, call: StationCall, setTaskField: SetTaskField) => Promise<void>,
 ) {
   const local = mode === 'local'
   const profiles = local
@@ -354,7 +383,7 @@ async function withStation(
       }))
     : []
 
-  await withService(profiles, async (host, db) => {
+  await withService(profiles, async (host, setTaskField) => {
     const base = `${host}/api`
     const tokens = new Map<Role, string>()
     for (const { username, password, role } of profiles) {
@@ -385,7 +414,7 @@ async function withStation(
       await expect(taskClient(base, tokens.get('manager')).loadBoard()).rejects.toBeInstanceOf(AccessDenied)
     }
 
-    await run(api, call, db)
+    await run(api, call, setTaskField)
     if (local) {
       for (const role of roles) expect((await call(role, '/logout', {})).status).toBe(200)
       await expect(api.loadBoard()).rejects.toThrow('登录已失效')
@@ -581,40 +610,15 @@ it.each(['demo', 'local'])(
   15000,
 )
 
-// 仅更动本次测试临时库内的虚构任务，模拟流转记录或巡检项目丢失及恢复。
-function setTaskField<K extends 'history' | 'inspectionItems'>(
-  db: string,
-  task: Task,
-  field: K,
-  value: Task[K] | null | undefined,
-) {
-  const update = `
-import json, sqlite3, sys
-patch = json.load(sys.stdin)
-with sqlite3.connect(sys.argv[1]) as conn:
-    key = (patch["stationId"], patch["id"])
-    raw, = conn.execute("SELECT data FROM tasks WHERE station=? AND id=?", key).fetchone()
-    task = json.loads(raw)
-    if "value" in patch:
-        task[patch["field"]] = patch["value"]
-    else:
-        task.pop(patch["field"], None)
-    conn.execute("UPDATE tasks SET data=? WHERE station=? AND id=?", (json.dumps(task), *key))
-`
-  execFileSync('python3', ['-B', '-c', update, db], {
-    input: JSON.stringify({ stationId: task.stationId, id: task.id, field, value }),
-  })
-}
-
 it.each(['demo', 'local'])(
   '实际服务 %s 隔离流转不全的单据，完整旧单仍可提交，刷新可恢复原任务',
   async mode => {
-    await withStation(mode, async (api, call, db) => {
+    await withStation(mode, async (api, call, setTaskField) => {
       const damaged: Task[] = []
       for (const history of [undefined, null, []]) {
         const task: Task = await (await call('operator', path, { planId: 'S1-P1' })).json()
         damaged.push(task)
-        setTaskField(db, task, 'history', history)
+        await setTaskField(task, 'history', history)
       }
       const normal: Task = await (await call('operator', path, { planId: 'S1-P1' })).json()
       const raw: Task[] = await (await call('operator', path)).json()
@@ -626,7 +630,7 @@ it.each(['demo', 'local'])(
       await expect(api.submitTask(damaged[0], '虚构旧版记录')).rejects.toThrow('流转记录不完整')
       const submitted = await api.submitTask(normal, '虚构正常记录')
       expect(await api.loadBoard()).toMatchObject({ tasks: [submitted], incompleteCount: 3 })
-      for (const task of damaged) setTaskField(db, task, 'history', task.history)
+      for (const task of damaged) await setTaskField(task, 'history', task.history)
       const recovered = await api.loadBoard()
       expect(recovered.incompleteCount).toBe(0)
       expect(recovered.tasks).toHaveLength(4)
@@ -642,7 +646,7 @@ it.each(['demo', 'local'])(
 it.each(['demo', 'local'])(
   '实际服务 %s 逐项单丢失巡检项目时不降为文字单，保留可核实的历史和正常邻单',
   async mode => {
-    await withStation(mode, async (api, call, db) => {
+    await withStation(mode, async (api, call, setTaskField) => {
       const plan = { planId: 'S1-P1', planVersion: 1, plannedDate: '2026-12-31' }
       const create = async (body: object): Promise<Task> => {
         const result = await call('operator', path, body)
@@ -657,7 +661,7 @@ it.each(['demo', 'local'])(
       expect(old).not.toHaveProperty('planVersion')
       expect(old).not.toHaveProperty('inspectionItems')
       expect(sent.answers).toHaveLength(3)
-      setTaskField(db, sent, 'inspectionItems', sent.inspectionItems?.slice(0, 2))
+      await setTaskField(sent, 'inspectionItems', sent.inspectionItems?.slice(0, 2))
       const partial: Task[] = await (await call('operator', path)).json()
       const { taskRevision, ...original } = sent
       expect(taskRevision).toMatch(/^[a-f0-9]{64}$/)
@@ -666,8 +670,8 @@ it.each(['demo', 'local'])(
       expect(isolated.itemIssues).toEqual([{ id: sent.id, title: sent.title, history: sent.history }])
       expect(isolated.incompleteCount).toBe(1)
       expect(isolated.tasks).toEqual(expect.arrayContaining([assigned, normal, old]))
-      setTaskField(db, assigned, 'inspectionItems', undefined)
-      setTaskField(db, sent, 'inspectionItems', [])
+      await setTaskField(assigned, 'inspectionItems', undefined)
+      await setTaskField(sent, 'inspectionItems', [])
       const board = await api.loadBoard()
       expect(board.tasks).toHaveLength(2)
       expect(board.tasks).toEqual(expect.arrayContaining([normal, old]))
@@ -690,7 +694,7 @@ it.each(['demo', 'local'])(
       expect((await call('reviewer', `${path}/review`, review)).status).toBe(409)
       expect((await api.submitTask(old, '虚构旧单结果')).status).toBe('submitted')
       expect((await api.submitTask(normal, '虚构新单结果', sampleAnswers(normal))).status).toBe('submitted')
-      for (const task of [assigned, sent]) setTaskField(db, task, 'inspectionItems', task.inspectionItems)
+      for (const task of [assigned, sent]) await setTaskField(task, 'inspectionItems', task.inspectionItems)
       const recovered = await api.loadBoard()
       expect(recovered.incompleteCount).toBe(0)
       expect(recovered.tasks).toEqual(expect.arrayContaining([assigned, sent]))
@@ -702,7 +706,7 @@ it.each(['demo', 'local'])(
 it.each(['demo', 'local'])(
   '实际服务 %s 缺派单依据的旧单按留存项目提交、退回和归档，确证破损的邻单仍隔离',
   async mode => {
-    await withStation(mode, async (api, call, db) => {
+    await withStation(mode, async (api, call, setTaskField) => {
       const plan = { planId: 'S1-P1', planVersion: 1 }
       const issue = async (body: object): Promise<Task> => {
         const response = await call('operator', path, body)
@@ -716,18 +720,8 @@ it.each(['demo', 'local'])(
       // 两张虚构单都只留两项。仅在本次临时库模拟一张没有派单摘要的早期直派单。
       const retained = old.inspectionItems?.slice(0, 2)
       expect(retained).toHaveLength(2)
-      for (const task of [old, broken]) setTaskField(db, task, 'inspectionItems', retained)
-      const legacy = `
-import json, sqlite3, sys
-with sqlite3.connect(sys.argv[1]) as conn:
-    key = tuple(sys.argv[2:])
-    raw, = conn.execute("SELECT data FROM tasks WHERE station=? AND id=?", key).fetchone()
-    task = json.loads(raw)
-    del task["inspectionSnapshot"]
-    conn.execute("UPDATE tasks SET data=? WHERE station=? AND id=?", (json.dumps(task), *key))
-    conn.execute("DELETE FROM task_item_snapshots WHERE station=? AND task=?", key)
-`
-      execFileSync('python3', ['-B', '-c', legacy, db, old.stationId, old.id])
+      await setTaskField(old, 'inspectionItems', retained, true)
+      await setTaskField(broken, 'inspectionItems', retained)
       const board = await api.loadBoard()
       expect(board.incompleteCount).toBe(1)
       expect(board.itemIssues.map(issue => issue.id)).toEqual([broken.id])
