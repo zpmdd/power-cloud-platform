@@ -57,15 +57,19 @@ class VerifyTest(unittest.TestCase):
         return code
 
     def test_combines_separate_test_processes_without_hiding_an_empty_one(self):
-        def run(summary):
+        def run(summary, python=False):
             output = io.StringIO()
             with redirect_stdout(output):
                 verify.run("本机联调", [sys.executable, "-c", "print(" + repr(summary) + ")"],
-                           None, os.environ, False)
+                           None, os.environ, False, unittest=python)
             return output.getvalue()
 
         self.assertIn("7 项测试", run("ℹ tests 5\n# tests 2"))
         self.assertIn("3 项测试", run("Ran 3 tests in 0.2s"))
+        self.assertIn("通过 · 3 项测试 · 另跳过 2 项测试",
+                      run("Ran 5 tests in 0.2s\n\nOK (skipped=2)", python=True))
+        with self.assertRaisesRegex(RuntimeError, "未发现测试"):
+            run("Ran 2 tests in 0.2s\n\nOK (skipped=2)", python=True)
         self.assertIn("4 项测试", run("  Tests  4 passed"))
         for result in ("# tests 0\n# tests 4", "ℹ tests 3\nℹ tests 0"):
             with self.subTest(result=result), self.assertRaisesRegex(RuntimeError, "未发现测试"):

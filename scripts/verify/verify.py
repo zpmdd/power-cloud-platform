@@ -113,10 +113,14 @@ def run(label, command, cwd, env, verbose, *, unittest=False):
         print(output, end="")
     summaries = re.findall(r"(?m)^Ran (\d+) tests? in |^(?:#|ℹ) tests (\d+)|^\s*Tests\s+(\d+) passed", output)
     counts = [int(next(filter(None, group))) for group in summaries]
+    # unittest 的 Ran 总数包含未提供独立真库时跳过的联调测试。
+    skipped = sum(map(int, re.findall(r"(?m)^OK \(skipped=(\d+)\)$", output))) if unittest else 0
     expects_tests = unittest or command in (["npm", "test"], ["npm", "run", "test:api"])
-    if 0 in counts or (expects_tests and not counts):
+    if 0 in counts or (expects_tests and sum(counts) <= skipped):
         raise RuntimeError(f"{label} 未发现测试或缺少测试结果")
-    details = f" · {sum(counts)} 项测试" if counts else ""
+    details = f" · {sum(counts) - skipped} 项测试" if counts else ""
+    if skipped:
+        details += f" · 另跳过 {skipped} 项测试"
     print(f"  通过{details} · {time.monotonic() - started:.1f} 秒", flush=True)
 
 
