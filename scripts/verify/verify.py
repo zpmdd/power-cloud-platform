@@ -52,8 +52,8 @@ def snapshot(work, args, env, announce=print):
     paths = [".gitignore", "services/api", "modules"]
     if not args.frontend_only:
         paths.extend(["tests/api", "scripts/dev"])
-        # 验证器与恢复工具仅随各自存在的提交一起测试。
-        for suite, test_name in OPTIONAL_SUITES:
+        # 测试发现时就会导入迁移工具。旧提交可能没有这些目录。
+        for suite, test_name in (*OPTIONAL_SUITES, ("scripts/database", "migrate.py")):
             if subprocess.check_output(git + ["ls-tree", "--name-only", sha, "--",
                                               f"{suite}/{test_name}"], env=env):
                 paths.append(suite)
