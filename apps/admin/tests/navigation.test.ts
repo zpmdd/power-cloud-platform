@@ -58,6 +58,34 @@ test("按业务入口定位，完整名称首先命中承载该功能的页面",
   }
 });
 
+test("核对优先月度对账，完整报表词显示目标页签，短词和可见范围不变", () => {
+  const report = pages.find((page) => page.id === "reports");
+  assert.ok(report);
+  // 定制菜单中生产月报排在月度对账之前。
+  const custom = [{ ...report, title: "生产月报", short: "月报" }, ...pages.filter((page) => page !== report)];
+  for (const available of [pages, custom]) {
+    const hits = (query: string, hidden: string[] = []): string[][] => {
+      const visible = hidden.length ? available.filter((page) => !hidden.includes(page.id)) : available;
+      return searchGroups(query, [report.url], visible).flatMap(({ links }) =>
+        links.map(({ page, topic }) => [page.id, topic]),
+      );
+    };
+    assert.deepEqual(hits("核对"), [
+      ["energy", "月度对账"],
+      ["reports", "逐日核对"],
+    ]);
+    assert.deepEqual(hits("核对", ["reports"]), [["energy", "月度对账"]]);
+    assert.deepEqual(hits("核对", ["energy"]), [["reports", "逐日核对"]]);
+    assert.deepEqual(hits("核对", ["energy", "reports"]), []);
+    assert.equal(hits("核")[0][0], "stations");
+    assert.deepEqual(hits("　发电量报表 "), [["reports", "发电量报表"]]);
+    assert.deepEqual(hits("发电量报表", ["reports"]), []);
+    assert.deepEqual(hits("发电量 报表"), [["reports", "生产电量月度统计"]]);
+    assert.deepEqual(hits("逐日核对"), [["reports", "逐日核对"]]);
+    assert.deepEqual(hits("上网月报"), [["reports", "上网月报"]]);
+  }
+});
+
 test("演练查询服从原页面可见范围，隐藏后最近记录不再命中", () => {
   for (const [word, id, topic] of [
     ["低电告警", "devices", "航巡演练"],

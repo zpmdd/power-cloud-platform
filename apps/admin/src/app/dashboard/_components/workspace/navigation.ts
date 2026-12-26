@@ -354,6 +354,12 @@ export const pageFor = (href: string, available = pages) =>
 
 type SearchLink = { page: Page; topic: string };
 
+// 仅完整输入命中，避免“核”改变原有顺序，或把“发电量 报表”误标成直达页签。
+const exactAliases = new Map([
+  ["核对", { id: "energy", topic: "月度对账" }],
+  ["发电量报表", { id: "reports", topic: "发电量报表" }],
+]);
+
 const normalize = (text: string) => text.normalize("NFKC").trim().toLowerCase();
 function catalogFor(available: Page[]) {
   return available.map((page) => ({
@@ -398,6 +404,7 @@ export function searchGroups(
 
   // Each route has a single keyboard target. Keep sidebar order for equal matches.
   const matches: (SearchLink & { rank: number })[] = [];
+  const alias = parts.length === 1 ? exactAliases.get(query) : undefined;
   for (const { page, context, entries } of available === pages ? catalog : catalogFor(available)) {
     const shortGroup = normalize(shortGroupLabel(page.group));
     // 只把组名与入口名的两词组合当作精确命中，单独输入短名仍按原主题匹配。
@@ -416,7 +423,8 @@ export function searchGroups(
     if (terms.length === 2 && terms.includes(shortGroup)) terms.splice(terms.indexOf(shortGroup), 1);
     let rank = Infinity;
     let topic = "";
-    for (const entry of entries) {
+    const candidates = alias?.id === page.id ? [...entries, { topic: alias.topic, words: [query] }] : entries;
+    for (const entry of candidates) {
       const score = relevance(entry.words, query, terms);
       if (score < rank) {
         rank = score;
