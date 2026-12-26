@@ -8,6 +8,7 @@ import { ChevronDown } from "lucide-react";
 import { useSidebar } from "@/components/ui/sidebar";
 
 import { useMenuWorkspace } from "../workspace/menu-application";
+import { shortGroupLabel } from "../workspace/navigation";
 import styles from "./sidebar.module.css";
 
 export function NavMain() {
@@ -74,7 +75,7 @@ export function NavMain() {
               data-selected={!open && active}
             >
               <span className={styles.long}>{label}</span>
-              <span className={styles.short}>{label.slice(0, 2)}</span>
+              <span className={styles.short}>{shortGroupLabel(label)}</span>
               <span className={styles.arrow}>
                 <ChevronDown className="size-3.5" />
               </span>

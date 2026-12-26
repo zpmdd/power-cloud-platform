@@ -49,9 +49,12 @@
 .shell [data-collapsible="offcanvas"] .handle {
   display: none;
 }
+.shell [data-slot="sidebar-container"],
+.section {
+  container: nav / inline-size;
+}
 .section {
   --nav-blue: var(--series-primary);
-  container: nav / inline-size;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
 }
@@ -124,7 +127,8 @@
 .section .find kbd {
   white-space: nowrap;
 }
-.short {
+.short,
+.iconOnly {
   display: none;
 }
 .menu {
@@ -278,6 +282,9 @@
   }
 }
 @container nav (width < 115px) {
+  .iconOnly {
+    display: block;
+  }
   .short,
   .identity {
     display: none;

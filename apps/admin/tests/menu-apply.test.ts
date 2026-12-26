@@ -14,6 +14,7 @@ import {
   pageFor,
   pages,
   searchGroups,
+  shortGroupLabel,
   tabGroups,
 } from "../src/app/dashboard/_components/workspace/navigation";
 import { type LayoutNode, type MenuLayout, menuProjection } from "../src/app/dashboard/organization/menu-navigation";
@@ -120,6 +121,12 @@ test("已保存的层级和顺序映射到注册页面，组编号不会替代�
   const enabled = workspaceGroups({ ...layout, nodes: nodes.map((item) => ({ ...item, enabled: true })) });
   assert.equal(enabled[1].items[0].url, "/dashboard/reports");
   assert.ok(enabled.flatMap((group) => group.items).every((item) => pageFor(item.url)));
+});
+
+test("紧凑侧栏可区分定制生产计划组和默认生产巡检组", () => {
+  const labels = groups.map(({ label }) => shortGroupLabel(label));
+  assert.ok(labels.includes("计划") && labels.includes("生产"));
+  assert.equal(new Set(labels).size, labels.length);
 });
 
 test("停用上级、单项、共享页面的子项均不出现在搜索和最近入口", () => {

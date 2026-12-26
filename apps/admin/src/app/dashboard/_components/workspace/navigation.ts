@@ -337,6 +337,9 @@ export const pages = defaultGroups.flatMap((group) => group.items);
 export type Page = (typeof pages)[number];
 export type PageGroup = (typeof defaultGroups)[number];
 
+// 定制组“生产计划任务”和默认组“生产与巡检”可以同时出现。
+export const shortGroupLabel = (label: string) => (label === "生产计划任务" ? "计划" : label.slice(0, 2));
+
 export const pathOf = (href: string) => href.split("?")[0];
 export const pageFor = (href: string, available = pages) =>
   available.find((page) => page.url === (available === pages ? pathOf(href) : href));

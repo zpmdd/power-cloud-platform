@@ -48,7 +48,6 @@ export function ResizeHandle() {
   }
 
   if (isMobile) return null;
-  const expandedLabel = width < 195 ? "紧凑" : "完整";
   return (
     // biome-ignore lint/a11y/useSemanticElements: The draggable splitter must remain a keyboard-focusable control.
     <button
@@ -107,8 +106,10 @@ export function ResizeHandle() {
         <GripVertical className="size-3.5" />
       </span>
       {preview !== null && (
-        <span className="bg-foreground text-background absolute left-5 rounded-md px-2 py-1 text-xs whitespace-nowrap tabular-nums">
-          {preview} px · {preview < 116 ? "图标" : expandedLabel}
+        <span className="bg-foreground text-background absolute left-5 flex gap-1 rounded-md px-2 py-1 text-xs whitespace-nowrap tabular-nums">
+          {preview} px ·<span className={styles.long}>完整</span>
+          <span className={styles.short}>紧凑</span>
+          <span className={styles.iconOnly}>图标</span>
         </span>
       )}
     </button>
