@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import Link from "next/link";
 
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, Gauge, Target } from "lucide-react";
@@ -20,6 +22,17 @@ const units = { "万 kWh": "万 kWh", kWh: "kWh" } as const;
 
 export type Filters = { start: number; end: number; status: keyof typeof statuses; unit: Unit };
 export const initialFilters: Filters = { start: 1, end: 12, status: "all", unit: "万 kWh" };
+
+// 只在用户改选时撤销待处理的搜索，初次挂载和数据回包不撤销。
+export function useReportFilter<T>(initial: T) {
+  const menu = useMenuApplication();
+  const [value, setValue] = useState(initial);
+  function change(next: T) {
+    menu?.prepareSearch();
+    setValue(next);
+  }
+  return [value, change] as const;
+}
 
 export function gridPeriod(month: string, annual: boolean, filters: Filters) {
   const year = month.slice(0, 4);

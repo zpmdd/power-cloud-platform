@@ -75,6 +75,15 @@ export function MenuApplicationProvider({ children }: { children: ReactNode }) {
   const search = useRef<(SearchTarget & { scope: string }) | undefined>(undefined);
   const status = state?.key === key ? state : undefined;
 
+  useLayoutEffect(() => {
+    // 后退或前进可再次带回临时地址，但不能重放尚未执行的搜索。
+    const cancel = () => {
+      search.current = undefined;
+    };
+    window.addEventListener("popstate", cancel);
+    return () => window.removeEventListener("popstate", cancel);
+  }, []);
+
   const check = useCallback(
     async (expected?: MenuLayout) => {
       if (!key || !stationId) return;

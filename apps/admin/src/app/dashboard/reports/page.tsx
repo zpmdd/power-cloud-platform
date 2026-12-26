@@ -28,6 +28,7 @@ import {
   hasGridData,
   initialFilters,
   progress,
+  useReportFilter,
 } from "./grid-report";
 import { validMetric } from "./owner-data";
 import { OwnerReport } from "./owner-report";
@@ -153,10 +154,11 @@ function MonthSummary({ report, cumulative }: { report: MonthlyReport; cumulativ
 export default function ReportsPage() {
   const { station, role, month, update } = useStation();
   const menu = useMenuApplication();
+  const previousMonth = useRef(month);
   const tabList = useRef<HTMLDivElement>(null);
   const searchTab = useRef<string | undefined>(undefined);
   const [view, setView] = useState("generation");
-  const [filters, setFilters] = useState(initialFilters);
+  const [filters, setFilters] = useReportFilter(initialFilters);
   const [revision, setRevision] = useState(0);
   const [compare, setCompare] = useState(false);
   const generation = view === "generation";
@@ -195,8 +197,14 @@ export default function ReportsPage() {
     setRevision((value) => value + 1);
   }
 
+  // 月份和年度由工作台统一更新，仅在切换生效后撤销旧定位。
+  useLayoutEffect(() => {
+    if (previousMonth.current === month) return;
+    previousMonth.current = month;
+    menu?.prepareSearch();
+  }, [month, menu]);
+
   function switchView(next: string) {
-    // 重读期间用户手动换页签，取消待处理的搜索。
     menu?.prepareSearch();
     setView(next);
     setCompare(false);

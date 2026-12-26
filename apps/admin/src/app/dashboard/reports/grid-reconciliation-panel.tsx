@@ -17,7 +17,7 @@ import { amount, flag, rate, type Unit } from "../metering/metering";
 import { type Reconciliation, type ReconciliationDay, readGridReconciliation } from "./grid-reconciliation";
 import { canExportDays, type DailyExport, exportGridDays } from "./grid-reconciliation-export";
 import { ReconciliationTrial } from "./grid-reconciliation-trial-panel";
-import type { GridReport } from "./grid-report";
+import { type GridReport, useReportFilter } from "./grid-report";
 
 function version(value: number | null | undefined) {
   return value != null && Number.isSafeInteger(value) && value > 0 ? `V${value}` : "版本未核";
@@ -150,7 +150,7 @@ function TicketLoss({
 }
 
 function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; trace?: TicketTrace }) {
-  const [view, setView] = useState<"all" | "review" | "unfilled" | "difference">("all");
+  const [view, setView] = useReportFilter<"all" | "review" | "unfilled" | "difference">("all");
   const review = data.days.filter((day) => day.missing || day.notes.length);
   const unfilled = data.days.filter((day) => day.tickets && day.tickets.length > day.known);
   const missingCount = (data.ticketCount ?? 0) - data.knownCount;

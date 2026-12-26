@@ -9,7 +9,7 @@ import { Empty, Pending } from "../_components/state";
 import { Choice } from "../metering/controls";
 import { amount, rate } from "../metering/metering";
 import { type CheckedReport, ComparisonDownload, ComparisonReport } from "./comparison-report";
-import { gridPeriod, initialFilters } from "./grid-report";
+import { gridPeriod, initialFilters, useReportFilter } from "./grid-report";
 import {
   comparisonCsv,
   comparisonRows,
@@ -266,7 +266,7 @@ export function OwnerReport({
   children?: (sites: OwnerSite[]) => ReactNode;
 }) {
   const { station, stations, role, username, actorId, month } = useStation();
-  const [filter, setFilter] = useState(all);
+  const [filter, setFilter] = useReportFilter(all);
   const sites = useMemo(() => [...new Map(stations.map((site) => [site.id, site])).values()], [stations]);
   if (!sites.length) return <Empty>当前没有可对照的授权电站。</Empty>;
   return (
