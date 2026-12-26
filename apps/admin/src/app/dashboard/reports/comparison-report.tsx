@@ -14,7 +14,7 @@ export type CheckedReport = ComparisonSource & { invalidate: (error: string) => 
 
 export function ComparisonReport({
   sites,
-  period: { year, start, end },
+  period: { year, start, end, statistics },
   reload,
   legacy,
   children,
@@ -26,7 +26,10 @@ export function ComparisonReport({
   children: (source: CheckedReport) => ReactNode;
 }) {
   const { role } = useStation();
-  const query = useMemo(() => ({ sites, role, year, start, end }), [sites, role, year, start, end]);
+  const query = useMemo(
+    () => ({ sites, role, year, start, end, statistics }),
+    [sites, role, year, start, end, statistics],
+  );
   const [result, setResult] = useState<
     { query: typeof query; source?: ComparisonSource | null; error?: string } | undefined
   >(undefined);

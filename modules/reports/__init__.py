@@ -3,9 +3,9 @@ import re
 from decimal import Decimal, ROUND_HALF_UP
 
 from domain import Problem, STATIONS, station_allowed, trial_sites, check, check_snapshot, report_snapshot
-from modules.sites import station_attributes
+from modules.sites import assigned_project, project_code, station_attributes
 
-from .grid import grid_report
+from .grid import grid_report, grid_with_days
 from .reconciliation import reconcile
 
 
@@ -13,11 +13,29 @@ def initialize(db):
     """复用已有计划和日报，无需额外建表或填充数据。"""
 
 
+def _production_stats(db, site, grouped):
+    # 独立的核定、并网容量虚构样例，未维护容量的试建站留空，不能以装机量代填。
+    sid = site["id"]
+    approved, connected = {"S1": (50, 48), "S2": (38, 35.5)}.get(sid, (None, None))
+    zero_days, external = {}, {}
+    for month, days in grouped.items():
+        reported = [day["generationKwh"] for day in days if day["generationKwh"] is not None]
+        zero_days[month] = reported.count(0) if reported else None
+        losses = [(day.get("details") or {}).get("externalLossKwh") for day in days]
+        reported_losses = [value for value in losses if value is not None]
+        external[month] = dict(kwh=sum(reported_losses) if reported_losses else None, days=len(reported_losses))
+    return dict(approvedMW=approved, connectedMW=connected, zeroDays=zero_days, external=external,
+                province=site.get("region", {}).get("province", {}).get("name"),
+                projectId=project_code(db, sid), project=assigned_project(db, sid))
+
+
 def comparison(db, query, role, scope):
     """在调用方的同一读事务中，按请求顺序读取全部获授权站点。"""
     periods = query.copy()
     ids = periods.pop("station", [])
     expected = periods.pop("snapshot", None)
+    statistics = periods.pop("statistics", None)
+    check(statistics is None or statistics == ["1"], 400, "统计明细参数应为 1")
     check(ids and all(sid.strip() for sid in ids), 400, "请指定至少一个非空站点")
     check(len(ids) == len(set(ids)), 400, "站点不能重复")
     extra = trial_sites(db) if any(sid.startswith("T") for sid in ids) else []
@@ -26,13 +44,19 @@ def comparison(db, query, role, scope):
     check(periods.keys() == {"year", "startMonth", "endMonth"}, 400,
           "请指定年份、起始月和结束月，不支持其他筛选条件")
 
-    # grid_report 在查询前校验年月和先后顺序。省略完成情况，保留所有自然月和来源版本。
+    # 统计明细与上网量复用同一批日读数。默认对照接口保留原返回值和版本。
     stations = []
     for sid in ids:
         site = catalog[sid]
-        grid = grid_report(db, sid, periods, role, export=False)
-        stations.append(dict(stationId=sid, name=site["name"], capacityMW=site["capacityMW"],
-                             owner=station_attributes(sid, db)["owner"], grid=grid))
+        if statistics:
+            grid, grouped = grid_with_days(db, sid, periods, role)
+        else:
+            grid = grid_report(db, sid, periods, role, export=False)
+        row = dict(stationId=sid, name=site["name"], capacityMW=site["capacityMW"],
+                   owner=station_attributes(sid, db)["owner"], grid=grid)
+        if statistics:
+            row["statistics"] = _production_stats(db, site, grouped)
+        stations.append(row)
     result = dict(year=periods["year"][0], startMonth=int(periods["startMonth"][0]),
                   endMonth=int(periods["endMonth"][0]), stations=stations)
     result["snapshot"] = report_snapshot(result)

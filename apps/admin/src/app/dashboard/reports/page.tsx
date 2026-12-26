@@ -15,6 +15,7 @@ import { monthLabel } from "@/lib/power";
 import { FileButton, MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { MenuDestination, useMenuApplication } from "../_components/workspace/menu-application";
 import { AnnualTable } from "./annual-table";
 import { GridComparison } from "./grid-comparison-table";
@@ -32,6 +33,7 @@ import {
 } from "./grid-report";
 import { validMetric } from "./owner-data";
 import { OwnerReport } from "./owner-report";
+import { ProductionTables } from "./production-tables";
 import {
   type AnnualReport,
   comparableAnnual,
@@ -152,6 +154,14 @@ function MonthSummary({ report, cumulative }: { report: MonthlyReport; cumulativ
 }
 
 export default function ReportsPage() {
+  const kind = useBusinessView();
+  if (kind === "generation-month" || kind === "generation-year" || kind === "monthly-analysis") {
+    return <ProductionTables kind={kind} key={kind} />;
+  }
+  return <Reports />;
+}
+
+function Reports() {
   const { station, role, month, update } = useStation();
   const menu = useMenuApplication();
   const previousMonth = useRef(month);
