@@ -7,6 +7,8 @@ import { monthLabel } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
+import { useMenuApplication } from "../_components/workspace/menu-application";
+import { pageFor } from "../_components/workspace/navigation";
 import { Choice } from "../metering/controls";
 import { type Annual, amount, type Metric, rate, type Summary, type Unit } from "../metering/metering";
 
@@ -138,6 +140,9 @@ function GridSummary({
   unit: Unit;
   annual: boolean;
 }) {
+  const menu = useMenuApplication();
+  const menuReady = menu && (!menu.key || menu.status) && !menu.status?.checking;
+  const metering = menuReady && pageFor("/dashboard/metering", menu.available);
   const { total, months: rows } = report;
   const { export: supplied, import: received } = total.metrics;
   const comparable = rows.filter((row) => progress(row.metrics.export) !== "unknown").length;
@@ -167,9 +172,9 @@ function GridSummary({
           </h2>
           <span className="text-muted-foreground text-xs">{unit}</span>
         </div>
-        {!annual && (
+        {!annual && metering && (
           <Button asChild size="sm" variant="ghost" className="text-(--series-primary)">
-            <Link href="/dashboard/metering">
+            <Link href={metering.url}>
               查看计量明细
               <ArrowRight />
             </Link>
