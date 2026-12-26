@@ -10,7 +10,11 @@ import { useMenuWorkspace } from "../workspace/menu-application";
 import { shortGroupLabel } from "../workspace/navigation";
 import { WorkspaceLink } from "../workspace/workspace";
 import styles from "./sidebar.module.css";
-import { resizeOffset } from "./sidebar-scroll";
+import { type Bounds, resizeOffset } from "./sidebar-scroll";
+
+function shift(row: Bounds | undefined, offset: number) {
+  return row && { top: row.top + offset, bottom: row.bottom + offset };
+}
 
 function revealHeading(scroller: HTMLElement, heading: HTMLButtonElement) {
   const { top, bottom } = scroller.getBoundingClientRect();
@@ -62,9 +66,19 @@ export function NavMain() {
     previous.current = { url: current?.url, target };
     mark.hidden = !target;
     let icons = iconOnly(nav);
-    let row: { top: number; bottom: number } | undefined;
+    let row: Bounds | undefined;
+    let focusRow: Bounds | undefined;
+    function rememberFocus() {
+      const focus = nav?.ownerDocument.activeElement;
+      focusRow =
+        focus && nav?.contains(focus)
+          ? shift(focus.getBoundingClientRect(), -nav.getBoundingClientRect().top)
+          : undefined;
+    }
+    nav.addEventListener("focusin", rememberFocus);
     function place() {
       if (!nav || !mark) return;
+      rememberFocus();
       const a = nav.getBoundingClientRect();
       // 组头按 id 挂载，移除时丢弃提示，同一节点重排时保留。
       setHint((id) => (id && icons && groups.some((entry) => entry.id === id) ? id : undefined));
@@ -85,7 +99,7 @@ export function NavMain() {
           const focused = focus && nav.contains(focus) ? focus.getBoundingClientRect() : undefined;
           // 图标和文字模式的组头高度不同。用菜单当前位置抵消期间的手动滚动。
           const top = nav.getBoundingClientRect().top;
-          const before = nextIcons !== icons && row ? { top: top + row.top, bottom: top + row.bottom } : undefined;
+          const before = nextIcons !== icons ? { selected: shift(row, top), focused: shift(focusRow, top) } : undefined;
           const delta = resizeOffset(height, view, focused, target?.getBoundingClientRect(), before);
           if (delta) scroller.scrollTop += delta;
         }
@@ -97,7 +111,10 @@ export function NavMain() {
     if (scroller) observer.observe(scroller);
     observer.observe(nav);
     if (target) observer.observe(target);
-    return () => observer.disconnect();
+    return () => {
+      nav.removeEventListener("focusin", rememberFocus);
+      observer.disconnect();
+    };
   }, [current, groups, folded]);
 
   return (
