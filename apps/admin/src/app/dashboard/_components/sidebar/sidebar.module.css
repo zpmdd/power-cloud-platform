@@ -112,7 +112,7 @@
   --gutter: 12px;
   --icon-gap: 10px;
 }
-.identity span:last-child,
+.identity > :last-child,
 .menu > [role="status"],
 .section .find {
   color: color-mix(in srgb, var(--muted-foreground) 70%, var(--sidebar-foreground));
@@ -274,7 +274,7 @@
     width: min(2rem, 28cqi);
     height: min(2rem, 28cqi);
   }
-  .identity span:last-child {
+  .identity > :last-child {
     display: none;
   }
   .section .find,
