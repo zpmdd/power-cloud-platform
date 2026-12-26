@@ -235,7 +235,7 @@ export function MenuDestination({
   current,
   onSelect,
 }: {
-  section: "organization" | "production" | "reports" | "devices";
+  section: "organization" | "production" | "reports" | "devices" | "equipment" | "safety" | "training";
   current?: string;
   onSelect: (entry: string) => void;
 }) {

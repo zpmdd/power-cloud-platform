@@ -16,6 +16,7 @@ import { timestamp } from "@/lib/power";
 import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useSafetyTabs } from "../_components/workspace/safety-tabs";
 import { EventExport } from "./event-export";
 import { RecordImports } from "./imports";
 import { RecordDialog } from "./record-dialog";
@@ -204,6 +205,7 @@ function Records({
 export default function EquipmentPage() {
   const { station, role, month, update } = useStation();
   const [kind, setKind] = useState<Kind>("events");
+  const tabs = useSafetyTabs("equipment", kind, (value) => setKind(value === "events" ? "events" : "tools"));
   const [filters, setFilters] = useState({ events: blank, tools: blank });
   const [dialog, setDialog] = useState<{ id?: string; revision: number } | undefined>(undefined);
   const events = kind === "events";
@@ -284,7 +286,8 @@ export default function EquipmentPage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div {...tabs.interactions} className="space-y-5">
+      {tabs.destination}
       <PageHeading
         title="事件与工器具"
         reload={list.reload}
@@ -313,7 +316,7 @@ export default function EquipmentPage() {
           </Button>
         )}
       </PageHeading>
-      <Tabs value={kind} onValueChange={(value) => setKind(value === "events" ? "events" : "tools")} className="gap-4">
+      <Tabs value={kind} onValueChange={tabs.onValueChange} className="gap-4">
         <TabsList aria-label="记录类别">
           <TabsTrigger value="events">
             <ClipboardList />

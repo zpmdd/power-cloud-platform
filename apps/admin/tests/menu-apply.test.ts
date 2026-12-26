@@ -7,6 +7,7 @@ import {
   pendingOrganizationTab,
   productionSearch,
   reportSearch,
+  safetySearch,
   searchDestination,
   verifyMenu,
   visibleWorkspace,
@@ -305,6 +306,58 @@ test("设备登记、导入与航巡按当前入口完整词定位，清单和�
     assert.equal(deviceSearch(devices, "设备台账")?.entry, source === defaultGroups ? "devices" : undefined);
     for (const word of ["", "设备", "导入", "台账", "航巡", "报告", "航巡 报告", "登记", "设备清单"]) {
       assert.equal(deviceSearch(devices, word), undefined);
+    }
+  }
+});
+
+test("安全业务按完整名称定位可见页签，字段、泛词、周月报及其他页面保持原行为", () => {
+  const custom = workspaceGroups({ ...layout, nodes: nodes.map((node) => ({ ...node, enabled: true })) });
+  for (const source of [defaultGroups, custom]) {
+    const available = source.flatMap((group) => group.items);
+    for (const [id, entry, terms] of [
+      ["equipment", "events", "不安全事件 安全事件"],
+      ["equipment", "tools", "安全工器具管理 安全工器具 工器具台账"],
+      ["safety", "inspections", "安全生产检查 安全检查"],
+      ["safety", "hazards", "隐患排查治理 安全隐患排查 隐患治理 隐患整改"],
+      ["training", "records", "培训工作填报 培训记录 月度培训"],
+      ["training", "certificates", "安全持证管理 证件台账 证书管理"],
+      ["training", "statistics", "持证情况统计 持证统计 证件统计"],
+    ]) {
+      const hidden = accountGroups(source, [id]).flatMap((group) => group.items);
+      for (const word of terms.split(" ")) {
+        const [first] = searchGroups(word, [], available)[0].links;
+        assert.equal(first.page.id, id, word);
+        const target = safetySearch(first.page, `　${word} `);
+        assert.ok(target);
+        assert.equal(target.entry, entry);
+        assert.equal(target.href, `/dashboard/${id}?menu=search-${entry}`);
+        const pending = { ...target, scope: key };
+        assert.equal(searchDestination(pending, target.href, key, available), pending);
+        assert.equal(searchDestination(pending, target.href, marker, available), undefined);
+        assert.equal(searchDestination(pending, target.href, key, hidden), undefined);
+        assert.equal(searchDestination(undefined, target.href, key, available), undefined);
+        assert.equal(searchDestination(pending, `${target.href}&other=1`, key, available), undefined);
+        assert.deepEqual(searchGroups(word, [target.url], hidden), []);
+        assert.ok(available.every((page) => page.id === id || !safetySearch(page, word)));
+      }
+    }
+    for (const query of [
+      "事件",
+      "工器具",
+      "培训",
+      "安全 工器具",
+      "隐患",
+      "责任人",
+      "检查单位",
+      "证件类别",
+      "安全管理周报",
+      "安全管理月报",
+      "月度检查填报",
+    ]) {
+      assert.ok(
+        available.every((page) => !safetySearch(page, query)),
+        query,
+      );
     }
   }
 });

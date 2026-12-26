@@ -158,7 +158,8 @@ const production = "/dashboard/production";
 export type ProductionSearch = { entry: "review" | "requests"; url: string; href: string };
 type ReportTab = "grid-month" | "grid-year" | "generation" | "owners";
 type DeviceTab = "devices" | "aerial" | "imagery" | "report";
-export type SearchTarget = ProductionSearch | { entry: ReportTab | DeviceTab; url: string; href: string };
+type SafetyTab = "events" | "tools" | "inspections" | "hazards" | "records" | "certificates" | "statistics";
+export type SearchTarget = ProductionSearch | { entry: ReportTab | DeviceTab | SafetyTab; url: string; href: string };
 
 const reportTabs = new Map<string, ReportTab>([
   ["上网月报", "grid-month"],
@@ -187,6 +188,28 @@ export function deviceSearch(page: Page, query: string): SearchTarget | undefine
   if (topic === "影像判读") entry = "imagery";
   if (topic === "航巡报告") entry = "report";
   return { entry, url: page.url, href: `${page.url}?menu=search-${entry}` };
+}
+
+// 仅业务名称能切换页签。字段、周月报和模糊词仍沿用当前视图。
+const safetyTabs: Record<string, Partial<Record<SafetyTab, string[]>>> = {
+  equipment: { events: ["不安全事件", "安全事件"], tools: ["安全工器具管理", "安全工器具", "工器具台账"] },
+  safety: {
+    inspections: ["安全生产检查", "安全检查"],
+    hazards: ["隐患排查治理", "安全隐患排查", "隐患治理", "隐患整改"],
+  },
+  training: {
+    records: ["培训工作填报", "培训记录", "月度培训"],
+    certificates: ["安全持证管理", "证件台账", "证书管理"],
+    statistics: ["持证情况统计", "持证统计", "证件统计"],
+  },
+};
+
+export function safetySearch(page: Page, query: string): SearchTarget | undefined {
+  const tabs = safetyTabs[page.id];
+  if (!tabs || page.url !== `/dashboard/${page.id}`) return;
+  const term = query.normalize("NFKC").trim();
+  const entry = (Object.keys(tabs) as SafetyTab[]).find((key) => tabs[key]?.includes(term));
+  if (entry) return { entry, url: page.url, href: `${page.url}?menu=search-${entry}` };
 }
 
 export function productionSearch(page: Page, topic: string): ProductionSearch | undefined {

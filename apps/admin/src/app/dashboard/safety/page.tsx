@@ -13,6 +13,7 @@ import { useResource } from "@/hooks/use-resource";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { useSafetyTabs } from "../_components/workspace/safety-tabs";
 import { CreateDialog } from "./_components/create-dialog";
 import { DetailDialog } from "./_components/detail-dialog";
 import { HazardImportDialog, HazardTemplate } from "./_components/hazard-import";
@@ -40,6 +41,7 @@ const projectLabel = (name: string) => (name ? `「${name}」` : "全部项目�
 export default function SafetyPage() {
   const { station, role, month, update } = useStation();
   const [tab, setTab] = useState(role === "reviewer" ? "hazards" : "inspections");
+  const tabs = useSafetyTabs("safety", tab, setTab);
   const [project, setProject] = useState("");
   const [selectedWeek, setSelectedWeek] = useState("");
   const [dialog, setDialog] = useState<DialogState | undefined>(undefined);
@@ -81,7 +83,8 @@ export default function SafetyPage() {
   const dialogProps = { saved, refresh, close: () => setDialog(undefined) };
 
   return (
-    <div className="space-y-5">
+    <div {...tabs.interactions} className="space-y-5">
+      {tabs.destination}
       <PageHeading
         title="安全隐患管理"
         detail={
@@ -149,7 +152,7 @@ export default function SafetyPage() {
         showStation={() => setProject("")}
         openRecord={(kind, id) => setDialog({ type: "detail", kind, id })}
       />
-      <Tabs value={tab} onValueChange={setTab} className="panel gap-0 overflow-hidden">
+      <Tabs value={tab} onValueChange={tabs.onValueChange} className="panel gap-0 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1 @xl:px-4">
           <TabsList variant="line" aria-label="安全管理台账">
             <TabsTrigger value="inspections">安全生产检查</TabsTrigger>
