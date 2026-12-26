@@ -57,8 +57,10 @@ function WorkspaceSession({ children }: { children: ReactNode }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [navigating, startTransition] = useTransition();
   useLayoutEffect(() => {
+    // 关闭当前标签后可能中途重选原页。等跳转结束再登记，路径不变时也能恢复标签。
+    if (navigating) return;
     setState((previous) => visit(previous ?? (localIdentity ? initialWorkspace : readWorkspace(storageKey)), path));
-  }, [path]);
+  }, [path, navigating]);
 
   useEffect(() => {
     if (!state || localIdentity) return;
