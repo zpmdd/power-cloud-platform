@@ -1,4 +1,10 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
 import type { ModelSetting } from "../src/app/dashboard/_components/asset-model";
+import type { Asset } from "../src/app/dashboard/assets/assets";
+import { ModelDeviceList, matchModelDevices, modelMemberPage } from "../src/app/dashboard/assets/model-device-list";
 import {
   registrationFor,
   settingChange,
@@ -139,4 +145,71 @@ test("历史逐版核本站同型号，保留每版当时的关联设备，拒�
   ]) {
     assert.equal(validSettingHistory(rows, stationId, model), false);
   }
+});
+
+function members(count: number): Asset[] {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `sample-east-${i + 1}`,
+    name: i === 0 ? "" : `虚构设备 ${i + 1}`,
+    stationId,
+    model,
+    type,
+    manufacturer,
+    status: "normal",
+    attachmentId: "sample",
+    areaId: "sample-area",
+    areaName: "虚构区域",
+    areaPath: [],
+    componentCount: 0,
+    marked: false,
+    locked: i === count - 1,
+    version: 1,
+    position: null,
+    updatedAt: null,
+  }));
+}
+
+test("少量成员直接可见，千台型号行仅渲染前两台和完整清单入口", () => {
+  for (const count of [1, 2, 3, 1002]) {
+    const html = renderToStaticMarkup(createElement(ModelDeviceList, { members: members(count) }));
+    assert.equal(html.match(/<li>/g)?.length, Math.min(count, 2));
+    assert.ok(html.includes("未提供设备名称"));
+    assert.equal(html.includes("虚构设备 2"), count >= 2);
+    assert.equal(html.includes(`查看全部 ${count} 台设备 · ${model}`), count > 2);
+    assert.ok(!html.includes("sample-east-3"));
+  }
+});
+
+test("型号内翻阅保留筛选顺序和锁定设备，编号和名称可搜到末项", () => {
+  const devices = members(1002);
+  const all = modelMemberPage(devices, "", 1);
+  assert.equal(all.total, 1002);
+  assert.equal(all.pages, 51);
+  assert.deepEqual(
+    Array.from({ length: all.pages }, (_, i) => modelMemberPage(devices, " ", i + 1).rows).flat(),
+    devices,
+  );
+  const last = devices.at(-1);
+  assert.ok(last?.locked);
+  for (const query of ["  SAMPLE-EAST-1002  ", "设备 1002"]) {
+    const result = modelMemberPage(devices, query, 51);
+    assert.equal(result.current, 1);
+    assert.deepEqual(result.rows, [last]);
+  }
+  assert.deepEqual(modelMemberPage(devices, "无匹配", 1).rows, []);
+  assert.equal(modelMemberPage(devices, "虚构设备", 51).rows.length, 1);
+});
+
+test("型号清单只接受本站筛选结果，按服务编号顺序展示，兼容旧版省略编号", () => {
+  const devices = members(3);
+  const row = { model, type, manufacturer, deviceCount: devices.length };
+  const deviceIds = devices.map((d) => d.id).reverse();
+  assert.deepEqual(matchModelDevices([{ ...row, deviceIds }], devices, stationId)?.[0].members, [...devices].reverse());
+  assert.deepEqual(matchModelDevices([row], devices, stationId)?.[0].members, devices);
+  assert.equal(matchModelDevices([row], devices, "sample-west"), undefined);
+  assert.equal(matchModelDevices([{ ...row, deviceIds: deviceIds.slice(1) }], devices, stationId), undefined);
+  assert.equal(
+    matchModelDevices([{ ...row, deviceIds: deviceIds.map(() => deviceIds[0]) }], devices, stationId),
+    undefined,
+  );
 });
