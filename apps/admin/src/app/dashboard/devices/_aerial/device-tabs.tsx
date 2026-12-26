@@ -2,28 +2,21 @@
 
 import { Suspense, useLayoutEffect, useRef, useState } from "react";
 
-import dynamic from "next/dynamic";
-
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { useStation } from "../../_components/scope";
+import { Empty } from "../../_components/state";
 import { MenuDestination, useMenuApplication } from "../../_components/workspace/menu-application";
 import { DeviceRegister } from "../device-register";
 
-const Aerial = dynamic(() => import("./workbench"), {
-  loading: () => <p role="status">正在加载航巡演练…</p>,
-});
-
-const Imagery = dynamic(() => import("../_imagery/imagery").then((module) => module.Imagery), {
-  loading: () => <p role="status">正在加载影像判读…</p>,
-});
-
-const SurveyReport = dynamic(() => import("../_survey-report/survey-report").then((module) => module.SurveyReport), {
-  loading: () => <p role="status">正在加载航巡报告…</p>,
-});
+const reserved = [
+  ["aerial", "航巡演练"],
+  ["imagery", "影像判读"],
+  ["report", "航巡报告"],
+] as const;
 
 export function DeviceTabs() {
-  const { station, role, username, actorId, mayLeave } = useStation();
+  const { mayLeave } = useStation();
   const menu = useMenuApplication();
   const tabList = useRef<HTMLDivElement>(null);
   const searchTab = useRef<string | undefined>(undefined);
@@ -60,24 +53,20 @@ export function DeviceTabs() {
       </Suspense>
       <TabsList ref={tabList} aria-label="设备台账模块" className="h-auto max-w-full flex-wrap">
         <TabsTrigger value="devices">设备台账</TabsTrigger>
-        <TabsTrigger value="aerial">航巡演练</TabsTrigger>
-        <TabsTrigger value="imagery">影像判读</TabsTrigger>
-        <TabsTrigger value="report">航巡报告</TabsTrigger>
+        {reserved.map(([key, label]) => (
+          <TabsTrigger key={key} value={key}>
+            {label}
+          </TabsTrigger>
+        ))}
       </TabsList>
       <TabsContent value="devices" className="min-w-0">
         <DeviceRegister onChoose={cancelSearch} />
       </TabsContent>
-      <TabsContent value="aerial" className="min-w-0">
-        {view === "aerial" && (
-          <Aerial key={JSON.stringify([station.id, role, username, actorId])} onChoose={cancelSearch} />
-        )}
-      </TabsContent>
-      <TabsContent value="imagery" className="min-w-0">
-        {view === "imagery" && <Imagery onChoose={cancelSearch} />}
-      </TabsContent>
-      <TabsContent value="report" className="min-w-0">
-        {view === "report" && <SurveyReport onChoose={cancelSearch} />}
-      </TabsContent>
+      {reserved.map(([key, label]) => (
+        <TabsContent key={key} value={key} className="panel min-w-0">
+          <Empty>{label}为无人机模块预留页面，暂未开放。</Empty>
+        </TabsContent>
+      ))}
     </Tabs>
   );
 }
