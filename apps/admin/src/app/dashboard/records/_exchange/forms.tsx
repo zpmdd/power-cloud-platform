@@ -272,7 +272,7 @@ export function ReceiveForm({
 }: {
   data: Overview;
   draft: Draft;
-  change: (draft: Draft) => void;
+  change: (draft: Draft, replace?: "draft" | "number") => void;
   writer: Writer;
 }) {
   const { disabled, send } = writer;
@@ -303,7 +303,7 @@ export function ReceiveForm({
             size="sm"
             variant="outline"
             disabled={disabled}
-            onClick={() => change(draftFor(data, undefined, kind))}
+            onClick={() => change(draftFor(data, undefined, kind), "draft")}
           >
             取消纠正
           </Button>
@@ -316,7 +316,7 @@ export function ReceiveForm({
           value={kind}
           options={Object.entries(categories)}
           disabled={locked}
-          change={(next) => change({ ...draftFor(data, undefined, next as Kind), source: draft.source })}
+          change={(next) => change({ ...draftFor(data, undefined, next as Kind), source: draft.source }, "draft")}
         />
         <Picker
           label="采集来源"
@@ -340,7 +340,7 @@ export function ReceiveForm({
               type="button"
               variant="outline"
               disabled={disabled}
-              onClick={() => change({ ...draft, messageNo: `demo-${Date.now()}` })}
+              onClick={() => change({ ...draft, messageNo: `demo-${Date.now()}` }, "number")}
             >
               生成样例号
             </Button>

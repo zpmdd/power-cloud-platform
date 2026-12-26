@@ -30,6 +30,16 @@ export type Request =
 export type EnergyDraft = Omit<EnergySample, "kwh"> & { reading: string };
 export type Draft = EnergyDraft | BusinessSample;
 
+// 下拉选择和服务预填值不算输入。对照表单初始时间，刷新总览不能把旧的默认时间误判为编辑。
+export function hasCaptureInput(draft: Draft, initialTime?: string) {
+  return Boolean(
+    draft.messageNo ||
+      draft.correctsId !== null ||
+      draft.occurredAt !== initialTime ||
+      ("reading" in draft ? draft.reading : draft.value === "demo-mismatch"),
+  );
+}
+
 export type Selection = { source: string; subscriber: string; messageId: string };
 export function selectMessage(data: Overview, message?: Message): Selection {
   const source = message?.source ?? data.sources[0] ?? "";

@@ -6,6 +6,7 @@ import {
   allowed,
   canRetry,
   draftFor,
+  hasCaptureInput,
   matchingReceipt,
   publicationFor,
   type Request,
@@ -154,6 +155,23 @@ const streams: Overview = {
     { kind: "inspection", recordId: "demo-t", recordVersion: 1, value: "assigned" },
   ],
 };
+test("只保护未发送采集输入与纠正，浏览和更换默认关联不占用离开保护", () => {
+  assert.equal(hasCaptureInput(initial), false);
+  assert.equal(hasCaptureInput({ ...initial, source: "meter-b", deviceId: "S1-D2", taskId: "demo-t" }), false);
+  assert.equal(hasCaptureInput({ ...initial, reading: "0" }), true);
+  assert.equal(hasCaptureInput({ ...initial, reading: "-1" }), true);
+  assert.equal(hasCaptureInput({ ...initial, messageNo: "demo-unsent" }), true);
+  assert.equal(hasCaptureInput(draftFor(rejected, bad)), true);
+  for (const kind of ["energy", "station", "device", "defect", "inspection"] as const) {
+    const draft = draftFor(streams, undefined, kind);
+    const time = draft.occurredAt;
+    assert.equal(hasCaptureInput(draft, time), false);
+    assert.equal(hasCaptureInput({ ...draft, occurredAt: "" }, time), true);
+    assert.equal(hasCaptureInput({ ...draft, occurredAt: timePreset(streams, true) }, time), true);
+    if ("recordId" in draft) assert.equal(hasCaptureInput({ ...draft, value: "demo-mismatch" }, time), true);
+  }
+});
+
 const late = "2026-11-01T11:54:59+08:00";
 const threshold = "2026-11-01T11:55:00+08:00";
 function event(sequence: number, delaySeconds: number, c: Candidate = site): Message {
