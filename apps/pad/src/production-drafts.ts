@@ -1,16 +1,18 @@
 import { demoDraftPrefix } from './api-base'
 import { MAX_PHOTOS } from './photos'
-import { type Execution, type ProductionTask, taskKey } from './production'
+import { type Execution, matchesRevision, type ProductionTask, taskKey, validRevision } from './production'
 import { ROLE, STATION } from './tasks'
 
 interface DraftCopy extends Execution {
   id: string
   stationId: string
   version: number
+  taskRevision?: string
   key: string
   labels: Record<string, string>
   pending: boolean
   receiptKey?: string
+  receiptRevision?: string
   revision: string
 }
 
@@ -34,6 +36,7 @@ function textCopy(copy: DraftCopy) {
     photos: photos.length ? photos : undefined,
     missingPhotos: missingPhotos || undefined,
     receiptKey: missingPhotos ? undefined : copy.receiptKey,
+    receiptRevision: missingPhotos ? undefined : copy.receiptRevision,
   }
 }
 
@@ -45,6 +48,8 @@ function valid(draft: DraftCopy, id: string, stationId: string) {
     draft.stationId === stationId &&
     Number.isSafeInteger(draft.version) &&
     draft.version > 0 &&
+    (draft.taskRevision === undefined || validRevision(draft.taskRevision)) &&
+    (draft.receiptRevision === undefined || (draft.receiptKey && validRevision(draft.receiptRevision))) &&
     Number.isInteger(missingPhotos) &&
     missingPhotos >= 0 &&
     Array.isArray(photos) &&
@@ -79,10 +84,31 @@ function valid(draft: DraftCopy, id: string, stationId: string) {
   )
 }
 
+export function isCurrentDraft(task: ProductionTask, saved: ProductionDraft) {
+  return (
+    task.version === saved.version &&
+    matchesRevision(task, saved.version, saved.taskRevision) &&
+    taskKey(task) === saved.key
+  )
+}
+
+export function matchesDraftRevisions(task: ProductionTask, saved: ProductionDraft) {
+  return (
+    matchesRevision(task, saved.version, saved.taskRevision) &&
+    matchesRevision(task, saved.version + 1, saved.receiptRevision)
+  )
+}
+
 // 原版本之后确有一次执行，原稿独立保留供对照。新一轮退回只带入工单上的结果。
 export function splitDraft(task?: ProductionTask, saved?: ProductionDraft) {
   const retained = saved?.retained ?? []
-  if (task && saved && task.history[saved.version]?.action === 'submit' && taskKey(task, saved.version) === saved.key) {
+  if (
+    task &&
+    saved &&
+    task.history[saved.version]?.action === 'submit' &&
+    matchesDraftRevisions(task, saved) &&
+    taskKey(task, saved.version) === saved.key
+  ) {
     const { retained: _, temporary: _temporary, diverged: _diverged, ...copy } = saved
     return { draft: undefined, retained: [...retained, copy] }
   }
@@ -171,7 +197,14 @@ export class ProductionDrafts {
     return draft
   }
 
-  save(task: ProductionTask, input: Execution, previous?: ProductionDraft, pending = false, receiptKey?: string) {
+  save(
+    task: ProductionTask,
+    input: Execution,
+    previous?: ProductionDraft,
+    pending = false,
+    receiptKey?: string,
+    receiptRevision?: string,
+  ) {
     if (
       task.stationId !== this.stationId ||
       (previous && (previous.stationId !== this.stationId || previous.id !== task.id))
@@ -183,6 +216,7 @@ export class ProductionDrafts {
       stationId: task.stationId,
       id: task.id,
       version: task.version,
+      taskRevision: task.taskRevision,
       key: taskKey(task),
       labels: Object.fromEntries(task.items.map(item => [item.id, item.label])),
       values: input.values,
@@ -191,6 +225,7 @@ export class ProductionDrafts {
       missingPhotos: input.missingPhotos,
       pending,
       receiptKey,
+      receiptRevision,
       retained: retained.length ? retained : undefined,
       revision: nextRevision(),
     }

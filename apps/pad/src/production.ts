@@ -47,6 +47,7 @@ export interface ProductionTask extends Dates {
   status: 'assigned' | 'returned' | 'submitted' | 'archived'
   photosUnavailable?: boolean
   version: number
+  taskRevision?: string
   result: string
   itemResults: Results
   history: Event[]
@@ -67,8 +68,28 @@ export const steps = {
   archive: '审核归档',
 }
 
+export function validRevision(value: unknown) {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+}
+
+function validTaskRevision(task: ProductionTask) {
+  return !('taskRevision' in task) || validRevision(task.taskRevision)
+}
+
+// 摘要只绑定一个版本，不能放进跨轮核对用的 taskKey。旧服务和已归档终态可不带摘要。
+export function matchesRevision(task: ProductionTask, version: number, revision?: string) {
+  if (!revision) return true
+  if (!task.taskRevision) return task.status === 'archived'
+  return task.version === version ? task.taskRevision === revision : task.taskRevision !== revision
+}
+
 export function canExecute(task: ProductionTask) {
-  return !task.itemsIncomplete && !task.photosUnavailable && (task.status === 'assigned' || task.status === 'returned')
+  return (
+    validTaskRevision(task) &&
+    !task.itemsIncomplete &&
+    !task.photosUnavailable &&
+    (task.status === 'assigned' || task.status === 'returned')
+  )
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -170,10 +191,18 @@ function normalize(items: Item[], input: Execution) {
 
 export function submission(task: ProductionTask, input: Execution) {
   if (!canExecute(task)) return
+  if ('taskRevision' in input && input.taskRevision !== undefined && input.taskRevision !== task.taskRevision) return
   const fields = normalize(task.items, input)
   if (!fields) return
   const photos = executionPhotos(task, input)
-  if (photos) return { action: 'submit', version: task.version, ...fields, ...(photos.length ? { photos } : {}) }
+  if (!photos) return
+  return {
+    action: 'submit',
+    version: task.version,
+    ...(task.taskRevision && { taskRevision: task.taskRevision }),
+    ...fields,
+    ...(photos.length ? { photos } : {}),
+  }
 }
 
 function validResults(items: Item[], data: unknown): data is Results {
@@ -277,6 +306,7 @@ function taskProblem(task: ProductionTask) {
   } else if (task.result !== '' || Object.keys(task.itemResults).length) return '未提交却已有执行结果'
   // JSON 解析后可能无法区分整数和等值浮点数，服务明确标记的异常仍须拦截。
   if (task.itemsIncomplete !== undefined && task.itemsIncomplete !== false) return '执行项或历次填报未通过服务核对'
+  if (!validTaskRevision(task)) return '原单依据格式异常'
 }
 
 // 服务已判定这一单的原件或引用损坏，仍校验其他工单字段，只展示文字流转。
@@ -445,7 +475,7 @@ export async function submitExecution(
   task: ProductionTask,
   input: Execution,
   signal: AbortSignal,
-  onReceipt?: (key: string) => void,
+  onReceipt?: (key: string, revision?: string) => void,
 ) {
   const body = submission(parseTask(request, task), input)
   if (!body) throw new Error('请检查工单状态、各项结果和执行说明。')
@@ -458,16 +488,18 @@ export async function submitExecution(
   if (
     receipt.version !== task.version + 1 ||
     receipt.status !== 'submitted' ||
+    !matchesRevision(receipt, task.version, task.taskRevision) ||
     !confirmedExecution(receipt, task.version, taskKey(task), input)
   )
     throw new Error('提交回执与本次填报不一致。')
   signal.throwIfAborted()
   const receiptKey = taskKey(receipt)
-  onReceipt?.(receiptKey)
+  onReceipt?.(receiptKey, receipt.taskRevision)
   const checked = await productionDetail(request, task.id, signal)
   if (
     checked.photosUnavailable ||
     checked.version < receipt.version ||
+    !matchesRevision(checked, receipt.version, receipt.taskRevision) ||
     taskKey(checked, receipt.version) !== receiptKey
   )
     throw new Error('工单记录与提交回执不一致。')

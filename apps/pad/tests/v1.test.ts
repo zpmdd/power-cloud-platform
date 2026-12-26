@@ -493,6 +493,15 @@ it.each(['demo', 'local'])(
       expect((await call('reviewer', actions, { action: 'return', version: 2, note: '虚构补充' })).status).toBe(200)
       const returned = await productionDetail(request, task.id, signal)
       expect(initialValues(returned)).toEqual({ ...input, note: '虚构初报' })
+      // 同一号、同一版，错用首报前的合法依据。无图和带图均不得写入或降级。
+      expect(task.taskRevision).toMatch(/^[a-f0-9]{64}$/)
+      expect(returned.taskRevision).toMatch(/^[a-f0-9]{64}$/)
+      expect(task.taskRevision).not.toBe(returned.taskRevision)
+      const stale = { ...returned, taskRevision: task.taskRevision }
+      for (const photos of [[], [png]]) {
+        await expect(submitExecution(request, stale, { ...input, photos }, signal)).rejects.toThrow('版本已变更')
+        expect(await productionDetail(request, task.id, signal)).toEqual(returned)
+      }
       const fixed = await submitExecution(
         request,
         returned,

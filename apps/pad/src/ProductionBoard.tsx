@@ -10,6 +10,7 @@ import {
   type Execution,
   InvalidProductionList,
   initialValues,
+  matchesRevision,
   type ProductionIssue,
   type ProductionRequest,
   type ProductionTask,
@@ -21,7 +22,13 @@ import {
   taskKey,
   withoutPhotos,
 } from './production'
-import { type ProductionDraft, type ProductionDrafts, splitDraft } from './production-drafts'
+import {
+  isCurrentDraft,
+  matchesDraftRevisions,
+  type ProductionDraft,
+  type ProductionDrafts,
+  splitDraft,
+} from './production-drafts'
 import { lastPhotos, readOriginal, verifyOriginals } from './production-photos'
 import type { StationSwitch } from './StationPicker'
 import { AccessDenied, STATION, UnsupportedPhotos, VersionConflict } from './tasks'
@@ -176,7 +183,7 @@ export function ProductionBoard({ request, verifyStation, session, station, site
         const kept = current && drafts.inMemory(current)?.temporary ? '' : '草稿已保留，'
         setProblem(
           error instanceof VersionConflict
-            ? `工单版本或流转状态已变更。${kept}请只读回查。`
+            ? `工单版本或流转状态已变更，或原单依据不符。${kept}请只读回查。`
             : `提交结果未核实，服务可能已保存。${kept}请只读回查，勿重复提交。`,
         )
       } else {
@@ -201,6 +208,7 @@ export function ProductionBoard({ request, verifyStation, session, station, site
       // GET 的记录只有角色。即使内容一致，也须有本次成功回执且该轮历史吻合才可自动清稿。
       if (
         saved.receiptKey &&
+        matchesDraftRevisions(task, saved) &&
         confirmedExecution(task, saved.version, saved.key, saved) &&
         taskKey(task, saved.version + 1) === saved.receiptKey
       ) {
@@ -220,7 +228,7 @@ export function ProductionBoard({ request, verifyStation, session, station, site
           setNotice(`已核对本次提交与工单第 ${saved.version + 1} 版记录。`)
           saved = drafts.inMemory(task)
         } else setNotice('工单已核实，另有草稿未清除，请刷新核对。')
-      } else if (saved.version === task.version && saved.key === taskKey(task)) {
+      } else if (isCurrentDraft(task, saved)) {
         if (saved.receiptKey) setProblem('工单尚未显示回执对应的版本，请稍后只读回查。')
         else {
           saved = drafts.save(task, saved, saved)
@@ -267,6 +275,7 @@ export function ProductionBoard({ request, verifyStation, session, station, site
       signal.throwIfAborted()
       if (
         (row.photosUnavailable && !task.photosUnavailable) ||
+        (!task.photosUnavailable && !matchesRevision(task, row.version, row.taskRevision)) ||
         taskKey(task.photosUnavailable ? withoutPhotos(row) : row) !== taskKey(task)
       )
         throw new Error('生产清单与详情不一致，请只读回查最新版本。')
@@ -313,7 +322,7 @@ export function ProductionBoard({ request, verifyStation, session, station, site
     }
   }, [])
 
-  const stale = !!draft && !!current && (draft.version !== current.version || draft.key !== taskKey(current))
+  const stale = !!draft && !!current && !isCurrentDraft(current, draft)
   const locked = !!busy || !!problem || offline || stale || !!draft?.pending || (!!stored?.diverged && !draft)
   function edit(input: Execution) {
     if (!current || locked || operation.current || session?.signal.aborted) return
@@ -347,8 +356,8 @@ export function ProductionBoard({ request, verifyStation, session, station, site
     }
     void run(true, async signal => {
       try {
-        const checked = await submitExecution(request, current, input, signal, receiptKey => {
-          saved = drafts.save(current, input, saved, true, receiptKey)
+        const checked = await submitExecution(request, current, input, signal, (receiptKey, receiptRevision) => {
+          saved = drafts.save(current, input, saved, true, receiptKey, receiptRevision)
           setStored(saved)
         })
         signal.throwIfAborted()
@@ -488,7 +497,7 @@ export function ProductionBoard({ request, verifyStation, session, station, site
         </aside>
         {current && source ? (
           <ProductionSheet
-            key={`${current.id}:${current.version}`}
+            key={`${current.id}:${current.version}:${current.taskRevision ?? ''}`}
             task={current}
             stationName={sites?.choices.find(site => site.id === current.stationId)?.name}
             source={source}

@@ -159,7 +159,9 @@ beforeEach(() => {
     if (endpoint === `${task}/submissions` || endpoint === `${task}/actions`) {
       if (reject) return Response.json({}, { status: reject })
       const body = JSON.parse(String(init.body))
+      if ('taskRevision' in body && body.taskRevision !== row.taskRevision) return Response.json({}, { status: 409 })
       write(body.photos, body.note, body.itemResults)
+      if (row.taskRevision) row.taskRevision = randomBytes(32).toString('hex')
       return onPost ? onPost(structuredClone(row)) : Response.json(row)
     }
     return Response.json({}, { status: 404 })
@@ -1067,4 +1069,187 @@ it('无 randomUUID 时读取旧版多轮稿，只清指定轮并更新修订号'
   const remaining = new ProductionDrafts().read(row)!
   expect(remaining.revision).not.toBe(old.revision)
   expect(remaining).toEqual({ ...old, revision: remaining.revision, retained: [old.retained[0]] })
+})
+
+const originalRevision = '01abcdef'.repeat(8)
+const otherRevision = 'b'.repeat(64)
+
+it.each([
+  ['意见', 'actions'],
+  ['意见', 'submissions'],
+  ['旧图', 'actions'],
+  ['旧图', 'submissions'],
+])('原单依据在确认框后切换同版不同%s的副本，%s 仅发一次且不改另一单', async (difference, route) => {
+  const [a, b] = await colorBlocks(8, 8)
+  write(difference === '旧图' ? [a] : [], '虚构首报')
+  review('return')
+  row.taskRevision = originalRevision
+  const original = row
+  await mount()
+  await fill()
+  if (route === 'submissions') await click('光伏阵列')
+  await click('重新提交')
+  row = structuredClone(original)
+  row.taskRevision = otherRevision
+  if (difference === '意见') row.history[2].note = '虚构另一退回意见'
+  else row.history[1].photos = [meta({ ...b, name: a.name })]
+  const before = structuredClone(row)
+  const count = originals.size
+  await click('确认提交')
+  await vi.waitFor(() => expect(posts()).toHaveLength(1))
+  const [url, init] = posts()[0]
+  expect(url).toBe(`${base}${path}/${row.id}/${route}`)
+  expect(JSON.parse(String(init.body))).toEqual({
+    action: 'submit',
+    version: 3,
+    taskRevision: originalRevision,
+    note: fields.note,
+    itemResults: fields.values,
+    ...(route === 'submissions' ? { photos: [png] } : {}),
+  })
+  await wait('工单版本或流转状态已变更')
+  expect(button('重新提交').disabled).toBe(true)
+  await click('只读回查')
+  await wait('请核对旧稿')
+  expect(button('重新提交').disabled).toBe(true)
+  expect(query('.old-draft').textContent).toContain(fields.note)
+  const saved = new ProductionDrafts().read(row)
+  expect(saved).toMatchObject({ taskRevision: originalRevision, note: fields.note, pending: false })
+  expect(saved?.missingPhotos ?? 0).toBe(route === 'submissions' ? 1 : 0)
+  expect(row).toEqual(before)
+  expect(originals.size).toBe(count)
+  expect(posts()).toHaveLength(1)
+})
+
+it('原单依据非法时隔离清单单项，详情及直接提交均拒绝', async () => {
+  const signal = new AbortController().signal
+  const invalidValues = [undefined, null, '', 1, [originalRevision], 'A'.repeat(64), 'z'.repeat(64), '1'.repeat(63), 'a'.repeat(65)]
+  for (const value of invalidValues) {
+    const invalid = { ...row, id: 'invalid', taskRevision: value } as ProductionTask
+    expect(await productionList(async () => [invalid, row], signal)).toEqual([row])
+    await expect(productionDetail(async () => invalid, invalid.id, signal)).rejects.toThrow('不符')
+    expect(submission(invalid, fields)).toBeUndefined()
+    await expect(submitExecution(productionRequest, invalid, fields, signal)).rejects.toThrow('不符')
+  }
+  expect(posts()).toHaveLength(0)
+})
+
+it.each(['demo', 'local'])('原单依据 %s 同版仅摘要变化，不误用原说明及新图', async mode => {
+  row.taskRevision = originalRevision
+  await mount(mode)
+  await fill()
+  await click('光伏阵列')
+  const store = mode === 'demo' ? localStorage : sessionStorage
+  const raw = JSON.stringify(store)
+  row.taskRevision = otherRevision
+  await click('刷新')
+  await wait('请核对旧稿')
+  expect(query<HTMLTextAreaElement>('[aria-label=执行说明]').value).toBe('')
+  expect(button('提交执行结果').disabled).toBe(true)
+  expect(JSON.stringify(store)).toBe(raw)
+  await unmount()
+  await mount(mode)
+  expect(button('提交执行结果').disabled).toBe(true)
+  expect(query('.old-draft').textContent).toContain('本机未保存 1 张新图')
+  row.taskRevision = originalRevision
+  await click('刷新')
+  await wait('需重选 1 张')
+  await click('光伏阵列')
+  await send()
+  await wait('已核对本次提交')
+  expect(JSON.parse(String(posts()[0][1].body)).taskRevision).toBe(originalRevision)
+  expect(posts()).toHaveLength(1)
+  expect(store.length).toBe(0)
+})
+
+it('原单依据清单与详情不符时不开表，重新读取一致后可办理', async () => {
+  row.taskRevision = originalRevision
+  vi.stubEnv('VITE_IDENTITY_MODE', 'demo')
+  vi.stubEnv('VITE_API_BASE', base)
+  await act(() => render(<PadRoot />, root))
+  await wait('暂无巡检任务')
+  await click('生产待办')
+  await wait(row.title)
+  row.taskRevision = otherRevision
+  await act(() => query<HTMLButtonElement>('.production .row').click())
+  await wait('清单与详情不一致')
+  expect(root.querySelector('.production-fields')).toBeNull()
+  await click('只读回查')
+  await wait('执行说明')
+  await fill()
+  await send()
+  await wait('已核对本次提交')
+  expect(JSON.parse(String(posts()[0][1].body)).taskRevision).toBe(otherRevision)
+})
+
+it.each(['旧值', '非法', '缺失'])('原单依据回执%s时不认成功，也不因同结果重读清稿', async fault => {
+  row.taskRevision = originalRevision
+  await mount()
+  await fill()
+  onPost = receipt => {
+    if (fault === '缺失') delete receipt.taskRevision
+    else receipt.taskRevision = fault === '旧值' ? originalRevision : 'invalid'
+    return Response.json(receipt)
+  }
+  await send()
+  await wait('提交结果未核实')
+  await click('只读回查')
+  await wait('无法确认提交人')
+  expect(localStorage.length).toBe(1)
+  expect(posts()).toHaveLength(1)
+})
+
+it('原单依据同版回执和回查不同不能清稿，重开仍保稿，归档后按前缀核实', async () => {
+  row.taskRevision = originalRevision
+  await mount()
+  await fill()
+  onPost = receipt => {
+    row.taskRevision = otherRevision
+    return Response.json(receipt)
+  }
+  await send()
+  await wait('提交结果未核实')
+  await unmount()
+  await mount()
+  expect(localStorage.length).toBe(1)
+  expect(root.textContent).not.toContain('已核对本次提交')
+  review('archive')
+  delete row.taskRevision
+  await click('刷新工单')
+  await wait('已核对本次提交')
+  expect(localStorage.length).toBe(0)
+  expect(posts()).toHaveLength(1)
+})
+
+it('原单依据不同的存稿不可直接提交，旧格式草稿在新服务仍能沿当前工单提交', async () => {
+  const store = new ProductionDrafts()
+  const old = store.save(row, fields)
+  row.taskRevision = originalRevision
+  expect(submission(row, old)?.taskRevision).toBe(originalRevision)
+  const saved = store.save(row, fields, old)
+  const other = { ...row, taskRevision: otherRevision }
+  expect(submission(other, saved)).toBeUndefined()
+  await expect(submitExecution(productionRequest, other, saved, new AbortController().signal)).rejects.toThrow('请检查')
+  expect(posts()).toHaveLength(0)
+})
+
+it('原单依据变化后同版待核稿不能改绑，回原单只读核实后恢复', async () => {
+  row.taskRevision = originalRevision
+  await mount()
+  await fill()
+  await click('提交执行结果')
+  sender.mockRejectedValueOnce(new TypeError('虚构回执中断'))
+  await click('确认提交')
+  await wait('提交结果未核实')
+  const raw = JSON.stringify(localStorage)
+  row.taskRevision = otherRevision
+  await click('只读回查')
+  await wait('请核对旧稿')
+  expect(JSON.stringify(localStorage)).toBe(raw)
+  expect(button('提交执行结果').disabled).toBe(true)
+  row.taskRevision = originalRevision
+  await click('刷新')
+  await wait('只读回查未见工单变更')
+  expect(button('提交执行结果').disabled).toBe(false)
+  expect(posts()).toHaveLength(1)
 })
