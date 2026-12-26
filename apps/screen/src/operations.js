@@ -144,9 +144,17 @@ export function productionSummary(tasks, site, month) {
 export function defectSummary(stats, site) {
   const { stationId, total, open, byStatus } = stats;
   check(stationId === site && count(total) && count(open));
-  check([byStatus.reported, byStatus.submitted, byStatus.returned, byStatus.archived].every(count));
-  check(open === byStatus.reported + byStatus.submitted + byStatus.returned && total === open + byStatus.archived);
-  return { total, open, ...byStatus };
+  check(byStatus && typeof byStatus === 'object' && !Array.isArray(byStatus));
+  // Only the explicit empty bucket represents missing status on legacy records.
+  const keys = ['reported', 'submitted', 'returned', 'archived'];
+  const hasUnknown = Object.hasOwn(byStatus, '');
+  if (hasUnknown) keys.push('');
+  check(Object.keys(byStatus).length === keys.length);
+  check(keys.every(key => Object.hasOwn(byStatus, key) && count(byStatus[key])));
+  const { reported, submitted, returned, archived } = byStatus;
+  const unknown = hasUnknown ? byStatus[''] : 0;
+  check(open === reported + submitted + returned + unknown && total === open + archived);
+  return { total, open, reported, submitted, returned, archived, ...(unknown ? { unknown } : {}) };
 }
 
 export async function readOperations(site, month, signal) {

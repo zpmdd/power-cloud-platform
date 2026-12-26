@@ -145,6 +145,55 @@ test('缺陷按报缺月统计，未归档三项与总数对账', () => {
   assert.throws(() => defectSummary({ ...defects, open: 5 }, site));
 });
 
+test('旧单空状态单列在未归档内，不计入待消缺，也不采用额外字段的计数', () => {
+  const only = { reported: 0, submitted: 0, returned: 0, archived: 0 };
+  assert.deepEqual(defectSummary({
+    stationId: site, total: 1, open: 1, byStatus: { ...only, '': 1 }
+  }, site), { total: 1, open: 1, ...only, unknown: 1 });
+  for (const n of [0, 2]) {
+    const total = defects.total + n;
+    const open = defects.open + n;
+    const stats = { ...defects, total, open, unknown: 99, byStatus: { ...defects.byStatus, '': n } };
+    assert.deepEqual(defectSummary(stats, site), { total, open, ...defects.byStatus, ...(n ? { unknown: n } : {}) });
+  }
+});
+
+test('空状态须为明确的非负安全整数，拒绝其他键、缺项、跨站及数量矛盾', () => {
+  const byStatus = { ...defects.byStatus, '': 1 };
+  const stats = { ...defects, total: 11, open: 7, byStatus };
+  const reject = changes => assert.throws(() => defectSummary({ ...stats, ...changes }, site), /运营数据/);
+  for (const value of [-1, 0.5, '1', null, false, undefined, Number.MAX_SAFE_INTEGER + 1]) {
+    reject({ byStatus: { ...byStatus, '': value } });
+    reject({ total: defects.total, open: defects.open, byStatus: { ...byStatus, '': value } });
+  }
+  for (const key of [' ', 'other', 'unknown', 'open', 'total']) {
+    reject({ byStatus: { ...byStatus, [key]: 0 } });
+  }
+  reject({ stationId: 'S2' });
+  reject({ total: 10 });
+  reject({ open: 6, total: 10 });
+  reject({ byStatus: defects.byStatus });
+  reject({ byStatus: { ...byStatus, returned: 1 } });
+  reject({ byStatus: { ...byStatus, archived: 3 } });
+  reject({ byStatus: { reported: 1, submitted: 5, archived: 4, '': 1 } });
+});
+
+test('联合刷新时未知状态不代替空状态，修正后恢复当月统计', async t => {
+  const stats = { ...defects, total: 11, open: 7 };
+  let status = 'other';
+  t.mock.method(globalThis, 'fetch', async url => url.endsWith('/defects/stats?month=' + month)
+    ? Response.json({ ...stats, byStatus: { ...stats.byStatus, [status]: 1 } })
+    : new Response(null, { status: 503 }));
+  const load = () => readOperations(site, month, new AbortController().signal);
+  const invalid = await load();
+  assert.equal(invalid.defects, null);
+  assert.equal(invalid.errors.defects, '数据不一致，请联合刷新');
+  status = '';
+  const valid = await load();
+  assert.equal(valid.errors.defects, undefined);
+  assert.deepEqual(valid.defects, { total: 11, open: 7, ...defects.byStatus, unknown: 1 });
+});
+
 test('拒绝跨站、跨年和不完整的对应数据', () => {
   assert.throws(() => annualSummary(annual, 'S2', month));
   assert.throws(() => annualSummary(annual, site, '2025-11'));
