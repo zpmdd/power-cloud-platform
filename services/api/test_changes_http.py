@@ -1,10 +1,10 @@
 """在本机临时业务库核对站内操作记录与业务操作的一一对应关系。"""
 import json
 import secrets
-import sqlite3
 import unittest
-from contextlib import closing
 
+import database
+import testkit
 import test_accounts_http
 from identity import create_account
 from modules.evidence.test_evidence import png, upload
@@ -54,9 +54,8 @@ class StationActivityTest(unittest.TestCase):
                                           "resource", "action", "subjectId", "version"})
         self.assertNotIn(result["note"], json.dumps(events, ensure_ascii=False))
         # 记录写入失败时，业务行也不能落库。
-        with closing(sqlite3.connect(self.business)) as db, db:
-            db.execute("""CREATE TRIGGER stop_log BEFORE INSERT ON activity_records
-                          BEGIN SELECT RAISE(ABORT, '事务回滚测试'); END""")
+        with database.session(self.business, "business", write=True) as db:
+            testkit.reject_write(db, "stop_log", "activity_records")
         self.request(tasks, writer, method="POST", body={"planId": "S1-P2"}, status=503)
         self.assertEqual(len(self.request(tasks, reader)), 1)
         self.assertEqual(self.request(log, reader)["items"], events)
@@ -98,15 +97,13 @@ class StationActivityTest(unittest.TestCase):
         body = dict(upload(png()), registerVersion=1, version=0, requestId=secrets.token_hex(16))
         original = self.request(path, writer)
         self.request(path, reader, method="POST", body=body, status=403)
-        with closing(sqlite3.connect(self.business)) as db, db:
-            db.execute("""CREATE TRIGGER check_attachment BEFORE INSERT ON activity_records
-                          WHEN NEW.resource='asset'
-                          BEGIN SELECT RAISE(ABORT, '事务回滚测试'); END""")
+        with database.session(self.business, "business", write=True) as db:
+            testkit.reject_write(db, "check_attachment", "activity_records", "NEW.`resource`='asset'")
         self.request(path, writer, method="POST", body=body, status=503)
         self.assertEqual(self.request(path, reader), original)
         self.assertEqual(self.request(log, reader)["items"], [])
-        with closing(sqlite3.connect(self.business)) as db, db:
-            db.execute("DROP TRIGGER check_attachment")
+        with database.session(self.business, "business", write=True) as db:
+            testkit.allow_write(db, "check_attachment")
         receipt = self.request(path, writer, method="POST", body=body)
         self.assertEqual(self.request(path, writer, method="POST", body=body), receipt)
         self.request(path, writer, method="POST", body=dict(body, requestId=secrets.token_hex(16)), status=409)

@@ -1,14 +1,13 @@
 """电量报表并读时，站点和修订仍可使用各自事务。"""
 import json
-import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 from http.client import HTTPConnection
-from pathlib import Path
 from unittest.mock import patch
 
+import testkit
 import server
 
 
@@ -16,13 +15,13 @@ class ReportQueueTest(unittest.TestCase):
     month = "/api/stations/S1/reports?month=2026-11"
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.databases = {}
         self.http = self.start("first")
 
     def start(self, name):
-        http = server.create_server(self.root / (name + ".sqlite"))
+        if name not in self.databases:
+            self.databases[name] = testkit.fresh(self)
+        http = server.create_server(self.databases[name])
         self.addCleanup(http.server_close)
         thread = threading.Thread(target=http.serve_forever, args=(0.02,), daemon=True)
         thread.start()
@@ -32,7 +31,7 @@ class ReportQueueTest(unittest.TestCase):
 
     @staticmethod
     def request(http, path, body=None):
-        with closing(HTTPConnection("127.0.0.1", http.server_port, timeout=5)) as client:
+        with closing(HTTPConnection("127.0.0.1", http.server_port, timeout=8)) as client:
             client.request("GET" if body is None else "PUT", path, body and json.dumps(body),
                            {"X-Demo-Role": "operator", "Content-Type": "application/json"})
             response = client.getresponse()

@@ -1,9 +1,9 @@
 """月报与下载按同一站点、月份、版本和日值核对。"""
-import sqlite3
 import unittest
 from datetime import date, timedelta
 from urllib.parse import urlsplit
 
+import testkit
 import domain
 import server
 
@@ -13,9 +13,7 @@ class MonthSnapshotTest(unittest.TestCase):
     url = "energy?month=2026-11&includeGeneration=1"
 
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.db.row_factory = sqlite3.Row
-        self.addCleanup(self.db.close)
+        self.db = testkit.module_db(self)
         domain.initialize(self.db)
         server.REGISTRY["generation"].initialize(self.db)
 
@@ -68,15 +66,15 @@ class MonthSnapshotTest(unittest.TestCase):
         original = self.read(download)
         self.db.executemany("INSERT INTO daily VALUES('S1',?,1,1)", (
             ((date(2019, 1, 1) + timedelta(days=i)).isoformat(),) for i in range(1800)))
-        # 按整千步计，留足少量查询开销，同时识别逐日遍历整站历史的退化。
-        ticks = []
-        self.db.set_progress_handler(lambda: ticks.append(1), 1000)
-        try:
-            self.assertEqual(self.read(url), expected)
-            self.assertEqual(self.read(download), original)
-        finally:
-            self.db.set_progress_handler(None, 0)
-        self.assertLess(len(ticks), 5)
+        # 直接看当前 MySQL 会话的读行计数，防止每月查询扫描整站历史。
+        def reads():
+            result = self.db._query("SHOW SESSION STATUS LIKE 'Handler_read_%'")
+            return sum(int(value) for _, value in result)
+
+        before = reads()
+        self.assertEqual(self.read(url), expected)
+        self.assertEqual(self.read(download), original)
+        self.assertLess(reads() - before, 200)
 
     def test_reject_wrong_parameters_station_and_month(self):
         self.reject(self.url + "&includeGeneration=0", 400)

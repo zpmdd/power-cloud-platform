@@ -1,12 +1,12 @@
 """虚构项目部跨站下达，实测请求重放、作用域与整批事务。"""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from hashlib import sha256
 import json
 from secrets import token_hex
-import sqlite3
 import unittest
 
+import database
+import testkit
 import test_accounts_http
 import test_trial_stations
 from check_business_restore import check_project_records
@@ -120,16 +120,15 @@ class ProjectDispatch(unittest.TestCase):
         self.send(self.base, dict(body, requestId=""), 400)
         self.send(self.base, dict(body, snapshot="0" * 64), 409)
         self.send(self.base, dict(body, preview=True), 400)
-        with closing(sqlite3.connect(self.demo)) as db, db:
-            db.execute("""CREATE TRIGGER stop_batch BEFORE INSERT ON activity_records
-                          WHEN NEW.stationId != 'S1' BEGIN SELECT RAISE(ABORT,'rollback'); END""")
+        with database.session(self.demo, "demo", write=True) as db:
+            testkit.reject_write(db, "stop_batch", "activity_records", "NEW.`stationId` != 'S1'")
         self.send(self.base, body, 503)
         self.send(self.base + "/" + body["requestId"], code=404)
         for sid in ("S1", self.sid):
             self.assertEqual(self.tasks(sid), [])
             self.assertEqual(self.send(f"stations/{sid}/activity?resource=production", role="manager")["items"], [])
-        with closing(sqlite3.connect(self.demo)) as db, db:
-            db.execute("DROP TRIGGER stop_batch")
+        with database.session(self.demo, "demo", write=True) as db:
+            testkit.allow_write(db, "stop_batch")
         self.assertEqual(len(self.send(self.base, body)["tasks"]), 2)
 
     def test_local_actors_have_separate_receipts_and_original_scope(self):
@@ -153,14 +152,13 @@ class ProjectDispatch(unittest.TestCase):
         receipt = self.send(self.base, body)
         path = self.base + "/" + body["requestId"]
         initial = receipt["tasks"][0]
-        with closing(sqlite3.connect(self.demo)) as db:
-            db.row_factory = sqlite3.Row
+        with database.session(self.demo, "demo", write=True) as db:
             # 两个存放位置即便同步混入了后续动作，也不能据此宣称下达回执可信。
             for extra in ({"photos": [{"id": "a" * 32}]}, {"itemResults": {}}, {"before": {}}):
                 wrong = json.loads(json.dumps(receipt))
                 event = wrong["tasks"][0]["history"][0]
                 event.update(extra)
-                with self.subTest(field=next(iter(extra))), db:
+                with self.subTest(field=next(iter(extra))), testkit.transaction(db):
                     db.execute("UPDATE production_project_batches SET receipt=?", (json.dumps(wrong),))
                     db.execute("UPDATE production_tasks SET history=? WHERE id=?",
                                (json.dumps([event]), initial["id"]))
@@ -170,7 +168,7 @@ class ProjectDispatch(unittest.TestCase):
                     check_project_records(db)
                 self.assertEqual(db.execute("SELECT count(*) FROM production_tasks").fetchone()[0], 2)
                 self.assertEqual(db.execute("SELECT count(*) FROM production_project_batches").fetchone()[0], 1)
-            with db:
+            with testkit.transaction(db):
                 db.execute("UPDATE production_project_batches SET receipt=?", (json.dumps(receipt),))
                 db.execute("UPDATE production_tasks SET history=? WHERE id=?",
                            (json.dumps(initial["history"]), initial["id"]))
@@ -185,8 +183,7 @@ class ProjectDispatch(unittest.TestCase):
         receipt = self.send(self.base, body)
         path = self.base + "/" + body["requestId"]
         initial = receipt["tasks"][0]
-        with closing(sqlite3.connect(self.demo)) as db:
-            db.row_factory = sqlite3.Row
+        with database.session(self.demo, "demo", write=True) as db:
             for value in (True, 1.0, 2):
                 for location in ("receipt", "record", "both"):
                     with self.subTest(value=repr(value), location=location):
@@ -194,7 +191,7 @@ class ProjectDispatch(unittest.TestCase):
                         copy["tasks"][0]["history"][0]["planVersion"] = value
                         evidence = receipt if location == "record" else copy
                         history = initial["history"] if location == "receipt" else copy["tasks"][0]["history"]
-                        with db:
+                        with testkit.transaction(db):
                             db.execute("UPDATE production_project_batches SET receipt=?", (json.dumps(evidence),))
                             db.execute("UPDATE production_tasks SET history=? WHERE id=?",
                                        (json.dumps(history), initial["id"]))
@@ -203,7 +200,7 @@ class ProjectDispatch(unittest.TestCase):
                         with self.assertRaises(Mismatch):
                             check_project_records(db)
                         self.assertEqual(len(self.tasks("S1")), 1)
-            with db:
+            with testkit.transaction(db):
                 db.execute("UPDATE production_project_batches SET receipt=?", (json.dumps(receipt),))
                 db.execute("UPDATE production_tasks SET history=? WHERE id=?",
                            (json.dumps(initial["history"]), initial["id"]))
@@ -218,8 +215,7 @@ class ProjectDispatch(unittest.TestCase):
         first = receipt["tasks"][0]
         path = "stations/S1/production/tasks/" + first["id"]
         self.send(path, dict(startDate="2026-11-14", endDate="2026-11-19", version=1, reason="调整日期"), put=True)
-        with closing(sqlite3.connect(self.demo)) as db:
-            db.row_factory = sqlite3.Row
+        with database.session(self.demo, "demo", write=True) as db:
             check_project_records(db)
             for statement in ("DELETE FROM production_project_batches",
                               "UPDATE production_project_batches SET signature='changed'",

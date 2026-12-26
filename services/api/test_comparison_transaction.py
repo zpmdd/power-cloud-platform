@@ -1,14 +1,13 @@
 """跨站读取期间，另一连接提交的修订只应在下次查询可见。"""
 import json
-import sqlite3
-import tempfile
 import threading
 import unittest
 from contextlib import closing
 from http.client import HTTPConnection
-from pathlib import Path
 from unittest.mock import patch
 
+import database
+import testkit
 from domain import monthly, revise
 from server import REGISTRY, create_server
 
@@ -17,14 +16,9 @@ class ComparisonTransactionTest(unittest.TestCase):
     path = "/api/reports/comparison?station=S2&station=S1&year=2026&startMonth=11&endMonth=11"
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.path_db = Path(tmp.name) / "sample.sqlite"
-        server = create_server(self.path_db)
+        self.config = testkit.fresh(self)
+        server = create_server(self.config)
         self.addCleanup(server.server_close)
-        # 只在临时库启用 WAL，使写入可以在读取下一站之前提交。
-        with closing(sqlite3.connect(self.path_db)) as db:
-            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
         self.port = server.server_port
         thread = threading.Thread(target=server.serve_forever, args=(0.03,), daemon=True)
         thread.start()
@@ -48,8 +42,7 @@ class ComparisonTransactionTest(unittest.TestCase):
             grid = read_grid(db, sid, *args, **kwargs)
             sequence.append(sid)
             if sid == "S2":
-                with closing(sqlite3.connect(self.path_db)) as writer, writer:
-                    writer.row_factory = sqlite3.Row
+                with database.session(self.config, "demo", write=True) as writer:
                     first = monthly(writer, "S1", "2026-11")["days"][0]
                     revise(writer, "S1", first["date"], "operator",
                            dict(version=first["version"], kwh=first["kwh"] + 1, reason="虚构样例修订"))

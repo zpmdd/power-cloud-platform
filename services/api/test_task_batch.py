@@ -1,14 +1,12 @@
 """在独立临时库中核对虚构巡检任务、旧文字单和事务边界。"""
 import csv
 import json
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from pathlib import Path
 from threading import Barrier
 
+import database
+import testkit
 import domain
 import task_batch
 from inspection import assignment
@@ -30,21 +28,15 @@ def review(tasks, action="archive", note=""):
 
 class TaskBatchTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.path = Path(tmp.name) / "sample.sqlite"
-        self.db = sqlite3.connect(self.path)
-        self.db.row_factory = sqlite3.Row
-        self.addCleanup(self.db.close)
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             domain.initialize(self.db)
             standards.initialize(self.db)
             evidence.initialize(self.db)
             task_batch.initialize(self.db)
 
     def call(self, body=None, path="import", role="operator", sid="S1", query=None):
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+        with testkit.transaction(self.db, write=True):
             return task_batch.handle(self.db, "GET" if body is None else "POST",
                                      sid, [path], query or {}, role, body or {})
 
@@ -63,7 +55,7 @@ class TaskBatchTest(unittest.TestCase):
         return dict(preview=False, csv=text, previewId=report["previewId"], requestId="sample-import")
 
     def configure(self, pid="S1-P1", enabled=False):
-        with self.db:
+        with testkit.transaction(self.db):
             plan = standards.handle(self.db, "GET", "S1", ["plans", pid], {}, "operator", {})
             body = dict(version=plan["version"], workPlan=plan["workPlan"], enabled=enabled,
                         cycle="每月", bindings=plan["bindings"], reason="虚构方案调整")
@@ -76,7 +68,7 @@ class TaskBatchTest(unittest.TestCase):
                                     if item["inputType"] == "multiChoice" else item["example"])
                                for item in task["inspectionItems"]]
         body.update(changes)
-        with self.db:
+        with testkit.transaction(self.db):
             return domain.change_task(self.db, "S1", task["id"], "operator", body,
                                       save_photos=evidence.save)
 
@@ -201,7 +193,7 @@ class TaskBatchTest(unittest.TestCase):
         request = self.confirm(sample(2))
         receipt = self.call(request)
         good, original = receipt["tasks"]
-        with self.db:
+        with testkit.transaction(self.db):
             # 模拟早期已有完整回执、尚未为单张任务保留摘要的归档格式。
             self.db.execute("DELETE FROM task_item_snapshots")
             for task in (good, original):
@@ -216,7 +208,7 @@ class TaskBatchTest(unittest.TestCase):
         good = self.submit(good)
         self.assertNotIn("inspectionSnapshot", good)
         damaged = dict(original, inspectionItems=original["inspectionItems"][:-1])
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("UPDATE tasks SET data=? WHERE id=?", (json.dumps(damaged), original["id"]))
         self.assertTrue(domain.task_summary(damaged, forms[damaged["id"]])["itemsIncomplete"])
         with self.assertRaises(domain.Problem) as refused:
@@ -230,7 +222,7 @@ class TaskBatchTest(unittest.TestCase):
         submitted = dict(damaged, status="submitted", version=2, answers=answers,
                          result=good["result"], history=[*damaged["history"], dict(good["history"][1], answers=answers)])
         self.assertTrue(domain.valid_task_items(submitted))
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("UPDATE tasks SET data=? WHERE id=?", (json.dumps(submitted), submitted["id"]))
         for action in ("archive", "return"):
             with self.assertRaises(domain.Problem) as refused:
@@ -269,9 +261,8 @@ class TaskBatchTest(unittest.TestCase):
         gate = Barrier(2, timeout=5)
 
         def confirm(_):
-            with closing(sqlite3.connect(self.path)) as db, db:
-                gate.wait()
-                db.execute("BEGIN IMMEDIATE")
+            gate.wait()
+            with database.session(self.db.config, "demo", write=True) as db:
                 return task_batch.handle(db, "POST", "S1", ["import"], {}, "operator", body)
 
         with ThreadPoolExecutor(2) as pool:
@@ -290,7 +281,7 @@ class TaskBatchTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM task_imports").fetchone()[0], 1)
 
     def test_review_old_and_structured_tasks_preserves_each_submission(self):
-        with self.db:
+        with testkit.transaction(self.db):
             old = domain.change_task(self.db, "S1", None, "operator", {"planId": "S1-P2"})
             task_batch.initialize(self.db)
         new = self.call(self.confirm(sample()))["tasks"][0]
@@ -330,7 +321,7 @@ class TaskBatchTest(unittest.TestCase):
                     dict(body, items=[None]), dict(body, items=[dict(id=a["id"], version=True)]),
                     dict(body, items=[dict(id=a["id"], version=2, photos=[])])):
             self.reject(400, bad, "review", "reviewer")
-        with self.db:
+        with testkit.transaction(self.db):
             elsewhere = domain.change_task(self.db, "S2", None, "operator", {"planId": "S2-P1"})
         before = self.tasks()
         for status, task in [(409, b), (409, dict(b, version=2)), (404, elsewhere)]:
@@ -346,13 +337,12 @@ class TaskBatchTest(unittest.TestCase):
 
     def test_receipt_and_outer_transaction_rollback(self):
         body = self.confirm(sample(2))
-        self.db.execute("""CREATE TRIGGER stop_receipt BEFORE INSERT ON task_imports
-                           BEGIN SELECT RAISE(ABORT, '虚构回执保存失败'); END""")
+        testkit.reject_write(self.db, "stop_receipt", "task_imports")
         self.assertIn("回执", self.reject(503, body))
         self.assertFalse(self.tasks())
         self.assertEqual(domain.imported_forms(self.db, "S1"), {})
-        self.db.execute("DROP TRIGGER stop_receipt")
-        self.db.execute("BEGIN IMMEDIATE")
+        testkit.allow_write(self.db, "stop_receipt")
+        self.db.begin_write()
         task_batch.initialize(self.db)
         result = task_batch.handle(self.db, "POST", "S1", ["import"], {}, "operator", body)
         self.assertEqual(self.tasks(), result["tasks"])
@@ -363,17 +353,13 @@ class TaskBatchTest(unittest.TestCase):
 
     def test_failure_on_second_write_rolls_back_both_batches(self):
         body = self.confirm(sample(2))
-        self.db.execute("""CREATE TRIGGER stop_import BEFORE INSERT ON tasks
-                           WHEN (SELECT count(*) FROM tasks)=1
-                           BEGIN SELECT RAISE(ABORT, '虚构第二行写入失败'); END""")
+        testkit.reject_write(self.db, "stop_import", "tasks", "(SELECT count(*) FROM tasks)=1")
         self.assertIn("第 3 行", self.reject(503, body))
         self.assertFalse(self.tasks())
         self.assertEqual(self.db.execute("SELECT count(*) FROM task_imports").fetchone()[0], 0)
-        self.db.execute("DROP TRIGGER stop_import")
+        testkit.allow_write(self.db, "stop_import")
         tasks = [self.submit(t) for t in self.call(body)["tasks"]]
-        self.db.execute("""CREATE TRIGGER stop_review BEFORE UPDATE ON tasks
-                           WHEN OLD.rowid=2
-                           BEGIN SELECT RAISE(ABORT, '虚构第二单写入失败'); END""")
+        testkit.reject_write(self.db, "stop_review", "tasks", "OLD.`pc_order`=(SELECT MAX(pc_order) FROM tasks)", update=True)
         error = self.reject(503, review(tasks), "review", "reviewer")
         self.assertIn("第 2 行", error)
         self.assertIn(tasks[1]["id"], error)

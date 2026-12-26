@@ -6,12 +6,13 @@ from io import StringIO
 import json
 from pathlib import Path
 from secrets import token_hex
-import sqlite3
 import tempfile
 from threading import Thread
 import unittest
 from unittest.mock import patch
 
+import database
+import testkit
 from domain import Problem
 from runtime_log import RuntimeLog, summarize
 from server import create_server
@@ -22,7 +23,7 @@ class RuntimeTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.db = self.root / "sample.sqlite"
+        self.db = testkit.fresh(self)
 
     def serve(self, console=False):
         self.http = create_server(self.db, runtime_dir=None if console else self.root)
@@ -50,14 +51,13 @@ class RuntimeTest(unittest.TestCase):
         self.serve()
         base = "stations/S1/"
         task = {"planId": "S1-P1"}
-        with closing(sqlite3.connect(self.db)) as db, db:
-            db.execute("CREATE TRIGGER stop_activity BEFORE INSERT ON activity_records "
-                       "BEGIN SELECT RAISE(ABORT, 'private-failure'); END")
+        with database.session(self.db, "demo", write=True) as db:
+            testkit.reject_write(db, "stop_activity", "activity_records")
         failed, error = self.send(base + "tasks", 503, task)
         self.assertNotIn("private-failure", str(error))
         self.assertEqual(self.send(base + "tasks")[1], [])
-        with closing(sqlite3.connect(self.db)) as db, db:
-            db.execute("DROP TRIGGER stop_activity")
+        with database.session(self.db, "demo", write=True) as db:
+            testkit.allow_write(db, "stop_activity")
         success, saved = self.send(base + "tasks", body=task)
         events = self.send(base + "activity", role="manager")[1]["items"]
         self.assertEqual([row["subjectId"] for row in events], [saved["id"]])
@@ -68,7 +68,7 @@ class RuntimeTest(unittest.TestCase):
         self.assertEqual(report["serverErrors"], {"tasks": 1})
         self.assertGreaterEqual(report["p95Ms"], 0)
         raw = (self.folder / "requests.log").read_text()
-        for private in (saved["id"], "S1", "manager", "private-failure", "localhost", str(self.root)):
+        for private in (saved["id"], "S1", "manager", "private-failure", "localhost", str(self.root), self.db.name):
             self.assertNotIn(private, raw)
 
     def test_permit_category_keeps_station_and_record_out_of_runtime_log(self):
@@ -164,7 +164,7 @@ class RuntimeTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "第 1 行"):
                 summarize(later.folder)
         with self.assertRaises(Problem):
-            create_server(self.db, runtime_dir=self.db)
+            create_server(self.db, runtime_dir=self.folder / "requests.log")
 
     def test_repeated_request_ids_within_and_across_files(self):
         self.serve()

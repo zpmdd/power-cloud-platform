@@ -4,12 +4,12 @@ from contextlib import closing
 from http.client import HTTPConnection
 import json
 from secrets import token_hex
-import sqlite3
 from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
 import access_trial
+import database
 import test_accounts_http
 from domain import Problem
 from identity import AccountDirectory, create_account
@@ -24,6 +24,7 @@ class AccessTrial(unittest.TestCase):
 
     def setUp(self):
         test_accounts_http.AccountServerTest.setUp(self)
+        self.actor_ids = set()
         self.admin, self.admin_body = self.create("operator", ["S1"])
         self.target, self.body = self.create("manager", ["S1", "S2"])
         self.other, self.other_body = self.create("operator", ["S1"])
@@ -32,11 +33,10 @@ class AccessTrial(unittest.TestCase):
 
     def create(self, role, stations):
         values = dict(username=token_hex(12), password=token_hex(24))
-        known = set()
-        if self.accounts.exists():
-            known = {a["actorId"] for a in AccountDirectory(self.accounts).list()}
         create_account(self.accounts, **values, role=role, stations=stations)
-        [actor] = [a["actorId"] for a in AccountDirectory(self.accounts).list() if a["actorId"] not in known]
+        current = {a["actorId"] for a in AccountDirectory(self.accounts).list()}
+        [actor] = current - self.actor_ids
+        self.actor_ids = current
         return actor, values
 
     def start(self, admin=True):
@@ -213,7 +213,7 @@ class AccessTrial(unittest.TestCase):
 
         def interrupted(*args):
             yield next(original(*args))
-            raise sqlite3.OperationalError()
+            raise database.OperationalError()
 
         with patch.object(departments, "prior_trees", interrupted):
             self.request("stations", token, status=503)
@@ -223,8 +223,6 @@ class AccessTrial(unittest.TestCase):
         self.start()
         self.put(self.bind, self.rule(0, "S1-PRD"))
         token = self.login(self.body)["token"]
-        with closing(sqlite3.connect(self.business)) as db:
-            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
         self.department("S1-FIELD", parentId="S1-HQ")
         original = departments.prior_trees
         paused, resume = Event(), Event()
@@ -257,8 +255,6 @@ class AccessTrial(unittest.TestCase):
         server = self.start()
         self.put(self.bind, self.rule(0, "S1-PRD"))
         token = self.login(self.body)["token"]
-        with closing(sqlite3.connect(self.business)) as db:
-            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
         with business_transaction(server, write=False) as snapshot:
             self.assertEqual(access_trial.organization.read_for_access(snapshot)["version"], 1)
             self.department("S1-FIELD", parentId="S1-HQ")

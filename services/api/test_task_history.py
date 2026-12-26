@@ -1,17 +1,16 @@
 """巡检的动作序列由最初的文字工单延续至今。"""
 import copy
 import json
-import sqlite3
 import unittest
 from unittest.mock import Mock
 
+import testkit
 import domain
 
 
 class TaskHistoryTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
+        self.db = testkit.module_db(self)
         domain.initialize(self.db)
         self.task = domain.change_task(self.db, "S1", None, "operator", {"planId": "S1-P1"})
 

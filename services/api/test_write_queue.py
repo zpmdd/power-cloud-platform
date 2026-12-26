@@ -1,11 +1,10 @@
 """本机服务写入等待与提交边界。使用独立临时库与实际回环请求。"""
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from threading import Event
 from unittest.mock import patch
 
+import database
 import server
 import test_report_queue
 
@@ -50,13 +49,11 @@ class WriteQueueTest(unittest.TestCase):
         with patch.object(server, "WRITE_WAIT_SECONDS", 0.05):
             with self.http.writer:
                 self.assertEqual(self.request(self.http, self.day, self.change())[0], 503)
-            with closing(sqlite3.connect(self.http.db_path)) as external:
-                external.execute("BEGIN IMMEDIATE")
+            with database.session(self.http.db_path, "demo", write=True):
                 self.assertEqual(self.request(self.http, self.day, self.change())[0], 503)
-                external.rollback()
         self.assertEqual(self.request(self.http, self.month)[1]["actualKwh"], 5459280)
         self.assertEqual(self.request(self.http, self.day, {"version": 1})[0], 400)
-        with patch.object(server, "record_changes", side_effect=sqlite3.OperationalError()):
+        with patch.object(server, "record_changes", side_effect=database.OperationalError()):
             self.assertEqual(self.request(self.http, self.day, self.change())[0], 503)
         self.assertEqual(self.request(self.http, self.month)[1]["actualKwh"], 5459280)
         self.assertEqual(self.request(self.http, self.day, self.change())[0], 200)

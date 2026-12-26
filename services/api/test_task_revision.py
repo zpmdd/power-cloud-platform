@@ -1,17 +1,17 @@
 """用回环 HTTP 和独立虚构库复核普通巡检的同号同版分歧。"""
 import json
-import sqlite3
 import unittest
-from contextlib import closing
 from hashlib import sha256
 
+import database
+import testkit
 import domain
 import server
 from identity import test_business
 from modules import evidence
 from modules.evidence.test_evidence import png, upload
 from test_task_batch import sample
-from test_task_originals import TASKS, state, store
+from test_task_originals import TASKS, store
 
 
 def actions(task):
@@ -33,16 +33,15 @@ class TaskRevisionTest(unittest.TestCase):
     request = test_business.BusinessTest.request
 
     def test_list_batches_photo_lookup_and_rejects_unreferenced_original(self):
-        with closing(sqlite3.connect(":memory:")) as db:
+        with database.session(testkit.fresh(self), "demo", prepare=True) as db:
             domain.initialize(db)
             evidence.initialize(db)
             ids = [domain.change_task(db, "S1", None, "operator", dict(planId="S1-P1"))["id"]
                    for _ in range(32)]
             db.execute("INSERT INTO evidence_photos VALUES(?,?,?,?,?,?,?)",
                        ("S1", ids[0], "extra", 1, "虚构.png", "image/png", png()))
-            queries = []
-            db.set_trace_callback(queries.append)
-            tasks = server._task_list(db, "S1")
+            with testkit.trace(db) as queries:
+                tasks = server._task_list(db, "S1")
             self.assertEqual([t["id"] for t in tasks], ids[::-1])
             self.assertEqual([t["id"] for t in tasks if "taskRevision" not in t], ids[:1])
             self.assertLessEqual(sum("evidence_photos" in q for q in queries), 2)
@@ -58,8 +57,8 @@ class TaskRevisionTest(unittest.TestCase):
 
     def test_same_version_different_return_or_historical_photo(self):
         for demo in (True, False):
-            with self.subTest(demo=demo), self.service(demo=demo), closing(
-                    sqlite3.connect(self.demo if demo else self.business)) as db:
+            with self.subTest(demo=demo), self.service(demo=demo), testkit.observe(
+                    self.demo if demo else self.business, "demo" if demo else "business") as db:
                 task = self.request("operator", TASKS, dict(planId="S1-P2", planVersion=1))
                 path = actions(task)
                 self.raw(db, task)
@@ -75,9 +74,9 @@ class TaskRevisionTest(unittest.TestCase):
                 latest, = self.request("operator", TASKS)
                 self.raw(db, latest)
                 self.assertNotEqual(latest["taskRevision"], returned["taskRevision"])
-                before = state(db)
+                before = testkit.contents(db)
                 self.request("operator", path, submit(returned, photos=[upload(png())]), 409)
-                self.assertEqual(state(db), before)
+                self.assertEqual(testkit.contents(db), before)
                 revised = self.request("operator", path, submit(latest))
                 self.assertEqual(revised["photos"], [])
                 again = self.request("reviewer", path, dict(action="return", note="虚构复核",
@@ -87,19 +86,19 @@ class TaskRevisionTest(unittest.TestCase):
                 raw = png(128, b"\0abc")
                 ref, = copy["history"][1]["photos"]
                 ref["sha256"] = sha256(raw).hexdigest()
-                with db:
+                with testkit.transaction(db):
                     db.execute("UPDATE evidence_photos SET content=? WHERE id=?", (raw, ref["id"]))
                     store(db, copy)
                 latest, = self.request("operator", TASKS)
                 self.raw(db, latest)
                 self.assertNotEqual(latest["taskRevision"], again["taskRevision"])
-                before = state(db)
+                before = testkit.contents(db)
                 self.request("operator", path, submit(again, photos=[upload(png())]), 409)
-                self.assertEqual(state(db), before)
+                self.assertEqual(testkit.contents(db), before)
                 saved = self.request("operator", path, submit(latest, photos=[upload(png())]))
                 self.raw(db, saved)
                 self.assertEqual(saved["version"], 6)
-                with db:
+                with testkit.transaction(db):
                     db.execute("DELETE FROM evidence_photos WHERE id=?", (ref["id"],))
                 damaged, = self.request("reviewer", TASKS)
                 self.assertNotIn("taskRevision", damaged)
@@ -107,8 +106,8 @@ class TaskRevisionTest(unittest.TestCase):
 
     def test_import_retry_and_mixed_review_are_atomic(self):
         for demo in (True, False):
-            with self.subTest(demo=demo), self.service(demo=demo), closing(
-                    sqlite3.connect(self.demo if demo else self.business)) as db:
+            with self.subTest(demo=demo), self.service(demo=demo), testkit.observe(
+                    self.demo if demo else self.business, "demo" if demo else "business") as db:
                 path = TASKS + "/import"
                 csv = sample(2)
                 preview = self.request("operator", path, dict(preview=True, csv=csv))
@@ -124,7 +123,7 @@ class TaskRevisionTest(unittest.TestCase):
                 copy = self.raw(db, old)
                 copy["result"] = copy["history"][-1]["note"] = "另一份虚构填报"
                 store(db, copy)
-                before = state(db)
+                before = testkit.contents(db)
                 self.assertEqual(self.request("operator", path, confirm), receipt)
                 path = TASKS + "/review"
                 for action in ("archive", "return"):
@@ -136,7 +135,7 @@ class TaskRevisionTest(unittest.TestCase):
                         message = self.request("reviewer", path, body, code)["error"]
                         self.assertIn("第 2 行", message)
                         self.assertIn(old["id"], message)
-                        self.assertEqual(state(db), before)
+                        self.assertEqual(testkit.contents(db), before)
                 latest, = [t for t in self.request("reviewer", TASKS) if t["id"] == old["id"]]
                 body = dict(action="return", note="虚构重核", items=[observed(good), observed(latest)])
                 resubmitted = []
@@ -152,28 +151,28 @@ class TaskRevisionTest(unittest.TestCase):
                 # 重取不能把已残缺的首次回执当成完整的派单依据。
                 original = json.loads(db.execute("SELECT result FROM task_imports").fetchone()[0])
                 original["tasks"][1]["history"] = []
-                with db:
+                with testkit.transaction(db):
                     db.execute("UPDATE task_imports SET result=?", (json.dumps(original),))
-                before = state(db)
+                before = testkit.contents(db)
                 intact, damaged = self.request("operator", TASKS + "/import", confirm)["tasks"]
                 self.assertEqual(intact, receipt["tasks"][0])
                 self.assertEqual(damaged, original["tasks"][1])
                 self.assertNotIn("taskRevision", damaged)
-                self.assertEqual(state(db), before)
+                self.assertEqual(testkit.contents(db), before)
 
     def test_invalid_revision_and_legacy_text_actions(self):
         for demo in (True, False):
-            with self.subTest(demo=demo), self.service(demo=demo), closing(
-                    sqlite3.connect(self.demo if demo else self.business)) as db:
+            with self.subTest(demo=demo), self.service(demo=demo), testkit.observe(
+                    self.demo if demo else self.business, "demo" if demo else "business") as db:
                 task = self.request("operator", TASKS, dict(planId="S1-P1"))
                 path = actions(task)
                 body = dict(action="submit", version=1, note="虚构文字")
-                before = state(db)
+                before = testkit.contents(db)
                 for invalid in (None, False, 1, {}, [], "", "A"*64, "a"*63, "0"*64+"\n"):
                     self.request("operator", path, dict(body, taskRevision=invalid), 400)
                 self.request("operator", path, dict(body, taskRevision="0"*64), 409)
                 self.request("reviewer", path, dict(body, taskRevision=None), 403)
-                self.assertEqual(state(db), before)
+                self.assertEqual(testkit.contents(db), before)
                 submitted = self.request("operator", path, body)
                 raw = self.raw(db, submitted)
                 store(db, dict(raw, history=[]))
