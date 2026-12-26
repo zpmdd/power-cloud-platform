@@ -4,10 +4,10 @@ import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from threading import Lock
 from time import monotonic
 
+from database import Database
 from domain import check
 from . import _accounts
 from ._accounts import MENU_PAGE_IDS, create_account
@@ -49,13 +49,13 @@ def _key(token):
 class Identity:
     """一个服务进程共享同一实例。账号落库，会话仅保留在内存中。"""
 
-    def __init__(self, path: Path):
-        self._path = _accounts.prepare(path)
+    def __init__(self, config: Database):
+        self._config = _accounts.prepare(config)
         self._lock = Lock()
         self._sessions = {}
 
     def login(self, body, *, restrict=None, screen=False):
-        username, role, stations, actor_id, version, hidden = _accounts.authenticate(self._path, body)
+        username, role, stations, actor_id, version, hidden = _accounts.authenticate(self._config, body)
         access_version = None
         if restrict:
             selected, access_version = restrict(actor_id, stations)
@@ -85,7 +85,7 @@ class Identity:
             session = self._sessions.get(key)
             check(session and session.screen == screen, 401, _EXPIRED)
         # 其他进程也可变更账号。读库时不占用所有人的会话锁，读后再确认未被注销。
-        current = _accounts.active_version(self._path, session.actor_id, session.version)
+        current = _accounts.active_version(self._config, session.actor_id, session.version)
         with self._lock:
             check(self._sessions.get(key) is session, 401, _EXPIRED)
             valid = current and not session.expired(datetime.now(_ZONE), monotonic())

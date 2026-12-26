@@ -4,10 +4,10 @@ import hashlib
 import io
 import json
 import re
-import sqlite3
 from collections import defaultdict
 
 import domain
+from database import Error
 from domain import Problem, SCOPES, check
 from inspection import assignment, valid_day
 from modules import evidence, standards
@@ -31,7 +31,7 @@ def _change(db, sid, role, label, tid, body, snapshot=None, *, forms=None):
                                   check_photos=evidence.require_available)
     except Problem as exc:
         raise Problem(exc.status, f"{label}，{exc}") from None
-    except sqlite3.Error as exc:
+    except Error as exc:
         raise Problem(503, f"{label}，任务保存失败，本批未写入") from exc
 
 
@@ -207,7 +207,7 @@ def _import(db, sid, role, body):
     try:
         db.execute("INSERT INTO task_imports(station,request_id,digest,result) VALUES(?,?,?,?)",
                    (sid, request_id, digest, json.dumps(result, ensure_ascii=False)))
-    except sqlite3.Error as exc:
+    except Error as exc:
         raise Problem(503, "巡检派单回执保存失败，本批未写入") from exc
     return result
 

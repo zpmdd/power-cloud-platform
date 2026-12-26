@@ -3,32 +3,62 @@ import os
 import secrets
 import sys
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "services/api"), str(ROOT)]
 import server
-import test_access_trial
-from database import session, settings
+from database import Connection, connect, session, settings
 from domain import Problem
 from identity import AccountDirectory, create_account
 from identity.test_business import QuietHandler
-from scripts.database.migrate import migrate
+import test_accounts_http
 
 
 @unittest.skipUnless(os.getenv("POWER_TEST_BOUNDARIES") == "1", "仅用于独立空库")
 class DatabaseBoundaries(unittest.TestCase):
-    trial = test_access_trial.AccessTrial
-    setUp = trial.setUp
-    create = trial.create
-    request = trial.request
-    login = trial.login
-    put = trial.put
-    rule = trial.rule
-    department = trial.department
-    root, org = trial.root, trial.org
+    request = test_accounts_http.AccountServerTest.request
+    root = "trial-access"
+    org = "stations/S1/organization"
+
+    def setUp(self):
+        self.business, self.accounts = settings(), settings(True)
+        self.assertNotEqual(self.business.location, self.accounts.location)
+        for config in (self.business, self.accounts):
+            with closing(connect(config)) as raw:
+                self.assertFalse(Connection(raw, config).tables(), "边界测试必须指定两套独立空库")
+        self.actors = set()
+        self.admin, self.admin_body = self.create("operator", ["S1"])
+        self.target, self.body = self.create("manager", ["S1", "S2"])
+        self.other, _ = self.create("operator", ["S1"])
+        self.bind = self.root + "/bindings/" + self.target
+        self.update = self.root + "/accounts/" + self.target
+
+    def create(self, role, stations):
+        values = dict(username=secrets.token_hex(12), password=secrets.token_hex(24))
+        create_account(self.accounts, **values, role=role, stations=stations)
+        actors = {a["actorId"] for a in AccountDirectory(self.accounts).list()}
+        actor, = actors - self.actors
+        self.actors = actors
+        return actor, values
+
+    def login(self, body, status=200):
+        return self.request("login", method="POST", body=body, status=status)
+
+    def put(self, url, body, status=200):
+        return self.request(url, self.editor, method="PUT", body=body, status=status)
+
+    def rule(self, version, *departments, profile="S1-U04"):
+        return dict(version=version, accountVersion=1, organizationVersion=1,
+                    profileId=profile, departmentIds=list(departments))
+
+    def department(self, key, **changes):
+        current = self.request(self.org, self.editor)
+        item = next(dept for dept in current["departments"] if dept["id"] == key)
+        fields = {k: v for k, v in item.items() if k != "id"}
+        self.put(self.org + "/departments/" + key, {**fields, **changes, "version": current["version"]})
 
     @contextmanager
     def api(self):
@@ -174,7 +204,7 @@ class DatabaseBoundaries(unittest.TestCase):
         history = self.request(plan + "/history", self.editor)
         self.assertEqual([r["reason"] for r in history], [None, revision["reason"]])
 
-    def test_migrated_boundaries(self):
+    def test_native_boundaries(self):
         history = self.root + "/history/" + self.target
         with self.api() as api:
             with server.business_transaction(api, write=True) as db:
@@ -187,9 +217,6 @@ class DatabaseBoundaries(unittest.TestCase):
             self.asset_path = "stations/S1/assets/register/S1-D3"
             self.set_asset("S1-D3", "\ufdfa"*63 + "X")
             self.old_asset = self.request(self.asset_path, self.editor)
-        migrate(self.accounts, "identity")
-        migrate(self.business, "business")
-        self.accounts, self.business = settings(True), settings()
         with self.api():
             for check in (self.check_count, self.check_directory, self.check_legacy_code, self.check_terminals,
                           self.check_text, self.check_tools, self.check_assets):

@@ -2,10 +2,9 @@
 import argparse
 import base64
 import json
-import sqlite3
 import ssl
 import sys
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,7 +13,7 @@ from threading import BoundedSemaphore, Lock
 from time import perf_counter
 from urllib.parse import parse_qs, quote, urlsplit
 
-from database import Database, session, settings
+from database import Database, Error, session, settings
 from domain import (Problem, SCOPES, STATIONS, change_task, check, check_snapshot, devices,
                     imported_forms, initialize, monthly, plans, report_snapshot, revise, task_receipt, task_summary,
                     trial_sites)
@@ -36,7 +35,6 @@ ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
 SCREEN_ORIGIN = "http://127.0.0.1:3102"
 ACCOUNT_ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
                    for port in (3100, 3101)} | {SCREEN_ORIGIN}
-ACCOUNT_DATA_ID = 0x50434131
 WRITE_WAIT_SECONDS = 5.0
 
 
@@ -249,23 +247,15 @@ def report_slot(server, method, parts):
 
 @contextmanager
 def business_transaction(server, *, write):
-    # SQLite 只允许一个写事务。集中提交先在当前服务内等待，避免每个连接独自轮询写锁。
+    # 先在服务内排队，跨进程写入仍由数据库事务串行化。
     gate = getattr(server, "writer", None) if write else None
-    timeout = WRITE_WAIT_SECONDS if write else 5.0
     if gate is not None:
-        deadline = perf_counter() + timeout
-        check(gate.acquire(timeout=timeout), 503, "数据库暂不可用")
+        deadline = perf_counter() + WRITE_WAIT_SECONDS
+        check(gate.acquire(timeout=WRITE_WAIT_SECONDS), 503, "数据库暂不可用")
     try:
         if gate is not None:
-            timeout = deadline - perf_counter()
-            check(timeout > 0, 503, "数据库暂不可用")
-        if isinstance(server.db_path, Database):
-            with session(server.db_path, server.purpose, write=write) as db:
-                yield db
-            return
-        with closing(sqlite3.connect(server.db_path, timeout=timeout)) as db, db:
-            db.row_factory = sqlite3.Row
-            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            check(perf_counter() < deadline, 503, "数据库暂不可用")
+        with session(server.db_path, server.purpose, write=write) as db:
             yield db
     finally:
         if gate is not None:
@@ -432,7 +422,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(exc.status, {"error": str(exc)})
         except (ValueError, RecursionError):
             self.reply(400, {"error": "请求格式无效"})
-        except sqlite3.Error:
+        except Error:
             self.reply(503, {"error": "数据库暂不可用"})
         except Exception:
             if not self.responding:
@@ -444,13 +434,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def initialize_business(conn):
-    """本机服务和恢复核对的内存基准使用相同的业务表结构。"""
+    """初始化本机服务及恢复核对共用的业务表结构。"""
     initialize(conn)
     # 影像表外键指向缺陷记录，先建被引用的表。
-    modules = REGISTRY.values()
-    if getattr(conn, "native", False):
-        modules = sorted(modules, key=lambda m: m is REGISTRY.get("imagery"))
-    for module in modules:
+    for module in sorted(REGISTRY.values(), key=lambda m: m is REGISTRY.get("imagery")):
         module.initialize(conn)
     task_batch.initialize(conn)
     production_dispatch.initialize(conn)
@@ -459,47 +446,24 @@ def initialize_business(conn):
 
 @contextmanager
 def _initialize(db_path, purpose):
-    if isinstance(db_path, Database):
-        try:
-            with session(db_path, purpose, prepare=True) as conn:
-                yield conn
-        except sqlite3.Error:
-            raise Problem(503, "业务数据库初始化失败，请检查版本、表结构与授权") from None
-        return
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(db_path)) as conn, conn:
-        conn.row_factory = sqlite3.Row
-        kind = conn.execute("PRAGMA application_id").fetchone()[0]
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        check("identity_accounts" not in tables, 400, "账号库不能作为业务库")
-        if purpose == "business":
-            check(kind == ACCOUNT_DATA_ID or (not tables and kind == 0),
-                  400, "账号模式请指定独立的空业务库或已有账号模式业务库")
-            conn.execute(f"PRAGMA application_id = {ACCOUNT_DATA_ID}")
-        else:
-            check(kind == 0, 400, "演示模式请使用独立演示业务库")
-        yield conn
+    try:
+        with session(db_path, purpose, prepare=True) as conn:
+            yield conn
+    except Error:
+        raise Problem(503, "业务数据库初始化失败，请检查版本、表结构与授权") from None
 
 
 def create_server(db_path=None, port=0, accounts_path=None, *, runtime_dir=None, trial_admin=None, tls_context=None):
     """CLI 和各端集成测试共用初始化。账号、演示业务、账号业务各用独立库。"""
     if db_path is None:
         db_path = settings()
-    if not isinstance(db_path, Database):
-        db_path = db_path.resolve()
+    check(isinstance(db_path, Database), 400, "请提供业务数据库配置")
     identity = None
     admin = None
     check(trial_admin is None or accounts_path is not None, 400, "虚构账号演练需要独立账号库")
     if accounts_path is not None:
-        check(isinstance(db_path, Database) == isinstance(accounts_path, Database),
-              400, "业务库和账号库须显式使用同类存储")
-        if isinstance(db_path, Database):
-            separate = db_path.location != accounts_path.location
-        else:
-            accounts_path = accounts_path.resolve()
-            separate = db_path != accounts_path and not (
-                db_path.exists() and accounts_path.exists() and db_path.samefile(accounts_path))
-        check(separate, 400, "账号库须与业务库分开")
+        check(isinstance(accounts_path, Database), 400, "请提供独立账号数据库配置")
+        check(db_path.location != accounts_path.location, 400, "账号库须与业务库分开")
         if trial_admin is not None:
             directory = AccountDirectory(accounts_path)
             operator = directory.get(trial_admin)
@@ -531,23 +495,17 @@ def create_server(db_path=None, port=0, accounts_path=None, *, runtime_dir=None,
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--port", type=int, default=8100)
-    parser.add_argument("--db", type=Path, help="显式使用 SQLite 业务库文件")
     parser.add_argument("--tls-cert", type=Path, help="启用本机 HTTPS，指定 PEM 证书链")
     parser.add_argument("--tls-key", type=Path, help="与本机 HTTPS 证书匹配的 PEM 私钥文件")
     parser.add_argument("--account-mode", action="store_true", help="使用独立的服务端账号库")
-    parser.add_argument("--accounts", type=Path, help="启用本机账号模式，指定独立账号库")
     parser.add_argument("--trial-admin", help="仅供隔离演练，指定一站虚构运行员的稳定编号以管理其他虚构账号")
     parser.add_argument("--runtime-dir", type=Path, help="在指定目录下分次保存本机运行记录，默认仅输出到终端")
     args = parser.parse_args()
-    if args.account_mode and (args.db or args.accounts):
-        parser.error("--account-mode 不能与 SQLite 文件参数混用")
-    if args.accounts and not args.db:
-        parser.error("账号模式须用 --db 指定独立业务库")
     try:
-        accounts = settings(accounts=True) if args.account_mode else args.accounts
-        service = create_server(args.db, args.port, accounts,
+        accounts = settings(accounts=True) if args.account_mode else None
+        service = create_server(port=args.port, accounts_path=accounts,
                                 runtime_dir=args.runtime_dir, trial_admin=args.trial_admin,
                                 tls_context=local_tls(args.tls_cert, args.tls_key))
     except Problem as exc:

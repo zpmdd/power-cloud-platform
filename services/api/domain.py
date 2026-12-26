@@ -37,8 +37,7 @@ def now():
 
 def trial_sites(db):
     """只查询当前演示库。独立模块测试和旧版库可能尚未初始化站点模块。"""
-    if db is None or not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_stations'").fetchone():
+    if db is None or "trial_stations" not in db.tables():
         return []
     return [dict(id=sid, name=name, capacityMW=mw, trial=True, region=STATIONS[0]["region"])
             for sid, name, mw in db.execute("""
@@ -260,7 +259,7 @@ def imported_forms(db, sid, tid=None):
         sql += " AND task=?"
         args = (sid, tid)
     forms = dict(db.execute(sql, args))
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_imports'").fetchone():
+    if "task_imports" not in db.tables():
         return forms
     sql, args = "SELECT result FROM task_imports WHERE station=?", (sid,)
     if tid is not None:

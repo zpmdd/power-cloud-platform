@@ -1,28 +1,28 @@
 # 电力云平台本机账号
 
-仅供本机使用虚构账号联调。默认使用独立 MySQL 身份库，可切换达梦。参照[数据库手册](../../../scripts/database/README.md)配置身份目录，交互建号时省略 `--db`，启动时传入 `--account-mode`。下面文件示例显式使用 SQLite。首次打开仅建空表，无默认账号、默认口令或自助注册。请勿使用真实账号或对外提供服务。
+仅供本机虚构身份联调。默认使用 MySQL，显式设置 `POWER_DB_DRIVER=dm` 可使用达梦。请按[数据库手册](../../../scripts/database/README.md)准备互相独立的账号业务库和身份目录库，并分别设置 `POWER_DB_*` 和 `POWER_ACCOUNT_*`。另有演示模式时须为其分配单独的业务库。服务会核对库的用途，首次初始化身份目录只建空表。没有默认账号、默认口令或自助注册。请勿使用真实账号或对外提供服务。
 
 ## 交互建号
 
-在仓库根目录的交互终端执行以下命令。示例将账号库放在临时目录中，两个命令使用同一文件。首次输入新的虚构用户名和两次口令，第二次使用不同的虚构用户名。
+在仓库根目录的交互终端执行。两次使用不同的虚构用户名，按提示分别输入口令并确认。最后一条命令启动启用身份验证的本机服务。
 
 ```sh
-ACCOUNT_DB="$(mktemp -d)/accounts.sqlite"
-PYTHONPATH=services/api python3 -m identity --db "$ACCOUNT_DB" --role operator --stations S1
-PYTHONPATH=services/api python3 -m identity --db "$ACCOUNT_DB" --role manager --stations S2
+PYTHONPATH=services/api python3 -m identity --role operator --stations S1
+PYTHONPATH=services/api python3 -m identity --role manager --stations S2
+python3 services/api/server.py --account-mode
 ```
 
 - 口令通过 `getpass` 输入并确认，无法关闭回显时停止。请勿将口令写入命令行、日志或文件。用户名区分大小写，1 至 128 个可打印字符，首尾不能有空白。口令不能为空或全为空白，UTF-8 编码最多 1024 字节。重名会被拒绝。
 - 建号时指定初始角色及站点。每个账号至少授权一站。当前 `domain.SCOPES` 允许 operator 和 reviewer 使用 S1，manager 可选 S1、S2 或两站。多站用空格分隔。
-- 账号库必须独立于业务库。仓库内仅可放在根目录的 `local/`、`private/` 或受忽略的 `.secrets/` 中，也可使用仓库外的独立目录。新文件按 `0600` 权限创建。库中保存用户名、角色、站点及每个账号独立的 16 字节随机盐、迭代次数和口令派生值。PBKDF2-HMAC-SHA256 使用 [OWASP 列出的 600,000 次迭代参数](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2)。
+- 身份目录保存用户名、角色、站点及每个账号独立的 16 字节随机盐、迭代次数和口令派生值。PBKDF2-HMAC-SHA256 使用 [OWASP 列出的 600,000 次迭代参数](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2)。
 
 ## 服务端调用
 
-将 `services/api` 加入模块搜索路径后，使用 `from identity import Identity, create_account`。路径参数均为 `pathlib.Path`。
+将 `services/api` 加入模块搜索路径后，使用 `from identity import Identity, create_account`。从 `database` 导入 `settings`，使用 `config = settings(accounts=True)` 读取身份目录的 `Database` 配置。
 
 | 调用 | 行为 |
 |---|---|
-| `Identity(path)` | 启动时创建一个实例，同进程所有请求线程共享。 |
+| `Identity(config)` | 启动时创建一个实例，同进程所有请求线程共享。 |
 | `login(body)` | 仅接收含 `username`、`password` 的字典。返回 `token`、`username`、`role`、`stations`、`actorId` 和东八区 ISO 时间 `expiresAt`。 |
 | `current(authorization)` | 传入完整的 Bearer 授权头。返回登录结果中除 `token` 之外的字段，包含同一 `actorId`。 |
 | `logout(authorization)` | 传入相同格式的授权头，仅注销该会话，返回 `None`。 |
@@ -33,7 +33,7 @@ PYTHONPATH=services/api python3 -m identity --db "$ACCOUNT_DB" --role manager --
 
 调用方负责隔离演示模式与账号模式，拒绝账号模式中的 `X-Demo-Role`，用 `current` 返回的角色检查操作权限，并按账号的 `stations` 过滤列表和校验每个资源请求。只按角色筛选会扩大部分账号的站点范围。
 
-本机自动化测试可调用 `create_account(path: Path, username: str, password: str, role: str, stations: Collection[str]) -> None`。站点可传列表、元组、集合或冻结集合。只在独立临时库中使用运行时生成的虚构账号，禁止将该函数挂载为网络接口。
+本机自动化测试可调用 `create_account(config: Database, username: str, password: str, role: str, stations: Collection[str]) -> None`。站点可传列表、元组、集合或冻结集合。只在独立临时库中使用运行时生成的虚构账号，禁止将该函数挂载为网络接口。
 
 ## 业务操作人编号
 
@@ -41,11 +41,11 @@ PYTHONPATH=services/api python3 -m identity --db "$ACCOUNT_DB" --role manager --
 
 编号仅用于区分虚构业务操作人，不授予角色、站点或操作权限。业务记录从已认证会话中取 `actorId`，不要写入登录名、口令、令牌或完整会话。演示角色没有对应的账号编号。旧业务记录不按角色反推个人。
 
-首次打开旧账号库时，在同一写事务中补齐缺少的 `identity_actors` 映射，并将原岗位及站点登记为 `identity_versions` 的第 1 版，默认启用。旧库没有建号时间，该版时间留空。新建账号、分配编号及初始版本一并提交。此后按每个编号的最新版本判断启停与权限，原账号表中的初始岗位及站点不随修订改变。请完整保留独立账号库，旧程序回退只用升级前的副本。
+已有原生账号库首次建立版本表时，会补齐缺少的 `identity_actors` 映射，并将原岗位及站点登记为 `identity_versions` 的第 1 版，默认启用。旧库没有建号时间，该版时间留空。新建账号、分配编号及初始版本一并提交。此后按每个编号的最新版本判断启停与权限，原账号表中的初始岗位及站点不随修订改变。请成套保留业务库与独立身份目录。
 
 ## 本机管理已有虚构账号
 
-仅在独立临时样例库调用 `from identity import AccountDirectory`。构造 `directory = AccountDirectory(path)` 时传入已有账号库的 `pathlib.Path`。模块不创建账号，也不提供 HTTP 管理入口。
+仅在独立临时样例库调用 `from identity import AccountDirectory`。构造 `directory = AccountDirectory(config)` 时传入已有身份目录的数据库配置。模块不创建账号，也不提供 HTTP 管理入口。
 
 | 调用 | 行为 |
 | --- | --- |
@@ -68,8 +68,4 @@ PYTHONPATH=services/api python3 -m identity --db "$ACCOUNT_DB" --role manager --
 
 ## 独立验证
 
-```sh
-PYTHONPATH=services/api:. python3 -m unittest discover -s services/api/identity -v
-```
-
-测试使用独立临时文件，覆盖建号、旧库并发升级、编号唯一性与碰撞回滚、启停恢复、并发改岗、权限交集、跨进程失效、重启、注销和到期。手工验收可用前述两个虚构账号分别登录，确认 operator 仅获 S1、manager 仅获 S2。注销任一会话后，其授权头应返回 401，另一会话仍有效。新建服务实例后旧授权头应全部失效，重新登录时各自的 `actorId` 应与重启前一致。验收结束后清理临时账号库。
+参见[验证说明](../../../scripts/verify/README.md)。自动化用例只使用单独分配的空库和虚构身份。手工验收可用前述两个虚构账号分别登录，确认 operator 仅获 S1、manager 仅获 S2。注销任一会话后，其授权头应返回 401，另一会话仍有效。重启服务后旧授权头应全部失效，重新登录时各自的 `actorId` 应与重启前一致。结束后清理本次独立测试资源。

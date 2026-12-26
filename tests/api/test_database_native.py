@@ -2,8 +2,10 @@
 import json
 import os
 import secrets
+import struct
 import threading
 import unittest
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from http.client import HTTPConnection
@@ -12,13 +14,25 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services/api"))
 import server
-from database import Connection, session, settings
-from database.config import connect
+from database import Connection, IntegrityError, OperationalError, connect, session, settings
 from domain import Problem
 from identity import AccountDirectory, create_account, test_business, test_photo_access
 from modules.defects import photos as defect_photos
-from modules.evidence.test_evidence import png, upload
-from test_task_revision import actions, submit
+
+
+def png(size=None):
+    image = test_photo_access.pixel(86)
+    if size is None:
+        return image
+    # 加入有效的说明块，固定虚构图片的字节数。
+    data = b"Sample\0".ljust(size - len(image) - 12, b"x")
+    chunk = b"tEXt" + data
+    return image[:-12] + struct.pack(">I", len(data)) + chunk + struct.pack(">I", zlib.crc32(chunk)) + image[-12:]
+
+
+def submit(task, photos):
+    return dict(action="submit", note="虚构填报", version=task["version"], taskRevision=task["taskRevision"],
+                answers=test_business.answers(task["inspectionItems"], False), photos=photos)
 
 
 @unittest.skipUnless(os.getenv("POWER_TEST_DATABASE") in ("demo", "business"), "需两套独立空库")
@@ -50,6 +64,8 @@ class NativeTest(unittest.TestCase):
     def setUp(self):
         self.mode = os.environ["POWER_TEST_DATABASE"]
         self.directory = settings(True) if self.mode == "business" else None
+        if self.directory:
+            self.assertNotEqual(settings().location, self.directory.location)
         self.users = {}
         for config in (settings(), self.directory):
             if not config:
@@ -74,7 +90,7 @@ class NativeTest(unittest.TestCase):
             body = dict(action=action, version=item["version"], note="虚构消缺办理")
             review = action in ("return", "archive")
             if not review:
-                body["photos"] = [upload(png(128))]
+                body["photos"] = [test_photo_access.photo(png(128))]
             item = self.request("reviewer" if review else "operator", path + "/actions", body)
         self.assertEqual(item["status"], "archived")
         ref = item["history"][-2]["photos"][0]
@@ -83,10 +99,49 @@ class NativeTest(unittest.TestCase):
             defect_photos.check_restore(db)
             defect_photos.require_available(db, "S1", item["id"])
 
+    def check_native_contract(self):
+        with self.assertRaises(Problem) as failure, session(settings(), self.mode, prepare=True, fresh=True):
+            self.fail("首次初始化不得覆盖已有数据库")
+        self.assertEqual(failure.exception.status, 400)
+        with session(settings(), self.mode) as db:
+            self.assertTrue(db.in_transaction)
+            self.assertTrue({"pc_storage", "tasks", "production_tasks"} <= db.tables())
+            self.assertEqual(tuple(db.columns("tasks")), ("station", "id", "data"))
+            for table in ("imagery_files", "imagery_steps", "training_photos"):
+                self.assertIsNone(db.foreign_check(table).fetchone())
+            with self.assertRaises(OperationalError):
+                db.begin_write()
+            with self.assertRaises(OperationalError):
+                db.execute("UPDATE plans SET kwh=0")
+        with session(settings(), self.mode, write=True) as db:
+            db.begin_write()
+            self.assertTrue(db.in_transaction)
+            with self.assertRaises(IntegrityError):
+                db.execute("INSERT INTO plans VALUES(?,?,?)", ("S1", "2026-11", 1))
+            db.rollback()
+            self.assertFalse(db.in_transaction)
+            db.begin_write()
+            self.assertTrue(db.in_transaction)
+
+        # 月检登记与原件必须双向对应，两类失败均保留原样例。
+        query = "SELECT * FROM checklists_project_months ORDER BY projectId,month"
+        with session(settings(), self.mode) as db:
+            before = db.execute(query).fetchall()
+        self.assertTrue(before)
+        for sql, params in (("INSERT INTO checklists_project_months VALUES(?,?,?,?)",
+                             ("fictional", "2026-11", "S1", "fictional")),
+                            ("DELETE FROM checklists_project_months WHERE projectId=? AND month=?", before[0][:2])):
+            with self.assertRaises(Problem) as failure, session(settings(), self.mode, write=True) as db:
+                self.assertEqual(db.execute(sql, params).rowcount, 1)
+            self.assertEqual(failure.exception.status, 409)
+            with session(settings(), self.mode) as db:
+                self.assertEqual(db.execute(query).fetchall(), before)
+
     def test_round_trip(self):
         url = "/stations/S1/"
         picture = png(420 * 1024)
         with self.api() as service:
+            self.check_native_contract()
             if self.directory:
                 self.request(None, url + "tasks", status=401)
                 self.request("manager", url + "tasks", status=403)
@@ -115,8 +170,8 @@ class NativeTest(unittest.TestCase):
                                    + "&snapshot=" + grid["snapshot"])
             self.assertEqual(details["gridSnapshot"], grid["snapshot"])
             first = self.request("operator", url + "tasks", dict(planId="S1-P2", planVersion=1))
-            path = actions(first)
-            body = submit(first, photos=[upload(picture)])
+            path = url + "tasks/" + first["id"] + "/actions"
+            body = submit(first, photos=[test_photo_access.photo(picture)])
             self.request("reviewer", path, body, 403)
             self.request("operator", path, dict(body, taskRevision="0"*64), 409)
             sent = self.request("operator", path, body)
@@ -125,7 +180,7 @@ class NativeTest(unittest.TestCase):
             self.assert_image_bytes(image, picture)
             back = self.request("reviewer", path, dict(action="return", note="虚构退回", version=2,
                                                        taskRevision=sent["taskRevision"]))
-            revised = self.request("operator", path, submit(back, photos=[dict(id=ref["id"]), upload(png())]))
+            revised = self.request("operator", path, submit(back, photos=[dict(id=ref["id"]), test_photo_access.photo(png())]))
             self.request("reviewer", path, dict(action="archive", version=2), 409)
             archived = self.request("reviewer", path, dict(action="archive", version=4,
                                                            taskRevision=revised["taskRevision"]))

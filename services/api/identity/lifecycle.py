@@ -1,8 +1,8 @@
 """本机虚构账号的岗位、站点与启停记录。仅供本机 Python 调用。"""
 import json
 import re
-from pathlib import Path
 
+from database import Database
 from domain import Problem, check
 from ._accounts import _connect, _scope, append_version, menu_exclusions, prepare, read_menu
 
@@ -38,11 +38,11 @@ def _current(db, actor_id):
 class AccountDirectory:
     """仅管理已有虚构账号。所有写入都要求稳定编号和当前版本。"""
 
-    def __init__(self, path: Path):
-        self._path = prepare(path, existing=True)
+    def __init__(self, config: Database):
+        self._config = prepare(config, existing=True)
 
     def list(self):
-        with _connect(self._path, "ro") as db:
+        with _connect(self._config) as db:
             return [_public(row) for row in db.execute(f"""
                 SELECT {_FIELDS} FROM identity_versions JOIN (
                     SELECT actor_id,MAX(version) AS version FROM identity_versions GROUP BY actor_id
@@ -51,13 +51,13 @@ class AccountDirectory:
 
     def get(self, actor_id):
         _actor(actor_id)
-        with _connect(self._path, "ro") as db:
+        with _connect(self._config) as db:
             return _current(db, actor_id)
 
     def history(self, actor_id):
         """按版本倒序，旧库初始记录的变更时间未知。"""
         _actor(actor_id)
-        with _connect(self._path, "ro") as db:
+        with _connect(self._config) as db:
             rows = db.execute(f"""
                 SELECT {_FIELDS} FROM identity_versions WHERE actor_id=? ORDER BY version DESC
             """, (actor_id,))
@@ -75,8 +75,7 @@ class AccountDirectory:
             stations = list(_scope(role, stations))
         if hidden_pages is not _UNSET:
             hidden_pages = menu_exclusions(hidden_pages)
-        with _connect(self._path, "rw") as db:
-            db.execute("BEGIN IMMEDIATE")
+        with _connect(self._config, write=True) as db:
             old = _current(db, actor_id)
             check(version == old["version"], 409, "账号已变更，请重新读取后再操作")
             if enabled is _UNSET:

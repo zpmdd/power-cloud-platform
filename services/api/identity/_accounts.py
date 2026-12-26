@@ -3,15 +3,12 @@ import hashlib
 import hmac
 import json
 import secrets
-import sqlite3
-from contextlib import closing, contextmanager
-from pathlib import Path
+from contextlib import contextmanager
 from typing import Collection
 
-from database import Database, session
+from database import Database, Error, session
 from domain import Problem, SCOPES, check, now
 
-_ROOT = Path(__file__).resolve().parents[3]
 _ITERATIONS = 600_000
 _UNAVAILABLE = "本机账号库不可用"
 _DENIED = "用户名或口令错误"
@@ -40,17 +37,11 @@ def read_menu(row):
 
 
 @contextmanager
-def _connect(path, mode, *, setup=False, existing=False):
+def _connect(config, *, write=False, setup=False, existing=False):
     try:
-        if isinstance(path, Database):
-            with session(path, "identity", write=mode == "rw", prepare=setup, existing=existing) as db:
-                yield db
-            return
-        with closing(sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True)) as db, db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA foreign_keys=ON")
+        with session(config, "identity", write=write, prepare=setup, existing=existing) as db:
             yield db
-    except sqlite3.Error:
+    except Error:
         raise Problem(503, _UNAVAILABLE) from None
 
 
@@ -66,44 +57,20 @@ def _assign_actor(db, username):
     raise Problem(503, _UNAVAILABLE)
 
 
-def _file(path, existing):
-    try:
-        path = path.resolve()
-        if _ROOT in path.parents:
-            dirs = path.relative_to(_ROOT).parts[:-1]
-            check(dirs and (dirs[0] in ("local", "private") or ".secrets" in dirs),
-                  400, "请将账号库放在忽略目录或仓库外")
-        if existing:
-            check(path.is_file(), 404, "请指定已有的本机账号库")
-        else:
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            try:
-                path.touch(mode=0o600, exist_ok=False)
-            except FileExistsError:
-                check(path.is_file(), 400, "请指定独立的账号库文件")
-    except (OSError, RuntimeError):
-        raise Problem(503, _UNAVAILABLE) from None
-
-    return path
-
-
-def prepare(path, *, existing=False):
-    if not isinstance(path, Database):
-        path = _file(path, existing)
-    with _connect(path, "rw", setup=True, existing=existing) as db:
+def prepare(config: Database, *, existing=False):
+    with _connect(config, setup=True, existing=existing) as db:
         initialize_schema(db, existing=existing)
-    return path
+    return config
 
 
 def initialize_schema(db, *, existing=False):
-    db.execute("BEGIN IMMEDIATE")
-    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    check(tables <= {"identity_accounts", "identity_actors", "identity_versions", "sqlite_sequence"},
+    tables = db.tables() - {"pc_storage"}
+    check(tables <= {"identity_accounts", "identity_actors", "identity_versions"},
           400, "账号库须与业务库分开")
     check(not existing or "identity_accounts" in tables, 400, "请指定已有的本机账号库")
     if "identity_versions" in tables:
         check({"identity_accounts", "identity_actors"} <= tables, 503, _UNAVAILABLE)
-        if "hidden_pages" not in {r["name"] for r in db.execute("PRAGMA table_info(identity_versions)")}:
+        if "hidden_pages" not in db.columns("identity_versions"):
             db.execute("ALTER TABLE identity_versions ADD COLUMN hidden_pages TEXT")
         return
     db.execute("""
@@ -117,9 +84,9 @@ def initialize_schema(db, *, existing=False):
             username TEXT PRIMARY KEY NOT NULL
                 REFERENCES identity_accounts(username) ON DELETE CASCADE,
             actor_id TEXT NOT NULL UNIQUE
-                CHECK(length(actor_id)=32 AND actor_id NOT GLOB '*[^0-9a-f]*'))
+                CHECK(length(actor_id)=32 AND REGEXP_LIKE(actor_id,'^[0-9a-f]{32}$')))
     """)
-    # 旧账号库在同一写事务中补齐映射，重复启动保留已经分配的编号。
+    # 首次建立版本表前补齐映射，重复启动保留已经分配的编号。
     missing = db.execute("""
         SELECT username FROM identity_accounts LEFT JOIN identity_actors USING(username)
         WHERE actor_id IS NULL
@@ -133,7 +100,7 @@ def initialize_schema(db, *, existing=False):
             version INTEGER NOT NULL CHECK(version > 0),
             enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
             role TEXT NOT NULL, stations TEXT NOT NULL, changed_at TEXT, hidden_pages TEXT,
-            PRIMARY KEY(actor_id,version)) WITHOUT ROWID
+            PRIMARY KEY(actor_id,version))
     """)
     db.execute("""
         INSERT INTO identity_versions(actor_id,version,enabled,role,stations,changed_at)
@@ -170,8 +137,8 @@ def append_version(db, actor_id, version, enabled, role, stations, hidden_pages=
           json.dumps(hidden_pages) if hidden_pages else None))
 
 
-def active_version(path, actor_id, version):
-    with _connect(path, "ro") as db:
+def active_version(config, actor_id, version):
+    with _connect(config) as db:
         row = db.execute("""
             SELECT version,enabled FROM identity_versions
             WHERE actor_id=? ORDER BY version DESC LIMIT 1
@@ -179,15 +146,15 @@ def active_version(path, actor_id, version):
     return row is not None and row["enabled"] == 1 and row["version"] == version
 
 
-def create_account(path: Path, username: str, password: str, role: str,
+def create_account(config: Database, username: str, password: str, role: str,
                    stations: Collection[str]) -> None:
     """只供本机交互命令和隔离测试调用，不提供注册路由。"""
     encoded = _credentials(username, password)
     sites = _scope(role, stations)
-    path = prepare(path)
+    prepare(config)
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", encoded, salt, _ITERATIONS)
-    with _connect(path, "rw") as db:
+    with _connect(config, write=True) as db:
         inserted = db.execute("""
             INSERT INTO identity_accounts(username,role,stations,salt,iterations,password_hash)
             VALUES(?,?,?,?,?,?) ON CONFLICT(username) DO NOTHING
@@ -197,12 +164,12 @@ def create_account(path: Path, username: str, password: str, role: str,
         append_version(db, actor_id, 1, True, role, sites)
 
 
-def authenticate(path, body):
+def authenticate(config, body):
     check(isinstance(body, dict) and set(body) == {"username", "password"},
           400, "登录信息格式无效")
     username = body["username"]
     encoded = _credentials(username, body["password"])
-    with _connect(path, "ro") as db:
+    with _connect(config) as db:
         row = db.execute("""
             SELECT v.role,v.stations,v.enabled,v.version,actor_id,v.hidden_pages,salt,iterations,password_hash
             FROM identity_accounts JOIN identity_actors USING(username)
@@ -218,7 +185,7 @@ def authenticate(path, body):
               503, _UNAVAILABLE)
     digest = hashlib.pbkdf2_hmac("sha256", encoded, salt, _ITERATIONS)
     check(row and hmac.compare_digest(digest, row["password_hash"]) and row["enabled"]
-          and active_version(path, row["actor_id"], row["version"]), 401, _DENIED)
+          and active_version(config, row["actor_id"], row["version"]), 401, _DENIED)
     try:
         stations = _scope(row["role"], json.loads(row["stations"]))
     except (Problem, TypeError, ValueError, RecursionError):

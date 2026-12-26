@@ -8,9 +8,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services/api"))
 import server
-from database import settings
+from database import Error, IntegrityError, OperationalError, connect, session, settings
 from database.dialect import bind
 from domain import Problem
+from identity import AccountDirectory, Identity
 
 
 class DatabaseConfigTest(unittest.TestCase):
@@ -19,14 +20,41 @@ class DatabaseConfigTest(unittest.TestCase):
         self.env = {"POWER_DB_NAME": "fictional_demo", "POWER_DB_USER": secrets.token_hex(10),
                     "POWER_DB_PASSWORD": private}
 
-    def test_missing_settings_have_no_sqlite_fallback(self):
-        for bad in ({}, dict(self.env, POWER_DB_DRIVER="sqlite"), dict(self.env, POWER_DB_NAME=""),
-                    dict(self.env, POWER_DB_PORT="0"), dict(self.env, POWER_DB_PORT="65536")):
-            with patch.dict(os.environ, bad, clear=True), patch.object(server.sqlite3, "connect") as local:
+    def test_missing_settings_never_connect(self):
+        for bad in ({}, dict(self.env, POWER_DB_DRIVER="unknown"), dict(self.env, POWER_DB_NAME=""),
+                    dict(self.env, POWER_DB_PORT="0"), dict(self.env, POWER_DB_PORT="65536"),
+                    dict(self.env, POWER_DB_HOST=" ")):
+            with patch.dict(os.environ, bad, clear=True), patch("database.connect") as driver:
                 with self.assertRaises(Problem) as failure:
                     server.create_server()
                 self.assertNotIn(self.env["POWER_DB_PASSWORD"], str(failure.exception))
-                local.assert_not_called()
+                driver.assert_not_called()
+
+    def test_only_database_objects_and_recognized_purposes(self):
+        invalid = Path("fictional")
+        with patch.dict(os.environ, self.env, clear=True):
+            config = settings()
+            for call in (lambda: server.create_server(invalid),
+                         lambda: server.create_server(config, accounts_path=invalid),
+                         lambda: Identity(invalid), lambda: AccountDirectory(invalid),
+                         lambda: connect(invalid)):
+                with self.assertRaises(Problem) as failure:
+                    call()
+                self.assertEqual(failure.exception.status, 400)
+            with patch("database.connect") as driver, self.assertRaises(Problem), session(config, "unknown"):
+                self.fail("不允许未知用途")
+            driver.assert_not_called()
+        self.assertTrue(issubclass(IntegrityError, Error))
+        self.assertTrue(issubclass(OperationalError, Error))
+
+    def test_missing_driver_fails_closed(self):
+        for driver in ("mysql", "dm"):
+            with patch.dict(os.environ, dict(self.env, POWER_DB_DRIVER=driver), clear=True), \
+                    patch.dict(sys.modules, {"pymysql": None, "dmPython": None}):
+                with self.assertRaises(Problem) as failure:
+                    connect(settings())
+                self.assertEqual(failure.exception.status, 503)
+                self.assertNotIn(self.env["POWER_DB_PASSWORD"], str(failure.exception))
 
     def test_separate_credentials_and_redaction(self):
         with patch.dict(os.environ, self.env, clear=True):

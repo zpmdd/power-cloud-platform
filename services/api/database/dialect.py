@@ -71,11 +71,8 @@ def column_type(name, mysql):
 
 
 def create_table(sql, mysql):
-    sql = re.sub(r"\s+", " ", sql.strip()).replace(" IF NOT EXISTS", "").replace(" WITHOUT ROWID", "")
+    sql = re.sub(r"\s+", " ", sql.strip()).replace(" IF NOT EXISTS", "")
     table = re.match(r"CREATE TABLE (\w+)", sql)[1]
-    sql = sql.replace(" COLLATE NOCASE", "").replace("typeof(kwh)='integer' AND ", "")
-    sql = sql.replace("actor_id NOT GLOB '*[^0-9a-f]*'", "actor_id REGEXP '^[0-9a-f]{32}$'" if mysql
-                      else "REGEXP_LIKE(actor_id,'^[0-9a-f]{32}$')")
     sql = re.sub(r"(\w+) TEXT\b", lambda m: m[1] + " " + column_type(m[1], mysql), sql)
     sql = re.sub(r"\bINTEGER\b", "BIGINT", sql)
     sql = re.sub(r"\bREAL\b", "DOUBLE PRECISION", sql)
@@ -124,8 +121,6 @@ def statement(sql):
     spaces = "\t\n\v\f\r \u00a0\u3000"
     sql = re.sub(r"trim\(([\w.]+), char\(9,10,11,12,13,32,160,12288\)\)",
                  lambda m: f"regexp_replace({m[1]}, '^[{spaces}]+|[{spaces}]+$', '')", sql)
-    sql = sql.replace("typeof(d.version)='integer'", "d.version IS NOT NULL")
-    sql = sql.replace("typeof(content)='blob'", "content IS NOT NULL")
     return sql.replace("instr(planName,?) OR instr(title,?)", "instr(planName,?)>0 OR instr(title,?)>0")
 
 
@@ -142,11 +137,14 @@ def department_trigger(mysql):
         IF n>0 THEN RAISE_APPLICATION_ERROR(-20001,'department version'); END IF; END;"""
 
 
-def foreign_check(sql):
-    if sql == "PRAGMA foreign_key_check(imagery_files)":
+def foreign_check(name):
+    if name == "imagery_files":
         return """SELECT 1 FROM imagery_files a WHERE NOT EXISTS (SELECT 1 FROM imagery_steps b
             WHERE b.stationId=a.stationId AND b.caseId=a.caseId AND a.version=b.version)"""
-    if sql == "PRAGMA foreign_key_check(imagery_steps)":
+    if name == "imagery_steps":
         return """SELECT 1 FROM imagery_steps a WHERE NOT EXISTS (SELECT 1 FROM imagery_cases b
             WHERE b.stationId=a.stationId AND b.id=a.caseId)"""
+    if name == "training_photos":
+        return """SELECT 1 FROM training_photos a WHERE NOT EXISTS (SELECT 1 FROM training_records b
+            WHERE b.stationId=a.stationId AND b.id=a.recordId)"""
     raise ValueError("未适配的外键核对")
