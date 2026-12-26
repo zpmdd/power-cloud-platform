@@ -1,19 +1,19 @@
 # 电力云平台扩展业务 HTTP 回归
 
-所有站点、角色和业务数据均为本地虚构样例。使用 Python 3.9 或以上版本，在仓库根目录执行。仅依赖标准库。
+所有站点、角色和业务数据均为本地虚构样例。使用 Python 3.9 或以上版本，在仓库根目录执行。请先按[验证手册](../../scripts/verify/README.md)准备 MySQL 驱动、本机 Docker 和镜像。
 
 ```sh
 # 独立运行扩展业务用例
-python3 -B tests/api/test_extended.py
+PYTHONPATH=services/api:tests/api:. python3 -B scripts/database/isolated.py python3 -B tests/api/test_extended.py
 
 # 单独复跑按月填报
-python3 -B tests/api/test_extended.py ExtendedTest.test_checklist_template_snapshot_and_final_lock
+PYTHONPATH=services/api:tests/api:. python3 -B scripts/database/isolated.py python3 -B tests/api/test_extended.py ExtendedTest.test_checklist_template_snapshot_and_final_lock
 
 # 包含基础接口、业务联动与扩展业务的完整回归
-python3 -B -m unittest discover -s tests/api -v
+PYTHONPATH=services/api:tests/api:. python3 -B scripts/database/isolated.py python3 -B -m unittest discover -s tests/api -v
 ```
 
-每个用例使用独立的服务进程、回环端口和临时 SQLite 库，复用 `test_http.py` 的启动和清理逻辑。需要服务自身的 `modules.REGISTRY` 挂载下表模块以及所依赖的 `defects` 等模块。未挂载时对应用例会失败。
+每个用例使用独立的服务进程、回环端口和临时 MySQL 库，复用 `test_http.py` 的启动和清理逻辑。需要服务自身的 `modules.REGISTRY` 挂载下表模块以及所依赖的 `defects` 等模块。未挂载时对应用例会失败。
 
 ## 核对内容
 

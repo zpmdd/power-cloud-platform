@@ -45,4 +45,4 @@ S1,S1-P1,1,2026-11-30,2026-12-02
 
 批审沿用[单笔的项目核对规则](README.md#按版本派发巡检)。已有矛盾的任务会使整批返回 409。仅缺少派单依据的旧单可继续办理，返回的对应任务含 `itemsUnverified: true`，供人工复核。
 
-在仓库根目录运行 `python3 -B -m unittest discover -s services/api -p 'test_task_batch.py' -v` 可使用独立临时库复核。
+在仓库根目录运行 `PYTHONPATH=services/api:. python3 -B scripts/database/isolated.py python3 -B -m unittest discover -s services/api -p 'test_task_batch.py' -v` 可使用独立临时库复核。

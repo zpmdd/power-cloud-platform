@@ -1,21 +1,21 @@
 # 电力云平台 HTTP 回归
 
-在仓库根目录使用 Python 3.9 或以上版本运行。常规回归使用标准库，所有站点、角色及业务数据均为虚构样例。
+在仓库根目录使用 Python 3.9 或以上版本运行。请先按[验证手册](../../scripts/verify/README.md)准备 MySQL 驱动、本机 Docker 和镜像。所有站点、角色及业务数据均为虚构样例。
 
-运行常规回归，或用脚本名选择一组。请先确认未设置 `POWER_TEST_DATABASE`、`POWER_TEST_MIGRATION` 和 `POWER_TEST_BOUNDARIES`。
+运行常规回归，或用脚本名选择一组。请先确认未设置 `POWER_TEST_DATABASE` 和 `POWER_TEST_BOUNDARIES`。
 
 ```sh
 # 常规回归
-python3 -B -m unittest discover -s tests/api -v
+PYTHONPATH=services/api:tests/api:. python3 -B scripts/database/isolated.py python3 -B -m unittest discover -s tests/api -v
 # 基础接口
-python3 -B tests/api/test_http.py
+PYTHONPATH=services/api:tests/api:. python3 -B scripts/database/isolated.py python3 -B tests/api/test_http.py
 # 业务模块联动
-python3 -B tests/api/test_modules.py
+PYTHONPATH=services/api:tests/api:. python3 -B scripts/database/isolated.py python3 -B tests/api/test_modules.py
 ```
 
-常规 HTTP 测试使用回环地址、动态端口和隔离的临时 SQLite 库。持久化测试用同一临时库重启服务。配置测试可在进程内独立运行。用例结束时清理本次创建的临时文件和进程。
+常规 HTTP 测试使用回环地址、动态端口和隔离的临时 MySQL 库。持久化测试用同一临时库重启服务。配置测试可在进程内独立运行。用例结束时清理本次创建的临时文件和进程。
 
-实际服务默认连接 MySQL，也支持达梦。原生库业务、迁移和边界测试默认跳过。按[数据库手册](../../scripts/database/README.md#复验)逐项启用，每次使用新的独立空库和配套驱动。测试会写入虚构记录，不要指向已有业务库或账号库。
+实际服务默认连接 MySQL，也支持达梦。指定空库的业务和边界测试默认跳过。按[数据库手册](../../scripts/database/README.md#复验)逐项启用，每次使用新的独立空库和配套驱动。测试会写入虚构记录，不要指向已有业务库或账号库。
 
 | 范围 | 关键断言 |
 | --- | --- |
@@ -26,7 +26,7 @@ python3 -B tests/api/test_modules.py
 
 ## 业务模块联动
 
-`test_modules.py` 使用服务本身的 `modules.REGISTRY`，六个模块均需在服务入口注册。测试通过公共 HTTP 接口准备虚构数据。未挂载的路由会使对应用例失败。可单独运行 `python3 -B tests/api/test_modules.py ModuleTest.test_station_access` 验证六个模块的站点访问范围。
+`test_modules.py` 使用服务本身的 `modules.REGISTRY`，六个模块均需在服务入口注册。测试通过公共 HTTP 接口准备虚构数据。未挂载的路由会使对应用例失败。可单独运行 `PYTHONPATH=services/api:tests/api:. python3 -B scripts/database/isolated.py python3 -B tests/api/test_modules.py ModuleTest.test_station_access` 验证六个模块的站点访问范围。
 
 | 模块 | 交叉核对内容 |
 | --- | --- |
@@ -41,4 +41,4 @@ python3 -B tests/api/test_modules.py
 
 `unittest` 将进度和失败详情写到标准错误。每个通过的用例向标准输出写一行 JSON，包含用例名、实际 HTTP 状态码计数和关键结果。可用标准输出重定向单独保存证据。整批通过以进程退出码为零且所有用例显示 `ok` 为准。
 
-单独复跑并发修订用例可执行 `python3 -B tests/api/test_http.py ApiTest.test_competing_revisions`。本机的 `X-Demo-Role` 只用于演示角色切换，回归结果仅覆盖该演示模型。
+单独复跑并发修订用例可执行 `PYTHONPATH=services/api:tests/api:. python3 -B scripts/database/isolated.py python3 -B tests/api/test_http.py ApiTest.test_competing_revisions`。本机的 `X-Demo-Role` 只用于演示角色切换，回归结果仅覆盖该演示模型。

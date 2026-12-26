@@ -4,7 +4,7 @@
 
 ## 开始体验
 
-macOS 或 Linux 需要 Python 3.9 及以上版本（含 SQLite）、Node.js 22.12 及以上版本和 npm。大屏需要浏览器支持 WebGL 2。API 和开发启动器默认使用 **MySQL**，可显式切换到达梦。请先按[数据库配置与迁移](scripts/database/README.md)准备驱动、独立空库和私密环境变量。再在仓库根目录执行以下命令。
+macOS 或 Linux 需要 Python 3.9 及以上版本、Node.js 22.12 及以上版本和 npm。大屏需要浏览器支持 WebGL 2。API 和开发启动器默认使用 **MySQL**，可显式切换到达梦。请先按[数据库配置与复验](scripts/database/README.md)准备驱动、独立空库和私密环境变量。再在仓库根目录执行以下命令。
 
 ```sh
 npm --prefix apps/admin ci
@@ -15,9 +15,9 @@ python3 scripts/dev/dev.py start --with-pad
 
 三端联演需要后台 3100、大屏 5173、PAD 5180 和 API 8100 四个本机端口。大屏和 PAD 默认连接 8100。等启动器逐项报告就绪后再打开下方页面。直接打开站点列表时，服务默认按运行员显示一站。
 
-按 Ctrl+C 停止本次服务。只想试用虚构样例时，可在启动命令末尾加 `--temp-db` 显式选择 SQLite，退出自动清理。使用原 `local/demo.sqlite` 文件加 `--sqlite`。缺少服务端数据库配置时不会自动退回文件库。只启动部分模块、检查端口和切换模式的方法见[开发手册](scripts/dev/README.md)。
+按 Ctrl+C 停止本次服务，数据仍保留在配置的数据库中。缺少数据库配置或驱动时启动会失败。只启动部分模块、检查端口和切换模式的方法见[开发手册](scripts/dev/README.md)。
 
-使用已有 SQLite 数据库时，更新前先[备份并核对版本](services/api/README.md#升级和恢复)。从备份恢复时，首次启动前可[逐表核对独立恢复件](services/api/README.md#核对同版本业务库)。使用同一版本的服务、后台和 PAD。旧服务可能漏掉新增方案的工单、放行项目缺失的巡检单，或无法读取已调整的部门目录。
+使用已有数据库时，更新前先[备份并核对版本](services/api/README.md#升级和恢复)。从备份恢复时，首次启动前可[逐表核对独立恢复件](services/api/README.md#核对同版本业务库)。使用同一版本的服务、后台和 PAD。旧服务可能漏掉新增方案的工单、放行项目缺失的巡检单，或无法读取已调整的部门目录。
 
 | 打开本机应用 | 用途 | 工程说明 |
 | --- | --- | --- |
@@ -51,14 +51,14 @@ python3 scripts/dev/dev.py start --with-pad
 
 复查历史任务时，请留意原派单项目。若页面提示缺少核对依据，请对照原派单确认项目是否齐全。已发现缺项的任务只供查阅，不能填报或审核。具体判定见[派单项目核对说明](services/api/README.md#按版本派发巡检)。
 
-如需分账号演练，请停止演示，按[本机账号说明](services/api/identity/README.md)为一站创建运行员。在设好 `ACCOUNT_DB` 的同一终端添加审核员并启动独立的虚构业务库。
+如需分账号演练，请停止演示。按[配置说明](scripts/database/README.md)准备独立的账号业务库和身份目录，分别设置 `POWER_DB_*` 和 `POWER_ACCOUNT_*`。按[本机账号说明](services/api/identity/README.md)为一站创建运行员，再在同一终端添加审核员并启动服务。
 
 ```sh
-PYTHONPATH=services/api python3 -B -m identity --db "$ACCOUNT_DB" --role reviewer --stations S1
-python3 scripts/dev/dev.py start --accounts "$ACCOUNT_DB" --api-port 8101 --with-pad --temp-db
+PYTHONPATH=services/api python3 -B -m identity --role reviewer --stations S1
+python3 scripts/dev/dev.py start --account-mode --api-port 8101 --with-pad
 ```
 
-运行员分别登录[后台](http://127.0.0.1:3100/)和 [PAD 现场巡检](http://127.0.0.1:3101/)。派单后，后台可退出并换审核员登录。两页独立登录，按完整工单号核对提交内容和附件。停止服务时会清理此次临时业务数据，保留账号库。
+运行员分别登录[后台](http://127.0.0.1:3100/)和 [PAD 现场巡检](http://127.0.0.1:3101/)。派单后，后台可退出并换审核员登录。两页独立登录，按完整工单号核对提交内容和附件。停止服务后，虚构业务数据和账号都会保留。
 
 ### 3. 核对两站访问范围
 
@@ -68,13 +68,13 @@ python3 scripts/dev/dev.py start --accounts "$ACCOUNT_DB" --api-port 8101 --with
 
 在大屏的「设备状态」选择「逆变器」，一站应有 4 台。点选告警设备「逆变器 03」，核对档案编号 S1-D3 及三维位置。切换到二站后，设备清单应恢复全部 8 台，上一站的详情应关闭。
 
-用[本机账号工具](services/api/identity/README.md)创建虚构账号后，可在同一临时业务库联演三端。保留建号时设置的 `ACCOUNT_DB`，在仓库根目录执行。
+用[本机账号工具](services/api/identity/README.md)创建虚构账号后，可在同一账号业务库联演三端。保持业务库和身份目录配置不变，在仓库根目录执行。
 
 ```sh
-python3 -B scripts/dev/dev.py start api admin screen pad --accounts "$ACCOUNT_DB" --api-port 8101 --temp-db
+python3 -B scripts/dev/dev.py start api admin screen pad --account-mode --api-port 8101
 ```
 
-在[后台](http://127.0.0.1:3100/)、[账号 PAD](http://127.0.0.1:3101/)和[账号大屏](http://127.0.0.1:3102/)分别登录。管理者可从后台站点档案或设备详情打开大屏，地址只传站号、月份及可选设备编号。大屏按独立登录后的授权显示内容。例如仅有二站权限的管理者应能查看[二站箱变](http://127.0.0.1:3102/?station=S2&month=2026-11&device=S2-D5)，切换为一站链接时须手动选择可见站点。大屏退出不影响后台或 PAD 的会话。停止本次临时演练后，虚构账号库仍保留。
+在[后台](http://127.0.0.1:3100/)、[账号 PAD](http://127.0.0.1:3101/)和[账号大屏](http://127.0.0.1:3102/)分别登录。管理者可从后台站点档案或设备详情打开大屏，地址只传站号、月份及可选设备编号。大屏按独立登录后的授权显示内容。例如仅有二站权限的管理者应能查看[二站箱变](http://127.0.0.1:3102/?station=S2&month=2026-11&device=S2-D5)，切换为一站链接时须手动选择可见站点。大屏退出不影响后台或 PAD 的会话。停止服务后，业务库和身份目录都会保留。
 
 ### 4. 新建生产方案并送审
 
@@ -179,7 +179,7 @@ python3 -B scripts/dev/dev.py start api admin screen pad --accounts "$ACCOUNT_DB
 
 ## 验证与边界
 
-接收版本后，可在本机 Git 仓库运行 `python3 -B scripts/handover/handover.py HEAD`，按[交付试启说明](scripts/handover/README.md)核对固定提交、离线依赖、临时库、三个页面入口和本机 API。试启结束自动关闭本次服务。
+接收版本后，先准备本机 Docker 和 `mysql:8.0.36` 镜像，可在本机 Git 仓库运行 `python3 -B scripts/handover/handover.py HEAD`，按[交付试启说明](scripts/handover/README.md)核对固定提交、离线依赖、临时库、三个页面入口和本机 API。试启结束自动关闭本次服务。
 
 源码归档可以启动演示。按提交验证时，请在包含目标提交的 Git 仓库中运行 `python3 -B scripts/verify/verify.py HEAD`。脚本提取独立副本，验证服务、模块、HTTP 流程、启动器、三端测试和生产构建。详细选项见[验证手册](scripts/verify/README.md)。
 
