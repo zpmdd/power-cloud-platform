@@ -1,6 +1,7 @@
 """真实隔离实例验证，使用完全虚构的数据。"""
 import os
 import unittest
+import testkit
 from unittest.mock import patch
 
 from database import OperationalError, session
@@ -31,6 +32,13 @@ class IsolationTest(unittest.TestCase):
         self.assertEqual(db.execute("SELECT id FROM sample").fetchone()[0], 1)
         with self.assertRaises(OperationalError):
             db.execute("DELETE FROM sample")
+        replica = testkit.clone(self, first)
+        with testkit.observe(replica) as copy:
+            self.assertEqual(testkit.contents(db), testkit.contents(copy))
+            with testkit.trace(copy) as statements:
+                copy.execute("SELECT id FROM sample")
+            self.assertEqual(statements, ["SELECT id FROM sample"])
+            self.assertEqual(testkit.orphans(copy), [])
         with session(second, "identity", prepare=True) as other:
             self.assertNotIn("sample", other.tables())
         with self.assertRaises(Problem), session(second, "demo", prepare=True):

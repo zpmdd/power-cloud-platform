@@ -58,3 +58,74 @@ def transaction(db, *, write=True):
     except Exception:
         db.rollback()
         raise
+
+
+@contextmanager
+def observe(config, purpose="demo"):
+    """在 HTTP 请求之间观察最新提交。注入测试数据须开启独立写事务。"""
+    with session(config, purpose, prepare=True) as db:
+        db.commit()
+        db.raw.autocommit(True)
+        yield db
+
+
+def orphans(db):
+    violations = []
+    groups = {}
+    with closing(db.raw.cursor()) as cursor:
+        cursor.execute("""SELECT TABLE_NAME, CONSTRAINT_NAME, REFERENCED_TABLE_NAME,
+                                 COLUMN_NAME, REFERENCED_COLUMN_NAME
+                          FROM information_schema.KEY_COLUMN_USAGE
+                          WHERE TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL""")
+        for child, key, parent, left, right in cursor:
+            groups.setdefault((child, key, parent), []).append((left, right))
+        for (child, key, parent), columns in groups.items():
+            present = " AND ".join(f"c.`{left}` IS NOT NULL" for left, _ in columns)
+            match = " AND ".join(f"c.`{left}`=p.`{right}`" for left, right in columns)
+            cursor.execute(f"SELECT 1 FROM `{child}` c WHERE {present} AND NOT EXISTS "
+                           f"(SELECT 1 FROM `{parent}` p WHERE {match}) LIMIT 1")
+            if cursor.fetchone():
+                violations.append((child, key))
+    return violations
+
+
+def clone(case, source):
+    """在同一隔离实例中复制已提交的测试表、索引、数据与触发器。"""
+    dest = fresh(case)
+    if (source.host, source.port, source.user, source.password) != (
+            dest.host, dest.port, dest.user, dest.password) or not source.name.startswith("pc_test_"):
+        raise ValueError("只能复制本轮测试库")
+    with closing(connect(dest)) as raw, closing(raw.cursor()) as cursor:
+        cursor.execute("SET FOREIGN_KEY_CHECKS=0")
+        cursor.execute(f"SHOW TABLES FROM `{source.name}`")
+        for (table,) in cursor.fetchall():
+            name = "`" + table.replace("`", "``") + "`"
+            cursor.execute(f"SHOW CREATE TABLE `{source.name}`.{name}")
+            cursor.execute(cursor.fetchone()[1])
+            cursor.execute(f"INSERT INTO {name} SELECT * FROM `{source.name}`.{name}")
+        cursor.execute(f"SHOW TRIGGERS FROM `{source.name}`")
+        for trigger, event, table, body, timing, *_ in cursor.fetchall():
+            cursor.execute(f"CREATE TRIGGER `{trigger}` {timing} {event} ON `{table}` FOR EACH ROW {body}")
+        raw.commit()
+    return dest
+
+
+def contents(db):
+    """对照每张表的已提交业务字段，包括附件原始字节。"""
+    return {name: sorted(db.execute(f"SELECT * FROM {name}"), key=repr)
+            for name in db.tables() - {"pc_storage"}}
+
+
+@contextmanager
+def trace(db):
+    """只记 SQL 模板，不收集参数。"""
+    from unittest.mock import patch
+    commands = []
+    run = db.run
+
+    def track(result, sql, params):
+        commands.append(sql)
+        return run(result, sql, params)
+
+    with patch.object(db, "run", track):
+        yield commands

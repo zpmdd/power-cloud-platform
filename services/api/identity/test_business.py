@@ -2,12 +2,11 @@
 import json
 import multiprocessing
 import secrets
-import tempfile
 import unittest
 from contextlib import closing, contextmanager
 from http.client import HTTPConnection
-from pathlib import Path
 
+import testkit
 from identity import create_account
 from server import Handler, create_server
 
@@ -50,11 +49,9 @@ def serve(db, accounts, pipe):
 
 class BusinessTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.business = Path(tmp.name) / "business.sqlite"
-        self.accounts = Path(tmp.name) / "accounts.sqlite"
-        self.demo = Path(tmp.name) / "demo.sqlite"
+        self.business = testkit.fresh(self)
+        self.accounts = testkit.fresh(self)
+        self.demo = testkit.fresh(self)
         self.users = {}
         for role, site in SITES.items():
             body = dict(username=secrets.token_hex(12), password=secrets.token_urlsafe(32))
