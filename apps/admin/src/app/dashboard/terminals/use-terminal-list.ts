@@ -8,7 +8,7 @@ import { statusNames, type TerminalRow, taskNames } from "./terminal";
 type TerminalList = { stationId: string; items: TerminalRow[]; snapshot: string };
 type Result = { rows: TerminalRow[]; exportPath?: string };
 
-// 与台账查询使用的 SQLite lower 一致，只折叠 ASCII 大写字母。
+// 校验台账筛选结果时，只折叠 ASCII 大写字母。
 const lower = (value: string) => value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 function validRows(rows: (TerminalRow | null)[], stationId: string, query: string): rows is TerminalRow[] {

@@ -6,23 +6,23 @@
 
 ### 演示大屏
 
-API 默认连接 MySQL。请在后端终端按[数据库配置](../../scripts/database/README.md)准备独立库，使用达梦时设置 `POWER_DB_DRIVER=dm`。仅体验虚构样例可将下面的 API 启动命令替换为 `python3 scripts/dev/dev.py start api --temp-db`。前端终端无需数据库凭据。
+API 默认连接 MySQL，达梦需设置 `POWER_DB_DRIVER=dm`。先按[数据库配置](../../scripts/database/README.md)准备独立的开发或演示专用库和驱动。账号模式另用独立业务库和身份库。只在后端终端配置数据库连接，不要使用在用库或把凭据写入前端环境文件。
 
 先在仓库根目录执行 `python3 services/api/server.py`。在另一个终端进入 `apps/screen`，使用 Node.js 20.19 或更新版本执行
 
 ```sh
 npm ci
-npm run dev
+VITE_IDENTITY_MODE=demo VITE_API_BASE= npm run dev
 ```
 
 用支持 WebGL 2 的浏览器打开 [电站总览](http://127.0.0.1:5173/)。开发服务和构建预览都只监听本机 5173 端口，并将 `/api` 代理至本机 8100。构建产物若由其他 HTTP 服务托管，需提供同源 `/api` 路由。大屏使用 `X-Demo-Role: manager` 模拟只读角色，仅供本机演示。
 
 ### 本机账号大屏
 
-按[启动器说明](../../scripts/dev/README.md)准备独立的虚构账号库、业务库，在仓库根目录显式选择大屏。例如，已有本机管理者时运行以下命令。
+按[启动器说明](../../scripts/dev/README.md)准备独立的身份库和账号模式业务库，在仓库根目录显式选择大屏。例如，已有本机管理者时运行以下命令。
 
 ```sh
-python3 scripts/dev/dev.py start api admin screen --accounts local/accounts.sqlite --api-port 8101
+python3 scripts/dev/dev.py start api admin screen --account-mode --api-port 8101
 ```
 
 打开[账号大屏](http://127.0.0.1:3102/)，用有电站权限的本机管理者独立登录。Tab 切换输入框，Enter 提交。后台和 PAD 的登录状态各自独立。可用[二站设备链接](http://127.0.0.1:3102/?station=S2&month=2026-11&device=S2-D5)核对授权。仅有一站权限时，链接指向的二站不会加载，可从下拉框手动选站。

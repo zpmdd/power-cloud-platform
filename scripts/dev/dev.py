@@ -10,7 +10,6 @@ import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 from contextlib import ExitStack
 from pathlib import Path
@@ -34,34 +33,25 @@ def options():
     parser.add_argument("modules", metavar="模块", nargs="*",
                         help="按需指定 api admin screen pad，演示默认前三项，账号默认前两项，stop 默认全部")
     parser.add_argument("--with-pad", action="store_true", help="同时选择 PAD（演示 5180，账号 3101）")
-    parser.add_argument("--sqlite", action="store_true", help="显式使用本机持久 SQLite 文件")
-    parser.add_argument("--account-mode", action="store_true", help="使用独立的服务端账号库")
-    parser.add_argument("--accounts", type=Path, metavar="PATH",
-                        help="本机账号库，可显式选择 screen（3102）和 pad（3101）")
-    parser.add_argument("--temp-db", action="store_true", help="使用退出即清理的独立业务库，保留账号库")
+    parser.add_argument("--account-mode", action="store_true",
+                        help="使用独立身份库，可显式选择 screen（3102）和 pad（3101）")
     parser.add_argument("--api-port", type=int, default=PORTS["api"], help="指定 API 端口")
     args = parser.parse_intermixed_args()
-    if args.account_mode:
-        if args.sqlite or args.temp_db or args.accounts:
-            parser.error("--account-mode 不可与 SQLite 文件选项混用")
-        args.accounts = True
-    default = ("api", "admin") if args.accounts else DEFAULT
+    default = ("api", "admin") if args.account_mode else DEFAULT
     names = args.modules or list(PORTS if args.action == "stop" else default)
     if args.with_pad:
         names.append("pad")
     unknown = set(names) - PORTS.keys()
     if unknown:
         parser.error("未知模块 " + ", ".join(sorted(unknown)))
-    if args.accounts and args.action == "stop":
-        parser.error("--accounts 只用于启动或检查，停止时只需指定模块")
-    if args.temp_db and ("api" not in names or args.action == "stop"):
-        parser.error("--temp-db 需与 api 一起启动或检查")
+    if args.account_mode and args.action == "stop":
+        parser.error("--account-mode 只用于启动或检查，停止时只需指定模块")
     if not 1 <= args.api_port <= 65535:
         parser.error("API 端口应在 1 到 65535 之间")
-    if args.api_port != PORTS["api"] and (args.action == "stop" or ("screen" in names and not args.accounts)):
+    if args.api_port != PORTS["api"] and (args.action == "stop" or ("screen" in names and not args.account_mode)):
         parser.error("--api-port 只用于启动或检查。演示大屏使用默认 API 端口")
     ports = dict(PORTS, api=args.api_port)
-    if args.accounts:
+    if args.account_mode:
         ports["pad"] = ACCOUNT_PAD_PORT
         ports["screen"] = ACCOUNT_SCREEN_PORT
     args.ports = {name: port for name, port in ports.items() if name in names}
@@ -72,50 +62,15 @@ def options():
     return args
 
 
-def same_file(left, right):
-    # 同时识别尚未创建的文件、符号链接、硬链接。
-    return left.resolve() == right.resolve() or (
-        left.exists() and right.exists() and left.samefile(right))
-
-
-def check_databases(args):
-    demo = ROOT / "local/demo.sqlite"
-    business = ROOT / "local/identity-business.sqlite"
-    args.db = None
-    if not (args.sqlite or args.temp_db or (args.accounts and not args.account_mode)):
-        if "api" in args.ports:
-            args.driver = os.getenv("POWER_DB_DRIVER", "mysql").lower()
-            if args.driver not in ("mysql", "dm"):
-                raise RuntimeError("POWER_DB_DRIVER 只支持 mysql、dm。SQLite 请使用文件选项")
-        return
-    args.db = business if args.accounts else demo
-    if "api" not in args.ports:
-        return
-    if not args.temp_db and same_file(demo, business):
-        raise RuntimeError("账号模式与演示模式须使用独立业务库")
-    if not args.accounts:
-        return
-    path = (ROOT / args.accounts.expanduser()).resolve()
-    if path.exists() and not path.is_file():
-        raise RuntimeError("--accounts 需要独立的账号库文件")
-    if ROOT in path.parents:
-        dirs = path.relative_to(ROOT).parts[:-1]
-        if not dirs or (dirs[0] not in ("local", "private") and ".secrets" not in dirs):
-            raise RuntimeError("账号库请放在 local/、private/、.secrets/ 或仓库外")
-    if same_file(path, demo) or same_file(path, business):
-        raise RuntimeError("账号库须与业务库分开")
-    if any(same_file(path, STATE / f"{name}.lock") for name in PORTS):
-        raise RuntimeError("账号库不能使用启动器的锁文件")
-    args.accounts = path
-
-
 def check_dependencies(names):
     parent = next(path for path in (STATE, STATE.parent, ROOT) if path.exists())
     if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
         raise RuntimeError("无法写入 local/dev 运行目录")
     if "api" in names:
-        # 校验 SQLite、业务模块等实际导入链，--help 会在开库和监听之前退出。
-        subprocess.run(API_COMMAND + ["--help"], cwd=ROOT, stdout=subprocess.DEVNULL,
+        if os.getenv("POWER_DB_DRIVER", "mysql").lower() not in ("mysql", "dm"):
+            raise RuntimeError("POWER_DB_DRIVER 只支持 mysql、dm")
+        # 只检查导入链，不提供数据库配置或建立连接。
+        subprocess.run(API_COMMAND + ["--help"], cwd=ROOT, env=frontend_env(), stdout=subprocess.DEVNULL,
                        check=True, timeout=10)
     frontends = [name for name in names if name != "api"]
     if not frontends:
@@ -217,35 +172,34 @@ def frontend_env():
     return {k: v for k, v in os.environ.items() if not k.startswith(("POWER_DB_", "POWER_ACCOUNT_"))}
 
 
-def launch(name, port, api_port, db, accounts=None, *, with_pad=False, with_screen=False):
+def launch(name, port, api_port, account_mode, *, with_pad=False, with_screen=False):
     cwd = ROOT
-    env = os.environ.copy() if name == "api" and db is None else frontend_env()
+    env = frontend_env()
+    if name == "api":
+        prefixes = ("POWER_DB_", "POWER_ACCOUNT_") if account_mode else ("POWER_DB_",)
+        env.update((k, v) for k, v in os.environ.items() if k.startswith(prefixes))
     for key in ("NEXT_PUBLIC_IDENTITY_MODE", "NEXT_PUBLIC_API_BASE", "NEXT_PUBLIC_ACCOUNT_PAD",
                 "NEXT_PUBLIC_ACCOUNT_SCREEN", "VITE_IDENTITY_MODE", "VITE_API_BASE"):
         env.pop(key, None)
     if name == "api":
         cmd = API_COMMAND + ["--port", str(port)]
-        if db is not None:
-            cmd.extend(["--db", str(db)])
-            if accounts:
-                cmd.extend(["--accounts", str(accounts)])
-        elif accounts:
+        if account_mode:
             cmd.append("--account-mode")
     else:
         cwd = ROOT / "apps" / name
         # 显式传入关闭值，避免前端再次从 .env 文件载入上一种模式。
-        mode = "local" if accounts else "demo"
+        mode = "local" if account_mode else "demo"
         base = f"http://{HOST}:{api_port}/api"
         if name == "admin":
             env["NEXT_PUBLIC_API_BASE"] = base
             env["NEXT_PUBLIC_IDENTITY_MODE"] = mode
-            env["NEXT_PUBLIC_ACCOUNT_PAD"] = "1" if accounts and with_pad else "0"
-            env["NEXT_PUBLIC_ACCOUNT_SCREEN"] = "1" if accounts and with_screen else "0"
+            env["NEXT_PUBLIC_ACCOUNT_PAD"] = "1" if account_mode and with_pad else "0"
+            env["NEXT_PUBLIC_ACCOUNT_SCREEN"] = "1" if account_mode and with_screen else "0"
             cmd = ["node", "node_modules/.bin/next", "dev", "--hostname", HOST, "--port", str(port)]
         else:
             env["VITE_IDENTITY_MODE"] = mode
             # 演示大屏只走 Vite 的同源代理。
-            env["VITE_API_BASE"] = "" if name == "screen" and not accounts else base
+            env["VITE_API_BASE"] = "" if name == "screen" and not account_mode else base
             cmd = ["node", "node_modules/.bin/vite", "--host", HOST, "--port", str(port), "--strictPort"]
     return subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True, stdin=subprocess.PIPE)
 
@@ -314,18 +268,12 @@ def supervise(args):
     STATE.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         locks = {name: reserve(stack, name) for name in args.ports}
-        db = args.db
-        if args.temp_db:
-            prefix = "identity-" if args.accounts else "demo-"
-            temporary = tempfile.TemporaryDirectory(prefix=prefix, dir=STATE)
-            stack.callback(temporary.cleanup)
-            db = Path(temporary.name) / db.name
         children = {}
         stack.callback(terminate, children.values())
         for name, port in args.ports.items():
             if stopping:
                 return
-            children[name] = launch(name, port, args.api_port, db, args.accounts,
+            children[name] = launch(name, port, args.api_port, args.account_mode,
                                     with_pad="pad" in args.ports, with_screen="screen" in args.ports)
         deadline = time.monotonic() + START_TIMEOUT
         waiting = set(children)
@@ -336,14 +284,12 @@ def supervise(args):
                 for name in requested:
                     del children[name]
                     waiting.discard(name)
-                    if name == "api" and args.temp_db:
-                        temporary.cleanup()
                     locks[name].close()
             for name, child in children.items():
                 if child.poll() is not None:
                     raise RuntimeError(f"{name} 意外退出（{child.returncode}），正在清理本次启动的服务")
                 path = "/api/stations" if name == "api" else "/"
-                if name in waiting and ready(path, args.ports[name], bool(args.accounts)):
+                if name in waiting and ready(path, args.ports[name], args.account_mode):
                     waiting.remove(name)
                     print(f"{name} 就绪 http://{HOST}:{args.ports[name]}{path}", flush=True)
             if waiting and time.monotonic() >= deadline:
@@ -359,19 +305,14 @@ def main():
         if args.action == "stop":
             request_stop(args.ports)
         else:
-            check_databases(args)
             check_dependencies(args.ports)
             check_ports(args.ports)
             check_locks(args.ports)
-            mode = "本机账号" if args.accounts else "演示角色"
+            mode = "本机账号" if args.account_mode else "演示角色"
             print(f"{mode}模式检查通过 " + " ".join(f"{key}={port}" for key, port in args.ports.items()), flush=True)
             if args.action == "start":
                 if "api" in args.ports:
-                    if args.db is None:
-                        storage = args.driver
-                    else:
-                        storage = "临时 SQLite，停止后清理" if args.temp_db else f"local/{args.db.name}"
-                    print("虚构演示数据，使用 " + storage)
+                    print("虚构演示数据，使用 " + os.getenv("POWER_DB_DRIVER", "mysql").lower())
                 print("按 Ctrl+C 停止本次启动的服务。", flush=True)
                 supervise(args)
     except KeyboardInterrupt:

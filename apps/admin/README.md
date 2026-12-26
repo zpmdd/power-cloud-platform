@@ -4,13 +4,13 @@
 
 ## 本机启动
 
-API 默认连接 MySQL。请在后端终端按[数据库配置](../../scripts/database/README.md)准备独立库，使用达梦时设置 `POWER_DB_DRIVER=dm`。仅体验虚构样例可将下面的 API 启动命令替换为 `python3 scripts/dev/dev.py start api --temp-db`。前端终端无需数据库凭据。
+API 默认连接 MySQL，达梦需设置 `POWER_DB_DRIVER=dm`。先按[数据库配置](../../scripts/database/README.md)准备独立的开发或演示专用库和驱动。账号模式另用独立业务库和身份库。只在后端终端配置数据库连接，不要使用在用库或把凭据写入前端环境文件。
 
-使用 Node.js 22 或更高版本和 npm。先在仓库根目录运行 `python3 services/api/server.py`，再在本目录运行以下命令。
+使用 Node.js 22 或更高版本和 npm。先在仓库根目录运行 `python3 services/api/server.py`，在另一个终端进入本目录运行以下命令。
 
 ```sh
 npm ci
-NEXT_PUBLIC_IDENTITY_MODE=demo NEXT_PUBLIC_API_BASE=http://127.0.0.1:8100/api NEXT_PUBLIC_ACCOUNT_PAD=0 npm run dev
+NEXT_PUBLIC_IDENTITY_MODE=demo NEXT_PUBLIC_API_BASE=http://127.0.0.1:8100/api NEXT_PUBLIC_ACCOUNT_PAD=0 NEXT_PUBLIC_ACCOUNT_SCREEN=0 npm run dev
 ```
 
 打开 [管理后台](http://127.0.0.1:3100)。首页进入月度对账。前端默认直连 `http://127.0.0.1:8100/api`。如需更换本机 API，在开发或构建前设置 `NEXT_PUBLIC_API_BASE`，保留 `/api` 前缀。
@@ -68,7 +68,7 @@ NEXT_PUBLIC_IDENTITY_MODE=demo NEXT_PUBLIC_API_BASE=http://127.0.0.1:8100/api NE
 | --- | --- |
 | `npm run check` | Biome 与 TypeScript |
 | `npm test` | 对账、读数、状态、标签与偏好单元测试 |
-| `npm run test:api` | 使用 Python 3.9 以上版本启动独立临时库和随机端口，逐个运行基础、航巡和账号用例，验证后台客户端、真实 API、CSV 和附件。任一文件缺少测试结果、未执行或未全部通过都会报错 |
+| `npm run test:api` | 按[验证说明](../../scripts/verify/README.md)准备独立测试库，使用 Python 3.9 以上版本和随机端口，逐个运行基础、航巡和账号用例，验证后台客户端、真实 API、CSV 和附件。任一文件缺少测试结果、未执行或未全部通过都会报错 |
 | `npm run build` | Next.js 生产构建 |
 | `npm start` | 在 3100 端口启动构建产物，先停止同端口的开发服务 |
 
@@ -78,10 +78,10 @@ NEXT_PUBLIC_IDENTITY_MODE=demo NEXT_PUBLIC_API_BASE=http://127.0.0.1:8100/api NE
 
 ## 独立账号登录
 
-按[本机账号模式](../../services/api/README.md)创建虚构用户并启用第二个 API。确认 3100 未运行其他后台实例后，在本目录执行
+按[本机账号说明](../../services/api/identity/README.md)在独立身份库创建虚构用户。在仓库根目录执行 `python3 scripts/dev/dev.py start api --account-mode --api-port 8101`。确认 3100 未运行其他后台实例后，在另一个终端进入本目录执行
 
 ```sh
-NEXT_PUBLIC_IDENTITY_MODE=local NEXT_PUBLIC_API_BASE=http://127.0.0.1:8101/api NEXT_PUBLIC_ACCOUNT_PAD=0 npm run dev
+NEXT_PUBLIC_IDENTITY_MODE=local NEXT_PUBLIC_API_BASE=http://127.0.0.1:8101/api NEXT_PUBLIC_ACCOUNT_PAD=0 NEXT_PUBLIC_ACCOUNT_SCREEN=0 npm run dev
 ```
 
 登录页只接受本机 API 地址。已登录时，右上角显示当前账号和受限站点数，角色由服务端确定。点击退出登录后会话注销。刷新或重启后需要重新登录。工作台标签、站点、月份、任务和缺陷选择不跨账号保留，外观偏好由同一浏览器共享。站点授权预览只展示组织规则草案，不修改本机账号。
@@ -92,4 +92,4 @@ NEXT_PUBLIC_IDENTITY_MODE=local NEXT_PUBLIC_API_BASE=http://127.0.0.1:8101/api N
 
 本机账号模式下，显式同启后台和大屏时，启动器设置 `NEXT_PUBLIC_ACCOUNT_SCREEN=1`。管理者可在站点档案或设备详情打开[账号大屏](http://127.0.0.1:3102/)，用管理者账号单独登录。链接只含站号、月份和可选设备编号，目标页面重新核对可见站点和设备。仅启账号后台时隐藏入口。
 
-通过[启动器](../../scripts/dev/README.md)选择 `--accounts` 并同时启用后台与 PAD 时，启动器设置 `NEXT_PUBLIC_ACCOUNT_PAD=1`，一站运行员可以从巡检任务打开 [PAD 登录页](http://127.0.0.1:3101/)。入口只包含页面地址。两端使用各自的登录会话，可分别注销。仅启后台时不显示该入口。
+通过[启动器](../../scripts/dev/README.md)选择 `--account-mode` 并同时启用后台与 PAD 时，启动器设置 `NEXT_PUBLIC_ACCOUNT_PAD=1`，一站运行员可以从巡检任务打开 [PAD 登录页](http://127.0.0.1:3101/)。入口只包含页面地址。两端使用各自的登录会话，可分别注销。仅启后台时不显示该入口。

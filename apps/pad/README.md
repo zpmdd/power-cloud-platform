@@ -4,9 +4,9 @@
 
 ## 启动演示
 
-API 默认连接 MySQL。请在后端终端按[数据库配置](../../scripts/database/README.md)准备独立库，使用达梦时设置 `POWER_DB_DRIVER=dm`。仅体验虚构样例可将下面的 API 启动命令替换为 `python3 scripts/dev/dev.py start api --temp-db`。前端终端无需数据库凭据。
+API 默认连接 MySQL，达梦需设置 `POWER_DB_DRIVER=dm`。先按[数据库配置](../../scripts/database/README.md)准备独立的开发或演示专用库和驱动。账号模式另用独立业务库和身份库。只在后端终端配置数据库连接，不要使用在用库或把凭据写入前端环境文件。
 
-建议使用 Node.js 24，也支持 Node.js 22.12 以上的 22.x。API 和集成测试需要 Python 3.9 以上。在仓库根目录执行以下命令，已有演示 API 时跳过第一条。API 持续运行，前端在另一终端启动。
+建议使用 Node.js 24，也支持 Node.js 22.12 以上的 22.x。API 和集成测试需要 Python 3.9 以上。在仓库根目录执行以下命令，已为本次演示单独启动 API 时跳过第一条。API 持续运行，前端在另一终端启动。
 
 ```sh
 python3 services/api/server.py
@@ -14,7 +14,7 @@ npm --prefix apps/pad ci
 VITE_IDENTITY_MODE=demo VITE_API_BASE=http://127.0.0.1:8100/api npm --prefix apps/pad run dev
 ```
 
-打开 [演示现场巡检](http://127.0.0.1:5180/)。演示客户端默认请求 `http://127.0.0.1:8100/api`，每次携带 `X-Demo-Role: operator`。要在独立临时库中联调，可用 `python3 scripts/dev/dev.py start api admin pad --temp-db --api-port 18100`。巡检、生产和附图共用同一个本机 API。不同 API 地址的演示草稿分开保存，默认地址能继续读原草稿。同一个地址先后换库时，应先核对未提交的草稿。
+打开 [演示现场巡检](http://127.0.0.1:5180/)。演示客户端默认请求 `http://127.0.0.1:8100/api`，每次携带 `X-Demo-Role: operator`。如需改用 18100 端口联调，可改为在根目录执行 `python3 scripts/dev/dev.py start api admin pad --api-port 18100`。更换端口不会更换数据库。巡检、生产和附图共用同一个本机 API。不同 API 地址的演示草稿分开保存，默认地址能继续读原草稿。同一个地址先后换库时，应先核对未提交的草稿。
 
 直接运行 npm 命令可能沿用终端或 `apps/pad/.env*` 中的配置。开发或构建时显式指定上面的变量。本机服务地址只支持 `127.0.0.1` 或 `localhost` 和 `/api` 路径，可使用 HTTP 或[本机 HTTPS](../../services/api/README.md#可选的本机-https)。协议不同的服务分别保存草稿。配置有误时停止加载。切换配置后重启开发服务或重新构建。`dev` 和 `preview` 脚本使用演示端口 5180，端口已占用时启动失败。账号服务不接受来自 5180 的请求。
 
@@ -27,10 +27,10 @@ VITE_IDENTITY_MODE=demo VITE_API_BASE=http://127.0.0.1:8100/api npm --prefix app
 
 ## 使用本机账号
 
-按[账号说明](../../services/api/identity/README.md)在独立账号库创建有 S1 权限的虚构运行员。按[启动器说明](../../scripts/dev/README.md)安装后台与 PAD 依赖，停止上一批开发服务。在建号时设置了 `ACCOUNT_DB` 的同一终端，回到仓库根目录，使用刚才的账号库启动后台和 PAD。
+按[账号说明](../../services/api/identity/README.md)在独立账号库创建有 S1 权限的虚构运行员。按[启动器说明](../../scripts/dev/README.md)安装后台与 PAD 依赖，停止自己上一批启动的开发服务。在配置好账号专用业务库和上述身份库的后端终端，回到仓库根目录启动 API、后台和 PAD。
 
 ```sh
-python3 scripts/dev/dev.py start --accounts "$ACCOUNT_DB" --api-port 8101 --with-pad
+python3 scripts/dev/dev.py start --account-mode --api-port 8101 --with-pad
 ```
 
 账号模式请使用 [现场巡检账号入口](http://127.0.0.1:3101/)，与[后台](http://127.0.0.1:3100/)分别登录。两端必须连接同一个本机账号服务。上例启动器为 PAD 设置 `VITE_IDENTITY_MODE=local` 和 `VITE_API_BASE=http://127.0.0.1:8101/api`。8101 是示例端口，省略 `--api-port` 时默认为 8100。只有同批启动时后台才显示账号 PAD 入口。账号配置错误时页面提示检查配置，不会切换为演示身份。
@@ -134,12 +134,14 @@ python3 scripts/dev/dev.py start --accounts "$ACCOUNT_DB" --api-port 8101 --with
 
 ## 验证
 
+运行含 HTTP 联调的测试前，按[验证说明](../../scripts/verify/README.md)准备独立测试库。
+
 ```sh
 npm --prefix apps/pad test
 VITE_IDENTITY_MODE=demo VITE_API_BASE=http://127.0.0.1:8100/api npm --prefix apps/pad run build
 ```
 
-组件测试使用模拟 DOM，覆盖演示页面、账号登录、草稿隔离、退出和失效时的照片清理。HTTP 测试以随机端口启动仓库中的 API，用独立临时 SQLite 库验证旧任务和逐项填报、冲突、退回、重提及归档，分别检查演示角色与本机账号的权限和站点范围。账号仅在测试时随机创建，随临时库清理。
+组件测试使用模拟 DOM，覆盖演示页面、账号登录、草稿隔离、退出和失效时的照片清理。使用虚构账号核对任务、逐项填报、冲突、退回、重提及归档，分别检查演示角色与本机账号的权限和站点范围。
 
 预览使用构建时写入 `apps/pad/dist` 的模式和服务地址。在 `preview` 时修改变量不会改变已有产物，切换模式或服务后请重新构建。上面的演示版可在停止 PAD 开发服务后用 `npm --prefix apps/pad run preview` 在 5180 预览。
 
