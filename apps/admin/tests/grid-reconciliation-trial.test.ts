@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import {
   assumeCurtailment,
+  assumeDailyOverlap,
   assumeOverlap,
   planProgress,
   type TrialSource,
@@ -124,6 +125,31 @@ test("同日逐一取小，工单及异日损失不叠加，假设值不改原�
   assert.ok(assumeOverlap(disjoint, "1")?.error);
 });
 
+test("虚构闰月按日试算，两项较小值逐日累加，明确填写零后按合计计算", () => {
+  const data = sample();
+  const trial = calculate(data);
+  const entries = { "2032-02-01": "1" };
+  const partial = assumeDailyOverlap(trial, entries);
+  assert.ok(partial);
+  assert.deepEqual(
+    partial.rows.slice(0, 2).map((day) => [day.date, day.curtailed, day.fault, day.upper]),
+    [
+      ["2032-02-01", 5, 1, 1],
+      ["2032-02-02", 1, 7, 1],
+    ],
+  );
+  assert.equal(partial.rows.length, 29);
+  assert.equal(partial.rows[28].upper, 0);
+  assert.equal(partial.filled, 1);
+  assert.equal(partial.total, null);
+  const complete = assumeDailyOverlap(trial, { ...entries, "2032-02-02": "0" });
+  assert.ok(complete && trial.range);
+  assert.equal(complete.filled, 2);
+  assert.equal(complete.sum, 1);
+  assert.equal(complete.total, 13);
+  assert.equal(complete.total, assumeOverlap(trial.range, "1")?.total);
+});
+
 test("不同批次按各自的日值计算上界，同月合计相同也不能沿用上一批假设", () => {
   const first = sample();
   const revised = sample();
@@ -220,7 +246,12 @@ test("面板默认收起，重合量初始为空，切换万千瓦时后仍要�
       "不作正式口径",
       "不计入实绩",
       "不保存、不导出",
-      "假设重合量（kWh）",
+      "按月输入 · 假设重合量（kWh）",
+      "按日输入 · 查看逐日上限",
+      "2032-02-01",
+      "2032-02-02",
+      "有效填写 0/2 天",
+      unit === "kWh" ? "逐日上限合计 2 kWh" : "逐日上限合计 0.0002 万 kWh",
       "7.24638 个百分点",
     ])
       assert.ok(html.includes(word), word);

@@ -94,21 +94,23 @@ export function trialForMonth({ days, issues }: TrialSource, snapshot?: string) 
     const b = BigInt(generation.denominator);
     difference = percent(BigInt(curtailed.value) * (b - a), a * b);
   }
+  const overlapDays: { date: string; curtailed: number; fault: number; upper: number }[] = [];
   let range = null;
   if (curtailed.value !== null && fault.value !== null) {
     // 只在两列逐日齐全时取同日较小值。工单及不同日期的损失不参与。
     let upper = 0;
     let sharedDays = 0;
     for (const day of days) {
-      if (day.curtailed && day.fault) {
-        upper += Math.min(day.curtailed, day.fault);
-        sharedDays++;
-      }
+      if (day.curtailed === null || day.fault === null) continue;
+      const limit = Math.min(day.curtailed, day.fault);
+      overlapDays.push({ date: day.date, curtailed: day.curtailed, fault: day.fault, upper: limit });
+      upper += limit;
+      if (limit > 0) sharedDays++;
     }
     const separate = curtailed.value + fault.value;
     range = { sharedDays, upper, separate, minimum: separate - upper };
   }
-  return { month, count: days.length, supplied, generation, difference, curtailed, fault, range };
+  return { month, count: days.length, supplied, generation, difference, curtailed, fault, range, overlapDays };
 }
 
 export type Trial = Extract<ReturnType<typeof trialForMonth>, { month: string }>;
@@ -126,10 +128,31 @@ export function assumeTransfer(data: Reconciliation, id: string, text: string) {
   return { retained: ticket.lostKwh - shifted, shifted, current: ticketLoss - shifted, following };
 }
 
+function overlapInput(text: string, upper: number) {
+  const value = Number(text);
+  return /^\d+$/.test(text) && Number.isSafeInteger(value) && value <= upper ? value : undefined;
+}
+
 export function assumeOverlap(range: NonNullable<Trial["range"]>, text: string) {
   if (text === "") return null;
-  const overlap = Number(text);
-  if (!/^\d+$/.test(text) || !Number.isSafeInteger(overlap) || overlap > range.upper)
-    return { error: "重合量超出范围或格式不符，请输入范围内的整数 kWh。" };
+  const overlap = overlapInput(text, range.upper);
+  if (overlap === undefined) return { error: "重合量超出范围或格式不符，请输入范围内的整数 kWh。" };
   return { overlap, total: range.separate - overlap };
+}
+
+export function assumeDailyOverlap({ overlapDays, range }: Trial, entries: Record<string, string>) {
+  if (!range) return null;
+  let filled = 0;
+  let sum = 0;
+  const rows = overlapDays.map((day) => {
+    const text = day.upper > 0 ? (entries[day.date] ?? "") : "";
+    const value = overlapInput(text, day.upper);
+    if (value !== undefined) {
+      filled++;
+      sum += value;
+    }
+    return { ...day, text, invalid: text !== "" && value === undefined };
+  });
+  const complete = filled > 0 && filled === range.sharedDays;
+  return { rows, filled, sum: filled ? sum : null, total: complete ? range.separate - sum : null };
 }

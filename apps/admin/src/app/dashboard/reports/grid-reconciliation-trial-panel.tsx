@@ -8,7 +8,13 @@ import { amount, type Unit } from "../metering/metering";
 import type { Reconciliation } from "./grid-reconciliation";
 import { LossTrial } from "./grid-reconciliation-losses";
 import { PlanTrial } from "./grid-reconciliation-plans";
-import { assumeOverlap, type Trial, type TrialSource, trialForMonth } from "./grid-reconciliation-trial";
+import {
+  assumeDailyOverlap,
+  assumeOverlap,
+  type Trial,
+  type TrialSource,
+  trialForMonth,
+} from "./grid-reconciliation-trial";
 
 function RateComparison({ trial, unit }: { trial: Trial; unit: Unit }) {
   const { supplied, generation, curtailed, count, difference } = trial;
@@ -72,7 +78,7 @@ function LossAssumption({ range, unit }: { range: NonNullable<Trial["range"]>; u
       </div>
       <div className="grid min-w-0 items-center gap-2 @xl:grid-cols-2">
         <div className="min-w-0 space-y-1.5">
-          <Label htmlFor={id}>假设重合量（kWh）</Label>
+          <Label htmlFor={id}>按月输入 · 假设重合量（kWh）</Label>
           <Input
             id={id}
             type="text"
@@ -104,6 +110,97 @@ function LossAssumption({ range, unit }: { range: NonNullable<Trial["range"]>; u
   );
 }
 
+function DailyOverlap({ trial, unit }: { trial: Trial; unit: Unit }) {
+  const id = useId();
+  const [entries, setEntries] = useState<Record<string, string>>({});
+  const [showAll, setShowAll] = useState(false);
+  const daily = assumeDailyOverlap(trial, entries);
+  const { range } = trial;
+  if (!daily || !range) return null;
+  return (
+    <details className="space-y-2">
+      <summary className="cursor-pointer font-medium text-(--series-primary)">
+        按日输入 · 查看逐日上限（{unit}）
+      </summary>
+      {range.sharedDays > 0 ? (
+        <p className="text-muted-foreground text-xs">
+          按日与按月独立试算，结果不相加。上限大于零的日期需逐一填写整数 kWh。假设不重合请填 0，留空不计算月合计。
+        </p>
+      ) : (
+        <p>各日上限均为 0，无需按日输入。</p>
+      )}
+      {range.sharedDays > 0 && range.sharedDays < trial.count && (
+        <Label>
+          <input type="checkbox" checked={showAll} onChange={(event) => setShowAll(event.currentTarget.checked)} />
+          同时显示上限为零的 {trial.count - range.sharedDays} 天
+        </Label>
+      )}
+      <ul className="max-h-80 divide-y overflow-y-auto">
+        {daily.rows.map((row) => {
+          if (row.upper === 0 && range.sharedDays > 0 && !showAll) return null;
+          return (
+            <li key={row.date} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <div className="flex flex-wrap gap-x-4">
+                <time className="font-medium" dateTime={row.date}>
+                  {row.date}
+                </time>
+                <span>限电量 {amount(row.curtailed, unit)}</span>
+                <span>故障损失 {amount(row.fault, unit)}</span>
+                <span>
+                  上限 {amount(row.upper, unit)} {unit}
+                </span>
+              </div>
+              {row.upper > 0 && (
+                <div className="min-w-0">
+                  <Label className="flex-wrap">
+                    <span className="sr-only">{row.date}</span>
+                    假设重合量（kWh）
+                    <Input
+                      className="w-40"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      placeholder={`0 至 ${row.upper}`}
+                      value={row.text}
+                      aria-invalid={row.invalid}
+                      aria-describedby={row.invalid ? `${id}-${row.date}` : undefined}
+                      onChange={(event) => setEntries({ ...entries, [row.date]: event.currentTarget.value })}
+                    />
+                  </Label>
+                  {row.invalid && (
+                    <p id={`${id}-${row.date}`} className="text-destructive text-xs">
+                      请输入 0 至 {row.upper} 的整数 kWh。
+                    </p>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <div aria-live="polite" className="flex flex-wrap gap-x-4">
+        <span>
+          逐日上限合计 {amount(range.upper, unit)} {unit}
+        </span>
+        {range.sharedDays > 0 && (
+          <span>
+            有效填写 {daily.filled}/{range.sharedDays} 天
+          </span>
+        )}
+        {daily.sum !== null && (
+          <span>
+            已填假设重合量合计 {amount(daily.sum, unit)} {unit}
+          </span>
+        )}
+        {daily.total !== null && (
+          <strong>
+            按日试算月合计 {amount(daily.total, unit)} {unit}
+          </strong>
+        )}
+      </div>
+    </details>
+  );
+}
+
 function LossRange({ trial, unit }: { trial: Trial; unit: Unit }) {
   const { range, curtailed, fault, count } = trial;
   return (
@@ -117,6 +214,7 @@ function LossRange({ trial, unit }: { trial: Trial; unit: Unit }) {
             {unit}）。 两项均大于零的有 {range.sharedDays} 天，逐日取两项较小值再求和，得到重合上界。
           </p>
           <LossAssumption range={range} unit={unit} />
+          <DailyOverlap trial={trial} unit={unit} />
         </>
       ) : (
         <p className="text-muted-foreground">
