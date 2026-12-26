@@ -1,3 +1,4 @@
+import { isSnapshot } from "@/lib/api";
 import {
   type Answer,
   allowedActions,
@@ -115,16 +116,23 @@ export type TaskIssue = {
   reason: string;
 };
 
+export function taskVersionKey(task: Task) {
+  return `${task.version}:${isSnapshot(task.taskRevision) ? task.taskRevision : ""}`;
+}
+
 export function taskIssue(task: Task): TaskIssue | undefined {
   const historyIncomplete = !hasTaskHistory(task);
   const itemsIncomplete = !hasTaskItems(task);
   const photosIncomplete = !taskPhotosConsistent(task);
-  if (!historyIncomplete && !itemsIncomplete && !photosIncomplete) return;
+  const invalidRevision = Object.hasOwn(task, "taskRevision") && !isSnapshot(task.taskRevision);
+  if (!historyIncomplete && !itemsIncomplete && !photosIncomplete && !invalidRevision) return;
   const fields = [];
   if (historyIncomplete) fields.push("流转记录");
   if (itemsIncomplete) fields.push("巡检项目资料");
   if (photosIncomplete) fields.push("照片记录");
-  const reason = photosIncomplete ? `${fields.join("和")}不完整或不一致` : `${fields.join("和")}不完整`;
+  if (invalidRevision) fields.push("任务版本依据");
+  const reason =
+    photosIncomplete || invalidRevision ? `${fields.join("和")}不完整或不一致` : `${fields.join("和")}不完整`;
   return { historyIncomplete, itemsIncomplete, ...(photosIncomplete && { photosIncomplete }), reason };
 }
 

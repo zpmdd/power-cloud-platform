@@ -54,6 +54,7 @@ export type InspectionItem = {
 export type Answer = { itemId: string; value: string | string[] };
 export type PhotoRef = { id: string; name: string; mime: "image/png" | "image/jpeg"; size: number; sha256?: string };
 export type Task = {
+  taskRevision?: string;
   plannedDate?: string;
   planVersion?: number;
   workPlan?: string;

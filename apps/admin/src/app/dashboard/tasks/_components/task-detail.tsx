@@ -167,7 +167,7 @@ export type TaskDraft = {
   values: Map<string, Value>;
   selection: PhotoSelection;
   conflict?: { message: string; conflict: boolean };
-  pending?: TaskAction;
+  pending?: { action: TaskAction; taskRevision?: string };
 };
 
 export type EditState = { dirty: boolean; preparing: boolean; busy: boolean; conflict: boolean };
@@ -264,16 +264,17 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
   }
 
   function perform(action: TaskAction, readOnly = false) {
-    if (readOnly ? busy || action !== pending : !canPerform(action)) return;
+    if (readOnly ? busy || action !== pending?.action : !canPerform(action)) return;
     const operation = { action, note: note.trim(), photos, answers: inspection.answers };
     setConfirming(false);
     const { execute } = readOnly ? read : write;
     void execute(
       async (signal) => {
         try {
-          return await taskAction(signal, role, station.id, task, operation, readOnly);
+          return await taskAction(signal, role, station.id, task, operation, readOnly, pending?.taskRevision);
         } catch (error) {
-          if (!signal.aborted && error instanceof PendingReceipt) setPending(action);
+          if (!signal.aborted && error instanceof PendingReceipt)
+            setPending({ action, taskRevision: pending?.taskRevision ?? error.taskRevision });
           throw error;
         }
       },
@@ -336,7 +337,8 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
                 required={submitting}
                 aria-invalid={noteLength > 1000}
                 aria-describedby={noteLength > 1000 ? "task-note-error" : undefined}
-                disabled={blocked}
+                disabled={busy}
+                readOnly={conflict}
                 value={note}
                 rows={4}
                 className="min-h-24"
@@ -357,7 +359,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
             />
             {pending && (
               <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" variant="outline" disabled={busy} onClick={() => perform(pending, true)}>
+                <Button type="button" variant="outline" disabled={busy} onClick={() => perform(pending.action, true)}>
                   {read.busy ? "正在核对…" : "只读核对本次操作"}
                 </Button>
                 <span className="text-muted-foreground text-xs">保留本页草稿，仅查询处理记录和本次提交的原图。</span>

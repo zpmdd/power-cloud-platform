@@ -16,7 +16,10 @@ type Operation = {
 };
 
 export class PendingReceipt extends ApiError {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly taskRevision?: string,
+  ) {
     super(`${message} 操作可能已生效，请只读核对，勿重复提交。`, 409);
   }
 }
@@ -26,6 +29,41 @@ function sameAnswers(sent: Answer[] = [], saved: Answer[] = []) {
   if (!sent.length) return true;
   const values = answerValues(saved);
   return sent.every(({ itemId, value }) => JSON.stringify(value) === JSON.stringify(values.get(itemId)));
+}
+
+// 版本递增时依据也必须更新。旧单没有依据时仍核对原始记录和本次办理内容。
+export function matchesTaskAction(
+  task: Task,
+  next: Task,
+  role: Role,
+  action: TaskAction,
+  note: string,
+  answers?: Answer[],
+) {
+  const last = next.history[task.version];
+  return (
+    (task.taskRevision === undefined || (next.taskRevision !== undefined && next.taskRevision !== task.taskRevision)) &&
+    task.planId === next.planId &&
+    task.planVersion === next.planVersion &&
+    task.title === next.title &&
+    task.workPlan === next.workPlan &&
+    task.cycle === next.cycle &&
+    last?.action === action &&
+    last.role === role &&
+    last.note === note &&
+    next.result === (action === "submit" ? note : task.result) &&
+    sameAnswers(action === "submit" ? answers : task.answers, next.answers) &&
+    task.history.every((entry, index) => {
+      const step = next.history[index];
+      return (
+        entry.action === step.action &&
+        entry.at === step.at &&
+        entry.role === step.role &&
+        entry.note === step.note &&
+        sameAnswers(entry.answers, step.answers)
+      );
+    })
+  );
 }
 
 // 只读核对使用本站列表，绝不重放写请求，也不以整站结果替换其他任务的草稿。
@@ -43,6 +81,7 @@ export async function taskAction(
   task: Task,
   operation: Operation,
   readOnly = false,
+  expectedRevision?: string,
 ) {
   const { account } = identityState.getState();
   const { action, note, answers, photos } = operation;
@@ -58,6 +97,7 @@ export async function taskAction(
       action,
       note,
       version: task.version,
+      taskRevision: task.taskRevision,
       ...(action === "submit" && answers.length && { answers }),
       ...(action === "submit" && photos.length && { photos: photos.map(photoPayload) }),
     };
@@ -82,31 +122,14 @@ export async function taskAction(
     if (
       next?.stationId !== stationId ||
       next.id !== task.id ||
-      next.planId !== task.planId ||
-      next.planVersion !== task.planVersion ||
+      (expectedRevision !== undefined && next.taskRevision !== expectedRevision) ||
       next.version !== task.version + 1 ||
       !samePeriod(task, next)
     )
       throw new PendingReceipt("未找到与本次操作相符的任务版本。");
     const issue = taskIssue(next);
     if (issue) throw new PendingReceipt(`返回的${issue.reason}。`);
-    const last = next.history[task.version];
-    if (
-      last.action !== action ||
-      last.role !== role ||
-      last.note !== note ||
-      next.result !== (action === "submit" ? note : task.result) ||
-      !sameAnswers(action === "submit" ? answers : task.answers, next.answers) ||
-      !task.history.every((entry, index) => {
-        const step = next.history[index];
-        return (
-          entry.at === step.at &&
-          entry.role === step.role &&
-          entry.note === step.note &&
-          sameAnswers(entry.answers, step.answers)
-        );
-      })
-    )
+    if (!matchesTaskAction(task, next, role, action, note, answers))
       throw new PendingReceipt("处理记录或填报结果与本次操作不符。");
     if (action === "submit") {
       if (!submissionPhotosMatch(photos, task, next)) throw new PendingReceipt("返回的照片与选图或原记录不符。");
@@ -126,6 +149,7 @@ export async function taskAction(
         } catch (error) {
           throw new PendingReceipt(
             `第 ${index + 1} 张${"id" in photo ? "沿用图" : "新图"}未通过核对。${errorMessage(error)}`,
+            next.taskRevision,
           );
         }
       }

@@ -21,7 +21,7 @@ import { Empty, Pending } from "../../_components/state";
 import { BatchReview } from "./batch-review";
 import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
 import { type EditState, OriginalItemsNotice, TaskDetail, type TaskDraft } from "./task-detail";
-import { type TaskIssue, taskIssue } from "./task-history";
+import { type TaskIssue, taskIssue, taskVersionKey } from "./task-history";
 
 // 两个页面独立登录，链接只指向对应模式的首页。
 const padEnabled = !localIdentity || process.env.NEXT_PUBLIC_ACCOUNT_PAD === "1";
@@ -439,7 +439,7 @@ export function TaskBoard() {
                 </div>
               </div>
               <TaskDetail
-                key={`${selected.id}:${selected.version}`}
+                key={`${selected.id}:${taskVersionKey(selected)}`}
                 task={selected}
                 drafts={drafts}
                 track={track}

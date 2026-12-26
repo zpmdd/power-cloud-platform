@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
 import { Archive, CornerUpLeft, ListChecks } from "lucide-react";
@@ -18,16 +18,18 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation } from "@/hooks/use-resource";
-import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, identityState, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, Task } from "@/lib/power";
 
 import { useDiscardChanges } from "../../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../../_components/scope";
 import { Empty, Failure } from "../../_components/state";
 import { latestPhotos, retainsPhotos } from "./photo-checks";
+import { requireTaskScope } from "./photo-originals";
 import { PlanPeriod, samePeriod } from "./plan-period";
+import { matchesTaskAction } from "./task-action";
 import { OriginalItemsNotice, Timeline } from "./task-detail";
-import { needsOriginalCheck, taskIssue } from "./task-history";
+import { needsOriginalCheck, taskIssue, taskVersionKey } from "./task-history";
 
 const limit = 20;
 type ReviewProps = {
@@ -39,8 +41,20 @@ type ReviewProps = {
 };
 type Decision = { action: "return" | "archive"; tasks: Task[] };
 
-async function reviewTasks(role: Role, stationId: string, decision: Decision, note: string, signal: AbortSignal) {
-  const items = decision.tasks.map(({ id, version }) => ({ id, version }));
+export async function reviewTasks(
+  role: Role,
+  stationId: string,
+  decision: Decision,
+  note: string,
+  signal: AbortSignal,
+) {
+  const { account } = identityState.getState();
+  requireTaskScope(account, role, stationId, signal);
+  if (role !== "reviewer" || decision.tasks.some((task) => task.stationId !== stationId))
+    throw new ApiError("当前站点或身份无法审核这批任务。", 403);
+  if (decision.tasks.some((task) => task.status !== "submitted" || taskIssue(task)))
+    throw new ApiError("待审任务资料已变化，请重新加载后重选。", 409);
+  const items = decision.tasks.map(({ id, version, taskRevision }) => ({ id, version, taskRevision }));
   const result = await jsonRequest<{ tasks: (Task | null)[] } | null>(
     role,
     stationPath(stationId, "tasks/review"),
@@ -62,6 +76,7 @@ async function reviewTasks(role: Role, stationId: string, decision: Decision, no
     }
     throw new ApiError("未能确认批量审核结果，请重新加载后核对每张任务。", 409);
   });
+  requireTaskScope(account, role, stationId, signal);
   const expectedStatus = decision.action === "return" ? "returned" : "archived";
   if (
     !Array.isArray(result?.tasks) ||
@@ -79,6 +94,8 @@ async function reviewTasks(role: Role, stationId: string, decision: Decision, no
   for (const [index, task] of result.tasks.entries()) {
     const issue = taskIssue(task);
     if (issue) throw new ApiError(`审核可能已生效，但返回的${issue.reason}，请重新加载后核对。`, 409);
+    if (!matchesTaskAction(decision.tasks[index], task, role, decision.action, note.trim()))
+      throw new ApiError("返回的办理记录与确认清单不符，请重新加载后核对，勿重复审核。", 409);
     if (!retainsPhotos(decision.tasks[index], task))
       throw new ApiError(`任务 ${task.id} 的原有照片记录已变化，审核可能已生效，请重新加载核对，勿重复审核。`, 409);
   }
@@ -188,7 +205,7 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
   const { role, station } = useStation();
   const heading = useRef<HTMLHeadingElement>(null);
   const [query, setQuery] = useState("");
-  const [checked, setChecked] = useState(() => new Map<string, number>());
+  const [checked, setChecked] = useState(() => new Map<string, string>());
   const [decision, setDecision] = useState<Decision | null>(null);
   const { busy, failure, execute } = useOperation();
   const notice = note ? "请先提交或放弃批量审核意见后再切换。" : undefined;
@@ -211,14 +228,18 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
     new Set(selected.map((task) => task.id)).size !== selected.length ||
     (decision !== null &&
       (decision.tasks.length !== checked.size ||
-        decision.tasks.some((task) => checked.get(task.id) !== task.version || taskIssue(task)))) ||
+        decision.tasks.some((task) => checked.get(task.id) !== taskVersionKey(task) || taskIssue(task)))) ||
     selected.some(
       (task) =>
         task.stationId !== station.id ||
         task.status !== "submitted" ||
-        task.version !== checked.get(task.id) ||
+        taskVersionKey(task) !== checked.get(task.id) ||
         taskIssue(task),
     );
+  const selectionChanged = useRef(stale);
+  useLayoutEffect(() => {
+    selectionChanged.current = stale;
+  }, [stale]);
   const canSelectAll = !stale && visible.length > checked.size && visible.length <= limit;
   const canReview = !stale && selected.length > 0 && selected.length <= limit;
   const returning = decision?.action === "return";
@@ -236,7 +257,7 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
     setChecked((current) => {
       const next = new Map(current);
       if (next.has(task.id)) next.delete(task.id);
-      else if (next.size < limit) next.set(task.id, task.version);
+      else if (next.size < limit) next.set(task.id, taskVersionKey(task));
       return next;
     });
   }
@@ -244,7 +265,11 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
   function confirm() {
     if (!decision || !canReview || invalid || busy || failure) return;
     void execute(
-      (signal) => reviewTasks(role, station.id, decision, note, signal),
+      async (signal) => {
+        const result = await reviewTasks(role, station.id, decision, note, signal);
+        if (selectionChanged.current) throw new ApiError("待审任务已变化，请重新加载核对，勿重复审核。", 409);
+        return result;
+      },
       (changed) => {
         toast.success(`已${actionName} ${decision.tasks.length} 张巡检任务`);
         saved(changed);
@@ -313,7 +338,7 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
               size="sm"
               disabled={!canSelectAll}
               aria-label="全选当前筛选的可审任务"
-              onClick={() => setChecked(new Map(visible.map((task) => [task.id, task.version])))}
+              onClick={() => setChecked(new Map(visible.map((task) => [task.id, taskVersionKey(task)])))}
             >
               全选
             </Button>
@@ -367,7 +392,8 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
               id="batch-note"
               value={note}
               onChange={(event) => setNote(event.target.value)}
-              disabled={busy || !!failure}
+              disabled={busy}
+              readOnly={!!failure}
               required={returning}
               aria-invalid={invalid}
             />
