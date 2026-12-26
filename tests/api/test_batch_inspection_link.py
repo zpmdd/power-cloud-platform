@@ -1,6 +1,7 @@
 """真实临时 HTTP 服务联验虚构巡检派单、逐项填报、随单图片、批审及统计。"""
 import csv
 import io
+import json
 import unittest
 from collections import Counter
 from contextlib import closing
@@ -33,6 +34,19 @@ def worksheet(plans):
 def review(action, tasks):
     return dict(action=action, note="请分别补充虚构记录" if action == "return" else "虚构记录复核通过",
                 items=[dict(id=t["id"], version=t["version"]) for t in tasks])
+
+
+def task_record(task):
+    # 写入依据只随可办理的回执返回，不属于原始工单和只读统计。
+    return {k: v for k, v in task.items() if k != "taskRevision"}
+
+
+def expected_task(task):
+    record = task_record(task)
+    if record["status"] == "archived":
+        return record
+    data = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return dict(record, taskRevision=sha256(data.encode()).hexdigest())
 
 
 def summary(count, status, submits, returns):
@@ -123,7 +137,8 @@ class BatchInspectionLinkTest(unittest.TestCase):
         for task in tasks:
             self.assertEqual((task["status"], task["version"], len(task["history"])), (status, version, version))
             history = task["history"]
-            detail = dict(task, assignedAt=history[0]["at"], updatedAt=history[-1]["at"],
+            self.assertEqual(task, expected_task(task))
+            detail = dict(task_record(task), assignedAt=history[0]["at"], updatedAt=history[-1]["at"],
                           submitCount=submits, returnCount=returns)
             self.assertEqual(self.send("inspections/" + task["id"] + "/history", role=role), detail)
             flat.append({k: v for k, v in detail.items() if k != "history"})
@@ -177,8 +192,9 @@ class BatchInspectionLinkTest(unittest.TestCase):
         refs = [ref] + (task["photos"] if retain else [])
         event = dict(action="submit", note=note, role="operator", at=saved["history"][-1]["at"],
                      answers=answers, photos=refs)
-        self.assertEqual(saved, dict(task, status="submitted", version=task["version"] + 1, result=note,
-                                     answers=answers, photos=refs, history=[*task["history"], event]))
+        expected = dict(task, status="submitted", version=task["version"] + 1, result=note,
+                        answers=answers, photos=refs, history=[*task["history"], event])
+        self.assertEqual(saved, expected_task(expected))
         self.changed("task", ("提交巡检结果", task["id"], saved["version"], "operator"))
         return saved
 
@@ -202,8 +218,8 @@ class BatchInspectionLinkTest(unittest.TestCase):
         self.assertEqual(len(result), 2)
         for task, changed in zip(submitted, result):
             event = dict(action=action, note=body["note"], role="reviewer", at=changed["history"][-1]["at"])
-            self.assertEqual(changed, dict(task, status=status, version=task["version"] + 1,
-                                           history=[*task["history"], event]))
+            expected = dict(task, status=status, version=task["version"] + 1, history=[*task["history"], event])
+            self.assertEqual(changed, expected_task(expected))
         self.changed("task", *((label, t["id"], t["version"], "reviewer") for t in result))
         self.send(REVIEW, body, 409, role="reviewer")
         self.unchanged()

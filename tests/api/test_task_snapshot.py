@@ -14,9 +14,9 @@ import test_accounts_http
 from identity import create_account, test_business
 
 if __package__:
-    from .test_batch_inspection_link import DAYS, review, worksheet
+    from .test_batch_inspection_link import DAYS, expected_task, review, task_record, worksheet
 else:
-    from test_batch_inspection_link import DAYS, review, worksheet
+    from test_batch_inspection_link import DAYS, expected_task, review, task_record, worksheet
 
 
 BASE = "/stations/S1/"
@@ -142,7 +142,8 @@ class TaskSnapshotTest(unittest.TestCase):
         for task in tasks:
             events = task["history"]
             actions = Counter(e["action"] for e in events)
-            detail = dict(task, assignedAt=events[0]["at"], updatedAt=events[-1]["at"],
+            self.assertEqual(task, expected_task(task))
+            detail = dict(task_record(task), assignedAt=events[0]["at"], updatedAt=events[-1]["at"],
                           submitCount=actions["submit"], returnCount=actions["return"])
             path = INSPECTIONS + "/" + task["id"] + "/history"
             self.assertEqual(self.request("operator", path), detail)
@@ -289,7 +290,7 @@ class TaskSnapshotTest(unittest.TestCase):
         with self.service(demo=True):
             self.assertNotIn("workPlan", old)
             self.assertNotIn("cycle", old)
-            self.assertEqual(self.read(TASKS), [old])
+            self.assertEqual(self.read(TASKS), [expected_task(old)])
             text = self.request("operator", TASKS, dict(planId="S1-P1"))
             absent = {"plannedDate", "planVersion", "inspectionItems", "workPlan", "cycle"}
             self.assertFalse(absent & text.keys())

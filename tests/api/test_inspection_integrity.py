@@ -7,11 +7,11 @@ from http.client import HTTPConnection
 
 if __package__:
     from . import test_activity_link
-    from .test_batch_inspection_link import review
+    from .test_batch_inspection_link import expected_task, review, task_record
     from .test_inspection_photos import photo, sample
 else:
     import test_activity_link
-    from test_batch_inspection_link import review
+    from test_batch_inspection_link import expected_task, review, task_record
     from test_inspection_photos import photo, sample
 
 
@@ -27,7 +27,7 @@ def submission(task, side):
 
 
 def isolated(task):
-    return dict(task, history=[], historyIncomplete=True)
+    return dict(task_record(task), history=[], historyIncomplete=True)
 
 
 class InspectionIntegrityTest(unittest.TestCase):
@@ -58,7 +58,7 @@ class InspectionIntegrityTest(unittest.TestCase):
         # 仅在临时库替换待验证的虚构历史或旧版快照，业务操作全部走 HTTP。
         with closing(sqlite3.connect(self.storage)) as db, db:
             result = db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?",
-                                (json.dumps(task), task["stationId"], task["id"]))
+                                (json.dumps(task_record(task)), task["stationId"], task["id"]))
             self.assertEqual(result.rowcount, 1)
 
     def snapshot(self):
@@ -121,7 +121,7 @@ class InspectionIntegrityTest(unittest.TestCase):
                     self.send(actions(pending), body, 403, role=self.reader)
                     error = self.send(actions(pending), body, 409)["error"]
                     self.assertIn("巡检项目", error)
-                    self.verify(before, dict(pending, inspectionItems=[], itemsIncomplete=True))
+                    self.verify(before, dict(task_record(pending), inspectionItems=[], itemsIncomplete=True))
                     self.assertEqual(before[1], [])
 
     def test_partial_legacy_items_reject_single_and_mixed_review(self):
@@ -135,7 +135,7 @@ class InspectionIntegrityTest(unittest.TestCase):
                 self.assertEqual(old["history"][-1]["answers"], old["answers"])
                 # 仅删除末项，顶层和历史仍保留三条答案及原图。
                 self.store(dict(old, inspectionItems=old["inspectionItems"][:-1]))
-                blocked = dict(old, inspectionItems=[], itemsIncomplete=True)
+                blocked = dict(task_record(old), inspectionItems=[], itemsIncomplete=True)
                 before = self.snapshot()
                 self.verify(before, good, blocked)
                 stale = dict(action="archive", version=1)
@@ -190,7 +190,7 @@ class InspectionIntegrityTest(unittest.TestCase):
                     before = self.snapshot()
                     error = self.send("tasks/review", review("archive", [again]), 409, role="reviewer")["error"]
                     self.assertIn("巡检项目", error)
-                    self.verify(before, dict(damaged, inspectionItems=[], itemsIncomplete=True))
+                    self.verify(before, dict(task_record(damaged), inspectionItems=[], itemsIncomplete=True))
                     self.verify_photo(first, 2)
                     self.verify_photo(again, 4)
 
@@ -264,7 +264,7 @@ class InspectionIntegrityTest(unittest.TestCase):
                     failed = self.send("tasks/review", mixed, 409, role="reviewer")["error"]
                     self.assertIn("第 2 行", failed)
                     self.assertIn("照片", failed)
-                    self.verify(before, good, current)
+                    self.verify(before, good, task_record(current))
                 self.verify_photo(first)
                 self.verify_photo(current)
                 self.verify_photo(good, 2)
@@ -316,6 +316,7 @@ class InspectionIntegrityTest(unittest.TestCase):
                     for key in ("workPlan", "cycle"):
                         del old[key]
                     self.store(old)
+                    old = expected_task(old)
                     bad = self.assign()
                     self.store(dict(bad, history=None))
                     self.verify(self.snapshot(), text, old, isolated(bad))
