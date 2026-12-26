@@ -11,7 +11,7 @@ import {
   surveyPath,
   validReport,
 } from "../src/app/dashboard/devices/_survey-report/report";
-import { Archive } from "../src/app/dashboard/devices/_survey-report/survey-report";
+import { Archive, surveyOptions } from "../src/app/dashboard/devices/_survey-report/survey-report";
 import { jsonRequest } from "../src/lib/api";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -211,6 +211,25 @@ test("首批月份可单边查询，清筛选去空值，按复检任务和单�
   assert.equal(validReport(data, sid, { ...filters, taskId }), false);
   assert.equal(validReport(data, sid, { ...filters, caseId: "" }), false);
   assert.equal(validReport(data, "OTHER", filters), false);
+});
+
+test("任务和设备仅在各自选全部时显示单数，选定后仍保留零单候选", () => {
+  const data = sample();
+  data.devices.push({ ...data.devices[0], id: "DEMO-D2", count: 0 });
+  const tasks = data.tasks.map(({ id, code, name }) => ({ id, name: `${code} · ${name}` }));
+  const devices = data.devices.map(({ id, name }) => ({ id, name: `${name} · ${id}` }));
+  assert.deepEqual(surveyOptions(data, filters), { tasks, devices });
+  const all = surveyOptions(data, {});
+  assert.deepEqual(
+    all.tasks?.map((t) => t.name),
+    ["T-0 · 虚构任务（1 单）", "T-1 · 虚构任务（1 单）", "T-2 · 虚构任务（0 单）"],
+  );
+  assert.deepEqual(
+    all.devices?.map((d) => d.name),
+    ["虚构设备 · DEMO-D1（1 单）", "虚构设备 · DEMO-D2（0 单）"],
+  );
+  assert.deepEqual(surveyOptions(data, { ...filters, taskId: "" }), { tasks: all.tasks, devices });
+  assert.deepEqual(surveyOptions(data, { ...filters, deviceId: "" }), { tasks, devices: all.devices });
 });
 
 test("空站与有已完成任务但零命中分开，保留任务设备基数，不虚构月份或空包", () => {

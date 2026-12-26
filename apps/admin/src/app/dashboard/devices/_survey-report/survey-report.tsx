@@ -26,10 +26,20 @@ import {
   validReport,
 } from "./report";
 
+export function surveyOptions(data: Report | undefined, filters: Filters) {
+  // 数量来自当前结果，选定本栏后无法据此预判换选其他项的单数。
+  const count = (selected: string | undefined, n: number) => (selected ? "" : `（${n} 单）`);
+  const tasks = data?.tasks.map((t) => ({ id: t.id, name: `${t.code} · ${t.name}${count(filters.taskId, t.count)}` }));
+  const devices = data?.devices.map((d) => ({
+    id: d.id,
+    name: `${d.name} · ${d.id}${count(filters.deviceId, d.count)}`,
+  }));
+  return { tasks, devices };
+}
+
 function Search({ data, filters, change }: { data?: Report; filters: Filters; change: (next: Filters) => void }) {
   const update = (key: keyof Filters, value: string) => change({ ...filters, [key]: value });
-  const tasks = data?.tasks.map((t) => ({ id: t.id, name: `${t.code} · ${t.name}（${t.count} 单）` }));
-  const devices = data?.devices.map((d) => ({ id: d.id, name: `${d.name} · ${d.id}（${d.count} 单）` }));
+  const { tasks, devices } = surveyOptions(data, filters);
   function select(key: keyof Filters, label: string, options?: { id: string; name: string }[]) {
     const value = filters[key] ?? "";
     return (
