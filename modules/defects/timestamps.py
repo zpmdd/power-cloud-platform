@@ -46,7 +46,7 @@ def in_report_month_sql(column):
 
 
 def date_range_sql(column, filters, start, end):
-    """参数名由调用方固定，日期已校验。先按原日期排除远期行，再精确换算东八区。"""
+    """参数名由调用方固定，日期已校验。有边界时最后一项为东八区精确换算，之前各项按原日期粗筛。"""
     clauses = []
     if start in filters:
         clauses.append(f"{column} >= date(:{start}, '-2 days')")

@@ -440,11 +440,18 @@ def _matching(db, sid, filters):
         check("startDate" not in filters and "endDate" not in filters,
               400, "报缺月份与报缺日期范围不能同时使用")
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", filters["month"]), 400, "报缺月份无效")
-        clauses.append(in_report_month_sql("d.reportedAt"))
+        reported = [in_report_month_sql("d.reportedAt")]
     else:
-        clauses.extend(_date_range(filters, "startDate", "endDate", "d.reportedAt", "报缺"))
+        reported = _date_range(filters, "startDate", "endDate", "d.reportedAt", "报缺")
     # 只取首次报缺事件的发现时间，缺失时不命中任一边界。
-    clauses.extend(_date_range(filters, "discoveredFrom", "discoveredTo", "discovery.observedAt", "发现"))
+    observed = _date_range(filters, "discoveredFrom", "discoveredTo", "discovery.observedAt", "发现")
+    if reported and observed:
+        # 保留发现原日期的粗筛。即使 SQLite 先扫发现记录，也只给报缺日期匹配的工单换算发现日。
+        exact_day = observed.pop()
+        clauses.extend(observed)
+        clauses.append(f"CASE WHEN {' AND '.join(reported)} THEN {exact_day} END")
+    else:
+        clauses.extend(reported or observed)
     params = dict(filters, stationId=sid)
     elapsed = params.pop("elapsed", None)
     recovery = params.pop("recovery", None)

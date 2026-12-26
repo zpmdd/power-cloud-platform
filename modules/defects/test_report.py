@@ -54,6 +54,25 @@ class SnapshotTest(DefectCase):
         self.assertEqual(self.call(VIEW)["snapshot"], original)
         self.assertEqual(self.export("snapshot=" + original), self.export(""))
 
+    def test_report_period_with_one_sided_discovery_uses_both_dates(self):
+        with patch.object(defects, "now", return_value="2024-03-01T00:00:01+08:00"):
+            self.call(body=REPORT)
+            before = self.call(body=dict(REPORT, discoveredAt="2024-02-29T23:59:59"))
+            after = self.call(body=dict(REPORT, discoveredAt="2024-03-01T00:00:00"))
+        with patch.object(defects, "now", return_value="2024-04-01T00:00:00+08:00"):
+            self.call(body=dict(REPORT, discoveredAt="2024-03-01T00:00:00"))
+        for period in ("month=2024-03", "startDate=2024-03-01&endDate=2024-03-31"):
+            for bound, expected in (("discoveredFrom=2024-03-01", [after]),
+                                    ("discoveredTo=2024-02-29", [before]),
+                                    ("discoveredFrom=2024-02-01", [after, before]),
+                                    ("discoveredTo=9999-12-31", [after, before])):
+                with self.subTest(period=period, bound=bound):
+                    query = "?" + period + "&" + bound
+                    result = self.call(VIEW + query)
+                    self.assertEqual([r["id"] for r in result["items"]], [r["id"] for r in expected])
+                    self.assertEqual(result["items"], self.call(query))
+                    self.assertEqual(result["stats"], self.call("stats" + query))
+
     def test_description_only_intersects_keyword_and_all_record_filters(self):
         fields = dict(REPORT, level="major", shutdown=True, discoveredAt="2024-02-29T23:59:59")
         with patch.object(defects, "now", return_value="2024-03-01T00:00:00+08:00"):
