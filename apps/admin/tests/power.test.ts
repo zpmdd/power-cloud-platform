@@ -13,7 +13,7 @@ import {
 import { THEME_PRESET_OPTIONS } from "../src/lib/preferences/theme";
 import { createPreferencesStore } from "../src/stores/preferences/preferences-store";
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 test("报表与业务记录按固定东八区显示，历史夏令时不推到次月", () => {
   for (const value of ["1991-06-30T23:59:59+08:00", "1991-06-30T15:59:59.999Z", "1991-06-30T08:59:59-07:00"])
@@ -114,7 +114,7 @@ test("新用户和无效预设回退到政务蓝，独立保留有效偏好", ()
   assert.equal(normalized.sidebar_width, 236);
 });
 
-test("读取旧预设不覆盖，切换后可刷新，恢复默认设置写回政务蓝", (t) => {
+function preferencePages(t: TestContext) {
   const storage = new Map([[GUEST_PREFERENCES_KEY, JSON.stringify({ theme_preset: "default" })]]);
   const attributes = new Map([["data-theme-mode", "light"]]);
   const documentElement = {
@@ -122,21 +122,112 @@ test("读取旧预设不覆盖，切换后可刷新，恢复默认设置写回�
     setAttribute: attributes.set.bind(attributes),
     classList: { contains: () => false },
   };
-  const localStorage = { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) };
+  const localStorage = { getItem: (key: string) => storage.get(key) ?? null, setItem: storage.set.bind(storage) };
   Object.assign(globalThis, { document: { documentElement }, window: { localStorage } });
   t.after(() => {
     Reflect.deleteProperty(globalThis, "document");
     Reflect.deleteProperty(globalThis, "window");
   });
-  const store = createPreferencesStore();
-  const { refresh, setPreference, resetPreferences } = store.getState();
-  refresh();
+  const a = createPreferencesStore();
+  const b = createPreferencesStore();
+  a.getState().refresh();
+  b.getState().refresh();
+  return { a, b, attributes, storage, localStorage };
+}
+
+test("读取旧预设不覆盖，切换后可刷新，恢复默认设置写回政务蓝", (t) => {
+  const { a, attributes, storage } = preferencePages(t);
+  const { refresh, setPreference, resetPreferences } = a.getState();
   assert.equal(attributes.get("data-theme-preset"), "default");
   setPreference("theme_preset", "energy-green");
   refresh();
-  assert.equal(store.getState().values.theme_preset, "energy-green");
+  assert.equal(a.getState().values.theme_preset, "energy-green");
   resetPreferences();
   assert.equal(attributes.get("data-theme-preset"), "government-blue");
+  assert.equal(storage.get(GUEST_PREFERENCES_KEY), JSON.stringify(PREFERENCE_DEFAULTS));
+});
+
+test("跨页通知迟到时保留其他页的配色、宽度和字号，局部重置只改指定项", (t) => {
+  const { a, b } = preferencePages(t);
+  const first = a.getState();
+  const second = b.getState();
+  first.setPreference("theme_preset", "energy-green");
+  second.setPreference("sidebar_width", 207);
+  first.refresh();
+  assert.equal(a.getState().values.theme_preset, "energy-green");
+  assert.equal(a.getState().values.sidebar_width, 207);
+  second.setPreference("font_size", "medium");
+  first.setPreference("theme_preset", "tangerine");
+  assert.equal(a.getState().values.font_size, "medium");
+  second.resetPreferences(["font_size"]);
+  first.refresh();
+  assert.deepEqual(a.getState().values, { ...PREFERENCE_DEFAULTS, theme_preset: "tangerine", sidebar_width: 207 });
+  first.setPreference("theme_preset", "soft-pop");
+  second.setPreference("theme_preset", "default");
+  first.refresh();
+  assert.equal(a.getState().values.theme_preset, "default");
+});
+
+test("禁写时保留本页改动，通知和重试分别合并其他页的最新值", (t) => {
+  const { a, b, localStorage } = preferencePages(t);
+  const denied = t.mock.method(localStorage, "setItem", () => {
+    throw new Error("模拟存储已满");
+  });
+  a.getState().setPreference("theme_preset", "energy-green");
+  a.getState().setPreference("font_zh", "wenkai");
+  denied.mock.restore();
+  b.getState().setPreference("sidebar_width", 320);
+  a.getState().refresh();
+  assert.equal(a.getState().failed, true);
+  assert.equal(a.getState().values.theme_preset, "energy-green");
+  assert.equal(a.getState().values.sidebar_width, 320);
+  b.getState().setPreference("font_size", "large");
+  a.getState().flush();
+  assert.equal(a.getState().failed, false);
+  b.getState().refresh();
+  assert.deepEqual(b.getState().values, {
+    ...PREFERENCE_DEFAULTS,
+    theme_preset: "energy-green",
+    font_zh: "wenkai",
+    font_size: "large",
+    sidebar_width: 320,
+  });
+});
+
+test("暂时读不到存储时不以默认值回写，恢复后重试只保存本页改动", (t) => {
+  const { a, b, localStorage, storage } = preferencePages(t);
+  b.getState().setPreference("theme_preset", "energy-green");
+  const saved = storage.get(GUEST_PREFERENCES_KEY);
+  const denied = t.mock.method(localStorage, "getItem", () => {
+    throw new Error("模拟读取失败");
+  });
+  a.getState().setPreference("sidebar_width", 195);
+  a.getState().refresh();
+  a.getState().flush();
+  assert.equal(a.getState().failed, true);
+  assert.equal(a.getState().values.sidebar_width, 195);
+  assert.equal(storage.get(GUEST_PREFERENCES_KEY), saved);
+  denied.mock.restore();
+  a.getState().flush();
+  assert.equal(a.getState().failed, false);
+  b.getState().refresh();
+  assert.equal(b.getState().values.theme_preset, "energy-green");
+  assert.equal(b.getState().values.sidebar_width, 195);
+});
+
+test("存储为空时可正常保存，损坏记录只允许明确恢复全部设置覆盖", (t) => {
+  const { a, b, storage } = preferencePages(t);
+  storage.clear();
+  a.getState().setPreference("sidebar_width", 195);
+  b.getState().refresh();
+  assert.equal(b.getState().values.theme_preset, "government-blue");
+  assert.equal(b.getState().values.sidebar_width, 195);
+  storage.set(GUEST_PREFERENCES_KEY, "{");
+  a.getState().resetPreferences(["font_size"]);
+  assert.equal(a.getState().failed, true);
+  assert.equal(storage.get(GUEST_PREFERENCES_KEY), "{");
+  a.getState().resetPreferences();
+  assert.equal(a.getState().failed, false);
   assert.equal(storage.get(GUEST_PREFERENCES_KEY), JSON.stringify(PREFERENCE_DEFAULTS));
 });
 

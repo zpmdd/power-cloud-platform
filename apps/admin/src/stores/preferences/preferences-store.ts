@@ -24,31 +24,44 @@ export type PreferencesState = {
   resetPreferences: (keys?: readonly PreferenceKey[]) => void;
 };
 
-function readSaved() {
+function readSaved(replaceAll = false) {
+  const raw = getLocalStorageValue(GUEST_PREFERENCES_KEY);
+  if (raw === undefined) return;
+  if (raw === null || replaceAll) return PREFERENCE_DEFAULTS;
   try {
-    return normalizePreferences(JSON.parse(getLocalStorageValue(GUEST_PREFERENCES_KEY) ?? "null"));
+    return normalizePreferences(JSON.parse(raw));
   } catch {
-    return PREFERENCE_DEFAULTS;
+    // 无法解析时保留原记录，仍允许用户明确恢复全部默认设置。
+    return undefined;
   }
 }
 
 export function createPreferencesStore() {
   return createStore<PreferencesState>()((set, get) => {
+    // 跨页通知可能晚于写入。只保留本页尚未落盘的字段，重试时重新读取其余偏好。
+    let pending: PreferenceChanges | undefined;
     function apply(values: PreferenceValueMap) {
-      set({ values, resolvedThemeMode: applyPreferences(values) });
+      set({ values, resolvedThemeMode: applyPreferences(values), failed: pending !== undefined });
     }
     function flush() {
-      set({ failed: !setLocalStorageValue(GUEST_PREFERENCES_KEY, JSON.stringify(get().values)) });
+      if (!pending) return;
+      const saved = readSaved(Object.keys(pending).length === PREFERENCE_KEYS.length);
+      const values = { ...(saved ?? get().values), ...pending };
+      if (saved && setLocalStorageValue(GUEST_PREFERENCES_KEY, JSON.stringify(values))) pending = undefined;
+      apply(values);
     }
     function change(patch: PreferenceChanges) {
-      apply({ ...get().values, ...patch });
+      pending = { ...pending, ...patch };
       flush();
     }
     return {
       values: PREFERENCE_DEFAULTS,
       resolvedThemeMode: "light",
       failed: false,
-      refresh: () => apply(readSaved()),
+      refresh: () => {
+        const saved = readSaved();
+        if (saved) apply({ ...saved, ...pending });
+      },
       flush,
       setPreference: (key, value) => {
         if (validPreference(key, value) && get().values[key] !== value) change({ [key]: value });
