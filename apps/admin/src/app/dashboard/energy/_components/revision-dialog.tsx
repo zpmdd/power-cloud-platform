@@ -22,14 +22,11 @@ import { useStation } from "../../_components/scope";
 import { Empty, Failure, Pending } from "../../_components/state";
 import type { DayView } from "./energy-report";
 
-function RevisionHistory({ day }: { day: Day }) {
-  const { role, station } = useStation();
-  const history = useResource<Revision[]>(role, stationPath(station.id, `energy/${day.date}/history`));
-  if (!history.data) return <Pending {...history} />;
-  if (!history.data.length) return <Empty>该日报尚无修订记录</Empty>;
+function RevisionHistory({ entries }: { entries: Revision[] }) {
+  if (!entries.length) return <Empty>该日报尚无修订记录</Empty>;
   return (
     <ol className="divide-y">
-      {history.data
+      {entries
         .slice()
         .reverse()
         .map((entry) => (
@@ -67,11 +64,18 @@ export function RevisionDialog({
   const { role, station } = useStation();
   const [value, setValue] = useState(String(day.kwh));
   const [reason, setReason] = useState("");
-  const [history, setHistory] = useState(view === "history");
+  const [panel, setPanel] = useState<DayView | "editHistory">(view);
+  const history = panel !== "edit";
+  const records = useResource<Revision[]>(role, history ? stationPath(station.id, `energy/${day.date}/history`) : null);
+  const [seenVersion, setSeenVersion] = useState(day.version);
+  const latest = Math.max(seenVersion, records.data?.at(-1)?.version ?? day.version);
+  const changed = latest > day.version;
   const { busy, failure, execute } = useOperation();
   const valid = validReading(value);
   const delta = Number(value) - day.kwh;
-  const canSave = role === "operator" && valid && delta !== 0 && Boolean(reason.trim()) && !busy && !failure?.conflict;
+  const conflict = changed || failure?.conflict;
+  const notice = changed ? `编辑依据 V${day.version}，最新记录 V${latest}。` : failure?.message;
+  const canSave = role === "operator" && valid && delta !== 0 && Boolean(reason.trim()) && !busy && !conflict;
 
   return (
     <Dialog
@@ -84,12 +88,22 @@ export function RevisionDialog({
         <DialogHeader>
           <DialogTitle>{history ? "日报修订记录" : "修订生产日报"}</DialogTitle>
           <DialogDescription>
-            {station.name} · {day.date} · V{day.version}
+            {station.name} · {day.date}
+            {!changed && ` · V${day.version}`}
           </DialogDescription>
         </DialogHeader>
-        {history ? (
-          <RevisionHistory day={day} />
-        ) : (
+        {conflict && (
+          <Failure
+            failure={{
+              conflict: true,
+              message: `${notice} ${panel === "history" ? "请重新加载后再修订。" : "重新加载将丢弃草稿，请先复制所需内容。"}`,
+            }}
+            onRefresh={refresh}
+          />
+        )}
+        {history && !records.data && <Pending {...records} />}
+        {history && records.data && <RevisionHistory entries={records.data} />}
+        {!history && (
           <form
             id="revision"
             className="space-y-4"
@@ -147,7 +161,7 @@ export function RevisionDialog({
                 placeholder="填写核对依据和调整原因"
               />
             </div>
-            <Failure failure={failure} onRefresh={refresh} />
+            {!conflict && <Failure failure={failure} />}
           </form>
         )}
         <DialogFooter>
@@ -157,7 +171,7 @@ export function RevisionDialog({
               disabled={busy}
               variant="ghost"
               className="sm:mr-auto"
-              onClick={() => setHistory(true)}
+              onClick={() => setPanel("editHistory")}
             >
               <History />
               修订记录
@@ -166,8 +180,15 @@ export function RevisionDialog({
           <Button type="button" disabled={busy} variant="outline" onClick={close}>
             {history ? "关闭" : "取消"}
           </Button>
-          {history && role === "operator" && (
-            <Button onClick={() => setHistory(false)}>{view === "edit" ? "返回编辑" : "修订日报"}</Button>
+          {history && role === "operator" && (panel === "editHistory" || !changed) && (
+            <Button
+              onClick={() => {
+                setSeenVersion(latest);
+                setPanel("edit");
+              }}
+            >
+              {panel === "editHistory" ? "返回编辑" : "修订日报"}
+            </Button>
           )}
           {!history && (
             <Button type="submit" form="revision" disabled={!canSave}>
