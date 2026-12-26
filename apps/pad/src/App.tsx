@@ -93,11 +93,14 @@ function StationWork({
   const productionDrafts = local.production
   const [board, setBoard] = useState<Board>()
   // 只有直接打开演示一站时可以离线续填。切站（包括切回一站）先确认站点及任务。
-  const [{ drafts, warning }, setLocal] = useState(() =>
-    verifyFirst ? { drafts: local.inspections, warning: '' } : readDrafts(),
-  )
-  const latestDrafts = useRef(drafts)
-  latestDrafts.current = drafts
+  const [draftState, setLocal] = useState(() => ({
+    ...(verifyFirst ? { drafts: local.inspections, warning: '' } : readDrafts()),
+    checks: new Map<string, 'changed' | 'failed' | 'loaded'>(),
+    sheetRevision: 0,
+  }))
+  const { drafts, warning, checks: draftChecks } = draftState
+  const latestDrafts = useRef(draftState)
+  latestDrafts.current = draftState
   const [offline, setOffline] = useState(!navigator.onLine)
   const [issue, setIssue] = useState('')
   const [denied, setDenied] = useState(false)
@@ -191,20 +194,25 @@ function StationWork({
     if (session?.signal.aborted) return
     select(task.id)
     const draft = writeDraft(task, report, scope)
-    setLocal(prev => ({ ...prev, drafts: new Map(prev.drafts).set(task.id, draft) }))
+    setLocal(prev => {
+      const checks = new Map(prev.checks)
+      checks.delete(task.id)
+      return { ...prev, checks, drafts: new Map(prev.drafts).set(task.id, draft) }
+    })
     return draft
   }
 
-  function discard(id: string, expected?: Draft) {
-    if (session?.signal.aborted) return
-    const removed = removeDraft(id, scope, expected, stationId)
+  function discard(expected?: Draft) {
+    if (!expected || session?.signal.aborted) return
+    const id = expected.task.id
+    const result = removeDraft(expected, stationId, scope)
     setLocal(prev => {
+      const checks = new Map(prev.checks)
+      if (result === 'removed') checks.delete(id)
+      else checks.set(id, result)
       const remaining = new Map(prev.drafts)
-      remaining.delete(id)
-      return {
-        drafts: remaining,
-        warning: removed ? prev.warning : '本机草稿未能清除，请检查其他页面的编辑和存储权限。',
-      }
+      if (result !== 'failed') remaining.delete(id)
+      return { ...prev, checks, drafts: remaining }
     })
   }
 
@@ -214,14 +222,18 @@ function StationWork({
     try {
       const latest = await client.loadBoard(signal)
       signal.throwIfAborted()
-      // 核准站点及任务后再读本机旧稿。即使只保留了旧图引用，清稿前也必须按号取回原件。
-      // 已在页内的草稿以实时编辑为准，不能用读取前的存储快照恢复刚舍弃的旧稿。
-      const saved = verifyFirst
-        ? readDrafts({ scope, stationId, tasks: latest.tasks.filter(task => !latestDrafts.current.has(task.id)) })
-        : undefined
+      // 只按核准的任务号补读缺稿或从其他页面取回、尚未在本页编辑的稿件。
+      const { drafts: before, checks: prior } = latestDrafts.current
+      const reload = latest.tasks.filter(({ id }) => {
+        const draft = before.get(id)
+        if (!draft) return verifyFirst || prior.get(id) === 'changed'
+        return prior.get(id) === 'loaded' && !draft.temporary
+      })
+      const saved = readDrafts({ scope, stationId, tasks: reload })
       const verified = new Set<Draft>()
       for (const task of latest.tasks) {
-        const draft = latestDrafts.current.get(task.id) ?? saved?.drafts.get(task.id)
+        if (saved.missing.has(task.id)) continue
+        const draft = saved.drafts.get(task.id) ?? latestDrafts.current.drafts.get(task.id)
         if (!draft?.photos?.length || !confirmed(task, draft)) continue
         setBusy('check')
         await client.verifyNewPhotos(draft.task, draft.photos, task, signal)
@@ -245,18 +257,30 @@ function StationWork({
       setIssue('')
       setDenied(false)
       setConflict('')
-      let working = latestDrafts.current
-      if (saved) {
-        // 当前页内的草稿更新更晚，还可能含有未提交的新照片。
-        for (const [id, draft] of working) saved.drafts.set(id, draft)
-        working = saved.drafts
-        setLocal(saved)
+      // 核图期间仍可改稿或舍弃。只合并本页未动过且能确定存储状态的记录。
+      const working = new Map(latestDrafts.current.drafts)
+      const checks = new Map(latestDrafts.current.checks)
+      let { sheetRevision } = latestDrafts.current
+      for (const { id } of reload) {
+        if (before.get(id) !== working.get(id) || prior.get(id) !== checks.get(id)) continue
+        const draft = saved.drafts.get(id)
+        if (draft) {
+          // 刷新替换正在查看的草稿时，不能把原稿的“确认舍弃”按钮留给新稿。
+          if (id === shown.id && before.has(id)) sheetRevision++
+          working.set(id, draft)
+          if (checks.has(id)) checks.set(id, 'loaded')
+        } else if (saved.missing.has(id)) {
+          working.delete(id)
+          checks.delete(id)
+        }
       }
+      const nextWarning = !verifyFirst && !reload.length ? latestDrafts.current.warning : saved.warning
+      setLocal({ drafts: working, checks, sheetRevision, warning: nextWarning })
       // 回执可能丢失。只确认原版本的下一次提交，并与刷新期间仍可编辑的最新草稿核对。
       for (const task of latest.tasks) {
         const draft = working.get(task.id)
         if (!draft) continue
-        if (confirmed(task, draft) && (!draft.photos?.length || verified.has(draft))) discard(task.id, draft)
+        if (confirmed(task, draft) && (!draft.photos?.length || verified.has(draft))) discard(draft)
         else if (!session) {
           const updated = syncDemoNotice(task, draft)
           if (updated !== draft) setLocal(prev => ({ ...prev, drafts: new Map(prev.drafts).set(task.id, updated) }))
@@ -300,7 +324,7 @@ function StationWork({
     return () => {
       pending.current?.controller.abort()
       local.inspections = new Map(
-        [...latestDrafts.current].filter(
+        [...latestDrafts.current.drafts].filter(
           ([, draft]) => draft.temporary || draft.photos?.some(photo => 'dataUrl' in photo),
         ),
       )
@@ -336,7 +360,7 @@ function StationWork({
       setBoard({ ...board, tasks: tasks.map(task => (task.id === updated.id ? updated : task)) })
       select(updated.id)
       setTab('全部')
-      discard(updated.id, draft)
+      discard(draft)
     } catch (error) {
       if (signal.aborted) return
       if (error instanceof VersionConflict) setConflict(current.id)
@@ -374,7 +398,7 @@ function StationWork({
           current: stationId,
           choices: stations,
           disabled: sending || busy === 'file' || offline,
-          hasDrafts: () => latestDrafts.current.size > 0 || productionDrafts.hasDrafts(),
+          hasDrafts: () => latestDrafts.current.drafts.size > 0 || productionDrafts.hasDrafts(),
           onPick: id => {
             if (id !== STATION && !stations.some(item => item.id === id)) return
             if (pending.current?.action === 'file' || pending.current?.action === 'submit') return
@@ -447,6 +471,16 @@ function StationWork({
           {warning}
         </div>
       )}
+      {!denied && tasks.some(task => draftChecks.get(task.id) === 'changed') && (
+        <div class="storage-warning" role="alert">
+          其他页面已更新同一任务的草稿，已保留。请刷新列表，核对任务版本、草稿和照片后再操作。
+        </div>
+      )}
+      {!denied && tasks.some(task => draftChecks.get(task.id) === 'failed') && (
+        <div class="storage-warning" role="alert">
+          本机草稿未能清除，请检查存储权限后重试。
+        </div>
+      )}
       {board && incomplete > 0 && <IncompleteNotice board={board} />}
       {unavailable && !denied && (
         <div class="notice" role="alert">
@@ -481,15 +515,15 @@ function StationWork({
           />
           {current ? (
             <TaskSheet
-              key={`${current.id}:${current.version}`}
+              key={`${current.id}:${current.version}:${draftState.sheetRevision}`}
               task={current}
               draft={drafts.get(current.id)}
               online={ready}
               sending={sending}
               fileSelection={fileSelection}
-              conflict={conflict === current.id}
+              conflict={conflict === current.id || draftChecks.get(current.id) === 'changed'}
               onChange={report => updateDraft(current, report)}
-              onDiscard={() => discard(current.id)}
+              onDiscard={() => discard(drafts.get(current.id))}
               onSubmit={submit}
               onBack={() => showDetail(false)}
               onNext={

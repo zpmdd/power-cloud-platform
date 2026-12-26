@@ -5,7 +5,7 @@ import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { App } from '../src/App'
-import { readDrafts } from '../src/drafts'
+import { readDrafts, writeDraft } from '../src/drafts'
 import type { Answer } from '../src/inspection'
 import * as samplePhotos from '../src/sample-photos'
 import type { Task } from '../src/tasks'
@@ -1629,6 +1629,146 @@ async function prepareUpload() {
   await type('虚构附图')
   await click('光伏阵列')
 }
+
+it('迟到的首报保护另一页的退回稿，核站后重读，另一页归档后不再显示旧稿或冲突', async () => {
+  const sent = withPhotos(assigned(), [uploaded])
+  const returned = transition(sent, 'return', '虚构补照')
+  await prepareUpload()
+  let finish!: (response: Response) => void
+  request.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finish = resolve
+      }),
+  )
+  await click('提交审核')
+  tasks = [returned]
+  writeDraft(returned, { note: '另一页的虚构补记', answers: [], photos: [{ id: uploaded.id }], missingPhotos: 2 })
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  request.mockImplementation((url, init) =>
+    url.includes('/evidence/') ? Promise.resolve(photoResponse()) : fallback(url, init),
+  )
+  finish(json(sent))
+  await contains('已提交，等待审核')
+  expect(text()).toContain('其他页面')
+  expect(text()).toContain('刷新列表')
+  expect(text()).not.toContain('未能清除')
+  expect(readDrafts().drafts.get(sent.id)?.task.version).toBe(3)
+  request.mockResolvedValueOnce(json({}, 403))
+  await click('刷新')
+  await contains('无本站巡检权限')
+  expect(text()).not.toContain('另一页的虚构补记')
+  expect(text()).not.toContain('其他页面')
+  await click('手动重试')
+  await contains('任务第 3 版')
+  expect(editor()?.value).toBe('另一页的虚构补记')
+  expect(text()).toContain('已选 1 / 3')
+  expect(text()).toContain('需重选 2 张照片')
+  expect(button('重新提交').disabled).toBe(true)
+  expect(text()).not.toContain('其他页面')
+  localStorage.removeItem(localStorage.key(0)!)
+  tasks = [transition(transition(returned, 'submit', '虚构再报'), 'archive', '虚构通过')]
+  await click('刷新')
+  await contains('任务第 5 版')
+  expect(root.querySelector('.old-draft,.storage-warning')).toBeNull()
+  expect(text()).not.toContain('另一页的虚构补记')
+  expect(editor()).toBeNull()
+  expect(posts()).toHaveLength(1)
+})
+
+it('确认舍弃时同一毫秒另一页写入的草稿也保留，刷新后才能处理', async () => {
+  await mount()
+  await type('虚构原稿')
+  await click('舍弃草稿')
+  const key = localStorage.key(0)
+  const saved = readDrafts().drafts.get(tasks[0].id)
+  if (!key || !saved) throw new Error('未找到本机草稿')
+  const other = { ...saved, note: '另一页虚构改稿' }
+  localStorage.setItem(key, JSON.stringify(other))
+  await click('确认舍弃')
+  expect(readDrafts().drafts.get(other.task.id)?.note).toBe(other.note)
+  expect(editor()?.readOnly).toBe(true)
+  await contains('其他页面')
+  await click('刷新')
+  await contains('已连接')
+  expect(editor()?.value).toBe(other.note)
+  expect(text()).not.toContain('其他页面')
+  await click('舍弃草稿')
+  writeDraft(tasks[0], { note: '另一页再次补记', answers: [] })
+  await click('刷新')
+  await contains('已连接')
+  expect(editor()?.value).toBe('另一页再次补记')
+  expect(text()).not.toContain('确认舍弃')
+  await click('舍弃草稿')
+  await click('确认舍弃')
+  expect(localStorage.length).toBe(0)
+  expect(posts()).toHaveLength(0)
+})
+
+it('删除权限异常保留真实警告和本页内容，可以重新舍弃', async () => {
+  await mount()
+  await type('虚构本页记录')
+  const storage = localStorage
+  const remove = vi.fn(() => {
+    throw new DOMException('denied')
+  })
+  vi.stubGlobal('localStorage', { getItem: storage.getItem.bind(storage), removeItem: remove })
+  await click('舍弃草稿')
+  await click('确认舍弃')
+  vi.stubGlobal('localStorage', storage)
+  expect(remove).toHaveBeenCalledOnce()
+  expect(text()).toContain('本机草稿未能清除')
+  expect(text()).not.toContain('其他页面')
+  expect(editor()?.value).toBe('虚构本页记录')
+  await click('舍弃草稿')
+  await click('确认舍弃')
+  expect(root.querySelector('.storage-warning')).toBeNull()
+  expect(localStorage.length).toBe(0)
+})
+
+it('读回其他页面的稿后，下一次列表刷新等待期间新选的原图不能被存储副本覆盖', async () => {
+  await mount()
+  await type('虚构本页原稿')
+  writeDraft(tasks[0], { note: '虚构另一页', answers: [] })
+  await click('舍弃草稿')
+  await click('确认舍弃')
+  await click('刷新')
+  await contains('已连接')
+  expect(editor()?.value).toBe('虚构另一页')
+  const finish = delayStations()
+  await click('刷新')
+  await type('虚构本页补记')
+  vi.spyOn(samplePhotos, 'makeSample').mockReturnValue(png)
+  await click('光伏阵列')
+  await contains('已选 1 / 3')
+  finish()
+  await contains('已连接')
+  expect(editor()?.value).toBe('虚构本页补记')
+  expect(text()).toContain('已选 1 / 3')
+  expect(button('提交审核').disabled).toBe(false)
+  expect(posts()).toHaveLength(0)
+})
+
+it('同号冲突后首次刷新已归档且存储已清，不留冲突提示或旧稿', async () => {
+  await mount()
+  await type('虚构初报')
+  const sent = transition(tasks[0], 'submit', '虚构初报')
+  const returned = transition(sent, 'return', '核对后补记')
+  request.mockImplementationOnce(async () => {
+    writeDraft(returned, { note: '虚构再报', answers: [] })
+    return json(sent)
+  })
+  await click('提交审核')
+  await contains('其他页面')
+  localStorage.clear()
+  tasks = [transition(transition(returned, 'submit', '虚构再报'), 'archive', '虚构审核')]
+  await click('刷新')
+  await contains('审核通过，已归档')
+  expect(text()).toContain('虚构再报')
+  expect(root.querySelector('.old-draft,.storage-warning')).toBeNull()
+  expect(posts()).toHaveLength(1)
+})
 
 it('新图字节不符或重读失败保留原稿和选图，归档后按首次提交核实再清稿', async () => {
   const saved = withPhotos(assigned(), [uploaded])

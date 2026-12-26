@@ -61,6 +61,9 @@ export interface Draft extends Report {
   temporary?: boolean
 }
 
+// 不同页面可能在同一毫秒保存。用实际读写的存储内容判断是否仍是同一稿，不含新图原文。
+const snapshots = new WeakMap<Draft, string>()
+
 export function compatibleDraft(task: Task, draft: Draft) {
   const items = task.inspectionItems ?? []
   const saved = draft.task.inspectionItems ?? []
@@ -134,6 +137,7 @@ function validSavedPhotos(draft: Draft) {
 // 仅缓存实际编辑过的任务，可在页面已加载但 API 暂不可用时继续填写。
 export function readDrafts(verified?: { scope?: string; stationId?: string; tasks: Task[] }) {
   const drafts = new Map<string, Draft>()
+  const missing = new Set<string>()
   let warning = ''
   try {
     const stationId = verified?.scope === undefined ? (verified?.stationId ?? STATION) : STATION
@@ -147,7 +151,10 @@ export function readDrafts(verified?: { scope?: string; stationId?: string; task
       if (!key?.startsWith(base)) continue
       try {
         const raw = store.getItem(key)
-        if (raw === null) continue
+        if (raw === null) {
+          missing.add(key.slice(base.length))
+          continue
+        }
         const value: Draft = JSON.parse(raw)
         if (
           isStationTask(value?.task, stationId) &&
@@ -159,7 +166,9 @@ export function readDrafts(verified?: { scope?: string; stationId?: string; task
           validSavedPhotos(value) &&
           Number.isFinite(Date.parse(value.savedAt))
         ) {
-          drafts.set(value.task.id, { ...value, answers: value.answers ?? value.task.answers ?? [] })
+          const draft = { ...value, answers: value.answers ?? value.task.answers ?? [] }
+          snapshots.set(draft, raw)
+          drafts.set(value.task.id, draft)
         } else {
           warning = '部分本机草稿格式异常，未载入。'
         }
@@ -170,7 +179,7 @@ export function readDrafts(verified?: { scope?: string; stationId?: string; task
   } catch {
     warning = '无法使用本机存储，关闭页面会丢失未提交的内容。'
   }
-  return { drafts, warning }
+  return { drafts, warning, missing }
 }
 
 export function writeDraft(task: Task, report: Report, scope?: string): Draft {
@@ -190,7 +199,7 @@ export function syncDemoNotice(task: Task, draft: Draft): Draft {
   const updated = { ...draft, task: { ...draft.task, itemsUnverified: task.itemsUnverified } }
   try {
     const raw = localStorage.getItem(draftPrefix(undefined, task.stationId) + task.id)
-    if (!raw || JSON.parse(raw).savedAt !== draft.savedAt) return draft
+    if (raw !== snapshots.get(draft)) return draft
   } catch {
     return { ...updated, temporary: true }
   }
@@ -203,28 +212,28 @@ function saveDraft(draft: Draft, scope?: string): Draft {
   const selected = photos.flatMap(photo => ('id' in photo ? [{ id: photo.id }] : []))
   const stored = { ...draft, photos: selected, missingPhotos: missingPhotos + photos.length - selected.length }
   try {
-    storage(scope).setItem(
-      draftPrefix(scope, task.stationId) + task.id,
-      JSON.stringify(stored, scope === undefined ? undefined : draftFields),
-    )
+    const raw = JSON.stringify(stored, scope === undefined ? undefined : draftFields)
+    storage(scope).setItem(draftPrefix(scope, task.stationId) + task.id, raw)
+    snapshots.set(draft, raw)
     return draft
   } catch {
     return { ...draft, temporary: true }
   }
 }
 
-export function removeDraft(id: string, scope?: string, expected?: Draft, stationId: string = STATION): boolean {
+export function removeDraft(expected: Draft, stationId: string, scope?: string) {
   try {
-    if (expected && expected.task.stationId !== stationId) return false
+    if (expected.task.stationId !== stationId) return 'failed'
     const store = storage(scope)
-    const key = draftPrefix(scope, stationId) + id
-    if (expected) {
-      const raw = store.getItem(key)
-      if (raw && JSON.parse(raw)?.savedAt !== expected.savedAt) return false
-    }
+    const key = draftPrefix(scope, stationId) + expected.task.id
+    const raw = store.getItem(key)
+    if (raw === null) return 'removed'
+    if (raw !== snapshots.get(expected)) return 'changed'
     store.removeItem(key)
-    return true
+    const remaining = store.getItem(key)
+    if (remaining === null) return 'removed'
+    return remaining === raw ? 'failed' : 'changed'
   } catch {
-    return false
+    return 'failed'
   }
 }
