@@ -150,9 +150,8 @@
 .group + .group::before {
   content: "";
   display: block;
-  height: 1px;
   margin: 0 var(--gutter) 6px;
-  background: color-mix(in srgb, var(--sidebar-foreground) 10%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--sidebar-foreground) 10%, transparent);
 }
 .row,
 .heading,
@@ -249,9 +248,8 @@
   left: 0;
   top: 23%;
   height: 54%;
-  width: 3px;
+  border-left: 3px solid var(--ink);
   border-radius: 0 3px 3px 0;
-  background: var(--ink);
 }
 /* The desktop sidebar uses one pixel of its outer width for the border. */
 @container nav (width < calc(104px + 5.625rem)) {
@@ -334,7 +332,7 @@
   .heading[aria-expanded="true"]:not(:hover, :focus-visible) .arrow {
     height: 1px;
     width: 21px;
-    background: var(--border);
+    border-top: 1px solid var(--border);
   }
   .heading[aria-expanded="true"]:not(:hover, :focus-visible) svg {
     visibility: hidden;
