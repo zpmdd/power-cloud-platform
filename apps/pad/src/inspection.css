@@ -319,3 +319,43 @@ fieldset.tabs {
     padding-inline: 11px;
   }
 }
+
+.inspection-review {
+  width: min(94vw, 560px);
+  max-height: 88dvh;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.inspection-review[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.inspection-review::backdrop {
+  background: #071f21a1;
+}
+
+.inspection-review .sheet-scroll {
+  flex: auto;
+  padding: var(--inset);
+}
+
+.inspection-review code {
+  display: block;
+  user-select: all;
+}
+
+.inspection-review p {
+  margin-block: 8px;
+}
+
+.inspection-review h3,
+.inspection-review .original-items {
+  margin-top: 16px;
+  font-size: 16px;
+}

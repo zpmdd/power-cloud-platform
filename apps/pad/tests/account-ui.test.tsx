@@ -339,6 +339,7 @@ it('同一工单按本机服务和操作人隔离，未核实本次任务前不�
   await click('本次不补这 1 张')
   send.mockResolvedValueOnce(reply({}, 409))
   await click('提交审核')
+  await click('确认提交')
   await wait('任务版本已变更')
   expect(editor().readOnly).toBe(true)
   await click('手动重试')
@@ -378,6 +379,7 @@ it('账号重登保留原取单依据，同版换单只可核对，回到原单�
     }),
   )
   await click('提交审核')
+  await click('确认提交')
   await wait('已提交，等待审核')
   const writes = send.mock.calls.filter(([url]) => url.endsWith('/actions'))
   expect(writes).toHaveLength(1)
@@ -425,6 +427,7 @@ it('账号退回单的原派单提示和草稿仅在核实任务后显示，重�
   expect(button('重新提交').disabled).toBe(false)
   send.mockResolvedValueOnce(reply({}, 409))
   await click('重新提交')
+  await click('确认提交')
   await wait('任务版本已变更')
   expect(field('.sheet').textContent).toContain(notice)
   expect(editor().readOnly).toBe(true)
@@ -440,6 +443,7 @@ it('账号退回单的原派单提示和草稿仅在核实任务后显示，重�
     }),
   )
   await click('重新提交')
+  await click('确认提交')
   await wait('已提交，等待审核')
   expect(field('.sheet').textContent).toContain(notice)
   expect(sessionStorage.length).toBe(0)
@@ -455,6 +459,7 @@ it('提交在途或断网也可立即退出，旧提交和注销回执不能改�
   await write(editor(), '虚构暂存')
   send.mockReturnValueOnce(posting.result).mockReturnValueOnce(exiting.result)
   await click('提交审核')
+  await click('确认提交')
   expect(button('提交中…').disabled).toBe(true)
   const signal = send.mock.calls.at(-1)?.[1].signal
   await act(() => {
@@ -701,6 +706,7 @@ it.each(['直提', '恢复'])('账号%s核对新图时退出，迟到的读图�
     return fallback(url, init)
   })
   await click('提交审核')
+  await click('确认提交')
   if (stage === '恢复') {
     await wait('提交结果尚未确认')
     tasks = [submitted]
@@ -770,6 +776,7 @@ it('仅沿用时回读失权不清稿，换人不接管，原用户重新登录�
   await wait('保留此图')
   await click('保留此图')
   await click('重新提交')
+  await click('确认提交')
   await wait('现场巡检仅限')
   expect(sessionStorage.length).toBe(1)
   const draft = JSON.stringify(sessionStorage)

@@ -581,6 +581,7 @@ function StationWork({
             <TaskSheet
               key={`${current.id}:${current.version}:${draftState.sheetRevision}`}
               task={current}
+              station={stationName}
               draft={drafts.get(current.id)}
               online={ready}
               sending={sending}

@@ -11,17 +11,18 @@ import {
   Send,
   Undo2,
 } from 'lucide-preact'
-import { useRef, useState } from 'preact/hooks'
+import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { adoptReport, canCompareOriginals, confirmed, type Draft, draftMismatch } from './drafts'
 import { OriginalItemsNotice } from './IncompleteNotice'
 import { AnswerSummary, InspectionFields, inspectFields } from './InspectionFields'
-import type { Report } from './inspection'
+import { type Report, submissionAnswers } from './inspection'
 import type { FileSelection } from './local-photo'
-import { DraftPictures, Gallery, HistoryPhotos, PhotoPicker } from './PhotoPanel'
+import { DraftPictures, Gallery, HistoryPhotos, PhotoOrder, PhotoPicker } from './PhotoPanel'
 import { PlanDates } from './PlanDates'
 import { actions, dispatchDate, editable, LIMIT, labels, stamp, type Task } from './tasks'
 
 interface SheetProps {
+  station?: string
   task: Task
   draft?: Draft
   online: boolean
@@ -118,6 +119,18 @@ export function TaskSheet(props: SheetProps) {
   const hasContent = note.replace(/^(设备编号|检查情况|处理措施)：/gm, '').trim().length > 0
   const canSubmit =
     !draft?.diverged && !locked && !incomplete && hasContent && note.length <= LIMIT && online && !missingPhotos
+  const [confirming, setConfirming] = useState(false)
+  const modal = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    setConfirming(false)
+  }, [task, draft, canSubmit])
+  useLayoutEffect(() => {
+    const dialog = modal.current
+    if (!confirming || !dialog) return
+    dialog.showModal()
+    return () => dialog.close()
+  }, [confirming])
+
   const discard = draft && (
     <DiscardButton key={draft.diverged ? 'local' : 'saved'} local={draft.diverged} onDiscard={onDiscard} />
   )
@@ -326,7 +339,7 @@ export function TaskSheet(props: SheetProps) {
               </span>
             )}
           </div>
-          <button type="button" class="primary" disabled={!canSubmit} onClick={() => onSubmit(report)}>
+          <button type="button" class="primary" disabled={!canSubmit} onClick={() => setConfirming(true)}>
             <Send size={19} />
             {props.fileSelection.reading
               ? '正在读图…'
@@ -348,6 +361,50 @@ export function TaskSheet(props: SheetProps) {
             </button>
           </footer>
         )
+      )}
+      {confirming && canEdit && canSubmit && (
+        <dialog
+          class="inspection-review"
+          ref={modal}
+          aria-labelledby="review-title"
+          onCancel={() => setConfirming(false)}
+        >
+          <div class="sheet-scroll">
+            <h2 id="review-title">{returned ? '核对退回重报' : '核对首次填报'}</h2>
+            <p>
+              作业站点 {props.station && <bdi>{props.station} · </bdi>}
+              <bdi>{task.stationId}</bdi>
+            </p>
+            <strong>{task.title}</strong>
+            <code>#{task.id}</code>
+            <div class="schedule">
+              <span>工单第 {task.version} 版</span>
+              <span>派发 {dispatchDate(task)}</span>
+              <PlanDates task={task} />
+            </div>
+            <OriginalItemsNotice task={task} compact />
+            {items.length > 0 && <AnswerSummary items={items} answers={submissionAnswers(items, answers)} />}
+            <h3>{items.length ? '巡检总结' : '巡检结果'}</h3>
+            <p>{note.trim()}</p>
+            <h3>本次照片 · {photos.length} 张</h3>
+            {photos.length > 0 && <PhotoOrder photos={photos} previous={task.photos ?? []} />}
+          </div>
+          <div class="actions">
+            <button type="button" class="outline" onClick={() => setConfirming(false)}>
+              返回修改
+            </button>
+            <button
+              type="button"
+              class="primary"
+              onClick={() => {
+                setConfirming(false)
+                onSubmit(report)
+              }}
+            >
+              确认提交
+            </button>
+          </div>
+        </dialog>
       )}
     </article>
   )

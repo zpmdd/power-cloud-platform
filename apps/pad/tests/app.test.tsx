@@ -276,6 +276,7 @@ it('同日只显示一次，跨日提交回执丢失结束日时不清草稿', a
   await type('蓝色图例', remark())
   request.mockResolvedValueOnce(json(transition(single, 'submit', '跨年结果', [answers[3]])))
   await click('提交审核')
+  await click('确认提交')
   await contains('未能确认提交结果')
   expect(readDrafts().drafts.get(single.id)?.task.plannedEndDate).toBe('2027-01-02')
   expect(posts()).toHaveLength(1)
@@ -474,6 +475,7 @@ it('待处理的当前单发生版本冲突，刷新后核对原单和草稿，�
   await type('图例乙', remark())
   tasks[1] = transition(tasks[1], 'submit', '另一份虚构记录', [answers[3]])
   await click('提交审核')
+  await click('确认提交')
   await contains('任务版本已变更')
   await click('手动重试')
   await contains('已连接')
@@ -504,6 +506,35 @@ it('刷新期间切到另一张同名待办，原单的状态变化不抢回详�
   expect(field('.task-head code').textContent).toBe('#demo02')
 })
 
+it('巡检首报核对本站、完整单号、日期和填报，确认后才提交', async () => {
+  const task = { ...dailyTask('a', '2026-11-25'), plannedEndDate: '2026-11-26', inspectionItems: [items[3]] }
+  tasks = [task]
+  await mount()
+  await type('虚构图卡初检')
+  await type('  蓝色图例  ', remark())
+  await click('提交审核')
+  const dialog = field('dialog.inspection-review[open]')
+  expect(dialog.textContent).toContain('核对首次填报')
+  expect(dialog.textContent).toContain('晴川一站（虚构） · S1')
+  expect(dialog.querySelector('code')?.textContent).toBe(`#${task.id}`)
+  expect(dialog.textContent).toContain('派发 2026-11-20')
+  expect(dialog.textContent).toMatch(/计划日期 2026-11-25.*至 2026-11-26/)
+  expect(dialog.textContent).toContain('工单第 1 版')
+  expect(dialog.querySelector('dd')?.textContent).toBe('蓝色图例')
+  expect(dialog.textContent).toContain('虚构图卡初检')
+  expect(dialog.textContent).toContain('本次照片 · 0 张')
+  expect(posts()).toHaveLength(0)
+  await click('确认提交')
+  await contains('已提交，等待审核')
+  expect(posts()).toHaveLength(1)
+  expect(JSON.parse(String(posts()[0][1].body))).toEqual({
+    action: 'submit',
+    version: 1,
+    note: '虚构图卡初检',
+    answers: [answers[3]],
+  })
+})
+
 it('按任务恢复本机草稿，提交成功只清当前项，连续点击只提交一次', async () => {
   tasks.push(assigned('demo02', '箱变巡检'))
   await mount()
@@ -514,9 +545,10 @@ it('按任务恢复本机草稿，提交成功只清当前项，连续点击只�
   await unmount()
   await mount()
   expect(editor()?.value).toBe('  样机甲 外观已检查  ')
+  await click('提交审核')
   await act(() => {
-    button('提交审核').click()
-    button('提交审核').click()
+    button('确认提交').click()
+    button('确认提交').click()
   })
   await contains('已提交，等待审核')
   expect(posts()).toHaveLength(1)
@@ -545,6 +577,7 @@ it('优先展示退回原因及上次结果，按新版本重填，空白及只�
   expect(button('重新提交').disabled).toBe(true)
   await type('初检，编号 样机甲')
   await click('重新提交')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(JSON.parse(String(posts()[0][1].body)).version).toBe(3)
   expect(editor()).toBeNull()
@@ -573,6 +606,7 @@ it('断网可以填写和重载草稿，联网不自动请求，手动重试只�
   await contains('已连接')
   expect(posts()).toHaveLength(0)
   await click('提交审核')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(posts()).toHaveLength(1)
 })
@@ -582,6 +616,7 @@ it('请求失败保留草稿，手动刷新后允许再次提交', async () => {
   await type('待核对的检查记录')
   request.mockRejectedValueOnce(new TypeError('offline'))
   await click('提交审核')
+  await click('确认提交')
   await contains('提交结果尚未确认')
   expect(readDrafts().drafts.get('demo01')?.note).toBe('待核对的检查记录')
   expect(button('提交审核').disabled).toBe(true)
@@ -589,6 +624,7 @@ it('请求失败保留草稿，手动刷新后允许再次提交', async () => {
   await contains('已连接')
   expect(posts()).toHaveLength(1)
   await click('提交审核')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(posts()).toHaveLength(2)
   expect(localStorage.length).toBe(0)
@@ -602,6 +638,7 @@ it('服务实际写入、回执丢失时，只读取记录核对，不重发 POS
     throw new TypeError('offline')
   })
   await click('提交审核')
+  await click('确认提交')
   await contains('提交结果尚未确认')
   expect(localStorage.length).toBe(1)
   await click('手动重试')
@@ -615,6 +652,7 @@ it('冲突后保留不同的旧草稿，核对后可显式采用；归档记录�
   await type('本机记录')
   tasks[0] = transition(transition(tasks[0], 'submit', '其他记录'), 'return', '缺设备号')
   await click('提交审核')
+  await click('确认提交')
   await contains('任务版本已变更')
   expect(editor()?.value).toBe('本机记录')
   await click('手动重试')
@@ -626,6 +664,7 @@ it('冲突后保留不同的旧草稿，核对后可显式采用；归档记录�
   expect(editor()?.value).toBe('本机记录')
   await type('本机记录，编号 样机丁')
   await click('重新提交')
+  await click('确认提交')
   await contains('已提交，等待审核')
   tasks[0] = transition(tasks[0], 'archive', '确认')
   await click('刷新')
@@ -660,6 +699,7 @@ it('存储写入失败时明确提示当前页暂存，仍可检查和提交', a
   expect(text()).toContain('仅暂存本页')
   expect(storage.length).toBe(0)
   await click('提交审核')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(tasks[0].result).toBe('临时记录')
 })
@@ -702,6 +742,7 @@ it('四种控件保留部分输入、待填进度、退回修正与每次提交�
   await type('-0.120000', number())
   expect(field<HTMLProgressElement>('progress').value).toBe(4)
   await click('提交审核')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(JSON.parse(String(posts()[0][1].body))).toEqual({
     action: 'submit',
@@ -722,6 +763,7 @@ it('四种控件保留部分输入、待填进度、退回修正与每次提交�
   })
   await type('绿色图例', remark())
   await click('重新提交')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(JSON.parse(String(posts()[1][1].body))).toMatchObject({
     version: 3,
@@ -760,6 +802,7 @@ it('取单依据随退回补图原样提交，冲突只读回查，同版异依�
   tasks = [other]
   request.mockResolvedValueOnce(json({ error: '任务依据不符' }, 409))
   await click('重新提交')
+  await click('确认提交')
   await contains('取单依据')
   expect(JSON.parse(String(posts()[0][1].body))).toEqual({
     action: 'submit',
@@ -801,6 +844,7 @@ it.each(['沿用旧值', '缺失', '格式错误'])('首报回执取单依据%s�
   tasks = [sent]
   request.mockResolvedValueOnce(json(sent))
   await click('提交审核')
+  await click('确认提交')
   await contains('未能确认提交结果')
   expect(JSON.parse(String(posts()[0][1].body)).taskRevision).toBe(first.taskRevision)
   await click('手动重试')
@@ -826,6 +870,7 @@ it('旧稿首次提交携带取单依据，冲突后不降级，回到原单可�
   expect(editor()?.value).toBe('虚构旧稿')
   request.mockResolvedValueOnce(json({}, 409))
   await click('重新提交')
+  await click('确认提交')
   await contains('取单依据')
   expect(readDrafts().drafts.get(old.id)?.task.taskRevision).toBe(current.taskRevision)
   tasks = [old]
@@ -839,6 +884,7 @@ it('旧稿首次提交携带取单依据，冲突后不降级，回到原单可�
   const sent = transition(current, 'submit', '虚构旧稿', answers)
   request.mockResolvedValueOnce(json({ ...sent, taskRevision: 'e'.repeat(64) }))
   await click('重新提交')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(posts().map(([, init]) => JSON.parse(String(init.body)).taskRevision)).toEqual([
     current.taskRevision,
@@ -895,6 +941,7 @@ it('异历史继续退回后仍不能采用旧稿，明确舍弃后按当前答�
   expect(remark().value).toBe('红色图例')
   await type('虚构本次补充')
   await click('重新提交')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(posts()).toHaveLength(1)
   expect(tasks[0]).toMatchObject({ result: '虚构本次补充', answers: other.answers, version: 6 })
@@ -928,6 +975,7 @@ it('异历史的直接回执和随后回查即使新报完全相同也不能清�
   const other = returnedForm('红色图例', '虚构补正')
   tasks = [other]
   await click('重新提交')
+  await click('确认提交')
   await contains('办理记录已变更')
   expect(button('重新提交').disabled).toBe(true)
   expect(JSON.stringify(localStorage)).toBe(saved)
@@ -977,6 +1025,7 @@ it('同总结不同答案不能确认回执，冲突前后只读直至人工核�
   await type('补充内容', remark())
   tasks[0] = transition(transition(tasks[0], 'submit', '图卡记录', answers), 'return', '再次补充')
   await click('重新提交')
+  await click('确认提交')
   await contains('任务版本已变更')
   expect(editor()?.readOnly).toBe(true)
   expect(field<HTMLFieldSetElement>('.checklist fieldset').disabled).toBe(true)
@@ -989,6 +1038,7 @@ it('同总结不同答案不能确认回执，冲突前后只读直至人工核�
   expect(remark().value).toBe('补充内容')
   expect(editor()?.readOnly).toBe(false)
   await click('重新提交')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(tasks[0].answers?.at(-1)?.value).toBe('补充内容')
 })
@@ -1031,6 +1081,7 @@ it('同站混有缺失、空值、空数组和服务标记的流转记录时，�
   expect(root.querySelectorAll('.row')).toHaveLength(1)
   await type('正常虚构记录')
   await click('提交审核')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(posts().map(([url]) => url)).toEqual([`${api}/S1/tasks/demo01/actions`])
   expect(text()).toContain('4 张巡检单的流转记录不完整')
@@ -1079,6 +1130,7 @@ it('原派单依据不足时仅提醒对应旧单，填报、退回补正和归�
   await type('蓝色图例', remark())
   expect(button('提交审核').disabled).toBe(false)
   await click('提交审核')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(field('.sheet').textContent).toContain(notice)
   expect(editor()).toBeNull()
@@ -1096,6 +1148,7 @@ it('原派单依据不足时仅提醒对应旧单，填报、退回补正和归�
   expect(remark().value).toBe('蓝色图例')
   await type('两处蓝色图例', remark())
   await click('重新提交')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(JSON.parse(String(posts()[1][1].body))).toEqual({
     action: 'submit',
@@ -1148,6 +1201,7 @@ it('刷新为旧稿补上原派单提示，断网重开仍有提示和选图提�
     throw new TypeError('offline')
   })
   await click('提交审核')
+  await click('确认提交')
   await contains('提交结果尚未确认')
   expect(field('.original-note').textContent).toContain('请核对原派单项目')
   expect(localStorage.length).toBe(1)
@@ -1193,6 +1247,7 @@ it('有方案版本的任务缺巡检项目时隔离，邻近旧文字单及完�
   expect(field('.task-head code').textContent).toBe('#old')
   await type('虚构旧文字记录')
   await click('提交审核')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(posts().map(([url]) => url)).toEqual([`${api}/S1/tasks/old/actions`])
   await click('下一项待办')
@@ -1238,6 +1293,7 @@ it.each([true, undefined])(
     await act(() => root.querySelectorAll<HTMLButtonElement>('.row')[1].click())
     await type('虚构文字记录')
     await click('提交审核')
+    await click('确认提交')
     await contains('已提交，等待审核')
     expect(posts().map(([url]) => url)).toEqual([`${api}/S1/tasks/same-id-e/actions`])
   },
@@ -1291,6 +1347,7 @@ it('提交发现项目丢失时重试仅刷新，原稿和图片按完整单号�
   await click('箱变外观')
   request.mockResolvedValueOnce(json({ error: '派单时的巡检项目不完整，仅可查看，请核实原方案记录' }, 409))
   await click('提交审核')
+  await click('确认提交')
   await contains('巡检项目不完整，暂不能提交')
   expect(editor()?.readOnly).toBe(true)
   tasks[0] = { ...original, inspectionItems: [], itemsIncomplete: true }
@@ -1335,6 +1392,7 @@ it('提交回执和随后刷新都缺项目时，不能仅靠相同的总结和�
     return json(tasks[0])
   })
   await click('提交审核')
+  await click('确认提交')
   await contains('未能确认提交结果')
   await click('手动重试')
   await contains('1 张巡检单的巡检项目不完整')
@@ -1365,6 +1423,7 @@ it('当前单流转记录缺失时收起详情，其他同名任务可独立填�
   expect(root.querySelector('.picture-open')).toBeNull()
   await type('第二单的虚构记录')
   await click('提交审核')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(posts().map(([url]) => url)).toEqual([`${api}/S1/tasks/second/actions`])
   expect(JSON.parse(String(posts()[0][1].body))).not.toHaveProperty('photos')
@@ -1384,6 +1443,7 @@ it('提交时发现流转缺失，手动重试只刷新，权限失效时隐藏�
   await type('待核对虚构结果')
   request.mockResolvedValueOnce(json({ error: '巡检流转资料不完整或与当前版本不符，仅可查看，请核实' }, 409))
   await click('提交审核')
+  await click('确认提交')
   await contains('流转记录不完整，暂不能提交')
   expect(editor()?.readOnly).toBe(true)
   tasks = [{ ...original, history: [] }]
@@ -1415,6 +1475,7 @@ it('服务回执缺少历史逐项答案时保留草稿，读取到完整回执�
     return json(incomplete)
   })
   await click('重新提交')
+  await click('确认提交')
   await contains('未能确认提交结果')
   expect(readDrafts().drafts.get('demo01')?.answers).toEqual(answers)
   await click('手动重试')
@@ -1517,6 +1578,7 @@ it('同名任务退回重填只保留当前任务的照片引用和补正明细'
   expect(drafts.get('demo1')?.photos).toEqual([{ id: 'photo1' }])
   await click('已保留 · 移除')
   await click('重新提交')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(posts()[0][0]).toBe(`${api}/S1/tasks/demo0/actions`)
   expect(JSON.parse(String(posts()[0][1].body))).not.toHaveProperty('photos')
@@ -1555,6 +1617,7 @@ it('虚构样例可放大和移除，重载不保存图像且须明确重选或�
   await click('本次不补这 1 张')
   expect(button('提交审核').disabled).toBe(false)
   await click('提交审核')
+  await click('确认提交')
   await contains('未能确认提交结果')
   expect(JSON.parse(String(posts()[0][1].body)).photos).toEqual([
     { name: '虚构样例-设备铭牌.jpg', dataUrl: jpeg.dataUrl },
@@ -1614,6 +1677,7 @@ it('逐张选入同名、空格折叠同名文件，与同名图卡独立移除�
   expect(readDrafts().drafts.get('demo01')?.missingPhotos).toBe(3)
   request.mockRejectedValueOnce(new TypeError('offline'))
   await click('提交审核')
+  await click('确认提交')
   await contains('提交结果尚未确认')
   expect(posts()).toHaveLength(1)
   expect(JSON.parse(String(posts()[0][1].body)).photos).toEqual([card, { ...b, name: spaced }, { ...a, name }])
@@ -1726,6 +1790,7 @@ it('照片生成错误可恢复，不妨碍不带照片的旧单', async () => {
   expect(text()).not.toContain('样例图片格式异常')
   await click('移除')
   await click('提交审核')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(JSON.parse(String(posts()[0][1].body))).not.toHaveProperty('photos')
 })
@@ -1749,6 +1814,33 @@ function photoResponse(valid = true) {
 }
 
 const uploaded = { ...originalPhoto, name: png.name }
+
+it('巡检退回重报核对新图与沿用顺序，返回修改保留原稿和选图', async () => {
+  tasks = [transition(withPhotos(assigned(), [originalPhoto]), 'return', '虚构补图')]
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  request.mockImplementation(async (url, init) => (url.includes('/evidence/') ? photoResponse() : fallback(url, init)))
+  virtualCanvas()
+  await mount()
+  await type('虚构补正说明')
+  await click('光伏阵列')
+  await click('保留此图')
+  await click('重新提交')
+  const dialog = field('dialog.inspection-review[open]')
+  expect(dialog.textContent).toContain('核对退回重报')
+  expect(dialog.textContent).toContain('工单第 3 版')
+  expect(dialog.textContent).toContain('本次照片 · 2 张')
+  expect([...dialog.querySelectorAll('li strong')].map(el => el.textContent)).toEqual([
+    '第 1 张 · 新图',
+    '第 2 张 · 沿用上次第 1 张',
+  ])
+  await click('返回修改')
+  expect(root.querySelector('dialog.inspection-review')).toBeNull()
+  expect(editor()?.value).toBe('虚构补正说明')
+  expect(field('.photo-picker').textContent).toContain('已选 2 / 3')
+  expect(readDrafts().drafts.get(tasks[0].id)?.note).toBe('虚构补正说明')
+  expect(posts()).toHaveLength(0)
+})
 
 it('退回草稿重开，旧图移除再保留不能抵扣待补新图，满三张时为重选留位', async () => {
   const first = transition(structured(), 'submit', '虚构初检', answers)
@@ -1834,6 +1926,7 @@ it('逐项退回后本机 JPEG、旧图、PNG 混合提交，回读原字节后�
   sent.history[3].photos = sent.photos
   request.mockResolvedValueOnce(json(sent))
   await click('重新提交')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(JSON.parse(String(posts()[0][1].body))).toMatchObject({
     version: 3,
@@ -1961,6 +2054,7 @@ it.each([false, true])('退回单本页有稿为 %s，另一页在重提前改�
   if (edited) await type('虚构本页补写')
   saveElsewhere(tasks[0], { note: '虚构另一页重填', answers: [], missingPhotos: 1 })
   await click('重新提交')
+  await click('确认提交')
   expect(posts()).toHaveLength(0)
   expect(text()).toContain('其他页面')
   expect(editor()?.value).toBe(edited ? '虚构本页补写' : '虚构原报')
@@ -2017,6 +2111,7 @@ it('迟到的首报保护另一页的退回稿，核站后重读，另一页归�
       }),
   )
   await click('提交审核')
+  await click('确认提交')
   tasks = [returned]
   saveElsewhere(returned, { note: '另一页的虚构补记', answers: [], photos: [{ id: uploaded.id }], missingPhotos: 2 })
   const fallback = request.getMockImplementation()
@@ -2137,6 +2232,7 @@ it('同号冲突后首次刷新已归档且存储已清，不留冲突提示或�
     return json(sent)
   })
   await click('提交审核')
+  await click('确认提交')
   await contains('其他页面')
   localStorage.clear()
   tasks = [transition(transition(returned, 'submit', '虚构再报'), 'archive', '虚构审核')]
@@ -2153,6 +2249,7 @@ it('新图字节不符或重读失败保留原稿和选图，归档后按首次�
   const wrong = () => new Response(Buffer.alloc(imageBytes.length), { headers: { 'Content-Type': uploaded.mime } })
   request.mockResolvedValueOnce(json(saved)).mockResolvedValueOnce(wrong())
   await click('提交审核')
+  await click('确认提交')
   await contains('新照片未核实')
   expect(editor()?.readOnly).toBe(true)
   expect(button('提交审核').disabled).toBe(true)
@@ -2190,6 +2287,7 @@ it('丢失回执后两处引用一起互换新图号，重读必须核对每个�
   await click('箱变外观')
   request.mockRejectedValueOnce(new TypeError('offline'))
   await click('提交审核')
+  await click('确认提交')
   await contains('提交结果尚未确认')
   const [left, right] = [a, b].map(photo => Buffer.from(photo.dataUrl.split(',')[1], 'base64'))
   expect(left).not.toEqual(right)
@@ -2231,6 +2329,7 @@ it('仅沿用旧图时缺件、解码失败均保稿，重查依据原轮次，�
   await vi.waitFor(() => expect(make).toHaveBeenCalledTimes(1))
   await click('保留此图')
   await click('重新提交')
+  await click('确认提交')
   await contains('沿用照片未核实')
   expect(checkedPaths().map(([url]) => url)).toEqual([path, path])
   expect(button('重新提交').disabled).toBe(true)
@@ -2259,6 +2358,7 @@ it('回执丢失再经历多轮退回，只校验原版本紧随的照片，不�
   await prepareUpload()
   request.mockRejectedValueOnce(new TypeError('offline'))
   await click('提交审核')
+  await click('确认提交')
   await contains('提交结果尚未确认')
   tasks = [transition(next, 'return', '虚构再次退回')]
   const fallback = request.getMockImplementation()
@@ -2286,6 +2386,7 @@ it('恢复读图期间继续编辑时不清新稿，重新加载后没有原字�
   await prepareUpload()
   request.mockRejectedValueOnce(new TypeError('offline'))
   await click('提交审核')
+  await click('确认提交')
   await contains('提交结果尚未确认')
   tasks = [withPhotos(assigned(), [uploaded])]
   let done!: (response: Response) => void
@@ -2328,6 +2429,7 @@ it.each(['断线', '卸载', '其他页面改稿'])('%s 后迟到的直接核对
   })
   request.mockResolvedValueOnce(json(sent)).mockReturnValueOnce(pending)
   await click('提交审核')
+  await click('确认提交')
   await vi.waitFor(() => expect(checkedPaths()).toHaveLength(1))
   const signal = checkedPaths()[0][1].signal
   if (reason === '其他页面改稿') {
@@ -2466,6 +2568,7 @@ it('倒序保留旧图并选新图，原轮位置不变，本次序号与提交�
   await act(() => field<HTMLButtonElement>('dialog[open] button').click())
   request.mockRejectedValueOnce(new TypeError('offline'))
   await click('重新提交')
+  await click('确认提交')
   expect(JSON.parse(String(posts()[0][1].body)).photos).toEqual([{ id: 'first' }, jpeg, { id: 'second' }])
 })
 
@@ -2498,6 +2601,7 @@ it('同名和空格差异的历史照片按填报轮次、组内序号区分，�
   tasks = [saved]
   request.mockResolvedValueOnce(json({ ...saved, photos: [originalPhoto, similarPhoto] }))
   await click('重新提交')
+  await click('确认提交')
   await contains('服务可能已保存')
   expect(button('重新提交').disabled).toBe(true)
   expect(readDrafts().drafts.get(task.id)?.photos).toEqual([{ id: 'second' }, { id: 'first' }])
@@ -2520,6 +2624,7 @@ it('退回保留与取消只影响本次，历史按原提交请求照片，读�
   expect(readDrafts().drafts.get('demo01')?.photos).toEqual([{ id: ref.id }])
   await click('已保留 · 移除')
   await click('重新提交')
+  await click('确认提交')
   await contains('已提交，等待审核')
   expect(JSON.parse(String(posts()[0][1].body))).not.toHaveProperty('photos')
   await click('查看本次照片')
@@ -2577,6 +2682,7 @@ async function preparePhotoConflict() {
   await click('保留此图')
   await click('光伏阵列')
   await click('重新提交')
+  await click('确认提交')
   await contains('提交结果尚未确认')
   const sent = withPhotos(before, [old, { ...old, id: 'other', sha256: digest(c) }])
   sent.taskRevision = 'b'.repeat(64)
@@ -2695,6 +2801,7 @@ it('原件暂不可读时只读对照再退回记录，恢复并归档后手动�
   await prepareUpload()
   request.mockRejectedValueOnce(new TypeError('offline'))
   await click('提交审核')
+  await click('确认提交')
   await contains('提交结果尚未确认')
   const sent = withPhotos(assigned(), [uploaded])
   tasks = [transition(sent, 'return', '虚构补正')]
@@ -2730,6 +2837,7 @@ it('对照服务原件时失权撤下本页选图和服务记录，恢复权限�
   await prepareUpload()
   request.mockRejectedValueOnce(new TypeError('offline'))
   await click('提交审核')
+  await click('确认提交')
   await contains('提交结果尚未确认')
   tasks = [withPhotos(assigned(), [uploaded])]
   const fallback = request.getMockImplementation()
