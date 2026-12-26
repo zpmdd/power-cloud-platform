@@ -20,7 +20,7 @@ import {
   positionLabel,
   savePosition,
 } from "../src/app/dashboard/assets/assets";
-import { GroupMembers, groupOffset } from "../src/app/dashboard/assets/map-groups";
+import { focusMapDevice, GroupMembers, groupOffset } from "../src/app/dashboard/assets/map-groups";
 import { initialDisplay, PositionEditor } from "../src/app/dashboard/assets/position-editor";
 import { Dialog } from "../src/components/ui/dialog";
 import assert from "node:assert/strict";
@@ -47,6 +47,17 @@ const asset: Asset = {
   marked: true,
   position: { x: 0.16, y: 0.22 },
 };
+
+test("地图只为本次选中的设备回焦，按最近边缘滚动", (t) => {
+  const pin = { dataset: { deviceId: "S1-D1" }, focus: t.mock.fn(), scrollIntoView: t.mock.fn() };
+  const panel = { querySelector: () => pin } as unknown as Element;
+  focusMapDevice(panel, "S2-D1");
+  assert.equal(pin.focus.mock.callCount(), 0);
+  assert.equal(pin.scrollIntoView.mock.callCount(), 0);
+  focusMapDevice(panel, "S1-D1");
+  assert.deepEqual(pin.focus.mock.calls[0].arguments, [{ preventScroll: true }]);
+  assert.deepEqual(pin.scrollIntoView.mock.calls[0].arguments, [{ block: "nearest", inline: "nearest" }]);
+});
 
 test("虚构场站各有独立闭合的边界，未知站点不借用其他站图层", () => {
   const first = stationOutline("S1");
@@ -325,6 +336,7 @@ test("虚构地图只配对同站同址的可见标记，保留各设备与控�
   assert.match(full, /告警 1 台 · 含与 P1 同址的设备/);
   assert.match(full, /data-device-id="S1-D1000" data-position-version="3" style="left:5%;top:10%">D1000<span[^>]*>P1/);
   assert.equal(full.match(/data-device-id=/g)?.length, 1);
+  assert.match(full, /data-navbar-style=sticky[^"]*scroll-mt-/);
   assert.doesNotMatch(full, /标记重叠|重叠设备/);
   assert.doesNotMatch(render(dense, { markers: false }), /data-marker-count|data-device-id/);
   assert.doesNotMatch(render(dense, { controls: false }), /同址|定位控制点/);

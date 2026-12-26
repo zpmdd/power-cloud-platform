@@ -61,7 +61,9 @@ export function groupOffset({ x, y }: Point, size: { width: number; height: numb
 
 export function focusMapDevice(panel: Element, id: string) {
   const pin = panel.querySelector<HTMLButtonElement>('button[data-device-id][aria-pressed="true"]');
-  if (pin?.dataset.deviceId === id) pin.focus({ preventScroll: true });
+  if (pin?.dataset.deviceId !== id) return;
+  pin.focus({ preventScroll: true });
+  pin.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 export function GroupMembers({ members, selected, locate }: Selection & { members: MapMarker[] }) {

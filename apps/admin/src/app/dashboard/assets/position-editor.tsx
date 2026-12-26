@@ -337,6 +337,7 @@ function StationGrid({
                   onClick={() => selectPin(device.id)}
                   className={cn(
                     "bg-card absolute grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-current text-xs font-semibold shadow-sm hover:z-20 focus-visible:z-20",
+                    "scroll-m-1 [html[data-navbar-style=sticky]_&]:scroll-mt-28",
                     code.length > 3 && "w-auto min-w-7 px-1",
                     device.status === "warning" ? "text-amber-800 dark:text-amber-300" : "text-(--series-secondary)",
                     selected &&
