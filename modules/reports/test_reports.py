@@ -1,10 +1,10 @@
-"""用独立内存库、虚构电量和真实站点路由验证报表。"""
+"""用独立隔离库、虚构电量和真实站点路由验证报表。"""
 import json
-import sqlite3
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+import testkit
 import domain
 import server
 from modules import generation, metering, reports
@@ -12,10 +12,8 @@ from modules import generation, metering, reports
 
 class ReportsTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             domain.initialize(self.db)
             reports.initialize(self.db)
         registry = patch.dict(server.REGISTRY, reports=reports)
@@ -69,7 +67,7 @@ class ReportsTest(unittest.TestCase):
         delta = 156720
         change = dict(version=day["version"], kwh=day["kwh"] + delta, reason="虚构复核")
         path = "S1/energy/" + day["date"]
-        with self.db:
+        with testkit.transaction(self.db):
             self.request(path, method="PUT", body=change)
         self.reject(409, path, method="PUT", body=change)
         revised = self.request("S1/reports")
@@ -137,7 +135,7 @@ class ReportsTest(unittest.TestCase):
             deviationKwh=None, completionRate=None))
 
     def test_generation_rates_use_only_matching_months(self):
-        with self.db:
+        with testkit.transaction(self.db):
             generation.initialize(self.db)
             metering.initialize(self.db)
 
@@ -198,8 +196,8 @@ class ReportsTest(unittest.TestCase):
                 self.reject(405, "S1/" + suffix, "manager", method)
 
     def test_initialization_and_queries_are_read_only(self):
-        self.db.execute("PRAGMA query_only = ON")
-        self.db.execute("BEGIN")
+        testkit.read_only(self.db)
+        self.db.begin(False, self.db.purpose)
         reports.initialize(self.db)
         reports.initialize(self.db)
         self.request("S1/reports")

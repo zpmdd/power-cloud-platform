@@ -1,10 +1,10 @@
-"""使用独立内存库验证虚构数据、日期边界、角色和持久化契约。"""
+"""使用独立隔离库验证虚构数据、日期边界、角色和持久化契约。"""
 import json
-import sqlite3
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
+import testkit
 from domain import Problem
 from modules import equipment
 
@@ -18,9 +18,7 @@ TOOL = dict(project="演示组（虚构）", name="防护用品（虚构）", co
 
 class EquipmentTests(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.db.row_factory = sqlite3.Row
-        self.addCleanup(self.db.close)
+        self.db = testkit.module_db(self)
         clock = patch.object(equipment, "now", return_value="2026-12-12T12:00:00+08:00")
         self.now = clock.start()
         self.addCleanup(clock.stop)
@@ -44,14 +42,14 @@ class EquipmentTests(unittest.TestCase):
         self.assertEqual({t["dueStatus"] for t in original["tools"]},
                          {"missing", "soon", "later", "overdue"})
         self.assertTrue(self.db.in_transaction)
+        self.db.begin_write()
         self.db.execute("SAVEPOINT reinit")
         self.call("tools/S1-T1", "PUT", dict(version=1, code="NEW"))
         equipment.initialize(self.db)
         self.assertEqual(self.call("tools/S1-T1")["code"], "NEW")
         self.db.execute("ROLLBACK TO reinit")
         self.assertEqual(original, self.call())
-        self.assertEqual({r[0] for r in self.db.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'")}, {"equipment_records"})
+        self.assertEqual(self.db.tables() - {"pc_storage"}, {"equipment_records"})
 
     def test_station_and_role_boundaries(self):
         other = self.call(role="manager", sid="S2")

@@ -1,9 +1,9 @@
 """在独立虚构库中核对多站电量对照、读事务和版本条件。"""
-import sqlite3
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+import testkit
 import domain
 import server
 from modules import generation, metering, reports, sites
@@ -15,10 +15,8 @@ BOTH = "station=S2&station=S1&" + MONTH
 
 class StationComparisonTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             domain.initialize(self.db)
             metering.initialize(self.db)
 
@@ -35,7 +33,7 @@ class StationComparisonTest(unittest.TestCase):
 
     def test_ordered_full_grids_and_normalized_interval_on_legacy_database(self):
         # 旧库未启用站点别名与计划修订历史。对照查询不依赖新增表或补录。
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         query = "station=S2&year=2026&station=S1&endMonth=12&startMonth=01"
         result = self.read(query)
         expected = []
@@ -70,16 +68,15 @@ class StationComparisonTest(unittest.TestCase):
             attrs.assert_not_called()
 
     def test_mandatory_grid_dates_and_only_known_fields_before_reading_rows(self):
-        sql = []
-        self.db.set_trace_callback(sql.append)
-        for invalid in ("", "startMonth=1&endMonth=12", "year=2026&startMonth=1",
-                        "year=2026&endMonth=12", "year=&startMonth=1&endMonth=2",
-                        "year=0999&startMonth=1&endMonth=2", "year=2026&startMonth=13&endMonth=1",
-                        "year=2026&startMonth=11&endMonth=10", "year=2026&startMonth=01&endMonth=00",
-                        MONTH + "&year=2026", MONTH + "&startMonth=11", MONTH + "&endMonth=11",
-                        MONTH + "&status=all", MONTH + "&owner=other"):
-            with self.subTest(query=invalid):
-                self.reject(400, "station=S1&" + invalid)
+        with testkit.trace(self.db) as sql:
+            for invalid in ("", "startMonth=1&endMonth=12", "year=2026&startMonth=1",
+                            "year=2026&endMonth=12", "year=&startMonth=1&endMonth=2",
+                            "year=0999&startMonth=1&endMonth=2", "year=2026&startMonth=13&endMonth=1",
+                            "year=2026&startMonth=11&endMonth=10", "year=2026&startMonth=01&endMonth=00",
+                            MONTH + "&year=2026", MONTH + "&startMonth=11", MONTH + "&endMonth=11",
+                            MONTH + "&status=all", MONTH + "&owner=other"):
+                with self.subTest(query=invalid):
+                    self.reject(400, "station=S1&" + invalid)
         self.assertEqual(sql, [])
 
     def test_snapshot_is_bound_to_exact_order_stations_period_and_grid(self):
@@ -130,7 +127,7 @@ class StationComparisonTest(unittest.TestCase):
             ("generation/plans/2026-11", "kwh", 5616000),
             ("metering/plans/2026-11", "kwh", 5250000),
         ):
-            with self.subTest(path=path), self.db:
+            with self.subTest(path=path), testkit.transaction(self.db):
                 before = self.read()
                 url = urlsplit("/api/stations/S1/" + path)
                 for version, kwh in ((1, value + 1), (2, value)):
@@ -147,8 +144,8 @@ class StationComparisonTest(unittest.TestCase):
                     self.assertEqual(self.read(query + "&snapshot=" + expected["snapshot"]), expected)
 
     def test_reuses_callers_read_transaction_once_per_selected_station(self):
-        self.db.execute("PRAGMA query_only=ON")
-        self.db.execute("BEGIN")
+        testkit.read_only(self.db)
+        self.db.begin(False, self.db.purpose)
         query = parse_qs(BOTH)
         before = {key: values.copy() for key, values in query.items()}
         with patch.object(reports, "grid_report", wraps=reports.grid_report) as read:

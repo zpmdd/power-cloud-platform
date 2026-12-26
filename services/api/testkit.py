@@ -44,6 +44,16 @@ def module_db(case, config=None):
     return db
 
 
+def attached(case, config, *, write=False):
+    """接入已初始化的测试库，连接复用，事务由各个请求划分。"""
+    stack = ExitStack()
+    case.addCleanup(stack.close)
+    db = stack.enter_context(session(config, "demo", write=write))
+    stack.callback(db.rollback)
+    db.commit()
+    return db
+
+
 def read_only(db):
     db.commit()
     db.begin(False, db.purpose)

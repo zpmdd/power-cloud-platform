@@ -141,8 +141,7 @@ def _report(db, sid, role, filters):
 
 def handle(db, method, sid, tail, query, role, body):
     # 包括原图在内的整个响应沿用同一个读快照，兼容调用方已有事务。
-    db.execute("SAVEPOINT survey_report")
-    try:
+    with db.read_snapshot():
         check(station_allowed(db, role, sid), 403, "无该站权限")
         check(method == "GET", 405, "航巡报告仅支持查询")
         export = bool(tail and tail[-1] == "export")
@@ -155,5 +154,3 @@ def handle(db, method, sid, tail, query, role, body):
         check_snapshot(query["snapshot"], report["snapshot"])
         check(not code, code, report["exportBlocked"])
         return archive.build(db, report)
-    finally:
-        db.execute("RELEASE survey_report")

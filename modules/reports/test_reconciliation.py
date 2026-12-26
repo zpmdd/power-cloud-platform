@@ -1,11 +1,10 @@
 """独立虚构库中以第二个连接插入修订，验证逐日核对不会拼接两个时点。"""
-import sqlite3
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+import database
+import testkit
 import domain
 import server
 from modules import aerial, defects, imagery, metering
@@ -17,29 +16,23 @@ PERIOD = "year=2026&startMonth=11&endMonth=11&status=all"
 
 class MonthlySourcesTest(unittest.TestCase):
     def setUp(self):
-        work = tempfile.TemporaryDirectory()
-        self.addCleanup(work.cleanup)
-        path = Path(work.name) / "readings.sqlite"
-        self.reader = sqlite3.connect(path)
-        self.addCleanup(self.reader.close)
-        self.reader.row_factory = sqlite3.Row
-        with self.reader:
-            self.reader.execute("PRAGMA journal_mode=WAL")
-            server.initialize_business(self.reader)
-        self.writer = sqlite3.connect(path)
-        self.addCleanup(self.writer.close)
-        self.reader.execute("PRAGMA query_only=ON")
+        config = testkit.fresh(self)
+        with database.session(config, "demo", prepare=True) as db:
+            server.initialize_business(db)
+        self.reader = testkit.attached(self, config)
+        self.writer = testkit.attached(self, config, write=True)
         self.version = self.get("?" + PERIOD)["snapshot"]
 
     def get(self, suffix):
         path = urlsplit("/api/stations/S1/reports/grid" + suffix)
-        return server.route(self.reader, "GET", path, "operator", {})
+        with self.reader.read_snapshot():
+            return server.route(self.reader, "GET", path, "operator", {})
 
     def read(self, version=None):
         return self.get("/reconciliation?" + PERIOD + "&snapshot=" + (version or self.version))
 
     def test_one_daily_read_per_grid_request(self):
-        with self.writer:
+        with testkit.transaction(self.writer, write=True):
             self.writer.executemany("INSERT INTO daily(station,day,kwh,version) VALUES('S1',?,?,1)",
                                     [("2028-02-29", 0), ("2028-03-01", 17)])
             self.writer.execute("""
@@ -51,22 +44,19 @@ class MonthlySourcesTest(unittest.TestCase):
         pinned = query + "&snapshot=" + version
         for path in (query, "/export" + pinned, "/reconciliation" + pinned):
             with self.subTest(path=path.split("?")[0]):
-                sql = []
-                self.reader.set_trace_callback(sql.append)
-                try:
+                with testkit.trace(self.reader) as sql:
                     result = self.get(path)
-                finally:
-                    self.reader.set_trace_callback(None)
                 self.assertEqual(sum("FROM daily " in s and "kwh" in s for s in sql), 1)
                 self.assertEqual(sum("FROM metering_daily " in s for s in sql), 1)
                 if path.startswith("/reconciliation"):
-                    meter = metering.handle(self.reader, "GET", "S1", [], {"month": ["2028-02"]}, "operator", {})
+                    with self.reader.read_snapshot():
+                        meter = metering.handle(self.reader, "GET", "S1", [], {"month": ["2028-02"]}, "operator", {})
                     self.assertEqual(result["meter"], meter)
                     self.assertEqual([(r["date"], r["generationKwh"], r["exportKwh"]) for r in meter["days"]],
                                      [("2028-02-01", None, 0), ("2028-02-29", 0, None)])
 
         # 数值未变也必须重新读取新版本，不能复用上一次请求的日报。
-        with self.writer:
+        with testkit.transaction(self.writer, write=True):
             self.writer.execute("UPDATE daily SET version=2 WHERE station='S1' AND day='2028-02-29'")
         with self.assertRaises(domain.Problem) as stale:
             self.get("/reconciliation" + pinned)
@@ -74,20 +64,21 @@ class MonthlySourcesTest(unittest.TestCase):
         self.assertNotEqual(self.get(query)["snapshot"], version)
 
     def test_survey_without_loss_reopens_the_daily_comparison_only_in_its_station(self):
-        self.writer.row_factory = sqlite3.Row
         period = "year=2028&startMonth=2&endMonth=2&status=all"
         stamp = "2028-02-29T17:30:00+08:00"
 
         def send(path, body, role="operator"):
-            with self.writer:
+            with testkit.transaction(self.writer, write=True):
                 return server.route(self.writer, "POST", urlsplit("/api/stations/S1/" + path), role, body)
 
         def read(sid):
             base = f"/api/stations/{sid}/reports/grid"
             role = "manager"
-            grid = server.route(self.reader, "GET", urlsplit(base + "?" + period), role, {})
+            with self.reader.read_snapshot():
+                grid = server.route(self.reader, "GET", urlsplit(base + "?" + period), role, {})
             target = urlsplit(base + "/reconciliation?" + period + "&snapshot=" + grid["snapshot"])
-            return server.route(self.reader, "GET", target, role, {})
+            with self.reader.read_snapshot():
+                return server.route(self.reader, "GET", target, role, {})
 
         def review(finding):
             task = register(send, finding)
@@ -132,7 +123,7 @@ class MonthlySourcesTest(unittest.TestCase):
 
         def update_after_grid(sid, row, days):
             self.assertTrue(self.reader.in_transaction)
-            with self.writer as writer:
+            with testkit.transaction(self.writer, write=True) as writer:
                 changed.append(writer.execute("""
                     UPDATE daily SET kwh=kwh+17, version=version+1
                     WHERE station='S1' AND day='2026-11-01'
@@ -164,10 +155,9 @@ class MonthlySourcesTest(unittest.TestCase):
         self.assertNotEqual(current["snapshot"], baseline["snapshot"])
 
     def revise(self, source, version, value, month="2026-11"):
-        self.writer.row_factory = sqlite3.Row
         path = urlsplit(f"/api/stations/S1/{source}/plans/{month}")
         method = "POST" if source == "metering" and version == 0 else "PUT"
-        with self.writer:
+        with testkit.transaction(self.writer, write=True):
             server.route(self.writer, method, path, "operator",
                          dict(version=version, kwh=value, reason="虚构计划修订依据"))
 
@@ -206,12 +196,12 @@ class MonthlySourcesTest(unittest.TestCase):
             self.revise(source, 2, 1800)
         grid = self.get("?" + PERIOD)["snapshot"]
         first = self.read(grid)
-        with self.writer:
+        with testkit.transaction(self.writer, write=True):
             self.writer.execute("DELETE FROM metering_plans WHERE station='S1' AND period='2026-11' AND version=2")
         second = self.read(grid)
         self.assertEqual(second["firstPlans"], {"generation": 5616000, "export": None})
         self.assertNotEqual(first["snapshot"], second["snapshot"])
-        with self.writer:
+        with testkit.transaction(self.writer, write=True):
             self.writer.execute("UPDATE generation_history SET beforeKwh=19 WHERE station='S1' AND period='2026-11' AND version=3")
         third = self.read(grid)
         self.assertEqual(third["firstPlans"], {"generation": None, "export": None})
@@ -219,11 +209,11 @@ class MonthlySourcesTest(unittest.TestCase):
 
     def test_next_month_loss_uses_local_report_dates_and_only_the_same_station(self):
         self.assertIsNone(self.read()["nextMonthLoss"])
-        with self.writer:
+        with testkit.transaction(self.writer, write=True):
             self.writer.execute("UPDATE defects_records SET lostKwh=7 WHERE stationId='S1'")
         empty = dict(stationId="S1", month="2026-12", total=0, known=0, reportedKwh=None)
         self.assertEqual(self.read()["nextMonthLoss"], empty)
-        with self.writer:
+        with testkit.transaction(self.writer, write=True):
             # 东八区 12 月 1 日 00:00:00，1 月 1 日 00:00:00，及另一站同日。
             self.writer.executemany("""
                 INSERT INTO defects_records(stationId,id,reportedAt,lostKwh,version)
@@ -234,10 +224,10 @@ class MonthlySourcesTest(unittest.TestCase):
                   ("S1", "sample-4", "2026-12-31T16:00:00Z", 500),
                   ("S2", "sample-5", "2026-12-01T00:00:00+08:00", 900)])
         expected = dict(empty, total=3, known=2, reportedKwh=81)
-        self.reader.execute("BEGIN")
+        self.reader.begin(False, self.reader.purpose)
         first = self.read()
         self.assertEqual(first["nextMonthLoss"], expected)
-        with self.writer:
+        with testkit.transaction(self.writer, write=True):
             self.writer.execute("UPDATE defects_records SET lostKwh=0 WHERE id='sample-1'")
         self.assertEqual(self.read()["nextMonthLoss"], expected)
         self.reader.rollback()
@@ -245,7 +235,7 @@ class MonthlySourcesTest(unittest.TestCase):
         self.assertEqual(refreshed["nextMonthLoss"], dict(expected, reportedKwh=0))
         self.assertNotEqual(refreshed["snapshot"], first["snapshot"])
         self.assertEqual(refreshed["gridSnapshot"], first["gridSnapshot"])
-        with self.writer:
+        with testkit.transaction(self.writer, write=True):
             self.writer.execute("UPDATE defects_records SET version=0 WHERE id='sample-1'")
         damaged = self.read()
         self.assertIsNone(damaged["nextMonthLoss"])
@@ -259,9 +249,9 @@ class MonthlySourcesTest(unittest.TestCase):
         self.assertIsNone(_next_month_loss(self.reader, "S1", "2028-12", [dict(lostKwh=0)]))
 
     def test_outer_transaction_and_ticket_only_revision(self):
-        self.reader.execute("BEGIN")
+        self.reader.begin(False, self.reader.purpose)
         first = self.read()
-        with self.writer:
+        with testkit.transaction(self.writer, write=True):
             self.writer.execute("UPDATE defects_records SET version=version+1 WHERE stationId='S1'")
         again = self.read()
         self.assertTrue(self.reader.in_transaction)
@@ -274,7 +264,7 @@ class MonthlySourcesTest(unittest.TestCase):
         self.assertNotEqual(first["snapshot"], refreshed["snapshot"])
 
     def test_late_failure_does_not_close_the_callers_transaction(self):
-        self.reader.execute("BEGIN")
+        self.reader.begin(False, self.reader.purpose)
         with self.assertRaises(domain.Problem) as error:
             self.read("0" * 64)
         self.assertEqual(error.exception.status, 409)

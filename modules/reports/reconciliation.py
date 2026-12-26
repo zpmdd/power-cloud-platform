@@ -72,8 +72,7 @@ def reconcile(db, sid, query, role):
           400, "逐日核对仅支持一个月")
 
     # HTTP 请求已有事务。直接调用也要固定读取视图，且不能提交外层事务。
-    db.execute("SAVEPOINT grid_reconciliation")
-    try:
+    with db.read_snapshot():
         as_of = now()
         grid, grouped = grid_with_days(db, sid, filters, role)
         check(expected == grid["snapshot"], 409, "月报或筛选条件已变更，请刷新后重新核对")
@@ -85,8 +84,6 @@ def reconcile(db, sid, query, role):
         first_plans = _first_plans(db, sid, month, role, plan, meter)
         tickets = defects.handle(db, "GET", sid, ["stats", "report"], period, role, {})
         following = _next_month_loss(db, sid, month, tickets["items"])
-    finally:
-        db.execute("RELEASE grid_reconciliation")
 
     # 报缺日只用于逐日对照。核差无需工单正文、设备信息或照片。
     fields = ("stationId", "id", "version", "reportedAt", "lostKwh")

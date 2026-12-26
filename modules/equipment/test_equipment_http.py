@@ -7,11 +7,10 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Thread
 from unittest.mock import patch
 
+import testkit
 import server
 from identity import create_account
 from modules import equipment
@@ -27,10 +26,7 @@ class EquipmentHttpTests(unittest.TestCase):
         clock = patch.object(equipment, "now", return_value="2026-12-12T12:00:00+08:00")
         clock.start()
         self.addCleanup(clock.stop)
-        folder = TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        path = Path(folder.name) / "test.sqlite"
-        self.http = server.create_server(path)
+        self.http = server.create_server(testkit.fresh(self))
         self.http.RequestHandlerClass = QuietHandler
         self.addCleanup(self.http.server_close)
         worker = Thread(target=self.http.serve_forever, args=(0.05,), daemon=True)
@@ -112,12 +108,9 @@ class ImportHttpTests(unittest.TestCase):
         clock = patch.object(equipment, "now", return_value="2026-12-12T12:00:00+08:00")
         clock.start()
         self.addCleanup(clock.stop)
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
 
     def start_service(self, accounts=None):
-        self.http = server.create_server(self.root / "data.sqlite", accounts_path=accounts)
+        self.http = server.create_server(testkit.fresh(self), accounts_path=accounts)
         self.http.RequestHandlerClass = QuietHandler
         self.addCleanup(self.http.server_close)
         worker = Thread(target=self.http.serve_forever, args=(0.05,), daemon=True)
@@ -250,7 +243,7 @@ class ImportHttpTests(unittest.TestCase):
         self.assertEqual(self.request(other, manager)[1]["events"], [])
 
     def account_headers(self, manager_sites=("S2",)):
-        accounts = self.root / "identity.sqlite"
+        accounts = testkit.fresh(self)
         self.start_service(accounts)
 
         def sign_in(role, *sites):

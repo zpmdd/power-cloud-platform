@@ -1,12 +1,12 @@
 """虚构工单在次月消缺，只有归档确认的补报才回到报缺日的损失核对。"""
 import csv
 from io import BytesIO, StringIO
-import sqlite3
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 from zipfile import ZipFile
 
+import testkit
 import domain
 import server
 from modules import aerial, defects, imagery
@@ -20,11 +20,8 @@ STATS = "defects/stats/export?month=2028-02&snapshot="
 
 class ReconciliationLossTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             server.initialize_business(self.db)
         for module in (aerial, imagery, defects):
             clock = patch.object(module, "now", lambda: self.stamp)
@@ -48,7 +45,7 @@ class ReconciliationLossTest(unittest.TestCase):
     def call(self, path, body=None, role=None, sid="S1"):
         method = "GET" if body is None else "POST"
         role = role or ("manager" if body is None else "operator")
-        with self.db:
+        with testkit.transaction(self.db):
             return server.route(self.db, method, urlsplit(f"/api/stations/{sid}/" + path), role, body or {})
 
     def reject(self, status, *args, **kwargs):
@@ -100,7 +97,7 @@ class ReconciliationLossTest(unittest.TestCase):
         self.call(path, dict(action="archive", version=2, confirmLostKwh=0), "reviewer")
         for change in ("UPDATE defects_loss_entries SET kwh=7", "DELETE FROM defects_loss_entries"):
             with self.subTest(change=change):
-                with self.db:
+                with testkit.transaction(self.db):
                     self.db.execute(change)
                 self.reject(409, "defects?month=2028-02")
                 for month in (1, 2):

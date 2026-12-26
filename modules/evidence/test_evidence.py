@@ -221,6 +221,7 @@ class EvidenceTest(unittest.TestCase):
                              ("id", "无关编号"), ("station", "S2"), ("task", other["id"]),
                              ("content", png()[:-1]), ("content", "非图片")):
             with self.subTest(field=field):
+                self.db.begin_write()
                 self.db.execute("SAVEPOINT damaged")
                 try:
                     self.db.execute(f"UPDATE evidence_photos SET {field}=?", (wrong,))

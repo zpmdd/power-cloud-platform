@@ -1,8 +1,9 @@
 """事件与工器具 CSV 虚构样例，检查预检、整批确认和历史回查。"""
-import sqlite3
 import unittest
 from unittest.mock import patch
 
+import database
+import testkit
 from domain import Problem
 from modules import equipment
 
@@ -14,9 +15,7 @@ class ImportFixture(unittest.TestCase):
         clock = patch.object(equipment, "now", return_value="2026-12-12T12:00:00+08:00")
         clock.start()
         self.addCleanup(clock.stop)
-        self.db = sqlite3.connect(":memory:")
-        self.db.row_factory = sqlite3.Row
-        self.addCleanup(self.db.close)
+        self.db = testkit.module_db(self)
         equipment.initialize(self.db)
         self.csv = self.call(self.base + "/template")[2]
         self.header, self.first, self.second = self.csv.splitlines()
@@ -150,14 +149,14 @@ class ImportTests(ImportFixture):
 
     def test_batch_failure_rolls_back_only_this_import(self):
         body = self.confirmation()
-        self.db.execute("""CREATE TEMP TRIGGER simulate_failure BEFORE INSERT ON equipment_records
-                           WHEN NEW.kind='imports' BEGIN SELECT RAISE(ABORT,'模拟批次写入失败'); END""")
-        with self.assertRaises(sqlite3.IntegrityError):
+        testkit.reject_write(self.db, "simulate_failure", "equipment_records", "NEW.`kind`='imports'")
+        with self.assertRaises(database.IntegrityError):
             self.call("imports/confirm", body)
         self.assertTrue(self.db.in_transaction)
         self.assertEqual(len(self.call("tools")["items"]), 4)
         self.assertEqual(self.call("imports")["items"], [])
-        self.db.execute("DROP TRIGGER simulate_failure")
+        testkit.allow_write(self.db, "simulate_failure")
+        self.db.begin_write()
         self.db.execute("SAVEPOINT caller")
         self.call("imports/confirm", body)
         self.db.execute("ROLLBACK TO caller")
@@ -365,9 +364,8 @@ class EventImportTests(ImportFixture):
             self.error(403, "event-imports/preview", dict(csv=self.csv), role)
             self.error(403, "event-imports/confirm", body, role)
         self.error(403, "event-imports/confirm", body, sid="S2")
-        self.db.execute("""CREATE TEMP TRIGGER simulate_failure BEFORE INSERT ON equipment_records
-                           WHEN NEW.kind='event-imports' BEGIN SELECT RAISE(ABORT,'模拟批次写入失败'); END""")
-        with self.assertRaises(sqlite3.IntegrityError):
+        testkit.reject_write(self.db, "simulate_failure", "equipment_records", "NEW.`kind`='event-imports'")
+        with self.assertRaises(database.IntegrityError):
             self.call("event-imports/confirm", body)
         self.assertEqual(len(self.call("events")["items"]), 3)
         self.assertEqual(self.call(self.base)["items"], [])

@@ -1,22 +1,19 @@
 """用虚构电站和隔离库核对发电计划、日报补录及原报表。"""
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+import database
+import testkit
 import domain
 import server
 from modules import generation, metering
 
 
 def request(db, path, method="GET", body=None, role="operator", sid="S1", allowed=None):
-    with db:
-        db.execute("BEGIN" if method == "GET" else "BEGIN IMMEDIATE")
+    with testkit.transaction(db, write=method != "GET"):
         return server.route(db, method, urlsplit(f"/api/stations/{sid}/{path}"),
                             role, body or {}, allowed_stations=allowed)
 
@@ -26,10 +23,8 @@ class GenerationTest(unittest.TestCase):
         registry = patch.dict(server.REGISTRY, generation=generation)
         registry.start()
         self.addCleanup(registry.stop)
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             domain.initialize(self.db)
             metering.initialize(self.db)
             generation.initialize(self.db)
@@ -157,7 +152,7 @@ class GenerationTest(unittest.TestCase):
             self.assertEqual(self.call(path + "/history", sid="S2", role="manager"), [])
         self.reject(403, "generation", sid="S2")
         self.reject(403, "generation", role="manager", allowed={"S2"})
-        self.db.execute("PRAGMA query_only = ON")
+        testkit.read_only(self.db)
         other = self.call("generation?month=2027-02", sid="S2", role="manager", allowed={"S2"})
         self.assertIsNone(other["planKwh"])
         self.assertEqual(len(other["missingDates"]), 28)
@@ -168,66 +163,56 @@ class GenerationTest(unittest.TestCase):
             ("plans", "generation/plans/2027-01", "PUT", dict(version=0, kwh=1, reason="虚构")),
             ("generation_history", "generation/days/2027-01-01", "POST", dict(kwh=3, reason="虚构")),
         ):
-            def deny_insert(action, name, column, dbname, trigger):
-                if action == sqlite3.SQLITE_INSERT and name == table:
-                    return sqlite3.SQLITE_DENY
-                return sqlite3.SQLITE_OK
-
-            self.db.set_authorizer(deny_insert)
+            testkit.reject_write(self.db, "interrupt", table)
             try:
-                with self.assertRaises(sqlite3.DatabaseError):
+                with self.assertRaises(database.Error):
                     self.call(path, method, body)
             finally:
-                # Python 3.9 的 set_authorizer 不支持用 None 移除回调。
-                self.db.set_authorizer(lambda *_: sqlite3.SQLITE_OK)
+                testkit.allow_write(self.db, "interrupt")
             self.assertEqual(self.call(path + "/history"), [])
         self.assertEqual(self.call("generation?month=2027-01")["planVersion"], 0)
         self.assertEqual(self.call("energy?month=2027-01")["days"], [])
 
     def test_concurrent_writes_and_restart_on_legacy_database(self):
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "generation.sqlite"
-            with closing(sqlite3.connect(file)) as db, db:
+        config = testkit.fresh(self)
+        with database.session(config, "demo", prepare=True) as db:
+            domain.initialize(db)
+            schema = {name: db.columns(name) for name in ("daily", "plans")}
+            generation.initialize(db)
+            self.assertIn("generation_history", db.tables())
+
+        def race(path, method, fields):
+            gate = Barrier(4, timeout=5)
+
+            def worker(number):
+                gate.wait()
+                with database.session(config, "demo", write=True) as conn:
+                    try:
+                        request(conn, path, method, dict(fields, kwh=number, reason="虚构并发"))
+                        return 200
+                    except domain.Problem as error:
+                        return error.status
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                self.assertEqual(sorted(pool.map(worker, range(1, 5))), [200, 409, 409, 409])
+
+        plan = "generation/plans/2027-01"
+        day = "generation/days/2027-01-01"
+        race(plan, "PUT", dict(version=0))
+        race(day, "POST", {})
+        race("generation/plans/2026-11", "PUT", dict(version=1))
+        with database.session(config, "demo", prepare=True) as db:
+            with testkit.transaction(db):
                 domain.initialize(db)
-                schema = db.execute("SELECT sql FROM sqlite_master WHERE name IN ('daily','plans')").fetchall()
                 generation.initialize(db)
-                self.assertTrue(db.in_transaction)
-
-            def race(path, method, fields):
-                gate = Barrier(4, timeout=5)
-
-                def worker(number):
-                    with closing(sqlite3.connect(file)) as conn:
-                        conn.row_factory = sqlite3.Row
-                        gate.wait()
-                        try:
-                            request(conn, path, method, dict(fields, kwh=number, reason="虚构并发"))
-                            return 200
-                        except domain.Problem as error:
-                            return error.status
-
-                with ThreadPoolExecutor(max_workers=4) as pool:
-                    self.assertEqual(sorted(pool.map(worker, range(1, 5))), [200, 409, 409, 409])
-
-            plan = "generation/plans/2027-01"
-            day = "generation/days/2027-01-01"
-            race(plan, "PUT", dict(version=0))
-            race(day, "POST", {})
-            race("generation/plans/2026-11", "PUT", dict(version=1))
-            with closing(sqlite3.connect(file)) as db:
-                db.row_factory = sqlite3.Row
-                with db:
-                    domain.initialize(db)
-                    generation.initialize(db)
-                    generation.initialize(db)
-                self.assertEqual([tuple(r) for r in db.execute(
-                    "SELECT sql FROM sqlite_master WHERE name IN ('daily','plans')")], schema)
-                entry, = request(db, plan + "/history")
-                creation, = request(db, day + "/history")
-                energy = request(db, "energy?month=2027-01")
-                self.assertEqual((energy["planKwh"], energy["actualKwh"]), (entry["kwh"], creation["kwh"]))
-                self.assertEqual(energy["days"][0]["version"], 1)
-                initial, revised = request(db, "generation/plans/2026-11/history")
-                self.assertEqual(initial["kwh"], 5616000)
-                self.assertEqual(revised["kwh"], request(db, "energy")["planKwh"])
-                self.assertEqual(request(db, "generation")["planVersion"], 2)
+                generation.initialize(db)
+            self.assertEqual({name: db.columns(name) for name in schema}, schema)
+            entry, = request(db, plan + "/history")
+            creation, = request(db, day + "/history")
+            energy = request(db, "energy?month=2027-01")
+            self.assertEqual((energy["planKwh"], energy["actualKwh"]), (entry["kwh"], creation["kwh"]))
+            self.assertEqual(energy["days"][0]["version"], 1)
+            initial, revised = request(db, "generation/plans/2026-11/history")
+            self.assertEqual(initial["kwh"], 5616000)
+            self.assertEqual(revised["kwh"], request(db, "energy")["planKwh"])
+            self.assertEqual(request(db, "generation")["planVersion"], 2)

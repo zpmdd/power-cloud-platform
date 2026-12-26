@@ -1,16 +1,15 @@
-"""真实业务步骤生成虚构记录。只使用内存库或独立临时库。"""
+"""真实业务步骤生成虚构记录。只使用隔离库或独立临时库。"""
 import csv
 from hashlib import sha256
 from html.parser import HTMLParser
 from io import BytesIO, StringIO
 import json
-import sqlite3
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs
 from zipfile import ZipFile
 
+import testkit
 from domain import Problem, report_snapshot
 from modules import defects, imagery, knowledge, survey_reports
 from modules.evidence.test_evidence import jpeg, png, upload
@@ -64,7 +63,8 @@ class ReportsTest(unittest.TestCase):
             encoding.snapshot(data)
 
     def test_empty_and_scope_checked_first(self):
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
+        self.db.commit()
         survey_reports.initialize(self.db)
         report = self.get()
         self.assertEqual([report[k] for k in ("tasks", "items", "periods")], [[], [], []])
@@ -177,12 +177,10 @@ class ReportsTest(unittest.TestCase):
         final = self.send(url + "/actions", samples.step(6, "approve"), "reviewer")
         self.send("defects/" + final["defectId"] + "/actions",
                   dict(version=1, action="submit", note="\ufeff\u200b+样例\n含,逗号", photos=[upload(png())]))
+        testkit.read_only(self.db)
         self.db.commit()
-        self.db.execute("PRAGMA query_only=ON")
-        statements = []
-        self.db.set_trace_callback(statements.append)
-        report = self.get()
-        self.db.set_trace_callback(None)
+        with testkit.trace(self.db) as statements:
+            report = self.get()
         reads = [" ".join(sql.lower().split()) for sql in statements if "imagery_files" in sql.lower()]
         self.assertEqual(len(reads), 1)
         self.assertIn("length(content)", reads[0])
@@ -248,8 +246,8 @@ class ReportsTest(unittest.TestCase):
                 self.reject(409, download)
                 self.assertTrue(self.db.in_transaction)
                 self.db.rollback()
-        self.db.execute("""UPDATE imagery_files SET content=(SELECT content FROM imagery_files
-            WHERE version=3 AND kind='thermal') WHERE version=3 AND kind='visible'""")
+        thermal = self.db.execute("SELECT content FROM imagery_files WHERE version=3 AND kind='thermal'").fetchone()
+        self.db.execute("UPDATE imagery_files SET content=? WHERE version=3 AND kind='visible'", thermal)
         self.assertEqual(self.get(), report)  # 元数据与字节数相同，下载时必须另验原图。
         self.reject(409, download)
         self.db.rollback()
@@ -291,12 +289,8 @@ class ReportsTest(unittest.TestCase):
         def read():
             return self.send("defects"), library()
 
-        queries = []
-        self.db.set_trace_callback(queries.append)
-        try:
+        with testkit.trace(self.db) as queries:
             orders, examples = read()
-        finally:
-            self.db.set_trace_callback(None)
         ids = [case["defectId"] for case in cases]
         self.assertEqual([o["id"] for o in orders if o["id"] in ids], list(reversed(ids)))
         self.assertEqual({o["id"] for o in examples if o["id"] in ids}, set(ids))
@@ -354,13 +348,9 @@ class ReportsTest(unittest.TestCase):
         # 同一类别、不同任务及工单，任务筛选仍需核对不在结果集中的其他影像。
         cases = self.survey_cases()
         query = "tasks/" + cases[0]["taskId"]
-        statements = []
-        self.db.set_trace_callback(statements.append)
-        try:
+        with testkit.trace(self.db) as statements:
             report = self.get()
             selected = self.get(query)
-        finally:
-            self.db.set_trace_callback(None)
         self.assertEqual([c["id"] for c in report["items"]], [c["id"] for c in reversed(cases)])
         self.assertEqual(selected["items"], [report["items"][-1]])
         self.assertEqual([len(c["defect"]["history"]) for c in report["items"]], [2, 1]*3)
@@ -372,9 +362,7 @@ class ReportsTest(unittest.TestCase):
         with patch.object(imagery.records, "BATCH_SIZE", 2):
             self.assertEqual(self.get(), report)
             self.assertEqual(self.get(query), selected)
-            self.db.row_factory = None
             self.assertEqual(self.get(), report)
-            self.db.row_factory = sqlite3.Row
             self.db.execute("DELETE FROM defects_event_times WHERE defectId=? AND version=1",
                             (cases[-1]["defectId"],))
             self.reject(409, query)
@@ -414,17 +402,8 @@ class ReportsTest(unittest.TestCase):
         path = samples.submit(self.send)
         case = self.send(path + "/actions", samples.step(4, "approve"), "reviewer")
         self.db.commit()
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        def connect():
-            conn = sqlite3.connect(tmp.name + "/fictional.sqlite")
-            self.addCleanup(conn.close)
-            conn.row_factory = sqlite3.Row
-            return conn
-        reader = connect()
-        self.db.backup(reader)
-        self.assertEqual(reader.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
-        writer = connect()
+        reader = testkit.attached(self, self.db.config)
+        writer = self.db
         report = self.get(db=reader)
         download = "export?snapshot=" + report["snapshot"]
         original = imagery.records.original
@@ -432,7 +411,7 @@ class ReportsTest(unittest.TestCase):
 
         def update_then_read(db, item, pid):
             if not states:
-                with writer:
+                with testkit.transaction(writer, write=True):
                     defects.handle(writer, "POST", "S1", [case["defectId"], "actions"], {}, "operator",
                                            dict(action="submit", note="虚构并发处置", version=1))
                 self.assertEqual(self.get(db=writer)["summary"]["byDefectStatus"]["submitted"], 1)

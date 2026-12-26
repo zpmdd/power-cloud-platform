@@ -1,10 +1,10 @@
-"""仅用虚构台账和独立内存库验证本机领还演练。"""
-import sqlite3
+"""仅用虚构台账和独立隔离库验证本机领还演练。"""
 import unittest
-from contextlib import closing
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
+import database
+import testkit
 from domain import Problem
 from modules import equipment
 
@@ -15,9 +15,7 @@ PATH = "tools/S1-T2"
 
 class LoanTests(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.db.row_factory = sqlite3.Row
-        self.addCleanup(self.db.close)
+        self.db = testkit.module_db(self)
         clock = patch.object(equipment, "now", return_value="2028-02-28T23:59:59+08:00")
         self.now = clock.start()
         self.addCleanup(clock.stop)
@@ -144,19 +142,16 @@ class LoanTests(unittest.TestCase):
         self.assertEqual(self.call("imports/" + batch["id"]), batch)
         self.assertEqual(len(self.call("tool-loans?q=sample-01")["items"]), 2)
 
-    def test_sqlite_backup_reopens_outstanding_loan_without_schema_or_history_changes(self):
+    def test_native_backup_reopens_outstanding_loan_without_schema_or_history_changes(self):
         original = self.call(PATH)
         self.assertNotIn("movement", original["history"][0])
         borrowed = self.call(PATH + "/loans", BORROW)
         self.db.commit()
-        with closing(sqlite3.connect(":memory:")) as copy:
-            copy.row_factory = sqlite3.Row
-            self.db.backup(copy)
+        with database.session(testkit.clone(self, self.db.config), "demo", prepare=True) as copy:
             equipment.initialize(copy)
             self.assertEqual(self.call(PATH, db=copy), borrowed)
             self.assertEqual(self.call("tool-loans", db=copy), self.call("tool-loans"))
-            self.assertEqual([r[0] for r in copy.execute("SELECT name FROM sqlite_master WHERE type='table'")],
-                             ["equipment_records"])
+            self.assertEqual(copy.tables() - {"pc_storage"}, {"equipment_records"})
             back = dict(action="return", version=2, loanId=borrowed["loan"]["loanId"])
             self.call(PATH + "/loans", back, db=copy)
             equipment.initialize(copy)

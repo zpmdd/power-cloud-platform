@@ -1,10 +1,10 @@
 """通过站点路由核对上网、下网报表。仅使用内存中的虚构样例。"""
 import csv
 import io
-import sqlite3
 import unittest
 from urllib.parse import urlsplit
 
+import testkit
 import domain
 import server
 from modules import generation, metering, reports
@@ -12,10 +12,8 @@ from modules import generation, metering, reports
 
 class GridReportsTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             domain.initialize(self.db)
             metering.initialize(self.db)
             reports.initialize(self.db)
@@ -42,7 +40,7 @@ class GridReportsTest(unittest.TestCase):
         return rows
 
     def test_unfiltered_matches_metering_and_preserves_generation(self):
-        self.db.execute("PRAGMA query_only = ON")
+        testkit.read_only(self.db)
         for sid in ("S1", "S2"):
             for query in ("", "?year=2026&startMonth=11&endMonth=11", "?year=2028&endMonth=02"):
                 expected = self.request("metering/annual" + query, "manager", sid)

@@ -1,13 +1,13 @@
-"""在虚构内存库中通过实际站点路由验收多口径电量。"""
+"""在虚构隔离库中通过实际站点路由验收多口径电量。"""
 import csv
 import io
 import json
-import sqlite3
 import unittest
 from decimal import Decimal
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+import testkit
 import domain
 import server
 from modules import metering, reports
@@ -15,10 +15,8 @@ from modules import metering, reports
 
 class MeteringTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             domain.initialize(self.db)
             metering.initialize(self.db)
         registry = patch.dict(server.REGISTRY, metering=metering, reports=reports)
@@ -61,7 +59,7 @@ class MeteringTest(unittest.TestCase):
         self.request(path, "PUT", update)
         self.reject(409, path, "PUT", update)
         self.request(path, "PUT", dict(version=2, faultLossKwh=77, reason="复核独立损失"))
-        self.db.execute("PRAGMA query_only = ON")
+        testkit.read_only(self.db)
         detail = self.request(path, role="reviewer")
         self.assertEqual(detail["stationId"], "S1")
         self.assertEqual(detail["day"], self.request()["days"][8])
@@ -102,7 +100,7 @@ class MeteringTest(unittest.TestCase):
         self.assertIsNone(partial["day"]["generationKwh"])
         self.assertIsNone(partial["sources"]["independent"]["history"][0]["before"])
         self.assertEqual(self.export("2028-02"), [["S1", "2028-02-29", "", "", "0", "", "", "", "", "", "1"]])
-        # 内存库模拟已有发电日报，但同日未录入独立电量。
+        # 隔离库模拟已有发电日报，但同日未录入独立电量。
         self.db.execute("DELETE FROM metering_daily WHERE station='S1' AND period='2026-11-01'")
         only = self.request("metering/daily/2026-11-01")
         self.assertIsNone(only["sources"]["independent"])
@@ -135,7 +133,7 @@ class MeteringTest(unittest.TestCase):
         self.request(daily + "/" + start, "PUT", change)
         self.reject(409, daily + "/" + start, "PUT", change)
         self.request(daily + "/" + start, "PUT", dict(version=2, exportKwh=1, reason="虚构上网复核"))
-        self.db.execute("PRAGMA query_only = ON")
+        testkit.read_only(self.db)
         expected = [self.request()["days"][-1], self.request("metering?month=2026-12")["days"][0]]
         report = self.request(daily + query, role="reviewer")
         self.assertRegex(report.pop("snapshot"), r"^[0-9a-f]{64}$")
@@ -210,7 +208,7 @@ class MeteringTest(unittest.TestCase):
         self.assertEqual(self.request(export + "snapshot=" + monthly["snapshot"]), self.request(export + month))
         self.assertNotIn("snapshot", self.request("metering/annual"))
         self.assertNotIn("snapshot", self.request("metering/daily/2026-11-09"))
-        self.db.execute("PRAGMA query_only = ON")
+        testkit.read_only(self.db)
         for params, report, other in ((month, monthly, span), (dates, span, monthly)):
             base = export + params
             token = report["snapshot"]
@@ -290,7 +288,7 @@ class MeteringTest(unittest.TestCase):
         self.db.execute("INSERT INTO daily VALUES ('S1', '2027-01-01', 0, 1)")
         self.request("energy/2026-12-31", "PUT", dict(version=1, kwh=0, reason="虚构发电修订"))
         self.request("metering/daily/2026-12-31", "PUT", dict(version=1, exportKwh=0, reason="虚构上网修订"))
-        self.db.execute("PRAGMA query_only = ON")
+        testkit.read_only(self.db)
         rows = metering.period_versions(self.db, "S1", "2026-12", "2027-01")
         self.assertEqual(rows, json.loads(json.dumps(rows)))
         self.assertEqual(len(rows), 33)
@@ -528,20 +526,16 @@ class MeteringTest(unittest.TestCase):
         self.assertIsNone(self.request("metering/annual?year=2027")["total"]["metrics"]["export"]["actualKwh"])
 
     def test_reinitialization_rollback_and_original_table_protection(self):
-        # 拒绝本模块写入任何已有业务表，并检查初始化与修订不抢先提交。
-        def allow(action, table, column, dbname, trigger):
-            if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE):
-                if table in ("daily", "plans", "revisions", "tasks"):
-                    return sqlite3.SQLITE_DENY
-            return sqlite3.SQLITE_OK
-        self.db.set_authorizer(allow)
         before = self.request()
-        self.db.execute("BEGIN")
-        self.request("metering/daily/2026-11-01", "PUT", dict(version=1, reason="虚构复核", exportKwh=0))
-        self.request("metering/plans/2026-11", "PUT", dict(version=1, reason="虚构复核", kwh=0))
-        changed = self.request()
-        metering.initialize(self.db)
-        metering.initialize(self.db)
+        self.db.begin_write()
+        with testkit.trace(self.db) as commands:
+            self.request("metering/daily/2026-11-01", "PUT", dict(version=1, reason="虚构复核", exportKwh=0))
+            self.request("metering/plans/2026-11", "PUT", dict(version=1, reason="虚构复核", kwh=0))
+            changed = self.request()
+            metering.initialize(self.db)
+            metering.initialize(self.db)
+        for sql in commands:
+            self.assertNotRegex(sql, r"(?i)^(?:INSERT INTO|UPDATE|DELETE FROM)\s+(?:daily|plans|revisions|tasks)\b")
         self.assertTrue(self.db.in_transaction)
         self.assertEqual(changed, self.request())
         self.db.rollback()

@@ -230,8 +230,21 @@ class Connection:
         check(row and row[0] == purpose, 400, "数据库用途不符，请分开演示、账号业务与身份目录")
         self.purpose = purpose
 
+    @contextmanager
+    def read_snapshot(self):
+        # 嵌套查询沿用调用方视图。独立读取只结束自己创建的事务。
+        if self.in_transaction:
+            yield
+            return
+        read_only = self._read_only
+        self.begin(False, self.purpose)
+        try:
+            yield
+        finally:
+            self.rollback()
+            self._read_only = read_only
+
     def run(self, result, sql, params):
-        # 月报逐日核对在只读事务中也需要保存点。
         if self._read_only and not re.match(r"(SELECT|WITH|SAVEPOINT|RELEASE|ROLLBACK TO)\b", sql, re.I):
             raise OperationalError("只读会话禁止写入")
         if sql.startswith(("CREATE ", "ALTER ")):
