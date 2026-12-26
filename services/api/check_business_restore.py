@@ -14,7 +14,7 @@ from server import initialize_business
 from production_dispatch import read_receipt
 from changes import (DEFECT_ACTIONS, PROJECT_DISPATCH_ACTION, REGISTER_ATTACHMENT_ACTION,
                      SURVEY_DEFECT_ACTION, drill_operations)
-from modules import ACTOR_MODULES, evidence, production, sites
+from modules import ACTOR_MODULES, evidence, production, sites, training
 from modules.assets import register_attachments
 from modules.defects import losses as defect_losses, photos as defect_photos
 from modules.production import photos
@@ -162,10 +162,42 @@ def check_drills(db, account_mode):
     require(expected_followups == Counter(map(tuple, followups)), "航巡消缺历史与站内操作记录不一致")
 
 
+def _check_certificates(db):
+    message = "持证台账与证件历史不一致"
+
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        require(len(fields) == len(pairs), message)
+        return fields
+
+    # 内置证件和旧库可无历史。按站、证从最高版本开始，不推断首次留痕前的版本。
+    previous = None
+    for row in db.execute("""
+        SELECT c.*, h.version AS historyVersion, h.at, h.fields
+        FROM training_certificate_history h LEFT JOIN training_certificates c
+        ON c.stationId=h.stationId AND c.id=h.certificateId
+        ORDER BY h.stationId DESC, h.certificateId DESC, h.version DESC
+    """):
+        key = row["stationId"], row["id"]
+        require(row["id"] is not None and type(row["historyVersion"]) is int
+                and row["historyVersion"] > 0 and isinstance(row["fields"], str), message)
+        try:
+            fields = json.loads(row["fields"], object_pairs_hook=unique_fields)
+        except (ValueError, RecursionError):
+            raise Mismatch(message) from None
+        require(isinstance(fields, dict) and fields.keys() == set(training.CERTIFICATE)
+                and all(isinstance(v, str) and v.strip() for v in fields.values()), message)
+        if key != previous:
+            require(row["version"] == row["historyVersion"] and row["updatedAt"] == row["at"]
+                    and all(row[k] == fields[k] for k in training.CERTIFICATE), message)
+            previous = key
+
+
 def check_records(db, mode):
     """整库比对与离线清单共用同一套业务核对。"""
     check_register_attachments(db)
     check_project_records(db)
+    _check_certificates(db)
     check_drills(db, bool(mode))
 
 

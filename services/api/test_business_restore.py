@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import check_business_restore as audit
 from identity import test_business
+from modules import training
 from modules.evidence.test_evidence import png, upload
 from server import create_server
 
@@ -37,7 +38,8 @@ class BusinessRestoreTest(unittest.TestCase):
             self.assertEqual(audit.main([str(left), str(right)]), status, output.getvalue())
         text = output.getvalue()
         self.assertIn(message, text)
-        for hidden in (str(left), str(right), "虚构月检", "虚构申报", "S1-PP1", "S1-T1106", "S1-D1", "虚构资料"):
+        for hidden in (str(left), str(right), "虚构月检", "虚构申报", "S1-PP1", "S1-T1106", "S1-D1", "虚构资料",
+                       "虚构持证人", "虚构二部", "DEMO-CERT"):
             self.assertNotIn(hidden, text)
 
     def test_http_receipts_reviews_photos_and_restart(self):
@@ -270,6 +272,74 @@ class BusinessRestoreTest(unittest.TestCase):
                 twin.write_bytes(altered.read_bytes())
                 before = [sha256(p.read_bytes()).digest() for p in (altered, twin)]
                 self.compare(altered, twin, 1, label)
+                self.assertEqual(before, [sha256(p.read_bytes()).digest() for p in (altered, twin)])
+
+    def test_certificate_history_accepts_legacy_baseline_and_void(self):
+        with create_server(self.business, accounts_path=self.accounts):
+            pass
+        with closing(sqlite3.connect(self.business)) as db, db:
+            db.execute("UPDATE training_certificates SET version=7 WHERE stationId='S1' AND id='S1-C3'")
+            self.assertEqual(db.execute("SELECT count(*) FROM training_certificate_history").fetchone()[0], 0)
+        self.compare(self.business, self.backup(self.business), 0, "结构和内容一致")
+        with closing(sqlite3.connect(self.business)) as db, db:
+            db.row_factory = sqlite3.Row
+            path = ["certificates", "S1-C3"]
+            old = training.handle(db, "GET", "S1", path, {}, "operator", {})
+            body = {k: old[k] for k in training.CERTIFICATE}
+            training.handle(db, "PUT", "S1", path, {}, "operator", dict(body, version=7, reviewDate="2028-04-01"))
+            training.handle(db, "POST", "S1", path + ["void"], {}, "operator",
+                            dict(version=8, confirm=True, reason="虚构资料作废"))
+            history = training.handle(db, "GET", "S1", path + ["history"], {}, "reviewer", {})
+            self.assertEqual([(h["version"], h["action"]) for h in history],
+                             [(9, "void"), (8, "update"), (7, "baseline")])
+        self.compare(self.business, self.backup(self.business), 0, "结构和内容一致")
+
+    def test_certificate_history_and_manifest_on_identical_copies(self):
+        fields = dict(personId="DEMO-HOLDER", person="虚构持证人", department="虚构一班",
+                      project="虚构一部", category="虚构作业证", number="DEMO-CERT", reviewDate="2027-03-01")
+        with self.service(demo=True):
+            created = self.request("operator", "/stations/S1/training/certificates", fields)
+        self.compare(self.demo, self.backup(self.demo), 0, "结构和内容一致")
+        with closing(sqlite3.connect(self.demo)) as db, db:
+            db.row_factory = sqlite3.Row
+            fields["reviewDate"] = "2027-03-08"
+            training.handle(db, "PUT", "S1", ["certificates", created["id"]], {}, "operator", dict(fields, version=1))
+        self.compare(self.demo, self.backup(self.demo), 0, "结构和内容一致")
+
+        def manifest(source, status):
+            command = Path(audit.__file__).resolve().parents[2] / "scripts/recovery/recover.py"
+            output = source.with_suffix(".json")
+            run = subprocess.run([sys.executable, "-E", "-B", command, "manifest", source, "-o", output],
+                                 cwd=source.parent, capture_output=True, text=True, timeout=15)
+            self.assertEqual(run.returncode, status, run.stderr)
+            self.assertEqual(output.exists(), status == 0)
+            if status:
+                self.assertIn("持证台账", run.stderr)
+            for hidden in (*fields.values(), "虚构二部", str(source), created["id"]):
+                self.assertNotIn(hidden, run.stdout + run.stderr)
+
+        manifest(self.demo, 0)
+        changes = [(f"UPDATE training_certificates SET {key}=? WHERE id=?", ("虚构二部", created["id"]))
+                   for key in (*training.CERTIFICATE, "updatedAt")]
+        changes.extend([
+            ("UPDATE training_certificates SET version=3 WHERE id=?", (created["id"],)),
+            ("DELETE FROM training_certificates WHERE id=?", (created["id"],)),
+            ("UPDATE training_certificate_history SET stationId='S2' WHERE version=1", ()),
+            ("UPDATE training_certificate_history SET certificateId='missing' WHERE version=1", ()),
+            ("DELETE FROM training_certificate_history WHERE version=2", ()),
+        ])
+        for raw in ("{", "[]", "{}", json.dumps(dict(fields, person=None)), json.dumps(dict(fields, extra="")),
+                    '{"project":"虚构二部",' + json.dumps(fields)[1:], json.dumps(fields).encode()):
+            changes.append(("UPDATE training_certificate_history SET fields=? WHERE version=2", (raw,)))
+        for statement, values in changes:
+            with self.subTest(change=statement):
+                altered = self.backup(self.demo, statement, values)
+                twin = altered.with_name("同损副本.sqlite")
+                twin.write_bytes(altered.read_bytes())
+                before = [sha256(p.read_bytes()).digest() for p in (altered, twin)]
+                self.compare(altered, twin, 1, "持证台账")
+                if "SET project=" in statement:
+                    manifest(altered, 1)
                 self.assertEqual(before, [sha256(p.read_bytes()).digest() for p in (altered, twin)])
 
     def test_reject_alias_sidecars_invalid_files_and_mixed_modes(self):
