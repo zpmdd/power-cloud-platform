@@ -13,6 +13,18 @@ export const pageSize = 10;
 
 export type OrderTarget = { id: string };
 
+// 小屏上优先把末八位留在同一行，复制时仍是完整单号。
+function orderNumber(id: string) {
+  if (id.length <= 16) return id;
+  return (
+    <>
+      {id.slice(0, -8)}
+      <wbr />
+      {id.slice(-8)}
+    </>
+  );
+}
+
 export function OrderLocator({
   review,
   target,
@@ -80,7 +92,9 @@ export function OrderLocator({
           target?.id &&
           !selected &&
           (review ? "当前筛选结果中没有匹配的待审核工单。" : "当前筛选结果中未找到唯一匹配的缺陷工单。")}
-        {!edited && target && selected && <span className="[overflow-wrap:anywhere]">已定位 #{selected.id}</span>}
+        {!edited && target && selected && (
+          <span className="[overflow-wrap:anywhere]">已定位 #{orderNumber(selected.id)}</span>
+        )}
       </span>
     </form>
   );
@@ -153,8 +167,8 @@ export function DefectList({
                 缺陷位置 <span className="whitespace-pre-wrap text-(--axis-ink)">{item.location || "未填写"}</span>
               </span>
               <span className="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
-                <span>
-                  {levels[item.level]} · #{item.id}
+                <span title={item.id}>
+                  {levels[item.level]} · #{orderNumber(item.id)}
                 </span>
                 <span>报缺时{item.shutdown ? "已停机" : "未停机"}</span>
               </span>

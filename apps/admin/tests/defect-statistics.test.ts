@@ -30,7 +30,10 @@ const item: Defect = {
 };
 
 test("长表只展示所选工单所在页，同前缀单号完整可见，总数保留全部匹配项", () => {
-  const records = Array.from({ length: 22 }, (_, i) => ({ ...item, id: `DEMO-S1-ORDER-${i + 1}` }));
+  const records = Array.from({ length: 22 }, (_, i) => ({
+    ...item,
+    id: `DEMO-S1-ORDER-${String(i + 1).padStart(8, "0")}`,
+  }));
   const render = (selected?: Defect, review = false) =>
     renderToStaticMarkup(
       createElement(DefectList, {
@@ -48,8 +51,11 @@ test("长表只展示所选工单所在页，同前缀单号完整可见，总�
   assert.match(last, /站号 S1 · 22 条/);
   assert.match(last, /第 3 \/ 3 页/);
   assert.match(last, /aria-label="缺陷记录分页"/);
-  assert.deepEqual(last.match(/#DEMO-S1-ORDER-\d+/g), ["#DEMO-S1-ORDER-21", "#DEMO-S1-ORDER-22"]);
-  assert.match(last, /aria-pressed="true"[^>]*>[\s\S]*?#DEMO-S1-ORDER-22/);
+  assert.match(last, /#DEMO-S1-ORDER-<wbr\s*\/?>00000021/);
+  const text = last.replace(/<wbr\s*\/?>/g, "");
+  assert.deepEqual(text.match(/#DEMO-S1-ORDER-\d+/g), ["#DEMO-S1-ORDER-00000021", "#DEMO-S1-ORDER-00000022"]);
+  const selected = text.split("</button>").find((button) => button.includes('aria-pressed="true"'));
+  assert.ok(selected?.includes("#DEMO-S1-ORDER-00000022"));
   const missing = render();
   assert.equal(missing.match(/aria-pressed="false"/g)?.length, 10);
   assert.doesNotMatch(missing, /aria-pressed="true"/);
