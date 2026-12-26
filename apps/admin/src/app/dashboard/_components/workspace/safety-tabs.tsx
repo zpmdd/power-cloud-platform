@@ -48,7 +48,7 @@ export function useSearchTabs(section: SearchTabSection, value: string, select: 
   }, [value]);
 
   return {
-    pending: opening && <div role="status">正在核对所选菜单…</div>,
+    pending: opening && checking && <div role="status">正在核对所选菜单…</div>,
     interactions: { ref, onClickCapture: cancel, onChangeCapture: cancel, onPointerDownCapture: cancel },
     onValueChange: change,
     destination: (
