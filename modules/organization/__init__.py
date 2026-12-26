@@ -26,7 +26,7 @@ def initialize(db):
 def seed_stations(db, stations):
     for station in stations:
         sid = station["id"]
-        db.execute("INSERT OR IGNORE INTO organization_state(station,version,profiles) VALUES(?,1,?)",
+        db.execute("INSERT INTO organization_state(station,version,profiles) VALUES(?,1,?) ON CONFLICT DO NOTHING",
                    (sid, json.dumps(catalog.profiles(sid))))
         history.reserve_defaults(db, sid, catalog.roles(sid))
 

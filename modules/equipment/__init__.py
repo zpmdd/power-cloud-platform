@@ -333,7 +333,7 @@ def _list(db, sid, kind, query, role, today):
         "project", "name", "code", "model", "location", "serialNumber", "remarks")
     projects = set()
     result = []
-    rows = db.execute("SELECT data FROM equipment_records WHERE station=? AND kind=? ORDER BY rowid DESC",
+    rows = db.execute("SELECT data FROM equipment_records WHERE station=? AND kind=? ORDER BY pc_order DESC",
                       (sid, kind))
     for row in rows:
         item = _present(json.loads(row[0]), kind, role, today)

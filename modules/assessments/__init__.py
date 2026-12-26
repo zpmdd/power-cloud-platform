@@ -115,7 +115,7 @@ def _list(db, sid, query):
             selected[field] = filters[field]
             sql += f" AND {field}=?"
             params.append(filters[field])
-    rows = [dict(r) for r in db.execute(sql + " ORDER BY registeredAt DESC, rowid DESC", params)]
+    rows = [dict(r) for r in db.execute(sql + " ORDER BY registeredAt DESC, pc_order DESC", params)]
     # 即便当前结果相同，也要区分不同筛选。全站的单位候选不参与本次明细导出。
     snapshot = report_snapshot(dict(stationId=sid, **period, filters=selected, records=rows))
     return dict(stationId=sid, **period, notice=NOTICE, items=items, availableUnits=sorted(units), records=rows,

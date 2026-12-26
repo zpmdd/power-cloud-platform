@@ -112,7 +112,7 @@ def _records(db, sid, key=None):
     if key is not None:
         sql += " AND d.id=?"
         args.append(key)
-    rows = db.execute(sql + " ORDER BY last.rowid DESC,d.id,s.version", args)
+    rows = db.execute(sql + " ORDER BY last.pc_order DESC,d.id,s.version", args)
     for head, steps in groupby(rows, key=lambda row: row[:5]):
         ident, kind, version, status, _ = head
         history = [dict(zip(_FIELDS, row[5:])) for row in steps]

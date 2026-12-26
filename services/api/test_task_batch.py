@@ -47,7 +47,7 @@ class TaskBatchTest(unittest.TestCase):
         return str(caught.exception)
 
     def tasks(self):
-        return [json.loads(row[0]) for row in self.db.execute("SELECT data FROM tasks ORDER BY rowid")]
+        return [json.loads(row[0]) for row in self.db.execute("SELECT data FROM tasks ORDER BY pc_order")]
 
     def confirm(self, text):
         report = self.call(dict(preview=True, csv=text))

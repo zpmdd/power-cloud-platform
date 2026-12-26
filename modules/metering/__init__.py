@@ -43,8 +43,8 @@ def initialize(db):
     ):
         for m, target in enumerate(targets, 10):
             month = f"2026-{m}"
-            db.execute("""INSERT OR IGNORE INTO metering_plans(station, period, version, kwh)
-                          VALUES (?, ?, 1, ?)""", (sid, month, target))
+            db.execute("""INSERT INTO metering_plans(station, period, version, kwh)
+                          VALUES (?, ?, 1, ?) ON CONFLICT DO NOTHING""", (sid, month, target))
             samples = []
             for d in range(1, calendar.monthrange(2026, m)[1] + 1):
                 day = f"{month}-{d:02}"
@@ -56,10 +56,10 @@ def initialize(db):
                                 limited, rng.randint(780, 3210) if limited else 0,
                                 rng.randint(510, 985) if d in (8, 24) else 0))
             db.executemany("""
-                INSERT OR IGNORE INTO metering_daily
+                INSERT INTO metering_daily
                     (station, period, version, exportKwh, importKwh, auxiliaryKwh,
                      limited, curtailedKwh, faultLossKwh)
-                VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
             """, samples)
 
 

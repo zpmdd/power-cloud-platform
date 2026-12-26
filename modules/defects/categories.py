@@ -43,7 +43,7 @@ def current(db, sid):
         WHERE stationId=? AND version=(
             SELECT MAX(version) FROM defects_category_versions
             WHERE stationId=c.stationId AND id=c.id)
-        ORDER BY rowid""", (sid,))
+        ORDER BY pc_order""", (sid,))
 
 
 def get(db, sid, category_id):

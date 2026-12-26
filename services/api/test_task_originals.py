@@ -129,12 +129,12 @@ class TaskOriginalsTest(unittest.TestCase):
                         if old is not full:
                             old["inspectionItems"].pop()
                         store(db, old)
-                    originals = db.execute("SELECT * FROM tasks ORDER BY rowid").fetchall()
+                    originals = db.execute("SELECT * FROM tasks ORDER BY pc_order").fetchall()
                 unknown = dict(full, itemsUnverified=True)
                 blocked = dict(broken, inspectionItems=[], itemsIncomplete=True)
                 with self.service(demo=demo), testkit.observe(config, purpose) as db:
                     self.assertEqual(db.execute("SELECT * FROM task_item_snapshots").fetchall(), [])
-                    self.assertEqual(db.execute("SELECT * FROM tasks ORDER BY rowid").fetchall(), originals)
+                    self.assertEqual(db.execute("SELECT * FROM tasks ORDER BY pc_order").fetchall(), originals)
                     # 另一站同号、本站相同前缀都不构成原件。
                     with testkit.transaction(db):
                         db.executemany("INSERT INTO task_item_snapshots VALUES(?,?,?)",

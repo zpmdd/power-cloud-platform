@@ -48,7 +48,7 @@ def initialize(db):
 
 def seed_plans(db, stations):
     for sid in stations:
-        db.executemany("INSERT OR IGNORE INTO production_plans VALUES(?,?,?,?,?,?,?,?)", [
+        db.executemany("INSERT INTO production_plans VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING", [
             (sid, sid + "-PP1", "月度生产资料计划（虚构）", "汇总当月生产记录",
              "资料整理", "逐月", json.dumps(list(range(1, 13))),
              json.dumps([dict(id="summary", label="整理结果", type="text")])),
@@ -108,7 +108,7 @@ def _task(db, sid, key):
 def _tasks(db, sid, query):
     filters = dict(category="category=?", planId="planId=?", status="status=?",
                    year="substr(startDate,1,4)=?", month="substr(startDate,1,7)=?",
-                   q="instr(planName,?) OR instr(title,?)")
+                   q="instr(planName,?)>0 OR instr(title,?)>0")
     where, params = ["stationId=?"], [sid]
     project = None
     for key, values in query.items():
@@ -126,7 +126,7 @@ def _tasks(db, sid, query):
             check(value in {"assigned", "submitted", "returned", "archived"}, 400, "任务状态无效")
         where.append("(" + filters[key] + ")")
         params.extend([value, value] if key == "q" else [value])
-    sql = f"SELECT * FROM production_tasks WHERE {' AND '.join(where)} ORDER BY rowid DESC"
+    sql = f"SELECT * FROM production_tasks WHERE {' AND '.join(where)} ORDER BY pc_order DESC"
     tasks = (_decode_task(row) for row in db.execute(sql, params))
     selected = [task for task in tasks if project is None or task.get("project") == project]
     return [_task_view(task) for task in photos.inspect_list(db, sid, selected)]

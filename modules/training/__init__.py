@@ -55,7 +55,7 @@ def initialize(db):
                 (26, "月度案例研讨", "计划回顾本月培训，汇总下一期讨论主题。", 0, ""),
             ):
                 day_text = f"2026-{month}-{day:02d}"
-                db.execute("INSERT OR IGNORE INTO training_records VALUES (?,?,1,?,?,?,?,?,?,?,?)",
+                db.execute("INSERT INTO training_records VALUES (?,?,1,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
                            (sid, f"{sid}-T{month}{day:02d}", at, day_text, project, title + "（虚构）",
                             "讲师甲（虚构）", content, count, result))
         # 首次建库确定复审日。重启不移动日期，也不覆盖已编辑的样例。
@@ -67,7 +67,7 @@ def initialize(db):
             ("04", "学员丁", "运行部", "高处作业证", 120),
         ), 1):
             review = (today + timedelta(days=days)).isoformat()
-            db.execute("INSERT OR IGNORE INTO training_certificates VALUES (?,?,1,?,?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO training_certificates VALUES (?,?,1,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
                        (sid, f"{sid}-C{i}", at, sid + "-" + code, name + "（虚构）", dept,
                         project, category, f"DEMO-{sid}-{i:03d}", review))
 

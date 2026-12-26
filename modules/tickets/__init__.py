@@ -66,8 +66,8 @@ def initialize(db):
             PRIMARY KEY(stationId, id))
     """)
     db.executemany(
-        "INSERT OR IGNORE INTO tickets_archive (stationId,id,type,title,archivedOn) "
-        "VALUES(:stationId,:id,:type,:title,:archivedOn)", SAMPLES.values(),
+        "INSERT INTO tickets_archive (stationId,id,type,title,archivedOn) "
+        "VALUES(:stationId,:id,:type,:title,:archivedOn) ON CONFLICT DO NOTHING", SAMPLES.values(),
     )
 
 

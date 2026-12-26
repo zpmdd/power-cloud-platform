@@ -102,7 +102,7 @@ def _station_assets(db, station):
     positions = {r["device"]: r for r in db.execute("""
         SELECT p.*, b.model_class, b.version AS binding_version
         FROM assets_positions AS p JOIN assets_bindings AS b
-          ON b.rowid=(SELECT rowid FROM assets_bindings
+          ON b.pc_order=(SELECT pc_order FROM assets_bindings
                       WHERE station=p.station AND device=p.device
                       ORDER BY version DESC LIMIT 1)
         WHERE p.station=?

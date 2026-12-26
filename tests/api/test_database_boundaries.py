@@ -85,7 +85,7 @@ class DatabaseBoundaries(unittest.TestCase):
                 result = db.execute(sql, ("S1", month))
                 self.assertEqual((result.rowcount, db.total_changes - before), (count, count))
             before = db.total_changes
-            result = db.execute("INSERT OR IGNORE INTO plans VALUES(?,?,?)", ("S1", "2026-11", 0))
+            result = db.execute("INSERT INTO plans VALUES(?,?,?) ON CONFLICT DO NOTHING", ("S1", "2026-11", 0))
             self.assertEqual((result.rowcount, db.total_changes - before), (0, 0))
 
     def check_directory(self):

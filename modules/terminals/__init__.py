@@ -18,7 +18,8 @@ _FIELDS = {"code", "name", "taskType"}
 
 def _code_key(column):
     # 历史编号可能保留小写和首尾空白。列名仅来自下列固定 SQL。
-    return f"upper(trim({column}, char(9,10,11,12,13,32,160,12288)))"
+    spaces = "\t\n\v\f\r \u00a0\u3000"
+    return f"upper(regexp_replace({column}, '^[{spaces}]+|[{spaces}]+$', ''))"
 
 
 def _people(sid):

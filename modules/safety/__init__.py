@@ -159,7 +159,7 @@ def _get(db, sid, kind, ident):
 
 def _linked(db, sid, inspection_id):
     rows = db.execute("SELECT data FROM safety_records "
-                      "WHERE station=? AND kind='hazards' AND inspectionId=? ORDER BY rowid DESC",
+                      "WHERE station=? AND kind='hazards' AND inspectionId=? ORDER BY pc_order DESC",
                       (sid, inspection_id))
     return (json.loads(row[0]) for row in rows)
 
@@ -303,7 +303,7 @@ def _list(db, sid, kind, query):
         entries = _linked(db, sid, filters["inspectionId"])
     else:
         rows = db.execute("SELECT data FROM safety_records "
-                          "WHERE station=? AND kind=? ORDER BY rowid DESC", (sid, kind))
+                          "WHERE station=? AND kind=? ORDER BY pc_order DESC", (sid, kind))
         entries = (json.loads(row[0]) for row in rows)
     result = []
     for entry in entries:

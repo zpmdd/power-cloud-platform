@@ -46,7 +46,7 @@ def _decode(row):
 def read(db, sid, key=None):
     if key is None:
         rows = db.execute("""
-            SELECT * FROM production_approval_requests WHERE stationId=? ORDER BY rowid DESC""", (sid,))
+            SELECT * FROM production_approval_requests WHERE stationId=? ORDER BY pc_order DESC""", (sid,))
         return [_decode(row) for row in rows]
     row = db.execute("SELECT * FROM production_approval_requests WHERE stationId=? AND id=?",
                      (sid, key)).fetchone()

@@ -461,7 +461,7 @@ def _matching(db, sid, filters):
             for field in ("deviceName", "description", "categoryName", "location")) + ")")
     if "description" in filters:
         clauses.append("instr(lower(d.description),lower(:description))>0")
-    sql = _RECORDS + " WHERE " + " AND ".join(clauses) + " ORDER BY d.rowid DESC"
+    sql = _RECORDS + " WHERE " + " AND ".join(clauses) + " ORDER BY d.pc_order DESC"
     rows = (row for row in db.execute(sql, params) if matches_dates(row, filters))
     for row in checked_survey_rows(db, sid, rows):
         item = _item(row)

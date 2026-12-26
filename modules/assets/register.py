@@ -102,7 +102,7 @@ def _batches(db, sid, batch_id=None):
     sql = """SELECT id, station AS stationId, at, role, total, imported,
                     total-imported AS unchanged FROM assets_register_imports WHERE station=?"""
     if batch_id is None:
-        return [dict(r) for r in db.execute(sql + " ORDER BY rowid DESC", (sid,))]
+        return [dict(r) for r in db.execute(sql + " ORDER BY pc_order DESC", (sid,))]
     item = db.execute(sql + " AND id=?", (sid, batch_id)).fetchone()
     check(item, 404, "本站没有该导入批次")
     rows = [dict(json.loads(r["data"]), line=r["line"]) for r in db.execute(

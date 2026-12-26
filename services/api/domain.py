@@ -44,7 +44,7 @@ def trial_sites(db):
                 SELECT t.station,t.name,t.capacity_mw FROM trial_stations t
                 JOIN sites_versions v ON v.station=t.station
                 WHERE v.version=(SELECT MAX(version) FROM sites_versions WHERE station=t.station)
-                AND v.status='active' ORDER BY t.rowid""") if re.fullmatch(r"T[0-9a-f]{12}", sid)]
+                AND v.status='active' ORDER BY t.pc_order""") if re.fullmatch(r"T[0-9a-f]{12}", sid)]
 
 
 def station_allowed(db, role, sid):
@@ -106,11 +106,11 @@ def initialize(db):
         for m in (10, 11, 12):
             month = f"2026-{m}"
             count = calendar.monthrange(2026, m)[1]
-            db.execute("INSERT OR IGNORE INTO plans VALUES(?,?,?)",
+            db.execute("INSERT INTO plans VALUES(?,?,?) ON CONFLICT DO NOTHING",
                        (sid, month, mw * 3900 * count))
             for d in range(1, count + 1):
                 value = mw * (2450 + (d * 997 + m * 151) % 2800)
-                db.execute("INSERT OR IGNORE INTO daily VALUES(?,?,?,1)",
+                db.execute("INSERT INTO daily VALUES(?,?,?,1) ON CONFLICT DO NOTHING",
                            (sid, f"{month}-{d:02}", value))
 
 
@@ -168,7 +168,7 @@ def plans(sid, db=None):
               dict(id=sid + "-P2", name="箱变外观巡检")]
     if db is not None:
         result.extend(dict(id=row[0], name=row[1]) for row in db.execute(
-            "SELECT id, name FROM inspection_plan_names WHERE station=? ORDER BY rowid", (sid,)))
+            "SELECT id, name FROM inspection_plan_names WHERE station=? ORDER BY pc_order", (sid,)))
     return result
 
 

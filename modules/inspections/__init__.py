@@ -97,7 +97,7 @@ def _items(db, sid, filters, work_plans=None, plan_ids=None, *, months=None):
     start, end = filters.get("startDate"), filters.get("endDate")
     planned_start, planned_end = filters.get("plannedStartDate"), filters.get("plannedEndDate")
     planned_year = filters.get("plannedYear")
-    for row in db.execute("SELECT data FROM tasks WHERE station=? ORDER BY rowid DESC", (sid,)):
+    for row in db.execute("SELECT data FROM tasks WHERE station=? ORDER BY pc_order DESC", (sid,)):
         task = json.loads(row["data"])
         check(task["stationId"] == sid, 403, "任务不属于当前站点")
         # 只从本站已派任务收集工作计划。切换筛选时，历史方案中使用过的旧名称仍可选择。

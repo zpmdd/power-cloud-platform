@@ -93,7 +93,7 @@ def _task_list(db, sid):
     forms = imported_forms(db, sid)
     available = REGISTRY["evidence"].list_verifier(db, sid)
     tasks = []
-    for key, raw in db.execute("SELECT id,data FROM tasks WHERE station=? ORDER BY rowid DESC", (sid,)):
+    for key, raw in db.execute("SELECT id,data FROM tasks WHERE station=? ORDER BY pc_order DESC", (sid,)):
         task = json.loads(raw)
         task.pop("taskRevision", None)
         summary = task_summary(task, forms.get(key))

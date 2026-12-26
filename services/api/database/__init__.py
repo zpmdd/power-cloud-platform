@@ -254,10 +254,7 @@ class Connection:
             if not self.mysql:
                 return result  # DM 保存点在事务结束时释放，同名保存点覆盖。
             sql = sql.replace("RELEASE ", "RELEASE SAVEPOINT ", 1)
-        sql = dialect.statement(sql)
-        ignore = "INSERT OR IGNORE" in sql or "DO NOTHING" in sql
-        sql = re.sub(r"\s+ON CONFLICT\s*(?:\([^)]*\))?\s*DO NOTHING$", "", sql)
-        sql = sql.replace("INSERT OR IGNORE", "INSERT")
+        sql, ignore = re.subn(r"\s+ON CONFLICT\s*(?:\([^)]*\))?\s*DO NOTHING$", "", sql)
         insert = re.match(r"INSERT INTO\s+(\w+)\s+(VALUES|SELECT)\b", sql)
         if insert and insert[1] in dialect.ORDERED:
             sql = sql[:insert.end(1)] + "(" + ",".join(self.columns(insert[1])) + ")" + sql[insert.end(1):]

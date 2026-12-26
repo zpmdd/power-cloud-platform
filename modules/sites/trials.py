@@ -79,7 +79,7 @@ def _create(db, body):
 def handle(db, method, tail, query, role, body):
     check(not query, 400, "测试站接口无需查询条件")
     if method == "GET" and not tail:
-        return [detail(db, row[0]) for row in db.execute("SELECT station FROM trial_stations ORDER BY rowid")]
+        return [detail(db, row[0]) for row in db.execute("SELECT station FROM trial_stations ORDER BY pc_order")]
     check(role == "operator", 403, "仅运行员可维护本机测试站")
     if method == "POST" and not tail:
         return _create(db, body)

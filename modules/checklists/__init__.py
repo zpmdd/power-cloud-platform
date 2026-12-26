@@ -37,11 +37,11 @@ def initialize(db):
 
 def seed_stations(db, stations, *, initial=False):
     for sid in stations:
-        db.executemany("INSERT OR IGNORE INTO checklists_categories VALUES(?,?,?,?,1)", [
+        db.executemany("INSERT INTO checklists_categories VALUES(?,?,?,?,1) ON CONFLICT DO NOTHING", [
             (sid, sid + "-CKC1", "资料归档", 1),
             (sid, sid + "-CKC2", "现场标识", 1),
         ])
-        db.executemany("INSERT OR IGNORE INTO checklists_items VALUES(?,?,?,?,?,1)", [
+        db.executemany("INSERT INTO checklists_items VALUES(?,?,?,?,?,1) ON CONFLICT DO NOTHING", [
             (sid, sid + "-CKI1", sid + "-CKC1", "月度目录与附件数量一致", 1),
             (sid, sid + "-CKI2", sid + "-CKC1", "交接记录填写完整", 1),
             (sid, sid + "-CKI3", sid + "-CKC2", "区域标识清晰可辨", 1),
@@ -81,7 +81,7 @@ def _categories(db, sid):
     rows = db.execute("""
         SELECT c.*,count(i.id) AS itemCount FROM checklists_categories c
         LEFT JOIN checklists_items i ON i.stationId=c.stationId AND i.categoryId=c.id
-        WHERE c.stationId=? GROUP BY c.stationId,c.id,c.name,c.enabled,c.version,c.rowid ORDER BY c.rowid""", (sid,))
+        WHERE c.stationId=? GROUP BY c.stationId,c.id,c.name,c.enabled,c.version,c.pc_order ORDER BY c.pc_order""", (sid,))
     return [dict(row, enabled=bool(row["enabled"])) for row in rows]
 
 
@@ -93,7 +93,7 @@ def _items(db, sid, filters):
         SELECT i.*,c.name AS category,c.enabled AS categoryEnabled,c.version AS categoryVersion
         FROM checklists_items i JOIN checklists_categories c
         ON c.stationId=i.stationId AND c.id=i.categoryId
-        WHERE i.stationId=? ORDER BY c.rowid,i.rowid""", (sid,))
+        WHERE i.stationId=? ORDER BY c.pc_order,i.pc_order""", (sid,))
     items = []
     for row in rows:
         if "categoryId" in filters and filters["categoryId"] != row["categoryId"]:

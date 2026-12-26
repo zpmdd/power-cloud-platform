@@ -180,7 +180,7 @@ def read(db, sid, key=None, *, full=False, tasks=None, include_defect=False):
         sql += " AND id=?"
     else:
         # 同秒按最后一步实际追加顺序排列。重放不写新步骤，不改变顺序。
-        sql += """ ORDER BY (SELECT s.rowid FROM imagery_steps s WHERE s.stationId=imagery_cases.stationId
+        sql += """ ORDER BY (SELECT s.pc_order FROM imagery_steps s WHERE s.stationId=imagery_cases.stationId
                     AND s.caseId=imagery_cases.id AND s.version=imagery_cases.version) DESC"""
     rows = db.execute(sql, (sid,) if key is None else (sid, key))
     try:

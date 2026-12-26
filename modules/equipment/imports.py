@@ -213,7 +213,7 @@ def handle_imports(db, method, sid, tail, query, role, body, at):
         if not tail:
             summaries = []
             for row in db.execute("SELECT data FROM equipment_records "
-                                  "WHERE station=? AND kind=? ORDER BY rowid DESC", (sid, batch_kind)):
+                                  "WHERE station=? AND kind=? ORDER BY pc_order DESC", (sid, batch_kind)):
                 batch = json.loads(row[0])
                 del batch["rows"]
                 summaries.append(batch)

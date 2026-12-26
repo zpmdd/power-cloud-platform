@@ -64,7 +64,7 @@ def _matches(kind, entry, start, end):
 
 def report_rows(db, sid, dates, project, *, versions=None):
     """汇总、下钻和导出按相同的逐条记录计数。"""
-    rows = db.execute("SELECT kind, data FROM safety_records WHERE station=? ORDER BY rowid DESC",
+    rows = db.execute("SELECT kind, data FROM safety_records WHERE station=? ORDER BY pc_order DESC",
                       (sid,))
     for kind, data in rows:
         entry = json.loads(data)
