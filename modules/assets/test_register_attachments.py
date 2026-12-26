@@ -4,15 +4,14 @@ import base64
 import csv
 import hashlib
 import io
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
 
+import database
+import testkit
 from domain import Problem
 from modules import assets
 from modules.evidence.test_evidence import jpeg, png, upload
@@ -35,18 +34,10 @@ def payload(file=None, version=0, register_version=1):
     return dict(file or text_file(), registerVersion=register_version, version=version, requestId=uuid4().hex)
 
 
-def connect(path=":memory:"):
-    db = sqlite3.connect(path)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys=ON")
-    return db
-
-
 class RegisterAttachmentTest(unittest.TestCase):
     def setUp(self):
-        self.db = connect()
-        self.addCleanup(self.db.close)
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             assets.initialize(self.db)
 
     def call(self, path=PATH, method="GET", body=None, *, sid="S1", role="operator", query=None, db=None):
@@ -171,13 +162,13 @@ class RegisterAttachmentTest(unittest.TestCase):
 
     def test_legacy_register_edit_model_confirmation_import_and_late_replay(self):
         # 模拟只有旧登记表的库，先产生一笔历史，再按已有入口升级。
-        self.db.execute("DROP TABLE assets_register_attachments")
+        testkit.drop_table(self.db, "assets_register_attachments")
         original = self.call(ROW)
         edit = {k: v for k, v in original.items() if k not in ("stationId", "id")}
         edit["note"] = "虚构旧版修订"
         prior = self.call(ROW, "PUT", edit)
         self.assertEqual(prior["version"], 2)
-        with self.db:
+        with testkit.transaction(self.db):
             assets.initialize(self.db)
             assets.initialize(self.db)
         self.assertEqual(self.call(ROW), prior)
@@ -208,10 +199,8 @@ class RegisterAttachmentTest(unittest.TestCase):
         self.assertEqual([row["version"] for row in self.call(ROW + "/history")], [4, 3, 2])
         self.reject(409, PATH, "POST", payload(version=2, register_version=3))
         self.db.commit()
-        restored = connect()
-        self.addCleanup(restored.close)
-        self.db.backup(restored)
-        with restored:
+        restored = testkit.module_db(self, testkit.clone(self, self.db.config))
+        with testkit.transaction(restored):
             assets.initialize(restored)
         before = restored.total_changes
         self.assertEqual(self.call(PATH, "POST", body, db=restored), ref)
@@ -221,8 +210,8 @@ class RegisterAttachmentTest(unittest.TestCase):
             self.assertEqual(item["registerVersion"], source)
             self.assertEqual(self.call(PATH + "/" + item["id"], db=restored)[2], content)
         self.assertEqual(restored.total_changes, before)
-        self.assertEqual(restored.execute("PRAGMA foreign_key_check").fetchall(), [])
-        with self.assertRaises(sqlite3.IntegrityError):
+        self.assertEqual(testkit.orphans(restored), [])
+        with self.assertRaises(database.IntegrityError):
             restored.execute("DELETE FROM assets_register WHERE station='S1' AND device=? AND version=2", (DEVICE,))
 
     def test_corrupt_bytes_metadata_and_replay_are_not_served(self):
@@ -245,8 +234,11 @@ class RegisterAttachmentTest(unittest.TestCase):
                     self.reject(409, PATH, "POST", body)
                     self.db.rollback()
                     self.assertEqual(self.call(path)[2], raw)
-        self.db.execute("PRAGMA foreign_keys=OFF")
-        self.db.execute("UPDATE assets_register_attachments SET registerVersion=77 WHERE id=?", (item["id"],))
+        self.db._query("SET SESSION FOREIGN_KEY_CHECKS=0")
+        try:
+            self.db.execute("UPDATE assets_register_attachments SET registerVersion=77 WHERE id=?", (item["id"],))
+        finally:
+            self.db._query("SET SESSION FOREIGN_KEY_CHECKS=1")
         self.reject(409, path)
         self.reject(409, PATH)
 
@@ -263,50 +255,39 @@ class RegisterAttachmentTest(unittest.TestCase):
         self.assertEqual(self.call(PATH + "/" + last["id"])[2], TEXT)
 
     def test_concurrent_retries_and_competing_versions(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            file = Path(tmp) / "sample.sqlite"
-            initial = connect(file)
-            try:
-                self.db.backup(initial)
-            finally:
-                initial.close()
+        self.db.commit()
+        config = testkit.clone(self, self.db.config)
 
-            def race(*requests):
-                barrier = Barrier(2, timeout=5)
+        def race(*requests):
+            barrier = Barrier(2, timeout=5)
 
-                def append(body):
-                    db = connect(file)
-                    try:
-                        barrier.wait()
-                        with db:
-                            return self.call(PATH, "POST", body, db=db)
-                    except Problem as error:
-                        return error.status
-                    finally:
-                        db.close()
+            def append(body):
+                barrier.wait()
+                try:
+                    with database.session(config, "demo", write=True) as db:
+                        return self.call(PATH, "POST", body, db=db)
+                except Problem as error:
+                    return error.status
 
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    return list(pool.map(append, requests))
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                return list(pool.map(append, requests))
 
-            first = payload()
-            receipts = race(first, first)
-            self.assertEqual(receipts[0], receipts[1])
-            self.assertEqual(receipts[0]["version"], 1)
-            results = race(payload(version=1), payload(upload(png()), 1))
-            self.assertEqual(results.count(409), 1)
-            saved = next(r for r in results if isinstance(r, dict))
-            self.assertEqual(saved["version"], 2)
-            rival = payload(version=2)
-            results = race(rival, dict(rival, **text_file(b"second")))
-            self.assertEqual(results.count(409), 1)
-            last = next(r for r in results if isinstance(r, dict))
-            reopened = connect(file)
-            try:
-                self.assertEqual(self.call(db=reopened)["items"], [receipts[0], saved, last])
-                self.assertEqual(self.call(PATH, "POST", first, db=reopened), receipts[0])
-                self.assertEqual(reopened.total_changes, 0)
-            finally:
-                reopened.close()
+        first = payload()
+        receipts = race(first, first)
+        self.assertEqual(receipts[0], receipts[1])
+        self.assertEqual(receipts[0]["version"], 1)
+        results = race(payload(version=1), payload(upload(png()), 1))
+        self.assertEqual(results.count(409), 1)
+        saved = next(r for r in results if isinstance(r, dict))
+        self.assertEqual(saved["version"], 2)
+        rival = payload(version=2)
+        results = race(rival, dict(rival, **text_file(b"second")))
+        self.assertEqual(results.count(409), 1)
+        last = next(r for r in results if isinstance(r, dict))
+        with database.session(config, "demo", write=True) as reopened:
+            self.assertEqual(self.call(db=reopened)["items"], [receipts[0], saved, last])
+            self.assertEqual(self.call(PATH, "POST", first, db=reopened), receipts[0])
+            self.assertEqual(reopened.total_changes, 0)
 
 
 if __name__ == "__main__":

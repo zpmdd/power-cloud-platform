@@ -1,19 +1,17 @@
 """手工日期与虚构设备。不使用在用业务库、时钟任务或设备接口。"""
 
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
 
+import database
+import testkit
 from domain import Problem, devices
 from modules import aerial, defects, imagery, survey_reports
 from modules.aerial import test_aerial as samples
-from modules.imagery import test_imagery as pictures
+from modules.evidence.test_evidence import png, upload
 
 
 TEMPLATE = dict(code="R", name="虚构组件次序", deviceIds=["S1-D3", "S1-D1"])
@@ -213,30 +211,37 @@ class PlanningTest(unittest.TestCase):
         self.assertEqual([t["id"] for t in aerial.completed_tasks(self.db, "S1")], [task["id"]])
 
     def test_only_completed_planned_task_enters_imagery_and_report(self):
-        with self.db:
+        with testkit.transaction(self.db):
             defects.initialize(self.db)
             imagery.initialize(self.db)
 
         def image(path="", body=None):
-            with self.db:
+            with testkit.transaction(self.db):
                 return imagery.handle(self.db, "POST" if body else "GET", "S1",
                                       path.split("/") if path else [], {}, "operator", body or {})
 
         task = self.call(self.issue, ISSUE)
         key = task["id"]
         route = "tasks/" + key
+
+        def batch(index):
+            return dict(deviceId="S1-D1", taskId=key, requestId=f"sample-{index}",
+                        visible=upload(png(pixels=bytes((0, 10, index, 1)))),
+                        thermal=upload(png(pixels=bytes((0, 10, index, 2)))))
+
         self.call(route + "/arrivals", arrival(1, "S1-D3"))
         self.call(route + "/arrivals", arrival(2, "S1-D1"))
         self.assertEqual(image()["tasks"], [])
         with self.assertRaises(Problem) as caught:
-            image("", pictures.batch(key))
+            image("", batch(1))
         self.assertEqual(caught.exception.status, 404)
         self.call(route + "/receipts", samples.receipt(3, 3, "completed", 100))
         reference = dict(id=key, name=task["name"], code=task["code"], deviceIds=TEMPLATE["deviceIds"])
         self.assertEqual(aerial.completed_tasks(self.db, "S1"), [reference])
-        case = image("", pictures.batch(key))["id"]
-        image(case + "/actions", pictures.step(1, "interpret"))
-        image(case + "/recapture", pictures.batch(key, 2))
+        case = image("", batch(1))["id"]
+        image(case + "/actions", dict(version=1, action="interpret", requestId="step-1", note="虚构标注",
+                                     x=120, y=760, finding="abnormal"))
+        image(case + "/recapture", dict(batch(2), version=2))
         self.call(self.route + "/revisions", revision(TEMPLATE, deviceIds=["S1-D2"]))
         self.call(self.path + "/revisions", revision(self.fields, templateVersion=2))
         self.assertEqual(aerial.completed_tasks(self.db, "S1"), [reference])
@@ -246,38 +251,35 @@ class PlanningTest(unittest.TestCase):
         self.assertIsNone(imagery.check_restore(self.db))
 
     def test_concurrent_attempts_restart_and_rollback(self):
-        self.db.execute("""CREATE TEMP TRIGGER refuse BEFORE INSERT ON aerial_history
-                        BEGIN SELECT RAISE(ABORT,'虚构记录失败'); END""")
-        with self.assertRaises(sqlite3.IntegrityError):
+        testkit.reject_write(self.db, "refuse", "aerial_history")
+        with self.assertRaises(database.IntegrityError):
             self.call(self.issue, ISSUE)
         self.assertEqual(self.overview()["due"][0]["status"], "ready")
         self.assertEqual(self.call("tasks"), [])
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "sample.sqlite"
-            with closing(samples.connect(path)) as copy:
-                self.db.backup(copy)
-            start = Barrier(2, timeout=5)
+        testkit.allow_write(self.db, "refuse")
+        config = testkit.clone(self, self.db.config)
+        start = Barrier(2, timeout=5)
 
-            def send(body):
-                with closing(samples.connect(path)) as db, db:
-                    start.wait()
-                    try:
-                        return aerial.handle(db, "POST", "S1", self.issue.split("/"), {}, "operator", body)
-                    except Problem as exc:
-                        return exc.status
+        def send(body):
+            start.wait()
+            with database.session(config, "demo", write=True) as db:
+                try:
+                    return aerial.handle(db, "POST", "S1", self.issue.split("/"), {}, "operator", body)
+                except Problem as exc:
+                    return exc.status
 
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                one, two = pool.map(send, [ISSUE, ISSUE])
-                self.assertEqual(one, two)
-                self.assertEqual(one["version"], 1)
-                next_day = dict(ISSUE, date="2028-03-02", code="NEXT")
-                results = list(pool.map(send, [next_day, dict(next_day, code="RACE")]))
-                self.assertEqual(results.count(409), 1)
-            with closing(samples.connect(path)) as db:
-                aerial.initialize(db)
-                self.assertEqual(len(aerial.handle(db, "GET", "S1", ["tasks"], {}, "manager", {})), 2)
-                self.assertIsNone(aerial.check_restore(db))
-                self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            one, two = pool.map(send, [ISSUE, ISSUE])
+            self.assertEqual(one, two)
+            self.assertEqual(one["version"], 1)
+            next_day = dict(ISSUE, date="2028-03-02", code="NEXT")
+            results = list(pool.map(send, [next_day, dict(next_day, code="RACE")]))
+            self.assertEqual(results.count(409), 1)
+        with database.session(config, "demo", prepare=True) as db:
+            aerial.initialize(db)
+            self.assertEqual(len(aerial.handle(db, "GET", "S1", ["tasks"], {}, "manager", {})), 2)
+            self.assertIsNone(aerial.check_restore(db))
+            self.assertEqual(testkit.orphans(db), [])
 
     def test_missing_or_modified_plan_and_arrival_are_rejected_read_only(self):
         task = self.call(self.issue, ISSUE)
@@ -296,6 +298,7 @@ class PlanningTest(unittest.TestCase):
             "UPDATE aerial_records SET version=1 WHERE kind='task'",
         ):
             with self.subTest(sql=sql):
+                self.db.begin_write()
                 self.db.execute("SAVEPOINT bad")
                 try:
                     self.assertEqual(self.db.execute(sql).rowcount, 1)

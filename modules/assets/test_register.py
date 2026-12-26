@@ -2,20 +2,17 @@
 
 import csv
 import io
-import sqlite3
 import unittest
 
+import testkit
 from domain import Problem, devices
 from modules import assets
 
 
 class RegisterTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             assets.initialize(self.db)
         self.export = self.request("export")[2]
         self.table = list(csv.reader(io.StringIO(self.export.removeprefix("\ufeff"))))
@@ -165,7 +162,7 @@ class RegisterTest(unittest.TestCase):
         self.assertEqual(self.request(a[0])["version"], 3)
         self.assertEqual(self.request("imports/" + saved["id"], role="reviewer"), saved)
         self.assertEqual(self.request("imports"), [{k: v for k, v in saved.items() if k != "rows"}])
-        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(testkit.orphans(self.db), [])
 
     def test_changed_file_row_or_competing_number_blocks_entire_batch(self):
         a, b = self.table[1:3]
@@ -188,18 +185,16 @@ class RegisterTest(unittest.TestCase):
         a, b = self.table[1:3]
         a[-1] = b[-1] = "虚构导入"
         body = self.confirmation(self.file(a, b))
-        self.db.execute("BEGIN")
-        self.db.execute("""
-            CREATE TEMP TRIGGER reject_second_row BEFORE INSERT ON assets_register
-            WHEN NEW.line=3 BEGIN SELECT RAISE(ABORT, '模拟写入失败'); END
-        """)
+        testkit.reject_write(self.db, "reject_second_row", "assets_register", "NEW.`line`=3")
+        self.db.begin_write()
         self.rejected(409, "import", method="POST", body=body)
         self.assertTrue(self.db.in_transaction)
         self.assertEqual(self.request(), before)
         self.assertEqual(self.request("imports"), [])
         self.assertEqual(self.request(a[0] + "/history"), [])
         self.db.rollback()
-        self.db.execute("BEGIN")
+        testkit.allow_write(self.db, "reject_second_row")
+        self.db.begin_write()
         self.request("import", method="POST", body=body)
         self.assertEqual(len(self.request("imports")), 1)
         self.db.rollback()

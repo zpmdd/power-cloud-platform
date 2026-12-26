@@ -2,11 +2,11 @@
 
 import csv
 import io
-import sqlite3
 import unittest
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
+import testkit
 from domain import Problem, STATIONS
 from modules import assets
 
@@ -22,11 +22,8 @@ CONFIRM = ROW + "/model"
 
 class ModelSettingsTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             assets.initialize(self.db)
         device = self.request(DEVICE)
         self.enable = dict(version=0, type=device["type"], manufacturer=device["manufacturer"],
@@ -215,7 +212,7 @@ class ModelSettingsTest(unittest.TestCase):
 
     def test_outer_rollback_restores_both_versions(self):
         original = self.request(ROW)
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db.begin_write()
         self.request(PATH, self.enable)
         self.request(CONFIRM, self.confirm)
         self.db.rollback()

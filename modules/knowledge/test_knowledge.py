@@ -1,33 +1,23 @@
-"""使用本地虚构工单和独立 SQLite 库验证知识库与缺陷的联动。"""
+"""使用本地虚构工单和独立 MySQL 库验证知识库与缺陷的联动。"""
 
 import json
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
+import database
+import testkit
 from domain import Problem
 from modules import defects, knowledge
-
-
-def connect(path=":memory:"):
-    db = sqlite3.connect(path)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys=ON")
-    return db
 
 
 def request(db, path="", payload=None, role="operator", sid="S1", module=knowledge):
     route, _, search = path.partition("?")
     tail = route.split("/") if route else []
     query = parse_qs(search, keep_blank_values=True)
-    with db:
-        db.execute("BEGIN" if payload is None else "BEGIN IMMEDIATE")
+    with testkit.transaction(db, write=payload is not None):
         result = module.handle(db, "GET" if payload is None else "POST", sid,
                                tail, query, role, payload or {})
     return json.loads(json.dumps(result, allow_nan=False))
@@ -44,9 +34,8 @@ def versioned(shared, *rows):
 
 class KnowledgeTest(unittest.TestCase):
     def setUp(self):
-        self.db = connect()
-        self.addCleanup(self.db.close)
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             defects.initialize(self.db)
             knowledge.initialize(self.db)
 
@@ -113,7 +102,7 @@ class KnowledgeTest(unittest.TestCase):
                                 archived="2026-12-01T00:01:00+08:00")
         did = original["id"]
         # 同一个瞬间，源记录是 UTC，发现时刻在另一时区。只调整测试库中两项的表示方式。
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("UPDATE defects_records SET reportedAt=? WHERE stationId='S1' AND id=?",
                             ("2026-11-30T16:00:00Z", did))
             self.db.execute("UPDATE defects_history SET at=? WHERE stationId='S1' AND defectId=? AND version=1",
@@ -140,7 +129,7 @@ class KnowledgeTest(unittest.TestCase):
     def test_invalid_or_naive_history_remains_visible_only_without_date_conditions(self):
         record = self.archive(discovered="2026-10-01T10:00")
         for value in ("2026-11-31T02:00:00+08:00", "2026-12-01T12:00:00", "2026-11-30T24:00:00Z"):
-            with self.subTest(value=value), self.db:
+            with self.subTest(value=value), testkit.transaction(self.db):
                 self.db.execute("UPDATE defects_records SET reportedAt=? WHERE id=?", (value,record["id"]))
                 self.db.execute("UPDATE defects_event_times SET observedAt=? WHERE version=1 AND defectId=?",
                                 (value,record["id"]))
@@ -159,7 +148,7 @@ class KnowledgeTest(unittest.TestCase):
                                ("2026-11-30T15:59:58Z", None), ("2026-12-01T00:00:00", None),
                                ("无效时间", None)):
             with self.subTest(value=value):
-                with self.db:
+                with testkit.transaction(self.db):
                     self.db.execute("""UPDATE defects_event_times SET observedAt=?
                                        WHERE stationId='S1' AND defectId=? AND version=2""", (value, did))
                 source = self.call(did, module=defects)
@@ -174,7 +163,7 @@ class KnowledgeTest(unittest.TestCase):
         did = original["id"]
         path = "shares/" + did
         # 隔离库中保留另一站同号、同版但恢复时刻不同的虚构工单。
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("""INSERT INTO defects_records
                 SELECT 'S2',id,'S2-D2',deviceType,deviceName,categoryId,categoryName,description,
                        location,level,shutdown,lostKwh,reportedAt,status,result,version
@@ -188,7 +177,7 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(self.call(path, role="manager", sid="S2")["recoverySeconds"], 5)
         self.reject(403, path, role="operator", sid="S2")
         for action, status in (("progress", "submitted"), ("submit", "returned")):
-            with self.db:
+            with testkit.transaction(self.db):
                 self.db.execute("""UPDATE defects_history SET action=?, status=?
                     WHERE stationId='S1' AND defectId=? AND version=2""", (action, status, did))
             case = self.call(path)
@@ -257,11 +246,10 @@ class KnowledgeTest(unittest.TestCase):
         case = self.call(path)
         self.call("shares", change(True, case))
         published = self.call(path)
-        # 从内存夹具复制旧表及数据，省略尚未引入的事件时刻表。
-        with closing(sqlite3.connect(":memory:")) as old:
-            old.row_factory = sqlite3.Row
-            old.executescript("\n".join(sql for sql in self.db.iterdump() if "defects_event_times" not in sql))
-            old.execute("PRAGMA foreign_keys=ON")
+        # 从隔离库的副本移除事件时刻表，模拟升级前的数据。
+        prior = testkit.clone(self, self.db.config)
+        with database.session(prior, "demo", prepare=True) as old:
+            testkit.drop_table(old, "defects_event_times")
             self.assertIsNone(published["discoveredAt"])
             self.assertIsNone(published["recoveredAt"])
             self.assertIsNone(published["recoverySeconds"])
@@ -269,7 +257,7 @@ class KnowledgeTest(unittest.TestCase):
             self.assertEqual(request(old, published["id"]), published)
             self.assertEqual(request(old, "shares/preview", versioned(False, published))["items"], [published])
             self.assertEqual(request(old, "shares?discoveredTo=2026-12-31"), [])
-            with old:
+            with testkit.transaction(old):
                 defects.initialize(old)
                 knowledge.initialize(old)
             self.assertEqual(request(old, path), published)
@@ -423,12 +411,12 @@ class KnowledgeTest(unittest.TestCase):
                 ("2026-11-06T12:15:01+08:00", 14401, "over"),
                 ("2026-11-06T08:14:59+08:00", None, None),
                 ("2026-11-06T09:00:00", None, None), ("无效时间", None, None), (None, None, None)):
-            with self.db:
+            with testkit.transaction(self.db):
                 self.db.execute("UPDATE knowledge_examples SET archivedAt=? WHERE stationId=? AND id=?",
                                 (end, "S1", item["id"]))
             row = self.call(item["id"])
             self.assertEqual((row["elapsedSeconds"], row["limitStatus"]), (seconds, status))
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("UPDATE knowledge_examples SET categoryId=?, archivedAt=? WHERE id=?",
                             ("unknown", item["archivedAt"], item["id"]))
         row = self.call(item["id"])
@@ -503,7 +491,7 @@ class KnowledgeTest(unittest.TestCase):
     def test_changed_category_requires_new_preview_and_retains_original_name(self):
         row = self.call("example-S1-D1")
         before = self.call("shares/preview", versioned(False, row))
-        with self.db:
+        with testkit.transaction(self.db):
             current = defects.handle(self.db, "PUT", "S1", ["categories", row["categoryId"]], {},
                                      "operator", dict(name="虚构新类别名", limitHours=1, enabled=False,
                                                       version=row["categoryVersion"], reason="虚构调整"))
@@ -523,7 +511,7 @@ class KnowledgeTest(unittest.TestCase):
         case = self.call("shares/" + did)
         self.call("shares", versioned(True, case))
         # 在隔离的共享记录中模拟来源工单已换版本，原工单不变。
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("UPDATE knowledge_share_history SET sourceVersion=? WHERE caseId=?",
                             (case["sourceVersion"] - 1, did))
         self.reject(404, did)
@@ -534,8 +522,8 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(self.call(did)["version"], 2)
 
     def test_existing_share_keeps_state_without_fabricated_history(self):
-        with closing(connect()) as old:
-            with old:
+        with database.session(testkit.fresh(self), "demo", prepare=True) as old:
+            with testkit.transaction(old):
                 defects.initialize(old)
                 old.execute("""CREATE TABLE knowledge_shares (
                     stationId TEXT, caseId TEXT, shared INTEGER, version INTEGER, changedAt TEXT,
@@ -548,13 +536,13 @@ class KnowledgeTest(unittest.TestCase):
             self.assertEqual((row["shared"], row["version"]), (False, 6))
             self.assertEqual(request(old, path + "/history"), [])
             request(old, "shares", change(True, row))
-            with old:
+            with testkit.transaction(old):
                 knowledge.initialize(old)
             self.assertEqual([e["version"] for e in request(old, path + "/history")], [7])
 
     def test_rollback_and_idempotent_initialization(self):
         item = self.call()[0]
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db.begin_write()
         knowledge.handle(self.db, "POST", "S1", ["shares"], {}, "operator", change(False, item))
         knowledge.initialize(self.db)
         self.db.rollback()
@@ -562,42 +550,41 @@ class KnowledgeTest(unittest.TestCase):
         self.assertEqual(self.call("shares/" + item["id"] + "/history"), [])
         self.call("shares", change(False, item))
         current = self.call("shares")
-        with self.db:
+        with testkit.transaction(self.db):
             knowledge.initialize(self.db)
             knowledge.initialize(self.db)
         self.assertEqual(current, self.call("shares"))
         self.reject(404, item["id"])
 
     def test_concurrent_updates_and_restart(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "local.sqlite"
-            with closing(connect(path)) as db:
-                with db:
-                    defects.initialize(db)
-                    knowledge.initialize(db)
-                row = request(db)[0]
-            gate = Barrier(2)
+        config = testkit.fresh(self)
+        with database.session(config, "demo", prepare=True) as db:
+            with testkit.transaction(db):
+                defects.initialize(db)
+                knowledge.initialize(db)
+            row = request(db)[0]
+        gate = Barrier(2)
 
-            def write():
-                with closing(connect(path)) as conn:
-                    gate.wait(timeout=5)
-                    try:
-                        request(conn, "shares", change(False, row))
-                        return 200
-                    except Problem as exc:
-                        return exc.status
+        def write():
+            gate.wait(timeout=5)
+            with database.session(config, "demo", write=True) as conn:
+                try:
+                    request(conn, "shares", change(False, row))
+                    return 200
+                except Problem as exc:
+                    return exc.status
 
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                futures = [pool.submit(write) for _ in range(2)]
-                self.assertEqual(sorted(f.result() for f in futures), [200, 409])
-            with closing(connect(path)) as db:
-                with db:
-                    defects.initialize(db)
-                    knowledge.initialize(db)
-                result = request(db, "shares/" + row["id"])
-                self.assertEqual((result["shared"], result["version"]), (False, 2))
-                history = request(db, "shares/" + row["id"] + "/history")
-                self.assertEqual([e["version"] for e in history], [2])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(write) for _ in range(2)]
+            self.assertEqual(sorted(f.result() for f in futures), [200, 409])
+        with database.session(config, "demo", prepare=True) as db:
+            with testkit.transaction(db):
+                defects.initialize(db)
+                knowledge.initialize(db)
+            result = request(db, "shares/" + row["id"])
+            self.assertEqual((result["shared"], result["version"]), (False, 2))
+            history = request(db, "shares/" + row["id"] + "/history")
+            self.assertEqual([e["version"] for e in history], [2])
 
 
 if __name__ == "__main__":

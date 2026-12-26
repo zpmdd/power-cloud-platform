@@ -1,17 +1,15 @@
-"""只使用本地虚构设备和隔离的 SQLite 库。"""
+"""只使用本地虚构设备和隔离的 MySQL 库。"""
 
 import json
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from datetime import datetime, timedelta
-from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
+import database
+import testkit
 from domain import Problem, devices
 from modules import defects
 
@@ -21,28 +19,20 @@ NEW_CATEGORY = dict(name="虚构采集异常", deviceType="逆变器", limitHour
 DISABLE = dict(name="虚构采集延迟", limitHours=2, enabled=False, version=1, reason="虚构分类调整")
 
 
-def connect(path=":memory:"):
-    db = sqlite3.connect(path)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys = ON")
-    return db
-
-
 class DefectCase(unittest.TestCase):
     def setUp(self):
-        self.db = connect()
-        self.addCleanup(self.db.close)
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             defects.initialize(self.db)
 
     def call(self, path="", body=None, role="operator", sid="S1", method=None):
         route, _, search = path.partition("?")
         tail = route.split("/") if route else []
         query = parse_qs(search, keep_blank_values=True)
-        with self.db:
+        with testkit.transaction(self.db):
             method = method or ("GET" if body is None else "POST")
             if method != "GET":
-                self.db.execute("BEGIN IMMEDIATE")
+                self.db.begin_write()
             data = defects.handle(self.db, method, sid, tail, query, role, body or {})
         self.assertEqual(data, json.loads(json.dumps(data)))
         return data
@@ -160,7 +150,7 @@ class CategoryTest(DefectCase):
         new = self.call("categories", NEW_CATEGORY)
         self.reject(404, "categories/" + new["id"] + "/history", role="manager", sid="S2")
         self.call(path, DISABLE, method="PUT")
-        with self.db:
+        with testkit.transaction(self.db):
             defects.initialize(self.db)
         self.assertEqual(self.call("categories/manage", role="manager", sid="S2"), original)
         self.assertEqual(self.call("categories", role="manager", sid="S2"), list(defects.CATEGORIES))
@@ -193,13 +183,11 @@ class CategoryTest(DefectCase):
         self.call("categories", dict(NEW_CATEGORY, name="A", deviceType="箱变", limitHours=1))
 
     def test_raw_initialization_and_caller_rollback(self):
-        with closing(sqlite3.connect(":memory:")) as db:
+        with database.session(testkit.fresh(self), "demo", prepare=True) as db:
             defects.initialize(db)
-            self.assertIsNone(db.row_factory)
-            db.row_factory = sqlite3.Row
             self.assertEqual(defects.handle(db, "GET", "S1", ["categories"], {}, "operator", {}),
                              list(defects.CATEGORIES))
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db.begin_write()
         defects.handle(self.db, "POST", "S1", ["categories"], {}, "operator", NEW_CATEGORY)
         defects.handle(self.db, "PUT", "S1", ["categories", "INV-TEMP"], {}, "operator", DISABLE)
         self.db.rollback()
@@ -346,7 +334,7 @@ class DefectTest(DefectCase):
             self.reject(400, "stats?" + bad)
 
     def test_initialization_and_actions_respect_callers_transaction(self):
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db.begin_write()
         defects.initialize(self.db)
         item = defects.handle(self.db, "POST", "S1", [], {}, "operator", REPORT)
         defects.handle(self.db, "POST", "S1", [item["id"], "actions"], {}, "operator",
@@ -355,7 +343,7 @@ class DefectTest(DefectCase):
         self.db.rollback()
         self.reject(404, item["id"])
         self.assertEqual(self.db.execute("SELECT count(*) FROM defects_history").fetchone()[0], 2)
-        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(testkit.orphans(self.db), [])
 
 
 class StatisticsTest(DefectCase):
@@ -413,11 +401,11 @@ class StatisticsTest(DefectCase):
         self.assertIsNone(negative["elapsedSeconds"])
         for invalid in (None, "2026-11-30T23:30:10", "无时间"):
             item = self.archive(200)
-            with self.db:
+            with testkit.transaction(self.db):
                 self.db.execute("UPDATE defects_history SET at=? WHERE defectId=? AND action='archive'",
                                 (invalid, item["id"]))
             self.assertIsNone(self.call(item["id"])["elapsedSeconds"])
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("UPDATE defects_records SET version=version+1 WHERE id=?", (zero["id"],))
         self.assertIsNone(self.call(zero["id"])["archivedAt"])
         unknown = self.call("stats?status=archived")
@@ -429,62 +417,58 @@ class StatisticsTest(DefectCase):
 class ConcurrencyTest(unittest.TestCase):
     def test_same_version_category_edits_only_append_once(self):
         gate = Barrier(2, timeout=5)
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as root:
-            path = Path(root) / "defects.sqlite"
-            with closing(connect(path)) as db, db:
-                defects.initialize(db)
+        config = testkit.fresh(self)
+        with database.session(config, "demo", prepare=True) as db:
+            defects.initialize(db)
 
-            def edit(hours):
-                with closing(connect(path)) as db, db:
-                    gate.wait()
-                    db.execute("BEGIN IMMEDIATE")
-                    try:
-                        defects.handle(db, "PUT", "S1", ["categories", "INV-TEMP"], {}, "operator",
-                                       dict(DISABLE, limitHours=hours))
-                    except Problem as exc:
-                        return exc.status
-                    return 200
+        def edit(hours):
+            gate.wait()
+            with database.session(config, "demo", write=True) as db:
+                try:
+                    defects.handle(db, "PUT", "S1", ["categories", "INV-TEMP"], {}, "operator",
+                                   dict(DISABLE, limitHours=hours))
+                except Problem as exc:
+                    return exc.status
+                return 200
 
-            with ThreadPoolExecutor(2) as pool:
-                results = list(pool.map(edit, [7, 9]))
-            self.assertEqual(sorted(results), [200, 409])
-            with closing(connect(path)) as db, db:
-                defects.initialize(db)
-                history = defects.handle(db, "GET", "S1", ["categories", "INV-TEMP", "history"],
-                                         {}, "manager", {})
-                self.assertEqual([r["version"] for r in history], [1, 2])
-                self.assertEqual(history[-1]["limitHours"], [7, 9][results.index(200)])
-                self.assertFalse(history[-1]["enabled"])
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(edit, [7, 9]))
+        self.assertEqual(sorted(results), [200, 409])
+        with database.session(config, "demo", prepare=True) as db:
+            defects.initialize(db)
+            history = defects.handle(db, "GET", "S1", ["categories", "INV-TEMP", "history"],
+                                     {}, "manager", {})
+            self.assertEqual([r["version"] for r in history], [1, 2])
+            self.assertEqual(history[-1]["limitHours"], [7, 9][results.index(200)])
+            self.assertFalse(history[-1]["enabled"])
 
     def test_only_one_review_wins_and_survives_reinitialization(self):
         gate = Barrier(2, timeout=5)
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as root:
-            path = Path(root) / "defects.sqlite"
-            with closing(connect(path)) as db, db:
-                defects.initialize(db)
-                did = defects.handle(db, "GET", "S1", [], {}, "operator", {})[0]["id"]
-                defects.handle(db, "POST", "S1", [did, "actions"], {}, "operator",
-                               dict(action="submit", version=1, note="已处理"))
+        config = testkit.fresh(self)
+        with database.session(config, "demo", prepare=True) as db:
+            defects.initialize(db)
+            did = defects.handle(db, "GET", "S1", [], {}, "operator", {})[0]["id"]
+            defects.handle(db, "POST", "S1", [did, "actions"], {}, "operator",
+                           dict(action="submit", version=1, note="已处理"))
 
-            def review(action):
-                with closing(connect(path)) as db, db:
-                    gate.wait()
-                    db.execute("BEGIN IMMEDIATE")
-                    try:
-                        defects.handle(db, "POST", "S1", [did, "actions"], {}, "reviewer",
-                                       dict(action=action, version=2, note="复核"))
-                    except Problem as exc:
-                        return exc.status
-                    return 200
+        def review(action):
+            gate.wait()
+            with database.session(config, "demo", write=True) as db:
+                try:
+                    defects.handle(db, "POST", "S1", [did, "actions"], {}, "reviewer",
+                                   dict(action=action, version=2, note="复核"))
+                except Problem as exc:
+                    return exc.status
+                return 200
 
-            with ThreadPoolExecutor(2) as pool:
-                actions = ["archive", "return"]
-                results = list(pool.map(review, actions))
-            self.assertEqual(sorted(results), [200, 409])
-            with closing(connect(path)) as db, db:
-                defects.initialize(db)
-                item = defects.handle(db, "GET", "S1", [did], {}, "manager", {})
-                self.assertEqual((item["version"], len(item["history"])), (3, 3))
-                self.assertEqual(item["history"][-1]["action"], actions[results.index(200)])
-                self.assertEqual(item["history"][-1]["status"], item["status"])
-                self.assertEqual(len(defects.handle(db, "GET", "S1", [], {}, "manager", {})), 1)
+        with ThreadPoolExecutor(2) as pool:
+            actions = ["archive", "return"]
+            results = list(pool.map(review, actions))
+        self.assertEqual(sorted(results), [200, 409])
+        with database.session(config, "demo", prepare=True) as db:
+            defects.initialize(db)
+            item = defects.handle(db, "GET", "S1", [did], {}, "manager", {})
+            self.assertEqual((item["version"], len(item["history"])), (3, 3))
+            self.assertEqual(item["history"][-1]["action"], actions[results.index(200)])
+            self.assertEqual(item["history"][-1]["status"], item["status"])
+            self.assertEqual(len(defects.handle(db, "GET", "S1", [], {}, "manager", {})), 1)

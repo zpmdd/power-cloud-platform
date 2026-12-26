@@ -3,21 +3,20 @@
 import csv
 import io
 import json
-import tempfile
 import unittest
-from contextlib import closing
-from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode
 
+import database
 import test_accounts_http
+import testkit
 from domain import report_snapshot
 from modules import defects, report_encoding
 
 if __package__:
-    from .test_defects import DefectCase, DISABLE, REPORT, connect
+    from .test_defects import DefectCase, DISABLE, REPORT
 else:
-    from test_defects import DefectCase, DISABLE, REPORT, connect
+    from test_defects import DefectCase, DISABLE, REPORT
 
 
 VIEW = "stats/report"
@@ -86,7 +85,7 @@ class SnapshotTest(DefectCase):
                     status="submitted", level="major", shutdown="true", elapsed="unknown", recovery="lt1h",
                     startDate="2024-03-01", endDate="2024-03-01", discoveredFrom="2024-02-29",
                     discoveredTo="2024-02-29", keyword=" ab%_ ")
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         both = self.call("?" + urlencode(base))
         self.assertEqual([r["id"] for r in both], [other["id"], first["id"]])
         filters = dict(base, description="  AB%_  闪  ")
@@ -176,7 +175,7 @@ class SnapshotTest(DefectCase):
 
     def test_empty_results_bind_station_and_conditions_without_writes(self):
         before = self.db.total_changes
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         query = "startDate=2024-12-01&endDate=2024-12-01&discoveredTo=2024-11-30"
         for sid in ("S1", "S2"):
             view = self.call(VIEW + "?" + query, role="manager", sid=sid)
@@ -203,41 +202,29 @@ class SnapshotTest(DefectCase):
         self.reject(404, VIEW, {})
 
     def test_interleaved_write_cannot_mix_older_rows_and_newer_categories(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "data.sqlite"
-            with closing(connect(path)) as writer, closing(connect(path)) as reader:
-                writer.execute("PRAGMA journal_mode=WAL")
-                with writer:
-                    defects.initialize(writer)
-                    item = defects.handle(writer, "POST", "S1", [], {}, "operator", REPORT)
-                reader.execute("PRAGMA query_only=ON")
+        item = self.call(body=REPORT)
+        previous = self.call(VIEW)
+        catalog = defects.categories.current
 
-                def read():
-                    return defects.handle(reader, "GET", "S1", ["stats", "report"], {}, "operator", {})
+        def commit_between_reads(db, sid):
+            if db is reader:
+                # 在同一读事务的明细与分类查询之间，由另一连接同时提交两项变化。
+                with database.session(self.db.config, "demo", write=True) as writer:
+                    defects.handle(writer, "POST", sid, [item["id"], "actions"], {}, "operator",
+                                   dict(action="progress", version=1, note="虚构进展"))
+                    defects.handle(writer, "PUT", sid, ["categories", "INV-COMM"], {}, "operator", DISABLE)
+            return catalog(db, sid)
 
-                previous = read()
-                catalog = defects.categories.current
-
-                def commit_between_reads(db, sid):
-                    if db is not reader:
-                        return catalog(db, sid)
-                    # 第一条查询已完成，另一连接在分类读取之前提交工单进展和分类变更。
-                    with writer:
-                        defects.handle(writer, "POST", sid, [item["id"], "actions"], {}, "operator",
-                                       dict(action="progress", version=1, note="虚构进展"))
-                        defects.handle(writer, "PUT", sid, ["categories", "INV-COMM"], {}, "operator", DISABLE)
-                    return catalog(db, sid)
-
-                with patch.object(defects.categories, "current", side_effect=commit_between_reads):
-                    self.assertEqual(read(), previous)
-                self.assertFalse(reader.in_transaction)
-                reader.execute("BEGIN")
-                current = read()
-                self.assertTrue(reader.in_transaction)
-                self.assertNotEqual(current["items"], previous["items"])
-                self.assertNotEqual(current["categories"], previous["categories"])
-                self.assertNotEqual(current["snapshot"], previous["snapshot"])
-                self.assertEqual(reader.total_changes, 0)
+        with database.session(self.db.config, "demo") as reader:
+            with patch.object(defects.categories, "current", side_effect=commit_between_reads):
+                self.assertEqual(defects.handle(reader, "GET", "S1", ["stats", "report"], {}, "operator", {}), previous)
+            self.assertTrue(reader.in_transaction)
+            self.assertEqual(reader.total_changes, 0)
+        self.assertFalse(reader.in_transaction)
+        current = self.call(VIEW)
+        self.assertNotEqual(current["items"], previous["items"])
+        self.assertNotEqual(current["categories"], previous["categories"])
+        self.assertNotEqual(current["snapshot"], previous["snapshot"])
 
 
 class ReportHttpTest(unittest.TestCase):
@@ -326,7 +313,7 @@ class ReportHttpTest(unittest.TestCase):
             self.assertEqual(call(report, "manager"), current)
 
         # 同站一张旧单缺少类型，另一张正常。统计可读，且仍可按完整编号定位两单。
-        with closing(connect(self.business if local else self.demo)) as db, db:
+        with database.session(self.business if local else self.demo, "business" if local else "demo", write=True) as db:
             db.execute("UPDATE defects_records SET deviceType=NULL WHERE stationId='S1' AND id=?", (first["id"],))
         mixed = call(report)
         self.assertEqual(mixed["stats"]["byDeviceType"], {"": 1, "逆变器": 1})
@@ -341,7 +328,7 @@ class ReportHttpTest(unittest.TestCase):
         self.assertEqual(call(report, "manager", sid="S2"), other)
 
         # 分组结果不变，但原值从 NULL 变成空串，旧快照仍须失效。
-        with closing(connect(self.business if local else self.demo)) as db, db:
+        with database.session(self.business if local else self.demo, "business" if local else "demo", write=True) as db:
             db.execute("UPDATE defects_records SET deviceType='' WHERE stationId='S1' AND id=?", (first["id"],))
         empty = call(report)
         self.assertEqual(mixed["stats"], empty["stats"])

@@ -1,22 +1,19 @@
 """电力云平台 · 独立虚构台账测试。"""
 
 import json
-import sqlite3
 import unittest
 from collections import Counter
 from urllib.parse import parse_qs, urlsplit
 
+import testkit
 from domain import Problem, STATIONS, devices
 from modules import assets
 
 
 class AssetsTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             assets.initialize(self.db)
 
     def request(self, path="", *, sid="S1", role="operator", body=None, method=None):
@@ -34,13 +31,13 @@ class AssetsTest(unittest.TestCase):
 
     def test_initialize_is_idempotent_and_respects_caller_transaction(self):
         original = self.request("S1-D7")
-        self.db.execute("BEGIN")
+        self.db.begin_write()
         updated = self.request("S1-D7/position", body=dict(x=0.2, y=0.6, version=1))
         assets.initialize(self.db)
         self.assertTrue(self.db.in_transaction)
         self.assertEqual(self.request("S1-D7"), updated)
         self.assertEqual(len(self.request("components")), 16)
-        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(testkit.orphans(self.db), [])
         self.db.rollback()
         self.assertEqual(self.request("S1-D7"), original)
 
@@ -249,7 +246,7 @@ class AssetsTest(unittest.TestCase):
         for name in ("组串式逆变器", "逆变器通用"):
             self.rejected(409, path, method="POST", body=dict(body, name=name))
         self.assertEqual(self.request(path), initial)
-        self.db.execute("BEGIN")
+        self.db.begin_write()
         created = self.request(path, method="POST", body=body)
         self.rejected(409, path, method="POST", body=body)
         self.rejected(409, path, method="POST", body=dict(body, catalogVersion=1, name="虚构 ａ"))
@@ -334,7 +331,7 @@ class AssetsTest(unittest.TestCase):
 
     def test_binding_rollback_restores_current_and_history(self):
         before = self.request("S1-D1")
-        self.db.execute("BEGIN")
+        self.db.begin_write()
         self.request("S1-D1/binding", body=dict(
             version=1, modelClassId="S1-MC-INV-B", reason="虚构测试"))
         self.assertEqual(len(self.request("S1-D1/binding/history")), 1)

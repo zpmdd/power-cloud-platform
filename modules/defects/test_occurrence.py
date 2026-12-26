@@ -2,7 +2,9 @@
 
 from datetime import datetime, timedelta
 from unittest.mock import patch
+from urllib.parse import urlencode
 
+import testkit
 from domain import devices
 from modules import defects
 
@@ -28,9 +30,7 @@ class OccurrenceTest(DefectCase):
         return result
 
     def test_month_filter_keeps_local_boundary_days_at_extreme_offsets(self):
-        from modules.defects.timestamps import in_report_month_sql
-
-        sql = f"SELECT 1 FROM (SELECT :stamp AS v) WHERE {in_report_month_sql('v')}"
+        key = self.call(body=REPORT)["id"]
         for month, stamp, selected in (
                 ("1000-01", "0999-12-30T16:01:00-23:59", True),
                 ("2024-02", "2024-01-30T16:00:59.999999-23:59", False),
@@ -42,45 +42,50 @@ class OccurrenceTest(DefectCase):
                 ("9999-12", "9999-12-31T15:59:59Z", True),
                 ("9999-12", "9999-12-31T16:00:00Z", False)):
             with self.subTest(month=month, stamp=stamp):
-                row = self.db.execute(sql, {"stamp": stamp, "month": month}).fetchone()
-                self.assertEqual(row is not None, selected)
+                with testkit.transaction(self.db):
+                    self.db.execute("UPDATE defects_records SET reportedAt=? WHERE id=?", (stamp, key))
+                self.assertEqual(key in {row["id"] for row in self.call("?month=" + month)}, selected)
 
     def test_date_range_keeps_offset_boundaries_with_one_or_both_ends(self):
-        from modules.defects.timestamps import date_range_sql, local_time
-
-        for day, stamp in (
-                ("0001-01-01", "0001-01-01T00:00+08:00"),
-                ("0001-01-01", "0001-01-01T00:00+08:01"),
-                ("2024-02-01", "2024-01-30T16:00:59.999999-23:59"),
-                ("2024-02-01", "2024-01-30 16:01-23:59"),
-                ("2024-02-29", "2024-03-01T15:58:59.999999+23:59"),
-                ("2024-02-29", "2024-03-01T15:59+23:59"),
-                ("2024-02-29", "2024-02-29T23:59"),
-                ("2024-02-29", "2024-02-30T00:00:00Z"),
-                ("9999-12-30", "9999-12-31T00:00+23:59"),
-                ("9999-12-31", "9999-12-31T15:59:59.999999Z"),
-                ("9999-12-31", "9999-12-31T16:00Z")):
-            local = local_time(stamp)
-            for bounds in ({"lo": day}, {"hi": day}, {"lo": day, "hi": day}):
-                with self.subTest(stamp=stamp, bounds=bounds):
-                    clauses = date_range_sql("v", bounds, "lo", "hi")
-                    sql = "SELECT 1 FROM (SELECT :stamp AS v) WHERE " + " AND ".join(clauses)
-                    row = self.db.execute(sql, dict(bounds, stamp=stamp)).fetchone()
-                    expected = local is not None and (
-                        bounds.get("lo", "0001-01-01") <= local.date().isoformat() <= bounds.get("hi", "9999-12-31"))
-                    self.assertEqual(row is not None, expected)
+        key = self.call(body=dict(REPORT, discoveredAt="2026-11-01T00:00"))["id"]
+        for day, stamp, local_day in (
+                ("0001-01-01", "0001-01-01T00:00+08:00", "0001-01-01"),
+                ("0001-01-01", "0001-01-01T00:00+08:01", None),
+                ("2024-02-01", "2024-01-30T16:00:59.999999-23:59", "2024-01-31"),
+                ("2024-02-01", "2024-01-30 16:01-23:59", "2024-02-01"),
+                ("2024-02-29", "2024-03-01T15:58:59.999999+23:59", "2024-02-29"),
+                ("2024-02-29", "2024-03-01T15:59+23:59", "2024-03-01"),
+                ("2024-02-29", "2024-02-29T23:59", None),
+                ("2024-02-29", "2024-02-30T00:00:00Z", None),
+                ("9999-12-30", "9999-12-31T00:00+23:59", "9999-12-30"),
+                ("9999-12-31", "9999-12-31T15:59:59.999999Z", "9999-12-31"),
+                ("9999-12-31", "9999-12-31T16:00Z", None)):
+            with testkit.transaction(self.db):
+                self.db.execute("UPDATE defects_records SET reportedAt=? WHERE id=?", (stamp, key))
+                self.db.execute("UPDATE defects_event_times SET observedAt=? WHERE defectId=?", (stamp, key))
+            for start, end in (("startDate", "endDate"), ("discoveredFrom", "discoveredTo")):
+                for bounds in ({start: day}, {end: day}, {start: day, end: day}):
+                    with self.subTest(stamp=stamp, bounds=bounds):
+                        expected = local_day is not None and (
+                            bounds.get(start, "0001-01-01") <= local_day <= bounds.get(end, "9999-12-31"))
+                        selected = {row["id"] for row in self.call("?" + urlencode(bounds))}
+                        self.assertEqual(key in selected, expected)
 
     def test_legacy_date_bounds_and_long_fractional_duration(self):
-        from modules.defects.timestamps import elapsed, local_day_sql, local_time
+        from modules.defects.timestamps import elapsed, local_time
 
+        key = self.call(body=REPORT)["id"]
         for stamp, expected in (("0001-01-01T00:00+08:00", "0001-01-01"),
                                 ("0001-01-01T00:00+08:01", None),
                                 ("9999-12-31T15:59:59.999999Z", "9999-12-31"),
                                 ("9999-12-31T16:00Z", None)):
             parsed = local_time(stamp)
             self.assertEqual(parsed and parsed.date().isoformat(), expected)
-            day = self.db.execute(f"SELECT {local_day_sql('v')} FROM (SELECT ? AS v)", (stamp,))
-            self.assertEqual(day.fetchone()[0], expected)
+            with testkit.transaction(self.db):
+                self.db.execute("UPDATE defects_records SET reportedAt=? WHERE id=?", (stamp, key))
+            day = stamp[:10]
+            selected = self.call(f"?startDate={day}&endDate={day}")
+            self.assertEqual(key in {row["id"] for row in selected}, expected is not None)
         days = (datetime(2400, 1, 1) - datetime(2000, 1, 1)).days
         self.assertEqual(elapsed("2000-01-01T00:00:00.000001Z", "2400-01-01T00:00Z"), days * 86400 - 1)
 
@@ -90,7 +95,7 @@ class OccurrenceTest(DefectCase):
                 ("2026-11-01T08:00:00+16:00", "2026-11-01T00:00:00", 0),
                 ("2026-10-31T16:00:00", None, None)):
             item = self.call(body=dict(REPORT, discoveredAt="2026-11-01T00:00"))
-            with self.db:
+            with testkit.transaction(self.db):
                 self.db.execute("UPDATE defects_event_times SET observedAt=? WHERE defectId=?",
                                 (stamp, item["id"]))
             item = self.call(item["id"])
@@ -134,7 +139,7 @@ class OccurrenceTest(DefectCase):
         self.assertEqual((archived["recoverySeconds"], archived["elapsedSeconds"]), (6000, 6300))
         self.assertIs(archived["shutdown"], False)
         self.assertEqual(list(devices("S1")), equipment)
-        with self.db:
+        with testkit.transaction(self.db):
             defects.initialize(self.db)
         self.assertEqual(self.call(item["id"], role="manager"), archived)
         events = self.call(item["id"] + "/history", role="reviewer")
@@ -255,7 +260,7 @@ class OccurrenceTest(DefectCase):
         self.assertEqual(self.call("stats?deviceId=S1-D1", role="manager", sid="S2")["total"], 0)
 
     def test_event_times_rollback_together_with_their_versions(self):
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db.begin_write()
         item = defects.handle(self.db, "POST", "S1", [], {}, "operator",
                               dict(REPORT, discoveredAt="2026-10-31T23:58"))
         defects.handle(self.db, "POST", "S1", [item["id"], "actions"], {}, "operator",
@@ -263,5 +268,5 @@ class OccurrenceTest(DefectCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM defects_event_times").fetchone()[0], 2)
         self.db.rollback()
         self.assertEqual(self.db.execute("SELECT count(*) FROM defects_event_times").fetchone()[0], 0)
-        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(testkit.orphans(self.db), [])
         self.reject(404, item["id"])

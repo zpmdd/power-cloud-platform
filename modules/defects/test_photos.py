@@ -1,10 +1,12 @@
-"""仅用内存库和程序生成的虚构色块验证缺陷分步附图。"""
+"""仅用隔离库和程序生成的虚构色块验证缺陷分步附图。"""
 
 import json
-import sqlite3
 from contextlib import contextmanager
+from unittest.mock import patch
 from uuid import uuid4
 
+import database
+import testkit
 from domain import Problem
 from modules import defects
 from modules.defects import photos
@@ -38,6 +40,7 @@ class DefectPhotoTest(DefectCase):
 
     @contextmanager
     def damaged(self, sql, *args):
+        self.db.begin_write()
         self.db.execute("SAVEPOINT fixture")
         try:
             self.assertGreater(self.db.execute(sql, args).rowcount, 0)
@@ -74,7 +77,7 @@ class DefectPhotoTest(DefectCase):
             ("UPDATE defects_photos SET id=? WHERE version=2 AND position=1", (changed_id,), second),
             ("UPDATE defects_photos SET name='虚构更名.png' WHERE version=2", (), second),
             ("UPDATE defects_photos SET content=? WHERE version=2 AND position=1", (replacement,), second),
-            ("UPDATE defects_photos SET content=zeroblob(1024) WHERE version=2 AND position=1", (), second),
+            ("UPDATE defects_photos SET content=? WHERE version=2 AND position=1", (bytes(1024),), second),
         ):
             with self.subTest(sql=sql), self.damaged(sql, *args):
                 self.mismatch(photos.check_restore, self.db)
@@ -100,16 +103,16 @@ class DefectPhotoTest(DefectCase):
     def test_old_step_never_backfilled_but_still_checks_bytes_and_links(self):
         item = self.step(self.record, "progress")
         old = [uuid4().hex, uuid4().hex]
-        with self.db:
-            self.db.execute("DROP TABLE defects_photo_rounds")
+        with testkit.transaction(self.db):
+            testkit.drop_table(self.db, "defects_photo_rounds")
             self.db.executemany("INSERT INTO defects_photos VALUES ('S1',?,2,?,?,?,'image/png',?)",
                                 [(self.did, n, pid, "虚构旧图", png(1024)) for n, pid in enumerate(old, 1)])
-        self.db.execute("PRAGMA query_only=ON")
-        self.assertIsNone(photos.check_restore(self.db))
-        self.assertIsNone(photos.require_available(self.db, "S1", self.did))
-        self.assertEqual(self.read(old[0])[2], png(1024))
-        self.db.execute("PRAGMA query_only=OFF")
-        with self.db:
+        with database.session(self.db.config, "demo") as reader:
+            self.assertIsNone(photos.check_restore(reader))
+            self.assertIsNone(photos.require_available(reader, "S1", self.did))
+            raw = defects.handle(reader, "GET", "S1", [self.did, "photos", old[0]], {}, "operator", {})
+            self.assertEqual(raw[2], png(1024))
+        with testkit.transaction(self.db):
             defects.initialize(self.db)
             defects.initialize(self.db)
         self.assertFalse(self.db.execute("SELECT 1 FROM defects_photo_rounds").fetchone())
@@ -117,11 +120,23 @@ class DefectPhotoTest(DefectCase):
         for field, value in (("name", " "), ("name", " 图"), ("name", "虚构/图"), ("name", "图" * 129),
                              ("id", "虚构坏编号"), ("mime", "image/gif"), ("mime", "image/jpeg"),
                              ("content", "非原图"), ("content", b""), ("content", png(MAX_BYTES + 1)),
-                             ("content", bytes(1024)), ("position", 2.5)):
+                             ("content", bytes(1024)), ("position", 3)):
             with self.subTest(field=field), self.damaged(
                     f"UPDATE defects_photos SET {field}=? WHERE position=1", value):
                 self.mismatch(photos.check_restore, self.db)
                 self.mismatch(self.read, old[1])
+
+        # 整数列不能原样存下 2.5。只在取原件时让数据库返回小数序号，其余字段仍用真实行。
+        run = self.db.run
+
+        def fractional_position(result, sql, params):
+            if sql.startswith("SELECT position,id,name,mime,"):
+                sql = sql.replace("SELECT position,", "SELECT CASE WHEN position=1 THEN 2.5 ELSE position END,", 1)
+            return run(result, sql, params)
+
+        with patch.object(self.db, "run", fractional_position):
+            self.mismatch(photos.check_restore, self.db)
+            self.mismatch(self.read, old[1])
         with self.damaged("DELETE FROM defects_photos WHERE position=1"):
             self.mismatch(photos.check_restore, self.db)
         # 仅据旧图无法检出末张丢失或同格式有效替换。不能由当前所剩内容补造依据。
@@ -137,20 +152,23 @@ class DefectPhotoTest(DefectCase):
 
     def test_orphan_wrong_station_version_and_action_are_rejected(self):
         self.step(self.record, "progress", photos=[upload(png())])
-        self.db.execute("PRAGMA foreign_keys=OFF")
-        for sql in (
-            "DELETE FROM defects_records WHERE version=2",
-            "DELETE FROM defects_history WHERE version=2",
-            "UPDATE defects_records SET version=1 WHERE version=2",
-            "UPDATE defects_records SET version=3 WHERE version=2",
-            "UPDATE defects_history SET action='start' WHERE version=2",
-            "UPDATE defects_history SET role='reviewer' WHERE version=2",
-            "UPDATE defects_photos SET version=1",
-            "UPDATE defects_photos SET stationId='S2'",
-            "UPDATE defects_photos SET defectId='missing'",
-        ):
-            with self.subTest(sql=sql), self.damaged(sql):
-                self.mismatch(photos.check_restore, self.db)
+        self.db._query("SET SESSION FOREIGN_KEY_CHECKS=0")
+        try:
+            for sql in (
+                "DELETE FROM defects_records WHERE version=2",
+                "DELETE FROM defects_history WHERE version=2",
+                "UPDATE defects_records SET version=1 WHERE version=2",
+                "UPDATE defects_records SET version=3 WHERE version=2",
+                "UPDATE defects_history SET action='start' WHERE version=2",
+                "UPDATE defects_history SET role='reviewer' WHERE version=2",
+                "UPDATE defects_photos SET version=1",
+                "UPDATE defects_photos SET stationId='S2'",
+                "UPDATE defects_photos SET defectId='missing'",
+            ):
+                with self.subTest(sql=sql), self.damaged(sql):
+                    self.mismatch(photos.check_restore, self.db)
+        finally:
+            self.db._query("SET SESSION FOREIGN_KEY_CHECKS=1")
         # 原件和校验记录一起错挂至另一个真实存在的进展，仍须从原轮次依据判错。
         other = self.call(body=REPORT)
         self.call(other["id"] + "/actions", dict(action="progress", version=1, note="虚构对照"))
@@ -160,26 +178,20 @@ class DefectPhotoTest(DefectCase):
         self.assertIsNone(photos.check_restore(self.db))
 
     def test_failed_manifest_write_is_atomic_and_lists_do_not_load_photos(self):
-        self.db.execute("""
-            CREATE TEMP TRIGGER reject_round BEFORE INSERT ON defects_photo_rounds
-            BEGIN SELECT RAISE(ABORT, '虚构校验记录失败'); END""")
-        with self.assertRaises(sqlite3.IntegrityError):
+        testkit.reject_write(self.db, "reject_round", "defects_photo_rounds")
+        with self.assertRaises(database.IntegrityError):
             self.step(self.record, "submit", photos=[upload(jpeg(), "jpeg")],
                       recoveredAt="2024-12-01T00:00")
         self.assertEqual(self.call(self.did), self.record)
         for table in ("defects_photos", "defects_photo_rounds"):
             self.assertFalse(self.db.execute("SELECT 1 FROM " + table).fetchone())
-        self.db.execute("DROP TRIGGER reject_round")
+        testkit.allow_write(self.db, "reject_round")
         self.step(self.record, "progress", photos=[upload(png())])
 
-        def deny_photo_reads(action, table, *_):
-            if action == sqlite3.SQLITE_READ and table in ("defects_photos", "defects_photo_rounds"):
-                return sqlite3.SQLITE_DENY
-            return sqlite3.SQLITE_OK
-
-        self.db.set_authorizer(deny_photo_reads)
-        for route in ("", "stats", "stats/report"):
-            self.assertTrue(self.call(route))
+        with testkit.trace(self.db) as queries:
+            for route in ("", "stats", "stats/report"):
+                self.assertTrue(self.call(route))
+        self.assertFalse(any("defects_photos" in sql or "defects_photo_rounds" in sql for sql in queries))
 
     def test_order_and_binary_are_preserved_only_on_their_own_step(self):
         samples = [(jpeg(), "jpeg"), (png(MAX_BYTES), "png"), (jpeg(progressive=True), "jpeg")]
@@ -199,7 +211,7 @@ class DefectPhotoTest(DefectCase):
         archived = self.step(revised, "archive")
         self.assertIsNone(archived["recoveredAt"])
         self.assertEqual([e["version"] for e in archived["history"] if "photos" in e], [2, 3])
-        with self.db:
+        with testkit.transaction(self.db):
             defects.initialize(self.db)
         self.assertEqual(self.call(self.did), archived)
         self.assertEqual(self.call(self.did + "/history", role="manager"), archived["history"])
@@ -252,27 +264,25 @@ class DefectPhotoTest(DefectCase):
         self.reject(404, self.did + suffix, sid="S2", role="manager")
         self.reject(403, self.did + suffix, sid="S2")
         self.reject(400, self.did + suffix + "?version=2")
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("UPDATE defects_records SET version=1 WHERE id=?", (self.did,))
         self.reject(404, self.did + suffix)
         self.assertEqual(self.call(self.did + "/history"), self.record["history"])
 
     def test_late_insert_failure_rolls_back_only_the_current_step(self):
-        self.db.execute("""
-            CREATE TEMP TRIGGER reject_second BEFORE INSERT ON defects_photos
-            WHEN NEW.position=2 BEGIN SELECT RAISE(ABORT, '虚构写入失败'); END""")
-        self.db.execute("BEGIN IMMEDIATE")
+        testkit.reject_write(self.db, "reject_second", "defects_photos", "NEW.`position`=2")
+        self.db.begin_write()
         image = upload(png())
         args = (self.db, "POST", "S1", [self.did, "actions"], {}, "operator")
         saved = defects.handle(*args, dict(action="progress", version=1, note="虚构进展", photos=[image]))
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaises(database.IntegrityError):
             defects.handle(*args, dict(action="submit", version=2, note="虚构提交",
                                        recoveredAt="2024-12-01T00:00", photos=[image, image]))
         self.assertTrue(self.db.in_transaction)
         self.assertEqual(defects.handle(self.db, "GET", "S1", [self.did], {}, "reviewer", {}), saved)
         self.assertEqual(self.db.execute("SELECT count(*) FROM defects_photos").fetchone()[0], 1)
         self.assertEqual(self.db.execute("SELECT count(*) FROM defects_event_times WHERE version>1").fetchone()[0], 0)
-        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(testkit.orphans(self.db), [])
         self.db.rollback()
         self.assertEqual(self.call(self.did), self.record)
         self.assertEqual(self.db.execute("SELECT count(*) FROM defects_photos").fetchone()[0], 0)

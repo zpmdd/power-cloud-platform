@@ -1,6 +1,7 @@
 """消缺时只能补报未知损失。初报、每次送审和最终确认可分别核对。"""
 from unittest.mock import patch
 
+import testkit
 from domain import Problem
 from modules import defects
 
@@ -47,7 +48,7 @@ class LossTest(DefectCase):
             self.reject(409, "stats/export?snapshot=" + before["snapshot"])
             self.assertEqual(next(x for x in self.call() if x["id"] == item["id"])["lostKwh"], amount)
             self.assertIsNone(self.db.execute("SELECT lostKwh FROM defects_records WHERE id=?", (item["id"],)).fetchone()[0])
-            with self.db:
+            with testkit.transaction(self.db):
                 defects.initialize(self.db)
             self.assertEqual(self.call(item["id"]), done)
 
@@ -64,7 +65,7 @@ class LossTest(DefectCase):
                 returned = self.step(first, "return")
                 proposed = self.step(returned, "submit", proposedLostKwh=3)
                 done = self.step(proposed, "archive", confirmLostKwh=3)
-                with self.db:
+                with testkit.transaction(self.db):
                     self.db.execute(change)
                     defects.initialize(self.db)
                 self.reject(409, done["id"])
@@ -72,13 +73,13 @@ class LossTest(DefectCase):
                 if not change.endswith("version=2"):
                     self.reject(409, "stats/report")
                 self.assertTrue(self.call(sid="S2", role="manager"))
-                with self.db:
+                with testkit.transaction(self.db):
                     self.db.execute("DELETE FROM defects_loss_entries")
                     self.db.execute("DELETE FROM defects_loss_receipts")
 
     def test_missing_pending_supplement_blocks_blank_confirmation_and_rolls_back(self):
         submitted = self.step(self.call(body=REPORT), "submit", proposedLostKwh=0)
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("DELETE FROM defects_loss_entries")
         self.reject(409, submitted["id"] + "/actions", dict(action="archive", version=2), "reviewer")
         self.assertEqual(tuple(self.db.execute("SELECT version,status FROM defects_records WHERE id=?",
@@ -86,12 +87,12 @@ class LossTest(DefectCase):
 
     def test_legacy_proposal_survives_upgrade_without_inventing_an_original_receipt(self):
         submitted = self.step(self.call(body=REPORT), "submit", proposedLostKwh=0)
-        with self.db:
-            self.db.execute("DROP TABLE defects_loss_receipts")
+        with testkit.transaction(self.db):
+            testkit.drop_table(self.db, "defects_loss_receipts")
             defects.initialize(self.db)
         self.assertEqual(self.call(submitted["id"]), submitted)
         self.step(submitted, "archive", confirmLostKwh=0)
-        with self.db:
+        with testkit.transaction(self.db):
             defects.initialize(self.db)
         self.assertEqual([tuple(r) for r in self.db.execute(
             "SELECT version,kwh,source FROM defects_loss_receipts ORDER BY version")],
@@ -100,14 +101,17 @@ class LossTest(DefectCase):
     def test_inconsistent_old_pair_rolls_back_upgrade(self):
         submitted = self.step(self.call(body=REPORT), "submit", proposedLostKwh=1)
         self.step(submitted, "archive", confirmLostKwh=1)
-        with self.db:
-            self.db.execute("DROP TABLE defects_loss_receipts")
+        with testkit.transaction(self.db):
+            testkit.drop_table(self.db, "defects_loss_receipts")
             self.db.execute("DELETE FROM defects_loss_entries WHERE version=2")
-        with self.assertRaises(Problem) as failure, self.db:
+        before = testkit.contents(self.db)
+        self.assertNotIn("defects_loss_receipts", before)
+        with self.assertRaises(Problem) as failure, testkit.transaction(self.db):
             defects.initialize(self.db)
         self.assertEqual(failure.exception.status, 409)
-        self.assertFalse(self.db.execute("SELECT 1 FROM sqlite_master WHERE name='defects_loss_receipts'").fetchone())
-        self.assertEqual(self.db.execute("SELECT count(*) FROM defects_loss_entries").fetchone()[0], 1)
+        # 建表会提交，失败时新增表应为空，所有原有业务表及数据应保持不变。
+        self.assertEqual(testkit.contents(self.db), dict(before, defects_loss_receipts=[]))
+        self.assertEqual(len(before["defects_loss_entries"]), 1)
 
     def test_return_never_carries_forward_a_proposal(self):
         first = self.step(self.call(body=REPORT), "submit", proposedLostKwh=9)

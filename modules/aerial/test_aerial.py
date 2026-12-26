@@ -1,14 +1,12 @@
 """所有登记、遥测和身份均为临时库中的虚构样例。"""
 
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
 
+import database
+import testkit
 from domain import Problem
 from modules import aerial, sites
 
@@ -23,22 +21,14 @@ def receipt(version, seq, status, progress):
                 progress=progress, note="虚构任务进度")
 
 
-def connect(path=":memory:"):
-    db = sqlite3.connect(path)
-    db.execute("PRAGMA foreign_keys=ON")
-    db.row_factory = sqlite3.Row
-    return db
-
-
 class AerialTest(unittest.TestCase):
     def setUp(self):
-        self.db = connect()
-        self.addCleanup(self.db.close)
+        self.db = testkit.module_db(self)
         aerial.initialize(self.db)
         self.actor = uuid4().hex
 
     def call(self, path="", data=None, role="operator", sid="S1", actor=None):
-        with self.db:
+        with testkit.transaction(self.db):
             return aerial.handle(self.db, "GET" if data is None else "POST", sid,
                                  path.split("/") if path else [], {}, role, data or {}, actor_id=actor)
 
@@ -193,7 +183,7 @@ class AerialTest(unittest.TestCase):
 
     def test_two_stations_identical_codes_and_receipts_are_independent(self):
         sid = "T" + uuid4().hex[:12]
-        with self.db:
+        with testkit.transaction(self.db):
             sites.initialize(self.db)
             self.db.execute("INSERT INTO trial_stations VALUES(?,?,1,?,?,?)",
                             (sid, "虚构演练站", "demo", "虚构项目", uuid4().hex))
@@ -210,18 +200,17 @@ class AerialTest(unittest.TestCase):
         self.assertEqual(len(self.call("alerts")), 1)
         self.assertEqual(self.call("alerts", sid=sid), [])
         self.assertEqual(self.call(role="manager", sid="S2")["drones"], [])
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("UPDATE sites_versions SET status='disabled' WHERE station=?", (sid,))
         self.reject(403, role="manager", sid=sid)
         self.assertIsNone(aerial.check_restore(self.db))
 
     def test_caller_controls_commit_and_history_failure_rolls_back_only_one_step(self):
         db = self.db
-        db.execute("BEGIN IMMEDIATE")
+        testkit.reject_write(db, "refuse_event", "aerial_history", "NEW.`version`=2")
+        db.begin_write()
         nest = aerial.handle(db, "POST", "S1", ["nests"], {}, "operator", dict(code="n", name="虚构机巢"))
-        db.execute("""CREATE TEMP TRIGGER refuse_event BEFORE INSERT ON aerial_history
-                      WHEN NEW.version=2 BEGIN SELECT RAISE(ABORT,'虚构回滚'); END""")
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaises(database.IntegrityError):
             aerial.handle(db, "POST", "S1", ["nests", nest["id"], "telemetry"], {}, "operator", reading(1, 1, 5))
         self.assertTrue(db.in_transaction)
         self.assertEqual(aerial.handle(db, "GET", "S1", ["nests"], {}, "reviewer", {}), [nest])
@@ -235,75 +224,79 @@ class AerialTest(unittest.TestCase):
         self.call(f"drones/{drone}/telemetry", reading(2, 2, 65))
         task = self.task(nest, drone)
         self.call(f"tasks/{task['id']}/receipts", receipt(1, 1, "inProgress", 60))
-        self.db.execute("PRAGMA foreign_keys=OFF")
-        for sql, args in (
-            ("DELETE FROM aerial_history WHERE serial=3", ()),
-            ("DELETE FROM aerial_history WHERE serial=6", ()),
-            ("DELETE FROM aerial_records WHERE id=?", (nest,)),
-            ("UPDATE aerial_records SET code='OTHER' WHERE id=?", (nest,)),
-            ("UPDATE aerial_records SET digest='x' WHERE id=?", (drone,)),
-            ("UPDATE aerial_history SET serial=7 WHERE serial=4", ()),
-            ("UPDATE aerial_history SET stationId='S2' WHERE serial=5", ()),
-            ("UPDATE aerial_history SET version=8 WHERE serial=3", ()),
-            ("UPDATE aerial_history SET messageId='other' WHERE serial=3", ()),
-            ("UPDATE aerial_history SET request='[]' WHERE serial=3", ()),
-            ("UPDATE aerial_history SET snapshot='{' WHERE serial=3", ()),
-            ("UPDATE aerial_history SET snapshot=replace(snapshot,?,?) WHERE serial=3", (self.actor, uuid4().hex)),
-            ("UPDATE aerial_history SET snapshot=replace(snapshot,'lowBattery','online') WHERE serial=3", ()),
-            ("UPDATE aerial_history SET request=replace(request,?,?) WHERE serial=5", (drone, uuid4().hex)),
-            ("UPDATE aerial_history SET request=replace(request,'\"sequence\":1','\"sequence\":2') WHERE serial=6", ()),
-            ("UPDATE aerial_history SET snapshot=replace(snapshot,'+08:00','+00:00') WHERE serial=5", ()),
-            ("UPDATE aerial_history SET snapshot=replace(snapshot,'operator','manager') WHERE serial=6", ()),
-        ):
-            with self.subTest(sql=sql):
-                self.db.execute("SAVEPOINT damaged")
-                try:
-                    self.assertEqual(self.db.execute(sql, args).rowcount, 1)
-                    changes = self.db.total_changes
-                    with self.assertRaises(Problem) as caught:
-                        aerial.check_restore(self.db)
-                    self.assertEqual((caught.exception.status, str(caught.exception)),
-                                     (409, "航巡演练记录、关联或回执历史不一致"))
-                    self.assertEqual(self.db.total_changes, changes)
-                finally:
-                    self.db.execute("ROLLBACK TO damaged")
-                    self.db.execute("RELEASE damaged")
+        self.db._query("SET SESSION FOREIGN_KEY_CHECKS=0")
+        try:
+            for sql, args in (
+                ("DELETE FROM aerial_history WHERE serial=3", ()),
+                ("DELETE FROM aerial_history WHERE serial=6", ()),
+                ("DELETE FROM aerial_records WHERE id=?", (nest,)),
+                ("UPDATE aerial_records SET code='OTHER' WHERE id=?", (nest,)),
+                ("UPDATE aerial_records SET digest='x' WHERE id=?", (drone,)),
+                ("UPDATE aerial_history SET serial=7 WHERE serial=4", ()),
+                ("UPDATE aerial_history SET stationId='S2' WHERE serial=5", ()),
+                ("UPDATE aerial_history SET version=8 WHERE serial=3", ()),
+                ("UPDATE aerial_history SET messageId='other' WHERE serial=3", ()),
+                ("UPDATE aerial_history SET request='[]' WHERE serial=3", ()),
+                ("UPDATE aerial_history SET snapshot='{' WHERE serial=3", ()),
+                ("UPDATE aerial_history SET snapshot=replace(snapshot,?,?) WHERE serial=3", (self.actor, uuid4().hex)),
+                ("UPDATE aerial_history SET snapshot=replace(snapshot,'lowBattery','online') WHERE serial=3", ()),
+                ("UPDATE aerial_history SET request=replace(request,?,?) WHERE serial=5", (drone, uuid4().hex)),
+                ("UPDATE aerial_history SET request=replace(request,'\"sequence\":1','\"sequence\":2') WHERE serial=6", ()),
+                ("UPDATE aerial_history SET snapshot=replace(snapshot,'+08:00','+00:00') WHERE serial=5", ()),
+                ("UPDATE aerial_history SET snapshot=replace(snapshot,'operator','manager') WHERE serial=6", ()),
+            ):
+                with self.subTest(sql=sql):
+                    self.db.begin_write()
+                    self.db.execute("SAVEPOINT damaged")
+                    try:
+                        self.assertEqual(self.db.execute(sql, args).rowcount, 1)
+                        changes = self.db.total_changes
+                        with self.assertRaises(Problem) as caught:
+                            aerial.check_restore(self.db)
+                        self.assertEqual((caught.exception.status, str(caught.exception)),
+                                         (409, "航巡演练记录、关联或回执历史不一致"))
+                        self.assertEqual(self.db.total_changes, changes)
+                    finally:
+                        self.db.execute("ROLLBACK TO damaged")
+                        self.db.execute("RELEASE damaged")
+        finally:
+            self.db._query("SET SESSION FOREIGN_KEY_CHECKS=1")
         self.assertIsNone(aerial.check_restore(self.db))
 
     def test_old_schema_restart_and_concurrent_messages(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "sample.sqlite"
-            with closing(connect(path)) as db, db:
-                db.execute("CREATE TABLE original(v TEXT)")
-                db.execute("INSERT INTO original VALUES('虚构旧资料')")
-                aerial.initialize(db)
-                nest = aerial.handle(db, "POST", "S1", ["nests"], {}, "operator", dict(code="n", name="虚构机巢"))
-            tail = ["nests", nest["id"], "telemetry"]
-            barrier = Barrier(2, timeout=5)
+        config = testkit.fresh(self)
+        with database.session(config, "demo", prepare=True) as db:
+            db.execute("CREATE TABLE original(v TEXT)")
+            db.execute("INSERT INTO original VALUES('虚构旧资料')")
+            aerial.initialize(db)
+            nest = aerial.handle(db, "POST", "S1", ["nests"], {}, "operator", dict(code="n", name="虚构机巢"))
+        tail = ["nests", nest["id"], "telemetry"]
+        barrier = Barrier(2, timeout=5)
 
-            def send(body):
-                with closing(connect(path)) as db, db:
-                    barrier.wait()
-                    try:
-                        return aerial.handle(db, "POST", "S1", tail, {}, "operator", body)
-                    except Problem as exc:
-                        return exc.status
+        def send(body):
+            barrier.wait()
+            with database.session(config, "demo", write=True) as db:
+                try:
+                    return aerial.handle(db, "POST", "S1", tail, {}, "operator", body)
+                except Problem as exc:
+                    return exc.status
 
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                first, second = pool.map(send, [reading(1, 1, 12)] * 2)
-                self.assertEqual(first, second)
-                self.assertEqual(first["version"], 2)
-                results = list(pool.map(send, [reading(2, 2, 42, "two"), reading(2, 2, 83, "another")]))
-                self.assertEqual(results.count(409), 1)
-            with closing(connect(path)) as db, db:
-                aerial.initialize(db)
-                self.assertEqual(db.execute("SELECT v FROM original").fetchone()[0], "虚构旧资料")
-                self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
-            before = path.read_bytes()
-            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-                history = aerial.handle(db, "GET", "S1", tail[:2] + ["history"], {}, "manager", {})
-                self.assertEqual([item["version"] for item in history], [1, 2, 3])
-                self.assertEqual(history[1], first)
-                self.assertIn(history[2], results)
-                self.assertIsNone(aerial.check_restore(db))
-            self.assertEqual(before, path.read_bytes())
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.map(send, [reading(1, 1, 12)] * 2)
+            self.assertEqual(first, second)
+            self.assertEqual(first["version"], 2)
+            results = list(pool.map(send, [reading(2, 2, 42, "two"), reading(2, 2, 83, "another")]))
+            self.assertEqual(results.count(409), 1)
+        with database.session(config, "demo", prepare=True) as db:
+            aerial.initialize(db)
+            self.assertEqual(db.execute("SELECT v FROM original").fetchone()[0], "虚构旧资料")
+            self.assertEqual(testkit.orphans(db), [])
+        with database.session(config, "demo") as db:
+            before = testkit.contents(db)
+            history = aerial.handle(db, "GET", "S1", tail[:2] + ["history"], {}, "manager", {})
+            self.assertEqual([item["version"] for item in history], [1, 2, 3])
+            self.assertEqual(history[1], first)
+            self.assertIn(history[2], results)
+            self.assertIsNone(aerial.check_restore(db))
+        with database.session(config, "demo") as db:
+            self.assertEqual(before, testkit.contents(db))

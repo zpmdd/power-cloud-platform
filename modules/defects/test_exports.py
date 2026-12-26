@@ -8,6 +8,7 @@ from http.client import HTTPConnection
 from unittest.mock import patch
 from urllib.parse import parse_qs, unquote, urlencode
 
+import testkit
 import test_accounts_http
 from modules import defects
 
@@ -81,16 +82,16 @@ class ReportPeriodTest(DefectCase):
         for kind in (None, None, "", "未记录", "null", "逆变器"):
             day = "2024-02-29" if kind is None else "2024-03-01"
             item = self.report(day + "T10:00:00")
-            # 仅在内存库模拟历史缺项。空串和 SQL NULL 的原值都要保留。
+            # 仅在隔离库模拟历史缺项。空串和 SQL NULL 的原值都要保留。
             item["deviceType"] = kind
             if not kind:
                 item.update(deviceId=kind, categoryId=kind, status=kind)
-            with self.db:
+            with testkit.transaction(self.db):
                 self.db.execute("""UPDATE defects_records SET deviceType=:deviceType, deviceId=:deviceId,
                                    categoryId=:categoryId, status=:status WHERE stationId=:stationId AND id=:id""",
                                 item)
             items.insert(0, item)
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         self.compare(PERIOD, items)
         view = self.call("stats/report?" + PERIOD)
         self.assertEqual(view, self.call("stats/report?" + PERIOD, role="reviewer"))
@@ -128,9 +129,9 @@ class ReportPeriodTest(DefectCase):
         values = ["   ", "\t　\u00a0", " \ufeff", "未记录（仅统计）", " 逆变器 ", "逆变器"]
         for value in values:
             item = self.report("2024-03-01T10:00:00")
-            with self.db:
-                self.db.execute("""UPDATE defects_records SET deviceType=?1,deviceId=?1,categoryId=?1
-                                   WHERE stationId=?2 AND id=?3""", (value, item["stationId"], item["id"]))
+            with testkit.transaction(self.db):
+                self.db.execute("""UPDATE defects_records SET deviceType=?,deviceId=?,categoryId=?
+                                   WHERE stationId=? AND id=?""", (value, value, value, item["stationId"], item["id"]))
         report = self.call("stats/report?" + PERIOD)
         for field in ("byDeviceType", "byDevice", "byCategory"):
             self.assertEqual(report["stats"][field], {"": 3, "未记录（仅统计）": 1, " 逆变器 ": 1, "逆变器": 1})
@@ -240,7 +241,7 @@ class ReportPeriodTest(DefectCase):
             self.call(path, dict(action="submit", version=2, note="虚构处理"))
             self.call(path, dict(action="archive", version=3), "reviewer")
         # 仅在内存夹具加入旧格式的发现和恢复时刻。
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.executemany("INSERT INTO defects_event_times VALUES ('S1', ?, ?, ?)", [
                 (did, 1, "2024-03-01T00:59:59+09:00"), (did, 3, "2024-02-29T16:00:02Z")])
         source = self.call(did)
