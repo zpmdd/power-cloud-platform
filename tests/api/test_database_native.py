@@ -14,11 +14,12 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services/api"))
 import server
-from check_business_restore import check_records
+from check_business_restore import check_records, schema
 from database import Connection, IntegrityError, OperationalError, connect, session, settings
 from domain import Problem
 from identity import AccountDirectory, create_account, test_business, test_photo_access
 from modules.defects import photos as defect_photos
+from restore_support import Mismatch
 
 
 def png(size=None):
@@ -145,6 +146,31 @@ class NativeTest(unittest.TestCase):
             with session(settings(), self.mode) as db:
                 self.assertEqual(db.execute(query).fetchall(), before)
 
+    def check_disabled_constraint(self):
+        # 仅在本轮新建的空库跑完业务并关服后操作，行数据本身仍完整。
+        with session(settings(), self.mode, prepare=True) as db:
+            if db.mysql:
+                table, key = db._query("""SELECT TABLE_NAME,CONSTRAINT_NAME
+                    FROM information_schema.TABLE_CONSTRAINTS
+                    WHERE TABLE_SCHEMA=DATABASE() AND CONSTRAINT_TYPE='CHECK' ORDER BY TABLE_NAME""").fetchone()
+                change = f"ALTER TABLE `{table}` ALTER CHECK `{key}` {{}}"
+                off, on = "NOT ENFORCED", "ENFORCED"
+            else:
+                table, key = db._query("""SELECT TABLE_NAME,CONSTRAINT_NAME FROM ALL_CONSTRAINTS
+                    WHERE OWNER=? AND CONSTRAINT_TYPE='R' ORDER BY TABLE_NAME""", (db.config.name,)).fetchone()
+                change = f'ALTER TABLE "{table}" {{}} CONSTRAINT "{key}"'
+                off, on = "DISABLE", "ENABLE"
+            for identifier in (table, key):
+                self.assertRegex(identifier, r"^[A-Za-z0-9_$]+$")
+            before = schema(db)
+            db._query(change.format(off))
+            try:
+                with self.assertRaisesRegex(Mismatch, "未启用的约束"):
+                    schema(db)
+            finally:
+                db._query(change.format(on))
+            self.assertEqual(schema(db), before)
+
     def test_round_trip(self):
         url = "/stations/S1/"
         picture = png(420 * 1024)
@@ -249,3 +275,4 @@ class NativeTest(unittest.TestCase):
                 self.request("operator", url + "tasks", status=401)
         with self.assertRaises(Problem), session(settings(), "identity"):
             self.fail("不得混用业务和账号库")
+        self.check_disabled_constraint()

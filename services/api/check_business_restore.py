@@ -95,6 +95,8 @@ def _expected(mysql):
 def _catalog(db):
     # 只查询当前连接的模式，不把系统生成的约束名当作业务标识。
     if db.mysql:
+        disabled = db._query("""SELECT 1 FROM information_schema.TABLE_CONSTRAINTS
+            WHERE TABLE_SCHEMA=DATABASE() AND ENFORCED='NO'""").fetchone()
         columns = db._query("""SELECT TABLE_NAME,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA
             FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME,ORDINAL_POSITION""")
         keys = db._query("""SELECT TABLE_NAME,CONSTRAINT_NAME,COLUMN_NAME,REFERENCED_TABLE_NAME,
@@ -108,6 +110,8 @@ def _catalog(db):
             FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() ORDER BY TRIGGER_NAME""")
     else:
         owner = (db.config.name,)
+        disabled = db._query("""SELECT 1 FROM ALL_CONSTRAINTS
+            WHERE OWNER=? AND CONSTRAINT_TYPE IN ('P','U','R','C') AND STATUS<>'ENABLED'""", owner).fetchone()
         columns = db._query("""SELECT TABLE_NAME,COLUMN_NAME,DATA_TYPE,CHAR_LENGTH,CHAR_USED,DATA_SCALE,NULLABLE
             FROM ALL_TAB_COLUMNS WHERE OWNER=? AND TABLE_NAME IN
                 (SELECT TABLE_NAME FROM ALL_TABLES WHERE OWNER=?) ORDER BY TABLE_NAME,COLUMN_ID""", owner * 2)
@@ -122,6 +126,7 @@ def _catalog(db):
             WHERE i.OWNER=? ORDER BY i.TABLE_NAME,i.INDEX_NAME,c.COLUMN_POSITION""", owner)
         triggers = db._query("""SELECT TRIGGER_NAME,TABLE_NAME,TRIGGERING_TYPE,TRIGGERING_EVENT,TRIGGER_BODY,STATUS
             FROM ALL_TRIGGERS WHERE OWNER=? ORDER BY TRIGGER_NAME""", owner)
+    require(not disabled, "数据库存在未启用的约束，无法核实恢复结果")
     return tuple(columns), tuple(keys), tuple(indexes), tuple(triggers)
 
 
