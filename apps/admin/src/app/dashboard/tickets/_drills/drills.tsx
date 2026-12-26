@@ -136,7 +136,7 @@ export default function Drills() {
                         </p>
                       </td>
                       <td className="hidden @xl:table-cell">{types[row.type]}</td>
-                      <td className="whitespace-normal">
+                      <td>
                         {states[row.status]}
                         <p className="text-muted-foreground text-xs">V{row.version}</p>
                       </td>
