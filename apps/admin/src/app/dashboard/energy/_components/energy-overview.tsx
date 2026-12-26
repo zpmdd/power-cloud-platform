@@ -15,7 +15,17 @@ import { type Day, type Energy, number, reconcile, signed } from "@/lib/power";
 import type { DayView } from "./energy-report";
 import { GenerationChart } from "./generation-chart";
 
-export function EnergyOverview({ energy, open }: { energy: Energy; open: (day: Day, view: DayView) => void }) {
+export function EnergyOverview({
+  energy,
+  selected,
+  selectDate,
+  open,
+}: {
+  energy: Energy;
+  selected: Day | undefined;
+  selectDate: (date: string) => void;
+  open: (day: Day, view: DayView) => void;
+}) {
   const { daysInMonth, sum, difference, rate, delta, dailyTarget, revised } = reconcile(energy);
   const hasRecords = energy.days.length > 0;
   const comparable = energy.hasPlan && hasRecords;
@@ -70,10 +80,12 @@ export function EnergyOverview({ energy, open }: { energy: Energy; open: (day: D
           </div>
         ))}
       </section>
-      {hasRecords && (
+      {selected && (
         <div className="grid items-stretch gap-4 @4xl:grid-cols-[minmax(0,1fr)_minmax(16rem,27%)]">
           <GenerationChart
             days={energy.days}
+            selected={selected}
+            selectDate={selectDate}
             calendar={calendar}
             dailyTarget={energy.hasPlan ? dailyTarget : null}
             open={open}

@@ -15,22 +15,38 @@ function scaleStep(peak: number) {
   return Math.ceil(raw / magnitude) * magnitude;
 }
 
+export type DaySelection = {
+  date?: string;
+  missingDates?: string[];
+  planVersion?: number;
+};
+
+export function selectedDay(days: Day[], selection: DaySelection, planVersion?: number) {
+  // 补录和计划共用刷新入口。只有计划未变且恰好新增一天时，才能从缺报清单定位。
+  if (selection.missingDates?.length && selection.planVersion === planVersion) {
+    const added = days.filter((day) => selection.missingDates?.includes(day.date));
+    if (added.length === 1) return added[0];
+  }
+  return days.find((day) => day.date === selection.date) ?? days.at(-1);
+}
+
 export function GenerationChart({
   days,
+  selected,
+  selectDate,
   calendar,
   dailyTarget,
   open,
 }: {
   days: Day[];
+  selected: Day;
+  selectDate: (date: string) => void;
   calendar: { date: string; day?: Day }[];
   dailyTarget: number | null;
   open: (day: Day, view: DayView) => void;
 }) {
   const { role } = useStation();
-  const [date, setDate] = useState(days.at(-1)?.date);
   const [hover, setHover] = useState<string>();
-  const selected = days.find((day) => day.date === date) ?? days[0];
-  if (!selected) return null;
   const preview = hover === selected.date ? undefined : days.find((day) => day.date === hover);
   const step = scaleStep(Math.max(dailyTarget ?? 0, ...days.map((day) => day.kwh)));
   const asPercent = (kwh: number) => `${(kwh / (4 * step)) * 100}%`;
@@ -108,10 +124,10 @@ export function GenerationChart({
                   if (event.pointerType === "mouse") setHover(day.date);
                 }}
                 onClick={() => {
-                  setDate(day.date);
+                  selectDate(day.date);
                   setHover(undefined);
                 }}
-                onFocus={() => setDate(day.date)}
+                onFocus={() => selectDate(day.date)}
                 aria-label={`${day.date} 发电 ${number(day.kwh)} kWh`}
                 aria-pressed={day.date === selected.date}
                 className="group hover:bg-muted/70 relative flex min-w-0 flex-1 items-end justify-center rounded-sm"
