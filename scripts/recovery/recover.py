@@ -320,7 +320,8 @@ def access_difference(current, restored):
     menus = sum(current[k].get("hiddenPages", []) != restored[k].get("hiddenPages", []) for k in both)
     before = {(k, s) for k in active for s in current[k]["stations"]}
     after = {(k, s) for k in target for s in restored[k]["stations"]}
-    return (f"当前至拟恢复，重新启用 {len(enabled)} 个，新增可用账号 {len(new)} 个，"
+    warning = "请保持隔离，复核账号启用、岗位或站点授权的变化。\n" if active != target or roles or before != after else ""
+    return (f"{warning}当前至拟恢复，重新启用 {len(enabled)} 个，新增可用账号 {len(new)} 个，"
             f"不再可用 {len(active-target)} 个，换岗 {roles} 个。"
             f"账号与站点授权新增 {len(after-before)} 对，移除 {len(before-after)} 对。"
             f"菜单变化 {menus} 个。仅比较账号库末版，另核组织关联及业务访问权限。")
@@ -367,7 +368,8 @@ def linked_difference(source, current, target, restored):
         active, old = linked_scope(before, current)
         effective, new = linked_scope(after, restored)
     changed = sum(old[k] != new[k] for k in old.keys() & new.keys())
-    return (f"结合组织关联后，有效站点授权新增 {len(effective-active)} 对，移除 {len(active-effective)} 对。"
+    warning = "请保持隔离，拟恢复的权限可能包含已撤销的站点。\n" if effective - active else ""
+    return (f"{warning}结合组织关联后，有效站点授权新增 {len(effective-active)} 对，移除 {len(active-effective)} 对。"
             f"两边共有的账号中，关联或命中来源变化 {changed} 个。请按岗位复核实际业务入口。")
 
 
@@ -416,6 +418,8 @@ def current_difference(args, read, current, source, target, restored):
         if source:
             require(digest(read(source)) == trusted["business"], "当前业务库与预留配对清单不一致")
             notices.append(linked_difference(source, active, target, restored))
+        else:
+            notices.append("未对照当前业务库，无法确认组织关联后的实际访问范围。请补充 --current-business。")
         return "\n".join(notices)
 
 
@@ -457,9 +461,11 @@ def pair(args):
             write_manifest(work, dict(format=PAIR_FORMAT, commit=args.commit, backupTime=args.backup_time, **hashes))
             success = "已生成独立双库配对清单"
         else:
-            success = ("双库恢复预检通过。" if baseline else "") + "程序提交、备份时点和双库内容均与清单一致"
+            success = ("双库恢复预检通过。开放访问前仍须独立核对当前权限。\n" if baseline else "") + "程序提交、备份时点和双库内容均与清单一致。"
             if current:
                 success += "\n" + current_difference(args, read, current, source, target, restored)
+            elif baseline:
+                success += "\n未对照当前授权。请另取当前双库副本，使用 --compare-current 和 --current-business 核对撤权。"
     print(success)
 
 

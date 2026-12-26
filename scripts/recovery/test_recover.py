@@ -379,6 +379,8 @@ class PairTest(CommandTest):
                               "--current-business", current)
         self.assertIn("菜单变化 0 个", result)
         self.assertIn("有效站点授权新增 0 对，移除 0 对", result)
+        self.assertNotIn("请保持隔离", result)
+        self.assertNotIn("未对照", result)
         self.assertEqual(fingerprint(old), original)
 
         with session(old, "identity") as db:
@@ -430,6 +432,8 @@ class PairTest(CommandTest):
                 self.assertNotIn("预检通过", log)
             else:
                 self.assertIn("预检通过", log)
+                self.assertIn("未对照当前授权", log)
+                self.assertIn("--compare-current", log)
             self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
 
         check()
@@ -472,6 +476,8 @@ class PairTest(CommandTest):
         before = {p: fingerprint(p) for p in self.root.iterdir()}
         self.assertNotIn("重新启用", self.command(*args))
         result = self.command(*args, "--compare-current", current, reference)
+        self.assertIn("请保持隔离，复核账号", result)
+        self.assertIn("未对照当前业务库", result)
         for expected in ("重新启用 1 个", "不再可用 1 个", "新增 2 对", "移除 1 对"):
             self.assertIn(expected, result)
         for hidden in (actor, manager, self.username, "S1", "S2", "reviewer", "operator"):
@@ -502,6 +508,8 @@ class PairTest(CommandTest):
                               "--expect-current-pair-sha256", sha256(reference.read_bytes()).hexdigest())
         self.assertIn("账号与站点授权新增 0 对，移除 0 对", result)
         self.assertIn("有效站点授权新增 1 对，移除 0 对", result)
+        self.assertIn("可能包含已撤销的站点", result)
+        self.assertNotIn("未对照", result)
         self.assertIn("关联或命中来源变化 1 个", result)
         for hidden in (actor, "S1", self.username, current.name, self.commit):
             self.assertNotIn(hidden, result)
@@ -513,6 +521,7 @@ class PairTest(CommandTest):
                               "--pair-manifest", reference, "--compare-current", self.accounts, self.catalog,
                               "--current-business", self.db)
         self.assertIn("有效站点授权新增 0 对，移除 1 对", result)
+        self.assertNotIn("可能包含已撤销的站点", result)
 
     def test_linked_scope_counts_a_station_once_and_honors_both_disable_flags(self):
         actor, = recover.account_state(self.accounts)[1]
