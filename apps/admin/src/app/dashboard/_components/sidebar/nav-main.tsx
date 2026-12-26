@@ -10,7 +10,7 @@ import { useMenuWorkspace } from "../workspace/menu-application";
 import { shortGroupLabel } from "../workspace/navigation";
 import { WorkspaceLink } from "../workspace/workspace";
 import styles from "./sidebar.module.css";
-import { shrinkOffset } from "./sidebar-scroll";
+import { resizeOffset } from "./sidebar-scroll";
 
 function revealHeading(scroller: HTMLElement, heading: HTMLButtonElement) {
   const { top, bottom } = scroller.getBoundingClientRect();
@@ -61,27 +61,35 @@ export function NavMain() {
     }
     previous.current = { url: current?.url, target };
     mark.hidden = !target;
+    let icons = iconOnly(nav);
+    let row: { top: number; bottom: number } | undefined;
     function place() {
       if (!nav || !mark) return;
       const a = nav.getBoundingClientRect();
       // 组头按 id 挂载，移除时丢弃提示，同一节点重排时保留。
-      setHint((id) => (id && iconOnly(nav) && groups.some((entry) => entry.id === id) ? id : undefined));
+      setHint((id) => (id && icons && groups.some((entry) => entry.id === id) ? id : undefined));
       if (!target) return;
       const b = target.getBoundingClientRect();
+      row = { top: b.top - a.top, bottom: b.bottom - a.top };
       mark.style.height = `${b.height}px`;
-      mark.style.transform = `translate3d(0,${b.top - a.top}px,0)`;
+      mark.style.transform = `translate3d(0,${row.top}px,0)`;
     }
     place();
     let height = scroller?.getBoundingClientRect().height ?? 0;
     const observer = new ResizeObserver(() => {
       if (scroller) {
         const view = scroller.getBoundingClientRect();
-        if (view.height < height) {
+        const nextIcons = iconOnly(nav);
+        if (view.height < height || nextIcons !== icons) {
           const focus = nav.ownerDocument.activeElement;
           const focused = focus && nav.contains(focus) ? focus.getBoundingClientRect() : undefined;
-          const delta = shrinkOffset(height, view, focused, target?.getBoundingClientRect());
+          // 图标和文字模式的组头高度不同。用菜单当前位置抵消期间的手动滚动。
+          const top = nav.getBoundingClientRect().top;
+          const before = nextIcons !== icons && row ? { top: top + row.top, bottom: top + row.bottom } : undefined;
+          const delta = resizeOffset(height, view, focused, target?.getBoundingClientRect(), before);
           if (delta) scroller.scrollTop += delta;
         }
+        icons = nextIcons;
         height = view.height;
       }
       place();
