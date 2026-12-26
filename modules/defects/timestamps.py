@@ -45,6 +45,23 @@ def in_report_month_sql(column):
         AND substr({local_day_sql(column)},1,7)=:month)"""
 
 
+def date_range_sql(column, filters, start, end):
+    """参数名由调用方固定，日期已校验。先按原日期排除远期行，再精确换算东八区。"""
+    clauses = []
+    if start in filters:
+        clauses.append(f"{column} >= date(:{start}, '-2 days')")
+    # 原时间最多比东八区晚一天。年份上限的最后两天无法计算排他上界。
+    if end in filters and filters[end] < "9999-12-30":
+        clauses.append(f"{column} < date(:{end}, '+2 days')")
+    if start in filters and end in filters:
+        clauses.append(f"{local_day_sql(column)} BETWEEN :{start} AND :{end}")
+    elif start in filters:
+        clauses.append(f"{local_day_sql(column)} >= :{start}")
+    elif end in filters:
+        clauses.append(f"{local_day_sql(column)} <= :{end}")
+    return clauses
+
+
 def local_day_sql(column):
     # 日期归属只依赖整分钟。先验证原日期和秒，避免无效日、24 时或小数舍入挤到下月。
     day = f"substr({column},1,10)"

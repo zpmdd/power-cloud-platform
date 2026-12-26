@@ -45,6 +45,31 @@ class OccurrenceTest(DefectCase):
                 row = self.db.execute(sql, {"stamp": stamp, "month": month}).fetchone()
                 self.assertEqual(row is not None, selected)
 
+    def test_date_range_keeps_offset_boundaries_with_one_or_both_ends(self):
+        from modules.defects.timestamps import date_range_sql, local_time
+
+        for day, stamp in (
+                ("0001-01-01", "0001-01-01T00:00+08:00"),
+                ("0001-01-01", "0001-01-01T00:00+08:01"),
+                ("2024-02-01", "2024-01-30T16:00:59.999999-23:59"),
+                ("2024-02-01", "2024-01-30 16:01-23:59"),
+                ("2024-02-29", "2024-03-01T15:58:59.999999+23:59"),
+                ("2024-02-29", "2024-03-01T15:59+23:59"),
+                ("2024-02-29", "2024-02-29T23:59"),
+                ("2024-02-29", "2024-02-30T00:00:00Z"),
+                ("9999-12-30", "9999-12-31T00:00+23:59"),
+                ("9999-12-31", "9999-12-31T15:59:59.999999Z"),
+                ("9999-12-31", "9999-12-31T16:00Z")):
+            local = local_time(stamp)
+            for bounds in ({"lo": day}, {"hi": day}, {"lo": day, "hi": day}):
+                with self.subTest(stamp=stamp, bounds=bounds):
+                    clauses = date_range_sql("v", bounds, "lo", "hi")
+                    sql = "SELECT 1 FROM (SELECT :stamp AS v) WHERE " + " AND ".join(clauses)
+                    row = self.db.execute(sql, dict(bounds, stamp=stamp)).fetchone()
+                    expected = local is not None and (
+                        bounds.get("lo", "0001-01-01") <= local.date().isoformat() <= bounds.get("hi", "9999-12-31"))
+                    self.assertEqual(row is not None, expected)
+
     def test_legacy_date_bounds_and_long_fractional_duration(self):
         from modules.defects.timestamps import elapsed, local_day_sql, local_time
 

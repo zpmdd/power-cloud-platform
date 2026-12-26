@@ -5,7 +5,7 @@ from datetime import date
 
 from domain import station_allowed, STATIONS, Problem, check, devices, note, now, verify_version
 from modules import defects
-from modules.defects.timestamps import elapsed, local_day_sql, local_time
+from modules.defects.timestamps import date_range_sql, elapsed, in_report_month_sql, local_time
 
 
 # 仅用于演示，依次为设备序号、类别、位置、现象、处理结果、报缺及归档时间。
@@ -166,16 +166,16 @@ def _filters(filters, management):
             f"instr(lower(c.{field}),lower(:keyword))>0" for field in fields) + ")")
     if "month" in args:
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", args["month"]), 400, "报缺月份无效")
-        clauses.append(f"substr({local_day_sql('c.reportedAt')},1,7)=:month")
-    for key, op in (("discoveredFrom", ">="), ("discoveredTo", "<=")):
+        clauses.append(in_report_month_sql("c.reportedAt"))
+    for key in ("discoveredFrom", "discoveredTo"):
         if key in args:
             try:
                 check(date.fromisoformat(args[key]).isoformat() == args[key], 400, "发现日期无效")
             except ValueError:
                 raise Problem(400, "发现日期无效") from None
-            clauses.append(f"{local_day_sql('c.discoveredAt')}{op}:{key}")
     if "discoveredFrom" in args and "discoveredTo" in args:
         check(args["discoveredFrom"] <= args["discoveredTo"], 400, "发现开始日期不能晚于结束日期")
+    clauses.extend(date_range_sql("c.discoveredAt", args, "discoveredFrom", "discoveredTo"))
     if not management:
         clauses.append("c.shared=1")
     elif "shared" in args:

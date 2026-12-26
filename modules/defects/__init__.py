@@ -12,7 +12,7 @@ from modules import report_encoding
 
 from . import categories, losses, photos
 from .exports import stats_csv
-from .timestamps import elapsed as _elapsed, in_report_month_sql, local_day_sql, local_time
+from .timestamps import date_range_sql, elapsed as _elapsed, in_report_month_sql, local_time
 
 
 CATEGORIES = (
@@ -412,8 +412,7 @@ def _categories(db, sid, query, manage):
 
 
 def _date_range(filters, start, end, column, name):
-    clauses = []
-    for key, op, label in ((start, ">=", "开始"), (end, "<=", "结束")):
+    for key, label in ((start, "开始"), (end, "结束")):
         if key not in filters:
             continue
         try:
@@ -421,10 +420,9 @@ def _date_range(filters, start, end, column, name):
         except ValueError:
             valid = False
         check(valid, 400, f"{name}{label}日期无效，请使用 YYYY-MM-DD")
-        clauses.append(f"{local_day_sql(column)}{op}:{key}")
     if start in filters and end in filters:
         check(filters[start] <= filters[end], 400, f"{name}开始日期不能晚于结束日期")
-    return clauses
+    return date_range_sql(column, filters, start, end)
 
 
 _EXACT_FIELDS = ("deviceId", "deviceType", "categoryId", "status", "level")
