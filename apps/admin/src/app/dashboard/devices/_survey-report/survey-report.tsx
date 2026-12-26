@@ -175,8 +175,12 @@ function emptyReason(data: Report) {
   return "本站尚未登记影像，请在影像判读中核对首批登记。";
 }
 
-function Board({ sid, role, name }: { sid: string; role: Role; name: string }) {
-  const [filters, change] = useState<Filters>({});
+function Board({ sid, role, name, onChoose }: { sid: string; role: Role; name: string; onChoose?: () => void }) {
+  const [filters, setFilters] = useState<Filters>({});
+  function change(next: Filters) {
+    onChoose?.();
+    setFilters(next);
+  }
   const invalid = monthError(filters);
   const result = useResource<Report>(role, invalid ? null : surveyPath(sid, filters));
   const data = result.data && validReport(result.data, sid, filters) ? result.data : undefined;
@@ -220,11 +224,12 @@ function Board({ sid, role, name }: { sid: string; role: Role; name: string }) {
   );
 }
 
-export function SurveyReport() {
+export function SurveyReport({ onChoose }: { onChoose?: () => void }) {
   const { station, role, username, actorId } = useStation();
   return (
     <Board
       key={JSON.stringify([station.id, role, username, actorId])}
+      onChoose={onChoose}
       sid={station.id}
       role={role}
       name={station.name}

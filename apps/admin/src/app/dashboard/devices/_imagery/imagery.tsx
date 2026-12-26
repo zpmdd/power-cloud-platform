@@ -195,13 +195,18 @@ export function CaseList({ data, scope, open }: { data: Overview; scope: Scope; 
   );
 }
 
-function Board({ scope }: { scope: Scope }) {
+function Board({ scope, onChoose }: { scope: Scope; onChoose?: () => void }) {
   const overview = useResource<Overview>(scope.role, stationPath(scope.stationId, "imagery"));
   const [selection, select] = useState<string>();
   const [reserve, keep] = useState<Pair>();
   const data = overview.data && validOverview(overview.data, scope.stationId) ? overview.data : undefined;
   const row = data?.items.find((r) => r.id === selection);
+  function open(id: string) {
+    onChoose?.();
+    select(id);
+  }
   function close() {
+    onChoose?.();
     keep(undefined);
     select(undefined);
     overview.reload();
@@ -227,7 +232,7 @@ function Board({ scope }: { scope: Scope }) {
           reload={overview.reload}
         />
       )}
-      {data && !selection && <CaseList data={data} scope={scope} open={select} />}
+      {data && !selection && <CaseList data={data} scope={scope} open={open} />}
       {data && selection && (row || selection === "new") && (
         <>
           <Editor
@@ -261,11 +266,12 @@ function Board({ scope }: { scope: Scope }) {
   );
 }
 
-export function Imagery() {
+export function Imagery({ onChoose }: { onChoose?: () => void }) {
   const { role, station, actorId, username } = useStation();
   return (
     <Board
       key={JSON.stringify([station.id, role, username, actorId])}
+      onChoose={onChoose}
       scope={{ role, stationId: station.id, actorId: localIdentity ? actorId : null }}
     />
   );

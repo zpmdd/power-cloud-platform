@@ -307,7 +307,7 @@ function Alerts({ data, open }: Pick<ListProps, "data" | "open">) {
   );
 }
 
-export default function Workbench() {
+export default function Workbench({ onChoose }: { onChoose?: () => void }) {
   const { role, station, actorId, month } = useStation();
   const [date, setDate] = useState(`${month}-01`);
   const [selectedTask, selectTask] = useState<string>();
@@ -321,6 +321,11 @@ export default function Workbench() {
   function refresh() {
     open(undefined);
     overview.reload();
+  }
+  function changeView(next: string) {
+    onChoose?.();
+    selectTask(undefined);
+    setView(next);
   }
   const lists = { role: identityMissing ? ("manager" as const) : role, open, edit: setEdit };
   return (
@@ -351,14 +356,7 @@ export default function Workbench() {
       )}
       {data && (
         <>
-          <Tabs
-            value={view}
-            onValueChange={(next) => {
-              selectTask(undefined);
-              setView(next);
-            }}
-            className="panel @container min-w-0 gap-0 overflow-hidden"
-          >
+          <Tabs value={view} onValueChange={changeView} className="panel @container min-w-0 gap-0 overflow-hidden">
             <div className="overflow-x-auto border-b px-3 pt-2 pb-1">
               <TabsList variant="line" aria-label="航巡记录" className="h-auto max-w-full flex-wrap">
                 <TabsTrigger value="equipment">设备</TabsTrigger>
@@ -377,10 +375,14 @@ export default function Workbench() {
                   data={data}
                   operator={lists.role === "operator"}
                   date={date}
-                  setDate={setDate}
+                  setDate={(next) => {
+                    onChoose?.();
+                    setDate(next);
+                  }}
                   refresh={refresh}
                   showTask={(id, latest) => {
                     if (latest) overview.replace(latest);
+                    else onChoose?.();
                     selectTask(id);
                     setView("tasks");
                   }}
@@ -389,7 +391,7 @@ export default function Workbench() {
             </TabsContent>
             <TabsContent value="tasks">
               {selectedTask && (
-                <Button variant="outline" size="sm" className="mt-3 ml-4" onClick={() => selectTask(undefined)}>
+                <Button variant="outline" size="sm" className="mt-3 ml-4" onClick={() => changeView("tasks")}>
                   查看全部任务
                 </Button>
               )}

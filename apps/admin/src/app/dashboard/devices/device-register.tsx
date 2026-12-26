@@ -136,7 +136,7 @@ function DevicePanel({
   );
 }
 
-export function DeviceRegister() {
+export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const { station, role } = useStation();
   const list = useResource<ListedDevice[]>(role, stationPath(station.id, "devices"));
   const catalog = useResource<CatalogEntry[]>(role, stationPath(station.id, "assets"));
@@ -185,7 +185,17 @@ export function DeviceRegister() {
   const current = selected ?? (waiting ? undefined : filtered[0]);
   const record = current && matched ? records.get(current.id) : undefined;
 
+  function choose(update: (next: string) => void) {
+    return (next: string) => {
+      onChoose?.();
+      update(next);
+    };
+  }
+  const selectDevice = choose(setId);
+  const search = choose(setQuery);
+
   function clearFilters() {
+    onChoose?.();
     setStatus("all");
     setType("all");
     setQuery("");
@@ -249,10 +259,10 @@ export function DeviceRegister() {
                   placeholder="设备、型号、厂家、资产编号或运维单位"
                   className="pl-8"
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => search(e.target.value)}
                 />
               </div>
-              <Select value={type} onValueChange={setType}>
+              <Select value={type} onValueChange={choose(setType)}>
                 <SelectTrigger aria-label="设备类型" className="text-xs">
                   <SelectValue />
                 </SelectTrigger>
@@ -265,7 +275,7 @@ export function DeviceRegister() {
                   ))}
                 </SelectContent>
               </Select>
-              <Select value={status} onValueChange={setStatus}>
+              <Select value={status} onValueChange={choose(setStatus)}>
                 <SelectTrigger aria-label="设备状态" className="text-xs">
                   <SelectValue />
                 </SelectTrigger>
@@ -307,7 +317,7 @@ export function DeviceRegister() {
                           type="button"
                           className="font-medium hover:underline aria-pressed:text-(--series-primary)"
                           aria-pressed={current?.id === device.id}
-                          onClick={() => setId(device.id)}
+                          onClick={() => selectDevice(device.id)}
                         >
                           {device.name}
                         </button>
@@ -335,7 +345,7 @@ export function DeviceRegister() {
                           variant="ghost"
                           aria-label={`查看详情 ${device.name}`}
                           className="text-(--series-primary)"
-                          onClick={() => setId(device.id)}
+                          onClick={() => selectDevice(device.id)}
                         >
                           查看 <ChevronRight />
                         </Button>
@@ -368,7 +378,7 @@ export function DeviceRegister() {
                             ? current.manufacturer
                             : "",
                       }}
-                      select={setId}
+                      select={selectDevice}
                       reload={register.reload}
                     />
                   )}

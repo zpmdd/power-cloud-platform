@@ -29,8 +29,15 @@ export function DeviceTabs() {
   const searchTab = useRef<string | undefined>(undefined);
   const [view, setView] = useState("devices");
 
+  function cancelSearch() {
+    // 切去其他页面时，旧页的交互不能撤销新页面的定位。
+    if (window.location.pathname === "/dashboard/devices" && window.location.search.startsWith("?menu=search-")) {
+      menu?.prepareSearch();
+    }
+  }
+
   function show(next: string, fromSearch = false) {
-    if (!fromSearch) menu?.prepareSearch();
+    if (!fromSearch) cancelSearch();
     // 菜单核对期间可能新增了待确认或未保存的输入。
     if (next === view || !mayLeave()) return;
     searchTab.current = fromSearch ? next : undefined;
@@ -58,16 +65,18 @@ export function DeviceTabs() {
         <TabsTrigger value="report">航巡报告</TabsTrigger>
       </TabsList>
       <TabsContent value="devices" className="min-w-0">
-        <DeviceRegister />
+        <DeviceRegister onChoose={cancelSearch} />
       </TabsContent>
       <TabsContent value="aerial" className="min-w-0">
-        {view === "aerial" && <Aerial key={JSON.stringify([station.id, role, username, actorId])} />}
+        {view === "aerial" && (
+          <Aerial key={JSON.stringify([station.id, role, username, actorId])} onChoose={cancelSearch} />
+        )}
       </TabsContent>
       <TabsContent value="imagery" className="min-w-0">
-        {view === "imagery" && <Imagery />}
+        {view === "imagery" && <Imagery onChoose={cancelSearch} />}
       </TabsContent>
       <TabsContent value="report" className="min-w-0">
-        {view === "report" && <SurveyReport />}
+        {view === "report" && <SurveyReport onChoose={cancelSearch} />}
       </TabsContent>
     </Tabs>
   );
