@@ -90,9 +90,13 @@ def _labels(data, kind, before, after, impact):
 def record(db, data, at, kind, before, after, impact=None):
     sid = data["stationId"]
     if kind == "role":
-        db.execute("""INSERT OR REPLACE INTO organization_role_settings
-                      (station,id,name,code,assignable) VALUES(?,?,?,?,?)""",
-                   (sid, after["id"], after["name"], after["code"], after["assignable"]))
+        values = after["name"], after["code"], after["assignable"]
+        inserted = db.execute("""INSERT INTO organization_role_settings
+                      (station,id,name,code,assignable) VALUES(?,?,?,?,?) ON CONFLICT(station,id) DO NOTHING""",
+                              (sid, after["id"], *values))
+        if not inserted.rowcount:
+            db.execute("""UPDATE organization_role_settings SET name=?,code=?,assignable=?
+                          WHERE station=? AND id=?""", (*values, sid, after["id"]))
     labels = _labels(data, kind, before, after, impact)
     detail = dict(before=before, after=after, labels=labels, impact=impact)
     if kind == "user" and before is None:

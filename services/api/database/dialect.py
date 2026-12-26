@@ -123,7 +123,7 @@ def statement(sql):
     sql = re.sub(r"trim\(([\w.]+), char\(9,10,11,12,13,32,160,12288\)\)", r"trim(\1)", sql)
     sql = sql.replace("typeof(d.version)='integer'", "d.version IS NOT NULL")
     sql = sql.replace("typeof(content)='blob'", "content IS NOT NULL")
-    return sql
+    return sql.replace("instr(planName,?) OR instr(title,?)", "instr(planName,?)>0 OR instr(title,?)>0")
 
 
 def department_trigger(mysql):

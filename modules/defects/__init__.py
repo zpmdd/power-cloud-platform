@@ -3,6 +3,7 @@
 import re
 from collections import Counter
 from datetime import date, datetime
+from itertools import islice
 from itertools import groupby
 from uuid import uuid4
 
@@ -12,7 +13,7 @@ from modules import report_encoding
 
 from . import categories, losses, photos
 from .exports import stats_csv
-from .timestamps import date_range_sql, elapsed as _elapsed, in_report_month_sql, local_time
+from .timestamps import date_range_sql, elapsed as _elapsed, in_report_month_sql, local_time, matches_dates
 
 
 CATEGORIES = (
@@ -275,7 +276,7 @@ def checked_survey_rows(db, sid, rows, *, source=None):
     if not links:
         yield from rows
         return
-    while batch := rows.fetchmany(SURVEY_BATCH_SIZE):
+    while batch := list(islice(rows, SURVEY_BATCH_SIZE)):
         ids = [r["id"] for r in batch if (source is None or r["source"] == source)
                and _survey_link(r, links) is not None]
         survey_orders(db, sid, ids, validate_only=True)
@@ -445,6 +446,9 @@ def _matching(db, sid, filters):
         reported = _date_range(filters, "startDate", "endDate", "d.reportedAt", "报缺")
     # 只取首次报缺事件的发现时间，缺失时不命中任一边界。
     observed = _date_range(filters, "discoveredFrom", "discoveredTo", "discovery.observedAt", "发现")
+    native = getattr(db, "native", False)
+    if native:
+        reported = observed = []
     if reported and len(observed) > 1:
         # 保留发现原日期的粗筛。即使 SQLite 先扫发现记录，也只给报缺日期匹配的工单换算发现日。
         exact_day = observed.pop()
@@ -473,7 +477,10 @@ def _matching(db, sid, filters):
     if "description" in filters:
         clauses.append("instr(lower(d.description),lower(:description))>0")
     sql = _RECORDS + " WHERE " + " AND ".join(clauses) + " ORDER BY d.rowid DESC"
-    for row in checked_survey_rows(db, sid, db.execute(sql, params)):
+    rows = db.execute(sql, params)
+    if native:
+        rows = (row for row in rows if matches_dates(row, filters))
+    for row in checked_survey_rows(db, sid, rows):
         item = _item(row)
         if (_matches_time(item["elapsedSeconds"], elapsed)
                 and _matches_time(item["recoverySeconds"], recovery)):

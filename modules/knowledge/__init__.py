@@ -5,7 +5,7 @@ from datetime import date
 
 from domain import station_allowed, STATIONS, Problem, check, devices, note, now, verify_version
 from modules import defects
-from modules.defects.timestamps import date_range_sql, elapsed, in_report_month_sql, local_time
+from modules.defects.timestamps import date_range_sql, elapsed, in_report_month_sql, local_time, matches_dates
 
 
 # 仅用于演示，依次为设备序号、类别、位置、现象、处理结果、报缺及归档时间。
@@ -144,7 +144,7 @@ def _case(row, catalog):
                 categoryEnabled=category.get("enabled"), limitHours=limit, limitStatus=comparison)
 
 
-def _filters(filters, management):
+def _filters(filters, management, *, native=False):
     allowed = {"deviceType", "categoryId", "location", "keyword", "month"}
     if management:
         allowed.update(("shared", "discoveredFrom", "discoveredTo"))
@@ -166,7 +166,8 @@ def _filters(filters, management):
             f"instr(lower(c.{field}),lower(:keyword))>0" for field in fields) + ")")
     if "month" in args:
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", args["month"]), 400, "报缺月份无效")
-        clauses.append(in_report_month_sql("c.reportedAt"))
+        if not native:
+            clauses.append(in_report_month_sql("c.reportedAt"))
     for key in ("discoveredFrom", "discoveredTo"):
         if key in args:
             try:
@@ -175,7 +176,8 @@ def _filters(filters, management):
                 raise Problem(400, "发现日期无效") from None
     if "discoveredFrom" in args and "discoveredTo" in args:
         check(args["discoveredFrom"] <= args["discoveredTo"], 400, "发现开始日期不能晚于结束日期")
-    clauses.extend(date_range_sql("c.discoveredAt", args, "discoveredFrom", "discoveredTo"))
+    if not native:
+        clauses.extend(date_range_sql("c.discoveredAt", args, "discoveredFrom", "discoveredTo"))
     if not management:
         clauses.append("c.shared=1")
     elif "shared" in args:
@@ -185,7 +187,9 @@ def _filters(filters, management):
     return clauses, args
 
 
-def _checked_cases(db, sid, rows, catalog):
+def _checked_cases(db, sid, rows, catalog, args):
+    if getattr(db, "native", False):
+        rows = (row for row in rows if matches_dates(row, args))
     for row in defects.checked_survey_rows(db, sid, rows, source="defect"):
         yield _case(row, catalog)
 
@@ -199,7 +203,7 @@ def _read(db, sid, role, management, case_id, query):
     check(case_id is None or not query, 400, "详情不接受筛选项")
     for values in query.values():
         check(len(values) == 1 and values[0].strip(), 400, "筛选值为空或重复")
-    clauses, args = _filters({key: values[0] for key, values in query.items()}, management)
+    clauses, args = _filters({key: values[0] for key, values in query.items()}, management, native=getattr(db, "native", False))
     args["sid"] = sid
     if case_id is not None:
         clauses.append("c.id=:id")
@@ -207,7 +211,7 @@ def _read(db, sid, role, management, case_id, query):
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     catalog = _catalog(db, sid, role)
     rows = db.execute(_cases(db) + where + " ORDER BY c.id", args)
-    cases = _checked_cases(db, sid, rows, catalog)
+    cases = _checked_cases(db, sid, rows, catalog, args)
     if case_id is not None:
         case = next(cases, None)
         check(case, 404, "案例不存在")
@@ -229,12 +233,12 @@ def _preview(db, sid, role, body):
               400, "案例编号为空或重复")
         refs[case_id] = item
 
-    clauses, args = _filters(body.get("filters", {}), True)
+    clauses, args = _filters(body.get("filters", {}), True, native=getattr(db, "native", False))
     ids = {f"id{i}": key for i, key in enumerate(refs)}
     clauses.append("c.id IN (" + ",".join(":" + key for key in ids) + ")")
     rows = db.execute(_cases(db) + " WHERE " + " AND ".join(clauses), dict(args, **ids, sid=sid))
     catalog = _catalog(db, sid, role)
-    current = {case["id"]: case for case in _checked_cases(db, sid, rows, catalog)}
+    current = {case["id"]: case for case in _checked_cases(db, sid, rows, catalog, args)}
     for case_id, ref in refs.items():
         if case_id not in current:
             exists = db.execute("""SELECT 1 FROM defects_records WHERE stationId=? AND id=?
@@ -264,10 +268,10 @@ def _share(db, sid, role, body):
         case_id, version = item["id"], item["version"] + 1
         change = db.execute("""
             INSERT INTO knowledge_shares VALUES (?,?,?,?,?)
-            ON CONFLICT(stationId,caseId) DO UPDATE SET
-                shared=excluded.shared, version=excluded.version, changedAt=excluded.changedAt
-            WHERE knowledge_shares.version=excluded.version-1""",
-            (sid, case_id, target, version, at))
+            ON CONFLICT(stationId,caseId) DO NOTHING""", (sid, case_id, target, version, at))
+        if not change.rowcount:
+            change = db.execute("""UPDATE knowledge_shares SET shared=?, version=?, changedAt=?
+                WHERE stationId=? AND caseId=? AND version=?""", (target, version, at, sid, case_id, version - 1))
         check(change.rowcount == 1, 409, "共享记录已变更，请刷新")
         db.execute("""
             INSERT INTO knowledge_share_history

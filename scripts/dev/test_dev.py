@@ -146,7 +146,7 @@ sys.exit(dev.main())
     def test_api_only_temporary_and_persistent_data(self):
         # 不提供 Node。持久库里的虚构任务在临时库中不可见，重启后仍在。
         path = "/api/stations/S1/tasks"
-        process = self.start("api", "--api-port", str(self.ports["api"]))
+        process = self.start("api", "--sqlite", "--api-port", str(self.ports["api"]))
         self.assertEqual([row["id"] for row in self.api()], ["S1"])
         task = self.api(path, '{"planId":"S1-P1"}')
         process.send_signal(signal.SIGINT)
@@ -158,7 +158,7 @@ sys.exit(dev.main())
         process.terminate()
         self.assertEqual(process.wait(timeout=10), 0, self.log.read_text())
         self.assertEqual(list(self.state.glob("demo-*")), [])
-        process = self.start("api")
+        process = self.start("api", "--sqlite")
         self.assertIn(task["id"], [row["id"] for row in self.api(path)])
         self.run_cli("stop")
         self.assertEqual(process.wait(timeout=10), 0, self.log.read_text())
@@ -178,6 +178,19 @@ sys.exit(dev.main())
         (self.root / "apps/pad/node_modules/demo/package.json").unlink()
         self.assertIn("apps/pad ci", self.run_cli("start", "pad", success=False))
         self.assertFalse(self.state.exists())
+
+    def test_default_database_and_account_mode(self):
+        for flags in ([], ["--account-mode"]):
+            with patch.object(sys, "argv", ["dev.py", "start", "api", *flags]):
+                args = dev.options()
+                dev.check_databases(args)
+            self.assertIsNone(args.db)
+            with patch.object(dev.subprocess, "Popen") as popen:
+                dev.launch("api", 0, 0, args.db, args.accounts)
+                self.assertEqual(popen.call_args.args[0], dev.API_COMMAND + ["--port", "0", *flags])
+        with patch.dict(os.environ, {"POWER_DB_PASSWORD": "fictional", "POWER_ACCOUNT_USER": "fictional"}):
+            self.assertFalse(any(k.startswith(("POWER_DB_", "POWER_ACCOUNT_")) for k in dev.frontend_env()))
+        self.run_cli("check", "api", "--account-mode", "--temp-db", success=False)
 
     def test_invalid_choices(self):
         for args in (("unknown",), ("api", "--api-port", "65536"), ("pad", "--temp-db"),
@@ -538,7 +551,7 @@ sys.exit(dev.main())
             self.assertIn(expected, tables)
             self.assertNotIn(absent, tables)
         self.env["NEXT_PUBLIC_IDENTITY_MODE"] = "local"
-        process = self.start("api", "admin", names=("api", "admin"))
+        process = self.start("api", "admin", "--sqlite", names=("api", "admin"))
         _, env = self.launched("admin")
         self.assertEqual(env["NEXT_PUBLIC_IDENTITY_MODE"], "demo")
         self.assertEqual(env["NEXT_PUBLIC_ACCOUNT_PAD"], "0")
@@ -592,7 +605,7 @@ sys.exit(dev.main())
             self.assertIn("锁文件", self.run_cli("check", "api", "--accounts",
                                                 f"local/dev/{name}.lock", success=False))
         (business.parent / "demo.sqlite").symlink_to(business)
-        self.assertIn("独立业务库", self.run_cli("check", "api", success=False))
+        self.assertIn("独立业务库", self.run_cli("check", "api", "--sqlite", success=False))
         self.assertFalse(self.state.exists())
         self.assertEqual(business.stat().st_size, 0)
 

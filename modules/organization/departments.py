@@ -46,11 +46,14 @@ def stage(db, data, edited):
     """由组织写事务调用。只有部门确认才落整树，其他调整只同步已有目录的版本。"""
     sid, version = data["stationId"], data["version"]
     if edited:
+        tree = json.dumps(data["departments"])
         changed = db.execute("""
             INSERT INTO organization_departments(station,version,tree) VALUES(?,?,?)
-            ON CONFLICT(station) DO UPDATE SET version=excluded.version,tree=excluded.tree
-            WHERE organization_departments.version=?
-        """, (sid, version + 1, json.dumps(data["departments"]), version)).rowcount
+            ON CONFLICT(station) DO NOTHING
+        """, (sid, version + 1, tree)).rowcount
+        if not changed:
+            changed = db.execute("""UPDATE organization_departments SET version=?,tree=?
+                WHERE station=? AND version=?""", (version + 1, tree, sid, version)).rowcount
         check(changed == 1, 409, "部门目录已变更，请刷新")
     else:
         db.execute("UPDATE organization_departments SET version=version+1 WHERE station=? AND version=?",

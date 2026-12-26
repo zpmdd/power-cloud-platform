@@ -69,6 +69,8 @@ class Cursor:
 
 
 class Connection:
+    native = True
+
     def __init__(self, raw, config):
         self.raw = raw
         self.config = config

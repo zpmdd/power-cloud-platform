@@ -448,7 +448,7 @@ def initialize_business(conn):
     initialize(conn)
     # 影像表外键指向缺陷记录，先建被引用的表。
     modules = REGISTRY.values()
-    if hasattr(conn, "mysql"):
+    if getattr(conn, "native", False):
         modules = sorted(modules, key=lambda m: m is REGISTRY.get("imagery"))
     for module in modules:
         module.initialize(conn)

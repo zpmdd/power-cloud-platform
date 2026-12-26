@@ -80,3 +80,21 @@ def local_day_sql(column):
             ({seconds} GLOB ':[0-5][0-9].*' AND length({seconds}) BETWEEN 5 AND 10
              AND substr({seconds},5) NOT GLOB '*[^0-9]*'))
         THEN nullif({shifted},'0000-12-31') END"""
+
+
+def matches_dates(row, filters):
+    """服务端数据库沿用同一东八区解析器，避免依赖会话时区及 SQLite 日期函数。"""
+    for field, start, end in (("reportedAt", "startDate", "endDate"),
+                              ("discoveredAt", "discoveredFrom", "discoveredTo")):
+        month = filters.get("month") if field == "reportedAt" else None
+        if not month and start not in filters and end not in filters:
+            continue
+        stamp = local_time(row[field])
+        if stamp is None:
+            return False
+        day = stamp.date().isoformat()
+        if month and month != day[:7]:
+            return False
+        if day < filters.get(start, day) or day > filters.get(end, day):
+            return False
+    return True

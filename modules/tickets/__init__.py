@@ -129,8 +129,8 @@ def _archive_rows(db, sid, start, end, *, kind=None, number="", keyword=""):
     rows = cursor.execute(
         "SELECT id,stationId,type,title,archivedOn FROM tickets_archive "
         "WHERE stationId=? AND archivedOn BETWEEN ? AND ? AND (? IS NULL OR type=?) "
-        "AND instr(lower(id),lower(?)) "
-        "AND (instr(lower(id),lower(?)) OR instr(title,?)) ORDER BY archivedOn DESC,id",
+        "AND instr(lower(id),lower(?))>0 "
+        "AND (instr(lower(id),lower(?))>0 OR instr(title,?)>0) ORDER BY archivedOn DESC,id",
         (sid, start, end, kind, kind, number, keyword, keyword),
     )
     return map(_ticket, rows)

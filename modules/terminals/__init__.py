@@ -88,9 +88,9 @@ def initialize(db):
 _RECORDS = f"""
     SELECT t.id, t.stationId, t.code, t.name, t.taskType, t.status, t.version, t.updatedAt,
            t.createdAt, t.note, b.personId, b.personName,
-           EXISTS(SELECT 1 FROM terminals_records AS other
+           CASE WHEN EXISTS(SELECT 1 FROM terminals_records AS other
                   WHERE {_code_key('other.code')}={_code_key('t.code')} AND other.id<>t.id)
-               AS codeConflict
+               THEN 1 ELSE 0 END AS codeConflict
       FROM terminals_records AS t
       LEFT JOIN terminals_bindings AS b ON b.stationId=t.stationId AND b.terminalId=t.id
                                       AND b.endedAt IS NULL
@@ -132,7 +132,7 @@ def _filters(query):
 def _listing(db, sid, filters):
     kind, status = filters.get("taskType"), filters.get("status")
     records = db.execute(_RECORDS + """
-           AND instr(lower(code), lower(?)) AND instr(lower(name), lower(?))
+           AND instr(lower(code), lower(?))>0 AND instr(lower(name), lower(?))>0
            AND (? IS NULL OR taskType=?) AND (? IS NULL OR status=?)
          ORDER BY updatedAt DESC, code
     """, (sid, filters.get("code", ""), filters.get("name", ""), kind, kind, status, status))

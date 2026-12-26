@@ -1,10 +1,12 @@
 """仅在明确指定的隔离空库运行真实回环 HTTP。所有业务及身份均为虚构样例。"""
+import json
 import os
 import secrets
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from http.client import HTTPConnection
 from pathlib import Path
 import sys
 
@@ -71,6 +73,18 @@ class NativeTest(unittest.TestCase):
                 self.request("manager", url + "tasks", status=403)
                 self.assertEqual(len(AccountDirectory(self.directory).list()), 3)
             self.request("operator", "/stations/S2/tasks", status=403)
+            for suffix in ("production/tasks?q=1", "production/plans", "standards/plans", "assets",
+                           "assets/register", "defects?month=2026-11", "knowledge?month=2026-11",
+                           "terminals", "training/records", "tickets", "checklists/categories",
+                           "checklists/reports", "safety", "equipment/events", "sites", "organization",
+                           "permit-drills", "aerial", "exchange", "imagery", "assessments", "reports/annual"):
+                with self.subTest(resource=suffix):
+                    self.request("operator", url + suffix)
+            period = "year=2026&startMonth=11&endMonth=11&status=all"
+            grid = self.request("operator", url + "reports/grid?" + period)
+            details = self.request("operator", url + "reports/grid/reconciliation?" + period
+                                   + "&snapshot=" + grid["snapshot"])
+            self.assertEqual(details["gridSnapshot"], grid["snapshot"])
             first = self.request("operator", url + "tasks", dict(planId="S1-P2", planVersion=1))
             path = actions(first)
             body = submit(first, photos=[upload(picture)])
@@ -91,17 +105,20 @@ class NativeTest(unittest.TestCase):
             self.assertEqual(len(month["days"]), 30)
             self.assertEqual(month["actualKwh"], sum(d["kwh"] for d in month["days"]))
 
-            def revise(number):
-                with server.business_transaction(service, write=True) as db:
-                    from domain import revise as save
-                    try:
-                        save(db, "S1", "2026-11-01", "operator", dict(kwh=number, version=1, reason="虚构修订"))
-                    except Problem as error:
-                        return error.status
-                    return 200
+            def revise(target):
+                port, headers, number = target
+                with closing(HTTPConnection("127.0.0.1", port, timeout=10)) as client:
+                    data = json.dumps(dict(kwh=number, version=1, reason="虚构修订")).encode()
+                    client.request("PUT", "/api/stations/S1/energy/2026-11-01", data, headers)
+                    response = client.getresponse()
+                    response.read()
+                    return response.status
 
-            with ThreadPoolExecutor(2) as pool:
-                self.assertEqual(sorted(pool.map(revise, [10, 20])), [200, 409])
+            # 独立实例不共享进程内写锁，两个事务仍须恰好一个成功。
+            first_writer = self.port, self.headers["operator"], 10
+            with self.api(), ThreadPoolExecutor(2) as pool:
+                second_writer = self.port, self.headers["operator"], 20
+                self.assertEqual(sorted(pool.map(revise, [first_writer, second_writer])), [200, 409])
             with self.assertRaises(RuntimeError), server.business_transaction(service, write=True) as db:
                 db.execute("UPDATE daily SET kwh=999 WHERE station=? AND day=?", ("S1", "2026-11-01"))
                 db.execute("SAVEPOINT sample")
@@ -120,7 +137,7 @@ class NativeTest(unittest.TestCase):
             self.assertIn(day["kwh"], (10, 20))
             self.assertEqual(after["actualKwh"], month["actualKwh"] - month["days"][0]["kwh"] + day["kwh"])
             with session(settings(), self.mode) as db:
-                self.assertEqual(db.execute("SELECT COUNT(*) FROM activity_records").fetchone()[0], 5)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM activity_records").fetchone()[0], 6)
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_photos").fetchone()[0], 2)
             if self.directory:
                 directory = AccountDirectory(self.directory)

@@ -34,11 +34,17 @@ def options():
     parser.add_argument("modules", metavar="模块", nargs="*",
                         help="按需指定 api admin screen pad，演示默认前三项，账号默认前两项，stop 默认全部")
     parser.add_argument("--with-pad", action="store_true", help="同时选择 PAD（演示 5180，账号 3101）")
+    parser.add_argument("--sqlite", action="store_true", help="显式使用本机持久 SQLite 文件")
+    parser.add_argument("--account-mode", action="store_true", help="使用独立的服务端账号库")
     parser.add_argument("--accounts", type=Path, metavar="PATH",
                         help="本机账号库，可显式选择 screen（3102）和 pad（3101）")
     parser.add_argument("--temp-db", action="store_true", help="使用退出即清理的独立业务库，保留账号库")
     parser.add_argument("--api-port", type=int, default=PORTS["api"], help="指定 API 端口")
     args = parser.parse_intermixed_args()
+    if args.account_mode:
+        if args.sqlite or args.temp_db or args.accounts:
+            parser.error("--account-mode 不可与 SQLite 文件选项混用")
+        args.accounts = True
     default = ("api", "admin") if args.accounts else DEFAULT
     names = args.modules or list(PORTS if args.action == "stop" else default)
     if args.with_pad:
@@ -75,6 +81,9 @@ def same_file(left, right):
 def check_databases(args):
     demo = ROOT / "local/demo.sqlite"
     business = ROOT / "local/identity-business.sqlite"
+    args.db = None
+    if not (args.sqlite or args.temp_db or (args.accounts and not args.account_mode)):
+        return
     args.db = business if args.accounts else demo
     if "api" not in args.ports:
         return
@@ -110,7 +119,7 @@ def check_dependencies(names):
     minimum = (22, 12) if "pad" in names else (22, 0)
     if not shutil.which("node"):
         raise RuntimeError("请先安装 Node.js")
-    version = subprocess.check_output(["node", "--version"], text=True, timeout=5).strip()
+    version = subprocess.check_output(["node", "--version"], env=frontend_env(), text=True, timeout=5).strip()
     match = re.match(r"^v(\d+)\.(\d+)\.", version)
     if not match or tuple(map(int, match.groups())) < minimum:
         raise RuntimeError(f"当前 Node.js {version}，所选前端需要 >= {minimum[0]}.{minimum[1]}")
@@ -200,16 +209,24 @@ def request_stop(names):
                 time.sleep(0.1)
 
 
+def frontend_env():
+    return {k: v for k, v in os.environ.items() if not k.startswith(("POWER_DB_", "POWER_ACCOUNT_"))}
+
+
 def launch(name, port, api_port, db, accounts=None, *, with_pad=False, with_screen=False):
     cwd = ROOT
-    env = os.environ.copy()
+    env = os.environ.copy() if name == "api" and db is None else frontend_env()
     for key in ("NEXT_PUBLIC_IDENTITY_MODE", "NEXT_PUBLIC_API_BASE", "NEXT_PUBLIC_ACCOUNT_PAD",
                 "NEXT_PUBLIC_ACCOUNT_SCREEN", "VITE_IDENTITY_MODE", "VITE_API_BASE"):
         env.pop(key, None)
     if name == "api":
-        cmd = API_COMMAND + ["--port", str(port), "--db", str(db)]
-        if accounts:
-            cmd.extend(["--accounts", str(accounts)])
+        cmd = API_COMMAND + ["--port", str(port)]
+        if db is not None:
+            cmd.extend(["--db", str(db)])
+            if accounts:
+                cmd.extend(["--accounts", str(accounts)])
+        elif accounts:
+            cmd.append("--account-mode")
     else:
         cwd = ROOT / "apps" / name
         # 显式传入关闭值，避免前端再次从 .env 文件载入上一种模式。
@@ -346,7 +363,10 @@ def main():
             print(f"{mode}模式检查通过 " + " ".join(f"{key}={port}" for key, port in args.ports.items()), flush=True)
             if args.action == "start":
                 if "api" in args.ports:
-                    print("虚构演示数据，使用" + ("临时业务库，停止后清理" if args.temp_db else f" local/{args.db.name}"))
+                    storage = os.getenv("POWER_DB_DRIVER", "mysql").lower()
+                    if args.db is not None:
+                        storage = "临时 SQLite，停止后清理" if args.temp_db else f"local/{args.db.name}"
+                    print("虚构演示数据，使用 " + storage)
                 print("按 Ctrl+C 停止本次启动的服务。", flush=True)
                 supervise(args)
     except KeyboardInterrupt:
