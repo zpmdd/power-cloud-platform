@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>交付与恢复记录 · 电力云平台</title>
+<style>
+:root {
+  font: 15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  color: #142339; background: #edf4fb;
+  --navy: #1f3a5f; --blue: #116cc1; --muted: #495f77; --line: #d4e1ef;
+}
+* { box-sizing: border-box; }
+body, h1, h2, p { margin: 0; }
+main, nav { max-width: 1000px; margin: auto; padding: 0 20px; }
+header { background: var(--navy); color: white; }
+nav, .brand, .title { display: flex; align-items: center; gap: 12px; }
+nav { min-height: 66px; flex-wrap: wrap; padding-block: 12px; gap: 20px; }
+.brand { font-size: 18px; font-weight: 650; margin-right: auto; }
+a { text-decoration: none; color: #e6f1fc; font-size: 14px; }
+a:hover { text-decoration: underline; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button, select { cursor: pointer; }
+button { background: white; color: var(--navy); border: 0; font-weight: 600; font-size: 14px; padding: 8px 14px; border-radius: 6px; }
+button:hover { background: #e4eff9; }
+:focus-visible { outline: 3px solid #2196f3; outline-offset: 2px; }
+.notice { font-size: 14px; color: var(--muted); margin: 20px 0 16px; }
+article { background: white; border: 1px solid var(--line); border-radius: 12px; padding: 32px; margin-bottom: 24px; }
+.title { justify-content: space-between; flex-wrap: wrap; }
+h1 { font-size: 25px; line-height: 1.45; color: var(--navy); }
+.count { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.count b { color: var(--blue); font-size: 19px; }
+h2 { display: flex; gap: 9px; align-items: center; font-size: 17px; margin: 26px 0 13px; }
+h2::before { content: ""; width: 4px; height: 1em; border-radius: 2px; background: var(--blue); }
+.fields { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px 18px; }
+.wide { grid-column: 1/-1; }
+.double { grid-column: span 2; }
+label, .name { display: block; font-size: 14px; font-weight: 550; min-width: 0; }
+input, textarea, select {
+  width: 100%; min-width: 0; display: block; font-weight: 400; font-size: 14px;
+  padding: 8px 10px; border: 1px solid #bbcfe4; background: white; border-radius: 6px;
+}
+input, textarea, select { margin-top: 6px; }
+input::placeholder, textarea::placeholder { color: #657991; }
+textarea { resize: vertical; min-height: 62px; }
+.check, .event { padding: 12px 0; border-bottom: 1px solid var(--line); align-items: center; display: grid; gap: 8px 15px; }
+.check { grid-template-columns: 1.2fr 130px 1.85fr; }
+.event { grid-template-columns: 80px repeat(2,minmax(0,1fr)) minmax(92px,.65fr); }
+.event .detail { grid-column: 2/-1; }
+.check :is(select,input), .event .detail input { margin: 0; }
+.checklist, .events { border-top: 1px solid var(--line); }
+.check:focus-within .name, .event:focus-within .name { color: var(--blue); }
+small, .hint { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
+.hint { margin-top: 10px; }
+#reference { overflow-wrap: anywhere; }
+output { display: block; font-weight: 600; font-variant-numeric: tabular-nums; }
+output[data-invalid] { color: #a44111; }
+.signature { display: flex; flex-wrap: wrap; gap: 22px; margin-top: 30px; font-size: 14px; color: var(--muted); }
+.signature span { flex: 1; min-width: 145px; border-bottom: 1px solid #8aa0b8; padding: 8px 0; }
+.paper, .paper-value { display: none; }
+@media screen and (max-width: 760px) {
+  main, nav { padding-inline: 12px; }
+  article { padding: 19px 15px; }
+  .fields { grid-template-columns: 1fr 1fr; }
+  .check { grid-template-columns: minmax(0,1fr) 112px; }
+  .check .detail { grid-column: 1/-1; }
+  .event { grid-template-columns: 1fr 1fr; }
+  .event label, .event .detail { grid-column: 1/-1; }
+  .event .duration { grid-column: 2; grid-row: 1; text-align: right; }
+}
+@media screen and (max-width: 520px) {
+  .fields { grid-template-columns: minmax(0,1fr); }
+  .double { grid-column: auto; }
+  nav { gap: 12px; }
+  nav a { display: none; }
+  h1 { font-size: 21px; }
+}
+@page { size: A4; margin: 14mm; }
+@media print {
+  :root { color: #111; background: white; --muted: #444; --line: #bbb; }
+  header, .notice, input, select, textarea, .count { display: none; }
+  main, article { padding: 0; margin: 0; max-width: none; border: 0; }
+  article + article { break-before: page; }
+  .paper { display: block; font-size: 10pt; color: #444; margin-bottom: 4mm; overflow-wrap: anywhere; }
+  .paper-value { display: block; min-height: 7mm; padding: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; border-bottom: 1px solid #bbb; font: 10pt/1.5 sans-serif; }
+  .check .paper-value { border: 0; }
+  h1 { font-size: 17pt; }
+  h2 { margin: 5mm 0 2mm; font-size: 12pt; break-after: avoid; }
+  label, .name, .signature { font-size: 10pt; }
+  .hint, small { font-size: 9pt; }
+  .fields { gap: 3mm 5mm; }
+  .check, .event { padding: 2mm 0; gap: 1mm 4mm; }
+  .check { grid-template-columns: 1.2fr 22mm 1.8fr; }
+  .event { grid-template-columns: 18mm 1fr 1fr 28mm; }
+  .event .detail { grid-column: 1/-1; }
+  .signature { margin-top: 7mm; }
+  .check, .event, label, .signature { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+<header>
+  <nav aria-label="记录单导航">
+    <div class="brand">
+      <svg viewBox="0 0 36 36" width="32" height="32" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#116cc1"/><path fill="#fff" d="M21 4 8 20h8l-2 12 14-18h-9z"/></svg>
+      电力云平台
+    </div>
+    <a href="#delivery">交付清单</a>
+    <a href="#recovery">恢复记录</a>
+    <button type="button" id="print">打印 / 另存 PDF</button>
+  </nav>
+</header>
+<main>
+  <p class="notice">内容只保留在当前页，关闭前请打印或另存 PDF。使用环境代号和证据编号，勿填写地址、账号或密钥。</p>
+  <noscript>请启用本地 JavaScript 后填写和打印记录。</noscript>
+  <article id="delivery">
+    <p class="paper">电力云平台　/　交付清单</p>
+    <div class="title">
+      <h1>部署与交付清单</h1>
+      <span class="count" role="status">已记录 <b id="written">0</b> / <span id="total"></span> 项</span>
+    </div>
+    <p class="hint">按目标环境的实际情况填写。本机演示与预检结果另存，不能代替现场记录。</p>
+    <h2>交付版本</h2>
+    <div class="fields">
+      <label>环境代号<input id="environment" maxlength="40" placeholder="填写约定代号"></label>
+      <label>交付日期<input id="date" type="date"></label>
+      <label>数据库<select id="engine"><option value="">未记录</option><option>MySQL</option><option>达梦</option></select></label>
+      <label class="double">程序提交号<input id="revision" placeholder="完整 Git 提交号" spellcheck="false" maxlength="64"></label>
+      <label>交付件编号<input id="package" placeholder="包名或交付单编号" maxlength="80"></label>
+    </div>
+    <h2>交付与现场核对</h2>
+    <div id="checks" class="checklist"></div>
+    <p class="hint">每项单列实际结果。请在右栏写明依据或待处理原因，选择“不适用”也需注明原因。</p>
+    <h2>交接意见</h2>
+    <label>遗留事项和后续安排<textarea rows="2" placeholder="记录实际差异、责任岗位、约定时间或接收依据"></textarea></label>
+    <div class="signature"><span>交付方签字</span><span>接收方签字</span><span>日期</span></div>
+  </article>
+  <article id="recovery">
+    <p class="paper">电力云平台　/　恢复记录</p>
+    <div class="title"><h1>切换、恢复与回滚记录</h1><span class="count">时间均为东八区</span></div>
+    <p class="hint" id="reference"></p>
+    <h2>恢复目标与依据</h2>
+    <div class="fields">
+      <label>允许中断时间（分钟）<input type="number" min="0" step="any" placeholder="按约定填写"></label>
+      <label>允许丢失的数据时长（分钟）<input type="number" min="0" step="any" placeholder="按约定填写"></label>
+      <label>备份时点（东八区）<input type="datetime-local"></label>
+      <label>备份清单编号<input placeholder="业务库、身份库按实际填写"></label>
+      <label>现行授权核对依据<input placeholder="证据编号"></label>
+      <label>恢复版本<input placeholder="对应程序和数据版本"></label>
+    </div>
+    <h2>实际时间与结果</h2>
+    <div class="events" id="events"></div>
+    <p class="hint">分段用时按开始和结束时间计算。阶段可能重叠，实际中断时间单独记录。单次记录无法证明全年可用率。</p>
+    <h2>复核意见</h2>
+    <div class="fields">
+      <label>实际中断时间（分钟）<input type="number" min="0" step="any" placeholder="按业务中断记录填写"></label>
+      <label class="double">可恢复至何时、数据差异及依据<input placeholder="注明实际恢复点和核对结果"></label>
+      <label class="wide">遗留问题与处理结果<textarea rows="2" placeholder="注明业务复核结果和需要继续处理的事项"></textarea></label>
+    </div>
+    <div class="signature"><span>记录人签字</span><span>复核人签字</span><span>日期</span></div>
+  </article>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const checks = [
+  ["交付资料", "源码包、摘要与版本说明"],
+  ["后台与接口", "目标环境启动记录"],
+  ["PAD 与大屏", "分别注明实际接收范围"],
+  ["单站月报", "站月与核对结果"],
+  ["巡检流转", "派单、填报与审核记录"],
+  ["备份与回退", "备份清单、回退版本及记录"]
+];
+byId("checks").innerHTML = checks.map(([name, hint]) => `
+  <div class="check">
+    <div class="name">${name}<small>${hint}</small></div>
+    <label>
+      <select aria-label="${name}结果">
+        <option value="">未记录</option><option>已核对</option><option>待处理</option><option>不适用</option>
+      </select>
+    </label>
+    <label class="detail"><input aria-label="${name}依据或说明" placeholder="证据编号或说明"></label>
+  </div>`).join("");
+byId("total").textContent = checks.length;
+byId("checks").addEventListener("change", () => {
+  byId("written").textContent = Array.from(document.querySelectorAll(".check select")).filter(el => el.value).length;
+});
+
+function updateReference() {
+  const parts = ["environment","date","engine","revision","package"].map(id => byId(id).value.trim()).filter(Boolean);
+  byId("reference").textContent = parts.join("　·　") || "使用上页交付版本。若恢复版本不同，请单独填写。";
+}
+byId("delivery").addEventListener("input", updateReference);
+updateReference();
+
+for (const name of ["切换", "恢复", "回滚"]) {
+  const row = document.createElement("div");
+  row.className = "event";
+  row.innerHTML = `
+    <span class="name">${name}</span>
+    <label>开始时间<input type="datetime-local" aria-label="${name}开始时间"></label>
+    <label>结束时间<input type="datetime-local" aria-label="${name}结束时间"></label>
+    <div class="duration"><small>分段用时</small><output aria-label="${name}用时">未记录</output></div>
+    <label class="detail"><span class="paper">结果与证据编号</span><input aria-label="${name}结果与依据" placeholder="${name}结果与证据编号"></label>`;
+  const [start, end] = row.querySelectorAll("input");
+  const duration = row.querySelector("output");
+  row.addEventListener("input", () => {
+    const minutes = (end.valueAsNumber - start.valueAsNumber) / 60000;
+    duration.toggleAttribute("data-invalid", minutes < 0);
+    duration.textContent = Number.isNaN(minutes) ? "未记录" : minutes < 0 ? "请核对起止" : minutes + " 分钟";
+  });
+  byId("events").append(row);
+}
+
+// 纸面用可换行的文本保留长编号、备注及空白填写区。
+for (const field of document.querySelectorAll("input, select, textarea")) {
+  const copy = document.createElement("span");
+  copy.className = "paper-value";
+  field.after(copy);
+}
+window.addEventListener("beforeprint", () => {
+  updateReference();
+  for (const field of document.querySelectorAll("input, select, textarea")) {
+    const text = field.type === "datetime-local" ? field.value.replace("T", " ") : field.value;
+    field.nextElementSibling.textContent = text || (field.tagName === "SELECT" ? "未记录" : "");
+  }
+});
+byId("print").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>
