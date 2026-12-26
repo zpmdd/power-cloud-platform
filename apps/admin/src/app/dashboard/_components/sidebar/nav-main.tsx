@@ -63,7 +63,8 @@ export function NavMain() {
     function place() {
       if (!nav || !mark) return;
       const a = nav.getBoundingClientRect();
-      if (!iconOnly(a.width)) setHint(undefined);
+      // 组头按 id 挂载，移除时丢弃提示，同一节点重排时保留。
+      setHint((id) => (id && iconOnly(a.width) && groups.some((entry) => entry.id === id) ? id : undefined));
       if (!target) return;
       const b = target.getBoundingClientRect();
       mark.style.height = `${b.height}px`;
