@@ -120,6 +120,8 @@ function dayRow(date: string, reading: Reading | undefined, tickets: Ticket[] | 
     date,
     generation,
     supplied,
+    imported: reading?.importKwh ?? null,
+    auxiliary: reading?.auxiliaryKwh ?? null,
     limited,
     curtailed,
     fault,
@@ -322,6 +324,8 @@ export function reconcileMonth(source: Source) {
   const dailyLoss = reportedSum(paired.map((d) => d.fault));
   const workOrderLoss = reportedSum(paired.map((d) => d.ticketLoss));
   return {
+    stationId,
+    month,
     days,
     plans,
     checks,

@@ -909,6 +909,70 @@ test("相邻两次同月核对列出实绩和计划版次的变化，分次读�
   assert.match(show(true, report.asOf), /实绩 未报.*缺报，暂不计算/);
 });
 
+test("虚构月报两日读数相抵仍可展开逐日变化，区分补报零值与未报并保留单位", async () => {
+  const x = sample();
+  const first = x.meter.days[0];
+  Object.assign(first, { generationKwh: 80, exportKwh: 69, auxiliaryKwh: 0 });
+  const second = {
+    ...first,
+    date: "2028-02-02",
+    generationKwh: 1,
+    exportKwh: 1,
+    auxiliaryKwh: null,
+    limited: null,
+    curtailedKwh: null,
+    faultLossKwh: null,
+  };
+  x.meter.days.push(second);
+  x.generation.missingDates.shift();
+  for (const { metrics } of [x.meter, x.grid.months[0], x.grid.total]) {
+    metrics.generation.dayCount = 2;
+    metrics.export.dayCount = 2;
+    metrics.auxiliary = { ...metrics.auxiliary, actualKwh: 0, dayCount: 1 };
+  }
+  const read = (snapshot: string) =>
+    readGridReconciliation(
+      x.stationId,
+      x.month,
+      x.grid,
+      singleMonth,
+      async <T>() => ({ ...combined(x), snapshot }) as T,
+    );
+  const before = await read("d".repeat(64));
+  const previous = readingSummary(before.data, before.asOf, before.snapshot);
+  Object.assign(first, {
+    generationKwh: 81,
+    exportKwh: 70,
+    importKwh: 0,
+    auxiliaryKwh: 1,
+    curtailedKwh: 0,
+    limited: false,
+    generationVersion: 3,
+    version: 5,
+  });
+  Object.assign(second, { generationKwh: 0, exportKwh: 0, generationVersion: 3, version: 5 });
+  x.grid.snapshot = "f".repeat(64);
+  x.meter.snapshot = "1".repeat(64);
+  for (const { metrics, analysis } of [x.meter, x.grid.months[0], x.grid.total]) {
+    analysis.curtailedKwh = 0;
+    analysis.limitedDays = 0;
+    metrics.import = { ...metrics.import, actualKwh: 0, dayCount: 1 };
+    metrics.auxiliary.actualKwh = 1;
+  }
+  const after = await read("e".repeat(64));
+  const html = renderToStaticMarkup(
+    createElement(ReconciliationDetails, { ...after, unit: "万 kWh", previous, changed: true }),
+  );
+  assert.match(html, /发电量 · 当月已报合计 0\.0081 万 kWh → 0\.0081 万 kWh · 2 天读数变化/);
+  assert.match(html, /2028-02-01.*0\.0080 → 0\.0081.*\+0\.0001 万 kWh.*2028-02-02.*0\.0001 → 0\.0000.*-0\.0001 万 kWh/);
+  assert.match(html, /上网电量 · 当月已报合计.*0\.0069 → 0\.0070/);
+  assert.match(html, /下网电量 · 当月已报合计 未报 → 0\.0000 万 kWh · 1 天读数变化.*未报 → 0\.0000/);
+  assert.match(html, /综合厂用电量 · 当月已报合计.*0\.0000 → 0\.0001/);
+  assert.match(html, /限电量 · 当月已报合计.*0\.0008 → 0\.0000/);
+  assert.match(html, /限电天数 · 当月已报合计 1 天 → 0 天.*限电 → 未限电/);
+  assert.doesNotMatch(html, /损失变化 ·/);
+});
+
 test("重新核对显示损失变化，实报零、未核和跨日变动按东八区逐日对照", async () => {
   const x = sample();
   const read = () =>

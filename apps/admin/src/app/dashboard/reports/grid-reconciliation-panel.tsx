@@ -13,11 +13,12 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { useMenuApplication } from "../_components/workspace/menu-application";
 import { pageFor } from "../_components/workspace/navigation";
-import { amount, flag, rate, type Unit } from "../metering/metering";
+import { amount, flag, labels, rate, types, type Unit } from "../metering/metering";
 import { type Reconciliation, type ReconciliationDay, readGridReconciliation } from "./grid-reconciliation";
 import { canExportDays, type DailyExport, exportGridDays } from "./grid-reconciliation-export";
 import { ReconciliationTrial } from "./grid-reconciliation-trial-panel";
 import { type GridReport, useReportFilter } from "./grid-report";
+import { reportedSum } from "./report";
 
 function version(value: number | null | undefined) {
   return value != null && Number.isSafeInteger(value) && value > 0 ? `V${value}` : "版本未核";
@@ -267,23 +268,59 @@ function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; 
   );
 }
 
-// 只保留上次合并核对的日合计，不复制工单、图片或试算输入。
+const readingFields = [
+  ["generation", types.generation],
+  ["supplied", types.export],
+  ["imported", types.import],
+  ["auxiliary", types.auxiliary],
+  ["curtailed", labels.curtailedKwh],
+  ["limited", "限电天数"],
+] as const;
+
+// 只保留上次合并核对的日读数和损失合计，不复制工单、图片或试算输入。
 export function readingSummary(data: Reconciliation, asOf?: string, snapshot?: string) {
   if (!asOf || !snapshot || data.issues.length) return;
-  const losses = data.days.map(({ date, fault, ticketLoss, known, tickets, delta }) => ({
-    date,
-    fault,
-    ticketLoss,
-    known,
-    total: tickets?.length,
-    delta,
+  const days = data.days.map((day) => ({
+    date: day.date,
+    generation: day.generation,
+    supplied: day.supplied,
+    imported: day.imported,
+    auxiliary: day.auxiliary,
+    curtailed: day.curtailed,
+    limited: day.limited,
+    fault: day.fault,
+    ticketLoss: day.ticketLoss,
+    known: day.known,
+    total: day.tickets?.length,
+    delta: day.delta,
   }));
-  return { asOf, plans: data.plans, losses };
+  return { stationId: data.stationId, month: data.month, asOf, plans: data.plans, days };
 }
 
 type Comparison = NonNullable<ReturnType<typeof readingSummary>>;
 
 function LastReading({ previous, data, unit }: { previous: Comparison; data: Reconciliation; unit: Unit }) {
+  if (previous.stationId !== data.stationId || previous.month !== data.month) return null;
+  const readings = readingFields.flatMap(([key, label]) => {
+    const rows = data.days.flatMap((day, index) => {
+      const old = previous.days[index];
+      if (old?.date !== day.date || old[key] === day[key]) return [];
+      const before = old[key];
+      const after = day[key];
+      const delta = typeof before === "number" && typeof after === "number" ? after - before : null;
+      return [{ date: day.date, before, after, delta }];
+    });
+    if (!rows.length) return [];
+    const total = (days: Comparison["days"] | ReconciliationDay[]) => {
+      const sum = reportedSum(days.map((day) => (day[key] === null ? null : Number(day[key]))));
+      if (sum === null) return "未报";
+      return key === "limited" ? `${sum} 天` : `${amount(sum, unit)} ${unit}`;
+    };
+    return [{ label, rows, before: total(previous.days), after: total(data.days) }];
+  });
+  function reading(value: number | boolean | null) {
+    return typeof value === "boolean" ? flag(value) : reportedAmount(value, unit);
+  }
   const changes = data.plans.flatMap((row) => {
     const old = previous.plans.find((p) => p.kind === row.kind);
     if (
@@ -299,7 +336,7 @@ function LastReading({ previous, data, unit }: { previous: Comparison; data: Rec
     ];
   });
   const days = data.days.flatMap((day) => {
-    const old = previous.losses.find((entry) => entry.date === day.date);
+    const old = previous.days.find((entry) => entry.date === day.date);
     if (!old || old.total === undefined || !day.tickets) return [];
     if (
       old.fault === day.fault &&
@@ -310,7 +347,7 @@ function LastReading({ previous, data, unit }: { previous: Comparison; data: Rec
       return [];
     return [{ day, old, total: day.tickets.length }];
   });
-  if (!changes.length && !days.length) return null;
+  if (!changes.length && !readings.length && !days.length) return null;
   function plan(row: Comparison["plans"][number]) {
     return row.planKwh === null ? "未建" : `${amount(row.planKwh, unit)} V${row.version}`;
   }
@@ -340,6 +377,31 @@ function LastReading({ previous, data, unit }: { previous: Comparison; data: Rec
           ))}
         </dl>
       )}
+      {readings.map(({ label, rows, before, after }) => (
+        <details key={label} className="[overflow-wrap:anywhere]">
+          <summary className="cursor-pointer font-medium text-(--series-primary)">
+            {label} · 当月已报合计 {before} → {after} · {rows.length} 天读数变化
+          </summary>
+          <ul className="mt-1 divide-y">
+            {rows.map((row) => (
+              <li key={row.date} className="flex flex-wrap gap-x-5 py-1">
+                <time dateTime={row.date} className="font-medium">
+                  {row.date}
+                </time>
+                <span>
+                  {reading(row.before)} → {reading(row.after)}
+                </span>
+                {row.delta !== null && (
+                  <span>
+                    {row.delta > 0 ? "+" : ""}
+                    {amount(row.delta, unit)} {unit}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
       {days.length > 0 && (
         <details open={days.length <= 3}>
           <summary className="cursor-pointer font-medium text-(--series-primary)">损失变化 · {days.length} 天</summary>
