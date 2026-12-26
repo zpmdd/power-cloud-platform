@@ -17,7 +17,11 @@ interface DraftCopy extends Execution {
 export interface ProductionDraft extends DraftCopy {
   retained?: DraftCopy[]
   temporary?: boolean
+  diverged?: boolean
 }
+
+// 比对本页实际读写的内容。即使存储暂时不可用，也不能把原先有稿当成从未保存。
+const snapshots = new WeakMap<ProductionDraft, string>()
 
 // 新图和含其文件名的待核回执仅在本页内存中使用。持久化时逐轮剔除，并保留需补选的数量。
 function textCopy(copy: DraftCopy) {
@@ -78,7 +82,7 @@ function valid(draft: DraftCopy, id: string, stationId: string) {
 export function splitDraft(task?: ProductionTask, saved?: ProductionDraft) {
   const retained = saved?.retained ?? []
   if (task && saved && task.history[saved.version]?.action === 'submit' && taskKey(task, saved.version) === saved.key) {
-    const { retained: _, temporary: _temporary, ...copy } = saved
+    const { retained: _, temporary: _temporary, diverged: _diverged, ...copy } = saved
     return { draft: undefined, retained: [...retained, copy] }
   }
   return { draft: saved, retained }
@@ -97,6 +101,17 @@ export class ProductionDrafts {
     return this.edited.size > 0
   }
 
+  hasTemporary() {
+    return [...this.memory.values()].some(draft => draft.temporary)
+  }
+
+  private conflict(draft: ProductionDraft) {
+    draft.temporary = true
+    draft.diverged = true
+    this.memory.set(draft.id, draft)
+    return draft
+  }
+
   private key(id: string) {
     const scope =
       this.scope === undefined
@@ -111,24 +126,24 @@ export class ProductionDrafts {
   private persist(draft: ProductionDraft) {
     const { retained, ...current } = draft
     const saved = { ...textCopy(current), retained: retained?.map(textCopy) }
-    this.storage().setItem(this.key(draft.id), JSON.stringify(saved))
-    if ([current, ...(retained ?? [])].some(copy => copy.photos?.some(photo => 'dataUrl' in photo))) {
-      this.memory.set(draft.id, draft)
-    } else this.memory.delete(draft.id)
+    const raw = JSON.stringify(saved)
+    this.storage().setItem(this.key(draft.id), raw)
+    snapshots.set(draft, raw)
+    this.memory.set(draft.id, draft)
   }
 
   read(task: ProductionTask): ProductionDraft | undefined {
     if (task.stationId !== this.stationId) return
     const local = this.memory.get(task.id)
-    if (local?.temporary) return local
+    if (local?.diverged) return local
     let raw: string | null
     try {
       raw = this.storage().getItem(this.key(task.id))
     } catch {
       return local
     }
+    if (local) return raw === (snapshots.get(local) ?? null) ? local : this.conflict({ ...local })
     if (raw === null) {
-      this.memory.delete(task.id)
       this.edited.delete(task.id)
       return
     }
@@ -146,8 +161,7 @@ export class ProductionDrafts {
     )
       throw new Error('生产草稿资料不完整，请核对本机存储。')
     this.edited.add(task.id)
-    if (draft.revision === local?.revision) return local
-    this.memory.delete(task.id)
+    snapshots.set(draft, raw)
     return draft
   }
 
@@ -174,18 +188,33 @@ export class ProductionDrafts {
       retained: retained.length ? retained : undefined,
       revision: crypto.randomUUID(),
     }
+    const expected = previous && snapshots.get(previous)
+    let checked = false
     try {
-      const storage = this.storage()
-      const key = this.key(task.id)
-      const raw = storage.getItem(key)
-      // 其他标签页已更新的草稿留在原位置，本页输入暂存在内存。
-      if (raw && JSON.parse(raw)?.revision !== previous?.revision) throw new Error('本机草稿已变更')
+      if (previous?.diverged || this.storage().getItem(this.key(task.id)) !== (expected ?? null)) {
+        // 确认框打开后存稿也可能变化。未发出的请求不能标成待核回执。
+        if (!receiptKey) draft.pending = false
+        return this.conflict(draft)
+      }
+      checked = true
       this.persist(draft)
     } catch {
+      if (expected !== undefined) {
+        snapshots.set(draft, expected)
+        // 原有持久稿无法读取时不能确认其仍有效。写入失败或已有成功回执仍沿用原核对流程。
+        if (!checked && !receiptKey) draft.pending = false
+      }
       draft.temporary = true
       this.memory.set(task.id, draft)
     }
     return draft
+  }
+
+  // 仅释放当前页面持有的这一份，不改动其他页面的存稿和持久化的旧轮。
+  forget(draft: ProductionDraft) {
+    if (this.memory.get(draft.id) !== draft) return
+    this.memory.delete(draft.id)
+    this.edited.delete(draft.id)
   }
 
   // 按版本移除，确认本轮或舍弃某一份对照稿都不影响其他轮次。
@@ -208,7 +237,11 @@ export class ProductionDrafts {
       const storage = this.storage()
       const key = this.key(draft.id)
       const raw = storage.getItem(key)
-      if (raw === null || JSON.parse(raw)?.revision !== draft.revision) return false
+      if (raw !== snapshots.get(draft)) {
+        // 已确认舍弃或提交已核实，只退出本页这一稿，不触碰其他页面的存储。
+        if (!retained.length) this.forget(draft)
+        return false
+      }
       if (next) this.persist(next)
       else {
         storage.removeItem(key)

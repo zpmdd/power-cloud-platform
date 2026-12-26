@@ -24,6 +24,7 @@ interface SheetProps {
   source: ProductionSource
   fileSelection: FileSelection
   draft?: ProductionDraft
+  temporary?: ProductionDraft
   retained: NonNullable<ProductionDraft['retained']>
   stale: boolean
   locked: boolean
@@ -202,6 +203,7 @@ export function ProductionSheet({
   source,
   fileSelection,
   draft,
+  temporary,
   retained,
   stale,
   locked,
@@ -216,7 +218,8 @@ export function ProductionSheet({
 }: SheetProps) {
   const modal = useRef<HTMLDialogElement>(null)
   const [confirm, setConfirm] = useState<'submit' | number | null>(null)
-  const clearingCopy = retained.some(copy => copy.version === confirm)
+  const diverged = !!temporary?.diverged
+  const clearingCopy = !diverged && retained.some(copy => copy.version === confirm)
   const labels = Object.fromEntries(task.items.map(item => [item.id, item.label]))
   const editable = canExecute(task)
   const input = draft && !stale ? draft : initialValues(task)
@@ -225,6 +228,15 @@ export function ProductionSheet({
   const body = submission(task, input)
   const returned = task.status === 'returned'
   const last = task.history.at(-1)
+  function draftStatus() {
+    if (temporary) return '仅暂存本页，请勿关闭'
+    if (problem) return '请先只读回查'
+    if (stale) return '请核对旧稿'
+    if (draft?.pending) return '提交待核对'
+    if (missingPhotos) return `文字已保存，需重选 ${missingPhotos} 张`
+    if (newCount) return `文字已保存，${newCount} 张新图仅在本页`
+    return draft ? '已保存本机草稿' : '执行项和说明均为必填'
+  }
   useLayoutEffect(() => {
     const dialog = modal.current
     if (!confirm || !dialog) return
@@ -257,6 +269,20 @@ export function ProductionSheet({
             <p role="status" class="production-notice">
               {notice}
             </p>
+          )}
+          {diverged && temporary && (
+            <aside class="returned-note" role="alert">
+              <strong>其他页面已更改或清除了这张工单的草稿</strong>
+              <p>本页修改和选图未保存，暂不能提交。请先核对并另存需要的内容，再舍弃本页修改，点「只读回查」。</p>
+              <button
+                type="button"
+                class="outline"
+                disabled={!!busy || problem}
+                onClick={() => setConfirm(temporary.version)}
+              >
+                舍弃本页修改
+              </button>
+            </aside>
           )}
           {task.photosUnavailable && (
             <aside class="returned-note" role="alert">
@@ -300,7 +326,9 @@ export function ProductionSheet({
               )}
               <details open={!returned && retained.length === 1}>
                 <summary>
-                  保留了第 {copy.version} 版草稿
+                  {temporary?.version === copy.version
+                    ? `第 ${copy.version} 版对照稿仅暂存本页，请勿关闭`
+                    : `保留了第 ${copy.version} 版草稿`}
                   <ChevronDown class="chevron" size={18} />
                 </summary>
                 <Results labels={copy.labels} values={copy.values} />
@@ -315,7 +343,7 @@ export function ProductionSheet({
                 <button
                   type="button"
                   class="outline"
-                  disabled={!!busy || problem}
+                  disabled={!!busy || problem || diverged}
                   onClick={() => setConfirm(copy.version)}
                 >
                   清除对照稿
@@ -325,7 +353,9 @@ export function ProductionSheet({
           ))}
           {stale && draft && (
             <aside class="old-draft">
-              <strong>保留了第 {draft.version} 版草稿</strong>
+              <strong>
+                {draft.temporary ? `第 ${draft.version} 版仅暂存本页，请勿关闭` : `保留了第 ${draft.version} 版草稿`}
+              </strong>
               <p>工单或版本已变化，请先核对原稿。不会覆盖当前结果。</p>
               <Results labels={draft.labels} values={draft.values} />
               <p>原说明　{draft.note || '未填'}</p>
@@ -334,7 +364,7 @@ export function ProductionSheet({
               <button
                 type="button"
                 class="outline"
-                disabled={!!busy || problem}
+                disabled={!!busy || problem || diverged}
                 onClick={() => setConfirm(draft.version)}
               >
                 舍弃旧稿
@@ -384,26 +414,19 @@ export function ProductionSheet({
         {editable ? (
           <>
             <div class="draft-state">
-              {stale
-                ? '请核对旧稿'
-                : draft?.temporary
-                  ? '仅暂存本页，请勿关闭'
-                  : draft?.pending
-                    ? '提交待核对'
-                    : missingPhotos
-                      ? `文字已保存，需重选 ${missingPhotos} 张`
-                      : newCount
-                        ? `文字已保存，${newCount} 张新图仅在本页`
-                        : draft
-                          ? '已保存本机草稿'
-                          : '执行项和说明均为必填'}
-              {draft && !locked && (
+              {draftStatus()}
+              {draft && !locked && !diverged && (
                 <button type="button" class="quiet" onClick={() => setConfirm(draft.version)}>
                   舍弃草稿
                 </button>
               )}
             </div>
-            <button type="button" class="primary" disabled={locked || !body} onClick={() => setConfirm('submit')}>
+            <button
+              type="button"
+              class="primary"
+              disabled={locked || diverged || !body}
+              onClick={() => setConfirm('submit')}
+            >
               <Send size={18} />
               {busy === 'write' ? '提交并核对…' : returned ? '重新提交' : '提交执行结果'}
             </button>
@@ -421,7 +444,13 @@ export function ProductionSheet({
       {confirm && (
         <dialog class="execution-confirm" ref={modal} aria-label="核对生产工单" onCancel={() => setConfirm(null)}>
           <h2>
-            {confirm === 'submit' ? '确认本次执行结果' : clearingCopy ? '确认清除对照稿？' : '确认舍弃本机草稿？'}
+            {diverged
+              ? '确认舍弃本页修改？'
+              : confirm === 'submit'
+                ? '确认本次执行结果'
+                : clearingCopy
+                  ? '确认清除对照稿？'
+                  : '确认舍弃本机草稿？'}
           </h2>
           {confirm === 'submit' && stationName && (
             <p class="execution-site">
@@ -445,6 +474,8 @@ export function ProductionSheet({
                 </>
               )}
             </>
+          ) : diverged ? (
+            <p>本工单仅留在本页的修改和选图将丢失。不会删除本机存稿或工单记录。</p>
           ) : clearingCopy ? (
             <p>只清除本机这一版对照稿，清除后无法恢复。工单记录和其他版本草稿不受影响。</p>
           ) : (

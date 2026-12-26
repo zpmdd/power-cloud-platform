@@ -621,3 +621,93 @@ it('生产存储按操作人隔离，迟到的确认不能清除同单后写入�
   expect(localStorage.length).toBe(0)
   expect(sessionStorage.length).toBe(1)
 })
+
+it('舍弃时对方已有新稿，回查前不再标记旧内容已保存', async () => {
+  await list()
+  await open()
+  await typeReport()
+  await click('舍弃草稿')
+  const other = new ProductionDrafts()
+  const fresh = other.save(rows[0], { ...entry, note: '虚构已变更' }, other.read(rows[0]))
+  await click('确认舍弃')
+  expect(root.textContent).not.toContain('已保存本机草稿')
+  expect(other.read(rows[0])).toEqual(fresh)
+  await click('只读回查')
+  await wait('已连接')
+  expect(current().value).toBe('虚构已变更')
+  expect(writes()).toHaveLength(0)
+})
+
+it.each(['getItem', 'setItem'] as const)('生产稿 %s 失败后恢复，仍能续写未被改动的原稿', async method => {
+  await list()
+  await open()
+  await typeReport()
+  const store = localStorage
+  vi.stubGlobal('localStorage', {
+    getItem: store.getItem.bind(store),
+    setItem: store.setItem.bind(store),
+    [method]: () => { throw new DOMException('denied') },
+  })
+  await fill('textarea[aria-label=执行说明]', '虚构暂存')
+  vi.stubGlobal('localStorage', store)
+  expect(root.textContent).toContain('仅暂存本页，请勿关闭')
+  expect(root.textContent).not.toContain('其他页面')
+  expect(new ProductionDrafts().read(rows[0])?.note).toBe(entry.note)
+  await fill('textarea[aria-label=执行说明]', '虚构恢复保存')
+  expect(new ProductionDrafts().read(rows[0])?.note).toBe('虚构恢复保存')
+  expect(writes()).toHaveLength(0)
+})
+
+it('同一页面连续输入不误判为其他页面改稿', async () => {
+  await list()
+  await open()
+  await act(() => {
+    for (const text of ['虚构初记', '虚构续记']) {
+      current().value = text
+      current().dispatchEvent(new Event('input', { bubbles: true }))
+    }
+  })
+  expect(root.textContent).not.toContain('其他页面')
+  expect(new ProductionDrafts().read(rows[0])?.note).toBe('虚构续记')
+})
+
+it('他页修改退回稿后，本页解除冲突仍能读到他页新稿和待核的持久旧轮', async () => {
+  const other = new ProductionDrafts()
+  const first = other.save(rows[0], entry, undefined, true)
+  rows[0] = reviewed(submitted(), 'return')
+  const next = other.save(rows[0], { ...entry, note: '虚构退回稿' }, first)
+  await list()
+  await open()
+  await click('重新提交')
+  const changed = other.save(rows[0], { ...entry, note: '虚构另一页新版' }, next)
+  await click('确认提交')
+  expect(writes()).toHaveLength(0)
+  await click('舍弃本页修改')
+  await click('确认舍弃')
+  await click('只读回查')
+  await wait('已连接')
+  expect(current().value).toBe(changed.note)
+  expect(q('.old-draft').textContent).toContain('保留了第 1 版草稿')
+  expect(new ProductionDrafts().read(rows[0])?.retained?.[0]).toMatchObject({ note: entry.note, pending: true })
+  expect(writes()).toHaveLength(0)
+})
+
+it('确认时无法读取原存稿不发送旧值，恢复后回查能识别已被清除', async () => {
+  await list()
+  await open()
+  await typeReport()
+  await click('提交执行结果')
+  const store = localStorage
+  const other = new ProductionDrafts()
+  expect(other.remove(other.read(rows[0])!)).toBe(true)
+  vi.stubGlobal('localStorage', { getItem: () => { throw new DOMException('denied') } })
+  await click('确认提交')
+  vi.stubGlobal('localStorage', store)
+  expect(writes()).toHaveLength(0)
+  expect(root.textContent).toContain('无法核对原存稿')
+  expect(current().value).toBe(entry.note)
+  await click('只读回查')
+  await wait('其他页面')
+  expect(localStorage.length).toBe(0)
+  expect(writes()).toHaveLength(0)
+})

@@ -60,6 +60,8 @@ export function ProductionBoard({ request, verifyStation, session, station, site
   const [target, setTarget] = useState('')
   const [current, setCurrent] = useState<ProductionTask>()
   const [stored, setStored] = useState<ProductionDraft>()
+  const latest = useRef(stored)
+  latest.current = stored
   const { draft, retained } = splitDraft(current, stored)
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<Tab>('全部')
@@ -270,11 +272,12 @@ export function ProductionBoard({ request, verifyStation, session, station, site
   }
 
   useLayoutEffect(() => {
-    if (busy !== 'file') return
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    const warn = (event: BeforeUnloadEvent) => {
+      if (busy === 'file' || drafts.hasTemporary()) event.preventDefault()
+    }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [busy])
+  }, [busy, drafts])
 
   useLayoutEffect(() => {
     const leave = () => {
@@ -308,25 +311,37 @@ export function ProductionBoard({ request, verifyStation, session, station, site
   }, [])
 
   const stale = !!draft && !!current && (draft.version !== current.version || draft.key !== taskKey(current))
-  const locked = !!busy || !!problem || offline || stale || !!draft?.pending
+  const locked = !!busy || !!problem || offline || stale || !!draft?.pending || (!!stored?.diverged && !draft)
   function edit(input: Execution) {
     if (!current || locked || operation.current || session?.signal.aborted) return
     setNotice('')
-    setStored(drafts.save(current, input, stored))
+    // 同页连续输入可能早于下一次渲染。
+    latest.current = drafts.save(current, input, latest.current)
+    setStored(latest.current)
   }
   function discard(version: number) {
     if (!stored || !current || operation.current || session?.signal.aborted) return
-    if (drafts.remove(stored, version)) {
+    if (stored.diverged) {
+      drafts.forget(stored)
+      setStored(undefined)
+      setNotice('')
+      setProblem('已舍弃本页修改，请只读回查工单和本机草稿。')
+    } else if (drafts.remove(stored, version)) {
       setStored(stored.retained?.length ? drafts.read(current) : undefined)
       setNotice('')
     } else setProblem('本机草稿已变化或无法清除，请只读回查。')
   }
   function submit() {
-    if (!current || locked || operation.current || !navigator.onLine || session?.signal.aborted) return
+    if (!current || locked || stored?.diverged || operation.current || !navigator.onLine || session?.signal.aborted)
+      return
     const input = draft ?? initialValues(current)
     if (!submission(current, input)) return
     let saved = drafts.save(current, input, stored, true)
     setStored(saved)
+    if (!saved.pending) {
+      if (!saved.diverged) setProblem('无法核对原存稿，尚未提交。请检查存储权限后只读回查。')
+      return
+    }
     void run(true, async signal => {
       try {
         const checked = await submitExecution(request, current, input, signal, receiptKey => {
@@ -474,6 +489,7 @@ export function ProductionBoard({ request, verifyStation, session, station, site
             fileSelection={fileSelection}
             draft={draft}
             retained={retained}
+            temporary={stored?.temporary ? stored : undefined}
             stale={stale}
             locked={locked}
             notice={notice}
