@@ -173,9 +173,32 @@ export const detailPath = (stationId: string, id: string) =>
 type Report = Pick<Defect, "description" | "location" | "level" | "shutdown"> & {
   deviceId: string;
   categoryId: string;
+  categoryVersion?: number;
   lostKwh?: number;
   discoveredAt?: string;
 };
+
+export function validReportCategories(rows: unknown, legacy: boolean): rows is (Category & { version?: number })[] {
+  if (!Array.isArray(rows)) return false;
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (
+      typeof row?.id !== "string" ||
+      !row.id.trim() ||
+      ids.has(row.id) ||
+      typeof row.name !== "string" ||
+      !row.name.trim() ||
+      typeof row.deviceType !== "string" ||
+      !Number.isSafeInteger(row.limitHours) ||
+      row.limitHours < 1 ||
+      (legacy ? "version" in row : !Number.isSafeInteger(row.version) || row.version < 1)
+    ) {
+      return false;
+    }
+    ids.add(row.id);
+  }
+  return true;
+}
 
 export function reportDefect(
   role: Role,

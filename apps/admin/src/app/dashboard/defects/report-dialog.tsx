@@ -19,7 +19,7 @@ import { type Device, validReading } from "@/lib/power";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
-import { type Category, type Detail, levels, queryFor, reportDefect } from "./defects";
+import { type Detail, levels, queryFor, reportDefect, validReportCategories } from "./defects";
 import { Choice, optionsFor } from "./fields";
 
 export function ReportDialog({
@@ -48,13 +48,17 @@ export function ReportDialog({
   const [loss, setLoss] = useState("");
   const [categoryError, setCategoryError] = useState("");
   const { busy, failure, execute } = useOperation();
-  const categories = useResource<Category[]>(
-    role,
-    deviceId ? stationPath(station.id, `defects/categories${queryFor({ deviceId })}`) : null,
-  );
-  const category = categories.data?.find((entry) => entry.id === categoryId);
+  const path = deviceId ? stationPath(station.id, `defects/categories${queryFor({ deviceId })}`) : null;
+  const versioned = useResource<unknown>(role, path && `${path}&includeVersion=1`);
+  // 只有候选查询明确不支持新筛选项时才读旧接口。写入失败不降级重发。
+  const legacy = versioned.errorStatus === 400 && versioned.error === "筛选项无效";
+  const previous = useResource<unknown>(role, legacy ? path : null);
+  const categories = legacy ? previous : versioned;
+  const options = validReportCategories(categories.data, legacy) ? categories.data : undefined;
+  const category = options?.find((entry) => entry.id === categoryId);
   const validLoss = loss === "" || validReading(loss);
-  const canSave = role === "operator" && !busy && !failure?.conflict && category && description.trim() && validLoss;
+  const canSave =
+    role === "operator" && !busy && !failure?.conflict && category !== undefined && description.trim() && validLoss;
   const dirty =
     deviceId !== initialDevice ||
     level !== "general" ||
@@ -99,6 +103,7 @@ export function ReportDialog({
                     {
                       deviceId,
                       categoryId,
+                      ...(legacy ? {} : { categoryVersion: category.version }),
                       level,
                       shutdown,
                       description: description.trim(),
@@ -117,7 +122,7 @@ export function ReportDialog({
                 if (result instanceof ApiError) {
                   setCategory("");
                   setCategoryError(result.message);
-                  categories.reload();
+                  versioned.reload();
                   refreshCatalog();
                   return;
                 }
@@ -153,8 +158,8 @@ export function ReportDialog({
                 label="缺陷类别"
                 value={categoryId}
                 required
-                disabled={busy || !categories.data?.length}
-                options={categories.data ?? []}
+                disabled={busy || !options?.length}
+                options={options ?? []}
                 onChange={(value) => {
                   setCategory(value);
                   setCategoryError("");
@@ -166,8 +171,18 @@ export function ReportDialog({
                   {categoryError}
                 </p>
               )}
-              {deviceId && !categories.data && <Pending {...categories} />}
-              {categories.data?.length === 0 && (
+              {deviceId && !options && (
+                <Pending
+                  error={categories.data === undefined ? categories.error : "缺陷类别或版本异常，请重新加载。"}
+                  reload={versioned.reload}
+                />
+              )}
+              {legacy && options && (
+                <p role="status" className="text-muted-foreground text-xs">
+                  旧服务无法核对类别版本。名称或时限有变化时，请重新选择后再报缺。
+                </p>
+              )}
+              {options?.length === 0 && (
                 <p className="text-muted-foreground text-xs">该设备暂无启用类别，可在类别管理中新增或启用。</p>
               )}
             </div>
