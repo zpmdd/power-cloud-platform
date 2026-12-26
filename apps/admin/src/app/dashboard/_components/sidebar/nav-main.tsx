@@ -1,5 +1,5 @@
 "use client";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ChevronDown } from "lucide-react";
 
@@ -7,10 +7,11 @@ import { useSidebar } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { useMenuWorkspace } from "../workspace/menu-application";
-import { shortGroupLabel } from "../workspace/navigation";
 import { WorkspaceLink } from "../workspace/workspace";
+import { useSidebarSections } from "./section-navigation";
 import styles from "./sidebar.module.css";
 import { type Bounds, resizeOffset } from "./sidebar-scroll";
+import { sidebarRows } from "./sidebar-sections";
 
 function shift(row: Bounds | undefined, offset: number) {
   return row && { top: row.top + offset, bottom: row.bottom + offset };
@@ -32,12 +33,15 @@ function iconOnly(menu: HTMLElement | null) {
 }
 
 export function NavMain() {
-  const { current, groups, folded, toggleGroup } = useMenuWorkspace();
+  const { current, folded, toggleGroup, groups: allGroups } = useMenuWorkspace();
+  const { groups, selected } = useSidebarSections();
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const rows = useMemo(() => sidebarRows(groups, current, folded, expanded), [groups, current, folded, expanded]);
   const { setOpenMobile, isMobile } = useSidebar();
   const menu = useRef<HTMLElement>(null);
   const marker = useRef<HTMLDivElement>(null);
   const toggled = useRef<HTMLButtonElement | null>(null);
-  const previous = useRef<{ url?: string; target: HTMLElement | null } | null>(null);
+  const previous = useRef<{ section?: string; url?: string; target: HTMLElement | null } | null>(null);
   const [hint, setHint] = useState<string>();
 
   // Keep one indicator mounted so a new destination can interrupt an in-flight transition.
@@ -45,12 +49,9 @@ export function NavMain() {
     const nav = menu.current;
     const mark = marker.current;
     if (!nav || !mark) return;
-    const group = groups.find(({ items }) => current && items.includes(current));
-    const collapsed = group && folded.includes(group.id);
-    const target = nav.querySelector<HTMLElement>(
-      collapsed ? 'button[data-selected="true"]' : 'div[data-selected="true"]',
-    );
+    const target = nav.querySelector<HTMLElement>('[data-selected="true"]');
     const scroller = nav.parentElement;
+    if (scroller && previous.current?.section !== selected) scroller.scrollTop = 0;
     const heading = toggled.current;
     toggled.current = null;
     const changed = previous.current?.url !== current?.url;
@@ -63,7 +64,7 @@ export function NavMain() {
         scroller.scrollTop += box.top - top - Math.max(0, (scroller.clientHeight - box.height) / 2);
       }
     }
-    previous.current = { url: current?.url, target };
+    previous.current = { section: selected, url: current?.url, target };
     let icons = iconOnly(nav);
     let row: Bounds | undefined;
     let focusRow: Bounds | undefined;
@@ -80,7 +81,7 @@ export function NavMain() {
       rememberFocus();
       const a = nav.getBoundingClientRect();
       // 组头按 id 挂载，移除时丢弃提示，同一节点重排时保留。
-      setHint((id) => (id && icons && groups.some((entry) => entry.id === id) ? id : undefined));
+      setHint((id) => (id && icons && rows.some((entry) => entry.id === id) ? id : undefined));
       if (!target) return;
       const b = target.getBoundingClientRect();
       row = { top: b.top - a.top, bottom: b.bottom - a.top };
@@ -116,21 +117,19 @@ export function NavMain() {
       nav.removeEventListener("focusin", rememberFocus);
       observer.disconnect();
     };
-  }, [current, groups, folded]);
+  }, [current, rows, selected]);
 
   return (
     <nav ref={menu} className={styles.menu} aria-label="工作台导航">
       <div ref={marker} aria-hidden="true" className={styles.marker} hidden />
       {!groups.length && (
         <span role="status" className="text-muted-foreground block p-2 text-xs [overflow-wrap:anywhere]">
-          正在核对本机导航…
+          {allGroups.length ? "当前导航仅有首页" : "正在核对本机导航…"}
         </span>
       )}
-      {groups.map(({ id, label, items }) => {
-        const open = !folded.includes(id);
-        const active = current && items.includes(current);
-        return (
-          <div key={id} className={styles.group}>
+      {rows.map(({ id, label, short, items, active, direct, initial, open }) => (
+        <div key={id} className={styles.group}>
+          {!direct && (
             <Tooltip
               open={!isMobile && hint === id}
               onOpenChange={(show) => setHint(show && !isMobile && iconOnly(menu.current) ? id : undefined)}
@@ -141,7 +140,8 @@ export function NavMain() {
                   className={styles.heading}
                   onClick={(event) => {
                     toggled.current = event.currentTarget;
-                    toggleGroup(id);
+                    if (!open && initial) setExpanded([...expanded, id]);
+                    if (open || folded.includes(id)) toggleGroup(id);
                   }}
                   aria-label={label}
                   aria-expanded={open}
@@ -149,7 +149,7 @@ export function NavMain() {
                 >
                   <span className={styles.long}>{label}</span>
                   <span className={styles.short} title={isMobile ? undefined : label}>
-                    {shortGroupLabel(label)}
+                    {short}
                   </span>
                   <span className={styles.arrow}>
                     <ChevronDown className="size-3.5" />
@@ -160,28 +160,28 @@ export function NavMain() {
                 {label}
               </TooltipContent>
             </Tooltip>
-            {open &&
-              items.map(({ id, url, title, short, icon: Icon }) => {
-                return (
-                  <div key={id} className={styles.row} data-selected={url === current?.url}>
-                    <WorkspaceLink
-                      href={url}
-                      className={styles.target}
-                      aria-current={url === current?.url ? "page" : undefined}
-                      aria-label={title}
-                      title={title}
-                      onClick={() => setOpenMobile(false)}
-                    >
-                      <Icon />
-                      <span className={styles.long}>{title}</span>
-                      <span className={styles.short}>{short}</span>
-                    </WorkspaceLink>
-                  </div>
-                );
-              })}
-          </div>
-        );
-      })}
+          )}
+          {open &&
+            items.map(({ id, url, title, short, icon: Icon }) => {
+              return (
+                <div key={id} className={styles.row} data-selected={url === current?.url}>
+                  <WorkspaceLink
+                    href={url}
+                    className={styles.target}
+                    aria-current={url === current?.url ? "page" : undefined}
+                    aria-label={title}
+                    title={title}
+                    onClick={() => setOpenMobile(false)}
+                  >
+                    <Icon />
+                    <span className={styles.long}>{title}</span>
+                    <span className={styles.short}>{short}</span>
+                  </WorkspaceLink>
+                </div>
+              );
+            })}
+        </div>
+      ))}
     </nav>
   );
 }

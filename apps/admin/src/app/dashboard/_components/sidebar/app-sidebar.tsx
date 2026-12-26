@@ -9,6 +9,7 @@ import { SidebarContent, SidebarFooter, SidebarHeader, useSidebar } from "@/comp
 import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
 import { RoleMenu } from "../header/role-menu";
+import { homeHref } from "../workspace/business";
 import { useMenuApplication } from "../workspace/menu-application";
 import { useWorkspace, WorkspaceLink } from "../workspace/workspace";
 import { NavMain } from "./nav-main";
@@ -32,7 +33,7 @@ export function AppSidebar() {
         <div className="flex items-center">
           <WorkspaceLink
             prefetch={false}
-            href="/dashboard/energy"
+            href={homeHref}
             aria-label="电力云平台"
             className={styles.brand}
             onClick={() => setOpenMobile(false)}

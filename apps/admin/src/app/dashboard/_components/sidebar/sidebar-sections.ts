@@ -1,0 +1,51 @@
+import { type Page, type PageGroup, shortGroupLabel } from "../workspace/navigation";
+
+const directGroup = "work-operations";
+const productionPrefix = "work-production-";
+
+function contains(group: PageGroup, current?: Page) {
+  return !!current && group.items.some(({ url }) => url === current.url);
+}
+
+// 只分配工作台已经开放的目录，首页由固定页签承载。
+export function sidebarSections(groups: PageGroup[], current?: Page, preview?: string) {
+  const system: PageGroup[] = [];
+  const production: PageGroup[] = [];
+  const extra: PageGroup[] = [];
+  for (const group of groups) {
+    if (group.id === "work-home") continue;
+    if (group.id === "work-system") system.push(group);
+    else if (group.id === directGroup || group.id.startsWith(productionPrefix)) production.push(group);
+    else extra.push(group);
+  }
+
+  // 旧版和本机定制菜单沿用自身的层级和顺序。
+  const sections = [
+    { label: "系统功能管理", groups: system },
+    { label: "生产管理", groups: production },
+    { label: "扩展功能", groups: extra },
+  ].filter((section) => section.groups.length);
+  const active =
+    sections.find(({ label }) => label === preview) ??
+    sections.find((section) => section.groups.some((group) => contains(group, current))) ??
+    sections[0];
+  return {
+    labels: system.length || production.length ? sections.map(({ label }) => label) : [],
+    selected: active?.label,
+    groups: active?.groups ?? [],
+  };
+}
+
+// 新生产目录先展示各组标题，已展开的组和当前入口继续遵循工作台的手动折叠设置。
+export function sidebarRows(groups: PageGroup[], current: Page | undefined, folded: string[], expanded: string[]) {
+  return groups.map((group) => {
+    const { id, label } = group;
+    const active = contains(group, current);
+    const direct = id === directGroup;
+    const production = id.startsWith(productionPrefix);
+    const initial = production && !expanded.includes(id);
+    const open = direct || (!folded.includes(id) && (!initial || active));
+    const short = production && label.startsWith("生产") ? label.slice(2, 4) : shortGroupLabel(label);
+    return { ...group, active, direct, initial, open, short };
+  });
+}
