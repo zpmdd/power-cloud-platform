@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Download } from "lucide-react";
 import { toast } from "sonner";
 
+import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
 import { useOperation } from "@/hooks/use-resource";
 import { errorMessage } from "@/lib/api";
@@ -170,6 +171,7 @@ function choices(items: string[]): [string, string][] {
 
 export function StationComparison({ initial, back }: { initial: Filters; back: () => void }) {
   const { role, stations } = useStation();
+  const report = useBusinessView() === "asset-statistics";
   const [sites] = useState(() => distinctStations(stations));
   const [filters, setFilters] = useState({ ...initial, modelClassId: "" });
   const [stationId, setStationId] = useState("");
@@ -203,6 +205,18 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
         )
       : undefined;
   const error = blocked || (types?.error ?? stats?.error);
+  const siteFilter = all && (
+    <Choice
+      label={report ? "电站名称" : "电站"}
+      value={stationId}
+      change={setStationId}
+      options={all.map((site) => [site.stationId, `${site.stationName} · ${site.stationId}`])}
+    />
+  );
+  const energyFilter = all && (
+    <Choice label="能源类型" value={energy} change={setEnergy} options={choices(all.map((site) => site.energyType))} />
+  );
+
   function clearStations() {
     setStationId("");
     setOwner("");
@@ -214,7 +228,7 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
       <PageHeading title="多站设备统计" detail={`工作台已授权 ${sites.length} 站 · 仅统计虚构设备资料`} reload={retry}>
         <Button variant="outline" onClick={back}>
           <ArrowLeft />
-          返回设备运维中心
+          {report ? "本站台账统计" : "返回设备运维中心"}
         </Button>
       </PageHeading>
       {!sites.length && <Empty>当前没有授权站点</Empty>}
@@ -225,24 +239,19 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
               <h2 className="panel-title mr-2">统计范围</h2>
               {all && (
                 <>
-                  <Choice
-                    label="电站"
-                    value={stationId}
-                    change={setStationId}
-                    options={all.map((site) => [site.stationId, `${site.stationName} · ${site.stationId}`])}
-                  />
+                  {report ? energyFilter : siteFilter}
                   <Choice
                     label="业主"
                     value={owner}
                     change={setOwner}
                     options={choices(all.map((site) => site.owner))}
                   />
-                  <Choice
-                    label="能源类型"
-                    value={energy}
-                    change={setEnergy}
-                    options={choices(all.map((site) => site.energyType))}
-                  />
+                  {report ? siteFilter : energyFilter}
+                  {report && (
+                    <Button size="sm" onClick={retry}>
+                      统计
+                    </Button>
+                  )}
                   <Button size="sm" variant="ghost" disabled={!stationId && !owner && !energy} onClick={clearStations}>
                     清除站点筛选
                   </Button>

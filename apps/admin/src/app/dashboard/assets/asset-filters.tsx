@@ -114,23 +114,40 @@ function AssetStationPicker({ blocked }: { blocked?: string }) {
   );
 }
 
-export function AreaTree({ blocked, ...props }: AreaProps & { blocked?: string }) {
+export function AreaTree({
+  blocked,
+  directoryTitle,
+  ...props
+}: AreaProps & { blocked?: string; directoryTitle?: string }) {
   const active = flattenAreas(props.root).find((area) => area.id === props.selected);
+  const branches = (
+    <ul>
+      <Branch key={props.root.id} {...props} top />
+    </ul>
+  );
   return (
     <aside className="panel min-w-0 self-start p-3">
       <div className="flex flex-wrap items-start gap-2">
         <AssetStationPicker blocked={blocked} />
         <AreaPicker {...props} />
       </div>
-      <StationDirectory blocked={blocked} />
+      <StationDirectory
+        blocked={blocked}
+        title={directoryTitle}
+        onCurrent={directoryTitle ? () => props.choose(props.root.id) : undefined}
+      >
+        {directoryTitle && branches}
+      </StationDirectory>
       <div className="mt-3 hidden border-t pt-3 @5xl:block">
-        <h2 className="panel-title flex items-center gap-2 px-2 pb-3">
-          <LayoutGrid className="size-4" />
-          站内区域
-        </h2>
-        <ul>
-          <Branch key={props.root.id} {...props} top />
-        </ul>
+        {!directoryTitle && (
+          <>
+            <h2 className="panel-title flex items-center gap-2 px-2 pb-3">
+              <LayoutGrid className="size-4" />
+              站内区域
+            </h2>
+            {branches}
+          </>
+        )}
         <div className="text-muted-foreground mt-3 space-y-1 border-t px-2 pt-3 text-xs">
           <p role="status">当前区域 · {active === props.root ? "全站" : (active?.name ?? "未找到")}</p>
           <p>设备数包含下级区域</p>

@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { ChartNoAxesCombined } from "lucide-react";
+import { ChartNoAxesCombined, X } from "lucide-react";
 import { toast } from "sonner";
 
+import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
@@ -15,6 +16,7 @@ import type { ModelSetting } from "../_components/asset-model";
 import { PageHeading } from "../_components/controls";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import type { BusinessView } from "../_components/workspace/business";
 import { AssetDetails, type Selection } from "./asset-details";
 import { AreaTree, AssetFilters, ClassTree } from "./asset-filters";
 import { AssetStats } from "./asset-stats";
@@ -27,14 +29,17 @@ import {
   type DeviceSection,
   emptyFilters,
   type Filters,
+  flattenAreas,
   type ModelClass,
   matchesStationName,
   type Stats,
 } from "./assets";
+import { assetsViewFor, isStationView, stationViews } from "./assets-view";
 import { validCatalog, versioned } from "./class-catalog";
 import { ClassControls } from "./class-controls";
 import { initialDisplay, PositionEditor } from "./position-editor";
 import { StationComparison } from "./station-comparison";
+import { StationRecords } from "./station-records";
 
 const views = [
   ["devices", "设备清单"],
@@ -45,24 +50,42 @@ const views = [
   ["stats", "台账统计"],
 ];
 
+const directoryTitles: Partial<Record<BusinessView, string>> = {
+  operations: "电站概览",
+  classifications: "厂站模型",
+  positions: "厂站模型",
+};
+
 function stationList(rows: (Asset | null)[] | null, stationId: string): rows is Asset[] {
   return Array.isArray(rows) && rows.every((row) => row?.stationId === stationId && !!row.id);
 }
 
 export default function AssetsPage() {
+  const business = useBusinessView();
+  return <AssetsWorkspace key={business} business={business} />;
+}
+
+function AssetsWorkspace({ business }: { business?: BusinessView }) {
   const { role, station, stations, username } = useStation();
+  const operations = business === "operations";
+  const directoryTitle = business && directoryTitles[business];
   const base = stationPath(station.id, "assets");
   const [areaId, setAreaId] = useState(station.id);
-  const [view, setView] = useState("devices");
-  const [comparing, setComparing] = useState(false);
+  const [view, setView] = useState<string>(() => assetsViewFor(business));
+  const [comparing, setComparing] = useState(business === "asset-statistics");
+  const stationView = operations && isStationView(view);
+  const recordSection = stationView && view !== "geography" && view !== "basics" ? view : null;
+  const deviceView = business === "classifications" ? "classifications" : "devices";
+  const [deviceTabs, setDeviceTabs] = useState<string[]>([]);
   const [filters, setFilters] = useState(emptyFilters);
   const [selected, setSelected] = useState("");
   const [dialog, setDialog] = useState<Selection | undefined>(undefined);
+  const standalone = operations && dialog?.kind === "device";
   const opener = useRef<HTMLButtonElement | null>(null);
   const returnFocus = useRef<HTMLButtonElement | null>(null);
   const [modelRevision, setModelRevision] = useState(0);
   const [display, setDisplay] = useState(initialDisplay);
-  const [hasCatalog, setHasCatalog] = useState(false);
+  const [hasCatalog, setHasCatalog] = useState(business === "classifications");
   const [positionNotice, setPositionNotice] = useState<string>();
   const bindingNotice =
     role === "operator" ? "请先完成或撤销分类绑定并关闭弹窗，再切换站点。" : "请先关闭分类绑定详情，再切换站点。";
@@ -84,17 +107,20 @@ export default function AssetsPage() {
     }
   }, [dialog]);
 
-  const areas = useResource<Area>(role, `${base}/areas`);
-  const types = useResource<AssetType[]>(role, `${base}/types`);
+  const areas = useResource<Area>(role, comparing ? null : `${base}/areas`);
+  const types = useResource<AssetType[]>(role, comparing ? null : `${base}/types`);
   const settings = useResource<ModelSetting[]>(role, view === "models" && !comparing ? `${base}/model-settings` : null);
-  const query = assetQuery(areaId, view === "parts" ? emptyFilters : filters);
-  const list = useResource<Asset[]>(role, view === "stats" ? null : base + query);
+  const query = assetQuery(areaId, view === "parts" || stationView ? emptyFilters : filters);
+  const list = useResource<Asset[]>(
+    role,
+    comparing || view === "stats" || view === "basics" || recordSection ? null : base + query,
+  );
   // Keep the saved area outline stable when a device filter hides some or all of its points.
   const areaQuery = assetQuery(areaId, emptyFilters);
-  const showsMap = view === "positions" || view === "map";
+  const showsMap = !comparing && (view === "positions" || view === "map" || view === "geography");
   const unfiltered = useResource<Asset[]>(role, showsMap && query !== areaQuery ? base + areaQuery : null);
   const positions = query === areaQuery ? list : unfiltered;
-  const stats = useResource<Stats>(role, view === "stats" ? `${base}/stats${query}` : null);
+  const stats = useResource<Stats>(role, !comparing && view === "stats" ? `${base}/stats${query}` : null);
   const devices = list.data && stationList(list.data, station.id) ? list.data : undefined;
   const current = selected ? devices?.find((item) => item.id === selected) : devices?.[0];
 
@@ -106,7 +132,7 @@ export default function AssetsPage() {
   useEffect(() => {
     if (supportsClasses) setHasCatalog(true);
   }, [supportsClasses]);
-  const directory = useResource<ModelClass[]>(role, hasCatalog ? `${base}/model-classes` : null);
+  const directory = useResource<ModelClass[]>(role, !comparing && hasCatalog ? `${base}/model-classes` : null);
   const entries = directory.data;
   const groups = types.data;
   const checked = entries !== undefined && groups !== undefined;
@@ -158,10 +184,23 @@ export default function AssetsPage() {
     if (!canLeavePosition()) return;
     setSelected("");
     setAreaId(id);
+    if (directoryTitle) {
+      if (id === station.id) setFilters(emptyFilters);
+      setView(assetsViewFor(business, id === station.id));
+    }
   }
 
   function open(id: string, section?: DeviceSection) {
+    if (operations) {
+      if (!canLeavePosition()) return;
+      setDeviceTabs((tabs) => (tabs.includes(id) ? tabs : [...tabs, id]));
+    }
     setDialog({ kind: "device", id, section });
+  }
+
+  function close() {
+    returnFocus.current = opener.current;
+    setDialog(undefined);
   }
 
   function locate(id: string, target: "map" | "positions" = "positions") {
@@ -173,11 +212,22 @@ export default function AssetsPage() {
   }
 
   const root = areas.data;
+  const areaName =
+    directoryTitle && root && areaId !== root.id
+      ? flattenAreas(root).find((item) => item.id === areaId)?.name
+      : undefined;
+  const tabs = stationView
+    ? stationViews
+    : views.map(([key, label]) => {
+        if (key === "devices" && business === "classifications") return [deviceView, "设备模型分类"];
+        if (key === "positions" && business === "positions") return [key, "设备位置标注"];
+        return [key, label];
+      });
   if (comparing) {
     return (
       <StationComparison
         key={JSON.stringify([role, username, stations])}
-        initial={view === "parts" ? emptyFilters : filters}
+        initial={view === "parts" || stationView ? emptyFilters : filters}
         back={() => setComparing(false)}
       />
     );
@@ -195,16 +245,65 @@ export default function AssetsPage() {
       <PageHeading
         title="设备运维中心"
         detail={`${station.name} · 装机 ${number(station.capacityMW)} MW · 设备与点位均为虚构样例${role !== "operator" ? " · 只读" : ""}`}
-        reload={refresh}
+        reload={standalone ? undefined : refresh}
       >
-        <Button variant="outline" onClick={() => canLeavePosition() && setComparing(true)}>
-          <ChartNoAxesCombined />
-          多站对照
-        </Button>
+        {operations && !standalone && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (!stationView) return choose(station.id);
+              setSelected("");
+              setView("devices");
+            }}
+          >
+            {stationView ? "设备清单" : "返回站内视图"}
+          </Button>
+        )}
+        {!standalone && (
+          <Button variant="outline" onClick={() => canLeavePosition() && setComparing(true)}>
+            <ChartNoAxesCombined />
+            多站对照
+          </Button>
+        )}
       </PageHeading>
+      {operations && deviceTabs.length > 0 && (
+        <fieldset className="flex min-w-0 flex-wrap items-center gap-2">
+          <legend className="sr-only">运维中心与设备详情</legend>
+          <Button size="sm" variant={standalone ? "outline" : "secondary"} aria-pressed={!standalone} onClick={close}>
+            设备运维中心
+          </Button>
+          {deviceTabs.map((id) => {
+            const active = standalone && dialog.id === id;
+            return (
+              <div key={id} className="flex min-w-0 items-center rounded-md border">
+                <Button
+                  size="sm"
+                  variant={active ? "secondary" : "ghost"}
+                  className="min-w-0"
+                  aria-pressed={active}
+                  onClick={() => !active && open(id)}
+                >
+                  <span className="truncate">设备台账详情 · {id}</span>
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`关闭设备台账详情 ${id}`}
+                  onClick={() => {
+                    if (active) close();
+                    setDeviceTabs((tabs) => tabs.filter((tab) => tab !== id));
+                  }}
+                >
+                  <X />
+                </Button>
+              </div>
+            );
+          })}
+        </fieldset>
+      )}
       {(!root || !groups) && <Pending error={areas.error ?? types.error} reload={refresh} />}
       {catalog.error && <Pending error={`模型分类加载失败，${catalog.error}`} reload={catalog.reload} />}
-      {missingClass && view !== "parts" && (
+      {missingClass && !stationView && view !== "parts" && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           当前筛选的模型分类无法核实。
           <Button size="sm" variant="outline" onClick={() => filter({ ...filters, modelClassId: "" })}>
@@ -214,9 +313,15 @@ export default function AssetsPage() {
       )}
       {root && groups && (
         <div className="grid items-start gap-4 @5xl:grid-cols-[13rem_minmax(0,1fr)]">
-          <div className="min-w-0 space-y-4">
-            <AreaTree root={root} selected={areaId} choose={choose} blocked={switchNotice} />
-            {view !== "parts" && classes.length > 0 && (
+          <div className="min-w-0 space-y-4" hidden={standalone}>
+            <AreaTree
+              root={root}
+              selected={areaId}
+              choose={choose}
+              blocked={switchNotice}
+              directoryTitle={directoryTitle}
+            />
+            {!stationView && view !== "parts" && classes.length > 0 && (
               <div className="hidden @5xl:block">
                 <ClassTree
                   classes={classes}
@@ -235,23 +340,38 @@ export default function AssetsPage() {
               }
             }}
             onValueChange={(next) => canLeavePosition() && setView(next)}
-            className="panel @container gap-0 overflow-hidden"
+            className={standalone ? "hidden" : "panel @container gap-0 overflow-hidden"}
           >
             <div className="overflow-x-auto border-b px-3 pt-2 pb-1">
               <TabsList
                 variant="line"
-                aria-label="设备台账视图"
+                aria-label={stationView ? "站内视图" : "设备台账视图"}
                 className="@max-xl:w-full @max-xl:flex-wrap @max-xl:gap-y-3 @max-xl:group-data-horizontal/tabs:h-auto"
               >
-                {views.map(([key, label]) => (
+                {tabs.map(([key, label]) => (
                   <TabsTrigger key={key} value={key} className="@xl:px-3">
                     {label}
                   </TabsTrigger>
                 ))}
               </TabsList>
             </div>
-            {view !== "parts" && <AssetFilters filters={filters} change={filter} types={groups} classes={classes} />}
-            {(view === "devices" || view === "stats") && !missingClass && versioned(classes) && (
+            {areaName && view === deviceView && (
+              <h2 className="panel-title px-4 pt-3 [overflow-wrap:anywhere]">{areaName}</h2>
+            )}
+            {view === "basics" && (
+              <TabsContent value="basics">
+                <Empty>{station.name} · 暂无可展示的基础数据</Empty>
+              </TabsContent>
+            )}
+            {recordSection && (
+              <TabsContent value={recordSection}>
+                <StationRecords key={recordSection} section={recordSection} />
+              </TabsContent>
+            )}
+            {!stationView && view !== "parts" && (
+              <AssetFilters filters={filters} change={filter} types={groups} classes={classes} />
+            )}
+            {(view === deviceView || view === "stats") && !missingClass && versioned(classes) && (
               <ClassControls
                 rows={classes}
                 selected={filters.modelClassId}
@@ -267,7 +387,7 @@ export default function AssetsPage() {
                 }}
               />
             )}
-            <TabsContent value="devices">
+            <TabsContent value={deviceView}>
               {devices ? (
                 <>
                   <DeviceTable
@@ -297,7 +417,7 @@ export default function AssetsPage() {
                 open={(row) => setDialog({ kind: "model", id: row.model, row })}
                 showDevices={(model) => {
                   filter({ ...filters, model });
-                  setView("devices");
+                  setView(deviceView);
                 }}
               />
             </TabsContent>
@@ -305,7 +425,7 @@ export default function AssetsPage() {
               {devices ? <Parts key={areaId} devices={devices} areaId={areaId} open={open} /> : <Pending {...list} />}
             </TabsContent>
             {(["map", "positions"] as const).map((mode) => (
-              <TabsContent key={mode} value={mode}>
+              <TabsContent key={mode} value={mode === "map" && view === "geography" ? "geography" : mode}>
                 {!devices && <Pending {...list} />}
                 {devices && !current && !selected && <Empty>该区域没有符合筛选条件的设备</Empty>}
                 {devices && !current && selected && (
@@ -356,16 +476,14 @@ export default function AssetsPage() {
             <AssetDetails
               key={JSON.stringify([station.id, dialog.kind, dialog.id, dialog.kind === "device" && dialog.section])}
               selection={dialog}
+              standalone={standalone}
               settings={settings}
               root={root}
               catalog={catalog}
               binding={(id) => setDialog({ kind: "binding", id })}
               refresh={refreshAssignments}
               open={open}
-              close={() => {
-                returnFocus.current = opener.current;
-                setDialog(undefined);
-              }}
+              close={close}
               locate={(device) => {
                 if (!device.areaPath.includes(areaId)) choose(device.areaId);
                 if (view === "parts" || !devices?.some((d) => d.id === device.id)) filter(emptyFilters);

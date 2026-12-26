@@ -40,15 +40,30 @@ function RegionBranch({
   );
 }
 
-export function StationDirectory({ blocked }: { blocked?: string }) {
+export function StationDirectory({
+  blocked,
+  title = "电站概览",
+  onCurrent,
+  children,
+}: {
+  blocked?: string;
+  title?: string;
+  onCurrent?: () => void;
+  children?: ReactNode;
+}) {
   const { station, stations, update, changeNotice } = useStation();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(Boolean(children));
   const id = useId();
   const tree = groupStations(stations);
   const guard = blocked ?? changeNotice;
-  if (tree.kind === "legacy") return null;
+  if (tree.kind === "legacy") return children ?? null;
   if (tree.kind === "conflict" || !station.region) {
-    return <p className="text-muted-foreground mt-2 text-xs">地区资料不完整或有冲突，请直接选择电站。</p>;
+    return (
+      <>
+        <p className="text-muted-foreground mt-2 text-xs">地区资料不完整或有冲突，请直接选择电站。</p>
+        {children}
+      </>
+    );
   }
 
   const current = station.region;
@@ -65,14 +80,19 @@ export function StationDirectory({ blocked }: { blocked?: string }) {
       >
         <MapPinned aria-hidden className="text-muted-foreground size-4 shrink-0" />
         <span className="min-w-0 flex-1">
-          <span className="block font-medium">电站概览</span>
+          <span className="block font-medium">{title}</span>
           <span className="text-muted-foreground block text-xs [overflow-wrap:anywhere]">
             {current.province.name} / {current.city.name}
           </span>
         </span>
         <ChevronRight aria-hidden className={expanded ? "size-4 shrink-0 rotate-90" : "size-4 shrink-0"} />
       </button>
-      <ul id={id} hidden={!expanded} aria-label="按地区选站" className="mt-1 max-h-72 overflow-y-auto">
+      <ul
+        id={id}
+        hidden={!expanded}
+        aria-label="按地区选站"
+        className={children ? "mt-1 @max-5xl:max-h-72 @max-5xl:overflow-y-auto" : "mt-1 max-h-72 overflow-y-auto"}
+      >
         {tree.provinces.map((province) => {
           const active = province.id === current.province.id;
           const cities = Array.from(province.cities.values());
@@ -93,14 +113,17 @@ export function StationDirectory({ blocked }: { blocked?: string }) {
                         className="hover:bg-muted flex w-full items-start gap-1.5 rounded-md px-1.5 py-2 text-left disabled:cursor-default disabled:opacity-75 aria-pressed:bg-(--series-primary)/10 aria-pressed:text-(--series-primary)"
                         aria-pressed={site.id === station.id}
                         title={guard}
-                        disabled={Boolean(guard) || site.id === station.id}
+                        disabled={Boolean(guard) || (site.id === station.id && !onCurrent)}
                         onClick={() => {
-                          if (!guard && site.id !== station.id) update({ stationId: site.id });
+                          if (guard) return;
+                          if (site.id === station.id) onCurrent?.();
+                          else update({ stationId: site.id });
                         }}
                       >
                         <span className="flex-1 [overflow-wrap:anywhere]">{stationLabel(site)}</span>
                         {site.id === station.id && <Check aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
                       </button>
+                      {site.id === station.id && children}
                     </li>
                   ))}
                 </RegionBranch>

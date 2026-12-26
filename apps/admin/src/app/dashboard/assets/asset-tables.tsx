@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { ChevronLeft, ChevronRight, LockKeyhole, MapPin, MapPinPlus, RotateCcw } from "lucide-react";
 
+import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
@@ -113,17 +114,20 @@ function ListPagination({
 
 function DeviceRows({ devices, open, locate, onMap, classes, binding }: DeviceTableProps) {
   const display = classLabels(classes);
+  const operations = useBusinessView() === "operations";
   return (
     <div className="overflow-x-auto">
       <table aria-label="设备清单" className="data-table @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2">
         <thead>
           <tr>
-            <th>设备 / 编号</th>
-            <th className="hidden @lg:table-cell">类型 / 区域</th>
-            <th className="hidden @2xl:table-cell">型号 / 厂家</th>
+            {operations && <th className="hidden @3xl:table-cell">设备间隔编码</th>}
+            <th>{operations ? "设备名称" : "设备 / 编号"}</th>
+            <th className="hidden @lg:table-cell">{operations ? "设备类型" : "类型 / 区域"}</th>
+            <th className="hidden @2xl:table-cell">{operations ? "设备型号" : "型号 / 厂家"}</th>
+            {operations && <th className="hidden @3xl:table-cell">型号厂家</th>}
             <th>运行状态</th>
             {classes.length > 0 && <th className="hidden @xl:table-cell">模型分类</th>}
-            <th>位置 / 锁定</th>
+            <th>{operations ? "位置标注" : "位置 / 锁定"}</th>
             <th className="hidden text-right @md:table-cell">操作</th>
           </tr>
         </thead>
@@ -134,6 +138,9 @@ function DeviceRows({ devices, open, locate, onMap, classes, binding }: DeviceTa
             const category = bindingClass(classes, device);
             return (
               <tr key={device.id}>
+                {operations && (
+                  <td className="hidden @3xl:table-cell">{device.bayCode?.trim() ? device.bayCode : "—"}</td>
+                )}
                 <td>
                   <button
                     type="button"
@@ -146,7 +153,15 @@ function DeviceRows({ devices, open, locate, onMap, classes, binding }: DeviceTa
                     {device.id}
                     <span className="@lg:hidden"> · {device.areaName}</span>
                   </div>
-                  {device.bayCode && <div className="text-muted-foreground text-xs">间隔 {device.bayCode}</div>}
+                  {device.bayCode && (
+                    <div
+                      className={
+                        operations ? "text-muted-foreground text-xs @3xl:hidden" : "text-muted-foreground text-xs"
+                      }
+                    >
+                      间隔 {device.bayCode}
+                    </div>
+                  )}
                 </td>
                 <td className="hidden @lg:table-cell">
                   {device.type}
@@ -169,8 +184,17 @@ function DeviceRows({ devices, open, locate, onMap, classes, binding }: DeviceTa
                   >
                     {device.model}
                   </button>
-                  <div className="text-muted-foreground mt-0.5 text-xs">{device.manufacturer}</div>
+                  <div
+                    className={
+                      operations
+                        ? "text-muted-foreground mt-0.5 text-xs @3xl:hidden"
+                        : "text-muted-foreground mt-0.5 text-xs"
+                    }
+                  >
+                    {device.manufacturer}
+                  </div>
                 </td>
+                {operations && <td className="hidden @3xl:table-cell">{device.manufacturer || "—"}</td>}
                 <td>
                   <RunState status={device.status} />
                 </td>
@@ -224,7 +248,7 @@ function DeviceRows({ devices, open, locate, onMap, classes, binding }: DeviceTa
                     aria-label={`${device.name} 台账详情`}
                     onClick={() => open(device.id)}
                   >
-                    详情
+                    {operations ? "查看" : "详情"}
                   </Button>
                 </td>
               </tr>
@@ -363,12 +387,14 @@ export function Models({
 }
 
 export function PartTable({ parts, open }: { parts: Part[]; open?: OpenDevice }) {
+  const numbered = useBusinessView() === "operations" && !open;
   if (!parts.length) return <Empty>没有符合条件的部件</Empty>;
   return (
     <div className="overflow-x-auto">
       <table aria-label="设备部件" className="data-table">
         <thead>
           <tr>
+            {numbered && <th>序号</th>}
             <th>部件 / 编号</th>
             {open && <th>所属设备</th>}
             <th>部件型号</th>
@@ -376,8 +402,9 @@ export function PartTable({ parts, open }: { parts: Part[]; open?: OpenDevice })
           </tr>
         </thead>
         <tbody>
-          {parts.map((part) => (
+          {parts.map((part, index) => (
             <tr key={part.id}>
+              {numbered && <td>{index + 1}</td>}
               <td>
                 {part.name}
                 <div className="text-muted-foreground text-xs">{part.id}</div>
@@ -393,7 +420,7 @@ export function PartTable({ parts, open }: { parts: Part[]; open?: OpenDevice })
                   </button>
                 </td>
               )}
-              <td>{part.model}</td>
+              <td className="max-w-sm [overflow-wrap:anywhere] whitespace-pre-wrap">{part.model}</td>
               <td>{part.serialNumber}</td>
             </tr>
           ))}

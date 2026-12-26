@@ -11,7 +11,8 @@ import { timestamp } from "@/lib/power";
 
 import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
-import { Pending } from "../_components/state";
+import { Empty, Pending } from "../_components/state";
+import { useMenuApplication } from "../_components/workspace/menu-application";
 import { PartTable, RunState } from "./asset-tables";
 import {
   type Area,
@@ -194,7 +195,9 @@ function DeviceDetails({
   locate,
   classes,
   binding,
+  standalone,
 }: {
+  standalone: boolean;
   device: Detail;
   root: Area;
   locate: (device: Detail) => void;
@@ -209,17 +212,30 @@ function DeviceDetails({
     .join(" / ");
   const category = bindingClass(classes, device);
   const fields = [
-    ["间隔编码", device.bayCode ?? "—"],
+    ...(standalone
+      ? [
+          ["电站名称", station.name],
+          ["设备间隔编码", device.bayCode?.trim() ? device.bayCode : "未提供"],
+          ["设备名称", device.name],
+          ["设备类型", device.type],
+          ["型号厂家", device.manufacturer || "未提供"],
+          ["设备型号", device.model || "未提供"],
+          ["额定容量/数量", "未提供"],
+          ["备注", "未提供"],
+        ]
+      : [
+          ["间隔编码", device.bayCode ?? "—"],
+          ["设备类型", device.type],
+          ["设备厂家", device.manufacturer],
+        ]),
     ["模型分类", category ? classLabels(classes)(category) : (device.binding?.modelClassId ?? "—")],
-    ["设备类型", device.type],
     ["所属区域", path || root.name],
-    ["设备厂家", device.manufacturer],
     ["站内相对位置", device.marked ? positionLabel(device) + (device.locked ? " · 已锁定" : " · 未锁定") : "未标注"],
     ["标注更新时间", device.updatedAt ? timestamp(device.updatedAt) : "—"],
   ];
   return (
     <>
-      <dl className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
+      <dl className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 @3xl/details:grid-cols-4">
         {fields.map(([label, value]) => (
           <div key={label} className="space-y-1">
             <dt className="text-muted-foreground text-xs">{label}</dt>
@@ -252,6 +268,7 @@ function DeviceDetails({
 
 export function AssetDetails({
   selection,
+  standalone,
   root,
   open,
   close,
@@ -262,6 +279,7 @@ export function AssetDetails({
   refresh,
 }: {
   selection: Selection;
+  standalone: boolean;
   root: Area;
   open: OpenDevice;
   close: () => void;
@@ -272,6 +290,8 @@ export function AssetDetails({
   refresh: () => void;
 }) {
   const { station: site, role } = useStation();
+  const menu = useMenuApplication();
+  const showDefects = !standalone || (!menu?.status?.checking && menu?.available.some((item) => item.id === "defects"));
   const [blocked, setBlocked] = useState(false);
   const titles = { model: "设备型号详情", device: "设备台账详情", binding: "模型分类绑定" };
   const isModel = selection.kind === "model";
@@ -296,6 +316,115 @@ export function AssetDetails({
         data.stationId === station.id &&
         data.id === selection.id &&
         (station.deviceIds?.has(data.id) ?? true));
+  const content = (
+    <>
+      {!data && <Pending {...detail} />}
+      {data && !matched && <Pending error="详情与当前站点或所选记录不匹配" reload={detail.reload} />}
+      {data && matched && "deviceIds" in data && (
+        <ModelDetails model={data} open={open} settings={settings} setBlocked={setBlocked} />
+      )}
+      {data && matched && !("deviceIds" in data) && selection.kind === "device" && (
+        <Tabs
+          defaultValue={selection.section ?? (standalone ? "components" : "record")}
+          className="@container/details min-w-0 gap-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="panel-title">{standalone ? "运行状态" : `${data.name} · 型号 ${data.model}`}</h3>
+            <RunState status={data.status} />
+          </div>
+          {standalone && (
+            <DeviceDetails device={data} root={root} locate={locate} classes={classes} binding={binding} standalone />
+          )}
+          <TabsList
+            aria-label="设备台账详情"
+            className={
+              standalone
+                ? "grid w-full grid-cols-2 gap-1 group-data-horizontal/tabs:h-auto @sm/details:grid-cols-4"
+                : "grid w-full grid-cols-3 gap-1 group-data-horizontal/tabs:h-auto @sm/details:grid-cols-5"
+            }
+          >
+            {!standalone && <TabsTrigger value="record">台账资料</TabsTrigger>}
+            <TabsTrigger value="components">设备部件</TabsTrigger>
+            {standalone && <TabsTrigger value="defects">缺陷记录</TabsTrigger>}
+            <TabsTrigger value="parameters">型号参数</TabsTrigger>
+            <TabsTrigger value="maintenance">维修记录</TabsTrigger>
+            {!standalone && <TabsTrigger value="defects">缺陷记录</TabsTrigger>}
+          </TabsList>
+          {!standalone && (
+            <TabsContent value="record" className="grid min-w-0 grid-cols-1 gap-4">
+              <DeviceDetails
+                device={data}
+                root={root}
+                locate={locate}
+                classes={classes}
+                binding={binding}
+                standalone={false}
+              />
+            </TabsContent>
+          )}
+          <TabsContent value="components" className="min-w-0">
+            <DeviceParts device={data} reload={detail.reload} />
+          </TabsContent>
+          <TabsContent value="parameters" className="min-w-0">
+            <Parameters parameters={data.parameters} />
+          </TabsContent>
+          <TabsContent value="maintenance" className="min-w-0">
+            {ownsRecords(data.id, data.maintenanceRecords) ? (
+              <Maintenance maintenanceRecords={data.maintenanceRecords} />
+            ) : (
+              <Pending error="维护记录与当前设备不匹配或存在重复编号" reload={detail.reload} />
+            )}
+          </TabsContent>
+          <TabsContent value="defects" className="min-w-0">
+            {showDefects ? (
+              <DeviceDefects key={data.id} device={data} />
+            ) : (
+              <Empty>{menu?.status?.checking ? "正在核对本站菜单…" : "当前菜单未提供设备缺陷记录。"}</Empty>
+            )}
+          </TabsContent>
+        </Tabs>
+      )}
+      {selection.kind === "binding" && !catalog.data && <Pending error={catalog.error} reload={catalog.reload} />}
+      {data && matched && !("deviceIds" in data) && selection.kind === "binding" && catalog.data && (
+        <>
+          {data.binding ? (
+            <BindingPanel
+              key={data.binding.version}
+              device={data}
+              binding={data.binding}
+              classes={classes}
+              saved={(next) => {
+                detail.replace(next);
+                refresh();
+              }}
+              reload={() => {
+                detail.reload();
+                catalog.reload();
+                refresh();
+              }}
+              setBlocked={setBlocked}
+            />
+          ) : (
+            <p>当前服务未提供模型分类绑定。</p>
+          )}
+          <Button variant="outline" className="justify-self-end" disabled={blocked} onClick={() => open(data.id)}>
+            查看设备详情
+          </Button>
+        </>
+      )}
+    </>
+  );
+  if (standalone) {
+    return (
+      <section aria-label="设备台账详情" className="panel col-span-full min-w-0 space-y-4 p-4 text-sm">
+        <div className="flex flex-wrap items-center gap-2 border-b pb-3">
+          <h2 className="panel-title">设备台账详情</h2>
+          <span className="text-muted-foreground text-xs [overflow-wrap:anywhere] select-all">{selection.id}</span>
+        </div>
+        {content}
+      </section>
+    );
+  }
   return (
     <Dialog
       open
@@ -310,78 +439,7 @@ export function AssetDetails({
             {station.name} · {selection.id}
           </DialogDescription>
         </DialogHeader>
-        {!data && <Pending {...detail} />}
-        {data && !matched && <Pending error="详情与当前站点或所选记录不匹配" reload={detail.reload} />}
-        {data && matched && "deviceIds" in data && (
-          <ModelDetails model={data} open={open} settings={settings} setBlocked={setBlocked} />
-        )}
-        {data && matched && !("deviceIds" in data) && selection.kind === "device" && (
-          <Tabs defaultValue={selection.section ?? "record"} className="@container/details min-w-0 gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="panel-title">
-                {data.name} · 型号 {data.model}
-              </h3>
-              <RunState status={data.status} />
-            </div>
-            <TabsList
-              aria-label="设备台账详情"
-              className="grid w-full grid-cols-3 gap-1 group-data-horizontal/tabs:h-auto @sm/details:grid-cols-5"
-            >
-              <TabsTrigger value="record">台账资料</TabsTrigger>
-              <TabsTrigger value="components">设备部件</TabsTrigger>
-              <TabsTrigger value="parameters">型号参数</TabsTrigger>
-              <TabsTrigger value="maintenance">维修记录</TabsTrigger>
-              <TabsTrigger value="defects">缺陷记录</TabsTrigger>
-            </TabsList>
-            <TabsContent value="record" className="grid min-w-0 grid-cols-1 gap-4">
-              <DeviceDetails device={data} root={root} locate={locate} classes={classes} binding={binding} />
-            </TabsContent>
-            <TabsContent value="components" className="min-w-0">
-              <DeviceParts device={data} reload={detail.reload} />
-            </TabsContent>
-            <TabsContent value="parameters" className="min-w-0">
-              <Parameters parameters={data.parameters} />
-            </TabsContent>
-            <TabsContent value="maintenance" className="min-w-0">
-              {ownsRecords(data.id, data.maintenanceRecords) ? (
-                <Maintenance maintenanceRecords={data.maintenanceRecords} />
-              ) : (
-                <Pending error="维护记录与当前设备不匹配或存在重复编号" reload={detail.reload} />
-              )}
-            </TabsContent>
-            <TabsContent value="defects" className="min-w-0">
-              <DeviceDefects key={data.id} device={data} />
-            </TabsContent>
-          </Tabs>
-        )}
-        {selection.kind === "binding" && !catalog.data && <Pending error={catalog.error} reload={catalog.reload} />}
-        {data && matched && !("deviceIds" in data) && selection.kind === "binding" && catalog.data && (
-          <>
-            {data.binding ? (
-              <BindingPanel
-                key={data.binding.version}
-                device={data}
-                binding={data.binding}
-                classes={classes}
-                saved={(next) => {
-                  detail.replace(next);
-                  refresh();
-                }}
-                reload={() => {
-                  detail.reload();
-                  catalog.reload();
-                  refresh();
-                }}
-                setBlocked={setBlocked}
-              />
-            ) : (
-              <p>当前服务未提供模型分类绑定。</p>
-            )}
-            <Button variant="outline" className="justify-self-end" disabled={blocked} onClick={() => open(data.id)}>
-              查看设备详情
-            </Button>
-          </>
-        )}
+        {content}
       </DialogContent>
     </Dialog>
   );
