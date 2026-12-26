@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / name) for name in ("verify", "dev", "database")]
 import dev
 import verify
-from isolated import mysql
+from isolated import local_docker_env, mysql
 
 
 API = """
@@ -107,9 +107,7 @@ def dependencies(result, source, env, api_only):
             source / "services/api", env)
         run([sys.executable, "-B", "services/api/server.py", "--help"], source, env)
         # Docker 需要接收方的本机上下文。只查本地镜像，不创建容器或拉取。
-        docker_env = {k: v for k, v in os.environ.items()
-                      if k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME") or k.startswith("DOCKER_")}
-        run(["docker", "image", "inspect", "mysql:8.0.36"], source, docker_env)
+        run(["docker", "image", "inspect", "mysql:8.0.36"], source, local_docker_env())
     if api_only:
         return
     with step(result, "Node.js 和 npm", NEED_NODE):
@@ -236,7 +234,7 @@ def execute(args, result):
         require(verify.ROOT not in (temp.resolve(), *temp.resolve().parents))
         folder = tempfile.TemporaryDirectory(prefix="pch-", dir=temp)
     try:
-        with step(result, "Git 提交与归档", "请核对本地 Git、提交号及交付源码是否齐全"):
+        with step(result, "Git 提交与归档", "请核对本地 Git、原生双库版本提交号及交付源码是否齐全"):
             require(args.commit == "HEAD" or re.fullmatch("[a-f0-9]{7,64}", args.commit))
             work = Path(folder.name)
             env = dict(verify.environment(work), npm_config_offline="true", npm_config_update_notifier="false")
@@ -244,8 +242,6 @@ def execute(args, result):
             source, sha = verify.snapshot(work, selection, env, announce)
             require(args.commit == "HEAD" or sha.startswith(args.commit))
             result["commit"] = sha
-            for entry in ("services/api/server.py", "services/api/testkit.py", "scripts/database/isolated.py"):
-                require((source / entry).is_file())
             if not args.api_only:
                 require((source / "scripts/dev/dev.py").is_file())
                 for app in verify.APPS:

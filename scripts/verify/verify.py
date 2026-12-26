@@ -19,6 +19,8 @@ from isolated import mysql
 SUITES = ("services/api", "modules", "tests/api", "scripts/dev")
 OPTIONAL_SUITES = (("scripts/verify", "test_verify.py"), ("scripts/recovery", "test_recover.py"))
 APPS = ("admin", "pad", "screen")
+NATIVE_ENTRIES = ("services/api/server.py", "services/api/database/config.py", "services/api/testkit.py",
+                  "scripts/database/isolated.py")
 
 
 def options():
@@ -52,6 +54,11 @@ def snapshot(work, args, env, announce=print):
     if revision.returncode or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
         raise RuntimeError("找不到指定的本地提交，请检查提交号或引用")
     announce(f"电力云平台 · 验证提交 {sha}", flush=True)
+    # 过渡版本已有隔离器，但部分测试仍会自建文件库。所有模式都检查同一棵树。
+    legacy = subprocess.run(git + ["grep", "-qE", "^[[:space:]]*(from|import)[[:space:]]+sqlite3([.,[:space:]]|$)",
+                                   sha, "--", "*.py"], env=env)
+    if legacy.returncode != 1:
+        raise RuntimeError("无法确认原生双库版本，请选择已完成 MySQL 和达梦切换的提交")
     paths = [".gitignore", "services/api", "modules", "scripts/database"]
     if not args.frontend_only:
         paths.extend(["tests/api", "scripts/dev"])
@@ -83,6 +90,8 @@ def snapshot(work, args, env, announce=print):
                 shutil.copyfileobj(data, dest)
             if entry.mode & 0o111:
                 target.chmod(0o755)
+    if not all((source / entry).is_file() for entry in NATIVE_ENTRIES):
+        raise RuntimeError("快照缺少原生双库服务或隔离测试入口")
     return source, sha
 
 

@@ -2,6 +2,8 @@
 
 拿到可信的本地 Git 仓库和交付提交号后，在仓库根目录运行。仅用于本机虚构演练，无需配置业务库、账号库或停止在用服务。
 
+请使用已完成 MySQL 和达梦切换的交付版本。试启与验证工具共用取版检查。缺失原生入口或仍导入旧驱动的提交会在依赖检查和启动之前被拒绝，包括只试 API 和仅预检。
+
 1. 准备 macOS 或 Linux、Git、支持 SSL 的 Python 3.9 或更高版本。激活独立 Python 环境，按 `services/api/requirements.txt` 安装 `PyMySQL[rsa]` 及依赖。
 2. 确认 Docker 指向本机、引擎已启动、缓存中有 `mysql:8.0.36`，且允许使用临时内存卷和随机回环端口。仅试 API 也需要此镜像。不要使用远端 Docker 上下文。
 3. 试启三端还需要 Node.js 22.12 或更高版本、配套 npm 和同平台同锁文件的 npm 缓存。试启不会自动拉取镜像或在线补包。
@@ -20,6 +22,8 @@ python3 -B scripts/handover/handover.py HEAD
 | 试启 API 和三端并保留本地摘要 | `python3 -B scripts/handover/handover.py HEAD --json ../handover.json` |
 
 ## 核对结果
+
+预检与试启都要求本机 Docker 的 Unix 套接字。若上下文指向 TCP 或 SSH 端点，请先选用本机引擎。
 
 - **预检**在仓库外创建临时主目录和源码副本，检查原生数据库接口、Python 驱动、API 导入和本机镜像。仅预检不创建容器、不建库、不监听端口。三端预检还检查 Node.js 版本、npm 和缓存位置。逐端用锁文件执行 `npm ci --offline --no-audit --no-fund --ignore-scripts`，复用开发启动器检查直接依赖及命令入口，再导入 Next.js 或 Vite。跳过安装脚本，不联网补包，不复用工作区的 `node_modules`。仅预检时也需要安装到临时目录的空间。
 - **试启**由系统为每个服务在 `127.0.0.1` 分配临时端口。用 `scripts/database/isolated.py` 创建一次性 MySQL 容器，API 用配套版本的 `testkit.fresh()` 新建随机虚构演示库。只有 API 子进程接收临时连接配置，前端、npm 和摘要不接收。核对一站范围、2026 年 11 月 30 条日报合计 5,459,280 kWh，以及越站请求返回 403。后台核对首页跳转和月度对账 HTML。PAD 和大屏核对首页及 JavaScript 入口。大屏的运行时代理仅指向本次 API，再以管理者读取两个虚构站点。

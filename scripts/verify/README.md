@@ -12,6 +12,8 @@ python3 -B scripts/verify/verify.py
 
 ## 选择版本和范围
 
+Docker 上下文须指向本机 Unix 套接字。预检和启动拒绝 TCP、SSH 等端点。启动后即使另一个终端切换了上下文，工具仍会在原端点回收容器。
+
 | 用途 | 命令 |
 | --- | --- |
 | 按指定版本完整验证 | `python3 -B scripts/verify/verify.py HEAD~1` |
@@ -20,12 +22,12 @@ python3 -B scripts/verify/verify.py
 | 失败后继续其余独立步骤并汇总 | `python3 -B scripts/verify/verify.py HEAD --keep-going` |
 | 仅使用已有 npm 缓存并显示完整输出 | `python3 -B scripts/verify/verify.py HEAD --offline --verbose` |
 
-可将 `HEAD~1` 换成本机已有的提交号、分支名或标签。第一行显示本次使用的完整提交号。要复现一次结果，直接把该提交号传给命令。运行中即使分支继续前移，本次检查也使用同一提交。工作区与暂存区中尚未提交的变化不会进入验证。
+仅选用可信的原生双库提交。可将 `HEAD~1` 换成本机已有的提交号、分支名或标签。第一行显示实际使用的完整提交号，复现时使用该提交号。所有模式都会先核对原生服务和隔离测试入口，并拒绝仍导入旧驱动的历史版本，包括只完成部分测试切换的过渡提交。不会执行这些版本的代码。检查过程中分支移动、工作区或暂存区的未提交变化均不影响本次快照。
 
 ## 检查内容
 
 - **服务端**按顺序在 `services/api`、`modules`、`tests/api`、`scripts/dev` 执行 `unittest discover`，包含本机账号、业务模块、HTTP 联调和开发启动器测试。`--server-only` 是 `--backend-only` 的别名。
-- **验证器自测**在完整验证和 `--backend-only` 中作为第五组 Python 测试运行。测试和被测脚本均来自指定提交的 `scripts/verify` 快照。自测替换了快照准备和命令执行，不会递归启动验证。没有 `test_verify.py` 的旧提交保留原四组测试。`--frontend-only` 不运行自测。
+- **验证器自测**在完整验证和 `--backend-only` 中运行。测试和被测脚本均来自指定提交的 `scripts/verify` 快照，不会递归启动验证。`--frontend-only` 不运行自测。
 - **[离线恢复](../recovery/README.md)** 随含有恢复测试的提交执行，覆盖虚构业务库的清单核对、增量重建及回退。测试只使用临时副本。仅做前端验证时不运行这一组。
 - **管理后台**执行 `biome check src tests`、`tsc --noEmit --incremental false`、`npm run test:api`、`npm test` 和 `npm run build`。提交中包含 `scripts/check-licenses.mjs` 时，加上 `--media` 只读核对依赖声明和构建字体。
 - **PAD**执行 `npm test` 和 `npm run build`，包括临时 API 联调和类型检查。构建后逐字节比较 `dist/THIRD-PARTY-NOTICES.txt` 与 `public/THIRD-PARTY-NOTICES.txt`。

@@ -5,12 +5,39 @@ import sys
 import tempfile
 import unittest
 from contextlib import ExitStack, nullcontext, redirect_stderr, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import verify
+import isolated
 
 
 class VerifyTest(unittest.TestCase):
+    def test_docker_requires_and_pins_a_local_socket(self):
+        with patch.dict(os.environ, {"DOCKER_HOST": "tcp://example.invalid:2376"}, clear=True), \
+                patch.object(isolated, "docker") as docker:
+            with self.assertRaisesRegex(RuntimeError, "本机 Docker"):
+                isolated.local_docker_env()
+            docker.assert_not_called()
+            os.environ["DOCKER_CONTEXT"] = "example"
+            docker.return_value = "ssh://example.invalid"
+            with self.assertRaisesRegex(RuntimeError, "本机 Docker"):
+                isolated.local_docker_env()
+            docker.return_value = "unix:///example/docker.sock"
+            self.assertEqual(isolated.local_docker_env(), {"DOCKER_HOST": docker.return_value})
+
+    def test_mixed_or_unreadable_revision_never_reaches_archive(self):
+        for status in (0, 2):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                with patch.object(verify.subprocess, "run", side_effect=[
+                        SimpleNamespace(stdout="b" * 40, returncode=0), SimpleNamespace(returncode=status)
+                ]) as run, self.assertRaisesRegex(RuntimeError, "原生双库版本"):
+                    verify.snapshot(work, SimpleNamespace(commit="HEAD"), verify.environment(work), lambda *a, **kw: None)
+                self.assertIn("grep", run.call_args.args[0])
+                self.assertFalse((work / "source").exists())
+
     def cli(self, *args, failures=None, node="v22.12.0", licenses=True, self_tests=False, notices=False, recovery=False):
         self.started = []
         output = io.StringIO()

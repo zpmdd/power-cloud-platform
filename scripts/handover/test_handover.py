@@ -185,6 +185,14 @@ class HandoverTest(unittest.TestCase):
             mysql.assert_not_called()
         self.assertEqual(self.result("failed")["checks"][-2]["name"], "API 依赖")
 
+    def test_remote_docker_stops_before_image_inspection(self):
+        self.env.update(DOCKER_CONTEXT="", DOCKER_HOST="tcp://example.invalid:2376")
+        with patch.object(h, "run") as run, patch.object(h, "mysql") as mysql:
+            self.cli(self.commit, "--check-only", expected=1)
+            self.assertTrue(all(call.args[0][0] == sys.executable for call in run.call_args_list))
+            mysql.assert_not_called()
+        self.assertEqual(self.result("failed")["checks"][-2]["name"], "API 依赖")
+
     def test_only_api_receives_isolated_variables_and_container_stops_last(self):
         events = []
         variables = {"POWER_TEST_MYSQL_PORT": "12345", "POWER_TEST_MYSQL_PASSWORD": "temporary-marker"}
