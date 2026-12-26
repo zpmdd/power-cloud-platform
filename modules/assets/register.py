@@ -63,6 +63,15 @@ def _key(value):
     return unicodedata.normalize("NFKC", value).casefold()
 
 
+def storage_key(db, value):
+    key = _key(value)
+    # 64 字的兼容字符可展开为 1152 字。只压缩放不下的去重键，原编号完整存于 data。
+    # 合法编号在规范化后禁止以等号开头，不会与普通键混用。
+    if getattr(db, "native", False) and len(key) > 384:
+        return "=" + hashlib.sha256(key.encode()).hexdigest()
+    return key
+
+
 def seed(db, dev):
     sid, did = dev["stationId"], dev["id"]
     commissioned, registered = _DATES.get(did, (None, None))
@@ -72,7 +81,7 @@ def seed(db, dev):
     db.execute("""
         INSERT INTO assets_register(station, device, version, code_key, data)
         VALUES(?,?,1,?,?) ON CONFLICT(station, device, version) DO NOTHING
-    """, (sid, did, _key(code), json.dumps(row)))
+    """, (sid, did, storage_key(db, code), json.dumps(row)))
 
 
 def _records(db, sid):
@@ -159,7 +168,7 @@ def _save(db, sid, changes, role, preview=None, total=None, *, at=None):
             db.execute("""
                 INSERT INTO assets_register(station,device,version,code_key,data,at,role,batch,line)
                 VALUES(?,?,?,?,?,?,?,?,?)
-            """, (sid, row["id"], updated["version"], _key(row["assetCode"]),
+            """, (sid, row["id"], updated["version"], storage_key(db, row["assetCode"]),
                   json.dumps(updated), at, role, batch, line))
     except Exception as exc:
         db.execute("ROLLBACK TO assets_register_save")

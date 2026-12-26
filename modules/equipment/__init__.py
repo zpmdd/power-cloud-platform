@@ -225,8 +225,11 @@ def _save(db, kind, entry, *, new):
                                 "WHERE station=? AND kind=? AND id=? AND version=?",
                                 (code, version, data, sid, kind, ident, version - 1))
             check(cursor.rowcount == 1, 409, "记录已变更，请刷新")
-    except sqlite3.IntegrityError as exc:
-        if "equipment_records.codeKey" not in str(exc):
+    except sqlite3.IntegrityError:
+        # 驱动的约束报错文字不同。只有本站另一件工器具确实占用此编号才提示重号。
+        if code is None or not db.execute(
+                "SELECT 1 FROM equipment_records WHERE station=? AND codeKey=? AND id<>?",
+                (sid, code, ident)).fetchone():
             raise
         raise Problem(400, "本站已存在该工器具编号") from None
 

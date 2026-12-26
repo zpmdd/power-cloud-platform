@@ -68,7 +68,7 @@ python3 scripts/database/migrate.py identity "$IDENTITY_COPY"
 python3 scripts/database/migrate.py business "$BUSINESS_COPY"
 ```
 
-3. 命令只读打开副本，核对完整性、结构、外键及业务原件。目标表按依赖建立，每条记录按主键读回检查值与类型，保留活动编号及涉及原写入顺序的列表顺序。表结构模板在内存中生成，业务记录直接写入目标库。每库单独提交，全部核对成功前目标保持 loading，不允许服务接管。任一库失败时都不要切流量。查明原因后另建空目标重试，切勿手动修改用途标记。
+3. 命令只读打开副本，核对完整性、结构、外键及业务原件。目标表按依赖建立，每条记录按主键读回检查值与类型，保留活动编号及涉及原写入顺序的列表顺序。资产编号的原文和历史完整保留。先核对来源编号及其去重键，仅当规范化后的键超过 384 字符时，服务端索引用等号前缀和该键的 SHA-256 摘要代替长键。表结构模板在内存中生成，业务记录直接写入目标库。每库单独提交，全部核对成功前目标保持 loading，不允许服务接管。任一库失败时都不要切流量。查明原因后另建空目标重试，切勿手动修改用途标记。
 4. 在隔离环境重新登录，核对站点权限、月电量、待审工单、历史照片字节和操作记录，重启再核。旧库中不符合目标约束的记录（例如全局编号冲突）、非配套表、活动编号游标异常或内容差异会使迁移失败。不要直接改原件。
 5. 切回时先停写，留存目标库备份，切回原程序和同一时点的 SQLite 成套副本，用显式文件参数启动并复核。迁移后新增或修改的记录不会自动同步回旧副本，存在新写入时须先对账再决定回退时点。该工具不提供双写或逆向合并。
 
@@ -76,7 +76,7 @@ MySQL 和达梦请用各自支持的备份恢复工具成套备份并在独立�
 
 ## 事务和核验
 
-每次业务请求使用独立连接。MySQL 读事务使用一致性快照，达梦读事务使用串行化隔离。写事务先锁定库用途行，再核版本、办理和追加活动。同一库的写请求会串行，保留原服务的事务边界。项目月登记与月检报告在提交前双向核对。终端编号使用规范化唯一索引。缺陷时间按原有东八区解析器换算，服务端库日期条件在站内候选记录上过滤，数据量大时需另行测量。适配层只支持本工程使用的 SQL 子集，新增 SQL、索引或迁移必须分别在两种数据库回归。
+每次业务请求使用独立连接。MySQL 读事务使用一致性快照，达梦读事务使用串行化隔离。写事务先锁定库用途行，再核版本、办理和追加活动。同一库的写请求会串行，保留原服务的事务边界。项目月登记与月检报告在提交前双向核对。终端编号使用唯一索引，并在写事务内复核带特殊首尾空白的旧编号。更新计数按匹配行数计算，同值更新也算命中。缺陷时间按原有东八区解析器换算，服务端库日期条件在站内候选记录上过滤，数据量大时需另行测量。适配层只支持本工程使用的 SQL 子集，新增 SQL、索引或迁移必须分别在两种数据库回归。
 
 ## 复验
 
@@ -87,4 +87,5 @@ PYTHONPATH=services/api:tests/api:. python3 -B -m unittest test_database_config
 POWER_TEST_DATABASE=demo PYTHONPATH=services/api:tests/api:. python3 -B -m unittest test_database_native
 POWER_TEST_DATABASE=business PYTHONPATH=services/api:tests/api:. python3 -B -m unittest test_database_native
 POWER_TEST_MIGRATION=1 PYTHONPATH=services/api:tests/api:. python3 -B -m unittest test_database_migration
+POWER_TEST_BOUNDARIES=1 PYTHONPATH=services/api:tests/api:. python3 -B -m unittest test_database_boundaries
 ```

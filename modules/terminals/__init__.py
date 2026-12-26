@@ -179,6 +179,11 @@ def _save(db, sid, body, existing=None):
           400, "备注须为单行文字，最长 200 字")
     code, name, note = code.strip().upper(), name.strip(), note.strip()
     tid = existing["id"] if existing else uuid4().hex
+    if getattr(db, "native", False):
+        # 服务端的唯一索引只识别普通空格，在同一写事务内补查旧档案的完整空白集合。
+        occupied = db.execute(f"SELECT 1 FROM terminals_records WHERE {_code_key('code')}=? AND id<>? LIMIT 1",
+                              (code, tid)).fetchone()
+        check(not occupied, 400, "该终端编号不可用，请更换系统内唯一的编号")
     at = now()
     try:
         if existing:

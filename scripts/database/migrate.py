@@ -1,5 +1,6 @@
 """只读核对独立 SQLite 副本，导入空 MySQL 数据库或达梦模式。"""
 import argparse
+import json
 import sqlite3
 import sys
 from contextlib import closing, contextmanager
@@ -11,6 +12,7 @@ from check_business_restore import check_records, schema
 from database import dialect, session, settings
 from domain import Problem
 from identity._accounts import initialize_schema
+from modules.assets import register
 from restore_support import Mismatch, require, snapshot_state
 from server import ACCOUNT_DATA_ID, initialize_business
 
@@ -58,9 +60,14 @@ def _copy_table(source, db, name):
         db._query('SET IDENTITY_INSERT "activity_records" ON')
     count = 0
     for row in source.execute(f"SELECT {fields} FROM {name}" + order):
-        db.execute(insert, tuple(row))
+        values = tuple(row)
+        if name == "assets_register":
+            code = json.loads(row["data"])["assetCode"]
+            require(register.storage_key(source, code) == row["code_key"], "资产编号与原去重键不符")
+            values = tuple(register.storage_key(db, code) if col == "code_key" else row[col] for col in columns)
+        db.execute(insert, values)
         saved = db.execute(f"SELECT {fields} FROM {name} WHERE {where}", tuple(row[key] for key in keys)).fetchone()
-        require(saved == tuple(row) and all(type(a) is type(b) for a, b in zip(saved, row)),
+        require(saved == values and all(type(a) is type(b) for a, b in zip(saved, values)),
                 f"{name} 记录内容或类型不一致")
         count += 1
     if explicit:

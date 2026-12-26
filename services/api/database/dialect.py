@@ -25,7 +25,7 @@ INSERT INTO VALUES UPDATE SET DELETE CREATE TABLE INDEX UNIQUE PRIMARY KEY FOREI
 ALTER ADD COLUMN DEFAULT CHECK BIGINT DOUBLE PRECISION INTEGER LONGTEXT LONGBLOB BLOB CLOB VARCHAR CHAR
 IDENTITY AUTO_INCREMENT REGEXP SAVEPOINT ROLLBACK TO RELEASE FOR TRUE FALSE
 """.split())
-_FUNCTIONS = set("regexp_like count max min sum coalesce instr lower upper trim length substr nullif abs round avg replace".split())
+_FUNCTIONS = set("regexp_like regexp_replace count max min sum coalesce instr lower upper trim length substr nullif abs round avg replace".split())
 _TOKEN = re.compile(r"'(?:''|[^'])*'|:[a-zA-Z_]\w*|\?|[a-zA-Z_]\w*")
 
 
@@ -120,7 +120,10 @@ def create_index(sql, mysql):
 
 
 def statement(sql):
-    sql = re.sub(r"trim\(([\w.]+), char\(9,10,11,12,13,32,160,12288\)\)", r"trim(\1)", sql)
+    # 旧终端档案允许多种首尾空白，普通 TRIM 只能去掉空格。
+    spaces = "\t\n\v\f\r \u00a0\u3000"
+    sql = re.sub(r"trim\(([\w.]+), char\(9,10,11,12,13,32,160,12288\)\)",
+                 lambda m: f"regexp_replace({m[1]}, '^[{spaces}]+|[{spaces}]+$', '')", sql)
     sql = sql.replace("typeof(d.version)='integer'", "d.version IS NOT NULL")
     sql = sql.replace("typeof(content)='blob'", "content IS NOT NULL")
     return sql.replace("instr(planName,?) OR instr(title,?)", "instr(planName,?)>0 OR instr(title,?)>0")

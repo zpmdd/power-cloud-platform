@@ -40,10 +40,13 @@ def connect(config, *, create=False):
     try:
         if config.driver == "mysql":
             import pymysql
+            from pymysql.constants import CLIENT
+            # 版本更新按匹配行数判定，与 SQLite 和达梦的同值更新一致。
             return pymysql.connect(host=config.host, port=config.port, user=config.user,
                                    password=config.password, database=None if create else config.name,
                                    autocommit=False, connect_timeout=5, charset="utf8mb4",
-                                   binary_prefix=True, sql_mode="STRICT_ALL_TABLES,ONLY_FULL_GROUP_BY,NO_ENGINE_SUBSTITUTION")
+                                   client_flag=CLIENT.FOUND_ROWS, binary_prefix=True,
+                                   sql_mode="STRICT_ALL_TABLES,ONLY_FULL_GROUP_BY,NO_ENGINE_SUBSTITUTION")
         import dmPython
         return dmPython.connect(server=config.host, port=config.port, user=config.user,
                                 password=config.password, schema=config.name, autoCommit=False)
