@@ -13,6 +13,7 @@ import { roles, timestamp } from "@/lib/power";
 import { PageHeading } from "../../_components/controls";
 import { Empty, Failure, Pending } from "../../_components/state";
 import { types } from "../archive-filters";
+import { FlowGuide } from "./flow-guide";
 import {
   type Filters,
   fetchReceipt,
@@ -121,6 +122,7 @@ function ReceiptDetails({ ctx, row, open }: { ctx: Context; row: Receipt; open: 
         </div>
       </summary>
       <div className="space-y-4 border-t p-4">
+        <FlowGuide row={row} />
         <h3 className="font-medium">退回更正对照</h3>
         {!row.corrections.length && <p className="text-muted-foreground">本次演练没有退回记录。</p>}
         {row.corrections.map(({ before, returned, after }, i) => (

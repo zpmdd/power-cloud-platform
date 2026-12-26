@@ -21,6 +21,7 @@ import { useDiscardChanges } from "../../_components/discard-changes";
 import { useScopeChangeNotice } from "../../_components/scope";
 import { Pending } from "../../_components/state";
 import { types } from "../archive-filters";
+import { FlowGuide } from "./flow-guide";
 import { type Action, allowed, type Context, type Drill, notice, states, steps, validRecord } from "./records";
 import { type Draft, prepare, resolveRequest, type Submission } from "./submit";
 
@@ -98,7 +99,6 @@ export function DrillDialog({ ctx, selected, close, refresh, saved }: Props) {
     navigation: true,
   });
   const last = row?.history.at(-1);
-  const next = Object.values(steps).find((step) => step.from === row?.status);
 
   function change(patch: Partial<Draft>) {
     if (locked) return;
@@ -158,26 +158,15 @@ export function DrillDialog({ ctx, selected, close, refresh, saved }: Props) {
         )}
         {row && (
           <div className="bg-muted/50 space-y-1 rounded-lg p-3 wrap-anywhere">
-            <div className="flex flex-wrap justify-between gap-1 font-medium">
-              <span>
-                {types[row.type]} · {row.title}
-              </span>
-              <span>
-                {states[row.status]} · V{row.version}
-              </span>
-            </div>
+            <p className="font-medium">
+              {types[row.type]} · {row.title}
+            </p>
             <p>
               {ctx.devices.get(row.deviceId)}（{row.deviceId}）
             </p>
             <p className="text-muted-foreground text-xs">演练编号 {row.id}</p>
             {last?.action === "return" && <p className="text-destructive whitespace-pre-wrap">退回原因　{last.note}</p>}
-            {!actions.length && (
-              <p className="text-muted-foreground text-xs">
-                {next
-                  ? `当前身份仅可查阅。下一步由符合演练条件的${roles[next.role].name}接续。`
-                  : "演练已结束，仅保存流程回执。"}
-              </p>
-            )}
+            <FlowGuide row={row} actions={actions} />
           </div>
         )}
         {actions.length > 0 && (

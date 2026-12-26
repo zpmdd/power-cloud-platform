@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { History } from "../src/app/dashboard/tickets/_drills/drill-dialog";
+import { FlowGuide } from "../src/app/dashboard/tickets/_drills/flow-guide";
 import {
   type Action,
   allowed,
@@ -10,6 +11,7 @@ import {
   type Drill,
   deviceNames,
   notice,
+  steps,
   validList,
   validRecord,
 } from "../src/app/dashboard/tickets/_drills/records";
@@ -76,6 +78,46 @@ function reply(input: Submission, status: Drill["status"]): Drill {
 function pending(): Drill {
   return { ...reply(request(operator, null, "fill"), "pending"), allowedActions: ["approve", "return"] };
 }
+
+function guide(row: Drill, ctx: Context) {
+  return renderToStaticMarkup(createElement(FlowGuide, { row, actions: allowed(ctx, row) }));
+}
+
+test("演练流转指引按实际退回与重送展示进度，重送后仍需审核", () => {
+  const row = reply(request(reviewer, pending(), "return"), "returned");
+  row.allowedActions = ["resubmit"];
+  const returned = guide(row, operator);
+  assert.match(returned, /当前 · 已退回 · V2/);
+  assert.match(returned, /下一步 · 运行员 · 更正重送/);
+  assert.match(returned, /审核退回 1 次 · 更正重送 0 次 · 本轮待重送/);
+
+  const again = reply(request(operator, row, "resubmit", corrected), "pending");
+  const waiting = guide(again, manager);
+  assert.match(waiting, /当前 · 待审核 · V3/);
+  assert.match(waiting, /当前身份仅可查阅/);
+  assert.match(waiting, /下一步 · 审核员 · 审核退回 或 审核通过/);
+  assert.match(waiting, /审核退回 1 次 · 更正重送 1 次/);
+  assert.match(waiting, /已完成　填票送审<\/p>/);
+  assert.match(waiting, /未完成　审核通过 → 模拟签发/);
+  assert.doesNotMatch(waiting, /本轮待重送|<button/);
+});
+
+test("演练流转指引显示岗位交接，操作票归档后无待办", () => {
+  let row = reply(request(operator, null, "fill", { ...draft, type: "operation" }), "pending");
+  for (const action of ["approve", "issue", "permit", "execute", "finish", "archive"] as const) {
+    const ctx = steps[action].role === "operator" ? operator : reviewer;
+    row.allowedActions = [action];
+    if (action === "execute") assert.match(guide(row, ctx), /下一步 · 运行员 · 模拟执行/);
+    if (action === "archive") assert.match(guide(row, ctx), /下一步 · 审核员 · 演练归档/);
+    row = reply(request(ctx, row, action), steps[action].to);
+  }
+  const html = renderToStaticMarkup(createElement(FlowGuide, { row }));
+  assert.match(html, /只读回查/);
+  assert.match(html, /演练已归档 · V7/);
+  assert.match(html, /无待办/);
+  assert.match(html, /已完成　填票送审 → 审核通过 → 模拟签发 → 模拟许可 → 模拟执行 → 终结 → 演练归档/);
+  assert.doesNotMatch(html, /下一步|未完成|审核退回|更正重送/);
+});
 
 test("两种票的退回、更正换设备和模拟流转均逐次带版本，归档后禁止再办", async (t) => {
   let receipt: Drill;
