@@ -564,6 +564,13 @@ function DeviceEditor({
     return () => reportEdit();
   }, [dirty, busy, reportEdit]);
 
+  // 切换设备会重建编辑器。冲突草稿撤销后，或无草稿的锁定操作冲突时，先让旧清单失效。
+  useLayoutEffect(() => {
+    if (!failure?.conflict || dirty || busy) return;
+    toast.warning(`${asset.id} · ${failure.message}`, { description: "正在重新读取位置和锁定状态。" });
+    refresh();
+  }, [asset.id, busy, dirty, failure, refresh]);
+
   function place(next: Point) {
     setDraft(positionDraft(next));
   }
@@ -665,12 +672,17 @@ function DeviceEditor({
                   请输入 0 至 100 的两个数，最多 6 位小数。
                 </p>
               )}
-              {dirty && point && !clearing && (
+              {dirty && failure?.conflict && (
+                <p role="status" className="text-xs">
+                  {clearing ? "清除结果待核对。" : "已保留位置预览。"}点“撤销”后将重新读取位置和锁定状态。
+                </p>
+              )}
+              {dirty && !failure?.conflict && point && !clearing && (
                 <p role="status" className="text-xs text-(--series-primary)">
                   预览尚未保存{relation(asset.stationId, point)}。请先保存或撤销再切换站点、页签或筛选。
                 </p>
               )}
-              {clearing && (
+              {clearing && !failure?.conflict && (
                 <p role="alert" className="text-destructive">
                   确认清除 {asset.name} 的标注？
                 </p>
@@ -734,7 +746,7 @@ function DeviceEditor({
               )}
             </div>
           )}
-          <Failure failure={failure} onRefresh={dirty ? undefined : refresh} />
+          <Failure failure={failure} />
         </div>
       </div>
     </section>
