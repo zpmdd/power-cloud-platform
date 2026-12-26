@@ -73,6 +73,7 @@ class Connection:
 
     def __init__(self, raw, config):
         self.raw = raw
+        self._cursor = None
         self.config = config
         self.mysql = config.driver == "mysql"
         self.in_transaction = False
@@ -100,12 +101,14 @@ class Connection:
     def _query(self, sql, args=(), result=None, *, ignore=False):
         result = result or self.cursor()
         try:
-            with closing(self.raw.cursor()) as cursor:
-                if args:
-                    cursor.execute(sql, args)
-                else:
-                    cursor.execute(sql)
-                return result.read(cursor)
+            # 每个请求独占连接，结果与 LOB 在返回前已取出。复用游标避免达梦反复设置模式。
+            if self._cursor is None:
+                self._cursor = self.raw.cursor()
+            if args:
+                self._cursor.execute(sql, args)
+            else:
+                self._cursor.execute(sql)
+            return result.read(self._cursor)
         except Exception as exc:
             code = getattr(exc, "code", None) or (exc.args[0] if exc.args else None)
             if code == 1062 or (not self.mysql and re.search(r"(?<!\d)-6602(?!\d)", str(exc))):
@@ -275,3 +278,6 @@ def session(config, purpose, *, write=False, prepare=False, existing=False, fres
         except Exception:
             db.rollback()
             raise
+        finally:
+            if db._cursor is not None:
+                db._cursor.close()

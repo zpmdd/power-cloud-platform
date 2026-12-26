@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import secrets
 import signal
 import socket
 import sqlite3
@@ -188,7 +189,7 @@ sys.exit(dev.main())
             with patch.object(dev.subprocess, "Popen") as popen:
                 dev.launch("api", 0, 0, args.db, args.accounts)
                 self.assertEqual(popen.call_args.args[0], dev.API_COMMAND + ["--port", "0", *flags])
-        with patch.dict(os.environ, {"POWER_DB_PASSWORD": "fictional", "POWER_ACCOUNT_USER": "fictional"}):
+        with patch.dict(os.environ, {"POWER_DB_PASSWORD": secrets.token_hex(), "POWER_ACCOUNT_USER": secrets.token_hex()}):
             self.assertFalse(any(k.startswith(("POWER_DB_", "POWER_ACCOUNT_")) for k in dev.frontend_env()))
         self.run_cli("check", "api", "--account-mode", "--temp-db", success=False)
 

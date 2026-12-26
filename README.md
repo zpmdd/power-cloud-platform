@@ -4,27 +4,27 @@
 
 ## 开始体验
 
-macOS 或 Linux 需要 Python 3.9 及以上版本（含 SQLite）、Node.js 22.12 及以上版本和 npm。大屏需要浏览器支持 WebGL 2。在仓库根目录执行以下命令。
+macOS 或 Linux 需要 Python 3.9 及以上版本（含 SQLite）、Node.js 22.12 及以上版本和 npm。大屏需要浏览器支持 WebGL 2。API 和开发启动器默认使用 **MySQL**，可显式切换到达梦。请先按[数据库配置与迁移](scripts/database/README.md)准备驱动、独立空库和私密环境变量。再在仓库根目录执行以下命令。
 
 ```sh
 npm --prefix apps/admin ci
 npm --prefix apps/screen ci
 npm --prefix apps/pad ci
-python3 scripts/dev/dev.py start --with-pad --temp-db
+python3 scripts/dev/dev.py start --with-pad
 ```
 
 三端联演需要后台 3100、大屏 5173、PAD 5180 和 API 8100 四个本机端口。大屏和 PAD 默认连接 8100。等启动器逐项报告就绪后再打开下方页面。直接打开站点列表时，服务默认按运行员显示一站。
 
-按 Ctrl+C 停止本次服务并清理临时业务库。想保留虚构数据时，启动命令去掉 `--temp-db`，默认使用 `local/demo.sqlite`。只启动部分模块、检查端口和切换模式的方法见[开发手册](scripts/dev/README.md)。
+按 Ctrl+C 停止本次服务。只想试用虚构样例时，可在启动命令末尾加 `--temp-db` 显式选择 SQLite，退出自动清理。使用原 `local/demo.sqlite` 文件加 `--sqlite`。缺少服务端数据库配置时不会自动退回文件库。只启动部分模块、检查端口和切换模式的方法见[开发手册](scripts/dev/README.md)。
 
-使用已有数据库时，更新前先[备份并核对版本](services/api/README.md#升级和恢复)。从备份恢复时，首次启动前可[逐表核对独立恢复件](services/api/README.md#核对同版本业务库)。使用同一版本的服务、后台和 PAD。旧服务可能漏掉新增方案的工单、放行项目缺失的巡检单，或无法读取已调整的部门目录。
+使用已有 SQLite 数据库时，更新前先[备份并核对版本](services/api/README.md#升级和恢复)。从备份恢复时，首次启动前可[逐表核对独立恢复件](services/api/README.md#核对同版本业务库)。使用同一版本的服务、后台和 PAD。旧服务可能漏掉新增方案的工单、放行项目缺失的巡检单，或无法读取已调整的部门目录。
 
 | 打开本机应用 | 用途 | 工程说明 |
 | --- | --- | --- |
 | [管理后台](http://127.0.0.1:3100/) | 站点与设备管理、生产日报、月度对账、工单、统计及审核 | [Studio Admin、Next.js、React、TypeScript、Tailwind CSS、shadcn/ui](apps/admin/README.md) |
 | [可视化大屏](http://127.0.0.1:5173/) | 多站对比、三维设备定位、日夜光照及运营指标 | [Vite、Three.js、WebGL 2、Apache ECharts](apps/screen/README.md) |
 | [PAD 现场作业](http://127.0.0.1:5180/) | 巡检任务和生产待办，逐项填写、暂存、提交及退回补正 | [Preact、TypeScript、Vite](apps/pad/README.md) |
-| [站点列表](http://127.0.0.1:8100/api/stations) | 本机 API，按授权范围返回数据 | [Python、SQLite 与 HTTP 接口](services/api/README.md) |
+| [站点列表](http://127.0.0.1:8100/api/stations) | 本机 API，按授权范围返回数据 | [Python 与 HTTP 接口](services/api/README.md) |
 
 ## 本机操作示例
 

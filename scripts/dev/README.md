@@ -4,7 +4,7 @@
 
 ## 首次准备
 
-macOS 或 Linux 需要 Python 3.9 及以上，含标准库 `sqlite3`。单独运行 API 无需 Node.js。后台和大屏需要 Node.js 22 或更高版本，PAD 需要 22.12 或更高版本。
+macOS 或 Linux 需要 Python 3.9 及以上，含标准库 `sqlite3`。单独运行 API 无需 Node.js。API 默认使用 MySQL，达梦通过 `POWER_DB_DRIVER=dm` 选择。请先按[数据库配置](../database/README.md)准备独立库和驱动。使用服务端账号模式时传 `--account-mode`。仅文件模式使用 `--accounts` 及路径。后台和大屏需要 Node.js 22 或更高版本，PAD 需要 22.12 或更高版本。
 
 首次使用时只安装需要的前端依赖。已有对应依赖可跳过，`npm ci` 会重新安装该目录下的依赖。
 
@@ -24,7 +24,7 @@ python3 scripts/dev/dev.py
 
 | 模块 | 本机地址 | 启动方式 |
 | --- | --- | --- |
-| `api` | [站点列表](http://127.0.0.1:8100/api/stations) | Python 和 SQLite |
+| `api` | [站点列表](http://127.0.0.1:8100/api/stations) | Python 和当前业务库 |
 | `admin` | [管理后台](http://127.0.0.1:3100/) | Next.js 开发服务器 |
 | `screen` | [演示大屏](http://127.0.0.1:5173/) 或 [账号大屏](http://127.0.0.1:3102/) | Vite 开发服务器，账号模式需显式选择 |
 | `pad` | [演示 PAD](http://127.0.0.1:5180/) 或 [账号 PAD](http://127.0.0.1:3101/) | Vite 开发服务器，按需选择 |
@@ -70,12 +70,12 @@ python3 scripts/dev/dev.py check --accounts local/accounts.sqlite --api-port 810
 python3 scripts/dev/dev.py start --accounts local/accounts.sqlite --api-port 8101 --with-pad
 ```
 
-| 模式 | 账号库 | 默认业务库 | 示例 API 端口 |
+| 显式 SQLite 模式 | 账号库 | 文件业务库 | 示例 API 端口 |
 | --- | --- | --- | --- |
-| 演示角色 | 不使用 | `local/demo.sqlite` | 8100 |
+| 演示角色 `--sqlite` | 不使用 | `local/demo.sqlite` | 8100 |
 | 本机账号 | `local/accounts.sqlite` | `local/identity-business.sqlite` | 8101 |
 
-三个文件必须相互独立。账号库相对路径按仓库根目录解析，可放在 `local/`、`private/`、`.secrets/` 或仓库外。切换模式前，先停止上一次启动的服务。切回演示时不传 `--accounts`，例如运行 `python3 scripts/dev/dev.py start api admin screen pad`。
+三个文件必须相互独立。账号库相对路径按仓库根目录解析，可放在 `local/`、`private/`、`.secrets/` 或仓库外。切换模式前，先停止上一次启动的服务。切回文件演示时运行 `python3 scripts/dev/dev.py start api admin screen pad --sqlite`。
 
 也可在不同终端分别启动账号 API 和所需前端，保持 API 端口一致。此例使用临时业务库，停止 API 后保留已创建的虚构账号。
 
@@ -93,8 +93,8 @@ python3 scripts/dev/dev.py start pad --accounts local/accounts.sqlite --api-port
 
 ## 数据与退出
 
-- 默认业务库重启后保留。只改端口不会更换业务库。需要隔离本次数据时，在启动 API 的命令中加 `--temp-db`。每次会在 `local/dev/` 下新建独立目录，停止 API 后清理本次业务库，原库保持不变。
-- `check` 和 `start` 会按选择检查 API 导入、Node.js 版本、前端直接依赖、运行目录与监听端口。有冲突时整批退出，保留原服务。脚本不自动安装依赖或执行生产构建。开发框架仍可能生成缓存或辅助文件。
+- 默认业务库重启后保留。只改端口不会更换业务库。需要隔离本次数据时可用 `--temp-db` 显式选择临时 SQLite，不能与 `--account-mode` 合用。每次会在 `local/dev/` 下新建独立目录，停止 API 后清理本次业务库，原库保持不变。
+- `check` 和 `start` 会按选择检查 API 导入、Node.js 版本、前端直接依赖、运行目录与监听端口。`check` 不连接数据库，驱动和数据库可用性由 API 启动时实际验证。有冲突时整批退出，保留原服务。脚本不自动安装依赖或执行生产构建。开发框架仍可能生成缓存或辅助文件。
 - 每个模块在同一仓库内只由一个启动器管理。`check` 和 `start` 会检查所选模块的锁。两种模式的大屏共用 `screen.lock`，切换模式前需停止原大屏，即使另一端口空闲。`stop` 通过 `local/dev/` 中的文件锁请求停止，等待启动器释放锁。未持锁的旧文件可保留。手动启动的服务由原终端管理。
 - API 就绪检查会匿名请求站点列表。演示模式应返回 200 和 JSON 数组，账号模式应返回 401 和登录提示。前端检查首页响应或重定向。若 60 秒内未就绪或某个子进程意外退出，启动器返回非零退出码并回收同批服务。收到 Ctrl+C、SIGTERM 或 SIGHUP 也会清理。进程组收到终止信号后若超过 5 秒仍未退出，启动器会强制结束该组。
 - 强制杀死启动器本身（SIGKILL）或断电时无法保证清理。重新启动前请确认原服务是否仍在运行。脚本不会按端口查杀进程。
