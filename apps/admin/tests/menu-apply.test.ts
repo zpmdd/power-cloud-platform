@@ -5,6 +5,7 @@ import {
   menuSelection,
   pendingOrganizationTab,
   productionSearch,
+  reportSearch,
   searchDestination,
   verifyMenu,
   visibleWorkspace,
@@ -227,6 +228,48 @@ test("同页和跨页审核搜索都携带一次性目标，仅当前可见的�
   for (const query of ["生产任务", "生产任务执行", "生产方案", "缺陷审核"]) {
     const { page, topic } = searchGroups(query, [])[0].links[0];
     assert.equal(productionSearch(page, topic), undefined);
+  }
+});
+
+test("仅报表完整搜索词指定页签，核对原入口、可见性和作用域后才接受定位", () => {
+  const custom = workspaceGroups({ ...layout, nodes: nodes.map((node) => ({ ...node, enabled: true })) });
+  const queries = [
+    ["上网月报", "grid-month"],
+    ["逐日核对", "grid-month"],
+    ["月度分析与逐日核对", "grid-month"],
+    ["上网年报", "grid-year"],
+    ["业主对照", "owners"],
+    ["发电量报表", "generation"],
+  ];
+  for (const groups of [defaultGroups, custom]) {
+    const available = groups.flatMap((group) => group.items);
+    const hidden = accountGroups(groups, ["reports"]).flatMap((group) => group.items);
+    const ids = (query: string) => searchGroups(query, [], available)[0].links.map(({ page }) => page.id);
+    assert.deepEqual(ids("月度电量分析统计"), ["metering", "reports"]);
+    assert.deepEqual(ids("上网"), groups === custom ? ["reports", "metering"] : ["metering", "reports"]);
+    assert.equal(ids("月报")[0], groups === custom ? "reports" : "energy");
+    const reports = available.find((page) => page.id === "reports");
+    const meter = available.find((page) => page.id === "metering");
+    assert.ok(reports && meter);
+    for (const [query, entry] of queries) {
+      assert.deepEqual(ids(query), ["reports"]);
+      assert.equal(reportSearch(meter, query), undefined);
+      const match = reportSearch(reports, `　${query} `);
+      assert.equal(match?.entry, entry);
+      assert.ok(match);
+      const pending = { ...match, scope: key };
+      assert.equal(searchDestination(pending, match.href, key, available), pending);
+      assert.equal(searchDestination(undefined, match.href, key, available), undefined);
+      assert.equal(searchDestination(pending, match.href, marker, available), undefined);
+      assert.equal(searchDestination(pending, `${match.href}&menu=other`, key, available), undefined);
+      for (const restricted of [visible, hidden, []]) {
+        assert.deepEqual(searchGroups(query, [reports.url], restricted), []);
+        assert.equal(searchDestination(pending, match.href, key, restricted), undefined);
+      }
+    }
+    for (const query of ["", "月报", "上网", "业主", "月度电量分析统计", "电量 上网月报", "上网电量年报", "生产月报"]) {
+      assert.equal(reportSearch(reports, query), undefined);
+    }
   }
 });
 

@@ -27,8 +27,8 @@ import {
   menuScope,
   menuSelection,
   type PendingOrganizationTab,
-  type ProductionSearch,
   pendingOrganizationTab,
+  type SearchTarget,
   type Selections,
   searchDestination,
   verifyMenu,
@@ -53,8 +53,8 @@ type Application = {
   available: Page[];
   selections: Selections;
   select: (path: string, href: string) => void;
-  prepareSearch: (target?: ProductionSearch) => void;
-  takeSearch: (href: string) => ProductionSearch | undefined;
+  prepareSearch: (target?: SearchTarget) => void;
+  takeSearch: (href: string) => SearchTarget | undefined;
   check: (expected?: MenuLayout) => void;
   restore: () => void;
 };
@@ -72,7 +72,7 @@ export function MenuApplicationProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Status | undefined>(undefined);
   const [selections, setSelections] = useState<Selections>({});
   const pending = useRef<AbortController | null>(null);
-  const search = useRef<(ProductionSearch & { scope: string }) | undefined>(undefined);
+  const search = useRef<(SearchTarget & { scope: string }) | undefined>(undefined);
   const status = state?.key === key ? state : undefined;
 
   const check = useCallback(
@@ -187,7 +187,7 @@ export function MenuApplicationProvider({ children }: { children: ReactNode }) {
   const select = (path: string, href: string) => setSelections((previous) => ({ ...previous, [path]: href }));
   // 旧服务无稳定身份时只在当前登录实例内按站点和岗位核对，不保存本机方案。
   const searchScope = () => (layout && key && menuMarker(key, layout)) ?? key ?? JSON.stringify([stationId, role]);
-  function prepareSearch(target?: ProductionSearch) {
+  function prepareSearch(target?: SearchTarget) {
     search.current = target ? { ...target, scope: searchScope() } : undefined;
   }
   function takeSearch(href: string) {
@@ -226,7 +226,7 @@ export function MenuDestination({
   current,
   onSelect,
 }: {
-  section: "organization" | "production";
+  section: "organization" | "production" | "reports";
   current?: string;
   onSelect: (entry: string) => void;
 }) {
@@ -236,7 +236,7 @@ export function MenuDestination({
   useEffect(() => {
     const last = pending.current;
     pending.current = undefined;
-    if (!menu || (!menu.status && (menu.key || section !== "production"))) return;
+    if (!menu || (!menu.status && (menu.key || section === "organization"))) return;
     const url = new URL(window.location.href);
     if (url.pathname !== `/dashboard/${section}`) return;
     // 记录链接（包括缺项、错站）由 RecordLink 一次处理，避免两个分栏同时接管。
@@ -267,13 +267,14 @@ export function MenuDestination({
     const entry = search.get("menu");
     url.searchParams.delete("menu");
     window.history.replaceState(null, "", url);
-    if (section === "production") {
+    if (section !== "organization") {
       const target = menu.takeSearch(href);
       if (target) {
-        if (menu.status?.layout) menu.select(url.pathname, target.url);
+        if (section === "production" && menu.status?.layout) menu.select(url.pathname, target.url);
         onSelect(target.entry);
         return;
       }
+      if (section === "reports") return;
     }
     if (!entry || !menu.status?.layout || !pageFor(href, menu.available)) return;
     menu.select(url.pathname, href);

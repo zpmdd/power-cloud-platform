@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useState } from "react";
+import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import Link from "next/link";
 
@@ -15,6 +15,7 @@ import { monthLabel } from "@/lib/power";
 import { FileButton, MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { MenuDestination, useMenuApplication } from "../_components/workspace/menu-application";
 import { AnnualTable } from "./annual-table";
 import { GridComparison } from "./grid-comparison-table";
 import { GridReconciliation, gridExportExpired } from "./grid-reconciliation-panel";
@@ -151,6 +152,9 @@ function MonthSummary({ report, cumulative }: { report: MonthlyReport; cumulativ
 
 export default function ReportsPage() {
   const { station, role, month, update } = useStation();
+  const menu = useMenuApplication();
+  const tabList = useRef<HTMLDivElement>(null);
+  const searchTab = useRef<string | undefined>(undefined);
   const [view, setView] = useState("generation");
   const [filters, setFilters] = useState(initialFilters);
   const [revision, setRevision] = useState(0);
@@ -192,10 +196,22 @@ export default function ReportsPage() {
   }
 
   function switchView(next: string) {
+    // 重读期间用户手动换页签，取消待处理的搜索。
+    menu?.prepareSearch();
     setView(next);
     setCompare(false);
     refresh();
   }
+
+  useLayoutEffect(() => {
+    // 菜单核对晚于搜索框关闭时，只跟随仍在本组旧页签上的焦点。
+    if (searchTab.current !== view) return;
+    searchTab.current = undefined;
+    const list = tabList.current;
+    if (list?.querySelector('[role="tab"][aria-selected="false"]:focus')) {
+      list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+    }
+  }, [view]);
 
   const onVisibilityChange = useEffectEvent(() => {
     if (document.visibilityState === "visible") refresh();
@@ -222,6 +238,16 @@ export default function ReportsPage() {
 
   return (
     <Tabs value={view} onValueChange={switchView} className="min-w-0 gap-4">
+      <Suspense fallback={null}>
+        <MenuDestination
+          section="reports"
+          onSelect={(next) => {
+            if (next === view) return;
+            searchTab.current = next;
+            switchView(next);
+          }}
+        />
+      </Suspense>
       <PageHeading
         title="电量报表"
         detail={
@@ -261,7 +287,11 @@ export default function ReportsPage() {
           ))}
       </PageHeading>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <TabsList aria-label="电量报表类型" className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto">
+        <TabsList
+          ref={tabList}
+          aria-label="电量报表类型"
+          className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto"
+        >
           <TabsTrigger value="generation">发电量报表</TabsTrigger>
           <TabsTrigger value="grid-month">上网月报</TabsTrigger>
           <TabsTrigger value="grid-year">上网年报</TabsTrigger>
@@ -269,6 +299,14 @@ export default function ReportsPage() {
         </TabsList>
         {showGrid && <GridFilters annual={gridYear} value={filters} change={setFilters} />}
       </div>
+      {(multiStation || owners) && (
+        <p className="text-muted-foreground text-sm">切换报表类型会清除此表的分站筛选，工作台电站保持不变。</p>
+      )}
+      {view === "grid-month" && !gridMismatch && !!grid.data?.months.length && (
+        <p role="status" className="text-muted-foreground text-sm">
+          可在下方“月度分析与逐日核对”查看本站当月的每日差额。
+        </p>
+      )}
       <TabsContent value="generation" className="min-w-0 space-y-5">
         {mismatch ? (
           <Pending error="月报与年报的当月数据不一致，请重新读取报表。" reload={refresh} />
@@ -300,6 +338,7 @@ export default function ReportsPage() {
                   aria-pressed={compare === multi}
                   onClick={() => {
                     if (compare === multi) return;
+                    menu?.prepareSearch();
                     setCompare(multi);
                     refresh();
                   }}

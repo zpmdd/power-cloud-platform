@@ -18,7 +18,7 @@ import { useSidebar } from "@/components/ui/sidebar";
 
 import { useScope } from "../scope";
 import { useMenuWorkspace } from "../workspace/menu-application";
-import { productionSearch } from "../workspace/menu-apply";
+import { productionSearch, reportSearch } from "../workspace/menu-apply";
 import { searchGroups } from "../workspace/navigation";
 import { useWorkspace } from "../workspace/workspace";
 
@@ -41,7 +41,10 @@ function SearchMenu() {
                 value={`${title}:${page.id}`}
                 onSelect={() => {
                   setSearchOpen(false);
-                  const target = query.trim() && prepareSearch ? productionSearch(page, topic) : undefined;
+                  const target =
+                    query.trim() && prepareSearch
+                      ? (reportSearch(page, query) ?? productionSearch(page, topic))
+                      : undefined;
                   if ((target || page.url !== path) && !mayLeave()) return;
                   prepareSearch?.(target);
                   router.push(target?.href ?? page.url);
