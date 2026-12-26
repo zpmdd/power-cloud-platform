@@ -31,7 +31,7 @@ export function GenerationChart({
   const [hover, setHover] = useState<string>();
   const selected = days.find((day) => day.date === date) ?? days[0];
   if (!selected) return null;
-  const visible = days.find((day) => day.date === hover) ?? selected;
+  const preview = hover === selected.date ? undefined : days.find((day) => day.date === hover);
   const step = scaleStep(Math.max(dailyTarget ?? 0, ...days.map((day) => day.kwh)));
   const asPercent = (kwh: number) => `${(kwh / (4 * step)) * 100}%`;
 
@@ -123,23 +123,41 @@ export function GenerationChart({
                     day.kwh === 0
                       ? "z-20 size-1.5 translate-y-1/2 rounded-full"
                       : "min-h-px w-[66%] max-w-7 rounded-t-[3px]",
-                    day.date === visible.date && "bg-blue-700 dark:bg-blue-300",
+                    day.date === selected.date && "bg-blue-700 dark:bg-blue-300",
                   )}
                 />
                 {label}
               </button>
             );
           })}
+          {preview && (
+            <span
+              aria-hidden="true"
+              className={cn(
+                "bg-popover text-popover-foreground pointer-events-none absolute top-0 z-30 flex max-w-full flex-wrap items-baseline gap-x-2 rounded-md border px-2 py-1 text-xs shadow-sm",
+                Number(preview.date.slice(-2)) <= calendar.length / 2 ? "right-0" : "left-0",
+              )}
+            >
+              <span>预览 {preview.date.slice(5).replace("-", "/")}</span>
+              <strong>{number(preview.kwh)} kWh</strong>
+              <span>V{preview.version}</span>
+            </span>
+          )}
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-1 border-t pt-2.5 text-xs">
         <span className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
-          <span className="text-muted-foreground font-medium">{visible.date.slice(5).replace("-", "/")}</span>
-          <strong className="text-sm font-semibold">{number(visible.kwh)} kWh</strong>
-          <span className="text-muted-foreground">V{visible.version}</span>
+          <span className="text-muted-foreground font-medium">已选 {selected.date.slice(5).replace("-", "/")}</span>
+          <strong className="text-sm font-semibold">{number(selected.kwh)} kWh</strong>
+          <span className="text-muted-foreground">V{selected.version}</span>
         </span>
         <div className="flex items-center">
-          <Button variant="ghost" size="sm" onClick={() => open(selected, "history")}>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`已选 ${selected.date} 修订记录`}
+            onClick={() => open(selected, "history")}
+          >
             <History />
             记录
           </Button>
@@ -148,6 +166,7 @@ export function GenerationChart({
               variant="ghost"
               className="text-(--series-primary)"
               size="sm"
+              aria-label={`已选 ${selected.date} 修订日报`}
               onClick={() => open(selected, "edit")}
             >
               <PencilLine />
