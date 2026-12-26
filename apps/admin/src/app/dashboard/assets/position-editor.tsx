@@ -365,7 +365,11 @@ function StationGrid({
       </div>
       {groups && (
         <p className="mb-2 text-center text-xs leading-relaxed" role="status">
-          {markers.length} 台已标注设备 · {groups.length} 组 · 数字为分组台数{preview && "，含当前标记"}。
+          {moving || (!preview && asset?.position)
+            ? `预览 ${markers.length} 台，已保存 ${devices.filter((item) => item.position).length} 台`
+            : `${markers.length} 台已标注设备`}
+          {" · "}
+          {groups.length} 组 · 数字为分组台数{preview && "，含当前标记"}。
           {disabled ? "请先完成位置编辑。" : "点数字选择设备并定位。"}
         </p>
       )}
