@@ -50,14 +50,19 @@ def read_only(db):
 
 
 @contextmanager
-def transaction(db, *, write=True):
-    db.begin(write, db.purpose)
+def transaction(db, *, write=None):
+    # 多次模拟请求时，每次按需开始事务，保留外层只读限制。
+    was_read_only = db._read_only
+    if write is not None:
+        db.begin(write, db.purpose)
     try:
         yield db
         db.commit()
     except Exception:
         db.rollback()
         raise
+    finally:
+        db._read_only = was_read_only
 
 
 @contextmanager
@@ -144,3 +149,11 @@ def reject_write(db, name, table, condition="TRUE", *, update=False):
 def allow_write(db, name):
     db.commit()
     db._query(f"DROP TRIGGER `{name}`")
+
+
+def drop_table(db, name):
+    """模拟尚未安装新表的原生测试库。DDL 会在 MySQL 中提交。"""
+    db.commit()
+    db._query(f"DROP TABLE {name}")
+    db._objects_cache["TABLE"].discard(name)
+    db._columns.pop(name, None)
