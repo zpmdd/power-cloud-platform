@@ -28,6 +28,7 @@ import { BindingPanel } from "./binding-panel";
 import { bindingClass } from "./class-binding";
 import { classLabels } from "./class-catalog";
 import { DeviceDefects } from "./device-defects";
+import { ModelLinkedDevices } from "./model-linked-devices";
 import { registrationFor, type SettingsResource } from "./model-registration";
 import { ModelSettingsPanel } from "./model-settings-panel";
 
@@ -155,13 +156,7 @@ function ModelDetails({
         <Maintenance maintenanceRecords={model.maintenanceRecords} open={open} />
       </section>
       <h3 className="panel-title border-t pt-4">全站关联设备 · {model.deviceCount} 台</h3>
-      <div className="flex flex-wrap gap-2">
-        {model.deviceIds.map((id) => (
-          <Button variant="outline" key={id} onClick={() => open(id)}>
-            {id} · 查看台账
-          </Button>
-        ))}
-      </div>
+      <ModelLinkedDevices ids={model.deviceIds} open={open} />
     </div>
   );
 }

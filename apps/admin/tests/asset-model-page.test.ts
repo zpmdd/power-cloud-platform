@@ -6,6 +6,7 @@ import type { ModelSetting } from "../src/app/dashboard/_components/asset-model"
 import { searchDevicePage } from "../src/app/dashboard/assets/asset-device-page";
 import type { Asset } from "../src/app/dashboard/assets/assets";
 import { ModelDeviceList, matchModelDevices } from "../src/app/dashboard/assets/model-device-list";
+import { linkedDevicePage, ModelLinkedDevices } from "../src/app/dashboard/assets/model-linked-devices";
 import {
   registrationFor,
   settingChange,
@@ -213,4 +214,34 @@ test("型号清单只接受本站筛选结果，按服务编号顺序展示，�
     matchModelDevices([{ ...row, deviceIds: deviceIds.map(() => deviceIds[0]) }], devices, stationId),
     undefined,
   );
+});
+
+test("型号详情少量编号直接进入台账，超出一页才显示内联搜索和页码", () => {
+  for (const count of [1, 20, 21, 995]) {
+    const ids = members(count).map((device) => device.id);
+    const html = renderToStaticMarkup(createElement(ModelLinkedDevices, { ids, open: assert.fail }));
+    assert.equal(html.match(/<button/g)?.length, Math.min(20, count));
+    assert.equal(html.includes("搜索全站关联设备编号"), count > 20);
+    assert.equal(html.includes("全站关联设备页码"), count > 20);
+    assert.ok(html.includes("sample-east-1 · 查看台账"));
+    assert.ok(!html.includes("sample-east-21"));
+    assert.ok(!html.includes("虚构设备"));
+  }
+});
+
+test("全站关联只在详情编号内查询，跨页按服务原序无遗漏，末页单台仍按完整匹配数统计", () => {
+  const ids = ["sample-east-D1", ...Array.from({ length: 994 }, (_, i) => `sample-east-M${i + 7}`)];
+  const all = linkedDevicePage(ids, " ", 1);
+  assert.equal(all.total, 995);
+  assert.equal(all.pages, 50);
+  assert.deepEqual(Array.from({ length: all.pages }, (_, i) => linkedDevicePage(ids, "", i + 1).rows).flat(), ids);
+  assert.deepEqual(linkedDevicePage(ids, "", 50).rows, ids.slice(980));
+  assert.deepEqual(linkedDevicePage(ids, "  SAMPLE-east-m1000  ", 50).rows, ["sample-east-M1000"]);
+  assert.deepEqual(linkedDevicePage(ids, "d1", 1).rows, ["sample-east-D1"]);
+  for (const query of ["虚构设备", "sample-west-D1", "sample-east-old"]) {
+    assert.deepEqual(linkedDevicePage(ids, query, 1).rows, []);
+  }
+  const last = linkedDevicePage(ids.slice(0, 21), "sample", 2);
+  assert.equal(last.rows.length, 1);
+  assert.equal(last.total, 21);
 });
