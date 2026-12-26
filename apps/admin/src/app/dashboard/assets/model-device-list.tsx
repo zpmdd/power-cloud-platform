@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
-import { assetDevicePage } from "./asset-device-page";
+import { searchDevicePage } from "./asset-device-page";
 import type { Asset, Model } from "./assets";
 
 export type ModelListing = Omit<Model, "deviceIds"> & { deviceIds?: string[] | null };
@@ -70,20 +70,10 @@ function DeviceNames({ members }: { members: Asset[] }) {
   );
 }
 
-export function modelMemberPage(members: Asset[], query: string, page: number) {
-  const term = query.trim().toLowerCase();
-  const devices = term
-    ? members.filter(
-        ({ id, name }) => id.toLowerCase().includes(term) || (hasText(name) && name.toLowerCase().includes(term)),
-      )
-    : members;
-  return { ...assetDevicePage(devices, { devices, page }), total: devices.length };
-}
-
 function MemberBrowser({ members }: { members: Asset[] }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
-  const { current, pages, rows, start, total } = modelMemberPage(members, query, page);
+  const { current, pages, rows, start, total } = searchDevicePage(members, query, page);
   return (
     <>
       <Input

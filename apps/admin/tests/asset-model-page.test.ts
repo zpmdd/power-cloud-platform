@@ -3,8 +3,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import type { ModelSetting } from "../src/app/dashboard/_components/asset-model";
+import { searchDevicePage } from "../src/app/dashboard/assets/asset-device-page";
 import type { Asset } from "../src/app/dashboard/assets/assets";
-import { ModelDeviceList, matchModelDevices, modelMemberPage } from "../src/app/dashboard/assets/model-device-list";
+import { ModelDeviceList, matchModelDevices } from "../src/app/dashboard/assets/model-device-list";
 import {
   registrationFor,
   settingChange,
@@ -182,22 +183,22 @@ test("少量成员直接可见，千台型号行仅渲染前两台和完整清�
 
 test("型号内翻阅保留筛选顺序和锁定设备，编号和名称可搜到末项", () => {
   const devices = members(1002);
-  const all = modelMemberPage(devices, "", 1);
+  const all = searchDevicePage(devices, "", 1);
   assert.equal(all.total, 1002);
   assert.equal(all.pages, 51);
   assert.deepEqual(
-    Array.from({ length: all.pages }, (_, i) => modelMemberPage(devices, " ", i + 1).rows).flat(),
+    Array.from({ length: all.pages }, (_, i) => searchDevicePage(devices, " ", i + 1).rows).flat(),
     devices,
   );
   const last = devices.at(-1);
   assert.ok(last?.locked);
   for (const query of ["  SAMPLE-EAST-1002  ", "设备 1002"]) {
-    const result = modelMemberPage(devices, query, 51);
+    const result = searchDevicePage(devices, query, 51);
     assert.equal(result.current, 1);
     assert.deepEqual(result.rows, [last]);
   }
-  assert.deepEqual(modelMemberPage(devices, "无匹配", 1).rows, []);
-  assert.equal(modelMemberPage(devices, "虚构设备", 51).rows.length, 1);
+  assert.deepEqual(searchDevicePage(devices, "无匹配", 1).rows, []);
+  assert.equal(searchDevicePage(devices, "虚构设备", 51).rows.length, 1);
 });
 
 test("型号清单只接受本站筛选结果，按服务编号顺序展示，兼容旧版省略编号", () => {

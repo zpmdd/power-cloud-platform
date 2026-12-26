@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
-import { devicePageSize, mapDevicePage } from "./asset-device-page";
+import { devicePageSize, searchDevicePage } from "./asset-device-page";
 import { RunState } from "./asset-tables";
 import type { Asset } from "./assets";
 
@@ -38,7 +38,7 @@ export function MapDevicePicker({
   const trigger = useRef<HTMLButtonElement>(null);
   const pending = useRef<{ panel: Element; id: string } | null>(null);
   if (search && (disabled || search.devices !== devices)) setSearch(undefined);
-  const results = search && mapDevicePage(devices, search.query, search.page);
+  const results = search && searchDevicePage(devices, search.query, search.page);
 
   function choose(item: Asset) {
     if (disabled) return;

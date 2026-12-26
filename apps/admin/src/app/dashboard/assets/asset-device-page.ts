@@ -9,10 +9,14 @@ export function assetDevicePage(devices: Asset[], selection?: DevicePageSelectio
   return pageRows(devices, selection?.devices === devices ? selection.page : 1);
 }
 
-export function mapDevicePage(devices: Asset[], query: string, page: number) {
+export function searchDevicePage(devices: Asset[], query: string, page: number) {
   const term = query.trim().toLowerCase();
   const matches = term
-    ? devices.filter((item) => item.id.toLowerCase().includes(term) || item.name.toLowerCase().includes(term))
+    ? devices.filter(
+        (item) =>
+          item.id.toLowerCase().includes(term) ||
+          (typeof item.name === "string" && item.name.toLowerCase().includes(term)),
+      )
     : devices;
   return { ...pageRows(matches, page), total: matches.length };
 }

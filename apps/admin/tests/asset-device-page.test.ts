@@ -2,7 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { assetDevicePage, mapDevicePage } from "../src/app/dashboard/assets/asset-device-page";
+import { assetDevicePage, searchDevicePage } from "../src/app/dashboard/assets/asset-device-page";
 import { DeviceTable } from "../src/app/dashboard/assets/asset-tables";
 import type { Asset } from "../src/app/dashboard/assets/assets";
 import { initialDisplay, PositionEditor } from "../src/app/dashboard/assets/position-editor";
@@ -110,19 +110,19 @@ test("地图选项覆盖筛选范围的每台设备，包括未标注、锁定�
   for (const count of [6, 8, 20, 21, 30, 32, 300, 302, 1000, 1002]) {
     const devices = sample(count);
     devices[0].locked = true;
-    const first = mapDevicePage(devices, "", 1);
+    const first = searchDevicePage(devices, "", 1);
     assert.equal(first.total, count);
     assert.equal(first.pages, Math.ceil(count / 20));
     assert(first.rows[0].locked);
     assert.equal(first.rows[2].status, "warning");
     assert.equal(first.rows.filter((item) => !item.marked).length, count === 6 ? 0 : 2);
-    const collected = Array.from({ length: first.pages }, (_, i) => mapDevicePage(devices, "虚构设备", i + 1).rows);
+    const collected = Array.from({ length: first.pages }, (_, i) => searchDevicePage(devices, "虚构设备", i + 1).rows);
     assert.deepEqual(collected.flat(), devices);
     const last = devices[count - 1];
-    assert.deepEqual(mapDevicePage(devices, ` ${last.id.toUpperCase()} `, first.pages).rows, [last]);
-    assert.equal(mapDevicePage(devices, last.name, 1).rows[0], last);
-    assert.equal(mapDevicePage(devices, "不存在的虚构设备", 1).total, 0);
-    assert.equal(mapDevicePage(sample(32, "sample-b"), last.id, 1).total, 0);
+    assert.deepEqual(searchDevicePage(devices, ` ${last.id.toUpperCase()} `, first.pages).rows, [last]);
+    assert.equal(searchDevicePage(devices, last.name, 1).rows[0], last);
+    assert.equal(searchDevicePage(devices, "不存在的虚构设备", 1).total, 0);
+    assert.equal(searchDevicePage(sample(32, "sample-b"), last.id, 1).total, 0);
   }
 });
 
