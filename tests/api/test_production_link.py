@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 import test_accounts_http
+from domain import _snapshot_digest
 from identity import test_business
 
 
@@ -323,7 +324,10 @@ class ProductionLinkTest(unittest.TestCase):
             event = after["history"][-1]
             self.assertEqual((event["action"], event["role"], event["note"]),
                              ("archive", "reviewer", batch["note"]))
-            self.assertEqual(after, dict(before, status="archived", version=before["version"] + 1,
+            raw = before.copy()
+            revision = raw.pop("taskRevision")
+            self.assertEqual(revision, _snapshot_digest(raw))
+            self.assertEqual(after, dict(raw, status="archived", version=before["version"] + 1,
                                          history=[*before["history"], event]))
         return archived
 

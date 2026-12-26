@@ -204,7 +204,7 @@ class TaskItemsHttpTest(unittest.TestCase):
                     setattr(self, storage, copy)
                     with self.service(demo=demo):
                         damaged = self.request("reviewer", target_url)
-                        self.assertEqual(damaged, dict(target, **{field: value}, itemsIncomplete=True))
+                        self.assertEqual(damaged, dict(test_photos.raw_task(self, target), **{field: value}, itemsIncomplete=True))
                         self.assertTrue(production.valid_task_history(damaged))
                         self.assertFalse(production.valid_task_items(damaged))
                         self.assertEqual(self.request("operator", self.root + "tasks"), [damaged, good])

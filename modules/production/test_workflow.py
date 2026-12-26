@@ -8,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from threading import Barrier
 
-from domain import Problem
+from domain import Problem, _snapshot_digest
 from modules import production
 
 
@@ -181,7 +181,9 @@ class WorkflowTest(unittest.TestCase):
         tasks = initial["tasks"]
         self.assertEqual([t["planId"] for t in tasks], ["S1-PP1", "S1-PP2"])
         for before, after in zip(draft, tasks):
-            self.assertEqual(dict(before, id=after["id"], version=1, history=after["history"]), after)
+            self.assertNotIn("taskRevision", before)
+            issued = dict(before, id=after["id"], version=1, history=after["history"])
+            self.assertEqual(dict(issued, taskRevision=_snapshot_digest(issued)), after)
             self.assertEqual(after["history"][0]["action"], "assign")
         self.submit(tasks[0])
         production.initialize(self.db)

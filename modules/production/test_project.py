@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode, urlsplit
 
-from domain import Problem
+from domain import Problem, _snapshot_digest
 from modules import production, sites
 from server import route
 
@@ -140,6 +140,8 @@ class ProjectTest(unittest.TestCase):
     def test_old_task_and_request_receipt_are_never_enriched(self):
         body = dict(self.order, requestId="previous-order")
         old = self.call("tasks", body)
+        revision = old.pop("taskRevision")
+        self.assertEqual(revision, _snapshot_digest(old))
         old.pop("project")
         old["history"][0].pop("project")
         self.db.execute("UPDATE production_tasks SET history=? WHERE id=?",
@@ -148,6 +150,8 @@ class ProjectTest(unittest.TestCase):
         self.db.execute("UPDATE production_dispatch_requests SET payload=?,response=? WHERE requestId=?",
                         (payload, json.dumps(old), body["requestId"]))
         previous = list(self.db.iterdump())
+        old["taskRevision"] = _snapshot_digest(old)
+        self.assertNotEqual(old["taskRevision"], revision)
         production.initialize(self.db)
         with patch.object(sites, "station_project", side_effect=AssertionError("旧单不查档案")):
             self.assertEqual(self.call("tasks", body), old)

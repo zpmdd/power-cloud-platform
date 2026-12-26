@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from uuid import uuid4
 
-from domain import Problem, station_allowed, check, now
+from domain import Problem, _snapshot_digest, station_allowed, check, now
 from modules import sites
 
 from . import approvals, csv_io, photos, templates
@@ -85,9 +85,15 @@ def _decode_task(row):
     return data
 
 
-def _item_notice(task):
-    if not valid_task_items(task) and valid_task_history(task):
+def _task_view(task):
+    # 办理依据仅随可办工单返回。残缺提示和删减过的照片组不能代替原记录。
+    task.pop("taskRevision", None)
+    if not valid_task_history(task):
+        return task
+    if not valid_task_items(task):
         task["itemsIncomplete"] = True
+    elif task["status"] != "archived" and not task.get("photosUnavailable"):
+        task["taskRevision"] = _snapshot_digest(task)
     return task
 
 
@@ -121,8 +127,8 @@ def _tasks(db, sid, query):
         params.extend([value, value] if key == "q" else [value])
     sql = f"SELECT * FROM production_tasks WHERE {' AND '.join(where)} ORDER BY rowid DESC"
     tasks = (_decode_task(row) for row in db.execute(sql, params))
-    selected = [_item_notice(task) for task in tasks if project is None or task.get("project") == project]
-    return photos.inspect_list(db, sid, selected)
+    selected = [task for task in tasks if project is None or task.get("project") == project]
+    return [_task_view(task) for task in photos.inspect_list(db, sid, selected)]
 
 
 def _date(value):
@@ -399,6 +405,11 @@ def _current_task(db, sid, task_id, body):
     check(body["version"] == task["version"], 409, "记录已变更，请刷新")
     check(valid_task_history(task), 409, "工单流转资料不完整或与当前版本不符，仅可查看，请核实")
     check(valid_task_items(task), 409, "生产工单执行项或历次填报结果不完整或不一致，仅可查看，请核实")
+    if "taskRevision" in body:
+        revision = body["taskRevision"]
+        check(isinstance(revision, str) and re.fullmatch("[0-9a-f]{64}", revision),
+              400, "请提供有效的生产工单核对依据")
+        check(revision == _snapshot_digest(task), 409, "生产工单内容已变更，请刷新后重新核对")
     photos.require_available(db, task)
     return task
 
@@ -412,12 +423,12 @@ def _save_task(db, task, event):
          task["startDate"], task["endDate"], task["stationId"], task["id"], task["version"]))
     check(changed.rowcount == 1, 409, "记录已变更，请刷新")
     task["version"] += 1
-    return task
+    return _task_view(task)
 
 
 def _reschedule(db, sid, task_id, role, body):
     check(role == "operator", 403, "无调整计划权限")
-    check(body.keys() == {"startDate", "endDate", "version", "reason"},
+    check(body.keys() - {"taskRevision"} == {"startDate", "endDate", "version", "reason"},
           400, "请填写计划起止日期、版本及调整原因")
     task = _current_task(db, sid, task_id, body)
     check(task["status"] == "assigned", 409, "仅未执行的任务可调整计划")
@@ -431,13 +442,13 @@ def _reschedule(db, sid, task_id, role, body):
     return _save_task(db, task, event)
 
 
-def _act(db, sid, task_id, role, body, *, with_photos=False):
+def _prepare_action(db, sid, task_id, role, body, *, with_photos=False):
     action = body.get("action")
     check(isinstance(action, str) and action in _ACTIONS, 400, "生产任务动作无效")
     check(not with_photos or action == "submit", 400, "带图提交仅支持填报生产结果")
     actor, states, dest = _ACTIONS[action]
     check(role == actor, 403, "无操作权限")
-    fields = {"action", "version", "note", "itemResults"}
+    fields = {"action", "version", "note", "itemResults", "taskRevision"}
     if with_photos:
         fields.add("photos")
     check(body.keys() <= fields, 400, "生产任务操作字段无效，带图提交请使用专用入口")
@@ -453,7 +464,7 @@ def _act(db, sid, task_id, role, body, *, with_photos=False):
         if with_photos:
             event["photos"] = photos.save(db, task, body.get("photos"))
     task["status"] = dest
-    return _save_task(db, task, event)
+    return task, event
 
 
 def _review(db, sid, role, body):
@@ -465,15 +476,19 @@ def _review(db, sid, role, body):
     seen = set()
 
     def review(row, index):
-        check(isinstance(row, dict) and row.keys() == {"id", "version"},
+        check(isinstance(row, dict) and row.keys() - {"taskRevision"} == {"id", "version"},
               400, "请提供任务编号及版本")
         task_id = row["id"]
         check(isinstance(task_id, str) and task_id.strip(), 400, "任务编号无效")
         check(task_id not in seen, 400, "不可重复审核同一任务")
         seen.add(task_id)
-        return _act(db, sid, task_id, role, dict(action=action, version=row["version"], note=note))
+        fields = dict(row, action=action, note=note)
+        del fields["id"]
+        return _prepare_action(db, sid, task_id, role, fields)
 
-    return dict(tasks=_batch(body.get("items"), review))
+    # 所有行均通过原单核对后才开始写，后续写失败仍由外层保存点回滚。
+    pending = _batch(body.get("items"), review)
+    return dict(tasks=[_save_task(db, task, event) for task, event in pending])
 
 
 @contextmanager
@@ -531,7 +546,7 @@ def handle(db, method, sid, tail, query, role, body):
                 return _tasks(db, sid, query)
             if len(tail) == 2:
                 check(not query)
-                return photos.inspect(db, _item_notice(_task(db, sid, tail[1])))
+                return _task_view(photos.inspect(db, _task(db, sid, tail[1])))
     if method in ("POST", "PUT"):
         check(not query and isinstance(body, dict))
         with _atomic(db):
@@ -550,12 +565,19 @@ def handle(db, method, sid, tail, query, role, body):
                 return approvals.review(db, sid, role, body, _plan_snapshot, _issue, _batch)
             elif len(tail) == 3 and tail[0] == "requests" and tail[2] == "actions":
                 return approvals.act(db, sid, tail[1], role, body, _plan_snapshot, _issue)
-            elif tail == ["dispatch", "import"]:
-                return _dispatch(db, sid, role, body, batch=True, from_csv=True)
-            elif tail in (["tasks"], ["dispatch"]):
-                return _dispatch(db, sid, role, body, batch=tail == ["dispatch"])
+            elif tail in (["tasks"], ["dispatch"], ["dispatch", "import"]):
+                batch = tail[0] == "dispatch"
+                result = _dispatch(db, sid, role, body, batch=batch, from_csv=len(tail) == 2)
+                if not batch:
+                    return _task_view(result)
+                # 项目部跨站派发以无请求号的站内批次构造原始回执，不能改变其预览摘要。
+                if not body["preview"] and "requestId" in body:
+                    for task in result["tasks"]:
+                        _task_view(task)
+                return result
             elif tail == ["review"]:
                 return _review(db, sid, role, body)
             elif len(tail) == 3 and tail[0] == "tasks" and tail[2] in ("actions", "submissions"):
-                return _act(db, sid, tail[1], role, body, with_photos=tail[2] == "submissions")
+                task, event = _prepare_action(db, sid, tail[1], role, body, with_photos=tail[2] == "submissions")
+                return _save_task(db, task, event)
     raise Problem(404, "生产资源不存在")

@@ -10,11 +10,18 @@ from http.client import HTTPConnection
 from secrets import token_hex
 from threading import Barrier
 
-from domain import Problem
+from domain import Problem, _snapshot_digest
 from identity import test_business
 from modules import production
 from modules.evidence.test_evidence import jpeg, png, upload
 from modules.production.test_production import request
+
+
+def raw_task(case, task):
+    raw = task.copy()
+    revision = raw.pop("taskRevision")
+    case.assertEqual(revision, _snapshot_digest(raw))
+    return raw
 
 
 def submit(version, *photos):
@@ -190,8 +197,8 @@ class ProductionPhotosTest(unittest.TestCase):
                 self.db.execute("SAVEPOINT damage")
                 self.db.execute(sql, (png(pixels=b"\0\x01\x02\x03"),) if "?" in sql else ())
                 self.assertTrue(request(self.db, path(bad))["photosUnavailable"])
-                self.assertEqual(request(self.db, "tasks"), [good, dict(bad, photosUnavailable=True)])
-                self.assertEqual(request(self.db)["tasks"], [good, dict(bad, photosUnavailable=True)])
+                self.assertEqual(request(self.db, "tasks"), [good, dict(raw_task(self, bad), photosUnavailable=True)])
+                self.assertEqual(request(self.db)["tasks"], [good, dict(raw_task(self, bad), photosUnavailable=True)])
                 self.reject(409, original(bad, first))
                 self.assertIn("第 2 项", self.reject(409, "review", batch, "reviewer"))
                 self.reject(409, path(bad) + "/actions", dict(action="return", version=2, note="退回"), "reviewer")
@@ -297,7 +304,7 @@ class ProductionPhotoHttpTest(unittest.TestCase):
                     self.assertEqual(events, [(label, i, not demo) for i, label in enumerate(
                         ["下达生产任务", "提交生产结果", "退回生产结果", "提交生产结果"], 1)])
                     db.execute("DELETE FROM production_photos WHERE id=?", (first["id"],))
-                self.assertEqual(self.request("operator", url), dict(revised, photosUnavailable=True))
+                self.assertEqual(self.request("operator", url), dict(raw_task(self, revised), photosUnavailable=True))
                 self.request("reviewer", png_url, status=409)
                 self.request("reviewer", url + "/actions", dict(action="archive", version=4), 409)
                 good = self.request("operator", tasks, dict(planId="S1-PP1"))

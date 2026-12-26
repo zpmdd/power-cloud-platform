@@ -9,7 +9,7 @@ from threading import Barrier
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from domain import Problem
+from domain import Problem, _snapshot_digest
 from modules import production, sites
 from server import route
 
@@ -382,7 +382,7 @@ class ApprovalTest(unittest.TestCase):
         self.reject(404, "tasks/" + initial["id"] + "/actions", dict(action="submit", version=1, note="执行"))
         self.reject(404, actions(one), dict(action="approve", version=1, note="通过"), "reviewer")
         self.reject(400, "tasks/" + one["id"] + "/actions", dict(action="approve", version=1, note=""), "reviewer")
-        self.assertEqual(self.call("tasks"), [two, one])
+        self.assertEqual(self.call("tasks"), [dict(two, taskRevision=_snapshot_digest(two)), one])
         self.assertEqual(self.call("requests"), [initial])
 
 
