@@ -151,6 +151,17 @@ type ImportProps = {
   showBatches: (id: string, report: Preview) => void;
 };
 
+// 仅替换确认阶段会引导再次提交的提示，保留权限、文件等具体错误。
+const confirmationReasons = new Map([
+  ["暂时无法连接本地服务，请检查服务状态后重试。", "连接中断，导入结果待核对。"],
+  ["请求超时，请刷新核对最新数据。", "请求超时，导入结果待核对。"],
+  ["文件已导入或本站台账已变化，请重新预检", "文件可能已导入，或本站台账已变化。"],
+  ["文件或站点发生变化，请重新预检", "文件或站点发生变化。"],
+  ["设备台账已变更，请刷新", "设备台账已变更。"],
+  ["台账编号或版本冲突，未写入任何变更，请刷新后重试", "台账编号或版本冲突。"],
+  ["导入结果无法核对，请查询导入记录。", "导入回执与预检不符。"],
+]);
+
 function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
@@ -159,7 +170,13 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
   const [reviewing, setReviewing] = useState(false);
 
   const report = checked?.report;
-  const needsReview = Boolean(report && failure);
+  const needsReview = !!report && !!failure;
+  const displayFailure = needsReview
+    ? {
+        ...failure,
+        message: `请勿重复提交。${confirmationReasons.get(failure.message) ?? failure.message} 请点“核对导入记录”，按设备编号和行号查看批次明细。`,
+      }
+    : failure;
   const dirty = Boolean(file || checked);
   const { confirmDiscard, discardDialog } = useDiscardChanges(
     dirty,
@@ -244,8 +261,13 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
             {station.name} · {report ? file?.name : "预检不会写入台账。确认后只更新有变更的行。"}
           </DialogDescription>
         </DialogHeader>
-        <Failure failure={failure} onRefresh={report ? undefined : reselect} />
-        {needsReview && <p>请先核对导入记录，避免重复提交。如仍需修改，请下载最新样表并重新预检。</p>}
+        <Failure failure={displayFailure} onRefresh={report ? undefined : reselect} />
+        {needsReview && (
+          <div className="space-y-1 text-sm">
+            <p>资料相符时，关闭记录并点“取消”。未找到对应批次时，先核对最新台账。</p>
+            <p>仍需修改时，点“重选文件”，选择“放弃并继续”，再下载最新样表。</p>
+          </div>
+        )}
         {report ? (
           <PreviewTable report={report} previous={needsReview} excel={!!checked && "xlsx" in checked.source.content} />
         ) : (
