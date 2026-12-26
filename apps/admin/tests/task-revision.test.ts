@@ -141,14 +141,13 @@ test("填报回执已见新版但原图未核，后续只读核对不能接受�
 
 test("单张和批量归档可留空意见，第二张使用自己的原单依据", async (t) => {
   const other = { ...submitted, id: "other", taskRevision: "d".repeat(64) };
-  const archive = (task: Task, revision: string): Task => ({
-    ...task,
-    taskRevision: revision,
+  const archive = (task: Task): Task => ({
+    ...legacy(task),
     status: "archived",
     version: 3,
     history: [...task.history, { action: "archive", role: "reviewer", note: "", at }],
   });
-  const final = [archive(submitted, "e".repeat(64)), archive(other, "f".repeat(64))];
+  const final = [archive(submitted), archive(other)];
   const calls: unknown[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     calls.push(JSON.parse(String(init.body)));
@@ -168,4 +167,8 @@ test("单张和批量归档可留空意见，第二张使用自己的原单依�
       items: [submitted, other].map(({ id, taskRevision }) => ({ id, version: 2, taskRevision })),
     },
   ]);
+  final[0].taskRevision = submitted.taskRevision;
+  await assert.rejects(taskAction(signal, "reviewer", "S1", submitted, operation), PendingReceipt);
+  final[0].taskRevision = "e".repeat(64);
+  assert.deepEqual(await taskAction(signal, "reviewer", "S1", submitted, operation), final[0]);
 });

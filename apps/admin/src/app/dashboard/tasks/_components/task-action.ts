@@ -31,7 +31,7 @@ function sameAnswers(sent: Answer[] = [], saved: Answer[] = []) {
   return sent.every(({ itemId, value }) => JSON.stringify(value) === JSON.stringify(values.get(itemId)));
 }
 
-// 版本递增时依据也必须更新。旧单没有依据时仍核对原始记录和本次办理内容。
+// 归档后不再办理，服务可以省略下一次操作的依据。
 export function matchesTaskAction(
   task: Task,
   next: Task,
@@ -42,7 +42,9 @@ export function matchesTaskAction(
 ) {
   const last = next.history[task.version];
   return (
-    (task.taskRevision === undefined || (next.taskRevision !== undefined && next.taskRevision !== task.taskRevision)) &&
+    (task.taskRevision === undefined ||
+      (action === "archive" && next.taskRevision === undefined) ||
+      (next.taskRevision !== undefined && next.taskRevision !== task.taskRevision)) &&
     task.planId === next.planId &&
     task.planVersion === next.planVersion &&
     task.title === next.title &&
