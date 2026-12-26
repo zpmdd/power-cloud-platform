@@ -22,7 +22,8 @@ function revealHeading(scroller: HTMLElement, heading: HTMLButtonElement) {
 }
 
 // 跟随实际容器宽度，浮动侧栏在展开状态下也可能只显示图标。
-function iconOnly(width = 0) {
+function iconOnly(menu: HTMLElement | null) {
+  const width = menu?.parentElement?.getBoundingClientRect().width ?? 0;
   return width > 0 && width < 115;
 }
 
@@ -64,7 +65,7 @@ export function NavMain() {
       if (!nav || !mark) return;
       const a = nav.getBoundingClientRect();
       // 组头按 id 挂载，移除时丢弃提示，同一节点重排时保留。
-      setHint((id) => (id && iconOnly(a.width) && groups.some((entry) => entry.id === id) ? id : undefined));
+      setHint((id) => (id && iconOnly(nav) && groups.some((entry) => entry.id === id) ? id : undefined));
       if (!target) return;
       const b = target.getBoundingClientRect();
       mark.style.height = `${b.height}px`;
@@ -106,9 +107,7 @@ export function NavMain() {
           <div key={id} className={styles.group}>
             <Tooltip
               open={!isMobile && hint === id}
-              onOpenChange={(show) =>
-                setHint(show && !isMobile && iconOnly(menu.current?.getBoundingClientRect().width) ? id : undefined)
-              }
+              onOpenChange={(show) => setHint(show && !isMobile && iconOnly(menu.current) ? id : undefined)}
             >
               <TooltipTrigger asChild>
                 <button

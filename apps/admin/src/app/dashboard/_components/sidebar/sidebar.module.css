@@ -53,7 +53,7 @@
   display: none;
 }
 .shell [data-slot="sidebar-container"],
-.section {
+div:has(> .section) {
   container: nav / inline-size;
 }
 .section {
@@ -118,7 +118,7 @@
   color: color-mix(in srgb, var(--muted-foreground) 70%, var(--sidebar-foreground));
 }
 .section .find {
-  margin-inline: var(--gutter);
+  margin-inline: var(--gutter) 12px;
   height: 35px;
   border-radius: 8px;
   padding: 0 calc(var(--gutter) - 1px);
@@ -140,9 +140,11 @@
 }
 .menu {
   --ink: var(--nav-blue, var(--color-blue-600));
+  /* 标题和搜索按整栏对齐，滚动条只占用右侧留白。 */
+  --end-gap: max(0px, 12px + 100% - 100cqi);
   position: relative;
   isolation: isolate;
-  padding: 0 var(--gutter) 12px;
+  padding: 0 var(--end-gap) 12px var(--gutter);
 }
 .group {
   margin: 4px 0 8px;
@@ -232,7 +234,7 @@
 }
 .marker {
   position: absolute;
-  inset: 0 var(--gutter) auto;
+  inset: 0 var(--end-gap) auto var(--gutter);
   z-index: -1;
   pointer-events: none;
   border-radius: 8px;
@@ -287,6 +289,9 @@
   }
 }
 @container nav (width < 115px) {
+  .menu {
+    --gutter: 12px;
+  }
   .iconOnly {
     display: block;
   }
