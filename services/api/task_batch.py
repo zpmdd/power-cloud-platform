@@ -54,14 +54,14 @@ def _review(db, sid, role, body):
         label = f"第 {line} 行（任务 {tid}）"
         check(tid not in seen, 400, f"{label}，任务编号重复")
         seen.add(tid)
-        check(item.keys() == {"id", "version"} and type(item["version"]) is int
-              and item["version"] > 0, 400, f"{label}，仅可提供任务编号和正整数版本")
+        check(item.keys() <= {"id", "version", "taskRevision"} and type(item.get("version")) is int
+              and item["version"] > 0, 400, f"{label}，仅可提供任务编号、正整数版本和可选的任务核对值")
         record = db.execute("SELECT data FROM tasks WHERE station=? AND id=?", (sid, tid)).fetchone()
         check(record, 404, f"{label}，本站不存在该任务")
         task = json.loads(record[0])
         check(task["version"] == item["version"], 409, f"{label}，任务版本已变更，请刷新后重选")
         check(task["status"] == "submitted", 409, f"{label}，仅可审核已提交的任务")
-        pending.append((label, tid, dict(action=action, note=note, version=item["version"])))
+        pending.append((label, tid, dict(item, action=action, note=note)))
     forms = domain.imported_forms(db, sid)
     return dict(tasks=[_change(db, sid, role, *args, forms=forms) for args in pending])
 

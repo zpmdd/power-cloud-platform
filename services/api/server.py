@@ -15,7 +15,7 @@ from time import perf_counter
 from urllib.parse import parse_qs, quote, urlsplit
 
 from domain import (Problem, SCOPES, STATIONS, change_task, check, check_snapshot, devices,
-                    imported_forms, initialize, monthly, plans, report_snapshot, revise, task_summary,
+                    imported_forms, initialize, monthly, plans, report_snapshot, revise, task_receipt, task_summary,
                     trial_sites)
 from identity import AccountDirectory, Identity
 from runtime_log import RuntimeLog, event, resource_group, write_console
@@ -90,6 +90,26 @@ def content_disposition(name, mime):
     return "; ".join(parts)
 
 
+def _task_list(db, sid):
+    forms = imported_forms(db, sid)
+    tasks = []
+    for key, raw in db.execute("SELECT id,data FROM tasks WHERE station=? ORDER BY rowid DESC", (sid,)):
+        task = json.loads(raw)
+        task.pop("taskRevision", None)
+        summary = task_summary(task, forms.get(key))
+        if not summary.get("historyIncomplete") and not summary.get("itemsIncomplete") and task["status"] != "archived":
+            try:
+                REGISTRY["evidence"].require_available(db, sid, key, task)
+            except Problem as exc:
+                if exc.status != 409:
+                    raise
+                # 单张旧图损坏不阻断其他工单，原提示和查看入口保留。
+            else:
+                summary = task_receipt(summary)
+        tasks.append(summary)
+    return tasks
+
+
 def route(db, method, url, role, body, allowed_stations=None, actor_id=None):
     scope = SCOPES.get(role)
     check(scope, 403, "角色无效")
@@ -126,7 +146,11 @@ def route(db, method, url, role, body, allowed_stations=None, actor_id=None):
         return REGISTRY[resource].handle(db, method, sid, tail, query, role, body)
     if resource == "tasks" and tail in (["review"], ["import"]):
         query = parse_qs(url.query, keep_blank_values=True)
-        return task_batch.handle(db, method, sid, tail, query, role, body)
+        result = task_batch.handle(db, method, sid, tail, query, role, body)
+        # 仅装饰对外回执，含相同请求号重取的首次派单快照，不改导入存档或预检。
+        if isinstance(result, dict) and "tasks" in result:
+            result["tasks"] = [task_receipt(task, imported=tail == ["import"]) for task in result["tasks"]]
+        return result
     if method == "GET":
         if resource == "devices" and not tail:
             return list(devices(sid))
@@ -163,18 +187,17 @@ def route(db, method, url, role, body, allowed_stations=None, actor_id=None):
         if resource == "plans" and not tail:
             return plans(sid, db)
         if resource == "tasks" and not tail:
-            forms = imported_forms(db, sid)
-            return [task_summary(json.loads(raw), forms.get(key)) for key, raw in db.execute(
-                "SELECT id,data FROM tasks WHERE station=? ORDER BY rowid DESC", (sid,))]
+            return _task_list(db, sid)
     if method == "PUT" and resource == "energy" and len(tail) == 1:
         return revise(db, sid, tail[0], role, body)
     if method == "POST" and resource == "tasks":
         if not tail:
-            return change_task(db, sid, None, role, body, snapshot=assignment(db, sid, role, body))
+            return task_receipt(change_task(db, sid, None, role, body, snapshot=assignment(db, sid, role, body)))
         if len(tail) == 2 and tail[1] == "actions":
             evidence = REGISTRY["evidence"]
-            return change_task(db, sid, tail[0], role, body, save_photos=evidence.save,
+            task = change_task(db, sid, tail[0], role, body, save_photos=evidence.save,
                                check_photos=evidence.require_available)
+            return task_receipt(task)
     raise Problem(404, "资源不存在")
 
 

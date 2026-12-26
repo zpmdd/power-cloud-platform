@@ -17,7 +17,7 @@ def store(db, task):
     # 仅在本测试的临时库模拟历史格式或资料受损。
     with db:
         db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?",
-                   (json.dumps(task), "S1", task["id"]))
+                   (json.dumps({k: v for k, v in task.items() if k != "taskRevision"}), "S1", task["id"]))
 
 
 def state(db):
@@ -45,8 +45,15 @@ class TaskOriginalsTest(unittest.TestCase):
         return dict(csv=text, preview=False, previewId=preview["previewId"], requestId="虚构批派")
 
     def check_list(self, *expected):
+        rows = []
+        for item in expected:
+            row = dict(item)
+            row.pop("taskRevision", None)
+            if not row.get("itemsIncomplete") and row["status"] != "archived":
+                row["taskRevision"] = domain._snapshot_digest({k: v for k, v in row.items() if k != "itemsUnverified"})
+            rows.append(row)
         for role in ("operator", "reviewer"):
-            self.assertCountEqual(self.request(role, TASKS), expected)
+            self.assertCountEqual(self.request(role, TASKS), rows)
 
     def test_independent_original_survives_missing_or_replaced_inline_digest(self):
         for demo in (True, False):
@@ -147,8 +154,11 @@ class TaskOriginalsTest(unittest.TestCase):
                     plain = self.submit(text)
                     sent = self.submit(short)
                     self.assertTrue(sent["itemsUnverified"])
+                    self.assertEqual(sent["taskRevision"], domain._snapshot_digest(json.loads(
+                        db.execute("SELECT data FROM tasks WHERE id=?", (sent["id"],)).fetchone()[0])))
                     returned = self.request("reviewer", f"{TASKS}/{sent['id']}/actions",
-                                            dict(version=2, action="return", note="虚构复核"))
+                                            dict(version=2, action="return", note="虚构复核",
+                                                 taskRevision=sent["taskRevision"]))
                     self.assertTrue(returned["itemsUnverified"])
                     again = self.submit(returned)
                     self.assertTrue(again["itemsUnverified"])

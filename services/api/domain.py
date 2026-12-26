@@ -357,6 +357,20 @@ def task_summary(task, original=None):
     return _item_notice(task, original)
 
 
+def task_revision(task):
+    # 任务回执里的动态提示和核对值不属于原始工单。
+    return _snapshot_digest({k: v for k, v in task.items() if k not in ("taskRevision", "itemsUnverified")})
+
+
+def task_receipt(task, *, imported=False):
+    # 导入重取只核验首次回执自身，不能用后来的任务或项目原件改变首次回执。
+    if imported and (not valid_task_history(task) or not valid_task_items(task)):
+        return task
+    if task["status"] == "archived":
+        return task
+    return dict(task, taskRevision=task_revision(task))
+
+
 def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, check_photos=None, forms=None):
     details = {}
     if tid is None:
@@ -377,6 +391,11 @@ def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, ch
         row = db.execute("SELECT data FROM tasks WHERE station=? AND id=?", (sid, tid)).fetchone()
         check(row, 404, "任务不存在")
         task = json.loads(row[0])
+        task.pop("taskRevision", None)
+        if "taskRevision" in body:
+            revision = body["taskRevision"]
+            check(isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{64}", revision),
+                  400, "巡检任务核对值无效，请重新读取任务")
         verify_version(body, task.get("version"))
         check(valid_task_history(task), 409, "巡检流转资料不完整或与当前版本不符，仅可查看，请核实")
         if forms is None:
@@ -384,6 +403,8 @@ def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, ch
         original = forms.get(tid)
         check(valid_task_items(task, original), 409, "派单时的巡检项目不完整，仅可查看，请核实原方案记录")
         check(task["status"] in allowed, 409, "当前状态不允许此操作")
+        if "taskRevision" in body:
+            check(revision == task_revision(task), 409, "巡检任务内容已变更，请刷新后重新核对")
         remark = note(body, required=action != "archive")
         # 带照片的填报由保存函数在写入前核对，审核和无图填报也不能跳过旧轮原件。
         save_refs = action == "submit" and ("photos" in body or "photos" in task)
