@@ -283,7 +283,11 @@ class Connection:
                     AND b.{key2}=a.{key1} AND b.month=a.month) LIMIT 1""").fetchone()
                 check(not missing, 409, "月检项目部登记与原件不符")
         try:
-            self.raw.commit()
+            if self.mysql:
+                self.raw.commit()
+            else:
+                # dmPython 在 ROLLBACK TO 后未再写入时可能略过驱动的事务结束调用。
+                self._query("COMMIT")
         except Exception:
             raise OperationalError("数据库提交失败") from None
         self.in_transaction = False
@@ -291,7 +295,10 @@ class Connection:
 
     def rollback(self):
         try:
-            self.raw.rollback()
+            if self.mysql:
+                self.raw.rollback()
+            else:
+                self._query("ROLLBACK")
         except Exception:
             raise OperationalError("数据库回滚失败") from None
         self.in_transaction = False

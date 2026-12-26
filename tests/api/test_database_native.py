@@ -146,6 +146,24 @@ class NativeTest(unittest.TestCase):
             with session(settings(), self.mode) as db:
                 self.assertEqual(db.execute(query).fetchall(), before)
 
+    def check_savepoint_end(self):
+        # 回退子操作后不再写入，连接内及独立读者都应看到外层事务的最终结果。
+        read = "SELECT kwh FROM plans WHERE station='S1' AND month='2026-11'"
+        change = "UPDATE plans SET kwh=kwh+1 WHERE station='S1' AND month='2026-11'"
+        with session(settings(), self.mode, write=True) as db:
+            initial = db.execute(read).fetchone()[0]
+            for end, expected in ((db.rollback, initial), (db.commit, initial + 1)):
+                db.execute(change)
+                db.execute("SAVEPOINT plan_change")
+                db.execute(change)
+                db.execute("ROLLBACK TO plan_change")
+                db.execute("RELEASE plan_change")
+                end()
+                self.assertEqual(db.execute(read).fetchone()[0], expected)
+                with session(settings(), self.mode) as separate:
+                    self.assertEqual(separate.execute(read).fetchone()[0], expected)
+            db.execute("UPDATE plans SET kwh=? WHERE station='S1' AND month='2026-11'", (initial,))
+
     def check_disabled_constraint(self):
         # 仅在本轮新建的空库跑完业务并关服后操作，行数据本身仍完整。
         with session(settings(), self.mode, prepare=True) as db:
@@ -275,4 +293,5 @@ class NativeTest(unittest.TestCase):
                 self.request("operator", url + "tasks", status=401)
         with self.assertRaises(Problem), session(settings(), "identity"):
             self.fail("不得混用业务和账号库")
+        self.check_savepoint_end()
         self.check_disabled_constraint()
