@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -25,7 +25,9 @@ class HandoverTest(unittest.TestCase):
         self.work = Path(directory.name)
         self.report = self.work / "summary.json"
         self.env = dict(TMPDIR=str(self.work), npm_config_cache=str(self.work),
-                        NEXT_PUBLIC_API_BASE="fictional-marker", VITE_IDENTITY_MODE="local")
+                        NEXT_PUBLIC_API_BASE="fictional-marker", VITE_IDENTITY_MODE="local",
+                        POWER_DB_DRIVER="dm", POWER_ACCOUNT_NAME="fictional-marker",
+                        POWER_TEST_MYSQL_PASSWORD="fictional-marker")
 
     def cli(self, *args, expected=0):
         output = io.StringIO()
@@ -53,7 +55,7 @@ class HandoverTest(unittest.TestCase):
     def test_real_cli_api_from_committed_snapshot(self):
         process = subprocess.run(
             [sys.executable, "-B", str(h.HERE / "handover.py"), self.commit[:12],
-             "--api-only", "--json", str(self.report)], cwd=self.work, timeout=60,
+             "--api-only", "--json", str(self.report)], cwd=self.work, timeout=180,
             env=dict(os.environ, **self.env), capture_output=True, text=True)
         self.assertEqual(process.returncode, 0, process.stdout)
         self.assertEqual(list(self.work.iterdir()), [self.report])
@@ -110,14 +112,14 @@ class HandoverTest(unittest.TestCase):
                         else:
                             self.fail("未进入 API 试启")
                         proc.stdout.close()
-                        code = proc.wait(timeout=60)
+                        code = proc.wait(timeout=180)
                         self.assertNotIn(b"BrokenPipeError", proc.stderr.read())
                 else:
                     read, write = os.pipe()
                     os.close(read)
                     with os.fdopen(write, "wb") as pipe:
                         code = subprocess.run(args, cwd=self.work, env=env, stdout=pipe, stderr=pipe,
-                                              timeout=60).returncode
+                                              timeout=180).returncode
                 result = json.loads(target.read_text("utf-8"))
                 self.assertEqual(code, expected)
                 self.assertEqual(result["status"], "failed" if expected else "passed")
@@ -148,6 +150,10 @@ class HandoverTest(unittest.TestCase):
         installs = []
 
         def command(cmd, cwd, env, **options):
+            self.assertFalse(any(key.startswith("POWER_") for key in env))
+            if cmd[0] == "docker":
+                self.assertEqual(cmd[1:], ["image", "inspect", "mysql:8.0.36"])
+                return
             self.assertNotIn("NEXT_PUBLIC_API_BASE", env)
             self.assertNotIn("VITE_IDENTITY_MODE", env)
             self.assertEqual(env["npm_config_offline"], "true")
@@ -160,24 +166,118 @@ class HandoverTest(unittest.TestCase):
                 self.assertFalse((cwd / "node_modules").exists())
                 installs.append(cwd)
 
-        with patch.object(h, "run", command), patch.object(h, "smoke") as smoke:
+        with patch.object(h, "run", command), patch.object(h, "smoke") as smoke, patch.object(h, "mysql") as mysql:
             self.cli(self.commit, "--check-only")
             smoke.assert_not_called()
+            mysql.assert_not_called()
         self.assertEqual([cwd.name for cwd in installs], list(h.verify.APPS))
         self.assertFalse(any(cwd.exists() for cwd in installs))
         self.assertEqual(self.result("passed")["mode"], "check")
 
+    def test_missing_local_image_stops_before_install_or_start(self):
+        def command(cmd, *args, **options):
+            if cmd[0] == "docker":
+                raise FileNotFoundError("fictional-marker")
+            self.assertEqual(cmd[0], sys.executable)
+
+        with patch.object(h, "run", command), patch.object(h, "mysql") as mysql:
+            self.assertIn("mysql:8.0.36", self.cli(self.commit, expected=1))
+            mysql.assert_not_called()
+        self.assertEqual(self.result("failed")["checks"][-2]["name"], "API 依赖")
+
+    def test_only_api_receives_isolated_variables_and_container_stops_last(self):
+        events = []
+        variables = {"POWER_TEST_MYSQL_PORT": "12345", "POWER_TEST_MYSQL_PASSWORD": "temporary-marker"}
+
+        @contextmanager
+        def database():
+            events.append("mysql")
+            try:
+                yield variables
+            finally:
+                events.append("removed")
+
+        def launch(app, source, env, children, api_port=None):
+            events.append(app)
+            actual = {k: v for k, v in env.items() if k.startswith("POWER_")}
+            self.assertEqual(actual, variables if app == "api" else {})
+            return 12346
+
+        def command(cmd, cwd, env, **options):
+            self.assertFalse(any(k.startswith("POWER_") for k in env))
+            if cmd[1] == "--version":
+                return "v22.12.0" if cmd[0] == "node" else "10.1.0"
+
+        with patch.object(h, "run", command), patch.object(h, "mysql", database), \
+                patch.object(h, "launch", launch), patch.object(h, "probe_api"), patch.object(h, "probe_app"), \
+                patch.object(h.dev, "terminate", side_effect=lambda _: events.append("stopped")):
+            output = self.cli(self.commit)
+        self.assertEqual(events, ["mysql", "api", *h.verify.APPS, "stopped", "removed"])
+        self.assertEqual(len(self.result("passed")["checks"]), 14)
+        self.assertNotIn("temporary-marker", output + self.report.read_text())
+
+    def test_bootstrap_passes_fresh_database_to_server(self):
+        # 只替换归档中的两个接口，验证真正的 API 子进程命令和就绪文件。
+        source = self.work / "source"
+        api = source / "services/api"
+        api.mkdir(parents=True)
+        (api / "testkit.py").write_text("sample = object()\ndef fresh(): return sample\n")
+        (api / "server.py").write_text("""
+import signal
+from contextlib import contextmanager
+from types import SimpleNamespace
+from testkit import sample
+
+@contextmanager
+def create_server(config):
+    assert config is sample
+    yield SimpleNamespace(server_port=12346, serve_forever=signal.pause)
+""")
+        children = []
+        try:
+            port = h.launch("api", source, h.verify.environment(self.work), children)
+            self.assertEqual(port, 12346)
+            self.assertEqual(len(children), 1)
+            self.assertEqual(children[0].args[-2:], [h.API, str(self.work / "api.port")])
+        finally:
+            h.dev.terminate(children)
+
+    def test_container_failure_is_reported_without_raw_diagnostics(self):
+        for phase, item in (("__enter__", "API 站点"), ("__exit__", "停止本次服务")):
+            with self.subTest(phase=phase), patch.object(h, "run"), patch.object(h, "mysql") as mysql, \
+                    patch.object(h, "launch") as launch, patch.object(h, "probe_api"):
+                mysql.return_value.__enter__.return_value = {}
+                getattr(mysql.return_value, phase).side_effect = RuntimeError("fictional-marker")
+                self.cli(self.commit, "--api-only", expected=1)
+                self.assertEqual(launch.called, phase == "__exit__")
+                checks = self.result("failed")["checks"]
+                self.assertEqual(checks[-1]["status"], "passed")
+                failed = [c["name"] for c in checks if c["status"] == "failed"]
+                self.assertEqual(len(failed), 1)
+                self.assertTrue(failed[0].startswith(item))
+                self.report.unlink()
+
+    def test_container_cleanup_runs_after_failed_process_cleanup(self):
+        with patch.object(h, "run"), patch.object(h, "mysql") as mysql, \
+                patch.object(h, "launch", side_effect=KeyboardInterrupt()), \
+                patch.object(h.dev, "terminate", side_effect=RuntimeError("fictional-marker")):
+            mysql.return_value.__enter__.return_value = {}
+            self.cli(self.commit, "--api-only", expected=1)
+            mysql.return_value.__exit__.assert_called_once()
+        tail = self.result("failed")["checks"][-3:]
+        self.assertEqual([item["status"] for item in tail], ["interrupted", "failed", "passed"])
+
     def test_old_node_or_missing_npm_stops_before_install(self):
-        with patch.object(h, "run", side_effect=[None, "v22.11.0"]) as run:
+        with patch.object(h, "run", side_effect=[None] * 3 + ["v22.11.0"]) as run:
             self.assertIn("--api-only", self.cli(self.commit, expected=1))
-            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_count, 4)
         self.assertEqual(self.result("failed")["versions"]["node"], "v22.11.0")
         self.report.unlink()
-        with patch.object(h, "run", side_effect=[None, "v22.12.0", FileNotFoundError("fictional-marker")]):
+        with patch.object(h, "run", side_effect=[None] * 3 + ["v22.12.0", FileNotFoundError("fictional-marker")]):
             self.assertIn("npm", self.cli(self.commit, expected=1))
 
     def test_failed_install_does_not_start_services_or_publish_diagnostics(self):
-        errors = [None, "v24.0.0", "11.0.0", RuntimeError("fictional-marker")]
+        errors = [None] * 3 + ["v24.0.0", "11.0.0", RuntimeError("fictional-marker")]
         with patch.object(h, "run", side_effect=errors), patch.object(h, "launch") as launch:
             self.assertIn("npm_config_cache", self.cli(self.commit, expected=1))
             launch.assert_not_called()

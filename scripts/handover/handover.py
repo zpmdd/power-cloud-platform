@@ -9,27 +9,29 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import closing, contextmanager, suppress
+from contextlib import ExitStack, closing, contextmanager, suppress
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE.parent / name) for name in ("verify", "dev")]
+sys.path[:0] = [str(HERE.parent / name) for name in ("verify", "dev", "database")]
 import dev
 import verify
+from isolated import mysql
 
 
 API = """
-from pathlib import Path
 import sys
 from server import create_server
-with create_server(Path(sys.argv[1])) as service:
-    with open(sys.argv[2], "x") as ready:
+from testkit import fresh
+with create_server(fresh()) as service:
+    with open(sys.argv[1], "x") as ready:
         ready.write(str(service.server_port))
     service.serve_forever()
 """
 NEED_NODE = "请在当前终端启用 Node.js 22.12 或以上版本及配套 npm，或用 --api-only 仅试 API"
 NEED_CACHE = "请用 npm_config_cache 指向仓库外同平台、同锁文件的完整缓存，并核对可用空间"
-CHECK_BOOT = "请检查该版本入口、回环监听权限、临时空间和可用内存"
+NEED_MYSQL = "请核对配套原生版本、独立 Python 环境的 PyMySQL[rsa]、本机 Docker 和已缓存的 mysql:8.0.36"
+CHECK_BOOT = "请检查临时 MySQL、该版本入口、回环监听权限、临时空间和可用内存"
 CHECK_TEMP = "请将临时目录设在仓库外，确认可创建、执行和清理临时文件"
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 VITE_ENTRIES = {"screen": "src/main.js", "pad": "src/main.tsx"}
@@ -99,8 +101,15 @@ def run(command, cwd, env, timeout=15, *, capture=False):
 
 
 def dependencies(result, source, env, api_only):
-    with step(result, "API 依赖", "请检查 Python 3.9 以上、SQLite、SSL 和该提交的服务端源码"):
+    with step(result, "API 依赖", NEED_MYSQL):
+        run([sys.executable, "-B", "-c", "import ssl, pymysql, cryptography; "
+             "from database import Error, IntegrityError, OperationalError; from testkit import fresh"],
+            source / "services/api", env)
         run([sys.executable, "-B", "services/api/server.py", "--help"], source, env)
+        # Docker 需要接收方的本机上下文。只查本地镜像，不创建容器或拉取。
+        docker_env = {k: v for k, v in os.environ.items()
+                      if k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME") or k.startswith("DOCKER_")}
+        run(["docker", "image", "inspect", "mysql:8.0.36"], source, docker_env)
     if api_only:
         return
     with step(result, "Node.js 和 npm", NEED_NODE):
@@ -135,7 +144,7 @@ def launch(app, source, env, children, api_port=None):
     ready = work / (app + ".port")
     if app == "api":
         cwd = source / "services/api"
-        command = [sys.executable, "-B", "-c", API, str(work / "demo.sqlite"), str(ready)]
+        command = [sys.executable, "-B", "-c", API, str(ready)]
     else:
         cwd = source / "apps" / app
         api = f"http://{dev.HOST}:{api_port}"
@@ -200,9 +209,13 @@ def probe_app(app, port):
 
 def smoke(result, source, env, api_only):
     children = []
+    database = ExitStack()
     try:
         with step(result, "API 站点、月报和跨站拒绝", CHECK_BOOT):
-            api_port = launch("api", source, env, children)
+            # 将容器交给清理栈后再响应中断。只给 API 一份独立环境。
+            with cleaning():
+                variables = database.enter_context(mysql())
+            api_port = launch("api", source, dict(env, **variables), children)
             probe_api(api_port)
         if not api_only:
             for app in verify.APPS:
@@ -211,7 +224,8 @@ def smoke(result, source, env, api_only):
                     probe_app(app, port)
                     require(all(child.poll() is None for child in children))
     finally:
-        with cleaning(), step(result, "停止本次服务", "请保持隔离并核对本次子进程是否已退出"):
+        # 先停止服务，即使进程回收出错也要释放本次 MySQL。
+        with cleaning(), step(result, "停止本次服务", "请核对本次子进程和临时 MySQL 是否已退出"), database:
             dev.terminate(children)
 
 
@@ -230,7 +244,8 @@ def execute(args, result):
             source, sha = verify.snapshot(work, selection, env, announce)
             require(args.commit == "HEAD" or sha.startswith(args.commit))
             result["commit"] = sha
-            require((source / "services/api/server.py").is_file())
+            for entry in ("services/api/server.py", "services/api/testkit.py", "scripts/database/isolated.py"):
+                require((source / entry).is_file())
             if not args.api_only:
                 require((source / "scripts/dev/dev.py").is_file())
                 for app in verify.APPS:
