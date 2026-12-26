@@ -164,6 +164,7 @@ class ProductionTest(unittest.TestCase):
     def test_station_gate_and_inspection_separation_through_router(self):
         domain.initialize(self.db)
         standards.initialize(self.db)
+        server.REGISTRY["evidence"].initialize(self.db)
         base = "/api/stations/S1/"
         for role in ("operator", "reviewer"):
             with self.assertRaises(domain.Problem) as caught:

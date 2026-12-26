@@ -226,4 +226,6 @@ class SiteHTTPTests(unittest.TestCase):
                 self.assertEqual(get("/S1/devices"), list(domain.devices("S1")))
                 self.assertEqual(get("/S1/energy?month=2026-11"), month)
                 self.assertEqual(get("/S1/energy/2026-11-01/history")[0]["kwh"], 0)
-                self.assertEqual(get("/S1/tasks"), [task])
+                self.assertEqual(get("/S1/tasks"), [domain.task_receipt(task)])
+                raw, = db.execute("SELECT data FROM tasks WHERE station='S1'").fetchall()
+                self.assertEqual(json.loads(raw[0]), task)
