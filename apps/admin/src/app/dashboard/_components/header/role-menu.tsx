@@ -30,7 +30,8 @@ export function RoleMenu({ sidebar = false }: { sidebar?: boolean }) {
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          className={sidebar ? styles.account : "gap-1.5 px-1.5 text-[0.8125rem]"}
+          className={sidebar ? styles.account : "gap-1.5 px-1.5 text-[0.8125rem] max-[26rem]:w-8 max-[26rem]:px-0"}
+          title={sidebar ? undefined : label}
           aria-label={sidebar ? `侧栏${label}` : label}
         >
           <span
@@ -51,10 +52,12 @@ export function RoleMenu({ sidebar = false }: { sidebar?: boolean }) {
           ) : (
             <>
               {username && <span className="hidden max-w-28 truncate lg:block">{username}</span>}
-              <span>{roles[role].name}</span>
+              <span className="max-[26rem]:hidden">{roles[role].name}</span>
             </>
           )}
-          <ChevronsUpDown className={cn("text-muted-foreground size-3.5", sidebar && `${styles.long} ml-auto`)} />
+          <ChevronsUpDown
+            className={cn("text-muted-foreground size-3.5", sidebar ? `${styles.long} ml-auto` : "max-[26rem]:hidden")}
+          />
         </Button>
       </PopoverTrigger>
       <PopoverContent
