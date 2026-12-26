@@ -23,6 +23,7 @@ import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { prepareSubmission, type Submission } from "./new-plan-approval";
 import { approvalHint, NewPlanConfirmation } from "./new-plan-confirmation";
+import { planTextFields, validatePlanText } from "./plan-text";
 import type { ApprovalRequest } from "./preapproval";
 import {
   datesFor,
@@ -35,12 +36,6 @@ import {
 } from "./production";
 import { ScheduleFields } from "./schedule-fields";
 
-const fields = [
-  ["name", "方案名称"],
-  ["title", "任务内容"],
-  ["category", "任务类别"],
-  ["cycle", "执行周期"],
-] as const;
 const allMonths = Array.from({ length: 12 }, (_, i) => i + 1);
 const types = { text: "文本", integer: "整数", choice: "单选" };
 
@@ -226,6 +221,7 @@ function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
     dates: datesFor(month),
   }));
   const [values, setValues] = useState(initial.values);
+  const { cleaned, errors } = validatePlanText(values);
   const [description, setDescription] = useState(initial.description);
   const descriptionLength = Array.from(description).length;
   const descriptions = supportsDescriptions(plans);
@@ -243,7 +239,7 @@ function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
     dates.startDate !== initial.dates.startDate ||
     dates.endDate !== initial.dates.endDate ||
     description !== initial.description ||
-    fields.some(([key]) => values[key] !== initial.values[key]) ||
+    planTextFields.some(([key]) => values[key] !== initial.values[key]) ||
     months.length !== initial.months.length ||
     months.some((month) => !initial.months.includes(month)) ||
     JSON.stringify(rows) !== JSON.stringify(initial.rows);
@@ -255,7 +251,7 @@ function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
     month: true,
     navigation: true,
   });
-  const duplicate = plans.some((row) => row.id !== plan?.id && row.name === trimFormText(values.name));
+  const duplicate = plans.some((row) => row.id !== plan?.id && row.name === cleaned.name);
   const items = rows.map(readDraft).filter((value): value is Item => typeof value !== "string");
   const blocked = busy || Boolean(failure?.conflict);
   const valid =
@@ -265,7 +261,7 @@ function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
     months.length &&
     items.length &&
     items.length === rows.length &&
-    fields.every(([key]) => trimFormText(values[key])) &&
+    planTextFields.every(([key]) => cleaned[key] && !errors[key]) &&
     (!approval || (validSchedule(dates) && !scheduleError(dates, months) && trimFormText(note))) &&
     (!plan || trimFormText(reason));
 
@@ -312,7 +308,7 @@ function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
             event.preventDefault();
             if (!valid || role !== "operator") return;
             const changed = descriptions && trimFormText(description) !== (plan?.description ?? "");
-            const fields = { ...values, months, items, ...(changed && { description: trimFormText(description) }) };
+            const fields = { ...cleaned, months, items, ...(changed && { description: trimFormText(description) }) };
             if (approval) {
               setProposal(prepareSubmission(approval.project, fields, dates, note));
               return;
@@ -321,17 +317,23 @@ function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
           }}
         >
           <div className="grid gap-3 sm:grid-cols-2">
-            {fields.map(([key, label]) => (
+            {planTextFields.map(([key, label]) => (
               <div className="min-w-0 space-y-2" key={key}>
                 <Label htmlFor={`production-plan-${key}`}>{label}</Label>
                 <Input
                   required
-                  maxLength={1000}
                   id={`production-plan-${key}`}
+                  aria-invalid={Boolean(errors[key])}
+                  aria-describedby={errors[key] ? `production-plan-${key}-error` : undefined}
                   value={values[key]}
                   disabled={blocked}
                   onChange={(event) => setValues({ ...values, [key]: event.target.value })}
                 />
+                {errors[key] && (
+                  <p id={`production-plan-${key}-error`} role="alert" className="text-destructive text-xs">
+                    {errors[key]}
+                  </p>
+                )}
               </div>
             ))}
           </div>
