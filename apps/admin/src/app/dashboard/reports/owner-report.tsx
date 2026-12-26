@@ -122,13 +122,13 @@ function OwnerTable({ sites, month, source }: { sites: SiteReading[]; month: str
           所选电站本月暂无发电和上网计划，也没有发电、上网或厂用电读数。
         </p>
       )}
-      <div className="overflow-x-auto">
+      <div className="@container overflow-x-auto">
         <table className="data-table @max-4xl:[&_:is(td,th)]:px-2.5 [&_:is(td,th):not(:first-child)]:text-right">
           <caption className="sr-only">{month} 同月业主与电站对照，装机容量单位 MW，电量单位 kWh</caption>
           <thead>
             <tr>
               {headers.map((header) => (
-                <th scope="col" key={header} className="first:bg-muted first:sticky first:left-0">
+                <th scope="col" key={header} className="first:bg-muted @[22rem]:first:sticky @[22rem]:first:left-0">
                   {header}
                 </th>
               ))}
@@ -140,7 +140,7 @@ function OwnerTable({ sites, month, source }: { sites: SiteReading[]; month: str
                 key={JSON.stringify([row.kind, row.owner, row.id])}
                 className={row.kind === "电站" ? undefined : "bg-muted/35 border-t font-semibold"}
               >
-                <td className="bg-card sticky left-0 max-w-48 min-w-36 whitespace-normal">
+                <td className="bg-card max-w-48 min-w-36 wrap-anywhere whitespace-normal @[22rem]:sticky @[22rem]:left-0">
                   {row.kind === "电站" ? (
                     <>
                       <div>{row.name}</div>
