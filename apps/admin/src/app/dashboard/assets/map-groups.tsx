@@ -1,0 +1,167 @@
+import { useState } from "react";
+
+import { cn } from "cn";
+import { CircleAlert } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+
+import type { MapMarker, markerGroups } from "./asset-map";
+import { RunState } from "./asset-tables";
+import { asPercent, type Point, pointLabel } from "./assets";
+
+type Group = NonNullable<ReturnType<typeof markerGroups>>[number];
+type Selection = { selected?: string; locate: (marker: MapMarker) => void };
+const pageSize = 8;
+const labelOffsets = [
+  [0, 0],
+  [0, 30],
+  [0, -30],
+  [-24, -30],
+  [24, -30],
+  [-24, 30],
+  [24, 30],
+];
+
+export function GroupMembers({ members, selected, locate }: Selection & { members: MapMarker[] }) {
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  const keyword = query.trim().toLowerCase();
+  const matches = members.filter(({ item }) => `${item.id} ${item.name}`.toLowerCase().includes(keyword));
+  const pages = Math.ceil(matches.length / pageSize);
+  const current = Math.min(page, Math.max(0, pages - 1));
+  const start = current * pageSize;
+  return (
+    <>
+      <Input
+        aria-label="组内查找设备"
+        placeholder="输入设备编号或名称"
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setPage(0);
+        }}
+      />
+      <div className="grid min-w-0 gap-1.5">
+        {!matches.length && <p role="status">组内没有匹配设备，请修改查询。</p>}
+        {matches.slice(start, start + pageSize).map((marker) => {
+          const { item, point, control } = marker;
+          return (
+            <DialogClose key={item.id} asChild>
+              <Button
+                type="button"
+                variant="outline"
+                aria-pressed={selected === item.id}
+                className="h-auto w-full min-w-0 flex-wrap justify-between gap-1 px-2 py-1.5 text-left text-xs whitespace-normal"
+                onClick={() => locate(marker)}
+              >
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {item.id} · {item.name}
+                  {selected === item.id && " · 当前"}
+                  {item.locked && " · 已锁定"}
+                  <span className="text-muted-foreground block">
+                    {item.areaName} · {pointLabel(point)}
+                    {control && ` · 与 ${control} 同址`}
+                  </span>
+                </span>
+                <RunState status={item.status} />
+              </Button>
+            </DialogClose>
+          );
+        })}
+      </div>
+      {pages > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+          <Button size="sm" variant="outline" disabled={!current} onClick={() => setPage(current - 1)}>
+            上一页
+          </Button>
+          <span role="status">
+            {current + 1} / {pages} 页 · {matches.length} 台
+          </span>
+          <Button size="sm" variant="outline" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>
+            下一页
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function MapGroup({
+  group,
+  index,
+  disabled,
+  selected,
+  locate,
+  size,
+  anchors,
+}: Selection & {
+  group: Group;
+  index: number;
+  disabled: boolean;
+  size: { width: number; height: number };
+  anchors: Point[];
+}) {
+  const { x, y, members } = group;
+  const warnings = members.filter(({ item }) => item.status === "warning").length;
+  const controls = [...new Set(members.flatMap((m) => (m.control ? [m.control] : [])))];
+  const label =
+    `第 ${index} 组 · ${members.length} 台 · 告警 ${warnings} 台` +
+    (controls.length ? ` · 含与 ${controls.join("、")} 同址的设备` : "");
+  // 数量标签避开当前设备与控制点，定位仍取组内每一台的原值。
+  const [dx, dy] =
+    labelOffsets.find(([left, top]) =>
+      anchors.every(
+        (p) => Math.abs((p.x - x) * size.width - left) >= 48 || Math.abs((p.y - y) * size.height - top) >= 30,
+      ),
+    ) ?? labelOffsets[0];
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={disabled}
+          size="sm"
+          title={label}
+          aria-label={label}
+          data-marker-count={members.length}
+          style={{ left: `calc(${asPercent(x)}% + ${dx}px)`, top: `calc(${asPercent(y)}% + ${dy}px)` }}
+          className={cn(
+            "bg-card dark:bg-card absolute min-w-9 -translate-x-1/2 -translate-y-1/2 gap-1 rounded-full px-2 font-semibold tabular-nums shadow-sm hover:z-20 focus-visible:z-20",
+            warnings
+              ? "border-amber-700 text-amber-800 dark:border-amber-300 dark:text-amber-300"
+              : "text-(--series-secondary)",
+          )}
+        >
+          {warnings > 0 && <CircleAlert aria-hidden />}
+          {members.length}
+          {!!controls.length && (
+            <span className="text-[0.625rem]">
+              {controls[0]}
+              {controls.length > 1 && "等"}
+            </span>
+          )}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[85dvh] gap-3 overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            第 {index} 组 · {members.length} 台设备
+          </DialogTitle>
+          <DialogDescription>告警 {warnings} 台。选择设备，在图上定位其相对位置。</DialogDescription>
+        </DialogHeader>
+        <GroupMembers members={members} selected={selected} locate={locate} />
+      </DialogContent>
+    </Dialog>
+  );
+}

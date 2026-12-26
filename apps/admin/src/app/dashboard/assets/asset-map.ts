@@ -1,4 +1,4 @@
-import type { Point } from "./assets";
+import type { Asset, Point } from "./assets";
 
 export type Control = Point & { label: string };
 
@@ -78,4 +78,28 @@ export function frameView({ left, right, top, bottom }: { left: number; right: n
     point: { x: (left + right) / 2, y: (top + bottom) / 2 },
     zoom: Math.max(100, Math.min(300, Math.floor(2 / span) * 50)),
   };
+}
+
+export type MapMarker = { item: Asset; point: Point; control?: string };
+
+// 仅按图面像素分组，组中心用于摆放数量标签，不是设备坐标。
+export function markerGroups(markers: MapMarker[], size: { width: number; height: number }) {
+  const columns = Math.max(1, Math.min(18, Math.floor(size.width / 96)));
+  const rows = Math.max(1, Math.min(10, Math.floor(size.height / 88)));
+  if (markers.length <= Math.max(16, Math.min(60, columns * rows))) return;
+  const cells = new Map<number, MapMarker[]>();
+  for (const marker of markers) {
+    const column = Math.min(columns - 1, Math.floor(marker.point.x * columns));
+    const row = Math.min(rows - 1, Math.floor(marker.point.y * rows));
+    const cell = row * columns + column;
+    const members = cells.get(cell);
+    if (members) members.push(marker);
+    else cells.set(cell, [marker]);
+  }
+  return Array.from(cells, ([cell, members]) => ({
+    key: `${columns}-${rows}-${cell}`,
+    x: ((cell % columns) + 0.5) / columns,
+    y: (Math.floor(cell / columns) + 0.5) / rows,
+    members,
+  })).sort((a, b) => a.y - b.y || a.x - b.x);
 }

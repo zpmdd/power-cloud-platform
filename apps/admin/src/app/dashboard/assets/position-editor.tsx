@@ -22,7 +22,7 @@ import { useOperation } from "@/hooks/use-resource";
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { AreaFrames, AreaKey, buildAreaFrames, validPositions } from "./area-frames";
-import { boundaryRelation, type Control, frameView, pickedPoint, stationOutline } from "./asset-map";
+import { boundaryRelation, type Control, frameView, markerGroups, pickedPoint, stationOutline } from "./asset-map";
 import { type Probe, ReferenceKey, ReferenceLayer } from "./asset-map-layer";
 import { RunState } from "./asset-tables";
 import {
@@ -37,6 +37,7 @@ import {
   positionLabel,
   savePosition,
 } from "./assets";
+import { MapGroup } from "./map-groups";
 
 export const initialDisplay = { zoom: 100, markers: true, areas: true, boundary: true, controls: true };
 type Display = typeof initialDisplay;
@@ -127,23 +128,28 @@ function StationGrid({
     focus.current = null;
   }, [zoom, asset?.position]);
 
-  const markers = devices.flatMap((item) => {
+  const markers = (visible ? devices : []).flatMap((item) => {
     const point = item.id === asset?.id ? preview : item.position;
     if (!point) return [];
     // 百分比显示会舍入，同址只认当前图层中两轴都相等的点。
-    const control = controls && visible ? points?.find((p) => p.x === point.x && p.y === point.y)?.label : undefined;
+    const control = controls ? points?.find((p) => p.x === point.x && p.y === point.y)?.label : undefined;
     return [{ item, point, control }];
   });
-  const overlaps = markers.filter(
-    ({ item, point, control }) =>
-      control ||
-      (size.width &&
-        markers.some(
-          (other) =>
-            other.item.id !== item.id &&
-            Math.hypot((point.x - other.point.x) * size.width, (point.y - other.point.y) * size.height) < 30,
-        )),
-  );
+  const groups = markerGroups(markers, size);
+  const pins = groups ? markers.filter(({ item }) => item.id === asset?.id) : markers;
+  const anchors = [...pins.map(({ point }) => point), ...(controls && points ? points : [])];
+  const overlaps = groups
+    ? []
+    : markers.filter(
+        ({ item, point, control }) =>
+          control ||
+          (size.width &&
+            markers.some(
+              (other) =>
+                other.item.id !== item.id &&
+                Math.hypot((point.x - other.point.x) * size.width, (point.y - other.point.y) * size.height) < 30,
+            )),
+      );
 
   function pick(event: MouseEvent<HTMLButtonElement>) {
     const point =
@@ -271,7 +277,7 @@ function StationGrid({
               frames={frames}
               focus={isolated}
               size={size}
-              points={[...(visible ? markers.map(({ point }) => point) : []), ...(controls && points ? points : [])]}
+              points={groups ? [...groups, ...anchors] : anchors}
             />
           )}
           {(reading || (place && visible)) && (
@@ -282,6 +288,22 @@ function StationGrid({
               className="focus-visible:ring-ring absolute inset-0 size-full cursor-crosshair! focus-visible:ring-2"
             />
           )}
+          {groups?.map((group, index) => (
+            <MapGroup
+              key={group.key}
+              group={group}
+              index={index + 1}
+              anchors={anchors}
+              size={size}
+              selected={asset?.id}
+              disabled={disabled}
+              locate={({ item, point }) => {
+                setProbe(undefined);
+                select(item.id);
+                resize(Math.max(zoom, 200), point);
+              }}
+            />
+          ))}
           <ReferenceLayer {...reference} />
           {visible && moving && asset?.position && (
             <span
@@ -291,8 +313,9 @@ function StationGrid({
             />
           )}
           {visible &&
-            markers.map(({ item: device, point, control }) => {
+            pins.map(({ item: device, point, control }) => {
               const selected = device.id === asset?.id;
+              const code = device.id.replace(`${device.stationId}-`, "");
               const title =
                 `${device.name} · ${device.id} · ${device.areaName}${device.locked ? " · 已锁定" : ""}` +
                 (control ? ` · 与控制点 ${control} 同址` : "");
@@ -307,6 +330,7 @@ function StationGrid({
                   onClick={() => select(device.id)}
                   className={cn(
                     "bg-card absolute grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-current text-xs font-semibold shadow-sm hover:z-20 focus-visible:z-20",
+                    code.length > 3 && "w-auto min-w-7 px-1",
                     device.status === "warning" ? "text-amber-800 dark:text-amber-300" : "text-(--series-secondary)",
                     selected &&
                       "z-10 border-(--series-primary) bg-(--series-primary) text-white ring-4 ring-(--series-primary)/20 dark:text-black",
@@ -315,8 +339,8 @@ function StationGrid({
                   data-position-version={selected && moving ? undefined : device.version}
                   style={{ left: `${asPercent(point.x)}%`, top: `${asPercent(point.y)}%` }}
                 >
-                  {device.id.replace(`${device.stationId}-`, "")}
-                  {overlaps.some((other) => other.item === device) && (
+                  {code}
+                  {(control || overlaps.some((other) => other.item === device)) && (
                     <span
                       aria-hidden
                       className={cn(
@@ -332,6 +356,12 @@ function StationGrid({
             })}
         </div>
       </div>
+      {groups && (
+        <p className="mb-2 text-center text-xs leading-relaxed" role="status">
+          {markers.length} 台已标注设备 · {groups.length} 组 · 数字为分组台数{preview && "，含当前标记"}。
+          {disabled ? "请先完成位置编辑。" : "点数字选择设备并定位。"}
+        </p>
+      )}
       {visible && overlaps.length > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
           <span>

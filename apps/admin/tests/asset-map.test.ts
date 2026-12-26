@@ -3,7 +3,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { buildAreaFrames, validPositions } from "../src/app/dashboard/assets/area-frames";
-import { boundaryRelation, frameView, pickedPoint, stationOutline } from "../src/app/dashboard/assets/asset-map";
+import {
+  boundaryRelation,
+  frameView,
+  markerGroups,
+  pickedPoint,
+  stationOutline,
+} from "../src/app/dashboard/assets/asset-map";
 import { ReferenceKey, ReferenceLayer } from "../src/app/dashboard/assets/asset-map-layer";
 import {
   type Area,
@@ -14,7 +20,9 @@ import {
   positionLabel,
   savePosition,
 } from "../src/app/dashboard/assets/assets";
+import { GroupMembers } from "../src/app/dashboard/assets/map-groups";
 import { initialDisplay, PositionEditor } from "../src/app/dashboard/assets/position-editor";
+import { Dialog } from "../src/components/ui/dialog";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -185,6 +193,51 @@ test("控制点和图面选点完整替换显示相同的旧轴，手工改轴�
   assert.deepEqual(read(next), { x: 0.375, y: 0.625 });
 });
 
+test("虚构千点按图面分组，缩放后每台仍唯一，边界和同址保留原值，筛选后恢复单台", () => {
+  const markers = Array.from({ length: 1000 }, (_, index) => {
+    const point = index < 2 ? { x: 0.05, y: 0.1 } : { x: (index % 40) / 39, y: Math.floor(index / 40) / 24 };
+    return {
+      item: { ...asset, id: `S1-M${index + 1}`, position: point },
+      point,
+      control: index < 2 ? "P1" : undefined,
+    };
+  });
+  const size = { width: 773, height: 372 };
+  const groups = markerGroups(markers, size);
+  assert.ok(groups);
+  assert.equal(groups.length, 32);
+  assert.equal(groups[0].members[1], markers[1]);
+  assert.equal(groups.at(-1)?.members.at(-1), markers.at(-1));
+  const zoomed = markerGroups(markers, { width: 1546, height: 744 });
+  assert.ok(zoomed && zoomed.length > groups.length);
+  for (const cells of [groups, zoomed, markerGroups(markers, { width: 160, height: 200 })]) {
+    assert.ok(cells);
+    const all = cells.flatMap((group) => group.members);
+    assert.equal(all.length, 1000);
+    assert.deepEqual(new Set(all), new Set(markers));
+  }
+  assert.equal(markerGroups(markers.slice(-1), size), undefined);
+  assert.equal(markerGroups(markers.slice(0, 6), { width: 140, height: 160 }), undefined);
+  assert.equal(markerGroups(markers.slice(0, 30), size), undefined);
+  assert.ok(markerGroups(markers.slice(0, 30), { width: 200, height: 180 }));
+  const members = renderToStaticMarkup(
+    createElement(
+      Dialog,
+      null,
+      createElement(GroupMembers, {
+        members: groups[0].members,
+        selected: markers[0].item.id,
+        locate: () => undefined,
+      }),
+    ),
+  );
+  assert.match(members, /S1-M1 · 虚构设备 · 当前/);
+  assert.match(members, /S1-M2 · 虚构设备/);
+  assert.equal(members.match(/与 P1 同址/g)?.length, 2);
+  assert.equal(members.match(/虚构设备/g)?.length, 8);
+  assert.match(members, /下一页/);
+});
+
 test("虚构地图只配对同站同址的可见标记，保留各设备与控制点的独立入口", () => {
   const noop = () => undefined;
   const p1 = { x: 0.05, y: 0.1 };
@@ -192,8 +245,10 @@ test("虚构地图只配对同站同址的可见标记，保留各设备与控�
     positions: NonNullable<Asset["position"]>[],
     display: Partial<typeof initialDisplay> = {},
     sid = "S1",
+    selected = 0,
+    onlySelected = false,
   ) {
-    const devices = positions.map((position, i) => ({
+    const devices: Asset[] = positions.map((position, i) => ({
       ...asset,
       id: `${sid}-D${i + 1}`,
       stationId: sid,
@@ -201,14 +256,15 @@ test("虚构地图只配对同站同址的可见标记，保留各设备与控�
       areaPath: [sid],
       position,
       locked: i === 1,
+      status: i === 2 ? "warning" : "normal",
     }));
     return renderToStaticMarkup(
       createElement(PositionEditor, {
         mode: "map",
         root: { id: sid, name: "虚构站", children: [], deviceCount: devices.length },
         areaId: sid,
-        asset: devices[0],
-        devices,
+        asset: devices[selected],
+        devices: onlySelected ? [devices[selected]] : devices,
         positions: { data: devices, reload: noop },
         display: { ...initialDisplay, ...display },
         select: noop,
@@ -220,6 +276,20 @@ test("虚构地图只配对同站同址的可见标记，保留各设备与控�
       }),
     );
   }
+
+  const dense = Array.from({ length: 1000 }, () => p1);
+  const full = render(dense, {}, "S1", 999);
+  assert.match(full, /data-marker-count="1000"/);
+  assert.match(full, /告警 1 台 · 含与 P1 同址的设备/);
+  assert.match(full, /data-device-id="S1-D1000" data-position-version="3" style="left:5%;top:10%">D1000<span[^>]*>P1/);
+  assert.equal(full.match(/data-device-id=/g)?.length, 1);
+  assert.doesNotMatch(full, /标记重叠|重叠设备/);
+  assert.doesNotMatch(render(dense, { markers: false }), /data-marker-count|data-device-id/);
+  assert.doesNotMatch(render(dense, { controls: false }), /同址|定位控制点/);
+  const filtered = render(dense, {}, "S1", 999, true);
+  assert.doesNotMatch(filtered, /data-marker-count|data-device-id="S1-D1"/);
+  assert.match(filtered, /aria-pressed="true"[^>]*data-device-id="S1-D1000" data-position-version="3"/);
+  assert.match(filtered, /S1-D1000 · 与 P1 同址/);
 
   const shared = render([p1, p1, { x: 0.8, y: 0.1 }], { boundary: false, areas: false, zoom: 200 });
   assert.match(
