@@ -28,10 +28,11 @@ import {
 import { ScheduleFields } from "./schedule-fields";
 import { checkTaskReceipt, Report, useTaskForm } from "./task-dialog";
 
-type Callbacks = { close: () => void; refresh: () => void };
+type Callbacks = { stale: boolean; close: () => void; refresh: () => void };
 
 export function RescheduleDialog({
   task,
+  stale,
   saved,
   close,
   refresh,
@@ -43,9 +44,9 @@ export function RescheduleDialog({
   const [reason, setReason] = useState("");
   const [dates, setDates] = useState({ startDate: task.startDate, endDate: task.endDate });
   const unchanged = dates.startDate === task.startDate && dates.endDate === task.endDate;
-  const form = useTaskForm({ dirty: !unchanged || !!reason, label: "计划日期和调期原因", close, refresh });
+  const form = useTaskForm({ stale, dirty: !unchanged || !!reason, label: "计划日期和调期原因", close, refresh });
   const { busy, blocked } = form;
-  const valid = !blocked && !unchanged && !scheduleError(dates) && Boolean(reason.trim());
+  const valid = !blocked && !taskIssues(task) && !unchanged && !scheduleError(dates) && Boolean(reason.trim());
   return (
     <Dialog
       open
@@ -88,7 +89,8 @@ export function RescheduleDialog({
             <Textarea
               id="production-reschedule-note"
               value={reason}
-              disabled={blocked}
+              disabled={busy}
+              readOnly={form.reload}
               maxLength={1000}
               required
               onChange={(event) => setReason(event.target.value)}
@@ -102,7 +104,7 @@ export function RescheduleDialog({
         </form>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={form.requestClose}>
-            {form.unconfirmed ? "关闭并刷新" : "取消"}
+            {form.reload ? "关闭并刷新" : "取消"}
           </Button>
           <Button form="production-reschedule" type="submit" disabled={!valid}>
             {busy ? "正在保存…" : "确认调整"}
@@ -133,6 +135,7 @@ export function checkReviewReceipt(
 
 export function ReviewDialog({
   tasks,
+  stale,
   action,
   close,
   refresh,
@@ -143,7 +146,13 @@ export function ReviewDialog({
   const { station, role } = useStation();
   const [note, setNote] = useState("");
   const returning = action === "return";
-  const form = useTaskForm({ dirty: !!note, label: returning ? "批量退回原因" : "批量审核意见", close, refresh });
+  const form = useTaskForm({
+    stale,
+    dirty: !!note,
+    label: returning ? "批量退回原因" : "批量审核意见",
+    close,
+    refresh,
+  });
   const { busy, blocked } = form;
   const valid = !blocked && tasks.length > 0 && (!returning || Boolean(note.trim()));
   const issues = tasks.map(taskIssues);
@@ -209,7 +218,8 @@ export function ReviewDialog({
             value={note}
             maxLength={1000}
             required={returning}
-            disabled={blocked}
+            disabled={busy}
+            readOnly={form.reload}
             onChange={(event) => setNote(event.target.value)}
             placeholder="本次意见将写入每张工单的流转记录"
           />
@@ -218,7 +228,7 @@ export function ReviewDialog({
         </form>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={form.requestClose}>
-            {form.unconfirmed ? "关闭并刷新" : "取消"}
+            {form.reload ? "关闭并刷新" : "取消"}
           </Button>
           <Button form="production-review" type="submit" disabled={!valid || issues.some(Boolean)}>
             {busy ? "正在提交…" : `确认${verb}`}

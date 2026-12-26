@@ -140,7 +140,15 @@ export function retainsTask(before: ProductionTask, after: ProductionTask, chang
     return false;
   if (action !== "reschedule" && (before.startDate !== after.startDate || before.endDate !== after.endDate))
     return false;
-  if (!change) return before.version === after.version && before.status === after.status;
+  if (!change)
+    return (
+      before.version === after.version && before.status === after.status && before.taskRevision === after.taskRevision
+    );
+  if (
+    before.taskRevision !== undefined &&
+    (after.taskRevision === before.taskRevision || (after.taskRevision === undefined && action !== "archive"))
+  )
+    return false;
   const last = after.history.at(-1);
   if (!last || last.action !== action) return false;
   if (

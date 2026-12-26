@@ -255,3 +255,95 @@ test("重交、退回与调期需在原版本上追加一轮且与本次内容�
   assert.throws(() => checkTaskReceipt(submitted, returned, { ...back, note: "虚构不同要求" }), { status: 502 });
   assert.throws(() => checkTaskReceipt(assigned, moved, { ...move, dates: before }), { status: 502 });
 });
+
+const original: ProductionTask = {
+  ...task,
+  ...before,
+  version: 1,
+  status: "assigned",
+  itemResults: {},
+  result: "",
+  history: [assign],
+  taskRevision: "a".repeat(64),
+};
+const pending = { ...task, taskRevision: "b".repeat(64) };
+const submit = { action: "submit", note: sent.note, itemResults: sent.itemResults } as const;
+
+test("改期、文字和带图填报、单审和批审逐单发送原依据，旧工单不新增字段", async (t) => {
+  const signal = new AbortController().signal;
+  const calls: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    calls.push([init.method, new URL(url).pathname.split("/").at(-1), JSON.parse(String(init.body))]);
+    return Response.json({ error: "虚构工单已变化" }, { status: 409 });
+  });
+  const photos = [{ name: "虚构.png", dataUrl: "data:image/png;base64,AA==" }];
+  const second = { ...pending, id: "second", taskRevision: "c".repeat(64) };
+  const old = { ...task, id: "old" };
+  const reject = (work: Promise<unknown>) => assert.rejects(work, { status: 409, message: "虚构工单已变化" });
+  await reject(reschedule(signal, "operator", original, after, move.note));
+  await reject(changeTask(signal, "operator", original, submit));
+  await reject(changeTask(signal, "operator", original, { ...submit, photos }));
+  await reject(changeTask(signal, "reviewer", pending, review));
+  await reject(reviewTasks(signal, "reviewer", "S1", [pending, second, old], review));
+  await reject(changeTask(signal, "reviewer", old, review));
+  const basis = { version: 1, taskRevision: original.taskRevision };
+  assert.deepEqual(calls, [
+    ["PUT", task.id, { ...after, ...basis, reason: move.note }],
+    ["POST", "actions", { ...submit, ...basis }],
+    ["POST", "submissions", { ...submit, photos, ...basis }],
+    ["POST", "actions", { ...review, version: 5, taskRevision: pending.taskRevision }],
+    [
+      "POST",
+      "review",
+      {
+        ...review,
+        items: [
+          { id: task.id, version: 5, taskRevision: pending.taskRevision },
+          { id: "second", version: 5, taskRevision: second.taskRevision },
+          { id: "old", version: 5 },
+        ],
+      },
+    ],
+    ["POST", "actions", { ...review, version: 5 }],
+  ]);
+});
+
+test("依据仅缺省可兼容，非法工单不改期、不办理、不参与批审，不能用作归档回执", (t) => {
+  const signal = new AbortController().signal;
+  const calls = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  for (const value of [undefined, null, 1, "", "a".repeat(63), "b".repeat(65), "A".repeat(64), `${"a".repeat(64)}\n`]) {
+    const invalid = { ...original, taskRevision: value } as ProductionTask;
+    assert.equal(hasTaskHistory(invalid), false);
+    assert.match(taskIssues(invalid), /依据无效/);
+    assert.throws(() => reschedule(signal, "operator", invalid, after, move.note), { status: 409 });
+    assert.throws(() => changeTask(signal, "operator", invalid, submit), { status: 409 });
+    assert.throws(() => reviewTasks(signal, "reviewer", "S1", [pending, { ...invalid, id: "other" }], review), {
+      status: 409,
+      message: /第 2 项/,
+    });
+    assert.throws(
+      () => checkTaskReceipt(pending, { ...archived(task), taskRevision: value } as ProductionTask, review),
+      { status: 502 },
+    );
+  }
+  assert.equal(calls.mock.callCount(), 0);
+});
+
+test("勾选、详情同版换依据或丢失依据需重选，办理成功须换新依据，归档可省略", () => {
+  assert.equal(retainsTask(pending, { ...pending }), true);
+  assert.equal(retainsTask(pending, task), false);
+  assert.equal(retainsTask(task, pending), false);
+  assert.equal(retainsTask(pending, { ...pending, taskRevision: "d".repeat(64) }), false);
+  const moved = { ...original, ...after, version: 2, history: [assign, move] };
+  const change = { ...move, dates: after };
+  assert.throws(() => checkTaskReceipt(original, moved, change), { status: 502 });
+  const fresh = { ...moved, taskRevision: "f".repeat(64) };
+  assert.equal(checkTaskReceipt(original, fresh, change), fresh);
+  const returned: ProductionTask = { ...task, status: "returned", version: 6, history: [...task.history, back] };
+  assert.throws(() => checkReviewReceipt([pending], { tasks: [returned] }, back), { status: 502 });
+  const next = { ...returned, taskRevision: "e".repeat(64) };
+  assert.equal(checkReviewReceipt([pending], { tasks: [next] }, back).tasks[0], next);
+  assert.throws(() => checkTaskReceipt(pending, archived(pending), review), { status: 502 });
+  const done = archived(task);
+  assert.equal(checkTaskReceipt(pending, done, review), done);
+});

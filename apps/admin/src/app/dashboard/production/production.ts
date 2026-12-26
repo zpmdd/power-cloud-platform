@@ -1,4 +1,4 @@
-import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, isSnapshot, jsonRequest, stationPath } from "@/lib/api";
 import { allowedActions, type Role, type TaskAction, type TaskStatus } from "@/lib/power";
 import { stripServiceText } from "@/lib/service-text";
 
@@ -38,6 +38,7 @@ export type ProductionTask = Work &
     result: string;
     itemResults: Results;
     version: number;
+    taskRevision?: string;
     photosUnavailable?: boolean;
     itemsIncomplete?: boolean;
     history: ({
@@ -72,7 +73,7 @@ export type PlanFilters = typeof emptyPlanFilters;
 const afterAction: Record<TaskAction, TaskStatus> = { submit: "submitted", return: "returned", archive: "archived" };
 type HistorySource = Schedule &
   Partial<Pick<ProductionTask, "items" | "itemResults" | "result" | "itemsIncomplete">> &
-  Pick<ProductionTask, "status" | "version" | "photosUnavailable"> & {
+  Pick<ProductionTask, "status" | "version" | "photosUnavailable" | "taskRevision"> & {
     history?: (ProductionTask["history"][number] | null)[] | null;
   };
 
@@ -122,12 +123,21 @@ export function hasTaskFlow(task: HistorySource) {
   return state === task.status && (!schedule || sameSchedule(schedule, task));
 }
 
+export function revisionIssue(task: HistorySource): string | undefined {
+  if (Object.hasOwn(task, "taskRevision") && !isSnapshot(task.taskRevision)) return "工单核对依据无效";
+}
+
 export function hasTaskHistory(task: HistorySource) {
-  return hasTaskFlow(task) && !taskItemIssue(task) && !photoIssue(task);
+  return hasTaskFlow(task) && !taskItemIssue(task) && !photoIssue(task) && !revisionIssue(task);
 }
 
 export function taskIssues(task: ProductionTask) {
-  return [!hasTaskFlow(task) && "流转资料不完整", taskItemIssue(task), photoIssue(task)?.replace(/。$/, "")]
+  return [
+    !hasTaskFlow(task) && "流转资料不完整",
+    taskItemIssue(task),
+    photoIssue(task)?.replace(/。$/, ""),
+    revisionIssue(task),
+  ]
     .filter(Boolean)
     .join(" · ");
 }
@@ -242,7 +252,7 @@ export function reschedule(signal: AbortSignal, role: Role, task: ProductionTask
   requireHistory(task);
   return jsonRequest<ProductionTask>(role, `${taskPath(task.stationId)}/${encodeURIComponent(task.id)}`, signal, {
     method: "PUT",
-    body: { ...dates, version: task.version, reason: reason.trim() },
+    body: { ...dates, version: task.version, taskRevision: task.taskRevision, reason: reason.trim() },
   });
 }
 
@@ -256,7 +266,7 @@ export function reviewTasks(
   review: Review,
 ) {
   tasks.forEach(requireHistory);
-  const items = tasks.map(({ id, version }) => ({ id, version }));
+  const items = tasks.map(({ id, version, taskRevision }) => ({ id, version, taskRevision }));
   return withVerifiedPhotos(signal, role, stationId, tasks, () =>
     jsonRequest<{ tasks: ProductionTask[] }>(role, stationPath(stationId, "production/review"), signal, {
       method: "POST",
@@ -318,11 +328,20 @@ export function collectResults(items: Item[], input: Record<string, string>) {
 }
 
 export type Decision = { action: "submit"; note: string; itemResults: Results } | Review;
+type PhotoSubmission = Extract<Decision, { action: "submit" }> & {
+  photos: ({ id: string } | { name: string; dataUrl: string })[];
+};
 
-export function changeTask(signal: AbortSignal, role: Role, task: ProductionTask, decision: Decision) {
+export function changeTask(
+  signal: AbortSignal,
+  role: Role,
+  task: ProductionTask,
+  decision: Decision | PhotoSubmission,
+) {
   requireHistory(task);
-  const path = `${taskPath(task.stationId)}/${encodeURIComponent(task.id)}/actions`;
-  const body = { ...decision, version: task.version, note: decision.note.trim() };
+  const route = decision.action === "submit" && "photos" in decision ? "submissions" : "actions";
+  const path = `${taskPath(task.stationId)}/${encodeURIComponent(task.id)}/${route}`;
+  const body = { ...decision, version: task.version, taskRevision: task.taskRevision, note: decision.note.trim() };
   const send = () => jsonRequest<ProductionTask>(role, path, signal, { method: "POST", body });
   return decision.action === "submit" ? send() : withVerifiedPhotos(signal, role, task.stationId, [task], send);
 }

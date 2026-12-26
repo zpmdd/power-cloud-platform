@@ -130,6 +130,16 @@ export function TaskList({
   });
   const checkedIds = new Set(checked.map((task) => task.id));
   const selectionChanged = selection.length !== checked.length;
+  // 维护页按条件另查清单，同版工单不能因切换数据来源丢失或替换已见依据。
+  const overview = maintenance && query ? new Map(rows.map((task) => [task.id, task])) : undefined;
+  function listMismatch(task: ProductionTask) {
+    const known = overview?.get(task.id);
+    return known && known.version === task.version && known.taskRevision !== task.taskRevision;
+  }
+  function stale(task: ProductionTask) {
+    const current = shown?.find((row) => row.id === task.id);
+    return !current || listMismatch(current) || !hasTaskHistory(current) || !retainsTask(task, current);
+  }
 
   function change(patch: Partial<Criteria>) {
     setChecked([]);
@@ -292,7 +302,7 @@ export function TaskList({
             </thead>
             <tbody>
               {shown.map((task) => {
-                const issue = taskIssues(task);
+                const issue = taskIssues(task) || (listMismatch(task) && "工单核对依据已变化，请刷新");
                 const complete = !issue;
                 const actions = maintenance || !complete ? [] : allowedActions(role, task.status);
                 const requestId = task.approvalRequestId;
@@ -399,12 +409,19 @@ export function TaskList({
           </table>
         </div>
       )}
-      {batch && decision && checked.length > 0 && !selectionChanged && (
-        <ReviewDialog action={decision} tasks={checked} close={() => setDecision(undefined)} refresh={refresh} />
+      {batch && decision && selection.length > 0 && (
+        <ReviewDialog
+          action={decision}
+          tasks={selection}
+          stale={selectionChanged}
+          close={() => setDecision(undefined)}
+          refresh={refresh}
+        />
       )}
       {canAdjust && adjusting && (
         <RescheduleDialog
           task={adjusting}
+          stale={stale(adjusting)}
           close={() => setAdjusting(undefined)}
           refresh={refresh}
           saved={(task) => {
@@ -417,6 +434,7 @@ export function TaskList({
       {selected && (
         <TaskDialog
           task={selected}
+          stale={!maintenance && hasTaskHistory(selected) && stale(selected)}
           readOnly={maintenance}
           refresh={refresh}
           close={() => setSelected(undefined)}

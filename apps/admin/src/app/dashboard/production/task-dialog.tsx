@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { Archive, CornerUpLeft, History, LoaderCircle, Send } from "lucide-react";
 
@@ -33,6 +33,7 @@ import {
   projectName,
   type Results,
   readItem,
+  revisionIssue,
   taskPath,
 } from "./production";
 import { photoIssue } from "./production-photos";
@@ -68,7 +69,7 @@ function ItemField({
           <Textarea
             id={id}
             value={value}
-            disabled={disabled}
+            readOnly={disabled}
             aria-invalid={invalid}
             required
             maxLength={2000}
@@ -88,7 +89,7 @@ function ItemField({
             id={id}
             inputMode="numeric"
             value={value}
-            disabled={disabled}
+            readOnly={disabled}
             required
             aria-invalid={invalid}
             placeholder={`${item.min} 至 ${item.max} 的整数`}
@@ -219,21 +220,26 @@ function HistoryList({
 type Props = {
   task: ProductionTask;
   readOnly: boolean;
+  stale?: boolean;
   close: () => void;
   refresh: () => void;
   saved: (task: ProductionTask) => void;
 };
 
-type FormOptions = Pick<Props, "close" | "refresh"> & {
+type FormOptions = Pick<Props, "close" | "refresh" | "stale"> & {
   dirty: boolean;
   label: string;
-  refreshList?: () => void;
 };
 
-export function useTaskForm({ dirty, label, close, refresh, refreshList = refresh }: FormOptions) {
+export function useTaskForm({ dirty, label, close, refresh, stale = false }: FormOptions) {
   const { busy, failure, execute } = useOperation();
   const [unconfirmed, setUnconfirmed] = useState(false);
-  const blocked = busy || unconfirmed || Boolean(failure?.conflict);
+  const changed = useRef(stale);
+  useLayoutEffect(() => {
+    changed.current = stale;
+  }, [stale]);
+  const reload = stale || unconfirmed || Boolean(failure?.conflict);
+  const blocked = busy || reload;
   let notice = dirty ? `${label}尚未保存，请先完成当前操作或放弃修改。` : undefined;
   if (busy) notice = "工单正在保存，请稍候。";
   if (unconfirmed) notice = "工单保存结果尚未确认，请先重新加载核对。";
@@ -249,7 +255,9 @@ export function useTaskForm({ dirty, label, close, refresh, refreshList = refres
     if (blocked) return;
     void execute(async (signal) => {
       try {
-        return await write(signal);
+        const result = await write(signal);
+        if (changed.current) throw new ApiError("所选工单已变化，请重新核对。", 502);
+        return result;
       } catch (error) {
         // A lost response does not establish whether the versioned write committed.
         if (!signal.aborted && (!(error instanceof ApiError) || error.status === 408 || error.status >= 500)) {
@@ -261,20 +269,15 @@ export function useTaskForm({ dirty, label, close, refresh, refreshList = refres
   }
 
   function requestClose() {
-    if (!busy) confirmDiscard(unconfirmed ? refreshList : close);
+    if (!busy) confirmDiscard(reload ? refresh : close);
   }
 
-  const error = (
-    <Failure
-      failure={
-        unconfirmed
-          ? { message: "未收到有效回执，操作可能已保存。请重新加载核对，勿重复提交。", conflict: true }
-          : failure
-      }
-      onRefresh={() => confirmDiscard(unconfirmed ? refreshList : refresh)}
-    />
-  );
-  return { busy, blocked, unconfirmed, submit, requestClose, error, discardDialog };
+  let problem = failure;
+  if (stale) problem = { message: "所选工单已变化，请重新加载后重选。", conflict: true };
+  if (unconfirmed)
+    problem = { message: "未收到有效回执，操作可能已保存。请重新加载核对，勿重复提交。", conflict: true };
+  const error = <Failure failure={problem} onRefresh={busy ? undefined : () => confirmDiscard(refresh)} />;
+  return { busy, blocked, reload, submit, requestClose, error, discardDialog };
 }
 
 export function checkTaskReceipt(
@@ -297,13 +300,13 @@ export function checkTaskReceipt(
   return updated;
 }
 
-export function TaskDialog({ task, readOnly, close, refresh, saved }: Props) {
+export function TaskDialog({ task, readOnly, close, refresh, saved, stale }: Props) {
   const { role, station } = useStation();
   const wrongStation = task.stationId !== station.id;
   const detail = useResource<ProductionTask>(
     role,
     wrongStation ? null : `${taskPath(station.id)}/${encodeURIComponent(task.id)}`,
-    String(task.version),
+    `${task.version}:${revisionIssue(task) ?? task.taskRevision ?? ""}`,
   );
   const mismatch =
     wrongStation || (detail.data && (detail.data.stationId !== station.id || detail.data.id !== task.id));
@@ -336,31 +339,24 @@ export function TaskDialog({ task, readOnly, close, refresh, saved }: Props) {
     <TaskContent
       key={`${station.id}:${role}:${detail.data.id}:${detail.data.version}`}
       task={detail.data}
+      stale={stale}
       readOnly={readOnly || changed || !complete}
       close={changed ? refresh : close}
-      refresh={detail.reload}
-      refreshList={refresh}
+      refresh={refresh}
       saved={saved}
       changed={changed}
     />
   );
 }
 
-function TaskContent({
-  task,
-  readOnly,
-  close,
-  refresh,
-  refreshList,
-  saved,
-  changed,
-}: Props & { changed: boolean; refreshList: () => void }) {
+function TaskContent({ task, readOnly, close, refresh, saved, changed, stale }: Props & { changed: boolean }) {
   const { role, station } = useStation();
   const actions = readOnly ? [] : allowedActions(role, task.status);
   const editing = actions.includes("submit");
   const reviewing = actions.includes("archive");
   const latest = hasTaskFlow(task) ? task.history.at(-1) : undefined;
   const issue = photoIssue(task);
+  const invalidRevision = revisionIssue(task);
   const invalidItems = taskItemIssue(task);
   const items = validFrozenItems(task.items) ? task.items : [];
   const hasPhotos = !!latest && task.history.some((entry) => entry.photos?.length);
@@ -388,7 +384,7 @@ function TaskContent({
   const initialNote = editing ? task.result : "";
   const [note, setNote] = useState(initialNote);
   const dirty = note !== initialNote || (editing && items.some(({ id }) => input[id] !== initial[id]));
-  const form = useTaskForm({ dirty, label: editing ? "执行结果" : "结果审核意见", close, refresh, refreshList });
+  const form = useTaskForm({ dirty, label: editing ? "执行结果" : "结果审核意见", close, refresh, stale });
   const { busy, blocked } = form;
   const singleText =
     editing &&
@@ -445,6 +441,11 @@ function TaskContent({
             详情与列表的版本或记录不一致，仅可查看。关闭后将刷新列表。
           </p>
         )}
+        {invalidRevision && (
+          <p role="alert" className="text-destructive text-sm">
+            {invalidRevision}，仅可查看，请刷新列表后核实。
+          </p>
+        )}
         {latest?.action === "return" && (
           <div className="space-y-1 rounded-lg bg-red-500/5 p-3 text-red-700 dark:text-red-300">
             <h3 className="flex items-center gap-1.5 font-medium">
@@ -484,7 +485,8 @@ function TaskContent({
               required={editing}
               value={note}
               maxLength={1000}
-              disabled={blocked || confirm}
+              disabled={busy || confirm}
+              readOnly={form.reload}
               placeholder={editing ? "简述本次执行结果" : "退回时必填，请说明需补充的内容。归档时可选填。"}
               onChange={(event) => setNote(event.target.value)}
             />
@@ -543,7 +545,7 @@ function TaskContent({
           ) : (
             <>
               <Button disabled={busy} variant="outline" onClick={form.requestClose}>
-                {form.unconfirmed ? "关闭并刷新" : "关闭"}
+                {form.reload ? "关闭并刷新" : "关闭"}
               </Button>
               {editing && (
                 <Button
