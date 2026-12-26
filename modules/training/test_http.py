@@ -91,6 +91,13 @@ class TrainingHTTPTests(unittest.TestCase):
         _, ledger = self.http("certificates")
         query = "?" + urlencode(dict(asOf=ledger["asOf"], snapshot=ledger["snapshot"], groupBy="person"))
         self.assertEqual(self.http("certificates/export" + query)[0], 200)
+        scoped = "certificates/export" + query + "&includeScope=1"
+        self.assertEqual(self.http(scoped)[0], 200)
+        self.assertEqual(self.http(scoped, sid="S2")[0], 403)
+        for value in ("", "0", "01", "+1", "1&includeScope=1"):
+            self.assertEqual(self.http("certificates/export" + query + "&includeScope=" + value)[0], 400)
+        for path_bad in ("certificates?", "certificates/export?", "certificates/export?groupBy=other&"):
+            self.assertEqual(self.http(path_bad + "includeScope=1")[0], 400)
         barrier = threading.Barrier(2, timeout=5)
 
         def submit(reason):
@@ -103,6 +110,7 @@ class TrainingHTTPTests(unittest.TestCase):
         winner = next(row for status, row in results if status == 200)
         self.initialize()
         self.assertEqual(self.http("certificates/export" + query)[0], 409)
+        self.assertEqual(self.http(scoped)[0], 409)
         self.assertEqual(self.http("certificates")[1]["summary"]["total"], 4)
         history = self.http(path + "/history", role="manager")[1]
         self.assertEqual([row["action"] for row in history], ["void", "baseline"])

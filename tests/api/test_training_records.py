@@ -134,6 +134,11 @@ class TrainingRecordsTest(unittest.TestCase):
                 groups = report["by" + group.title()]
                 self.assertCountEqual([entry[field] for entry in groups], members)
                 header, *rows, total = self.export(pinned, group)
+                scoped = self.export(dict(pinned, includeScope="1"), group)
+                scope = f"项目部『{PROJECT}』、复审日自 2028-02-21 至 2028-03-24、人员关键词已筛选"
+                self.assertEqual(scoped[0][-8], "筛选范围")
+                self.assertEqual({row[-8] for row in scoped[1:]}, {scope})
+                self.assertEqual([row[:-8] + row[-7:] for row in scoped], [header, *rows, total])
                 self.assertEqual(total[2], "合计")
                 self.assertEqual(total[-7:], ["100%", "2", "3", "1", "2", "1", "0"])
                 self.assertEqual(len(rows), len(groups))
@@ -178,6 +183,7 @@ class TrainingRecordsTest(unittest.TestCase):
         saved = self.request("PUT", path, dict(changed, version=holder["version"]))
         self.ledger(before, status=409)
         self.export(before, status=409)
+        self.export(dict(before, includeScope="1"), "department", status=409)
         updated = self.ledger(FILTERS)
         expired = dict(FILTERS, snapshot=updated["snapshot"], department=fields["department"], status="expired")
         self.assertEqual(self.ledger(expired)["certificates"][0]["version"], saved["version"])

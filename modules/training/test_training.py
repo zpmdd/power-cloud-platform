@@ -323,6 +323,45 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(row[-3:], ["30", "即将到期", "否"])
         self.assertEqual(len(self.call("certificates/export", person="空结果")[2].splitlines()), 1)
 
+    def test_group_scope_distinguishes_equal_totals_and_quotes_names(self):
+        projects = ['=虚构,"甲"』、部门『乙', "虚构乙部"]
+        files = []
+        for i, project in enumerate(projects):
+            self.call("certificates", "POST", dict(CERT, project=project, personId=f"demo-{i}",
+                                                    number=f"abc-{i}", reviewDate="2026-12-07"))
+        for i, project in enumerate(projects):
+            filters = dict(project=project, department="运行部", category="电工证", status="due",
+                           urgent="1", reviewFrom="2026-12-07", reviewTo="2026-12-07",
+                           person="学员甲", personId=f"DEMO-{i}", groupBy="category")
+            old = self.call("certificates/export", **filters)
+            new = self.call("certificates/export", includeScope="1", **filters)
+            self.assertEqual(new[:2], old[:2])
+            header, row, total = csv.reader(io.StringIO(new[2]))
+            name = ['=虚构,"甲"』』、部门『『乙', "虚构乙部"][i]
+            scope = (f"项目部『{name}』、部门『运行部』、证件类别『电工证』、复审状态『即将到期』、7天内复审、"
+                     "复审日自 2026-12-07 至 2026-12-07、人员关键词已筛选、人员编号已筛选")
+            self.assertEqual([header[3], row[3], total[3]], ["筛选范围", scope, scope])
+            self.assertEqual(total[-7:], ["100%", "1", "1", "0", "1", "1", "0"])
+            for value in (filters["person"], filters["personId"], f"ABC-{i}"):
+                self.assertNotIn(value, new[2])
+            files.append((old, new))
+        self.assertEqual(files[0][0], files[1][0])
+        self.assertNotEqual(files[0][1], files[1][1])
+
+    def test_group_scope_optional_filters_and_empty_result(self):
+        for filters, scope in (({}, "本站全部在册"), (dict(reviewFrom="2026-11-30"), "复审日自 2026-11-30"),
+                               (dict(reviewTo="2026-11-30"), "复审日至 2026-11-30"),
+                               (dict(status="expired"), "复审状态『已过期』")):
+            text = self.call("certificates/export", groupBy="department", includeScope="1", **filters)[2]
+            header, *rows = csv.reader(io.StringIO(text))
+            self.assertEqual(header[3], "筛选范围")
+            self.assertEqual({tuple(row[:2] + row[3:4]) for row in rows}, {("S1", "2026-11-30", scope)})
+        for group in training.GROUPS:
+            text = self.call("certificates/export", groupBy=group, includeScope="1", person="空结果")[2]
+            header, = csv.reader(io.StringIO(text))
+            self.assertEqual(len(header), 14 if group == "person" else 11)
+            self.assertEqual(header[-8], "筛选范围")
+
     def test_group_drills_and_exports(self):
         self.call("certificates", "POST", CERT)
         self.call("certificates", "POST", dict(CERT, personId="demo-071", number="xyz-41", category="=虚构类别"))

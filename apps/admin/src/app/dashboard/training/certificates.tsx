@@ -58,7 +58,10 @@ export function Certificates({ statistics }: { statistics: boolean }) {
   if (ledger) pinned.set("asOf", ledger.asOf);
   if (ledger?.snapshot) pinned.set("snapshot", ledger.snapshot);
   const exportQuery = new URLSearchParams(pinned);
-  if (statistics) exportQuery.set("groupBy", exportGroups[group]);
+  if (statistics) {
+    exportQuery.set("groupBy", exportGroups[group]);
+    exportQuery.set("includeScope", "1");
+  }
   const filename = statistics ? `certificates-${exportGroups[group]}` : "certificates";
   function refresh() {
     setEditor(undefined);
@@ -169,7 +172,9 @@ export function Certificates({ statistics }: { statistics: boolean }) {
               ))}
             <p className="text-muted-foreground border-t px-4 py-3 text-xs leading-relaxed">
               复审日当天至提前 30 天列为即将到期，其中 7 天内单独提示。已作废证件不计入统计。
-              {statistics ? "导出当前分组与合计，单组明细可在下钻后导出。" : "导出当前筛选下的证件明细。"}
+              {statistics
+                ? "导出筛选范围、当前分组与合计，单组明细可在下钻后导出。如提示不支持该筛选条件，请升级服务后重试。"
+                : "导出当前筛选下的证件明细。"}
             </p>
           </section>
         )}

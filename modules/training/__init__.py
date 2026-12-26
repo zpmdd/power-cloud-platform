@@ -302,7 +302,7 @@ def _groups(items, *keys):
 
 
 def _certificates(db, sid, query, export):
-    params = _params(query, CERT_QUERY | {"groupBy"} if export else CERT_QUERY)
+    params = _params(query, CERT_QUERY | {"groupBy", "includeScope"} if export else CERT_QUERY)
     as_of = _day(params.get("asOf", now()[:10]))
     start = _day(params.get("reviewFrom", "1000-01-01"))
     end = _day(params.get("reviewTo", "9999-12-31"))
@@ -310,6 +310,8 @@ def _certificates(db, sid, query, export):
     check("status" not in params or params["status"] in STATUS, 400, "复审状态无效")
     check("urgent" not in params or params["urgent"] == "1", 400, "紧急复审筛选无效")
     check("groupBy" not in params or params["groupBy"] in GROUPS, 400, "统计分组无效")
+    if "includeScope" in params:
+        check("groupBy" in params and query["includeScope"] == ["1"], 400, "仅分组导出可指定 includeScope=1")
     # 统计、下钻和导出可锁定相同站点、日期及台账版本集合，避免静默导出变更后的数据。
     versions = db.execute("SELECT id,version FROM training_certificates WHERE stationId=? ORDER BY id", (sid,))
     source = json.dumps([sid, as_of, [tuple(row) for row in versions]])
@@ -330,7 +332,7 @@ def _certificates(db, sid, query, export):
             items.append(item)
     if export:
         if "groupBy" in params:
-            return _summary_csv(sid, as_of, items, params["groupBy"])
+            return _summary_csv(sid, as_of, items, params)
         return _csv(sid, as_of, items)
     options = db.execute("SELECT DISTINCT department,project,category FROM training_certificates c "
                          f"WHERE stationId=? AND {ACTIVE}", (sid,)).fetchall()
@@ -359,22 +361,46 @@ def _records_csv(sid, period, items):
     return f"{sid}-training-{period}.csv", "text/csv", "\ufeff" + output.getvalue()
 
 
-def _summary_csv(sid, as_of, items, group):
+def _certificate_scope(params):
+    parts = []
+    for key, label in (("project", "项目部"), ("department", "部门"), ("category", "证件类别")):
+        if key in params:
+            value = params[key].replace("『", "『『").replace("』", "』』")
+            parts.append(f"{label}『{value}』")
+    if "status" in params:
+        parts.append(f"复审状态『{STATUS[params['status']]}』")
+    if "urgent" in params:
+        parts.append("7天内复审")
+    if "reviewFrom" in params or "reviewTo" in params:
+        start = f"自 {params['reviewFrom']}" if "reviewFrom" in params else ""
+        end = f"至 {params['reviewTo']}" if "reviewTo" in params else ""
+        parts.append("复审日" + " ".join(filter(None, (start, end))))
+    if "person" in params:
+        parts.append("人员关键词已筛选")
+    if "personId" in params:
+        parts.append("人员编号已筛选")
+    return "、".join(parts) or "本站全部在册"
+
+
+def _summary_csv(sid, as_of, items, params):
     output = io.StringIO(newline="")
     writer = csv.writer(output)
+    group = params["groupBy"]
+    scope = [_safe(_certificate_scope(params))] if "includeScope" in params else []
     keys = GROUPS[group]
     labels = {"category": "证件类别", "department": "部门", "project": "项目部",
               "personId": "人员编号", "person": "姓名"}
-    writer.writerow(["电站（虚构样例）", "统计日期", *(labels[k] for k in keys), "证件占比", "人数",
+    writer.writerow(["电站（虚构样例）", "统计日期", *(labels[k] for k in keys),
+                     *(["筛选范围"] if scope else []), "证件占比", "人数",
                      "证件数", "有效", "即将到期", "其中7天内", "已过期"])
     total = _totals(items)
     columns = ("people", "total", "valid", "due", "urgent", "expired")
     for row in _groups(items, *keys):
         tenths = (row["total"] * 2000 + total["total"]) // (2 * total["total"])
-        writer.writerow([sid, as_of, *(_safe(row[k]) for k in keys), f'{tenths / 10:.1f}%',
+        writer.writerow([sid, as_of, *(_safe(row[k]) for k in keys), *scope, f'{tenths / 10:.1f}%',
                          *(row[k] for k in columns)])
     if items:
-        writer.writerow([sid, as_of, "合计", *([""] * (len(keys) - 1)), "100%", *(total[k] for k in columns)])
+        writer.writerow([sid, as_of, "合计", *([""] * (len(keys) - 1)), *scope, "100%", *(total[k] for k in columns)])
     return f"{sid}-certificates-{group}-{as_of}.csv", "text/csv", "\ufeff" + output.getvalue()
 
 
