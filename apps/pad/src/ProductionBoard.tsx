@@ -37,6 +37,7 @@ interface Props {
   onExit: () => void
 }
 
+const temporaryWarning = '草稿仅暂存本页，请勿关闭。'
 const tabs = ['全部', '待执行', '待审核', '已归档'] as const
 type Tab = (typeof tabs)[number]
 function matches(task: ProductionTask, tab: Tab, query: string) {
@@ -172,10 +173,11 @@ export function ProductionBoard({ request, verifyStation, session, station, site
       } else if (error instanceof UnsupportedPhotos) {
         setProblem(error.message)
       } else if (write) {
+        const kept = current && drafts.inMemory(current)?.temporary ? '' : '草稿已保留，'
         setProblem(
           error instanceof VersionConflict
-            ? '工单版本或流转状态已变更。草稿已保留，请只读回查。'
-            : '提交结果未核实，服务可能已保存。草稿已保留，请只读回查，勿重复提交。',
+            ? `工单版本或流转状态已变更。${kept}请只读回查。`
+            : `提交结果未核实，服务可能已保存。${kept}请只读回查，勿重复提交。`,
         )
       } else {
         setProblem(
@@ -212,16 +214,17 @@ export function ProductionBoard({ request, verifyStation, session, station, site
           }
           signal.throwIfAborted()
         }
-        if (!verified) setNotice('照片原件尚未核实，原稿已保留。请核对流转记录，勿重复提交。')
+        if (!verified)
+          setNotice(`照片原件尚未核实，请核对流转记录，勿重复提交。${saved.temporary ? temporaryWarning : '原稿已保留。'}`)
         else if (drafts.remove(saved)) {
           setNotice(`已核对本次提交与工单第 ${saved.version + 1} 版记录。`)
-          saved = saved.retained?.length ? drafts.read(task) : undefined
+          saved = drafts.inMemory(task)
         } else setNotice('工单已核实，另有草稿未清除，请刷新核对。')
       } else if (saved.version === task.version && saved.key === taskKey(task)) {
-        if (saved.receiptKey) setProblem('工单尚未显示回执对应的版本，原稿已保留，请稍后只读回查。')
+        if (saved.receiptKey) setProblem('工单尚未显示回执对应的版本，请稍后只读回查。')
         else {
-          setNotice('只读回查未见工单变更，原稿已保留。')
           saved = drafts.save(task, saved, saved)
+          setNotice(`只读回查未见工单变更。${saved.temporary ? temporaryWarning : '原稿已保留。'}`)
         }
       }
     }
@@ -327,8 +330,8 @@ export function ProductionBoard({ request, verifyStation, session, station, site
       setNotice('')
       setProblem('已舍弃本页修改，请只读回查工单和本机草稿。')
     } else if (drafts.remove(stored, version)) {
-      setStored(stored.retained?.length ? drafts.read(current) : undefined)
-      setNotice('')
+      setStored(drafts.inMemory(current))
+      setNotice(stored.temporary ? '仅移除了本页的这一版，未改动本机存稿。' : '')
     } else setProblem('本机草稿已变化或无法清除，请只读回查。')
   }
   function submit() {
@@ -376,7 +379,10 @@ export function ProductionBoard({ request, verifyStation, session, station, site
       {problem && (
         <div class="notice" role="alert">
           <AlertTriangle size={20} />
-          <span>{problem}</span>
+          <span>
+            {problem}
+            {stored?.temporary && temporaryWarning}
+          </span>
           <button type="button" class="outline" disabled={offline || !!busy} onClick={() => load()}>
             {target ? '只读回查' : '重新读取'}
           </button>

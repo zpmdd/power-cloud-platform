@@ -173,11 +173,11 @@ beforeEach(() => {
 const unmount = () => act(() => render(null, root))
 afterEach(async () => {
   await unmount()
+  vi.unstubAllGlobals()
   sessionStorage.clear()
   localStorage.clear()
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
-  vi.unstubAllGlobals()
 })
 async function open() {
   await click('生产待办')
@@ -949,5 +949,54 @@ it('生产草稿删除权限故障，回查不丢本页原图，恢复权限后�
   await click('舍弃草稿')
   await click('确认舍弃')
   expect(localStorage.length).toBe(0)
+  expect(posts()).toHaveLength(0)
+})
+
+it.each(['demo', 'local'])('生产 %s 写入失败但可读取，带图交后回执中断，顶部明确仅本页', async mode => {
+  await mount(mode)
+  const key = mode === 'demo' ? 'localStorage' : 'sessionStorage'
+  const storage = globalThis[key]
+  vi.stubGlobal(key, {
+    getItem: storage.getItem.bind(storage),
+    setItem: () => { throw new DOMException('quota') },
+  })
+  await fill()
+  await click('光伏阵列')
+  onPost = () => { throw new TypeError('虚构回执中断') }
+  await send()
+  await wait('提交结果未核实')
+  const message = query('.notice span').textContent
+  expect(message).toContain('仅暂存本页，请勿关闭')
+  expect(message).not.toContain('草稿已保留')
+  expect(message).toContain('勿重复提交')
+  expect(query('.photo-picker').textContent).toContain('已选 1 / 3')
+  expect(storage.length).toBe(0)
+  vi.stubGlobal(key, storage)
+  await click('只读回查')
+  await wait('无法确认提交人')
+  expect(query('.old-draft').textContent).toContain('仅暂存本页，请勿关闭')
+  expect(query('.old-draft').textContent).toContain(png.name)
+  expect(posts()).toHaveLength(1)
+})
+
+it.each(['demo', 'local'])('生产 %s 刷新时读不到本机稿，保留本页原图与文字，恢复回查不清稿', async mode => {
+  await mount(mode)
+  await fill()
+  await click('光伏阵列')
+  const key = mode === 'demo' ? 'localStorage' : 'sessionStorage'
+  const store = globalThis[key]
+  const raw = JSON.stringify(store)
+  vi.stubGlobal(key, { getItem: () => { throw new DOMException('denied') } })
+  await click('刷新')
+  await wait('无法读取本机生产草稿')
+  expect(query<HTMLTextAreaElement>('textarea[aria-label=执行说明]').value).toBe(fields.note)
+  expect(button('提交执行结果').disabled).toBe(true)
+  expect(query('.photo-picker').textContent).toContain('已选 1 / 3')
+  vi.stubGlobal(key, store)
+  await click('只读回查')
+  await wait('已连接')
+  expect(query('.photo-picker').textContent).toContain('已选 1 / 3')
+  expect(button('提交执行结果').disabled).toBe(false)
+  expect(JSON.stringify(store)).toBe(raw)
   expect(posts()).toHaveLength(0)
 })

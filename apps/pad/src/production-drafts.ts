@@ -132,6 +132,11 @@ export class ProductionDrafts {
     this.memory.set(draft.id, draft)
   }
 
+  // 清除一轮后直接取本页剩余稿，不能把存储读取失败当成空稿。
+  inMemory(task: ProductionTask) {
+    if (task.stationId === this.stationId) return this.memory.get(task.id)
+  }
+
   read(task: ProductionTask): ProductionDraft | undefined {
     if (task.stationId !== this.stationId) return
     const local = this.memory.get(task.id)
@@ -140,7 +145,7 @@ export class ProductionDrafts {
     try {
       raw = this.storage().getItem(this.key(task.id))
     } catch {
-      return local
+      throw new Error('无法读取本机生产草稿，请检查存储权限后只读回查。')
     }
     if (local) return raw === (snapshots.get(local) ?? null) ? local : this.conflict({ ...local })
     if (raw === null) {
@@ -199,11 +204,9 @@ export class ProductionDrafts {
       checked = true
       this.persist(draft)
     } catch {
-      if (expected !== undefined) {
-        snapshots.set(draft, expected)
-        // 原有持久稿无法读取时不能确认其仍有效。写入失败或已有成功回执仍沿用原核对流程。
-        if (!checked && !receiptKey) draft.pending = false
-      }
+      if (expected !== undefined) snapshots.set(draft, expected)
+      // 读不到就不能确认是否有他页改动。已核对但写入失败，或已有回执时，仍沿用原流程。
+      if (!checked && !receiptKey) draft.pending = false
       draft.temporary = true
       this.memory.set(task.id, draft)
     }
@@ -226,8 +229,12 @@ export class ProductionDrafts {
     const latest = remaining.pop()
     const next = latest && { ...latest, retained: remaining, revision: crypto.randomUUID() }
     if (draft.temporary && this.memory.get(draft.id) === draft) {
-      if (next) this.memory.set(draft.id, { ...next, temporary: true })
-      else {
+      if (next) {
+        const kept = { ...next, temporary: true }
+        const expected = snapshots.get(draft)
+        if (expected !== undefined) snapshots.set(kept, expected)
+        this.memory.set(draft.id, kept)
+      } else {
         this.memory.delete(draft.id)
         this.edited.delete(draft.id)
       }

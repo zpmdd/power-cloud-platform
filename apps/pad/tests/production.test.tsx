@@ -113,10 +113,10 @@ beforeEach(() => {
 const unmount = () => act(() => render(null, root))
 afterEach(async () => {
   await unmount()
+  vi.unstubAllGlobals()
   localStorage.clear()
   sessionStorage.clear()
   vi.restoreAllMocks()
-  vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
 async function start() {
@@ -709,5 +709,103 @@ it('确认时无法读取原存稿不发送旧值，恢复后回查能识别已�
   await click('只读回查')
   await wait('其他页面')
   expect(localStorage.length).toBe(0)
+  expect(writes()).toHaveLength(0)
+})
+
+function denyProductionRead() {
+  const storage = localStorage
+  vi.stubGlobal('localStorage', {
+    getItem: () => { throw new DOMException('denied') },
+    setItem: storage.setItem.bind(storage),
+    removeItem: storage.removeItem.bind(storage),
+  })
+  return () => vi.stubGlobal('localStorage', storage)
+}
+
+function savedRounds() {
+  const drafts = new ProductionDrafts()
+  const first = drafts.save(rows[0], entry, undefined, true)
+  rows[0] = reviewed(submitted(), 'return')
+  drafts.save(rows[0], { ...entry, note: '虚构本轮修改' }, first)
+  return JSON.stringify(localStorage)
+}
+
+it.each(['首次打开', '已读后刷新'])('%s生产存稿读取失败，不能回落至上轮结果，恢复后只读回查', async phase => {
+  const before = savedRounds()
+  await list()
+  if (phase === '已读后刷新') await open()
+  const restore = denyProductionRead()
+  if (phase === '首次打开') await act(() => q<HTMLButtonElement>('.production .row').click())
+  else await click('刷新')
+  await wait('无法读取本机生产草稿')
+  if (phase === '已读后刷新') {
+    expect(current().value).toBe('虚构本轮修改')
+    expect(button('重新提交').disabled).toBe(true)
+    expect(current().disabled).toBe(true)
+  } else expect(root.querySelector('.production-fields')).toBeNull()
+  restore()
+  await click('只读回查')
+  await wait('已连接')
+  expect(current().value).toBe('虚构本轮修改')
+  expect(q('.old-draft').textContent).toContain('保留了第 1 版草稿')
+  expect(button('重新提交').disabled).toBe(false)
+  expect(JSON.stringify(localStorage)).toBe(before)
+  expect(writes()).toHaveLength(0)
+})
+
+it('生产退回单原先无稿，最后确认时读失败不发请求，恢复后可手动提交', async () => {
+  rows[0] = reviewed(submitted(), 'return')
+  await list()
+  await open()
+  await click('重新提交')
+  const restore = denyProductionRead()
+  await click('确认提交')
+  restore()
+  expect(writes()).toHaveLength(0)
+  expect(root.textContent).toContain('无法核对原存稿')
+  expect(current().value).toBe(entry.note)
+  expect(localStorage.length).toBe(0)
+  await click('只读回查')
+  await wait('已连接')
+  expect(writes()).toHaveLength(0)
+  await click('重新提交')
+  rows[0] = submitted(rows[0])
+  requests.mockResolvedValueOnce(json(rows[0]))
+  await click('确认提交')
+  await wait('已核对本次提交')
+  expect(writes()).toHaveLength(1)
+})
+
+it.each(['读失败再确认', '他页清空后续写'])('清除本页一份对照稿，%s仍保护存稿', async mode => {
+  const before = savedRounds()
+  await list()
+  await open()
+  const restore = denyProductionRead()
+  await fill('textarea[aria-label=执行说明]', '虚构继续填写')
+  await click('清除对照稿')
+  await click('确认清除')
+  expect(root.querySelector('.old-draft')).toBeNull()
+  expect(root.textContent).toContain('未改动本机存稿')
+  expect(current().value).toBe('虚构继续填写')
+  if (mode === '读失败再确认') {
+    await click('重新提交')
+    await click('确认提交')
+    restore()
+    expect(root.textContent).toContain('无法核对原存稿')
+    expect(JSON.stringify(localStorage)).toBe(before)
+    await click('只读回查')
+    await wait('已连接')
+    expect(current().value).toBe('虚构继续填写')
+    expect(button('重新提交').disabled).toBe(false)
+  } else {
+    restore()
+    const other = new ProductionDrafts()
+    expect(other.remove(other.read(rows[0])!, 1)).toBe(true)
+    expect(other.remove(other.read(rows[0])!, 3)).toBe(true)
+    await fill('textarea[aria-label=执行说明]', '虚构再次填写')
+    expect(localStorage.length).toBe(0)
+    expect(root.textContent).toContain('其他页面')
+    expect(button('重新提交').disabled).toBe(true)
+  }
   expect(writes()).toHaveLength(0)
 })
