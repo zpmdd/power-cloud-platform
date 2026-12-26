@@ -45,7 +45,7 @@ if __name__ == "__main__":
         sys.exit("用法：python3 scripts/database/isolated.py 命令 [参数…]")
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGHUP, interrupted)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("POWER_DB_", "POWER_ACCOUNT_", "POWER_TEST_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("POWER_")}
     try:
         with mysql() as variables:
             sys.exit(subprocess.call(sys.argv[1:], env=dict(env, **variables)))

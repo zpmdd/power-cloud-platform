@@ -18,12 +18,14 @@ class IsolationTest(unittest.TestCase):
     def test_only_new_databases_are_shared(self):
         first, second = fresh(self), fresh(self)
         self.assertNotEqual(first.name, second.name)
-        with patch.dict(os.environ, {"POWER_ACCOUNT_HOST": "invalid", "POWER_DB_DRIVER": "dm"}):
+        with patch.dict(os.environ, {"POWER_ACCOUNT_HOST": "invalid", "POWER_DB_DRIVER": "dm",
+                                     "POWER_RESTORE_PASSWORD": "unused"}):
             env = environment(first)
             self.assertEqual(env["POWER_DB_NAME"], first.name)
             self.assertNotIn("POWER_ACCOUNT_HOST", env)
             self.assertNotIn("POWER_DB_DRIVER", env)
             self.assertNotIn("POWER_TEST_MYSQL_PASSWORD", env)
+            self.assertNotIn("POWER_RESTORE_PASSWORD", env)
             self.assertEqual(environment(first, second)["POWER_ACCOUNT_NAME"], second.name)
         db = module_db(self, first)
         db.execute("CREATE TABLE sample(id INTEGER PRIMARY KEY)")

@@ -352,7 +352,7 @@ class ExchangeTest(unittest.TestCase):
 
             def concurrent(route, body):
                 gate.wait(timeout=5)
-                with database.session(storage, "demo", prepare=True) as conn:
+                with database.session(storage, "demo", write=True) as conn:
                     try:
                         return call(conn, route, body)
                     except domain.Problem as error:

@@ -215,7 +215,8 @@ sys.exit(dev.main())
 
     def test_default_database_and_account_mode(self):
         config = {"POWER_DB_DRIVER": "dm", "POWER_DB_PASSWORD": secrets.token_hex(),
-                  "POWER_ACCOUNT_PASSWORD": secrets.token_hex(), "POWER_ACCOUNT_USER": secrets.token_hex()}
+                  "POWER_ACCOUNT_PASSWORD": secrets.token_hex(), "POWER_ACCOUNT_USER": secrets.token_hex(),
+                  "POWER_RESTORE_PASSWORD": secrets.token_hex(), "POWER_TEST_MYSQL_PASSWORD": secrets.token_hex()}
         for flags in ([], ["--account-mode"]):
             with patch.object(sys, "argv", ["dev.py", "start", "api", *flags]):
                 args = dev.options()
@@ -224,7 +225,8 @@ sys.exit(dev.main())
                 self.assertEqual(popen.call_args.args[0], dev.API_COMMAND + ["--port", "0", *flags])
                 env = popen.call_args.kwargs["env"]
                 for key, value in config.items():
-                    self.assertEqual(env.get(key), value if flags or key.startswith("POWER_DB_") else None)
+                    forward = key.startswith("POWER_DB_") or (flags and key.startswith("POWER_ACCOUNT_"))
+                    self.assertEqual(env.get(key), value if forward else None)
                 for name in ("admin", "screen", "pad"):
                     dev.launch(name, 0, 0, args.account_mode)
                     self.assertFalse(config.keys() & popen.call_args.kwargs["env"].keys())

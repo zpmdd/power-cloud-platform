@@ -149,11 +149,8 @@ class ProductionPhotosTest(unittest.TestCase):
         self.reject(409, path(task) + "/submissions", submit(2, upload(png())))
 
     def test_legacy_upgrade_and_late_failure_use_the_outer_transaction(self):
-        # 用新连接重读表目录，模拟尚未启用附图的历史业务库。
-        self.db.commit()
-        self.db._query("DROP TABLE production_photo_refs")
-        self.db._query("DROP TABLE production_photos")
-        self.db = testkit.module_db(self, self.db.config)
+        testkit.drop_table(self.db, "production_photo_refs")
+        testkit.drop_table(self.db, "production_photos")
         self.assertFalse({"production_photo_refs", "production_photos"} & self.db.tables())
         history = [dict(action="assign", role="operator", at="2026-11-01T10:30:00+08:00")]
         self.db.execute("UPDATE production_tasks SET history=?", (json.dumps(history),))

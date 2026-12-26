@@ -26,7 +26,7 @@ def fresh(case=None):
 
 
 def environment(business, accounts=None):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("POWER_DB_", "POWER_ACCOUNT_", "POWER_TEST_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("POWER_")}
     for prefix, config in (("POWER_DB_", business), ("POWER_ACCOUNT_", accounts)):
         if config is not None:
             for field in ("host", "port", "name", "user", "password"):

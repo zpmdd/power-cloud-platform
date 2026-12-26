@@ -169,7 +169,7 @@ def request_stop(names):
 
 
 def frontend_env():
-    return {k: v for k, v in os.environ.items() if not k.startswith(("POWER_DB_", "POWER_ACCOUNT_"))}
+    return {k: v for k, v in os.environ.items() if not k.startswith("POWER_")}
 
 
 def launch(name, port, api_port, account_mode, *, with_pad=False, with_screen=False):
