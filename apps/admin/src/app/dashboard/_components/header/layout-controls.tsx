@@ -1,5 +1,7 @@
 "use client";
 
+import { type MouseEvent, useId } from "react";
+
 import { Monitor, PanelsTopLeft, Settings, Type } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -17,6 +19,19 @@ import { TypographyControls } from "./typography-controls";
 
 function PreferenceStatus() {
   const { failed, flush } = usePreferencesStore(useShallow(({ failed, flush }) => ({ failed, flush })));
+  function retry({ currentTarget, detail }: MouseEvent<HTMLButtonElement>) {
+    const panel = currentTarget.closest('[role="dialog"]');
+    const keyboard = detail === 0 && document.activeElement === currentTarget;
+    flush();
+    if (!keyboard || !panel) return;
+    // 仅在重试按钮已移除且焦点丢失时回到当前标签。
+    requestAnimationFrame(() => {
+      if (panel.isConnected && !currentTarget.isConnected && document.activeElement === document.body) {
+        panel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+      }
+    });
+  }
+
   return (
     <div className="preference-heading flex flex-wrap items-center justify-between gap-1" data-failed={failed}>
       <h2 className="text-sm font-semibold">偏好设置</h2>
@@ -24,7 +39,7 @@ function PreferenceStatus() {
         {failed ? (
           <>
             <span className="text-destructive">保存失败</span>
-            <Button type="button" variant="outline" size="xs" onClick={flush}>
+            <Button type="button" variant="outline" size="xs" onClick={retry}>
               重试
             </Button>
           </>
@@ -40,6 +55,7 @@ function PreferenceStatus() {
 }
 
 export function LayoutControls() {
+  const id = useId();
   const { values, resolvedThemeMode, setPreference, resetPreferences } = usePreferencesStore(
     useShallow((state) => ({
       values: state.values,
@@ -105,6 +121,20 @@ export function LayoutControls() {
         align="end"
         aria-label="偏好设置"
         collisionPadding={8}
+        onFocus={({ currentTarget: panel, target }) => {
+          // 首尾循环会禁止浏览器滚动，只在面板内为键盘焦点留出焦点环空间。
+          if (
+            !panel.contains(target) ||
+            !target.matches("button:focus-visible:not([role=combobox])") ||
+            panel.scrollHeight <= panel.clientHeight
+          ) {
+            return;
+          }
+          const bounds = panel.getBoundingClientRect();
+          const box = target.getBoundingClientRect();
+          if (box.top < bounds.top + 4) panel.scrollTop += box.top - bounds.top - 4;
+          else if (box.bottom > bounds.bottom - 4) panel.scrollTop += box.bottom - bounds.bottom + 4;
+        }}
         className="dashboard-preferences max-h-(--radix-popover-content-available-height) w-84 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain p-3.5"
       >
         <PreferenceStatus />
@@ -122,18 +152,26 @@ export function LayoutControls() {
               主题与布局
             </TabsTrigger>
           </TabsList>
-          <TabsContent value="typography" className="min-w-0">
+          <TabsContent
+            value="typography"
+            className="focus-visible:outline-ring min-w-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
+          >
             <TypographyControls />
           </TabsContent>
-          <TabsContent value="appearance" className="min-w-0 space-y-3">
+          <TabsContent
+            value="appearance"
+            className="focus-visible:outline-ring min-w-0 space-y-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
+          >
             <div className="space-y-1">
-              <Label className="text-xs font-medium">主题预设</Label>
+              <Label id={`${id}-preset`} className="text-xs font-medium">
+                主题预设
+              </Label>
               <Select value={themePreset} onValueChange={onThemePresetChange}>
                 <SelectTrigger size="sm" className="w-full text-xs" aria-label="主题预设">
                   <SelectValue placeholder="预设" />
                 </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
+                <SelectContent aria-labelledby={`${id}-preset`}>
+                  <SelectGroup aria-labelledby={`${id}-preset`}>
                     {THEME_PRESET_OPTIONS.map((preset) => (
                       <SelectItem key={preset.value} className="text-xs" value={preset.value}>
                         <span
@@ -151,8 +189,11 @@ export function LayoutControls() {
             </div>
 
             <div className="space-y-1">
-              <Label className="text-xs font-medium">显示主题</Label>
+              <Label id={`${id}-mode`} className="text-xs font-medium">
+                显示主题
+              </Label>
               <ToggleGroup
+                aria-labelledby={`${id}-mode`}
                 size="sm"
                 spacing={0}
                 variant="outline"
@@ -173,8 +214,11 @@ export function LayoutControls() {
             </div>
 
             <div className="space-y-1">
-              <Label className="text-xs font-medium">页面布局</Label>
+              <Label id={`${id}-layout`} className="text-xs font-medium">
+                页面布局
+              </Label>
               <ToggleGroup
+                aria-labelledby={`${id}-layout`}
                 size="sm"
                 spacing={0}
                 variant="outline"
@@ -192,8 +236,11 @@ export function LayoutControls() {
             </div>
 
             <div className="space-y-1">
-              <Label className="text-xs font-medium">导航栏行为</Label>
+              <Label id={`${id}-navbar`} className="text-xs font-medium">
+                导航栏行为
+              </Label>
               <ToggleGroup
+                aria-labelledby={`${id}-navbar`}
                 size="sm"
                 spacing={0}
                 variant="outline"
@@ -211,8 +258,11 @@ export function LayoutControls() {
             </div>
 
             <div className="space-y-1">
-              <Label className="text-xs font-medium">侧栏样式</Label>
+              <Label id={`${id}-sidebar`} className="text-xs font-medium">
+                侧栏样式
+              </Label>
               <ToggleGroup
+                aria-labelledby={`${id}-sidebar`}
                 size="sm"
                 spacing={0}
                 variant="outline"
@@ -233,8 +283,11 @@ export function LayoutControls() {
             </div>
 
             <div className="space-y-1">
-              <Label className="text-xs font-medium">侧栏收起方式</Label>
+              <Label id={`${id}-collapse`} className="text-xs font-medium">
+                侧栏收起方式
+              </Label>
               <ToggleGroup
+                aria-labelledby={`${id}-collapse`}
                 size="sm"
                 spacing={0}
                 variant="outline"
