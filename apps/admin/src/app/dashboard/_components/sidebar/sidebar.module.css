@@ -205,11 +205,10 @@
   gap: var(--icon-gap);
   font-size: 0.875rem;
 }
-.section :is(.brand, .account, .find):focus-visible,
-.heading:focus-visible,
-.target:focus-visible {
+.section :is(a, button):focus-visible {
   outline: 2px solid var(--nav-blue);
   outline-offset: -2px;
+  box-shadow: none;
 }
 .row:not([data-selected="true"]):hover,
 .heading:not([data-selected="true"]):hover {

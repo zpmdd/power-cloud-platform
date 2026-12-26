@@ -67,7 +67,7 @@ function SearchMenu() {
 export function SearchDialog() {
   const { searchOpen, setSearchOpen } = useWorkspace();
   const { setOpenMobile, restoreFocus } = useSidebar();
-  const opener = useRef<HTMLElement | null>(null);
+  const opener = useRef<{ dialog: EventTarget | null; element: HTMLElement | null } | null>(null);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.isComposing || event.repeat) return;
@@ -85,12 +85,15 @@ export function SearchDialog() {
       <DialogContent
         showCloseButton={false}
         className="gap-0 overflow-hidden p-0 sm:max-w-md"
-        onOpenAutoFocus={() => {
-          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        onOpenAutoFocus={(event) => {
+          const element = document.activeElement;
+          opener.current = { dialog: event.target, element: element instanceof HTMLElement ? element : null };
         }}
         onCloseAutoFocus={(event) => {
+          // 快速重开时，上次搜索的退出回调可能晚于本次打开。
+          if (opener.current?.dialog !== event.target) return event.preventDefault();
           // 自动激活的页签重新获焦会撤销刚完成的跳转。
-          const previous = opener.current;
+          const previous = opener.current.element;
           const focus = previous?.matches('[role="tab"][aria-selected="false"]')
             ? previous.closest('[role="tablist"]')?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
             : previous;
