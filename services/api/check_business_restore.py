@@ -78,8 +78,9 @@ def _expected(mysql):
         else:
             primary[name] = (re.search(r"[(,]\s*(\w+)\s+[^,]+? PRIMARY KEY\b", ddl)[1],)
         for field, kind, flags in fields:
-            required = field in primary[name] or "NOT NULL" in flags or "AUTO_INCREMENT" in flags
-            specs[name, field] = (kind, required, "AUTO_INCREMENT" in flags)
+            identity = "AUTO_INCREMENT" in flags or "IDENTITY" in flags
+            required = field in primary[name] or "NOT NULL" in flags or identity
+            specs[name, field] = (kind, required, identity)
         for left, parent, right in re.findall(r"FOREIGN KEY\s*\(([^)]+)\) REFERENCES (\w+)\s*\(([^)]+)\)", ddl):
             foreign.add((name, _fields(left), parent, _fields(right)))
         unique.update((name, _fields(k)) for k in re.findall(r"\bUNIQUE\s*\(([^)]+)\)", ddl))
@@ -107,8 +108,9 @@ def _catalog(db):
             FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() ORDER BY TRIGGER_NAME""")
     else:
         owner = (db.config.name,)
-        columns = db._query("""SELECT TABLE_NAME,COLUMN_NAME,DATA_TYPE,DATA_LENGTH,DATA_PRECISION,DATA_SCALE,NULLABLE
-            FROM ALL_TAB_COLUMNS WHERE OWNER=? ORDER BY TABLE_NAME,COLUMN_ID""", owner)
+        columns = db._query("""SELECT TABLE_NAME,COLUMN_NAME,DATA_TYPE,CHAR_LENGTH,CHAR_USED,DATA_SCALE,NULLABLE
+            FROM ALL_TAB_COLUMNS WHERE OWNER=? AND TABLE_NAME IN
+                (SELECT TABLE_NAME FROM ALL_TABLES WHERE OWNER=?) ORDER BY TABLE_NAME,COLUMN_ID""", owner * 2)
         keys = db._query("""SELECT a.TABLE_NAME,a.CONSTRAINT_NAME,b.COLUMN_NAME,c.TABLE_NAME,c.COLUMN_NAME
             FROM ALL_CONSTRAINTS a JOIN ALL_CONS_COLUMNS b ON a.OWNER=b.OWNER AND a.CONSTRAINT_NAME=b.CONSTRAINT_NAME
             LEFT JOIN ALL_CONS_COLUMNS c ON c.OWNER=a.R_OWNER AND c.CONSTRAINT_NAME=a.R_CONSTRAINT_NAME
@@ -118,7 +120,7 @@ def _catalog(db):
         indexes = db._query("""SELECT i.TABLE_NAME,i.INDEX_NAME,i.UNIQUENESS,c.COLUMN_NAME
             FROM ALL_INDEXES i LEFT JOIN ALL_IND_COLUMNS c ON c.INDEX_OWNER=i.OWNER AND c.INDEX_NAME=i.INDEX_NAME
             WHERE i.OWNER=? ORDER BY i.TABLE_NAME,i.INDEX_NAME,c.COLUMN_POSITION""", owner)
-        triggers = db._query("""SELECT TRIGGER_NAME,TABLE_NAME,TRIGGER_TYPE,TRIGGERING_EVENT,TRIGGER_BODY
+        triggers = db._query("""SELECT TRIGGER_NAME,TABLE_NAME,TRIGGERING_TYPE,TRIGGERING_EVENT,TRIGGER_BODY,STATUS
             FROM ALL_TRIGGERS WHERE OWNER=? ORDER BY TRIGGER_NAME""", owner)
     return tuple(columns), tuple(keys), tuple(indexes), tuple(triggers)
 
@@ -144,6 +146,13 @@ def schema(db):
             if db.mysql:
                 require(specs.get((table, field)) == (kind.upper(), metadata[0] == "NO",
                                                        metadata[2] == "auto_increment"), message)
+            else:
+                if kind == "DOUBLE PRECISION":
+                    kind = "DOUBLE"
+                if kind == "VARCHAR" and metadata[1] == "C":
+                    kind = f"VARCHAR({metadata[0]} CHAR)"
+                expected = specs.get((table, field))
+                require(expected and expected[:2] == (kind, metadata[-1] == "N"), message)
     require({t: tuple(v) for t, v in actual.items()} == columns, message)
     pk, fk = {}, set()
     for (table, _, parent), group in groupby(keys, lambda k: (k[0], k[1], k[3])):
@@ -192,8 +201,26 @@ def schema(db):
                 ddl = re.sub(r" AUTO_INCREMENT=\d+", "", ddl)
             definitions.append(ddl)
         return tuple(definitions), triggers
-    # 系统索引编号随实例变化，按约束内容和显式索引名核对。
-    return fields, tuple(row for row in indices if row[:2] in indexes), triggers
+    # 达梦重建函数索引后，依赖列返回次序可能改变。以实际表达式及键位为准。
+    owner = (db.config.name,)
+    expressions = tuple((t, i, pos, "".join(expr.split())) for t, i, pos, expr in db._query("""
+        SELECT TABLE_NAME,INDEX_NAME,COLUMN_POSITION,COLUMN_EXPRESSION FROM ALL_IND_EXPRESSIONS
+        WHERE INDEX_OWNER=? ORDER BY TABLE_NAME,INDEX_NAME,COLUMN_POSITION""", owner))
+    functions = {key for key, (_, plain) in indexes.items() if not plain}
+    require({row[:2] for row in expressions} == functions, message)
+    plain = tuple(row for row in indices if row[:2] in indexes and row[:2] not in functions)
+    require(triggers[0][2:4] == ("BEFORE ROW", "UPDATE") and triggers[0][5] == "Y"
+            and triggers[0][4].split("FOR EACH ROW")[-1].split() ==
+            dialect.department_trigger(False).split("FOR EACH ROW")[-1].split(), message)
+    conditions = sorted((table, text) for table, text in db._query("""
+        SELECT TABLE_NAME,SEARCH_CONDITION FROM ALL_CONSTRAINTS
+        WHERE OWNER=? AND CONSTRAINT_TYPE='C' AND STATUS='ENABLED'""", owner))
+    require(Counter(t for t, _ in conditions) == +checks, message)
+    sequence = db._query("""SELECT IDENT_CURRENT('"activity_records"'), IDENT_INCR('"activity_records"'),
+                                  IDENT_SEED('"activity_records"') FROM DUAL""").fetchone()
+    require(sequence and sequence[0] is not None and sequence[1:] == (1, 1), message)
+    return fields, plain, expressions, conditions, sequence, triggers
+
 
 
 def keyed_rows(db, name, keys):

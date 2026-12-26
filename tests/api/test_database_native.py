@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services/api"))
 import server
+from check_business_restore import check_records
 from database import Connection, IntegrityError, OperationalError, connect, session, settings
 from domain import Problem
 from identity import AccountDirectory, create_account, test_business, test_photo_access
@@ -106,6 +107,9 @@ class NativeTest(unittest.TestCase):
         with session(settings(), self.mode) as db:
             self.assertTrue(db.in_transaction)
             self.assertTrue({"pc_storage", "tasks", "production_tasks"} <= db.tables())
+            tables, rows = check_records(db, self.directory is not None)
+            self.assertEqual(tables, len(db.tables()) - 1)
+            self.assertGreater(rows, 0)
             self.assertEqual(tuple(db.columns("tasks")), ("station", "id", "data"))
             for table in ("imagery_files", "imagery_steps", "training_photos"):
                 self.assertIsNone(db.foreign_check(table).fetchone())
