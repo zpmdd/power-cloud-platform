@@ -3,9 +3,10 @@ import argparse
 import json
 import sqlite3
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
-from itertools import zip_longest
+from datetime import datetime
+from itertools import groupby, zip_longest
 from pathlib import Path
 
 from domain import STATIONS, Problem, imported_forms, valid_task_history, valid_task_items
@@ -170,27 +171,55 @@ def _check_certificates(db):
         require(len(fields) == len(pairs), message)
         return fields
 
-    # 内置证件和旧库可无历史。按站、证从最高版本开始，不推断首次留痕前的版本。
-    previous = None
-    for row in db.execute("""
-        SELECT c.*, h.version AS historyVersion, h.at, h.fields
+    # 证件历史早于站内操作记录。每张证只核已有操作覆盖的末段，不补造早期操作。
+    labels = {"create": "新增证件", "update": "修订证件", "void": "作废证件"}
+    operations = defaultdict(list)
+    for sid, ident, version, role, label in db.execute("""
+        SELECT stationId,subjectId,version,role,action FROM activity_records
+        WHERE resource='certificate' ORDER BY id
+    """):
+        operations[sid, ident].append((version, role, label))
+
+    rows = db.execute("""
+        SELECT c.*, h.version AS historyVersion, h.at, h.fields, h.action, h.role, h.reason
         FROM training_certificate_history h LEFT JOIN training_certificates c
         ON c.stationId=h.stationId AND c.id=h.certificateId
         ORDER BY h.stationId DESC, h.certificateId DESC, h.version DESC
-    """):
-        key = row["stationId"], row["id"]
-        require(row["id"] is not None and type(row["historyVersion"]) is int
-                and row["historyVersion"] > 0 and isinstance(row["fields"], str), message)
-        try:
-            fields = json.loads(row["fields"], object_pairs_hook=unique_fields)
-        except (ValueError, RecursionError):
-            raise Mismatch(message) from None
-        require(isinstance(fields, dict) and fields.keys() == set(training.CERTIFICATE)
-                and all(isinstance(v, str) and v.strip() for v in fields.values()), message)
-        if key != previous:
-            require(row["version"] == row["historyVersion"] and row["updatedAt"] == row["at"]
-                    and all(row[k] == fields[k] for k in training.CERTIFICATE), message)
-            previous = key
+    """)
+    for key, history in groupby(rows, lambda row: (row["stationId"], row["id"])):
+        require(key[1] is not None, message)
+        steps = operations.pop(key, [])
+        newer = None
+        for row in history:
+            version, action, reason = row["historyVersion"], row["action"], row["reason"]
+            require(type(version) is int and version > 0 and isinstance(row["fields"], str), message)
+            try:
+                fields = json.loads(row["fields"], object_pairs_hook=unique_fields)
+                at = datetime.fromisoformat(row["at"])
+                if action == "void":
+                    require(training._text(reason, 240, multiline=True) == reason, message)
+                else:
+                    require(reason == "", message)
+            except (Problem, ValueError, TypeError, RecursionError):
+                raise Mismatch(message) from None
+            require(at.tzinfo is not None and isinstance(fields, dict) and fields.keys() == set(training.CERTIFICATE)
+                    and all(isinstance(v, str) and v.strip() for v in fields.values()), message)
+            require((action == "baseline" and row["role"] is None)
+                    or (action in labels and row["role"] == "operator"), message)
+            if steps:
+                require(steps.pop() == (version, row["role"], labels.get(action)), message)
+            if newer is None:
+                require(action != "baseline" and row["version"] == version and row["updatedAt"] == row["at"]
+                        and all(row[k] == fields[k] for k in training.CERTIFICATE), message)
+            else:
+                # 作废只能是末次操作，只变版本和时间。相邻操作可在同一秒内完成。
+                require(action != "void" and newer in ("update", "void")
+                        and version + 1 == next_version and at <= next_at, message)
+                if newer == "void":
+                    require(fields == next_fields, message)
+            newer, next_version, next_at, next_fields = action, version, at, fields
+        require(not steps and (action == "baseline" or (action == "create" and version == 1)), message)
+    require(not operations, message)
 
 
 def check_records(db, mode):

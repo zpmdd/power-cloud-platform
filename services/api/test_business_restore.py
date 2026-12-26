@@ -12,6 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import check_business_restore as audit
+from changes import record_changes
 from identity import test_business
 from modules import training
 from modules.evidence.test_evidence import png, upload
@@ -294,6 +295,61 @@ class BusinessRestoreTest(unittest.TestCase):
                              [(9, "void"), (8, "update"), (7, "baseline")])
         self.compare(self.business, self.backup(self.business), 0, "结构和内容一致")
 
+        # 旧证件没有站内操作记录，单凭历史也能识别不可能的流转。
+        for change in (
+            "SET action='update' WHERE version=9",
+            "SET reason='' WHERE version=9",
+            "SET reason='   ' WHERE version=9",
+            "SET reason='" + "甲" * 241 + "' WHERE version=9",
+            "SET reason=char(1)||'虚构资料' WHERE version=9",
+            "SET role='manager' WHERE version=9",
+            "SET fields=(SELECT fields FROM training_certificate_history WHERE version=7) WHERE version=8",
+            "SET action='void',reason='虚构资料' WHERE version=8",
+            "SET action='create' WHERE version=8",
+            "SET action='unknown' WHERE version=8",
+            "SET action='baseline',role=NULL WHERE version=8",
+            "SET at='2099-01-01T00:00:00+08:00' WHERE version=8",
+            "SET action='create',role='operator' WHERE version=7",
+            "SET version=6 WHERE version=7",
+        ):
+            with self.subTest(change=change):
+                altered = self.backup(self.business, "UPDATE training_certificate_history " + change)
+                self.compare_certificate_copies(altered)
+
+    def compare_certificate_copies(self, altered, status=1):
+        twin = altered.with_name("证件对照副本.sqlite")
+        twin.write_bytes(altered.read_bytes())
+        before = [sha256(p.read_bytes()).digest() for p in (altered, twin)]
+        self.compare(altered, twin, status, "持证台账" if status else "结构和内容一致")
+        self.assertEqual(before, [sha256(p.read_bytes()).digest() for p in (altered, twin)])
+
+    def test_certificate_void_matches_recorded_operations(self):
+        path = "/stations/S1/training/certificates"
+        with self.service(demo=True):
+            created = self.request("operator", path, dict(
+                personId="DEMO-HOLDER", person="虚构持证人", department="虚构一班", project="虚构二部",
+                category="虚构作业证", number="DEMO-CERT", reviewDate="2027-04-01"))
+            self.request("operator", path + "/" + created["id"] + "/void",
+                         dict(version=1, confirm=True, reason="虚构资料\n重复登记"))
+        self.compare(self.demo, self.backup(self.demo), 0, "结构和内容一致")
+        # 升级前的创建无需补记。若已有操作，不能留下孤立记录或把作废解释成修订。
+        prefix = self.backup(self.demo, "DELETE FROM activity_records WHERE resource='certificate' AND version=1")
+        self.compare_certificate_copies(prefix, 0)
+        for change in (
+            "UPDATE training_certificate_history SET action='update' WHERE version=2",
+            "UPDATE training_certificate_history SET action='update',reason='' WHERE version=2",
+            "DELETE FROM training_certificate_history",
+            "UPDATE activity_records SET action='修订证件' WHERE version=2",
+            "UPDATE activity_records SET subjectId='missing' WHERE version=2",
+            "UPDATE activity_records SET stationId='S2' WHERE version=2",
+            "UPDATE activity_records SET role='reviewer' WHERE version=2",
+            "UPDATE activity_records SET version=1 WHERE version=2",
+            "UPDATE activity_records SET id=id+100 WHERE version=1",
+            "DELETE FROM activity_records WHERE version=2",
+        ):
+            with self.subTest(change=change):
+                self.compare_certificate_copies(self.backup(self.demo, change))
+
     def test_certificate_history_and_manifest_on_identical_copies(self):
         fields = dict(personId="DEMO-HOLDER", person="虚构持证人", department="虚构一班",
                       project="虚构一部", category="虚构作业证", number="DEMO-CERT", reviewDate="2027-03-01")
@@ -303,7 +359,9 @@ class BusinessRestoreTest(unittest.TestCase):
         with closing(sqlite3.connect(self.demo)) as db, db:
             db.row_factory = sqlite3.Row
             fields["reviewDate"] = "2027-03-08"
-            training.handle(db, "PUT", "S1", ["certificates", created["id"]], {}, "operator", dict(fields, version=1))
+            tail = ["certificates", created["id"]]
+            saved = training.handle(db, "PUT", "S1", tail, {}, "operator", dict(fields, version=1))
+            record_changes(db, ["", "api", "stations", "S1", "training", *tail], "operator", None, saved)
         self.compare(self.demo, self.backup(self.demo), 0, "结构和内容一致")
 
         def manifest(source, status):
@@ -334,13 +392,11 @@ class BusinessRestoreTest(unittest.TestCase):
         for statement, values in changes:
             with self.subTest(change=statement):
                 altered = self.backup(self.demo, statement, values)
-                twin = altered.with_name("同损副本.sqlite")
-                twin.write_bytes(altered.read_bytes())
-                before = [sha256(p.read_bytes()).digest() for p in (altered, twin)]
-                self.compare(altered, twin, 1, "持证台账")
+                self.compare_certificate_copies(altered)
                 if "SET project=" in statement:
+                    before = sha256(altered.read_bytes()).digest()
                     manifest(altered, 1)
-                self.assertEqual(before, [sha256(p.read_bytes()).digest() for p in (altered, twin)])
+                    self.assertEqual(before, sha256(altered.read_bytes()).digest())
 
     def test_reject_alias_sidecars_invalid_files_and_mixed_modes(self):
         with create_server(self.business, accounts_path=self.accounts), create_server(self.demo):
