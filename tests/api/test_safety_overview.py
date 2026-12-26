@@ -10,8 +10,10 @@ from urllib.parse import urlencode
 
 if __package__:
     from . import test_http
+    from .test_batch_inspection_link import expected_task, task_record
 else:
     import test_http
+    from test_batch_inspection_link import expected_task, task_record
 
 # 复用独立进程和临时身份库，支持从仓库根目录直接执行。
 sys.path.insert(0, str(test_http.ROOT / "services" / "api"))
@@ -77,7 +79,8 @@ class SafetyOverviewTest(unittest.TestCase):
                 self.assertEqual({k: detail[k] for k in row}, row)
         for row in tasks:
             history = read("inspections/" + row["id"] + "/history")
-            self.assertEqual({k: history[k] for k in row}, row)
+            self.assertNotIn("taskRevision", history)
+            self.assertEqual(expected_task({k: history[k] for k in task_record(row)}), row)
         return checks, hazards, events, tickets, tasks
 
     def check_overview(self, site, start, end, events, tickets, tasks):
