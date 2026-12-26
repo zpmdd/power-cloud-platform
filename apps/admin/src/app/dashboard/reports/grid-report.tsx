@@ -142,6 +142,10 @@ export function GridFilters({
   );
 }
 
+function reportedDays(metric: { dayCount?: number | null }, calendarDays: number) {
+  return `${metric.dayCount ?? "—"} / ${calendarDays} 天`;
+}
+
 function GridSummary({
   report,
   label,
@@ -159,7 +163,7 @@ function GridSummary({
   const { total, months: rows } = report;
   const { export: supplied, import: received } = total.metrics;
   const comparable = rows.filter((row) => progress(row.metrics.export) !== "unknown").length;
-  const reported = (metric: Metric) => `已报 ${metric.dayCount} / ${total.calendarDays} 天`;
+  const reported = (metric: Metric) => `已报 ${reportedDays(metric, total.calendarDays)}`;
   const items = [
     {
       name: "计划上网电量",
@@ -224,8 +228,13 @@ function GridCells({ row, unit }: { row: Summary; unit: Unit }) {
       <td>{amount(received.actualKwh, unit)}</td>
       <td>{deviation(supplied, unit)}</td>
       <td>{rate(supplied.completionRate)}</td>
-      <td>
-        {supplied.dayCount} / {received.dayCount}
+      <td className="leading-5">
+        <div className="flex justify-between gap-2">
+          <span>上网</span> {reportedDays(supplied, row.calendarDays)}
+        </div>
+        <div className="flex justify-between gap-2">
+          <span>下网</span> {reportedDays(received, row.calendarDays)}
+        </div>
       </td>
     </>
   );
@@ -254,7 +263,7 @@ function GridTable({ report, unit, visit }: { report: GridReport; unit: Unit; vi
                 "下网电量",
                 "上网偏差",
                 "上网完成率",
-                "已报天数（上网 / 下网）",
+                "已报 / 自然天数",
                 "完成情况",
               ].map((heading) => (
                 <th key={heading} scope="col" className="first:bg-muted first:sticky first:left-0">
