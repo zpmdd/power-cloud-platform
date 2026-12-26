@@ -126,13 +126,19 @@ def _archive_rows(db, sid, start, end, *, kind=None, number="", keyword=""):
     # 只在当前游标上按列名读取，保留调用方连接的行格式。
     cursor = db.cursor()
     cursor.row_factory = sqlite3.Row
-    rows = cursor.execute(
-        "SELECT id,stationId,type,title,archivedOn FROM tickets_archive "
-        "WHERE stationId=? AND archivedOn BETWEEN ? AND ? AND (? IS NULL OR type=?) "
-        "AND instr(lower(id),lower(?))>0 "
-        "AND (instr(lower(id),lower(?))>0 OR instr(title,?)>0) ORDER BY archivedOn DESC,id",
-        (sid, start, end, kind, kind, number, keyword, keyword),
-    )
+    sql = ("SELECT id,stationId,type,title,archivedOn FROM tickets_archive "
+           "WHERE stationId=? AND archivedOn BETWEEN ? AND ?")
+    args = [sid, start, end]
+    if kind is not None:
+        sql += " AND type=?"
+        args.append(kind)
+    if number:
+        sql += " AND instr(lower(id),lower(?))>0"
+        args.append(number)
+    if keyword:
+        sql += " AND (instr(lower(id),lower(?))>0 OR instr(title,?)>0)"
+        args.extend((keyword, keyword))
+    rows = cursor.execute(sql + " ORDER BY archivedOn DESC,id", args)
     return map(_ticket, rows)
 
 

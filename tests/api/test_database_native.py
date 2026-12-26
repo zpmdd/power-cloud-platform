@@ -99,6 +99,16 @@ class NativeTest(unittest.TestCase):
                            "permit-drills", "aerial", "exchange", "imagery", "assessments", "reports/annual"):
                 with self.subTest(resource=suffix):
                     self.request("operator", url + suffix)
+            terminals = self.request("operator", url + "terminals")
+            self.assertTrue(terminals)
+            enabled = self.request("operator", url + "terminals?code=s1-pad&status=enabled&taskType=inspection")
+            self.assertEqual([t["code"] for t in enabled], ["S1-PAD-01"])
+            self.assertEqual(self.request("operator", url + "terminals?name=%25"), [])
+            tickets = self.request("operator", url + "tickets?month=2026-11&type=work")
+            self.assertTrue(tickets)
+            self.assertEqual(self.request("operator", url + "tickets?number=" + tickets[0]["id"].lower()),
+                             [tickets[0]])
+            self.assertEqual(self.request("operator", url + "tickets?q=%25"), [])
             period = "year=2026&startMonth=11&endMonth=11&status=all"
             grid = self.request("operator", url + "reports/grid?" + period)
             details = self.request("operator", url + "reports/grid/reconciliation?" + period

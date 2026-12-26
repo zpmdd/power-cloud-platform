@@ -130,12 +130,12 @@ def _filters(query):
 
 
 def _listing(db, sid, filters):
-    kind, status = filters.get("taskType"), filters.get("status")
-    records = db.execute(_RECORDS + """
-           AND instr(lower(code), lower(?))>0 AND instr(lower(name), lower(?))>0
-           AND (? IS NULL OR taskType=?) AND (? IS NULL OR status=?)
-         ORDER BY updatedAt DESC, code
-    """, (sid, filters.get("code", ""), filters.get("name", ""), kind, kind, status, status))
+    sql, args = _RECORDS, [sid]
+    for key in ("code", "name", "taskType", "status"):
+        if key in filters:
+            sql += f" AND instr(lower({key}),lower(?))>0" if key in ("code", "name") else f" AND {key}=?"
+            args.append(filters[key])
+    records = db.execute(sql + " ORDER BY updatedAt DESC, code", args)
     result = []
     for row in records:
         item = _record(row)
