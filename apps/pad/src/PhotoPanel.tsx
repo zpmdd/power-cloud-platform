@@ -3,7 +3,7 @@ import { type ComponentChildren, createContext } from 'preact'
 import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { CaptureButton } from './CaptureButton'
 import { type FileSelection, readLocalPhoto } from './local-photo'
-import { MAX_PHOTOS, type NewPhoto, type PhotoInput, type PhotoRef } from './photos'
+import { MAX_PHOTOS, type NewPhoto, photoDigest, type PhotoInput, type PhotoRef } from './photos'
 import { makeSample, samples } from './sample-photos'
 import { readPhoto, type Task } from './tasks'
 import './photos.css'
@@ -170,15 +170,19 @@ interface PickerProps {
 const selections = new WeakMap<NewPhoto, { key: number; sample?: string }>()
 let nextKey = 0
 
-export function DraftPictures({ task, photos }: { task: ProductionSource; photos: PhotoInput[] }) {
+export function DraftPictures({ task, photos, original }: { task: Source; photos: PhotoInput[]; original?: Task }) {
   return (
     <div class="photo-grid">
-      {photos.map(
-        (photo, index) =>
-          'dataUrl' in photo && (
-            <PhotoTile key={index} task={task} photo={photo} caption={`原稿第 ${index + 1} 张 · 本页新图`} />
-          ),
-      )}
+      {photos.map((photo, index) => {
+        const caption = `原稿第 ${index + 1} 张`
+        if ('dataUrl' in photo)
+          return <PhotoTile key={index} task={task} photo={photo} caption={`${caption} · 本页新图`} />
+        const retained = original?.photos?.find(ref => ref.id === photo.id)
+        if (!original || !retained) return null
+        // 旧服务可能只在新旧记录中的一处提供沿用图摘要。
+        const source = photoDigest(original, photo.id) ? original : task
+        return <PhotoTile key={index} task={source} photo={retained} caption={`${caption} · 沿用图`} />
+      })}
     </div>
   )
 }

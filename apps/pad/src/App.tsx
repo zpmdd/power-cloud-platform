@@ -114,6 +114,7 @@ function StationWork({
   const [issue, setIssue] = useState('')
   const [denied, setDenied] = useState(false)
   const [conflict, setConflict] = useState('')
+  const [photoConflict, setPhotoConflict] = useState('')
   const [busy, setBusy] = useState<Operation | 'check' | null>(null)
   const pending = useRef<{ action: Operation; controller: AbortController }>()
   const [selection, select] = useState('')
@@ -189,6 +190,7 @@ function StationWork({
         // 一张图被拒绝后同步撤下其余预览，已离开的任务不影响新页面。
         if (!signal?.aborted && error instanceof AccessDenied) {
           stop()
+          setPhotoConflict('')
           setDenied(true)
           setBoard(undefined)
           setIssue(error.message)
@@ -226,9 +228,13 @@ function StationWork({
     })
   }
 
-  async function refresh() {
+  const refresh = () => loadBoard()
+
+  async function loadBoard(compareId?: string) {
     if (pending.current || !navigator.onLine) return
     const signal = begin('load')
+    const selected = view.current
+    setPhotoConflict('')
     try {
       const latest = await client.loadBoard(signal)
       signal.throwIfAborted()
@@ -242,7 +248,7 @@ function StationWork({
       const saved = readDrafts({ scope, stationId, tasks: reload })
       const verified = new Set<Draft>()
       for (const task of latest.tasks) {
-        if (saved.missing.has(task.id)) continue
+        if (compareId || saved.missing.has(task.id)) continue
         const draft = saved.drafts.get(task.id) ?? latestDrafts.current.drafts.get(task.id)
         if (!draft?.photos?.length || !confirmed(task, draft)) continue
         setBusy('check')
@@ -252,14 +258,25 @@ function StationWork({
       }
       // 筛选可能隐藏上次点选的任务，以响应到达时实际显示的完整编号为准。
       const shown = view.current
-      if (shown.id) {
-        const active = filterTasks(latest.tasks, '全部', shown.query, shown.day).find(task => task.id === shown.id)
-        if (active) {
-          select(active.id)
-          if (!inTab(active, shown.tab)) setTab('全部')
-        } else {
-          setUnavailable(shown.id)
+      const compare =
+        compareId &&
+        shown.id === selected.id &&
+        shown.query === selected.query &&
+        shown.day === selected.day &&
+        shown.tab === selected.tab
+      const id = compare ? compareId : shown.id
+      if (id) {
+        const choices = compare ? latest.tasks : filterTasks(latest.tasks, '全部', shown.query, shown.day)
+        const active = choices.find(task => task.id === id)
+        if (!active) {
+          setUnavailable(id)
           showDetail(false)
+        } else {
+          if (!inTab(active, shown.tab)) setTab('全部')
+          if (compare) {
+            if (!filterTasks([active], '全部', shown.query, shown.day).length) changeFilter('', '')
+            open(id)
+          } else select(id)
         }
       }
       setBoard(latest)
@@ -286,6 +303,8 @@ function StationWork({
       }
       const nextWarning = !verifyFirst && !reload.length ? latestDrafts.current.warning : saved.warning
       setLocal({ drafts: working, checks, sheetRevision, warning: nextWarning })
+      // 只读对照不确认回执，也不清理任何草稿。
+      if (compareId) return
       // 回执可能丢失。只确认原版本的下一次提交，并与刷新期间仍可编辑的最新草稿核对。
       for (const task of latest.tasks) {
         const draft = working.get(task.id)
@@ -299,7 +318,10 @@ function StationWork({
     } catch (error) {
       if (signal.aborted) return
       if (session) setStations([])
-      if (error instanceof PhotoCheckFailed) setConflict(error.taskId)
+      if (error instanceof PhotoCheckFailed) {
+        setConflict(error.taskId)
+        setPhotoConflict(error.taskId)
+      }
       // 换站或引用冲突时撤下旧图，草稿留待本次列表重新核实。
       if (error instanceof AccessDenied || error instanceof InvalidTaskList) {
         setDenied(true)
@@ -385,6 +407,7 @@ function StationWork({
     } catch (error) {
       if (signal.aborted) return
       if (error instanceof VersionConflict) setConflict(current.id)
+      if (error instanceof PhotoCheckFailed) setPhotoConflict(current.id)
       if (error instanceof AccessDenied) setDenied(true)
       setIssue(message(error, true))
     } finally {
@@ -475,12 +498,17 @@ function StationWork({
       />
 
       {problem && (
-        <div class="notice" role="alert">
+        <div class={photoConflict ? 'notice photo-conflict' : 'notice'} role="alert">
           <AlertTriangle size={20} />
           <span>
             {problem}
             {!verifyFirst && !denied && !board && drafts.size > 0 && ' 当前仅显示有本机草稿的任务。'}
           </span>
+          {photoConflict && !offline && (
+            <button type="button" class="outline" disabled={!!busy} onClick={() => loadBoard(photoConflict)}>
+              查看服务版
+            </button>
+          )}
           <button type="button" class="outline" disabled={offline || !!busy} onClick={refresh}>
             <RefreshCw class={loading ? 'spin' : ''} size={17} />
             手动重试

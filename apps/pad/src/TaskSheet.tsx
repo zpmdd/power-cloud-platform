@@ -12,12 +12,12 @@ import {
   Undo2,
 } from 'lucide-preact'
 import { useRef, useState } from 'preact/hooks'
-import { adoptReport, type Draft, draftMismatch } from './drafts'
+import { adoptReport, confirmed, type Draft, draftMismatch } from './drafts'
 import { OriginalItemsNotice } from './IncompleteNotice'
 import { AnswerSummary, InspectionFields, inspectFields } from './InspectionFields'
 import type { Report } from './inspection'
 import type { FileSelection } from './local-photo'
-import { Gallery, HistoryPhotos, PhotoPicker } from './PhotoPanel'
+import { DraftPictures, Gallery, HistoryPhotos, PhotoPicker } from './PhotoPanel'
 import { PlanDates } from './PlanDates'
 import { actions, dispatchDate, editable, LIMIT, labels, stamp, type Task } from './tasks'
 
@@ -98,10 +98,12 @@ const prompts = ['设备编号', '检查情况', '处理措施']
 export function TaskSheet(props: SheetProps) {
   const { task, draft, sending, conflict, online, onChange, onDiscard, onSubmit, onNext, onBack } = props
   const input = useRef<HTMLTextAreaElement>(null)
-  const canEdit = editable(task)
   const items = task.inspectionItems ?? []
   const mismatch = draft && draftMismatch(task, draft)
   const stale = draft && (draft.task.version !== task.version || !!mismatch)
+  const comparing = stale && !!draft.photos?.length && confirmed(task, draft)
+  const draftRound = comparing && draft.task.history.filter(entry => entry.action === 'submit').length + 1
+  const canEdit = editable(task) && !comparing
   const locked = sending || conflict || !!stale || props.fileSelection.reading
   const report: Report = draft && !stale ? draft : { note: task.result, answers: task.answers ?? [] }
   const { note, answers, photos = [], missingPhotos = 0, missingReferences } = report
@@ -182,6 +184,16 @@ export function TaskSheet(props: SheetProps) {
                   {task.status === 'archived' && '已归档，旧稿仅供核对。'}
                 </p>
               ) : null}
+              {comparing && (
+                <>
+                  <p>
+                    第 {draft.task.version} 版原稿的照片未核实，无法确认提交人。新图仅留在本页。
+                    请对照下方服务记录中的第 {draftRound} 次填报，回任务列表点「刷新」可重新核实。
+                    确认舍弃会移除本机草稿和本页选图，不影响服务记录。
+                  </p>
+                  <DraftPictures task={task} original={draft.task} photos={draft.photos ?? []} />
+                </>
+              )}
               {!!draft.missingPhotos && <p>本机未保存新图原文，无法自动核实。请在流转记录中查看对应轮次的照片。</p>}
               {draft.task.inspectionItems?.length ? (
                 <AnswerSummary items={draft.task.inspectionItems} answers={draft.answers} />
@@ -202,6 +214,7 @@ export function TaskSheet(props: SheetProps) {
               </div>
             </aside>
           )}
+          {comparing && <h3>服务记录 · 第 {task.version} 版（只读）</h3>}
           {returned && !draft && <p class="prefill">已带入上次结果，请根据退回原因补充。</p>}
           {fields.length > 0 && (
             <InspectionFields
@@ -246,10 +259,12 @@ export function TaskSheet(props: SheetProps) {
             </section>
           ) : (
             <section class="readback">
-              <strong>
-                <CircleCheck size={19} />
-                {task.status === 'submitted' ? '已提交，等待审核' : '审核通过，已归档'}
-              </strong>
+              {!comparing && (
+                <strong>
+                  <CircleCheck size={19} />
+                  {task.status === 'submitted' ? '已提交，等待审核' : '审核通过，已归档'}
+                </strong>
+              )}
               <h3>{fields.length > 0 ? '巡检总结' : '巡检结果'}</h3>
               <p>{task.result}</p>
             </section>
@@ -268,7 +283,7 @@ export function TaskSheet(props: SheetProps) {
             />
           ) : task.photos?.length ? (
             <section class="submitted-photos">
-              <h3>本次提交照片</h3>
+              <h3>{comparing ? '最近一次提交照片' : '本次提交照片'}</h3>
               <Gallery
                 task={task}
                 photos={task.photos}

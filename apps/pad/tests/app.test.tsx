@@ -2554,3 +2554,117 @@ it('归档照片按提交版本展开并在关闭历史时释放预览', async (
   await click('收起本次照片')
   expect(revoke).toHaveBeenCalledWith('blob:sample')
 })
+
+it('退回重报丢回执，原稿沿用图与同名新图可跟服务异图对照，确认舍弃前保留两图', async () => {
+  const [a, b, c] = (await colorBlocks(4, 3)).map(photo => ({ ...photo, name: '虚构同名.png' }))
+  const bytes = (picture: typeof a) => Buffer.from(picture.dataUrl.split(',')[1], 'base64')
+  const old = { ...originalPhoto, name: a.name, size: bytes(a).length }
+  const before = transition(withPhotos(assigned(), [old]), 'return', '虚构退回')
+  tasks = [before]
+  vi.spyOn(samplePhotos, 'makeSample').mockReturnValue(b)
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sample')
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  request.mockImplementation(async (url, init) => {
+    if (url.endsWith('/actions')) throw new TypeError('offline')
+    if (!url.includes('/evidence/')) return fallback(url, init)
+    return new Response(bytes(url.endsWith('/first') ? a : c), { headers: { 'Content-Type': old.mime } })
+  })
+  await mount()
+  await click('保留此图')
+  await click('光伏阵列')
+  await click('重新提交')
+  await contains('提交结果尚未确认')
+  tasks = [withPhotos(before, [old, { ...old, id: 'other' }])]
+  await click('手动重试')
+  await contains('新照片未核实')
+  await click('查看服务版')
+  await contains('无法确认提交人')
+  expect(field('.task-head').textContent).toContain('任务第 4 版')
+  expect(field('.old-draft').textContent).toContain('原稿第 1 张 · 沿用图')
+  expect(field('.old-draft').textContent).toContain('原稿第 2 张 · 本页新图')
+  expect(field('.old-draft .photo-tile:last-child img').getAttribute('src')).toBe(b.dataUrl)
+  await vi.waitFor(() => expect(root.querySelectorAll('.submitted-photos .picture-open img')).toHaveLength(2))
+  expect(checkedPaths().at(-1)?.[0]).toBe(`${api}/S1/evidence/demo01/other`)
+  expect(root.querySelector('.editor, .photo-picker')).toBeNull()
+  expect(text()).not.toContain('已提交，等待审核')
+  for (const selector of ['.old-draft .photo-tile:last-child', '.submitted-photos .photo-tile:last-child']) {
+    await act(() => field<HTMLButtonElement>(selector + ' .picture-open').click())
+    const dialog = field<HTMLDialogElement>(selector + ' dialog')
+    expect(dialog.open).toBe(true)
+    await act(() => dialog.close())
+  }
+  await click('舍弃草稿')
+  await click('取消')
+  expect(readDrafts().drafts.get(before.id)).toMatchObject({ photos: [{ id: old.id }], missingPhotos: 1 })
+  expect(field('.old-draft .photo-tile:last-child img').getAttribute('src')).toBe(b.dataUrl)
+  await click('舍弃草稿')
+  await click('确认舍弃')
+  expect(readDrafts().drafts.size).toBe(0)
+  expect(root.querySelector('.old-draft')).toBeNull()
+  expect(text()).toContain('任务第 4 版')
+  expect(posts()).toHaveLength(1)
+})
+
+it('原件暂不可读时只读对照再退回记录，恢复并归档后手动核实原轮才清稿', async () => {
+  await prepareUpload()
+  request.mockRejectedValueOnce(new TypeError('offline'))
+  await click('提交审核')
+  await contains('提交结果尚未确认')
+  const sent = withPhotos(assigned(), [uploaded])
+  tasks = [transition(sent, 'return', '虚构补正')]
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  let available = false
+  request.mockImplementation(async (url, init) => {
+    if (!url.includes('/evidence/')) return fallback(url, init)
+    return available ? photoResponse() : json({}, 503)
+  })
+  await click('手动重试')
+  await contains('新照片未核实')
+  await click('查看服务版')
+  await contains('服务记录 · 第 3 版（只读）')
+  expect(text()).not.toMatch(/采用草稿|重新提交/)
+  expect(field('.old-draft img').getAttribute('src')).toBe(png.dataUrl)
+  await contains('重新读取')
+  available = true
+  await click('重新读取')
+  await vi.waitFor(() => expect(root.querySelector('.submitted-photos img')).toBeTruthy())
+  expect(readDrafts().drafts.size).toBe(1)
+  const later = withPhotos(tasks[0], [{ ...uploaded, id: 'later' }])
+  tasks = [transition(later, 'archive', '虚构归档')]
+  const count = checkedPaths().length
+  await click('刷新')
+  await contains('审核通过，已归档')
+  expect(checkedPaths()[count][0]).toBe(`${api}/S1/evidence/demo01/first`)
+  expect(readDrafts().drafts.size).toBe(0)
+  expect(posts()).toHaveLength(1)
+})
+
+it('对照服务原件时失权撤下本页选图和服务记录，恢复权限后手动核对', async () => {
+  await prepareUpload()
+  request.mockRejectedValueOnce(new TypeError('offline'))
+  await click('提交审核')
+  await contains('提交结果尚未确认')
+  tasks = [withPhotos(assigned(), [uploaded])]
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  let status = 503
+  request.mockImplementation(async (url, init) => {
+    if (!url.includes('/evidence/')) return fallback(url, init)
+    return status === 200 ? photoResponse() : json({}, status)
+  })
+  await click('手动重试')
+  await contains('新照片未核实')
+  status = 403
+  await click('查看服务版')
+  await contains('当前身份无权查看照片')
+  expect(root.querySelector('.sheet, .row, .photo-tile')).toBeNull()
+  expect(text()).not.toContain('查看服务版')
+  expect(readDrafts().drafts.get(tasks[0].id)?.missingPhotos).toBe(1)
+  status = 200
+  await click('手动重试')
+  await contains('已提交，等待审核')
+  expect(readDrafts().drafts.size).toBe(0)
+  expect(posts()).toHaveLength(1)
+})

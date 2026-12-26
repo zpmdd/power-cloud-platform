@@ -87,6 +87,8 @@ time, small, .issued, .row-time, .draft-state { font-variant-numeric: tabular-nu
   line-height: 1.55;
 }
 .notice button { margin-left: 8px; }
+.photo-conflict { flex-wrap: wrap; }
+.photo-conflict > span { flex: 1 1 min(320px, 100%); overflow-wrap: anywhere; }
 .workspace {
   flex: 1;
   min-height: 0;

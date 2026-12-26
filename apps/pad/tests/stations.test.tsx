@@ -815,3 +815,56 @@ it('试建站同号错站回执、生产稿跨站读取与删除都拒绝', asyn
     `${base}/stations/${trial.id}/tasks/${same}/actions`,
   ])
 })
+
+it('查看服务版期间切站中止清单，另一站同号不带入原稿，切回仍能核对本页新图', async () => {
+  const fallback = send.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  const delayed = pause()
+  const result = '虚构待核记录'
+  const photos = [
+    { id: 'first', name: png.name, mime: 'image/png' as const, size: atob(png.dataUrl.split(',')[1]).length },
+  ]
+  const saved = inspection(first.id)
+  saved.status = 'submitted'
+  saved.version = 2
+  saved.result = result
+  saved.photos = photos
+  saved.history.push({ action: 'submit', role: 'operator', at, note: result, photos })
+  let waiting = false
+  let signal: AbortSignal | null | undefined
+  send.mockImplementation(async (url, init) => {
+    if (url.endsWith('/actions')) throw new TypeError('offline')
+    if (url.endsWith('/S1/tasks') && posts().length) {
+      if (!waiting) return Response.json([saved])
+      signal = init.signal
+      return delayed.pending
+    }
+    return fallback(url, init)
+  })
+  await mount()
+  await fill(result)
+  await click('光伏阵列')
+  await click('提交审核')
+  await wait('提交结果尚未确认')
+  await click('手动重试')
+  await wait('新照片未核实')
+  waiting = true
+  await click('查看服务版')
+  await vi.waitFor(() => expect(signal).toBeTruthy())
+  await switchTo(trial.id)
+  await wait(title(trial.id))
+  expect(signal?.aborted).toBe(true)
+  waiting = false
+  delayed.finish(Response.json([saved]))
+  await fill('虚构试建站填写')
+  expect(text()).not.toContain(result)
+  expect(root.querySelector('.old-draft, .photo-tile')).toBeNull()
+  expect(readDrafts().drafts.get(same)?.missingPhotos).toBe(1)
+  await switchTo(first.id)
+  await wait('新照片未核实')
+  await click('查看服务版')
+  await wait('无法确认提交人')
+  expect(field('.old-draft img').getAttribute('src')).toBe(png.dataUrl)
+  expect(text()).not.toContain('虚构试建站填写')
+  expect(posts()).toHaveLength(1)
+})
