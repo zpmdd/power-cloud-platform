@@ -98,7 +98,8 @@ def _download(db, sid, did, key):
     check(_identifier(key), 404, missing)
     row = db.execute("""
         SELECT a.*, r.version AS source FROM assets_register_attachments a
-        LEFT JOIN assets_register r ON (r.station,r.device,r.version)=(a.stationId,a.deviceId,a.registerVersion)
+        LEFT JOIN assets_register r ON r.station=a.stationId AND r.device=a.deviceId
+                                   AND r.version=a.registerVersion
         WHERE a.stationId=? AND a.deviceId=? AND a.id=?
     """, (sid, did, key)).fetchone()
     check(row, 404, missing)

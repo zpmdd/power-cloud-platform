@@ -173,6 +173,12 @@ class NativeTest(unittest.TestCase):
             details = self.request("operator", url + "reports/grid/reconciliation?" + period
                                    + "&snapshot=" + grid["snapshot"])
             self.assertEqual(details["gridSnapshot"], grid["snapshot"])
+            attachments = url + "assets/register/S1-D1/attachments"
+            item = self.request("operator", attachments, dict(test_photo_access.photo(picture),
+                                registerVersion=1, version=0, requestId=secrets.token_hex(16)))
+            original = attachments + "/" + item["id"]
+            self.request("reviewer", original.replace("S1-D1", "S1-D2"), status=404)
+            self.request("operator", original.replace("/S1/", "/S2/"), status=403)
             first = self.request("operator", url + "tasks", dict(planId="S1-P2", planVersion=1))
             path = url + "tasks/" + first["id"] + "/actions"
             body = submit(first, photos=[test_photo_access.photo(picture)])
@@ -219,13 +225,15 @@ class NativeTest(unittest.TestCase):
         with self.api():
             self.assert_views([archived])
             self.assert_image_bytes(image, picture)
+            self.assertEqual(self.request("reviewer", attachments)["items"], [item])
+            self.assert_image_bytes(original, picture)
             after = self.request("operator", url + "energy?month=2026-11")
             day = after["days"][0]
             self.assertEqual(day["version"], 2)
             self.assertIn(day["kwh"], (10, 20))
             self.assertEqual(after["actualKwh"], month["actualKwh"] - month["days"][0]["kwh"] + day["kwh"])
             with session(settings(), self.mode) as db:
-                self.assertEqual(db.execute("SELECT COUNT(*) FROM activity_records").fetchone()[0], 6)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM activity_records").fetchone()[0], 7)
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_photos").fetchone()[0], 2)
             self.defect_review()
             if self.directory:
