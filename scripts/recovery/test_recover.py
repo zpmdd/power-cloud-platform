@@ -1,15 +1,14 @@
-"""仅在临时目录生成虚构数据，服务退出后才启动离线核对。"""
+"""全新隔离 MySQL 和虚构数据。服务停止写入后才核对独立副本。"""
 import io
 import json
 import os
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
-from contextlib import closing, redirect_stderr, redirect_stdout
+from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
@@ -20,34 +19,88 @@ if __package__:
 else:
     import recover
 import identity
+import testkit
+from database import Connection, Database, connect, session
 from identity import test_business
-from modules.evidence.test_evidence import png, upload
-from server import ACCOUNT_DATA_ID
+from server import create_server
+from test_training_restore import png, upload
 
 
-def backup(source, target):
-    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as db, \
-            closing(sqlite3.connect(target)) as copy:
-        db.backup(copy)
+def fingerprint(config):
+    if isinstance(config, Path):
+        info = config.stat()
+        return info.st_ino, info.st_mtime_ns, info.st_ctime_ns, sha256(config.read_bytes()).digest()
+    with closing(connect(config)) as raw:
+        db = Connection(raw, config)
+        rows = sorted(testkit.contents(db).items())
+        return sha256(repr(rows).encode()).digest()
 
 
-def fingerprint(path):
-    info = path.stat()
-    return info.st_ino, info.st_mtime_ns, info.st_ctime_ns, sha256(path.read_bytes()).digest()
+@contextmanager
+def physical(config, *, orphan=False):
+    """只有损坏样例的专用连接才构造外键异常。"""
+    with closing(connect(config)) as raw, closing(raw.cursor()) as cursor:
+        if orphan:
+            cursor.execute("SET FOREIGN_KEY_CHECKS=0")
+        yield cursor
+        raw.commit()
+
+
+def arguments(action, *items):
+    """测试调用中的配置对象只传入子进程环境，永不拼到命令行。"""
+    args = list(items)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("POWER_")}
+
+    def add(prefix, config):
+        for key in ("host", "port", "name", "user", "password"):
+            env[prefix + key.upper()] = str(getattr(config, key))
+
+    if action in recover.PAIR_COMMANDS or action in ("manifest", "verify"):
+        add("POWER_DB_", args.pop(0))
+        if action in recover.PAIR_COMMANDS:
+            add("POWER_ACCOUNT_", args.pop(0))
+        if action == "verify" and isinstance(args[0], Database):
+            add("POWER_RESTORE_", args.pop(0))
+            args.append("--also-restore")
+        if action == "preflight":
+            for flag, prefix in (("--compare-current", "POWER_CURRENT_ACCOUNT_"),
+                                 ("--current-business", "POWER_CURRENT_DB_")):
+                if flag in args:
+                    add(prefix, args.pop(args.index(flag) + 1))
+    assert not any(isinstance(item, Database) for item in args)
+    return [action, *map(str, args)], env
 
 
 class CommandTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
     def command(self, *args, error=None):
+        argv, env = arguments(*args)
         stream = io.StringIO()
-        with redirect_stdout(stream), redirect_stderr(stream):
-            status = recover.main(list(map(str, args)))
+        with patch.dict(os.environ, env, clear=True), redirect_stdout(stream), redirect_stderr(stream):
+            status = recover.main(argv)
         output = stream.getvalue()
         self.assertEqual(status, int(error is not None), output)
         if error is not None:
             self.assertIn(error, output)
+            self.assertNotIn("预检通过", output)
         for hidden in (str(self.root), "虚构色块", "S1-D1", "S1-T1106", "Traceback"):
             self.assertNotIn(hidden, output)
+        for key in env:
+            if key.startswith("POWER_") and key.endswith(("_PASSWORD", "_NAME")):
+                self.assertFalse(env[key] in output)
         return output
+
+    def cli(self, *args):
+        argv, env = arguments(*args)
+        result = subprocess.run([sys.executable, "-E", "-B", recover.__file__, *argv], env=env,
+                                cwd=self.root, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(result.stderr)
+        self.assertNotIn(str(self.root), result.stdout)
 
 
 class ServiceTest(CommandTest):
@@ -55,18 +108,8 @@ class ServiceTest(CommandTest):
     request = test_business.BusinessTest.request
 
     def setUp(self):
+        super().setUp()
         test_business.BusinessTest.setUp(self)
-        self.root = self.demo.parent
-
-    def cli(self, *args):
-        start = time.perf_counter()
-        result = subprocess.run([sys.executable, "-E", "-B", recover.__file__, *args],
-                                cwd=self.root, capture_output=True, text=True, timeout=20)
-        seconds = time.perf_counter() - start
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(result.stderr)
-        self.assertNotIn(str(self.root), result.stdout)
-        return seconds
 
     def test_drill_history_required_before_sealing_a_manifest(self):
         for demo in (True, False):
@@ -77,16 +120,16 @@ class ServiceTest(CommandTest):
                 self.request("operator", "/stations/S1/exchange/subscriptions", dict(
                     source="meter-a", subscriber="local-ops"))
             source = self.demo if demo else self.business
-            manifest = source.with_suffix(".manifest")
+            manifest = self.root / f"{demo}.manifest"
             self.command("manifest", source, "-o", manifest)
-            self.command("verify", source, "-m", manifest, "--exact")
+            self.command("verify", source, "-m", manifest)
             for table, warning in (("permit_drill_steps", "permit-drills"), ("aerial_history", "aerial"),
                                    ("exchange_subscriptions", "站内操作记录"), ("activity_records", "站内操作记录")):
-                faulty = source.with_suffix(".faulty")
-                backup(source, faulty)
-                with closing(sqlite3.connect(faulty)) as db, db:
-                    self.assertGreater(db.execute("DELETE FROM " + table).rowcount, 0)
-                output = source.with_suffix(".invalid")
+                faulty = testkit.clone(self, source)
+                with physical(faulty, orphan=True) as cursor:
+                    cursor.execute("DELETE FROM " + table)
+                    self.assertGreater(cursor.rowcount, 0)
+                output = self.root / "invalid"
                 self.command("manifest", faulty, "-o", output, error=warning)
                 self.assertFalse(output.exists())
 
@@ -95,18 +138,17 @@ class ServiceTest(CommandTest):
             with self.subTest(demo=demo):
                 self.exercise(demo)
         self.command("manifest", self.accounts, "-o", self.root / "ignored", error="账号库")
-        self.command("delta", self.demo, self.business, "-o", self.root / "ignored", error="业务模式")
+        self.command("verify", self.demo, "-m", self.root / "账号" / "2.json", error="模式")
         self.assertFalse((self.root / "ignored").exists())
 
     def exercise(self, demo):
         folder = self.root / ("演示" if demo else "账号")
         folder.mkdir()
-        first, added, latest = [folder / f"虚构快照 #{i} ?.sqlite" for i in range(3)]
         source = self.demo if demo else self.business
         url = "/stations/S1/assets/register/S1-D1/attachments"
         with self.service(demo=demo):
             self.assertEqual(self.request("reviewer", url)["items"], [])
-        backup(source, first)
+        first = testkit.clone(self, source)
 
         image = png(128 * 1024)
         with self.service(demo=demo):
@@ -131,12 +173,12 @@ class ServiceTest(CommandTest):
             submitted = self.request("operator", task + "/submissions", dict(
                 version=1, action="submit", note="虚构提交", itemResults={"summary": "已整理"},
                 photos=[upload(png())]))
-        backup(source, added)
+        added = testkit.clone(self, source)
         # 删除场景选用临时插入的日期，服务重启会补回内置的示例日期。
-        with closing(sqlite3.connect(added)) as db, db:
+        with session(added, "demo" if demo else "business", write=True) as db:
             db.execute("INSERT INTO daily VALUES ('S1','2024-02-29',27,1)")
-        backup(added, latest)
-        with closing(sqlite3.connect(latest)) as db, db:
+        latest = testkit.clone(self, added)
+        with session(latest, "demo" if demo else "business", write=True) as db:
             db.execute("UPDATE daily SET kwh=kwh+1 WHERE station='S2' AND day='2026-11-01'")
             updated = db.execute("SELECT kwh FROM daily WHERE station='S2' AND day='2026-11-01'").fetchone()[0]
             self.assertEqual(db.execute("DELETE FROM daily WHERE station='S1' AND day='2024-02-29'").rowcount, 1)
@@ -151,38 +193,26 @@ class ServiceTest(CommandTest):
             self.assertNotIn(str(folder), content)
             self.assertEqual(recover.load_manifest(manifest)["mode"], "demo" if demo else "account")
 
-        full, one, two, result = [folder / name for name in ("base", "one", "two", "result")]
-        times = [self.cli("full", first, "-o", full),
-                 self.cli("delta", first, added, "-o", one),
-                 self.cli("delta", added, latest, "-o", two),
-                 self.cli("restore", full, one, two, "-m", manifests[2], "-o", result)]
-        self.cli("verify", result, latest, "--exact", "-m", manifests[2])
-        tables, rows = recover.business.compare(latest, result)
-        self.assertEqual(recover.training.compare(latest, result)[2], 1)
-        self.assertEqual(result.read_bytes(), latest.read_bytes())
-        with closing(sqlite3.connect(result.as_uri() + "?mode=ro", uri=True)) as db:
-            self.assertTrue(db.execute("SELECT content FROM assets_register_attachments").fetchone()[0] == image)
-            self.assertEqual(db.execute("SELECT content FROM training_photos").fetchone()[0], png())
-            self.assertIsNone(db.execute("SELECT * FROM daily WHERE station='S1' AND day='2024-02-29'").fetchone())
-
-        artifacts = {p: fingerprint(p) for p in (full, one, two, result, *manifests)}
-        runtime_accounts = folder / "identity-copy"
-        backup(self.accounts, runtime_accounts)
+        runtime_accounts = testkit.clone(self, self.accounts)
         if not demo:
             pair = folder / "pair"
             options = ["--commit", PairTest.commit, "--backup-time", PairTest.stamp]
             self.cli("pair-manifest", latest, runtime_accounts, *options, "-o", pair)
-            self.cli("preflight", result, runtime_accounts, *options,
-                     "--business-manifest", manifests[2], "--pair-manifest", pair)
         for i, before in enumerate((first, added, latest)):
-            recovered = result
-            if i < 2:
-                recovered = folder / f"rollback-{i}"
-                self.cli("restore", *(full, one)[:i+1], "-m", manifests[i], "-o", recovered)
-            self.assertTrue(before.read_bytes() == recovered.read_bytes())
-            # 另取运行件，不让服务初始化改动离线核对过的副本。
-            runtime = folder / f"runtime-{i}"
-            shutil.copyfile(recovered, runtime)
+            recovered = testkit.clone(self, before)
+            self.cli("verify", before, recovered, "-m", manifests[i])
+            tables, rows = recover.business.compare(before, recovered)
+            self.assertEqual((tables, rows), (len(recover.load_manifest(manifests[i])["tables"]),
+                                             sum(v["rows"] for v in recover.load_manifest(manifests[i])["tables"].values())))
+            if i == 2:
+                if not demo:
+                    self.cli("preflight", recovered, runtime_accounts, *options,
+                             "--business-manifest", manifests[i], "--pair-manifest", pair)
+                with recover.snapshot(recovered) as (db, _, _):
+                    self.assertTrue(db.execute("SELECT content FROM assets_register_attachments").fetchone()[0] == image)
+                    self.assertEqual(db.execute("SELECT content FROM training_photos").fetchone()[0], png())
+                    self.assertIsNone(db.execute("SELECT * FROM daily WHERE station='S1' AND day='2024-02-29'").fetchone())
+            runtime = testkit.clone(self, recovered)
             with patch.object(self, "demo" if demo else "business", runtime), \
                     patch.object(self, "accounts", runtime_accounts), self.service(demo=demo):
                 self.assertEqual(self.request("reviewer", url)["items"], [receipt] if i else [])
@@ -195,9 +225,9 @@ class ServiceTest(CommandTest):
                 self.assertEqual([day["kwh"] for day in days], [27] if i == 1 else [])
                 other = self.request("manager", "/stations/S2/energy?month=2026-11")
                 self.assertEqual(other["days"][0]["kwh"], updated if i == 2 else updated - 1)
-        self.assertEqual(artifacts, {p: fingerprint(p) for p in artifacts})
+            self.command("verify", recovered, "-m", manifests[i])
         self.check_twins(added, manifests[1])
-        for index, (statement, reason) in enumerate((
+        for statement, reason in (
                 ("UPDATE tasks SET station=NULL WHERE id IN (SELECT task FROM task_item_snapshots)", "巡检工单站点"),
                 ("UPDATE tasks SET station=' '", "巡检工单站点"),
                 ("UPDATE tasks SET station='other'", "巡检工单站点"),
@@ -208,57 +238,48 @@ class ServiceTest(CommandTest):
                 ("UPDATE production_tasks SET version=3 WHERE version=2", "生产工单流转"),
                 ("UPDATE production_tasks SET status='archived' WHERE version=2", "生产工单流转"),
                 ("UPDATE production_tasks SET history='[]' WHERE version=2", "生产工单流转"),
-                ("UPDATE production_photos SET content=zeroblob(size)", "生产附图"),
+                ("UPDATE production_photos SET content=REPEAT(CHAR(0),size)", "生产附图"),
                 ("DELETE FROM production_photo_refs", "生产附图"),
                 ("DELETE FROM production_project_batches", "项目派发回执"),
-                ("DELETE FROM checklists_project_months", "月检项目部"))):
-            damaged = folder / f"damaged-{index}"
-            backup(added, damaged)
-            with closing(sqlite3.connect(damaged)) as db, db:
-                self.assertGreater(db.execute(statement).rowcount, 0)
+                ("DELETE FROM checklists_project_months", "月检项目部")):
+            damaged = testkit.clone(self, added)
+            with physical(damaged, orphan=True) as cursor:
+                cursor.execute(statement)
+                self.assertGreater(cursor.rowcount, 0)
             output = folder / "invalid.json"
             self.command("manifest", damaged, "-o", output, error=reason)
+            self.command("verify", damaged, "-m", manifests[1], error=reason)
             self.assertFalse(output.exists())
             if not demo and reason in ("生产工单流转", "生产附图"):
-                # 模拟两份摘要都匹配、封存前却漏查业务约束的旧件。
-                reference = folder / f"reference-{index}"
-                prior = folder / f"prior-{index}"
+                # 即使先前误封存了同损数据，恢复前也要重做业务检查。
+                reference, prior = folder / uuid4().hex, folder / uuid4().hex
                 with patch.object(recover.business, "check_project_records"):
                     self.command("manifest", damaged, "-o", reference)
-                self.command("pair-manifest", damaged, runtime_accounts, *options, "-o", prior)
-                self.command("pair-verify", damaged, runtime_accounts, *options, "-m", prior)
+                    self.command("pair-manifest", damaged, runtime_accounts, *options, "-o", prior)
+                self.command("pair-verify", damaged, runtime_accounts, *options, "-m", prior, error=reason)
                 self.command("preflight", damaged, runtime_accounts, *options,
                              "--business-manifest", reference, "--pair-manifest", prior, error=reason)
             if reason in ("生产工单流转", "生产工单执行项", "巡检工单站点", "巡检项目缺少"):
-                # 不能先复制异常件，把它自身当成新基准。
-                for operation, inputs in (("full", [damaged]), ("delta", [first, damaged]),
-                                          ("verify", [damaged, "-m", manifests[1], "--exact"])):
-                    args = [] if operation == "verify" else ["-o", output]
-                    self.command(operation, *inputs, *args, error=reason)
-                    self.assertFalse(output.exists())
-                twin = folder / f"twin-{index}"
-                backup(damaged, twin)
+                twin = testkit.clone(self, damaged)
                 with self.assertRaisesRegex(recover.Mismatch, reason):
                     recover.business.compare(damaged, twin)
         self.assertEqual(originals, {p: fingerprint(p) for p in originals})
-        sizes = [p.stat().st_size for p in (full, one, two, result, manifests[2])]
-        print(f"虚构{folder.name} {tables} 表 {rows} 行，全量、两段增量、恢复、末清单字节 {sizes}，"
-              f"全量、两段增量、重建各用秒 {[round(t, 3) for t in times]}")
 
     def check_twins(self, healthy, manifest):
-        a, b = [healthy.parent / f"副本{i}" for i in (1, 2)]
         swapped = png(128 * 1024, pixels=b"\0\x01\x02\x03")
         for missing, table in ((True, "activity_records"), (False, "assets_register_attachments")):
-            for copy in (a, b):
-                backup(healthy, copy)
-                with closing(sqlite3.connect(copy)) as db, db:
-                    if missing:
-                        self.assertEqual(db.execute("DELETE FROM assets_register_attachments").rowcount, 1)
-                        self.assertEqual(db.execute("DELETE FROM activity_records WHERE resource='asset' AND action=?",
-                                                    (recover.business.REGISTER_ATTACHMENT_ACTION,)).rowcount, 1)
-                    else:
-                        self.assertEqual(db.execute("UPDATE assets_register_attachments SET content=?,sha256=?",
-                                                    (swapped, sha256(swapped).hexdigest())).rowcount, 1)
+            a = testkit.clone(self, healthy)
+            with physical(a) as cursor:
+                if missing:
+                    cursor.execute("DELETE FROM assets_register_attachments")
+                    self.assertEqual(cursor.rowcount, 1)
+                    cursor.execute("DELETE FROM activity_records WHERE resource='asset' AND action=%s",
+                                   (recover.business.REGISTER_ATTACHMENT_ACTION,))
+                else:
+                    cursor.execute("UPDATE assets_register_attachments SET content=%s,sha256=%s",
+                                   (swapped, sha256(swapped).hexdigest()))
+                self.assertEqual(cursor.rowcount, 1)
+            b = testkit.clone(self, a)
             # 仅两两比对，两份同样缺失或替换的副本仍完全一致。
             recover.business.compare(a, b)
             old = [fingerprint(p) for p in (a, b, manifest)]
@@ -269,79 +290,61 @@ class ServiceTest(CommandTest):
 
 
 class PairTest(CommandTest):
-    # 使用所在版本的真实建库函数，历史归档和新版可运行同一组离线测试。
     commit = "a" * 40
     stamp = "2026-11-01T08:00:00+08:00"
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.db, self.accounts, self.catalog = [self.root / n for n in ("业务 #1", "身份 ?1", "配对")]
-        source, account_db = self.root / "source", self.root / "identity"
-        with closing(sqlite3.connect(source)) as db, db:
-            db.row_factory = sqlite3.Row
-            db.execute(f"PRAGMA application_id={ACCOUNT_DATA_ID}")
-            recover.business.initialize_business(db)
+        super().setUp()
+        self.db, self.accounts = testkit.fresh(self), testkit.fresh(self)
+        self.catalog = self.root / "配对"
         self.username = uuid4().hex
-        identity.create_account(account_db, self.username, uuid4().hex, "operator", ["S1"])
-        backup(source, self.db)
-        backup(account_db, self.accounts)
+        identity.create_account(self.accounts, self.username, uuid4().hex, "operator", ["S1"])
+        with create_server(self.db, accounts_path=self.accounts):
+            pass
         self.options = ["--commit", self.commit, "--backup-time", self.stamp]
 
     def reject_account(self, damaged, reason):
-        # 复现旧工具可能留下的清单：摘要、校验和均匹配，输入本身已有问题。
-        prior = self.root / "旧清单"
-        recover.write_manifest(prior, dict(format=recover.PAIR_FORMAT, commit=self.commit,
-                                           backupTime=self.stamp, business=recover.file_hash(self.db).hex(),
-                                           accounts=recover.file_hash(damaged).hex()))
+        prior = self.root / "原配对"
+        if not prior.exists():
+            self.command("pair-manifest", self.db, self.accounts, *self.options, "-o", prior)
         output = self.root / uuid4().hex
         before = {p: fingerprint(p) for p in self.root.iterdir()}
         for action, flag, target in (("pair-manifest", "-o", output), ("pair-verify", "-m", prior)):
             log = self.command(action, self.db, damaged, *self.options, flag, target, error=reason)
             self.assertNotRegex(log, r"[0-9a-f]{32}")
-            for private in (self.username, "identity_", "sqlite_", "rowid", "page ", damaged.name):
+            for private in (self.username, "identity_", damaged.name):
                 self.assertNotIn(private, log)
             self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
 
     def three_versions(self):
-        source = self.root / "identity"
+        source = testkit.clone(self, self.accounts)
         directory = identity.AccountDirectory(source)
         actor = directory.list()[0]["actorId"]
         directory.update(actor, 1, enabled=False)
         directory.update(actor, 2, enabled=True)
-        # 另一个操作人仅有第 1 版。缺中间版时全库行数仍可能等于最高版号。
         identity.create_account(source, uuid4().hex, uuid4().hex, "reviewer", ["S1"])
-        complete = self.root / "三版快照"
-        backup(source, complete)
-        return complete, actor
+        return source, actor
 
     def test_missing_mapping_and_version_gaps(self):
         complete, actor = self.three_versions()
         for keep_mapping, version in ((False, None), (True, None), (True, 1), (True, 2)):
             with self.subTest(keep_mapping=keep_mapping, deleted_version=version):
-                damaged = self.root / uuid4().hex
-                shutil.copyfile(complete, damaged)
-                with closing(sqlite3.connect(damaged)) as db, db:
-                    db.execute("PRAGMA foreign_keys=ON")
+                damaged = testkit.clone(self, complete)
+                with session(damaged, "identity", write=True) as db:
                     deleted = db.execute("DELETE FROM identity_versions WHERE actor_id=? AND (? IS NULL OR version=?)",
                                          (actor, version, version))
                     self.assertEqual(deleted.rowcount, 3 if version is None else 1)
                     if not keep_mapping:
                         self.assertEqual(db.execute("DELETE FROM identity_actors WHERE actor_id=?", (actor,)).rowcount, 1)
-                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
-                    self.assertIsNone(db.execute("PRAGMA foreign_key_check").fetchone())
-                damaged.chmod(0o400)
+                    self.assertEqual(testkit.orphans(db), [])
                 self.reject_account(damaged, "版本历史" if keep_mapping else "操作人映射")
 
     def test_empty_accounts_and_unknown_initial_time(self):
-        empty, imported = self.root / "空快照", self.root / "首版时间未知"
+        empty, imported = testkit.fresh(self), testkit.clone(self, self.accounts)
         identity.Identity(empty)
-        shutil.copyfile(self.accounts, imported)
-        with closing(sqlite3.connect(imported)) as db, db:
+        with session(imported, "identity", write=True) as db:
             self.assertEqual(db.execute("UPDATE identity_versions SET changed_at=NULL WHERE version=1").rowcount, 1)
         for index, path in enumerate((empty, imported)):
-            path.chmod(0o400)
             before = fingerprint(path)
             pair = self.root / f"健康清单{index}"
             self.command("pair-manifest", self.db, path, *self.options, "-o", pair)
@@ -351,37 +354,22 @@ class PairTest(CommandTest):
     def test_contiguous_prefix_requires_reserved_manifest(self):
         complete, actor = self.three_versions()
         self.command("pair-manifest", self.db, complete, *self.options, "-o", self.catalog)
-        short, later = self.root / "较短历史", self.root / "事后清单"
-        shutil.copyfile(complete, short)
-        with closing(sqlite3.connect(short)) as db, db:
+        short, later = testkit.clone(self, complete), self.root / "事后清单"
+        with session(short, "identity", write=True) as db:
             deleted = db.execute("DELETE FROM identity_versions WHERE actor_id=? AND version=3", (actor,))
             self.assertEqual(deleted.rowcount, 1)
-        short.chmod(0o400)
         before = [fingerprint(p) for p in (complete, short, self.catalog)]
-        self.command("pair-verify", self.db, short, *self.options, "-m", self.catalog, error="账号库字节摘要")
+        self.command("pair-verify", self.db, short, *self.options, "-m", self.catalog, error="账号库内容摘要")
         # 只看连续的 1、2 版，无法断言曾存在第 3 版。
         self.command("pair-manifest", self.db, short, *self.options, "-o", later)
         self.command("pair-verify", self.db, short, *self.options, "-m", later)
         self.assertEqual(before, [fingerprint(p) for p in (complete, short, self.catalog)])
 
     def test_preflight_keeps_six_column_account_snapshots_read_only(self):
-        old, current, reference, baseline = (self.root / n for n in ("六列", "当前业务", "当前清单", "业务清单"))
-        backup(self.accounts, old)
-        backup(self.db, current)
-        # 在临时副本重建六列旧表，兼容没有 DROP COLUMN 的 SQLite。
-        with closing(sqlite3.connect(old)) as db, db:
-            db.execute("ALTER TABLE identity_versions RENAME TO temporary_versions")
-            db.execute("""
-                CREATE TABLE identity_versions(
-                    actor_id TEXT NOT NULL REFERENCES identity_actors(actor_id),
-                    version INTEGER NOT NULL CHECK(version > 0),
-                    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
-                    role TEXT NOT NULL, stations TEXT NOT NULL, changed_at TEXT,
-                    PRIMARY KEY(actor_id,version)) WITHOUT ROWID
-            """)
-            db.execute("""INSERT INTO identity_versions
-                          SELECT actor_id,version,enabled,role,stations,changed_at FROM temporary_versions""")
-            db.execute("DROP TABLE temporary_versions")
+        old, current = testkit.clone(self, self.accounts), testkit.clone(self, self.db)
+        reference, baseline = self.root / "当前清单", self.root / "业务清单"
+        with physical(old) as cursor:
+            cursor.execute("ALTER TABLE identity_versions DROP COLUMN hidden_pages")
         original = fingerprint(old)
         self.command("manifest", self.db, "-o", baseline)
         self.command("pair-manifest", self.db, old, *self.options, "-o", self.catalog)
@@ -393,40 +381,38 @@ class PairTest(CommandTest):
         self.assertIn("有效站点授权新增 0 对，移除 0 对", result)
         self.assertEqual(fingerprint(old), original)
 
+        with session(old, "identity") as db:
+            self.assertNotIn("hidden_pages", db.columns("identity_versions"))
+
     def test_two_table_boundary(self):
-        old = self.root / "旧格式副本"
-        shutil.copyfile(self.accounts, old)
-        with closing(sqlite3.connect(old)) as db, db:
-            db.execute("DROP TABLE IF EXISTS identity_versions")
+        old = testkit.clone(self, self.accounts)
+        with physical(old) as cursor:
+            cursor.execute("DROP TABLE identity_versions")
         self.reject_account(old, "两表")
 
     def test_preflight(self):
         complete, actor = self.three_versions()
-        baseline = self.root / "基准 #1"
-        catalog = self.root / "独立原单 #2"
+        baseline, catalog = self.root / "基准 #1", self.root / "独立原单 #2"
         self.command("manifest", self.db, "-o", baseline)
         self.command("pair-manifest", self.db, complete, *self.options, "-o", catalog)
-        shorter, other = self.root / "少末版", self.root / "不同业务"
-        shutil.copyfile(complete, shorter)
-        with closing(sqlite3.connect(shorter)) as db, db:
-            deleted = db.execute("DELETE FROM identity_versions WHERE actor_id=? AND version=3", (actor,))
-            self.assertEqual(deleted.rowcount, 1)
-        gap, prior = self.root / "缺中间版", self.root / "旧单"
-        shutil.copyfile(complete, gap)
-        with closing(sqlite3.connect(gap)) as db, db:
-            db.execute("DELETE FROM identity_versions WHERE actor_id=? AND version=2", (actor,))
-        payload = recover.load_manifest(catalog, recover.PAIR_FORMAT)
-        recover.write_manifest(prior, dict(payload, accounts=recover.file_hash(gap).hex()))
-        shutil.copyfile(self.db, other)
-        with closing(sqlite3.connect(other)) as db, db:
-            db.execute("ANALYZE")
-        self.assertIn("文件字节不同", self.command("verify", other, "-m", baseline))
+        shorter, gap = testkit.clone(self, complete), testkit.clone(self, complete)
+        for target, version in ((shorter, 3), (gap, 2)):
+            with session(target, "identity", write=True) as db:
+                deleted = db.execute("DELETE FROM identity_versions WHERE actor_id=? AND version=?", (actor, version))
+                self.assertEqual(deleted.rowcount, 1)
+        prior = self.root / "旧单"
+        with patch.object(recover, "check_account_history"):
+            self.command("pair-manifest", self.db, gap, *self.options, "-o", prior)
+        other = testkit.clone(self, self.db)
+        with session(other, "business", write=True) as db:
+            db.execute("UPDATE daily SET kwh=kwh+1 WHERE station='S2'")
         alternate = self.root / "另一业务清单"
         self.command("manifest", other, "-o", alternate)
         wrong_size = self.root / "标记异常"
         payload = recover.load_manifest(baseline)
-        payload["file"]["bytes"] = float(payload["file"]["bytes"])
+        payload["tables"]["daily"]["rows"] = float(payload["tables"]["daily"]["rows"])
         recover.write_manifest(wrong_size, payload)
+        empty = testkit.fresh(self)
         broken = self.root / "虚构受损文件"
         broken.write_text("虚构敏感值")
         for path in self.root.iterdir():
@@ -447,37 +433,35 @@ class PairTest(CommandTest):
             self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
 
         check()
-        check("账号库字节摘要", accounts=self.accounts)
-        check("账号库字节摘要", accounts=shorter)
+        check("账号库内容摘要", accounts=self.accounts)
+        check("账号库内容摘要", accounts=shorter)
         check("版本历史", accounts=gap, pair=prior)
         check("业务库", business=other)
         check("两份清单", reference=alternate)
-        check("文件长度", reference=wrong_size)
+        check("清单损坏", reference=wrong_size)
         check("程序提交", commit="b" * 40)
         check("提交号", commit="abc")
         check("备份时点", stamp="2026-11-02T08:00:00+08:00")
         check("时区", stamp="2026-11-01T08:00:00")
-        check("业务库", business=broken)
-        check("账号库", accounts=broken)
+        check("业务库", business=empty)
+        check("账号库", accounts=empty)
         check("配对清单", pair=broken)
         check("业务基准清单", reference=broken)
-        check("业务基准清单", reference=self.root / "虚构未提供文件")
+        check("存在", reference=self.root / "虚构未提供文件")
         check("独立", reference=catalog)
-        check("独立", pair=complete)
+        check("独立", accounts=self.db)
 
     def test_preflight_compares_restored_access_without_disclosing_accounts(self):
-        source = self.root / "identity"
+        source = testkit.clone(self, self.accounts)
         directory = identity.AccountDirectory(source)
         actor = directory.list()[0]["actorId"]
         identity.create_account(source, uuid4().hex, uuid4().hex, "manager", ["S1", "S2"])
         manager, = (r["actorId"] for r in directory.list() if r["role"] == "manager")
-        target = self.root / "拟恢复"
-        backup(source, target)
+        target = testkit.clone(self, source)
         directory.update(actor, 1, enabled=False)
         directory.update(manager, 1, role="manager", stations=["S2"])
         identity.create_account(source, uuid4().hex, uuid4().hex, "reviewer", ["S1"])
-        current = self.root / "当前"
-        backup(source, current)
+        current = testkit.clone(self, source)
         reference = self.root / "当前清单"
         baseline = self.root / "业务清单"
         self.command("manifest", self.db, "-o", baseline)
@@ -492,16 +476,16 @@ class PairTest(CommandTest):
             self.assertIn(expected, result)
         for hidden in (actor, manager, self.username, "S1", "S2", "reviewer", "operator"):
             self.assertNotIn(hidden, result)
-        self.command(*args, "--compare-current", current, self.catalog, error="各自独立")
+        self.command(*args, "--compare-current", current, self.catalog, error="独立")
         self.command(*args, "--compare-current", self.accounts, reference, error="当前账号库与预留")
         self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
 
     def test_preflight_can_compare_department_scope_with_identical_account_grants(self):
-        actor, = recover.account_access(self.accounts)
-        current, accounts, reference, baseline = (self.root / n for n in ("当前业务", "当前账号", "当前配对", "业务清单"))
-        backup(self.db, current)
-        backup(self.accounts, accounts)
-        with closing(sqlite3.connect(current)) as db, db:
+        actor, = recover.account_state(self.accounts)[1]
+        reference, baseline = self.root / "当前配对", self.root / "业务清单"
+        current = testkit.clone(self, self.db)
+        accounts = testkit.clone(self, self.accounts)
+        with session(current, "business", write=True) as db:
             # 虚构一站运行员关联到未命中获准部门的档案。账号库本身没有变化。
             db.execute("INSERT INTO trial_account_bindings VALUES(?,?,?,?,?,?,?)",
                        (actor, 1, "S1-U03", '["S1-RUN"]', 1, uuid4().hex, self.stamp))
@@ -521,7 +505,7 @@ class PairTest(CommandTest):
         self.assertIn("关联或命中来源变化 1 个", result)
         for hidden in (actor, "S1", self.username, current.name, self.commit):
             self.assertNotIn(hidden, result)
-        self.command(*args, "--current-business", self.db, error="各自独立")
+        self.command(*args, "--current-business", self.db, error="独立")
         self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
         reverse = self.root / "另一基准"
         self.command("manifest", current, "-o", reverse)
@@ -531,10 +515,9 @@ class PairTest(CommandTest):
         self.assertIn("有效站点授权新增 0 对，移除 1 对", result)
 
     def test_linked_scope_counts_a_station_once_and_honors_both_disable_flags(self):
-        actor, = recover.account_access(self.accounts)
+        actor, = recover.account_state(self.accounts)[1]
         active = {actor: dict(actorId=actor, enabled=True, stations=["S1", "S2"])}
-        with closing(sqlite3.connect(self.db)) as db, db:
-            db.row_factory = sqlite3.Row
+        with session(self.db, "business", write=True) as db:
             for version, (uid, departments, expected) in enumerate((
                 ("S1-U04", ["S1-PRD", "S1-RUN"], ["S1", "S2"]),  # 兼职组及其上级同时命中
                 ("S1-U04", ["S1-FIELD"], ["S2"]),
@@ -549,43 +532,42 @@ class PairTest(CommandTest):
                 self.assertEqual(recover.linked_scope(db, disabled)[0], set())
 
     def test_current_business_must_match_pair_and_have_resolvable_bindings(self):
-        current, accounts, reference, baseline = (self.root / n for n in ("当前业务", "当前账号", "当前配对", "业务清单"))
-        backup(self.db, current)
-        backup(self.accounts, accounts)
+        reference, baseline = self.root / "当前配对", self.root / "业务清单"
+        current = testkit.clone(self, self.db)
+        accounts = testkit.clone(self, self.accounts)
         self.command("manifest", self.db, "-o", baseline)
         self.command("pair-manifest", self.db, self.accounts, *self.options, "-o", self.catalog)
         self.command("pair-manifest", current, accounts, *self.options, "-o", reference)
         args = ["preflight", self.db, self.accounts, *self.options, "--business-manifest", baseline,
                 "--pair-manifest", self.catalog, "--current-business", current, "--compare-current", accounts]
         self.assertIn("有效站点授权新增 0 对，移除 0 对", self.command(*args, reference))
-        sidecar = self.root / (current.name + "-wal")
-        sidecar.touch()
-        self.command(*args, reference, error="伴随文件")
-        sidecar.unlink()
         original = recover.linked_difference
 
         def changed(*files):
             notice = original(*files)
-            os.utime(current, ns=(current.stat().st_atime_ns, current.stat().st_mtime_ns - 1000000000))
+            with session(current, "business", write=True) as db:
+                db.execute("UPDATE daily SET kwh=kwh+1 WHERE station='S2'")
             return notice
 
         with patch.object(recover, "linked_difference", changed):
             self.assertNotIn("预检通过", self.command(*args, reference, error="输入发生变化"))
 
-        actor, = recover.account_access(accounts)
-        with closing(sqlite3.connect(current)) as db, db:
+        actor, = recover.account_state(accounts)[1]
+        with session(current, "business", write=True) as db:
             db.execute("INSERT INTO trial_account_bindings VALUES(?,?,?,?,?,?,?)",
                        (actor, 1, "未知档案", '["S1-RUN"]', 1, uuid4().hex, self.stamp))
         self.assertNotIn("预检通过", self.command(*args, reference, error="当前业务库与预留"))
         other = self.root / "错档配对"
-        self.command("pair-manifest", current, accounts, *self.options, "-o", other)
+        self.command("pair-manifest", current, accounts, *self.options, "-o", other, error="关联")
+        with patch.object(recover, "linked_scope"):
+            self.command("pair-manifest", current, accounts, *self.options, "-o", other)
         message = self.command(*args, other, error="关联")
         for hidden in ("预检通过", "新增", "未知档案", "S1", actor):
             self.assertNotIn(hidden, message)
 
     def test_preflight_can_check_the_current_point_against_separate_records(self):
-        current, reference, baseline = (self.root / n for n in ("当前", "当前配对", "基准"))
-        backup(self.accounts, current)
+        reference, baseline = self.root / "当前配对", self.root / "基准"
+        current = testkit.clone(self, self.accounts)
         self.command("manifest", self.db, "-o", baseline)
         self.command("pair-manifest", self.db, self.accounts, *self.options, "-o", self.catalog)
         commit, stamp = "b" * 64, "2026-11-02T08:30:00+08:00"
@@ -611,15 +593,14 @@ class PairTest(CommandTest):
         self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
 
     def test_preflight_can_pin_one_of_two_valid_current_pairs_at_the_same_point(self):
-        baseline, another, current, pinned, alternate = (
-            self.root / name for name in ("业务清单", "另份账号", "现行账号", "现行配对", "另份配对"))
+        baseline, pinned, alternate = (self.root / name for name in ("业务清单", "现行配对", "另份配对"))
         self.command("manifest", self.db, "-o", baseline)
         self.command("pair-manifest", self.db, self.accounts, *self.options, "-o", self.catalog)
-        backup(self.accounts, another)
-        source = self.root / "identity"
+        another = testkit.clone(self, self.accounts)
+        source = testkit.clone(self, self.accounts)
         directory = identity.AccountDirectory(source)
         directory.update(directory.list()[0]["actorId"], 1, enabled=False)
-        backup(source, current)
+        current = testkit.clone(self, source)
         for account, manifest in ((another, alternate), (current, pinned)):
             self.command("pair-manifest", self.db, account, *self.options, "-o", manifest)
         record = sha256(pinned.read_bytes()).hexdigest()
@@ -645,9 +626,8 @@ class PairTest(CommandTest):
 
     def test_preflight_access_requires_a_stable_and_valid_current_account_copy(self):
         original = self.root / "业务原单"
-        current = self.root / "虚构现账号"
         reference = self.root / "虚构现清单"
-        backup(self.accounts, current)
+        current = testkit.clone(self, self.accounts)
         self.command("manifest", self.db, "-o", original)
         self.command("pair-manifest", self.db, self.accounts, *self.options, "-o", self.catalog)
         self.command("pair-manifest", self.db, current, *self.options, "-o", reference)
@@ -655,22 +635,26 @@ class PairTest(CommandTest):
                 "--pair-manifest", self.catalog, "--compare-current", current, reference]
         self.assertIn("新增 0 对，移除 0 对", self.command(*args))
         report = recover.access_difference
-        for victim in (current, reference):
+        for victim in (reference, current):
             def change(*values):
-                stat = victim.stat()
-                os.utime(victim, ns=(stat.st_atime_ns, stat.st_mtime_ns - 1000000000))
+                if victim == current:
+                    with session(current, "identity", write=True) as db:
+                        db.execute("UPDATE identity_versions SET enabled=0")
+                else:
+                    stat = victim.stat()
+                    os.utime(victim, ns=(stat.st_atime_ns, stat.st_mtime_ns - 1000000000))
                 return report(*values)
 
             with patch.object(recover, "access_difference", change):
                 log = self.command(*args, error="输入发生变化")
                 self.assertNotIn("预检通过", log)
                 self.assertNotIn("重新启用", log)
-        with closing(sqlite3.connect(current)) as db, db:
+        with session(current, "identity", write=True) as db:
             db.execute("UPDATE identity_versions SET stations='invalid'")
         # 即使账号快照与重新制出的清单一致，非法范围也不能进入比较结果。
         bad_manifest = self.root / "重制"
-        self.command("pair-manifest", self.db, current, *self.options, "-o", bad_manifest)
-        log = self.command(*args[:-1], bad_manifest, error="授权变化")
+        self.command("pair-manifest", self.db, current, *self.options, "-o", bad_manifest, error="授权配置")
+        log = self.command(*args, error="授权变化")
         self.assertNotIn("invalid", log)
         self.assertNotIn("预检通过", log)
 
@@ -682,23 +666,23 @@ class PairTest(CommandTest):
             self.assertIn(text, message)
 
     def test_preflight_cli_requires_both_manifests(self):
-        args = [sys.executable, "-E", "-B", recover.__file__, "preflight", self.db, self.accounts, *self.options]
+        args = [sys.executable, "-E", "-B", recover.__file__, "preflight", *self.options]
         reference = ["--business-manifest", self.root / "虚构基准"]
         pair = ["--pair-manifest", self.catalog]
         extra = self.root / "虚构多余参数"
         for options in (reference, pair, [*reference, *pair, "-o", extra],
-                        [*reference, *pair, "--compare-current", extra],
+                        [*reference, *pair, "--compare-current"],
                         [*reference, *pair, "--current-point", self.commit, self.stamp],
-                        [*reference, *pair, "--current-business", extra],
-                        [*reference, *pair, "--compare-current", extra, self.catalog,
-                         "--current-business", extra, "--current-business", self.db],
+                        [*reference, *pair, "--current-business"],
+                        [*reference, *pair, "--compare-current", extra, "--current-business", "--current-business"],
                         [*reference, *pair, "--expect-current-pair-sha256", "c"*64],
-                        [*reference, *pair, "--compare-current", extra, self.catalog,
+                        [*reference, *pair, "--compare-current", extra,
                          "--expect-current-pair-sha256", "c"*64, "--expect-current-pair-sha256", "d"*64],
-                        [*reference, *pair, "--compare-current", extra, self.catalog, "--current-point", self.commit],
-                        [*reference, *pair, "--compare-current", extra, self.catalog,
-                         "--current-point", self.commit, self.stamp, "--current-point", self.commit, self.stamp]):
-            result = subprocess.run([*args, *options], cwd=self.root, capture_output=True, text=True, timeout=20)
+                        [*reference, *pair, "--compare-current", extra, "--current-point", self.commit],
+                        [*reference, *pair, "--compare-current", extra, "--current-point", self.commit, self.stamp,
+                         "--current-point", self.commit, self.stamp]):
+            result = subprocess.run([*args, *options], cwd=self.root, capture_output=True, text=True, timeout=20,
+                                    env=testkit.environment(self.db, self.accounts))
             self.assertEqual(result.returncode, 2)
             self.assertFalse(result.stdout)
             self.assertIn("预检参数", result.stderr)
@@ -707,33 +691,25 @@ class PairTest(CommandTest):
             self.assertFalse(extra.exists())
 
     def test_duplicate_options_never_replace_a_previous_snapshot(self):
-        original, current, reference = (self.root / n for n in ("基准", "当前", "当前配对"))
-        backup(self.accounts, current)
-        self.command("manifest", self.db, "-o", original)
-        self.command("pair-manifest", self.db, self.accounts, *self.options, "-o", self.catalog)
-        self.command("pair-manifest", self.db, current, *self.options, "-o", reference)
-        args = ["preflight", self.db, self.accounts, *self.options,
-                "--business-manifest", original, "--pair-manifest", self.catalog,
-                "--compare-current", current, reference]
-        extra = self.root / "虚构错误输入"
-        before = {p: fingerprint(p) for p in self.root.iterdir()}
-        for duplicate in (["--compare-current", extra, reference], ["--compare-current", current, reference],
-                          ["--compare-curr", extra, reference], ["--business-manifest", extra], [f"--pair-manifest={extra}"],
+        original, reference, extra = (self.root / n for n in ("基准", "当前配对", "虚构错误输入"))
+        args = ["preflight", *self.options, "--business-manifest", original, "--pair-manifest", self.catalog,
+                "--compare-current", reference]
+        for duplicate in (["--compare-current", extra], ["--compare-current", reference],
+                          ["--compare-curr", extra], ["--business-manifest", extra], [f"--pair-manifest={extra}"],
                           ["--commit", "b"*40], ["--backup-time", "2026-11-02T08:00:00+08:00"]):
             with self.subTest(flag=duplicate[0]):
-                result = subprocess.run([sys.executable, "-B", recover.__file__, "preflight",
-                                         *duplicate, *args[1:]], capture_output=True, text=True, timeout=20)
+                result = subprocess.run([sys.executable, "-B", recover.__file__, "preflight", *duplicate, *args[1:]],
+                                        capture_output=True, text=True, timeout=20, env=testkit.environment(self.db))
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
                 self.assertIn("预检参数", result.stderr)
                 self.assertNotIn(str(self.root), result.stderr)
-        for argv in (["verify", self.db, "-m", extra, "--manifest", original],
-                     ["manifest", self.db, "--output", extra, "-o", self.root / "新清单"]):
-            with self.subTest(action=argv[0]), redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
-                with self.assertRaises(SystemExit) as error:
-                    recover.main(list(map(str, argv)))
-                self.assertEqual(error.exception.code, 2)
-        self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir()})
+        for argv in (["verify", "-m", extra, "--manifest", original],
+                     ["manifest", "--output", extra, "-o", self.root / "新清单"]):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                recover.main(list(map(str, argv)))
+            self.assertEqual(error.exception.code, 2)
+        self.assertFalse(list(self.root.iterdir()))
 
     def test_preflight_protects_all_inputs(self):
         reference = self.root / "基准"
@@ -745,79 +721,63 @@ class PairTest(CommandTest):
         alias.symlink_to(reference)
         self.command(*args, alias, error="软链接")
         alias.unlink()
-        os.link(self.db, alias)
+        os.link(self.catalog, alias)
         self.command(*args, alias, error="独立")
-        sidecar = self.root / (self.accounts.name + "-wal")
-        sidecar.touch()
-        self.command(*args, reference, error="伴随文件")
-        sidecar.unlink()
-        original = recover.file_hash
-        for victim in (reference, self.catalog, self.db, self.accounts):
-            def change(path):
-                value = original(path)
-                if path == self.accounts.resolve():
-                    stat = victim.stat()
-                    os.utime(victim, ns=(stat.st_atime_ns, stat.st_mtime_ns - 1000000000))
-                return value
-
-            with patch.object(recover, "file_hash", change):
-                log = self.command(*args, reference, error="输入发生变化")
-                self.assertNotIn("预检通过", log)
+        original = recover.linked_scope
+        for victim in (reference, self.catalog):
+            def change(*values):
+                result = original(*values)
+                info = victim.stat()
+                os.utime(victim, ns=(info.st_atime_ns, info.st_mtime_ns-1000000000))
+                return result
+            with patch.object(recover, "linked_scope", change):
+                self.command(*args, reference, error="输入发生变化")
 
     def test_account_damaged_before_pairing(self):
-        broken = self.root / "损坏副本"
-        shutil.copyfile(self.accounts, broken)
-        with closing(sqlite3.connect(broken)) as db:
-            page = db.execute("SELECT rootpage FROM sqlite_master WHERE name='identity_versions'").fetchone()[0]
-            size = db.execute("PRAGMA page_size").fetchone()[0]
-        self.assertGreater(page, 1)
-        with broken.open("r+b") as stream:
-            stream.seek((page-1)*size)
-            stream.write(bytes(size))
-        self.reject_account(broken, "账号库完整性")
-        broken.write_bytes(b"not a database")
-        self.reject_account(broken, "账号库完整性")
-
+        empty = testkit.fresh(self)
+        self.reject_account(empty, "完整性")
+        with closing(connect(empty)) as raw:
+            self.assertEqual(Connection(raw, empty).tables(), set())
         for sql, reason in (("DELETE FROM identity_actors", "账号库外键"),
+                            ("DELETE FROM identity_accounts", "账号库外键"),
                             ("DROP TABLE identity_actors", "账号库结构"),
-                            ("UPDATE identity_versions SET role=zeroblob(1)", "账号库字段类型")):
-            with self.subTest(sql=sql):
-                shutil.copyfile(self.accounts, broken)
-                with closing(sqlite3.connect(broken)) as db, db:
-                    db.execute("PRAGMA foreign_keys=OFF")
-                    db.execute(sql)
-                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+                            ("ALTER TABLE identity_versions MODIFY role LONGBLOB NOT NULL", "账号库字段类型"),
+                            ("UPDATE identity_accounts SET salt=CHAR(0)", "完整性"),
+                            ("UPDATE identity_accounts SET password_hash=CHAR(0)", "完整性"),
+                            ("UPDATE identity_accounts SET role='reviewer'", "授权配置"),
+                            ("UPDATE identity_versions SET hidden_pages='[1]'", "授权配置")):
+            with self.subTest(reason=reason):
+                broken = testkit.clone(self, self.accounts)
+                with physical(broken, orphan=True) as cursor:
+                    cursor.execute(sql)
                 self.reject_account(broken, reason)
 
     def test_account_schema_before_pairing(self):
-        damaged = self.root / "结构异常副本"
-        for original, replacement in (("version INTEGER", "version TEXT"),
-                                      ("changed_at TEXT", "other TEXT"),
-                                      ("PRIMARY KEY(actor_id,version)", "PRIMARY KEY(version,actor_id)"),
-                                      ("REFERENCES identity_actors(actor_id)", "")):
-            with self.subTest(change=original):
-                shutil.copyfile(self.accounts, damaged)
-                with closing(sqlite3.connect(damaged)) as db, db:
-                    ddl = db.execute("SELECT sql FROM sqlite_master WHERE name='identity_versions'").fetchone()[0]
-                    self.assertIn(original, ddl)
-                    db.execute("ALTER TABLE identity_versions RENAME TO previous")
-                    db.execute(ddl.replace(original, replacement))
-                    db.execute("INSERT INTO identity_versions SELECT * FROM previous")
-                    db.execute("DROP TABLE previous")
-                self.reject_account(damaged, "账号库结构")
+        changed_rule = testkit.clone(self, self.accounts)
+        with physical(changed_rule) as cursor:
+            cursor.execute("ALTER TABLE identity_actors DROP FOREIGN KEY identity_actors_ibfk_1")
+            cursor.execute("ALTER TABLE identity_actors ADD FOREIGN KEY(username) REFERENCES identity_accounts(username)")
+        self.reject_account(changed_rule, "结构")
+        for change in ("MODIFY version DOUBLE NOT NULL", "RENAME COLUMN changed_at TO other",
+                       "DROP PRIMARY KEY, ADD PRIMARY KEY(version,actor_id)",
+                       "DROP FOREIGN KEY identity_versions_ibfk_1",
+                       "ADD COLUMN other BIGINT"):
+            with self.subTest(change=change):
+                damaged = testkit.clone(self, self.accounts)
+                with physical(damaged, orphan=True) as cursor:
+                    if change.startswith("DROP PRIMARY KEY"):
+                        cursor.execute("CREATE INDEX by_actor ON identity_versions(actor_id)")
+                    cursor.execute("ALTER TABLE identity_versions " + change)
+                self.reject_account(damaged, "结构")
 
     def test_interleaved_recovery(self):
-        directory = identity.AccountDirectory(self.root / "identity")
+        second, third = testkit.clone(self, self.accounts), testkit.clone(self, self.db)
+        directory = identity.AccountDirectory(second)
         actor = directory.list()[0]["actorId"]
-        menu = {"hidden_pages": ["daily"]} if hasattr(identity, "MENU_PAGE_IDS") else {}
-        directory.update(actor, 1, role="manager", stations=["S2"], **menu)
-        second, third = self.root / "新身份", self.root / "新业务"
-        backup(self.root / "identity", second)
-        with closing(sqlite3.connect(self.root / "source")) as db, db:
+        directory.update(actor, 1, role="manager", stations=["S2"], hidden_pages=["daily"])
+        with session(third, "business", write=True) as db:
             db.execute("INSERT INTO daily VALUES ('S1','2024-02-29',27,1)")
-        backup(self.root / "source", third)
         before = {p: fingerprint(p) for p in (self.db, self.accounts, second, third)}
-        # 第一次只换账号，第二次只换业务。未变的另一份沿用原始封存字节。
         points = [(self.db, self.accounts), (self.db, second), (third, second)]
         pairs, catalogs = [], {}
         for i, (business, accounts) in enumerate(points):
@@ -827,25 +787,21 @@ class PairTest(CommandTest):
             pairs.append([*flags, "-m", pair])
             data = json.loads(pair.read_bytes())
             self.assertEqual(set(data), {"format", "commit", "backupTime", "business", "accounts", "checksum"})
-            for key, file in (("business", business), ("accounts", accounts)):
-                self.assertEqual(data[key], sha256(file.read_bytes()).hexdigest())
+            self.assertEqual(data["business"], recover.digest(recover.inventory(business)))
+            self.assertEqual(data["accounts"], recover.account_state(accounts)[0])
             for hidden in (business.name, accounts.name, self.username, actor, str(self.root), "S1-D1"):
                 self.assertNotIn(hidden, pair.read_text())
             if business not in catalogs:
                 catalogs[business] = self.root / f"business-{i}"
                 self.command("manifest", business, "-o", catalogs[business])
-        base, diff = self.root / "base", self.root / "increment"
-        self.command("full", self.db, "-o", base)
-        self.command("delta", self.db, third, "-o", diff)
         for i in (2, 1, 0):
             business, accounts = points[i]
-            recovered, copy = self.root / f"rebuilt-{i}", self.root / f"copy-{i}"
-            self.command("restore", base, *([diff] if i == 2 else []), "-m", catalogs[business], "-o", recovered)
-            shutil.copyfile(accounts, copy)
+            recovered, copy = testkit.clone(self, business), testkit.clone(self, accounts)
+            self.command("verify", recovered, "-m", catalogs[business])
             self.command("pair-verify", recovered, copy, *pairs[i])
             self.command("pair-verify", recovered, second if i == 0 else self.accounts,
-                         *pairs[i], error="账号库字节摘要")
-            self.command("pair-verify", self.db if i == 2 else third, copy, *pairs[i], error="业务库字节摘要")
+                         *pairs[i], error="账号库内容摘要")
+            self.command("pair-verify", self.db if i == 2 else third, copy, *pairs[i], error="业务库内容摘要")
         self.command("pair-verify", third, second, *pairs[0], error="业务库、账号库")
         self.assertEqual(before, {p: fingerprint(p) for p in before})
 
@@ -861,6 +817,7 @@ class PairTest(CommandTest):
         self.command(*verify, "--commit", self.commit, "--backup-time", "2026-11-02T08:00:00+08:00", error="备份时点")
         self.command("verify", self.db, "-m", self.catalog, error="清单损坏")
         original = self.catalog.read_bytes()
+        self.catalog.chmod(0o600)
         for data in (b"", original[:-1], original + b"\n", original.replace(b"2026", b"2025")):
             self.catalog.write_bytes(data)
             self.command(*verify, *self.options, error="清单损坏")
@@ -874,147 +831,148 @@ class PairTest(CommandTest):
         self.command(*verify, *self.options, error="清单损坏")
 
     def test_roles_aliases_and_changes(self):
-        out = self.catalog
-        create = ["pair-manifest", self.db, self.accounts, *self.options, "-o"]
-        alias, demo = self.root / "alias", self.root / "demo"
-        os.link(self.db, alias)
-        link = self.root / "link"
-        link.symlink_to(self.accounts)
-        backup(self.db, demo)
-        with closing(sqlite3.connect(demo)) as db, db:
-            db.execute("PRAGMA application_id=0")
-        for a, b, reason in ((self.db, alias, "独立"), (demo, self.accounts, "账号模式"),
-                             (self.db, link, "软链接"), (self.db, self.root / "missing", "齐全"),
+        demo = testkit.fresh(self)
+        with create_server(demo):
+            pass
+        args = [*self.options, "-o", self.catalog]
+        for a, b, reason in ((self.db, self.db, "独立"), (demo, self.accounts, "账号模式"),
+                             (self.db, replace(self.db, host="localhost"), "独立"),
                              (self.accounts, self.db, "业务库"), (self.db, demo, "账号库")):
-            self.command("pair-manifest", a, b, *self.options, "-o", out, error=reason)
-            self.assertFalse(out.exists())
-        for conflict in (self.db, alias, self.accounts):
-            self.command(*create, conflict, error="已存在")
-        sidecar = self.root / (self.accounts.name+"-wal")
-        sidecar.touch()
-        self.command(*create, out, error="伴随文件")
-        sidecar.unlink()
-        self.command(*create, out)
-        verify = ["pair-verify", self.db, self.accounts, *self.options, "-m"]
-        self.command(*verify, alias, error="独立")
-        original = recover.file_hash
-        for victim in (out, self.accounts, self.db):
-            def change(path):
-                value = original(path)
-                if path == self.accounts.resolve():
-                    stat = victim.stat()
-                    os.utime(victim, ns=(stat.st_atime_ns, stat.st_mtime_ns-1000000000))
-                return value
+            self.command("pair-manifest", a, b, *args, error=reason)
+            self.assertFalse(self.catalog.exists())
+        for purpose, sql in (("business", "UPDATE daily SET kwh=kwh+1 WHERE station='S2'"),
+                             ("identity", "UPDATE identity_versions SET enabled=1-enabled")):
+            original = recover.linked_scope
+            target = self.db if purpose == "business" else self.accounts
 
-            with patch.object(recover, "file_hash", change):
-                self.command(*verify, out, error="输入发生变化")
-                if victim != out:
-                    dest = self.root / "changed"
-                    self.command(*create, dest, error="输入发生变化")
-                    self.assertFalse(dest.exists())
+            def change(*values):
+                result = original(*values)
+                with session(target, purpose, write=True) as db:
+                    db.execute(sql)
+                return result
+
+            with patch.object(recover, "linked_scope", change):
+                self.command("pair-manifest", self.db, self.accounts, *args, error="输入发生变化")
+                self.assertFalse(self.catalog.exists())
+            self.command("pair-manifest", self.db, self.accounts, *args)
+            self.command("pair-manifest", self.db, self.accounts, *args, error="已存在")
+            with patch.object(recover, "linked_scope", change):
+                self.command("pair-verify", self.db, self.accounts, *self.options, "-m", self.catalog,
+                             error="输入发生变化")
+            self.catalog.unlink()
 
 
 class FileTest(CommandTest):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.source, self.manifest, self.destination = [self.root / s for s in ("source", "manifest", "out")]
-        with closing(sqlite3.connect(self.source)) as db, db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA page_size=1024")
-            recover.business.initialize_business(db)
-        self.command("manifest", self.source, "-o", self.manifest)
+        super().setUp()
+        self.source = self.root / "sample.sql"
+        self.destination = self.root / "rebuilt.sql"
+        self.export(self.source, b"-- MySQL dump: synthetic fixture\nSELECT 1;\n")
 
-    def rejected(self, *args, reason="未完成"):
+    @staticmethod
+    def export(path, content):
+        if path.exists():
+            path.chmod(0o600)
+        path.write_bytes(content)
+        path.chmod(0o400)
+        return sha256(content).hexdigest()
+
+    def rejected(self, *args, reason="未完成", output=None):
         before = {p: fingerprint(p) for p in self.root.iterdir() if p.is_file()}
-        self.command(*args, "-o", self.destination, error=reason)
+        dest = output or self.destination
+        self.command(*args, "-o", dest, error=reason)
         self.assertEqual(before, {p: fingerprint(p) for p in self.root.iterdir() if p.is_file()})
-        self.assertFalse(os.path.lexists(self.destination))
+        self.assertFalse(os.path.lexists(dest))
 
     def test_logical_equivalence_and_content_checks(self):
-        copy = self.root / "copy"
-        backup(self.source, copy)
-        with closing(sqlite3.connect(copy)) as db, db:
-            db.executescript("""
-                CREATE TEMP TABLE tmp AS SELECT * FROM daily ORDER BY station DESC, day DESC;
-                DELETE FROM daily;
-                INSERT INTO daily SELECT * FROM tmp;
-                ANALYZE;
-            """)
-        self.assertIn("文件字节不同", self.command("verify", copy, "-m", self.manifest))
-        self.command("verify", copy, "-m", self.manifest, "--exact", error="文件与目标清单不一致")
-        self.rejected("restore", copy, "-m", self.manifest, reason="目标清单")
+        source = testkit.fresh(self)
+        with create_server(source):
+            pass
+        manifest = self.root / "外置清单"
+        self.command("manifest", source, "-o", manifest)
+        copy = testkit.clone(self, source)
+        with physical(copy) as cursor:
+            cursor.execute("CREATE TEMPORARY TABLE reordered AS SELECT * FROM daily ORDER BY station DESC, day DESC")
+            cursor.execute("DELETE FROM daily")
+            cursor.execute("INSERT INTO daily SELECT * FROM reordered")
+            cursor.execute("ANALYZE TABLE daily")
+        self.assertIn("内容一致", self.command("verify", source, copy, "-m", manifest))
+        self.command("verify", source, source, "-m", manifest, error="独立")
         for sql, issue in (("UPDATE daily SET kwh=kwh+1 WHERE station='S2'", "daily"),
-                           ("INSERT INTO sqlite_sequence VALUES('activity_records',10)", "sqlite_sequence"),
-                           ("PRAGMA user_version=7", "版本标记"),
+                           ("ALTER TABLE activity_records AUTO_INCREMENT=200", "结构"),
+                           ("UPDATE pc_storage SET purpose='business'", "模式"),
                            ("DROP TRIGGER organization_department_version", "结构")):
             with self.subTest(issue=issue):
-                backup(self.source, copy)
-                with closing(sqlite3.connect(copy)) as db, db:
-                    db.execute(sql)
-                self.command("verify", copy, "-m", self.manifest, error=issue)
+                copy = testkit.clone(self, source)
+                with physical(copy) as cursor:
+                    cursor.execute(sql)
+                self.command("verify", copy, "-m", manifest, error=issue)
+        damaged = self.root / "错误清单"
+        damaged.write_bytes(manifest.read_bytes().replace(b'"rows":', b'"rows": ', 1))
+        self.command("verify", source, "-m", damaged, error="清单损坏")
 
     def test_growth_truncation_and_rejected_chains(self):
+        # 模拟只读逻辑导出件，包含非整块文件尾。不会执行其中的文本。
         a = self.source
-        b, c, one, two, final = [self.root / s for s in ("large", "small", "one", "two", "final")]
-        backup(a, b)
-        with closing(sqlite3.connect(b)) as db, db:
-            db.execute("UPDATE training_records SET content=? WHERE id='S1-T1106'", ("虚构内容" * 5000,))
-        backup(b, c)
-        with closing(sqlite3.connect(c)) as db:
-            with db:
-                db.execute("UPDATE training_records SET content='虚构修订' WHERE id='S1-T1106'")
-            db.execute("VACUUM")
-        self.assertGreater(b.stat().st_size, max(a.stat().st_size, c.stat().st_size))
-        self.command("manifest", c, "-o", final)
-        self.command("delta", a, b, "-o", one)
-        self.command("delta", b, c, "-o", two)
-        self.command("restore", a, one, two, "-m", final, "-o", self.destination)
-        self.assertTrue(c.read_bytes() == self.destination.read_bytes())
-        self.destination.unlink()
+        b, c, one, two, full = [self.root / s for s in ("large.sql", "small.sql", "one.diff", "two.diff", "base.sql")]
+        sa = recover.file_hash(a).hex()
+        sb = self.export(b, a.read_bytes() + ("-- 虚构导出内容\n" * 5000).encode())
+        sc = self.export(c, a.read_bytes() + b"-- changed\n")
+        self.command("full", a, "--sha256", sa, "-o", full)
+        self.assertEqual(fingerprint(full)[-1], fingerprint(a)[-1])
+        self.command("delta", full, b, "--base-sha256", sa, "--sha256", sb, "-o", one)
+        self.command("delta", b, c, "--base-sha256", sb, "--sha256", sc, "-o", two)
+        for chain, expected in (((full,), a), ((full, one), b), ((full, one, two), c)):
+            self.command("restore", *chain, "--sha256", recover.file_hash(expected).hex(), "-o", self.destination)
+            self.assertTrue(expected.read_bytes() == self.destination.read_bytes())
+            self.assertEqual(self.destination.stat().st_mode & 0o777, 0o400)
+            self.destination.unlink()
         for chain in ((c, one, two), (a, two, one), (a, one, one), (a, two), (a, one),
-                      (a,), (a, self.root / "missing"), (one, two)):
+                      (a,), (a, self.root / "missing.diff"), (one, two)):
             with self.subTest(inputs=[p.name for p in chain]):
-                self.rejected("restore", *chain, "-m", final)
-        self.rejected("restore", a, one, two, "-m", self.manifest)
-        damaged = self.root / "broken"
+                self.rejected("restore", *chain, "--sha256", sc)
+        self.rejected("restore", a, one, two, "--sha256", sa)
+        other = self.root / "other.dmp"
+        self.export(other, a.read_bytes())
+        self.rejected("restore", other, one, two, "--sha256", sc, output=self.root / "new.dmp")
+        damaged = self.root / "broken.diff"
         raw = one.read_bytes()
         split = len(raw) // 2
         changed = raw[:split] + bytes([raw[split] ^ 1]) + raw[split + 1:]
         for data in (raw[:8], b"x" + raw[1:], raw[:-1], raw + b"x", changed,
                      changed[:-32] + sha256(changed[:-32]).digest()):
-            damaged.write_bytes(data)
-            self.rejected("restore", a, damaged, two, "-m", final)
-        damaged.write_bytes(final.read_bytes().replace(b'"rows":', b'"rows": ', 1))
-        self.rejected("restore", a, one, two, "-m", damaged, reason="清单损坏")
-        damaged.write_bytes(b"")
-        self.rejected("full", damaged)
-        self.rejected("manifest", damaged)
+            self.export(damaged, data)
+            self.rejected("restore", a, damaged, two, "--sha256", sc)
+        for digest in ("", "A"*64, sa, sc):
+            self.rejected("full", b, "--sha256", digest)
+        self.rejected("delta", a, b, "--base-sha256", sc, "--sha256", sb, output=self.root / "out.diff")
+        self.rejected("delta", a, b, "--base-sha256", sa, "--sha256", sc, output=self.root / "out.diff")
 
-    def test_no_clobber_aliases_sidecars_and_changed_inputs(self):
+    def test_no_clobber_aliases_wrong_types_and_changed_inputs(self):
         source, output = self.source, self.destination
-        alias = self.root / "alias"
+        digest = recover.file_hash(source).hex()
+        alias = self.root / "alias.sql"
         os.link(source, alias)
-        self.command("verify", source, alias, "-m", self.manifest, error="独立")
-        self.rejected("delta", source, alias, reason="独立")
-        twin = self.root / "twin"
-        shutil.copyfile(source, twin)
-        self.rejected("delta", source, twin, reason="无需生成")
-        alias_before = fingerprint(source)
-        for path in (source, alias, self.manifest):
-            self.command("full", source, "-o", path, error="已存在")
+        options = ["--base-sha256", digest, "--sha256", digest]
+        self.rejected("delta", source, alias, *options, reason="独立", output=self.root / "out.diff")
+        twin = self.root / "twin.sql"
+        self.export(twin, source.read_bytes())
+        self.rejected("delta", source, twin, *options, reason="无需生成", output=self.root / "out.diff")
+        for path in (source, alias, twin):
+            self.command("full", source, "--sha256", digest, "-o", path, error="已存在")
         output.symlink_to(self.root / "absent")
-        self.command("restore", source, "-m", self.manifest, "-o", output, error="已存在")
+        self.command("restore", source, "--sha256", digest, "-o", output, error="已存在")
         self.assertTrue(output.is_symlink())
         output.unlink()
-        for suffix in ("-wal", "-journal", "-shm"):
-            for target in (source, output):
-                sidecar = Path(str(target) + suffix)
-                sidecar.write_bytes(b"pending")
-                self.rejected("full", source, reason="伴随文件")
-                sidecar.unlink()
-        self.assertEqual(fingerprint(source), alias_before)
+        link = self.root / "link.sql"
+        link.symlink_to(source)
+        self.rejected("full", link, "--sha256", digest, reason="软链接")
+        for ext in ("bin", "dat", "ibd"):
+            other = self.root / ("sample." + ext)
+            self.export(other, source.read_bytes())
+            self.rejected("full", other, "--sha256", digest, reason="只读")
+        twin.chmod(0o600)
+        self.rejected("full", twin, "--sha256", digest, reason="只读")
         with self.assertRaisesRegex(recover.Mismatch, "输入发生变化"):
             with recover.publish(output, [twin]):
                 twin.write_bytes(b"changed")
@@ -1026,15 +984,9 @@ class FileTest(CommandTest):
         self.assertFalse(any(p.is_dir() for p in self.root.iterdir()))
 
     def test_value_type_and_length_boundaries(self):
-        with closing(sqlite3.connect(":memory:")) as db:
-            db.execute("CREATE TABLE demo(id INTEGER PRIMARY KEY,a,b)")
-            hashes = set()
-            samples = [(None, ""), ("", None), (1, ""), (1.0, ""), ("1", ""),
-                       (b"1", ""), ("a", "bc"), ("ab", "c")]
-            for pair in samples:
-                db.execute("INSERT OR REPLACE INTO demo VALUES(1,?,?)", pair)
-                hashes.add(recover.table_hash(db, "demo", [0])["sha256"])
-            self.assertEqual(len(samples), len(hashes))
+        samples = [(None, ""), ("", None), (1, ""), (1.0, ""), ("1", ""),
+                   (b"1", ""), ("a", "bc"), ("ab", "c")]
+        self.assertEqual(len({recover.table_hash([pair])["sha256"] for pair in samples}), len(samples))
 
 
 if __name__ == "__main__":

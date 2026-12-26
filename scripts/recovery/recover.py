@@ -1,34 +1,37 @@
-"""停服的 SQLite 副本。离线重建业务库，按备份时点核对独立双库。"""
+"""只读核验停写后独立恢复的原生业务库、身份目录和外置清单。"""
 import argparse
 import json
 import os
 import re
 import shutil
-import sqlite3
 import struct
 import sys
 import tempfile
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from datetime import datetime
 from hashlib import sha256
+from itertools import combinations, groupby
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 import check_business_restore as business
-import check_training_restore as training
-from restore_support import Mismatch, independent, require, snapshot, snapshot_state
+from database import Database, Error, session, settings
+from domain import Problem
+from identity._accounts import _ITERATIONS
+from identity.lifecycle import _public
+from restore_support import Mismatch, configured_pair, independent, require, snapshot
 
 
-FORMAT = "business-manifest-v1"
-PAIR_FORMAT = "snapshot-pair-v1"
+FORMAT = "native-business-v1"
+PAIR_FORMAT = "native-pair-v1"
 PAIR_COMMANDS = ("pair-manifest", "pair-verify", "preflight")
-MAGIC = b"PCDIFF01"
+MAGIC = {".sql": b"PCSQLD02", ".dmp": b"PCDMDP02"}
 HEADER = struct.Struct(">8sQ32sQ32s")
 NUMBER = struct.Struct(">Q")
 BLOCK = 4096
 DIGEST = sha256().digest_size
-SIDECARS = ("-wal", "-shm", "-journal")
+HEX = re.compile("[0-9a-f]{64}")
 
 
 def canonical(value):
@@ -43,11 +46,11 @@ def file_hash(path):
     return digest.digest()
 
 
-def table_hash(db, name, keys):
+def table_hash(rows):
     # 固定列数和顺序。用类型及长度分隔字段，区别空值、文本、数值与二进制原件。
     digest = sha256()
     count = 0
-    for row in business.keyed_rows(db, name, keys):
+    for row in rows:
         count += 1
         for value in row:
             if value is None:
@@ -65,34 +68,22 @@ def table_hash(db, name, keys):
     return {"rows": count, "sha256": digest.hexdigest()}
 
 
-def inventory(path):
-    """清单只留表级汇总。表名、主键及结构从配套程序的内存库取得。"""
-    with snapshot(path) as (db, mode, _), closing(sqlite3.connect(":memory:")) as template:
-        template.row_factory = sqlite3.Row
-        business.initialize_business(template)
-        schema = business.schema(template)
-        require(business.schema(db) == schema, "业务库结构不匹配，请使用配套版本")
-        require(not db.execute("PRAGMA foreign_key_check").fetchone(), "业务库外键检查未通过")
-        business.check_records(db, mode)
-        training.inspect(path)
+def digest(value):
+    return sha256(canonical(value)).hexdigest()
+
+
+def inventory(config):
+    """只使用配套程序的结构及主键次序，含内部排序列和原件字节。"""
+    with snapshot(config) as (db, mode, names):
+        schema = business.schema(db)
+        business._business_checks(db, mode, names)
+        columns, primary = business._expected(db.mysql)[:2]
         tables = {}
-        for kind, name, _, _ in schema:
-            if kind != "table":
-                continue
-            columns = template.execute(f'PRAGMA table_info("{name}")')
-            keys = [c["cid"] for c in sorted(columns, key=lambda c: c["pk"]) if c["pk"]]
-            if name == "sqlite_sequence":
-                keys = [0]
-            require(keys, "业务表缺少可核对的主键")
-            tables[name] = table_hash(db, name, keys)
-        return {
-            "format": FORMAT,
-            "mode": "account" if mode else "demo",
-            "userVersion": db.execute("PRAGMA user_version").fetchone()[0],
-            "schema": sha256(canonical(schema)).hexdigest(),
-            "tables": tables,
-            "file": {"bytes": path.stat().st_size, "sha256": file_hash(path).hex()},
-        }
+        for name in sorted(names):
+            keys = [columns[name].index(k) for k in primary[name]]
+            tables[name] = table_hash(business.keyed_rows(db, name, keys))
+        return dict(format=FORMAT, driver=config.driver, mode="account" if mode else "demo",
+                    schema=digest(schema), tables=tables)
 
 
 def write_manifest(path, data):
@@ -109,8 +100,6 @@ def load_manifest(path, kind=FORMAT):
     except ValueError:
         raise Mismatch(invalid) from None
     require(isinstance(payload, dict) and payload.get("format") == kind, invalid)
-    if kind == FORMAT:
-        require(isinstance(payload.get("tables"), dict) and isinstance(payload.get("file"), dict), invalid)
     checksum = payload.pop("checksum", None)
     require(checksum == sha256(canonical(payload)).hexdigest()
             and data == canonical(dict(payload, checksum=checksum)) + b"\n", invalid)
@@ -118,39 +107,58 @@ def load_manifest(path, kind=FORMAT):
         require(payload.keys() == {"format", "commit", "backupTime", "business", "accounts"}
                 and all(isinstance(payload[k], str) and re.fullmatch(r"[0-9a-f]{64}", payload[k])
                         for k in ("business", "accounts")), "配对清单字段异常")
+        validate_point(payload["commit"], payload["backupTime"])
+    else:
+        require(payload.keys() == {"format", "driver", "mode", "schema", "tables"}
+                and payload["driver"] in ("mysql", "dm") and payload["mode"] in ("demo", "account")
+                and HEX.fullmatch(payload["schema"]) and isinstance(payload["tables"], dict)
+                and all(isinstance(v, dict) and v.keys() == {"rows", "sha256"}
+                        and type(v["rows"]) is int and v["rows"] >= 0 and HEX.fullmatch(v["sha256"])
+                        for v in payload["tables"].values()), invalid)
     return payload
 
 
-def compatible(left, right):
-    require(all(left[k] == right[k] for k in ("mode", "userVersion", "schema")),
-            "业务模式、版本标记或结构不一致")
-
-
-def verify_file(path, expected, exact=False):
-    current = inventory(path)
-    compatible(current, expected)
-    actual = current.pop("file")
+def verify_inventory(current, expected):
+    require(all(current[k] == expected[k] for k in ("driver", "mode", "schema")),
+            "业务库驱动、模式或结构不一致")
     for name, content in current["tables"].items():
         require(expected["tables"].get(name) == content, f"{name} 与外置清单不一致")
-    require(canonical(current) == canonical({k: v for k, v in expected.items() if k != "file"}),
-            "业务库模式、版本或结构与清单不一致")
-    identical = actual == expected["file"]
-    require(identical or not exact, "文件与目标清单不一致，请核对基线和增量是否齐全")
-    return identical
+    require(current == expected, "业务库与清单不一致")
+
+
+def file_state(path):
+    require(not path.is_symlink() and path.is_file(), "请提供已存在的独立文件，不能使用软链接")
+    info = path.stat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 @contextmanager
 def stable(paths):
-    """要求停止写入。发布前再查文件及伴随日志，读取中变动的输入不能作为成果。"""
-    states = {p: snapshot_state(p) for p in paths}
+    states = [file_state(p) for p in paths]
+    require(len({s[:2] for s in states}) == len(paths), "所有输入文件须各自独立")
     yield
-    require(all(snapshot_state(p) == state for p, state in states.items()), "读取期间输入发生变化")
+    require(all(file_state(p) == state for p, state in zip(paths, states)), "读取期间输入发生变化")
+
+
+@contextmanager
+def stable_databases(*configs):
+    """先排除复用同一库，发布或报成功前再从新会话复读，拒绝可见变动。"""
+    for left, right in combinations(configs, 2):
+        independent(left, right)
+    checked = {}
+
+    def read(config, reader=inventory):
+        value = reader(config)
+        checked[config] = reader, value
+        return value
+
+    yield read
+    for config, (reader, value) in checked.items():
+        require(reader(config) == value, "读取期间数据库输入发生变化")
 
 
 def check_destination(path):
     require(not os.path.lexists(path), "输出已存在，请另选新文件")
-    require(not path.name.endswith(SIDECARS) and not any(os.path.lexists(str(path) + s) for s in SIDECARS),
-            "输出名与数据库伴随文件冲突")
 
 
 @contextmanager
@@ -165,88 +173,129 @@ def publish(destination, inputs):
             yield stage
             with stage.open("rb") as stream:
                 os.fsync(stream.fileno())
+        stage.chmod(0o400)
         check_destination(destination)
         os.link(stage, destination)
 
 
-# 列名、声明类型、非空、主键位置。只核对已知格式，不调用会初始化或升级原库的账号模块。
+# 主键顺序和可空字段按身份目录定义核对。禁止通过会自动建表或升级的入口打开。
 ACCOUNT_COLUMNS = {
-    "identity_accounts": (("username", "TEXT", 1, 1), ("role", "TEXT", 1, 0),
-                          ("stations", "TEXT", 1, 0), ("salt", "BLOB", 1, 0),
-                          ("iterations", "INTEGER", 1, 0), ("password_hash", "BLOB", 1, 0)),
-    "identity_actors": (("username", "TEXT", 1, 1), ("actor_id", "TEXT", 1, 0)),
-    "identity_versions": (("actor_id", "TEXT", 1, 1), ("version", "INTEGER", 1, 2),
-                          ("enabled", "INTEGER", 1, 0), ("role", "TEXT", 1, 0),
-                          ("stations", "TEXT", 1, 0), ("changed_at", "TEXT", 0, 0)),
+    "identity_accounts": ("username", "role", "stations", "salt", "iterations", "password_hash"),
+    "identity_actors": ("username", "actor_id"),
+    "identity_versions": ("actor_id", "version", "enabled", "role", "stations", "changed_at", "hidden_pages"),
 }
-ACCOUNT_LINKS = {
-    "identity_actors": [("identity_accounts", "username", "username", "NO ACTION", "CASCADE")],
-    "identity_versions": [("identity_actors", "actor_id", "actor_id", "NO ACTION", "NO ACTION")],
+ACCOUNT_KEYS = {
+    "identity_accounts": ("username",),
+    "identity_actors": ("username",),
+    "identity_versions": ("actor_id", "version"),
 }
+ACCOUNT_LINKS = {("identity_actors", "username", "identity_accounts", "username"),
+                 ("identity_versions", "actor_id", "identity_actors", "actor_id")}
 
 
 def check_account_tables(db):
     invalid = "账号库结构与支持的三表格式不符"
-    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")} - {"sqlite_sequence"}
-    require(db.execute("PRAGMA application_id").fetchone()[0] == 0, "请提供独立的账号库快照")
-    require(tables != {"identity_accounts", "identity_actors"},
-            "账号库缺少版本表，暂不支持两表格式，请保留原件并核对配套程序")
-    require(tables == ACCOUNT_COLUMNS.keys(), invalid)
+    tables = db.tables() - {"pc_storage"}
+    require(tables != {"identity_accounts", "identity_actors"}, "账号库缺少版本表，不支持两表格式")
+    require(tables == ACCOUNT_COLUMNS.keys()
+            and list(db.execute("SELECT id,purpose FROM pc_storage")) == [(1, "identity")], invalid)
+    columns, keys, indexes, triggers = business._catalog(db)
+    require(not triggers, invalid)
+    fields = {name: [] for name in tables}
+    for table, name, kind, *info in columns:
+        if table == "pc_storage":
+            continue
+        fields[table].append(name)
+        null = info[0] == "YES" if db.mysql else info[-1] == "Y"
+        require(null == (name in ("changed_at", "hidden_pages")), invalid)
+        if name in ("iterations", "version", "enabled"):
+            types = ("BIGINT",)
+        elif name in ("salt", "password_hash"):
+            types = ("LONGBLOB",) if db.mysql else ("BLOB", "IMAGE")
+        elif name == "hidden_pages":
+            types = ("LONGTEXT",) if db.mysql else ("CLOB", "TEXT")
+        else:
+            types = ("VARCHAR(224)",) if db.mysql else ("VARCHAR", "VARCHAR2")
+        require(kind.upper() in types, "账号库字段类型或结构不符")
     for table, expected in ACCOUNT_COLUMNS.items():
-        cols = db.execute(f"PRAGMA table_xinfo({table})").fetchall()
-        if table == "identity_versions" and len(cols) == 7:
-            expected += (("hidden_pages", "TEXT", 0, 0),)
-        actual = tuple((c["name"], c["type"], c["notnull"], c["pk"]) for c in cols)
-        require(actual == expected and not any(c["hidden"] for c in cols), invalid)
-        links = [(r["table"], r["from"], r["to"], r["on_update"], r["on_delete"])
-                 for r in db.execute(f"PRAGMA foreign_key_list({table})")]
-        require(links == ACCOUNT_LINKS.get(table, []), invalid)
-        # SQLite 普通表允许与声明不符的存储类型。只取异常是否存在，不取行值。
-        checks = [f"typeof({name}) != '{kind.lower()}'" + ("" if required else f" AND {name} IS NOT NULL")
-                  for name, kind, required, _ in expected]
-        require(db.execute(f"SELECT 1 FROM {table} WHERE {' OR '.join(checks)} LIMIT 1").fetchone() is None,
-                "账号库字段类型不符")
+        if table == "identity_versions" and len(fields[table]) == 6:
+            expected = expected[:-1]
+        require(tuple(fields[table]) == expected, invalid)
+    pk, fk = {}, set()
+    for table, _, field, parent, remote in keys:
+        if parent:
+            fk.add((table, field, parent, remote))
+        elif table != "pc_storage":
+            pk.setdefault(table, []).append(field)
+    require({k: tuple(v) for k, v in pk.items()} == ACCOUNT_KEYS and fk == ACCOUNT_LINKS, invalid)
+    if db.mysql:
+        actions = db._query("""SELECT TABLE_NAME, UPDATE_RULE, DELETE_RULE
+            FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE()""")
+    else:
+        actions = db._query("""SELECT TABLE_NAME, 'NO ACTION', DELETE_RULE FROM ALL_CONSTRAINTS
+            WHERE OWNER=? AND CONSTRAINT_TYPE='R'""", (db.config.name,))
+    rules = {table: (update, delete) for table, update, delete in actions}
+    restrict = ("NO ACTION", "RESTRICT")
+    require(rules.keys() == {"identity_actors", "identity_versions"}
+            and all(update in restrict for update, _ in rules.values())
+            and rules["identity_actors"][1] == "CASCADE" and rules["identity_versions"][1] in restrict, invalid)
+    require(any(table == "identity_actors" and (not kind if db.mysql else kind == "UNIQUE")
+                and [r[3] for r in items] == ["actor_id"]
+                for (table, _, kind), items in groupby(indexes, lambda r: r[:3])), invalid)
+    try:
+        business._check_foreign(db, {(t, (c,), p, (k,)) for t, c, p, k in ACCOUNT_LINKS})
+    except Mismatch:
+        raise Mismatch("账号库外键检查未通过") from None
+    return columns, "hidden_pages" in fields["identity_versions"]
 
 
 def check_account_history(db):
     # 外键只校验已有的子记录，还需从账号一侧检查是否缺少映射。
     require(db.execute("""
-        SELECT 1 FROM identity_accounts AS a
-        LEFT JOIN identity_actors AS m ON m.username = a.username
+        SELECT 1 FROM identity_accounts a
+        LEFT JOIN identity_actors m ON m.username = a.username
         WHERE m.actor_id IS NULL LIMIT 1
     """).fetchone() is None, "账号库缺少操作人映射")
     # 复合主键保证同一操作人的版号唯一。仅核验现有版号范围，无法推断遗失的末版。
     require(db.execute("""
-        SELECT 1 FROM identity_actors AS m
-        LEFT JOIN identity_versions AS v ON v.actor_id = m.actor_id
+        SELECT 1 FROM identity_actors m
+        LEFT JOIN identity_versions v ON v.actor_id = m.actor_id
         GROUP BY m.actor_id
         HAVING COUNT(v.version) = 0 OR MIN(v.version) <> 1 OR MAX(v.version) <> COUNT(v.version)
         LIMIT 1
     """).fetchone() is None, "账号库版本历史缺失或不连续")
 
 
-def check_account_snapshot(path):
+def account_state(config):
+    """所有历史均须能按现行授权规则解读。清单只保留一个整库摘要。"""
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
-            db.execute("PRAGMA query_only=ON")
-            require(db.execute("PRAGMA integrity_check").fetchmany(2) == [("ok",)], "账号库完整性检查未通过")
-            db.row_factory = sqlite3.Row
-            check_account_tables(db)
-            require(db.execute("PRAGMA foreign_key_check").fetchone() is None, "账号库外键检查未通过")
+        with session(config, "identity") as db:
+            columns, has_menu = check_account_tables(db)
             check_account_history(db)
-    except sqlite3.Error:
-        raise Mismatch("账号库完整性或结构检查未通过") from None
-
-
-def account_hash(path):
-    check_account_snapshot(path)
-    return file_hash(path).hex()
-
-
-def pair_hashes(business_path, account_path):
-    with snapshot(business_path) as (_, mode, _):
-        require(mode, "请提供账号模式的业务快照")
-    return {"business": file_hash(business_path).hex(), "accounts": account_hash(account_path)}
+            accounts = {}
+            menu = "hidden_pages" if has_menu else "NULL AS hidden_pages"
+            for row in db.execute(f"""
+                SELECT actor_id, version, enabled, role, stations, {menu}
+                FROM identity_versions ORDER BY actor_id, version
+            """):
+                actor = row["actor_id"]
+                require(re.fullmatch("[0-9a-f]{32}", actor) and row["enabled"] in (0, 1), "账号授权字段异常")
+                accounts[actor] = _public(row)
+            for original in db.execute("""
+                SELECT a.salt,a.iterations,a.password_hash,a.role,a.stations,v.role AS first_role,
+                    v.stations AS first_stations FROM identity_accounts a
+                JOIN identity_actors m ON m.username=a.username
+                JOIN identity_versions v ON v.actor_id=m.actor_id AND v.version=1
+            """):
+                salt, iterations, password_hash, role, stations, first_role, first_stations = original
+                require(role == first_role and stations == first_stations, "账号授权配置与首版不一致")
+                require(isinstance(salt, bytes) and len(salt) == 16 and iterations == _ITERATIONS
+                        and isinstance(password_hash, bytes) and len(password_hash) == 32, "账号库完整性检查未通过")
+            tables = {t: table_hash(db.execute(f"SELECT * FROM {t} ORDER BY {','.join(key)}"))
+                      for t, key in ACCOUNT_KEYS.items()}
+            return digest([config.driver, columns, tables]), accounts
+    except (Problem, Error):
+        raise Mismatch("账号库用途、完整性或授权配置检查未通过") from None
 
 
 @contextmanager
@@ -258,50 +307,6 @@ def checking(stage):
     except Exception:
         # 库、清单和文件系统的原始异常可能带有字段值或路径。
         raise Mismatch(f"{stage}核对失败，请检查文件及配套版本") from None
-
-
-def preflight(business_path, account_path, baseline, expected):
-    with checking("业务基准清单"):
-        reference = load_manifest(baseline)
-        require(reference.get("mode") == "account", "请提供账号模式的业务基准清单")
-        require(type(reference["file"].get("bytes")) is int, "文件长度字段异常")
-        require(reference["file"].get("sha256") == expected["business"], "两份清单的业务库字节摘要不一致")
-    with checking("业务库"):
-        # 两份清单已指向相同字节，只需做一次整库核验和文件摘要计算。
-        verify_file(business_path, reference, exact=True)
-    with checking("账号库"):
-        require(account_hash(account_path) == expected["accounts"], "账号库字节摘要与配对清单不一致")
-
-
-def pair_input(path, label):
-    with checking(label):
-        require(not path.is_symlink() and not path.name.endswith(SIDECARS),
-                "请直接提供独立快照和清单，不能使用软链接或伴随文件")
-        require(path.is_file(), "请核对输入文件是否齐全")
-        return path.resolve(strict=True)
-
-
-def account_access(path):
-    """只读各账号末版。独立快照不能通过 AccountDirectory 打开，否则可能触发升级。"""
-    from identity.lifecycle import _public
-
-    records = {}
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA query_only=ON")
-        columns = {r["name"] for r in db.execute("PRAGMA table_info(identity_versions)")}
-        menu = "hidden_pages" if "hidden_pages" in columns else "NULL AS hidden_pages"
-        for row in db.execute(f"""
-            SELECT actor_id, version, enabled, role, stations, {menu}
-            FROM identity_versions JOIN (
-                SELECT actor_id, MAX(version) AS version FROM identity_versions GROUP BY actor_id
-            ) USING(actor_id, version)
-        """):
-            require(re.fullmatch("[0-9a-f]{32}", row["actor_id"]) and row["enabled"] in (0, 1),
-                    "账号授权字段异常")
-            record = _public(row)
-            records[record["actorId"]] = record
-    return records
 
 
 def access_difference(current, restored):
@@ -356,8 +361,8 @@ def linked_scope(db, accounts):
 
 
 def linked_difference(source, current, target, restored):
-    with snapshot(source) as (before, mode, _), snapshot(target) as (after, _, _):
-        require(mode and business.schema(before) == business.schema(after),
+    with snapshot(source) as (before, mode, _), snapshot(target) as (after, target_mode, _):
+        require(mode and target_mode,
                 "当前业务库须为配套结构的账号模式快照")
         active, old = linked_scope(before, current)
         effective, new = linked_scope(after, restored)
@@ -378,68 +383,107 @@ def validate_point(commit, stamp):
         raise Mismatch(invalid_time) from None
 
 
+def current_config(base, *, accounts=False):
+    prefix = "POWER_CURRENT_ACCOUNT_" if accounts else "POWER_CURRENT_DB_"
+    host = os.getenv(prefix + "HOST", base.host)
+    port = os.getenv(prefix + "PORT", str(base.port))
+    name, user, password = (os.getenv(prefix + key, "") for key in ("NAME", "USER", "PASSWORD"))
+    require(host.strip() and re.fullmatch("[0-9]{1,5}", port) and 0 < int(port) <= 65535
+            and re.fullmatch("[A-Za-z][A-Za-z0-9_]{0,62}", name) and user.strip() and password
+            and os.getenv(prefix + "DRIVER", base.driver).lower() == base.driver, "请另行指定当前对照库连接配置")
+    return Database(base.driver, host, int(port), name.upper() if base.driver == "dm" else name, user, password)
+
+
+def current_difference(args, read, current, source, target, restored):
+    with checking("授权变化"):
+        reference = args.compare_current
+        trusted = load_manifest(reference, PAIR_FORMAT)
+        notices = []
+        if args.current_point:
+            commit, stamp = args.current_point
+            validate_point(commit, stamp)
+            require(trusted["commit"] == commit, "当前程序提交与当前配对清单不一致")
+            require(trusted["backupTime"] == stamp, "当前备份时点与当前配对清单不一致")
+            notices.append("已核对当前配对清单的程序提交和备份时点。")
+        if args.expect_current_pair_sha256 is not None:
+            expected = args.expect_current_pair_sha256
+            require(HEX.fullmatch(expected), "请提供 64 位小写十六进制文件摘要")
+            require(file_hash(reference).hex() == expected, "当前配对清单文件摘要不一致")
+            notices.append("已核对当前配对清单文件摘要。")
+        code, active = read(current, account_state)
+        require(code == trusted["accounts"], "当前账号库与预留配对清单不一致")
+        notices.append(access_difference(active, restored))
+        if source:
+            require(digest(read(source)) == trusted["business"], "当前业务库与预留配对清单不一致")
+            notices.append(linked_difference(source, active, target, restored))
+        return "\n".join(notices)
+
+
 def pair(args):
     validate_point(args.commit, args.backup_time)
-    paths = [pair_input(args.files[0], "业务库"), pair_input(args.files[1], "账号库")]
-    manifest = pair_input(args.manifest, "配对清单") if args.manifest else None
-    baseline = pair_input(args.business_manifest, "业务基准清单") if args.action == "preflight" else None
-    compare = getattr(args, "compare_current", None)
-    current_files = [pair_input(p, label) for p, label in zip(compare or (), ("当前账号库", "当前配对清单"))]
-    extra = getattr(args, "current_business", None)
-    current_business = pair_input(extra, "当前业务库") if extra else None
-    inputs = [p for p in (*paths, manifest, baseline, *current_files, current_business) if p is not None]
-    require(len({snapshot_state(p)[:2] for p in inputs}) == len(inputs), "双库及清单须各自独立")
-    if not manifest:
-        with publish(args.output, inputs) as work:
-            write_manifest(work, dict(format=PAIR_FORMAT, commit=args.commit, backupTime=args.backup_time,
-                                      **pair_hashes(*paths)))
-        print("已生成独立双库配对清单")
-        return
-    with stable(inputs):
-        with checking("配对清单"):
-            expected = load_manifest(manifest, PAIR_FORMAT)
-        require(expected["commit"] == args.commit, "程序提交与配对清单不一致")
-        require(expected["backupTime"] == args.backup_time, "备份时点与配对清单不一致")
-        if baseline:
-            preflight(*paths, baseline, expected)
-            success = "双库恢复预检通过。程序提交、备份时点、整库内容及双库字节均与预留清单一致"
-            if current_files:
-                with checking("授权变化"):
-                    source, reference = current_files
-                    trusted = load_manifest(reference, PAIR_FORMAT)
-                    validate_point(trusted["commit"], trusted["backupTime"])
-                    if args.current_point:
-                        commit, stamp = args.current_point
-                        validate_point(commit, stamp)
-                        require(trusted["commit"] == commit, "当前程序提交与当前配对清单不一致")
-                        require(trusted["backupTime"] == stamp, "当前备份时点与当前配对清单不一致")
-                        success += "\n已核对当前配对清单的程序提交和备份时点。"
-                    if args.expect_current_pair_sha256 is not None:
-                        digest = args.expect_current_pair_sha256
-                        require(re.fullmatch(r"[0-9a-f]{64}", digest), "请提供 64 位小写十六进制文件摘要")
-                        require(file_hash(reference).hex() == digest, "当前配对清单文件摘要不一致")
-                        success += "\n已核对当前配对清单文件摘要。"
-                    require(account_hash(source) == trusted["accounts"], "当前账号库与预留配对清单不一致")
-                    active, restored = account_access(source), account_access(paths[1])
-                    success += "\n" + access_difference(active, restored)
-                    if current_business:
-                        require(file_hash(current_business).hex() == trusted["business"], "当前业务库与预留配对清单不一致")
-                        success += "\n" + linked_difference(current_business, active, paths[0], restored)
-        else:
-            current = pair_hashes(*paths)
+    target, accounts = settings(), settings(accounts=True)
+    current = current_config(accounts, accounts=True) if args.compare_current else None
+    source = current_config(target) if args.current_business else None
+    inputs = [p for p in (args.manifest, args.business_manifest, args.compare_current) if p]
+    configs = [c for c in (target, accounts, current, source) if c]
+    output = publish(args.output, inputs) if not args.manifest else stable(inputs)
+    with output as work, stable_databases(*configs) as read:
+        expected = baseline = None
+        if args.manifest:
+            with checking("配对清单"):
+                expected = load_manifest(args.manifest, PAIR_FORMAT)
+                require(expected["commit"] == args.commit, "程序提交与配对清单不一致")
+                require(expected["backupTime"] == args.backup_time, "备份时点与配对清单不一致")
+        if args.business_manifest:
+            with checking("业务基准清单"):
+                baseline = load_manifest(args.business_manifest)
+                require(baseline["mode"] == "account", "请提供账号模式的业务基准清单")
+                require(digest(baseline) == expected["business"], "两份清单的业务内容摘要不一致")
+        with checking("业务库"):
+            data = read(target)
+            require(data["mode"] == "account", "请提供账号模式的业务快照")
+            if baseline:
+                verify_inventory(data, baseline)
+        with checking("账号库"):
+            code, restored = read(accounts, account_state)
+        hashes = dict(business=digest(data), accounts=code)
+        if expected:
             changed = [name for key, name in (("business", "业务库"), ("accounts", "账号库"))
-                       if current[key] != expected[key]]
-            require(not changed, "、".join(changed) + "字节摘要与配对清单不一致")
-            success = "程序提交、备份时点、业务库及账号库字节摘要均与配对清单一致"
+                       if hashes[key] != expected[key]]
+            require(not changed, "、".join(changed) + "内容摘要与配对清单不一致")
+        with checking("组织关联"), snapshot(target) as (db, _, _):
+            linked_scope(db, restored)
+        if work:
+            write_manifest(work, dict(format=PAIR_FORMAT, commit=args.commit, backupTime=args.backup_time, **hashes))
+            success = "已生成独立双库配对清单"
+        else:
+            success = ("双库恢复预检通过。" if baseline else "") + "程序提交、备份时点和双库内容均与清单一致"
+            if current:
+                success += "\n" + current_difference(args, read, current, source, target, restored)
     print(success)
 
 
-def difference(base, target, output):
-    independent(base, target)
-    left, right = inventory(base), inventory(target)
-    compatible(left, right)
-    old = bytes.fromhex(left["file"]["sha256"])
-    new = bytes.fromhex(right["file"]["sha256"])
+def logical(args):
+    if args.action == "manifest":
+        config = settings()
+        with publish(args.output, []) as work, stable_databases(config) as read:
+            write_manifest(work, read(config))
+        print("已生成独立业务清单")
+        return
+    configs = configured_pair() if args.also_restore else (settings(),)
+    with stable([args.manifest]), stable_databases(*configs) as read:
+        expected = load_manifest(args.manifest)
+        failures = []
+        for number, config in enumerate(configs, 1):
+            try:
+                verify_inventory(read(config), expected)
+            except Mismatch as exc:
+                failures.append(f"副本 {number} {exc}")
+        require(not failures, "。".join(failures))
+    print(f"{len(configs)} 份业务副本内容一致")
+
+
+def difference(base, target, output, old, new):
     require(old != new, "文件未变，无需生成增量")
     checksum = sha256()
     with base.open("rb") as a, target.open("rb") as b, output.open("wb") as out:
@@ -447,7 +491,7 @@ def difference(base, target, output):
             checksum.update(data)
             out.write(data)
 
-        emit(HEADER.pack(MAGIC, left["file"]["bytes"], old, right["file"]["bytes"], new))
+        emit(HEADER.pack(MAGIC[base.suffix.lower()], base.stat().st_size, old, target.stat().st_size, new))
         for index, part in enumerate(iter(lambda: b.read(BLOCK), b"")):
             if part != a.read(BLOCK):
                 emit(NUMBER.pack(index))
@@ -455,8 +499,8 @@ def difference(base, target, output):
         out.write(checksum.digest())
 
 
-def apply_delta(path, patch):
-    # 只写未发布的临时副本。页尾缩短也按目标长度处理，增量中不执行任何 SQL。
+def apply_delta(path, patch, suffix):
+    # 只写未发布的临时副本。末块缩短也按目标长度处理，增量中不执行任何 SQL。
     invalid = "增量缺失、损坏或格式不支持"
     checksum = sha256()
     end = patch.stat().st_size - DIGEST
@@ -468,7 +512,7 @@ def apply_delta(path, patch):
             return data
 
         magic, before, old, size, new = HEADER.unpack(take(HEADER.size))
-        require(magic == MAGIC and size > 0 and size % 512 == 0 and old != new, invalid)
+        require(magic == MAGIC[suffix] and size > 0 and old != new, invalid)
         require(path.stat().st_size == before and file_hash(path) == old,
                 "基线不符或增量缺失、顺序不正确")
         previous, available = -1, before
@@ -486,43 +530,29 @@ def apply_delta(path, patch):
     require(file_hash(path) == new, "增量重建后的文件摘要不符")
 
 
-def execute(args):
-    action = args.action
-    if action in PAIR_COMMANDS:
-        return pair(args)
-    try:
-        paths = [p.resolve(strict=True) for p in args.files]
-        manifest = args.manifest.resolve(strict=True) if args.manifest else None
-    except FileNotFoundError:
-        raise Mismatch("缺少输入文件，请核对业务副本、清单和所需增量") from None
-    if action == "verify":
-        with stable([manifest, *paths]):
-            require(len({snapshot_state(p)[:2] for p in paths}) == len(paths), "请提供各自独立的副本")
-            expected = load_manifest(manifest)
-            failures = []
-            for number, source in enumerate(paths, 1):
-                try:
-                    same = verify_file(source, expected, args.exact)
-                    print(f"副本 {number} 内容一致，文件字节" + ("相同" if same else "不同"))
-                except Mismatch as exc:
-                    failures.append(f"副本 {number} {exc}")
-            require(not failures, "。".join(failures))
-        return
-    with publish(args.output, paths + ([manifest] if args.manifest else [])) as work:
-        if action == "manifest":
-            write_manifest(work, inventory(paths[0]))
-        elif action == "delta":
-            difference(*paths, work)
+def artifacts(args):
+    paths, output = args.files, args.output
+    with publish(output, paths) as work:
+        base = paths[0]
+        suffix = base.suffix.lower()
+        require(suffix in (".sql", ".dmp") and all(not p.stat().st_mode & 0o222 for p in paths),
+                "只接收只读的原生逻辑导出件及其增量")
+        require(HEX.fullmatch(args.sha256), "请提供目标导出件的独立 SHA-256 摘要")
+        target = bytes.fromhex(args.sha256)
+        if args.action == "delta":
+            require(paths[1].suffix.lower() == suffix and output.suffix == ".diff", "导出件或增量类型不符")
+            require(HEX.fullmatch(args.base_sha256) and file_hash(base).hex() == args.base_sha256
+                    and file_hash(paths[1]) == target and base.stat().st_size and paths[1].stat().st_size,
+                    "原始导出件摘要不符或文件为空")
+            difference(*paths, work, bytes.fromhex(args.base_sha256), target)
         else:
-            original = inventory(paths[0])
-            expected = load_manifest(manifest) if action == "restore" else original
-            compatible(original, expected)
-            shutil.copyfile(paths[0], work)
+            require(output.suffix.lower() == suffix and all(p.suffix == ".diff" for p in paths[1:]),
+                    "导出件或增量类型不符")
+            shutil.copyfile(base, work)
             for patch in paths[1:]:
-                apply_delta(work, patch)
-            verify_file(work, expected, exact=True)
-        size = work.stat().st_size
-    print(f"已生成独立文件，{size} 字节")
+                apply_delta(work, patch, suffix)
+            require(work.stat().st_size and file_hash(work) == target, "目标导出件摘要不符或文件为空")
+    print("已生成只读导出件或增量，仍须由原生工具独立恢复和核验")
 
 
 class SingleValue(argparse.Action):
@@ -531,66 +561,72 @@ class SingleValue(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         if getattr(namespace, self.dest, None) is not None:
             parser.error(f"{option_string} 只能指定一次")
-        setattr(namespace, self.dest, values)
+        setattr(namespace, self.dest, True if self.nargs == 0 else values)
 
 
-class PreflightParser(argparse.ArgumentParser):
+class Parser(argparse.ArgumentParser):
     def error(self, message):
         # argparse 的默认错误会回显多余参数，可能包含恢复件路径。
-        super().error("请核对恢复预检参数，参见 preflight --help")
+        super().error("请核对恢复预检参数，参见 --help")
 
 
 def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    parser_type = PreflightParser if argv and argv[0] == "preflight" else argparse.ArgumentParser
-    parser = parser_type(description=__doc__)
+    parser = Parser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="action", required=True)
-    for name, help_text, count in (
-        ("manifest", "生成外置内容清单", 1),
-        ("verify", "按外置清单核对一份或多份业务副本", "+"),
-        ("pair-manifest", "为账号模式业务库和独立账号快照生成配对清单", 2),
-        ("pair-verify", "核对两库与预留配对清单", 2),
-        ("preflight", "按两份预留清单只读预检账号模式的整套恢复件", 2),
-        ("full", "从单文件业务快照生成全量基线", 1),
-        ("delta", "按前后两份快照生成增量", 2),
-        ("restore", "按全量基线和有序增量重建新副本", "+"),
+    for name, help_text in (
+        ("manifest", "生成业务库逐表内容清单"),
+        ("verify", "按清单只读核对业务副本"),
+        ("pair-manifest", "生成独立双库配对清单"),
+        ("pair-verify", "检查独立双库与原配对清单"),
+        ("preflight", "按两份清单预检双库，可核对当前授权和组织范围"),
+        ("full", "复制已核验的只读原生导出件"),
+        ("delta", "对两份只读导出件生成增量"),
+        ("restore", "从导出件和有序增量重建独立导出件"),
     ):
-        command = commands.add_parser(name, help=help_text)
-        command.add_argument("files", nargs=count, type=Path, metavar="文件",
-                             help="依次指定业务快照、账号快照" if name in PAIR_COMMANDS else None)
-        command.set_defaults(manifest=None)
+        command = commands.add_parser(name, help=help_text, allow_abbrev=False)
+        command.set_defaults(manifest=None, business_manifest=None, compare_current=None, current_business=None)
         if name in PAIR_COMMANDS:
             command.add_argument("--commit", action=SingleValue, required=True, help="快照对应的完整程序提交号")
-            command.add_argument("--backup-time", action=SingleValue, required=True, help="保管方确认的备份时点，如 2026-11-01T08:00:00+08:00")
-        if name in ("verify", "restore", "pair-verify"):
-            command.add_argument("-m", "--manifest", action=SingleValue, required=True, type=Path, help="对应目标时点的外置清单")
+            command.add_argument("--backup-time", action=SingleValue, required=True, help="独立记录的带时区备份时点")
+        if name in ("verify", "pair-verify"):
+            command.add_argument("-m", "--manifest", action=SingleValue, required=True, type=Path, help="原清单")
         if name == "verify":
-            command.add_argument("--exact", action="store_true", help="同时要求文件逐字节一致")
+            command.add_argument("--also-restore", action=SingleValue, nargs=0, help="另核 POWER_RESTORE_* 副本")
         elif name == "preflight":
-            command.add_argument("--business-manifest", action=SingleValue, required=True, type=Path, help="预留的业务基准清单")
-            command.add_argument("--compare-current", action=SingleValue, nargs=2, type=Path, metavar=("当前账号快照", "当前配对清单"),
-                                 help="另列从当前账号库回到拟恢复时点的授权变化数量")
-            command.add_argument("--current-business", action=SingleValue, type=Path, metavar="当前业务快照",
-                                 help="与 --compare-current 同用，另核组织档案和部门限制后的有效站点")
-            command.add_argument("--current-point", action=SingleValue, nargs=2, metavar=("当前提交号", "当前备份时点"),
-                                 help="与 --compare-current 同用，按独立保管记录核对当前配对清单")
-            command.add_argument("--expect-current-pair-sha256", action=SingleValue, metavar="文件摘要",
-                                 help="与 --compare-current 同用，核对独立留存的当前配对清单文件 SHA-256")
-            command.add_argument("--pair-manifest", action=SingleValue, dest="manifest", required=True, type=Path, help="预留的双库配对清单")
-        elif name != "pair-verify":
-            command.add_argument("-o", "--output", action=SingleValue, required=True, type=Path, help="尚不存在的输出文件")
+            command.add_argument("--business-manifest", action=SingleValue, required=True, type=Path, help="业务清单")
+            command.add_argument("--pair-manifest", action=SingleValue, dest="manifest", required=True,
+                                 type=Path, help="双库配对清单")
+            command.add_argument("--compare-current", action=SingleValue, type=Path, metavar="当前配对清单",
+                                 help="对照 POWER_CURRENT_ACCOUNT_* 账号授权")
+            command.add_argument("--current-business", action=SingleValue, nargs=0,
+                                 help="同时对照 POWER_CURRENT_DB_* 组织范围")
+            command.add_argument("--current-point", action=SingleValue, nargs=2, metavar=("当前提交号", "当前备份时点"))
+            command.add_argument("--expect-current-pair-sha256", action=SingleValue, metavar="当前配对清单文件摘要")
+        if name in ("full", "restore", "delta"):
+            command.add_argument("files", nargs={"full": 1, "restore": "+", "delta": 2}[name],
+                                 type=Path, metavar="导出件或增量")
+            command.add_argument("--sha256", action=SingleValue, required=True, help="目标原生导出件 SHA-256")
+            if name == "delta":
+                command.add_argument("--base-sha256", action=SingleValue, required=True, help="基线原生导出件 SHA-256")
+        if name not in ("verify", "pair-verify", "preflight"):
+            command.add_argument("-o", "--output", action=SingleValue, required=True, type=Path, help="未占用的输出路径")
     args = parser.parse_args(argv)
     if args.action == "preflight" and not args.compare_current:
         if args.current_business or args.current_point or args.expect_current_pair_sha256 is not None:
             parser.error("当前对照依据须与 --compare-current 同用")
     start = time.perf_counter()
     try:
-        execute(args)
+        if args.action in PAIR_COMMANDS:
+            pair(args)
+        elif args.action in ("manifest", "verify"):
+            logical(args)
+        else:
+            artifacts(args)
     except Mismatch as exc:
         print(f"未完成。{exc}。", file=sys.stderr)
         return 1
-    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, RuntimeError, OverflowError):
-        print("未完成。请核对文件、配套版本和目录读写条件。", file=sys.stderr)
+    except (OSError, Error, Problem, ValueError, KeyError, TypeError, RuntimeError, OverflowError):
+        print("未完成。请核对独立副本、连接配置、配套版本及文件读写条件。", file=sys.stderr)
         return 1
     print(f"用时 {time.perf_counter() - start:.3f} 秒")
     return 0
