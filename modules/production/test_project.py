@@ -1,10 +1,10 @@
 """在隔离库核对虚构项目部的派单、预审和历史记录。"""
 import json
-import sqlite3
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode, urlsplit
 
+import testkit
 from domain import Problem, _snapshot_digest
 from modules import production, sites
 from server import route
@@ -12,12 +12,9 @@ from server import route
 
 class ProjectTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db = testkit.module_db(self)
         production.initialize(self.db)
+        self.db.begin_write()
         self.project = sites.station_project("S1")
         self.other = sites.station_project("S2")
         self.order = dict(planId="S1-PP1", planVersion=1, startDate="2026-11-01", endDate="2026-11-20")
@@ -149,7 +146,7 @@ class ProjectTest(unittest.TestCase):
         payload = json.dumps([False, [self.order]], sort_keys=True, separators=(",", ":"))
         self.db.execute("UPDATE production_dispatch_requests SET payload=?,response=? WHERE requestId=?",
                         (payload, json.dumps(old), body["requestId"]))
-        previous = list(self.db.iterdump())
+        previous = testkit.contents(self.db)
         old["taskRevision"] = _snapshot_digest(old)
         self.assertNotEqual(old["taskRevision"], revision)
         production.initialize(self.db)
@@ -158,7 +155,7 @@ class ProjectTest(unittest.TestCase):
             self.assertEqual(self.call("tasks/" + old["id"]), old)
             self.assertEqual(self.call("tasks"), [old])
             self.assertEqual(self.call("tasks?" + urlencode({"project": self.project})), [])
-        self.assertEqual(list(self.db.iterdump()), previous)
+        self.assertEqual(testkit.contents(self.db), previous)
 
     def test_unrecorded_application_stays_unrecorded_until_resubmission(self):
         for retry in (False, True):

@@ -1,14 +1,12 @@
-"""虚构生产预审，使用独立 SQLite 库验证审批和原生产工单的关系。"""
-import sqlite3
-import tempfile
+"""虚构生产预审，使用独立 MySQL 库验证审批和原生产工单的关系。"""
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+import database
+import testkit
 from domain import Problem, _snapshot_digest
 from modules import production, sites
 from server import route
@@ -40,12 +38,9 @@ def from_blank(**changes):
 
 class ApprovalTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db = testkit.module_db(self)
         production.initialize(self.db)
+        self.db.begin_write()
 
     def call(self, *args, **kwargs):
         return send(self.db, *args, **kwargs)
@@ -188,7 +183,7 @@ class ApprovalTest(unittest.TestCase):
         self.reject(409, path, dict(body, plan=dict(body["plan"], name=before["plans"][0]["name"])))
         self.assertEqual(self.call(""), before)
         self.assertEqual(self.call("requests"), [])
-        self.assertFalse(self.db.execute("PRAGMA foreign_key_check").fetchall())
+        self.assertFalse(testkit.orphans(self.db))
         self.assertEqual(self.call(path, body)["request"]["version"], 1)
 
     def test_new_and_existing_plan_requests_cannot_claim_one_another(self):
@@ -359,17 +354,17 @@ class ApprovalTest(unittest.TestCase):
         self.assertEqual(self.call("tasks"), [])
 
     def test_failed_approval_rolls_back_issued_task(self):
+        testkit.reject_write(self.db, "fail_approval", "production_approval_requests",
+                             "NEW.`status`='approved'", update=True)
+        before = testkit.contents(self.db)
         initial = self.call("requests", proposal())
-        self.db.execute("""
-            CREATE TEMP TRIGGER fail_approval BEFORE UPDATE ON production_approval_requests
-            WHEN NEW.status='approved' BEGIN SELECT RAISE(ABORT, '模拟审批写入失败'); END""")
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaises(database.IntegrityError):
             self.call(actions(initial), dict(action="approve", version=1, note="通过"), "reviewer")
         self.assertEqual(self.call("tasks"), [])
         self.assertEqual(self.call("requests"), [initial])
         self.assertTrue(self.db.in_transaction)
         self.db.rollback()
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0], 0)
+        self.assertEqual(testkit.contents(self.db), before)
 
     def test_preapproval_is_optional_and_never_an_execution_action(self):
         initial = self.call("requests", proposal())
@@ -388,39 +383,32 @@ class ApprovalTest(unittest.TestCase):
 
 class ConcurrentApprovalTest(unittest.TestCase):
     def test_duplicate_approval_creates_only_one_task_and_survives_reopen(self):
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
-            path = Path(folder) / "approval.sqlite"
-            with closing(sqlite3.connect(path)) as db, db:
-                db.row_factory = sqlite3.Row
-                production.initialize(db)
-                initial = send(db, "requests", proposal())
-            gate = Barrier(2, timeout=5)
-            decision = dict(action="approve", version=1, note="同意执行")
-
-            def approve():
-                with closing(sqlite3.connect(path)) as conn, conn:
-                    conn.row_factory = sqlite3.Row
-                    gate.wait()
-                    conn.execute("BEGIN IMMEDIATE")
-                    return send(conn, actions(initial), decision, "reviewer")
-
-            with ThreadPoolExecutor(2) as pool:
-                jobs = [pool.submit(approve) for _ in range(2)]
-                first, second = [job.result() for job in jobs]
-            self.assertEqual(first, second)
-            self.assertEqual((first["version"], len(first["history"])), (2, 2))
-            with closing(sqlite3.connect(path)) as db, db:
-                db.row_factory = sqlite3.Row
-                production.initialize(db)
-                self.assertEqual(send(db, actions(initial), decision, "reviewer"), first)
-                self.assertEqual(send(db, "requests", proposal()), first)
-                for changed in [dict(decision, version=2), dict(decision, note="另一意见"),
-                                dict(decision, version=2, action="return")]:
-                    with self.assertRaises(Problem) as caught:
-                        send(db, actions(initial), changed, "reviewer")
-                    self.assertEqual(caught.exception.status, 409)
-                task, = send(db, "tasks")
-                self.assertEqual(task["id"], first["taskId"])
-                self.assertEqual(task["approvalRequestId"], first["id"])
-                self.assertEqual(send(db, "requests"), [first])
-                self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        config = testkit.fresh(self)
+        with database.session(config, "demo", prepare=True) as db:
+            production.initialize(db)
+            initial = send(db, "requests", proposal())
+        gate = Barrier(2, timeout=5)
+        decision = dict(action="approve", version=1, note="同意执行")
+        def approve():
+            gate.wait()
+            with database.session(config, "demo", write=True) as conn:
+                return send(conn, actions(initial), decision, "reviewer")
+        with ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(approve) for _ in range(2)]
+            first, second = [job.result() for job in jobs]
+        self.assertEqual(first, second)
+        self.assertEqual((first["version"], len(first["history"])), (2, 2))
+        with database.session(config, "demo", prepare=True) as db:
+            production.initialize(db)
+            self.assertEqual(send(db, actions(initial), decision, "reviewer"), first)
+            self.assertEqual(send(db, "requests", proposal()), first)
+            for changed in [dict(decision, version=2), dict(decision, note="另一意见"),
+                            dict(decision, version=2, action="return")]:
+                with self.assertRaises(Problem) as caught:
+                    send(db, actions(initial), changed, "reviewer")
+                self.assertEqual(caught.exception.status, 409)
+            task, = send(db, "tasks")
+            self.assertEqual(task["id"], first["taskId"])
+            self.assertEqual(task["approvalRequestId"], first["id"])
+            self.assertEqual(send(db, "requests"), [first])
+            self.assertEqual(testkit.orphans(db), [])

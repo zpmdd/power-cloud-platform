@@ -1,10 +1,10 @@
 """虚构生产工单。冻结项目、各轮答案和当前结果独立于模板、流转与附图。"""
 import json
-import sqlite3
 import unittest
-from contextlib import closing
 from copy import deepcopy
 
+import database
+import testkit
 from identity import test_business
 from modules import production
 from modules.evidence.test_evidence import png, upload
@@ -115,9 +115,14 @@ class TaskItemsTest(unittest.TestCase):
         url = path(broken)
         body = dict(action="submit", version=1, note="虚构填报")
         move = dict(version=1, reason="虚构调整", startDate="2027-01-01", endDate="2027-01-02")
+        # 原生文本列会把合法字节串转成文字。另核对解码时遇到非文本值的保护。
+        row = self.db.execute("SELECT * FROM production_tasks WHERE id=?", (broken["id"],)).fetchone()
+        malformed = production._decode_task(dict(row, result=b"bad"))
+        self.assertIsNone(malformed["result"])
+        self.assertFalse(production.valid_task_items(malformed))
         for field, raw in (("items", "["), ("itemResults", "{"), ("itemResults", "null"),
                            ("itemResults", '{"summary":NaN}'), ("itemResults", '{"summary":1e500}'),
-                           ("result", b"bad")):
+                           ("result", "虚构未提交结果")):
             with self.subTest(field=field, raw=raw):
                 self.db.execute("SAVEPOINT damaged")
                 self.db.execute(f"UPDATE production_tasks SET {field}=? WHERE id=?", (raw, broken["id"]))
@@ -180,9 +185,9 @@ class TaskItemsHttpTest(unittest.TestCase):
                 result.append(self.request("operator", self.root + path(task) + "/submissions", record))
             return result, self.report()
 
-    def state(self, database):
-        with closing(sqlite3.connect(database)) as db:
-            return [db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in (
+    def state(self, config, purpose):
+        with database.session(config, purpose) as db:
+            return [sorted(db.execute(f"SELECT * FROM {table}"), key=repr) for table in (
                 "production_tasks", "production_photos", "production_photo_refs", "activity_records")]
 
     def test_mixed_review_rejects_the_bad_row_but_keeps_the_station_usable(self):
@@ -194,13 +199,12 @@ class TaskItemsHttpTest(unittest.TestCase):
             for field, value in (("items", []), ("itemResults", {"summary": "虚构矛盾结果"})):
                 with self.subTest(demo=demo, field=field):
                     # 停服后每份副本只改第二单一个字段。保留调期、原提交、附图和活动。
-                    copy = source.with_suffix("." + field + ".sqlite")
-                    with closing(sqlite3.connect(source)) as original, closing(sqlite3.connect(copy)) as db, db:
-                        original.backup(db)
+                    copy = testkit.clone(self, source)
+                    with database.session(copy, storage, write=True) as db:
                         changed = db.execute(f"UPDATE production_tasks SET {field}=? WHERE stationId=? AND id=?",
                                              (json.dumps(value), "S1", target["id"]))
                         self.assertEqual(changed.rowcount, 1)
-                    before = self.state(copy)
+                    before = self.state(copy, storage)
                     setattr(self, storage, copy)
                     with self.service(demo=demo):
                         damaged = self.request("reviewer", target_url)
@@ -224,12 +228,12 @@ class TaskItemsHttpTest(unittest.TestCase):
                                 error = self.request("reviewer", self.root + "review", dict(body, items=rows), 409)
                                 self.assertIn(f"第 {index} 项", error["error"])
                                 self.assertIn("执行项", error["error"])
-                        self.assertEqual(self.state(copy), before)
+                        self.assertEqual(self.state(copy, storage), before)
                         self.assertEqual(self.report(), report)
                         done = self.request("reviewer", self.root + path(good) + "/actions",
                                             dict(action="archive", version=good["version"]))
                         self.assertEqual(done["status"], "archived")
                         self.assertEqual(self.request("reviewer", target_url), damaged)
                         self.assertEqual(self.request("reviewer", self.root + "tasks?status=archived"), [done])
-                        self.assertEqual(len(self.state(copy)[-1]), len(before[-1]) + 1)
+                        self.assertEqual(len(self.state(copy, storage)[-1]), len(before[-1]) + 1)
                     setattr(self, storage, source)

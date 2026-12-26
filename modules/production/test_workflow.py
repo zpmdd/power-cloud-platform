@@ -1,13 +1,11 @@
 """仅在独立测试库验证虚构生产方案、下达重试与批量审核。"""
 import json
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from pathlib import Path
 from threading import Barrier
 
+import database
+import testkit
 from domain import Problem, _snapshot_digest
 from modules import production
 
@@ -29,12 +27,9 @@ def selection(tasks):
 
 class WorkflowTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db = testkit.module_db(self)
         production.initialize(self.db)
+        self.db.begin_write()
 
     def call(self, path="", body=None, role="operator", *, sid="S1", method=None):
         verb = method or ("GET" if body is None else "POST")
@@ -308,43 +303,38 @@ class WorkflowTest(unittest.TestCase):
 
     def test_dispatch_failure_restores_outer_transaction(self):
         # 在第二行真正入库时模拟写失败。第一行与请求记录均应回滚。
-        self.db.execute("""
-            CREATE TEMP TRIGGER simulate_failure BEFORE INSERT ON production_tasks
-            WHEN NEW.planId='S1-PP2' BEGIN SELECT RAISE(ABORT,'模拟故障'); END""")
+        testkit.reject_write(self.db, "simulate_failure", "production_tasks", "NEW.`planId`='S1-PP2'")
+        before = testkit.contents(self.db)
         req = dict(items=[order(), order("S1-PP2")], preview=False, requestId="temporary")
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaises(database.IntegrityError):
             self.call("dispatch", req)
         self.assertEqual(self.call("tasks"), [])
         self.assertTrue(self.db.in_transaction)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM production_dispatch_requests").fetchone()[0], 0)
+        self.call("tasks", order())
+        self.assertEqual(len(self.call("tasks")), 1)
         self.db.rollback()
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0], 0)
+        self.assertEqual(testkit.contents(self.db), before)
 
 
 class ConcurrentRetryTest(unittest.TestCase):
     def test_concurrent_confirmations_and_restart(self):
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
-            path = Path(folder) / "workflow.sqlite"
-            with closing(sqlite3.connect(path)) as db, db:
-                production.initialize(db)
-            gate = Barrier(2, timeout=5)
-            body = dict(items=[order(), order("S1-PP2")], preview=False, requestId="same-batch")
-
-            def send():
-                with closing(sqlite3.connect(path)) as conn, conn:
-                    conn.row_factory = sqlite3.Row
-                    gate.wait()
-                    conn.execute("BEGIN IMMEDIATE")
-                    return production.handle(conn, "POST", "S1", ["dispatch"], {}, "operator", body)
-
-            with ThreadPoolExecutor(2) as pool:
-                futures = [pool.submit(send) for _ in range(2)]
-                first, retry = [job.result() for job in futures]
-            self.assertEqual(first, retry)
-            with closing(sqlite3.connect(path)) as db, db:
-                db.row_factory = sqlite3.Row
-                production.initialize(db)
-                replay = production.handle(db, "POST", "S1", ["dispatch"], {}, "operator", body)
-                self.assertEqual(first, replay)
-                self.assertEqual(db.execute("SELECT COUNT(*) FROM production_tasks").fetchone()[0], 2)
-                self.assertEqual(db.execute("SELECT COUNT(*) FROM production_dispatch_requests").fetchone()[0], 1)
+        config = testkit.fresh(self)
+        with database.session(config, "demo", prepare=True) as db:
+            production.initialize(db)
+        gate = Barrier(2, timeout=5)
+        body = dict(items=[order(), order("S1-PP2")], preview=False, requestId="same-batch")
+        def send():
+            gate.wait()
+            with database.session(config, "demo", write=True) as conn:
+                return production.handle(conn, "POST", "S1", ["dispatch"], {}, "operator", body)
+        with ThreadPoolExecutor(2) as pool:
+            futures = [pool.submit(send) for _ in range(2)]
+            first, retry = [job.result() for job in futures]
+        self.assertEqual(first, retry)
+        with database.session(config, "demo", prepare=True) as db:
+            production.initialize(db)
+            replay = production.handle(db, "POST", "S1", ["dispatch"], {}, "operator", body)
+            self.assertEqual(first, replay)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM production_tasks").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM production_dispatch_requests").fetchone()[0], 1)

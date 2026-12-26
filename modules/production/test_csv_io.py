@@ -2,10 +2,11 @@
 import csv
 import io
 import json
-import sqlite3
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
+import database
+import testkit
 from domain import Problem
 from modules import production
 
@@ -18,12 +19,9 @@ ROW = "S1,S1-PP1,1,2026-11-01,2026-11-30"
 
 class ProductionCsvTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db = testkit.module_db(self)
         production.initialize(self.db)
+        self.db.begin_write()
 
     def call(self, path, body=None, role="operator", sid="S1", method=None):
         url = urlsplit(path)
@@ -152,18 +150,17 @@ class ProductionCsvTest(unittest.TestCase):
 
     def test_second_insert_failure_rolls_back_inside_caller_transaction(self):
         data = self.confirmation(self.call(IMPORT)[2])
-        self.db.execute("""
-            CREATE TEMP TRIGGER fail_second BEFORE INSERT ON production_tasks
-            WHEN NEW.planId='S1-PP2' BEGIN SELECT RAISE(ABORT,'虚构故障'); END""")
-        with self.assertRaises(sqlite3.IntegrityError):
+        testkit.reject_write(self.db, "fail_second", "production_tasks", "NEW.`planId`='S1-PP2'")
+        before = testkit.contents(self.db)
+        with self.assertRaises(database.IntegrityError):
             self.call(IMPORT, data)
         self.assertTrue(self.db.in_transaction)
         self.assertEqual(self.call("tasks"), [])
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM production_dispatch_requests").fetchone()[0], 0)
-        self.db.execute("DROP TRIGGER fail_second")
+        testkit.allow_write(self.db, "fail_second")
         self.assertEqual(len(self.call(IMPORT, data)["tasks"]), 2)
         self.db.rollback()
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0], 0)
+        self.assertEqual(testkit.contents(self.db), before)
 
     def test_second_station_sample_name_and_rows(self):
         # 第二站只允许管理者查阅方案，单独核对样表生成，不放开下载权限。

@@ -1,7 +1,6 @@
 """只用程序生成的虚构色块，核对生产工单原件、提交历史和复核事务。"""
 import base64
 import json
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -10,6 +9,8 @@ from http.client import HTTPConnection
 from secrets import token_hex
 from threading import Barrier
 
+import database
+import testkit
 from domain import Problem, _snapshot_digest
 from identity import test_business
 from modules import production
@@ -41,20 +42,17 @@ def original(task, ref):
 
 class ProductionPhotosTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db = testkit.module_db(self)
         production.initialize(self.db)
+        self.db.begin_write()
         self.task = request(self.db, "tasks", dict(planId="S1-PP1"))
 
     def reject(self, status, *args, **kwargs):
-        before = list(self.db.iterdump())
+        before = testkit.contents(self.db)
         with self.assertRaises(Problem) as caught:
             request(self.db, *args, **kwargs)
         self.assertEqual(caught.exception.status, status)
-        self.assertEqual(list(self.db.iterdump()), before)
+        self.assertEqual(testkit.contents(self.db), before)
         return str(caught.exception)
 
     def review(self, task, action="return"):
@@ -151,27 +149,31 @@ class ProductionPhotosTest(unittest.TestCase):
         self.reject(409, path(task) + "/submissions", submit(2, upload(png())))
 
     def test_legacy_upgrade_and_late_failure_use_the_outer_transaction(self):
-        self.db.execute("DROP TABLE production_photo_refs")
-        self.db.execute("DROP TABLE production_photos")
+        # 用新连接重读表目录，模拟尚未启用附图的历史业务库。
+        self.db.commit()
+        self.db._query("DROP TABLE production_photo_refs")
+        self.db._query("DROP TABLE production_photos")
+        self.db = testkit.module_db(self, self.db.config)
+        self.assertFalse({"production_photo_refs", "production_photos"} & self.db.tables())
         history = [dict(action="assign", role="operator", at="2026-11-01T10:30:00+08:00")]
         self.db.execute("UPDATE production_tasks SET history=?", (json.dumps(history),))
         original_rows = list(self.db.execute("SELECT * FROM production_tasks"))
         for _ in range(2):
             production.initialize(self.db)
             self.assertEqual(list(self.db.execute("SELECT * FROM production_tasks")), original_rows)
+        self.assertTrue({"production_photo_refs", "production_photos"} <= self.db.tables())
         plain = request(self.db, path(self.task) + "/actions", dict(action="submit", version=1, note="旧单"))
         self.assertEqual(plain["history"][0], history[0])
         self.assertNotIn("photos", plain["history"][1])
         returned = self.review(plain)
-        self.db.execute("""CREATE TRIGGER stop_task BEFORE UPDATE ON production_tasks
-            BEGIN SELECT RAISE(ABORT,'模拟工单写入失败'); END""")
-        before = list(self.db.iterdump())
-        with self.assertRaises(sqlite3.IntegrityError):
+        testkit.reject_write(self.db, "stop_task", "production_tasks", update=True)
+        before = testkit.contents(self.db)
+        with self.assertRaises(database.IntegrityError):
             request(self.db, path(plain) + "/submissions", submit(3, upload(png())))
-        self.assertEqual(list(self.db.iterdump()), before)
+        self.assertEqual(testkit.contents(self.db), before)
         self.assertTrue(self.db.in_transaction)
         self.assertEqual(request(self.db, path(plain)), returned)
-        self.db.execute("DROP TRIGGER stop_task")
+        testkit.allow_write(self.db, "stop_task")
         done = request(self.db, path(plain) + "/submissions", submit(3, upload(png())))
         production.initialize(self.db)
         self.assertEqual(request(self.db, path(plain)), done)
@@ -264,6 +266,7 @@ class ProductionPhotoHttpTest(unittest.TestCase):
         data = png(512 * 1024)
         for demo in (True, False):
             storage = self.demo if demo else self.business
+            purpose = "demo" if demo else "business"
             with self.subTest(demo=demo), self.service(demo=demo):
                 tasks = self.base + "tasks"
                 self.assertEqual(self.request("reviewer", tasks), [])
@@ -298,12 +301,19 @@ class ProductionPhotoHttpTest(unittest.TestCase):
                 self.image("reviewer", png_url, data)
                 self.image("reviewer", jpg_url, jpeg(), "image/jpeg")
                 # 恢复演练只移除第一轮的原件，最新一轮仍完整。
-                with closing(sqlite3.connect(storage)) as db, db:
+                with database.session(storage, purpose, write=True) as db:
                     events = db.execute("""SELECT action,version,actorId IS NOT NULL FROM activity_records
                         WHERE resource='production' AND subjectId=? ORDER BY id""", (task["id"],)).fetchall()
                     self.assertEqual(events, [(label, i, not demo) for i, label in enumerate(
                         ["下达生产任务", "提交生产结果", "退回生产结果", "提交生产结果"], 1)])
-                    db.execute("DELETE FROM production_photos WHERE id=?", (first["id"],))
+                    # 仅在这个隔离连接制作原件缺失、引用仍在的异常样本。
+                    db._query("SET SESSION FOREIGN_KEY_CHECKS=0")
+                    try:
+                        removed = db.execute("DELETE FROM production_photos WHERE id=?", (first["id"],))
+                        self.assertEqual(removed.rowcount, 1)
+                    finally:
+                        db._query("SET SESSION FOREIGN_KEY_CHECKS=1")
+                    self.assertTrue(testkit.orphans(db))
                 self.assertEqual(self.request("operator", url), dict(raw_task(self, revised), photosUnavailable=True))
                 self.request("reviewer", png_url, status=409)
                 self.request("reviewer", url + "/actions", dict(action="archive", version=4), 409)
@@ -321,7 +331,7 @@ class ProductionPhotoHttpTest(unittest.TestCase):
                                       "?year=2026&startMonth=11&endMonth=11&taskType=production")
                 counts = report["groups"][0]["summary"]["byStatus"]
                 self.assertEqual((counts["submitted"], counts["archived"]), (1, 1))
-                with closing(sqlite3.connect(storage)) as db:
+                with database.session(storage, purpose) as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM activity_records").fetchone()[0], 7)
 
     def test_commit_failure_and_same_version_race(self):
@@ -329,15 +339,14 @@ class ProductionPhotoHttpTest(unittest.TestCase):
             task = self.request("operator", self.base + "tasks", dict(planId="S1-PP1"))
             url = self.base + path(task)
             body = submit(1, upload(png()))
-            with closing(sqlite3.connect(self.demo)) as db, db:
-                db.execute("""CREATE TRIGGER stop_log BEFORE INSERT ON activity_records
-                    BEGIN SELECT RAISE(ABORT,'模拟活动记录写入失败'); END""")
+            with database.session(self.demo, "demo", write=True) as db:
+                testkit.reject_write(db, "stop_log", "activity_records")
             self.request("operator", url + "/submissions", body, 503)
             self.assertEqual(self.request("operator", url), task)
-            with closing(sqlite3.connect(self.demo)) as db, db:
+            with database.session(self.demo, "demo", write=True) as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM production_photos").fetchone()[0], 0)
                 self.assertEqual(db.execute("SELECT count(*) FROM production_photo_refs").fetchone()[0], 0)
-                db.execute("DROP TRIGGER stop_log")
+                testkit.allow_write(db, "stop_log")
             ready = Barrier(2, timeout=5)
 
             def send():
@@ -348,7 +357,7 @@ class ProductionPhotoHttpTest(unittest.TestCase):
                 writes = [pool.submit(send) for _ in range(2)]
                 self.assertCountEqual([job.result() for job in writes], [200, 409])
             self.assertEqual(self.request("operator", url)["version"], 2)
-            with closing(sqlite3.connect(self.demo)) as db:
+            with database.session(self.demo, "demo") as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM production_photos").fetchone()[0], 1)
                 self.assertEqual(db.execute("SELECT count(*) FROM production_photo_refs").fetchone()[0], 1)
                 self.assertEqual(db.execute("SELECT count(*) FROM activity_records").fetchone()[0], 2)

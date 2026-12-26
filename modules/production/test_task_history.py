@@ -1,20 +1,17 @@
 """虚构生产工单的流转缺失、旧版兼容与整批回滚。"""
 import json
-import sqlite3
 import unittest
 
+import testkit
 from domain import Problem
 from modules import production
 
 
 class TaskHistoryTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db = testkit.module_db(self)
         production.initialize(self.db)
+        self.db.begin_write()
 
     def call(self, path, body=None, role="operator", *, method=None, sid="S1"):
         verb = method or ("GET" if body is None else "POST")
@@ -30,12 +27,12 @@ class TaskHistoryTest(unittest.TestCase):
                         (json.dumps(history), task["id"]))
 
     def reject(self, *args, code=409, message="核实", **kwargs):
-        before = list(self.db.iterdump())
+        before = testkit.contents(self.db)
         with self.assertRaises(Problem) as caught:
             self.call(*args, **kwargs)
         self.assertEqual(caught.exception.status, code)
         self.assertIn(message, str(caught.exception))
-        self.assertEqual(list(self.db.iterdump()), before)
+        self.assertEqual(testkit.contents(self.db), before)
 
     def test_public_history_check_accepts_decoded_tasks_without_editing_them(self):
         task = self.call("tasks", dict(planId="S1-PP1"))

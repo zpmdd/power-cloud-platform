@@ -1,14 +1,13 @@
 """虚构图像的冷读、并发回读及原件核查。用实际格式检查次数判定，不依赖机器速度。"""
 import json
-import sqlite3
 import unittest
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from hashlib import sha256
 from threading import Barrier, local
 from unittest.mock import patch
 
+import database
 from modules.evidence import images
 from modules.evidence.test_evidence import jpeg, png, upload
 from modules.production import photos, test_photos
@@ -57,7 +56,7 @@ class PhotoFormatsTest(unittest.TestCase):
         self.cache.clear()
         self.assertEqual(request(self.db, "tasks"), [task])
         self.assertFalse(self.cache)
-        script = "\n".join(self.db.iterdump())
+        self.db.commit()
         # 两个独立连接都已查到未命中，才允许开始首次解析。
         start = Barrier(2, timeout=5)
         state = local()
@@ -72,9 +71,7 @@ class PhotoFormatsTest(unittest.TestCase):
             return hit
 
         def read(ref):
-            with closing(sqlite3.connect(":memory:")) as db:
-                db.row_factory = sqlite3.Row
-                db.executescript(script)
+            with database.session(self.db.config, "demo") as db:
                 return request(db, original(task, ref))[2]
 
         with patch.object(images.jpeg, "verify", wraps=images.jpeg.verify) as verify:

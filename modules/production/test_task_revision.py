@@ -1,15 +1,15 @@
 """通过独立回环 HTTP 核对虚构生产工单。两份合法同版历史不得混写。"""
 import json
-import sqlite3
 import unittest
-from contextlib import closing
 from copy import deepcopy
 from hashlib import sha256
 from threading import Thread
 from unittest.mock import patch
 
+import database
 import server
 import test_accounts_http
+import testkit
 from domain import _snapshot_digest
 from modules import production
 from modules.evidence.test_evidence import png, upload
@@ -27,7 +27,8 @@ class TaskRevisionTest(unittest.TestCase):
         self.tokens = {}
 
     def start(self, signed=False):
-        self.http = server.create_server(self.business, accounts_path=self.accounts if signed else None)
+        self.http = (server.create_server(self.business, accounts_path=self.accounts)
+                     if signed else server.create_server(self.demo))
         self.port = self.http.server_port
         worker = Thread(target=self.http.serve_forever, args=(0.02,))
         worker.start()
@@ -47,8 +48,8 @@ class TaskRevisionTest(unittest.TestCase):
         return result
 
     def state(self):
-        with closing(sqlite3.connect(self.http.db_path.as_uri() + "?mode=ro", uri=True)) as db:
-            return {table: db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+        with database.session(self.http.db_path, self.http.purpose) as db:
+            return {table: sorted(db.execute(f"SELECT * FROM {table}"), key=repr)
                     for table in ("production_tasks", "production_photos", "production_photo_refs",
                                   "production_dispatch_requests", "activity_records")}
 
@@ -70,16 +71,14 @@ class TaskRevisionTest(unittest.TestCase):
                     self.check_replicas(old_photo)
 
     def check_replicas(self, old_photo):
-        self.http.db_path = self.business
+        self.http.db_path = self.demo
         first = self.call("tasks", dict(planId="S1-PP1", startDate="2026-11-14", endDate="2026-11-24"))
         self.check_task(first)
         path = "tasks/" + first["id"]
-        replica = self.business.with_suffix(".photos" if old_photo else ".notes")
-        with closing(sqlite3.connect(self.business)) as source, closing(sqlite3.connect(replica)) as target:
-            source.backup(target)
+        replica = testkit.clone(self, self.demo)
 
-        def submit_to(file, side):
-            self.http.db_path = file
+        def submit_to(config, side):
+            self.http.db_path = config
             body = dict(action="submit", version=1, note="虚构首报", itemResults={"summary": "虚构原答案"},
                         taskRevision=first["taskRevision"])
             if old_photo:
@@ -90,7 +89,7 @@ class TaskRevisionTest(unittest.TestCase):
             return self.call(path + "/actions", dict(action="return", version=2, note=note,
                                                        taskRevision=sent["taskRevision"]), "reviewer")
 
-        left = submit_to(self.business, 0)
+        left = submit_to(self.demo, 0)
         original = self.check_task(left)
         right = submit_to(replica, 1)
         other = deepcopy(self.check_task(right))
@@ -115,7 +114,7 @@ class TaskRevisionTest(unittest.TestCase):
                     self.assertIn("内容已变更", self.call(path + suffix, payload, status=409)["error"])
                     self.assertEqual(before, self.state())
                     self.assertEqual(self.call(path), right)
-        self.http.db_path = self.business
+        self.http.db_path = self.demo
         self.assertEqual(self.call(path), left)
         if old_photo:
             saved = self.call(path + "/submissions", dict(body, photos=[upload(image)]))
@@ -211,6 +210,6 @@ class TaskRevisionTest(unittest.TestCase):
         self.check_task(updated)
         self.assertEqual(self.request(path + "/" + order["requestId"], headers=headers), receipt)
         self.assertEqual(self.request(path, method="POST", headers=headers, body=order), receipt)
-        with closing(sqlite3.connect(self.business)) as db:
+        with database.session(self.http.db_path, self.http.purpose) as db:
             rows = db.execute("SELECT receipt FROM production_project_batches").fetchall()
             self.assertEqual([json.loads(r[0]) for r in rows], [receipt])

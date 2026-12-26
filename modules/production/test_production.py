@@ -1,17 +1,15 @@
-"""虚构生产任务的独立 SQLite 测试。"""
+"""虚构生产任务的独立 MySQL 测试。"""
 import json
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+import database
 import domain
 import server
+import testkit
 from modules import production, standards
 
 
@@ -24,12 +22,9 @@ def request(db, path="", body=None, role="operator", sid="S1"):
 
 class ProductionTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db = testkit.module_db(self)
         production.initialize(self.db)
+        self.db.begin_write()
 
     def assign(self, plan="S1-PP1", **dates):
         return request(self.db, "tasks", dict(planId=plan, **dates))
@@ -40,6 +35,7 @@ class ProductionTest(unittest.TestCase):
         self.assertEqual(caught.exception.status, status)
 
     def test_initialization_preserves_data_and_caller_transaction(self):
+        before = testkit.contents(self.db)
         task = self.assign()
         production.initialize(self.db)
         result = request(self.db)
@@ -48,7 +44,7 @@ class ProductionTest(unittest.TestCase):
         self.assertEqual(result, json.loads(json.dumps(result, allow_nan=False)))
         self.assertTrue(self.db.in_transaction)
         self.db.rollback()
-        self.assertEqual(self.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall(), [])
+        self.assertEqual(testkit.contents(self.db), before)
 
     def test_submit_return_resubmit_archive(self):
         initial = self.assign("S1-PP2")
@@ -181,31 +177,24 @@ class ProductionTest(unittest.TestCase):
 
 class ConcurrentSubmissionsTest(unittest.TestCase):
     def test_same_version_writes_once_and_survives_reopen(self):
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
-            path = Path(folder) / "production.sqlite"
-            with closing(sqlite3.connect(path)) as db, db:
-                db.row_factory = sqlite3.Row
-                production.initialize(db)
-                task = request(db, "tasks", dict(planId="S1-PP1"))
-            gate = Barrier(2, timeout=5)
-
-            def submit(note):
-                try:
-                    with closing(sqlite3.connect(path)) as conn, conn:
-                        conn.row_factory = sqlite3.Row
-                        gate.wait()
-                        conn.execute("BEGIN IMMEDIATE")
-                        request(conn, "tasks/" + task["id"] + "/actions",
-                                dict(action="submit", version=1, note=note))
-                        return 200
-                except domain.Problem as exc:
-                    return exc.status
-
-            with ThreadPoolExecutor(2) as pool:
-                self.assertEqual(sorted(pool.map(submit, ["第一份", "第二份"])), [200, 409])
-            with closing(sqlite3.connect(path)) as reopened:
-                reopened.row_factory = sqlite3.Row
-                production.initialize(reopened)
-                saved, = request(reopened, "tasks")
-                self.assertEqual((saved["status"], saved["version"], len(saved["history"])), ("submitted", 2, 2))
-                self.assertEqual(saved["history"][-1]["note"], saved["result"])
+        config = testkit.fresh(self)
+        with database.session(config, "demo", prepare=True) as db:
+            production.initialize(db)
+            task = request(db, "tasks", dict(planId="S1-PP1"))
+        gate = Barrier(2, timeout=5)
+        def submit(note):
+            try:
+                gate.wait()
+                with database.session(config, "demo", write=True) as conn:
+                    request(conn, "tasks/" + task["id"] + "/actions",
+                            dict(action="submit", version=1, note=note))
+                    return 200
+            except domain.Problem as exc:
+                return exc.status
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(submit, ["第一份", "第二份"])), [200, 409])
+        with database.session(config, "demo", prepare=True) as reopened:
+            production.initialize(reopened)
+            saved, = request(reopened, "tasks")
+            self.assertEqual((saved["status"], saved["version"], len(saved["history"])), ("submitted", 2, 2))
+            self.assertEqual(saved["history"][-1]["note"], saved["result"])
