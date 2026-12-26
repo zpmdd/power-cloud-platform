@@ -112,13 +112,17 @@
   --gutter: 12px;
   --icon-gap: 10px;
 }
+.identity span:last-child,
+.menu > [role="status"],
+.section .find {
+  color: color-mix(in srgb, var(--muted-foreground) 70%, var(--sidebar-foreground));
+}
 .section .find {
   margin-inline: var(--gutter);
   height: 35px;
   border-radius: 8px;
   padding: 0 calc(var(--gutter) - 1px);
   gap: var(--icon-gap);
-  color: color-mix(in srgb, var(--muted-foreground) 70%, var(--sidebar-foreground));
   background: var(--background);
   justify-content: flex-start;
   font-size: 0.8125rem;
@@ -201,9 +205,10 @@
   gap: var(--icon-gap);
   font-size: 0.875rem;
 }
+.section :is(.brand, .account, .find):focus-visible,
 .heading:focus-visible,
 .target:focus-visible {
-  outline: 2px solid var(--ink);
+  outline: 2px solid var(--nav-blue);
   outline-offset: -2px;
 }
 .row:not([data-selected="true"]):hover,
