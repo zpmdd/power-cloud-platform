@@ -1,5 +1,6 @@
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, createContext, type ReactNode, useContext, useState } from "react";
 
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -80,23 +81,37 @@ export function FilterChoice({
   );
 }
 
-export function Heading({ children, reload }: { children: ReactNode; reload: () => void }) {
-  const { station, role } = useStation();
+const HeadingSlot = createContext<HTMLDivElement | null>(null);
+
+// 页签独立于按月或身份重建的正文。各栏仍管理自己的操作，键盘顺序保持标题、页签、正文。
+export function TrainingSections({ children }: { children: ReactNode }) {
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   return (
     <>
-      <PageHeading
-        title="安全培训与持证"
-        detail={`${station.name} · 虚构样例${role === "operator" ? "" : " · 只读"}`}
-        reload={reload}
-      >
-        {children}
-      </PageHeading>
+      <div className="contents" ref={setSlot} />
       <TabsList aria-label="安全培训与持证" className="max-w-full">
         <TabsTrigger value="records">培训工作填报</TabsTrigger>
         <TabsTrigger value="certificates">证件台账</TabsTrigger>
         <TabsTrigger value="statistics">持证统计</TabsTrigger>
       </TabsList>
+      <HeadingSlot.Provider value={slot}>{children}</HeadingSlot.Provider>
     </>
+  );
+}
+
+export function Heading({ children, reload }: { children: ReactNode; reload: () => void }) {
+  const { station, role } = useStation();
+  const slot = useContext(HeadingSlot);
+  if (!slot) return null;
+  return createPortal(
+    <PageHeading
+      title="安全培训与持证"
+      detail={`${station.name} · 虚构样例${role === "operator" ? "" : " · 只读"}`}
+      reload={reload}
+    >
+      {children}
+    </PageHeading>,
+    slot,
   );
 }
 

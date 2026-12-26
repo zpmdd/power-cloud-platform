@@ -8,6 +8,7 @@ import { useStation } from "../_components/scope";
 import { useSafetyTabs } from "../_components/workspace/safety-tabs";
 import { Certificates } from "./certificates";
 import { Records } from "./records";
+import { TrainingSections } from "./shared";
 
 export default function Page() {
   const { station, month, role } = useStation();
@@ -17,11 +18,13 @@ export default function Page() {
   return (
     <Tabs {...tabs.interactions} value={view} onValueChange={tabs.onValueChange} className="min-w-0 gap-4">
       {tabs.destination}
-      {view === "records" ? (
-        <Records key={scope + month} />
-      ) : (
-        <Certificates key={scope} statistics={view === "statistics"} />
-      )}
+      <TrainingSections>
+        {view === "records" ? (
+          <Records key={scope + month} />
+        ) : (
+          <Certificates key={scope} statistics={view === "statistics"} />
+        )}
+      </TrainingSections>
     </Tabs>
   );
 }
