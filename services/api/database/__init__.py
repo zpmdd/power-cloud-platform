@@ -3,6 +3,7 @@ import re
 from contextlib import closing, contextmanager
 from decimal import Decimal
 from itertools import islice
+from zlib import crc32
 
 from domain import check
 from . import dialect
@@ -185,6 +186,17 @@ class Connection:
         self.in_transaction = False
 
     def prepare(self, purpose, existing=False, fresh=False):
+        # 建表会隐式提交。先按库取得会话锁，再读结构，独占连接关闭时自动释放。
+        if self.mysql:
+            locked = self._query("SELECT GET_LOCK(CONCAT('pc-init:', LEFT(DATABASE(),56)), 20)").fetchone()
+            acquired = locked and locked[0] == 1
+        else:
+            # 达梦的数值锁 ID 为 0 到 2^30-1，相同 ID 只会让两个模式依次初始化。
+            lock_id = crc32(("pc-init:" + self.config.name).encode()) & 0x3fffffff
+            locked = self._query("SELECT DBMS_LOCK.REQUEST(?,6,20) FROM DUAL", (lock_id,)).fetchone()
+            acquired = locked and locked[0] == 0
+        if not acquired:
+            raise OperationalError("数据库初始化繁忙，请稍后重试")
         self._objects_cache = {kind: {r[0] for r in self._query(self._objects(kind))}
                                for kind in ("TABLE", "INDEX", "TRIGGER")}
         tables = self._objects_cache["TABLE"]
