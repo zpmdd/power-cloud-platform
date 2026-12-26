@@ -17,6 +17,8 @@ import { NavMain } from "./nav-main";
 import { ResizeHandle } from "./resize-handle";
 import styles from "./sidebar.module.css";
 
+const home = "/dashboard/energy";
+
 export function AppSidebar() {
   const { variant, collapsible } = usePreferencesStore(
     useShallow(({ values }) => ({
@@ -25,7 +27,7 @@ export function AppSidebar() {
     })),
   );
   const { isMobile, setOpenMobile } = useSidebar();
-  const { setSearchOpen } = useWorkspace();
+  const { setSearchOpen, openPage } = useWorkspace();
   const menu = useMenuApplication();
 
   return (
@@ -34,7 +36,8 @@ export function AppSidebar() {
         <div className="flex items-center">
           <Link
             prefetch={false}
-            href="/dashboard/energy"
+            href={home}
+            onNavigate={(event) => openPage(home, event)}
             aria-label="电力云平台"
             className={styles.brand}
             onClick={() => setOpenMobile(false)}

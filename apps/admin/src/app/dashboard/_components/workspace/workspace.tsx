@@ -9,6 +9,7 @@ import {
   useEffect,
   useLayoutEffect,
   useState,
+  useTransition,
 } from "react";
 
 import { usePathname, useRouter } from "next/navigation";
@@ -21,6 +22,8 @@ import { distinctTabs, initialWorkspace, pathOf, readWorkspace, visit, type Work
 
 type Workspace = WorkspaceState & {
   path: string;
+  navigating: boolean;
+  openPage: (href: string, event?: { preventDefault(): void }) => void;
   togglePin: (path: string) => void;
   closeTabs: (paths: string[], visible?: string[]) => string | undefined;
   toggleGroup: (id: string) => void;
@@ -52,6 +55,7 @@ function WorkspaceSession({ children }: { children: ReactNode }) {
   const path = usePathname();
   const [state, setState] = useState<WorkspaceState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [navigating, startTransition] = useTransition();
   useLayoutEffect(() => {
     setState((previous) => visit(previous ?? (localIdentity ? initialWorkspace : readWorkspace(storageKey)), path));
   }, [path]);
@@ -67,6 +71,16 @@ function WorkspaceSession({ children }: { children: ReactNode }) {
 
   const ws = state ?? visit(initialWorkspace, path);
 
+  // 新页面就绪前，旧正文仍挂载。只在跨页时阻止新编辑，保留同页的定位与改选。
+  function openPage(href: string, event?: { preventDefault(): void }) {
+    if (pathOf(href) === path) {
+      if (!event) router.push(href);
+      return;
+    }
+    event?.preventDefault();
+    startTransition(() => router.push(href));
+  }
+
   function closeTabs(paths: string[], visible = ws.tabs) {
     const remove = ws.tabs.filter((tab) => paths.includes(pathOf(tab)) && !ws.pinned.includes(pathOf(tab)));
     const tabs = ws.tabs.filter((tab) => !remove.includes(tab));
@@ -78,7 +92,7 @@ function WorkspaceSession({ children }: { children: ReactNode }) {
     const recent = ws.recent.filter((tab) => remove.includes(tab));
     const closed = distinctTabs([...recent, ...remove.reverse(), ...ws.closed]);
     setState({ ...ws, tabs, closed });
-    if (remove.some((tab) => pathOf(tab) === path)) router.replace(next);
+    if (remove.some((tab) => pathOf(tab) === path)) startTransition(() => router.replace(next));
     return pathOf(next);
   }
 
@@ -95,6 +109,8 @@ function WorkspaceSession({ children }: { children: ReactNode }) {
       value={{
         ...ws,
         path,
+        navigating,
+        openPage,
         closeTabs,
         togglePin,
         toggleGroup: (id) => setState({ ...ws, folded: toggle(ws.folded, id) }),

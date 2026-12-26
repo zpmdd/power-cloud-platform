@@ -3,7 +3,6 @@
 import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 
 import { Pin, X } from "lucide-react";
 
@@ -38,9 +37,8 @@ function focusTab(strip: HTMLElement, page: string) {
 }
 
 export function WorkspaceTabs() {
-  const { tabs, pinned, path, closeTabs, available, current } = useMenuWorkspace();
+  const { tabs, pinned, path, closeTabs, openPage, available, current } = useMenuWorkspace();
   const { mayLeave } = useScope();
-  const router = useRouter();
   const track = useRef<HTMLDivElement>(null);
   const pending = useRef("");
 
@@ -71,7 +69,7 @@ export function WorkspaceTabs() {
     if (page === path && track.current && focusTab(track.current, page)) return;
     if (page !== path && !mayLeave()) return;
     pending.current = page;
-    router.push(href);
+    openPage(href);
   }
 
   function close(page: string, restoreFocus: boolean) {
@@ -133,6 +131,7 @@ export function WorkspaceTabs() {
               <Link
                 prefetch={false}
                 href={href}
+                onNavigate={(event) => openPage(href, event)}
                 aria-current={active ? "page" : undefined}
                 aria-keyshortcuts={fixed || tabs.length === 1 ? undefined : "Delete"}
                 tabIndex={active || (!current && index === 0) ? 0 : -1}

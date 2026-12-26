@@ -2,8 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { useRouter } from "next/navigation";
-
 import {
   Command,
   CommandEmpty,
@@ -23,9 +21,8 @@ import { searchGroups } from "../workspace/navigation";
 import { useWorkspace } from "../workspace/workspace";
 
 function SearchMenu() {
-  const { setSearchOpen, recent, path, available, prepareSearch } = useMenuWorkspace();
+  const { setSearchOpen, recent, path, available, prepareSearch, openPage } = useMenuWorkspace();
   const { mayLeave } = useScope();
-  const router = useRouter();
   const [query, setQuery] = useState("");
   const groups = searchGroups(query, recent, available);
   return (
@@ -50,7 +47,7 @@ function SearchMenu() {
                       : undefined;
                   if ((target || page.url !== path) && !mayLeave()) return;
                   prepareSearch?.(target);
-                  router.push(target?.href ?? page.url);
+                  openPage(target?.href ?? page.url);
                 }}
               >
                 <page.icon />

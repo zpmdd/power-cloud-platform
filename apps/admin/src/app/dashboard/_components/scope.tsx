@@ -275,14 +275,22 @@ function DashboardScope({ account, children }: { account?: Account; children: Re
 
 export function StationContent({ children }: { children: ReactNode }) {
   const { station, role, error, reload, empty } = useScope();
+  const { navigating } = useWorkspace();
   if (empty) return <Empty>当前角色暂无授权站点</Empty>;
   if (!station) {
     return <Pending error={error} reload={reload} />;
   }
   if (!validNode(station)) return <Pending error="当前站点编号或名称不完整，请重试或切换站点。" reload={reload} />;
   return (
-    <div key={role + station.id} className="@container min-w-0">
-      {children}
-    </div>
+    <>
+      {navigating && (
+        <div role="status" className="pointer-events-none sticky top-24 z-30 flex h-0 justify-center">
+          <span className="bg-background h-fit rounded-md border px-3 py-1.5 text-sm shadow-sm">正在切换页面…</span>
+        </div>
+      )}
+      <div key={role + station.id} className="@container min-w-0 inert:opacity-60" inert={navigating}>
+        {children}
+      </div>
+    </>
   );
 }

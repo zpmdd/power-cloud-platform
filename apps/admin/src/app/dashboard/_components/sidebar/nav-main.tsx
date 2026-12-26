@@ -28,7 +28,7 @@ function iconOnly(width = 0) {
 }
 
 export function NavMain() {
-  const { current, groups, folded, toggleGroup } = useMenuWorkspace();
+  const { current, groups, folded, toggleGroup, openPage } = useMenuWorkspace();
   const { setOpenMobile, isMobile } = useSidebar();
   const menu = useRef<HTMLElement>(null);
   const marker = useRef<HTMLDivElement>(null);
@@ -142,6 +142,7 @@ export function NavMain() {
                   <div key={id} className={styles.row} data-selected={url === current?.url}>
                     <Link
                       href={url}
+                      onNavigate={(event) => openPage(url, event)}
                       className={styles.target}
                       aria-current={url === current?.url ? "page" : undefined}
                       aria-label={title}
