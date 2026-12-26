@@ -1,12 +1,12 @@
 """本站虚构档案的新建、试算与回执。只用临时业务库和程序生成的虚构身份。"""
 import json
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
 from threading import Barrier
 
+import testkit
 import test_accounts_http
 from modules import organization
 
@@ -28,7 +28,7 @@ class ProfileCreationTest(unittest.TestCase):
 
     def test_preview_and_save_enforce_the_same_fields_without_writing(self):
         before = self.db.total_changes
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         for path in PATHS:
             for key in FORM:
                 self.reject(400, path, "POST", {k: v for k, v in FORM.items() if k != key})
@@ -154,8 +154,8 @@ class ProfileCreationHttpTest(unittest.TestCase):
         sites = visible_sites()
         initial = call()
         other = call(role="other", sid="S2")
-        with closing(sqlite3.connect(self.business if local else self.demo)) as db:
-            before = db.execute("PRAGMA data_version").fetchone()
+        with testkit.observe(self.business if local else self.demo, "business" if local else "demo") as db:
+            before = testkit.contents(db)
             for path in ("/users", "/users/preview"):
                 for role in ("manager", "reviewer"):
                     call(path, FORM, role, 403)
@@ -171,7 +171,7 @@ class ProfileCreationHttpTest(unittest.TestCase):
             self.assertEqual(enabled["after"]["reason"], "未分配角色")
             self.assertEqual(call(), initial)
             self.assertEqual(call("/history"), [])
-            self.assertEqual(db.execute("PRAGMA data_version").fetchone(), before)
+            self.assertEqual(testkit.contents(db), before)
 
             saved = call("/users", FORM)
             uid = saved.pop("createdUserId")
@@ -197,8 +197,7 @@ class ProfileCreationHttpTest(unittest.TestCase):
             self.assertEqual(events, [("S1", "新增人员档案", uid, 2, "operator")])
 
             # 仅向本例独立临时库注入末步失败，确认档案与历史也随外层事务回滚。
-            db.execute("""CREATE TRIGGER block_activity BEFORE INSERT ON activity_records
-                          BEGIN SELECT RAISE(ABORT,'虚构写入失败'); END""")
+            testkit.reject_write(db, "block_activity", "activity_records")
             call("/users", dict(FORM, version=2), status=503)
             self.assertEqual(call(), saved)
             self.assertEqual(call("/history"), [entry])

@@ -2,16 +2,14 @@
 import csv
 import io
 import json
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+import database
+import testkit
 from domain import Problem
 from modules import safety
 
@@ -22,9 +20,8 @@ HEADER = "站点编号,项目部,隐患位置,隐患内容,整改责任人,发�
 
 class HazardImportTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             safety.initialize(self.db)
         clock = patch.object(safety, "now", return_value="2026-12-12T14:00:00+08:00")
         clock.start()
@@ -34,9 +31,8 @@ class HazardImportTest(unittest.TestCase):
 
     def call(self, path, body=None, role="operator", sid="S1", method=None):
         url = urlsplit(path)
-        with self.db:
-            read_only = body is None or body.get("preview") is True
-            self.db.execute("BEGIN" if read_only else "BEGIN IMMEDIATE")
+        read_only = body is None or body.get("preview") is True
+        with testkit.transaction(self.db, write=not read_only):
             return safety.handle(self.db, method or ("GET" if body is None else "POST"),
                                  sid, url.path.split("/"), parse_qs(url.query, keep_blank_values=True),
                                  role, body)
@@ -71,7 +67,7 @@ class HazardImportTest(unittest.TestCase):
                 self.rejected(403, IMPORT, body, role=role)
             self.rejected(403, IMPORT, body, sid="S2")
         before = self.db.total_changes
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         report = self.preview(self.csv)
         self.assertNotIn("hazards", report)
         self.assertEqual((report["stationId"], report["total"], report["valid"], report["invalid"]),
@@ -183,8 +179,8 @@ class HazardImportTest(unittest.TestCase):
 
     def test_retry_after_reassignment_and_upgrade(self):
         original = self.call("hazards")
-        with self.db:
-            self.db.execute("DROP TABLE safety_hazard_imports")
+        with testkit.transaction(self.db):
+            testkit.drop_table(self.db, "safety_hazard_imports")
             safety.initialize(self.db)
         self.assertEqual(self.call("hazards"), original)
         body = self.confirm_body(self.csv)
@@ -194,7 +190,7 @@ class HazardImportTest(unittest.TestCase):
         change = dict(version=1, reason="虚构轮换", owner="示例组C（虚构）", dueDate="2026-12-15")
         current = self.call(path, change, method="PUT")
         self.rejected(409, path, change, method="PUT")
-        with self.db:
+        with testkit.transaction(self.db):
             safety.initialize(self.db)
         before = self.db.total_changes
         self.assertEqual(self.call(IMPORT, body), receipt)
@@ -222,7 +218,7 @@ class HazardImportTest(unittest.TestCase):
 
     def test_second_row_failure_does_not_commit_or_rollback_caller(self):
         body = self.confirm_body(self.csv)
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db.begin_write()
         linked = safety.handle(self.db, "POST", "S1", ["hazards", "S1-H1", "actions"], {},
                                "operator", dict(action="submit", version=1, note="虚构整改"))
         # 两条记录使用相同生成编号，模拟第一条写入后第二条冲突。
@@ -241,33 +237,32 @@ class HazardImportTest(unittest.TestCase):
         self.assertEqual(self.call(IMPORT, body)["imported"], 2)
 
     def test_concurrent_confirm_and_reopen(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "fiction.sqlite"
-            with closing(sqlite3.connect(path)) as db, db:
-                safety.initialize(db)
-            gate = Barrier(2, timeout=5)
+        storage = testkit.fresh(self)
+        with database.session(storage, "demo", prepare=True) as db:
+            safety.initialize(db)
+        gate = Barrier(2, timeout=5)
 
-            def submit(body):
-                try:
-                    with closing(sqlite3.connect(path)) as db, db:
-                        gate.wait()
-                        db.execute("BEGIN IMMEDIATE")
-                        return 200, safety.handle(db, "POST", "S1", IMPORT.split("/"), {}, "operator", body)
-                except Problem as error:
-                    return error.status, None
+        def submit(body):
+            try:
+                gate.wait()
+                with database.session(storage, "demo", prepare=True) as db:
+                    db.begin_write()
+                    return 200, safety.handle(db, "POST", "S1", IMPORT.split("/"), {}, "operator", body)
+            except Problem as error:
+                return error.status, None
 
-            body = self.confirm_body(self.csv)
-            other = self.confirm_body(self.csv.replace("示例区", "示例区C"), "fiction-2")
-            with ThreadPoolExecutor(2) as pool:
-                first, retry = pool.map(submit, (body, body))
-                self.assertEqual(first[0], 200)
-                self.assertEqual(first, retry)
-                results = pool.map(submit, (other, dict(other, requestId="fiction-3")))
-                self.assertEqual(sorted(code for code, _ in results), [200, 409])
-            with closing(sqlite3.connect(path)) as db, db:
-                safety.initialize(db)
-                self.assertEqual(db.execute("SELECT count(*) FROM safety_hazard_imports").fetchone()[0], 2)
-                current = safety.handle(db, "GET", "S1", ["hazards"], {}, "manager", {})
-                self.assertEqual(len(current), 5)
-                replay = safety.handle(db, "POST", "S1", IMPORT.split("/"), {}, "operator", body)
-                self.assertEqual(replay, first[1])
+        body = self.confirm_body(self.csv)
+        other = self.confirm_body(self.csv.replace("示例区", "示例区C"), "fiction-2")
+        with ThreadPoolExecutor(2) as pool:
+            first, retry = pool.map(submit, (body, body))
+            self.assertEqual(first[0], 200)
+            self.assertEqual(first, retry)
+            results = pool.map(submit, (other, dict(other, requestId="fiction-3")))
+            self.assertEqual(sorted(code for code, _ in results), [200, 409])
+        with database.session(storage, "demo", prepare=True) as db:
+            safety.initialize(db)
+            self.assertEqual(db.execute("SELECT count(*) FROM safety_hazard_imports").fetchone()[0], 2)
+            current = safety.handle(db, "GET", "S1", ["hazards"], {}, "manager", {})
+            self.assertEqual(len(current), 5)
+            replay = safety.handle(db, "POST", "S1", IMPORT.split("/"), {}, "operator", body)
+            self.assertEqual(replay, first[1])

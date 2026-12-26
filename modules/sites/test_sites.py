@@ -1,17 +1,16 @@
 """站点档案使用虚构数据、临时库和系统分配的本机端口。"""
 import json
-import sqlite3
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date
 from http.client import HTTPConnection
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+import database
+import testkit
 import domain
 import server
 from modules import sites
@@ -22,9 +21,7 @@ EDIT = dict(version=1, ownerAlias="样例别名甲", description="虚构业务�
 
 class SiteTests(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
+        self.db = testkit.module_db(self)
         domain.initialize(self.db)
         sites.initialize(self.db)
 
@@ -149,7 +146,7 @@ class SiteTests(unittest.TestCase):
 
     def test_transaction_and_empty_history(self):
         self.db.commit()
-        self.db.execute("BEGIN")
+        self.db.begin_write()
         sites.initialize(self.db)
         self.call("PUT", body=EDIT)
         self.db.rollback()
@@ -177,55 +174,52 @@ class SiteTests(unittest.TestCase):
 class SiteHTTPTests(unittest.TestCase):
     def test_upgrade_parallel_put_and_restart(self):
         # 使用与实际启动相同的依赖和事务，包含站点变更所需的操作记录表。
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "demo.sqlite"
-            with closing(sqlite3.connect(path)) as db, db:
-                db.row_factory = sqlite3.Row
-                domain.initialize(db)
-                month = domain.revise(db, "S1", "2026-11-01", "operator",
-                                      dict(version=1, kwh=0, reason="虚构日报修订"))
-                task = domain.change_task(db, "S1", None, "operator", dict(planId="S1-P1"))
+        storage = testkit.fresh(self)
+        with database.session(storage, "demo", prepare=True) as db:
+            domain.initialize(db)
+            month = domain.revise(db, "S1", "2026-11-01", "operator",
+                                  dict(version=1, kwh=0, reason="虚构日报修订"))
+            task = domain.change_task(db, "S1", None, "operator", dict(planId="S1-P1"))
 
-            with server.create_server(path) as api:
-                thread = threading.Thread(target=api.serve_forever, args=(0.02,), daemon=True)
-                thread.start()
-                try:
-                    gate = threading.Barrier(2, timeout=5)
+        with server.create_server(storage) as api:
+            thread = threading.Thread(target=api.serve_forever, args=(0.02,), daemon=True)
+            thread.start()
+            try:
+                gate = threading.Barrier(2, timeout=5)
 
-                    def save(alias):
-                        with closing(HTTPConnection(*api.server_address, timeout=5)) as client:
-                            gate.wait()
-                            client.request("PUT", "/api/stations/S1/sites", json.dumps(dict(EDIT, ownerAlias=alias)),
-                                           {"Content-Type": "application/json", "X-Demo-Role": "operator"})
-                            response = client.getresponse()
-                            return response.status, json.loads(response.read())
+                def save(alias):
+                    with closing(HTTPConnection(*api.server_address, timeout=5)) as client:
+                        gate.wait()
+                        client.request("PUT", "/api/stations/S1/sites", json.dumps(dict(EDIT, ownerAlias=alias)),
+                                       {"Content-Type": "application/json", "X-Demo-Role": "operator"})
+                        response = client.getresponse()
+                        return response.status, json.loads(response.read())
 
-                    with ThreadPoolExecutor(2) as pool:
-                        results = sorted(pool.map(save, ["样例别名甲", "样例别名乙"]))
-                    self.assertEqual([status for status, _ in results], [200, 409])
-                    self.assertIn("error", results[1][1])
-                finally:
-                    api.shutdown()
-                    thread.join()
+                with ThreadPoolExecutor(2) as pool:
+                    results = sorted(pool.map(save, ["样例别名甲", "样例别名乙"]))
+                self.assertEqual([status for status, _ in results], [200, 409])
+                self.assertIn("error", results[1][1])
+            finally:
+                api.shutdown()
+                thread.join()
 
-            with server.create_server(path), closing(sqlite3.connect(path)) as db:
-                db.row_factory = sqlite3.Row
+        with server.create_server(storage), database.session(storage, "demo", prepare=True) as db:
 
-                def get(key):
-                    url = urlsplit("/api/stations" + key)
-                    return server.route(db, "GET", url, "manager", {})
+            def get(key):
+                url = urlsplit("/api/stations" + key)
+                return server.route(db, "GET", url, "manager", {})
 
-                self.assertEqual(get(""), domain.STATIONS)
-                self.assertEqual(get("/S1/sites"), results[0][1])
-                self.assertEqual([r["version"] for r in get("/S1/sites/history")], [2, 1])
-                self.assertEqual(get("/S2/sites")["version"], 1)
-                events = get("/S1/activity?resource=site")["items"]
-                self.assertEqual([(e["subjectId"], e["version"], e["role"]) for e in events],
-                                 [("S1", 2, "operator")])
-                self.assertEqual(get("/S2/activity")["items"], [])
-                self.assertEqual(get("/S1/devices"), list(domain.devices("S1")))
-                self.assertEqual(get("/S1/energy?month=2026-11"), month)
-                self.assertEqual(get("/S1/energy/2026-11-01/history")[0]["kwh"], 0)
-                self.assertEqual(get("/S1/tasks"), [domain.task_receipt(task)])
-                raw, = db.execute("SELECT data FROM tasks WHERE station='S1'").fetchall()
-                self.assertEqual(json.loads(raw[0]), task)
+            self.assertEqual(get(""), domain.STATIONS)
+            self.assertEqual(get("/S1/sites"), results[0][1])
+            self.assertEqual([r["version"] for r in get("/S1/sites/history")], [2, 1])
+            self.assertEqual(get("/S2/sites")["version"], 1)
+            events = get("/S1/activity?resource=site")["items"]
+            self.assertEqual([(e["subjectId"], e["version"], e["role"]) for e in events],
+                             [("S1", 2, "operator")])
+            self.assertEqual(get("/S2/activity")["items"], [])
+            self.assertEqual(get("/S1/devices"), list(domain.devices("S1")))
+            self.assertEqual(get("/S1/energy?month=2026-11"), month)
+            self.assertEqual(get("/S1/energy/2026-11-01/history")[0]["kwh"], 0)
+            self.assertEqual(get("/S1/tasks"), [domain.task_receipt(task)])
+            raw, = db.execute("SELECT data FROM tasks WHERE station='S1'").fetchall()
+            self.assertEqual(json.loads(raw[0]), task)

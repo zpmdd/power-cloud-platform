@@ -6,11 +6,10 @@ import secrets
 import unittest
 from contextlib import closing
 from http.client import HTTPConnection
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.parse import urlencode
 
+import testkit
 import server
 from identity import create_account
 
@@ -22,11 +21,8 @@ class SilentHandler(server.Handler):
 
 class ChecklistHistoryHttpTests(unittest.TestCase):
     def start(self, accounts=False):
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        root = Path(temp.name)
-        identity = root / "identity.sqlite" if accounts else None
-        self.http = server.create_server(root / "data.sqlite", accounts_path=identity)
+        identity = testkit.fresh(self) if accounts else None
+        self.http = server.create_server(testkit.fresh(self), accounts_path=identity)
         self.http.RequestHandlerClass = SilentHandler
         worker = Thread(target=self.http.serve_forever, args=(0.05,), daemon=True)
         worker.start()

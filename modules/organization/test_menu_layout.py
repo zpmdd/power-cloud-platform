@@ -1,10 +1,10 @@
 """虚构导航预览与独立菜单版本。全部使用临时库、回环服务和运行时生成的虚构身份。"""
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from datetime import datetime, timedelta
 
+import database
+import testkit
 import test_accounts_http
 from modules import organization
 
@@ -205,7 +205,7 @@ class MenuLayoutTest(unittest.TestCase):
         # 旧业务库没有菜单表，启动只建表，不写入默认版本。
         self.call("draft", "PUT", self.plan)
         original = self.call()
-        self.db.execute("DROP TABLE organization_menu_layouts")
+        testkit.drop_table(self.db, "organization_menu_layouts")
         organization.initialize(self.db)
         self.assertEqual(self.call(), original)
         self.assertEqual(self.call(HISTORY), [])
@@ -213,9 +213,9 @@ class MenuLayoutTest(unittest.TestCase):
         saved = self.call(LAYOUT, "PUT", moved(initial))
         revisions = self.call(HISTORY)
         self.db.commit()
-        with closing(sqlite3.connect(":memory:")) as restored:
-            self.db.backup(restored)
-            restored.row_factory = sqlite3.Row
+        copy = testkit.clone(self, self.db.config)
+        with database.session(copy, "demo", prepare=True) as restored:
+            self.assertEqual(testkit.contents(restored), testkit.contents(self.db))
             organization.initialize(restored)
             organization.initialize(restored)
             self.assertEqual(organization.handle(restored, "GET", "S1", [LAYOUT], {}, "reviewer", {}), saved)
@@ -224,7 +224,7 @@ class MenuLayoutTest(unittest.TestCase):
             self.assertEqual((reverted["version"], reverted["nodes"]), (3, initial["nodes"]))
             rows = organization.handle(restored, "GET", "S1", [LAYOUT, "history"], {}, "reviewer", {})
             self.assertEqual(rows[1:], revisions)
-            self.assertEqual(restored.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(testkit.orphans(restored), [])
         self.assertEqual(self.call(LAYOUT), saved)
         self.assertEqual(self.call(), original)
 
@@ -308,13 +308,12 @@ class MenuConcurrencyTest(unittest.TestCase):
 
     def test_failed_append_can_be_retried_at_same_version(self):
         initial = self.request("/" + LAYOUT)
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("""CREATE TRIGGER fail_menu BEFORE INSERT ON organization_menu_layouts
-                          BEGIN SELECT RAISE(ABORT,'虚构失败'); END""")
+        with database.session(self.storage, "demo", write=True) as db:
+            testkit.reject_write(db, "fail_menu", "organization_menu_layouts")
         body = moved(initial[1])
         self.assertEqual(self.request("/" + LAYOUT, "PUT", body)[0], 503)
         self.assertEqual(self.request("/" + LAYOUT), initial)
         self.assertEqual(self.request("/" + HISTORY), (200, []))
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("DROP TRIGGER fail_menu")
+        with database.session(self.storage, "demo", write=True) as db:
+            testkit.allow_write(db, "fail_menu")
         self.assertEqual(self.request("/" + LAYOUT, "PUT", body)[1]["version"], 2)

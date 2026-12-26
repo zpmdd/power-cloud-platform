@@ -1,13 +1,13 @@
 """五类虚构样例只在隔离库演练。"""
 import json
-import sqlite3
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
+import testkit
 import domain
 from modules import assets, defects, exchange, sites
-from modules.exchange.test_exchange import SAMPLE, SUB, call, setup
+from modules.exchange.test_exchange import SAMPLE, SUB, call, setup, skip_insert
 
 NOW = "2026-11-01T12:00:00+08:00"
 LATE = "2026-11-01T11:54:59+08:00"
@@ -17,10 +17,9 @@ FUTURE = "2026-11-01T12:00:01+08:00"
 
 class StreamTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
+        self.db = testkit.module_db(self)
         setup(self.db)
-        with self.db:
+        with testkit.transaction(self.db):
             assets.initialize(self.db)
             self.task = domain.change_task(self.db, "S1", None, "operator", {"planId": "S1-P1"})
         clock = patch.object(exchange, "now", return_value=NOW)
@@ -46,9 +45,9 @@ class StreamTest(unittest.TestCase):
         self.assertEqual(set(self.samples), {"station", "device", "defect", "inspection", "energy"})
 
         def originals():
-            return [tuple(row) for table in ("daily", "revisions", "tasks", "sites_versions", "assets_bindings",
-                                             "defects_records", "defects_history")
-                    for row in self.db.execute(f"SELECT * FROM {table} ORDER BY rowid")]
+            return {table: sorted(self.db.execute(f"SELECT * FROM {table}"), key=repr)
+                    for table in ("daily", "revisions", "tasks", "sites_versions", "assets_bindings",
+                                  "defects_records", "defects_history")}
 
         before = originals()
         sub = call(self.db, "subscriptions", SUB)
@@ -81,7 +80,7 @@ class StreamTest(unittest.TestCase):
     def test_correction_after_binding_change_keeps_rejected_snapshot(self):
         body = dict(self.samples["device"], value="bad")
         bad = self.push(body)
-        with self.db:
+        with testkit.transaction(self.db):
             assets.handle(self.db, "PUT", "S1", ["S1-D1", "binding"], {}, "operator",
                           dict(version=1, modelClassId="S1-MC-INV-B", reason="虚构变更"))
         old = dict(self.samples["device"], messageNo="fix", correctsId=bad["id"])
@@ -119,14 +118,14 @@ class StreamTest(unittest.TestCase):
             self.reject(409, dict(fix, messageNo=kind + "-extra"))
         view = call(self.db, "overview")
         self.assertNotIn(bad_value, json.dumps(view, ensure_ascii=False))
-        self.assertNotIn(bad_value, "\n".join(self.db.iterdump()))
+        self.assertNotIn(bad_value, repr(testkit.contents(self.db)))
         self.assertEqual(len(view["alerts"]), 5)
         self.assertTrue(all(a["status"] == "recovered" and a["kind"] == "message" for a in view["alerts"]))
         exchange.check_restore(self.db)
 
     def test_replay_after_all_source_versions_advance(self):
         old = {kind: self.push(body) for kind, body in self.samples.items()}
-        with self.db:
+        with testkit.transaction(self.db):
             sites.handle(self.db, "PUT", "S1", [], {}, "operator",
                          dict(version=1, ownerAlias="虚构样例", description="虚构变更", status="inactive"))
             assets.handle(self.db, "PUT", "S1", ["S1-D1", "binding"], {}, "operator",
@@ -196,8 +195,8 @@ class StreamTest(unittest.TestCase):
         sub = call(self.db, "subscriptions", SUB)
         call(self.db, "publications", dict(messageId=old["id"], subscriptionId=sub["id"], simulateFailure=False))
         legacy = call(self.db)
-        with self.db:
-            self.db.execute("DROP TABLE exchange_events")
+        with testkit.transaction(self.db):
+            testkit.drop_table(self.db, "exchange_events")
             before = list(self.db.execute("SELECT * FROM exchange_messages"))
             exchange.initialize(self.db)
             exchange.initialize(self.db)
@@ -222,7 +221,7 @@ class StreamTest(unittest.TestCase):
 
     def test_new_station_without_daily_and_separate_alarm(self):
         sid = "T" + uuid4().hex[:12]
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("INSERT INTO trial_stations VALUES(?,?,1,?,?,?)",
                             (sid, "虚构样站", "sample", "虚构项目", uuid4().hex))
             self.db.execute("INSERT INTO sites_versions VALUES(?,1,'','','active','operator',?)", (sid, NOW))
@@ -236,7 +235,7 @@ class StreamTest(unittest.TestCase):
         self.assertEqual(call(self.db, "overview/alerts")[0]["status"], "open")
         self.assertEqual(call(self.db, "overview/alerts", sid=sid), [])
         self.assertEqual(call(self.db, "overview/messages", role="manager", sid="S2"), [])
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("INSERT INTO sites_versions VALUES(?,2,'','','inactive','operator',?)", (sid, NOW))
         self.reject(403, old, sid=sid)
         exchange.check_restore(self.db)
@@ -244,7 +243,7 @@ class StreamTest(unittest.TestCase):
     def test_restore_detects_changed_event_missing_snapshot_or_reference(self):
         for body in self.samples.values():
             self.push(body)
-        self.db.execute("PRAGMA foreign_keys=OFF")
+        self.db._query("SET FOREIGN_KEY_CHECKS=0")
         for sql in ("DELETE FROM exchange_events WHERE sequence=5",
                     "DELETE FROM exchange_messages WHERE messageNo='station'",
                     "UPDATE exchange_events SET sequence=9 WHERE sequence=3",
@@ -257,7 +256,7 @@ class StreamTest(unittest.TestCase):
                     "DELETE FROM defects_history WHERE stationId='S1'",
                     "UPDATE tasks SET data='{}'"):
             with self.subTest(sql=sql):
-                self.db.execute("BEGIN")
+                self.db.begin_write()
                 self.db.execute(sql)
                 with self.assertRaises(domain.Problem) as caught:
                     exchange.check_restore(self.db)
@@ -267,9 +266,7 @@ class StreamTest(unittest.TestCase):
         exchange.check_restore(self.db)
 
     def test_event_write_failure_rolls_back_message(self):
-        self.db.execute("""CREATE TEMP TRIGGER skip_event BEFORE INSERT ON exchange_events
-                           BEGIN SELECT RAISE(IGNORE); END""")
-        with self.assertRaises(domain.Problem) as caught:
+        with skip_insert(self.db, "exchange_events"), self.assertRaises(domain.Problem) as caught:
             self.push(self.samples["station"])
         self.assertEqual(caught.exception.status, 409)
         self.assertEqual(call(self.db, "overview/messages"), [])

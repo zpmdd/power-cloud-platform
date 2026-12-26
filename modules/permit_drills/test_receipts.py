@@ -1,13 +1,13 @@
-"""本站虚构两票演练回查及 CSV。全部记录在隔离的内存库中创建。"""
+"""本站虚构两票演练回查及 CSV。全部记录在隔离测试库中创建。"""
 import csv
 import io
 import json
-import sqlite3
 import unittest
 from hashlib import sha256
 from unittest.mock import patch
 from uuid import uuid4
 
+import testkit
 from domain import Problem
 from modules import permit_drills as drills
 from modules.permit_drills.test_permit_drills import actions, form, step
@@ -15,10 +15,7 @@ from modules.permit_drills.test_permit_drills import actions, form, step
 
 class ReceiptTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db = testkit.module_db(self)
         drills.initialize(self.db)
         self.actors = {role: None for role in ("operator", "reviewer", "manager")}
 

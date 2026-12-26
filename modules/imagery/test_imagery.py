@@ -1,8 +1,8 @@
 """仅使用独立业务库、虚构任务及程序生成的四种色块。"""
-import sqlite3
 import unittest
 from unittest.mock import patch
 
+import testkit
 from domain import Problem
 from modules import aerial, defects, imagery
 from modules.evidence.test_evidence import png, upload
@@ -50,10 +50,7 @@ def submit(send, finding="abnormal", size=None):
 
 class ImageryTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        self.addCleanup(self.db.close)
+        self.db = testkit.module_db(self)
         for module in (aerial, defects, imagery):
             module.initialize(self.db)
         self.db.commit()
@@ -182,8 +179,8 @@ class ImageryTest(unittest.TestCase):
         approved = self.send(path + "/actions", step(4, "approve"), "reviewer")
         self.db.commit()
         for statement in (
-            "UPDATE imagery_files SET content=(SELECT content FROM imagery_files WHERE kind='thermal' "
-            "AND version=1) WHERE kind='visible' AND version=1",
+            "UPDATE imagery_files v JOIN imagery_files t ON v.caseId=t.caseId AND v.version=t.version "
+            "SET v.content=t.content WHERE t.kind='thermal' AND v.kind='visible' AND v.version=1",
             "DELETE FROM imagery_files WHERE version=3",
             "UPDATE imagery_steps SET fields='[]' WHERE version=2",
             "UPDATE imagery_steps SET version=7 WHERE version=5",
@@ -204,20 +201,26 @@ class ImageryTest(unittest.TestCase):
     def test_skipped_blob_or_creation_step_leaves_no_partial_results(self):
         task = register(self.send)
         self.db.commit()
-        self.db.execute("CREATE TRIGGER skip_blob BEFORE INSERT ON imagery_files WHEN new.kind='thermal' "
-                        "BEGIN SELECT RAISE(IGNORE); END")
-        self.reject(409, "imagery", batch(task))
+        run = self.db.run
+
+        def skip_one(result, sql, params):
+            if sql.startswith("INSERT INTO imagery_files") and params[3] == "thermal":
+                return result
+            if sql.startswith("INSERT INTO imagery_steps") and params["action"] == "approve":
+                return result
+            return run(result, sql, params)
+
+        with patch.object(self.db, "run", skip_one):
+            self.reject(409, "imagery", batch(task))
         for table in ("imagery_cases", "imagery_steps", "imagery_files"):
             self.assertEqual(self.db.execute("SELECT count(*) FROM " + table).fetchone()[0], 0)
-        self.db.execute("DROP TRIGGER skip_blob")
         path = "imagery/" + self.send("imagery", batch(task))["id"]
         self.send(path + "/actions", step(1, "interpret"))
         other = register(self.send, "2")
         self.send(path + "/recapture", batch(other, 2))
         self.send(path + "/actions", step(3, "compare"))
-        self.db.execute("CREATE TRIGGER skip_step BEFORE INSERT ON imagery_steps WHEN new.action='approve' "
-                        "BEGIN SELECT RAISE(IGNORE); END")
-        self.reject(409, path + "/actions", step(4, "approve"), "reviewer")
+        with patch.object(self.db, "run", skip_one):
+            self.reject(409, path + "/actions", step(4, "approve"), "reviewer")
         self.assertEqual(self.send(path)["version"], 4)
         self.assertEqual(self.send("defects"), self.original)
         self.assertTrue(self.db.in_transaction)

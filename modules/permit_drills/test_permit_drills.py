@@ -1,14 +1,12 @@
 """仅使用隔离库和虚构的设备、身份、演练主题。"""
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
 
+import database
+import testkit
 from domain import Problem
 from modules import permit_drills as drills, sites, tickets
 from modules.safety.overview import overview
@@ -30,10 +28,7 @@ def actions(row):
 
 class PermitDrillTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db = testkit.module_db(self)
         drills.initialize(self.db)
 
     def call(self, body=None, role="operator", tail=(), actor=None, sid="S1", method=None, query=None):
@@ -215,7 +210,7 @@ class PermitDrillTest(unittest.TestCase):
         approved = self.call(step(row, "approve"), "reviewer", actions(row), b)
         issued = self.call(step(approved, "issue"), "reviewer", actions(row), b)
         self.db.commit()
-        self.db.execute("PRAGMA foreign_keys=OFF")
+        self.db._query("SET FOREIGN_KEY_CHECKS=0")
         for sql in (
             "DELETE FROM permit_drill_records",
             "DELETE FROM permit_drill_steps",
@@ -230,20 +225,27 @@ class PermitDrillTest(unittest.TestCase):
             "UPDATE permit_drill_steps SET deviceId='S2-D1' WHERE version=1",
             "UPDATE permit_drill_steps SET role='operator' WHERE version=2",
             "UPDATE permit_drill_steps SET actorId=NULL WHERE version=2",
-            "UPDATE permit_drill_steps SET actorId=(SELECT actorId FROM permit_drill_steps WHERE version=1)",
+            "UPDATE permit_drill_steps s JOIN permit_drill_steps first_step ON s.drillId=first_step.drillId "
+            "SET s.actorId=first_step.actorId WHERE first_step.version=1",
             "UPDATE permit_drill_steps SET at='2026-02-31T00:00:00+08:00'",
             "UPDATE permit_drill_steps SET at='2000-01-01T00:00:00+08:00' WHERE version=2",
             "UPDATE permit_drill_steps SET note='虚构变更内容'",
-            "UPDATE permit_drill_steps SET title=x'ff' WHERE version=2",
             "UPDATE permit_drill_steps SET requestId=' ' WHERE version=1",
             "UPDATE permit_drill_records SET snapshot='损坏'",
-            "DROP TABLE permit_drill_steps",
         ):
             with self.subTest(sql=sql):
-                self.db.execute("BEGIN")
+                self.db.begin_write()
                 self.db.execute(sql)
                 self.restore_error()
                 self.db.rollback()
+        # MySQL 文本列拒绝非法字节，在独立副本中改用二进制列模拟原始资料损坏。
+        copy = testkit.module_db(self, testkit.clone(self, self.db.config))
+        with patch.object(self, "db", copy):
+            copy._query("ALTER TABLE permit_drill_steps MODIFY title BLOB NOT NULL")
+            copy.execute("UPDATE permit_drill_steps SET title=? WHERE version=2", (b"\xff",))
+            self.restore_error()
+            testkit.drop_table(copy, "permit_drill_steps")
+            self.restore_error()
         self.db.execute("DELETE FROM permit_drill_steps WHERE version=2")
         self.reject(409, role="manager")
         self.reject(409, tail=[row["id"]])
@@ -257,14 +259,13 @@ class PermitDrillTest(unittest.TestCase):
         self.assertEqual(self.db.total_changes, changes)
 
     def test_partial_write_rolls_back_without_committing_the_callers_transaction(self):
-        self.db.execute("BEGIN")
+        testkit.reject_write(self.db, "fail_step", "permit_drill_steps", "@reject_step = 1")
+        self.db.begin_write()
         row = self.call(form())
-        self.db.execute("""
-            CREATE TEMP TRIGGER fail_step BEFORE INSERT ON permit_drill_steps
-            BEGIN SELECT RAISE(ABORT,'虚构回执写入失败'); END""")
-        with self.assertRaises(sqlite3.IntegrityError):
+        self.db._query("SET @reject_step=1")
+        with self.assertRaises(database.IntegrityError):
             self.call(step(row, "approve"), "reviewer", actions(row))
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaises(database.IntegrityError):
             self.call(form())
         self.assertEqual(self.call()["items"], [row])
         self.assertTrue(self.db.in_transaction)
@@ -273,36 +274,35 @@ class PermitDrillTest(unittest.TestCase):
         self.assertEqual(self.call()["items"], [])
 
     def test_concurrent_retry_and_competing_actions_survive_reopen(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "drills.sqlite"
-            with closing(sqlite3.connect(path)) as db:
-                drills.initialize(db)
+        storage = testkit.fresh(self)
+        with database.session(storage, "demo", prepare=True) as db:
+            drills.initialize(db)
 
-            def race(role, tail, payloads):
-                ready = Barrier(2, timeout=5)
+        def race(role, tail, payloads):
+            ready = Barrier(2, timeout=5)
 
-                def write(payload):
-                    with closing(sqlite3.connect(path)) as conn, conn:
-                        ready.wait()
-                        try:
-                            return drills.handle(conn, "POST", "S1", tail, {}, role, payload)
-                        except Problem as error:
-                            return error.status
+            def write(payload):
+                ready.wait()
+                with database.session(storage, "demo", prepare=True) as conn:
+                    try:
+                        return drills.handle(conn, "POST", "S1", tail, {}, role, payload)
+                    except Problem as error:
+                        return error.status
 
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    return list(pool.map(write, payloads))
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                return list(pool.map(write, payloads))
 
-            first, second = race("operator", [], [form()] * 2)
-            self.assertEqual(first, second)
-            results = race("reviewer", actions(first), [step(first, "approve"), step(first, "return", note="虚构")])
-            self.assertEqual(results.count(409), 1)
-            with closing(sqlite3.connect(path)) as db:
-                drills.initialize(db)
-                db.execute("PRAGMA query_only=ON")
-                drills.check_restore(db)
-                saved, = drills.handle(db, "GET", "S1", [], {}, "reviewer", {})["items"]
-                self.assertIn(saved, results)
-                self.assertEqual(saved["version"], 2)
+        first, second = race("operator", [], [form()] * 2)
+        self.assertEqual(first, second)
+        results = race("reviewer", actions(first), [step(first, "approve"), step(first, "return", note="虚构")])
+        self.assertEqual(results.count(409), 1)
+        with database.session(storage, "demo", prepare=True) as db:
+            drills.initialize(db)
+            testkit.read_only(db)
+            drills.check_restore(db)
+            saved, = drills.handle(db, "GET", "S1", [], {}, "reviewer", {})["items"]
+            self.assertIn(saved, results)
+            self.assertEqual(saved["version"], 2)
 
     def test_clock_regression_is_not_recorded(self):
         row = self.call(form())

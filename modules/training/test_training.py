@@ -1,14 +1,14 @@
-"""使用内存库，覆盖演示角色、查询、统计、图文材料和写入边界。"""
+"""使用隔离库，覆盖演示角色、查询、统计、图文材料和写入边界。"""
 import base64
 import csv
 import io
 import json
-import sqlite3
 import unittest
 import xml.etree.ElementTree as ET
 from datetime import date, timedelta
 from unittest.mock import patch
 
+import testkit
 from domain import Problem
 from modules import training
 
@@ -25,9 +25,7 @@ class TrainingTests(unittest.TestCase):
         clock = patch.object(training, "now", return_value=TODAY.isoformat() + "T09:00:00+08:00")
         self.now = clock.start()
         self.addCleanup(clock.stop)
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
+        self.db = testkit.module_db(self)
         training.initialize(self.db)
 
     def call(self, path="", method="GET", body=None, role="operator", sid="S1", **filters):
@@ -167,7 +165,7 @@ class TrainingTests(unittest.TestCase):
 
     def test_initialize_respects_caller_transaction(self):
         self.db.rollback()
-        self.db.execute("BEGIN")
+        self.db.begin_write()
         training.initialize(self.db)
         self.call("records", "POST", RECORD)
         self.assertTrue(self.db.in_transaction)
@@ -446,7 +444,7 @@ class TrainingTests(unittest.TestCase):
         self.assertEqual(self.call("certificates/voided"), [])
 
     def test_legacy_database_and_rollback(self):
-        self.db.execute("DROP TABLE training_certificate_history")
+        testkit.drop_table(self.db, "training_certificate_history")
         self.db.execute("UPDATE training_certificates SET version=5 WHERE id='S1-C1'")
         self.db.commit()
         training.initialize(self.db)

@@ -1,15 +1,14 @@
 """仅使用隔离临时库与虚构样例。"""
 import json
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from datetime import datetime
-from pathlib import Path
 from threading import Barrier
+from unittest.mock import patch
 from uuid import uuid4
 
+import database
+import testkit
 import domain
 from modules import defects, exchange, sites
 
@@ -19,9 +18,19 @@ SAMPLE = dict(source="meter-a", messageNo="demo-001", deviceId="S1-D1",
 SUB = dict(source="meter-a", subscriber="local-ops")
 
 
+def skip_insert(db, table):
+    # 模拟驱动成功返回但没有落行，其余语句仍在同一原生事务执行。
+    run = db.run
+
+    def execute(result, sql, params):
+        if sql.startswith("INSERT INTO " + table):
+            return result
+        return run(result, sql, params)
+
+    return patch.object(db, "run", execute)
+
+
 def setup(db):
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys=ON")
     domain.initialize(db)
     sites.initialize(db)
     defects.initialize(db)
@@ -31,16 +40,14 @@ def setup(db):
 
 def call(db, path="", body=None, *, sid="S1", role="operator", actor=None, query=None, method=None):
     method = method or ("GET" if body is None else "POST")
-    with db:
-        db.execute("BEGIN" if method == "GET" else "BEGIN IMMEDIATE")
+    with testkit.transaction(db, write=method != "GET"):
         return exchange.handle(db, method, sid, path.split("/") if path else [], query or {},
                                role, {} if body is None else body, actor_id=actor)
 
 
 class ExchangeTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
+        self.db = testkit.module_db(self)
         setup(self.db)
 
     def call(self, *args, **kwargs):
@@ -93,7 +100,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(self.call("messages"), [])
 
     def test_actual_references_and_no_daily_writes(self):
-        with self.db:
+        with testkit.transaction(self.db):
             task = domain.change_task(self.db, "S1", None, "operator", {"planId": "S1-P1"})
             other = domain.change_task(self.db, "S2", None, "operator", {"planId": "S2-P1"})
         self.assertEqual(self.call()["tasks"], [{"id": task["id"]}])
@@ -112,7 +119,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(before, list(self.db.execute("SELECT * FROM daily ORDER BY station,day")))
         self.assertFalse(self.db.execute("SELECT 1 FROM revisions").fetchone())
         exchange.check_restore(self.db)
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("UPDATE tasks SET data='{}' WHERE station='S1'")
         self.reject(409, "messages", dict(sample, messageNo="next"))
         self.invalid_restore()
@@ -120,7 +127,7 @@ class ExchangeTest(unittest.TestCase):
     def test_same_number_replay_conflict_and_daily_revision(self):
         one = self.call("messages", SAMPLE)
         self.assertFalse(one["replayed"])
-        with self.db:
+        with testkit.transaction(self.db):
             for version in (1, 2):
                 domain.revise(self.db, "S1", SAMPLE["date"], "operator",
                               dict(kwh=version, version=version, reason="虚构修订"))
@@ -135,7 +142,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual((two["dailyKwh"], two["kwh"]), (2, 0))
         self.assertNotEqual(one["id"], two["id"])
         exchange.check_restore(self.db)
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("DELETE FROM revisions WHERE version=2")
         self.invalid_restore()
         self.reject(409, "messages", SAMPLE)
@@ -146,7 +153,7 @@ class ExchangeTest(unittest.TestCase):
         bad = self.call("messages", body)
         self.assertEqual((bad["status"], bad["kwh"]), ("rejected", None))
         self.assertIn("kWh", bad["reason"])
-        self.assertNotIn(raw, "\n".join(self.db.iterdump()))
+        self.assertNotIn(raw, repr(testkit.contents(self.db)))
         self.assertNotIn(raw, json.dumps(self.call(), ensure_ascii=False))
         self.assertNotIn("Hash", json.dumps(self.call()))
         self.assertEqual(self.call("messages", body), dict(bad, replayed=True))
@@ -232,7 +239,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_station_scope_including_empty_then_inactive_trial(self):
         sid = "T" + uuid4().hex[:12]
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("INSERT INTO trial_stations VALUES(?,?,1,?,?,?)",
                             (sid, "虚构样站", "sample", "虚构项目", uuid4().hex))
             self.db.execute("INSERT INTO sites_versions VALUES(?,1,'','','active','operator',?)", (sid, domain.now()))
@@ -241,7 +248,7 @@ class ExchangeTest(unittest.TestCase):
         self.assertFalse(self.call("messages", sid=sid))
         trial = dict(SAMPLE, deviceId=sid + "-D1")
         self.reject(404, "messages", trial, sid=sid)
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("INSERT INTO daily VALUES(?,?,0,1)", (sid, SAMPLE["date"]))
         msg = self.call("messages", trial, sid=sid)
         sub = self.call("subscriptions", SUB, sid=sid)
@@ -252,17 +259,17 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(len(self.call("inbox", sid=sid)), 1)
         self.assertFalse(self.call("inbox"))
         self.assertFalse(self.call("publications", role="manager", sid="S2"))
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("INSERT INTO sites_versions VALUES(?,2,'','','inactive','operator',?)", (sid, domain.now()))
         self.reject(403, sid=sid)
         exchange.check_restore(self.db)
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("DELETE FROM trial_stations WHERE station=?", (sid,))
         self.invalid_restore()
 
     def test_idempotent_init_and_rollback(self):
         pub, _ = self.publish()
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db.begin_write()
         exchange.initialize(self.db)
         exchange.handle(self.db, "POST", "S1", ["publications", pub["id"], "retry"], {}, "operator",
                         dict(version=1, simulateFailure=False))
@@ -274,9 +281,7 @@ class ExchangeTest(unittest.TestCase):
 
     def test_skipped_history_insert_rolls_back_current_state(self):
         pub, _ = self.publish()
-        self.db.execute("""CREATE TEMP TRIGGER skip_attempt BEFORE INSERT ON exchange_attempts
-                           BEGIN SELECT RAISE(IGNORE); END""")
-        with self.assertRaises(domain.Problem) as caught:
+        with skip_insert(self.db, "exchange_attempts"), self.assertRaises(domain.Problem) as caught:
             self.call("publications/" + pub["id"] + "/retry", dict(version=1, simulateFailure=False))
         self.assertEqual(caught.exception.status, 409)
         self.assertEqual(self.call("publications")[0]["version"], 1)
@@ -288,7 +293,7 @@ class ExchangeTest(unittest.TestCase):
         item = self.call("messages", dict(SAMPLE, deviceId="S1-D3", defectId="demo-S1-D3"))
         sub = self.call("subscriptions", SUB)
         self.call("publications", dict(messageId=item["id"], subscriptionId=sub["id"], simulateFailure=False))
-        with self.db:
+        with testkit.transaction(self.db):
             self.db.execute("UPDATE defects_records SET deviceId='S1-D1' WHERE id='demo-S1-D3'")
         self.invalid_restore()
         self.reject(409, "inbox")
@@ -305,7 +310,7 @@ class ExchangeTest(unittest.TestCase):
         path = "publications/" + pub["id"] + "/retry"
         self.call(path, dict(version=1, simulateFailure=True))
         self.call(path, dict(version=2, simulateFailure=False))
-        self.db.execute("PRAGMA foreign_keys=OFF")
+        self.db._query("SET FOREIGN_KEY_CHECKS=0")
         for sql in (
                 "UPDATE exchange_messages SET kwh=3",
                 "UPDATE exchange_messages SET dailyVersion=2",
@@ -323,44 +328,46 @@ class ExchangeTest(unittest.TestCase):
                 "DELETE FROM exchange_subscriptions",
                 "DELETE FROM exchange_publications",
                 "DELETE FROM exchange_messages",
-                "DELETE FROM daily WHERE station='S1'",
-                "DROP TABLE exchange_attempts"):
+                "DELETE FROM daily WHERE station='S1'"):
             with self.subTest(sql=sql):
-                self.db.execute("BEGIN")
+                self.db.begin_write()
                 self.db.execute(sql)
                 self.invalid_restore()
                 self.db.rollback()
         exchange.check_restore(self.db)
-        with self.db:
+        copy = testkit.module_db(self, testkit.clone(self, self.db.config))
+        testkit.drop_table(copy, "exchange_attempts")
+        with patch.object(self, "db", copy):
+            self.invalid_restore()
+        with testkit.transaction(self.db):
             self.db.execute("DELETE FROM exchange_attempts WHERE version=2")
         self.reject(409, "inbox")
         self.reject(409, path, dict(version=3, simulateFailure=False))
 
     def test_two_writers_receive_once_and_retry_once(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "sample.db"
-            with closing(sqlite3.connect(path)) as db:
-                setup(db)
-                gate = Barrier(2)
+        storage = testkit.fresh(self)
+        with database.session(storage, "demo", prepare=True) as db:
+            setup(db)
+            gate = Barrier(2)
 
-                def concurrent(route, body):
-                    with closing(sqlite3.connect(path)) as conn:
-                        gate.wait(timeout=5)
-                        try:
-                            return call(conn, route, body)
-                        except domain.Problem as error:
-                            return error.status
+            def concurrent(route, body):
+                gate.wait(timeout=5)
+                with database.session(storage, "demo", prepare=True) as conn:
+                    try:
+                        return call(conn, route, body)
+                    except domain.Problem as error:
+                        return error.status
 
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    both = list(pool.map(concurrent, ["messages"] * 2, [SAMPLE] * 2))
-                    self.assertEqual(both[0]["id"], both[1]["id"])
-                    self.assertEqual({item["replayed"] for item in both}, {True, False})
-                    sub = call(db, "subscriptions", SUB)
-                    pub = call(db, "publications", dict(messageId=both[0]["id"], subscriptionId=sub["id"],
-                                                       simulateFailure=True))
-                    route = "publications/" + pub["id"] + "/retry"
-                    results = list(pool.map(concurrent, [route] * 2, [dict(version=1, simulateFailure=False)] * 2))
-                    self.assertEqual(results.count(409), 1)
-                    self.assertEqual(len(call(db, "inbox")), 1)
-                    self.assertEqual(len(call(db, "inbox")[0]["history"]), 2)
-                    exchange.check_restore(db)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                both = list(pool.map(concurrent, ["messages"] * 2, [SAMPLE] * 2))
+                self.assertEqual(both[0]["id"], both[1]["id"])
+                self.assertEqual({item["replayed"] for item in both}, {True, False})
+                sub = call(db, "subscriptions", SUB)
+                pub = call(db, "publications", dict(messageId=both[0]["id"], subscriptionId=sub["id"],
+                                                   simulateFailure=True))
+                route = "publications/" + pub["id"] + "/retry"
+                results = list(pool.map(concurrent, [route] * 2, [dict(version=1, simulateFailure=False)] * 2))
+                self.assertEqual(results.count(409), 1)
+                self.assertEqual(len(call(db, "inbox")), 1)
+                self.assertEqual(len(call(db, "inbox")[0]["history"]), 2)
+                exchange.check_restore(db)

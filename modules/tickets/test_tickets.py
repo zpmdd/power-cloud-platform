@@ -4,10 +4,10 @@ import csv
 import io
 import json
 import re
-import sqlite3
 import unittest
 from urllib.parse import parse_qs, urlencode
 
+import testkit
 from domain import Problem
 from modules import tickets
 from modules.tickets.pdf import render_pdf
@@ -15,10 +15,8 @@ from modules.tickets.pdf import render_pdf
 
 class TicketTests(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("BEGIN")
+        self.db = testkit.module_db(self)
+        self.db.begin_write()
         tickets.initialize(self.db)
 
     def request(self, tail=(), query="", role="operator", sid="S1", method="GET"):
@@ -38,7 +36,9 @@ class TicketTests(unittest.TestCase):
         tickets.initialize(self.db)
         self.assertEqual(self.request(), before)
         self.db.rollback()
-        self.assertEqual(list(self.db.execute("SELECT name FROM sqlite_master")), [])
+        self.assertEqual(testkit.contents(self.db), {"tickets_archive": []})
+        tickets.initialize(self.db)
+        self.assertEqual(self.request(), before)
 
     def test_month_type_and_literal_keyword_filters(self):
         for month in ("2026-10", "2026-11", "2026-12"):
@@ -116,8 +116,7 @@ class TicketTests(unittest.TestCase):
                         "WHERE stationId='S2' AND id='S2-W-20261105'")
         self.db.execute("INSERT INTO tickets_archive VALUES ('S2','OLD','work','历史资料（虚构）','2026-11-05')")
         before = self.db.total_changes
-        self.db.row_factory = None
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         day = "2026-11-05"
         rows = tickets.archived_between(self.db, "S2", day, day)
         self.assertEqual([r["id"] for r in rows], ["OLD", "S1-W-20261105", "S2-W-20261105"])
@@ -130,7 +129,6 @@ class TicketTests(unittest.TestCase):
         copied, local = tickets.archived_between(self.db, "S2", "2026-11-18", "2026-11-18")
         self.assertEqual((copied["id"], copied["completedAt"], copied["project"]), ("S1-O-20261118", None, None))
         self.assertEqual(local["completedAt"], "2026-11-01T00:00:00+08:00")
-        self.assertIsNone(self.db.row_factory)
         self.assertTrue(self.db.in_transaction)
         self.assertEqual(self.db.total_changes, before)
 
@@ -259,10 +257,10 @@ class TicketTests(unittest.TestCase):
         tid = "S1-W-20261105"
         title = '  ＝虚构,"归档"\n第二行'
         self.db.execute("UPDATE tickets_archive SET title=? WHERE id=?", (title, tid))
-        columns = list(self.db.execute("PRAGMA table_info(tickets_archive)"))
+        columns = self.db.columns("tickets_archive")
         self.assertEqual(len(columns), 5)
         tickets.initialize(self.db)
-        self.assertEqual(list(self.db.execute("PRAGMA table_info(tickets_archive)")), columns)
+        self.assertEqual(self.db.columns("tickets_archive"), columns)
         item = self.request([tid])
         self.assertEqual((item["title"], item["status"]), (title, "archived"))
         _, _, text = self.request(["export"], query="number=" + tid)

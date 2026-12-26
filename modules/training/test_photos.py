@@ -1,8 +1,9 @@
 """以程序生成的虚构色块验证培训图片、历史版本和恢复后的读取。"""
 import hashlib
-import sqlite3
 import unittest
 
+import database
+import testkit
 from domain import Problem
 from modules import training
 from modules.evidence.test_evidence import jpeg, png, upload
@@ -15,9 +16,7 @@ LIMIT = 512 * 1024
 
 class TrainingPhotoTests(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
+        self.db = testkit.module_db(self)
         training.initialize(self.db)
         self.db.commit()
 
@@ -119,16 +118,15 @@ class TrainingPhotoTests(unittest.TestCase):
 
     def test_second_insert_fails_rolls_back_first_photo_and_version(self):
         initial = self.call()
-        self.db.execute("""CREATE TRIGGER reject_second BEFORE INSERT ON training_photos
-            WHEN NEW.position=2 BEGIN SELECT RAISE(ABORT,'模拟保存中断'); END""")
-        with self.assertRaises(sqlite3.IntegrityError), self.db:
+        testkit.reject_write(self.db, "reject_second", "training_photos", "NEW.`position`=2")
+        with self.assertRaises(database.IntegrityError), testkit.transaction(self.db):
             self.append(upload(png()), upload(jpeg(), "jpeg"))
         self.assertEqual(self.call(), initial)
         self.assertEqual(self.append(upload(png()))["version"], 2)
 
     def test_initialize_existing_records_then_restore_backup(self):
-        # 仅在本测试的内存库中模拟还没有图片表的历史库。
-        self.db.execute("DROP TABLE training_photos")
+        # 仅在本测试的隔离库中模拟还没有图片表的历史库。
+        testkit.drop_table(self.db, "training_photos")
         record = self.call("records")["records"][0]
         path = "records/" + record["id"]
         fields = {key: record[key] for key in training.RECORD}
@@ -140,10 +138,7 @@ class TrainingPhotoTests(unittest.TestCase):
         self.assertEqual(detail["photos"], [])
         saved = self.append(upload(jpeg(), "jpeg"), version=2, path=path)
         self.db.commit()
-        restored = sqlite3.connect(":memory:")
-        self.addCleanup(restored.close)
-        restored.row_factory = sqlite3.Row
-        self.db.backup(restored)
+        restored = testkit.module_db(self, testkit.clone(self, self.db.config))
         training.initialize(restored)
 
         def read(route):

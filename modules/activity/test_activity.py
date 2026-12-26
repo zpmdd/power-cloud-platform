@@ -1,11 +1,11 @@
 """站内操作记录。测试仅使用临时虚构业务数据。"""
-import sqlite3
 import unittest
-from contextlib import closing
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+import database
+import testkit
 import domain
 import server
 from modules import activity
@@ -13,9 +13,7 @@ from modules import activity
 
 class ActivityTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
+        self.db = testkit.module_db(self)
         activity.initialize(self.db)
 
     def read(self, query="", sid="S1", role="manager", method="GET", tail=()):
@@ -28,11 +26,11 @@ class ActivityTest(unittest.TestCase):
         self.assertTrue(str(caught.exception).strip())
 
     def test_legacy_database_initialization_does_not_commit_or_infer_history(self):
-        with closing(sqlite3.connect(":memory:")) as old:
+        with database.session(testkit.fresh(self), "demo", prepare=True) as old:
             domain.initialize(old)
             old.commit()
-            original = list(old.iterdump())
-            old.execute("BEGIN IMMEDIATE")
+            original = testkit.contents(old)
+            old.begin_write()
             activity.initialize(old)
             self.assertEqual(activity.handle(old, "GET", "S1", [], {}, "manager", {}),
                              {"items": [], "nextBefore": None})
@@ -40,7 +38,7 @@ class ActivityTest(unittest.TestCase):
             activity.initialize(old)
             self.assertEqual(old.execute("SELECT COUNT(*) FROM activity_records").fetchone()[0], 1)
             old.rollback()
-            self.assertEqual(list(old.iterdump()), original)
+            self.assertEqual(testkit.contents(old), dict(original, activity_records=[]))
 
     def test_event_and_revision_share_commit_rollback_and_version_conflict(self):
         domain.initialize(self.db)
@@ -52,13 +50,13 @@ class ActivityTest(unittest.TestCase):
             activity.append(self.db, "S1", "operator", None, "energy", "修订日报", day, 2)
 
         def batch():
-            with self.db:
+            with testkit.transaction(self.db):
                 revise()
                 revise()  # 第二次沿用旧版本，整笔事务回滚。
 
         self.reject(409, batch)
         self.assertEqual(self.read()["items"], [])
-        with self.db:
+        with testkit.transaction(self.db):
             revise()
         self.reject(409, revise)
         rows = self.read()["items"]

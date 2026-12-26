@@ -1,13 +1,13 @@
-"""用独立内存库和虚构业务记录核对周月报、下钻及 CSV。"""
+"""用独立隔离库和虚构业务记录核对周月报、下钻及 CSV。"""
 import csv
 import io
 import json
-import sqlite3
 import unittest
 from collections import Counter
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import testkit
 import domain
 from modules import equipment, safety, standards, tickets
 from server import route
@@ -15,9 +15,7 @@ from server import route
 
 class ReportFixture(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
+        self.db = testkit.module_db(self)
         safety.initialize(self.db)
 
     def sources(self):
@@ -53,7 +51,7 @@ class ReportFixture(unittest.TestCase):
 
 class ReportTest(ReportFixture):
     def test_old_database_without_external_tables_stays_readonly(self):
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         path = "overview?from=2026-11-01&to=2026-11-30"
         self.assertEqual(self.get(path), {
             "stationId": "S1", "from": "2026-11-01", "to": "2026-11-30",
@@ -68,7 +66,7 @@ class ReportTest(ReportFixture):
 
     def test_ticket_details_extend_only_archived_rows_in_range(self):
         self.sources()
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         for sid, role in (("S1", "operator"), ("S1", "reviewer"), ("S2", "manager")):
             for start, end in (("2026-11-01", "2026-11-30"), ("2026-11-30", "2026-12-06"),
                                ("2026-12-18", "2026-12-18"), ("2025-02-01", "2025-02-28")):
@@ -104,7 +102,7 @@ class ReportTest(ReportFixture):
 
     def test_ticket_csv_preserves_legacy_columns_scope_and_totals(self):
         self.sources()
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         for query in ("week=2026-W49", "month=2026-11", "month=2026-12", "month=2025-01"):
             path = "export?" + query
             legacy = self.get(path)
@@ -151,8 +149,7 @@ class ReportTest(ReportFixture):
             ("S2", "fiction-first", "work", "其他站（虚构）", "2026-11-30"),
         ])
         before = self.db.total_changes
-        self.db.row_factory = None
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         data = self.get("overview?from=2026-11-30&to=2026-12-06&includeTicketDetails=1")["tickets"]
         self.assertEqual([t["id"] for t in data],
                          ["fiction-last-a", "fiction-last-b", "S1-W-20261205", "fiction-first"])
@@ -166,7 +163,6 @@ class ReportTest(ReportFixture):
         self.assertTrue(all(row["当前状态"] == "已归档" and row["记录项目部"] == "未记录" and
                             row["票据完成时间（东八区）"] == "未记录" for row in rows))
         self.assertIn("'" + data[0]["title"], [r["标题"] for r in rows])
-        self.assertIsNone(self.db.row_factory)
         self.assertEqual(before, self.db.total_changes)
 
     def test_ticket_detail_option_only_on_overview_and_export(self):
@@ -186,7 +182,7 @@ class ReportTest(ReportFixture):
     def test_full_station_month_and_project_boundaries(self):
         self.sources()
         query = "overview?from=2026-11-01&to=2026-11-30"
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         for sid in ("S1", "S2"):
             data = self.get(query, sid, "manager")
             self.assertEqual(set(data), {"stationId", "from", "to", "events", "tickets",
@@ -222,7 +218,7 @@ class ReportTest(ReportFixture):
         with patch.object(domain, "now", return_value="2026-12-07T09:00:00+08:00"):
             domain.change_task(self.db, "S1", task["id"], "operator",
                                dict(action="submit", version=1, note="示例填报（虚构）"))
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         data = self.get("overview?from=2026-11-30&to=2026-12-06")
         self.assertEqual([item["id"] for item in data["events"]], [last["id"], first["id"]])
         self.assertEqual([item["date"] for item in data["tickets"]], ["2026-12-05"])
@@ -245,7 +241,7 @@ class ReportTest(ReportFixture):
             with patch.object(safety, "now", return_value=at):
                 safety.handle(self.db, "POST", "S1", path, {}, role,
                               dict(version=version, action=action, note="示例说明（虚构）"))
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         for query in ("week=2026-W49", "month=2026-11", "month=2026-12",
                       "month=2026-12&project=其他项目（虚构）"):
             stats = self.get("stats?" + query)

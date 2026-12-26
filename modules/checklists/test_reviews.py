@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 import unittest
 from uuid import uuid4
 
+import testkit
 from domain import report_snapshot
 from modules import checklists
 from modules.checklists import test_checklists
@@ -141,7 +142,7 @@ class MonthlyReviewTest(unittest.TestCase):
         self.rejected(409, "reports", self.create(action="submit", answers=self.answers(template)))
 
     def test_upgrade_existing_submissions_and_reopen(self):
-        self.db.execute("DROP TABLE checklists_reviews")
+        testkit.drop_table(self.db, "checklists_reviews")
         before = self.db.execute("SELECT * FROM checklists_reports ORDER BY stationId").fetchall()
         checklists.initialize(self.db)
         self.assertEqual(self.call(self.form), self.original)
@@ -150,7 +151,7 @@ class MonthlyReviewTest(unittest.TestCase):
         checklists.initialize(self.db)
         self.assertEqual(self.db.execute("SELECT * FROM checklists_reports ORDER BY stationId").fetchall(), before)
         self.assertEqual(self.call(self.review), saved)
-        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertEqual(testkit.orphans(self.db), [])
 
     def test_source_mismatch_does_not_attach_review_to_changed_report(self):
         self.call(self.review, self.command(), "reviewer")

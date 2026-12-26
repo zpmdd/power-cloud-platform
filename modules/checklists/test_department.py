@@ -4,10 +4,11 @@ from contextlib import closing, contextmanager
 from http.client import HTTPConnection
 import json
 from secrets import token_hex
-import sqlite3
 from threading import Barrier, Thread
 import unittest
 
+import database
+import testkit
 import server
 import test_accounts_http
 from domain import Problem
@@ -23,8 +24,8 @@ class DepartmentTests(unittest.TestCase):
 
     @contextmanager
     def running(self, local=False):
-        path = self.business if local else self.demo
-        with server.create_server(path, accounts_path=self.accounts if local else None) as http:
+        storage = self.business if local else self.demo
+        with server.create_server(storage, accounts_path=self.accounts if local else None) as http:
             self.port = http.server_port
             http.RequestHandlerClass = SilentHandler
             thread = Thread(target=http.serve_forever, args=(0.02,), daemon=True)
@@ -95,7 +96,7 @@ class DepartmentTests(unittest.TestCase):
             shared = self.trial("月检共享")
             a = self.info("S1")
             # 只在隔离样例里制造同名/异名，站点项目编号均保持建站时的原值。
-            with closing(sqlite3.connect(self.demo)) as db, db:
+            with database.session(self.demo, "demo", write=True) as db:
                 db.executemany("UPDATE trial_stations SET project=? WHERE station=?",
                                [(a["project"], own), ("不同展示名（虚构）", shared)])
             self.assertEqual(self.info(own)["project"], a["project"])
@@ -155,7 +156,7 @@ class DepartmentTests(unittest.TestCase):
             self.assertEqual([v[0] for v in results], [200, 409])
             self.assertEqual(results[1][1], {"error": "本项目部该月已有月检，不能重复填报。"})
             winner = results[0][1]
-            with closing(sqlite3.connect(self.demo)) as db:
+            with database.session(self.demo, "demo", write=True) as db:
                 self.assertEqual(db.execute("SELECT stationId,id FROM checklists_reports WHERE month=?",
                                             (self.month,)).fetchall(), [(winner["stationId"], winner["id"])])
                 self.assertEqual(db.execute("SELECT projectId,reportId FROM checklists_project_months WHERE month=?",
@@ -166,42 +167,53 @@ class DepartmentTests(unittest.TestCase):
     def test_rollback_releases_month_and_database_rejects_unregistered_insert(self):
         with self.running():
             shared = self.trial("回滚")
-            with closing(sqlite3.connect(self.demo)) as db, db:
-                db.execute("""CREATE TRIGGER stop_activity BEFORE INSERT ON activity_records
-                              BEGIN SELECT RAISE(ABORT,'rollback'); END""")
+            with database.session(self.demo, "demo", write=True) as db:
+                testkit.reject_write(db, "stop_activity", "activity_records")
             self.post("S1", self.body("S1", "submit"), status=503)
             self.assertFalse(self.info(shared)["occupied"])
-            with closing(sqlite3.connect(self.demo)) as db, db:
-                db.execute("DROP TRIGGER stop_activity")
+            with database.session(self.demo, "demo", write=True) as db:
+                testkit.allow_write(db, "stop_activity")
             self.post(shared, self.body(shared))
-            with closing(sqlite3.connect(self.demo)) as db:
-                with self.assertRaises(sqlite3.IntegrityError):
+            with database.session(self.demo, "demo", write=True) as db:
+                with self.assertRaises(database.IntegrityError):
                     db.execute("INSERT INTO checklists_project_months VALUES(?,?,?,?)",
                                ("PROJECT-S1", self.month, "S1", "another"))
-                with self.assertRaises(sqlite3.IntegrityError):
-                    self.copy_report(db, shared)
-                with self.assertRaises(sqlite3.IntegrityError):
-                    db.execute("UPDATE checklists_reports SET month=? WHERE stationId='S1'", (self.month,))
-                self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            # 跨表对应关系由原生连接在提交时核对，失败后原件与登记均不变。
+            before = self.originals()
+            for action in ("insert", "update"):
+                with self.subTest(action=action):
+                    with self.assertRaisesRegex(Problem, "登记与原件不符") as caught:
+                        with database.session(self.demo, "demo", write=True) as db:
+                            if action == "insert":
+                                self.copy_report(db, shared)
+                            else:
+                                db.execute("UPDATE checklists_reports SET month=? WHERE stationId='S1'", (self.month,))
+                    self.assertEqual(caught.exception.status, 409)
+                    self.assertEqual(self.originals(), before)
+            with database.session(self.demo, "demo") as db:
+                self.assertEqual(testkit.orphans(db), [])
 
-    def copy_report(self, db, shared):
-        db.execute("""INSERT INTO checklists_reports
+    def copy_report(self, db, shared, *, legacy=False):
+        sql = """INSERT INTO checklists_reports
             SELECT 'S1','another',project,month,status,version,templateVersion,snapshot,answers,
                    createdAt,updatedAt,submittedAt
-            FROM checklists_reports WHERE stationId=? AND month=?""", (shared, self.month))
+            FROM checklists_reports WHERE stationId=? AND month=?"""
+        if legacy:
+            # 构造登记机制启用之前的原件，直接写入尚无登记表的测试库。
+            db._query(sql.replace("?", "%s"), (shared, self.month))
+        else:
+            db.execute(sql, (shared, self.month))
 
     def legacy(self, conflict=False):
         # 还原增加项目部约束前的月检结构，保留每一份原件及复核。
-        with closing(sqlite3.connect(self.demo)) as db, db:
-            db.execute("DROP TRIGGER checklists_project_month_insert")
-            db.execute("DROP TRIGGER checklists_project_month_update")
-            db.execute("DROP TABLE checklists_project_months")
+        with database.session(self.demo, "demo", prepare=True) as db:
+            testkit.drop_table(db, "checklists_project_months")
             if conflict:
-                self.copy_report(db, self.shared)
+                self.copy_report(db, self.shared, legacy=True)
 
     def originals(self):
-        with closing(sqlite3.connect(self.demo)) as db:
-            return [db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+        with database.session(self.demo, "demo", write=True) as db:
+            return [sorted(db.execute(f"SELECT * FROM {table}"), key=repr)
                     for table in ("checklists_reports", "checklists_reviews", "activity_records")]
 
     def test_upgrade_keeps_original_review_history_and_export_after_restarts(self):
@@ -247,12 +259,12 @@ class DepartmentTests(unittest.TestCase):
         with self.running():
             self.post("S1", self.body("S1"))
         raw = self.originals()
-        with closing(sqlite3.connect(self.demo)) as db, db:
+        with database.session(self.demo, "demo", write=True) as db:
             db.execute("UPDATE checklists_project_months SET projectId='PROJECT-S2' WHERE month=?", (self.month,))
         with self.assertRaisesRegex(Problem, "登记与原件不符"):
             with self.running():
                 self.fail("错误登记不能自动改归属")
         self.assertEqual(self.originals(), raw)
-        with closing(sqlite3.connect(self.demo)) as db:
+        with database.session(self.demo, "demo", write=True) as db:
             self.assertEqual(db.execute("SELECT projectId FROM checklists_project_months WHERE month=?",
                                         (self.month,)).fetchone(), ("PROJECT-S2",))

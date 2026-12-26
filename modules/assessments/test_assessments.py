@@ -3,19 +3,18 @@
 import csv
 import io
 import json
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from threading import Barrier, Thread
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import database
+import testkit
 import server
 from domain import Problem
 from modules import activity, assessments
@@ -23,11 +22,8 @@ from modules import activity, assessments
 
 class AssessmentTests(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.execute("BEGIN")
+        self.db = testkit.module_db(self)
+        self.db.begin_write()
         assessments.initialize(self.db)
         self.entry = dict(month="2027-01", itemId="S1-I2", value=5, kind="penalty",
                           amountFen=101, note="  虚构样例 · 响应时间记录  ")
@@ -252,6 +248,7 @@ class AssessmentTests(unittest.TestCase):
 
         # 两组独立虚构数据只差记录编号，登记时间、金额、状态、月份和单位均相同。
         with patch.object(assessments, "now", return_value="2027-01-01T09:00:00+08:00"):
+            self.db.begin_write()
             self.db.execute("SAVEPOINT first_sample")
             first = self.call(method="POST", body=self.entry)
             original, visible = summary()
@@ -268,7 +265,7 @@ class AssessmentTests(unittest.TestCase):
             self.assertEqual(self.export(query + "&snapshot=" + replacement, annual=True),
                              self.export(query, annual=True))
 
-        # 在内存历史库模拟只改变版本、只改变考核值的两次修订。
+        # 在隔离测试库模拟只改变版本、只改变考核值的两次修订。
         for change in ("version=version+1", "value=value+1"):
             before, _ = summary()
             detail = self.call(query=period)["snapshot"]
@@ -320,7 +317,9 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM assessments_history").fetchone()[0], 24)
         self.assertTrue(self.db.in_transaction)
         self.db.rollback()
-        self.assertEqual(self.db.execute("SELECT name FROM sqlite_master").fetchall(), [])
+        self.assertEqual(testkit.contents(self.db), {"assessments_records": [], "assessments_history": []})
+        assessments.initialize(self.db)
+        self.assertEqual(self.call(), initial)
 
     def test_catalog_month_status_and_amounts(self):
         data = self.call()
@@ -420,7 +419,7 @@ class AssessmentTests(unittest.TestCase):
         rid = self.call()["records"][0]["id"]
         before = self.call(rid)
         self.db.commit()
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db.begin_write()
         self.call(rid + "/confirm", method="POST", role="reviewer", body=self.approval)
         self.db.rollback()
         self.assertEqual(before, self.call(rid))
@@ -428,14 +427,14 @@ class AssessmentTests(unittest.TestCase):
 
 class AssessmentHttpTests(unittest.TestCase):
     def test_concurrent_confirmation_and_reopen(self):
-        with TemporaryDirectory() as tmp, patch.dict(server.REGISTRY, assessments=assessments):
-            path = Path(tmp) / "sample.sqlite"
-            with closing(sqlite3.connect(path)) as db, db:
-                db.row_factory = sqlite3.Row
+        with patch.dict(server.REGISTRY, assessments=assessments):
+            storage = testkit.fresh(self)
+            with database.session(storage, "demo", prepare=True) as db:
                 assessments.initialize(db)
                 activity.initialize(db)
             with ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as http:
-                http.db_path = path
+                http.db_path = storage
+                http.purpose = "demo"
                 thread = Thread(target=http.serve_forever, args=(0.05,))
                 thread.start()
 
@@ -478,8 +477,7 @@ class AssessmentHttpTests(unittest.TestCase):
                     http.shutdown()
                     thread.join()
 
-            with closing(sqlite3.connect(path)) as db, db:
-                db.row_factory = sqlite3.Row
+            with database.session(storage, "demo", prepare=True) as db:
                 assessments.initialize(db)
                 self.assertEqual(assessments.handle(db, "GET", "S1", [saved["id"]], {}, "manager", {}), confirmed)
 

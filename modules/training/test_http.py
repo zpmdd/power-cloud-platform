@@ -4,18 +4,17 @@ import csv
 import hashlib
 import io
 import json
-import sqlite3
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import urlencode
 
+import database
+import testkit
 import server
 import test_accounts_http
 from modules import activity, training
@@ -29,9 +28,7 @@ class QuietHandler(server.Handler):
 
 class TrainingHTTPTests(unittest.TestCase):
     def setUp(self):
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.database = Path(temp.name) / "test.sqlite"
+        self.database = testkit.fresh(self)
         self.initialize()
         # 单独检出业务模块时也可运行。仅替换测试进程里的分发表。
         registry = patch.object(server, "REGISTRY", {"training": training})
@@ -40,6 +37,7 @@ class TrainingHTTPTests(unittest.TestCase):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
         self.addCleanup(httpd.server_close)
         httpd.db_path = self.database
+        httpd.purpose = "demo"
         self.address = httpd.server_address
         thread = threading.Thread(target=httpd.serve_forever, args=(0.02,), daemon=True)
         thread.start()
@@ -47,8 +45,7 @@ class TrainingHTTPTests(unittest.TestCase):
         self.addCleanup(httpd.shutdown)
 
     def initialize(self):
-        with closing(sqlite3.connect(self.database)) as db, db:
-            db.row_factory = sqlite3.Row
+        with database.session(self.database, "demo", prepare=True) as db:
             training.initialize(db)
             activity.initialize(db)
 
@@ -184,16 +181,16 @@ class TrainingProjectHTTPTests(unittest.TestCase):
         for data, mime, name in ((png()[:-1], "image/png", "虚构.png"),
                                  (jpeg()[:-2], "image/jpeg", "虚构.jpg")):
             broken.append((data, len(data), hashlib.sha256(data).hexdigest(), mime, name))
-        with closing(sqlite3.connect(self.business if local else self.demo)) as db:
+        with database.session(self.business if local else self.demo, "business" if local else "demo", write=True) as db:
             for values in broken:
-                with db:
+                with testkit.transaction(db):
                     db.execute("UPDATE training_photos SET content=?,size=?,sha256=?,mime=?,name=? WHERE id=?",
                                values + (target,))
                 self.assertIn("培训图片缺失或损坏", call(url, status=409)["error"])
             detail = call(path)
             self.assertEqual(detail["attachments"], saved["attachments"])
             self.assertEqual(detail["photos"][1:], refs[1:])
-            with db:
+            with testkit.transaction(db):
                 db.execute("DELETE FROM training_photos WHERE id=?", (target,))
             call(url, status=404)
 

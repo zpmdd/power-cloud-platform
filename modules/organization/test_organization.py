@@ -1,18 +1,16 @@
 """电力云平台虚构组织样例的站内验收。"""
 import json
-import sqlite3
 import unittest
 from copy import deepcopy
 
+import testkit
 from domain import Problem, SCOPES
 from modules import organization
 
 
 class OrganizationTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
+        self.db = testkit.module_db(self)
         organization.initialize(self.db)
         self.initial = self.call()
         self.plan = dict(self.initial["baseline"], version=1)
@@ -41,7 +39,8 @@ class OrganizationTest(unittest.TestCase):
         self.assertEqual(self.initial, self.call())
         self.assertEqual(1, self.db.execute("SELECT value FROM sentinel").fetchone()[0])
         self.db.rollback()
-        self.assertEqual(0, self.db.execute("SELECT count(*) FROM organization_state").fetchone()[0])
+        self.assertEqual(0, self.db.execute("SELECT count(*) FROM sentinel").fetchone()[0])
+        self.assertEqual(self.initial, self.call())
 
     def test_departments_membership_and_menu_actions(self):
         self.assertTrue(self.initial["fictional"])
@@ -379,9 +378,7 @@ class OrganizationTest(unittest.TestCase):
         self.assertEqual([], self.call("history"))
 
     def test_upgrade_original_database_without_rewriting_profiles_or_backdating_history(self):
-        legacy = sqlite3.connect(":memory:")
-        self.addCleanup(legacy.close)
-        legacy.row_factory = sqlite3.Row
+        legacy = testkit.module_db(self)
         legacy.execute("""CREATE TABLE organization_state(
             station TEXT PRIMARY KEY, version INTEGER NOT NULL,
             profiles TEXT NOT NULL, draft TEXT, saved_at TEXT)""")

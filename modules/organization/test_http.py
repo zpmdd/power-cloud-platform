@@ -1,15 +1,14 @@
 """用独立的虚构样例库在回环随机端口复验统一入口。"""
 import json
-import sqlite3
-import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
-from pathlib import Path
 from urllib.parse import urlsplit
 
+import database
+import testkit
 import server
 import test_accounts_http
 from domain import Problem
@@ -23,10 +22,8 @@ class QuietHandler(server.Handler):
 
 class OrganizationHttpTest(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.path = Path(folder.name) / "organization.sqlite"
-        http = server.create_server(self.path)
+        self.storage = testkit.fresh(self)
+        http = server.create_server(self.storage)
         http.RequestHandlerClass = QuietHandler
         self.addCleanup(http.server_close)
         self.address = http.server_address
@@ -36,8 +33,7 @@ class OrganizationHttpTest(unittest.TestCase):
         self.addCleanup(http.shutdown)
 
     def initialize(self):
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.row_factory = sqlite3.Row
+        with database.session(self.storage, "demo", prepare=True) as db:
             organization.initialize(db)
 
     def request(self, suffix="", method="GET", body=None, role="operator", sid="S1"):
@@ -97,8 +93,7 @@ class OrganizationHttpTest(unittest.TestCase):
 
     def test_history_and_station_intersection_at_business_boundary(self):
         # 只用统一入口提供的角色和额外站点范围，无需连接身份服务。
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.row_factory = sqlite3.Row
+        with database.session(self.storage, "demo", prepare=True) as db:
             path = "/api/stations/S1/organization"
             body = dict(version=1, name="样例晨星", enabled=False, roleIds=[])
             for actor, allowed, method, suffix in (

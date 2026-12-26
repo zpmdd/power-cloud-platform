@@ -1,17 +1,16 @@
 """临时库与独立回环端口，验证实际 HTTP 响应及写入冲突。"""
 
 import json
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
-from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+import database
+import testkit
 import server
 import test_accounts_http
 from domain import Problem
@@ -82,10 +81,8 @@ class TerminalSnapshotTests(unittest.TestCase):
 
 class TerminalHttpTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.db_path = Path(temp.name) / "demo.sqlite"
-        http = server.create_server(self.db_path)
+        self.db_storage = testkit.fresh(self)
+        http = server.create_server(self.db_storage)
         self.address = http.server_address
         thread = Thread(target=http.serve_forever, args=(0.02,), daemon=True)
         thread.start()
@@ -137,8 +134,7 @@ class TerminalHttpTests(unittest.TestCase):
 
     def test_account_station_intersection_at_route(self):
         # 仅核对服务传入的授权集合与业务角色，不创建或访问登录主体。
-        with closing(sqlite3.connect(self.db_path)) as db, db:
-            db.row_factory = sqlite3.Row
+        with database.session(self.db_storage, "demo", write=True) as db:
 
             def call(sid, tail, role, allowed, body=None):
                 url = urlsplit(f"/api/stations/{sid}/terminals/{tail}")
@@ -196,11 +192,8 @@ class TerminalHttpTests(unittest.TestCase):
         path = "/S1-T1/binding"
         before = self.request("PUT", path, dict(personId="S1-W1", version=1, confirmed=True))
         self.assertEqual(before[0], 200)
-        with closing(sqlite3.connect(self.db_path)) as db, db:
-            db.execute("""
-                CREATE TRIGGER terminals_test_failure BEFORE INSERT ON terminals_bindings
-                BEGIN SELECT RAISE(ABORT, '模拟写入失败'); END
-            """)
+        with database.session(self.db_storage, "demo", write=True) as db:
+            testkit.reject_write(db, "terminals_test_failure", "terminals_bindings")
         status, _ = self.request("PUT", path, dict(personId="S1-W2", version=2, confirmed=True))
         self.assertEqual(status, 503)
         self.assertEqual(self.request("GET", "/S1-T1"), before)

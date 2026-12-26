@@ -1,12 +1,10 @@
 """虚构周月报的统计、明细版本和下载范围核对。"""
 import json
-import sqlite3
-import tempfile
-from contextlib import closing
-from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlencode, urlsplit
 
+import database
+import testkit
 import domain
 from modules import equipment, safety, tickets
 from modules.safety.test_safety_reports import ReportFixture
@@ -34,7 +32,7 @@ class SnapshotTest(ReportFixture):
         self.sources()
         with patch.object(domain, "now", return_value="2026-11-30T12:00:00+08:00"):
             domain.change_task(self.db, "S1", None, "operator", dict(planId="S1-P1"))
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         for sid, role in (("S1", "operator"), ("S1", "reviewer"), ("S2", "manager")):
             for query in ("", "month=2026-11", "week=2026-W49", "week=2025-W01",
                           "month=2026-11&project=" + PROJECT, "week=2026-W49&project=空项目（虚构）"):
@@ -55,7 +53,7 @@ class SnapshotTest(ReportFixture):
         self.assertEqual(self.report(""), self.report("month=2026-11"))
 
     def test_empty_legacy_database_binds_station_period_project_and_columns(self):
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         week = "week=2025-W01"
         empty = self.report(week)
         self.assertEqual(empty["startDate"], "2024-12-30")
@@ -209,27 +207,23 @@ class SnapshotTest(ReportFixture):
         query = "month=2026-11"
         current = self.report(query)
         expected = self.download(query, current["snapshot"])
-        with tempfile.TemporaryDirectory() as root:
-            path = Path(root) / "report.sqlite"
-            with closing(sqlite3.connect(path)) as reader, closing(sqlite3.connect(path)) as writer:
-                self.db.backup(reader)
-                reader.execute("PRAGMA journal_mode=WAL")
-                reader.execute("PRAGMA query_only=ON")
-                # 路由已开始读取检查和隐患，此时由另一连接提交事件。
-                def insert_event(*args, **kwargs):
-                    with writer, patch.object(equipment, "now", return_value="2026-12-02T08:00:00+08:00"):
-                        equipment.handle(writer, "POST", "S1", ["events"], {}, "operator", dict(
-                            description="并发登记（虚构）", project=PROJECT, type="other",
-                            occurredAt="2026-11-27T23:00:00+08:00"))
-                    return safety.overview(*args, **kwargs)
+        storage = self.db.config
+        with database.session(storage, "demo") as reader:
+            # 路由已开始读取检查和隐患，此时由另一连接提交事件。
+            def insert_event(*args, **kwargs):
+                with database.session(storage, "demo", write=True) as writer, \
+                        patch.object(equipment, "now", return_value="2026-12-02T08:00:00+08:00"):
+                    equipment.handle(writer, "POST", "S1", ["events"], {}, "operator", dict(
+                        description="并发登记（虚构）", project=PROJECT, type="other",
+                        occurredAt="2026-11-27T23:00:00+08:00"))
+                return safety.overview(*args, **kwargs)
 
-                with patch.object(self, "db", reader):
-                    reader.execute("BEGIN")
-                    with patch.object(safety.reports, "overview", side_effect=insert_event) as read:
-                        self.assertEqual(self.report(query), current)
-                        read.assert_called_once()
-                    self.assertTrue(reader.in_transaction)
-                    self.assertEqual(self.download(query, current["snapshot"]), expected)
-                    reader.commit()
-                    self.conflict(query, current["snapshot"])
-                    self.assertEqual(len(self.report(query)["overview"]["events"]), 4)
+            with patch.object(self, "db", reader):
+                with patch.object(safety.reports, "overview", side_effect=insert_event) as read:
+                    self.assertEqual(self.report(query), current)
+                    read.assert_called_once()
+                self.assertTrue(reader.in_transaction)
+                self.assertEqual(self.download(query, current["snapshot"]), expected)
+                reader.commit()
+                self.conflict(query, current["snapshot"])
+                self.assertEqual(len(self.report(query)["overview"]["events"]), 4)

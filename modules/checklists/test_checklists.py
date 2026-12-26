@@ -1,22 +1,19 @@
-"""虚构数据，仅依赖内存 SQLite 和本机接口契约。"""
+"""虚构数据，仅依赖隔离 MySQL 和本机接口契约。"""
 import csv
 import io
 import json
-import sqlite3
 import unittest
 from copy import deepcopy
 from urllib.parse import parse_qs, urlencode
 
+import testkit
 from domain import Problem
 from modules import checklists
 
 
 class ChecklistsTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db = testkit.module_db(self)
         checklists.initialize(self.db)
 
     def call(self, path="", body=None, role="operator", sid="S1", method=None):

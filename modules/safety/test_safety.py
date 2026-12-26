@@ -1,15 +1,13 @@
 """虚构样例。使用独立库验证检查、整改、复查和统计。"""
 import json
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import database
+import testkit
 from domain import Problem
 from modules import safety
 
@@ -26,11 +24,9 @@ ARCHIVE = dict(action="archive", version=2)
 
 class SafetyTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        with self.db:
+        self.db = testkit.module_db(self)
+        with testkit.transaction(self.db):
             safety.initialize(self.db)
-        self.db.row_factory = sqlite3.Row
         clock = patch.object(safety, "now", return_value="2026-11-30T23:59:59+08:00")
         self.now = clock.start()
         self.addCleanup(clock.stop)
@@ -39,9 +35,9 @@ class SafetyTest(unittest.TestCase):
         url = urlsplit(path)
         tail = url.path.split("/") if url.path else []
         method = method or ("GET" if body is None else "POST")
-        with self.db:
+        with testkit.transaction(self.db):
             if method != "GET":
-                self.db.execute("BEGIN IMMEDIATE")
+                self.db.begin_write()
             result = safety.handle(self.db, method, sid, tail,
                                    parse_qs(url.query, keep_blank_values=True), role, body or {})
             self.assertEqual(json.loads(json.dumps(result)), result)
@@ -61,7 +57,7 @@ class SafetyTest(unittest.TestCase):
             openAtStart=0, openAtEnd=1))
         self.assertEqual(self.call("inspections", role="manager", sid="S2")[0]["status"],
                          "archived")
-        self.db.execute("BEGIN IMMEDIATE")
+        self.db.begin_write()
         safety.initialize(self.db)
         safety.handle(self.db, "POST", "S1", ["hazards", "S1-H1", "actions"], {},
                       "operator", SUBMIT)
@@ -69,7 +65,7 @@ class SafetyTest(unittest.TestCase):
         self.db.rollback()
         self.assertEqual(self.call("hazards/S1-H1")["version"], 1)
         changed = self.call("hazards/S1-H1/actions", SUBMIT)
-        with self.db:
+        with testkit.transaction(self.db):
             safety.initialize(self.db)
         self.assertEqual(self.call("hazards"), [changed])
 
@@ -141,7 +137,7 @@ class SafetyTest(unittest.TestCase):
         self.assertEqual(self.call(path), executed)
         archived = self.call(path + "/actions", dict(ARCHIVE, version=4), "reviewer")
         self.rejected(409, path, dict(edit, version=5, unit="示例组（虚构）"), method="PUT")
-        with self.db:
+        with testkit.transaction(self.db):
             safety.initialize(self.db)
         self.assertEqual(self.call(path), archived)
 
@@ -211,7 +207,7 @@ class SafetyTest(unittest.TestCase):
                 with self.subTest(path=path, invalid=invalid):
                     self.rejected(400, path, dict(change, **invalid), method="PUT")
             self.rejected(400, path, dict(version=1, reason=reason), method="PUT")
-            self.db.execute("BEGIN IMMEDIATE")
+            self.db.begin_write()
             safety.handle(self.db, "PUT", "S1", path.split("/"), {}, "operator", change)
             self.db.rollback()
             self.assertEqual(self.call(path), saved)
@@ -355,7 +351,7 @@ class SafetyTest(unittest.TestCase):
             safety._insert(self.db, "hazards", entry)
             return entry
 
-        with self.db:
+        with testkit.transaction(self.db):
             early = historic("early", archivedAt="2026-11-30T15:59:59Z")
             late = historic("late", archivedAt="2026-11-30T16:00:00+00:00")
             compact = historic("compact", archivedAt="2026-11-30T16:00:00+0000")
@@ -368,7 +364,7 @@ class SafetyTest(unittest.TestCase):
                 source.pop(field)
             historic("missing")
             safety.initialize(self.db)
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         self.assertEqual(len(self.call("hazards")), 10)
         self.assertEqual(self.call("hazards?closedTo=2026-11-30"), [local, early])
         self.assertEqual(self.call("hazards?closedFrom=2026-12-01"), [compact, late])
@@ -437,31 +433,27 @@ class SafetyTest(unittest.TestCase):
 
     def test_two_reviewers_cannot_both_change_same_version(self):
         gate = Barrier(2, timeout=5)
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as folder:
-            path = Path(folder) / "review.sqlite"
-            actions = ["hazards", "S1-H1", "actions"]
-            with closing(sqlite3.connect(path)) as db, db:
-                db.row_factory = sqlite3.Row
-                safety.initialize(db)
-                safety.handle(db, "POST", "S1", actions, {}, "operator", SUBMIT)
+        storage = testkit.fresh(self)
+        actions = ["hazards", "S1-H1", "actions"]
+        with database.session(storage, "demo", prepare=True) as db:
+            safety.initialize(db)
+            safety.handle(db, "POST", "S1", actions, {}, "operator", SUBMIT)
 
-            def review(body):
-                with closing(sqlite3.connect(path)) as db, db:
-                    db.row_factory = sqlite3.Row
-                    gate.wait()
-                    db.execute("BEGIN IMMEDIATE")
-                    try:
-                        safety.handle(db, "POST", "S1", actions, {}, "reviewer", body)
-                    except Problem as error:
-                        return error.status
-                    return 200
+        def review(body):
+            gate.wait()
+            with database.session(storage, "demo", prepare=True) as db:
+                db.begin_write()
+                try:
+                    safety.handle(db, "POST", "S1", actions, {}, "reviewer", body)
+                except Problem as error:
+                    return error.status
+                return 200
 
-            with ThreadPoolExecutor(2) as pool:
-                self.assertEqual(sorted(pool.map(review, [RETURN, ARCHIVE])), [200, 409])
-            with closing(sqlite3.connect(path)) as db, db:
-                db.row_factory = sqlite3.Row
-                safety.initialize(db)
-                result = safety.handle(db, "GET", "S1", actions[:2], {}, "manager", {})
-                self.assertIn(result["status"], {"returned", "archived"})
-                self.assertEqual(result["version"], 3)
-                self.assertEqual(len(result["history"]), 3)
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(review, [RETURN, ARCHIVE])), [200, 409])
+        with database.session(storage, "demo", prepare=True) as db:
+            safety.initialize(db)
+            result = safety.handle(db, "GET", "S1", actions[:2], {}, "manager", {})
+            self.assertIn(result["status"], {"returned", "archived"})
+            self.assertEqual(result["version"], 3)
+            self.assertEqual(len(result["history"]), 3)

@@ -1,12 +1,12 @@
-"""使用独立内存库和虚构任务，动作由现有生产与巡检流程产生。"""
+"""使用独立隔离库和虚构任务，动作由现有生产与巡检流程产生。"""
 import csv
 import io
 import json
-import sqlite3
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import testkit
 import domain
 from inspection import assignment
 from modules import inspections, production, standards
@@ -14,9 +14,7 @@ from modules import inspections, production, standards
 
 class InspectionsTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
+        self.db = testkit.module_db(self)
         domain.initialize(self.db)
         inspections.initialize(self.db)
 
@@ -45,9 +43,16 @@ class InspectionsTest(unittest.TestCase):
         self.assertEqual(caught.exception.status, status)
 
     def test_read_only_even_on_reinitialization(self):
+        self.db.commit()
+        self.assign()
+        inspections.initialize(self.db)
+        self.db.rollback()
+        self.assertEqual(self.request()["items"], [])
+
         task = self.assign()
         before = self.db.total_changes
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
+        original = self.request()["items"]
         inspections.initialize(self.db)
         inspections.initialize(self.db)
         for path in ("", "report", task["id"] + "/history"):
@@ -55,7 +60,7 @@ class InspectionsTest(unittest.TestCase):
         self.assertEqual(self.db.total_changes, before)
         self.assertTrue(self.db.in_transaction)
         self.db.rollback()
-        self.assertEqual(self.request()["items"], [])
+        self.assertEqual(self.request()["items"], original)
 
     def test_two_returns_resubmission_and_archive(self):
         task = self.assign()
@@ -137,7 +142,7 @@ class InspectionsTest(unittest.TestCase):
         past = issue(november, "2026-12-01", earlier=True)
         a = issue(november, "2026-12-31")
         b = issue(december, "2027-01-01")
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         for params, expected in (
                 ("month=2026-11", [a, past, legacy]),
                 ("plannedEndDate=2026-11-30", []),
@@ -181,7 +186,7 @@ class InspectionsTest(unittest.TestCase):
         span = issue("2026-12-30", "2027-01-03")
         single = issue("2027-01-03")
         nested = issue("2027-01-01", "2027-01-02")
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         for params, expected in (
                 ("plannedEndDate=2026-12-29", []),
                 ("plannedEndDate=2026-12-30", [span]),
@@ -289,10 +294,10 @@ class InspectionsTest(unittest.TestCase):
         submitted = self.act(self.assign(first), "submit")
         self.assign(second)
         self.assign(other)
-        # 只在本用例的内存库中模拟历史任务完整、目录记录缺失的状态。
+        # 只在本用例的隔离库中模拟历史任务完整、目录记录缺失的状态。
         self.db.execute("DELETE FROM inspection_plan_names")
         changes = self.db.total_changes
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         for role in ("operator", "reviewer", "manager"):
             listing = self.request(role=role)
             report = self.request("report", role=role)
@@ -322,12 +327,10 @@ class InspectionsTest(unittest.TestCase):
     def test_read_only_legacy_database_without_directory_table(self):
         pid = domain.register_plan(self.db, "S1", "虚构历史巡检")["id"]
         self.assign(pid)
-        old = sqlite3.connect(":memory:")
-        self.addCleanup(old.close)
-        old.row_factory = sqlite3.Row
-        old.execute(self.db.execute("SELECT sql FROM sqlite_master WHERE name='tasks'").fetchone()[0])
+        old = testkit.module_db(self)
+        old.execute("CREATE TABLE tasks(station TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(station,id))")
         old.executemany("INSERT INTO tasks VALUES(?,?,?)", self.db.execute("SELECT * FROM tasks"))
-        old.execute("PRAGMA query_only=ON")
+        testkit.read_only(old)
         report = inspections.handle(old, "GET", "S1", ["report"], {"planId": [pid]}, "manager", {})
         self.assertEqual(report["historicalPlanIds"], [pid])
         self.assertEqual(report["byPlan"][0]["total"], 1)
@@ -553,7 +556,7 @@ class InspectionsTest(unittest.TestCase):
         self.act(self.act(self.assign(), "submit"), "return")
         self.act(self.assign("S2-P2"), "submit")
         query = "?year=2026&startMonth=10&endMonth=12"
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         report = self.request("execution" + query, role="manager")
         prod, patrol = report["groups"]
         self.assertEqual((prod["taskType"], prod["dateField"]), ("production", "startDate"))

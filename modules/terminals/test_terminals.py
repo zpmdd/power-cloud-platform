@@ -2,21 +2,19 @@
 
 import csv
 import io
-import sqlite3
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
+import testkit
 from domain import Problem
 from modules import terminals
 
 
 class TerminalTests(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("BEGIN")
+        self.db = testkit.module_db(self)
+        self.db.begin_write()
         terminals.initialize(self.db)
         self.fields = dict(code="pad-30", name="虚构备用终端", taskType="inspection", note="虚构样例")
 
@@ -38,7 +36,7 @@ class TerminalTests(unittest.TestCase):
         return result
 
     def test_snapshot_binds_station_and_filters_including_empty_results(self):
-        self.db.execute("PRAGMA query_only=ON")
+        testkit.read_only(self.db)
         for query in ("", "code=pad-01", "name=未找到"):
             report = self.report(query)
             self.assertEqual(self.call(query="includeSnapshot=0&" + query), report["items"])
@@ -91,8 +89,9 @@ class TerminalTests(unittest.TestCase):
         terminals.initialize(self.db)
         self.assertEqual(self.call(), original)
         self.db.rollback()
-        self.assertIsNone(self.db.execute(
-            "SELECT name FROM sqlite_master WHERE name='terminals_records'").fetchone())
+        self.assertEqual(testkit.contents(self.db), {"terminals_records": [], "terminals_bindings": []})
+        terminals.initialize(self.db)
+        self.assertEqual(self.call(), original)
 
     def test_create_edit_restart_and_reuse_old_code(self):
         row = self.call("POST", body=self.fields)
@@ -185,14 +184,21 @@ class TerminalTests(unittest.TestCase):
         self.reject(400, "POST", body={"code": "P1"})
 
     def test_legacy_duplicates_can_be_resolved_without_losing_either_record(self):
-        self.db.rollback()
+        self.check_legacy_duplicates(" shared ")
+
+    def test_legacy_duplicates_with_special_whitespace(self):
+        self.check_legacy_duplicates("\tshared\t")
+
+    def check_legacy_duplicates(self, second_code):
+        # 从仅按站内编号约束的独立旧表开始，不能复用已建全局唯一索引的新库。
+        self.db = testkit.module_db(self)
         self.db.execute("""
             CREATE TABLE terminals_records(
-                id TEXT PRIMARY KEY, stationId TEXT, code TEXT COLLATE NOCASE, name TEXT,
+                id TEXT PRIMARY KEY, stationId TEXT, code TEXT, name TEXT,
                 taskType TEXT, status TEXT DEFAULT 'disabled', note TEXT DEFAULT '',
                 version INTEGER DEFAULT 1, createdAt TEXT, updatedAt TEXT, UNIQUE(stationId, code))
         """)
-        for sid, code in (("S1", "SHARED"), ("S2", " shared ")):
+        for sid, code in (("S1", "SHARED"), ("S2", second_code)):
             self.db.execute("""
                 INSERT INTO terminals_records VALUES(?,?,?,?, 'production','enabled',?,7,?,?)
             """, (sid + "-T1", sid, code, sid + "原档案（虚构）", "历史备注",
@@ -201,6 +207,7 @@ class TerminalTests(unittest.TestCase):
         def original_rows():
             return [tuple(r) for r in self.db.execute("SELECT * FROM terminals_records ORDER BY id")]
 
+        self.db.commit()
         before = original_rows()
         terminals.initialize(self.db)
         terminals.initialize(self.db)

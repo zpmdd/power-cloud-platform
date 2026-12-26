@@ -1,11 +1,11 @@
 """只用独立虚构样例核对部门原始目录、保存前影响、历史和整站版本。"""
 import json
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from copy import deepcopy
 
+import database
+import testkit
 from domain import Problem
 from modules import organization
 from modules.organization import departments
@@ -270,20 +270,20 @@ class DepartmentTest(unittest.TestCase):
             self.assertEqual(entry["labels"][key], "虚构机动组")
         self.assertEqual(history[2]["labels"]["S1-RUN"], "运行一组")
         self.db.commit()
-        with closing(sqlite3.connect(":memory:")) as restored:
-            self.db.backup(restored)
-            restored.row_factory = sqlite3.Row
+        copy = testkit.clone(self, self.db.config)
+        with database.session(copy, "demo", prepare=True) as restored:
+            self.assertEqual(testkit.contents(restored), testkit.contents(self.db))
             organization.initialize(restored)
             self.assertEqual(organization.handle(restored, "GET", "S1", [], {}, "operator", {}), current)
             # 旧服务只推进组织状态，不能在目录已维护后以默认树保存。
-            with self.assertRaises(sqlite3.IntegrityError):
+            with self.assertRaises(database.IntegrityError):
                 restored.execute("UPDATE organization_state SET draft=NULL,version=version+1 WHERE station='S1'")
             updated = organization.handle(restored, "PUT", "S1", ["departments", key], {}, "operator",
                                           edit(current, key, name="虚构改名"))
             self.assertEqual((updated["version"], updated["draft"]), (6, current["draft"]))
             entries = organization.handle(restored, "GET", "S1", ["history"], ALL, "reviewer", {})
             self.assertEqual(entries[1:], history)
-            self.assertEqual(restored.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(testkit.orphans(restored), [])
         self.assertEqual(self.call(), current)
 
     def test_deep_tree_and_corrupt_directory_cannot_fall_back_to_defaults(self):
@@ -335,12 +335,11 @@ class DepartmentHttpTest(unittest.TestCase):
                                    ("/departments/S1-DV2", "PUT", dict(NEW, version=2, code="NEXT"))):
             original = self.request()
             records = self.request("/history?includeDepartments=true")
-            with closing(sqlite3.connect(self.path)) as db, db:
-                db.execute("""CREATE TRIGGER reject_department BEFORE INSERT ON organization_history
-                              WHEN NEW.kind='department' BEGIN SELECT RAISE(ABORT,'虚构历史失败'); END""")
+            with database.session(self.storage, "demo", write=True) as db:
+                testkit.reject_write(db, "reject_department", "organization_history", "NEW.`kind`='department'")
             self.assertEqual(self.request(path, method, body)[0], 503)
             self.assertEqual(self.request(), original)
             self.assertEqual(self.request("/history?includeDepartments=true"), records)
-            with closing(sqlite3.connect(self.path)) as db, db:
-                db.execute("DROP TRIGGER reject_department")
+            with database.session(self.storage, "demo", write=True) as db:
+                testkit.allow_write(db, "reject_department")
             self.assertEqual(self.request(path, method, body)[0], 200)

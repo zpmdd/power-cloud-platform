@@ -1,16 +1,15 @@
 """巡检配置与现有任务的隔离回归，仅使用虚构数据。"""
 import json
-import sqlite3
-import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
-from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import database
+import testkit
 import domain
 import server
 from identity import test_business
@@ -43,9 +42,7 @@ def new_plan(**changes):
 
 class StandardsTest(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        self.db.row_factory = sqlite3.Row
+        self.db = testkit.module_db(self)
         domain.initialize(self.db)
         standards.initialize(self.db)
         evidence.initialize(self.db)
@@ -61,6 +58,7 @@ class StandardsTest(unittest.TestCase):
         self.assertEqual(status, exc.exception.status)
 
     def test_initialize_is_repeatable_and_respects_caller_transaction(self):
+        self.db.begin_write()
         self.db.execute("SAVEPOINT changes")
         before = self.call()
         standards.initialize(self.db)
@@ -281,14 +279,15 @@ class StandardsTest(unittest.TestCase):
 
         def failed_append(*args):
             append(*args)
-            raise sqlite3.IntegrityError("虚构保存失败")
+            raise database.IntegrityError("虚构保存失败")
 
         with patch.object(standards, "_append", side_effect=failed_append):
-            with self.assertRaises(sqlite3.IntegrityError):
+            with self.assertRaises(database.IntegrityError):
                 self.call("plans", "POST", new_plan())
         self.assertEqual(self.call(existing["id"]), existing)
         self.assertEqual(domain.plans("S1", self.db), domain.plans("S1"))
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM standards_versions").fetchone()[0], before)
+        self.db.begin_write()
         self.db.execute("SAVEPOINT caller")
         created = self.call("plans", "POST", new_plan())
         self.db.execute("ROLLBACK TO caller")
@@ -533,57 +532,55 @@ class QuietHandler(server.Handler):
 
 class StandardsHttpTest(unittest.TestCase):
     def test_http_role_filter_and_two_concurrent_writers(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "sample.sqlite"
-            with server.create_server(path) as http:
-                http.RequestHandlerClass = QuietHandler
+        storage = testkit.fresh(self)
+        with server.create_server(storage) as http:
+            http.RequestHandlerClass = QuietHandler
 
-                def request(suffix, method="GET", body=None, role="operator"):
-                    with closing(HTTPConnection(*http.server_address, timeout=5)) as conn:
-                        payload = None if body is None else json.dumps(body)
-                        conn.request(method, "/api/stations/S1/standards" + suffix, payload,
-                                     headers={"X-Demo-Role": role, "Content-Type": "application/json"})
-                        response = conn.getresponse()
-                        return response.status, json.loads(response.read())
+            def request(suffix, method="GET", body=None, role="operator"):
+                with closing(HTTPConnection(*http.server_address, timeout=5)) as conn:
+                    payload = None if body is None else json.dumps(body)
+                    conn.request(method, "/api/stations/S1/standards" + suffix, payload,
+                                 headers={"X-Demo-Role": role, "Content-Type": "application/json"})
+                    response = conn.getresponse()
+                    return response.status, json.loads(response.read())
 
-                worker = threading.Thread(target=http.serve_forever, kwargs={"poll_interval": 0.02})
-                worker.start()
-                try:
-                    status, result = request("?" + urlencode({"deviceType": "箱变"}))
-                    self.assertEqual(status, 200)
-                    self.assertEqual(len(result["items"]), 1)
-                    self.assertEqual(request("", "POST", draft(), "manager")[0], 403)
-                    self.assertEqual(request("/plans/S1-P1", "PUT", config(), "reviewer")[0], 403)
-                    status, created = request("", "POST", draft())
-                    self.assertEqual(status, 200)
-                    suffix = "/" + created["id"]
+            worker = threading.Thread(target=http.serve_forever, kwargs={"poll_interval": 0.02})
+            worker.start()
+            try:
+                status, result = request("?" + urlencode({"deviceType": "箱变"}))
+                self.assertEqual(status, 200)
+                self.assertEqual(len(result["items"]), 1)
+                self.assertEqual(request("", "POST", draft(), "manager")[0], 403)
+                self.assertEqual(request("/plans/S1-P1", "PUT", config(), "reviewer")[0], 403)
+                status, created = request("", "POST", draft())
+                self.assertEqual(status, 200)
+                suffix = "/" + created["id"]
 
-                    def save(label):
-                        return request(suffix, "PUT", draft(version=1, reason=label, items=[item(name=label)]))[0]
+                def save(label):
+                    return request(suffix, "PUT", draft(version=1, reason=label, items=[item(name=label)]))[0]
 
-                    with ThreadPoolExecutor(max_workers=2) as pool:
-                        self.assertEqual(sorted(pool.map(save, ["项目甲", "项目乙"])), [200, 409])
-                    self.assertEqual(len(request(suffix + "/history")[1]), 2)
-                    plan = config(bindings=[dict(id=created["id"], version=2)])
-                    self.assertEqual(request("/plans/S1-P1", "PUT", plan)[0], 200)
-                    self.assertEqual(request("/plans/S1-P1")[1]["standards"][0], request(suffix)[1])
-                    edit = draft(version=2, reason="增补选项", items=[item(options=["一致", "不同", "缺失"])])
-                    self.assertEqual(request(suffix, "PUT", edit)[0], 200)
-                    impact = request("/plans/S1-P1/impact")[1]
-                    self.assertEqual(impact["updates"][0]["version"], 3)
-                    refs = dict(version=2, bindings=[dict(id=created["id"], version=3)], reason="更新引用")
-                    with ThreadPoolExecutor(max_workers=2) as pool:
-                        attempts = list(pool.map(lambda _: request("/plans/S1-P1/references", "PUT", refs)[0], range(2)))
-                    self.assertEqual(sorted(attempts), [200, 409])
-                    self.assertEqual(request("/plans/S1-P1?version=2")[1], impact["plan"])
-                finally:
-                    http.shutdown()
-                    worker.join()
-            with closing(sqlite3.connect(path)) as db:
-                db.row_factory = sqlite3.Row
-                standards.initialize(db)
-                row = standards.handle(db, "GET", "S1", ["plans", "S1-P1"], {}, "operator", {})
-                self.assertEqual(row["bindings"], refs["bindings"])
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    self.assertEqual(sorted(pool.map(save, ["项目甲", "项目乙"])), [200, 409])
+                self.assertEqual(len(request(suffix + "/history")[1]), 2)
+                plan = config(bindings=[dict(id=created["id"], version=2)])
+                self.assertEqual(request("/plans/S1-P1", "PUT", plan)[0], 200)
+                self.assertEqual(request("/plans/S1-P1")[1]["standards"][0], request(suffix)[1])
+                edit = draft(version=2, reason="增补选项", items=[item(options=["一致", "不同", "缺失"])])
+                self.assertEqual(request(suffix, "PUT", edit)[0], 200)
+                impact = request("/plans/S1-P1/impact")[1]
+                self.assertEqual(impact["updates"][0]["version"], 3)
+                refs = dict(version=2, bindings=[dict(id=created["id"], version=3)], reason="更新引用")
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    attempts = list(pool.map(lambda _: request("/plans/S1-P1/references", "PUT", refs)[0], range(2)))
+                self.assertEqual(sorted(attempts), [200, 409])
+                self.assertEqual(request("/plans/S1-P1?version=2")[1], impact["plan"])
+            finally:
+                http.shutdown()
+                worker.join()
+        with database.session(storage, "demo", prepare=True) as db:
+            standards.initialize(db)
+            row = standards.handle(db, "GET", "S1", ["plans", "S1-P1"], {}, "operator", {})
+            self.assertEqual(row["bindings"], refs["bindings"])
 
 
 class NewPlanHttpTest(unittest.TestCase):
@@ -647,8 +644,8 @@ class NewPlanHttpTest(unittest.TestCase):
                 # 仅在停服后的独立库中构造缺失字段，重启时保留旧版的纯文字工单。
                 del task["history"]
                 raw = json.dumps(task)
-                database = self.demo if demo else self.business
-                with closing(sqlite3.connect(database)) as db, db:
+                storage = self.demo if demo else self.business
+                with database.session(storage, "demo" if demo else "business", write=True) as db:
                     db.execute("UPDATE tasks SET data=? WHERE id=?", (raw, task["id"]))
 
                 with self.service(demo=demo):
@@ -675,7 +672,7 @@ class NewPlanHttpTest(unittest.TestCase):
                     self.assertTrue(issued["inspectionItems"])
                     self.assertEqual(self.request("reviewer", path + "/impact")["taskCount"], 2)
                     self.assertEqual(len(self.request("reviewer", path + "/history")), 2)
-                with closing(sqlite3.connect(database)) as db:
+                with database.session(storage, "demo" if demo else "business", write=True) as db:
                     stored = db.execute("SELECT data FROM tasks WHERE id=?", (task["id"],)).fetchone()
                     self.assertEqual(stored[0], raw)
 
