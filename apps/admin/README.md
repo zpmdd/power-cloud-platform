@@ -4,6 +4,8 @@
 
 ## 本机启动
 
+API 默认连接 MySQL。请在后端终端按[数据库配置](../../scripts/database/README.md)准备独立库，使用达梦时设置 `POWER_DB_DRIVER=dm`。仅体验虚构样例可将下面的 API 启动命令替换为 `python3 scripts/dev/dev.py start api --temp-db`。前端终端无需数据库凭据。
+
 使用 Node.js 22 或更高版本和 npm。先在仓库根目录运行 `python3 services/api/server.py`，再在本目录运行以下命令。
 
 ```sh
