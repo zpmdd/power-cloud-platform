@@ -41,7 +41,10 @@ def initialize(db):
             updatedAt TEXT NOT NULL,
             UNIQUE(stationId, code))
     """)
-    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS terminals_code_lookup
+    # 有历史重号时保留两站原档案。写事务仍逐笔查重，改号后下次初始化补建索引。
+    if not db.execute("""SELECT 1 FROM terminals_records
+                         GROUP BY upper(trim(code)) HAVING COUNT(*)>1 LIMIT 1""").fetchone():
+        db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS terminals_code_lookup
                       ON terminals_records(upper(trim(code)))""")
     db.execute("""
         CREATE TABLE IF NOT EXISTS terminals_bindings(

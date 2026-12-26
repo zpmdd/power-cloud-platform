@@ -7,6 +7,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs
 
 import testkit
+from database import IntegrityError
 from domain import Problem
 from modules import terminals
 
@@ -212,6 +213,7 @@ class TerminalTests(unittest.TestCase):
         terminals.initialize(self.db)
         terminals.initialize(self.db)
         self.assertEqual(original_rows(), before)
+        self.reject(400, "POST", body=dict(self.fields, code="shared"))
         self.assertEqual(self.call(query="name=备用"), [])
         listed = self.call(query="code=shared")
         self.assertEqual(len(listed), 1)
@@ -229,6 +231,8 @@ class TerminalTests(unittest.TestCase):
                          ("S1-T1", 9, "历史备注", before[0][-2]))
         self.call("PUT", "S1-T1/status", dict(status="enabled", version=9, confirmed=True))
         terminals.initialize(self.db)
+        with self.assertRaises(IntegrityError):
+            self.db.execute("UPDATE terminals_records SET code=' demo-new ' WHERE id='S2-T1'")
         self.assertEqual(original_rows()[1], before[1])
         self.assertFalse(self.call(path="S2-T1", sid="S2", role="manager")["codeConflict"])
         # 另一站的档案行与版本都没改，列表中的历史重号提示已经消失。
