@@ -74,14 +74,15 @@ export function RevisionDialog({
   const valid = validReading(value);
   const delta = Number(value) - day.kwh;
   const conflict = changed || failure?.conflict;
-  const notice = changed ? `编辑依据 V${day.version}，最新记录 V${latest}。` : failure?.message;
+  const dismiss = conflict ? refresh : close;
+  const notice = changed ? `编辑依据 V${day.version}，最新记录 V${latest}` : failure?.message?.replace(/。$/, "");
   const canSave = role === "operator" && valid && delta !== 0 && Boolean(reason.trim()) && !busy && !conflict;
 
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open && !busy) dismiss();
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
@@ -96,7 +97,7 @@ export function RevisionDialog({
           <Failure
             failure={{
               conflict: true,
-              message: `${notice} ${panel === "history" ? "请重新加载后再修订。" : "重新加载将丢弃草稿，请先复制所需内容。"}`,
+              message: `${notice}。${panel === "history" ? "请重新加载后再修订。" : "重新加载将丢弃草稿，请先复制所需内容。"}`,
             }}
             onRefresh={refresh}
           />
@@ -177,7 +178,7 @@ export function RevisionDialog({
               修订记录
             </Button>
           )}
-          <Button type="button" disabled={busy} variant="outline" onClick={close}>
+          <Button type="button" disabled={busy} variant="outline" onClick={dismiss}>
             {history ? "关闭" : "取消"}
           </Button>
           {history && role === "operator" && (panel === "editHistory" || !changed) && (

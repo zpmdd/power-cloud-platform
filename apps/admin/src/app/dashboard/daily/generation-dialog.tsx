@@ -63,11 +63,12 @@ export function GenerationHistory({
   const history = useResource<RecordEntry[]>(role, stationPath(station.id, path));
   const latest = history.data?.at(-1);
   const changed = latest && latest.version !== version;
+  const dismiss = changed ? refresh : close;
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open) dismiss();
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
@@ -108,7 +109,7 @@ export function GenerationHistory({
           </ol>
         )}
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={close}>
+          <Button type="button" variant="outline" onClick={dismiss}>
             关闭
           </Button>
           {role === "operator" && history.data && !changed && (
@@ -128,6 +129,7 @@ export function GenerationEditor({ data, fill, close, refresh }: DialogProps & {
   const [value, setValue] = useState(fill ? "" : String(data.planKwh ?? ""));
   const [reason, setReason] = useState("");
   const { busy, failure, execute } = useOperation();
+  const dismiss = failure?.conflict ? refresh : close;
   const planAction = data.planKwh === null ? "新建发电计划" : "修订发电计划";
   const title = fill ? "补录生产日报" : planAction;
   const valid = validReading(value);
@@ -166,7 +168,7 @@ export function GenerationEditor({ data, fill, close, refresh }: DialogProps & {
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open && !busy) dismiss();
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
@@ -232,7 +234,7 @@ export function GenerationEditor({ data, fill, close, refresh }: DialogProps & {
           <Failure failure={failure} onRefresh={refresh} />
         </form>
         <DialogFooter>
-          <Button type="button" variant="outline" disabled={busy} onClick={close}>
+          <Button type="button" variant="outline" disabled={busy} onClick={dismiss}>
             取消
           </Button>
           <Button form="generation-entry" type="submit" disabled={!canSave}>
