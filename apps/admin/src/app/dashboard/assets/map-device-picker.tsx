@@ -14,50 +14,54 @@ import {
 import { Input } from "@/components/ui/input";
 
 import { devicePageSize, searchDevicePage } from "./asset-device-page";
-import { RunState } from "./asset-tables";
+import { RunState } from "./asset-run-state";
 import type { Asset } from "./assets";
 
 type SearchState = { devices: Asset[]; query: string; page: number };
+
+type PickerProps = {
+  label: string;
+  devices: Asset[];
+  select: (id: string) => void;
+} & (
+  | { allowAll?: false; asset: Asset; disabled: boolean; verified: boolean }
+  | { allowAll: true; asset?: Asset; disabled?: never; verified?: never }
+);
 
 export function MapDevicePicker({
   label,
   asset,
   devices,
-  disabled,
-  verified,
+  allowAll,
+  disabled = false,
+  verified = false,
   select,
-}: {
-  label: string;
-  asset: Asset;
-  devices: Asset[];
-  disabled: boolean;
-  verified: boolean;
-  select: (id: string) => void;
-}) {
+}: PickerProps) {
   const [search, setSearch] = useState<SearchState>();
   const trigger = useRef<HTMLButtonElement>(null);
   const pending = useRef<{ panel: Element; id: string } | null>(null);
   if (search && (disabled || search.devices !== devices)) setSearch(undefined);
   const results = search && searchDevicePage(devices, search.query, search.page);
 
-  function choose(item: Asset) {
+  function choose(id: string) {
     if (disabled) return;
     // 换设备会重建编辑器，关闭后从原页签找新触发按钮。
     const panel = trigger.current?.closest('[role="tabpanel"]');
-    if (panel && item.id !== asset.id) pending.current = { panel, id: item.id };
+    if (!allowAll && panel && id !== asset.id) pending.current = { panel, id };
     setSearch(undefined);
-    select(item.id);
+    select(id);
   }
   function caption(item: Asset) {
     return `${item.name} · ${item.id}${verified && !item.marked ? " · 未标注" : ""}${verified && item.locked ? " · 已锁定" : ""}`;
   }
 
+  const selected = asset ? caption(asset) : "全部设备";
   return (
     <Dialog
       open={!!search}
       onOpenChange={(open) => {
         if (!open || disabled) return setSearch(undefined);
-        const index = devices.findIndex((item) => item.id === asset.id);
+        const index = asset ? devices.findIndex((item) => item.id === asset.id) : 0;
         setSearch({ devices, query: "", page: Math.floor(index / devicePageSize) + 1 });
       }}
     >
@@ -67,13 +71,13 @@ export function MapDevicePicker({
           type="button"
           variant="outline"
           disabled={disabled}
-          data-device-picker={asset.id}
+          data-device-picker={allowAll ? undefined : asset.id}
           aria-label={label}
-          aria-description={caption(asset)}
+          aria-description={selected}
           className="h-auto max-w-full min-w-0 py-1.5 text-left whitespace-normal"
         >
           <Search />
-          <span className="min-w-0 wrap-anywhere">{caption(asset)}</span>
+          <span className="min-w-0 wrap-anywhere">{selected}</span>
         </Button>
       </DialogTrigger>
       {search && results && (
@@ -108,11 +112,16 @@ export function MapDevicePicker({
                 results.total === 1
               ) {
                 event.preventDefault();
-                choose(results.rows[0]);
+                choose(results.rows[0].id);
               }
             }}
           />
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+            {allowAll && (
+              <Button type="button" size="sm" variant="outline" aria-pressed={!asset} onClick={() => choose("")}>
+                全部设备
+              </Button>
+            )}
             <span role="status">{results.total ? `匹配 ${results.total} 台` : "没有匹配设备，请修改查询。"}</span>
             {results.pages > 1 && (
               <select
@@ -138,15 +147,15 @@ export function MapDevicePicker({
                 type="button"
                 key={item.id}
                 variant="outline"
-                aria-pressed={asset.id === item.id}
-                onClick={() => choose(item)}
+                aria-pressed={asset?.id === item.id}
+                onClick={() => choose(item.id)}
                 className="h-auto w-full min-w-0 flex-wrap justify-between gap-1 px-2 py-1.5 text-left text-xs whitespace-normal"
               >
                 <span className="min-w-0 wrap-anywhere">
                   {caption(item)}
-                  {asset.id === item.id && " · 当前"}
+                  {asset?.id === item.id && " · 当前"}
                 </span>
-                <RunState status={item.status} />
+                {!allowAll && <RunState status={item.status} />}
               </Button>
             ))}
           </div>

@@ -1,15 +1,6 @@
 import { useState } from "react";
 
-import {
-  ChevronLeft,
-  ChevronRight,
-  CircleAlert,
-  CircleCheck,
-  LockKeyhole,
-  MapPin,
-  MapPinPlus,
-  RotateCcw,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, LockKeyhole, MapPin, MapPinPlus, RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
@@ -17,31 +8,18 @@ import { stationPath } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
-import { assetDevicePage, type DevicePageSelection } from "./asset-device-page";
+import { assetDevicePage, type DevicePageSelection, devicePageSize } from "./asset-device-page";
 import { Choice, Keyword } from "./asset-filters";
+import { RunState } from "./asset-run-state";
 import { type Asset, type Model, type ModelClass, type OpenDevice, type Part, positionLabel } from "./assets";
 import { bindingClass } from "./class-binding";
 import { classLabels } from "./class-catalog";
+import { MapDevicePicker } from "./map-device-picker";
 import { ModelDeviceList, type ModelListing, matchModelDevices } from "./model-device-list";
 import { registrationFor, type SettingsResource } from "./model-registration";
 import { RegistrationLabel, SettingsUnavailable } from "./model-settings-panel";
 
-export function RunState({ status }: { status: Asset["status"] }) {
-  const warning = status === "warning";
-  const Icon = warning ? CircleAlert : CircleCheck;
-  return (
-    <span
-      className={
-        warning
-          ? "inline-flex items-center gap-1 font-medium text-amber-800 dark:text-amber-300"
-          : "inline-flex items-center gap-1 text-(--series-secondary)"
-      }
-    >
-      <Icon className="size-3.5" />
-      {warning ? "告警" : "正常"}
-    </span>
-  );
-}
+export { RunState };
 
 type DeviceTableProps = {
   devices: Asset[];
@@ -58,60 +36,78 @@ export function DeviceTable(props: DeviceTableProps) {
   // 清除旧页码，恢复同一份清单时也从第一页开始。
   if (selection && selection.devices !== devices) setSelection(undefined);
   if (!devices.length) return <Empty>该区域没有符合筛选条件的设备</Empty>;
-  const { current, pages, start, rows } = assetDevicePage(devices, selection);
+  const { current, rows } = assetDevicePage(devices, selection);
   function changePage(page: number) {
-    if (page >= 1 && page <= pages) setSelection({ devices, page });
+    setSelection({ devices, page });
   }
   return (
     <>
-      {pages > 1 && (
-        <nav
-          aria-label="设备清单分页"
-          className="text-muted-foreground flex flex-wrap items-center gap-2 border-b px-4 py-2.5 text-xs tabular-nums"
-        >
-          <span role="status" className="mr-auto">
-            第 {start + 1}–{start + rows.length} 台，共 {devices.length} 台
-          </span>
-          <div className="flex min-w-0 items-center gap-2">
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              aria-label="上一页"
-              aria-disabled={current === 1}
-              className="aria-disabled:opacity-50"
-              onClick={() => changePage(current - 1)}
-            >
-              <ChevronLeft />
-            </Button>
-            <select
-              aria-label="设备清单页码"
-              className="border-input bg-background text-foreground h-7 min-w-0 rounded-md border px-1.5"
-              value={current}
-              onChange={(event) => changePage(Number(event.currentTarget.value))}
-            >
-              {Array.from({ length: pages }, (_, i) => i + 1).map((page) => (
-                <option key={page} value={page}>
-                  {page} / {pages} 页
-                </option>
-              ))}
-            </select>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="outline"
-              aria-label="下一页"
-              aria-disabled={current === pages}
-              className="aria-disabled:opacity-50"
-              onClick={() => changePage(current + 1)}
-            >
-              <ChevronRight />
-            </Button>
-          </div>
-        </nav>
-      )}
+      <ListPagination label="设备清单" total={devices.length} current={current} changePage={changePage} />
       <DeviceRows key={current} {...props} devices={rows} />
     </>
+  );
+}
+
+function ListPagination({
+  label,
+  total,
+  current,
+  changePage,
+}: {
+  label: "设备清单" | "部件台账";
+  total: number;
+  current: number;
+  changePage: (page: number) => void;
+}) {
+  const pages = Math.ceil(total / devicePageSize);
+  if (pages <= 1) return null;
+  const start = (current - 1) * devicePageSize;
+  const unit = label === "设备清单" ? "台" : "件";
+  return (
+    <nav
+      aria-label={`${label}分页`}
+      className="text-muted-foreground flex flex-wrap items-center gap-2 border-b px-4 py-2.5 text-xs tabular-nums"
+    >
+      <span role="status" className="mr-auto">
+        第 {start + 1}–{Math.min(start + devicePageSize, total)} {unit}，共 {total} {unit}
+      </span>
+      <div className="flex min-w-0 items-center gap-2">
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="outline"
+          aria-label="上一页"
+          aria-disabled={current === 1}
+          className="aria-disabled:opacity-50"
+          onClick={() => current > 1 && changePage(current - 1)}
+        >
+          <ChevronLeft />
+        </Button>
+        <select
+          aria-label={`${label}页码`}
+          className="border-input bg-background text-foreground h-7 min-w-0 rounded-md border px-1.5"
+          value={current}
+          onChange={(event) => changePage(Number(event.currentTarget.value))}
+        >
+          {Array.from({ length: pages }, (_, i) => i + 1).map((page) => (
+            <option key={page} value={page}>
+              {page} / {pages} 页
+            </option>
+          ))}
+        </select>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="outline"
+          aria-label="下一页"
+          aria-disabled={current === pages}
+          className="aria-disabled:opacity-50"
+          onClick={() => current < pages && changePage(current + 1)}
+        >
+          <ChevronRight />
+        </Button>
+      </div>
+    </nav>
   );
 }
 
@@ -407,6 +403,20 @@ export function PartTable({ parts, open }: { parts: Part[]; open?: OpenDevice })
   );
 }
 
+export function PartsList({ parts, open }: { parts: Part[]; open: OpenDevice }) {
+  const [page, setPage] = useState(1);
+  const start = (page - 1) * devicePageSize;
+  return (
+    <>
+      <ListPagination label="部件台账" total={parts.length} current={page} changePage={setPage} />
+      <PartTable key={page} parts={parts.slice(start, start + devicePageSize)} open={open} />
+      <p className="text-muted-foreground border-t px-4 py-2.5 text-xs">
+        共 {parts.length} 件 · 选择设备编号查看该设备的全部部件
+      </p>
+    </>
+  );
+}
+
 export function Parts({ areaId, devices, open }: { areaId: string; devices: Asset[]; open: OpenDevice }) {
   const { role, station } = useStation();
   const [deviceId, setDeviceId] = useState("");
@@ -419,12 +429,22 @@ export function Parts({ areaId, devices, open }: { areaId: string; devices: Asse
     <>
       <div className="flex flex-wrap items-center gap-2 px-4 py-3">
         <Keyword label="部件名称、编号、型号或序列号" value={q} change={setQuery} />
-        <Choice
-          label="设备"
-          value={deviceId}
-          change={setDeviceId}
-          options={devices.map((dev) => [dev.id, `${dev.name} · ${dev.id}`])}
-        />
+        {devices.length > devicePageSize ? (
+          <MapDevicePicker
+            label="设备"
+            allowAll
+            asset={devices.find((device) => device.id === deviceId)}
+            devices={devices}
+            select={setDeviceId}
+          />
+        ) : (
+          <Choice
+            label="设备"
+            value={deviceId}
+            change={setDeviceId}
+            options={devices.map((dev) => [dev.id, `${dev.name} · ${dev.id}`])}
+          />
+        )}
         <Button
           variant="ghost"
           size="sm"
@@ -438,16 +458,7 @@ export function Parts({ areaId, devices, open }: { areaId: string; devices: Asse
           重置
         </Button>
       </div>
-      {parts.data ? (
-        <>
-          <PartTable parts={parts.data} open={open} />
-          <p className="text-muted-foreground border-t px-4 py-2.5 text-xs">
-            共 {parts.data.length} 件 · 选择设备编号查看该设备的全部部件
-          </p>
-        </>
-      ) : (
-        <Pending {...parts} />
-      )}
+      {parts.data ? <PartsList key={params.toString()} parts={parts.data} open={open} /> : <Pending {...parts} />}
     </>
   );
 }
