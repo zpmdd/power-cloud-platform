@@ -2,46 +2,40 @@
 import io
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
-from hashlib import sha256
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 import check_business_restore as audit
+import testkit
 from changes import record_changes
+from database import Connection, connect, session
 from identity import test_business
 from modules import training
-from modules.evidence.test_evidence import png, upload
 from server import create_server
+from test_training_restore import backup, pair, png, state, upload
 
 
 class BusinessRestoreTest(unittest.TestCase):
     setUp = test_business.BusinessTest.setUp
     service = test_business.BusinessTest.service
     request = test_business.BusinessTest.request
-
-    def backup(self, source, statement=None, values=()):
-        target = source.with_name("独立恢复件 #1 ?.sqlite")
-        with closing(sqlite3.connect(source)) as before, closing(sqlite3.connect(target)) as after:
-            before.backup(after)
-            if statement:
-                with after:
-                    self.assertNotEqual(after.execute(statement, values).rowcount, 0)
-        return target
+    backup = backup
 
     def compare(self, left, right, status, message):
         output = io.StringIO()
-        with redirect_stdout(output), redirect_stderr(output):
-            self.assertEqual(audit.main([str(left), str(right)]), status, output.getvalue())
+        with patch.dict(os.environ, pair(left, right), clear=True), redirect_stdout(output), redirect_stderr(output):
+            self.assertEqual(audit.main([]), status, output.getvalue())
         text = output.getvalue()
         self.assertIn(message, text)
-        for hidden in (str(left), str(right), "虚构月检", "虚构申报", "S1-PP1", "S1-T1106", "S1-D1", "虚构资料",
+        for hidden in (left.name, right.name, left.password, right.password, "虚构月检", "虚构申报", "S1-PP1", "S1-T1106", "S1-D1", "虚构资料",
                        "虚构持证人", "虚构二部", "DEMO-CERT"):
-            self.assertNotIn(hidden, text)
+            self.assertFalse(hidden in text)
 
     def test_http_receipts_reviews_photos_and_restart(self):
         base = "/stations/S1/"
@@ -70,23 +64,20 @@ class BusinessRestoreTest(unittest.TestCase):
             with create_server(target, accounts_path=None if demo else self.accounts):
                 pass
 
-            def files():
-                return {p.name: sha256(p.read_bytes()).digest() for p in source.parent.iterdir()}
-
-            before = files()
+            before = state(source, target)
             self.compare(source, target, 0, "结构和内容一致")
-            self.assertEqual(before, files())
+            self.assertEqual(before, state(source, target))
             for change, label in (
                 ("DELETE FROM production_approval_batches", "production_approval_batches"),
                 ("UPDATE production_approval_batches SET response=replace(response,'S1-PP2','S1-PP1')",
                  "production_approval_batches"),
                 ("UPDATE checklists_reviews SET note='虚构复核'", "checklists_reviews"),
-                ("UPDATE training_photos SET content=zeroblob(length(content))", "training_photos"),
+                ("UPDATE training_photos SET content=REPEAT(CHAR(0),LENGTH(content))", "training_photos"),
                 ("UPDATE training_photos SET recordId='none'", "外键"),
-                ("UPDATE assets_register_attachments SET content=zeroblob(length(content))",
+                ("UPDATE assets_register_attachments SET content=REPEAT(CHAR(0),LENGTH(content))",
                  "assets_register_attachments"),
                 ("UPDATE assets_register_attachments SET registerVersion=99", "外键"),
-                ("UPDATE sqlite_sequence SET seq=seq+1", "sqlite_sequence"),
+                ("ALTER TABLE activity_records AUTO_INCREMENT=9999", "自增位置"),
                 ("DELETE FROM activity_records", "activity_records"),
                 ("UPDATE daily SET kwh=kwh+1 WHERE station='S2' AND day='2026-11-01'", "daily"),
             ):
@@ -113,8 +104,7 @@ class BusinessRestoreTest(unittest.TestCase):
                 with self.subTest(demo=demo, field=next(iter(changes))):
                     left = self.backup(source, "UPDATE tasks SET data=? WHERE station='S1' AND id=?",
                                        (json.dumps(dict(submitted, **changes)), form["id"]))
-                    right = left.with_name("第二份副本.sqlite")
-                    right.write_bytes(left.read_bytes())
+                    right = self.backup(left)
                     self.compare(left, right, 1, reason)
 
     def test_inspection_photos_must_match_even_when_both_copies_are_identical(self):
@@ -140,8 +130,7 @@ class BusinessRestoreTest(unittest.TestCase):
             ):
                 with self.subTest(demo=demo, change=change):
                     left = self.backup(source, change, values)
-                    right = left.with_name("第二份副本.sqlite")
-                    right.write_bytes(left.read_bytes())
+                    right = self.backup(left)
                     self.compare(left, right, 1, "巡检照片")
 
     def test_supplemented_loss_survives_restart_and_mismatched_pairs_block_restore(self):
@@ -183,8 +172,7 @@ class BusinessRestoreTest(unittest.TestCase):
                            "UPDATE defects_records SET lostKwh=3 WHERE version=5"):
                 with self.subTest(demo=demo, change=change):
                     left = self.backup(database, change)
-                    right = left.with_name("同损副本.sqlite")
-                    right.write_bytes(left.read_bytes())
+                    right = self.backup(left)
                     self.compare(left, right, 1, "消缺补报损失")
 
     def test_defect_photo_gaps_and_lost_round_before_sealing(self):
@@ -199,31 +187,29 @@ class BusinessRestoreTest(unittest.TestCase):
             ("DELETE FROM defects_photos WHERE position=1", ()),
             ("DELETE FROM defects_photos WHERE position=2", ()),
             ("DELETE FROM defects_photos", ()),
-            ("UPDATE defects_photos SET content=zeroblob(length(content))", ()),
+            ("UPDATE defects_photos SET content=REPEAT(CHAR(0),LENGTH(content))", ()),
             ("UPDATE defects_photos SET content=? WHERE position=1", (png(200, b"\\0abc"),)),
             ("DELETE FROM defects_photo_rounds", ()),
         ):
             with self.subTest(change=change):
                 left = self.backup(self.demo, change, values)
-                right = left.with_name("损坏前未封存的副本.sqlite")
-                right.write_bytes(left.read_bytes())
+                right = self.backup(left)
                 self.compare(left, right, 1, "消缺附图")
 
-    def test_order_statistics_and_version_marker(self):
+    def test_order_statistics_and_purpose_marker(self):
         with create_server(self.demo):
             pass
         target = self.backup(self.demo)
-        with closing(sqlite3.connect(target)) as db, db:
-            db.executescript("""
-                CREATE TEMP TABLE reversed AS SELECT * FROM daily ORDER BY station DESC, day DESC;
-                DELETE FROM daily;
-                INSERT INTO daily SELECT * FROM reversed;
-                ANALYZE;
-            """)
+        with closing(connect(target)) as raw, closing(raw.cursor()) as cursor:
+            cursor.execute("CREATE TEMPORARY TABLE reordered AS SELECT * FROM daily ORDER BY station DESC, day DESC")
+            cursor.execute("DELETE FROM daily")
+            cursor.execute("INSERT INTO daily SELECT * FROM reordered")
+            cursor.execute("ANALYZE TABLE daily")
+            raw.commit()
         self.compare(self.demo, target, 0, "结构和内容一致")
-        with closing(sqlite3.connect(target)) as db, db:
-            db.execute("PRAGMA user_version=7")
-        self.compare(self.demo, target, 1, "版本标记")
+        self.compare(self.demo, self.backup(self.demo, "UPDATE equipment_records SET pc_order=pc_order+1000"),
+                     1, "equipment_records")
+        self.compare(self.demo, self.backup(self.demo, "UPDATE pc_storage SET purpose='business'"), 1, "身份模式")
 
     def test_structure_and_keys_checked_even_if_both_copies_match(self):
         with create_server(self.demo):
@@ -232,12 +218,22 @@ class BusinessRestoreTest(unittest.TestCase):
             ("DROP TABLE checklists_reviews", "结构"),
             ("DROP TRIGGER organization_department_version", "结构"),
             ("CREATE INDEX unrelated ON tasks(station)", "结构"),
-            ("INSERT INTO daily VALUES(NULL,'2026-11-06',100,1)", "空键"),
+            ("ALTER TABLE training_certificate_history MODIFY fields LONGBLOB NOT NULL", "结构"),
+            ("ALTER TABLE activity_records DROP INDEX activity_station, ADD INDEX activity_station(role)", "结构"),
+            ("ALTER TABLE daily DROP PRIMARY KEY, MODIFY station VARCHAR(64) NULL", "结构"),
         ):
             altered = self.backup(self.demo, change)
-            twin = altered.with_name("第二份.sqlite")
-            twin.write_bytes(altered.read_bytes())
+            if "DROP PRIMARY KEY" in change:
+                with closing(connect(altered)) as raw, closing(raw.cursor()) as cursor:
+                    cursor.execute("INSERT INTO daily VALUES(NULL,'2026-11-06',100,1)")
+                    raw.commit()
+            twin = self.backup(altered)
             self.compare(altered, twin, 1, label)
+            if change.startswith("DROP TRIGGER"):
+                with closing(connect(altered)) as raw, closing(raw.cursor()) as cursor:
+                    cursor.execute("""CREATE TRIGGER organization_department_version BEFORE UPDATE ON organization_state
+                                      FOR EACH ROW SET NEW.version=OLD.version""")
+                self.compare(altered, self.backup(altered), 1, label)
 
     def test_register_attachments_checked_against_operations_even_when_copies_match(self):
         # 同名原件，两个设备交错追加，每个设备从 1 独立编号。
@@ -251,8 +247,8 @@ class BusinessRestoreTest(unittest.TestCase):
         restored = self.backup(self.demo)
         self.compare(self.demo, restored, 0, "结构和内容一致")
         # 实际恢复时从命令行直接运行，不能依赖测试套件配置的模块路径。
-        command = [sys.executable, "-E", "-B", Path(audit.__file__).resolve(), self.demo, restored]
-        result = subprocess.run(command, capture_output=True, text=True, cwd=self.demo.parent, timeout=15)
+        command = [sys.executable, "-E", "-B", Path(audit.__file__).resolve()]
+        result = subprocess.run(command, capture_output=True, text=True, env=pair(self.demo, restored), timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("结构和内容一致", result.stdout)
         for change, label in (
@@ -263,27 +259,25 @@ class BusinessRestoreTest(unittest.TestCase):
             ("UPDATE activity_records SET role='reviewer' WHERE subjectId='S1-D2'", "追加记录"),
             ("UPDATE activity_records SET version=1 WHERE subjectId='S1-D1'", "追加记录"),
             ("DELETE FROM assets_register_attachments WHERE deviceId='S1-D1' AND version=1", "台账资料"),
-            ("UPDATE assets_register_attachments SET content=zeroblob(length(content))", "台账资料"),
+            ("UPDATE assets_register_attachments SET content=REPEAT(CHAR(0),LENGTH(content))", "台账资料"),
             ("UPDATE assets_register_attachments SET role='manager'", "台账资料"),
             ("UPDATE assets_register SET active=0 WHERE device='S1-D1'", "台账资料"),
         ):
             with self.subTest(change=change):
                 altered = self.backup(self.demo, change)
-                twin = altered.with_name("另一份业务副本.sqlite")
-                twin.write_bytes(altered.read_bytes())
-                before = [sha256(p.read_bytes()).digest() for p in (altered, twin)]
+                twin = self.backup(altered)
+                before = state(altered, twin)
                 self.compare(altered, twin, 1, label)
-                self.assertEqual(before, [sha256(p.read_bytes()).digest() for p in (altered, twin)])
+                self.assertEqual(before, state(altered, twin))
 
     def test_certificate_history_accepts_legacy_baseline_and_void(self):
         with create_server(self.business, accounts_path=self.accounts):
             pass
-        with closing(sqlite3.connect(self.business)) as db, db:
+        with session(self.business, "business", write=True) as db:
             db.execute("UPDATE training_certificates SET version=7 WHERE stationId='S1' AND id='S1-C3'")
             self.assertEqual(db.execute("SELECT count(*) FROM training_certificate_history").fetchone()[0], 0)
         self.compare(self.business, self.backup(self.business), 0, "结构和内容一致")
-        with closing(sqlite3.connect(self.business)) as db, db:
-            db.row_factory = sqlite3.Row
+        with session(self.business, "business", write=True) as db:
             path = ["certificates", "S1-C3"]
             old = training.handle(db, "GET", "S1", path, {}, "operator", {})
             body = {k: old[k] for k in training.CERTIFICATE}
@@ -301,9 +295,9 @@ class BusinessRestoreTest(unittest.TestCase):
             "SET reason='' WHERE version=9",
             "SET reason='   ' WHERE version=9",
             "SET reason='" + "甲" * 241 + "' WHERE version=9",
-            "SET reason=char(1)||'虚构资料' WHERE version=9",
+            "SET reason=CONCAT(CHAR(1),'虚构资料') WHERE version=9",
             "SET role='manager' WHERE version=9",
-            "SET fields=(SELECT fields FROM training_certificate_history WHERE version=7) WHERE version=8",
+            "SET fields=(SELECT fields FROM (SELECT fields FROM training_certificate_history WHERE version=7 LIMIT 1) saved) WHERE version=8",
             "SET action='void',reason='虚构资料' WHERE version=8",
             "SET action='create' WHERE version=8",
             "SET action='unknown' WHERE version=8",
@@ -317,11 +311,10 @@ class BusinessRestoreTest(unittest.TestCase):
                 self.compare_certificate_copies(altered)
 
     def compare_certificate_copies(self, altered, status=1):
-        twin = altered.with_name("证件对照副本.sqlite")
-        twin.write_bytes(altered.read_bytes())
-        before = [sha256(p.read_bytes()).digest() for p in (altered, twin)]
+        twin = self.backup(altered)
+        before = state(altered, twin)
         self.compare(altered, twin, status, "持证台账" if status else "结构和内容一致")
-        self.assertEqual(before, [sha256(p.read_bytes()).digest() for p in (altered, twin)])
+        self.assertEqual(before, state(altered, twin))
 
     def test_certificate_void_matches_recorded_operations(self):
         path = "/stations/S1/training/certificates"
@@ -356,8 +349,7 @@ class BusinessRestoreTest(unittest.TestCase):
         with self.service(demo=True):
             created = self.request("operator", "/stations/S1/training/certificates", fields)
         self.compare(self.demo, self.backup(self.demo), 0, "结构和内容一致")
-        with closing(sqlite3.connect(self.demo)) as db, db:
-            db.row_factory = sqlite3.Row
+        with session(self.demo, "demo", write=True) as db:
             fields["reviewDate"] = "2027-03-08"
             tail = ["certificates", created["id"]]
             saved = training.handle(db, "PUT", "S1", tail, {}, "operator", dict(fields, version=1))
@@ -365,16 +357,16 @@ class BusinessRestoreTest(unittest.TestCase):
         self.compare(self.demo, self.backup(self.demo), 0, "结构和内容一致")
 
         def manifest(source, status):
-            command = Path(audit.__file__).resolve().parents[2] / "scripts/recovery/recover.py"
-            output = source.with_suffix(".json")
-            run = subprocess.run([sys.executable, "-E", "-B", command, "manifest", source, "-o", output],
-                                 cwd=source.parent, capture_output=True, text=True, timeout=15)
-            self.assertEqual(run.returncode, status, run.stderr)
-            self.assertEqual(output.exists(), status == 0)
-            if status:
-                self.assertIn("持证台账", run.stderr)
-            for hidden in (*fields.values(), "虚构二部", str(source), created["id"]):
-                self.assertNotIn(hidden, run.stdout + run.stderr)
+            with audit.snapshot(source) as (db, mode, names):
+                if status:
+                    with self.assertRaisesRegex(audit.Mismatch, "持证台账") as error:
+                        audit.check_records(db, mode)
+                    for hidden in (*fields.values(), "虚构二部", source.name, created["id"]):
+                        self.assertFalse(hidden in str(error.exception))
+                else:
+                    tables, rows = audit.check_records(db, mode)
+                    self.assertEqual(tables, len(names))
+                    self.assertGreater(rows, 0)
 
         manifest(self.demo, 0)
         changes = [(f"UPDATE training_certificates SET {key}=? WHERE id=?", ("虚构二部", created["id"]))
@@ -387,32 +379,36 @@ class BusinessRestoreTest(unittest.TestCase):
             ("DELETE FROM training_certificate_history WHERE version=2", ()),
         ])
         for raw in ("{", "[]", "{}", json.dumps(dict(fields, person=None)), json.dumps(dict(fields, extra="")),
-                    '{"project":"虚构二部",' + json.dumps(fields)[1:], json.dumps(fields).encode()):
+                    '{"project":"虚构二部",' + json.dumps(fields)[1:], json.dumps(json.dumps(fields))):
             changes.append(("UPDATE training_certificate_history SET fields=? WHERE version=2", (raw,)))
         for statement, values in changes:
             with self.subTest(change=statement):
                 altered = self.backup(self.demo, statement, values)
                 self.compare_certificate_copies(altered)
                 if "SET project=" in statement:
-                    before = sha256(altered.read_bytes()).digest()
+                    before = state(altered)
                     manifest(altered, 1)
-                    self.assertEqual(before, sha256(altered.read_bytes()).digest())
+                    self.assertEqual(before, state(altered))
 
-    def test_reject_alias_sidecars_invalid_files_and_mixed_modes(self):
+    def test_same_damage_training_image_rejected_in_full_comparison(self):
+        with self.service(demo=True):
+            self.request("operator", "/stations/S1/training/records/S1-T1106/photos",
+                         dict(version=1, photos=[upload(png())]))
+        damaged = self.backup(self.demo, "DELETE FROM training_photos")
+        self.compare(damaged, self.backup(damaged), 1, "整轮")
+
+    def test_reject_alias_empty_database_identity_and_mixed_modes(self):
         with create_server(self.business, accounts_path=self.accounts), create_server(self.demo):
             pass
         target = self.backup(self.business)
         self.compare(self.business, self.demo, 1, "身份模式")
         self.compare(self.accounts, target, 1, "账号库")
-        self.compare(self.business, target.with_name("不存在.sqlite"), 1, "无法核对")
-        self.assertFalse(target.with_name("不存在.sqlite").exists())
-        alias = target.with_name("同一文件.sqlite")
-        os.link(target, alias)
-        self.compare(alias, target, 1, "独立恢复件")
-        for suffix in ("-journal", "-wal", "-shm"):
-            extra = Path(str(target) + suffix)
-            extra.touch()
-            self.compare(self.business, target, 1, "伴随文件")
-            extra.unlink()
-        target.write_bytes(b"unreadable")
-        self.compare(self.business, target, 1, "无法核对")
+        self.compare(self.business, self.accounts, 1, "账号库")
+        empty = testkit.fresh(self)
+        self.compare(self.business, empty, 1, "无法核对")
+        with closing(connect(empty)) as raw:
+            self.assertEqual(Connection(raw, empty).tables(), set())
+        self.compare(replace(target, host="localhost"), target, 1, "独立恢复件")
+        self.compare(self.business, replace(target, name="missing_" + uuid4().hex), 1, "无法核对")
+        self.compare(self.business, self.backup(self.business, "CREATE TABLE identity_accounts(id BIGINT)"),
+                     1, "账号库")

@@ -1,13 +1,13 @@
-"""在两个已关闭的业务库副本间比对培训记录、原图和对应的站内操作。"""
+"""在两个已停止写入的独立业务库间比对培训记录、原图和对应的站内操作。"""
 import argparse
 import hashlib
 import json
-import sqlite3
 import sys
-from pathlib import Path
+
+import server  # 直接从服务目录启动时加载配套业务模块。
 
 from domain import Problem
-from restore_support import Mismatch, independent, require, snapshot
+from restore_support import Mismatch, configured_pair, independent, require, snapshot
 from modules.training import photos
 
 
@@ -32,30 +32,35 @@ def checked_images(db):
         yield row
 
 
-def inspect(path):
-    with snapshot(path) as (db, kind, names):
-        records = summarize(db.execute("""SELECT stationId,id,version,updatedAt,date,project,title,
-            owner,content,attendees,assessment FROM training_records ORDER BY stationId,id"""))
-        changes = summarize(db.execute("""SELECT id,stationId,at,role,actorId,action,subjectId,version
-            FROM activity_records WHERE resource='training' ORDER BY id"""))
-        batches = {(r[0], r[1], r[2]): r[3] for r in db.execute("""SELECT stationId,subjectId,version,COUNT(*)
-            FROM activity_records WHERE resource='training' AND action='追加培训图片'
-            GROUP BY stationId,subjectId,version""")}
-        images = summarize([])
-        if "training_photos" in names:
-            require(not db.execute("PRAGMA foreign_key_check(training_photos)").fetchone(), "培训图片所属记录缺失")
-            for row in db.execute("""SELECT p.stationId,p.recordId,p.version,COUNT(*),MIN(p.position),MAX(p.position),
-                     MIN(p.uploadedAt),MAX(p.uploadedAt),r.version
-                     FROM training_photos p JOIN training_records r
-                     ON r.stationId=p.stationId AND r.id=p.recordId
-                     GROUP BY p.stationId,p.recordId,p.version"""):
-                station, record, version, count, first, last, start, end, latest = row
-                require(2 <= version <= latest and 1 <= count <= 3 and first == 1 and last == count and start == end,
-                        "图片轮次、次序或时间不一致")
-                require(batches.pop((station, record, version), 0) == 1, "图片轮次与站内操作不一致")
-            images = summarize(checked_images(db))
-        require(not batches, "存在追加操作但缺少对应的整轮图片")
-        return kind, records, changes, images, "training_photos" in names
+def inspect_records(db, kind, names):
+    records = summarize(db.execute("""SELECT stationId,id,version,updatedAt,date,project,title,
+        owner,content,attendees,assessment FROM training_records ORDER BY stationId,id"""))
+    changes = summarize(db.execute("""SELECT id,stationId,at,role,actorId,action,subjectId,version
+        FROM activity_records WHERE resource='training' ORDER BY id"""))
+    batches = {(r[0], r[1], r[2]): r[3] for r in db.execute("""SELECT stationId,subjectId,version,COUNT(*)
+        FROM activity_records WHERE resource='training' AND action='追加培训图片'
+        GROUP BY stationId,subjectId,version""")}
+    images = summarize([])
+    if "training_photos" in names:
+        require(not db.foreign_check("training_photos").fetchone(), "培训图片所属记录缺失")
+        for row in db.execute("""SELECT p.stationId,p.recordId,p.version,COUNT(*),MIN(p.position),MAX(p.position),
+                 MIN(p.uploadedAt),MAX(p.uploadedAt),r.version,COUNT(DISTINCT p.position)
+                 FROM training_photos p JOIN training_records r
+                 ON r.stationId=p.stationId AND r.id=p.recordId
+                 GROUP BY p.stationId,p.recordId,p.version,r.version"""):
+            station, record, version, count, first, last, start, end, latest, positions = row
+            require(2 <= version <= latest and 1 <= count <= 3 and first == 1
+                    and last == count == positions and start == end,
+                    "图片轮次、次序或时间不一致")
+            require(batches.pop((station, record, version), 0) == 1, "图片轮次与站内操作不一致")
+        images = summarize(checked_images(db))
+    require(not batches, "存在追加操作但缺少对应的整轮图片")
+    return kind, records, changes, images, "training_photos" in names
+
+
+def inspect(config):
+    with snapshot(config) as (db, kind, names):
+        return inspect_records(db, kind, names)
 
 
 def compare(reference, restored):
@@ -71,15 +76,14 @@ def compare(reference, restored):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("reference", type=Path, help="保留的同一时点业务库基准备份")
-    parser.add_argument("restored", type=Path, help="独立恢复并停止服务后的业务库副本")
-    args = parser.parse_args(argv)
+    if parser.parse_known_args(argv)[1]:
+        parser.error("请通过环境配置两份独立数据库，勿传入连接参数")
     try:
-        lessons, changes, count = compare(args.reference, args.restored)
+        lessons, changes, count = compare(*configured_pair())
     except Mismatch as exc:
         print(f"核对未通过。{exc}。", file=sys.stderr)
         return 1
-    except (OSError, sqlite3.Error, ValueError, TypeError, RuntimeError):
+    except (OSError, Problem, ValueError, TypeError, RuntimeError):
         print("无法核对，请检查副本是否可读、版本是否匹配，且表与字段完好。", file=sys.stderr)
         return 1
     print(f"两份副本一致。培训记录 {lessons} 条，培训操作 {changes} 条，原图 {count} 张。")
