@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useLayoutEffect, useRef, useState } from "react";
 
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -53,6 +53,7 @@ export default function Page() {
       ? profile.data.project
       : undefined;
   const [tab, setTab] = useState("");
+  const tabList = useRef<HTMLDivElement>(null);
   const [locatedId, setLocatedId] = useState("");
   const [approvalAnchor, setApprovalAnchor] = useState<ApprovalAnchor>();
   const [batchReceipt, setBatchReceipt] = useState<ApprovalBatch>();
@@ -101,6 +102,15 @@ export default function Page() {
   const menuEntry = view === "requests" ? "requests" : "tasks";
   const missing = record && data && !tasks.some((task) => task.id === record.id);
   const linkError = record?.error ?? (missing ? "本站未找到该生产工单，请在站内记录核对编号。" : "");
+
+  useLayoutEffect(() => {
+    // 菜单重读可能晚于搜索框关闭。仅当焦点还在本组旧页签时跟随审核目标。
+    if (view !== "requests" && view !== "review") return;
+    const list = tabList.current;
+    if (list?.querySelector('[role="tab"][aria-selected="false"]:focus')) {
+      list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+    }
+  }, [view]);
 
   function show(next: string, id = "", anchor?: ApprovalAnchor) {
     setPlanFilters(emptyPlanFilters);
@@ -230,7 +240,7 @@ export default function Page() {
       {data && !linkError && (
         <Tabs value={view} onValueChange={show} className="min-w-0 gap-4">
           <div className="overflow-x-auto border-b">
-            <TabsList variant="line" aria-label="生产计划任务" className="mb-0.5 gap-2 @lg:gap-4">
+            <TabsList ref={tabList} variant="line" aria-label="生产计划任务" className="mb-0.5 gap-2 @lg:gap-4">
               <TabsTrigger value="plans">生产方案</TabsTrigger>
               {versioned && (
                 <TabsTrigger value="requests">
