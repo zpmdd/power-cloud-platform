@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { History } from "../src/app/dashboard/tickets/_drills/drill-dialog";
 import { FlowGuide } from "../src/app/dashboard/tickets/_drills/flow-guide";
+import { DrillFilters, filterDrills, initialFilters } from "../src/app/dashboard/tickets/_drills/list-filters";
 import {
   type Action,
   allowed,
@@ -78,6 +79,38 @@ function reply(input: Submission, status: Drill["status"]): Drill {
 function pending(): Drill {
   return { ...reply(request(operator, null, "fill"), "pending"), allowedActions: ["approve", "return"] };
 }
+
+test("演练待办定位按可办动作和退回状态组合，完整号、主题和当前设备均可检索", () => {
+  const returned = reply(request(reviewer, pending(), "return"), "returned");
+  returned.allowedActions = ["resubmit"];
+  const other = { ...reply(request(operator, null, "fill", corrected), "pending"), id: `drill-b${"a".repeat(31)}` };
+  const rows = [other, returned];
+  assert(validList(operator, { stationId, notice, items: rows }));
+  const mine = { ...initialFilters, mine: true };
+  assert.deepEqual(filterDrills(operator, rows, mine), [returned]);
+  assert.deepEqual(filterDrills(operator, rows, { ...mine, returned: true, query: "主题甲" }), [returned]);
+  assert.deepEqual(filterDrills(operator, rows, { ...mine, query: "设备乙" }), []);
+  for (const query of [other.id, " 更正主题 ", "设备乙", "s1-d2"]) {
+    assert.deepEqual(filterDrills(operator, rows, { ...initialFilters, query }), [other]);
+  }
+  assert.deepEqual(filterDrills(operator, rows, initialFilters), [other, returned]);
+});
+
+test("演练待办定位允许管理者查找退回项，空结果显示匹配数和清空入口", () => {
+  const rows = [reply(request(reviewer, pending(), "return"), "returned")];
+  const filters = { ...initialFilters, returned: true };
+  assert.deepEqual(filterDrills(manager, rows, filters), rows);
+  const query = { ...filters, query: "设备乙" };
+  const matched = filterDrills(manager, rows, query).length;
+  const html = renderToStaticMarkup(
+    createElement(DrillFilters, { ctx: manager, filters: query, change: () => undefined, matched, total: rows.length }),
+  );
+  assert.match(html, /退回待更正/);
+  assert.match(html, /匹配 0 条 \/ 共 1 条/);
+  assert.match(html, /没有匹配的演练/);
+  assert.match(html, />清空筛选<\/button>/);
+  assert.doesNotMatch(html, /我可办理/);
+});
 
 function guide(row: Drill, ctx: Context) {
   return renderToStaticMarkup(createElement(FlowGuide, { row, actions: allowed(ctx, row) }));

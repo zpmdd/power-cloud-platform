@@ -13,6 +13,7 @@ import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { types } from "../archive-filters";
 import { DrillDialog } from "./drill-dialog";
+import { DrillFilters, filterDrills, initialFilters } from "./list-filters";
 import { Receipts } from "./receipts";
 import { allowed, type Context, type Drill, deviceNames, type List, notice, states, validList } from "./records";
 
@@ -36,9 +37,11 @@ export default function Drills() {
   const devices = useResource<DeviceDetail[]>(role, stationPath(station.id, "devices"));
   const list = useResource<List>(role, receiptId === undefined ? stationPath(station.id, "permit-drills") : null);
   const [selected, select] = useState<Drill | null>();
+  const [filters, setFilters] = useState(initialFilters);
   const names = devices.data !== undefined ? deviceNames(devices.data, station.id) : undefined;
   const ctx: Context = { stationId: station.id, role, actorId: username ? actorId : null, devices: names ?? new Map() };
   const rows = names && list.data !== undefined && validList(ctx, list.data) ? list.data.items : undefined;
+  const matches = rows ? filterDrills(ctx, rows, filters) : [];
   const error =
     devices.error ??
     list.error ??
@@ -92,12 +95,13 @@ export default function Drills() {
           <Pending error={error} reload={refresh} />
         ) : (
           <>
-            <div className="flex flex-wrap items-baseline gap-2 border-b px-4 py-3">
-              <h2 className="panel-title">演练记录</h2>
-              <span className="text-muted-foreground text-xs" aria-live="polite">
-                共 {rows.length} 条 · 最近更新在前
-              </span>
-            </div>
+            <DrillFilters
+              ctx={ctx}
+              filters={filters}
+              change={setFilters}
+              matched={matches.length}
+              total={rows.length}
+            />
             {ctx.actorId === undefined && (
               <p role="status" className="px-4 pt-3 text-sm">
                 未能确认账号身份，暂只可查看。请重新登录。
@@ -107,7 +111,7 @@ export default function Drills() {
             {names?.size && !rows.length ? (
               <Empty>本站暂无流程演练。{allowed(ctx, null).length > 0 && "可点击「填票演练」开始。"}</Empty>
             ) : null}
-            {rows.length > 0 && (
+            {matches.length > 0 && (
               <table className="data-table daily-table">
                 <caption className="sr-only">本站虚构演练，按最近更新时间排列</caption>
                 <thead>
@@ -122,7 +126,7 @@ export default function Drills() {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((row) => (
+                  {matches.map((row) => (
                     <tr key={row.id}>
                       <td>
                         <p className="font-medium wrap-anywhere whitespace-normal">{row.title}</p>
