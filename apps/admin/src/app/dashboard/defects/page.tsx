@@ -159,7 +159,7 @@ function StationDefects({
   }
   const [target, setTarget] = useState<OrderTarget | null>(null);
   const entry = useBusinessView();
-  const [dialog, setDialog] = useState<"report" | "categories">(
+  const [dialog, setDialog] = useState<"report" | "categories" | undefined>(
     !readOnly && entry === "defect-categories" ? "categories" : undefined,
   );
   const devices = useResource<(Device & { stationId?: string })[]>(role, stationPath(station.id, "devices"));

@@ -11,6 +11,7 @@ import { Branch, Filter, SearchBox, State } from "./filters";
 import { ListTools } from "./list-tools";
 import type { LayoutNode } from "./menu-navigation";
 import { toggle } from "./organization";
+import { catalogOrder, groupOrder, sampleActions } from "./organization-view";
 
 type Item = {
   id: string;
@@ -20,6 +21,8 @@ type Item = {
   component?: string;
   enabled?: boolean;
   action?: string;
+  order?: number;
+  sample?: boolean;
 };
 
 // 工作台目录按业务入口分层。本站两层菜单方案有独立的排序与保存规则。
@@ -31,8 +34,8 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
   const [descending, setDescending] = useState(false);
   const query = name.trim().toLowerCase();
   const filtering = Boolean(query) || status !== "all";
-  const system: Item = { id: "system", name: "系统功能管理", children: [] };
-  const production: Item = { id: "production", name: "生产管理", children: [] };
+  const system: Item = { id: "system", name: "系统功能管理", order: 0, children: [] };
+  const production: Item = { id: "production", name: "生产管理", order: 1, children: [] };
   for (const entry of businessEntries) {
     if (entry.key === "home") continue;
     const component = `${entry.section}/${entry.key}`;
@@ -42,30 +45,53 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
     let parent = root;
     if (entry.group) {
       const group = root.children.find((item) => item.id === entry.group);
-      parent = group ?? { id: entry.group, name: entry.group, children: [] };
+      parent = group ?? { id: entry.group, name: entry.group, order: groupOrder[entry.group], children: [] };
       if (!group) root.children.push(parent);
     }
     const node = nodes.find((item) => item.component === component || item.component === entry.key);
+    const samples: Item[] = node
+      ? (sampleActions[entry.key] ?? []).map((name, index) => ({
+          id: `${entry.key}/sample/${index}`,
+          name,
+          order: index + 1,
+          sample: true,
+          children: [],
+        }))
+      : [];
     parent.children.push({
       id: entry.key,
       name: entry.title,
+      order: catalogOrder(entry),
       icon: page.icon,
       component: node?.component ?? entry.section,
       enabled: node?.enabled,
-      children: Object.entries(node?.actions ?? {}).map(([action, label]) => ({
-        id: `${entry.key}/${action}`,
-        name: label,
-        action,
-        children: [],
-      })),
+      children: [
+        ...samples,
+        ...Object.entries(node?.actions ?? {}).map(([action, label]) => ({
+          id: `${entry.key}/${action}`,
+          name: label,
+          action,
+          children: [],
+        })),
+      ],
     });
+    if (entry.key === "inspection-plans") {
+      parent.children.push({
+        id: "inactive-plan",
+        name: "巡检类方案",
+        order: catalogOrder(entry),
+        enabled: false,
+        sample: true,
+        children: [],
+      });
+    }
   }
 
   const branches: string[] = [];
-  type Row = { item: Item; depth: number; order: number };
+  type Row = { item: Item; depth: number };
   function visible(items: Item[], depth = 0, parentMatches = false): Row[] {
-    const ordered = items.map((item, index) => ({ item, depth, order: index + 1 }));
-    if (descending) ordered.reverse();
+    const ordered = items.map((item) => ({ item, depth }));
+    if (descending) ordered.sort((a, b) => (b.item.order ?? -1) - (a.item.order ?? -1));
     return ordered.flatMap((row) => {
       const { item } = row;
       if (item.children.length) branches.push(item.id);
@@ -104,7 +130,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
         <Filter label="全部菜单状态" value={status} change={setStatus} />
       </ListTools>
       <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
-        按工作台可见入口的同级顺序展示。仅列出能对应到本站虚构方案的状态和动作，未提供的项目以横线表示。
+        保留目录原排序。标有“示例”的配置只供查看，不授予权限，不产生操作入口。本站虚构方案另列实际动作，未提供的项目显示横线。
       </p>
       <div className="max-h-[60dvh] overflow-auto">
         <table className="data-table">
@@ -124,7 +150,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ item, depth, order }) => {
+            {rows.map(({ item, depth }) => {
               const Icon = item.icon ?? Folder;
               return (
                 <tr key={item.id}>
@@ -140,10 +166,11 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
                         <span className="size-6" />
                       )}
                       {item.name}
+                      {item.sample && <span className="text-muted-foreground text-xs">示例</span>}
                     </div>
                   </td>
-                  <td>{item.action ? "—" : <Icon className="size-4" aria-hidden />}</td>
-                  <td>{item.action ? "—" : order}</td>
+                  <td>{item.action || item.sample ? "—" : <Icon className="size-4" aria-hidden />}</td>
+                  <td>{item.order ?? "—"}</td>
                   <td>{item.action ?? "—"}</td>
                   <td>{item.component ?? "—"}</td>
                   <td>{item.enabled === undefined ? "—" : <State enabled={item.enabled} />}</td>
