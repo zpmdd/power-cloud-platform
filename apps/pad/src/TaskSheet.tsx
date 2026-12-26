@@ -174,7 +174,12 @@ export function TaskSheet(props: SheetProps) {
               <p>{draft.note || '（空草稿）'}</p>
               {draft.photos?.length || draft.missingPhotos ? (
                 <p>
-                  草稿已选 {draft.photos?.length ?? 0} 张，另需重选 {draft.missingPhotos ?? 0} 张。请核对后再提交。
+                  草稿已选 {draft.photos?.length ?? 0} 张。
+                  {!!draft.missingPhotos &&
+                    (task.status === 'archived'
+                      ? `另有 ${draft.missingPhotos} 张新图在草稿中只记了张数。`
+                      : `另需重选 ${draft.missingPhotos} 张。`)}
+                  {task.status === 'archived' && '已归档，旧稿仅供核对。'}
                 </p>
               ) : null}
               {!!draft.missingPhotos && <p>本机未保存新图原文，无法自动核实。请在流转记录中查看对应轮次的照片。</p>}
@@ -292,7 +297,7 @@ export function TaskSheet(props: SheetProps) {
             ) : (
               <span>
                 <FilePenLine size={18} />
-                {stale ? '请先核对旧版草稿' : '输入后自动存为本机草稿'}
+                {conflict ? '请刷新列表后再填写' : stale ? '请先核对旧版草稿' : '输入后自动存为本机草稿'}
               </span>
             )}
           </div>

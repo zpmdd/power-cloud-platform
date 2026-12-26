@@ -1696,7 +1696,8 @@ it('同页连续输入在重新渲染前仍以最后一次成功写入为准', a
   expect(text()).not.toContain('仅暂存本页')
 })
 
-it('同毫秒另一页只更换等量新图，旧页续写也不接管该稿', async () => {
+it('同毫秒等量换图，即使没有 randomUUID 也不接管另一页的稿件', async () => {
+  vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) })
   vi.useFakeTimers({ toFake: ['Date'] })
   try {
     virtualCanvas()
@@ -1713,6 +1714,16 @@ it('同毫秒另一页只更换等量新图，旧页续写也不接管该稿', a
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('演示草稿版本无法生成时保留上次存稿和本页输入', async () => {
+  await mount()
+  await type('虚构原稿')
+  vi.stubGlobal('crypto', {})
+  await type('虚构续写')
+  expect(editor()?.value).toBe('虚构续写')
+  expect(text()).toContain('仅暂存本页')
+  expect(readDrafts().drafts.get(tasks[0].id)?.note).toBe('虚构原稿')
 })
 
 it.each([false, true])('退回单本页有稿为 %s，另一页在重提前改稿时不发请求也不清稿', async edited => {
@@ -1825,6 +1836,8 @@ it('确认舍弃时同一毫秒另一页写入的草稿也保留，刷新后才�
   expect(readDrafts().drafts.get(other.task.id)?.note).toBe(other.note)
   expect(editor()?.readOnly).toBe(true)
   await contains('其他页面')
+  expect(field('footer').textContent).toContain('请刷新列表后再填写')
+  expect(field('footer').textContent).not.toContain('输入后自动存为')
   await click('刷新')
   await contains('已连接')
   expect(editor()?.value).toBe(other.note)
@@ -2067,6 +2080,12 @@ it('恢复读图期间继续编辑时不清新稿，重新加载后没有原字�
   await mount()
   expect(text()).toContain('旧版草稿')
   expect(text()).toContain('另需重选 1 张')
+  expect(text()).not.toContain('请核对后再提交')
+  tasks = [transition(tasks[0], 'archive', '虚构归档')]
+  await click('刷新')
+  await contains('审核通过，已归档')
+  expect(field('.old-draft').textContent).toContain('另有 1 张新图在草稿中只记了张数。已归档，旧稿仅供核对')
+  expect(field('.old-draft').textContent).not.toMatch(/重选|再提交|采用草稿/)
   expect(readDrafts().drafts.size).toBe(1)
   expect(posts()).toHaveLength(1)
 })

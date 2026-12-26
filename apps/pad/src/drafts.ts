@@ -58,6 +58,7 @@ const draftFields = [
 export interface Draft extends Report {
   task: Task
   savedAt: string
+  revision?: string
   temporary?: boolean
   diverged?: boolean
 }
@@ -186,12 +187,7 @@ export function readDrafts(verified?: { scope?: string; stationId?: string; task
 
 export function writeDraft(task: Task, report: Report, previous?: Draft, scope?: string): Draft {
   const { note, answers, photos = [], missingPhotos = 0, missingReferences } = report
-  // 同毫秒换成等量新图时，持久化的张数不变。演示页用随机版本区分每次保存，不记录图片信息。
-  const draft = {
-    task, note, answers, photos, missingPhotos, missingReferences,
-    savedAt: new Date().toISOString(),
-    revision: scope === undefined ? crypto.randomUUID?.() : undefined,
-  }
+  const draft = { task, note, answers, photos, missingPhotos, missingReferences, savedAt: new Date().toISOString() }
   return saveDraft(draft, previous, scope)
 }
 
@@ -223,12 +219,14 @@ function saveDraft(draft: Draft, previous?: Draft, scope?: string): Draft {
   const { task, photos = [], missingPhotos = 0 } = draft
   // 新图只留在当前页面内存。持久化仅记需要重选的张数和已提交的引用。
   const selected = photos.flatMap(photo => ('id' in photo ? [{ id: photo.id }] : []))
-  const stored = { ...draft, photos: selected, missingPhotos: missingPhotos + photos.length - selected.length }
   try {
-    const raw = JSON.stringify(stored, scope === undefined ? undefined : draftFields)
     const status = checkDraft(task, previous, scope)
     if (status === 'changed') return { ...draft, temporary: true, diverged: true }
     if (status === 'same') {
+      // 同毫秒换成等量新图时张数不变。演示稿每次编辑换版，只同步派单提示时沿用原版。
+      if (scope === undefined) draft.revision ??= crypto.getRandomValues(new Uint32Array(4)).join('-')
+      const stored = { ...draft, photos: selected, missingPhotos: missingPhotos + photos.length - selected.length }
+      const raw = JSON.stringify(stored, scope === undefined ? undefined : draftFields)
       storage(scope).setItem(draftPrefix(scope, task.stationId) + task.id, raw)
       snapshots.set(draft, raw)
       return draft
