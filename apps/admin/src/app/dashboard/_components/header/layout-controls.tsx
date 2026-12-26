@@ -1,6 +1,6 @@
 "use client";
 
-import { type MouseEvent, useId } from "react";
+import { type MouseEvent, useId, useState } from "react";
 
 import { Monitor, PanelsTopLeft, Settings, Type } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -56,6 +56,7 @@ function PreferenceStatus() {
 
 export function LayoutControls() {
   const id = useId();
+  const [tab, setTab] = useState("typography");
   const { values, resolvedThemeMode, setPreference, resetPreferences } = usePreferencesStore(
     useShallow((state) => ({
       values: state.values,
@@ -111,7 +112,11 @@ export function LayoutControls() {
   };
 
   return (
-    <Popover>
+    <Popover
+      onOpenChange={(open) => {
+        if (open) setTab("typography");
+      }}
+    >
       <PopoverTrigger asChild>
         <Button size="icon" variant="ghost" aria-label="布局设置" title="字体、主题与布局">
           <Settings />
@@ -139,15 +144,17 @@ export function LayoutControls() {
       >
         <PreferenceStatus />
         <Tabs
-          defaultValue="typography"
+          value={tab}
+          onValueChange={setTab}
           className="min-w-0 gap-3.5 **:data-[slot=toggle-group]:w-full **:data-[slot=toggle-group-item]:flex-1 **:data-[slot=toggle-group-item]:text-xs"
         >
-          <TabsList aria-label="设置分类" className="w-full">
-            <TabsTrigger value="typography" className="text-xs">
+          {/* 首次打开和鼠标切换后都只让当前标签参与 Tab 循环，跳过无轮廓的外层。 */}
+          <TabsList aria-label="设置分类" tabIndex={-1} className="w-full">
+            <TabsTrigger value="typography" tabIndex={tab === "typography" ? 0 : -1} className="text-xs">
               <Type data-icon="inline-start" />
               字体与字号
             </TabsTrigger>
-            <TabsTrigger value="appearance" className="text-xs">
+            <TabsTrigger value="appearance" tabIndex={tab === "appearance" ? 0 : -1} className="text-xs">
               <PanelsTopLeft data-icon="inline-start" />
               主题与布局
             </TabsTrigger>
