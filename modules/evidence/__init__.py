@@ -93,14 +93,16 @@ def _originals(task):
     return originals
 
 
-def _verify(db, sid, tid, task, requested=None):
+def _verify(db, sid, tid, task, requested=None, *, stored_tasks=None):
     check(isinstance(sid, str) and sid.strip() and isinstance(tid, str) and tid.strip()
           and isinstance(task, dict) and task.get("stationId") == sid and task.get("id") == tid
           and valid_task_history(task), 409, _UNAVAILABLE)
     expected = _originals(task)
     result = None
-    rows = db.execute("""SELECT id,version,name,mime,content FROM evidence_photos
-                          WHERE station=? AND task=?""", (sid, tid))
+    rows = ()
+    if stored_tasks is None or tid in stored_tasks:
+        rows = db.execute("""SELECT id,version,name,mime,content FROM evidence_photos
+                              WHERE station=? AND task=?""", (sid, tid))
     for pid, version, name, mime, content in rows:
         check(pid in expected, 409, _UNAVAILABLE)
         original_version, ref = expected.pop(pid)
@@ -111,6 +113,22 @@ def _verify(db, sid, tid, task, requested=None):
             result = mime, content
     check(not expected, 409, _UNAVAILABLE)
     return result
+
+
+def list_verifier(db, sid):
+    """同一只读事务查一次本站有图工单，缺少原件仍按全部历史引用核对。"""
+    stored = {row[0] for row in db.execute("SELECT DISTINCT task FROM evidence_photos WHERE station=?", (sid,))}
+
+    def available(tid, task):
+        try:
+            _verify(db, sid, tid, task, stored_tasks=stored)
+        except Problem as exc:
+            if exc.status != 409:
+                raise
+            return False
+        return True
+
+    return available
 
 
 def require_available(db, sid, tid, task):

@@ -92,20 +92,15 @@ def content_disposition(name, mime):
 
 def _task_list(db, sid):
     forms = imported_forms(db, sid)
+    available = REGISTRY["evidence"].list_verifier(db, sid)
     tasks = []
     for key, raw in db.execute("SELECT id,data FROM tasks WHERE station=? ORDER BY rowid DESC", (sid,)):
         task = json.loads(raw)
         task.pop("taskRevision", None)
         summary = task_summary(task, forms.get(key))
-        if not summary.get("historyIncomplete") and not summary.get("itemsIncomplete") and task["status"] != "archived":
-            try:
-                REGISTRY["evidence"].require_available(db, sid, key, task)
-            except Problem as exc:
-                if exc.status != 409:
-                    raise
-                # 单张旧图损坏不阻断其他工单，原提示和查看入口保留。
-            else:
-                summary = task_receipt(summary)
+        if (not summary.get("historyIncomplete") and not summary.get("itemsIncomplete")
+                and task.get("status") != "archived" and available(key, task)):
+            summary = task_receipt(summary)
         tasks.append(summary)
     return tasks
 

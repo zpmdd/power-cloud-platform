@@ -5,7 +5,10 @@ import unittest
 from contextlib import closing
 from hashlib import sha256
 
+import domain
+import server
 from identity import test_business
+from modules import evidence
 from modules.evidence.test_evidence import png, upload
 from test_task_batch import sample
 from test_task_originals import TASKS, state, store
@@ -28,6 +31,21 @@ class TaskRevisionTest(unittest.TestCase):
     setUp = test_business.BusinessTest.setUp
     service = test_business.BusinessTest.service
     request = test_business.BusinessTest.request
+
+    def test_list_batches_photo_lookup_and_rejects_unreferenced_original(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            domain.initialize(db)
+            evidence.initialize(db)
+            ids = [domain.change_task(db, "S1", None, "operator", dict(planId="S1-P1"))["id"]
+                   for _ in range(32)]
+            db.execute("INSERT INTO evidence_photos VALUES(?,?,?,?,?,?,?)",
+                       ("S1", ids[0], "extra", 1, "虚构.png", "image/png", png()))
+            queries = []
+            db.set_trace_callback(queries.append)
+            tasks = server._task_list(db, "S1")
+            self.assertEqual([t["id"] for t in tasks], ids[::-1])
+            self.assertEqual([t["id"] for t in tasks if "taskRevision" not in t], ids[:1])
+            self.assertLessEqual(sum("evidence_photos" in q for q in queries), 2)
 
     def raw(self, db, task):
         raw = json.loads(db.execute("SELECT data FROM tasks WHERE station=? AND id=?",
