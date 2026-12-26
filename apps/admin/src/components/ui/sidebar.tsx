@@ -39,6 +39,8 @@ type SidebarContextProps = {
   setOpenMobile: (open: boolean) => void
   isMobile: boolean
   toggleSidebar: () => void
+  triggerRef: React.RefObject<HTMLButtonElement | null>
+  restoreFocus: (event: Event, opener?: HTMLElement | null) => void
 }
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null)
@@ -67,6 +69,24 @@ function SidebarProvider({
 }) {
   const isMobile = useIsMobile()
   const [openMobile, setOpenMobile] = React.useState(false)
+  const triggerRef = React.useRef<HTMLButtonElement>(null)
+
+  React.useEffect(() => {
+    if (!isMobile) setOpenMobile(false)
+  }, [isMobile])
+
+  const restoreFocus = React.useCallback((event: Event, opener?: HTMLElement | null) => {
+    event.preventDefault()
+    const trigger = triggerRef.current
+    if (!trigger) return
+    const doc = trigger.ownerDocument
+    // A new dialog or page may already have taken focus during the exit animation.
+    if (doc.activeElement !== doc.body || doc.querySelector('[role="dialog"][data-state="open"]')) return
+    if (opener?.isConnected && !opener.closest('[inert], [role="dialog"][data-state="closed"]')) {
+      opener.focus({ preventScroll: true })
+    }
+    if (doc.activeElement === doc.body) trigger.focus()
+  }, [])
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -121,8 +141,10 @@ function SidebarProvider({
       openMobile,
       setOpenMobile,
       toggleSidebar,
+      triggerRef,
+      restoreFocus,
     }),
-    [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar]
+    [state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar, restoreFocus]
   )
 
   return (
@@ -161,7 +183,7 @@ function Sidebar({
   variant?: "sidebar" | "floating" | "inset"
   collapsible?: "offcanvas" | "icon" | "none"
 }) {
-  const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
+  const { isMobile, state, openMobile, setOpenMobile, triggerRef } = useSidebar()
   const panel = React.useRef<HTMLDivElement>(null)
   const offscreen = !isMobile && collapsible === "offcanvas" && state === "collapsed"
   const [inert, setInert] = React.useState(offscreen)
@@ -170,12 +192,10 @@ function Sidebar({
     // Move focus before inert can blur the active control.
     const sidebar = panel.current
     if (offscreen && sidebar?.contains(document.activeElement)) {
-      sidebar.closest('[data-slot="sidebar-wrapper"]')
-        ?.querySelector<HTMLButtonElement>('[data-slot="sidebar-trigger"]')
-        ?.focus()
+      triggerRef.current?.focus()
     }
     setInert(offscreen)
-  }, [offscreen])
+  }, [offscreen, triggerRef])
 
   if (collapsible === "none") {
     return (
@@ -271,10 +291,11 @@ function SidebarTrigger({
   onClick,
   ...props
 }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar, isMobile, openMobile, open } = useSidebar()
+  const { toggleSidebar, isMobile, openMobile, open, triggerRef } = useSidebar()
 
   return (
     <Button
+      ref={triggerRef}
       data-sidebar="trigger"
       data-slot="sidebar-trigger"
       aria-expanded={isMobile ? openMobile : open}

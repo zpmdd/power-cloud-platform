@@ -6,13 +6,14 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Sidebar, useSidebar } from "@/components/ui/sidebar";
 
 export function NavigationSidebar({ label, ...props }: ComponentProps<typeof Sidebar> & { label: string }) {
-  const { isMobile, openMobile, setOpenMobile } = useSidebar();
+  const { isMobile, openMobile, setOpenMobile, restoreFocus } = useSidebar();
 
   if (!isMobile || props.collapsible === "none") return <Sidebar {...props} />;
 
   return (
     <Sheet open={openMobile} onOpenChange={setOpenMobile}>
       <SheetContent
+        onCloseAutoFocus={restoreFocus}
         side={props.side ?? "left"}
         dir={props.dir}
         data-slot="sidebar"

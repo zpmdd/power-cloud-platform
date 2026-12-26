@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useRouter } from "next/navigation";
 
@@ -63,7 +63,8 @@ function SearchMenu() {
 
 export function SearchDialog() {
   const { searchOpen, setSearchOpen } = useWorkspace();
-  const { setOpenMobile } = useSidebar();
+  const { setOpenMobile, restoreFocus } = useSidebar();
+  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.isComposing || event.repeat) return;
@@ -78,7 +79,17 @@ export function SearchDialog() {
   }, [searchOpen, setSearchOpen, setOpenMobile]);
   return (
     <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
-      <DialogContent showCloseButton={false} className="gap-0 overflow-hidden p-0 sm:max-w-md">
+      <DialogContent
+        showCloseButton={false}
+        className="gap-0 overflow-hidden p-0 sm:max-w-md"
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          restoreFocus(event, opener.current);
+          opener.current = null;
+        }}
+      >
         <DialogTitle className="sr-only">搜索功能</DialogTitle>
         <DialogDescription className="sr-only">
           输入功能或操作，用上下方向键选择，按回车打开工作台标签。
