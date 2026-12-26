@@ -123,7 +123,13 @@ export function GenerationHistory({
   );
 }
 
-export function GenerationEditor({ data, fill, close, refresh }: DialogProps & { fill: boolean }) {
+export function GenerationEditor({
+  data,
+  fill,
+  close,
+  refresh,
+  onFilled,
+}: DialogProps & { fill: boolean; onFilled: (date: string) => void }) {
   const { role, station } = useStation();
   const [date, setDate] = useState(data.missingDates.length === 1 ? data.missingDates[0] : "");
   const [value, setValue] = useState(fill ? "" : String(data.planKwh ?? ""));
@@ -159,7 +165,8 @@ export function GenerationEditor({ data, fill, close, refresh }: DialogProps & {
         toast.success(fill ? "日报已补录" : "发电计划已保存", {
           description: `${fill ? date : next.month} · ${number(fields.kwh)} kWh`,
         });
-        refresh();
+        if (fill) onFilled(date);
+        else refresh();
       },
     );
   }

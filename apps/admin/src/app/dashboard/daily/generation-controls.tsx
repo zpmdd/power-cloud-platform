@@ -48,10 +48,12 @@ export function GenerationControls({
   data,
   showAmount,
   refresh,
+  onFilled,
 }: {
   data: GenerationMonth;
   showAmount: boolean;
   refresh: () => void;
+  onFilled: (date: string) => void;
 }) {
   const { role } = useStation();
   const [action, setAction] = useState<"plan" | "fill" | "history">();
@@ -100,7 +102,7 @@ export function GenerationControls({
         <GenerationHistory data={data} close={close} refresh={refresh} edit={() => setAction("plan")} />
       )}
       {(action === "plan" || action === "fill") && (
-        <GenerationEditor data={data} fill={action === "fill"} close={close} refresh={refresh} />
+        <GenerationEditor data={data} fill={action === "fill"} close={close} refresh={refresh} onFilled={onFilled} />
       )}
     </section>
   );

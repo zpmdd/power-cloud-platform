@@ -15,19 +15,8 @@ function scaleStep(peak: number) {
   return Math.ceil(raw / magnitude) * magnitude;
 }
 
-export type DaySelection = {
-  date?: string;
-  missingDates?: string[];
-  planVersion?: number;
-};
-
-export function selectedDay(days: Day[], selection: DaySelection, planVersion?: number) {
-  // 补录和计划共用刷新入口。只有计划未变且恰好新增一天时，才能从缺报清单定位。
-  if (selection.missingDates?.length && selection.planVersion === planVersion) {
-    const added = days.filter((day) => selection.missingDates?.includes(day.date));
-    if (added.length === 1) return added[0];
-  }
-  return days.find((day) => day.date === selection.date) ?? days.at(-1);
+export function selectedDay(days: Day[], date?: string) {
+  return days.find((day) => day.date === date) ?? days.at(-1);
 }
 
 export function GenerationChart({

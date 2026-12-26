@@ -16,7 +16,7 @@ import { GenerationControls, matchesMonth } from "../../daily/generation-control
 import { GenerationHistory, type GenerationMonth } from "../../daily/generation-dialog";
 import { DailyTable } from "./daily-table";
 import { EnergyOverview } from "./energy-overview";
-import { type DaySelection, selectedDay } from "./generation-chart";
+import { selectedDay } from "./generation-chart";
 import { RevisionDialog } from "./revision-dialog";
 
 export type DayView = "edit" | "history";
@@ -31,7 +31,7 @@ function ReportMonth({ daily }: { daily: boolean }) {
   const { month, role, station, update } = useStation();
   const report = useResource<MonthlyReport>(role, stationPath(station.id, `energy?month=${month}&includeGeneration=1`));
   const [dialog, setDialog] = useState<{ day: Day; view: DayView }>();
-  const [selection, setSelection] = useState<DaySelection>({});
+  const [selectedDate, setSelectedDate] = useState<string>();
   const raw = report.data;
   const inScope =
     raw?.stationId === station.id &&
@@ -55,15 +55,15 @@ function ReportMonth({ daily }: { daily: boolean }) {
       : undefined;
   const hasRecords = Boolean(energy?.days.length);
   const snapshot = !legacy && isSnapshot(energy?.snapshot) ? energy.snapshot : undefined;
-  const selected = energy && !daily ? selectedDay(energy.days, selection, state?.planVersion) : undefined;
+  const selected = energy && !daily ? selectedDay(energy.days, selectedDate) : undefined;
   function open(day: Day, view: DayView) {
     setDialog({ day, view });
   }
   function refresh() {
-    reload(energy ? { date: selected?.date } : selection);
+    reload(energy ? selected?.date : selectedDate);
   }
-  function reload(next: DaySelection) {
-    setSelection(next);
+  function reload(date?: string) {
+    setSelectedDate(date);
     setDialog(undefined);
     report.reload();
   }
@@ -91,17 +91,9 @@ function ReportMonth({ daily }: { daily: boolean }) {
         </p>
       )}
       {energy && fallback.error && <Pending error={`计划与补录信息暂不可用，${fallback.error}`} reload={refresh} />}
-      {energy && state && (
-        <GenerationControls
-          data={state}
-          showAmount={daily}
-          refresh={() =>
-            reload({ date: selected?.date, missingDates: state.missingDates, planVersion: state.planVersion })
-          }
-        />
-      )}
+      {energy && state && <GenerationControls data={state} showAmount={daily} refresh={refresh} onFilled={reload} />}
       {energy && !daily && (
-        <EnergyOverview energy={energy} selected={selected} selectDate={(date) => setSelection({ date })} open={open} />
+        <EnergyOverview energy={energy} selected={selected} selectDate={setSelectedDate} open={open} />
       )}
       {energy && !hasRecords && (
         <div className="panel">
@@ -134,7 +126,7 @@ function ReportMonth({ daily }: { daily: boolean }) {
               refresh={refresh}
               saved={(next) => {
                 // 修订回执只有基础月报，必须重新读取包含计划和导出版本的整月数据。
-                reload({ date: dialog.day.date });
+                reload(dialog.day.date);
                 toast.success("日报已修订，正在更新月报", {
                   description: `${dialog.day.date} · 月发电量变化 ${signed(next.actualKwh - energy.actualKwh)} kWh`,
                 });
