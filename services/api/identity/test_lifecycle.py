@@ -1,25 +1,22 @@
 """只在新建临时库中验证虚构账号的启停、岗位、版本和业务会话。"""
 import hashlib
 import secrets
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
+import testkit
+from database import connect, session
 from domain import Problem
 from identity import AccountDirectory, Identity, create_account, test_business
-from identity.test_identity import credentials, header
+from identity.test_identity import credentials, header, tables
 
 
 class DirectoryTest(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.path = Path(temp.name) / "accounts.sqlite"
+        self.accounts = testkit.fresh(self)
         self.body = credentials()
 
     def rejected(self, status, func, *args, **kwargs):
@@ -31,24 +28,25 @@ class DirectoryTest(unittest.TestCase):
         return message
 
     def test_existing_account_database_only(self):
-        self.rejected(404, AccountDirectory, self.path)
-        self.assertFalse(self.path.exists())
-        with closing(sqlite3.connect(self.path)) as db:
+        self.rejected(400, AccountDirectory, self.accounts)
+        self.assertFalse(tables(self.accounts))
+        business = testkit.fresh(self)
+        with session(business, "business", prepare=True) as db:
             db.execute("CREATE TABLE daily(kwh INTEGER)")
-            self.rejected(400, AccountDirectory, self.path)
-            self.assertEqual(db.execute("SELECT name FROM sqlite_master").fetchall(), [("daily",)])
-        empty = self.path.with_name("empty.sqlite")
-        Identity(empty)
-        self.assertEqual(AccountDirectory(empty).list(), [])
+        self.rejected(400, AccountDirectory, business)
+        self.assertEqual(tables(business), {"pc_storage", "daily"})
+        Identity(self.accounts)
+        self.assertEqual(AccountDirectory(self.accounts).list(), [])
 
     def test_upgrade_with_existing_actor_and_minimal_history(self):
-        create_account(self.path, **self.body, role="manager", stations=["S2"])
-        actor = Identity(self.path).login(self.body)["actorId"]
+        create_account(self.accounts, **self.body, role="manager", stations=["S2"])
+        actor = Identity(self.accounts).login(self.body)["actorId"]
         # 仅在本例临时库构造已有编号、尚无版本表的旧格式。
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("DROP TABLE identity_versions")
+        with closing(connect(self.accounts)) as raw, closing(raw.cursor()) as cursor:
+            cursor.execute("DROP TABLE identity_versions")
+        with session(self.accounts, "identity") as db:
             original = db.execute("SELECT * FROM identity_accounts").fetchall()
-        directory = AccountDirectory(self.path)
+        directory = AccountDirectory(self.accounts)
         v1 = dict(actorId=actor, enabled=True, role="manager", stations=["S2"], version=1)
         self.assertEqual(directory.list(), [v1])
         self.assertEqual(directory.history(actor), [dict(v1, changedAt=None)])
@@ -59,7 +57,7 @@ class DirectoryTest(unittest.TestCase):
         self.assertEqual(v2, dict(v1, stations=["S1", "S2"], version=2))
         v3 = directory.update(actor, 2, enabled=False, role="reviewer", stations=["S1"])
         self.assertEqual(v3, dict(v1, role="reviewer", stations=["S1"], version=3, enabled=False))
-        reopened = AccountDirectory(self.path)
+        reopened = AccountDirectory(self.accounts)
         self.assertEqual(reopened.list(), [v3])
         history = reopened.history(actor)
         self.assertEqual(len(history), 3)
@@ -68,9 +66,9 @@ class DirectoryTest(unittest.TestCase):
             if row["version"] > 1:
                 self.assertTrue(stamp.endswith("+08:00"))
             self.assertEqual(row, expected)
-        with closing(sqlite3.connect(self.path)) as db:
+        with session(self.accounts, "identity") as db:
             self.assertTrue(original == db.execute("SELECT * FROM identity_accounts").fetchall())
-        auth = Identity(self.path)
+        auth = Identity(self.accounts)
         blocked = self.rejected(401, auth.login, self.body)
         self.assertEqual(blocked, self.rejected(401, auth.login, credentials()))
         reopened.update(actor, 3, enabled=True)
@@ -79,11 +77,11 @@ class DirectoryTest(unittest.TestCase):
                          (actor, "reviewer", ["S1"]))
 
     def test_invalid_changes_do_not_touch_sessions_or_versions(self):
-        create_account(self.path, **self.body, role="operator", stations=["S1"])
-        auth = Identity(self.path)
+        create_account(self.accounts, **self.body, role="operator", stations=["S1"])
+        auth = Identity(self.accounts)
         login = auth.login(self.body)
         actor = login["actorId"]
-        directory = AccountDirectory(self.path)
+        directory = AccountDirectory(self.accounts)
         unknown = secrets.token_hex(16)
         for read in (directory.get, directory.history):
             self.rejected(404, read, unknown)
@@ -104,30 +102,27 @@ class DirectoryTest(unittest.TestCase):
         self.assertEqual(auth.current(header(login))["role"], "operator")
 
     def test_upgrade_previous_version_table_keeps_history_and_default_menu(self):
-        create_account(self.path, **self.body, role="operator", stations=["S1"])
-        actor = Identity(self.path).login(self.body)["actorId"]
-        directory = AccountDirectory(self.path)
+        create_account(self.accounts, **self.body, role="operator", stations=["S1"])
+        actor = Identity(self.accounts).login(self.body)["actorId"]
+        directory = AccountDirectory(self.accounts)
         directory.update(actor, 1, role="manager", stations=["S2"])
         before = directory.history(actor)
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("ALTER TABLE identity_versions RENAME TO original")
-            db.execute("""CREATE TABLE identity_versions AS
-                          SELECT actor_id,version,enabled,role,stations,changed_at FROM original""")
-            db.execute("DROP TABLE original")
-        upgraded = AccountDirectory(self.path)
+        with closing(connect(self.accounts)) as raw, closing(raw.cursor()) as cursor:
+            cursor.execute("ALTER TABLE identity_versions DROP COLUMN hidden_pages")
+        upgraded = AccountDirectory(self.accounts)
         self.assertEqual(upgraded.history(actor), before)
-        self.assertNotIn("hiddenPages", Identity(self.path).login(self.body))
+        self.assertNotIn("hiddenPages", Identity(self.accounts).login(self.body))
         upgraded.update(actor, 2, hidden_pages=["tickets"])
-        self.assertEqual(Identity(self.path).login(self.body)["hiddenPages"], ["tickets"])
-        self.assertEqual(AccountDirectory(self.path).history(actor)[1:], before)
+        self.assertEqual(Identity(self.accounts).login(self.body)["hiddenPages"], ["tickets"])
+        self.assertEqual(AccountDirectory(self.accounts).history(actor)[1:], before)
 
     def test_two_writers_with_same_version(self):
-        create_account(self.path, **self.body, role="operator", stations=["S1"])
-        actor = Identity(self.path).login(self.body)["actorId"]
+        create_account(self.accounts, **self.body, role="operator", stations=["S1"])
+        actor = Identity(self.accounts).login(self.body)["actorId"]
         gate = Barrier(2, timeout=10)
 
         def write(change):
-            directory = AccountDirectory(self.path)
+            directory = AccountDirectory(self.accounts)
             gate.wait()
             try:
                 return directory.update(actor, 1, **change)
@@ -136,13 +131,13 @@ class DirectoryTest(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(write, [dict(enabled=False), dict(role="manager", stations=["S2"])]))
-        directory = AccountDirectory(self.path)
+        directory = AccountDirectory(self.accounts)
         self.assertCountEqual(results, [409, directory.get(actor)])
         self.assertEqual([r["version"] for r in directory.history(actor)], [2, 1])
 
     def test_disable_while_login_in_progress(self):
-        create_account(self.path, **self.body, role="operator", stations=["S1"])
-        directory = AccountDirectory(self.path)
+        create_account(self.accounts, **self.body, role="operator", stations=["S1"])
+        directory = AccountDirectory(self.accounts)
         actor = directory.list()[0]["actorId"]
         derive = hashlib.pbkdf2_hmac
 
@@ -152,7 +147,7 @@ class DirectoryTest(unittest.TestCase):
             return result
 
         with patch("identity._accounts.hashlib.pbkdf2_hmac", side_effect=interrupted):
-            self.rejected(401, Identity(self.path).login, self.body)
+            self.rejected(401, Identity(self.accounts).login, self.body)
 
 
 class LifecycleHTTPTest(unittest.TestCase):
@@ -212,5 +207,5 @@ class LifecycleHTTPTest(unittest.TestCase):
         for peer in peers:
             self.assertEqual(len(directory.history(peer["actorId"])), 1)
         self.assertEqual([r["version"] for r in directory.history(actor)], list(range(7, 0, -1)))
-        with closing(sqlite3.connect(self.business)) as db:
-            self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='identity_versions'").fetchone())
+        with session(self.business, "business") as db:
+            self.assertFalse(db.tables() & {"identity_accounts", "identity_actors", "identity_versions"})

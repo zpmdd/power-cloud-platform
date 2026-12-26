@@ -2,21 +2,28 @@
 import hashlib
 import io
 import json
+import os
 import re
 import secrets
-import sqlite3
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
+import testkit
+from database import connect, session
 from domain import Problem, SCOPES
 from identity import Identity, create_account
 from identity.__main__ import main
+
+
+def tables(config):
+    # 直接观察未初始化库，避免检查本身创建用途标记。
+    with closing(connect(config)) as raw, closing(raw.cursor()) as cursor:
+        cursor.execute("SHOW TABLES")
+        return {name for name, in cursor.fetchall()}
 
 
 def credentials():
@@ -29,9 +36,7 @@ def header(result):
 
 class IdentityTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.path = Path(tmp.name) / "accounts.sqlite"
+        self.accounts = testkit.fresh(self)
         self.body = credentials()
 
     def problem(self, status, func, *args, **kwargs):
@@ -41,11 +46,11 @@ class IdentityTest(unittest.TestCase):
         return str(caught.exception)
 
     def create(self, role="operator", stations=("S1",)):
-        create_account(self.path, **self.body, role=role, stations=stations)
+        create_account(self.accounts, **self.body, role=role, stations=stations)
 
     def test_no_defaults_or_sensitive_errors(self):
-        identity = Identity(self.path)
-        with closing(sqlite3.connect(self.path)) as db:
+        identity = Identity(self.accounts)
+        with session(self.accounts, "identity") as db:
             self.assertEqual(db.execute("SELECT count(*) FROM identity_accounts").fetchone()[0], 0)
         missing = self.problem(401, identity.login, self.body)
         self.create()
@@ -55,15 +60,16 @@ class IdentityTest(unittest.TestCase):
 
     def test_salt_persistence_and_process_local_sessions(self):
         self.create()
-        create_account(self.path, secrets.token_hex(12), self.body["password"], "reviewer", ["S1"])
-        with closing(sqlite3.connect(self.path)) as db:
+        create_account(self.accounts, secrets.token_hex(12), self.body["password"], "reviewer", ["S1"])
+        with session(self.accounts, "identity") as db:
             rows = db.execute("SELECT salt,password_hash FROM identity_accounts").fetchall()
         self.assertEqual(len({salt for salt, _ in rows}), 2)
         self.assertEqual(len({digest for _, digest in rows}), 2)
-        login = Identity(self.path).login(self.body)
-        data = self.path.read_bytes()
-        self.assertFalse(self.body["password"].encode() in data or login["token"].encode() in data)
-        restarted = Identity(self.path)
+        login = Identity(self.accounts).login(self.body)
+        with session(self.accounts, "identity") as db:
+            data = repr(testkit.contents(db))
+        self.assertFalse(self.body["password"] in data or login["token"] in data)
+        restarted = Identity(self.accounts)
         self.problem(401, restarted.current, header(login))
         again = restarted.login(self.body)
         self.assertEqual(again["role"], "operator")
@@ -71,7 +77,7 @@ class IdentityTest(unittest.TestCase):
 
     def test_login_and_current_use_only_granted_stations(self):
         self.create("manager", {"S2"})
-        identity = Identity(self.path)
+        identity = Identity(self.accounts)
         result = identity.login(self.body)
         self.assertEqual(set(result), {"username", "role", "stations", "token", "expiresAt", "actorId"})
         self.assertTrue(re.fullmatch(r"[0-9a-f]{32}", result["actorId"]))
@@ -91,21 +97,27 @@ class IdentityTest(unittest.TestCase):
     def test_actor_id_is_independent_of_username_and_session(self):
         self.create()
         peer = credentials()
-        create_account(self.path, **peer, role="operator", stations=["S1"])
-        identity = Identity(self.path)
+        create_account(self.accounts, **peer, role="operator", stations=["S1"])
+        identity = Identity(self.accounts)
         first = identity.login(self.body)
         identity.logout(header(first))
         again = identity.login(self.body)
         self.assertTrue(first["token"] != again["token"])
         self.assertTrue(first["actorId"] == again["actorId"])
         self.assertTrue(first["actorId"] != identity.login(peer)["actorId"])
-        other = self.path.with_name("independent.sqlite")
+        other = testkit.fresh(self)
         create_account(other, **self.body, role="operator", stations=["S1"])
         self.assertTrue(Identity(other).login(self.body)["actorId"] != first["actorId"])
 
     def test_concurrent_upgrade_preserves_legacy_accounts(self):
+        self.check_upgrade(concurrent=True)
+
+    def test_upgrade_and_reopen_preserve_legacy_accounts(self):
+        self.check_upgrade(concurrent=False)
+
+    def check_upgrade(self, *, concurrent):
         accounts = [(self.body, "manager", ["S2"]), (credentials(), "reviewer", ["S1"])]
-        with closing(sqlite3.connect(self.path)) as db, db:
+        with session(self.accounts, "identity", prepare=True) as db:
             db.execute("""
                 CREATE TABLE identity_accounts(
                     username TEXT PRIMARY KEY NOT NULL, role TEXT NOT NULL,
@@ -119,11 +131,12 @@ class IdentityTest(unittest.TestCase):
                            (body["username"], role, json.dumps(sites), salt, 600_000, digest))
             before = db.execute("SELECT * FROM identity_accounts ORDER BY username").fetchall()
 
-        gate = Barrier(2, timeout=10)
+        gate = Barrier(2, timeout=10) if concurrent else None
 
         def open_and_login():
-            gate.wait()
-            identity = Identity(self.path)
+            if gate:
+                gate.wait()
+            identity = Identity(self.accounts)
             ids = []
             for body, role, sites in accounts:
                 login = identity.login(body)
@@ -134,26 +147,31 @@ class IdentityTest(unittest.TestCase):
                 ids.append(view["actorId"])
             return ids
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [pool.submit(open_and_login) for _ in range(2)]
-            first, second = [future.result() for future in futures]
+        if concurrent:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(open_and_login) for _ in range(2)]
+                first, second = [future.result() for future in futures]
+        else:
+            first, second = open_and_login(), open_and_login()
         self.assertTrue(first == second)
         self.assertEqual(len(set(first)), len(accounts))
-        with closing(sqlite3.connect(self.path)) as db:
+        with session(self.accounts, "identity") as db:
             self.assertTrue(before == db.execute(
                 "SELECT * FROM identity_accounts ORDER BY username").fetchall())
             self.assertEqual(db.execute("SELECT count(*) FROM identity_actors").fetchone()[0], 2)
+            self.assertEqual(db.execute(
+                "SELECT version,changed_at FROM identity_versions").fetchall(), [(1, None), (1, None)])
 
     def test_actor_collision_does_not_replace_or_partially_create_accounts(self):
         self.create()
-        identity = Identity(self.path)
+        identity = Identity(self.accounts)
         original = identity.login(self.body)["actorId"]
         peer = credentials()
         with patch("identity._accounts.secrets.token_hex", return_value=original):
-            self.problem(503, create_account, self.path, **peer, role="operator", stations=["S1"])
+            self.problem(503, create_account, self.accounts, **peer, role="operator", stations=["S1"])
         replacement = secrets.token_hex(16)
         with patch("identity._accounts.secrets.token_hex", side_effect=[original, replacement]):
-            create_account(self.path, **peer, role="operator", stations=["S1"])
+            create_account(self.accounts, **peer, role="operator", stations=["S1"])
         self.assertTrue(identity.login(peer)["actorId"] == replacement)
         self.assertTrue(identity.login(self.body)["actorId"] == original)
 
@@ -162,22 +180,22 @@ class IdentityTest(unittest.TestCase):
                             ("manager", []), ("manager", "S1"), ("manager", [None]),
                             (None, ["S1"]), ([], ["S1"])]:
             self.problem(400, self.create, role, sites)
-        self.assertFalse(self.path.exists())
+        self.assertFalse(tables(self.accounts))
         self.create("manager", ["S2", "S1", "S2"])
-        identity = Identity(self.path)
+        identity = Identity(self.accounts)
         self.assertEqual(identity.login(self.body)["stations"], ["S1", "S2"])
         with patch.dict(SCOPES, manager={"S1"}):
             self.problem(401, identity.login, self.body)
 
     def test_duplicate_creation_preserves_original_account(self):
         self.create()
-        self.problem(409, create_account, self.path, self.body["username"],
+        self.problem(409, create_account, self.accounts, self.body["username"],
                      secrets.token_urlsafe(32), "manager", ["S2"])
-        result = Identity(self.path).login(self.body)
+        result = Identity(self.accounts).login(self.body)
         self.assertEqual((result["role"], result["stations"]), ("operator", ["S1"]))
 
     def test_invalid_login_body(self):
-        identity = Identity(self.path)
+        identity = Identity(self.accounts)
         for body in (None, [], {}, dict(self.body, role="manager"), dict(self.body, stations=["S2"]),
                      dict(self.body, actorId=secrets.token_hex(16)),
                      dict(self.body, username=[]), dict(self.body, username=" "),
@@ -187,7 +205,7 @@ class IdentityTest(unittest.TestCase):
 
     def test_bearer_header_and_logout(self):
         self.create()
-        identity = Identity(self.path)
+        identity = Identity(self.accounts)
         first, second = identity.login(self.body), identity.login(self.body)
         auth = header(first)
         for invalid in (None, 123, "", first["token"], "Basic " + first["token"],
@@ -201,7 +219,7 @@ class IdentityTest(unittest.TestCase):
 
     def test_absolute_expiry(self):
         self.create()
-        identity = Identity(self.path)
+        identity = Identity(self.accounts)
         zone = timezone(timedelta(hours=8))
         with patch("identity.monotonic", return_value=0) as clock:
             earliest = datetime.now(zone).replace(microsecond=0) + timedelta(hours=1)
@@ -216,17 +234,17 @@ class IdentityTest(unittest.TestCase):
 
     def test_published_expiry_is_enforced(self):
         self.create()
-        identity = Identity(self.path)
+        identity = Identity(self.accounts)
         result = identity.login(self.body)
         with patch("identity.datetime") as clock:
             clock.now.return_value = datetime.fromisoformat(result["expiresAt"])
             self.problem(401, identity.current, header(result))
 
     def test_concurrent_accounts_and_single_logout(self):
-        identity = Identity(self.path)
+        identity = Identity(self.accounts)
         accounts = [(credentials(), role, sorted(sites)) for role, sites in SCOPES.items()]
         for body, role, sites in accounts:
-            create_account(self.path, **body, role=role, stations=sites)
+            create_account(self.accounts, **body, role=role, stations=sites)
         gate = Barrier(len(accounts), timeout=10)
 
         def login(account):
@@ -255,43 +273,78 @@ class IdentityTest(unittest.TestCase):
             identity.current(auth)
 
     def test_storage_isolation(self):
-        with patch("identity._accounts._ROOT", self.path.parent.resolve()):
-            self.problem(400, Identity, self.path)
-            self.assertFalse(self.path.exists())
-            Identity(self.path.parent / "local" / self.path.name)
-        with closing(sqlite3.connect(self.path)) as db:
-            db.execute("CREATE TABLE daily(kwh INTEGER)")
-        self.problem(400, Identity, self.path)
-        with closing(sqlite3.connect(self.path)) as db:
-            self.assertEqual(db.execute("SELECT name FROM sqlite_master").fetchall(), [("daily",)])
+        for purpose in ("demo", "business"):
+            with self.subTest(purpose=purpose):
+                config = testkit.fresh(self)
+                with session(config, purpose, prepare=True) as db:
+                    db.execute("CREATE TABLE daily(kwh INTEGER)")
+                    db.execute("INSERT INTO daily VALUES(42)")
+                self.problem(400, Identity, config)
+                self.problem(400, create_account, config, **self.body, role="operator", stations=["S1"])
+                with session(config, purpose) as db:
+                    self.assertEqual(db.tables(), {"pc_storage", "daily"})
+                    self.assertEqual(db.execute("SELECT kwh FROM daily").fetchall(), [(42,)])
 
     def test_unavailable_database(self):
-        identity = Identity(self.path)
-        self.path.unlink()
+        self.create()
+        identity = Identity(self.accounts)
+        with closing(connect(self.accounts)) as raw, closing(raw.cursor()) as cursor:
+            cursor.execute("DROP TABLE identity_versions")
         error = self.problem(503, identity.login, self.body)
-        self.assertNotIn(str(self.path), error)
-        self.assertFalse(self.path.exists())
+        for value in (self.accounts.name, self.accounts.password, *self.body.values()):
+            self.assertFalse(value in error)
+        self.assertNotIn("identity_versions", tables(self.accounts))
+
+    def test_failed_initial_version_rolls_back_all_account_rows(self):
+        identity = Identity(self.accounts)
+        with testkit.observe(self.accounts, "identity") as db:
+            before = testkit.contents(db)
+            testkit.reject_write(db, "reject_initial", "identity_versions")
+            try:
+                self.problem(503, self.create)
+                self.assertTrue(testkit.contents(db) == before)
+            finally:
+                testkit.allow_write(db, "reject_initial")
+        self.create()
+        self.assertEqual(identity.login(self.body)["role"], "operator")
 
     def test_cli_requires_a_terminal(self):
-        args = ["identity", "--db", str(self.path), "--role", "operator", "--stations", "S1"]
-        with patch("sys.argv", args), patch("sys.stdin.isatty", return_value=False), \
+        args = ["identity", "--role", "operator", "--stations", "S1"]
+        business = testkit.fresh(self)
+        with patch.dict(os.environ, testkit.environment(business, self.accounts), clear=True), \
+                patch("sys.argv", args), patch("sys.stdin.isatty", return_value=False), \
                 redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:
             main()
         self.assertEqual(stopped.exception.code, 1)
-        self.assertFalse(self.path.exists())
+        self.assertFalse(tables(self.accounts))
+
+    def test_cli_without_account_settings_leaves_business_empty(self):
+        args = ["identity", "--role", "operator", "--stations", "S1"]
+        business = testkit.fresh(self)
+        with patch.dict(os.environ, testkit.environment(business), clear=True), \
+                patch("sys.argv", args), patch("sys.stdin.isatty", return_value=True), \
+                patch("builtins.input", return_value=self.body["username"]), \
+                patch("getpass.getpass", return_value=self.body["password"]), \
+                redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:
+            main()
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertFalse(tables(business))
 
     def test_cli_confirmation_and_interactive_input(self):
-        args = ["identity", "--db", str(self.path), "--role", "reviewer", "--stations", "S1"]
+        args = ["identity", "--role", "reviewer", "--stations", "S1"]
         password = self.body["password"]
         output = io.StringIO()
-        with patch("sys.argv", args), patch("sys.stdin.isatty", return_value=True), \
+        business = testkit.fresh(self)
+        with patch.dict(os.environ, testkit.environment(business, self.accounts), clear=True), \
+                patch("sys.argv", args), patch("sys.stdin.isatty", return_value=True), \
                 patch("builtins.input", return_value=self.body["username"]), \
                 redirect_stdout(output), redirect_stderr(output):
             with patch("getpass.getpass", side_effect=[password, secrets.token_urlsafe(32)]):
                 with self.assertRaises(SystemExit):
                     main()
-            self.assertFalse(self.path.exists())
+            self.assertFalse(tables(self.accounts))
             with patch("getpass.getpass", side_effect=[password, password]):
                 main()
+        self.assertFalse(tables(business))
         self.assertFalse(any(value in output.getvalue() for value in self.body.values()))
-        self.assertEqual(Identity(self.path).login(self.body)["role"], "reviewer")
+        self.assertEqual(Identity(self.accounts).login(self.body)["role"], "reviewer")
