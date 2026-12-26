@@ -191,6 +191,15 @@ export function LossInput({
   );
 }
 
+export function ArchiveDescription({ item }: { item: Detail }) {
+  return (
+    <DialogDescription className="[overflow-wrap:anywhere]">
+      {item.deviceName} · {item.categoryName} · #{item.id}。本次恢复时刻 {timeText(item.recoveredAt)}
+      。归档后保留全部记录，无法再退回。
+    </DialogDescription>
+  );
+}
+
 export function ArchiveActions({
   amount,
   cancel,
@@ -599,10 +608,7 @@ function Processing({
                   <DialogContent>
                     <DialogHeader>
                       <DialogTitle>确认归档这条缺陷？</DialogTitle>
-                      <DialogDescription>
-                        {item.deviceName} · {item.categoryName} · #{item.id.slice(0, 8)}
-                        。本次恢复时刻 {timeText(item.recoveredAt)}。归档后保留全部记录，无法再退回。
-                      </DialogDescription>
+                      <ArchiveDescription item={item} />
                     </DialogHeader>
                     {confirming && (
                       <ArchiveActions

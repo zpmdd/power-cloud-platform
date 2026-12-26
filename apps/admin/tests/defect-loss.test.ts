@@ -2,7 +2,13 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { ArchiveActions, DefectSummary, LossInput, Timeline } from "../src/app/dashboard/defects/defect-detail";
+import {
+  ArchiveActions,
+  ArchiveDescription,
+  DefectSummary,
+  LossInput,
+  Timeline,
+} from "../src/app/dashboard/defects/defect-detail";
 import {
   changeDefect,
   type Detail,
@@ -11,6 +17,7 @@ import {
   reportDefect,
   saveCategory,
 } from "../src/app/dashboard/defects/defects";
+import { Dialog } from "../src/components/ui/dialog";
 import { ApiError } from "../src/lib/api";
 import type { Role } from "../src/lib/power";
 import assert from "node:assert/strict";
@@ -92,12 +99,23 @@ test("仅运行员可在未报的普通单和航巡单提交时补报，未知�
   }
 });
 
+test("归档确认完整显示同前缀工单号，连续长号可换行", () => {
+  const pending = submit(returned, 3);
+  for (const id of ["demo-S1-D3", "demo-S1-D4", "a".repeat(32)]) {
+    const html = renderToStaticMarkup(
+      createElement(Dialog, null, createElement(ArchiveDescription, { item: { ...pending, id } })),
+    );
+    assert.ok(html.includes(`虚构设备 · 示例异常 · #${id}。本次恢复时刻 未记录。归档后保留全部记录，无法再退回。`));
+    assert.match(html, /\[overflow-wrap:anywhere\]/);
+  }
+});
+
 test("只有末版带补报才显示明确数值和默认未勾选的确认框，归档前后区分未报与零", () => {
   const render = (item: Detail) =>
     renderToStaticMarkup(
       createElement(ArchiveActions, { amount: lossForReview(item).amount, cancel: noop, confirm: noop }),
     );
-  for (const amount of [0, 1_000_000_000]) {
+  for (const amount of [0, 3, 1_000_000_000]) {
     const pending = submit(returned, amount);
     const html = render(pending);
     assert.match(html, /type="checkbox"/);
