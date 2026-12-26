@@ -14,6 +14,7 @@ import { RoleMenu } from "./_components/header/role-menu";
 import { SearchDialog } from "./_components/header/search-dialog";
 import { StationSelect } from "./_components/header/station-select";
 import { ThemeSwitcher } from "./_components/header/theme-switcher";
+import { WorkbenchTools } from "./_components/header/workbench-tools";
 import { ScopeProvider, StationContent } from "./_components/scope";
 import { AppSidebar } from "./_components/sidebar/app-sidebar";
 import { SectionNavigation, SectionProvider } from "./_components/sidebar/section-navigation";
@@ -41,14 +42,15 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
                       />
                     </div>
                     <SectionNavigation />
-                    <div className="flex min-w-0 flex-1 items-center gap-1 lg:gap-2">
+                    <div className="flex min-w-20 flex-1 items-center gap-1 lg:gap-2">
                       <StationSelect />
                       <SearchDialog />
                     </div>
-                    <div className="flex shrink-0 items-center gap-0 sm:gap-1">
-                      <span className="bg-muted text-muted-foreground mr-2 hidden items-center gap-1.5 rounded-md px-2 py-1 text-xs md:flex">
+                    <div className="ml-auto flex min-h-10 max-w-full flex-wrap items-center justify-end gap-0 sm:gap-1">
+                      <span className="bg-muted text-muted-foreground mr-2 hidden items-center gap-1.5 rounded-md px-2 py-1 text-xs @3xl/toolbar:flex">
                         虚构演示数据
                       </span>
+                      <WorkbenchTools />
                       <LayoutControls />
                       <ThemeSwitcher />
                       <Separator

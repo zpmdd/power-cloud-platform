@@ -2,7 +2,7 @@
 
 import { type MouseEvent, useId, useState } from "react";
 
-import { Monitor, PanelsTopLeft, Settings, Type } from "lucide-react";
+import { CaseSensitive, Monitor, PanelsTopLeft, Type } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
 import { Button } from "@/components/ui/button";
@@ -119,7 +119,7 @@ export function LayoutControls() {
     >
       <PopoverTrigger asChild>
         <Button size="icon" variant="ghost" aria-label="布局设置" title="字体、主题与布局">
-          <Settings />
+          <CaseSensitive className="size-5" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
