@@ -262,8 +262,9 @@ export default function Page() {
   const [tab, setTab] = useState("library");
   const tabs = useSearchTabs("standards", tab, setTab);
   const [refresh, setRefresh] = useState(0);
+  if (tabs.pending) return tabs.pending;
   return (
-    <div className="space-y-5">
+    <div {...tabs.interactions} className="space-y-5">
       <PageHeading
         title="巡检标准"
         reload={() => setRefresh((value) => value + 1)}
@@ -277,7 +278,7 @@ export default function Page() {
       >
         {tab === "plans" && <MonthSelect />}
       </PageHeading>
-      <Tabs {...tabs.interactions} value={tab} onValueChange={tabs.onValueChange} className="min-w-0 gap-4">
+      <Tabs value={tab} onValueChange={tabs.onValueChange} className="min-w-0 gap-4">
         {tabs.destination}
         <TabsList aria-label="巡检标准与方案">
           <TabsTrigger value="library">标准库</TabsTrigger>

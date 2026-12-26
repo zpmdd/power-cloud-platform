@@ -15,6 +15,7 @@ export default function Page() {
   const [view, setView] = useState("records");
   const tabs = useSafetyTabs("training", view, setView);
   const scope = station.id + role;
+  if (tabs.pending) return tabs.pending;
   return (
     <Tabs {...tabs.interactions} value={view} onValueChange={tabs.onValueChange} className="min-w-0 gap-4">
       {tabs.destination}

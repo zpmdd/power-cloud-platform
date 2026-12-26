@@ -389,6 +389,7 @@ export default function Page() {
     exchange: null,
   }[section];
   const response = useResource<Source>(role, tab && url ? stationPath(station.id, url) : null);
+  if (tabs.pending) return tabs.pending;
   return (
     <div className="space-y-5">
       <PageHeading

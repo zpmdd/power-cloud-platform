@@ -82,6 +82,7 @@ export default function SafetyPage() {
 
   const dialogProps = { saved, refresh, close: () => setDialog(undefined) };
 
+  if (tabs.pending) return tabs.pending;
   return (
     <div {...tabs.interactions} className="space-y-5">
       {tabs.destination}

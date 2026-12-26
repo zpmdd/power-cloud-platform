@@ -285,6 +285,7 @@ export default function EquipmentPage() {
     refreshDetail(record.id);
   }
 
+  if (tabs.pending) return tabs.pending;
   return (
     <div {...tabs.interactions} className="space-y-5">
       {tabs.destination}
