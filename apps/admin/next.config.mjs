@@ -4,7 +4,7 @@ const nextConfig = {
   async redirects() {
     return ["/", "/dashboard"].map((source) => ({
       source,
-      destination: "/dashboard/energy",
+      destination: "/dashboard/work/home",
       permanent: false,
     }));
   },

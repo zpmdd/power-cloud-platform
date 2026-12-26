@@ -70,9 +70,14 @@ test("虚构生产与巡检任务一起切换月年，待审核和执行中分�
     [32, 7],
   );
   assert.equal(annual?.[0].parts[0].percent, 3.13);
+  const quietMonth = taskGroups(report, report.stationId, "2026-03", false);
+  assert.deepEqual(
+    quietMonth?.[0].parts.map((part) => part.percent),
+    [0, 0, 0],
+  );
 });
 
 test("虚构系数只乘已报千瓦时，实报零也可以试算", () => {
-  assert.equal(carbonTrial(25000, "0.123456"), "3,086.400");
-  assert.equal(carbonTrial(0, "0.123456"), "0.000");
+  assert.deepEqual(carbonTrial(25000, "0.123456"), { kg: "3,086.400", tenThousandTonnes: "0.00030864" });
+  assert.deepEqual(carbonTrial(0, "0.123456"), { kg: "0.000", tenThousandTonnes: "0.000" });
 });

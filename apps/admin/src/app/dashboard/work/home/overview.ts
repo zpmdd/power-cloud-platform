@@ -98,10 +98,10 @@ export function taskGroups(data: Execution, id: string, month: string, annual: b
     )
       return;
     const parts = [
-      { label: "已归档", value: archived, color: "var(--done)" },
+      { label: "已完成", value: archived, color: "var(--done)" },
       { label: "执行中", value: inProgressCount, color: "var(--active)" },
       { label: "待审核", value: submitted, color: "var(--review)" },
-    ].map((item) => ({ ...item, percent: total ? Math.round((item.value * 10000) / total) / 100 : null }));
+    ].map((item) => ({ ...item, percent: total ? Math.round((item.value * 10000) / total) / 100 : 0 }));
     rows.push({ title, basis, total, parts });
   }
   return rows;
@@ -113,7 +113,13 @@ export function carbonTrial(kwh: number, factor: string) {
   const [whole, fraction = ""] = factor.split(".");
   const units = BigInt(whole + fraction.padEnd(6, "0"));
   if (!units) return;
-  const grams = (BigInt(kwh) * units + BigInt(500)) / BigInt(1000);
-  const integer = (grams / BigInt(1000)).toLocaleString("zh-CN");
-  return `${integer}.${String(grams % BigInt(1000)).padStart(3, "0")}`;
+  // 输入量为百万分之一千克，1 万吨 = 10^7 千克。两种单位均直接取原值。
+  const product = BigInt(kwh) * units;
+  function decimal(places: number) {
+    const raw = String(product).padStart(places + 1, "0");
+    const wholePart = BigInt(raw.slice(0, -places)).toLocaleString("zh-CN");
+    const digits = raw.slice(-places).replace(/0+$/, "").padEnd(3, "0");
+    return `${wholePart}.${digits}`;
+  }
+  return { kg: decimal(6), tenThousandTonnes: decimal(13) };
 }

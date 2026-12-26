@@ -68,7 +68,7 @@ export function Tasks() {
           </div>
         );
       })}
-      <p>执行中含待填报、已退回。待审核单列，已归档按归档状态统计。</p>
+      <p>本版按审核归档统计已完成，待填报和已退回计入执行中。待审核单列，占比以任务总数为分母。</p>
     </section>
   );
 }
@@ -86,7 +86,7 @@ export function Contribution({ month, row, error }: { month: string; row?: Summa
       </h3>
       <h4>
         <Leaf />
-        二氧化碳减排量
+        二氧化碳（万吨）
       </h4>
       <p>
         {month} · {row ? `已报 ${row.dayCount}/${daysInMonth(month)} 天` : (error ?? "正在读取月发电量…")}
@@ -116,7 +116,9 @@ export function Contribution({ month, row, error }: { month: string; row?: Summa
               "请输入正数，整数和小数各最多 6 位。"
             ) : (
               <>
-                {number(kwh)} kWh × {factor || "系数"} = <b>{result ?? "—"} kg CO₂</b>
+                <b>{result?.tenThousandTonnes ?? "—"} 万吨</b>
+                <br />
+                {number(kwh)} kWh × {factor || "系数"} = {result?.kg ?? "—"} kg CO₂
               </>
             )}
           </div>
