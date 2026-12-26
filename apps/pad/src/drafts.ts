@@ -1,7 +1,7 @@
 import { demoDraftPrefix } from './api-base'
 import { type Answer, type Report, sameAnswers, validDraftAnswers } from './inspection'
 import { MAX_PHOTOS, type PhotoRef, photoReceiptMatches, samePhoto } from './photos'
-import { editable, isStationTask, LIMIT, ROLE, STATION, samePeriod, type Task } from './tasks'
+import { compatibleRevision, editable, isStationTask, LIMIT, ROLE, STATION, samePeriod, type Task } from './tasks'
 
 function draftPrefix(scope?: string, stationId: string = STATION) {
   return scope === undefined
@@ -32,6 +32,7 @@ const draftFields = [
   'status',
   'result',
   'version',
+  'taskRevision',
   'plannedDate',
   'plannedEndDate',
   'history',
@@ -142,6 +143,7 @@ export function draftMismatch(task: Task, draft: Draft) {
   if (!samePeriod(task, draft.task)) return '计划日期已变更'
   if (!sameItems(task, draft)) return '巡检项目已变更'
   if (!sameHistory(task, draft.task)) return '办理记录已变更'
+  if (!compatibleRevision(task, draft.task)) return '取单依据不符'
 }
 
 export function compatibleDraft(task: Task, draft: Draft) {

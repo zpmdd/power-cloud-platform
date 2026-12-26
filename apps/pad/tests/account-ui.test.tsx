@@ -352,6 +352,39 @@ it('同一工单按本机服务和操作人隔离，未核实本次任务前不�
   expect(editor().value).toBe('虚构摘要乙')
 })
 
+it('账号重登保留原取单依据，同版换单只可核对，回到原单后按其依据提交', async () => {
+  const task = { ...original, taskRevision: '0a'.repeat(32) }
+  tasks = [task]
+  await mount()
+  await enter()
+  await write(editor(), '虚构甲稿')
+  await click('退出登录')
+  tasks = [{ ...task, taskRevision: 'b'.repeat(64) }]
+  await enter()
+  await wait('取单依据')
+  expect(field('.old-draft').textContent).toContain('虚构甲稿')
+  expect(button('提交审核').disabled).toBe(true)
+  tasks = [task]
+  await click('刷新')
+  await vi.waitFor(() => expect(editor().value).toBe('虚构甲稿'))
+  send.mockResolvedValueOnce(
+    reply({
+      ...task,
+      taskRevision: 'c'.repeat(64),
+      version: 2,
+      status: 'submitted',
+      result: '虚构甲稿',
+      history: [...task.history, { ...task.history[0], action: 'submit', note: '虚构甲稿' }],
+    }),
+  )
+  await click('提交审核')
+  await wait('已提交，等待审核')
+  const writes = send.mock.calls.filter(([url]) => url.endsWith('/actions'))
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(String(writes[0][1].body)).taskRevision).toBe(task.taskRevision)
+  expect(sessionStorage.length).toBe(0)
+})
+
 it('账号退回单的原派单提示和草稿仅在核实任务后显示，重提回执也保留提示', async () => {
   const notice = '请核对原派单项目'
   const note = '虚构图卡文字'

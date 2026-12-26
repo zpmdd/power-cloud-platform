@@ -368,7 +368,9 @@ function StationWork({
       setLocal(prev => ({ ...prev, drafts: new Map(prev.drafts).set(current.id, local) }))
       return
     }
-    const draft = previous ?? updateDraft(current, report)
+    // 旧稿首次向新版服务提交时，回查和冲突核对也要保留本次取单依据。
+    const needsRevision = current.taskRevision && !previous?.task.taskRevision
+    const draft = !previous || needsRevision ? updateDraft(current, report) : previous
     if (!draft || draft.diverged) return
     const signal = begin('submit')
     try {

@@ -46,6 +46,7 @@ export interface Task {
   status: keyof typeof labels
   result: string
   version: number
+  taskRevision?: string
   plannedDate?: string
   plannedEndDate?: string
   planVersion?: number
@@ -90,6 +91,20 @@ export function samePeriod(a: Task, b: Task) {
 
 type IncomingTask = Omit<Task, 'history'> & { history?: Task['history'] | null }
 
+function validRevision(task: Pick<Task, 'taskRevision'>) {
+  return !('taskRevision' in task) || (typeof task.taskRevision === 'string' && /^[0-9a-f]{64}$/.test(task.taskRevision))
+}
+
+// 旧任务没有取单依据。已取得依据时，同版须一致，流转后须取得新的依据。
+export function compatibleRevision(current: Task, prior: Task) {
+  if (!validRevision(current) || !validRevision(prior)) return false
+  if (!prior.taskRevision) return true
+  if (!current.taskRevision) return false
+  return current.version === prior.version
+    ? current.taskRevision === prior.taskRevision
+    : current.taskRevision !== prior.taskRevision
+}
+
 function validTaskFields(t: IncomingTask, stationId: string) {
   return (
     t.stationId === stationId &&
@@ -102,6 +117,7 @@ function validTaskFields(t: IncomingTask, stationId: string) {
     typeof t.result === 'string' &&
     Number.isSafeInteger(t.version) &&
     t.version > 0 &&
+    validRevision(t) &&
     typeof t.status === 'string' &&
     Object.hasOwn(labels, t.status) &&
     (t.plannedDate === undefined || isDay(t.plannedDate)) &&
@@ -220,6 +236,7 @@ export function isTask(t: IncomingTask | null): t is Task {
 }
 
 export function editable(task: Task) {
+  if (!validRevision(task)) return false
   if (task.historyIncomplete || !task.history?.length || (task.status !== 'assigned' && task.status !== 'returned'))
     return false
   const { valid, incomplete } = checkItems(task)
@@ -377,6 +394,8 @@ function stationClient(
       if (typeof details?.error === 'string' && details.error.includes('巡检照片原件')) {
         throw new VersionConflict('巡检照片原件缺失或与记录不符，请核实原件后刷新。')
       }
+      if (path.startsWith(`${tasksPath}/`))
+        throw new VersionConflict('任务版本已变更或取单依据不符，请刷新后核对最新记录。')
       throw new VersionConflict('任务版本已变更，请刷新后核对最新记录。')
     }
     if (response.status === 401) revoke('登录已失效，请重新登录。')
@@ -551,6 +570,7 @@ function stationClient(
       action: 'submit',
       note: text,
       version: task.version,
+      taskRevision: task.taskRevision,
       answers: entries.length ? entries : undefined,
       photos: attachments.length ? attachments : undefined,
     })
@@ -567,6 +587,7 @@ function stationClient(
       !samePeriod(result, task) ||
       result.status !== 'submitted' ||
       result.version !== task.version + 1 ||
+      !compatibleRevision(result, task) ||
       result.result !== text ||
       result.history[task.version]?.note !== text ||
       !sameAnswers(items, entries, result.answers) ||

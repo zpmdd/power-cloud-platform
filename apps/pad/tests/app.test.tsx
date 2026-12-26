@@ -746,6 +746,107 @@ function returnedForm(color: string, reason: string) {
   return transition(transition(structured(), 'submit', '虚构初报', entries), 'return', reason)
 }
 
+it('取单依据随退回补图原样提交，冲突只读回查，同版异依据不带旧稿或自动重试', async () => {
+  const first = { ...returnedForm('蓝色图例', '虚构补正'), taskRevision: '01abcdef'.repeat(8) }
+  tasks = [first]
+  vi.spyOn(samplePhotos, 'makeSample').mockReturnValue(png)
+  await mount()
+  await type('虚构甲补正')
+  await click('光伏阵列')
+  await contains('已选 1 / 3')
+  const saved = JSON.stringify(localStorage)
+  expect(saved).not.toContain('dataUrl')
+  const other = { ...first, taskRevision: 'b'.repeat(64) }
+  tasks = [other]
+  request.mockResolvedValueOnce(json({ error: '任务依据不符' }, 409))
+  await click('重新提交')
+  await contains('取单依据')
+  expect(JSON.parse(String(posts()[0][1].body))).toEqual({
+    action: 'submit',
+    version: 3,
+    taskRevision: first.taskRevision,
+    note: '虚构甲补正',
+    answers,
+    photos: [png],
+  })
+  expect(editor()?.readOnly).toBe(true)
+  expect(text()).toContain('已选 1 / 3')
+  await click('手动重试')
+  await contains('旧版草稿')
+  expect(field('.old-draft').textContent).toContain('取单依据')
+  expect(field('.old-draft').textContent).toContain('虚构甲补正')
+  expect(editor()?.value).toBe('虚构初报')
+  expect(button('重新提交').disabled).toBe(true)
+  expect(text()).not.toContain('采用草稿')
+  expect(JSON.stringify(localStorage)).toBe(saved)
+  tasks = [first]
+  await click('刷新')
+  await contains('已选 1 / 3')
+  expect(editor()?.value).toBe('虚构甲补正')
+  await unmount()
+  await mount()
+  await contains('还有 1 张照片需要重新选择')
+  expect(button('重新提交').disabled).toBe(true)
+  expect(posts()).toHaveLength(1)
+})
+
+it.each(['沿用旧值', '缺失', '格式错误'])('首报回执取单依据%s不清稿，恢复正常回执后才清稿', async fault => {
+  const first = { ...assigned(), taskRevision: 'a'.repeat(64) }
+  tasks = [first]
+  await mount()
+  await type('虚构初报')
+  const sent = transition(first, 'submit', '虚构初报')
+  if (fault === '缺失') delete sent.taskRevision
+  if (fault === '格式错误') sent.taskRevision = 'A'.repeat(64)
+  tasks = [sent]
+  request.mockResolvedValueOnce(json(sent))
+  await click('提交审核')
+  await contains('未能确认提交结果')
+  expect(JSON.parse(String(posts()[0][1].body)).taskRevision).toBe(first.taskRevision)
+  await click('手动重试')
+  if (fault === '格式错误') {
+    await contains('任务列表格式异常')
+    expect(root.querySelector('.sheet')).toBeNull()
+  } else {
+    await contains('旧版草稿')
+  }
+  expect(readDrafts().drafts.get(first.id)?.note).toBe('虚构初报')
+  tasks = [{ ...sent, taskRevision: 'c'.repeat(64) }]
+  await click(fault === '格式错误' ? '手动重试' : '刷新')
+  await vi.waitFor(() => expect(localStorage.length).toBe(0))
+  expect(posts()).toHaveLength(1)
+})
+
+it('旧稿首次提交携带取单依据，冲突后不降级，回到原单可手动重交', async () => {
+  const old = returnedForm('蓝色图例', '虚构补正')
+  writeDraft(old, { note: '虚构旧稿', answers })
+  const current = { ...old, taskRevision: 'd'.repeat(64) }
+  tasks = [current]
+  await mount()
+  expect(editor()?.value).toBe('虚构旧稿')
+  request.mockResolvedValueOnce(json({}, 409))
+  await click('重新提交')
+  await contains('取单依据')
+  expect(readDrafts().drafts.get(old.id)?.task.taskRevision).toBe(current.taskRevision)
+  tasks = [old]
+  await click('手动重试')
+  await contains('旧版草稿')
+  expect(button('重新提交').disabled).toBe(true)
+  expect(posts()).toHaveLength(1)
+  tasks = [current]
+  await click('刷新')
+  await vi.waitFor(() => expect(button('重新提交').disabled).toBe(false))
+  const sent = transition(current, 'submit', '虚构旧稿', answers)
+  request.mockResolvedValueOnce(json({ ...sent, taskRevision: 'e'.repeat(64) }))
+  await click('重新提交')
+  await contains('已提交，等待审核')
+  expect(posts().map(([, init]) => JSON.parse(String(init.body)).taskRevision)).toEqual([
+    current.taskRevision,
+    current.taskRevision,
+  ])
+  expect(localStorage.length).toBe(0)
+})
+
 it.each(['刷新', '重开'])('%s同号同版异历史，展示本次原答并保留旧稿，不能采用或重交', async path => {
   const first = returnedForm('蓝色图例', '虚构补编号')
   tasks = [first]

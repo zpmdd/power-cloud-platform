@@ -159,3 +159,19 @@ it.each([
   await expect(loadBoard()).rejects.toThrow('任务列表格式异常')
   expect(request).toHaveBeenCalledTimes(2)
 })
+
+it('取单依据只兼容缺省，非法值不进清单、不开放编辑、不能绕过直接提交', async () => {
+  const good = 'ab12'.repeat(16)
+  expect(isTask(original)).toBe(true)
+  expect(isTask({ ...original, taskRevision: good })).toBe(true)
+  for (const value of [null, '', 1, [good], good.toUpperCase(), good.slice(1), good + '0', good + '\n', 'z'.repeat(64)]) {
+    const task = { ...original, taskRevision: value } as Task
+    const request = respond([task])
+    await expect(loadBoard()).rejects.toThrow('任务列表格式异常')
+    expect(isTask(task)).toBe(false)
+    expect(editable(task)).toBe(false)
+    await expect(submitTask(task, '虚构填报')).rejects.toThrow('无法提交')
+    expect(request).toHaveBeenCalledTimes(2)
+  }
+  expect(isTask({ ...original, taskRevision: undefined })).toBe(false)
+})
