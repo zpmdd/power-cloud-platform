@@ -2,6 +2,7 @@
 
 import { Suspense, useState } from "react";
 
+import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { localIdentity, stationPath } from "@/lib/api";
@@ -10,15 +11,17 @@ import { roles } from "@/lib/power";
 import { PageHeading } from "../_components/controls";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
-import { Empty, Pending } from "../_components/state";
+import { Empty, Failure, Pending } from "../_components/state";
 import { MenuDestination } from "../_components/workspace/menu-application";
 import { Departments, Roles } from "./catalog";
 import { validTree } from "./department-model";
 import { type DraftState, Grants } from "./grants";
 import { History } from "./history";
+import { useListRefresh } from "./list-tools";
 import { MenuPanel } from "./menu-panel";
 import type { MenuState } from "./menu-save";
-import { actionNames, type Department, type Directory } from "./organization";
+import { actionNames, type Department, type Directory, type Plan } from "./organization";
+import { organizationView } from "./organization-view";
 import { StationTrial } from "./station-trial";
 import { Users } from "./users";
 
@@ -72,10 +75,16 @@ function LoginActions({ data }: { data: Directory }) {
 export default function Page() {
   const { station, stations, role } = useStation();
   const resource = useResource<Directory>(role, stationPath(station.id, "organization"));
-  const [tab, setTab] = useState("users");
+  const list = useListRefresh("organization", resource.data, resource.replace);
+  const view = useBusinessView();
+  const initial = organizationView(view);
+  const [tab, setTab] = useState<string>(initial.tab);
+  const [stationTab, setStationTab] = useState(initial.stationTab);
+  const [kind, setKind] = useState<keyof Plan>("departmentIds");
   const [department, setDepartment] = useState("");
   const [departmentEditor, setDepartmentEditor] = useState<Department | "new">();
   const [menuRole, setMenuRole] = useState("all");
+  const [menuView, setMenuView] = useState(view === "menus" ? "workspace" : "settings");
   const [menuState, setMenuState] = useState<MenuState>("clean");
   const { data, reload, replace } = resource;
   const [draftState, setDraftState] = useState<DraftState>("clean");
@@ -113,6 +122,7 @@ export default function Page() {
       reload();
     });
   }
+  const reloadList = drafting || menuDirty || departmentEditor ? undefined : list.refresh;
   if (
     data &&
     (data.stationId !== station.id ||
@@ -128,7 +138,7 @@ export default function Page() {
     return <Pending error="组织目录的站点、版本或部门层级不符，请重新加载。" reload={reload} />;
   }
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" aria-busy={list.busy}>
       <Suspense fallback={null}>
         <MenuDestination
           section="organization"
@@ -138,7 +148,7 @@ export default function Page() {
       </Suspense>
       <PageHeading
         title="组织与授权"
-        reload={saving || departmentEditor || menuBusy ? undefined : refresh}
+        reload={list.busy || saving || departmentEditor || menuBusy ? undefined : refresh}
         detail={
           <>
             {station.name} · 当前角色为{roles[role].name}
@@ -158,10 +168,17 @@ export default function Page() {
         </p>
       )}
       {discardDialog}
+      {list.busy && (
+        <p role="status" className="text-muted-foreground text-sm">
+          正在刷新列表…
+        </p>
+      )}
+      <Failure failure={list.failure} onRefresh={reloadList} />
       {!data && <Pending {...resource} />}
       {data && !data.departments.length && <Empty>本站暂无组织档案</Empty>}
       {data && data.departments.length > 0 && (
         <Tabs
+          inert={list.busy}
           value={tab}
           onValueChange={(value) => !departmentEditor && !menuBusy && setTab(value)}
           className="min-w-0 gap-4"
@@ -185,7 +202,15 @@ export default function Page() {
               <TabsTrigger value="history">调整历史</TabsTrigger>
             </TabsList>
           </div>
-          {(tab === "grants" || tab === "menus") && <LoginActions data={data} />}
+          {(tab === "grants" || tab === "menus") &&
+            (view ? (
+              <details className="text-sm">
+                <summary className="text-muted-foreground mb-2 cursor-pointer">当前登录权限说明</summary>
+                <LoginActions data={data} />
+              </details>
+            ) : (
+              <LoginActions data={data} />
+            ))}
           <TabsContent value="users" className="min-w-0">
             <Users
               data={data}
@@ -193,16 +218,19 @@ export default function Page() {
               save={replace}
               refresh={refresh}
               department={department}
+              reloadList={reloadList}
               select={setDepartment}
             />
           </TabsContent>
           <TabsContent value="roles" className="min-w-0">
             <Roles
               data={data}
+              reloadList={reloadList}
               readOnly={readOnly}
               save={replace}
               refresh={refresh}
               inspect={(id) => {
+                setMenuView("settings");
                 setMenuRole(id);
                 setTab("menus");
               }}
@@ -213,11 +241,20 @@ export default function Page() {
             forceMount={menuDirty || undefined}
             className="min-w-0 data-[state=inactive]:hidden"
           >
-            <MenuPanel data={data} selected={menuRole} select={setMenuRole} report={setMenuState} />
+            <MenuPanel
+              data={data}
+              view={menuView}
+              setView={setMenuView}
+              selected={menuRole}
+              select={setMenuRole}
+              report={setMenuState}
+              reloadList={reloadList}
+            />
           </TabsContent>
           <TabsContent value="departments" className="min-w-0">
             <Departments
               data={data}
+              reloadList={reloadList}
               editing={departmentEditor}
               edit={setDepartmentEditor}
               save={replace}
@@ -230,17 +267,31 @@ export default function Page() {
             />
           </TabsContent>
           <TabsContent value="grants" forceMount className="min-w-0 data-[state=inactive]:hidden">
-            <Tabs defaultValue="draft" className="min-w-0 gap-4">
+            <Tabs value={stationTab} onValueChange={setStationTab} className="min-w-0 gap-4">
               <TabsList aria-label="电站授权视图">
                 <TabsTrigger value="draft">本站授权草案{drafting && " · 未保存"}</TabsTrigger>
                 <TabsTrigger value="trial">按部门试选电站</TabsTrigger>
               </TabsList>
               <TabsContent value="draft" forceMount className="min-w-0 data-[state=inactive]:hidden">
-                <Grants data={data} save={replace} refresh={refresh} onEdit={setDraftState} />
+                <Grants
+                  data={data}
+                  save={replace}
+                  refresh={refresh}
+                  onEdit={setDraftState}
+                  kind={kind}
+                  setKind={setKind}
+                />
               </TabsContent>
               <TabsContent value="trial" className="min-w-0">
                 {tab === "grants" && (
-                  <StationTrial key={JSON.stringify([role, station.id, stations.map((s) => s.id)])} data={data} />
+                  <StationTrial
+                    key={JSON.stringify([role, station.id, stations.map((s) => s.id)])}
+                    data={data}
+                    showDraft={(target) => {
+                      setKind(target);
+                      setStationTab("draft");
+                    }}
+                  />
                 )}
               </TabsContent>
             </Tabs>

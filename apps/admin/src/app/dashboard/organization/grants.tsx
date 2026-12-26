@@ -40,10 +40,20 @@ const hints = {
 
 export type DraftState = "clean" | "editing" | "saving" | "unverified";
 
-export function Grants({ data, save, refresh, onEdit }: EditorProps & { onEdit: (state: DraftState) => void }) {
+export function Grants({
+  data,
+  save,
+  refresh,
+  onEdit,
+  kind,
+  setKind,
+}: EditorProps & {
+  onEdit: (state: DraftState) => void;
+  kind: keyof Plan;
+  setKind: (kind: keyof Plan) => void;
+}) {
   const { station, role } = useStation();
   const { busy, write, failure, locked, unverified } = useDirectoryWrite(data);
-  const [kind, setKind] = useState<keyof Plan>("departmentIds");
   const [changeset, setChangeset] = useState<{ plan: Plan; version: number } | undefined>(undefined);
   const stored = data.draft ?? data.baseline;
   const plan = changeset?.plan ?? stored;

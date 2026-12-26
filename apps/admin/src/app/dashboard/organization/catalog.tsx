@@ -1,5 +1,8 @@
 import { useState } from "react";
 
+import { CircleCheck, Eye, Link2, UserRound } from "lucide-react";
+
+import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useResource } from "@/hooks/use-resource";
@@ -10,6 +13,7 @@ import { Empty, Pending } from "../_components/state";
 import { DepartmentEditor } from "./department-editor";
 import { canEditDepartments, departmentMembers, namedId } from "./department-model";
 import { Branch, Filter, SearchBox, State } from "./filters";
+import { ListTools, RowInfo, useTableRows } from "./list-tools";
 import { menuCatalog, menuRows } from "./menu-layout";
 import type { LayoutNode } from "./menu-navigation";
 import { MenuPosition } from "./menu-position";
@@ -28,7 +32,7 @@ import {
 } from "./organization";
 import { RoleEditor } from "./role-editor";
 
-type ListProps = { data: Directory; inspect: (id: string) => void };
+type ListProps = { data: Directory; inspect: (id: string) => void; reloadList?: () => void };
 
 type DepartmentsProps = ListProps &
   EditorProps & {
@@ -36,13 +40,15 @@ type DepartmentsProps = ListProps &
     edit: (item?: Department | "new") => void;
   };
 
-export function Departments({ data, inspect, save, refresh, readOnly, editing, edit }: DepartmentsProps) {
+export function Departments({ data, inspect, save, refresh, readOnly, editing, edit, reloadList }: DepartmentsProps) {
   const { station, role } = useStation();
+  const view = useBusinessView();
   const supported = data.departmentEditing === true;
   const maintenance = supported && role === "operator";
   const editable = canEditDepartments(data, station.id, role, readOnly);
   const [savedId, setSavedId] = useState("");
-  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const branches = new Set(data.departments.flatMap((d) => (d.parentId ? [d.parentId] : [])));
+  const [collapsed, setCollapsed] = useState<string[]>(() => (view === "departments" ? [...branches] : []));
   const [keyword, setKeyword] = useState("");
   const [code, setCode] = useState("");
   const [kind, setKind] = useState("all");
@@ -50,7 +56,6 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
   const kinds = [...new Set(data.departments.map((item) => item.kind))].map((name) => ({ id: name, name }));
   const q = keyword.trim().toLowerCase();
   const filtering = Boolean(q || code.trim() || kind !== "all" || status !== "all");
-  const branches = new Set(data.departments.flatMap((d) => (d.parentId ? [d.parentId] : [])));
   const saved = data.departments.find((d) => d.id === savedId);
   const membership = departmentMembers(data);
   const depths = new Map<string, number>();
@@ -80,47 +85,49 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
   });
   return (
     <section className="panel overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="panel-title mr-1">部门层级</h2>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={filtering || !collapsed.length}
-            onClick={() => setCollapsed([])}
-          >
-            全部展开
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={filtering || [...branches].every((id) => collapsed.includes(id))}
-            onClick={() => setCollapsed([...branches])}
-          >
-            全部收起
-          </Button>
-          {maintenance && (
-            <Button size="sm" disabled={!editable} onClick={() => edit("new")}>
-              新增部门
+      <ListTools
+        label="部门列表"
+        summary={`部门层级 · ${rows.length} 项`}
+        refresh={reloadList}
+        filtering={filtering}
+        reset={reset}
+        actions={
+          <>
+            {maintenance && (
+              <Button size="sm" disabled={!editable} onClick={() => edit("new")}>
+                新增部门
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={filtering || !collapsed.length}
+              onClick={() => setCollapsed([])}
+            >
+              全部展开
             </Button>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchBox value={keyword} change={setKeyword} label="搜索部门名称" />
-          <Input
-            aria-label="类别编码"
-            placeholder="类别编码"
-            className="h-8 w-32"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-          />
-          <Filter label="全部部门类型" options={kinds} value={kind} change={setKind} />
-          <Filter value={status} change={setStatus} />
-          <Button size="sm" variant="ghost" disabled={!filtering} onClick={reset}>
-            重置
-          </Button>
-        </div>
-      </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={filtering || [...branches].every((id) => collapsed.includes(id))}
+              onClick={() => setCollapsed([...branches])}
+            >
+              全部收起
+            </Button>
+          </>
+        }
+      >
+        <SearchBox value={keyword} change={setKeyword} label="搜索部门名称" />
+        <Input
+          aria-label="类别编码"
+          placeholder="类别编码"
+          className="h-8 w-32"
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+        />
+        <Filter label="全部部门类型" options={kinds} value={kind} change={setKind} />
+        <Filter label="全部部门状态" value={status} change={setStatus} />
+      </ListTools>
       <div className="text-muted-foreground space-y-1 px-4 pb-3 text-xs leading-5">
         {!supported && <p>当前服务仅支持查阅部门与成员。请升级服务后再维护虚构部门。</p>}
         {supported && role !== "operator" && <p>当前角色只读，可展开部门或查看成员。</p>}
@@ -142,12 +149,12 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
           <thead>
             <tr>
               <th>部门名称</th>
+              <th>部门类型</th>
               <th>类别编码</th>
-              <th>类型</th>
               <th>上级部门</th>
               <th>状态</th>
               <th className="text-right">成员（含下级）</th>
-              {maintenance && <th className="text-right">操作</th>}
+              <th className="text-right">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -179,8 +186,8 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
                       )}
                     </div>
                   </td>
-                  <td>{item.code}</td>
                   <td>{item.kind}</td>
+                  <td>{item.code}</td>
                   <td className="max-w-64 min-w-32 wrap-anywhere whitespace-pre-wrap">
                     {item.parentId ? namedId(data.departments, item.parentId) : "—"}
                   </td>
@@ -195,12 +202,33 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
                       onClick={() => inspect(item.id)}
                       aria-label={`查看${label}成员`}
                     >
-                      {membership.get(item.id)?.size} 人 · 查看
+                      {membership.get(item.id)?.size} 人 · 查看成员
                     </Button>
                   </td>
-                  {maintenance && (
-                    <td className="text-right">
-                      {item.parentId ? (
+                  <td className="text-right">
+                    <RowInfo label={`查看部门详情 · ${label}`} icon={<Eye />}>
+                      <p className="text-muted-foreground text-xs">本站虚构部门 · 只读</p>
+                      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+                        <dt>部门名称</dt>
+                        <dd>{item.name}</dd>
+                        <dt>部门编号</dt>
+                        <dd>{item.id}</dd>
+                        <dt>部门类型</dt>
+                        <dd>{item.kind}</dd>
+                        <dt>类别编码</dt>
+                        <dd>{item.code}</dd>
+                        <dt>上级部门</dt>
+                        <dd>{item.parentId ? namedId(data.departments, item.parentId) : "根部门"}</dd>
+                        <dt>状态</dt>
+                        <dd>
+                          <State enabled={item.enabled} />
+                        </dd>
+                        <dt>含下级成员</dt>
+                        <dd>{membership.get(item.id)?.size} 人</dd>
+                      </dl>
+                    </RowInfo>
+                    {maintenance &&
+                      (item.parentId ? (
                         <Button
                           size="sm"
                           variant="ghost"
@@ -212,9 +240,11 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
                         </Button>
                       ) : (
                         <span className="text-muted-foreground text-xs">根部门只读</span>
-                      )}
-                    </td>
-                  )}
+                      ))}
+                    <RowInfo label={`关联说明 · ${label}`} icon={<Link2 />}>
+                      <p>关联对象和用途尚未确认。此处仅提供说明，不执行关联操作。</p>
+                    </RowInfo>
+                  </td>
                 </tr>
               );
             })}
@@ -245,9 +275,10 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
   );
 }
 
-export function Roles({ data, inspect, save, refresh, readOnly }: ListProps & EditorProps) {
+export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: ListProps & EditorProps) {
   const { role } = useStation();
   const [editing, setEditing] = useState<ProfileRole | undefined>(undefined);
+  const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [keyword, setKeyword] = useState("");
   const [state, setState] = useState("all");
@@ -260,14 +291,35 @@ export function Roles({ data, inspect, save, refresh, readOnly }: ListProps & Ed
       (state === "all" || item.assignable === (state === "enabled")) &&
       (!start || start <= date) &&
       (!end || date <= end) &&
+      item.name.toLowerCase().includes(name.trim().toLowerCase()) &&
       [item.name, ...item.permissions, actionNames(data, item.permissions)].join(" ").toLowerCase().includes(q) &&
       item.code.toLowerCase().includes(code.trim().toLowerCase())
     );
   });
+  const table = useTableRows(rows, {
+    角色名称: (item) => item.name,
+    权限字符: (item) => item.code,
+    创建时间: (item) => item.createdAt,
+  });
   return (
     <section className="panel overflow-hidden">
-      <div className="flex flex-wrap items-center gap-3 p-4">
-        <SearchBox value={keyword} change={setKeyword} label="搜索角色名称或动作" />
+      <ListTools
+        label="角色列表"
+        summary={`角色管理 · ${rows.length} 个`}
+        refresh={reloadList}
+        filtering={Boolean(start || end || code || keyword || name || state !== "all")}
+        onSearch={table.first}
+        reset={() => {
+          setCode("");
+          setStart("");
+          setEnd("");
+          setState("all");
+          setKeyword("");
+          setName("");
+          table.first();
+        }}
+      >
+        <SearchBox value={name} change={setName} label="角色名称" />
         <Input
           aria-label="权限字符"
           placeholder="权限字符"
@@ -275,7 +327,7 @@ export function Roles({ data, inspect, save, refresh, readOnly }: ListProps & Ed
           value={code}
           onChange={(e) => setCode(e.target.value)}
         />
-        <Filter value={state} change={setState} />
+        <Filter label="全部分配状态" value={state} change={setState} />
         <div className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
           创建日期
           <Input
@@ -296,35 +348,22 @@ export function Roles({ data, inspect, save, refresh, readOnly }: ListProps & Ed
             onChange={(e) => setEnd(e.target.value)}
           />
         </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={!start && !end && !code && !keyword && state === "all"}
-          onClick={() => {
-            setCode("");
-            setStart("");
-            setEnd("");
-            setState("all");
-            setKeyword("");
-          }}
-        >
-          重置
-        </Button>
-      </div>
+        <SearchBox value={keyword} change={setKeyword} label="搜索动作或标识" />
+      </ListTools>
       <div className="overflow-x-auto">
         <table className="data-table">
           <thead>
             <tr>
-              <th>角色名称</th>
-              <th>权限字符</th>
+              {table.heading("角色名称")}
+              {table.heading("权限字符")}
               <th>数据范围</th>
               <th>分配状态</th>
-              <th>创建时间</th>
+              {table.heading("创建时间")}
               <th className="text-right">操作</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((item) => (
+            {table.visible.map((item) => (
               <tr key={item.id}>
                 <td className="font-medium">{item.name}</td>
                 <td className="font-mono text-xs">{item.code}</td>
@@ -335,7 +374,7 @@ export function Roles({ data, inspect, save, refresh, readOnly }: ListProps & Ed
                 <td>
                   <State enabled={item.assignable} />
                 </td>
-                <td>{item.createdAt.slice(0, 16).replace("T", " ")}</td>
+                <td>{item.createdAt.slice(0, 19).replace("T", " ")}</td>
                 <td className="text-right">
                   <Button
                     size="sm"
@@ -357,6 +396,7 @@ export function Roles({ data, inspect, save, refresh, readOnly }: ListProps & Ed
                       修改
                     </Button>
                   )}
+                  <RoleDetails item={item} data={data} />
                 </td>
               </tr>
             ))}
@@ -364,6 +404,7 @@ export function Roles({ data, inspect, save, refresh, readOnly }: ListProps & Ed
         </table>
       </div>
       {!rows.length && <Empty>{start && end && start > end ? "结束日期不能早于起始日期" : "没有匹配的角色"}</Empty>}
+      {table.pager}
       <p className="text-muted-foreground border-t px-4 py-3 text-xs">
         虚构岗位仅用于草案预览。停用角色停止新分配，已有分配保留至手动撤销。
       </p>
@@ -374,7 +415,33 @@ export function Roles({ data, inspect, save, refresh, readOnly }: ListProps & Ed
   );
 }
 
-export type MenuProps = { data: Directory; selected: string; select: (id: string) => void };
+function RoleDetails({ data, item }: { data: Directory; item: ProfileRole }) {
+  const label = choiceName(data.roles, item);
+  const people = data.users.filter((entry) => entry.roleIds.includes(item.id));
+  return (
+    <>
+      <RowInfo label={`查看数据范围 · ${label}`} icon={<CircleCheck />}>
+        <p>档案数据范围 · {scopes[item.scope]}</p>
+        {item.departmentIds.length > 0 && <p>指定部门 · {names(data.departments, item.departmentIds)}</p>}
+        <p className="text-muted-foreground text-xs">仅展示虚构角色的范围设置，实际登录权限不变。</p>
+      </RowInfo>
+      <RowInfo label={`查看已分配用户 · ${label}`} icon={<UserRound />}>
+        <p className="text-muted-foreground text-xs">本站虚构档案 · 只读 · 共 {people.length} 人</p>
+        {!people.length && <p>暂无分配此角色的用户档案</p>}
+        <ul className="space-y-1">
+          {people.map((person) => (
+            <li key={person.id}>
+              {person.name} · {person.id}
+              {!person.enabled && " · 已停用"}
+            </li>
+          ))}
+        </ul>
+      </RowInfo>
+    </>
+  );
+}
+
+export type MenuProps = { data: Directory; selected: string; select: (id: string) => void; reloadList?: () => void };
 
 export function Menus({
   data,
@@ -382,6 +449,7 @@ export function Menus({
   select,
   nodes,
   change,
+  reloadList,
 }: MenuProps & {
   nodes?: LayoutNode[];
   change?: (next: LayoutNode[]) => void;
@@ -410,7 +478,27 @@ export function Menus({
   }
   return (
     <section className="panel overflow-hidden">
-      <div className="flex flex-wrap items-center gap-3 p-4">
+      <ListTools
+        label="菜单列表"
+        summary={`菜单目录 · ${rows?.length ?? 0} 项`}
+        filtering={filtering || selected !== "all"}
+        reset={() => {
+          setKeyword("");
+          setStatus("all");
+          select("all");
+        }}
+        refresh={query ? filtered.reload : reloadList}
+        actions={
+          groups.length > 0 &&
+          !filtering && (
+            <Button size="sm" variant="outline" onClick={() => setCollapsed(collapsed.length ? [] : groups)}>
+              {collapsed.length ? "全部展开" : "全部收起"}
+            </Button>
+          )
+        }
+      >
+        <SearchBox value={keyword} change={setKeyword} label="搜索菜单、组件或权限标识" />
+        {nodes && <Filter label="全部菜单状态" value={status} change={setStatus} />}
         <Filter
           label="全部角色"
           options={data.roles}
@@ -421,26 +509,7 @@ export function Menus({
             setCollapsed([]);
           }}
         />
-        <SearchBox value={keyword} change={setKeyword} label="搜索菜单、组件或权限标识" />
-        {nodes && <Filter label="全部菜单状态" value={status} change={setStatus} />}
-        {filtering && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setKeyword("");
-              setStatus("all");
-            }}
-          >
-            清除筛选
-          </Button>
-        )}
-        {groups.length > 0 && !filtering && (
-          <Button size="sm" variant="outline" onClick={() => setCollapsed(collapsed.length ? [] : groups)}>
-            {collapsed.length ? "全部展开" : "全部收起"}
-          </Button>
-        )}
-      </div>
+      </ListTools>
       {nodes && (
         <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
           目录保留{profile ? "所选岗位的" : "全部"}动作，含已停用入口。点击排序只改变列表显示。
@@ -452,11 +521,11 @@ export function Menus({
       {!rows && <Pending {...filtered} />}
       {rows && !rows.length && <Empty>没有匹配的菜单或动作</Empty>}
       {rows && rows.length > 0 && (
-        <div className="overflow-x-auto">
+        <div className="max-h-[60dvh] overflow-auto">
           <table className="data-table">
-            <thead>
+            <thead className="bg-background sticky top-0 z-10">
               <tr>
-                <th>菜单层级</th>
+                <th>菜单名称</th>
                 <th aria-sort={descending ? "descending" : "ascending"}>
                   <button type="button" aria-label="切换同级菜单排序" onClick={() => setDescending(!descending)}>
                     排序 {descending ? "↓" : "↑"}
@@ -466,7 +535,7 @@ export function Menus({
                 <th>组件标识</th>
                 {nodes && <th>状态</th>}
                 <th>虚构岗位动作与权限标识</th>
-                {change && <th className="text-right">操作</th>}
+                <th className="text-right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -511,29 +580,30 @@ export function Menus({
                         ))}
                       </div>
                     </td>
-                    {change && nodes && node && pathOnly && <td />}
-                    {change && nodes && node && !pathOnly && (
-                      <td className="text-right">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`调整${node.name}位置`}
-                          onClick={() => setMoving(node)}
-                        >
-                          调整位置
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={`${node.enabled ? "停用" : "启用"}${node.name}`}
-                          onClick={() =>
-                            change(nodes.map((row) => (row.id === node.id ? { ...row, enabled: !row.enabled } : row)))
-                          }
-                        >
-                          {node.enabled ? "停用" : "启用"}
-                        </Button>
-                      </td>
-                    )}
+                    <td className="text-right">
+                      {change && nodes && node && !pathOnly && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`调整${node.name}位置`}
+                            onClick={() => setMoving(node)}
+                          >
+                            调整位置
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`${node.enabled ? "停用" : "启用"}${node.name}`}
+                            onClick={() =>
+                              change(nodes.map((row) => (row.id === node.id ? { ...row, enabled: !row.enabled } : row)))
+                            }
+                          >
+                            {node.enabled ? "停用" : "启用"}
+                          </Button>
+                        </>
+                      )}
+                    </td>
                   </tr>
                 );
               })}

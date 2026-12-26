@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { ChevronDown, FolderTree, UserPlus, UsersRound } from "lucide-react";
+import { ChevronDown, FolderTree, Grid2X2, LayoutGrid, UserPlus, UsersRound } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -18,11 +18,12 @@ import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import { AccountTrial, useAccountTrial } from "./account-trial";
 import { Branch, Filter, SearchBox, State } from "./filters";
+import { ListTools, RowInfo, useTableRows } from "./list-tools";
 import {
   actionNames,
-  ancestry,
   changes,
   choiceName,
+  type Directory,
   type EditorProps,
   members,
   names,
@@ -31,15 +32,45 @@ import {
   scopes,
   toggle,
 } from "./organization";
+import { departmentTree } from "./organization-view";
 import { type ProfileProps, useProfileSave } from "./profile-save";
 import { PreviewStatus } from "./use-preview";
 
-type UsersProps = EditorProps & { department: string; select: (id: string) => void };
+type UsersProps = EditorProps & { department: string; select: (id: string) => void; reloadList?: () => void };
+const columns = ["姓名", "档案号", "部门", "档案角色", "状态"];
 
-export function Users({ data, department, select, save, refresh, readOnly }: UsersProps) {
+function ProfileMenus({ data, roleIds, collapsible }: { data: Directory; roleIds: string[]; collapsible?: boolean }) {
+  const codes = new Set(data.roles.filter((r) => roleIds.includes(r.id)).flatMap((r) => r.permissions));
+  const content = (
+    <>
+      <p className="text-muted-foreground mt-2 text-xs">此处汇总虚构岗位配置，本站范围见电站授权预览。</p>
+      {!codes.size && <p className="mt-2 text-xs">暂无菜单动作</p>}
+      {data.menus.map((menu) => {
+        const actions = Object.entries(menu.actions).filter(([code]) => codes.has(code));
+        if (!actions.length) return null;
+        return (
+          <div key={menu.id} className="mt-2 text-xs">
+            <strong>{menu.name}</strong> · {actions.map(([, name]) => name).join("、")}
+          </div>
+        );
+      })}
+    </>
+  );
+  if (!collapsible) return content;
+  return (
+    <details className="bg-muted/50 rounded-lg p-3">
+      <summary className="cursor-pointer">所选角色的菜单与动作（{codes.size}）</summary>
+      {content}
+    </details>
+  );
+}
+
+export function Users({ data, department, select, save, refresh, readOnly, reloadList }: UsersProps) {
   const { role, station, actorId } = useStation();
   const editable = role === "operator" && !readOnly;
   const [keyword, setKeyword] = useState("");
+  const [name, setName] = useState("");
+  const [hidden, setHidden] = useState<string[]>([]);
   const [state, setState] = useState("all");
   const [assignedRole, setAssignedRole] = useState("all");
   const [departmentQuery, setDepartmentQuery] = useState("");
@@ -47,23 +78,8 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
   const [current, setCurrent] = useState<Profile | "new">();
   const [createdId, setCreatedId] = useState<string>();
   const trial = useAccountTrial(data);
-  if (data.stationId !== station.id) {
-    return (
-      <Failure failure={{ message: "人员档案与当前站点不符，请重新加载。", conflict: true }} onRefresh={refresh} />
-    );
-  }
   const created = data.users.find((item) => item.id === createdId);
-  const term = departmentQuery.trim().toLowerCase();
-  const tree = data.departments.map((item) => ({
-    item,
-    parents: ancestry(data.departments, item),
-    match: Boolean(term) && [item.name, item.id].some((value) => value.toLowerCase().includes(term)),
-  }));
-  const matches = tree.filter((node) => node.match);
-  const ancestors = new Set(matches.flatMap((node) => node.parents));
-  const visibleTree = term
-    ? tree.filter(({ item, match }) => match || ancestors.has(item.id))
-    : tree.filter(({ parents }) => !parents.some((id) => collapsed.includes(id)));
+  const { term, tree, matches, ancestors, visibleTree } = departmentTree(data.departments, departmentQuery, collapsed);
   const selected = tree.find(({ item }) => item.id === department);
   const path = selected
     ? [...selected.parents, department].map((id) => names(data.departments, [id])).join(" / ")
@@ -71,10 +87,26 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
   const q = keyword.trim().toLowerCase();
   const rows = (department ? members(data, department) : data.users).filter(
     (item) =>
+      item.name.toLowerCase().includes(name.trim().toLowerCase()) &&
       (assignedRole === "all" || item.roleIds.includes(assignedRole)) &&
       (state === "all" || item.enabled === (state === "enabled")) &&
       [item.id, item.name, names(data.roles, item.roleIds)].join(" ").toLowerCase().includes(q),
   );
+  const table = useTableRows(rows, { 姓名: (item) => item.name, 档案号: (item) => item.id });
+  function reset() {
+    select("");
+    setDepartmentQuery("");
+    setAssignedRole("all");
+    setName("");
+    setKeyword("");
+    setState("all");
+    table.first();
+  }
+  if (data.stationId !== station.id) {
+    return (
+      <Failure failure={{ message: "人员档案与当前站点不符，请重新加载。", conflict: true }} onRefresh={refresh} />
+    );
+  }
   return (
     <div className="grid items-start gap-4 @3xl:grid-cols-[14rem_minmax(0,1fr)]">
       {trial && (
@@ -116,6 +148,7 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
             onClick={() => {
               select("");
               setDepartmentQuery("");
+              table.first();
             }}
             aria-pressed={!department}
             className="w-full justify-start"
@@ -142,7 +175,10 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
                   variant={department === item.id ? "secondary" : "ghost"}
                   className="h-auto min-h-9 min-w-0 flex-1 justify-between px-2 text-left [overflow-wrap:anywhere] whitespace-normal"
                   aria-pressed={department === item.id}
-                  onClick={() => select(item.id)}
+                  onClick={() => {
+                    select(item.id);
+                    table.first();
+                  }}
                 >
                   <span className={term && !match ? "text-muted-foreground" : undefined}>
                     {choiceName(data.departments, item)}
@@ -158,24 +194,51 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
         <p className="text-muted-foreground border-t px-4 py-3 text-xs">含下级与兼职，同一人员只计一次。</p>
       </aside>
       <section className="panel overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-          <h2 className="panel-title">
-            {path} · {rows.length} 人
-          </h2>
-          <div className="flex flex-wrap gap-2">
-            <SearchBox value={keyword} change={setKeyword} label="搜索姓名、档案号或角色" />
-            <Filter label="全部角色" value={assignedRole} change={setAssignedRole} options={data.roles} quoteNames />
-            <Filter value={state} change={setState} />
-            {editable && (
+        <ListTools
+          label="用户列表"
+          summary={`${path} · ${rows.length} 人`}
+          refresh={reloadList}
+          filtering={Boolean(q || name.trim() || state !== "all" || assignedRole !== "all")}
+          onSearch={table.first}
+          reset={reset}
+          actions={
+            editable && (
               <Button size="sm" onClick={() => setCurrent("new")}>
                 <UserPlus /> 新增人员档案
               </Button>
-            )}
-          </div>
-        </div>
-        {created && !rows.includes(created) && (
+            )
+          }
+          columns={
+            <RowInfo label="用户表显示列" icon={<Grid2X2 />}>
+              {columns.map((label) => (
+                <label key={label} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    className="accent-primary size-4"
+                    checked={!hidden.includes(label)}
+                    disabled={
+                      (label === "姓名" && hidden.includes("档案号")) || (label === "档案号" && hidden.includes("姓名"))
+                    }
+                    onChange={() => setHidden(toggle(hidden, label))}
+                  />
+                  {label}
+                </label>
+              ))}
+              <p className="text-muted-foreground text-xs">姓名和档案号至少保留一列。</p>
+              <Button size="sm" variant="outline" disabled={!hidden.length} onClick={() => setHidden([])}>
+                恢复默认列
+              </Button>
+            </RowInfo>
+          }
+        >
+          <SearchBox value={name} change={setName} label="姓名" />
+          <SearchBox value={keyword} change={setKeyword} label="搜索姓名、档案号或角色" />
+          <Filter label="全部档案状态" value={state} change={setState} />
+          <Filter label="全部角色" value={assignedRole} change={setAssignedRole} options={data.roles} quoteNames />
+        </ListTools>
+        {created && !table.visible.includes(created) && (
           <div role="status" className="bg-muted/50 flex flex-wrap items-center gap-2 px-4 py-2 text-xs">
-            新增的虚构档案 {created.name}（{created.id}）不在当前筛选范围内。
+            新增的虚构档案 {created.name}（{created.id}）不在当前页。
             <Button variant="link" size="xs" onClick={() => setCurrent(created)}>
               查看新档案
             </Button>
@@ -185,34 +248,39 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
           <table className="data-table">
             <thead>
               <tr>
-                <th>姓名 / 档案号</th>
-                <th>归属部门</th>
-                <th>档案角色</th>
-                <th>状态</th>
+                {!hidden.includes("姓名") && table.heading("姓名")}
+                {!hidden.includes("档案号") && table.heading("档案号")}
+                {!hidden.includes("部门") && <th>部门</th>}
+                {!hidden.includes("档案角色") && <th>档案角色</th>}
+                {!hidden.includes("状态") && <th>状态</th>}
                 <th className="text-right">操作</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((item) => (
+              {table.visible.map((item) => (
                 <tr key={item.id}>
-                  <td>
-                    <div className="font-medium">{item.name}</div>
-                    <div className="text-muted-foreground text-xs">{item.id}</div>
-                  </td>
-                  <td>
-                    {names(data.departments, [item.primaryDepartmentId])}
-                    {item.otherDepartmentIds.length > 0 && (
-                      <p className="text-muted-foreground text-xs">
-                        兼任 · {names(data.departments, item.otherDepartmentIds)}
-                      </p>
-                    )}
-                  </td>
-                  <td>
-                    <div className="max-w-52 min-w-24 whitespace-normal">{names(data.roles, item.roleIds)}</div>
-                  </td>
-                  <td>
-                    <State enabled={item.enabled} />
-                  </td>
+                  {!hidden.includes("姓名") && <td className="font-medium">{item.name}</td>}
+                  {!hidden.includes("档案号") && <td className="text-muted-foreground text-xs">{item.id}</td>}
+                  {!hidden.includes("部门") && (
+                    <td>
+                      {names(data.departments, [item.primaryDepartmentId])}
+                      {item.otherDepartmentIds.length > 0 && (
+                        <p className="text-muted-foreground text-xs">
+                          兼任 · {names(data.departments, item.otherDepartmentIds)}
+                        </p>
+                      )}
+                    </td>
+                  )}
+                  {!hidden.includes("档案角色") && (
+                    <td>
+                      <div className="max-w-52 min-w-24 whitespace-normal">{names(data.roles, item.roleIds)}</div>
+                    </td>
+                  )}
+                  {!hidden.includes("状态") && (
+                    <td>
+                      <State enabled={item.enabled} />
+                    </td>
+                  )}
                   <td className="text-right">
                     <Button
                       size="sm"
@@ -223,6 +291,10 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
                     >
                       {editable ? "档案与角色" : "查看档案"}
                     </Button>
+                    <RowInfo label={`${item.name} · 用户角色菜单总览`} icon={<LayoutGrid />}>
+                      <p>档案角色 · {names(data.roles, item.roleIds)}</p>
+                      <ProfileMenus data={data} roleIds={item.roleIds} />
+                    </RowInfo>
                   </td>
                 </tr>
               ))}
@@ -233,21 +305,12 @@ export function Users({ data, department, select, save, refresh, readOnly }: Use
         {data.users.length > 0 && !rows.length && (
           <Empty>
             暂无匹配的用户档案
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                select("");
-                setDepartmentQuery("");
-                setAssignedRole("all");
-                setKeyword("");
-                setState("all");
-              }}
-            >
+            <Button variant="outline" size="sm" onClick={reset}>
               查看全部成员
             </Button>
           </Empty>
         )}
+        {table.pager}
       </section>
       {current && (
         <ProfileDialog
@@ -307,7 +370,6 @@ function ProfileDialog(props: ProfileProps & { linked?: boolean }) {
     (item) => item.id !== user?.id && item.name.trim().toLowerCase() === body.name.toLowerCase(),
   );
 
-  const codes = new Set(data.roles.filter((r) => roleIds.includes(r.id)).flatMap((r) => r.permissions));
   return (
     <Dialog
       open
@@ -452,19 +514,7 @@ function ProfileDialog(props: ProfileProps & { linked?: boolean }) {
               </>
             )}
           </section>
-          <details className="bg-muted/50 rounded-lg p-3">
-            <summary className="cursor-pointer">所选角色的菜单与动作（{codes.size}）</summary>
-            <p className="text-muted-foreground mt-2 text-xs">此处汇总岗位配置，本站范围见电站授权预览。</p>
-            {data.menus.map((menu) => {
-              const actions = Object.entries(menu.actions).filter(([code]) => codes.has(code));
-              if (!actions.length) return null;
-              return (
-                <div key={menu.id} className="mt-2 text-xs">
-                  <strong>{menu.name}</strong> · {actions.map(([, name]) => name).join("、")}
-                </div>
-              );
-            })}
-          </details>
+          <ProfileMenus data={data} roleIds={roleIds} collapsible />
         </div>
         <DialogFooter className="flex-col sm:flex-col">
           {form.error}

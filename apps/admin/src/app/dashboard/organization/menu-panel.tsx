@@ -1,5 +1,3 @@
-import { useState } from "react";
-
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
@@ -9,12 +7,16 @@ import { timestamp } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { type MenuProps, Menus } from "./catalog";
+import { useListRefresh } from "./list-tools";
 import { LocalMenu } from "./menu-apply";
 import { isMenuLayout } from "./menu-navigation";
 import { MenuHistory, MenuPreview } from "./menu-review";
 import { type MenuEditorProps, type MenuState, useMenuSave } from "./menu-save";
+import { WorkspaceMenu } from "./workspace-menu";
 
-export function MenuPanel({ report, ...props }: MenuProps & { report: (state: MenuState) => void }) {
+type View = { view: string; setView: (value: string) => void };
+
+export function MenuPanel({ report, ...props }: MenuProps & View & { report: (state: MenuState) => void }) {
   const { role, station } = useStation();
   const { data } = props;
   const supported = data.menuLayoutEditing === true && data.stationId === station.id;
@@ -35,16 +37,17 @@ export function MenuPanel({ report, ...props }: MenuProps & { report: (state: Me
   return <MenuWorkspace {...props} layout={layout} report={report} reload={request.reload} replace={request.replace} />;
 }
 
-function MenuWorkspace(props: MenuProps & MenuEditorProps) {
-  const { data, layout, selected, select } = props;
+function MenuWorkspace(props: MenuProps & MenuEditorProps & View) {
+  const { data, layout, selected, select, view, setView } = props;
   const { role } = useStation();
   const editor = useMenuSave(props);
   const { draft, source, busy, unconfirmed, editable, failure } = editor;
-  const [view, setView] = useState("settings");
   const preview = () => setView("preview");
   const locked = unconfirmed || failure?.conflict;
+  const list = useListRefresh("organization/menu-layout", layout, props.replace);
+  const refresh = draft || locked ? editor.refresh : list.refresh;
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" inert={list.busy} aria-busy={list.busy}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <h2 className="panel-title">虚构菜单方案</h2>
@@ -82,14 +85,23 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps) {
         </div>
       )}
       <Failure failure={failure} onRefresh={editor.refresh} />
+      {list.busy && (
+        <p role="status" className="text-muted-foreground text-sm">
+          正在刷新菜单…
+        </p>
+      )}
+      <Failure failure={list.failure} onRefresh={refresh} />
       {editor.discardDialog}
       <Tabs value={view} onValueChange={(value) => !busy && setView(value)} className="min-w-0 gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <TabsList aria-label="菜单方案视图">
-            <TabsTrigger value="settings">目录与设置</TabsTrigger>
-            <TabsTrigger value="preview">导航预览</TabsTrigger>
-            <TabsTrigger value="history">方案历史</TabsTrigger>
-          </TabsList>
+          <div className="max-w-full overflow-x-auto">
+            <TabsList aria-label="菜单方案视图">
+              <TabsTrigger value="workspace">工作台目录</TabsTrigger>
+              <TabsTrigger value="settings">目录与设置</TabsTrigger>
+              <TabsTrigger value="preview">导航预览</TabsTrigger>
+              <TabsTrigger value="history">方案历史</TabsTrigger>
+            </TabsList>
+          </div>
           {draft && (
             <span role="status" className="text-xs text-(--series-primary)">
               {source && `按菜单 V${source} 恢复 · `}
@@ -97,6 +109,9 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps) {
             </span>
           )}
         </div>
+        <TabsContent value="workspace" className="min-w-0">
+          <WorkspaceMenu nodes={layout.nodes} refresh={busy ? undefined : refresh} />
+        </TabsContent>
         <TabsContent value="settings" forceMount className="min-w-0 data-[state=inactive]:hidden">
           <Menus
             data={data}
@@ -104,6 +119,7 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps) {
             select={select}
             nodes={draft ?? layout.nodes}
             change={editable ? editor.change : undefined}
+            reloadList={busy ? undefined : refresh}
           />
         </TabsContent>
         <TabsContent value="preview">
