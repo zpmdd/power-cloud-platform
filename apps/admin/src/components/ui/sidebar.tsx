@@ -162,6 +162,20 @@ function Sidebar({
   collapsible?: "offcanvas" | "icon" | "none"
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
+  const panel = React.useRef<HTMLDivElement>(null)
+  const offscreen = !isMobile && collapsible === "offcanvas" && state === "collapsed"
+  const [inert, setInert] = React.useState(offscreen)
+
+  React.useLayoutEffect(() => {
+    // Move focus before inert can blur the active control.
+    const sidebar = panel.current
+    if (offscreen && sidebar?.contains(document.activeElement)) {
+      sidebar.closest('[data-slot="sidebar-wrapper"]')
+        ?.querySelector<HTMLButtonElement>('[data-slot="sidebar-trigger"]')
+        ?.focus()
+    }
+    setInert(offscreen)
+  }, [offscreen])
 
   if (collapsible === "none") {
     return (
@@ -206,6 +220,8 @@ function Sidebar({
 
   return (
     <div
+      ref={panel}
+      inert={inert}
       className="group peer hidden text-sidebar-foreground md:block"
       data-state={state}
       data-collapsible={state === "collapsed" ? collapsible : ""}
@@ -255,12 +271,13 @@ function SidebarTrigger({
   onClick,
   ...props
 }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar()
+  const { toggleSidebar, isMobile, openMobile, open } = useSidebar()
 
   return (
     <Button
       data-sidebar="trigger"
       data-slot="sidebar-trigger"
+      aria-expanded={isMobile ? openMobile : open}
       variant="ghost"
       size="icon-sm"
       className={cn(className)}

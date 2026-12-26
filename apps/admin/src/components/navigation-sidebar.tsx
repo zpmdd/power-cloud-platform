@@ -20,7 +20,8 @@ export function NavigationSidebar({ label, ...props }: ComponentProps<typeof Sid
         data-mobile="true"
         aria-describedby={undefined}
         showCloseButton={false}
-        className="bg-sidebar text-sidebar-foreground gap-0 p-0 [--sidebar-width:18rem]"
+        overlayClassName="motion-reduce:animate-none!"
+        className="bg-sidebar text-sidebar-foreground gap-0 p-0 [--sidebar-width:18rem] motion-reduce:animate-none! motion-reduce:transition-none!"
       >
         <SheetHeader className="sr-only">
           <SheetTitle>{label}</SheetTitle>
