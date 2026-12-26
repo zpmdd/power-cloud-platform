@@ -122,12 +122,15 @@ class Connection:
             return result.read(self._cursor)
         except Exception as exc:
             code = getattr(exc, "code", None) or (exc.args[0] if exc.args else None)
-            if code == 1062 or (not self.mysql and re.search(r"(?<!\d)-6602(?!\d)", str(exc))):
+            # dmPython 将外键冲突和部门版本触发器归入 DatabaseError，错误号在消息前缀。
+            if not self.mysql and (match := re.match(r"\[CODE:(-\d+)\b", str(exc))):
+                code = int(match[1])
+            if code in (1062, -6602):
                 if ignore:
                     return result
                 message = "duplicate_terminal_code" if "terminals_records" in sql else "记录已存在"
                 raise IntegrityError(message) from None
-            if code in (1451, 1452, 3819, 1644) or "IntegrityError" in type(exc).__name__:
+            if code in (1451, 1452, 3819, 1644, -2672, -20001) or "IntegrityError" in type(exc).__name__:
                 raise IntegrityError("数据约束不符") from None
             raise OperationalError("数据库操作失败") from None
 

@@ -126,6 +126,10 @@ class NativeTest(unittest.TestCase):
             self.assertFalse(db.in_transaction)
             db.begin_write()
             self.assertTrue(db.in_transaction)
+            db.execute("INSERT INTO organization_departments VALUES('S1',1,'[]')")
+            with self.assertRaises(IntegrityError):
+                db.execute("UPDATE organization_state SET version=2 WHERE station='S1'")
+            db.rollback()
 
         # 月检登记与原件必须双向对应，两类失败均保留原样例。
         query = "SELECT * FROM checklists_project_months ORDER BY projectId,month"
@@ -177,6 +181,8 @@ class NativeTest(unittest.TestCase):
             item = self.request("operator", attachments, dict(test_photo_access.photo(picture),
                                 registerVersion=1, version=0, requestId=secrets.token_hex(16)))
             original = attachments + "/" + item["id"]
+            with self.assertRaises(IntegrityError), session(settings(), self.mode, write=True) as db:
+                db.execute("UPDATE assets_register_attachments SET registerVersion=99 WHERE id=?", (item["id"],))
             self.request("reviewer", original.replace("S1-D1", "S1-D2"), status=404)
             self.request("operator", original.replace("/S1/", "/S2/"), status=403)
             first = self.request("operator", url + "tasks", dict(planId="S1-P2", planVersion=1))
