@@ -9,8 +9,9 @@ import { Button } from "@/components/ui/button";
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
+import { homeHref } from "./business";
 import { useMenuWorkspace } from "./menu-application";
-import { pageFor, pathOf, tabGroups } from "./navigation";
+import { pageFor, pageLabel, pathOf, tabGroups } from "./navigation";
 
 function normalize(text: string) {
   return text.toLowerCase().replace(/\s+/g, "");
@@ -28,6 +29,8 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
   const list = useRef<HTMLDivElement>(null);
   const opened = useRef<HTMLButtonElement>(null);
   const activePin = pinned.includes(path);
+  const permanent = path === homeHref;
+  const restore = closed.length ? pageFor(closed[0], available) : undefined;
   const hasCurrent = tabs.some((item) => pathOf(item) === path);
   const others = tabs.map(pathOf).filter((url) => url !== path && !pinned.includes(url));
   const term = normalize(query);
@@ -40,8 +43,9 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
           const page = pageFor(href, available);
           if (!page) return [];
           const detail = page.group;
-          const text = [page.title, page.short, page.id, page.keywords, detail].join(" ");
-          return !term || normalize(text).includes(term) ? [{ page, href, detail }] : [];
+          const title = pageLabel(page, available);
+          const text = [title, page.short, page.id, page.keywords, detail].join(" ");
+          return !term || normalize(text).includes(term) ? [{ page, href, detail, title }] : [];
         }),
       }))
     : [];
@@ -177,7 +181,7 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
               ({ label, items }) =>
                 items.length > 0 && (
                   <CommandGroup key={label} heading={label}>
-                    {items.map(({ page, href, detail }) => {
+                    {items.map(({ page, href, detail, title }) => {
                       const active = pathOf(page.url) === path;
                       const Icon = page.icon;
                       return (
@@ -194,7 +198,7 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
                           {Icon && <Icon />}
                           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                             <span className="flex items-center gap-1.5">
-                              {page.title}
+                              {title}
                               {pinned.includes(pathOf(page.url)) && (
                                 <Pin aria-label="已固定" className="size-3.5 text-(--series-primary)" />
                               )}
@@ -218,18 +222,22 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
             <span className="px-1 py-1 text-xs text-(--axis-ink)">选择标签重新打开页面</span>
           ) : (
             <>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={!hasCurrent}
-                aria-label={activePin ? "取消固定" : "固定当前标签"}
-                aria-pressed={activePin}
-                onClick={() => togglePin(path)}
-                className="gap-1 px-1.5 text-xs"
-              >
-                {activePin ? <PinOff /> : <Pin />}
-                {activePin ? "取消固定" : "固定当前"}
-              </Button>
+              {permanent ? (
+                <span className="px-1.5 text-xs text-(--axis-ink)">首页常驻</span>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!hasCurrent}
+                  aria-label={activePin ? "取消固定" : "固定当前标签"}
+                  aria-pressed={activePin}
+                  onClick={() => togglePin(path)}
+                  className="gap-1 px-1.5 text-xs"
+                >
+                  {activePin ? <PinOff /> : <Pin />}
+                  {activePin ? "取消固定" : "固定当前"}
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="ghost"
@@ -251,8 +259,8 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
                 variant="ghost"
                 className="gap-1 px-1.5 text-xs"
                 aria-label="重新打开已关闭的标签"
-                title={closed.length ? `恢复 ${pageFor(closed[0], available)?.title}` : "没有可恢复的标签"}
-                disabled={!closed.length}
+                title={restore ? `恢复 ${pageLabel(restore, available)}` : "没有可恢复的标签"}
+                disabled={!restore}
                 onClick={() => navigate(closed[0])}
               >
                 <RotateCcw />

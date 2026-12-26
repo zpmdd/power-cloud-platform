@@ -305,10 +305,9 @@ export function menuSelection(path: string, current: string, available: Page[], 
 
 // 工作台按页面保留一个标签。临时隐藏入口时保留原固定、关闭和访问记录，恢复后仍可使用。
 export function visibleWorkspace(state: WorkspaceState & { path: string }, available: Page[], selections: Selections) {
-  if (available === pages) return { ...state, current: pageFor(state.path) };
   const resolve = (href: string) => {
-    const target = selections[href] ?? initialEntries[href] ?? href;
-    return pageFor(target, available) ?? (!selections[href] ? pageFor(href, available) : undefined);
+    const target = selections[href] ?? initialEntries[href];
+    return pageFor(href, available) ?? (target ? pageFor(target, available) : undefined);
   };
   const visible = (list: string[]) =>
     list.flatMap((href) => {

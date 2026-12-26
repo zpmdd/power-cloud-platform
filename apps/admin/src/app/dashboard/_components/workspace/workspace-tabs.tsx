@@ -7,8 +7,9 @@ import { Pin, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 import { useScope } from "../scope";
+import { homeHref } from "./business";
 import { useMenuWorkspace } from "./menu-application";
-import { pageFor, pathOf } from "./navigation";
+import { pageFor, pageLabel, pathOf } from "./navigation";
 import { TabManager } from "./tab-manager";
 import { WorkspaceLink } from "./workspace";
 
@@ -120,7 +121,8 @@ export function WorkspaceTabs() {
           const route = pathOf(page.url);
           const active = route === path;
           const fixed = pinned.includes(route);
-          const Icon = fixed ? Pin : page.icon;
+          const Icon = fixed && route !== homeHref ? Pin : page.icon;
+          const label = pageLabel(page, available);
           return (
             <div
               key={page.url}
@@ -147,7 +149,7 @@ export function WorkspaceTabs() {
                 className="focus-visible:ring-ring flex h-full min-w-0 items-center gap-1.5 rounded-md px-2 whitespace-nowrap focus-visible:ring-2 focus-visible:ring-inset"
               >
                 {Icon && <Icon className="size-3.5 shrink-0" />}
-                <span className="truncate">{page.title}</span>
+                <span className="truncate">{label}</span>
               </WorkspaceLink>
 
               {!fixed && tabs.length > 1 && (
@@ -155,7 +157,7 @@ export function WorkspaceTabs() {
                   size="icon-xs"
                   variant="ghost"
                   className="text-muted-foreground hover:bg-muted-foreground/15 size-7 shrink-0 max-md:h-10 max-md:w-9 pointer-coarse:size-10"
-                  aria-label={`关闭标签 ${page.title}`}
+                  aria-label={`关闭标签 ${label}`}
                   tabIndex={active ? 0 : -1}
                   onClick={() => close(route, true)}
                 >

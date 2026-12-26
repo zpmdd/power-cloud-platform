@@ -36,7 +36,16 @@ import {
   visibleWorkspace,
   workspaceGroups,
 } from "./menu-apply";
-import { defaultGroups, type Page, type PageGroup, pageFor, pages } from "./navigation";
+import {
+  dashboardGroups,
+  defaultGroups,
+  homeGroup,
+  type Page,
+  type PageGroup,
+  pageFor,
+  workspaceDefaults,
+  workspacePages,
+} from "./navigation";
 import { useWorkspace } from "./workspace";
 
 type Status = {
@@ -182,16 +191,17 @@ export function MenuApplicationProvider({ children }: { children: ReactNode }) {
   }
 
   const layout = status?.layout;
-  const loading = !!status?.stored && !!status.checking && !layout;
+  const loading = (!!key && !status) || (!!status?.stored && !!status.checking && !layout);
   const groups = useMemo(() => {
-    if (loading) return [];
+    if (loading) return [homeGroup];
     const base = layout
       ? workspaceGroups(layout).map((group) => ({ ...group, id: `${key}.${group.id}` }))
       : defaultGroups;
-    return accountGroups(base, hiddenPages);
+    const filtered = accountGroups(base, hiddenPages);
+    return filtered === defaultGroups ? workspaceDefaults : dashboardGroups(filtered, !!layout);
   }, [layout, loading, key, hiddenPages]);
   const available = useMemo(
-    () => (groups === defaultGroups ? pages : groups.flatMap((group) => group.items)),
+    () => (groups === workspaceDefaults ? workspacePages : groups.flatMap((group) => group.items)),
     [groups],
   );
   const select = (path: string, href: string) => setSelections((previous) => ({ ...previous, [path]: href }));
@@ -217,7 +227,7 @@ export function MenuApplicationProvider({ children }: { children: ReactNode }) {
 export function useMenuWorkspace() {
   const ws = useWorkspace();
   const menu = useMenuApplication();
-  const available = menu?.available ?? pages;
+  const available = menu?.available ?? workspacePages;
   const selections = menu?.selections;
   const view = useMemo(() => visibleWorkspace(ws, available, selections ?? {}), [ws, available, selections]);
   return {
@@ -225,7 +235,7 @@ export function useMenuWorkspace() {
     ...view,
     available,
     prepareSearch: menu?.prepareSearch,
-    groups: menu?.groups ?? defaultGroups,
+    groups: menu?.groups ?? workspaceDefaults,
     closeTabs: (paths: string[]) => ws.closeTabs(paths, view.tabs),
   };
 }

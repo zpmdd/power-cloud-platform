@@ -17,7 +17,7 @@ import { useSidebar } from "@/components/ui/sidebar";
 import { useScope } from "../scope";
 import { useMenuWorkspace } from "../workspace/menu-application";
 import { deviceSearch, namedTabSearch, productionSearch, recordSearch, reportSearch } from "../workspace/menu-apply";
-import { searchGroups } from "../workspace/navigation";
+import { pageLabel, searchGroups } from "../workspace/navigation";
 import { useWorkspace } from "../workspace/workspace";
 
 function SearchMenu() {
@@ -53,7 +53,7 @@ function SearchMenu() {
               >
                 <page.icon />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span>{page.title}</span>
+                  <span>{pageLabel(page, available)}</span>
                   {topic !== page.title && topic !== page.group && (
                     <span className="text-muted-foreground text-xs">{topic}</span>
                   )}

@@ -9,11 +9,13 @@ import {
   ClipboardList,
   ClipboardPenLine,
   Cpu,
+  Drone,
   Factory,
   Files,
   Gauge,
   GraduationCap,
   HardHat,
+  House,
   ListChecks,
   Network,
   Scale,
@@ -23,6 +25,8 @@ import {
   UsersRound,
   Wrench,
 } from "lucide-react";
+
+import { type BusinessView, businessEntries, businessHref, homeHref } from "./business";
 
 // Each phrase starts with the visible topic followed by its aliases.
 // The workspace tab manager also uses the combined keyword string.
@@ -345,12 +349,134 @@ export const pages = defaultGroups.flatMap((group) => group.items);
 export type Page = (typeof pages)[number];
 export type PageGroup = (typeof defaultGroups)[number];
 
-// 定制组“生产计划任务”和默认组“生产与巡检”可以同时出现。
-export const shortGroupLabel = (label: string) => (label === "生产计划任务" ? "计划" : label.slice(0, 2));
+const homeTitle = businessEntries[0].title;
+export const homeGroup: PageGroup = {
+  id: "work-home",
+  label: homeTitle,
+  items: [
+    { id: "work-home", url: homeHref, title: homeTitle, short: homeTitle, group: homeTitle, icon: House, ...topics() },
+  ],
+};
+
+const workGroupIds = {
+  "": "work-operations",
+  系统管理: "work-system",
+  电站模型管理: "work-production-models",
+  电量管理: "work-production-power",
+  生产方案管理: "work-production-plans",
+  生产计划管理: "work-production-tasks",
+  缺陷故障管理: "work-production-defects",
+  统计报表: "work-production-reports",
+  安全管理: "work-production-safety",
+};
+
+const shortNames: Partial<Record<BusinessView, string>> = {
+  operations: "运维",
+  knowledge: "知识",
+  models: "型号",
+  devices: "台账",
+  classifications: "分类",
+  positions: "位置",
+  grants: "授权",
+  terminals: "终端",
+  daily: "日报",
+  assessments: "细则",
+  "production-plans": "计划",
+  "production-items": "方案",
+  standards: "标准",
+  dispatch: "下达",
+  "production-create": "新建",
+  "inspection-create": "巡建",
+  "production-review": "审核",
+  "inspection-review": "巡审",
+  "production-execute": "执行",
+  "production-maintain": "维护",
+  "inspection-maintain": "巡维",
+  "defect-categories": "类别",
+  "shared-cases": "共享",
+  "generation-month": "月度",
+  "generation-year": "年度",
+  execution: "执行",
+  "monthly-analysis": "分析",
+  "safety-week": "周报",
+  "safety-month": "月报",
+  "safety-checks": "检查",
+  incidents: "事件",
+  tools: "器具",
+  "check-items": "项目",
+  "monthly-checks": "月检",
+  certificates: "持证",
+};
+
+// 新入口只从已经过账号筛选的模块生成。已应用的菜单保留自己的入口和顺序。
+export function dashboardGroups(base: PageGroup[], custom = false): PageGroup[] {
+  if (custom) return [homeGroup, ...base];
+  const modules = new Map(base.flatMap(({ items }) => items.map((page) => [page.id, page] as const)));
+  const work = new Map<string, PageGroup>();
+  for (const { key, title, section, group } of businessEntries) {
+    if (key === "home") continue;
+    const source = modules.get(section);
+    if (!source) continue;
+    const id = workGroupIds[group];
+    const label = group || "生产管理";
+    let directory = work.get(id);
+    if (!directory) {
+      directory = { id, label, items: [] };
+      work.set(id, directory);
+    }
+    directory.items.push({
+      id: `work-${key}`,
+      url: businessHref(key),
+      title,
+      short: shortNames[key] ?? title.slice(0, 2),
+      group: label,
+      icon: source.icon,
+      ...topics(),
+    });
+  }
+  const groups = [homeGroup, ...work.values(), ...base];
+  if (modules.has("devices")) {
+    groups.push({
+      id: "aerial",
+      label: "扩展功能",
+      items: [
+        {
+          id: "aerial",
+          url: "/dashboard/aerial",
+          title: "无人机管理",
+          short: "预留",
+          group: "扩展功能",
+          icon: Drone,
+          ...topics("无人机"),
+        },
+      ],
+    });
+  }
+  return groups;
+}
+
+export const workspaceDefaults = dashboardGroups(defaultGroups);
+export const workspacePages = workspaceDefaults.flatMap((group) => group.items);
+
+const groupNames = new Map([
+  ["生产计划任务", "计划"],
+  ["生产计划管理", "计划"],
+  ["生产方案管理", "方案"],
+  ["电站模型管理", "模型"],
+]);
+export const shortGroupLabel = (label: string) => groupNames.get(label) ?? label.slice(0, 2);
 
 export const pathOf = (href: string) => href.split("?")[0];
-export const pageFor = (href: string, available = pages) =>
-  available.find((page) => page.url === (available === pages ? pathOf(href) : href));
+export function pageFor(href: string, available = workspacePages) {
+  const url = available === workspacePages || available === pages ? pathOf(href) : href;
+  return available.find((page) => page.url === url);
+}
+
+export function pageLabel(page: Page, available: Page[]) {
+  const duplicate =
+    pages.includes(page) && available.some((item) => item.id.startsWith("work-") && item.title === page.title);
+  return duplicate ? `${page.title}（扩展）` : page.title;
+}
 
 type SearchLink = { page: Page; topic: string };
 
@@ -365,13 +491,15 @@ function catalogFor(available: Page[]) {
   return available.map((page) => ({
     page,
     context: [page.title, page.group, page.id].map(normalize),
-    entries: [[page.title, page.short, page.id], ...page.topics, [page.group]].map((terms) => ({
-      topic: terms[0],
-      words: terms.map(normalize),
-    })),
+    entries: [[page.title, page.short, page.id, pageLabel(page, available)], ...page.topics, [page.group]].map(
+      (terms) => ({
+        topic: terms[0],
+        words: terms.map(normalize),
+      }),
+    ),
   }));
 }
-const catalog = catalogFor(pages);
+const catalog = catalogFor(workspacePages);
 
 function relevance(words: string[], query: string, parts: string[]) {
   if (words[0] === query) return 0;
@@ -405,7 +533,7 @@ export function searchGroups(
   // Each route has a single keyboard target. Keep sidebar order for equal matches.
   const matches: (SearchLink & { rank: number })[] = [];
   const alias = parts.length === 1 ? exactAliases.get(query) : undefined;
-  for (const { page, context, entries } of available === pages ? catalog : catalogFor(available)) {
+  for (const { page, context, entries } of available === workspacePages ? catalog : catalogFor(available)) {
     const shortGroup = normalize(shortGroupLabel(page.group));
     // 只把组名与入口名的两词组合当作精确命中，单独输入短名仍按原主题匹配。
     if (
@@ -446,8 +574,8 @@ export type WorkspaceState = {
 };
 
 export const initialWorkspace: WorkspaceState = {
-  tabs: [],
-  pinned: [],
+  tabs: [homeHref],
+  pinned: [homeHref],
   recent: [],
   closed: [],
   folded: [],
@@ -478,7 +606,7 @@ export function tabGroups({ tabs, pinned, recent }: WorkspaceState, path: string
 }
 
 function validPage(value: unknown): value is string {
-  return typeof value === "string" && pages.some((page) => page.url === value);
+  return typeof value === "string" && workspacePages.some((page) => page.url === value);
 }
 
 export function readWorkspace(key: string): WorkspaceState {
@@ -486,8 +614,8 @@ export function readWorkspace(key: string): WorkspaceState {
     const saved = JSON.parse(localStorage.getItem(key) ?? "null");
     if (!saved) return initialWorkspace;
     const list = (value: unknown) => (Array.isArray(value) ? value.filter(validPage) : []);
-    const tabs = distinctTabs(list(saved.tabs));
-    const pinned = list(saved.pinned).filter((path) => tabs.some((href) => pathOf(href) === path));
+    const tabs = distinctTabs([homeHref, ...list(saved.tabs)]);
+    const pinned = distinctTabs([homeHref, ...list(saved.pinned)]).filter((path) => tabs.includes(path));
     return {
       tabs,
       pinned,

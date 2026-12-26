@@ -20,6 +20,7 @@ import { useStore } from "zustand";
 
 import { identityState, localIdentity } from "@/lib/api";
 
+import { homeHref } from "./business";
 import { distinctTabs, initialWorkspace, pathOf, readWorkspace, visit, type WorkspaceState } from "./navigation";
 
 type Workspace = WorkspaceState & {
@@ -118,6 +119,7 @@ function WorkspaceSession({ children }: { children: ReactNode }) {
   }
 
   function togglePin(url: string) {
+    if (url === homeHref) return;
     const pinned = toggle(ws.pinned, url);
     const tabs = ws.tabs
       .slice()
