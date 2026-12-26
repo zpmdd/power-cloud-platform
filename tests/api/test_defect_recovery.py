@@ -1,13 +1,12 @@
 """用虚构登记记录核对恢复历时、审核历史与站内知识共享。"""
-import sqlite3
 import sys
 import unittest
-from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+import database
 from identity import test_business
 
 
@@ -281,7 +280,7 @@ class DefectRecoveryTest(unittest.TestCase):
 
     def test_archive_before_recovery_fields(self):
         # 仅在独立临时空库构造旧版两张表，不预建恢复记录表。
-        with closing(sqlite3.connect(self.demo)) as db, db:
+        with database.session(self.demo, "demo", prepare=True) as db:
             db.executescript("""
                 CREATE TABLE defects_records (
                     stationId TEXT, id TEXT, deviceId TEXT, deviceType TEXT, deviceName TEXT,

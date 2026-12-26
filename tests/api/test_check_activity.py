@@ -1,8 +1,6 @@
 """通过两种身份模式核对虚构考核奖惩、检查目录和月检报告的站内操作记录。"""
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from threading import Barrier
 from uuid import uuid4
 
@@ -10,6 +8,9 @@ if __package__:
     from . import test_activity_link
 else:
     import test_activity_link
+
+import database
+import testkit
 
 
 CATEGORIES = "checklists/categories"
@@ -150,14 +151,14 @@ class CheckActivityTest(unittest.TestCase):
                     if version == 0:
                         first = body
                         # 操作记录未落库，复核也必须回滚，原请求还可再次使用。
-                        with closing(sqlite3.connect(api.demo if demo else api.business)) as db, db:
-                            db.execute("""CREATE TRIGGER stop_review BEFORE INSERT ON activity_records
-                                          BEGIN SELECT RAISE(ABORT,'虚构月检回滚'); END""")
+                        storage, purpose = (api.demo, "demo") if demo else (api.business, "business")
+                        with database.session(storage, purpose, write=True) as db:
+                            testkit.reject_write(db, "stop_review", "activity_records")
                         api.send(path, body, 503, role=role)
                         self.assertEqual(api.send(path), initial)
                         api.unchanged()
-                        with closing(sqlite3.connect(api.demo if demo else api.business)) as db, db:
-                            db.execute("DROP TRIGGER stop_review")
+                        with database.session(storage, purpose, write=True) as db:
+                            testkit.allow_write(db, "stop_review")
 
                     barrier = Barrier(2, timeout=5)
 

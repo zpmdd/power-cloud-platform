@@ -1,16 +1,16 @@
 """用虚构数据在独立 HTTP 服务联验生产方案、工单、复核和按月统计。"""
 import csv
 import io
-import sqlite3
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from pathlib import Path
 from threading import Barrier
 from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+import database
+import testkit
 import test_accounts_http
 from domain import _snapshot_digest
 from identity import test_business
@@ -150,40 +150,38 @@ class ProductionLinkTest(unittest.TestCase):
                 self.assertEqual(self.request("reviewer", receipt), accepted)
                 self.assertEqual(self.request("reviewer", BATCH_APPROVAL, body), accepted)
                 self.assertEqual(self.request("operator", TASKS), tasks)
-                with closing(sqlite3.connect(self.demo if demo else self.business)) as db:
+                with database.session(self.demo if demo else self.business, "demo" if demo else "business") as db:
                     events = db.execute("""SELECT resource,action,subjectId,version,actorId
                                            FROM activity_records ORDER BY id""").fetchall()
                     self.assertEqual([e[:-1] for e in events], expected)
                     self.assertEqual(len({e[-1] for e in events[2:]}), 1)
                     self.assertEqual(len({e[-1] for e in events}), 1 if demo else 2)
                     self.assertEqual(db.execute("SELECT COUNT(*) FROM production_approval_batches").fetchone()[0], 1)
-                    self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+                    self.assertFalse(testkit.orphans(db))
 
     def test_batch_preapproval_rolls_back_after_last_activity_failure_and_can_return_both(self):
         for demo in (True, False):
             with self.subTest(demo=demo), self.service(demo=demo):
                 rows, body = self.prepare_approval_batch()
-                path = self.demo if demo else self.business
-                with closing(sqlite3.connect(path)) as db, db:
-                    db.execute("""CREATE TRIGGER stop_second_approval BEFORE INSERT ON activity_records
-                                  WHEN NEW.action='预审通过后下达' AND EXISTS (
-                                      SELECT 1 FROM activity_records WHERE action=NEW.action)
-                                  BEGIN SELECT RAISE(ABORT, '虚构写入中断'); END""")
+                storage, purpose = (self.demo, "demo") if demo else (self.business, "business")
+                with database.session(storage, purpose, write=True) as db:
+                    testkit.reject_write(db, "stop_second_approval", "activity_records",
+                                         "NEW.`action`='预审通过后下达' AND EXISTS ( SELECT 1 FROM activity_records WHERE action=NEW.`action`)")
                 self.request("reviewer", BATCH_APPROVAL, body, 503)
                 self.assertEqual(self.request("operator", REQUESTS), rows[::-1])
                 self.assertEqual(self.request("operator", TASKS), [])
                 self.request("reviewer", BATCH_APPROVAL + "/" + body["requestId"], status=404)
-                with closing(sqlite3.connect(path)) as db, db:
+                with database.session(storage, purpose, write=True) as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM activity_records").fetchone()[0], 2)
                     self.assertEqual(db.execute("SELECT count(*) FROM production_approval_batches").fetchone()[0], 0)
-                    db.execute("DROP TRIGGER stop_second_approval")
+                    testkit.allow_write(db, "stop_second_approval")
                 send_back = dict(body, action="return", note="虚构说明待补正")
                 self.request("reviewer", BATCH_APPROVAL, dict(send_back, note=" "), 400)
                 sent = self.concurrent_retry("reviewer", BATCH_APPROVAL, send_back)
                 self.assertEqual(self.request("reviewer", BATCH_APPROVAL + "/" + body["requestId"]), sent)
                 self.assertEqual(self.request("operator", TASKS), [])
                 self.assertEqual([r["status"] for r in sent["requests"]], ["returned", "returned"])
-                with closing(sqlite3.connect(path)) as db:
+                with database.session(storage, purpose) as db:
                     events = db.execute("""SELECT subjectId,version FROM activity_records
                                            WHERE action='退回预审申请' ORDER BY id""").fetchall()
                     self.assertEqual(events, [(row["id"], 2) for row in rows])
@@ -191,7 +189,7 @@ class ProductionLinkTest(unittest.TestCase):
     def test_manual_request_retries_and_approval_create_one_order_even_after_restart(self):
         for demo in (True, False):
             body = new_request()
-            path = self.demo if demo else self.business
+            storage, purpose = (self.demo, "demo") if demo else (self.business, "business")
             with self.subTest(demo=demo), self.service(demo=demo):
                 start = self.request("operator", ROOT)
                 other = self.request("manager", OTHER)
@@ -223,7 +221,7 @@ class ProductionLinkTest(unittest.TestCase):
                 self.assertEqual(self.request("operator", WITH_PLAN, body), dict(plan=plan, request=approved))
                 self.assertEqual(self.request("reviewer", REQUESTS), [approved])
                 self.assert_tasks(task)
-                with closing(sqlite3.connect(path)) as db:
+                with database.session(storage, purpose) as db:
                     rows = db.execute("""SELECT resource,action,subjectId,version,role,actorId
                                          FROM activity_records ORDER BY id""").fetchall()
                 self.assertEqual([row[:-1] for row in rows], [
@@ -243,20 +241,20 @@ class ProductionLinkTest(unittest.TestCase):
     def test_manual_request_rolls_back_the_plan_revision_and_first_log_when_second_log_fails(self):
         for demo in (True, False):
             with self.subTest(demo=demo), self.service(demo=demo):
-                path = self.demo if demo else self.business
+                storage, purpose = (self.demo, "demo") if demo else (self.business, "business")
                 start = self.request("operator", ROOT)
-                with closing(sqlite3.connect(path)) as db, db:
+                with database.session(storage, purpose, write=True) as db:
                     count = db.execute("SELECT count(*) FROM production_plan_revisions").fetchone()
-                    db.execute("""CREATE TRIGGER stop_approval_log BEFORE INSERT ON activity_records
-                                  WHEN NEW.resource='request' BEGIN SELECT RAISE(ABORT, '虚构写入中断'); END""")
+                    testkit.reject_write(db, "stop_approval_log", "activity_records",
+                                         "NEW.`resource`='request'")
                 self.request("operator", WITH_PLAN, new_request(), 503)
                 self.assertEqual(self.request("operator", ROOT), start)
                 self.assertEqual(self.request("reviewer", REQUESTS), [])
-                with closing(sqlite3.connect(path)) as db, db:
+                with database.session(storage, purpose, write=True) as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM production_plan_revisions").fetchone(), count)
                     self.assertEqual(db.execute("SELECT count(*) FROM activity_records").fetchone()[0], 0)
-                    self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
-                    db.execute("DROP TRIGGER stop_approval_log")
+                    self.assertFalse(testkit.orphans(db))
+                    testkit.allow_write(db, "stop_approval_log")
                 saved = self.request("operator", WITH_PLAN, new_request())
                 self.assertEqual(self.request("reviewer", REQUESTS), [saved["request"]])
 

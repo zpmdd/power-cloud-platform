@@ -1,14 +1,13 @@
 """用虚构工单核对跨版本派发、批审和重启后的巡检计划快照。"""
 import secrets
-import sqlite3
 import sys
 import unittest
 from collections import Counter
-from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+import database
 import domain
 import test_accounts_http
 from identity import create_account, test_business
@@ -284,7 +283,7 @@ class TaskSnapshotTest(unittest.TestCase):
                     standardName="虚构旧资料", target="虚构卡片", name="旧备注",
                     standard="虚构标注", method="文字登记", inputType="text", options=[], example="虚构")
         prior = dict(planVersion=1, plannedDate=DAYS[0], inspectionItems=[item], answers=[])
-        with closing(sqlite3.connect(self.demo)) as db, db:
+        with database.session(self.demo, "demo", prepare=True) as db:
             domain.initialize(db)
             old = domain.change_task(db, "S1", None, "operator", dict(planId="S1-P1"), snapshot=prior)
         with self.service(demo=True):

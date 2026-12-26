@@ -1,12 +1,13 @@
 """在独立的虚构业务库核对终端档案、绑定历史和站内操作记录。"""
-import sqlite3
 import unittest
-from contextlib import closing
 
 if __package__:
     from . import test_activity_link
 else:
     import test_activity_link
+
+import database
+import testkit
 
 
 class TerminalActivityTest(unittest.TestCase):
@@ -134,16 +135,13 @@ class TerminalActivityTest(unittest.TestCase):
                 person = api.send("terminals/people")[0]
                 bound = self.save("调整终端绑定", dict(personId=person["id"], confirmed=True), item, "/binding")
                 disable = dict(status="disabled", confirmed=True)
-                with closing(sqlite3.connect(api.demo if demo else api.business)) as db:
-                    db.execute("""
-                        CREATE TRIGGER fail_terminal_activity BEFORE INSERT ON activity_records
-                        WHEN NEW.resource='terminal'
-                        BEGIN SELECT RAISE(ABORT, '虚构操作记录写入失败'); END
-                    """)
+                storage, purpose = (api.demo, "demo") if demo else (api.business, "business")
+                with database.session(storage, purpose, write=True) as db:
+                    testkit.reject_write(db, "fail_terminal_activity", "activity_records", "NEW.`resource`='terminal'")
                     api.send(path + "/status", dict(disable, version=bound["version"]), 503, method="PUT")
                     self.assertEqual(api.send(path), bound)
                     api.unchanged()
-                    db.execute("DROP TRIGGER fail_terminal_activity")
+                    testkit.allow_write(db, "fail_terminal_activity")
                 saved = self.save("停用终端", disable, bound, "/status")
                 self.assertIsNone(saved["boundPerson"])
                 self.assertEqual(saved["bindingHistory"][0]["endReason"], "disabled")

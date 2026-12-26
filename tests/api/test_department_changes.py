@@ -1,14 +1,15 @@
 """仅在隔离虚构目录中验证部门调整、授权影响、操作记录和组织版本的事务边界。"""
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from threading import Barrier
 
 if __package__:
     from . import test_activity_link, test_asset_register
 else:
     import test_activity_link, test_asset_register
+
+import database
+import testkit
 
 
 ORG = "organization"
@@ -103,7 +104,7 @@ class DepartmentChangesTest(unittest.TestCase):
         api = self.api
         for demo in (True, False):
             with self.subTest(demo=demo), api.station(demo):
-                db_path = api.demo if demo else api.business
+                storage, purpose = (api.demo, "demo") if demo else (api.business, "business")
                 initial = api.send(ORG)
                 body = proposed(initial["version"])
                 expected = api.send(DEPARTMENTS + "/preview", body)
@@ -115,16 +116,14 @@ class DepartmentChangesTest(unittest.TestCase):
                     history = api.send(HISTORY)
                     if not creating:
                         body = edit(before, subject, code="DEMO-Y", name="虚构班组乙")
-                    with closing(sqlite3.connect(db_path)) as db, db:
-                        db.execute("""CREATE TRIGGER fail_activity BEFORE INSERT ON activity_records
-                                      WHEN NEW.resource = 'organization'
-                                      BEGIN SELECT RAISE(ABORT, '本次样例不写操作记录'); END""")
+                    with database.session(storage, purpose, write=True) as db:
+                        testkit.reject_write(db, "fail_activity", "activity_records", "NEW.`resource` = 'organization'")
                     api.send(path, body, 503, method=method)
                     self.assertEqual(api.send(ORG), before)
                     self.assertEqual(api.send(HISTORY), history)
                     api.unchanged()
-                    with closing(sqlite3.connect(db_path)) as db, db:
-                        db.execute("DROP TRIGGER fail_activity")
+                    with database.session(storage, purpose, write=True) as db:
+                        testkit.allow_write(db, "fail_activity")
                     saved = api.send(path, body, method=method)
                     api.changed(ORG, ("新增部门" if creating else "修订部门", subject,
                                       before["version"] + 1, "operator"))

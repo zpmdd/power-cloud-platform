@@ -1,7 +1,6 @@
 """用独立本机服务核对虚构站点档案、区域读数、设备台账和发电报表。"""
 import json
 import secrets
-import sqlite3
 import sys
 import unittest
 from collections import Counter
@@ -13,6 +12,7 @@ from pathlib import Path
 from threading import Barrier
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+import database
 import domain
 from identity import create_account, test_business
 
@@ -294,8 +294,7 @@ class SiteConsistencyTest(unittest.TestCase):
 
     def test_preexisting_daily_records(self):
         # 先用原业务表构造尚无档案的虚构旧库，检查首次启动是否保留旧读数和版本。
-        with closing(sqlite3.connect(self.demo)) as db, db:
-            db.row_factory = sqlite3.Row
+        with database.session(self.demo, "demo", prepare=True) as db:
             domain.initialize(db)
             domain.revise(db, "S1", "2026-11-01", "operator",
                           dict(version=1, kwh=1234, reason="虚构历史修订"))

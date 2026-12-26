@@ -4,16 +4,18 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from hashlib import sha256
 from http.client import HTTPConnection
-import shutil
-import sqlite3
 import unittest
 
 if __package__:
     from . import test_activity_link
+    from .test_drill_activity import skip_activity
 else:
     import test_activity_link
+    from test_drill_activity import skip_activity
 
 from check_business_restore import compare
+import database
+import testkit
 from modules.imagery.test_imagery import batch, register, step, submit
 from restore_support import Mismatch
 
@@ -69,7 +71,7 @@ class ImageryHTTPTest(unittest.TestCase):
                     for kind in ("visible", "thermal"):
                         self.original(path, row["history"][index][kind])
             source = api.demo if demo else api.business
-            with closing(sqlite3.connect(source)) as db:
+            with database.session(source, "demo" if demo else "business") as db:
                 events = db.execute("""
                     SELECT resource,subjectId,version,role,actorId FROM activity_records
                     WHERE resource IN ('defect','imagery') ORDER BY id
@@ -78,16 +80,15 @@ class ImageryHTTPTest(unittest.TestCase):
                     ("imagery", row["id"], v, "operator", api.actors["operator"]) for v in range(1, 5)
                 ] + [("imagery", row["id"], 5, "reviewer", api.actors["reviewer"]),
                      ("defect", row["defectId"], 1, "reviewer", api.actors["reviewer"])])
-            copy = source.with_suffix(".copy")
-            shutil.copyfile(source, copy)
+            copy = testkit.clone(self, source)
             self.assertGreater(compare(source, copy)[1], 0)
             with api.service(demo=demo):
                 self.assertEqual(api.send(path, role="reviewer"), row)
                 self.assertEqual(api.send("defects/" + row["defectId"])["imageryId"], row["id"])
                 self.assertEqual(api.send(path + "/actions", body, role="reviewer"), row)
-            with closing(sqlite3.connect(source)) as db, db:
+            with database.session(source, "demo" if demo else "business", write=True) as db:
                 self.assertEqual(db.execute("DELETE FROM activity_records WHERE resource='defect'").rowcount, 1)
-            shutil.copyfile(source, copy)
+            copy = testkit.clone(self, source)
             with self.assertRaisesRegex(Mismatch, "站内操作记录"):
                 compare(source, copy)
 
@@ -102,38 +103,36 @@ class ImageryHTTPTest(unittest.TestCase):
                 role = "reviewer" if action in ("return", "archive") else "operator"
                 api.send(defect + "/actions", dict(version=version, action=action, note="虚构复查"), role=role)
             self.assertEqual(api.send(defect)["status"], "archived")
-        healthy = api.demo.with_suffix(".baseline")
-        duplicate = api.demo.with_suffix(".duplicate")
-        shutil.copyfile(api.demo, healthy)
-        with closing(sqlite3.connect(api.demo)) as db, db:
+        healthy = testkit.clone(self, api.demo)
+        with database.session(api.demo, "demo", write=True) as db:
             deleted = db.execute("DELETE FROM activity_records WHERE resource='defect' AND subjectId=? AND version=4",
                                  (did,))
             self.assertEqual(deleted.rowcount, 1)
-        shutil.copyfile(api.demo, duplicate)
+        duplicate = testkit.clone(self, api.demo)
         with self.assertRaisesRegex(Mismatch, "航巡消缺历史"):
             compare(duplicate, api.demo)
         # 同一张单不能同时有航巡建单和普通报缺。无版本、零版本也不能被当成无关操作。
         for version in (1, None, 0, 2):
             with self.subTest(extra=version):
-                shutil.copyfile(healthy, api.demo)
-                with closing(sqlite3.connect(api.demo)) as db, db:
+                api.demo = testkit.clone(self, healthy)
+                with database.session(api.demo, "demo", write=True) as db:
                     added = db.execute("""
                         INSERT INTO activity_records(stationId,at,role,actorId,resource,action,subjectId,version)
                         SELECT stationId,at,role,actorId,resource,'登记缺陷',subjectId,?
                         FROM activity_records WHERE resource='defect' AND subjectId=? AND version=2""",
                         (version, did))
                     self.assertEqual(added.rowcount, 1)
-                shutil.copyfile(api.demo, duplicate)
+                duplicate = testkit.clone(self, api.demo)
                 with self.assertRaisesRegex(Mismatch, "航巡消缺历史"):
                     compare(duplicate, api.demo)
         for version in (4, 6):
             with self.subTest(version=version):
-                shutil.copyfile(healthy, api.demo)
-                with closing(sqlite3.connect(api.demo)) as db, db:
+                api.demo = testkit.clone(self, healthy)
+                with database.session(api.demo, "demo", write=True) as db:
                     deleted = db.execute("DELETE FROM defects_history WHERE stationId='S1' AND defectId=? AND version=?",
                                          (did, version))
                     self.assertEqual(deleted.rowcount, 1)
-                shutil.copyfile(api.demo, duplicate)
+                duplicate = testkit.clone(self, api.demo)
                 with self.assertRaises(Mismatch):
                     compare(duplicate, api.demo)
                 with api.service(demo=True):
@@ -153,15 +152,12 @@ class ImageryHTTPTest(unittest.TestCase):
         with api.service(demo=True):
             path = submit(api.send)
             before = api.send("defects")
-            with closing(sqlite3.connect(api.demo)) as db, db:
-                db.execute("""CREATE TRIGGER skip_order_action BEFORE INSERT ON activity_records
-                           WHEN NEW.resource='defect' BEGIN SELECT RAISE(IGNORE); END""")
+        with skip_activity("defect"), api.service(demo=True):
             api.send(path + "/actions", step(4, "approve"), 503, role="reviewer")
             self.assertEqual(api.send(path)["status"], "submitted")
             self.assertEqual(api.send("defects"), before)
             self.assertEqual(len(api.send("activity?resource=imagery", role="manager")["items"]), 4)
-            with closing(sqlite3.connect(api.demo)) as db, db:
-                db.execute("DROP TRIGGER skip_order_action")
+        with api.service(demo=True):
             final = api.send(path + "/actions", step(4, "approve"), role="reviewer")
             self.assertEqual(api.send("activity?resource=defect", role="manager")["items"][0]["subjectId"],
                              final["defectId"])

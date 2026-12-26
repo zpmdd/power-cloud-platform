@@ -1,7 +1,6 @@
 """巡检结果与虚构图片在同一事务中保存。通过本机 HTTP 核对二进制与历史。"""
 import base64
 import json
-import sqlite3
 import struct
 import sys
 import unittest
@@ -13,6 +12,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 from check_business_restore import check_project_records
+import database
+import testkit
 from identity import AccountDirectory, test_business
 from modules.evidence.test_evidence import png, upload
 from restore_support import Mismatch
@@ -110,26 +111,23 @@ class InspectionPhotoTest(unittest.TestCase):
         for invalid in (None, [photo()] * 4, [photo(), dict(id="")],
                         [photo(420)], [dict(name="虚构样例.png", dataUrl="")]):
             self.submit(task, status=400, photos=invalid)
-        with closing(sqlite3.connect(self.db)) as db, db:
+        with database.session(self.db, "demo", write=True) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM evidence_photos").fetchone()[0], 0)
-            db.execute("""CREATE TRIGGER abort_write BEFORE UPDATE ON tasks
-                          BEGIN SELECT RAISE(ABORT, '测试事务回滚'); END""")
+            testkit.reject_write(db, "abort_write", "tasks", update=True)
         self.submit(task, status=503, photos=[photo()])
         self.assertEqual(self.get(self.tasks), [task])
-        with closing(sqlite3.connect(self.db)) as db, db:
+        with database.session(self.db, "demo", write=True) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM evidence_photos").fetchone()[0], 0)
-            db.execute("DROP TRIGGER abort_write")
-            db.execute("""CREATE TRIGGER abort_second BEFORE INSERT ON evidence_photos
-                          WHEN EXISTS(SELECT 1 FROM evidence_photos)
-                          BEGIN SELECT RAISE(ABORT, '虚构第二张写入异常'); END""")
+            testkit.allow_write(db, "abort_write")
+            testkit.reject_write(db, "abort_second", "evidence_photos", "EXISTS(SELECT 1 FROM evidence_photos)")
         self.submit(task, status=503, photos=[photo(), photo(3)])
         self.assertEqual(self.get(self.tasks), [task])
-        with closing(sqlite3.connect(self.db)) as db, db:
+        with database.session(self.db, "demo", write=True) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM evidence_photos").fetchone()[0], 0)
-            db.execute("DROP TRIGGER abort_second")
+            testkit.allow_write(db, "abort_second")
         self.submit(task, photos=[photo()])
         self.submit(task, status=409, photos=[photo()])
-        with closing(sqlite3.connect(self.db)) as db:
+        with database.session(self.db, "demo", write=True) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM evidence_photos").fetchone()[0], 1)
 
     def test_legacy_task_with_three_photos(self):
@@ -184,7 +182,8 @@ class InspectionOriginalTest(unittest.TestCase):
                     sent = self.action(self.action(first, "return"), "submit")
                     sent["history"][1]["photos"] = [legacy]
                     sent["photos"] = sent["history"][3]["photos"] = [legacy, prior]
-                    with closing(sqlite3.connect(self.demo if demo else self.business)) as db, db:
+                    with database.session(self.demo if demo else self.business, "demo" if demo else "business",
+                                          write=True) as db:
                         for version, ref, data in ((2, legacy, old), (4, prior, signed)):
                             db.execute("INSERT INTO evidence_photos VALUES(?,?,?,?,?,?,?)",
                                        ("S1", task["id"], ref["id"], version, ref["name"], ref["mime"], data))
@@ -193,12 +192,12 @@ class InspectionOriginalTest(unittest.TestCase):
                     self.original(sent, legacy, old)
                     self.original(sent, prior, signed)
                     # 四字段也须能解码，带摘要的旧编号还须拒绝同名同长的另一张有效图。
-                    with closing(sqlite3.connect(self.demo if demo else self.business)) as db:
+                    with testkit.observe(self.demo if demo else self.business, "demo" if demo else "business") as db:
                         for ref, raw, wrong in ((legacy, old, bytes(128)), (prior, signed, new)):
-                            with db:
+                            with testkit.transaction(db):
                                 db.execute("UPDATE evidence_photos SET content=? WHERE id=?", (wrong, ref["id"]))
                             self.original(sent, ref, status=409)
-                            with db:
+                            with testkit.transaction(db):
                                 db.execute("UPDATE evidence_photos SET content=? WHERE id=?", (raw, ref["id"]))
                     returned = self.action(sent, "return")
                     revised = self.action(returned, "submit", photos=[
@@ -237,7 +236,7 @@ class InspectionOriginalTest(unittest.TestCase):
                         self.original(archived, added, new, role="operator")
 
     def assert_blocked(self, db, good, current, ref):
-        before = db.execute("PRAGMA data_version").fetchone()
+        before = testkit.contents(db)
         self.original(current, ref, status=409)
         self.original(current, current["photos"][0], status=409)
         items = [dict(id=t["id"], version=t["version"]) for t in (good, current)]
@@ -247,7 +246,7 @@ class InspectionOriginalTest(unittest.TestCase):
             result = self.request("reviewer", test_business.TASKS + "/review", body, 409)
             self.assertIn("第 2 行", result["error"])
             self.assertIn(current["id"], result["error"])
-        self.assertEqual(db.execute("PRAGMA data_version").fetchone(), before)
+        self.assertEqual(testkit.contents(db), before)
         with self.assertRaisesRegex(Mismatch, "巡检照片"):
             check_project_records(db)
 
@@ -259,14 +258,13 @@ class InspectionOriginalTest(unittest.TestCase):
                 for pid, raw in zip(ids, data)]
         for demo in (True, False):
             with self.subTest(demo=demo), self.service(demo=demo), \
-                    closing(sqlite3.connect(self.demo if demo else self.business)) as db:
-                db.row_factory = sqlite3.Row
+                    testkit.observe(self.demo if demo else self.business, "demo" if demo else "business") as db:
                 good = self.request("operator", test_business.TASKS, dict(planId="S1-P1"))
                 good = self.action(good, "submit", photos=[photo()])
                 task = self.request("operator", test_business.TASKS, dict(planId="S1-P1"))
                 first = self.action(task, "submit")
                 first["photos"] = first["history"][1]["photos"] = refs
-                with db:
+                with testkit.transaction(db):
                     for ref, raw in zip(refs, data):
                         db.execute("INSERT INTO evidence_photos VALUES(?,?,?,?,?,?,?)",
                                    ("S1", task["id"], ref["id"], 2, ref["name"], ref["mime"], raw))
@@ -284,7 +282,7 @@ class InspectionOriginalTest(unittest.TestCase):
                             for ref in row.get("photos", []):
                                 if ref["id"] == ids[index]:
                                     del ref["sha256"]
-                        with db:
+                        with testkit.transaction(db):
                             db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?",
                                        (json.dumps(damaged), "S1", task["id"]))
                             db.execute("UPDATE evidence_photos SET content=? WHERE id=?",
@@ -313,9 +311,8 @@ class InspectionOriginalTest(unittest.TestCase):
                         self.assertEqual(len(copies), 3 if keep else 1)
                         for copy in copies:
                             del copy["sha256"]
-                        with closing(sqlite3.connect(self.demo if demo else self.business)) as db:
-                            db.row_factory = sqlite3.Row
-                            with db:
+                        with testkit.observe(self.demo if demo else self.business, "demo" if demo else "business") as db:
+                            with testkit.transaction(db):
                                 db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?",
                                            (json.dumps(current), "S1", task["id"]))
                             self.assert_blocked(db, good, current, ref)
@@ -334,14 +331,14 @@ class InspectionOriginalTest(unittest.TestCase):
                 self.original(returned, ref, initial)
                 other = self.request("operator", test_business.TASKS, dict(planId="S1-P1"))
                 good = self.action(other, "submit", photos=[upload(swapped)])
-                with closing(sqlite3.connect(self.demo if demo else self.business)) as db:
+                with testkit.observe(self.demo if demo else self.business, "demo" if demo else "business") as db:
                     for sql, values in (("UPDATE evidence_photos SET content=? WHERE id=?", (swapped, ref["id"])),
                                         ("DELETE FROM evidence_photos WHERE id=?", (ref["id"],))):
-                        with db:
+                        with testkit.transaction(db):
                             db.execute(sql, values)
-                        before = db.execute("PRAGMA data_version").fetchone()
+                        before = testkit.contents(db)
                         self.original(returned, ref, status=409)
                         self.original(good, good["photos"][0], swapped)
                         self.action(returned, "submit", 409, photos=[photo(), dict(id=ref["id"])])
-                        self.assertEqual(db.execute("PRAGMA data_version").fetchone(), before)
+                        self.assertEqual(testkit.contents(db), before)
                 self.assertEqual(self.action(good, "archive")["status"], "archived")

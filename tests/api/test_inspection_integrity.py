@@ -1,6 +1,5 @@
 """在独立 HTTP 服务和虚构库中验证巡检历史隔离、整批回滚及旧单兼容。"""
 import json
-import sqlite3
 import unittest
 from contextlib import closing
 from http.client import HTTPConnection
@@ -13,6 +12,8 @@ else:
     import test_activity_link
     from test_batch_inspection_link import expected_task, review, task_record
     from test_inspection_photos import photo, sample
+
+import database
 
 
 def actions(task):
@@ -56,14 +57,14 @@ class InspectionIntegrityTest(unittest.TestCase):
 
     def store(self, task):
         # 仅在临时库替换待验证的虚构历史或旧版快照，业务操作全部走 HTTP。
-        with closing(sqlite3.connect(self.storage)) as db, db:
+        with database.session(*self.storage, write=True) as db:
             result = db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?",
                                 (json.dumps(task_record(task)), task["stationId"], task["id"]))
             self.assertEqual(result.rowcount, 1)
 
     def snapshot(self):
         # 列表隐藏了损坏的原始历史。另比对原始 JSON 和全部图片行，以发现补写历史或孤立图片。
-        with closing(sqlite3.connect(self.storage)) as db:
+        with database.session(*self.storage) as db:
             tasks = db.execute("SELECT station,id,data FROM tasks ORDER BY id").fetchall()
             photos = db.execute("""SELECT station,task,id,version,name,mime,content
                                    FROM evidence_photos ORDER BY id""").fetchall()
@@ -105,7 +106,7 @@ class InspectionIntegrityTest(unittest.TestCase):
     def test_new_assignment_snapshot_blocks_partial_submission(self):
         for demo in (True, False):
             with self.subTest(demo=demo), self.station(demo):
-                self.storage = self.demo if demo else self.business
+                self.storage = (self.demo, "demo") if demo else (self.business, "business")
                 pending = self.assign(planVersion=1)
                 self.assertRegex(pending.get("inspectionSnapshot", ""), r"^[a-f0-9]{64}$")
                 self.assertEqual((pending["version"], pending["answers"]), (1, []))
@@ -127,7 +128,7 @@ class InspectionIntegrityTest(unittest.TestCase):
     def test_partial_legacy_items_reject_single_and_mixed_review(self):
         for demo in (True, False):
             with self.subTest(demo=demo), self.station(demo):
-                self.storage = self.demo if demo else self.business
+                self.storage = (self.demo, "demo") if demo else (self.business, "business")
                 good = self.submit(self.assign(planVersion=1), 2)
                 old = self.submit(self.legacy_assignment(), 3)
                 self.assertNotIn("inspectionSnapshot", old)
@@ -157,7 +158,7 @@ class InspectionIntegrityTest(unittest.TestCase):
     def test_legacy_resubmission_checks_each_submission_and_latest_answers(self):
         for demo in (True, False):
             with self.subTest(demo=demo), self.station(demo):
-                self.storage = self.demo if demo else self.business
+                self.storage = (self.demo, "demo") if demo else (self.business, "business")
                 first = self.submit(self.legacy_assignment(), 2)
                 # 旧单答案按项目编号核对，顶层展示顺序可以不同。
                 self.store(dict(first, answers=first["answers"][::-1]))
@@ -197,7 +198,7 @@ class InspectionIntegrityTest(unittest.TestCase):
     def test_mixed_review_rejects_in_either_order(self):
         for demo in (True, False):
             with self.subTest(demo=demo), self.station(demo):
-                self.storage = self.demo if demo else self.business
+                self.storage = (self.demo, "demo") if demo else (self.business, "business")
                 period = dict(planVersion=1, plannedDate="2027-12-31", plannedEndDate="2028-01-02")
                 good = self.submit(self.assign(**period), 2)
                 bad = self.submit(self.assign(**period), 3)
@@ -243,7 +244,7 @@ class InspectionIntegrityTest(unittest.TestCase):
     def test_damaged_old_photo_blocks_review_and_rolls_back_an_earlier_row(self):
         for demo in (True, False):
             with self.subTest(demo=demo), self.station(demo):
-                self.storage = self.demo if demo else self.business
+                self.storage = (self.demo, "demo") if demo else (self.business, "business")
                 good = self.submit(self.assign(planVersion=1), 2)
                 first = self.submit(self.assign(planVersion=1), 3)
                 returned = self.send(actions(first), dict(action="return", version=2, note="虚构补录"),
@@ -251,9 +252,9 @@ class InspectionIntegrityTest(unittest.TestCase):
                 self.changed("task", ("退回巡检结果", first["id"], 3, "reviewer"))
                 current = self.submit(returned, 4)
                 # 新轮照片存在且可解码，旧轮原件独立损坏。
-                with closing(sqlite3.connect(self.storage)) as db, db:
-                    count = db.execute("UPDATE evidence_photos SET content=zeroblob(length(content)) WHERE id=?",
-                                       (first["photos"][0]["id"],)).rowcount
+                with database.session(*self.storage, write=True) as db:
+                    count = db.execute("UPDATE evidence_photos SET content=? WHERE id=?",
+                                       (bytes(first["photos"][0]["size"]), first["photos"][0]["id"])).rowcount
                     self.assertEqual(count, 1)
                 before = self.snapshot()
                 for action in ("archive", "return"):
@@ -275,7 +276,7 @@ class InspectionIntegrityTest(unittest.TestCase):
     def test_incomplete_assignment_and_return_cannot_save_answers_or_photos(self):
         for demo in (True, False):
             with self.subTest(demo=demo), self.station(demo):
-                self.storage = self.demo if demo else self.business
+                self.storage = (self.demo, "demo") if demo else (self.business, "business")
                 pending = self.assign(planVersion=1)
                 sent = self.submit(self.assign(planVersion=1), 2)
                 returned = self.send(actions(sent), dict(action="return", version=2, note="虚构补录"),
@@ -308,7 +309,7 @@ class InspectionIntegrityTest(unittest.TestCase):
     def test_legacy_tasks_survive_restart_alongside_incomplete_history(self):
         for demo in (True, False):
             with self.subTest(demo=demo):
-                self.storage = self.demo if demo else self.business
+                self.storage = (self.demo, "demo") if demo else (self.business, "business")
                 with self.station(demo):
                     text = self.assign()
                     old = self.assign(planVersion=1, plannedDate="2028-02-29")

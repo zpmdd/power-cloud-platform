@@ -1,7 +1,6 @@
 """以独立本机服务核对虚构考核项快照、奖惩明细及年度双维汇总。"""
 import csv
 import io
-import sqlite3
 import sys
 import unittest
 from contextlib import closing
@@ -11,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+import database
 from identity import test_business
 
 
@@ -138,7 +138,7 @@ class AssessmentLinkTest(unittest.TestCase):
             original = self.register(item, month, "reward", 107)
         # 当前目录只读。停服后仅在临时库构造一笔旧版名称和计量单位快照。
         old = dict(original, itemName='虚构旧项 "甲",乙', unit="旧单位,甲 & 乙")
-        with closing(sqlite3.connect(self.demo)) as db, db:
+        with database.session(self.demo, "demo", write=True) as db:
             db.execute("UPDATE assessments_records SET itemName=?,unit=? WHERE stationId=? AND id=?",
                        (old["itemName"], old["unit"], old["stationId"], old["id"]))
 

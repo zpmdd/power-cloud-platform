@@ -1,7 +1,6 @@
 """在独立回环服务和临时库核对虚构缺陷的分步附图、回读与事务。"""
 import json
 import secrets
-import sqlite3
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +10,8 @@ from pathlib import Path
 from threading import Barrier
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+import database
+import testkit
 from identity import create_account, test_business
 
 if __package__:
@@ -78,7 +79,7 @@ class DefectPhotoTest(unittest.TestCase):
                 ids.add(ref["id"])
                 for role in ("operator", "reviewer", self.reader):
                     self.download(role, path + "/photos/" + ref["id"], raw)
-        with closing(sqlite3.connect(self.db)) as db:
+        with database.session(*self.storage) as db:
             stored = db.execute("SELECT id FROM defects_photos WHERE stationId=? AND defectId=?",
                                 ("S1", item["id"]))
             self.assertEqual({row[0] for row in stored}, ids)
@@ -161,16 +162,13 @@ class DefectPhotoTest(unittest.TestCase):
     def rollback(self, item, side):
         # 仅在本用例临时库中让事务最后的操作记录写入失败，验证图片与工单同步回滚。
         before = self.request(self.reader, ACTIVITY)
-        with closing(sqlite3.connect(self.db)) as db:
-            with db:
-                db.execute("""CREATE TRIGGER reject_record BEFORE INSERT ON activity_records
-                              WHEN NEW.resource='defect'
-                              BEGIN SELECT RAISE(ABORT, '虚构事务回滚'); END""")
-            try:
-                self.action(item, "submit", 503, photos=pictures(10, 11), recoveredAt="2024-02-29T10:00")
-            finally:
-                with db:
-                    db.execute("DROP TRIGGER reject_record")
+        with database.session(*self.storage, write=True) as db:
+            testkit.reject_write(db, "reject_record", "activity_records", "NEW.`resource`='defect'")
+        try:
+            self.action(item, "submit", 503, photos=pictures(10, 11), recoveredAt="2024-02-29T10:00")
+        finally:
+            with database.session(*self.storage, write=True) as db:
+                testkit.allow_write(db, "reject_record")
         self.assertEqual(self.request(self.reader, ACTIVITY), before)
         self.check_history(item, {2: (side,)})
         saved = self.action(item, "submit", recoveredAt="2024-02-29T10:00")
@@ -178,7 +176,7 @@ class DefectPhotoTest(unittest.TestCase):
         return saved
 
     def exercise(self, demo):
-        self.db = self.demo if demo else self.business
+        self.storage = (self.demo, "demo") if demo else (self.business, "business")
         with self.service(demo=demo):
             self.reader = "manager"
             if not demo:
@@ -215,10 +213,10 @@ class DefectPhotoTest(unittest.TestCase):
 
     def restart_with_damage(self, demo):
         def activity_count():
-            with closing(sqlite3.connect(self.db)) as db:
+            with database.session(*self.storage) as db:
                 return db.execute("SELECT count(*) FROM activity_records WHERE resource='defect'").fetchone()[0]
 
-        self.db = self.demo if demo else self.business
+        self.storage = (self.demo, "demo") if demo else (self.business, "business")
         with self.service(demo=demo):
             first = self.request("operator", DEFECTS, REPORT)
             progress = self.action(first, "progress", photos=pictures(4, 5))
@@ -228,9 +226,9 @@ class DefectPhotoTest(unittest.TestCase):
         refs = progress["history"][-1]["photos"]
         path = f"{DEFECTS}/{item['id']}"
         sibling = path + "/photos/" + refs[1]["id"]
-        with closing(sqlite3.connect(self.db)) as db, db:
-            db.execute("UPDATE defects_photos SET content=zeroblob(length(content)) WHERE id=?",
-                       (refs[0]["id"],))
+        with database.session(*self.storage, write=True) as db:
+            db.execute("UPDATE defects_photos SET content=? WHERE id=?",
+                       (bytes(refs[0]["size"]), refs[0]["id"]))
         with self.service(demo=demo):
             for ref in refs:
                 result = self.request("reviewer", path + "/photos/" + ref["id"], status=409)
@@ -248,7 +246,7 @@ class DefectPhotoTest(unittest.TestCase):
             self.download("operator", path + "/photos/" + item["history"][-1]["photos"][0]["id"],
                           sample(6))
             self.assertEqual(self.action(other, "archive")["status"], "archived")
-        with closing(sqlite3.connect(self.db)) as db, db:
+        with database.session(*self.storage, write=True) as db:
             db.execute("UPDATE defects_photos SET content=? WHERE id=?", (sample(4), refs[0]["id"]))
         with self.service(demo=demo):
             self.download("reviewer", sibling, sample(5))

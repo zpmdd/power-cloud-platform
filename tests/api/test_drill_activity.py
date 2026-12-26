@@ -1,9 +1,9 @@
 """虚构演练经站点 HTTP 入口、真实身份与演示角色两种模式核对。"""
 import csv
-import shutil
 from base64 import b64encode
+from functools import partial
 from hashlib import sha256
-import sqlite3
+from unittest.mock import patch
 import unittest
 from contextlib import closing
 from datetime import datetime, timedelta
@@ -17,8 +17,28 @@ else:
     import test_activity_link
 
 from check_business_restore import compare
+import database
+import testkit
+from identity import test_business
 from modules.imagery.test_imagery import batch, step
 from restore_support import Mismatch
+
+
+def serve_without_activity(db, accounts, pipe, *, resource):
+    # 在独立服务子进程中只模拟目标 INSERT 未落行，其他 SQL 仍走原生事务。
+    run = database.Connection.run
+
+    def execute(conn, result, sql, params):
+        if sql.startswith("INSERT INTO activity_records") and (resource is None or params[4] == resource):
+            return result
+        return run(conn, result, sql, params)
+
+    with patch.object(database.Connection, "run", execute):
+        test_business.serve(db, accounts, pipe)
+
+
+def skip_activity(resource=None):
+    return patch.object(test_business, "serve", partial(serve_without_activity, resource=resource))
 
 
 class DrillActivityTest(unittest.TestCase):
@@ -36,8 +56,7 @@ class DrillActivityTest(unittest.TestCase):
 
     def check_copy(self, demo):
         source = self.api.demo if demo else self.api.business
-        copy = source.with_suffix(".copy")
-        shutil.copyfile(source, copy)
+        copy = testkit.clone(self, source)
         self.assertGreater(compare(source, copy)[1], 0)
 
     def test_permit_roles_replay_and_archive(self):
@@ -116,10 +135,9 @@ class DrillActivityTest(unittest.TestCase):
             self.saved("permit-drills", dict(requestId="sample", type="operation",
                        deviceId="S1-D1", title="虚构演练"), "permitDrills", "演练填票送审")
         source = self.api.demo
-        with closing(sqlite3.connect(source)) as db, db:
+        with database.session(source, "demo", write=True) as db:
             self.assertEqual(db.execute("DELETE FROM permit_drill_steps").rowcount, 1)
-        copy = source.with_suffix(".copy")
-        shutil.copyfile(source, copy)
+        copy = testkit.clone(self, source)
         with self.assertRaisesRegex(Mismatch, "permit-drills"):
             compare(source, copy)
 
@@ -312,18 +330,16 @@ class DrillActivityTest(unittest.TestCase):
         api = self.api
         with api.station(True):
             before = {path: api.send(path) for path in ("permit-drills", "exchange", "aerial")}
-            with closing(sqlite3.connect(api.demo)) as db, db:
-                db.execute("CREATE TRIGGER stop_activity BEFORE INSERT ON activity_records "
-                           "BEGIN SELECT RAISE(ABORT, 'sample'); END")
+            with database.session(api.demo, "demo", write=True) as db:
+                testkit.reject_write(db, "stop_activity", "activity_records")
             api.send("permit-drills", dict(requestId="sample", type="work",
                      deviceId="S1-D1", title="虚构演练"), 503)
             api.send("exchange/subscriptions", dict(source="meter-a", subscriber="local-ops"), 503)
             api.send("aerial/nests", dict(code="N-1", name="虚构甲巢"), 503)
             self.assertEqual({path: api.send(path) for path in before}, before)
-            with closing(sqlite3.connect(api.demo)) as db, db:
-                db.execute("DROP TRIGGER stop_activity")
-                db.execute("CREATE TRIGGER ignore_activity BEFORE INSERT ON activity_records "
-                           "BEGIN SELECT RAISE(IGNORE); END")
+            with database.session(api.demo, "demo", write=True) as db:
+                testkit.allow_write(db, "stop_activity")
+        with skip_activity(), api.station(True):
             api.send("aerial/nests", dict(code="N-2", name="虚构乙巢"), 503)
             api.send("tasks", dict(planId="S1-P1"), 503)
             self.assertEqual(api.send("aerial"), before["aerial"])
@@ -349,9 +365,8 @@ class DrillActivityTest(unittest.TestCase):
                 for resource in ("permit-drills", "aerial", "exchange"):
                     api.request(role, base + resource, status=403)
         self.check_copy(True)
-        with closing(sqlite3.connect(api.demo)) as db, db:
+        with database.session(api.demo, "demo", write=True) as db:
             self.assertEqual(db.execute("DELETE FROM activity_records WHERE resource='aerial'").rowcount, 1)
-        copy = api.demo.with_suffix(".copy")
-        shutil.copyfile(api.demo, copy)
+        copy = testkit.clone(self, api.demo)
         with self.assertRaisesRegex(Mismatch, "站内操作记录"):
             compare(api.demo, copy)

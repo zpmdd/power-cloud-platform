@@ -1,14 +1,15 @@
 """验证菜单方案与组织目录的版本独立性及站内操作记录的一致性。"""
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from threading import Barrier
 
 if __package__:
     from . import test_activity_link, test_asset_register
 else:
     import test_activity_link, test_asset_register
+
+import database
+import testkit
 
 
 ORG = "organization"
@@ -80,21 +81,19 @@ class MenuChangesTest(unittest.TestCase):
         api = self.api
         for demo in (True, False):
             with self.subTest(demo=demo), api.station(demo):
-                path = api.demo if demo else api.business
+                storage, purpose = (api.demo, "demo") if demo else (api.business, "business")
                 for version, disable in ((1, "daily"), (2, "monthly")):
                     initial, nav, history = api.send(LAYOUT), api.send(NAV), api.send(HISTORY)
                     proposal_body = proposal(version, initial["nodes"], disable)
-                    with closing(sqlite3.connect(path)) as db, db:
-                        db.execute("""CREATE TRIGGER fail_menu_log BEFORE INSERT ON activity_records
-                                      WHEN NEW.subjectId='S1-menu'
-                                      BEGIN SELECT RAISE(ABORT, '虚构记录写入失败'); END""")
+                    with database.session(storage, purpose, write=True) as db:
+                        testkit.reject_write(db, "fail_menu_log", "activity_records", "NEW.`subjectId`='S1-menu'")
                     api.send(LAYOUT, proposal_body, 503, method="PUT")
                     self.assertEqual(api.send(LAYOUT), initial)
                     self.assertEqual(api.send(NAV), nav)
                     self.assertEqual(api.send(HISTORY), history)
                     api.unchanged()
-                    with closing(sqlite3.connect(path)) as db, db:
-                        db.execute("DROP TRIGGER fail_menu_log")
+                    with database.session(storage, purpose, write=True) as db:
+                        testkit.allow_write(db, "fail_menu_log")
                     saved = api.send(LAYOUT, proposal_body, method="PUT")
                     api.changed(ORG, event(version + 1))
                     self.assertEqual(saved, api.send(LAYOUT))

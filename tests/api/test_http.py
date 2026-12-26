@@ -19,6 +19,9 @@ from pathlib import Path
 from threading import Barrier
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "services/api"))
+import testkit
+
 HOST = "127.0.0.1"
 MONTH = "2026-11"
 ENERGY = "/S1/energy"
@@ -28,9 +31,7 @@ TASKS = "/S1/tasks"
 class ApiTest(unittest.TestCase):
     def setUp(self):
         self.statuses = []
-        work = tempfile.TemporaryDirectory()
-        self.addCleanup(work.cleanup)
-        self.db = Path(work.name) / "demo.sqlite"
+        self.db = testkit.fresh(self)
         self.start_server()
 
     def start_server(self):
@@ -40,9 +41,8 @@ class ApiTest(unittest.TestCase):
         log = tempfile.TemporaryFile()
         self.addCleanup(log.close)
         self.server = subprocess.Popen(
-            [sys.executable, "-B", "services/api/server.py", "--port", str(self.port),
-             "--db", str(self.db)],
-            cwd=ROOT, stdout=log, stderr=log,
+            [sys.executable, "-B", "services/api/server.py", "--port", str(self.port)],
+            env=testkit.environment(self.db), cwd=ROOT, stdout=log, stderr=log,
         )
         self.addCleanup(self.stop_server, self.server)
         deadline = time.monotonic() + 10

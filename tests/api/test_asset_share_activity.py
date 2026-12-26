@@ -1,14 +1,15 @@
 """用独立临时 HTTP 服务核对虚构设备的版本和案例共享的逐条操作记录。"""
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from threading import Barrier
 
 if __package__:
     from . import test_activity_link, test_asset_register
 else:
     import test_activity_link, test_asset_register
+
+import database
+import testkit
 
 
 SHARES = "knowledge/shares"
@@ -89,19 +90,18 @@ class AssetShareActivityTest(unittest.TestCase):
         api = self.api
         for demo in (True, False):
             with self.subTest(demo=demo), api.station(demo):
-                path = api.demo if demo else api.business
+                storage, purpose = (api.demo, "demo") if demo else (api.business, "business")
                 before, rows = api.send(GROUPS), api.send("assets")
-                with closing(sqlite3.connect(path)) as db, db:
-                    db.execute("""CREATE TRIGGER fail_group_log BEFORE INSERT ON activity_records
-                                  WHEN NEW.resource='asset' BEGIN SELECT RAISE(ABORT, '虚构分组故障'); END""")
+                with database.session(storage, purpose, write=True) as db:
+                    testkit.reject_write(db, "fail_group_log", "activity_records", "NEW.`resource`='asset'")
                 body = dict(parentId="S1-MC-INV", catalogVersion=0, name="虚构试验", reason="虚构建组")
                 api.send(GROUPS, body, 503)
                 self.assertEqual(api.send(GROUPS), before)
                 self.assertEqual(api.send("assets"), rows)
                 api.unchanged()
-                with closing(sqlite3.connect(path)) as db, db:
+                with database.session(storage, purpose, write=True) as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM assets_class_revisions").fetchone()[0], 0)
-                    db.execute("DROP TRIGGER fail_group_log")
+                    testkit.allow_write(db, "fail_group_log")
                 group = api.send(GROUPS, body)
                 self.assertEqual(group["catalogVersion"], 1)
                 api.changed("asset", ("新增设备模型分组", group["id"], 1, "operator"))

@@ -14,6 +14,8 @@ from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "api"))
+import testkit
+import database
 import server
 
 
@@ -22,7 +24,7 @@ class LocalHttpsTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
-        self.db = root / "demo.sqlite"
+        self.db = testkit.fresh(self)
         self.cert = root / "cert.pem"
         self.key = root / "key.pem"
 
@@ -32,16 +34,17 @@ class LocalHttpsTest(unittest.TestCase):
         for args in (["--tls-cert", self.cert], ["--tls-key", self.key],
                      ["--tls-cert", self.cert, "--tls-key", self.key]):
             with self.subTest(flag=args[0], count=len(args)):
-                result = subprocess.run([sys.executable, "-B", server.__file__, "--port", "0",
-                                         "--db", self.db, *args], capture_output=True, timeout=10)
+                result = subprocess.run([sys.executable, "-B", server.__file__, "--port", "0", *args],
+                                        env=testkit.environment(self.db), capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(b"HTTPS", result.stderr)
                 self.assertNotIn(str(self.key).encode(), result.stderr)
-                self.assertFalse(self.db.exists())
+                with closing(database.connect(self.db)) as raw:
+                    self.assertFalse(database.Connection(raw, self.db).tables())
 
     @unittest.skipUnless(shutil.which("openssl"), "生成一次性本机测试证书需要 openssl")
     def test_local_https(self):
-        config = self.db.parent / "local.cnf"
+        config = self.cert.parent / "local.cnf"
         config.write_text("[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=alt\n"
                           "[dn]\nCN=localhost\n[alt]\nsubjectAltName=IP:127.0.0.1\n"
                           "basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n")

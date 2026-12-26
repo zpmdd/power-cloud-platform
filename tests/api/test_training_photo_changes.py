@@ -4,7 +4,6 @@ import csv
 import hashlib
 import io
 import json
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -15,6 +14,9 @@ if __package__:
     from . import test_activity_link, test_asset_register, test_inspection_photos
 else:
     import test_activity_link, test_asset_register, test_inspection_photos
+
+import database
+import testkit
 
 
 RECORDS = "training/records"
@@ -113,25 +115,24 @@ class TrainingPhotoActivityTest(unittest.TestCase):
         api = self.api
         for demo in (True, False):
             with self.subTest(demo=demo), api.station(demo):
-                path = api.demo if demo else api.business
+                storage, purpose = (api.demo, "demo") if demo else (api.business, "business")
                 initial, report = api.send(ITEM), api.send(REPORT)
                 bad = upload(1, 3, 2)
                 bad["photos"][-1]["dataUrl"] = "data:image/png;base64,AA=="
                 api.send(PHOTOS, bad, 400)
                 api.unchanged()
                 self.assertEqual(api.send(ITEM), initial)
-                with closing(sqlite3.connect(path)) as db, db:
+                with database.session(storage, purpose, write=True) as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM training_photos").fetchone()[0], 0)
-                    db.execute("""CREATE TRIGGER fail_picture_log BEFORE INSERT ON activity_records
-                                  WHEN NEW.resource='training' BEGIN SELECT RAISE(ABORT, '虚构操作记录故障'); END""")
+                    testkit.reject_write(db, "fail_picture_log", "activity_records", "NEW.`resource`='training'")
                 valid = upload(1, 2, 3, 4)
                 api.send(PHOTOS, valid, 503)
                 self.assertEqual(api.send(ITEM), initial)
                 self.assertEqual(api.send(REPORT), report)
                 api.unchanged()
-                with closing(sqlite3.connect(path)) as db, db:
+                with database.session(storage, purpose, write=True) as db:
                     self.assertEqual(db.execute("SELECT count(*) FROM training_photos").fetchone()[0], 0)
-                    db.execute("DROP TRIGGER fail_picture_log")
+                    testkit.allow_write(db, "fail_picture_log")
                 saved = api.send(PHOTOS, valid)
                 api.changed("training", ("追加培训图片", initial["id"], 2, "operator"))
                 self.assertEqual(len(saved["photos"]), 3)
