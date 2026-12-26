@@ -9,33 +9,31 @@ import { CurrentDuration } from "./current-duration";
 import { type Defect, elapsedText, levels, timeText } from "./defects";
 import { StatusLabel } from "./fields";
 
-const pageSize = 10;
+export const pageSize = 10;
 
-export type ReviewTarget = { id: string };
+export type OrderTarget = { id: string };
 
-export function findReview(records: Defect[], stationId: string, id: string) {
-  if (!id) return;
-  return records.find((item) => item.stationId === stationId && item.status === "submitted" && item.id === id);
-}
-
-export function ReviewLocator({
+export function OrderLocator({
+  review,
   target,
   selected,
   locate,
   saving,
 }: {
-  target: ReviewTarget | null;
+  review: boolean;
+  target: OrderTarget | null;
   selected?: Defect;
-  locate: (target: ReviewTarget | null) => void;
+  locate: (target: OrderTarget | null) => void;
   saving: boolean;
 }) {
   const [input, setInput] = useState(target?.id ?? "");
+  const label = review ? "待审核单号" : "缺陷单号";
   const id = input.trim().replace(/^#/, "");
   const missing = target !== null && !selected;
   const edited = target !== null && id !== target.id;
   return (
     <form
-      aria-label="待审核单号定位"
+      aria-label={`${label}定位`}
       className="panel flex flex-wrap items-center gap-2 px-4 py-3"
       onSubmit={(event) => {
         event.preventDefault();
@@ -43,7 +41,7 @@ export function ReviewLocator({
       }}
     >
       <label htmlFor="defect-review-id" className="text-sm font-medium">
-        待审核单号
+        {label}
       </label>
       <Input
         id="defect-review-id"
@@ -78,7 +76,10 @@ export function ReviewLocator({
         {!target && "仅在当前筛选结果中精确定位，统计与导出范围不变。"}
         {edited && "单号已修改，请重新定位。"}
         {!edited && target && !target.id && "请输入完整缺陷单号。"}
-        {!edited && target?.id && !selected && "当前筛选结果中没有匹配的待审核工单。"}
+        {!edited &&
+          target?.id &&
+          !selected &&
+          (review ? "当前筛选结果中没有匹配的待审核工单。" : "当前筛选结果中未找到唯一匹配的缺陷工单。")}
         {!edited && target && selected && <span className="[overflow-wrap:anywhere]">已定位 #{selected.id}</span>}
       </span>
     </form>
@@ -101,14 +102,14 @@ export function DefectList({
   saving: boolean;
   review: boolean;
   linked: boolean;
-  target: ReviewTarget | null;
+  target: OrderTarget | null;
   pick: (id: string) => void;
 }) {
   const [browsePage, setBrowsePage] = useState(0);
   const selectedButton = useRef<HTMLButtonElement>(null);
-  const pages = review ? Math.ceil(records.length / pageSize) : 1;
-  const page = selected && review ? Math.floor(records.indexOf(selected) / pageSize) : Math.min(browsePage, pages - 1);
-  const pageRows = review ? records.slice(page * pageSize, (page + 1) * pageSize) : records;
+  const pages = Math.ceil(records.length / pageSize);
+  const page = selected ? Math.floor(records.indexOf(selected) / pageSize) : Math.min(browsePage, pages - 1);
+  const pageRows = records.slice(page * pageSize, (page + 1) * pageSize);
   function move(next: number) {
     if (selected) pick(records[next * pageSize].id);
     else setBrowsePage(next);
@@ -152,8 +153,8 @@ export function DefectList({
                 缺陷位置 <span className="whitespace-pre-wrap text-(--axis-ink)">{item.location || "未填写"}</span>
               </span>
               <span className="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
-                <span title={item.id}>
-                  {levels[item.level]} · #{review ? item.id : item.id.slice(0, 8)}
+                <span>
+                  {levels[item.level]} · #{item.id}
                 </span>
                 <span>报缺时{item.shutdown ? "已停机" : "未停机"}</span>
               </span>
@@ -176,7 +177,7 @@ export function DefectList({
       </div>
       {pages > 1 && (
         <nav
-          aria-label="待审核缺陷分页"
+          aria-label={review ? "待审核缺陷分页" : "缺陷记录分页"}
           className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3"
         >
           <Button

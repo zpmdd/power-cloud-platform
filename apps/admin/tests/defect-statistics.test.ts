@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { DefectSummary } from "../src/app/dashboard/defects/defect-detail";
+import { DefectList } from "../src/app/dashboard/defects/defect-list";
 import type { Defect } from "../src/app/dashboard/defects/defects";
 import { Choice, withHistory } from "../src/app/dashboard/defects/fields";
 import { Statistics } from "../src/app/dashboard/defects/statistics";
@@ -27,6 +28,33 @@ const item: Defect = {
   version: 1,
   result: "",
 };
+
+test("长表只展示所选工单所在页，同前缀单号完整可见，总数保留全部匹配项", () => {
+  const records = Array.from({ length: 22 }, (_, i) => ({ ...item, id: `DEMO-S1-ORDER-${i + 1}` }));
+  const render = (selected?: Defect, review = false) =>
+    renderToStaticMarkup(
+      createElement(DefectList, {
+        records,
+        stationId: item.stationId,
+        selected,
+        saving: false,
+        review,
+        linked: true,
+        target: null,
+        pick: () => assert.fail("仅渲染"),
+      }),
+    );
+  const last = render(records[21]);
+  assert.match(last, /站号 S1 · 22 条/);
+  assert.match(last, /第 3 \/ 3 页/);
+  assert.match(last, /aria-label="缺陷记录分页"/);
+  assert.deepEqual(last.match(/#DEMO-S1-ORDER-\d+/g), ["#DEMO-S1-ORDER-21", "#DEMO-S1-ORDER-22"]);
+  assert.match(last, /aria-pressed="true"[^>]*>[\s\S]*?#DEMO-S1-ORDER-22/);
+  const missing = render();
+  assert.equal(missing.match(/aria-pressed="false"/g)?.length, 10);
+  assert.doesNotMatch(missing, /aria-pressed="true"/);
+  assert.match(render(records[10], true), /aria-label="待审核缺陷分页"[\s\S]*第 2 \/ 3 页/);
+});
 
 test("缺失和纯空白分组均不可点，真实的同名类型仍可筛选", () => {
   const name = "未记录（仅统计）";

@@ -28,7 +28,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { CategoryDialog } from "./category-dialog";
 import { DefectDetail, DefectSummary, useEditGuard } from "./defect-detail";
-import { DefectList, findReview, ReviewLocator, type ReviewTarget } from "./defect-list";
+import { DefectList, OrderLocator, type OrderTarget, pageSize } from "./defect-list";
 import { categoryLabel, type DrillField, elapsedRanges, levels, queryFor, shutdownStates, statuses } from "./defects";
 import { Choice, optionsFor, withHistory } from "./fields";
 import { DiscoveryDates, type Period, ReportDates, rangeError, StatisticsExport } from "./query-controls";
@@ -155,7 +155,7 @@ function StationDefects({
     if (sourceId !== undefined) update({ recordDefectId: undefined });
     select(id);
   }
-  const [target, setTarget] = useState<ReviewTarget | null>(null);
+  const [target, setTarget] = useState<OrderTarget | null>(null);
   const [dialog, setDialog] = useState<"report" | "categories">();
   const devices = useResource<(Device & { stationId?: string })[]>(role, stationPath(station.id, "devices"));
   const base = stationPath(station.id, "defects");
@@ -211,9 +211,12 @@ function StationDefects({
   const exportPath =
     showResults && data.snapshot ? `${base}/stats/export${query}${query ? "&" : "?"}snapshot=${data.snapshot}` : null;
   const pendingReview = filters.status === "submitted";
-  const canLocate = pendingReview && !readOnly;
-  const ordinarySelection = selectOrder(records ?? [], station.id, selectedId, sourceId);
-  const selected = canLocate && target ? findReview(records ?? [], station.id, target.id) : ordinarySelection;
+  const review = pendingReview && !readOnly;
+  function selection(next: OrderTarget | null) {
+    const row = selectOrder(records ?? [], station.id, selectedId, next?.id ?? sourceId);
+    return next && review && row?.status !== "submitted" ? undefined : row;
+  }
+  const selected = selection(target);
   // Keep supported fields usable while the next query is loading.
   const [supportsRecovery, setSupportsRecovery] = useState(false);
   const [supportsDescription, setSupportsDescription] = useState(false);
@@ -228,7 +231,7 @@ function StationDefects({
 
   function setFilters(next: typeof defaults, clearSelection = false) {
     request(() => {
-      if (next.status !== "submitted") setTarget(null);
+      if (next.status !== filters.status) setTarget(null);
       if (readOnly) setReportDevice(next.deviceId);
       criteria.setFilters(readOnly ? { ...next, deviceId: "" } : next);
       if (clearSelection && sourceId === undefined) select("");
@@ -463,14 +466,15 @@ function StationDefects({
           </Button>
         </div>
       )}
-      {showResults && canLocate && (
-        <ReviewLocator
+      {showResults && (review || target !== null || data.items.length > pageSize) && (
+        <OrderLocator
           key={target?.id ?? null}
+          review={review}
           target={target}
           selected={selected}
           saving={saving}
           locate={(next) => {
-            const result = next ? findReview(data.items, station.id, next.id) : ordinarySelection;
+            const result = selection(next);
             const locate = () => {
               if (next && sourceId !== undefined) update({ recordDefectId: undefined });
               setTarget(next);
@@ -499,7 +503,7 @@ function StationDefects({
             stationId={station.id}
             selected={selected}
             saving={saving}
-            review={canLocate}
+            review={review}
             linked={sourceId !== undefined}
             target={target}
             pick={(id) => {
@@ -520,7 +524,7 @@ function StationDefects({
               key={selected.id}
               id={selected.id}
               guard={guard}
-              reviewVersion={target ? selected.version : undefined}
+              reviewVersion={review && target ? selected.version : undefined}
               currentCategory={managed?.find((item) => item.id === selected.categoryId)}
               refresh={() => {
                 if (!target && sourceId === undefined) select(selected.id);
