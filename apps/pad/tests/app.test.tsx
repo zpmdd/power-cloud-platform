@@ -2555,11 +2555,13 @@ it('归档照片按提交版本展开并在关闭历史时释放预览', async (
   expect(revoke).toHaveBeenCalledWith('blob:sample')
 })
 
-it('退回重报丢回执，原稿沿用图与同名新图可跟服务异图对照，确认舍弃前保留两图', async () => {
+async function preparePhotoConflict() {
   const [a, b, c] = (await colorBlocks(4, 3)).map(photo => ({ ...photo, name: '虚构同名.png' }))
   const bytes = (picture: typeof a) => Buffer.from(picture.dataUrl.split(',')[1], 'base64')
-  const old = { ...originalPhoto, name: a.name, size: bytes(a).length }
+  const digest = (picture: typeof a) => createHash('sha256').update(bytes(picture)).digest('hex')
+  const old = { ...originalPhoto, name: a.name, size: bytes(a).length, sha256: digest(a) }
   const before = transition(withPhotos(assigned(), [old]), 'return', '虚构退回')
+  before.taskRevision = 'a'.repeat(64)
   tasks = [before]
   vi.spyOn(samplePhotos, 'makeSample').mockReturnValue(b)
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sample')
@@ -2571,13 +2573,96 @@ it('退回重报丢回执，原稿沿用图与同名新图可跟服务异图对�
     return new Response(bytes(url.endsWith('/first') ? a : c), { headers: { 'Content-Type': old.mime } })
   })
   await mount()
+  await click(before.title)
   await click('保留此图')
   await click('光伏阵列')
   await click('重新提交')
   await contains('提交结果尚未确认')
-  tasks = [withPhotos(before, [old, { ...old, id: 'other' }])]
+  const sent = withPhotos(before, [old, { ...old, id: 'other', sha256: digest(c) }])
+  sent.taskRevision = 'b'.repeat(64)
+  tasks = [sent]
   await click('手动重试')
   await contains('新照片未核实')
+  return { before, old, b, sent }
+}
+
+it.each(['原记录', '同号异史'])('查看前已归档且清单无取单依据，%s只读对照，刷新不清稿', async branch => {
+  const { before, b, sent } = await preparePhotoConflict()
+  const archive = transition(sent, 'archive', '虚构归档')
+  delete archive.taskRevision
+  if (branch === '同号异史') archive.history[2] = { ...archive.history[2], note: '虚构另一退回原因' }
+  tasks = [archive]
+  const raw = localStorage.getItem(localStorage.key(0)!)
+  const draft = readDrafts().drafts.get(before.id)
+  if (!draft) throw new Error('缺少待核对的虚构原稿')
+  expect(confirmed(archive, { ...draft, photos: [{ id: 'first' }, b], missingPhotos: 0 })).toBe(false)
+  await click('查看服务版')
+  await contains('任务第 5 版')
+  expect(text()).toContain('无法确认提交人')
+  expect(text()).not.toMatch(/采用草稿|重新提交|已提交，等待审核/)
+  if (branch === '同号异史') {
+    expect(text()).toContain('办理记录已变更')
+    expect(text()).not.toContain('原稿第 1 张 · 沿用图')
+    expect(field('.old-draft').textContent).toContain('无法核实沿用图')
+  } else {
+    expect(text()).toContain('归档记录未提供取单依据')
+    expect(field('.old-draft').textContent).toContain('原稿第 1 张 · 沿用图')
+  }
+  expect(field('.old-draft .photo-tile:last-child img').getAttribute('src')).toBe(b.dataUrl)
+  await click('舍弃草稿')
+  await click('取消')
+  await click('刷新')
+  await contains('已连接')
+  expect(localStorage.getItem(localStorage.key(0)!)).toBe(raw)
+  expect(field('.old-draft .photo-tile:last-child img').getAttribute('src')).toBe(b.dataUrl)
+  await click('舍弃草稿')
+  await click('确认舍弃')
+  expect(text()).toContain('审核通过，已归档')
+  expect(root.querySelector('.old-draft, .editor')).toBeNull()
+  expect(posts()).toHaveLength(1)
+})
+
+it('对照再刷新后直接舍弃，仅在移除成功时撤下该稿的核图提示', async () => {
+  const { b } = await preparePhotoConflict()
+  await click('查看服务版')
+  await contains('无法确认提交人')
+  await click('刷新')
+  await contains('新照片未核实')
+  const storage = localStorage
+  vi.stubGlobal('localStorage', { getItem: storage.getItem.bind(storage), removeItem: vi.fn() })
+  await click('舍弃草稿')
+  await click('确认舍弃')
+  vi.stubGlobal('localStorage', storage)
+  expect(text()).toContain('本机草稿未能清除')
+  expect(text()).toContain('新照片未核实')
+  expect(field('.old-draft .photo-tile:last-child img').getAttribute('src')).toBe(b.dataUrl)
+  await click('舍弃草稿')
+  await click('确认舍弃')
+  expect(text()).not.toMatch(/新照片未核实|查看服务版|手动重试|待刷新/)
+  expect(text()).toContain('已连接')
+  expect(text()).toContain('任务第 4 版')
+  expect(posts()).toHaveLength(1)
+})
+
+it('核图提示已被复联提醒替代时，舍弃不能清除复联提醒', async () => {
+  await preparePhotoConflict()
+  await click('查看服务版')
+  await contains('无法确认提交人')
+  await click('刷新')
+  await contains('新照片未核实')
+  await act(() => {
+    window.dispatchEvent(new Event('offline'))
+    window.dispatchEvent(new Event('online'))
+  })
+  await click('舍弃草稿')
+  await click('确认舍弃')
+  expect(text()).toContain('网络已恢复，请手动重试')
+  expect(text()).not.toContain('查看服务版')
+  expect(posts()).toHaveLength(1)
+})
+
+it('退回重报丢回执，原稿沿用图与同名新图可跟服务异图对照，确认舍弃前保留两图', async () => {
+  const { before, old, b } = await preparePhotoConflict()
   await click('查看服务版')
   await contains('无法确认提交人')
   expect(field('.task-head').textContent).toContain('任务第 4 版')
@@ -2665,6 +2750,50 @@ it('对照服务原件时失权撤下本页选图和服务记录，恢复权限�
   status = 200
   await click('手动重试')
   await contains('已提交，等待审核')
+  expect(readDrafts().drafts.size).toBe(0)
+  expect(posts()).toHaveLength(1)
+})
+
+it('舍弃另一单的旧稿不能解除原单的核图提示', async () => {
+  const other = assigned('other', '虚构另一单')
+  writeDraft(other, { note: '虚构另一稿', answers: [] })
+  const { before } = await preparePhotoConflict()
+  tasks.push(transition(other, 'submit', '虚构其他结果'))
+  await click('查看服务版')
+  await contains('无法确认提交人')
+  await click('刷新')
+  await contains('新照片未核实')
+  await click(other.title)
+  await click('舍弃草稿')
+  await click('确认舍弃')
+  expect(text()).toContain('新照片未核实')
+  expect(text()).toContain('查看服务版')
+  expect([...readDrafts().drafts.keys()]).toEqual([before.id])
+  expect(posts()).toHaveLength(1)
+})
+
+it('对照稿在刷新核图期间已确认舍弃，迟到的异图结果不能恢复该稿提示', async () => {
+  await preparePhotoConflict()
+  await click('查看服务版')
+  await contains('无法确认提交人')
+  await vi.waitFor(() => expect(root.querySelectorAll('.submitted-photos .picture-open img')).toHaveLength(2))
+  let finish!: () => void
+  const waiting = new Promise<void>(resolve => {
+    finish = resolve
+  })
+  const fallback = request.getMockImplementation()
+  if (!fallback) throw new Error('未初始化请求')
+  request.mockImplementation(async (url, init) => {
+    if (url.endsWith('/other')) await waiting
+    return fallback(url, init)
+  })
+  await click('刷新')
+  await contains('核对照片中')
+  await click('舍弃草稿')
+  await click('确认舍弃')
+  finish()
+  await vi.waitFor(() => expect(button('刷新').disabled).toBe(false))
+  expect(text()).not.toMatch(/新照片未核实|查看服务版|手动重试/)
   expect(readDrafts().drafts.size).toBe(0)
   expect(posts()).toHaveLength(1)
 })

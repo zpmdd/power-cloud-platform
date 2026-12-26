@@ -36,6 +36,7 @@ import {
 } from './tasks'
 
 function message(error: unknown, writing: boolean) {
+  if (error instanceof PhotoCheckFailed) return error
   if (error instanceof TypeError || error instanceof DOMException || error instanceof SyntaxError) {
     return writing
       ? '提交结果尚未确认。服务可能已保存，请先刷新核对，勿重复提交。'
@@ -111,10 +112,10 @@ function StationWork({
   const latestDrafts = useRef(draftState)
   latestDrafts.current = draftState
   const [offline, setOffline] = useState(!navigator.onLine)
-  const [issue, setIssue] = useState('')
+  const [issue, setIssue] = useState<string | PhotoCheckFailed>('')
   const [denied, setDenied] = useState(false)
   const [conflict, setConflict] = useState('')
-  const [photoConflict, setPhotoConflict] = useState('')
+  const photoConflict = issue instanceof PhotoCheckFailed ? issue.taskId : ''
   const [busy, setBusy] = useState<Operation | 'check' | null>(null)
   const pending = useRef<{ action: Operation; controller: AbortController }>()
   const [selection, select] = useState('')
@@ -138,7 +139,9 @@ function StationWork({
     ? verifyFirst && !board
       ? '网络已断开。请联网后手动重试，核对本站任务。'
       : '网络已断开。可继续填写，联网后请手动重试。'
-    : issue
+    : typeof issue === 'string'
+      ? issue
+      : issue.message
   const incomplete = denied || problem ? 0 : (board?.incompleteCount ?? 0)
   const ready = !!board && !problem && !busy
 
@@ -190,7 +193,6 @@ function StationWork({
         // 一张图被拒绝后同步撤下其余预览，已离开的任务不影响新页面。
         if (!signal?.aborted && error instanceof AccessDenied) {
           stop()
-          setPhotoConflict('')
           setDenied(true)
           setBoard(undefined)
           setIssue(error.message)
@@ -218,6 +220,10 @@ function StationWork({
     if (!expected || session?.signal.aborted) return
     const id = expected.task.id
     const result = removeDraft(expected, stationId, scope)
+    if (result === 'removed' && photoConflict === id) {
+      setIssue('')
+      setConflict('')
+    }
     setLocal(prev => {
       const checks = new Map(prev.checks)
       if (result === 'removed') checks.delete(id)
@@ -234,7 +240,6 @@ function StationWork({
     if (pending.current || !navigator.onLine) return
     const signal = begin('load')
     const selected = view.current
-    setPhotoConflict('')
     try {
       const latest = await client.loadBoard(signal)
       signal.throwIfAborted()
@@ -252,9 +257,23 @@ function StationWork({
         const draft = saved.drafts.get(task.id) ?? latestDrafts.current.drafts.get(task.id)
         if (!draft?.photos?.length || !confirmed(task, draft)) continue
         setBusy('check')
-        await client.verifyNewPhotos(draft.task, draft.photos, task, signal)
-        signal.throwIfAborted()
-        verified.add(draft)
+        try {
+          await client.verifyNewPhotos(draft.task, draft.photos, task, signal)
+          signal.throwIfAborted()
+          verified.add(draft)
+        } catch (error) {
+          // 用户可在核图期间明确舍弃。只忽略已移除原稿的迟到核图提示，权限等异常仍须处理。
+          signal.throwIfAborted()
+          const local = latestDrafts.current
+          if (
+            error instanceof PhotoCheckFailed &&
+            before.get(task.id) === draft &&
+            !local.drafts.has(task.id) &&
+            !local.checks.has(task.id)
+          )
+            continue
+          throw error
+        }
       }
       // 筛选可能隐藏上次点选的任务，以响应到达时实际显示的完整编号为准。
       const shown = view.current
@@ -318,10 +337,7 @@ function StationWork({
     } catch (error) {
       if (signal.aborted) return
       if (session) setStations([])
-      if (error instanceof PhotoCheckFailed) {
-        setConflict(error.taskId)
-        setPhotoConflict(error.taskId)
-      }
+      if (error instanceof PhotoCheckFailed) setConflict(error.taskId)
       // 换站或引用冲突时撤下旧图，草稿留待本次列表重新核实。
       if (error instanceof AccessDenied || error instanceof InvalidTaskList) {
         setDenied(true)
@@ -407,7 +423,6 @@ function StationWork({
     } catch (error) {
       if (signal.aborted) return
       if (error instanceof VersionConflict) setConflict(current.id)
-      if (error instanceof PhotoCheckFailed) setPhotoConflict(current.id)
       if (error instanceof AccessDenied) setDenied(true)
       setIssue(message(error, true))
     } finally {

@@ -12,7 +12,7 @@ import {
   Undo2,
 } from 'lucide-preact'
 import { useRef, useState } from 'preact/hooks'
-import { adoptReport, confirmed, type Draft, draftMismatch } from './drafts'
+import { adoptReport, canCompareOriginals, confirmed, type Draft, draftMismatch } from './drafts'
 import { OriginalItemsNotice } from './IncompleteNotice'
 import { AnswerSummary, InspectionFields, inspectFields } from './InspectionFields'
 import type { Report } from './inspection'
@@ -101,8 +101,10 @@ export function TaskSheet(props: SheetProps) {
   const items = task.inspectionItems ?? []
   const mismatch = draft && draftMismatch(task, draft)
   const stale = draft && (draft.task.version !== task.version || !!mismatch)
-  const comparing = stale && !!draft.photos?.length && confirmed(task, draft)
-  const draftRound = comparing && draft.task.history.filter(entry => entry.action === 'submit').length + 1
+  const archivedWithoutRevision = task.status === 'archived' && !task.taskRevision && !!draft?.task.taskRevision
+  const comparing = stale && !!draft.photos?.length && (archivedWithoutRevision || confirmed(task, draft))
+  const original = comparing && canCompareOriginals(task, draft) ? draft.task : undefined
+  const draftRound = original && original.history.filter(entry => entry.action === 'submit').length + 1
   const canEdit = editable(task) && !comparing
   const locked = sending || conflict || !!stale || props.fileSelection.reading
   const report: Report = draft && !stale ? draft : { note: task.result, answers: task.answers ?? [] }
@@ -187,11 +189,16 @@ export function TaskSheet(props: SheetProps) {
               {comparing && (
                 <>
                   <p>
-                    第 {draft.task.version} 版原稿的照片未核实，无法确认提交人。新图仅留在本页。
-                    请对照下方服务记录中的第 {draftRound} 次填报，回任务列表点「刷新」可重新核实。
+                    第 {draft.task.version} 版原稿的照片未核实，无法确认提交人。
+                    {draft.photos?.some(photo => 'dataUrl' in photo) && '新图仅留在本页。'}
+                    {draftRound && `请对照下方服务记录中的第 ${draftRound} 次填报。`}
+                    {archivedWithoutRevision ? '归档记录仅供查看，不会自动清稿。' : '回任务列表点「刷新」可重新核实。'}
                     确认舍弃会移除本机草稿和本页选图，不影响服务记录。
                   </p>
-                  <DraftPictures task={task} original={draft.task} photos={draft.photos ?? []} />
+                  {!original && draft.photos?.some(photo => 'id' in photo) && (
+                    <p>无法核实沿用图，请在下方服务记录中查看实际原件。</p>
+                  )}
+                  <DraftPictures task={task} original={original} photos={draft.photos ?? []} />
                 </>
               )}
               {!!draft.missingPhotos && <p>本机未保存新图原文，无法自动核实。请在流转记录中查看对应轮次的照片。</p>}

@@ -911,3 +911,37 @@ it('退回旧图和历史预览均使用本次账号，失效时关闭大图、�
   await wait('现场巡检仅限')
   expect(root.querySelector('.photo-grid,.row,#result')).toBeNull()
 })
+
+it('归档不再提供取单依据时，原稿新图只在当前登录页显示，换人不带入', async () => {
+  const start = { ...original, taskRevision: 'a'.repeat(64) }
+  tasks = [start]
+  vi.spyOn(samplePhotos, 'makeSample').mockReturnValue(png)
+  await mount()
+  await enter()
+  await write(editor(), '虚构甲未交的原稿')
+  await click('光伏阵列')
+  tasks = [
+    {
+      ...original,
+      version: 3,
+      status: 'archived',
+      result: '虚构归档记录',
+      history: [
+        ...original.history,
+        { ...original.history[0], action: 'submit', note: '虚构归档记录' },
+        { ...original.history[0], action: 'archive', role: 'reviewer', note: '虚构通过' },
+      ],
+    },
+  ]
+  await click('刷新')
+  await wait('归档记录未提供取单依据')
+  expect(field('.old-draft img').getAttribute('src')).toBe(png.dataUrl)
+  await click('退出登录')
+  await enter(second)
+  expect(text()).toContain('虚构归档记录')
+  expect(text()).not.toContain('虚构甲未交的原稿')
+  expect(root.querySelector('.old-draft, .picture-open, #result')).toBeNull()
+  expect(sessionStorage.length).toBe(1)
+  expect(JSON.stringify(sessionStorage)).not.toContain('data:image')
+  expect(send.mock.calls.some(([url]) => url.endsWith('/actions'))).toBe(false)
+})

@@ -139,11 +139,22 @@ function sameHistory(task: Task, saved: Task) {
   })
 }
 
-export function draftMismatch(task: Task, draft: Draft) {
+function recordMismatch(task: Task, draft: Draft) {
   if (!samePeriod(task, draft.task)) return '计划日期已变更'
   if (!sameItems(task, draft)) return '巡检项目已变更'
   if (!sameHistory(task, draft.task)) return '办理记录已变更'
-  if (!compatibleRevision(task, draft.task)) return '取单依据不符'
+}
+
+// 归档清单可能不再出具取单依据。只允许按原历史核对照片，不据此确认回执。
+export function canCompareOriginals(task: Task, draft: Draft) {
+  return !recordMismatch(task, draft) && photoReceiptMatches(draft.task, draft.photos ?? [], task)
+}
+
+export function draftMismatch(task: Task, draft: Draft) {
+  const mismatch = recordMismatch(task, draft)
+  if (mismatch) return mismatch
+  if (!compatibleRevision(task, draft.task))
+    return task.status === 'archived' && !task.taskRevision ? '归档记录未提供取单依据' : '取单依据不符'
 }
 
 export function compatibleDraft(task: Task, draft: Draft) {
