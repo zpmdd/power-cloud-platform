@@ -1,6 +1,6 @@
 import { AlertTriangle, RefreshCw } from 'lucide-preact'
 import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { confirmed, type Draft, readDrafts, removeDraft, syncDemoNotice, writeDraft } from './drafts'
+import { checkDraft, confirmed, type Draft, readDrafts, removeDraft, syncDemoNotice, writeDraft } from './drafts'
 import { IncompleteNotice } from './IncompleteNotice'
 import type { Report } from './inspection'
 import type { FileSelection } from './local-photo'
@@ -193,12 +193,13 @@ function StationWork({
   function updateDraft(task: Task, report: Report) {
     if (session?.signal.aborted) return
     select(task.id)
-    const draft = writeDraft(task, report, scope)
-    setLocal(prev => {
-      const checks = new Map(prev.checks)
-      checks.delete(task.id)
-      return { ...prev, checks, drafts: new Map(prev.drafts).set(task.id, draft) }
-    })
+    const prev = latestDrafts.current
+    const draft = writeDraft(task, report, prev.drafts.get(task.id), scope)
+    const checks = new Map(prev.checks)
+    checks.delete(task.id)
+    // 连续输入可能早于下次渲染，下一笔必须以上一笔实际写入的内容为准。
+    latestDrafts.current = { ...prev, checks, drafts: new Map(prev.drafts).set(task.id, draft) }
+    setLocal(latestDrafts.current)
     return draft
   }
 
@@ -352,8 +353,15 @@ function StationWork({
       report.missingPhotos
     )
       return
+    const previous = latestDrafts.current.drafts.get(current.id)
+    if (previous && checkDraft(current, previous, scope) === 'changed') {
+      const local = { ...previous, temporary: true, diverged: true }
+      setLocal(prev => ({ ...prev, drafts: new Map(prev.drafts).set(current.id, local) }))
+      return
+    }
+    const draft = previous ?? updateDraft(current, report)
+    if (!draft || draft.diverged) return
     const signal = begin('submit')
-    const draft = drafts.get(current.id) ?? updateDraft(current, report)
     try {
       const updated = await client.submitTask(current, report.note, report.answers, report.photos, signal)
       if (signal.aborted) return
@@ -473,7 +481,7 @@ function StationWork({
       )}
       {!denied && tasks.some(task => draftChecks.get(task.id) === 'changed') && (
         <div class="storage-warning" role="alert">
-          其他页面已更新同一任务的草稿，已保留。请刷新列表，核对任务版本、草稿和照片后再操作。
+          其他页面已变更同一任务的草稿，本页未改动本机存储。请刷新列表，核对任务版本、草稿和照片后再操作。
         </div>
       )}
       {!denied && tasks.some(task => draftChecks.get(task.id) === 'failed') && (

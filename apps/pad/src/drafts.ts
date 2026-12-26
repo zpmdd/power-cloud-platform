@@ -59,6 +59,7 @@ export interface Draft extends Report {
   task: Task
   savedAt: string
   temporary?: boolean
+  diverged?: boolean
 }
 
 // 不同页面可能在同一毫秒保存。用实际读写的存储内容判断是否仍是同一稿，不含新图原文。
@@ -92,6 +93,7 @@ export function compatibleDraft(task: Task, draft: Draft) {
 export function confirmed(task: Task, draft: Draft) {
   const event = task.history[draft.task.version]
   return (
+    !draft.diverged &&
     compatibleDraft(task, draft) &&
     task.version > draft.task.version &&
     event?.action === 'submit' &&
@@ -182,9 +184,15 @@ export function readDrafts(verified?: { scope?: string; stationId?: string; task
   return { drafts, warning, missing }
 }
 
-export function writeDraft(task: Task, report: Report, scope?: string): Draft {
+export function writeDraft(task: Task, report: Report, previous?: Draft, scope?: string): Draft {
   const { note, answers, photos = [], missingPhotos = 0, missingReferences } = report
-  return saveDraft({ task, note, answers, photos, missingPhotos, missingReferences, savedAt: new Date().toISOString() }, scope)
+  // 同毫秒换成等量新图时，持久化的张数不变。演示页用随机版本区分每次保存，不记录图片信息。
+  const draft = {
+    task, note, answers, photos, missingPhotos, missingReferences,
+    savedAt: new Date().toISOString(),
+    revision: scope === undefined ? crypto.randomUUID?.() : undefined,
+  }
+  return saveDraft(draft, previous, scope)
 }
 
 // 演示页断网重开时仅有草稿。刷新发现核对标记变化时，原样保留输入、照片选择和编辑时间。
@@ -197,33 +205,48 @@ export function syncDemoNotice(task: Task, draft: Draft): Draft {
   )
     return draft
   const updated = { ...draft, task: { ...draft.task, itemsUnverified: task.itemsUnverified } }
-  try {
-    const raw = localStorage.getItem(draftPrefix(undefined, task.stationId) + task.id)
-    if (raw !== snapshots.get(draft)) return draft
-  } catch {
-    return { ...updated, temporary: true }
-  }
-  return saveDraft(updated)
+  return saveDraft(updated, draft)
 }
 
-function saveDraft(draft: Draft, scope?: string): Draft {
+export function checkDraft(task: Task, previous?: Draft, scope?: string) {
+  if (previous?.diverged) return 'changed'
+  try {
+    const expected = previous && snapshots.get(previous)
+    const raw = storage(scope).getItem(draftPrefix(scope, task.stationId) + task.id)
+    return raw === (expected ?? null) ? 'same' : 'changed'
+  } catch {
+    return 'unavailable'
+  }
+}
+
+function saveDraft(draft: Draft, previous?: Draft, scope?: string): Draft {
   const { task, photos = [], missingPhotos = 0 } = draft
   // 新图只留在当前页面内存。持久化仅记需要重选的张数和已提交的引用。
   const selected = photos.flatMap(photo => ('id' in photo ? [{ id: photo.id }] : []))
   const stored = { ...draft, photos: selected, missingPhotos: missingPhotos + photos.length - selected.length }
   try {
     const raw = JSON.stringify(stored, scope === undefined ? undefined : draftFields)
-    storage(scope).setItem(draftPrefix(scope, task.stationId) + task.id, raw)
-    snapshots.set(draft, raw)
-    return draft
+    const status = checkDraft(task, previous, scope)
+    if (status === 'changed') return { ...draft, temporary: true, diverged: true }
+    if (status === 'same') {
+      storage(scope).setItem(draftPrefix(scope, task.stationId) + task.id, raw)
+      snapshots.set(draft, raw)
+      return draft
+    }
   } catch {
-    return { ...draft, temporary: true }
+    // 和读取失败一样，只保留在本页。
   }
+  // 存储恢复后，仅允许在本页上次成功读写的稿件上续写。
+  draft.temporary = true
+  const expected = previous && snapshots.get(previous)
+  if (expected !== undefined) snapshots.set(draft, expected)
+  return draft
 }
 
 export function removeDraft(expected: Draft, stationId: string, scope?: string) {
   try {
     if (expected.task.stationId !== stationId) return 'failed'
+    if (expected.diverged) return 'changed'
     const store = storage(scope)
     const key = draftPrefix(scope, stationId) + expected.task.id
     const raw = store.getItem(key)

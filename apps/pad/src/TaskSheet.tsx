@@ -66,12 +66,12 @@ function Timeline({ task }: { task: Task }) {
   )
 }
 
-function DiscardButton({ onDiscard }: { onDiscard: () => void }) {
+function DiscardButton({ onDiscard, local }: { onDiscard: () => void; local?: boolean }) {
   const [confirm, setConfirm] = useState(false)
   if (!confirm)
     return (
       <button type="button" class="quiet" onClick={() => setConfirm(true)}>
-        舍弃草稿
+        {local ? '舍弃本页修改' : '舍弃草稿'}
       </button>
     )
   return (
@@ -112,7 +112,11 @@ export function TaskSheet(props: SheetProps) {
   const returned = task.status === 'returned'
   const reason = returned && task.history.at(-1)
   const hasContent = note.replace(/^(设备编号|检查情况|处理措施)：/gm, '').trim().length > 0
-  const canSubmit = !locked && !incomplete && hasContent && note.length <= LIMIT && online && !missingPhotos
+  const canSubmit =
+    !draft?.diverged && !locked && !incomplete && hasContent && note.length <= LIMIT && online && !missingPhotos
+  const discard = draft && (
+    <DiscardButton key={draft.diverged ? 'local' : 'saved'} local={draft.diverged} onDiscard={onDiscard} />
+  )
 
   function insert(label: string) {
     const separator = note && !note.endsWith('\n') ? '\n' : ''
@@ -158,9 +162,15 @@ export function TaskSheet(props: SheetProps) {
               <p>{reason.note}</p>
             </aside>
           )}
+          {draft?.diverged && (
+            <aside class="old-draft" role="alert">
+              <strong>其他页面已变更本机草稿</strong>
+              <p>本页修改和选图尚未保存，暂不能提交。请先核对并另存需要的内容，再舍弃本页修改，刷新列表读取本机草稿。</p>
+            </aside>
+          )}
           {stale && (
             <aside class="old-draft">
-              <strong>本机有旧版草稿，请核对</strong>
+              <strong>{draft.temporary ? '本页有旧版修改，尚未保存' : '本机有旧版草稿，请核对'}</strong>
               <p>{draft.note || '（空草稿）'}</p>
               {draft.photos?.length || draft.missingPhotos ? (
                 <p>
@@ -175,12 +185,12 @@ export function TaskSheet(props: SheetProps) {
                 <p>{samePeriod(draft.task, task) ? '巡检项目已变更' : '计划日期已变更'}，旧草稿仅供核对。</p>
               )}
               <div class="line">
-                {canEdit && compatible && (
+                {canEdit && compatible && !draft.diverged && (
                   <button type="button" class="outline" onClick={() => onChange(adoptReport(task, draft))}>
                     采用草稿
                   </button>
                 )}
-                <DiscardButton onDiscard={onDiscard} />
+                {discard}
               </div>
             </aside>
           )}
@@ -269,13 +279,15 @@ export function TaskSheet(props: SheetProps) {
               <>
                 <span class={draft.temporary || missingPhotos ? 'warning' : ''}>
                   {draft.temporary ? <FilePenLine size={18} /> : <CheckCheck size={18} />}
-                  {draft.temporary
-                    ? '仅暂存本页，请勿关闭'
-                    : missingPhotos
-                      ? `需重选 ${missingPhotos} 张照片`
-                      : `本机草稿 · ${stamp(draft.savedAt).slice(-5)}`}
+                  {draft.diverged
+                    ? '草稿冲突，修改仅暂存本页'
+                    : draft.temporary
+                      ? '仅暂存本页，请勿关闭'
+                      : missingPhotos
+                        ? `需重选 ${missingPhotos} 张照片`
+                        : `本机草稿 · ${stamp(draft.savedAt).slice(-5)}`}
                 </span>
-                {!locked && <DiscardButton onDiscard={onDiscard} />}
+                {!locked && discard}
               </>
             ) : (
               <span>

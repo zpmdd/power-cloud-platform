@@ -654,7 +654,7 @@ it('存储写入失败时明确提示当前页暂存，仍可检查和提交', a
   const setItem = vi.fn(() => {
     throw new DOMException('quota')
   })
-  vi.stubGlobal('localStorage', { setItem, removeItem: vi.fn() })
+  vi.stubGlobal('localStorage', { getItem: storage.getItem.bind(storage), setItem, removeItem: vi.fn() })
   await type('临时记录')
   expect(setItem).toHaveBeenCalledOnce()
   expect(text()).toContain('仅暂存本页')
@@ -1630,6 +1630,141 @@ async function prepareUpload() {
   await click('光伏阵列')
 }
 
+function saveElsewhere(task: Task, report: Parameters<typeof writeDraft>[1]) {
+  const previous = readDrafts().drafts.get(task.id)
+  const saved = writeDraft(task, report, previous)
+  expect(saved.temporary).toBeFalsy()
+}
+
+it.each(['同一毫秒', '不同毫秒'])('%s改稿后旧页续写只留本页，保留两页图例和各自选图', async timing => {
+  tasks = [{ ...structured(), inspectionItems: [items[3]] }]
+  virtualCanvas()
+  await mount()
+  await type('虚构甲图例', remark())
+  await type('虚构甲原稿')
+  await click('光伏阵列')
+  const key = localStorage.key(0)!
+  const initial = JSON.parse(localStorage.getItem(key)!)
+  const other = JSON.stringify({
+    ...initial,
+    savedAt: timing === '同一毫秒' ? initial.savedAt : '2030-01-01T00:00:00Z',
+    note: '虚构乙补写',
+    answers: [{ itemId: 'remark', value: '虚构乙图例' }],
+    missingPhotos: 3,
+  })
+  localStorage.setItem(key, other)
+  await type('虚构甲原稿续填')
+  expect(localStorage.getItem(key)).toBe(other)
+  expect(text()).toContain('其他页面')
+  expect(text()).toContain('仅暂存本页')
+  expect(button('提交审核').disabled).toBe(true)
+  await type('虚构甲继续填写')
+  await click('箱变外观')
+  await click('刷新')
+  await contains('已连接')
+  expect(editor()?.value).toBe('虚构甲继续填写')
+  expect(remark().value).toBe('虚构甲图例')
+  expect(text()).toContain('已选 2 / 3')
+  await click('舍弃本页修改')
+  await click('取消')
+  expect(editor()?.value).toBe('虚构甲继续填写')
+  await click('舍弃本页修改')
+  await click('确认舍弃')
+  expect(editor()?.readOnly).toBe(true)
+  expect(localStorage.getItem(key)).toBe(other)
+  await click('刷新')
+  await contains('已连接')
+  expect(editor()?.value).toBe('虚构乙补写')
+  expect(remark().value).toBe('虚构乙图例')
+  expect(text()).toContain('需重选 3 张照片')
+  expect(text()).not.toContain('其他页面')
+  await type('虚构核对后续填')
+  expect(readDrafts().drafts.get(tasks[0].id)).toMatchObject({ note: '虚构核对后续填', missingPhotos: 3 })
+  expect(posts()).toHaveLength(0)
+})
+
+it('同页连续输入在重新渲染前仍以最后一次成功写入为准', async () => {
+  await mount()
+  const input = field<HTMLTextAreaElement>('#result')
+  await act(() => {
+    for (const value of ['虚构原文', '虚构续写']) {
+      input.value = value
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+  })
+  expect(readDrafts().drafts.get(tasks[0].id)?.note).toBe('虚构续写')
+  expect(text()).not.toContain('仅暂存本页')
+})
+
+it('同毫秒另一页只更换等量新图，旧页续写也不接管该稿', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    virtualCanvas()
+    await mount()
+    await click('光伏阵列')
+    saveElsewhere(tasks[0], { note: '', answers: [], photos: [jpeg] })
+    const key = localStorage.key(0)!
+    const other = localStorage.getItem(key)
+    expect(other).not.toContain(jpeg.name)
+    expect(other).not.toContain('data:image')
+    await type('虚构本页补写')
+    expect(text()).toContain('仅暂存本页')
+    expect(localStorage.getItem(key)).toBe(other)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it.each([false, true])('退回单本页有稿为 %s，另一页在重提前改稿时不发请求也不清稿', async edited => {
+  tasks = [transition(transition(assigned(), 'submit', '虚构原报'), 'return', '虚构补记')]
+  await mount()
+  if (edited) await type('虚构本页补写')
+  saveElsewhere(tasks[0], { note: '虚构另一页重填', answers: [], missingPhotos: 1 })
+  await click('重新提交')
+  expect(posts()).toHaveLength(0)
+  expect(text()).toContain('其他页面')
+  expect(editor()?.value).toBe(edited ? '虚构本页补写' : '虚构原报')
+  expect(readDrafts().drafts.get(tasks[0].id)?.note).toBe('虚构另一页重填')
+  expect(button('重新提交').disabled).toBe(true)
+})
+
+it('本页原来无稿，首次选图时已有另一页存稿，连改或移除图片不覆盖对方', async () => {
+  virtualCanvas()
+  await mount()
+  saveElsewhere(tasks[0], { note: '虚构另一页', answers: [], missingPhotos: 1 })
+  const saved = localStorage.getItem(localStorage.key(0)!)
+  await click('光伏阵列')
+  await contains('已选 1 / 3')
+  await type('虚构新记录')
+  await click('移除')
+  expect(localStorage.getItem(localStorage.key(0)!)).toBe(saved)
+  expect(button('提交审核').disabled).toBe(true)
+  await unmount()
+  await mount()
+  expect(editor()?.value).toBe('虚构另一页')
+  expect(text()).toContain('需重选 1 张照片')
+})
+
+it.each(['getItem', 'setItem'] as const)('续写时 %s 异常只暂存本页，恢复后仍核对上次成功保存的稿', async method => {
+  await mount()
+  await type('虚构原文')
+  const storage = localStorage
+  vi.stubGlobal('localStorage', {
+    getItem: storage.getItem.bind(storage),
+    setItem: storage.setItem.bind(storage),
+    [method]: () => { throw new DOMException('denied') },
+  })
+  await type('虚构本页暂存')
+  vi.stubGlobal('localStorage', storage)
+  expect(editor()?.value).toBe('虚构本页暂存')
+  expect(text()).toContain('仅暂存本页')
+  expect(text()).not.toContain('其他页面')
+  expect(readDrafts().drafts.get(tasks[0].id)?.note).toBe('虚构原文')
+  await type('虚构恢复保存')
+  expect(text()).not.toContain('仅暂存本页')
+  expect(readDrafts().drafts.get(tasks[0].id)?.note).toBe('虚构恢复保存')
+})
+
 it('迟到的首报保护另一页的退回稿，核站后重读，另一页归档后不再显示旧稿或冲突', async () => {
   const sent = withPhotos(assigned(), [uploaded])
   const returned = transition(sent, 'return', '虚构补照')
@@ -1643,7 +1778,7 @@ it('迟到的首报保护另一页的退回稿，核站后重读，另一页归�
   )
   await click('提交审核')
   tasks = [returned]
-  writeDraft(returned, { note: '另一页的虚构补记', answers: [], photos: [{ id: uploaded.id }], missingPhotos: 2 })
+  saveElsewhere(returned, { note: '另一页的虚构补记', answers: [], photos: [{ id: uploaded.id }], missingPhotos: 2 })
   const fallback = request.getMockImplementation()
   if (!fallback) throw new Error('未初始化请求')
   request.mockImplementation((url, init) =>
@@ -1695,7 +1830,7 @@ it('确认舍弃时同一毫秒另一页写入的草稿也保留，刷新后才�
   expect(editor()?.value).toBe(other.note)
   expect(text()).not.toContain('其他页面')
   await click('舍弃草稿')
-  writeDraft(tasks[0], { note: '另一页再次补记', answers: [] })
+  saveElsewhere(tasks[0], { note: '另一页再次补记', answers: [] })
   await click('刷新')
   await contains('已连接')
   expect(editor()?.value).toBe('另一页再次补记')
@@ -1730,7 +1865,7 @@ it('删除权限异常保留真实警告和本页内容，可以重新舍弃', a
 it('读回其他页面的稿后，下一次列表刷新等待期间新选的原图不能被存储副本覆盖', async () => {
   await mount()
   await type('虚构本页原稿')
-  writeDraft(tasks[0], { note: '虚构另一页', answers: [] })
+  saveElsewhere(tasks[0], { note: '虚构另一页', answers: [] })
   await click('舍弃草稿')
   await click('确认舍弃')
   await click('刷新')
@@ -1756,7 +1891,7 @@ it('同号冲突后首次刷新已归档且存储已清，不留冲突提示或�
   const sent = transition(tasks[0], 'submit', '虚构初报')
   const returned = transition(sent, 'return', '核对后补记')
   request.mockImplementationOnce(async () => {
-    writeDraft(returned, { note: '虚构再报', answers: [] })
+    saveElsewhere(returned, { note: '虚构再报', answers: [] })
     return json(sent)
   })
   await click('提交审核')
