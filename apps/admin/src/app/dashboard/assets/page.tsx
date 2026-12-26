@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ChartNoAxesCombined } from "lucide-react";
 import { toast } from "sonner";
@@ -58,6 +58,8 @@ export default function AssetsPage() {
   const [filters, setFilters] = useState(emptyFilters);
   const [selected, setSelected] = useState("");
   const [dialog, setDialog] = useState<Selection | undefined>(undefined);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const returnFocus = useRef<HTMLButtonElement | null>(null);
   const [modelRevision, setModelRevision] = useState(0);
   const [display, setDisplay] = useState(initialDisplay);
   const [hasCatalog, setHasCatalog] = useState(false);
@@ -66,6 +68,21 @@ export default function AssetsPage() {
     role === "operator" ? "请先完成或撤销分类绑定并关闭弹窗，再切换站点。" : "请先关闭分类绑定详情，再切换站点。";
   const switchNotice = dialog?.kind === "binding" ? bindingNotice : positionNotice;
   useScopeChangeNotice(switchNotice, { navigation: Boolean(positionNotice) });
+
+  // 仅正常关闭请求回焦，详情间跳转和主动定位不打断新目标。
+  useEffect(() => {
+    const button = returnFocus.current;
+    returnFocus.current = null;
+    if (!dialog) opener.current = null;
+    if (
+      !dialog &&
+      button?.isConnected &&
+      document.activeElement === document.body &&
+      !button.closest("[hidden], [inert], [aria-hidden=true], [aria-disabled=true], :disabled")
+    ) {
+      button.focus({ preventScroll: true });
+    }
+  }, [dialog]);
 
   const areas = useResource<Area>(role, `${base}/areas`);
   const types = useResource<AssetType[]>(role, `${base}/types`);
@@ -211,6 +228,12 @@ export default function AssetsPage() {
           </div>
           <Tabs
             value={view}
+            onClickCapture={(event) => {
+              // 只记外层入口。同一台设备的不同部件会显示相同编号。
+              if (!dialog && event.target instanceof Element && event.currentTarget.contains(event.target)) {
+                opener.current = event.target.closest("button");
+              }
+            }}
             onValueChange={(next) => canLeavePosition() && setView(next)}
             className="panel @container gap-0 overflow-hidden"
           >
@@ -339,7 +362,10 @@ export default function AssetsPage() {
               binding={(id) => setDialog({ kind: "binding", id })}
               refresh={refreshAssignments}
               open={open}
-              close={() => setDialog(undefined)}
+              close={() => {
+                returnFocus.current = opener.current;
+                setDialog(undefined);
+              }}
               locate={(device) => {
                 if (!device.areaPath.includes(areaId)) choose(device.areaId);
                 if (view === "parts" || !devices?.some((d) => d.id === device.id)) filter(emptyFilters);
