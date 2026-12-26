@@ -266,20 +266,22 @@ test("按日追查未填工单，实报零可比，只有本站有入口时提�
     );
   x.defects.items[0].lostKwh = 0;
   assert.doesNotMatch(render("S1"), /只看未填损失量/);
+  const longId = "DEMO-0123456789abcdef0123456789abcdef";
   x.defects.items.push(
-    { ...x.defects.items[0], id: "DEMO-02", lostKwh: null },
+    { ...x.defects.items[0], id: longId, lostKwh: null },
     { ...x.defects.items[0], id: "DEMO-03", lostKwh: null },
   );
   x.defects.stats.total = 3;
   const html = render("S1");
   assert.match(html, /只看未填损失量（1 天，2 单）/);
   assert.equal(html.match(/href="\/dashboard\/defects"/g)?.length, 3);
-  assert.match(html, /定位本站工单 DEMO-02/);
+  assert.ok(html.includes(`定位本站工单 ${longId}`));
+  assert.ok(html.includes(`>${longId}</a> · V2 · 未报`));
   assert.match(html, /点击单号定位本站工单/);
   assert.match(html, /DEMO-03[\s\S]*?未报/);
   for (const inaccessible of [render(), render("S2")]) {
     assert.doesNotMatch(inaccessible, /\/dashboard\/defects|点击单号定位本站工单/);
-    assert.match(inaccessible, /DEMO-02/);
+    assert.ok(inaccessible.includes(`>${longId} · V2 · 未报`));
   }
 });
 

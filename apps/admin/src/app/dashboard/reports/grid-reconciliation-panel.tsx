@@ -122,19 +122,22 @@ function TicketLoss({
   if (!day.tickets.length) return "无工单";
   return (
     <details open={expanded || undefined}>
-      <summary className="cursor-pointer text-(--series-primary)">
+      <summary className="cursor-pointer text-(--series-primary) @xl:scroll-ml-32">
         {reportedAmount(day.ticketLoss, unit)} · 已填 {day.known}/{day.tickets.length} 单
       </summary>
       {day.tickets
         .filter((ticket) => !expanded || ticket.lostKwh == null)
         .map((ticket) => (
-          <p className="mt-1 text-xs" key={ticket.id}>
+          <p
+            className="mt-1 ml-auto w-max max-w-[min(24rem,75cqi)] text-xs [overflow-wrap:anywhere] whitespace-normal"
+            key={ticket.id}
+          >
             {trace && trace.stationId === ticket.stationId ? (
               <Link
                 href="/dashboard/defects"
                 prefetch={false}
                 aria-label={`定位本站工单 ${ticket.id}`}
-                className="text-(--series-primary) underline underline-offset-4"
+                className="inline-block max-w-full text-(--series-primary) underline underline-offset-4 @xl:scroll-ml-32"
                 onNavigate={() => trace.locate(ticket.id)}
               >
                 {ticket.id}
@@ -213,11 +216,11 @@ function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; 
           明细只列未填损失量的工单。合计和已填笔数按当天全部工单统计，导出仍包含整月。
         </p>
       )}
-      <div className="max-h-96 overflow-auto">
+      <div className="@container max-h-96 scroll-px-2 scroll-pt-12 overflow-auto">
         <table className="data-table text-right tabular-nums" aria-label="逐日发电、独立日报和缺陷工单">
           <thead className="bg-card sticky top-0 z-10">
             <tr>
-              <th className="bg-card sticky left-0 text-left">日期</th>
+              <th className="bg-card text-left @xl:sticky @xl:left-0">日期</th>
               <th className="text-right">发电量 / 版本</th>
               <th className="text-right">独立日报</th>
               <th className="text-right">上网电量</th>
@@ -232,7 +235,7 @@ function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; 
           <tbody>
             {rows.map((day) => (
               <tr key={day.date}>
-                <td className="bg-card sticky left-0 text-left font-medium">{day.date}</td>
+                <td className="bg-card text-left font-medium @xl:sticky @xl:left-0">{day.date}</td>
                 <td>
                   {reportedAmount(day.generation, unit)} {day.generation !== null && version(day.generationVersion)}
                 </td>
