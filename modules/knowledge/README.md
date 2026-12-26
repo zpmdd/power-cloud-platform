@@ -4,9 +4,9 @@
 
 ## 数据与权限
 
-- 主服务将 `knowledge` 注册到 `modules.REGISTRY`，同时加载 `defects`。连接使用 `sqlite3.Row`，主服务控制事务。模块提供 `initialize(db)` 和 `handle(db, method, sid, tail, query, role, body)`。
+- 主服务将 `knowledge` 注册到 `modules.REGISTRY`，同时加载 `defects`。主服务提供原生连接并控制事务。模块提供 `initialize(db)` 和 `handle(db, method, sid, tail, query, role, body)`。
 - 只读查询 `defects` 的本站分类。工单须同时满足 `defects_records` 已归档、`defects_history` 存在同站同编号同版本的归档事件。类别维护由缺陷模块负责，停用类别仍可查阅其历史案例。
-- `knowledge_examples` 独立保存初始虚构案例，S1 三条、S2 两条，初始均已共享。它们不进入工单统计。`knowledge_shares` 以站点和案例编号为联合主键，保留共享状态、共享版本及最近变更时间。新操作同步写入 `knowledge_share_history`。重复初始化保留取消状态，旧库没有的操作记录不补造。
+- `knowledge_examples` 独立保存初始虚构案例，S1 三条、S2 两条，初始均已共享。它们不进入工单统计。`knowledge_shares` 以站点和案例编号为联合主键，保留共享状态、共享版本及最近变更时间。新操作同步写入 `knowledge_share_history`。重复初始化保留取消状态，不补造历史操作记录。
 - 运行员 `operator` 可在 S1 查询、预览、共享及取消。审核员 `reviewer` 只读 S1，管理者 `manager` 可分站查询 S1、S2，只读。演示模式用 `X-Demo-Role`，本机登录模式由主服务校验身份并进一步限制授权站点。站点只取自请求路径，禁止跨站共享。
 
 ## 接口
@@ -43,7 +43,7 @@
 
 ### 发现至记录恢复与报缺至归档
 
-知识中心和共享管理的列表、详情及共享预览的 `items` 都返回 `recoveredAt` 和 `recoverySeconds`。时间保留原单记录的文本。缺少发现时间时仍可返回已登记的恢复时刻，历时为 `null`。退回后只看最终提交，重提未填恢复时刻、缺少对应提交、旧库没有事件时间表或案例为独立虚构样例时，两项都为 `null`。
+知识中心和共享管理的列表、详情及共享预览的 `items` 都返回 `recoveredAt` 和 `recoverySeconds`。时间保留原单记录的文本。缺少发现时间时仍可返回已登记的恢复时刻，历时为 `null`。退回后只看最终提交，重提未填恢复时刻、缺少对应提交、缺少事件时间表或案例为独立虚构样例时，两项都为 `null`。
 
 例如虚构工单 08:05 发现、08:44 报缺、08:45 记录恢复、08:45:30 归档，`recoverySeconds` 为 2400，`elapsedSeconds` 为 90。当前类别时限只与后者比较。两类时长均不能用来推定设备停机、损失或正式考核结果。
 
@@ -132,11 +132,7 @@
 
 ## 验证
 
-在仓库根目录使用 Python 3.9 标准库运行独立测试。
-
-```sh
-PYTHONPATH=services/api:. python3 -m unittest discover -s modules/knowledge -v
-```
+虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。
 
 1. 在全新演示库查 `/categories` 和知识中心，核对上述虚构案例。按示例取消两条，确认 `/shares?shared=false` 可见且知识详情均为 404。批量重新共享，两条恢复。重复发送旧版本应返回 409。
 2. 依照[缺陷消缺说明](../defects/README.md)在 S1 报缺、提交、审核归档。归档前不能共享，归档后只在共享管理出现。用 `/shares` 返回的编号和版本单条共享，按设备类型及类别查知识中心，核对位置、描述和处理结果。

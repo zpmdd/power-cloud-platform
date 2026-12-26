@@ -4,10 +4,10 @@ import base64
 import binascii
 import hashlib
 import re
-import sqlite3
 from pathlib import PureWindowsPath
 from uuid import uuid4
 
+from database import IntegrityError
 from domain import Problem, check, devices, now
 from modules.evidence import images
 
@@ -163,7 +163,7 @@ def _append(db, sid, did, current, body, role):
             VALUES(:stationId,:deviceId,:id,:registerVersion,:version,:requestId,:name,:mime,:size,:sha256,
                    :uploadedAt,:role,:content)
         """, dict(item, content=content))
-    except sqlite3.IntegrityError as exc:
+    except IntegrityError as exc:
         raise Problem(409, "附件编号或版本冲突，请刷新后核对") from exc
     return item
 
@@ -176,7 +176,7 @@ def handle(db, method, sid, tail, role, body):
         check(role == "operator", 403, "仅运行员可追加设备台账资料")
     check(any(dev["id"] == did for dev in devices(sid)), 404, "本站没有该设备")
     if method == "POST" and not db.in_transaction:
-        db.execute("BEGIN IMMEDIATE")
+        db.begin_write()
     row = db.execute("""
         SELECT version FROM assets_register WHERE station=? AND device=? AND active=1
     """, (sid, did)).fetchone()

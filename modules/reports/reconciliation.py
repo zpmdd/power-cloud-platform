@@ -4,7 +4,7 @@ import re
 from domain import check, now, report_snapshot
 from modules import defects, generation, metering
 from modules.defects import losses
-from modules.defects.timestamps import in_report_month_sql, matches_dates
+from modules.defects.timestamps import matches_dates
 
 from .grid import grid_with_days
 
@@ -39,16 +39,14 @@ def _next_month_loss(db, sid, month, tickets):
         return None
     year, number = map(int, month.split("-"))
     following = f"{year + number // 12:04}-{number % 12 + 1:02}"
-    native = getattr(db, "native", False)
-    period = "1=1" if native else in_report_month_sql("d.reportedAt")
     rows = db.execute(f"""
         SELECT d.lostKwh, d.version, {losses.COLUMNS}, d.reportedAt
         FROM defects_records d {losses.JOINS}
-        WHERE d.stationId=:station AND {period}
-    """, {"station": sid, "month": following})
+        WHERE d.stationId=?
+    """, (sid,))
     total = known = amount = 0
     for row in rows:
-        if native and not matches_dates(row, {"month": following}):
+        if not matches_dates(row, {"month": following}):
             continue
         initial, version, proposal, confirmation, matched = row[:5]
         loss = losses.reported(initial, proposal, confirmation, matched)

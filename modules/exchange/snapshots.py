@@ -98,7 +98,7 @@ def _rows(db, sid, kind, key, version):
 
 def candidates(db, sid, kind=None, key=None, version=None):
     tables = dict(station="sites_versions", device="assets_bindings", defect="defects_records", inspection="tasks")
-    present = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    present = db.tables() - {"pc_storage"}
     result = []
     for group in (kind,) if kind else KINDS:
         if tables[group] not in present:

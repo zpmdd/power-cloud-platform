@@ -54,7 +54,7 @@
 
 ### 维护本站虚构部门
 
-目录中 `departmentEditing: true` 表示服务支持部门维护。旧服务使用配套旧库时没有该标志，页面仍可查询、查看成员及试选，编辑需升级服务。已维护新部门的库不能交给旧服务读取，详见[升级和恢复](../../services/api/README.md#升级和恢复)。新增和调整的试算、确认均只接受以下六个字段，全部必填。示例使用虚构资料。
+目录中 `departmentEditing: true` 表示服务支持部门维护。缺少该标志时，页面仍可查询、查看成员及试选，编辑需升级服务。新增和调整的试算、确认均只接受以下六个字段，全部必填。示例使用虚构资料。
 
 ```json
 {
@@ -137,7 +137,7 @@
 
 新建历史沿用 `kind: "user"`，另有 `created: true`，`subjectId` 为分配的编号。数据库中的 `before` 为 `null`。为兼容原界面，查询时返回占位对象，含 `exists: false`、同一编号、名称“未建档”、`enabled: false`、空主部门和两个空数组，表示此前没有档案。后续修订保留真实的前后值，不带创建标记。
 
-沿用 `organization_state`、`organization_role_settings` 和 `organization_history`。初始化保留旧档案、版本和已存草案，不补造历史。若新增岗位的默认名称或权限字符与旧库自定义值重复，只给新岗位的冲突字段加后缀并记住该值。草案按稳定编号匹配，不自动勾选新增岗位。当前预览按最新目录计算，已选的资产管理员和运行观察员可显示新增动作。
+沿用 `organization_state`、`organization_role_settings` 和 `organization_history`。初始化保留旧档案、版本和已存草案，不补造历史。若新增岗位的默认名称或权限字符与已有自定义值重复，只给新岗位的冲突字段加后缀并记住该值。草案按稳定编号匹配，不自动勾选新增岗位。当前预览按最新目录计算，已选的资产管理员和运行观察员可显示新增动作。
 
 每次保存和历史写入共用同一事务。试算、冲突和失败不新增记录。历史记录含 stationId、version、at、kind（user、role、draft 或 department）、subjectId、before、after、labels、impact、applied。首次保存草案时 before 为空。labels 保留当时的角色、用户或部门名称。档案的 impact 记录按修改前版本试算的影响。新保存的草案另含 `forecast` 数组，每项冻结当时的 userId、name、permissions、reason。后续改名或调岗不会改写旧记录，缺少 forecast 的历史仍按原选择回看。
 
@@ -150,11 +150,7 @@
 
 ## 复验
 
-在仓库根目录使用 Python 3.9 标准库运行下列命令。HTTP 测试复用统一入口，使用随机回环端口与独立临时库。
-
-```sh
-PYTHONPATH=services/api:. python3 -m unittest discover -s modules/organization -v
-```
+虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。
 
 后台试选可按以下步骤核对。
 

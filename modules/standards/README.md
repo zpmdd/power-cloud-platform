@@ -131,11 +131,7 @@
 
 ## 验证
 
-在仓库根目录使用 Python 3.9 标准库运行。用例使用内存库和临时数据库，HTTP 测试使用系统分配的回环端口。
-
-```sh
-PYTHONPATH=services/api:. python3 -m unittest discover -s modules/standards -v
-```
+虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。
 
 1. 用独立演示库读取标准列表，筛选逆变器和 S1-P1。核对 `S1-STD1` 的 3 个项目。用 `manager` 在 S2 读取该编号应返回 404。
 2. 依次执行框架创建和明细修订示例，回看 V1 空框架及 V2 项目。重复提交原 V1 请求应返回 409。把两个选项改为同一个值并用当前版本提交应返回 400，历史仍只有两条。

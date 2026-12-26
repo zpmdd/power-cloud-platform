@@ -13,7 +13,7 @@ from modules import report_encoding
 
 from . import categories, losses, photos
 from .exports import stats_csv
-from .timestamps import date_range_sql, elapsed as _elapsed, in_report_month_sql, local_time, matches_dates
+from .timestamps import elapsed as _elapsed, local_time, matches_dates
 
 
 CATEGORIES = (
@@ -253,7 +253,7 @@ def _survey_order(row, description, events, validate_only):
 
 def survey_links(db, sid, did=None):
     # 老库和独立缺陷模块没有影像表，普通历史工单沿用原有查询规则。
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imagery_cases'").fetchone():
+    if "imagery_cases" not in db.tables():
         return {}
     sql = "SELECT defectId,id,deviceId,status FROM imagery_cases WHERE stationId=? AND defectId IS NOT NULL"
     if did is not None:
@@ -352,7 +352,7 @@ def _change(db, sid, did, role, body):
     version = item["version"] + 1
     # 与服务端外层事务共存。若任一张图写入失败，连同工单及本次历史一起回滚。
     if not db.in_transaction:
-        db.execute("BEGIN IMMEDIATE")
+        db.begin_write()
     db.execute("SAVEPOINT defects_action")
     try:
         if action == "archive":
@@ -412,7 +412,7 @@ def _categories(db, sid, query, manage):
     return [{key: c[key] for key in fields} for c in choices if c["enabled"]]
 
 
-def _date_range(filters, start, end, column, name):
+def _validate_date_range(filters, start, end, name):
     for key, label in ((start, "开始"), (end, "结束")):
         if key not in filters:
             continue
@@ -423,7 +423,6 @@ def _date_range(filters, start, end, column, name):
         check(valid, 400, f"{name}{label}日期无效，请使用 YYYY-MM-DD")
     if start in filters and end in filters:
         check(filters[start] <= filters[end], 400, f"{name}开始日期不能晚于结束日期")
-    return date_range_sql(column, filters, start, end)
 
 
 _EXACT_FIELDS = ("deviceId", "deviceType", "categoryId", "status", "level")
@@ -441,23 +440,9 @@ def _matching(db, sid, filters):
         check("startDate" not in filters and "endDate" not in filters,
               400, "报缺月份与报缺日期范围不能同时使用")
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", filters["month"]), 400, "报缺月份无效")
-        reported = [in_report_month_sql("d.reportedAt")]
     else:
-        reported = _date_range(filters, "startDate", "endDate", "d.reportedAt", "报缺")
-    # 只取首次报缺事件的发现时间，缺失时不命中任一边界。
-    observed = _date_range(filters, "discoveredFrom", "discoveredTo", "discovery.observedAt", "发现")
-    native = getattr(db, "native", False)
-    if native:
-        reported = observed = []
-    if reported and len(observed) > 1:
-        # 保留发现原日期的粗筛。即使 SQLite 先扫发现记录，也只给报缺日期匹配的工单换算发现日。
-        exact_day = observed.pop()
-        clauses.extend(observed)
-        clauses.append(f"CASE WHEN {' AND '.join(reported)} THEN {exact_day} END")
-    else:
-        # 仅有发现日精确条件时，报缺筛选仍可在联表之前执行。
-        clauses.extend(reported)
-        clauses.extend(observed)
+        _validate_date_range(filters, "startDate", "endDate", "报缺")
+    _validate_date_range(filters, "discoveredFrom", "discoveredTo", "发现")
     params = dict(filters, stationId=sid)
     elapsed = params.pop("elapsed", None)
     recovery = params.pop("recovery", None)
@@ -477,9 +462,7 @@ def _matching(db, sid, filters):
     if "description" in filters:
         clauses.append("instr(lower(d.description),lower(:description))>0")
     sql = _RECORDS + " WHERE " + " AND ".join(clauses) + " ORDER BY d.rowid DESC"
-    rows = db.execute(sql, params)
-    if native:
-        rows = (row for row in rows if matches_dates(row, filters))
+    rows = (row for row in db.execute(sql, params) if matches_dates(row, filters))
     for row in checked_survey_rows(db, sid, rows):
         item = _item(row)
         if (_matches_time(item["elapsedSeconds"], elapsed)

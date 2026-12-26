@@ -194,7 +194,10 @@ def _bound(db, sid, bindings):
 def _create_plan(db, sid, name, data, role, reason):
     # 目录和首版必须同时保存。外层调用者捕获异常后仍可继续自己的事务。
     nested = db.in_transaction
-    db.execute("SAVEPOINT standards_create_plan" if nested else "BEGIN IMMEDIATE")
+    if nested:
+        db.execute("SAVEPOINT standards_create_plan")
+    else:
+        db.begin_write()
     try:
         plan = register_plan(db, sid, name)
         saved = _append(db, sid, "plan", plan["id"], 1, data, role, reason)

@@ -1,9 +1,9 @@
 """显式创建的本机演示测试站，不改变预置站权限或独立账号。"""
 from decimal import Decimal
 import re
-import sqlite3
 from uuid import uuid4
 
+from database import IntegrityError
 from domain import Problem, check, devices, now, station_by_id, verify_version
 
 from . import _current, _text, _update, station_project
@@ -68,7 +68,7 @@ def _create(db, body):
     try:
         db.execute("INSERT INTO trial_stations VALUES(?,?,?,?,?,?)",
                    (sid, name, mw, project_id, project, request_id))
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         raise Problem(409, "该测试站名称或编号已存在，请核对档案") from None
     db.execute("INSERT INTO sites_versions VALUES(?,1,?,?,'active','operator',?)",
                (sid, "测试业主（虚构）", "本机虚构测试站，仅用于演练。", now()))

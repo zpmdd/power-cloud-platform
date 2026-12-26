@@ -266,11 +266,6 @@
 
 ## 独立测试
 
-使用 Python 3.9 标准库，在仓库根目录运行以下命令。独立测试通过内存库和临时库验证跨站隔离、分类版本、停用后的历史工单、统计下钻、时间边界、回滚、重启与并发修改。下载测试自行启动临时回环服务，在演示角色和独立登录两种模式下核对文件及授权范围。
+虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。
 
-```sh
-PYTHONPATH=services/api:. python3 -m unittest discover -s modules/defects -v -b
-PYTHONPATH=services/api:tests/api:. python3 -m unittest -v -b test_defect_photos
-```
-
-HTTP 服务通过 `modules.REGISTRY` 注册 `defects` 后调用 `initialize(db)`，再将站内请求交给 `handle(db, method, sid, tail, query, role, body)`。连接使用 `sqlite3.Row`，站点鉴权和写事务由服务统一处理。初始化按需创建分类快照表 `defects_category_versions`、时间记录表 `defects_event_times`、附图表 `defects_photos` 和轮次校验表 `defects_photo_rounds`。时间和附图按站点、工单及动作版本关联，附图另存步内顺序。既有工单表和时间线表结构保持不变，未填时间不回填，无图历史不增加字段。内置 `CATEGORIES` 仍供虚构样例初始化使用。
+HTTP 服务通过 `modules.REGISTRY` 注册 `defects` 后调用 `initialize(db)`，再将站内请求交给 `handle(db, method, sid, tail, query, role, body)`。站点鉴权和写事务由服务统一处理。初始化按需创建分类快照表 `defects_category_versions`、时间记录表 `defects_event_times`、附图表 `defects_photos` 和轮次校验表 `defects_photo_rounds`。时间和附图按站点、工单及动作版本关联，附图另存步内顺序。既有工单表和时间线表结构保持不变，未填时间不回填，无图历史不增加字段。内置 `CATEGORIES` 仍供虚构样例初始化使用。

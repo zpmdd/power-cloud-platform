@@ -1,8 +1,8 @@
 """本站手工影像判读。仅已复核的异常比对会生成一张关联的虚构缺陷工单。"""
 import json
-import sqlite3
 from uuid import uuid4
 
+from database import IntegrityError
 from domain import Problem, check, devices, now, report_snapshot, station_allowed, verify_version
 from modules import aerial, defects
 from . import records, rules
@@ -139,13 +139,13 @@ def handle(db, method, sid, tail, query, role, body, *, actor_id=None):
     check(not tail or len(tail) == 2 and tail[1] in ("recapture", "actions"), 404, "影像路径不存在")
     check(isinstance(body, dict), 400, "请核对影像判读字段")
     if not db.in_transaction:
-        db.execute("BEGIN IMMEDIATE")
+        db.begin_write()
     db.execute("SAVEPOINT imagery_write")
     try:
         return _view(_change(db, sid, tail, role, actor_id, body), role, actor_id)
     except Exception as exc:
         db.execute("ROLLBACK TO imagery_write")
-        if isinstance(exc, sqlite3.IntegrityError):
+        if isinstance(exc, IntegrityError):
             raise Problem(409, "同任务设备已有影像或记录发生变化，请刷新核对") from None
         raise
     finally:

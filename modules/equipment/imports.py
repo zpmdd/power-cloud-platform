@@ -229,7 +229,7 @@ def handle_imports(db, method, sid, tail, query, role, body, at):
             check(isinstance(body["version"], str) and re.fullmatch("[a-f0-9]{64}", body["version"]),
                   400, "请先完成整批预检")
             if not db.in_transaction:
-                db.execute("BEGIN IMMEDIATE")
+                db.begin_write()
         report, records = _inspect(db, sid, body["csv"], at, events)
         if not confirm:
             return report

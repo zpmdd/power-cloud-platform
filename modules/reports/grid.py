@@ -74,7 +74,7 @@ def _snapshot(db, annual, status, grouped):
     first, last = months[0]["month"], months[-1]["month"]
     # 年报已有上网计划版本。发电旧计划无历史时为初版，缺计划时为零。
     history = {}
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='generation_history'").fetchone():
+    if "generation_history" in db.tables():
         history = dict(db.execute("""
             SELECT period, MAX(version) FROM generation_history
             WHERE station=? AND period BETWEEN ? AND ? AND length(period)=7

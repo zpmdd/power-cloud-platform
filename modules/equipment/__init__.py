@@ -2,10 +2,10 @@
 import calendar
 import json
 import re
-import sqlite3
 from datetime import date, datetime, timedelta
 from uuid import uuid4
 
+from database import IntegrityError
 from domain import Problem, check, now, station_allowed, verify_version
 
 from . import loans
@@ -105,7 +105,7 @@ def _existing_event_keys(db, sid, keys, exclude=None):
 def _correct_event(db, sid, ident, body, at):
     check(body.keys() <= EVENT_EDITABLE | {"reason", "version"}, 400, "只能更正事件基本资料")
     if not db.in_transaction:
-        db.execute("BEGIN IMMEDIATE")
+        db.begin_write()
     event = _get(db, sid, "events", ident)
     verify_version(body, event["version"])
     history = event["history"]
@@ -225,7 +225,7 @@ def _save(db, kind, entry, *, new):
                                 "WHERE station=? AND kind=? AND id=? AND version=?",
                                 (code, version, data, sid, kind, ident, version - 1))
             check(cursor.rowcount == 1, 409, "记录已变更，请刷新")
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         # 驱动的约束报错文字不同。只有本站另一件工器具确实占用此编号才提示重号。
         if code is None or not db.execute(
                 "SELECT 1 FROM equipment_records WHERE station=? AND codeKey=? AND id<>?",

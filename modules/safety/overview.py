@@ -36,9 +36,7 @@ def _dispatch_day(task):
 
 def overview(db, sid, start, end, *, include_project=False, include_ticket_details=False, versions=None):
     # 历史库可只含部分台账。读取时不建表、不补种子。
-    tables = {row[0] for row in db.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' "
-        "AND name IN ('equipment_records','tickets_archive','tasks')")}
+    tables = db.tables() - {"pc_storage"}
     events, tickets, inspections = [], [], []
     if "equipment_records" in tables:
         rows = db.execute("SELECT id, data FROM equipment_records "

@@ -14,14 +14,8 @@ def initialize(db):
             station TEXT PRIMARY KEY, version INTEGER NOT NULL, tree TEXT NOT NULL
         )
     """)
-    # 首次确认部门后，旧服务仍会按原六个部门更新档案。只允许同步推进目录版本的组织写入。
-    db.execute("""
-        CREATE TRIGGER IF NOT EXISTS organization_department_version
-        BEFORE UPDATE ON organization_state
-        WHEN EXISTS (SELECT 1 FROM organization_departments
-                     WHERE station=OLD.station AND version<>NEW.version)
-        BEGIN SELECT RAISE(ABORT, '请用支持部门维护的服务保存组织目录'); END
-    """)
+    # 方言层生成对应数据库的触发器，只允许组织档案与部门目录同步推进版本。
+    db.execute("CREATE TRIGGER IF NOT EXISTS organization_department_version")
 
 
 def read(db, sid, version):

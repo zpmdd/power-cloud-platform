@@ -1,10 +1,10 @@
 """独立的本机虚构两票演练。仅保存演练回执，不操作设备或写入两票档案。"""
 import re
-import sqlite3
 from datetime import datetime
 from itertools import groupby
 from uuid import uuid4
 
+from database import Error
 from domain import Problem, STATIONS, check, devices, now, report_snapshot, station_allowed
 
 from . import receipts
@@ -141,7 +141,7 @@ def check_restore(db):
     """在恢复连接上只读核对全部回执，保留已停用测试站的历史。"""
     try:
         registered = {s["id"] for s in STATIONS}
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_stations'").fetchone():
+        if "trial_stations" in db.tables():
             registered.update(s for s, in db.execute("SELECT station FROM trial_stations")
                               if isinstance(s, str) and re.fullmatch("T[0-9a-f]{12}", s))
         check(not db.execute("""
@@ -152,7 +152,7 @@ def check_restore(db):
             check(sid in registered, 409, _DAMAGED)
             for _ in _records(db, sid):
                 pass
-    except sqlite3.Error:
+    except Error:
         raise Problem(409, _DAMAGED) from None
 
 
@@ -278,7 +278,7 @@ def handle(db, method, sid, tail, query, role, body, *, actor_id=None):
     fields = _parse(sid, key, role, body)
     # 保留外层事务。即使调用者捕获写入异常，也不能留下缺少回执的版本。
     if not db.in_transaction:
-        db.execute("BEGIN IMMEDIATE")
+        db.begin_write()
     db.execute("SAVEPOINT permit_drill_write")
     try:
         record = _write(db, sid, key, body, fields, role, actor_id)

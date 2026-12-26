@@ -98,7 +98,7 @@ def handle(db, method, sid, tail, query, role, body, items):
     if method == "PUT":
         check(role == "operator", 403, "仅本站运行员可设置或确认登记型号")
         if not db.in_transaction:
-            db.execute("BEGIN IMMEDIATE")
+            db.begin_write()
     settings = _current(db, sid, items)
     if tail[0] == "register":
         if method == "PUT":

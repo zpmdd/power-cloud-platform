@@ -190,4 +190,4 @@ S1,示例一部（虚构）,示例区B（虚构）,资料标签缺失（虚构�
 
 在新建的虚构演示库中，核对 S1 的 2026 年 11 月。概览应有三起不安全事件、两份工作票档案和两份操作票档案。安全生产检查为一次，巡检派发以实际记录为准。切到跨月周核对 12 月 5 日的档案，再筛选具体项目确认导出排除了全站概览。
 
-从仓库根目录运行 `PYTHONPATH=services/api:. python3 -m unittest discover -s modules/safety -v`。
+虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。

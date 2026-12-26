@@ -202,10 +202,8 @@ def handle(db, method, sid, tail, query, role, body):
 
     check(tail in ([], ["report"]), 404, "资源不存在")
     filters = _filters(query)
-    # 兼容只读旧库。历史编号只用于查询，不向派单目录补写任何条目。
-    catalog = db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='inspection_plan_names'"
-    ).fetchone()
+    # 未建方案目录时，历史编号只用于查询，不向派单目录补写任何条目。
+    catalog = "inspection_plan_names" in db.tables()
     names = {p["id"]: p["name"] for p in plans(sid, db if catalog else None)}
     work_plans, plan_ids = set(), set()
     items = list(_items(db, sid, filters, work_plans, plan_ids))

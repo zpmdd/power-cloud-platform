@@ -3,8 +3,8 @@ from collections import defaultdict
 from datetime import datetime
 from hashlib import sha256
 import json
-import sqlite3
 
+from database import Error
 from domain import Problem, check, devices, report_snapshot
 from modules import aerial, defects
 from modules.evidence import images
@@ -199,9 +199,9 @@ def read(db, sid, key=None, *, full=False, tasks=None, include_defect=False):
 def check_restore(db):
     """停用站也要检查。已完成的任务由航巡模块按站内回执重放。"""
     try:
-        require(not db.execute("PRAGMA foreign_key_check(imagery_files)").fetchone())
-        require(not db.execute("PRAGMA foreign_key_check(imagery_steps)").fetchone())
+        require(not db.foreign_check("imagery_files").fetchone())
+        require(not db.foreign_check("imagery_steps").fetchone())
         for sid, in db.execute("SELECT DISTINCT stationId FROM imagery_cases"):
             read(db, sid, full=True)
-    except (Problem, sqlite3.Error):
+    except (Problem, Error):
         raise Problem(409, DAMAGED) from None

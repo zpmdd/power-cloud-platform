@@ -121,8 +121,4 @@
 
 `check_restore(db)` 在恢复副本上只读核对站点、设备、票种、角色和身份分工、动作顺序、版本、服务时间、主记录与历史摘要，另查孤立回执。停用测试站保留历史。正常返回，异常抛出不含业务值的 409。摘要用于发现记录不一致，不能替代签署或证明真实身份。
 
-在仓库根目录执行隔离自测。
-
-```sh
-PYTHONPATH=services/api:. python3 -B -m unittest discover -s modules/permit_drills -v
-```
+虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。

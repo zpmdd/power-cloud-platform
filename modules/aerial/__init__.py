@@ -2,11 +2,11 @@
 
 import json
 import re
-import sqlite3
 from collections import OrderedDict
 from datetime import datetime
 from uuid import uuid4
 
+from database import Error
 from domain import STATIONS, Problem, check, now, report_snapshot, station_allowed
 
 from . import planning, rules
@@ -158,13 +158,13 @@ def check_restore(db):
     """只读检查每个站的两侧记录、历史状态、回执与关联，保留停用演练站的历史。"""
     try:
         known = {s["id"] for s in STATIONS}
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_stations'").fetchone():
+        if "trial_stations" in db.tables():
             known.update(s for s, in db.execute("SELECT station FROM trial_stations")
                          if isinstance(s, str) and re.fullmatch(r"T[0-9a-f]{12}", s))
         for sid, in db.execute("SELECT stationId FROM aerial_records UNION SELECT stationId FROM aerial_history"):
             _valid(sid in known)
             _load(db, sid)
-    except sqlite3.DatabaseError:
+    except Error:
         raise Problem(409, _INVALID) from None
 
 
@@ -219,7 +219,7 @@ def handle(db, method, sid, tail, query, role, body, *, actor_id=None):
     data = rules.normalize(kind, action, body)
     # 服务已经持有写事务。独立调用时也先取得写锁，最终提交或回滚始终交给调用方。
     if not db.in_transaction:
-        db.execute("BEGIN IMMEDIATE")
+        db.begin_write()
     state = _load(db, sid)
     if action == "generate":
         planning.day_value(data["date"])

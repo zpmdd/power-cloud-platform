@@ -9,13 +9,13 @@ OCCUPIED = "本项目部该月已有月检，不能重复填报。"
 
 
 def initialize(db):
+    # 先登记再保存原件，原生连接在提交前双向校验登记和报告。
     db.execute("""
         CREATE TABLE IF NOT EXISTS checklists_project_months(
             projectId TEXT NOT NULL, month TEXT NOT NULL,
             stationId TEXT NOT NULL, reportId TEXT NOT NULL,
             PRIMARY KEY(projectId,month), UNIQUE(stationId,reportId),
-            FOREIGN KEY(stationId,reportId) REFERENCES checklists_reports(stationId,id)
-                DEFERRABLE INITIALLY DEFERRED)
+            FOREIGN KEY(stationId,reportId) REFERENCES checklists_reports(stationId,id))
     """)
     # 旧记录按固定归属回填，停用站仍在档案中。先验证全部原件，再补缺失的登记。
     expected = {}
@@ -33,16 +33,6 @@ def initialize(db):
     db.executemany("INSERT INTO checklists_project_months VALUES(?,?,?,?)",
                    ((*key, *record) for key, record in expected.items()))
 
-    # 防止绕开项目月唯一键直接插入或挪动原件。续填仅改答案、状态、时间和版本。
-    for suffix, event in (("insert", "INSERT"), ("update", "UPDATE OF stationId,id,month")):
-        db.execute(f"""
-            CREATE TRIGGER IF NOT EXISTS checklists_project_month_{suffix}
-            BEFORE {event} ON checklists_reports
-            WHEN NOT EXISTS (SELECT 1 FROM checklists_project_months
-                             WHERE stationId=NEW.stationId AND reportId=NEW.id AND month=NEW.month)
-            BEGIN SELECT RAISE(ABORT,'请先登记月检项目部和月份'); END
-        """)
-
 
 def occupied(db, sid, month):
     return db.execute("SELECT 1 FROM checklists_project_months WHERE projectId=? AND month=?",
@@ -58,7 +48,7 @@ def availability(db, sid, month):
 def reserve(db, sid, month, report_id):
     # HTTP 入口已持有写事务。独立模块调用也保留外层事务的提交和回滚权。
     if not db.in_transaction:
-        db.execute("BEGIN IMMEDIATE")
+        db.begin_write()
     db.execute("SAVEPOINT checklists_create")
     try:
         row = db.execute("""

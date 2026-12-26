@@ -4,7 +4,7 @@
 
 ## 接入
 
-Python 3.9 标准库，使用统一站点服务的 SQLite 连接和事务。注册站点资源 `training`，初始化时调用 `initialize(db)`，请求由 `handle(db, method, sid, tail, query, role, body)` 处理。模块维护 `training_records`、`training_photos`、`training_certificates` 和 `training_certificate_history`。旧库增加空的培训图片表，保留原表结构。重复初始化保留已有修改、原图及最初设定的复审日。
+使用统一站点服务的原生连接和事务。注册站点资源 `training`，初始化时调用 `initialize(db)`，请求由 `handle(db, method, sid, tail, query, role, body)` 处理。模块维护 `training_records`、`training_photos`、`training_certificates` 和 `training_certificate_history`。重复初始化保留已有修改、原图及最初设定的复审日。
 
 以下路径相对于 `/api/stations/{sid}/training`。演示模式使用 `X-Demo-Role` 选择角色。本机登录模式由统一服务核对登录状态，并取允许站点与角色范围的交集。运行员 `operator` 可在 S1 读写，审核员 `reviewer` 只读 S1，管理者 `manager` 可读 S1 和 S2。演示角色不提供正式身份验证。所有可读角色均可预览材料及导出授权站点的培训记录和证件。
 
@@ -133,15 +133,11 @@ Python 3.9 标准库，使用统一站点服务的 SQLite 连接和事务。注�
 
 `POST /certificates/S1-C1/void` 的虚构请求示例为 `{"version":1,"confirm":true,"reason":"虚构档案重复录入"}`。须核对人员、证件编号，确认并填写 1 至 240 字原因。作废后版本增加，保留原编号，详情返回 `status=voided`、`voidReason`、`daysToReview=null`、`urgent=false`。在册台账、筛选项、统计及 CSV 排除已作废证件。不能重复作废、修改或复用证件编号。培训记录与附件不受影响。
 
-历史事件含 `stationId, certificateId, version, action, at, role, reason, fields`，记录对应的七个业务字段。新增、修改、作废分别为 `create, update, void`。旧库和初始样例以现存版本为 `baseline`，只记录可知的字段和更新时间，角色留空，不推测更早的版本。记录演示角色，不保存个人登录信息。作废为本机演示中的不可逆操作。
+历史事件含 `stationId, certificateId, version, action, at, role, reason, fields`，记录对应的七个业务字段。新增、修改、作废分别为 `create, update, void`。历史记录和初始样例以现存版本为 `baseline`，只记录可知的字段和更新时间，角色留空，不推测更早的版本。记录演示角色，不保存个人登录信息。作废为本机演示中的不可逆操作。
 
 ## 本地验收
 
-从仓库根执行，无需先启动服务。测试使用内存库或自动清理的临时库，HTTP 测试由系统分配本机端口。
-
-```sh
-PYTHONPATH=services/api:. python3 -m unittest discover -s modules/training -v
-```
+虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。
 
 1. 新库的 S1 查询 2026-11，应有 3 场、20 人次。打开图文详情，查看进度图、预览 PDF 并下载。切至无样例月份核对空状态。
 2. 新增上述培训，再修改人数并刷新，核对月合计和图文版本。重复提交旧版本应收到 409。

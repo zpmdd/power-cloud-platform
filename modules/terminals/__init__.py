@@ -3,10 +3,10 @@
 import csv
 import io
 import re
-import sqlite3
 import unicodedata
 from uuid import uuid4
 
+from database import IntegrityError
 from domain import Problem, station_allowed, station_by_id, STATIONS, check, check_snapshot, now, report_snapshot, verify_version
 
 
@@ -17,7 +17,7 @@ _FIELDS = {"code", "name", "taskType"}
 
 
 def _code_key(column):
-    # 旧库可能保留小写和首尾空白。列名仅来自下列固定 SQL。
+    # 历史编号可能保留小写和首尾空白。列名仅来自下列固定 SQL。
     return f"upper(trim({column}, char(9,10,11,12,13,32,160,12288)))"
 
 
@@ -31,7 +31,7 @@ def initialize(db):
         CREATE TABLE IF NOT EXISTS terminals_records(
             id TEXT PRIMARY KEY NOT NULL,
             stationId TEXT NOT NULL,
-            code TEXT NOT NULL COLLATE NOCASE,
+            code TEXT NOT NULL,
             name TEXT NOT NULL,
             taskType TEXT NOT NULL CHECK(taskType IN ('inspection','production')),
             status TEXT NOT NULL DEFAULT 'disabled' CHECK(status IN ('enabled','disabled')),
@@ -41,17 +41,8 @@ def initialize(db):
             updatedAt TEXT NOT NULL,
             UNIQUE(stationId, code))
     """)
-    # 唯一索引会使已有重号的旧库无法启动。保留所有原行，仅拦截后续写入。
-    db.execute(f"""CREATE INDEX IF NOT EXISTS terminals_code_lookup
-                      ON terminals_records({_code_key('code')})""")
-    for event, suffix in (("INSERT", "insert"), ("UPDATE OF code", "update")):
-        db.execute(f"""
-            CREATE TRIGGER IF NOT EXISTS terminals_code_{suffix}
-            BEFORE {event} ON terminals_records
-            WHEN EXISTS (SELECT 1 FROM terminals_records
-                         WHERE {_code_key('code')}={_code_key('NEW.code')} AND id<>NEW.id)
-            BEGIN SELECT RAISE(ABORT, 'duplicate_terminal_code'); END
-        """)
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS terminals_code_lookup
+                      ON terminals_records(upper(trim(code)))""")
     db.execute("""
         CREATE TABLE IF NOT EXISTS terminals_bindings(
             stationId TEXT NOT NULL,
@@ -179,11 +170,10 @@ def _save(db, sid, body, existing=None):
           400, "备注须为单行文字，最长 200 字")
     code, name, note = code.strip().upper(), name.strip(), note.strip()
     tid = existing["id"] if existing else uuid4().hex
-    if getattr(db, "native", False):
-        # 服务端的唯一索引只识别普通空格，在同一写事务内补查旧档案的完整空白集合。
-        occupied = db.execute(f"SELECT 1 FROM terminals_records WHERE {_code_key('code')}=? AND id<>? LIMIT 1",
-                              (code, tid)).fetchone()
-        check(not occupied, 400, "该终端编号不可用，请更换系统内唯一的编号")
+    # 服务端的唯一索引只识别普通空格，在同一写事务内补查旧档案的完整空白集合。
+    occupied = db.execute(f"SELECT 1 FROM terminals_records WHERE {_code_key('code')}=? AND id<>? LIMIT 1",
+                          (code, tid)).fetchone()
+    check(not occupied, 400, "该终端编号不可用，请更换系统内唯一的编号")
     at = now()
     try:
         if existing:
@@ -196,7 +186,7 @@ def _save(db, sid, body, existing=None):
                 INSERT INTO terminals_records(id, stationId, code, name, taskType, note, createdAt, updatedAt)
                 VALUES(?,?,?,?,?,?,?,?)
             """, (tid, sid, code, name, kind, note, at, at))
-    except sqlite3.IntegrityError as exc:
+    except IntegrityError as exc:
         if str(exc) != "duplicate_terminal_code":
             raise
         raise Problem(400, "该终端编号不可用，请更换系统内唯一的编号") from None

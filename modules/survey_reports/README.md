@@ -47,8 +47,4 @@
 
 ## 本机验证
 
-从仓库根目录运行下列命令。测试只用虚构记录、程序生成的色块、内存库、临时目录及系统分配的回环端口。
-
-```sh
-PYTHONPATH=services/api:. python3 -B -m unittest discover -s modules/survey_reports -v -b
-```
+虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。

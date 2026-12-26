@@ -1,8 +1,8 @@
-"""只在站内 SQLite 业务库演练虚构采集、订阅、投递与告警恢复。"""
+"""只在站内业务库演练虚构采集、订阅、投递与告警恢复。"""
 
-import sqlite3
 from uuid import uuid4
 
+from database import IntegrityError
 from domain import Problem, check, devices, now, station_allowed, verify_version
 
 from . import records, snapshots
@@ -64,7 +64,7 @@ def _get(db, sid, tail, state):
         result.update(delayThresholdSeconds=snapshots.THRESHOLD, serverTime=now(),
                       candidates=snapshots.candidates(db, sid))
     defects = []
-    if records.has_table(db, "defects_records"):
+    if "defects_records" in db.tables():
         defects = [dict(id=key, deviceId=device) for key, device in db.execute(
             "SELECT id,deviceId FROM defects_records WHERE stationId=? ORDER BY id", (sid,))]
     return dict(result, stationId=sid, simulation=True, maxRetries=records.MAX_RETRIES,
@@ -249,5 +249,5 @@ def handle(db, method, sid, tail, query, role, body, *, actor_id=None):
         if tail[0] == "subscriptions":
             return _subscribe(db, sid, body, stamp, state[1])
         return _publish(db, sid, body, stamp, state, tail[1] if retry else None)
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         raise Problem(409, "本地交换记录已变化，请刷新核对") from None

@@ -53,6 +53,5 @@
 - `require_available(db, sid, tid, task)` 与下载、提交共用核验逻辑。调用方传入同一事务中按站号和工单号读出的完整工单字典，成功返回 `None`，资料不符抛 `domain.Problem`，状态码为 409。调用方负责授权检查。离线核对全库时还要反查没有对应工单的图片行。
 - 新图上传始终完整解码。进程内最多记住 256 个验证通过的格式和实际字节摘要组合，重启后首次读取重新验图。该缓存不保存照片、文件名、工单或身份，不代替逐次摘要与引用检查。
 - 使用 Python 3.9 标准库校验 Base64、PNG 数据块及解压后的扫描行、常用 8 位顺序和渐进式 JPEG 的编码表及扫描数据。浏览器能预览的文件也可能因编码不受支持而被拒绝。服务不处理相机原始格式、现场取证或照片真伪鉴定。
-- 在仓库根目录运行 `PYTHONPATH=services/api:. python3 -B -m unittest discover -s modules/evidence -v`。测试使用独立内存库和程序生成的虚构色块。
-- 双模式 HTTP 测试运行 `PYTHONPATH=services/api:tests/api:. python3 -B -m unittest -q test_inspection_photos test_photo_digest identity.test_photo_access`，使用独立临时库、虚构身份和回环端口。
+- 虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。
 - 联调时，在虚构任务上提交两张图、退回、保留一张并另加一张、再次退回、无图提交，逐条核对历史及原图。检查跨任务和跨站读取失败、过期版本不增加图片、服务重启后原图与最初提交的字节相同。

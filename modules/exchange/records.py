@@ -2,11 +2,11 @@
 
 import json
 import re
-import sqlite3
 from collections import defaultdict
 from datetime import date, datetime
 from hashlib import sha256
 
+from database import Error
 from domain import SCOPES, Problem, check, devices, valid_task_history
 
 from . import snapshots
@@ -100,10 +100,6 @@ def valid_date(day):
         return False
 
 
-def has_table(db, name):
-    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
-
-
 def day_values(db, sid, day):
     """从当前值反推每个可引用的日报版本，发现中间缺版即停止。"""
     row = db.execute("SELECT kwh,version FROM daily WHERE station=? AND day=?", (sid, day)).fetchone()
@@ -126,7 +122,7 @@ def check_links(db, sid, item):
     device = item["deviceId"]
     check(any(d["id"] == device for d in devices(sid)), 404, "本站设备不存在")
     if item["defectId"] is not None:
-        check(has_table(db, "defects_records") and db.execute("""
+        check("defects_records" in db.tables() and db.execute("""
             SELECT 1 FROM defects_records WHERE stationId=? AND deviceId=? AND id=?
         """, (sid, device, item["defectId"])).fetchone(), 404, "没有匹配本站设备的缺陷")
     if item["taskId"] is not None:
@@ -158,9 +154,7 @@ def _check_entry(row, links=None):
 
 def _rows(db, sid, table):
     order = {"attempts": "publicationId,version", "events": "sequence"}.get(table, "id")
-    cursor = db.execute(f"SELECT * FROM exchange_{table} WHERE stationId=? ORDER BY {order}", (sid,))
-    cursor.row_factory = sqlite3.Row
-    for row in cursor:
+    for row in db.execute(f"SELECT * FROM exchange_{table} WHERE stationId=? ORDER BY {order}", (sid,)):
         yield dict(row)
 
 
@@ -272,7 +266,7 @@ def check_restore(db):
     """逐站包含停用的虚构测试站，不能因缺少上层记录漏查孤立的子表。"""
     try:
         registered = set(SCOPES["operator"])
-        if has_table(db, "trial_stations"):
+        if "trial_stations" in db.tables():
             registered.update(sid for (sid,) in db.execute("SELECT station FROM trial_stations")
                               if isinstance(sid, str) and re.fullmatch("T[0-9a-f]{12}", sid))
         for (sid,) in db.execute("""
@@ -282,5 +276,5 @@ def check_restore(db):
         """):
             require(sid in registered)
             read(db, sid)
-    except (sqlite3.Error, Problem, ValueError, TypeError):
+    except (Error, Problem, ValueError, TypeError):
         raise Problem(409, INVALID) from None

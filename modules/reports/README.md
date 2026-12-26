@@ -137,12 +137,7 @@ CSV 为带 BOM 的 UTF-8 附件，含站点、月份、计划上网电量、上�
 
 ## 验收
 
-在仓库根目录运行独立测试。模块测试使用内存数据库，跨站并发测试使用临时数据库和独立回环端口，均不改演示库。
-
-```sh
-PYTHONPATH=services/api:. python3 -m unittest discover -s modules/reports -v
-PYTHONPATH=services/api:. python3 -m unittest test_comparison_transaction -v
-```
+虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。
 
 在已注册 `reports` 的全新虚构演示库中可按以下步骤核对。
 

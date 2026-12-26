@@ -2,9 +2,9 @@
 
 import json
 import re
-import sqlite3
 from hashlib import sha256
 
+from database import Error
 from domain import STATIONS, Problem, check
 from modules.evidence import images
 
@@ -62,10 +62,6 @@ def save(db, sid, did, version, action, prepared):
     check(saved.rowcount == 1, 409, _MISMATCH)
 
 
-def _has_table(db, table):
-    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is not None
-
-
 def _check_ref(pid, name, mime, size):
     check(isinstance(pid, str) and re.fullmatch(r"[0-9a-f]{32}", pid)
           and images.valid_name(name) and name == name.strip() and len(name) <= 128
@@ -81,7 +77,7 @@ def _verify_round(db, key, has_rounds, requested=None):
         JOIN defects_history prev ON prev.stationId=h.stationId AND prev.defectId=h.defectId
             AND prev.version=h.version-1
         WHERE h.stationId=? AND h.defectId=? AND h.version=? AND h.role='operator'
-            AND typeof(d.version)='integer' AND h.version BETWEEN 2 AND d.version
+            AND d.version IS NOT NULL AND h.version BETWEEN 2 AND d.version
             AND prev.status IN ('reported','returned')
             AND ((h.action='progress' AND h.status=prev.status)
                  OR (h.action='submit' AND h.status='submitted'))""", key).fetchone()
@@ -91,7 +87,7 @@ def _verify_round(db, key, has_rounds, requested=None):
         WHERE stationId=? AND defectId=? AND version=?""", key).fetchone()
     rows = db.execute("""
         SELECT position,id,name,mime,
-               CASE WHEN typeof(content)='blob' AND length(content) BETWEEN 1 AND ? THEN content END
+               CASE WHEN content IS NOT NULL AND length(content) BETWEEN 1 AND ? THEN content END
         FROM defects_photos WHERE stationId=? AND defectId=? AND version=?
         ORDER BY position LIMIT 4""", (images.MAX_BYTES, *key)).fetchall()
     check(1 <= len(rows) <= 3, 409, _MISMATCH)
@@ -113,7 +109,7 @@ def _verify_round(db, key, has_rounds, requested=None):
 
 def _verify_rounds(db, registered, owner=()):
     # 从两侧取并集，既核旧照片，也能发现新轮次整组原件消失。
-    has_rounds = _has_table(db, "defects_photo_rounds")
+    has_rounds = "defects_photo_rounds" in db.tables()
     where = " WHERE stationId=:sid AND defectId=:did" if owner else ""
     params = {"sid": owner[0], "did": owner[1]} if owner else ()
     query = "SELECT DISTINCT stationId,defectId,version FROM defects_photos" + where
@@ -125,15 +121,15 @@ def _verify_rounds(db, registered, owner=()):
 
 
 def check_restore(db):
-    """只读核对所有站点消缺附图。旧库没有轮次表时仅核原有证据。"""
+    """只读核对所有站点消缺附图。没有轮次表时仅核原有证据。"""
     try:
         registered = {s["id"] for s in STATIONS}
-        if _has_table(db, "trial_stations"):
+        if "trial_stations" in db.tables():
             # 停用的演练站也保留其历史。
             registered.update(s for s, in db.execute("SELECT station FROM trial_stations")
                               if isinstance(s, str) and re.fullmatch(r"T[0-9a-f]{12}", s))
         _verify_rounds(db, registered)
-    except sqlite3.DatabaseError:
+    except Error:
         raise Problem(409, _MISMATCH) from None
 
 
@@ -165,7 +161,7 @@ def read(db, sid, did, pid):
         WHERE p.stationId=? AND p.defectId=? AND p.id=? AND h.action IN (?,?)""",
         (sid, did, pid, *ACTIONS)).fetchone()
     check(row, 404, "缺陷附图不存在")
-    result = _verify_round(db, (sid, did, row[0]), _has_table(db, "defects_photo_rounds"), pid)
+    result = _verify_round(db, (sid, did, row[0]), "defects_photo_rounds" in db.tables(), pid)
     check(result, 409, _MISMATCH)
     mime, content = result
     extension = "png" if mime == "image/png" else "jpg"

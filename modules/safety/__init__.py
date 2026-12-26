@@ -333,7 +333,7 @@ def _list(db, sid, kind, query):
 
 
 def handle(db, method, sid, tail, query, role, body):
-    """调用方已校验站点范围，并在写操作前开启 BEGIN IMMEDIATE。"""
+    """调用方已校验站点范围，并在写操作前开启写事务。"""
     check(station_allowed(db, role, sid), 403, "无该站权限")
     if tail == ["hazards", "import"]:
         from .imports import handle_import

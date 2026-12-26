@@ -9,20 +9,20 @@ def initialize(db):
     db.execute("""
         CREATE TABLE IF NOT EXISTS defects_loss_entries (
             stationId TEXT NOT NULL, defectId TEXT NOT NULL, version INTEGER NOT NULL,
-            kwh INTEGER NOT NULL CHECK(typeof(kwh)='integer' AND kwh BETWEEN 0 AND 1000000000),
+            kwh INTEGER NOT NULL CHECK(kwh BETWEEN 0 AND 1000000000),
             PRIMARY KEY (stationId, defectId, version),
             FOREIGN KEY (stationId, defectId, version)
                 REFERENCES defects_history(stationId, defectId, version))""")
 
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='defects_loss_receipts'").fetchone():
+    if "defects_loss_receipts" in db.tables():
         return
     # 升级仅登记当时可见的旧值。重启不补缺行，不能把事后登记当作当时的处理回执。
     if not db.in_transaction:
-        db.execute("BEGIN IMMEDIATE")
+        db.begin_write()
     db.execute("""
         CREATE TABLE defects_loss_receipts (
             stationId TEXT NOT NULL, defectId TEXT NOT NULL, version INTEGER NOT NULL,
-            kwh INTEGER NOT NULL CHECK(typeof(kwh)='integer' AND kwh BETWEEN 0 AND 1000000000),
+            kwh INTEGER NOT NULL CHECK(kwh BETWEEN 0 AND 1000000000),
             source TEXT NOT NULL CHECK(source IN ('action','upgrade')),
             PRIMARY KEY (stationId, defectId, version),
             FOREIGN KEY (stationId, defectId, version)

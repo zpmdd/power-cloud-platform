@@ -5,7 +5,7 @@ from datetime import date
 
 from domain import station_allowed, STATIONS, Problem, check, devices, note, now, verify_version
 from modules import defects
-from modules.defects.timestamps import date_range_sql, elapsed, in_report_month_sql, local_time, matches_dates
+from modules.defects.timestamps import elapsed, local_time, matches_dates
 
 
 # 仅用于演示，依次为设备序号、类别、位置、现象、处理结果、报缺及归档时间。
@@ -66,7 +66,7 @@ def initialize(db):
                 ON CONFLICT(stationId,caseId) DO NOTHING""", (sid, case_id, archived))
 
 
-# 只使用同站、同版本的归档事件。旧库无发布快照，保留其已有共享状态。
+# 只使用同站、同版本的归档事件。没有发布快照的记录保留已有共享状态。
 _CASES = """
     WITH cases AS (
         SELECT r.stationId, r.id, r.deviceId, r.deviceType, r.deviceName, r.categoryId,
@@ -106,10 +106,10 @@ _CASES = """
 
 
 def _cases(db):
-    # 旧库可能没有事件时间表。缺少最终提交的时间时，不向前查找被退回的记录。
+    # 历史记录可能没有事件时间表。缺少最终提交的时间时，不向前查找被退回的记录。
     events = "defects_event_times"
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (events,)).fetchone():
-        events = "(SELECT NULL AS stationId, NULL AS defectId, NULL AS version, NULL AS observedAt WHERE 0)"
+    if events not in db.tables():
+        events = "(SELECT NULL AS stationId, NULL AS defectId, NULL AS version, NULL AS observedAt WHERE 1=0)"
     return _CASES.format(events=events)
 
 
@@ -144,7 +144,7 @@ def _case(row, catalog):
                 categoryEnabled=category.get("enabled"), limitHours=limit, limitStatus=comparison)
 
 
-def _filters(filters, management, *, native=False):
+def _filters(filters, management):
     allowed = {"deviceType", "categoryId", "location", "keyword", "month"}
     if management:
         allowed.update(("shared", "discoveredFrom", "discoveredTo"))
@@ -166,8 +166,6 @@ def _filters(filters, management, *, native=False):
             f"instr(lower(c.{field}),lower(:keyword))>0" for field in fields) + ")")
     if "month" in args:
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", args["month"]), 400, "报缺月份无效")
-        if not native:
-            clauses.append(in_report_month_sql("c.reportedAt"))
     for key in ("discoveredFrom", "discoveredTo"):
         if key in args:
             try:
@@ -176,8 +174,6 @@ def _filters(filters, management, *, native=False):
                 raise Problem(400, "发现日期无效") from None
     if "discoveredFrom" in args and "discoveredTo" in args:
         check(args["discoveredFrom"] <= args["discoveredTo"], 400, "发现开始日期不能晚于结束日期")
-    if not native:
-        clauses.extend(date_range_sql("c.discoveredAt", args, "discoveredFrom", "discoveredTo"))
     if not management:
         clauses.append("c.shared=1")
     elif "shared" in args:
@@ -188,8 +184,7 @@ def _filters(filters, management, *, native=False):
 
 
 def _checked_cases(db, sid, rows, catalog, args):
-    if getattr(db, "native", False):
-        rows = (row for row in rows if matches_dates(row, args))
+    rows = (row for row in rows if matches_dates(row, args))
     for row in defects.checked_survey_rows(db, sid, rows, source="defect"):
         yield _case(row, catalog)
 
@@ -203,7 +198,7 @@ def _read(db, sid, role, management, case_id, query):
     check(case_id is None or not query, 400, "详情不接受筛选项")
     for values in query.values():
         check(len(values) == 1 and values[0].strip(), 400, "筛选值为空或重复")
-    clauses, args = _filters({key: values[0] for key, values in query.items()}, management, native=getattr(db, "native", False))
+    clauses, args = _filters({key: values[0] for key, values in query.items()}, management)
     args["sid"] = sid
     if case_id is not None:
         clauses.append("c.id=:id")
@@ -233,7 +228,7 @@ def _preview(db, sid, role, body):
               400, "案例编号为空或重复")
         refs[case_id] = item
 
-    clauses, args = _filters(body.get("filters", {}), True, native=getattr(db, "native", False))
+    clauses, args = _filters(body.get("filters", {}), True)
     ids = {f"id{i}": key for i, key in enumerate(refs)}
     clauses.append("c.id IN (" + ",".join(":" + key for key in ids) + ")")
     rows = db.execute(_cases(db) + " WHERE " + " AND ".join(clauses), dict(args, **ids, sid=sid))

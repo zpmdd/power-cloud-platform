@@ -7,12 +7,12 @@ import hashlib
 import io
 import json
 import re
-import sqlite3
 import unicodedata
 from collections import Counter
 from datetime import date
 from uuid import uuid4
 
+from database import IntegrityError
 from domain import Problem, check, devices, now, verify_version
 
 from . import register_attachments, register_xlsx
@@ -67,7 +67,7 @@ def storage_key(db, value):
     key = _key(value)
     # 64 字的兼容字符可展开为 1152 字。只压缩放不下的去重键，原编号完整存于 data。
     # 合法编号在规范化后禁止以等号开头，不会与普通键混用。
-    if getattr(db, "native", False) and len(key) > 384:
+    if len(key) > 384:
         return "=" + hashlib.sha256(key.encode()).hexdigest()
     return key
 
@@ -149,7 +149,7 @@ def _save(db, sid, changes, role, preview=None, total=None, *, at=None):
     at = at or now()
     batch = uuid4().hex if preview else None
     if not db.in_transaction:
-        db.execute("BEGIN IMMEDIATE")
+        db.begin_write()
     db.execute("SAVEPOINT assets_register_save")
     try:
         if batch:
@@ -172,7 +172,7 @@ def _save(db, sid, changes, role, preview=None, total=None, *, at=None):
                   json.dumps(updated), at, role, batch, line))
     except Exception as exc:
         db.execute("ROLLBACK TO assets_register_save")
-        if isinstance(exc, sqlite3.IntegrityError):
+        if isinstance(exc, IntegrityError):
             raise Problem(409, "台账编号或版本冲突，未写入任何变更，请刷新后重试") from exc
         raise
     finally:

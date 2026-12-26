@@ -115,11 +115,7 @@ GET /api/stations/S1/inspections/execution/export?year=2026&startMonth=10&endMon
 
 ## 验收
 
-在仓库根目录运行独立测试，使用 Python 3.9 标准库和内存数据库。
-
-```sh
-PYTHONPATH=services/api:. python3 -m unittest discover -s modules/inspections -v
-```
+虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。
 
 服务挂载此模块后，在空的虚构演示库中按以下步骤核对。
 

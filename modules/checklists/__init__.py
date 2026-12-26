@@ -3,6 +3,7 @@ import json
 import re
 from uuid import uuid4
 
+from database import IntegrityError
 from domain import station_allowed, Problem, check, now, verify_version
 from modules.sites import assigned_project
 
@@ -142,7 +143,7 @@ def _save_entry(db, sid, resource, entry_id, body):
         else:
             db.execute("""UPDATE checklists_items SET categoryId=?,name=?,enabled=?,version=version+1
                           WHERE stationId=? AND id=?""", (category_id, name, enabled, sid, entry_id))
-    except db.IntegrityError:
+    except IntegrityError:
         raise Problem(400, "类别名称重复" if category else "该类别已有同名检查项") from None
     entries = _categories(db, sid) if category else _items(db, sid, {})
     return next(entry for entry in entries if entry["id"] == entry_id)

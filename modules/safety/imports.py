@@ -167,7 +167,7 @@ def handle_import(db, method, sid, query, role, body, at):
     check(isinstance(body["previewId"], str) and body["previewId"], 400, "请先完成整批预检")
     check(body["previewId"] == digest, 409, "文件或站点已变化，请重新预检")
     if not db.in_transaction:
-        db.execute("BEGIN IMMEDIATE")
+        db.begin_write()
     saved = db.execute("SELECT digest, response FROM safety_hazard_imports "
                        "WHERE station=? AND requestId=?", (sid, request_id)).fetchone()
     if saved:

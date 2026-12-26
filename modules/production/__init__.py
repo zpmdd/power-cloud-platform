@@ -495,7 +495,7 @@ def _review(db, sid, role, body):
 def _atomic(db):
     # 服务持有外层事务。即使调用方在事务内部捕获错误，也不能留下半批数据。
     if not db.in_transaction:
-        db.execute("BEGIN IMMEDIATE")
+        db.begin_write()
     db.execute("SAVEPOINT production_write")
     try:
         yield

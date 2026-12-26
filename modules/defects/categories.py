@@ -1,6 +1,5 @@
 """按站点追加分类版本。报缺只读取当前版本，历史工单保留原分类名称。"""
 
-import sqlite3
 from uuid import uuid4
 
 from domain import STATIONS, check, devices, now, verify_version
@@ -35,10 +34,7 @@ def seed_stations(db, stations, defaults):
 
 
 def _snapshots(db, sql, params):
-    # 旧调用方可在设置连接的 row_factory 之前初始化模块。
-    cursor = db.cursor()
-    cursor.row_factory = sqlite3.Row
-    return [dict(row, enabled=bool(row["enabled"])) for row in cursor.execute(sql, params)]
+    return [dict(row, enabled=bool(row["enabled"])) for row in db.execute(sql, params)]
 
 
 def current(db, sid):

@@ -47,11 +47,7 @@
 
 当前发电计划和日报保存在原表 `plans`、`daily`。新增表 `generation_history` 以站点、期间、版本为联合主键，按月记录计划变更，按日记录补录。站点服务用同一个写事务检查版本、写入当前值和追溯记录。原有日报修订仍由 `revisions` 追溯。独立上网计划、上网、下网和厂用电读数不受影响。
 
-在仓库根目录运行隔离库测试。
-
-```sh
-PYTHONPATH=services/api:. python3 -m unittest discover -s modules/generation -v
-```
+虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。
 
 可在已注册模块的全新虚构演示库按以下步骤核对。
 

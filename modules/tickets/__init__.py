@@ -4,7 +4,6 @@ import calendar
 import csv
 import io
 import re
-import sqlite3
 import unicodedata
 from datetime import date, datetime
 
@@ -73,7 +72,7 @@ def initialize(db):
 
 
 def _ticket(row):
-    # 旧库同号不同内容的条目也没有来源，不能套用样例的项目部、时间或状态。
+    # 同号不同内容的历史条目也没有来源，不能套用样例的项目部、时间或状态。
     record = dict(row)
     sample = SAMPLES.get((record["stationId"], record["id"]))
     matched = sample and all(sample[key] == value for key, value in record.items())
@@ -123,9 +122,6 @@ def _completion_limit(value, *, upper=False):
 
 
 def _archive_rows(db, sid, start, end, *, kind=None, number="", keyword=""):
-    # 只在当前游标上按列名读取，保留调用方连接的行格式。
-    cursor = db.cursor()
-    cursor.row_factory = sqlite3.Row
     sql = ("SELECT id,stationId,type,title,archivedOn FROM tickets_archive "
            "WHERE stationId=? AND archivedOn BETWEEN ? AND ?")
     args = [sid, start, end]
@@ -138,7 +134,7 @@ def _archive_rows(db, sid, start, end, *, kind=None, number="", keyword=""):
     if keyword:
         sql += " AND (instr(lower(id),lower(?))>0 OR instr(title,?)>0)"
         args.extend((keyword, keyword))
-    rows = cursor.execute(sql + " ORDER BY archivedOn DESC,id", args)
+    rows = db.execute(sql + " ORDER BY archivedOn DESC,id", args)
     return map(_ticket, rows)
 
 

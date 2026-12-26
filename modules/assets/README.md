@@ -233,7 +233,7 @@ Content-Type: application/json
 
 ## 验收
 
-在仓库根目录运行 `PYTHONPATH=services/api:. python3 -m unittest discover -s modules/assets -v`。测试使用独立 SQLite 内存库与临时库，依赖 Python 3.9 标准库。服务注册后可用新建演示库复核。
+虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。
 
 1. 查询 S1 的树、分类、型号和统计，应有 8 台设备、5 类、8 个型号、16 个部件、6 个标注。发电区含两个方阵，共 4 台逆变器。
 2. 按查询示例找到 S1-D3，核对设备详情的部件与 `/components?deviceId=S1-D3` 相同，型号 `/models/DEMO-03` 的设备列表含 S1-D3。
