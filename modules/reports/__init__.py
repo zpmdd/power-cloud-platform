@@ -51,10 +51,10 @@ def _read_months(db, sid, first, last):
             UNION ALL
             SELECT substr(day, 1, 7), NULL, kwh
             FROM daily
-            WHERE station = :sid AND day BETWEEN :first || '-01' AND :last || '-31'
-        )
+            WHERE station = :sid AND day BETWEEN :startDay AND :endDay
+        ) monthly_totals
         GROUP BY month
-    """, dict(sid=sid, first=first, last=last))
+    """, dict(sid=sid, first=first, last=last, startDay=first + "-01", endDay=last + "-31"))
     return {row["month"]: row for row in rows}
 
 

@@ -80,7 +80,7 @@ def _categories(db, sid):
     rows = db.execute("""
         SELECT c.*,count(i.id) AS itemCount FROM checklists_categories c
         LEFT JOIN checklists_items i ON i.stationId=c.stationId AND i.categoryId=c.id
-        WHERE c.stationId=? GROUP BY c.id ORDER BY c.rowid""", (sid,))
+        WHERE c.stationId=? GROUP BY c.stationId,c.id,c.name,c.enabled,c.version,c.rowid ORDER BY c.rowid""", (sid,))
     return [dict(row, enabled=bool(row["enabled"])) for row in rows]
 
 

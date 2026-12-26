@@ -29,7 +29,7 @@ def latest(db, sid):
         FROM checklists_reviews AS r JOIN (
             SELECT stationId,reportId,MAX(version) AS version FROM checklists_reviews
             WHERE stationId=? GROUP BY stationId,reportId
-        ) USING(stationId,reportId,version)""", (sid,))
+        ) latest ON latest.stationId=r.stationId AND latest.reportId=r.reportId AND latest.version=r.version""", (sid,))
     return {row["reportId"]: row for row in rows}
 
 

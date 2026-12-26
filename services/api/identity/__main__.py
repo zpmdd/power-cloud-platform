@@ -5,6 +5,7 @@ import sys
 import warnings
 from pathlib import Path
 
+from database import settings
 from domain import Problem, SCOPES, check
 from . import create_account
 
@@ -12,7 +13,7 @@ from . import create_account
 def main():
     parser = argparse.ArgumentParser(prog="python3 -m identity", description=__doc__,
                                      allow_abbrev=False)
-    parser.add_argument("--db", type=Path, required=True, help="独立账号库文件")
+    parser.add_argument("--db", type=Path, help="显式使用独立 SQLite 账号库文件")
     parser.add_argument("--role", choices=sorted(SCOPES), required=True, help="固定角色")
     parser.add_argument("--stations", nargs="+", required=True, help="授权站点 ID，以空格分隔")
     args = parser.parse_args()
@@ -25,7 +26,7 @@ def main():
             password = getpass.getpass("虚构口令 > ")
             confirm = getpass.getpass("再次输入口令 > ")
         check(password == confirm, 400, "两次口令不一致")
-        create_account(args.db, username, password, args.role, args.stations)
+        create_account(args.db or settings(accounts=True), username, password, args.role, args.stations)
     except Problem as exc:
         parser.exit(1, str(exc) + "\n")
     except (EOFError, KeyboardInterrupt, OSError, getpass.GetPassWarning):

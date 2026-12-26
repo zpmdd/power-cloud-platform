@@ -46,7 +46,7 @@ class AccountDirectory:
             return [_public(row) for row in db.execute(f"""
                 SELECT {_FIELDS} FROM identity_versions JOIN (
                     SELECT actor_id,MAX(version) AS version FROM identity_versions GROUP BY actor_id
-                ) USING(actor_id,version) ORDER BY actor_id
+                ) latest USING(actor_id,version) ORDER BY actor_id
             """)]
 
     def get(self, actor_id):

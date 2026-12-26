@@ -75,8 +75,8 @@ def _current(db, sid, kind, first, last):
     return {row["period"]: row for row in db.execute(f"""
         SELECT r.* FROM metering_{kind} AS r
         JOIN (SELECT station, period, MAX(version) AS version FROM metering_{kind}
-              WHERE station = ? AND period BETWEEN ? AND ? GROUP BY station, period)
-        USING (station, period, version)
+              WHERE station = ? AND period BETWEEN ? AND ? GROUP BY station, period) latest
+        ON r.station=latest.station AND r.period=latest.period AND r.version=latest.version
     """, (sid, first, last))}
 
 

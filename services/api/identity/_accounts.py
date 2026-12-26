@@ -1,4 +1,4 @@
-"""独立的 SQLite 账号库，仅用于本机虚构账号。"""
+"""独立账号库，仅用于本机虚构账号。"""
 import hashlib
 import hmac
 import json
@@ -8,6 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Collection
 
+from database import Database, session
 from domain import Problem, SCOPES, check, now
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -39,8 +40,12 @@ def read_menu(row):
 
 
 @contextmanager
-def _connect(path, mode):
+def _connect(path, mode, *, setup=False, existing=False):
     try:
+        if isinstance(path, Database):
+            with session(path, "identity", write=mode == "rw", prepare=setup, existing=existing) as db:
+                yield db
+            return
         with closing(sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True)) as db, db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
@@ -61,7 +66,7 @@ def _assign_actor(db, username):
     raise Problem(503, _UNAVAILABLE)
 
 
-def prepare(path: Path, *, existing=False) -> Path:
+def _file(path, existing):
     try:
         path = path.resolve()
         if _ROOT in path.parents:
@@ -79,7 +84,13 @@ def prepare(path: Path, *, existing=False) -> Path:
     except (OSError, RuntimeError):
         raise Problem(503, _UNAVAILABLE) from None
 
-    with _connect(path, "rw") as db:
+    return path
+
+
+def prepare(path, *, existing=False):
+    if not isinstance(path, Database):
+        path = _file(path, existing)
+    with _connect(path, "rw", setup=True, existing=existing) as db:
         db.execute("BEGIN IMMEDIATE")
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         check(tables <= {"identity_accounts", "identity_actors", "identity_versions", "sqlite_sequence"},
@@ -189,7 +200,7 @@ def authenticate(path, body):
     encoded = _credentials(username, body["password"])
     with _connect(path, "ro") as db:
         row = db.execute("""
-            SELECT v.role,v.stations,v.enabled,v.version,v.actor_id,v.hidden_pages,salt,iterations,password_hash
+            SELECT v.role,v.stations,v.enabled,v.version,actor_id,v.hidden_pages,salt,iterations,password_hash
             FROM identity_accounts JOIN identity_actors USING(username)
             JOIN identity_versions v USING(actor_id)
             WHERE username=? ORDER BY v.version DESC LIMIT 1

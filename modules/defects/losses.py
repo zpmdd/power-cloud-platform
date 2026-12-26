@@ -65,7 +65,9 @@ def prepare(db, item, body):
 
 # 列表、导出和月报均取报缺原值，或归档时明确确认的末次补报。待审及退回不采用。
 COLUMNS = """proposal.kwh AS proposed, confirmation.kwh AS confirmed,
-    (proposal.kwh IS submitted_receipt.kwh AND confirmation.kwh IS archived_receipt.kwh) AS lossMatched"""
+    CASE WHEN (proposal.kwh=submitted_receipt.kwh OR (proposal.kwh IS NULL AND submitted_receipt.kwh IS NULL))
+     AND (confirmation.kwh=archived_receipt.kwh OR (confirmation.kwh IS NULL AND archived_receipt.kwh IS NULL))
+     THEN 1 ELSE 0 END AS lossMatched"""
 JOINS = """
     LEFT JOIN defects_loss_entries proposal ON d.status='archived'
         AND proposal.stationId=d.stationId AND proposal.defectId=d.id AND proposal.version=d.version-1
@@ -91,7 +93,7 @@ def verified_entries(db, owner=()):
     """详情和恢复共用，逐一核实补报当步、相邻的审核动作以及确认值。"""
     missing = db.execute("""
         SELECT 1 FROM defects_loss_receipts r
-        LEFT JOIN defects_loss_entries e USING(stationId,defectId,version)
+        LEFT JOIN defects_loss_entries e ON r.stationId=e.stationId AND r.defectId=e.defectId AND r.version=e.version
         WHERE e.version IS NULL""" + (" AND r.stationId=? AND r.defectId=?" if owner else "") + " LIMIT 1", owner)
     check(missing.fetchone() is None, 409, MISMATCH)
     where = "WHERE e.stationId=? AND e.defectId=?" if owner else ""
@@ -99,7 +101,7 @@ def verified_entries(db, owner=()):
         SELECT d.lostKwh,d.status,d.version,e.version,e.kwh,h.action,h.role,h.status,
                n.action,n.role,n.status,p.kwh,r.kwh
         FROM defects_loss_entries e
-        LEFT JOIN defects_loss_receipts r USING(stationId,defectId,version)
+        LEFT JOIN defects_loss_receipts r ON e.stationId=r.stationId AND e.defectId=r.defectId AND e.version=r.version
         LEFT JOIN defects_records d ON d.stationId=e.stationId AND d.id=e.defectId
         LEFT JOIN defects_history h ON h.stationId=e.stationId AND h.defectId=e.defectId AND h.version=e.version
         LEFT JOIN defects_history n ON n.stationId=e.stationId AND n.defectId=e.defectId
