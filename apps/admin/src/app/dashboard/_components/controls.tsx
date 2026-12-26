@@ -13,6 +13,8 @@ import { downloadName } from "@/lib/download-name";
 import { monthLabel } from "@/lib/power";
 
 import { useStation } from "./scope";
+import { findBusiness } from "./workspace/business";
+import { useBusinessView } from "./workspace/business-view";
 
 export function PageHeading({
   title,
@@ -25,10 +27,13 @@ export function PageHeading({
   children?: ReactNode;
   reload?: () => void;
 }) {
+  const view = useBusinessView();
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="space-y-1">
-        <h1 className="text-[1.375rem] leading-tight font-semibold tracking-tight">{title}</h1>
+        <h1 className="text-[1.375rem] leading-tight font-semibold tracking-tight">
+          {(view && findBusiness(view)?.title) ?? title}
+        </h1>
         <div className="text-muted-foreground text-[0.8125rem]">{detail}</div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
