@@ -13,7 +13,7 @@ import { stationPath } from "@/lib/api";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
-import { MenuDestination } from "../_components/workspace/menu-application";
+import { MenuDestination, useMenuApplication } from "../_components/workspace/menu-application";
 import { type ApprovalBatch, batchEnabled } from "./approval-batch";
 import { ApprovalBatchResult } from "./approval-batch-dialog";
 import { CrossDispatchButton } from "./cross-dialog";
@@ -46,6 +46,7 @@ const feedback = {
 
 export default function Page() {
   const { station, role, actorId, username } = useStation();
+  const menu = useMenuApplication();
   const resource = useResource<Production>(role, stationPath(station.id, "production"));
   const profile = useResource<{ stationId: string; project?: string }>(role, stationPath(station.id, "sites"));
   const currentProject =
@@ -113,6 +114,8 @@ export default function Page() {
   }, [view]);
 
   function show(next: string, id = "", anchor?: ApprovalAnchor) {
+    // 用户已在页内改选，菜单核对完成后不再执行上一次搜索。
+    menu?.prepareSearch();
     setPlanFilters(emptyPlanFilters);
     setRecord(undefined);
     setTab(next);
