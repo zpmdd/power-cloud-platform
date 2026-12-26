@@ -17,7 +17,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { AnnualTable } from "./annual-table";
 import { GridComparison } from "./grid-comparison-table";
-import { GridReconciliation } from "./grid-reconciliation-panel";
+import { GridReconciliation, gridExportExpired } from "./grid-reconciliation-panel";
 import {
   GridFilters,
   type GridReport,
@@ -241,6 +241,7 @@ export default function ReportsPage() {
             key={`${station.id}:${period.query}:${snapshot ?? ""}`}
             path={snapshot ? stationPath(station.id, `reports/grid/export?${period.query}&snapshot=${snapshot}`) : ""}
             filename={`${station.id}-${period.filename}`}
+            isExpired={gridYear ? undefined : gridExportExpired}
             disabled={!snapshot || !grid.data?.months.length || !hasGridData(grid.data.total)}
           />
         )}

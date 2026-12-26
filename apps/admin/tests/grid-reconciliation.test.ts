@@ -11,7 +11,11 @@ import {
   type TicketReport,
 } from "../src/app/dashboard/reports/grid-reconciliation";
 import { canExportDays, exportGridDays } from "../src/app/dashboard/reports/grid-reconciliation-export";
-import { ReconciliationDetails, readingSummary } from "../src/app/dashboard/reports/grid-reconciliation-panel";
+import {
+  gridExportExpired,
+  ReconciliationDetails,
+  readingSummary,
+} from "../src/app/dashboard/reports/grid-reconciliation-panel";
 import { assumeTransfer } from "../src/app/dashboard/reports/grid-reconciliation-trial";
 import type { GridReport } from "../src/app/dashboard/reports/grid-report";
 import { ApiError } from "../src/lib/api";
@@ -634,6 +638,33 @@ test("逐日导出按原筛选复查，整闰月保留东八区日期、整数�
   ]);
   assert.deepEqual(lines[3].split(",").slice(9, 14), ["0", "0", "", "", '"无工单"']);
   assert.match(lines[29], /2028-02-29.*1,1,0,,"日报未报"/);
+});
+
+test("月报和逐日导出只在已知快照冲突后要求重读，其他失败允许重试", async (t) => {
+  const x = sample();
+  const source = await exportSample(x);
+  const run = () => exportGridDays(source, new AbortController().signal);
+  const month = "报表数据或筛选条件已变更，请刷新后重新导出";
+  assert.ok(gridExportExpired({ conflict: true, message: month }));
+  assert.ok(!gridExportExpired({ conflict: false, message: month }));
+  assert.ok(!gridExportExpired(undefined));
+  const stale = "月报或筛选条件已变更，请刷新后重新核对";
+  let reply = () => Response.json({ ...combined(x), snapshot: "e".repeat(64) });
+  t.mock.method(globalThis, "fetch", async () => reply());
+  function checkFailure(expired: boolean) {
+    return assert.rejects(run(), (error) => {
+      assert.ok(error instanceof ApiError);
+      assert.equal(gridExportExpired({ conflict: error.status === 409, message: error.message }), expired);
+      return true;
+    });
+  }
+  await checkFailure(true);
+  reply = () => Response.json({ error: stale }, { status: 409 });
+  await checkFailure(true);
+  reply = () => Response.json({ error: "虚构的其他冲突" }, { status: 409 });
+  await checkFailure(false);
+  reply = () => Response.json({ error: stale }, { status: 503 });
+  await checkFailure(false);
 });
 
 test("逐日导出拒绝来源变化、同快照不同日值、错站月、分次读取和取消", async (t) => {

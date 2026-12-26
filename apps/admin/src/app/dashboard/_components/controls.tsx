@@ -112,11 +112,13 @@ export function FileButton({
   filename,
   attachment = false,
   disabled = false,
+  isExpired,
 }: {
   path: string;
   filename: string;
   attachment?: boolean;
   disabled?: boolean;
+  isExpired?: (failure: ReturnType<typeof useOperation>["failure"]) => boolean;
 }) {
   const { role } = useStation();
   const { busy, failure, execute } = useOperation({ readOnly: true });
@@ -125,20 +127,23 @@ export function FileButton({
   }, [failure]);
   const Icon = attachment ? FileDown : Download;
   const displayName = downloadName(filename, attachment);
+  const expired = isExpired?.(failure) ?? false;
   return (
     <Button
-      disabled={busy || disabled}
+      disabled={busy || disabled || expired}
       variant={attachment ? "outline" : "default"}
-      title={displayName}
-      onClick={() =>
+      title={expired ? failure?.message : displayName}
+      onClick={() => {
+        if (expired) return;
         void execute(
           (signal) => download(role, path, signal, filename, attachment),
           () => toast.success(`已请求下载 ${displayName}`),
-        )
-      }
+        );
+      }}
     >
       {busy ? <LoaderCircle className="motion-safe:animate-spin" /> : <Icon />}
       {attachment ? "下载附件" : "导出 CSV"}
+      {expired && "（请先刷新）"}
     </Button>
   );
 }

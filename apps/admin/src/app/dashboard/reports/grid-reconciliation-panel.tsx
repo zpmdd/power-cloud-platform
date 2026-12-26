@@ -364,8 +364,21 @@ function LastReading({ previous, data, unit }: { previous: Comparison; data: Rec
   );
 }
 
+// 当前接口没有细分冲突码，仅确认这三种快照变化，其他失败仍可重试。
+export function gridExportExpired(failure: ReturnType<typeof useOperation>["failure"]) {
+  return (
+    failure?.conflict === true &&
+    [
+      "报表数据或筛选条件已变更，请刷新后重新导出",
+      "月报或筛选条件已变更，请刷新后重新核对",
+      "月报、日报或工单已变化，请重新核对后再导出。",
+    ].includes(failure.message)
+  );
+}
+
 function DailyDownload({ source }: { source: DailyExport }) {
   const download = useOperation({ readOnly: true });
+  const expired = gridExportExpired(download.failure);
   const mounted = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
     const controller = new AbortController();
@@ -375,7 +388,7 @@ function DailyDownload({ source }: { source: DailyExport }) {
 
   function save() {
     const signal = mounted.current?.signal;
-    if (!signal || signal.aborted) return;
+    if (!signal || signal.aborted || expired) return;
     void download.execute(
       (operation) => exportGridDays(source, AbortSignal.any([signal, operation])),
       ({ name, href }) => {
@@ -391,9 +404,10 @@ function DailyDownload({ source }: { source: DailyExport }) {
   if (!canExportDays(source)) return null;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2 text-xs @xl:px-5">
-      <Button size="sm" type="button" variant="outline" disabled={download.busy} onClick={save}>
+      <Button size="sm" type="button" variant="outline" disabled={download.busy || expired} onClick={save}>
         <Download />
         {download.busy ? "正在核对版本…" : "导出整月逐日核对表"}
+        {expired && "（请先重新核对）"}
       </Button>
       <span className="text-muted-foreground">CSV · 整月所有日期，以 kWh 计。未报留空，实报零保留 0。</span>
       {download.failure && (
