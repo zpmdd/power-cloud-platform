@@ -1,6 +1,7 @@
 """虚构项目部跨站下达，实测请求重放、作用域与整批事务。"""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from hashlib import sha256
 import json
 from secrets import token_hex
 import sqlite3
@@ -36,7 +37,13 @@ class ProjectDispatch(unittest.TestCase):
         return dict(draft, preview=False, snapshot=preview["snapshot"], requestId=token_hex(16))
 
     def tasks(self, sid):
-        return self.send(f"stations/{sid}/production/tasks")
+        # 先核实站内最新依据，再逐字段比对跨站派单的冻结回执。
+        current = self.send(f"stations/{sid}/production/tasks")
+        for task in current:
+            revision = task.pop("taskRevision")
+            data = json.dumps(task, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            self.assertEqual(revision, sha256(data.encode()).hexdigest())
+        return current
 
     def test_selected_only_and_concurrent_retries(self):
         self.setup_stations()

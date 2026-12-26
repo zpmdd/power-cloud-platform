@@ -240,6 +240,7 @@ it('演示试建站跨站下达后独立巡检和生产附图、退回补交、�
     const {
       tasks: [one, job],
     } = await office(dispatch, { ...draft, preview: false, snapshot, requestId: randomUUID() })
+    for (const task of [one, job]) expect(task).not.toHaveProperty('taskRevision')
     const inspection = await office(tasks, { planId: `${id}-P1` })
     const signal = new AbortController().signal
     const sent: string[] = []
@@ -263,10 +264,11 @@ it('演示试建站跨站下达后独立巡检和生产附图、退回补交、�
       const request = api.productionRequest
       const [original] = (await api.loadBoard()).tasks
       expect(original).toEqual(inspection)
-      expect(await productionList(request, signal)).toEqual([job])
+      const current = await productionList(request, signal)
+      expect(current).toEqual([{ ...job, taskRevision: expect.stringMatching(/^[a-f0-9]{64}$/) }])
       const marked = await api.submitTask(original, '虚构巡检初报', [], [png])
       const fields = { note: '虚构生产初报', values: { summary: '虚构记录' }, photos: [jpeg] }
-      const saved = await submitExecution(request, job, fields, signal)
+      const saved = await submitExecution(request, current[0], fields, signal)
       expect([marked.version, saved.version]).toEqual([2, 2])
       const inspectPhoto = marked.photos?.[0]
       const photo = lastPhotos(saved)[0]
@@ -279,7 +281,7 @@ it('演示试建站跨站下达后独立巡检和生产附图、退回补交、�
       await expect(readOriginal(home.productionRequest, saved, photo, signal)).rejects.toThrow('其他站点')
       await expect(submitExecution(request, one, fields, signal)).rejects.toThrow('不符')
       expect(sent).toHaveLength(before)
-      await expect(submitExecution(request, job, fields, signal)).rejects.toThrow('版本已变更')
+      await expect(submitExecution(request, current[0], fields, signal)).rejects.toThrow('版本已变更')
       const review = async (action: 'return' | 'archive', version: number) => {
         for (const path of [`${tasks}/${marked.id}`, `${jobs}/${job.id}`]) {
           await office(`${path}/actions`, { action, version, note: '虚构审核意见' }, 'POST', 'reviewer')
@@ -299,10 +301,11 @@ it('演示试建站跨站下达后独立巡检和生产附图、退回补交、�
       expect(sent.slice(count)).toEqual(Array(4).fill('/stations'))
       // 一站只刷新生产待办，两次均应先重读站点，无需回到巡检或重建客户端。
       const homeRefresh = sent.length
-      expect(await productionList(home.productionRequest, signal)).toEqual([one])
+      const homeJobs = await productionList(home.productionRequest, signal)
+      expect(homeJobs).toEqual([{ ...one, taskRevision: expect.stringMatching(/^[a-f0-9]{64}$/) }])
       expect(choices.map(site => site.id)).toEqual(['S1'])
       await change('active', 2)
-      expect(await productionList(home.productionRequest, signal)).toEqual([one])
+      expect(await productionList(home.productionRequest, signal)).toEqual(homeJobs)
       expect(choices.map(site => site.id)).toEqual(['S1', id])
       const requests = ['/stations', '/stations/S1/production/tasks']
       expect(sent.slice(homeRefresh)).toEqual([...requests, ...requests])
@@ -323,7 +326,7 @@ it('演示试建站跨站下达后独立巡检和生产附图、退回补交、�
       for (const row of [archived, closed]) expect(row).toMatchObject({ stationId: id, version: 5, status: 'archived' })
       expect((await api.readPhoto(archived, inspectPhoto)).size).toBe(inspectPhoto.size)
       expect((await readOriginal(request, closed, photo, signal)).size).toBe(photo.size)
-      expect(await office('/stations/S1/production/tasks')).toEqual([one])
+      expect(await office('/stations/S1/production/tasks')).toEqual(homeJobs)
       expect(await office('/stations/S1/tasks')).toEqual([])
     } finally {
       vi.unstubAllEnvs()
@@ -647,7 +650,9 @@ it.each(['demo', 'local'])(
       expect(sent.answers).toHaveLength(3)
       setTaskField(db, sent, 'inspectionItems', sent.inspectionItems?.slice(0, 2))
       const partial: Task[] = await (await call('operator', path)).json()
-      expect(partial.find(row => row.id === sent.id)).toEqual({ ...sent, itemsIncomplete: true, inspectionItems: [] })
+      const { taskRevision, ...original } = sent
+      expect(taskRevision).toMatch(/^[a-f0-9]{64}$/)
+      expect(partial.find(row => row.id === sent.id)).toStrictEqual({ ...original, itemsIncomplete: true, inspectionItems: [] })
       const isolated = await api.loadBoard()
       expect(isolated.itemIssues).toEqual([{ id: sent.id, title: sent.title, history: sent.history }])
       expect(isolated.incompleteCount).toBe(1)
@@ -660,6 +665,7 @@ it.each(['demo', 'local'])(
       expect(board.incompleteCount).toBe(2)
       const records: Task[] = await (await call('operator', path)).json()
       for (const task of [assigned, sent]) {
+        expect(records.find(row => row.id === task.id)).not.toHaveProperty('taskRevision')
         expect(records.find(row => row.id === task.id)).toMatchObject({
           itemsIncomplete: true,
           inspectionItems: [],
