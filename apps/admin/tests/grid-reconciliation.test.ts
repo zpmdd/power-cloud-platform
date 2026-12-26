@@ -597,7 +597,7 @@ test("逐日导出按原筛选复查，整闰月保留东八区日期、整数�
   });
   const file = await exportGridDays(source, new AbortController().signal);
   assert.equal(replay.mock.callCount(), 1);
-  assert.equal(file.name, "电力云平台-S1-2028-02-逐日核对-dddddddd-虚构.csv");
+  assert.equal(file.name, "电力云平台-S1-2028-02-逐日核对-截至2028-03-01_00-01-02（东八区）-dddddddd-虚构.csv");
   assert.match(file.href, /^data:text\/csv;charset=utf-8,%EF%BB%BF/);
   const csv = decodeURIComponent(file.href.split(",")[1]);
   assert.ok(csv.endsWith("\r\n"));
@@ -642,6 +642,25 @@ test("逐日导出按原筛选复查，整闰月保留东八区日期、整数�
   assert.match(lines[29], /2028-02-29.*1,1,0,,"日报未报"/);
 });
 
+test("同一核对反复导出稳定，同站同月同快照重新核对相差一秒也能按文件名区分", async (t) => {
+  const x = sample();
+  const source = await exportSample(x);
+  const replay = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ ...combined(x), asOf: "2028-03-01T09:10:11+08:00" }),
+  );
+  const run = (reading = source.reading) => exportGridDays({ ...source, reading }, new AbortController().signal);
+  const first = await run();
+  assert.deepEqual(await run(), first);
+  const asOf = "2028-03-01T00:01:03+08:00";
+  const next = await run({ ...source.reading, asOf });
+  assert.equal(replay.mock.callCount(), 3);
+  assert.notEqual(first.name, next.name);
+  assert.equal(next.name, "电力云平台-S1-2028-02-逐日核对-截至2028-03-01_00-01-03（东八区）-dddddddd-虚构.csv");
+  const rows = decodeURIComponent(next.href.split(",")[1]).split("\r\n").slice(1, -1);
+  assert.equal(rows.length, 29);
+  assert.ok(rows.every((row) => row.split(",")[14] === `"${asOf}"`));
+});
+
 test("同月同快照前缀的逐日文件按复查站号区分，文件名与整月首列一致", async (t) => {
   const samples = ["S1", "S2", "T012345abcdef"].map(sample);
   t.mock.method(globalThis, "fetch", async (url: string) => {
@@ -654,7 +673,10 @@ test("同月同快照前缀的逐日文件按复查站号区分，文件名与�
   for (const x of samples) {
     const source = await exportSample(x);
     const file = await exportGridDays(source, new AbortController().signal);
-    assert.equal(file.name, `电力云平台-${x.stationId}-2028-02-逐日核对-dddddddd-虚构.csv`);
+    assert.equal(
+      file.name,
+      `电力云平台-${x.stationId}-2028-02-逐日核对-截至2028-03-01_00-01-02（东八区）-dddddddd-虚构.csv`,
+    );
     const rows = decodeURIComponent(file.href.split(",")[1]).split("\r\n").slice(1, -1);
     assert.equal(rows.length, 29);
     assert.ok(rows.every((row) => row.startsWith(`"${x.stationId}",`)));
@@ -709,6 +731,8 @@ test("逐日导出拒绝来源变化、同快照不同日值、错站月、分�
   for (const patch of [
     { asOf: undefined },
     { asOf: "2028-02-30T12:00:00+08:00" },
+    { asOf: "2028-03-01T00:01:02Z" },
+    { asOf: "2028-03-01T00:01+08:00" },
     { snapshot: "缺失" },
     { data: { ...source.reading.data, issues: ["未核"] } },
   ]) {

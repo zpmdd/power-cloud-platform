@@ -109,8 +109,9 @@ export async function exportGridDays(source: DailyExport, signal: AbortSignal) {
   }
   const lines = [columns, ...rows.map((row) => [stationId, ...row, asOf, snapshot])];
   const csv = lines.map((row) => row.map(csvCell).join(",")).join("\r\n");
+  const cutoff = asOf.slice(0, 19).replace("T", "_").replaceAll(":", "-");
   return {
-    name: `电力云平台-${stationId}-${month}-逐日核对-${snapshot.slice(0, 8)}-虚构.csv`,
+    name: `电力云平台-${stationId}-${month}-逐日核对-截至${cutoff}（东八区）-${snapshot.slice(0, 8)}-虚构.csv`,
     href: `data:text/csv;charset=utf-8,${encodeURIComponent(`\uFEFF${csv}\r\n`)}`,
   };
 }
