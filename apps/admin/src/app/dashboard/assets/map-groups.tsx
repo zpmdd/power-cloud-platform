@@ -30,6 +30,8 @@ const labelOffsets = [
   [24, -30],
   [-24, 30],
   [24, 30],
+  [0, 4],
+  [0, -4],
 ];
 
 // 优先沿用首个无碰撞位置。窄图放不下时，选与最近标记间隔最大的位置。
@@ -39,9 +41,14 @@ export function groupOffset({ x, y }: Point, size: { width: number; height: numb
   for (const offset of labelOffsets) {
     const [left, top] = offset;
     const gap = Math.min(
-      ...anchors.map((p) =>
-        Math.max(Math.abs((p.x - x) * size.width - left) / 48, Math.abs((p.y - y) * size.height - top) / 30),
-      ),
+      ...anchors.map((p) => {
+        // 控制点有短标签，设备长编号需多留半个标记的宽度，避免聚焦环压住两侧文字。
+        const spacing = "label" in p ? 50 : 64;
+        return Math.max(
+          Math.abs((p.x - x) * size.width - left) / spacing,
+          Math.abs((p.y - y) * size.height - top) / 30,
+        );
+      }),
     );
     if (gap >= 1) return offset;
     if (gap > clearance) {

@@ -216,6 +216,23 @@ test("虚构窄图的候选位置都受限时，组数字仍避开当前设备�
   assert.deepEqual(groupOffset(center, size, [center, ...controls]), [0, 30]);
 });
 
+test("虚构窄图的三位组数与长设备编号在聚焦时仍留出文字间距", () => {
+  const controls = stationOutline("S1");
+  assert.ok(controls);
+  const height = 180;
+  for (const [width, x, y, pinX, pinY] of [
+    [325, 1 / 6, 0.75, 0.207, 0.629],
+    [199, 0.25, 0.75, 0.333, 0.581],
+    [199, 0.25, 0.75, 0.333, 0.605],
+    [129, 0.5, 0.25, 0.375, 0.389],
+  ]) {
+    const pin = Object.freeze({ x: pinX, y: pinY });
+    const [dx, dy] = groupOffset({ x, y }, { width, height }, [pin, ...controls]);
+    // 按钮半高 14px、光环 4px，再为对侧文字留出半行。
+    assert.ok(Math.abs((pin.y - y) * height - dy) >= 25 || Math.abs((pin.x - x) * width - dx) >= 60);
+  }
+});
+
 test("虚构千点按图面分组，缩放后每台仍唯一，边界和同址保留原值，筛选后恢复单台", () => {
   const markers = Array.from({ length: 1000 }, (_, index) => {
     const point = index < 2 ? { x: 0.05, y: 0.1 } : { x: (index % 40) / 39, y: Math.floor(index / 40) / 24 };
