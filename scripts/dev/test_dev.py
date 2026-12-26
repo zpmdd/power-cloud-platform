@@ -192,6 +192,14 @@ sys.exit(dev.main())
         with patch.dict(os.environ, {"POWER_DB_PASSWORD": secrets.token_hex(), "POWER_ACCOUNT_USER": secrets.token_hex()}):
             self.assertFalse(any(k.startswith(("POWER_DB_", "POWER_ACCOUNT_")) for k in dev.frontend_env()))
         self.run_cli("check", "api", "--account-mode", "--temp-db", success=False)
+        self.env["POWER_DB_DRIVER"] = marker = secrets.token_hex()
+        for action in ("check", "start"):
+            output = self.run_cli(action, "api", success=False)
+            self.assertIn("POWER_DB_DRIVER", output)
+            self.assertNotIn(marker, output)
+        self.run_cli("check", "api", "--sqlite")
+        self.env["POWER_DB_DRIVER"] = "DM"
+        self.run_cli("check", "api", "--account-mode")
 
     def test_invalid_choices(self):
         for args in (("unknown",), ("api", "--api-port", "65536"), ("pad", "--temp-db"),

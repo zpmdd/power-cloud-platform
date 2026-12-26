@@ -83,6 +83,10 @@ def check_databases(args):
     business = ROOT / "local/identity-business.sqlite"
     args.db = None
     if not (args.sqlite or args.temp_db or (args.accounts and not args.account_mode)):
+        if "api" in args.ports:
+            args.driver = os.getenv("POWER_DB_DRIVER", "mysql").lower()
+            if args.driver not in ("mysql", "dm"):
+                raise RuntimeError("POWER_DB_DRIVER 只支持 mysql、dm。SQLite 请使用文件选项")
         return
     args.db = business if args.accounts else demo
     if "api" not in args.ports:
@@ -363,8 +367,9 @@ def main():
             print(f"{mode}模式检查通过 " + " ".join(f"{key}={port}" for key, port in args.ports.items()), flush=True)
             if args.action == "start":
                 if "api" in args.ports:
-                    storage = os.getenv("POWER_DB_DRIVER", "mysql").lower()
-                    if args.db is not None:
+                    if args.db is None:
+                        storage = args.driver
+                    else:
                         storage = "临时 SQLite，停止后清理" if args.temp_db else f"local/{args.db.name}"
                     print("虚构演示数据，使用 " + storage)
                 print("按 Ctrl+C 停止本次启动的服务。", flush=True)
