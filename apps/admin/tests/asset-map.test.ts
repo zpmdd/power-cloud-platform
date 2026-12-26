@@ -235,7 +235,9 @@ test("虚构千点按图面分组，缩放后每台仍唯一，边界和同址�
   assert.match(members, /S1-M2 · 虚构设备/);
   assert.equal(members.match(/与 P1 同址/g)?.length, 2);
   assert.equal(members.match(/虚构设备/g)?.length, 8);
-  assert.match(members, /下一页/);
+  assert.match(members, /<button[^>]*aria-disabled="true"[^>]*>上一页<\/button>/);
+  assert.match(members, /<button[^>]*aria-disabled="false"[^>]*>下一页<\/button>/);
+  assert.doesNotMatch(members, /<button[^>]* disabled=[^>]*>(上一页|下一页)/);
 });
 
 test("虚构地图只配对同站同址的可见标记，保留各设备与控制点的独立入口", () => {

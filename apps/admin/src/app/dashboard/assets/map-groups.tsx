@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { cn } from "cn";
 import { CircleAlert } from "lucide-react";
@@ -40,6 +40,9 @@ export function GroupMembers({ members, selected, locate }: Selection & { member
   const pages = Math.ceil(matches.length / pageSize);
   const current = Math.min(page, Math.max(0, pages - 1));
   const start = current * pageSize;
+  function changePage(next: number) {
+    if (next >= 0 && next < pages) setPage(next);
+  }
   return (
     <>
       <Input
@@ -81,13 +84,27 @@ export function GroupMembers({ members, selected, locate }: Selection & { member
       </div>
       {pages > 1 && (
         <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-          <Button size="sm" variant="outline" disabled={!current} onClick={() => setPage(current - 1)}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            aria-disabled={!current}
+            className="aria-disabled:opacity-50"
+            onClick={() => changePage(current - 1)}
+          >
             上一页
           </Button>
           <span role="status">
             {current + 1} / {pages} 页 · {matches.length} 台
           </span>
-          <Button size="sm" variant="outline" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            aria-disabled={current + 1 >= pages}
+            className="aria-disabled:opacity-50"
+            onClick={() => changePage(current + 1)}
+          >
             下一页
           </Button>
         </div>
@@ -111,6 +128,8 @@ export function MapGroup({
   size: { width: number; height: number };
   anchors: Point[];
 }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const pending = useRef<{ panel: Element; id: string } | null>(null);
   const { x, y, members } = group;
   const warnings = members.filter(({ item }) => item.status === "warning").length;
   const controls = [...new Set(members.flatMap((m) => (m.control ? [m.control] : [])))];
@@ -128,6 +147,7 @@ export function MapGroup({
     <Dialog>
       <DialogTrigger asChild>
         <Button
+          ref={trigger}
           type="button"
           variant="outline"
           disabled={disabled}
@@ -153,14 +173,33 @@ export function MapGroup({
           )}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[85dvh] gap-3 overflow-y-auto sm:max-w-md">
+      <DialogContent
+        className="max-h-[85dvh] gap-3 overflow-y-auto sm:max-w-md"
+        onCloseAutoFocus={(event) => {
+          const target = pending.current;
+          if (!target) return;
+          pending.current = null;
+          event.preventDefault();
+          const pin = target.panel.querySelector<HTMLButtonElement>('button[data-device-id][aria-pressed="true"]');
+          if (pin?.dataset.deviceId === target.id) pin.focus({ preventScroll: true });
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             第 {index} 组 · {members.length} 台设备
           </DialogTitle>
           <DialogDescription>告警 {warnings} 台。选择设备，在图上定位其相对位置。</DialogDescription>
         </DialogHeader>
-        <GroupMembers members={members} selected={selected} locate={locate} />
+        <GroupMembers
+          members={members}
+          selected={selected}
+          locate={(marker) => {
+            // 选设备会重建网格和触发按钮，关窗后从原页签找新标记。
+            const panel = trigger.current?.closest('[role="tabpanel"]');
+            if (panel) pending.current = { panel, id: marker.item.id };
+            locate(marker);
+          }}
+        />
       </DialogContent>
     </Dialog>
   );
