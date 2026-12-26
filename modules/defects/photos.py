@@ -114,11 +114,12 @@ def _verify_round(db, key, has_rounds, requested=None):
 def _verify_rounds(db, registered, owner=()):
     # 从两侧取并集，既核旧照片，也能发现新轮次整组原件消失。
     has_rounds = _has_table(db, "defects_photo_rounds")
-    where = " WHERE stationId=?1 AND defectId=?2" if owner else ""
+    where = " WHERE stationId=:sid AND defectId=:did" if owner else ""
+    params = {"sid": owner[0], "did": owner[1]} if owner else ()
     query = "SELECT DISTINCT stationId,defectId,version FROM defects_photos" + where
     if has_rounds:
         query += " UNION SELECT stationId,defectId,version FROM defects_photo_rounds" + where
-    for sid, did, version in db.execute(query, owner):
+    for sid, did, version in db.execute(query, params):
         check(sid in registered and isinstance(did, str) and did.strip(), 409, _MISMATCH)
         _verify_round(db, (sid, did, version), has_rounds)
 

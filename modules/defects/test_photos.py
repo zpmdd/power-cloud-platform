@@ -106,6 +106,7 @@ class DefectPhotoTest(DefectCase):
                                 [(self.did, n, pid, "虚构旧图", png(1024)) for n, pid in enumerate(old, 1)])
         self.db.execute("PRAGMA query_only=ON")
         self.assertIsNone(photos.check_restore(self.db))
+        self.assertIsNone(photos.require_available(self.db, "S1", self.did))
         self.assertEqual(self.read(old[0])[2], png(1024))
         self.db.execute("PRAGMA query_only=OFF")
         with self.db:

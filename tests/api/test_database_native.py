@@ -16,6 +16,7 @@ from database import Connection, session, settings
 from database.config import connect
 from domain import Problem
 from identity import AccountDirectory, create_account, test_business, test_photo_access
+from modules.defects import photos as defect_photos
 from modules.evidence.test_evidence import png, upload
 from test_task_revision import actions, submit
 
@@ -63,6 +64,24 @@ class NativeTest(unittest.TestCase):
             self.users[role] = info
             if self.directory:
                 create_account(self.directory, **info, role=role, stations=[site])
+
+    def defect_review(self):
+        path = "/stations/S1/defects"
+        item = self.request("operator", path, dict(deviceId="S1-D1", categoryId="INV-COMM",
+                                                    description="虚构消缺附图", discoveredAt="2024-02-29T08:30"))
+        path += "/" + item["id"]
+        for action in ("progress", "submit", "return", "submit", "archive"):
+            body = dict(action=action, version=item["version"], note="虚构消缺办理")
+            review = action in ("return", "archive")
+            if not review:
+                body["photos"] = [upload(png(128))]
+            item = self.request("reviewer" if review else "operator", path + "/actions", body)
+        self.assertEqual(item["status"], "archived")
+        ref = item["history"][-2]["photos"][0]
+        self.assert_image_bytes(path + "/photos/" + ref["id"], png(128))
+        with session(settings(), self.mode) as db:
+            defect_photos.check_restore(db)
+            defect_photos.require_available(db, "S1", item["id"])
 
     def test_round_trip(self):
         url = "/stations/S1/"
@@ -139,6 +158,7 @@ class NativeTest(unittest.TestCase):
             with session(settings(), self.mode) as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM activity_records").fetchone()[0], 6)
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_photos").fetchone()[0], 2)
+            self.defect_review()
             if self.directory:
                 directory = AccountDirectory(self.directory)
                 actor = next(a for a in directory.list() if a["role"] == "operator")
