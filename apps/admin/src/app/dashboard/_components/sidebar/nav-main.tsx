@@ -1,21 +1,39 @@
 "use client";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import Link from "next/link";
 
 import { ChevronDown } from "lucide-react";
 
 import { useSidebar } from "@/components/ui/sidebar";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { useMenuWorkspace } from "../workspace/menu-application";
 import { shortGroupLabel } from "../workspace/navigation";
 import styles from "./sidebar.module.css";
 
+function revealHeading(scroller: HTMLElement, heading: HTMLButtonElement) {
+  const { top, bottom } = scroller.getBoundingClientRect();
+  const box = heading.getBoundingClientRect();
+  // 展开时尽量也露出首项。空间不足先保住组头，避免滚动工作台正文。
+  const end = heading.nextElementSibling?.getBoundingClientRect().bottom ?? box.bottom;
+  const delta = Math.min(box.top - top, Math.max(0, end - bottom));
+  if (delta) scroller.scrollTop += delta;
+}
+
+// 跟随实际容器宽度，浮动侧栏在展开状态下也可能只显示图标。
+function iconOnly(width = 0) {
+  return width > 0 && width < 115;
+}
+
 export function NavMain() {
   const { current, groups, folded, toggleGroup } = useMenuWorkspace();
-  const { setOpenMobile } = useSidebar();
+  const { setOpenMobile, isMobile } = useSidebar();
   const menu = useRef<HTMLElement>(null);
   const marker = useRef<HTMLDivElement>(null);
+  const toggled = useRef<HTMLButtonElement | null>(null);
+  const previous = useRef<{ url?: string; target: HTMLElement | null } | null>(null);
+  const [hint, setHint] = useState<string>();
 
   // Keep one indicator mounted so a new destination can interrupt an in-flight transition.
   useLayoutEffect(() => {
@@ -27,28 +45,34 @@ export function NavMain() {
     const target = nav.querySelector<HTMLElement>(
       collapsed ? 'button[data-selected="true"]' : 'div[data-selected="true"]',
     );
-    if (!target) {
-      mark.hidden = true;
-      return;
+    const scroller = nav.parentElement;
+    const heading = toggled.current;
+    toggled.current = null;
+    const changed = previous.current?.url !== current?.url;
+    if (scroller && heading && !changed && nav.contains(heading)) {
+      revealHeading(scroller, heading);
+    } else if (scroller && target && (changed || previous.current?.target !== target)) {
+      const { top, bottom } = scroller.getBoundingClientRect();
+      const box = target.getBoundingClientRect();
+      if (box.top < top || box.bottom > bottom) {
+        scroller.scrollTop += box.top - top - Math.max(0, (scroller.clientHeight - box.height) / 2);
+      }
     }
+    previous.current = { url: current?.url, target };
+    mark.hidden = !target;
     function place() {
-      if (!nav || !mark || !target) return;
+      if (!nav || !mark) return;
       const a = nav.getBoundingClientRect();
+      if (!iconOnly(a.width)) setHint(undefined);
+      if (!target) return;
       const b = target.getBoundingClientRect();
-      mark.hidden = false;
       mark.style.height = `${b.height}px`;
       mark.style.transform = `translate3d(0,${b.top - a.top}px,0)`;
     }
     place();
     const observer = new ResizeObserver(place);
     observer.observe(nav);
-    observer.observe(target);
-    const scroller = nav.parentElement;
-    if (scroller) {
-      const { top, bottom } = scroller.getBoundingClientRect();
-      const box = target.getBoundingClientRect();
-      if (box.top < top || box.bottom > bottom) scroller.scrollTop += box.top - top - scroller.clientHeight / 2;
-    }
+    if (target) observer.observe(target);
     return () => observer.disconnect();
   }, [current, groups, folded]);
 
@@ -65,21 +89,37 @@ export function NavMain() {
         const active = current && items.includes(current);
         return (
           <div key={id} className={styles.group}>
-            <button
-              type="button"
-              className={styles.heading}
-              onClick={() => toggleGroup(id)}
-              aria-label={label}
-              title={label}
-              aria-expanded={open}
-              data-selected={!open && active}
+            <Tooltip
+              open={!isMobile && hint === id}
+              onOpenChange={(show) =>
+                setHint(show && !isMobile && iconOnly(menu.current?.getBoundingClientRect().width) ? id : undefined)
+              }
             >
-              <span className={styles.long}>{label}</span>
-              <span className={styles.short}>{shortGroupLabel(label)}</span>
-              <span className={styles.arrow}>
-                <ChevronDown className="size-3.5" />
-              </span>
-            </button>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  className={styles.heading}
+                  onClick={(event) => {
+                    toggled.current = event.currentTarget;
+                    toggleGroup(id);
+                  }}
+                  aria-label={label}
+                  aria-expanded={open}
+                  data-selected={!open && active}
+                >
+                  <span className={styles.long}>{label}</span>
+                  <span className={styles.short} title={isMobile ? undefined : label}>
+                    {shortGroupLabel(label)}
+                  </span>
+                  <span className={styles.arrow}>
+                    <ChevronDown className="size-3.5" />
+                  </span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right" sideOffset={8}>
+                {label}
+              </TooltipContent>
+            </Tooltip>
             {open &&
               items.map(({ id, url, title, short, icon: Icon }) => {
                 return (
