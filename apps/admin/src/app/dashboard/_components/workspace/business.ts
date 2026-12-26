@@ -65,3 +65,9 @@ export const homeHref = businessHref("home");
 export function findBusiness(key: string) {
   return businessEntries.find((entry) => entry.key === key);
 }
+export function productionTab(view?: BusinessView) {
+  if (view === "production-review") return "review";
+  if (view === "production-execute") return "execute";
+  if (view === "production-maintain") return "history";
+  return view && findBusiness(view)?.section === "production" ? "plans" : "";
+}

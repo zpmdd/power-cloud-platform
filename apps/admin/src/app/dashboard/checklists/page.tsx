@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { useSafetyTabs } from "../_components/workspace/safety-tabs";
 import { Catalog } from "./catalog";
 import type { HistoryLink } from "./history";
@@ -20,7 +21,8 @@ export default function Page() {
 
 function Checklists() {
   const { station, role, mayLeave } = useStation();
-  const [tab, setTab] = useState("monthly");
+  const entry = useBusinessView();
+  const [tab, setTab] = useState(entry === "check-items" ? "catalog" : "monthly");
   const [initial, setInitial] = useState<HistoryLink>();
   const [revision, setRevision] = useState(0);
   const scope = [station.id, role, revision].join("-");

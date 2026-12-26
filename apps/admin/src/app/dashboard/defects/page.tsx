@@ -26,6 +26,7 @@ import { PageHeading } from "../_components/controls";
 import { ReportStation } from "../_components/report-station";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { CategoryDialog } from "./category-dialog";
 import { DefectDetail, DefectSummary, useEditGuard } from "./defect-detail";
 import { DefectList, OrderLocator, type OrderTarget, pageSize } from "./defect-list";
@@ -83,8 +84,8 @@ function useSelection(stationId: string | null) {
   return [id, select] as const;
 }
 
-function useViewState() {
-  const [filters, setFilters] = useState(defaults);
+function useViewState(initial = defaults) {
+  const [filters, setFilters] = useState(initial);
   const [period, setPeriod] = useState<Period>({ mode: "all" });
   const guard = useEditGuard();
   return { filters, setFilters, period, setPeriod, guard };
@@ -92,8 +93,9 @@ function useViewState() {
 
 export default function DefectsPage() {
   const { station, role } = useStation();
-  const [view, setView] = useState("orders");
-  const orders = useViewState();
+  const entry = useBusinessView();
+  const [view, setView] = useState(entry === "defect-statistics" ? "statistics" : "orders");
+  const orders = useViewState(entry === "resolution-review" ? { ...defaults, status: "submitted" } : defaults);
   const report = useViewState();
   return (
     <Tabs
@@ -156,7 +158,10 @@ function StationDefects({
     select(id);
   }
   const [target, setTarget] = useState<OrderTarget | null>(null);
-  const [dialog, setDialog] = useState<"report" | "categories">();
+  const entry = useBusinessView();
+  const [dialog, setDialog] = useState<"report" | "categories">(
+    !readOnly && entry === "defect-categories" ? "categories" : undefined,
+  );
   const devices = useResource<(Device & { stationId?: string })[]>(role, stationPath(station.id, "devices"));
   const base = stationPath(station.id, "defects");
   const byDiscovery = Boolean(filters.discoveredFrom || filters.discoveredTo);

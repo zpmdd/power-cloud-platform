@@ -16,6 +16,7 @@ import { PageHeading } from "../_components/controls";
 import { ReportStation } from "../_components/report-station";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { MonthlyExecution } from "./execution";
 import { InspectionFilters } from "./filters";
 import { defaultFilters, type Filters, type InspectionList, inspectionQuery, type Report } from "./inspection";
@@ -25,7 +26,8 @@ import { TaskTable } from "./tasks";
 export default function InspectionsPage() {
   const { station, role, month } = useStation();
   const [filters, setFilters] = useState(() => defaultFilters(month));
-  const [view, setView] = useState("tasks");
+  const entry = useBusinessView();
+  const [view, setView] = useState(entry === "execution" ? "execution" : "tasks");
   const monthly = view === "execution";
   const query = inspectionQuery(filters);
   const plans = useResource<Plan[]>(role, monthly ? null : stationPath(station.id, "plans"));

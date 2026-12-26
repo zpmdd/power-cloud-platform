@@ -17,6 +17,7 @@ import { ApiError, errorMessage, jsonRequest } from "@/lib/api";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import {
   type Attempt,
   type Choices,
@@ -214,6 +215,7 @@ type Catalog = { revision: number; stations?: DispatchSite[]; error?: string; un
 
 export function CrossDispatchButton({ refresh }: { refresh: () => void }) {
   const { role, stations, reload: reloadStations } = useStation();
+  const primary = useBusinessView() === "dispatch";
   const [open, setOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [response, setCatalog] = useState<Catalog | undefined>(undefined);
@@ -242,7 +244,7 @@ export function CrossDispatchButton({ refresh }: { refresh: () => void }) {
   const projects = dispatchProjects(catalog?.stations, stations);
   return (
     <>
-      <Button variant="outline" onClick={() => setOpen(true)}>
+      <Button variant={primary ? "default" : "outline"} onClick={() => setOpen(true)}>
         <Network />
         按项目部下达
       </Button>

@@ -9,6 +9,7 @@ import { stationPath } from "@/lib/api";
 import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { GridYear } from "../reports/grid-report";
 import { YearReport } from "./annual";
 import { Choice, Overview } from "./controls";
@@ -22,7 +23,8 @@ const units = { "万 kWh": "万 kWh", kWh: "kWh" };
 
 export default function Page() {
   const { role, station, month, update } = useStation();
-  const [view, setView] = useState("month");
+  const entry = useBusinessView();
+  const [view, setView] = useState(entry === "generation-plan" ? "annual" : "month");
   const [kind, setKind] = useState<Kind>("export");
   const [unit, setUnit] = useState<Unit>("万 kWh");
   const [start, setStart] = useState("1");

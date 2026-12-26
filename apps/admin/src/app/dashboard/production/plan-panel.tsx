@@ -11,6 +11,7 @@ import { roles, timestamp } from "@/lib/power";
 import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { DispatchDialog } from "./dispatch-dialog";
 import { Filter, SearchField } from "./filters";
 import { ImportDialog } from "./import-dialog";
@@ -78,6 +79,7 @@ export function PlanPanel(props: Props) {
   // 重读后原类别可能已无方案，仍保留选项和筛空结果。
   const categories = new Set(plans.map((row) => row.category));
   if (category) categories.add(category);
+  const itemsFirst = useBusinessView() === "production-items";
   const [selected, setSelected] = useState(initialId);
   const [dialog, setDialog] = useState<"new" | "edit" | "history" | "assign" | "batch" | "request" | "import" | null>(
     null,
@@ -202,6 +204,7 @@ export function PlanPanel(props: Props) {
               </Button>
             )}
           </div>
+          {itemsFirst && <PlanWorkItems plan={plan} tasks={tasks} />}
           {descriptions && (
             <div className="space-y-1 text-sm">
               <h3 className="font-medium">方案说明</h3>
@@ -241,7 +244,7 @@ export function PlanPanel(props: Props) {
               可直接下达，也可提请执行前预审。预审通过后才生成工单。
             </p>
           )}
-          <PlanWorkItems plan={plan} tasks={tasks} />
+          {!itemsFirst && <PlanWorkItems plan={plan} tasks={tasks} />}
           {dialog === "history" && <PlanHistory plan={plan} close={close} />}
           {editable && requestSaved && dialog === "request" && (
             <RequestDialog

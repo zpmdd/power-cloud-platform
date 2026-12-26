@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Tabs } from "@/components/ui/tabs";
 
 import { useStation } from "../_components/scope";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { useSafetyTabs } from "../_components/workspace/safety-tabs";
 import { Certificates } from "./certificates";
 import { Records } from "./records";
@@ -12,7 +13,9 @@ import { TrainingSections } from "./shared";
 
 export default function Page() {
   const { station, month, role } = useStation();
-  const [view, setView] = useState("records");
+  const entry = useBusinessView();
+  const initial = entry === "certificates" ? "certificates" : "records";
+  const [view, setView] = useState(entry === "certificate-statistics" ? "statistics" : initial);
   const tabs = useSafetyTabs("training", view, setView);
   const scope = station.id + role;
   if (tabs.pending) return tabs.pending;

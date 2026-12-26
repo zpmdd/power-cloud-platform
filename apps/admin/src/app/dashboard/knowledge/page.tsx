@@ -13,12 +13,14 @@ import { stationPath } from "@/lib/api";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { CaseSearch, type Category } from "./case-search";
 
 export default function Page() {
   const { role, station } = useStation();
   const categories = useResource<Category[]>(role, stationPath(station.id, "knowledge/categories/manage"));
-  const [view, setView] = useState("library");
+  const entry = useBusinessView();
+  const [view, setView] = useState(entry === "shared-cases" ? "shares" : "library");
   const [deviceType, setDeviceType] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const choices = categories.data?.filter((c) => !deviceType || c.deviceType === deviceType) ?? [];

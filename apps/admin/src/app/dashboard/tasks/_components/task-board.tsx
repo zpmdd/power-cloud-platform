@@ -18,6 +18,7 @@ import { PageHeading } from "../../_components/controls";
 import { useDiscardChanges } from "../../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
+import { useBusinessView } from "../../_components/workspace/business-view";
 import { BatchReview } from "./batch-review";
 import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
 import { type EditState, OriginalItemsNotice, TaskDetail, type TaskDraft } from "./task-detail";
@@ -127,7 +128,8 @@ export function TaskBoard() {
       return next;
     });
   }, []);
-  const [status, setStatus] = useState("all");
+  const entry = useBusinessView();
+  const [status, setStatus] = useState(entry === "inspection-review" ? "submitted" : "all");
   const [year, setYear] = useState("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");

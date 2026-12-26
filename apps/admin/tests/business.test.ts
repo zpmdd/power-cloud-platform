@@ -3,6 +3,7 @@ import {
   businessHref,
   findBusiness,
   homeHref,
+  productionTab,
 } from "../src/app/dashboard/_components/workspace/business";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -22,4 +23,12 @@ test("首页、系统与生产管理按业务分开定位，两个共用模块�
   assert.equal(findBusiness("generation-month")?.title, "生产电量月度统计");
   assert.equal(findBusiness("generation-year")?.title, "生产电量年度统计");
   assert.equal(businessEntries.at(-1)?.title, "安全持证管理");
+});
+
+test("生产方案、下达、审核、执行和维护按各自入口定位", () => {
+  assert.deepEqual(
+    businessEntries.filter((item) => item.section === "production").map(({ key }) => productionTab(key)),
+    ["plans", "plans", "plans", "plans", "review", "execute", "history"],
+  );
+  assert.equal(productionTab(), "");
 });

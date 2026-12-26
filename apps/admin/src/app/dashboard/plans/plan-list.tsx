@@ -14,12 +14,13 @@ import { errorMessage } from "@/lib/api";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { WorkspaceLink } from "../_components/workspace/workspace";
 import { PlanAction, planStates } from "../standards/plan-editor";
 import { Items, Picker } from "../standards/shared";
 import { Assign } from "./assign";
 import { ImportTasks } from "./import-tasks";
-import { type Details, detailPath, detailProblem, loadPlans, type PlanRow } from "./plan-data";
+import { canAssign, type Details, detailPath, detailProblem, loadPlans, type PlanRow } from "./plan-data";
 
 type PlanProps = { plan: PlanRow; reload: () => void };
 
@@ -295,6 +296,7 @@ function Directory({
 
 function StationPlans() {
   const { station, role } = useStation();
+  const entry = useBusinessView();
   const [filters, setFilters] = useState(initialFilters);
   const [selectedId, select] = useState("");
   const [request, setRequest] = useState({ focus: "" });
@@ -328,7 +330,8 @@ function StationPlans() {
   }, [role, station.id, request]);
 
   const visible = filterRows(rows ?? [], filters);
-  const selected = visible.find((row) => row.id === selectedId) ?? visible[0];
+  const preferred = entry === "inspection-create" ? visible.find((row) => canAssign(role, row)) : undefined;
+  const selected = visible.find((row) => row.id === selectedId) ?? preferred ?? visible[0];
   function filter(next: Filters) {
     const matches = filterRows(rows ?? [], next);
     select(matches.find((row) => row.id === selected?.id)?.id ?? matches[0]?.id ?? "");

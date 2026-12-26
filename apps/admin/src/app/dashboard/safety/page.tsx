@@ -13,6 +13,7 @@ import { useResource } from "@/hooks/use-resource";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { useSafetyTabs } from "../_components/workspace/safety-tabs";
 import { CreateDialog } from "./_components/create-dialog";
 import { DetailDialog } from "./_components/detail-dialog";
@@ -40,12 +41,18 @@ const projectLabel = (name: string) => (name ? `「${name}」` : "全部项目�
 
 export default function SafetyPage() {
   const { station, role, month, update } = useStation();
-  const [tab, setTab] = useState(role === "reviewer" ? "hazards" : "inspections");
+  const entry = useBusinessView();
+  const ledgerFirst = entry === "hazards" || entry === "safety-checks";
+  const [tab, setTab] = useState(
+    entry === "hazards" || (!ledgerFirst && role === "reviewer") ? "hazards" : "inspections",
+  );
   const tabs = useSafetyTabs("safety", tab, setTab);
   const [project, setProject] = useState("");
-  const [selectedWeek, setSelectedWeek] = useState("");
-  const [dialog, setDialog] = useState<DialogState | undefined>(undefined);
   const weeks = weeksInMonth(month);
+  const [selectedWeek, setSelectedWeek] = useState(() =>
+    entry === "safety-week" ? (weeks.find((item) => item.start.startsWith(month)) ?? weeks[0]).value : "",
+  );
+  const [dialog, setDialog] = useState<DialogState | undefined>(undefined);
   const week =
     selectedWeek &&
     (
@@ -82,6 +89,16 @@ export default function SafetyPage() {
 
   const dialogProps = { saved, refresh, close: () => setDialog(undefined) };
 
+  const summary = (
+    <SafetyReport
+      report={report}
+      week={week}
+      changeWeek={setSelectedWeek}
+      project={project}
+      showStation={() => setProject("")}
+      openRecord={(kind, id) => setDialog({ type: "detail", kind, id })}
+    />
+  );
   if (tabs.pending) return tabs.pending;
   return (
     <div {...tabs.interactions} className="space-y-5">
@@ -145,14 +162,7 @@ export default function SafetyPage() {
         )}
       </PageHeading>
 
-      <SafetyReport
-        report={report}
-        week={week}
-        changeWeek={setSelectedWeek}
-        project={project}
-        showStation={() => setProject("")}
-        openRecord={(kind, id) => setDialog({ type: "detail", kind, id })}
-      />
+      {!ledgerFirst && summary}
       <Tabs value={tab} onValueChange={tabs.onValueChange} className="panel gap-0 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1 @xl:px-4">
           <TabsList variant="line" aria-label="安全管理台账">
@@ -181,6 +191,7 @@ export default function SafetyPage() {
           );
         })}
       </Tabs>
+      {ledgerFirst && summary}
 
       {dialog?.type === "import" && role === "operator" && (
         <HazardImportDialog

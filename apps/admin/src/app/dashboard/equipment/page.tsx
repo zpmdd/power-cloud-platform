@@ -16,6 +16,7 @@ import { timestamp } from "@/lib/power";
 import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { useSafetyTabs } from "../_components/workspace/safety-tabs";
 import { EventExport } from "./event-export";
 import { RecordImports } from "./imports";
@@ -204,7 +205,8 @@ function Records({
 
 export default function EquipmentPage() {
   const { station, role, month, update } = useStation();
-  const [kind, setKind] = useState<Kind>("events");
+  const entry = useBusinessView();
+  const [kind, setKind] = useState<Kind>(entry === "tools" ? "tools" : "events");
   const tabs = useSafetyTabs("equipment", kind, (value) => setKind(value === "events" ? "events" : "tools"));
   const [filters, setFilters] = useState({ events: blank, tools: blank });
   const [dialog, setDialog] = useState<{ id?: string; revision: number } | undefined>(undefined);

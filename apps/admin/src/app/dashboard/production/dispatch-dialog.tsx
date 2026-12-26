@@ -17,6 +17,7 @@ import { ApiError } from "@/lib/api";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { checkDates, DispatchDates, sameDates } from "./dispatch-dates";
 import { DispatchReceipt } from "./dispatch-receipt";
 import {
@@ -46,6 +47,7 @@ type Props = CreateProps & { close: () => void } & ({ plan: Plan; batch: boolean
 
 export function CreateByPlanButton({ plans, currentProject, refresh, issued }: CreateProps) {
   const { role, station } = useStation();
+  const dispatchView = useBusinessView() === "dispatch";
   const [open, setOpen] = useState(false);
   const [receipt, setReceipt] = useState<ProductionTask[] | null>(null);
   const local = plans.filter((item) => item.stationId === station.id);
@@ -56,6 +58,7 @@ export function CreateByPlanButton({ plans, currentProject, refresh, issued }: C
     <>
       <Button
         type="button"
+        variant={dispatchView ? "outline" : "default"}
         disabled={!available}
         title={available ? undefined : "请先在本站维护含执行项的生产方案。"}
         onClick={() => setOpen(true)}

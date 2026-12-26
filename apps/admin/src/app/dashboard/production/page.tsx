@@ -13,6 +13,8 @@ import { stationPath } from "@/lib/api";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { productionTab } from "../_components/workspace/business";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { MenuDestination, useMenuApplication } from "../_components/workspace/menu-application";
 import { type ApprovalBatch, batchEnabled } from "./approval-batch";
 import { ApprovalBatchResult } from "./approval-batch-dialog";
@@ -53,7 +55,10 @@ export default function Page() {
     profile.data?.stationId === station.id && typeof profile.data.project === "string"
       ? profile.data.project
       : undefined;
-  const [tab, setTab] = useState("");
+  const entry = useBusinessView();
+  const [tab, setTab] = useState<string>(() => productionTab(entry));
+  const instruction =
+    entry === "production-create" ? "按方案新建，先核对本站执行项和日期" : "生产任务与巡检分开，执行后审核结果";
   const tabList = useRef<HTMLDivElement>(null);
   const [locatedId, setLocatedId] = useState("");
   const [approvalAnchor, setApprovalAnchor] = useState<ApprovalAnchor>();
@@ -180,7 +185,8 @@ export default function Page() {
         reload={refresh}
         detail={
           <>
-            {station.name} · 虚构演示 · 生产任务与巡检分开，执行后审核结果{role === "manager" && " · 只读"}
+            {station.name} · 虚构演示 · {entry === "dispatch" ? "按项目部下达，先选择电站并核对工作计划" : instruction}
+            {role === "manager" && " · 只读"}
           </>
         }
       >
