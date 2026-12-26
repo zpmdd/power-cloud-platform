@@ -15,8 +15,7 @@
 /evidence/
 /uploads/
 /backups/
-*.sqlite
-*.sqlite3
+*.sql*
 *.db
 *.dump
 *.log

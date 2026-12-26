@@ -4,7 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, nullcontext, redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 import verify
@@ -38,6 +38,10 @@ class VerifyTest(unittest.TestCase):
             return source, "a" * 40
 
         def run(label, command, cwd, env, verbose, **kwargs):
+            if label in ("admin API 联调", "pad 自动化测试", "screen API 联调", "services/api"):
+                self.assertIn("POWER_TEST_MYSQL_PORT", env)
+            elif label.startswith(("admin ", "pad ", "screen ")):
+                self.assertNotIn("POWER_TEST_MYSQL_PORT", env)
             self.started.append(label)
             if failures and label in failures:
                 raise failures[label]
@@ -48,6 +52,7 @@ class VerifyTest(unittest.TestCase):
             stack.enter_context(patch.object(sys, "argv", ["verify.py", *args]))
             stack.enter_context(patch.object(verify.signal, "signal"))
             stack.enter_context(patch.object(verify, "snapshot", snapshot))
+            stack.enter_context(patch.object(verify, "mysql", return_value=nullcontext({"POWER_TEST_MYSQL_PORT": "1"})))
             stack.enter_context(patch.object(verify, "run", run))
             stack.enter_context(patch.object(verify.subprocess, "check_output", return_value=node))
             stack.enter_context(patch.dict(os.environ, npm_config_cache=tempfile.gettempdir()))

@@ -13,6 +13,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "scripts/database"))
+from isolated import mysql
+
 SUITES = ("services/api", "modules", "tests/api", "scripts/dev")
 OPTIONAL_SUITES = (("scripts/verify", "test_verify.py"), ("scripts/recovery", "test_recover.py"))
 APPS = ("admin", "pad", "screen")
@@ -49,11 +52,10 @@ def snapshot(work, args, env, announce=print):
     if revision.returncode or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
         raise RuntimeError("找不到指定的本地提交，请检查提交号或引用")
     announce(f"电力云平台 · 验证提交 {sha}", flush=True)
-    paths = [".gitignore", "services/api", "modules"]
+    paths = [".gitignore", "services/api", "modules", "scripts/database"]
     if not args.frontend_only:
         paths.extend(["tests/api", "scripts/dev"])
-        # 测试发现时就会导入迁移工具。旧提交可能没有这些目录。
-        for suite, test_name in (*OPTIONAL_SUITES, ("scripts/database", "migrate.py")):
+        for suite, test_name in OPTIONAL_SUITES:
             if subprocess.check_output(git + ["ls-tree", "--name-only", sha, "--",
                                               f"{suite}/{test_name}"], env=env):
                 paths.append(suite)
@@ -72,7 +74,8 @@ def snapshot(work, args, env, announce=print):
             if (not entry.isfile() or path.is_absolute() or ".." in path.parts
                     or set(path.parts) & {".secrets", "node_modules", ".next", ".git"}
                     or path.name == ".npmrc" or path.name.startswith(".env")
-                    or path.suffix in {".sqlite", ".sqlite3", ".db", ".pem", ".key"}):
+                    or path.suffix.lower().startswith(".sql")
+                    or path.suffix.lower() in {".db", ".dump", ".pem", ".key"}):
                 raise RuntimeError(f"快照含不支持的文件 {path}")
             target = source / path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -194,7 +197,7 @@ def declares_notices(app, cwd):
     return False
 
 
-def frontend(source, env, checks):
+def frontend(source, env, checks, database):
     if checks.args.offline:
         env = dict(env, npm_config_offline="true")
     setup = "前端运行环境"
@@ -206,16 +209,17 @@ def frontend(source, env, checks):
         dependencies = f"{app} 安装锁定依赖"
         checks.command(dependencies, install, cwd, install_env, requires=setup)
 
-        def check(name, command, *, requires=dependencies):
-            checks.command(f"{app} {name}", command, cwd, env, requires=requires)
+        def check(name, command, *, requires=dependencies, api=False):
+            step_env = dict(env, **database) if api else env
+            checks.command(f"{app} {name}", command, cwd, step_env, requires=requires)
 
         if app == "admin":
             check("Biome", ["node_modules/.bin/biome", "check", "src", "tests"])
             check("TypeScript", ["node_modules/.bin/tsc", "--noEmit", "--incremental", "false"])
-            check("API 联调", ["npm", "run", "test:api"])
-        check("自动化测试", ["npm", "test"])
+            check("API 联调", ["npm", "run", "test:api"], api=True)
+        check("自动化测试", ["npm", "test"], api=app == "pad")
         if app == "screen":
-            check("API 联调", [sys.executable, "-B", str(HERE / "screen.py")])
+            check("API 联调", [sys.executable, "-B", str(HERE / "screen.py")], api=True)
         check("生产构建", ["npm", "run", "build"])
         if app == "admin" and (cwd / "scripts/check-licenses.mjs").is_file():
             check("依赖声明与构建字体", ["node", "scripts/check-licenses.mjs", "--media"],
@@ -243,10 +247,11 @@ def main():
             env = environment(work)
             source, sha = snapshot(work, args, env)
             checks = Checks(args)
-            if not args.frontend_only:
-                backend(source, env, checks)
-            if not args.backend_only:
-                frontend(source, env, checks)
+            with mysql() as database:
+                if not args.frontend_only:
+                    backend(source, dict(env, **database), checks)
+                if not args.backend_only:
+                    frontend(source, env, checks, database)
         if args.keep_going:
             checks.report()
         if checks.failed or checks.skipped:
@@ -256,7 +261,7 @@ def main():
     except KeyboardInterrupt:
         print("验证已中断", file=sys.stderr)
         return 130
-    except (OSError, RuntimeError, subprocess.SubprocessError, tarfile.TarError) as exc:
+    except (OSError, ImportError, RuntimeError, subprocess.SubprocessError, tarfile.TarError) as exc:
         print(f"验证失败 · {exc}", file=sys.stderr)
         return 1
 
