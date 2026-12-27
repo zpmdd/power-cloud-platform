@@ -162,6 +162,7 @@ export function PlanPanel(props: Props) {
           items={itemsFirst}
           plans={plans}
           available={available}
+          stopSupported={catalog && editable && Array.isArray(props.availablePlanIds) && isSnapshot(productionVersion)}
           rows={itemsFirst ? taskRows(plans, workPlan, query) : rows}
           planType={planType}
           allowInspection={inspection.visible}

@@ -11,6 +11,8 @@ import {
   inspectionSnapshot,
   selectedInspectionRemoval,
 } from "../src/app/dashboard/production/plan-directory";
+import { type StopImpact, stopScope, stopTarget } from "../src/app/dashboard/production/plan-stop";
+import { StopSummary, StopTrigger } from "../src/app/dashboard/production/plan-stop-dialog";
 import type { Plan } from "../src/app/dashboard/production/production";
 import type { Configuration } from "../src/app/dashboard/standards/shared";
 import assert from "node:assert/strict";
@@ -90,6 +92,53 @@ test("虚构混合目录按本页单选和本行分别定位巡检方案，原�
     ["inspection:虚构乙", "production:虚构甲"],
   );
   assert.deepEqual(removedMatches([retained], row.plan.id), [retained]);
+});
+
+test("虚构生产方案停止新派按本页所选或本行原号展示整份影响", () => {
+  const first = { ...production, items: [{ id: "demo-main", type: "text" as const, label: "虚构记录" }] };
+  const { cycle, category, months } = first;
+  const second = {
+    ...first,
+    id: "虚构乙",
+    version: 4,
+    workTasks: [
+      {
+        id: "虚构追加号",
+        title: "虚构追加任务",
+        cycle,
+        category,
+        months,
+        items: [{ id: "demo-extra", type: "text" as const, label: "虚构补充记录" }],
+      },
+    ],
+  };
+  const plans = [first, second];
+  const page = directoryRows(plans, [inspection], { query: "年度" });
+  const available = new Set(plans);
+  const selected = stopTarget([page[1].key], page, common.stationId, available);
+  const row = stopTarget(page[2], page, common.stationId, available);
+  assert.equal(selected, first);
+  assert.equal(row, second);
+  const render = (plan: Plan, row: boolean) =>
+    renderToStaticMarkup(createElement(StopTrigger, { plan, row, open: () => undefined }));
+  assert.match(render(selected, false), /所选生产方案 · 虚构年度计划 · 虚构甲/);
+  assert.match(render(row, true), /本行生产方案 · 虚构年度计划 · 虚构乙/);
+  const impact: StopImpact = {
+    plan: second,
+    workTaskCount: 2,
+    itemCount: 2,
+    counts: { issued: 5, effective: 4, withdrawn: 1, executed: 3 },
+    inProgressCount: 2,
+    pending: [{ id: "虚构待审号", version: 2, planVersion: 3 }],
+    pendingCount: 1,
+    impactSnapshot: "a".repeat(64),
+  };
+  const scope = stopScope(row, impact);
+  assert.ok(scope?.snapshot);
+  const html = renderToStaticMarkup(createElement(StopSummary, { impact, scope }));
+  assert.match(html, /主任务.*虚构追加任务 · 虚构追加号/);
+  assert.match(html, /累计下达 5 张.*有效（含归档）4 张.*已撤留存 1 张.*在办 2 张.*曾提交 3 张/);
+  assert.match(html, /未下达.*1 条.*虚构待审号 · 申请 V2 · 引用方案 V3/);
 });
 
 test("巡检目录保留启停版本和标准引用，累计执行数更新后仍能核对同一版配置", () => {

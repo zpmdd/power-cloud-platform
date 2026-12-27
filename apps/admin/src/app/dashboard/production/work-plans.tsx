@@ -14,6 +14,8 @@ import type { Configuration } from "../standards/shared";
 import { Filter, SearchField } from "./filters";
 import { dispatchStatus, planTypes, selectedInspectionRemoval } from "./plan-directory";
 import { InspectionDetails } from "./plan-directory-actions";
+import { stopTarget } from "./plan-stop";
+import { StopDialog, type StopTarget, StopTrigger } from "./plan-stop-dialog";
 import { instruction, type Plan, type WorkTask } from "./production";
 import type { WorkRow } from "./work-tasks";
 
@@ -63,6 +65,7 @@ type Props = {
   items: boolean;
   plans: Plan[];
   available: ReadonlySet<Plan>;
+  stopSupported: boolean;
   rows: WorkRow[];
   planType: string;
   filterType: (value: string) => void;
@@ -87,6 +90,7 @@ export function WorkPlans({
   items,
   plans,
   available,
+  stopSupported,
   rows,
   planType,
   filterType,
@@ -108,11 +112,13 @@ export function WorkPlans({
 }: Props) {
   const { station, stations } = useStation();
   const [preview, setPreview] = useState<Configuration>();
+  const [stopping, setStopping] = useState<StopTarget>();
   const [checked, setChecked] = useState<string[]>([]);
   const { visible, first, pager } = useTableRows(rows, {});
   const shown = items ? rows : visible;
   const all = !!shown.length && shown.every((row) => checked.includes(row.key));
   const single = checked.length === 1 ? rows.find((row) => row.key === checked[0]) : undefined;
+  const selected = stopSupported ? stopTarget(checked, shown, station.id, available) : undefined;
   const label = items ? "工作任务列表" : "生产计划方案";
   const chosen = planId ? plans.find((p) => p.id === planId) : undefined;
   const planOptions = items
@@ -175,6 +181,7 @@ export function WorkPlans({
                   修改
                 </Button>
               )}
+              {stopSupported && single?.type !== "inspection" && <StopTrigger plan={selected} open={setStopping} />}
               {inspectionActions && (
                 <div className="flex flex-wrap items-center gap-1.5 border-l pl-2">
                   <span className="text-muted-foreground text-xs">巡检方案</span>
@@ -353,6 +360,9 @@ export function WorkPlans({
                       </Button>
                     )}
                     {row.type === "inspection" && <PlanAction id={row.plan.id} saved={refresh} reload={refresh} />}
+                    {stopSupported && row.type === "production" && available.has(row.plan) && (
+                      <StopTrigger row plan={stopTarget(row, shown, station.id, available)} open={setStopping} />
+                    )}
                     {inspectionActions && row.type === "inspection" && (
                       <RemovePlan row plan={row.plan} reload={refresh} />
                     )}
@@ -379,6 +389,23 @@ export function WorkPlans({
         </p>
       </section>
       {allowInspection && preview && <InspectionDetails plan={preview} close={() => setPreview(undefined)} />}
+      {stopping && (
+        <StopDialog
+          target={stopping}
+          stale={
+            !stopSupported ||
+            (stopping.row
+              ? !available.has(stopping.plan) ||
+                !shown.some((row) => row.type === "production" && row.plan === stopping.plan)
+              : stopping.plan !== selected)
+          }
+          close={() => setStopping(undefined)}
+          refresh={() => {
+            setStopping(undefined);
+            refresh();
+          }}
+        />
+      )}
       {items && (
         <div className="border-t @4xl:border-t-0 @4xl:border-l">
           <ExecutionItems plan={activeTask ?? active} />
