@@ -98,10 +98,11 @@ export function PlanList() {
                 <tr>
                   <th>巡检方案 / 生产工作计划</th>
                   <th>执行周期</th>
+                  <th className="text-right">计划执行数</th>
                   <th>派单状态</th>
                   <th>标准数</th>
                   <th className="text-right">派单数</th>
-                  <th className="text-right">执行数</th>
+                  <th className="text-right">当月执行数</th>
                   <th className="text-right">操作</th>
                 </tr>
               </thead>
@@ -115,6 +116,7 @@ export function PlanList() {
                       <div className="text-muted-foreground mt-1 text-xs">{plan.workPlan || "未配置"}</div>
                     </td>
                     <td>{plan.cycle}</td>
+                    <td className="text-right">{plan.plannedExecutionCount ?? "—"}</td>
                     <td className={plan.enabled ? "text-(--series-secondary)" : "text-muted-foreground"}>
                       {plan.enabled ? "启用" : "停用"}
                     </td>
@@ -138,7 +140,7 @@ export function PlanList() {
           </div>
           <p className="text-muted-foreground border-t px-4 py-3 text-xs leading-relaxed">
             {monthLabel(month)}
-            按派单月统计，包含各版本任务。执行数为至少提交过一次的任务数，退回后再提交只计一次。周期不触发自动派单。
+            按派单月统计，包含各版本任务。当月执行数为至少提交过一次的任务数，退回后再提交只计一次。计划执行数按周期填写，不触发自动派单。
           </p>
         </>
       )}

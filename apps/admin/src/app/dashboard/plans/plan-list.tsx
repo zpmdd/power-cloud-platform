@@ -24,10 +24,14 @@ import { StandardTable, StationField, WorkDialog } from "../tasks/_components/wo
 import { useWorkSelection } from "../tasks/_components/work-selection";
 import { Assign } from "./assign";
 import { ImportTasks } from "./import-tasks";
-import { canAssign, type Details, detailPath, detailProblem, loadPlans, type PlanRow } from "./plan-data";
+import { canAssign, configurationProblem, type Details, detailPath, loadPlans, type PlanRow } from "./plan-data";
 import { PlanSwitch } from "./plan-switch";
 
 type PlanProps = { plan: PlanRow; reload: () => void };
+
+function plannedCount(plan: PlanRow) {
+  return "legacy" in plan ? "—" : (plan.plannedExecutionCount ?? "—");
+}
 
 const reservedPlanNames = new Map([
   ["全部工作计划", "全部工作计划（计划名称）"],
@@ -74,7 +78,7 @@ function Preview({ plan, reload }: PlanProps) {
     );
   }
   if (!data) return <Pending error={error} reload={reload} />;
-  const problem = detailProblem(plan, data);
+  const problem = configurationProblem(plan, data);
   if (problem)
     return (
       <div role="alert" className="text-destructive flex flex-wrap items-center gap-3 p-5 text-sm">
@@ -152,16 +156,10 @@ function PlanPanel({ plan, reload }: PlanProps) {
         </div>
         <dl className="flex flex-wrap gap-x-8 gap-y-3 text-[0.8125rem]">
           {workspace && (
-            <>
-              <div className="min-w-0 wrap-anywhere">
-                <dt className="text-muted-foreground text-xs">电站名称</dt>
-                <dd>{station.name}</dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground text-xs">累计执行数</dt>
-                <dd>{plan.executedCount}</dd>
-              </div>
-            </>
+            <div className="min-w-0 wrap-anywhere">
+              <dt className="text-muted-foreground text-xs">电站名称</dt>
+              <dd>{station.name}</dd>
+            </div>
           )}
           <div>
             <dt className="text-muted-foreground text-xs">方案编号</dt>
@@ -173,6 +171,14 @@ function PlanPanel({ plan, reload }: PlanProps) {
               <dd className="mt-1">{plan.cycle}</dd>
             </div>
           )}
+          <div>
+            <dt className="text-muted-foreground text-xs">计划执行数</dt>
+            <dd className="mt-1">{plannedCount(plan)}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground text-xs">累计执行数</dt>
+            <dd className="mt-1">{plan.executedCount}</dd>
+          </div>
           <div className="min-w-0">
             <dt className="text-muted-foreground text-xs">描述</dt>
             <dd className="mt-1 wrap-anywhere">{"legacy" in plan ? "—" : (plan.description ?? "—")}</dd>
@@ -305,17 +311,20 @@ function Directory({
             <span className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
               {!("legacy" in plan) && <span>{plan.cycle}</span>}
               <span>
+                计划执行数 <strong className="text-foreground font-semibold">{plannedCount(plan)}</strong>
+              </span>
+              <span>
                 派单数 <strong className="text-foreground font-semibold">{plan.taskCount}</strong>
               </span>
               <span>
-                执行数 <strong className="text-foreground font-semibold">{plan.executedCount}</strong>
+                累计执行数 <strong className="text-foreground font-semibold">{plan.executedCount}</strong>
               </span>
             </span>
           </button>
         ))}
       </div>
       <p className="text-muted-foreground p-4 text-xs leading-relaxed">
-        按方案累计统计。执行数为至少提交过一次的任务数，退回重提只计一次。
+        计划执行数按周期填写。累计执行数按方案统计至少提交过一次的任务，退回重提只计一次。
       </p>
     </section>
   );
@@ -436,8 +445,9 @@ function StationPlans() {
                     <th>生产工作计划</th>
                     <th>电站名称</th>
                     <th>名称</th>
-                    <th>累计执行数</th>
+                    <th>计划执行数</th>
                     <th>执行周期</th>
+                    <th>累计执行数</th>
                     <th>状态</th>
                     <th>操作</th>
                   </tr>
@@ -454,8 +464,9 @@ function StationPlans() {
                         {plan.name}
                         <div className="text-muted-foreground text-xs">{plan.id}</div>
                       </td>
-                      <td>{plan.executedCount}</td>
+                      <td>{plannedCount(plan)}</td>
                       <td>{"legacy" in plan ? "未记录" : plan.cycle}</td>
+                      <td>{plan.executedCount}</td>
                       <td>
                         {role === "operator" && !("legacy" in plan) ? (
                           <PlanSwitch plan={plan} saved={saved} reload={refresh} />
@@ -486,7 +497,7 @@ function StationPlans() {
           )}
           {table.pager}
           <p className="text-muted-foreground border-t p-4 text-xs">
-            累计执行数为至少提交过一次的任务数，退回重提只计一次。
+            计划执行数按周期填写，未填显示为 —。累计执行数为本方案各版本至少提交过一次的任务数，退回重提只计一次。
           </p>
         </section>
         {opened && active && (

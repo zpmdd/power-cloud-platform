@@ -118,6 +118,8 @@ export function PlanDiff({
     rows.push(["方案描述", before.description ?? "", after.description ?? ""]);
   if (before.workPlan !== after.workPlan) rows.push(["生产工作计划", before.workPlan, after.workPlan]);
   if (before.cycle !== after.cycle) rows.push(["执行周期", before.cycle, after.cycle]);
+  if ((before.plannedExecutionCount ?? null) !== (after.plannedExecutionCount ?? null))
+    rows.push(["计划执行数", String(before.plannedExecutionCount ?? ""), String(after.plannedExecutionCount ?? "")]);
   const describe = (plan: Configuration, id: string) => {
     const position = plan.bindings.findIndex((ref) => ref.id === id);
     return position === -1 ? "" : `第 ${position + 1} 项 · V${plan.bindings[position].version}`;

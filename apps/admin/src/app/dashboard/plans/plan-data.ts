@@ -79,8 +79,35 @@ export function detailProblem(plan: SitePlan, details: Details) {
   return null;
 }
 
-export function statusRevision({ id, version, workPlan, cycle, bindings, enabled, description }: Configuration) {
-  const body = { version, workPlan, cycle, bindings, enabled: !enabled, ...(description && { description }) };
+// 计划数只在查看和维护配置时核对，手动下达仍按原方案版本、状态和引用核对。
+export function configurationProblem(plan: SitePlan, details: Details) {
+  return (
+    detailProblem(plan, details) ??
+    ((details.plannedExecutionCount ?? null) === (plan.plannedExecutionCount ?? null)
+      ? null
+      : "计划执行数与当前方案不一致，请刷新后重新核对。")
+  );
+}
+
+export function statusRevision({
+  id,
+  version,
+  workPlan,
+  cycle,
+  plannedExecutionCount,
+  bindings,
+  enabled,
+  description,
+}: Configuration) {
+  const body = {
+    version,
+    workPlan,
+    cycle,
+    bindings,
+    enabled: !enabled,
+    ...(description && { description }),
+    ...(plannedExecutionCount != null && { plannedExecutionCount }),
+  };
   return { body, expectedPlan: { ...body, id, version: version + 1 } };
 }
 

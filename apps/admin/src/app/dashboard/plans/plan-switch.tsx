@@ -8,7 +8,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { Issued, PlanDiff } from "../standards/changes";
 import { type Configuration, type EditorActions, type PlanImpact, SaveDialog } from "../standards/shared";
-import { detailPath, detailProblem, statusRevision } from "./plan-data";
+import { configurationProblem, detailPath, statusRevision } from "./plan-data";
 
 type Props = { plan: Configuration } & Omit<EditorActions, "close">;
 
@@ -26,7 +26,7 @@ export function PlanSwitch({ plan, saved, reload }: Props) {
   const live = impact.data?.plan;
   const problem =
     live &&
-    (detailProblem(plan, live) ??
+    (configurationProblem(plan, live) ??
       (plan.workPlan !== live.workPlan || plan.name !== live.name
         ? "方案名称或工作计划已变化，请刷新后核对。"
         : undefined));

@@ -55,6 +55,7 @@ export type Configuration = Plan &
     stationId: string;
     enabled: boolean;
     cycle: string;
+    plannedExecutionCount?: number | null;
     workPlan: string;
     description?: string;
     bindings: Reference[];
@@ -280,17 +281,21 @@ export type EditorActions = {
   saved: (record: Reference & { name: string }) => void;
 };
 
-type ExpectedPlan = Pick<Configuration, "version" | "enabled" | "cycle" | "workPlan" | "bindings" | "description"> &
+type ExpectedPlan = Pick<
+  Configuration,
+  "version" | "enabled" | "cycle" | "plannedExecutionCount" | "workPlan" | "bindings" | "description"
+> &
   ({ id: string } | { name: string });
 
 function matchesPlan(record: Configuration | null, expected: ExpectedPlan, stationId: string): record is Configuration {
   if (!record || typeof record.id !== "string" || !record.id.trim() || record.stationId !== stationId) return false;
-  // 新建时编号由服务分配。修订时核对原编号，不依赖名称、计数和显示字段。
+  // 新建时编号由服务分配。修订时核对原编号和本版配置，工单累计数不属于配置。
   if ("id" in expected ? record.id !== expected.id : record.name !== expected.name) return false;
   return (
     record.version === expected.version &&
     record.enabled === expected.enabled &&
     record.cycle === expected.cycle &&
+    (record.plannedExecutionCount ?? null) === (expected.plannedExecutionCount ?? null) &&
     typeof record.workPlan === "string" &&
     record.workPlan.trim() === expected.workPlan.trim() &&
     (record.description ?? "") === (expected.description ?? "") &&

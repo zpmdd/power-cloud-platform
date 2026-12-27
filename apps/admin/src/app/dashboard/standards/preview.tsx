@@ -94,6 +94,7 @@ function PlanContents({ impact, historical, update }: { impact: PlanImpact; hist
         <strong>方案 V{plan.version}</strong>
         <span>{plan.workPlan || "尚未配置"}</span>
         <span>{plan.cycle}</span>
+        <span>计划执行数 {plan.plannedExecutionCount ?? "—"}</span>
         <span className={plan.enabled ? "text-(--series-secondary)" : "text-muted-foreground"}>
           {plan.enabled ? "启用" : "停用"}
         </span>

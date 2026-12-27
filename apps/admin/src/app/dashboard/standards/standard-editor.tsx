@@ -234,7 +234,7 @@ export function StandardEditor({
 }: EditorActions & { edit: StandardEdit; deviceTypes: string[] }) {
   const source = edit.mode === "new" ? undefined : edit.source;
   const current = edit.mode === "edit" ? edit.source : undefined;
-  const title = { new: "新建标准", copy: "复制标准", edit: "维护标准" }[edit.mode];
+  const title = { new: "新建标准", copy: "复制标准草稿", edit: "维护标准" }[edit.mode];
   const [name, setName] = useState(
     edit.mode === "copy" ? `${edit.source.name.slice(0, 76)}（副本）` : (source?.name ?? ""),
   );
@@ -291,6 +291,7 @@ export function StandardEditor({
       path={current ? `standards/${current.id}` : "standards"}
       detail={
         <>
+          {edit.mode === "copy" && "当前仅打开草稿，尚未写入。保存后新增标准，原标准不变。"}
           {source
             ? `来源 V${source.version}，保存不会替换方案中的引用版本。`
             : "可先保存框架，再进入详情添加巡视项目。"}

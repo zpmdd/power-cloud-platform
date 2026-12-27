@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useState } from "react";
 
-import { ChevronRight, PencilLine, Trash2 } from "lucide-react";
+import { ChevronRight, Copy, PencilLine, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
@@ -26,12 +26,14 @@ export function StandardTree({
   filtered,
   select,
   edit,
+  copy,
 }: {
   rows: Summary[];
   selected: string;
   filtered: boolean;
   select: (id: string) => void;
   edit?: (row: Summary) => void;
+  copy?: (row: Summary) => void;
 }) {
   const groups = grouped(rows, (row) => row.groupName ?? row.deviceType);
   const [expanded, setExpanded] = useState(() =>
@@ -45,7 +47,7 @@ export function StandardTree({
           <tr>
             <th>名称</th>
             <th className="w-18">巡检类型</th>
-            <th className="w-13 text-center">操作</th>
+            <th className={copy ? "w-21 text-center" : "w-13 text-center"}>操作</th>
           </tr>
         </thead>
         <tbody className="[overflow-wrap:anywhere] whitespace-normal">
@@ -88,15 +90,29 @@ export function StandardTree({
                       <td>{row.inspectionType}</td>
                       <td className="text-center">
                         {edit ? (
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            title="维护标准"
-                            aria-label={`维护标准 ${row.name}`}
-                            onClick={() => edit(row)}
-                          >
-                            <PencilLine />
-                          </Button>
+                          <div className="flex justify-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              title="维护标准"
+                              aria-label={`维护标准 ${row.name}`}
+                              onClick={() => edit(row)}
+                            >
+                              <PencilLine />
+                            </Button>
+                            {copy && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                title="仅打开复制草稿，保存前不写入"
+                                aria-label={`复制标准 ${row.name} 为草稿，保存前不写入`}
+                                onClick={() => copy(row)}
+                              >
+                                <Copy />
+                              </Button>
+                            )}
+                          </div>
                         ) : (
                           <span className="text-muted-foreground text-xs">只读</span>
                         )}

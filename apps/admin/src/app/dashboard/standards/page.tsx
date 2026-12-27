@@ -84,7 +84,12 @@ function Library() {
     setEditing({ mode: "edit", id: row.id, version: row.version, focus });
   }
 
-  // 从未选中的标准行进入维护时，等该行指定版本返回后再打开。
+  function copyStandard({ id, version }: Pick<Standard, "id" | "version">) {
+    setSelected(id);
+    setEditing({ mode: "copy", id, version });
+  }
+
+  // 维护或复制未选中的标准时，等该行指定版本返回后再打开。
   let edit: StandardEdit | undefined;
   if (editing?.mode === "new") edit = editing;
   else if (editing && current && editing.id === current.id && editing.version === current.version) {
@@ -175,6 +180,7 @@ function Library() {
               selected={selected}
               select={select}
               edit={writable ? editStandard : undefined}
+              copy={writable ? copyStandard : undefined}
             />
           ) : (
             <Empty>
@@ -233,10 +239,11 @@ function Library() {
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => setEditing({ mode: "copy", id: current.id, version: current.version })}
+                          title="仅打开复制草稿，保存前不写入"
+                          onClick={() => copyStandard(current)}
                         >
                           <Copy />
-                          复制
+                          复制为草稿
                         </Button>
                         <Button size="sm" variant="outline" onClick={() => editStandard(current)}>
                           <PencilLine />

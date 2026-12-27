@@ -11,7 +11,7 @@ import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
-import { detailProblem } from "../plans/plan-data";
+import { configurationProblem } from "../plans/plan-data";
 import { Issued, PlanDiff } from "./changes";
 import {
   type Catalog,
@@ -34,6 +34,7 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
   const [workPlan, setWorkPlan] = useState(plan?.workPlan ?? "");
   const [description, setDescription] = useState(plan?.description ?? "");
   const [cycle, setCycle] = useState(plan?.cycle ?? cycles[0]);
+  const [count, setCount] = useState(String(plan?.plannedExecutionCount ?? ""));
   const [enabled, setEnabled] = useState(plan?.enabled ?? false);
   const [standards, setStandards] = useState(plan?.standards ?? []);
   const { busy, failure, execute } = useOperation();
@@ -44,13 +45,24 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
       !bindings.some((ref) => ref.id === row.id),
   );
   const duplicate = !plan && catalog.plans.some((row) => row.name.toLowerCase() === name.trim().toLowerCase());
-  const fields = { workPlan: workPlan.trim(), description: description.trim(), cycle, enabled, bindings };
+  const plannedExecutionCount = count.trim() ? Number(count) : null;
+  const validCount =
+    plannedExecutionCount === null || (/^\d+$/.test(count.trim()) && Number.isSafeInteger(plannedExecutionCount));
+  const fields = {
+    workPlan: workPlan.trim(),
+    description: description.trim(),
+    cycle,
+    enabled,
+    bindings,
+    ...(plannedExecutionCount !== null || plan?.plannedExecutionCount != null ? { plannedExecutionCount } : {}),
+  };
   const proposal = plan && { ...plan, ...fields, version: plan.version + 1 };
   const changed =
     !plan ||
     fields.workPlan !== plan.workPlan ||
     fields.description !== (plan.description ?? "") ||
     cycle !== plan.cycle ||
+    plannedExecutionCount !== (plan.plannedExecutionCount ?? null) ||
     enabled !== plan.enabled ||
     JSON.stringify(bindings) !== JSON.stringify(plan.bindings);
   const names = new Map([...catalog.items, ...(plan?.standards ?? [])].map((row) => [row.id, row.name]));
@@ -79,7 +91,9 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
       {...actions}
       title={plan ? "配置巡检方案" : "新建巡检方案"}
       path={plan ? `standards/plans/${plan.id}` : "standards/plans"}
-      canSave={!!name.trim() && !duplicate && !!fields.workPlan && bindings.length > 0 && changed && !busy}
+      canSave={
+        !!name.trim() && !duplicate && !!fields.workPlan && bindings.length > 0 && validCount && changed && !busy
+      }
       submitLabel={plan ? "保存配置" : "创建方案"}
       detail={
         plan
@@ -129,7 +143,7 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
           onChange={(event) => setWorkPlan(event.target.value)}
         />
       </div>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid gap-3 sm:grid-cols-3">
         <div className="space-y-1.5">
           <span className="font-medium">执行周期</span>
           <Picker
@@ -140,6 +154,23 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
           />
         </div>
         <div className="space-y-1.5">
+          <Label htmlFor="planned-execution-count">计划执行数（选填）</Label>
+          <Input
+            id="planned-execution-count"
+            inputMode="numeric"
+            value={count}
+            aria-invalid={!validCount}
+            aria-describedby="planned-execution-hint"
+            placeholder="未填写"
+            onChange={(event) => setCount(event.target.value)}
+          />
+          {!validCount && (
+            <p role="alert" className="text-destructive text-xs">
+              请填写 0 至 9007199254740991 的整数。
+            </p>
+          )}
+        </div>
+        <div className="space-y-1.5">
           <span className="font-medium">派单状态</span>
           <Picker
             label="派单状态"
@@ -148,6 +179,9 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
             change={(value) => setEnabled(value === "true")}
           />
         </div>
+        <p id="planned-execution-hint" className="text-muted-foreground text-xs sm:col-span-3">
+          计划执行数按每个执行周期填写，仅供核对。不会自动派单，也不限制手动下达次数。
+        </p>
       </div>
       <div className="space-y-2">
         <h3 className="font-medium">引用标准 · {bindings.length} / 12</h3>
@@ -221,7 +255,7 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
           </p>
         )}
       </div>
-      {plan && proposal && changed && (
+      {plan && proposal && changed && validCount && (
         <section className="space-y-2">
           <h3 className="font-medium">保存前核对</h3>
           <PlanDiff before={plan} after={proposal} names={names} />
@@ -251,7 +285,7 @@ function LoadPlanEditor({ id, ...actions }: EditorActions & { id?: string }) {
       return <PlanEditor catalog={data} {...actions} />;
     } else if (detail.data) {
       const listed = data.plans.find((row) => row.id === id);
-      const problem = listed ? detailProblem(listed, detail.data.plan) : "本站方案目录已变化，请重新加载。";
+      const problem = listed ? configurationProblem(listed, detail.data.plan) : "本站方案目录已变化，请重新加载。";
       if (!problem) return <PlanEditor catalog={data} impact={detail.data} {...actions} />;
       error = problem;
     }
