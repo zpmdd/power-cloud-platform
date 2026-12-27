@@ -169,7 +169,7 @@ def _list(db, sid, query, *, include_basis=True):
         else:
             groups = progress.bases(rows, current)
         report.update(supportsGroupBasis=True, groupBases=groups, supportsVerifiedGroupProgress=True,
-                      supportsRecordTrace=True, supportsWithdrawal=False)
+                      supportsRecordTrace=True, supportsWithdrawal=True)
     return report
 
 
@@ -226,6 +226,10 @@ def _detail(db, sid, rid, *, include_withdrawn=False):
         if not include_withdrawn or not withdrawals.exit_event(record["history"]):
             progress.include(db, sid, record["month"], record["month"], [record])
     return record
+
+
+def _trace(db, sid, rid, role):
+    return withdrawals.read(db, _detail(db, sid, rid, include_withdrawn=True), role)
 
 
 def _register(db, sid, rid, month, item, value, kind, amount, role, at, remark):
@@ -418,7 +422,7 @@ def handle(db, method, sid, tail, query, role, body):
         return annual_csv(report, group) if group else records_csv(report)
     check(not query, 400, "该操作不接受筛选项")
     if method == "GET" and len(tail) == 2 and tail[1] == "trace":
-        return withdrawals.read(db, _detail(db, sid, tail[0], include_withdrawn=True), role)
+        return _trace(db, sid, tail[0], role)
     if method == "GET" and len(tail) == 1:
         return _detail(db, sid, tail[0])
     if method == "POST":
@@ -442,6 +446,12 @@ def handle(db, method, sid, tail, query, role, body):
             record = _create(db, sid, role, body)
             withdrawals.remember(db, record)
             return record
+        if len(tail) == 2 and tail[1] == "withdraw":
+            check(role == "operator", 403, "仅运行员可撤回单笔考核误录")
+            if not db.in_transaction:
+                db.begin_write()
+            withdrawals.save(db, _trace(db, sid, tail[0], role), role, body)
+            return _trace(db, sid, tail[0], role)
         if len(tail) == 2 and tail[1] == "confirm":
             check(role == "reviewer", 403, "仅审核员可确认处理")
             check(body.keys() <= {"version", "note"})

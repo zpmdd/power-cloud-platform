@@ -13,6 +13,7 @@ from threading import Barrier, Thread
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import changes
 import database
 import testkit
 import server
@@ -34,11 +35,16 @@ class RecordTraceTests(unittest.TestCase):
         initial = assessments.withdrawals.initial_values(record)
         view = assessments.withdrawals.trace(record, initial, "operator")
         self.assertEqual((view["source"], view["active"], view["withdrawalCandidate"]), ("manual", True, True))
-        self.assertFalse(view["supportsWithdrawal"])
+        self.assertTrue(view["supportsWithdrawal"])
+        self.assertIsNone(view["withdrawalBlockReason"])
+        basis = dict(stationId="example", month="2033-01", recordId="sample", version=1,
+                     reason="虚构误录说明", confirmed=True)
+        self.assertEqual(assessments.withdrawals.verify_basis(view, basis), basis["reason"])
         old = assessments.withdrawals.trace(record, None, "operator")
         self.assertEqual((old["source"], old["active"], old["withdrawalCandidate"]), ("unknown", True, False))
         self.assertEqual(old["registration"], record["history"][0])
         self.assertIsNone(old["initial"])
+        self.assertTrue(old["withdrawalBlockReason"])
 
     def test_material_and_confirmation_keep_registration(self):
         record = dict(self.entry(), supplement={"original": {"unit": "分", "value": "1.00"}})
@@ -66,8 +72,14 @@ class RecordTraceTests(unittest.TestCase):
         self.assertEqual(view["registration"], record["history"][0])
         self.assertEqual(view["withdrawal"], dict(version=2, reason=exit_event["note"],
                                                   role=exit_event["role"], at=exit_event["at"]))
+        self.assertEqual((view["initial"]["version"], view["record"]["version"]), (1, 2))
+        self.assertEqual(view["record"]["itemName"], initial["itemName"])
+        self.assertEqual(view["record"]["status"], initial["status"])
         self.assertFalse(view["active"])
         self.assertFalse(view["withdrawalCandidate"])
+        self.assertTrue(view["withdrawalBlockReason"])
+        summary = changes._changes("example", "assessments", ["sample", "withdraw"], view)
+        self.assertEqual(list(summary), [("assessment", "撤回考核误录", "sample", 2)])
 
 
 class ProgressBasisTests(unittest.TestCase):

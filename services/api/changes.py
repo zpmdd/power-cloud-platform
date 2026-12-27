@@ -265,6 +265,9 @@ def _changes(sid, resource, tail, result):
     elif resource == "terminals":
         yield from _terminal(tail, result)
     elif resource == "assessments":
+        if len(tail) == 2 and tail[1] == "withdraw":
+            yield "assessment", "撤回考核误录", result["recordId"], result["withdrawal"]["version"]
+            return
         if tail[:1] == ["groups"] and tail[2:] == ["progress"]:
             action = "登记整组考核进度" if result["version"] == 1 else "修改整组考核进度"
         else:
