@@ -28,6 +28,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { CategoryDialog } from "./category-dialog";
+import { CategoryWork } from "./category-work";
 import { DefectDetail, DefectSummary, useEditGuard } from "./defect-detail";
 import { DefectList, OrderLocator, type OrderTarget, pageSize } from "./defect-list";
 import { DefectWork } from "./defect-work";
@@ -37,6 +38,7 @@ import { DiscoveryDates, type Period, ReportDates, rangeError, StatisticsExport 
 import { ReportDialog } from "./report-dialog";
 import { selectOrder } from "./selection";
 import { Statistics } from "./statistics";
+import { StatisticsWork } from "./statistics-work";
 import { managedCatalog, useDefectReport } from "./use-defect-report";
 import type { WorkTarget } from "./work-table";
 
@@ -97,12 +99,21 @@ export default function DefectsPage() {
   const { station, role } = useStation();
   const entry = useBusinessView();
   const work = entry === "defects" || entry === "resolution-review";
-  const originalView = entry === "defect-statistics" ? "statistics" : "orders";
-  const [view, setView] = useState(work ? "work" : originalView);
+  const categories = entry === "defect-categories";
+  const statistics = entry === "defect-statistics";
+  const [view, setView] = useState(() => {
+    if (work) return "work";
+    if (categories) return "categories";
+    if (statistics) return "period";
+    return "orders";
+  });
   const [detail, open] = useState<WorkTarget | null>(null);
   const orders = useViewState(entry === "resolution-review" ? { ...defaults, status: "submitted" } : defaults);
   const report = useViewState();
   let hint = roleHints[role];
+  if (view === "categories") {
+    hint = role === "operator" ? "按设备类型维护本站类别，停用后保留历史工单" : "本站类别只读";
+  }
   if (view === "work" && entry === "resolution-review") {
     hint = role === "reviewer" ? "仅列待审核工单，查看后可退回或归档" : "仅列待审核工单，当前岗位只读";
   }
@@ -118,12 +129,24 @@ export default function DefectsPage() {
       <PageHeading
         title="缺陷消缺"
         detail={
-          view === "statistics"
+          view === "statistics" || view === "period"
             ? "本机虚构演示 · 按授权电站查看缺陷分组和工单明细"
             : `${station.name} · 本机虚构演示 · ${hint}`
         }
       >
         <TabsList aria-label="缺陷视图" className="h-auto max-w-full flex-wrap gap-1 @md:[&_button]:px-3">
+          {categories && (
+            <TabsTrigger value="categories" disabled={orders.guard.saving}>
+              <ListTree />
+              缺陷故障类别
+            </TabsTrigger>
+          )}
+          {statistics && (
+            <TabsTrigger value="period" disabled={orders.guard.saving}>
+              <ChartColumn />
+              缺陷统计
+            </TabsTrigger>
+          )}
           {work && (
             <TabsTrigger value="work">{entry === "resolution-review" ? "消缺审核" : "缺陷故障管理"}</TabsTrigger>
           )}
@@ -147,12 +170,28 @@ export default function DefectsPage() {
           </TabsTrigger>
           <TabsTrigger value="statistics" disabled={orders.guard.saving}>
             <ChartColumn />
-            缺陷统计
+            {statistics ? "分组与工单" : "缺陷统计"}
           </TabsTrigger>
         </TabsList>
       </PageHeading>
       {work && view === "work" && (
         <DefectWork review={entry === "resolution-review"} detail={detail} open={open} guard={orders.guard} />
+      )}
+      {categories && (
+        <TabsContent value="categories" className="min-w-0">
+          <CategoryWork
+            select={(category) => {
+              orders.setFilters({ ...defaults, deviceType: category.deviceType, categoryId: category.id });
+              orders.setPeriod({ mode: "all" });
+              leave("orders");
+            }}
+          />
+        </TabsContent>
+      )}
+      {statistics && (
+        <TabsContent value="period" className="min-w-0">
+          <StatisticsWork />
+        </TabsContent>
       )}
       <TabsContent value="orders" className="min-w-0">
         <StationDefects station={station} criteria={orders} readOnly={false} />
@@ -188,10 +227,7 @@ function StationDefects({
     select(id);
   }
   const [target, setTarget] = useState<OrderTarget | null>(null);
-  const entry = useBusinessView();
-  const [dialog, setDialog] = useState<"report" | "categories" | undefined>(
-    !readOnly && entry === "defect-categories" ? "categories" : undefined,
-  );
+  const [dialog, setDialog] = useState<"report" | "categories">();
   const devices = useResource<(Device & { stationId?: string })[]>(role, stationPath(station.id, "devices"));
   const base = stationPath(station.id, "defects");
   const byDiscovery = Boolean(filters.discoveredFrom || filters.discoveredTo);

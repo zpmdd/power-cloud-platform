@@ -32,7 +32,7 @@ type RangeProps = {
   error: string;
 };
 
-function DateFields({ kind, start, end, change, error }: RangeProps & { kind: DateKind }) {
+export function DateFields({ kind, start, end, change, error }: RangeProps & { kind: DateKind }) {
   const discovery = kind === "发现";
   const helpId = discovery ? "defect-discovery-help" : "defect-period-help";
   const invalid = Boolean(error && (start || end));

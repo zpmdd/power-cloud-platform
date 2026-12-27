@@ -23,6 +23,7 @@ import { Choice } from "./fields";
 
 export function CategoryEditor({
   item,
+  initialType,
   toggle,
   types,
   categories,
@@ -30,15 +31,16 @@ export function CategoryEditor({
   reload,
 }: {
   item?: ManagedCategory;
+  initialType?: string;
   toggle: boolean;
   types: { id: string; name: string }[];
   categories: ManagedCategory[];
   close: () => void;
-  reload: () => void;
+  reload: (saved?: ManagedCategory) => void;
 }) {
   const { role, station, actorId } = useStation();
   const { execute, failure, busy } = useOperation();
-  const [deviceType, setType] = useState(item?.deviceType ?? "");
+  const [deviceType, setType] = useState(item?.deviceType ?? initialType ?? "");
   const [name, setName] = useState(item?.name ?? "");
   const [hours, setHours] = useState(item ? String(item.limitHours) : "");
   const [reason, setReason] = useState("");
@@ -100,7 +102,7 @@ export function CategoryEditor({
                 toast.success(`缺陷类别已${operation}`, {
                   description: `${saved.deviceType} · ${saved.name} · V${saved.version}`,
                 });
-                reload();
+                reload(saved);
               },
             );
           }}
@@ -183,7 +185,7 @@ export function CategoryEditor({
               />
             </div>
           )}
-          <Failure failure={failure} onRefresh={reload} />
+          <Failure failure={failure} onRefresh={() => reload()} />
         </form>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={close}>

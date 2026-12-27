@@ -16,7 +16,7 @@ import { Choice } from "./fields";
 
 const events = { seed: "初始样例", create: "新增", update: "变更" };
 
-function CategoryHistory({ item, back }: { item: ManagedCategory; back: () => void }) {
+export function CategoryHistory({ item, back }: { item: ManagedCategory; back: () => void }) {
   const { station, role } = useStation();
   const history = useResource<CategoryRevision[]>(role, `${categoryPath(station.id, item.id)}/history`);
   return (
@@ -59,7 +59,7 @@ function CategoryHistory({ item, back }: { item: ManagedCategory; back: () => vo
   );
 }
 
-type View = { mode: "create" } | { mode: "edit" | "toggle" | "history"; item: ManagedCategory };
+export type CategoryView = { mode: "create" } | { mode: "edit" | "toggle" | "history"; item: ManagedCategory };
 
 export function CategoryDialog({
   types,
@@ -84,7 +84,7 @@ export function CategoryDialog({
   const [deviceType, setType] = useState("");
   const [keyword, setKeyword] = useState("");
   const [enabled, setEnabled] = useState("");
-  const [view, setView] = useState<View | undefined>(undefined);
+  const [view, setView] = useState<CategoryView | undefined>(undefined);
   const back = () => setView(undefined);
   const canWrite = !readOnly && role === "operator" && !!managed;
   const items = new Map(managed?.map((item) => [item.id, item]));
