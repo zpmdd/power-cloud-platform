@@ -162,6 +162,7 @@ export function analysisRows(sites: StatisticsSite[], month: string) {
     "加上故障损失电量完成率（%）",
     "加上外部原因或检修损失电量完成率（%，试算）",
     "上网量已报站日",
+    "外部或检修损失已报站日",
     "应报站日",
   ];
   const lines: Line[] = [];
@@ -213,6 +214,7 @@ export function analysisRows(sites: StatisticsSite[], month: string) {
         percent(withFault, plan),
         percent(withExternal, plan),
         reported,
+        external.reduce((n, item) => n + item.days, 0),
         days,
       ],
     });

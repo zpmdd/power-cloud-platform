@@ -73,6 +73,7 @@ test("年度按站逐月累计电量与小时数，容量只计一次，导出�
 test("同一项目两站的限电、故障、外因损失独立加回", () => {
   const table = analysisRows([sample("甲"), sample("乙")], "2026-05");
   assert.equal(table.lines.length, 1);
+  assert.deepEqual(table.lines[0].cells.slice(-3), [62, 62, 62]);
   assert.deepEqual(table.lines[0].cells.slice(4, 11), [
     "20.00",
     "0.4000",
