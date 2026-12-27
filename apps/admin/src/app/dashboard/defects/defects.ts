@@ -33,6 +33,12 @@ type ReportDetails = {
   safetyMeasures?: string;
 };
 
+export type HistoricalResult = {
+  qualified: boolean | null;
+  completedLate: boolean | null;
+  sourceNote: string;
+};
+
 export type Defect = ReportDetails & {
   id: string;
   stationId: string;
@@ -53,6 +59,7 @@ export type Defect = ReportDetails & {
   recoverySeconds?: number | null;
   archivedAt?: string | null;
   elapsedSeconds?: number | null;
+  historicalResult?: Omit<HistoricalResult, "sourceNote"> & { version: number; recordedAt: string };
   status: Status;
   version: number;
   result: string;
@@ -66,6 +73,7 @@ export type Detail = Defect & {
     note: string;
     proposedLostKwh?: number;
     confirmedLostKwh?: number;
+    historicalResult?: HistoricalResult;
     photos?: PhotoRef[];
   })[];
 };
@@ -236,6 +244,11 @@ export function reportDefect(
 
 type Event = Detail["history"][number];
 
+function sameResult(a?: HistoricalResult, b?: HistoricalResult) {
+  if (!a || !b) return a === b;
+  return a.qualified === b.qualified && a.completedLate === b.completedLate && a.sourceNote === b.sourceNote;
+}
+
 // 只允许追加一步。逐字段比对原始记录，照片按原顺序核对全部引用，不依赖对象属性顺序。
 function retainsStep(previous: Event, saved: Event | undefined, version: number) {
   return (
@@ -251,6 +264,7 @@ function retainsStep(previous: Event, saved: Event | undefined, version: number)
     saved.recoverySeconds === previous.recoverySeconds &&
     saved.proposedLostKwh === previous.proposedLostKwh &&
     saved.confirmedLostKwh === previous.confirmedLostKwh &&
+    sameResult(previous.historicalResult, saved.historicalResult) &&
     photoReceiptMatches(previous.photos ?? [], saved.photos, [])
   );
 }
@@ -281,8 +295,17 @@ export async function changeDefect(
     actorId,
     proposedLostKwh,
     confirmLostKwh,
-  }: { actorId?: string | null; proposedLostKwh?: number; confirmLostKwh?: number } = {},
+    historicalResult,
+  }: {
+    actorId?: string | null;
+    proposedLostKwh?: number;
+    confirmLostKwh?: number;
+    historicalResult?: HistoricalResult;
+  } = {},
 ) {
+  if (historicalResult && (action !== "progress" || !trimFormText(historicalResult.sourceNote))) {
+    throw new ApiError("仅记录进展时可补录虚构历史资料，请填写来源说明。", 400);
+  }
   if (
     proposedLostKwh !== undefined &&
     (action !== "submit" || !canProposeLoss(role, item) || !validLoss(proposedLostKwh))
@@ -316,17 +339,19 @@ export async function changeDefect(
       version: item.version,
       ...(proposedLostKwh !== undefined ? { proposedLostKwh } : {}),
       ...(confirmLostKwh !== undefined ? { confirmLostKwh } : {}),
+      ...(historicalResult ? { historicalResult } : {}),
       ...(action === "submit" && recoveredAt ? { recoveredAt } : {}),
       ...(photos.length ? { photos: photos.map(({ name, dataUrl }) => ({ name, dataUrl })) } : {}),
     },
   }).catch((error) => {
     if (
-      (proposedLostKwh !== undefined || confirmLostKwh !== undefined) &&
+      (historicalResult || proposedLostKwh !== undefined || confirmLostKwh !== undefined) &&
       error instanceof ApiError &&
       error.status === 400 &&
       error.message === "当前操作不支持该字段"
     ) {
-      throw new ApiError("当前服务不支持损失电量补报，请更新服务后重试。本次填写和选图已保留。", 400);
+      const feature = historicalResult ? "虚构历史资料补录" : "损失电量补报";
+      throw new ApiError(`当前服务不支持${feature}，请更新服务后重试。本次填写和选图已保留。`, 400);
     }
     if (photos.length && error instanceof ApiError && error.status === 400) {
       const message =
@@ -369,6 +394,7 @@ export async function changeDefect(
     last.status !== status ||
     updated.status !== status ||
     last.note !== remark ||
+    !sameResult(last.historicalResult, historicalResult) ||
     instant(last.at) === null ||
     last.discoveredAt !== undefined ||
     (action !== "submit" && (last.recoveredAt !== undefined || last.recoverySeconds !== undefined)) ||

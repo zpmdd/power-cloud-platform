@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
 import { requireCurrentActor } from "@/lib/api";
 import { number, type Role, roles } from "@/lib/power";
+import { trimFormText } from "@/lib/service-text";
 
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
@@ -44,6 +45,7 @@ import {
 } from "./defects";
 import { firstRecovery, instant } from "./elapsed";
 import { StatusLabel } from "./fields";
+import { emptyResult, HistoricalResultFields, HistoricalResultNote } from "./historical-result";
 import { SurveyEvidence } from "./survey-evidence";
 import { WorkSummary } from "./work-summary";
 
@@ -111,6 +113,7 @@ export function Timeline({
                   {event.note}
                 </p>
               )}
+              {event.historicalResult && <HistoricalResultNote value={event.historicalResult} />}
               {event.action === "report" && (
                 <p className="text-muted-foreground mt-1 text-xs tabular-nums">
                   发现时间 {timeText(event.discoveredAt)}
@@ -274,6 +277,7 @@ function Processing({
   const submitting = access === "submit";
   const [note, setNote] = useState(submitting ? item.result : "");
   const [progress, setProgress] = useState<string | null>(null);
+  const [original, setOriginal] = useState(emptyResult);
   const [progressPhotos, setProgressPhotos] = useState<StepImage[]>([]);
   const [resultPhotos, setResultPhotos] = useState<StepImage[]>([]);
   const [preparingProgress, setPreparingProgress] = useState(false);
@@ -289,7 +293,10 @@ function Processing({
   const saving = busy || preparingProgress || preparingResult;
   const blocked = saving || Boolean(failure?.conflict);
   const progressNote = progress?.trim() ?? "";
-  const hasProgress = Boolean(progressNote || progressPhotos.length);
+  const hasOriginal = original.qualified !== null || original.completedLate !== null || Boolean(original.sourceNote);
+  const sourceNote = trimFormText(original.sourceNote);
+  const missingSource = hasOriginal && !sourceNote;
+  const hasProgress = Boolean(progressNote || progressPhotos.length || hasOriginal);
   const hasDraft =
     hasProgress || Boolean(resultPhotos.length || recoveredAt || loss || note !== (submitting ? item.result : ""));
   const draftNotice = submitting
@@ -321,11 +328,12 @@ function Processing({
     recoveredAt && item.discoveredAt != null && (earliest === null || Date.parse(`${recoveredAt}+08:00`) < earliest),
   );
   const discardMessage = submitting
-    ? "继续操作将清除当前工单未保存的文字、恢复时刻、补报电量和选图。请先留存需要的内容。"
+    ? "继续操作将清除当前工单未保存的文字、历史资料、恢复时刻、补报电量和选图。请先留存需要的内容。"
     : "继续操作将清除当前工单未提交的审核意见。";
 
   function clearProgress() {
     setProgress(null);
+    setOriginal(emptyResult);
     setProgressPhotos([]);
   }
 
@@ -350,6 +358,7 @@ function Processing({
     if (openItem.current !== item) return;
     if (blocked || access !== (action === "return" || action === "archive" ? "review" : "submit")) return;
     if (action === "start" && item.startedAt) return;
+    if (action === "progress" && missingSource) return;
     if (action === "submit" && (earlyRecovery || hasProgress || proposal === null)) return;
     if (action !== "archive" && action !== "start" && !content.trim()) return;
     setConfirming(false);
@@ -361,6 +370,7 @@ function Processing({
           actorId,
           proposedLostKwh,
           confirmLostKwh,
+          historicalResult: action === "progress" && hasOriginal ? { ...original, sourceNote } : undefined,
         }).then((saved) => {
           requireCurrentActor({ stationId: item.stationId, role, actorId }, signal);
           return saved;
@@ -445,6 +455,7 @@ function Processing({
                     placeholder="填写检查情况或已完成的处理步骤"
                     onChange={(event) => setProgress(event.target.value)}
                   />
+                  <HistoricalResultFields value={original} onChange={setOriginal} disabled={blocked} />
                   <fieldset className="min-w-0 space-y-2">
                     <legend className="sr-only">本次进展附图</legend>
                     <DefectPhotoPicker
@@ -456,7 +467,9 @@ function Processing({
                   </fieldset>
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     <span className="text-muted-foreground mr-auto text-xs">
-                      进展文字和附图随“保存进展”写入时间线。
+                      {missingSource
+                        ? "请补充虚构历史资料的来源说明。"
+                        : "进展文字、选填资料和附图随“保存进展”写入时间线。"}
                     </span>
                     <Button
                       size="sm"
@@ -468,7 +481,7 @@ function Processing({
                     </Button>
                     <Button
                       size="sm"
-                      disabled={!progressNote || blocked}
+                      disabled={!progressNote || missingSource || blocked}
                       onClick={() => perform("progress", progressNote)}
                     >
                       保存进展
@@ -573,7 +586,7 @@ function Processing({
               <DialogHeader>
                 <DialogTitle>{discardProgress ? "放弃本次进展？" : "放弃尚未保存的内容？"}</DialogTitle>
                 <DialogDescription>
-                  {discardProgress ? "本次进展的文字和选图将被清除，处理结果草稿会保留。" : discardMessage}
+                  {discardProgress ? "本次进展的文字、历史资料和选图将被清除，处理结果草稿会保留。" : discardMessage}
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>

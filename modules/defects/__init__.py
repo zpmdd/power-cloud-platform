@@ -12,7 +12,7 @@ from domain import station_allowed, STATIONS, Problem, check, devices, note, now
 
 from modules import report_encoding
 
-from . import categories, losses, photos
+from . import categories, historical_results, losses, photos
 from .exports import stats_csv
 from .timestamps import elapsed as _elapsed, local_time, matches_dates
 
@@ -66,6 +66,7 @@ def initialize(db):
             FOREIGN KEY (stationId, defectId, version)
                 REFERENCES defects_history(stationId, defectId, version))""")
     photos.initialize(db)
+    historical_results.initialize(db)
     losses.initialize(db)
     for site in STATIONS:
         sid = site["id"]
@@ -335,13 +336,17 @@ def _detail(db, sid, did):
     item = _record(db, sid, did)
     item["history"] = []
     rows = db.execute("""
-        SELECT h.version,h.action,h.status,h.role,h.at,h.note,t.observedAt
+        SELECT h.version,h.action,h.status,h.role,h.at,h.note,t.observedAt,
+               r.qualified,r.completedLate,r.note AS sourceNote
         FROM defects_history h LEFT JOIN defects_event_times t
             ON t.stationId=h.stationId AND t.defectId=h.defectId AND t.version=h.version
+        LEFT JOIN defects_historical_results r
+            ON r.stationId=h.stationId AND r.defectId=h.defectId AND r.version=h.version
         WHERE h.stationId=? AND h.defectId=? AND h.version<=? ORDER BY h.version""",
         (sid, did, item["version"]))
     for row in rows:
         event = dict(row)
+        historical_results.attach_step(event)
         observed = event.pop("observedAt")
         if event["action"] == "report":
             event["discoveredAt"] = observed
@@ -364,7 +369,9 @@ def _change(db, sid, did, role, body):
         fields.add("photos")
     else:
         check("photos" not in body, 400, "仅记录处理进展或提交结果时可附图")
-    if action == "submit":
+    if action == "progress":
+        fields.add("historicalResult")
+    elif action == "submit":
         fields.update(("recoveredAt", "proposedLostKwh"))
     elif action == "archive":
         fields.add("confirmLostKwh")
@@ -384,6 +391,7 @@ def _change(db, sid, did, role, body):
         check(discovered is not None, 400, "原发现时间或时区无效，请先核对或留空恢复时间")
         check(local_time(recovered) >= discovered, 400, "恢复时间不能早于发现时间")
     supplement = losses.prepare(db, item, body)
+    original = historical_results.prepare(body)
     prepared = photos.prepare(body.get("photos", []))
     result = remark if action == "submit" else item["result"]
     version = item["version"] + 1
@@ -401,6 +409,7 @@ def _change(db, sid, did, role, body):
         check(changed.rowcount == 1, 409, "记录已变更，请刷新")
         _event(db, sid, did, version, action, dest, role, at, remark, recovered)
         losses.save(db, sid, did, version, supplement)
+        historical_results.save(db, sid, did, version, original)
         photos.save(db, sid, did, version, action, prepared)
         return _detail(db, sid, did)
     except Exception:
@@ -566,6 +575,8 @@ def _read_records(db, sid, tail, query):
     db.execute("SAVEPOINT defects_report")
     try:
         items = list(_matching(db, sid, filters))
+        if not export or expected is not None:
+            historical_results.attach_report(db, sid, items)
         stats = _stats(sid, items)
         catalog = categories.current(db, sid)
     finally:

@@ -307,6 +307,15 @@ export function StatisticsTables({
                   {counts.unconfirmed > 0 && `（归档时间待核 ${counts.unconfirmed} 条，暂计未完成）`}
                 </p>
               )}
+              {counts.completed !== null && counts.completed > 0 && (
+                <p className="text-foreground tabular-nums">
+                  逾期结果已登记 {counts.historical?.lateRecorded ?? 0} / {counts.completed} 条 · 合格结果已登记{" "}
+                  {counts.historical?.qualificationRecorded ?? 0} / {counts.completed} 条
+                  {counts.historical?.qualificationRecorded
+                    ? ` · 演示合格率分母 ${counts.historical.qualificationRecorded} 条`
+                    : null}
+                </p>
+              )}
               <p>{periodRule}</p>
               <p>{pendingRule}核定容量取自电站档案。</p>
             </div>
