@@ -2,12 +2,11 @@
 
 import { useState } from "react";
 
-import { Download, LoaderCircle, Plus, RotateCcw } from "lucide-react";
+import { Download, Eye, LoaderCircle, PencilLine, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useOperation } from "@/hooks/use-resource";
 import { download } from "@/lib/api";
@@ -17,6 +16,8 @@ import { timestamp } from "@/lib/power";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
+import { RegisterTools, UnavailableDelete, useRegisterRows } from "../devices/register-list";
 import { initial, type Panel, queryFor, statusNames, taskNames } from "./terminal";
 import { TerminalDialog } from "./terminal-dialog";
 import { useTerminalList } from "./use-terminal-list";
@@ -58,13 +59,33 @@ export default function Page() {
   const writable = role === "operator";
   const [panel, setPanel] = useState<Panel>();
   const [filters, setFilters] = useState(initial);
-  const query = queryFor(filters);
+  const work = useBusinessView() === "terminals";
+  const [query, setQuery] = useState("");
+  const pending = queryFor(filters) !== query;
   const list = useTerminalList(role, station.id, query);
   const rows = list.data?.rows;
-  const exportPath = rows?.length ? list.data?.exportPath : undefined;
+  const table = useRegisterRows(rows ?? []);
+  const exportPath = rows?.length && !pending ? list.data?.exportPath : undefined;
+  const one = table.one;
   const enabled = rows?.filter((row) => row.status === "enabled").length;
 
+  function search(next: typeof initial) {
+    setQuery(queryFor(next));
+    table.reset();
+  }
+
+  function change(next: typeof initial) {
+    setFilters(next);
+    if (!work) search(next);
+  }
+
+  function reset() {
+    setFilters(initial);
+    search(initial);
+  }
+
   function refresh() {
+    table.clear();
     setPanel(undefined);
     list.reload();
   }
@@ -79,47 +100,71 @@ export default function Page() {
             {!writable && " · 只读"}　绑定人员仅用于本机演示。台账状态不代表设备在线，不影响现场 PAD 作业。
           </>
         }
-        reload={refresh}
-      >
-        {writable && (
-          <Button onClick={() => setPanel({ view: "create" })}>
-            <Plus />
-            新增终端
-          </Button>
-        )}
-      </PageHeading>
-      <section className="panel overflow-hidden" aria-label="终端档案">
-        <div className="grid grid-cols-2 items-end gap-3 border-b p-4 @xl:px-5 @3xl:grid-cols-[1fr_1fr_auto_auto_auto]">
-          <div className="min-w-0 space-y-2">
-            <Label htmlFor="filter-code">终端编号</Label>
+      />
+      <section className="panel min-w-0 overflow-hidden" aria-label="终端档案">
+        <RegisterTools
+          label="PAD终端"
+          selected={table.selected}
+          search={() => search(filters)}
+          pending={pending}
+          reset={reset}
+          refresh={refresh}
+          actions={
+            <>
+              {writable && (
+                <>
+                  <Button variant="outline" size="sm" onClick={() => setPanel({ view: "create" })}>
+                    <Plus />
+                    新增
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!one || pending}
+                    onClick={() => one && setPanel({ view: "edit", id: one.id })}
+                  >
+                    <PencilLine />
+                    修改
+                  </Button>
+                  <UnavailableDelete count={table.selected.length} />
+                </>
+              )}
+              <TerminalExport key={JSON.stringify([role, exportPath])} path={exportPath} refresh={refresh} />
+            </>
+          }
+        >
+          <label htmlFor="filter-code" className="flex min-w-0 flex-1 basis-40 items-center gap-2">
+            <span className="shrink-0">编号</span>
             <Input
               id="filter-code"
+              aria-label="终端编号"
               maxLength={40}
-              placeholder="按编号筛选"
+              placeholder="请输入编号"
               value={filters.code}
-              onChange={(event) => setFilters({ ...filters, code: event.target.value })}
+              onChange={(event) => change({ ...filters, code: event.target.value })}
             />
-          </div>
-          <div className="min-w-0 space-y-2">
-            <Label htmlFor="filter-name">终端名称</Label>
+          </label>
+          <label htmlFor="filter-name" className="flex min-w-0 flex-1 basis-40 items-center gap-2">
+            <span className="shrink-0">名称</span>
             <Input
               id="filter-name"
+              aria-label="终端名称"
               maxLength={60}
-              placeholder="按名称筛选"
+              placeholder="请输入名称"
               value={filters.name}
-              onChange={(event) => setFilters({ ...filters, name: event.target.value })}
+              onChange={(event) => change({ ...filters, name: event.target.value })}
             />
-          </div>
-          {(["taskType", "status"] as const).map((key) => (
-            <div key={key} className="space-y-2">
-              <Label htmlFor={key}>{key === "taskType" ? "任务类型" : "台账状态"}</Label>
-              <Select value={filters[key]} onValueChange={(value) => setFilters({ ...filters, [key]: value })}>
-                <SelectTrigger id={key} className="w-full @3xl:min-w-28">
+          </label>
+          {(["status", "taskType"] as const).map((key) => (
+            <div key={key} className="flex items-center gap-2">
+              {key === "status" ? "状态" : "任务类型"}
+              <Select value={filters[key]} onValueChange={(value) => change({ ...filters, [key]: value })}>
+                <SelectTrigger aria-label={key === "status" ? "台账状态" : "任务类型"}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
-                  <SelectItem value="all">{key === "taskType" ? "全部类型" : "全部状态"}</SelectItem>
-                  {Object.entries(key === "taskType" ? taskNames : statusNames).map(([value, label]) => (
+                  <SelectItem value="all">{key === "status" ? "全部状态" : "全部类型"}</SelectItem>
+                  {Object.entries(key === "status" ? statusNames : taskNames).map(([value, label]) => (
                     <SelectItem key={value} value={value}>
                       {label}
                     </SelectItem>
@@ -128,27 +173,11 @@ export default function Page() {
               </Select>
             </div>
           ))}
-          <Button
-            variant="outline"
-            className="col-span-2 @3xl:col-auto"
-            disabled={!query && !filters.code && !filters.name}
-            onClick={() => setFilters(initial)}
-          >
-            <RotateCcw />
-            重置筛选
-          </Button>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 @xl:px-5">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 className="panel-title">{query ? "筛选结果" : "本站终端"}</h2>
-            {rows && (
-              <span className="text-muted-foreground text-xs tabular-nums" aria-live="polite">
-                共 {rows.length} 台 · 启用 {enabled} 台
-              </span>
-            )}
-          </div>
-          <TerminalExport key={`${role}:${exportPath ?? ""}`} path={exportPath} refresh={refresh} />
-        </div>
+        </RegisterTools>
+        <p className="text-muted-foreground px-4 pb-3 text-xs" aria-live="polite">
+          {rows && `匹配 ${rows.length} 台 · 启用 ${enabled} 台。`}
+          导出包含全部匹配结果，不限本页或勾选项。{writable && "删除未开放。"}
+        </p>
         {list.data && !list.data.exportPath && (
           <p role="status" className="text-muted-foreground px-4 pb-3 text-sm @xl:px-5">
             当前服务未提供终端清单版本，仍可查阅台账。为避免下载与页面不一致，暂不能导出 CSV。
@@ -159,7 +188,7 @@ export default function Page() {
           <Empty>
             {query ? "没有符合当前条件的终端" : "本站暂无终端档案"}
             {query && (
-              <Button variant="outline" size="sm" onClick={() => setFilters(initial)}>
+              <Button variant="outline" size="sm" onClick={reset}>
                 查看本站全部终端
               </Button>
             )}
@@ -167,34 +196,39 @@ export default function Page() {
         )}
         {rows && rows.length > 0 && (
           <div className="overflow-x-auto">
-            <table className="data-table">
+            <table className="data-table [&_td]:px-2.5 [&_th]:px-2.5">
               <thead>
                 <tr>
-                  <th>终端名称 / 编号</th>
-                  <th className="hidden @md:table-cell">任务类型</th>
-                  <th>台账状态 / 绑定人员</th>
-                  <th className="hidden @4xl:table-cell">更新时间</th>
+                  <th>{table.all}</th>
+                  <th>名称</th>
+                  <th>任务类型</th>
+                  <th>电站名称/项目部</th>
+                  <th>编号</th>
+                  <th>SIM卡</th>
+                  <th>状态</th>
+                  <th>绑定人员</th>
+                  <th>更新时间</th>
                   <th className="text-right">操作</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => (
-                  <tr key={row.id}>
-                    <td>
-                      <div className="max-w-40 truncate font-medium @xl:max-w-64" title={row.name}>
-                        {row.name}
-                      </div>
-                      <div className="text-muted-foreground max-w-40 truncate text-xs @xl:max-w-64" title={row.code}>
-                        {row.code}
-                      </div>
-                      <div className="text-muted-foreground text-xs @md:hidden">{taskNames[row.taskType]}</div>
+                {table.visible.map((row) => (
+                  <tr key={row.id} className={table.selected.includes(row) ? "bg-blue-500/7" : undefined}>
+                    <td>{table.check(row)}</td>
+                    <td className="font-medium">{row.name}</td>
+                    <td>{taskNames[row.taskType]}</td>
+                    <td>{station.name}</td>
+                    <td className="tabular-nums">
+                      {row.code}
                       {row.codeConflict && (
                         <p className="text-destructive mt-1 text-xs">
                           历史编号重复 · {writable ? "请维护编号" : "待处理"}
                         </p>
                       )}
                     </td>
-                    <td className="hidden @md:table-cell">{taskNames[row.taskType]}</td>
+                    <td className="text-muted-foreground" title="未提供 SIM 卡资料">
+                      —
+                    </td>
                     <td>
                       <span
                         className={
@@ -203,31 +237,34 @@ export default function Page() {
                       >
                         {statusNames[row.status]}
                       </span>
-                      <p className="text-muted-foreground text-xs">
-                        {row.boundPerson === undefined ? "暂无绑定信息" : (row.boundPerson?.name ?? "未绑定")}
-                      </p>
                     </td>
-                    <td className="text-muted-foreground hidden @4xl:table-cell">{timestamp(row.updatedAt)}</td>
+                    <td className="text-muted-foreground text-xs">
+                      {row.boundPerson === undefined ? "暂无绑定信息" : (row.boundPerson?.name ?? "未绑定")}
+                    </td>
+                    <td className="text-muted-foreground">{timestamp(row.updatedAt)}</td>
                     <td className="text-right">
                       <Button
-                        size="sm"
+                        size="icon-sm"
                         variant="ghost"
+                        title="查看详情"
                         aria-label={`${row.code} 详情`}
                         onClick={() => setPanel({ view: "detail", id: row.id })}
                       >
-                        详情
+                        <Eye />
                       </Button>
                       {writable && (
                         <>
                           <Button
-                            size="sm"
+                            size="icon-sm"
                             variant="ghost"
+                            title="修改终端档案"
                             className="text-(--series-primary)"
-                            aria-label={`${row.code} 维护`}
+                            aria-label={`${row.code} 修改`}
                             onClick={() => setPanel({ view: "edit", id: row.id })}
                           >
-                            维护
+                            <PencilLine />
                           </Button>
+                          <UnavailableDelete target={row.code} />
                           {row.boundPerson !== undefined && row.status === "enabled" && (
                             <Button
                               size="sm"
@@ -257,6 +294,7 @@ export default function Page() {
             </table>
           </div>
         )}
+        {rows && table.pager}
       </section>
       {panel && (
         <TerminalDialog

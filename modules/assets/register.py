@@ -15,7 +15,7 @@ from uuid import uuid4
 from database import IntegrityError
 from domain import Problem, check, devices, now, verify_version
 
-from . import register_attachments, register_xlsx
+from . import catalog, register_attachments, register_xlsx
 
 
 _HEADER = ("设备编号", "版本", "资产编号", "投运日期", "登记日期", "运维单位", "备注")
@@ -341,6 +341,16 @@ def handle(db, method, sid, tail, query, role, body):
         return register_attachments.handle(db, method, sid, tail, role, body)
     if method == "GET" and tail[:1] == ["imports"] and len(tail) <= 2:
         return _batches(db, sid, tail[1] if len(tail) == 2 else None)
+    if method == "GET" and tail == ["ratings"]:
+        # 只取设备型号明确给出的额定容量。独立读取，不改变登记版本、修订历史及样表。
+        result = []
+        for dev in devices(sid):
+            for item in catalog.details(dev["model"], [])["parameters"]:
+                if item["name"] == "额定容量":
+                    result.append(dict(stationId=sid, id=dev["id"], model=dev["model"],
+                                       value=item["value"], unit=item["unit"]))
+                    break
+        return result
     records = _records(db, sid)
     if method == "GET":
         if not tail:

@@ -108,19 +108,10 @@ function RevisionHistory({ id }: { id: string }) {
   );
 }
 
-function EditForm({
-  row,
-  close,
-  reload,
-  review,
-}: {
-  row: RegisterRow;
-  close: () => void;
-  reload: () => void;
-  review: () => void;
-}) {
+export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: () => void; reload: () => void }) {
   const { station, role } = useStation();
   const { busy, failure, execute } = useOperation();
+  const [review, setReview] = useState(false);
   const [assetCode, setCode] = useState(row.assetCode);
   const [organization, setOrganization] = useState(row.organization);
   const [commissionedAt, setCommissioned] = useState(row.commissionedAt ?? "");
@@ -268,7 +259,7 @@ function EditForm({
         <Failure failure={failure} onRefresh={dismiss} />
         <DialogFooter>
           {needsReview && (
-            <Button type="button" variant="outline" onClick={review}>
+            <Button type="button" variant="outline" onClick={() => setReview(true)}>
               核对修订记录
             </Button>
           )}
@@ -280,6 +271,7 @@ function EditForm({
           </Button>
         </DialogFooter>
       </DialogContent>
+      {review && <RegisterHistory row={row} close={() => setReview(false)} />}
       {discardDialog}
     </Dialog>
   );
@@ -289,15 +281,16 @@ export function RegisterDetails({
   row,
   device,
   select,
+  edit,
   reload,
 }: {
   row: RegisterRow;
   device: CatalogDevice;
   select: (id: string) => void;
+  edit: () => void;
   reload: () => void;
 }) {
   const { station, role, username } = useStation();
-  const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
   const [attachments, setAttachments] = useState(false);
   const matches =
@@ -323,7 +316,7 @@ export function RegisterDetails({
             onClick={() => {
               // 首行可能是自动选中的，固定编号后再打开，避免厂家资料返回时首行变化。
               select(row.id);
-              setEditing(true);
+              edit();
             }}
           >
             <PencilLine />
@@ -362,20 +355,29 @@ export function RegisterDetails({
           reload={reload}
         />
       )}
-      {editing && (
-        <EditForm row={row} close={() => setEditing(false)} reload={reload} review={() => setHistory(true)} />
-      )}
-      <Dialog open={history} onOpenChange={setHistory}>
-        <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>台账修订记录</DialogTitle>
-            <DialogDescription>
-              {station.name} · {row.id} · 按修订时间倒序显示每次保存后的资料
-            </DialogDescription>
-          </DialogHeader>
-          <RevisionHistory id={row.id} />
-        </DialogContent>
-      </Dialog>
+      {history && <RegisterHistory row={row} close={() => setHistory(false)} />}
     </section>
+  );
+}
+
+function RegisterHistory({ row, close }: { row: RegisterRow; close: () => void }) {
+  const { station } = useStation();
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>台账修订记录</DialogTitle>
+          <DialogDescription>
+            {station.name} · {row.id} · 按修订时间倒序显示每次保存后的资料
+          </DialogDescription>
+        </DialogHeader>
+        <RevisionHistory id={row.id} />
+      </DialogContent>
+    </Dialog>
   );
 }
