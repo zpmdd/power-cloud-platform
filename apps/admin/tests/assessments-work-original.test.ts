@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import type { Assessment, Original } from "../src/app/dashboard/assessments/assessments";
 import { groupView } from "../src/app/dashboard/assessments/group-detail";
-import { GroupViewButton } from "../src/app/dashboard/assessments/group-list";
+import { GroupProgressButton, GroupViewButton } from "../src/app/dashboard/assessments/group-list";
 import { assessmentCells, assessmentGroups } from "../src/app/dashboard/assessments/group-rows";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
@@ -29,15 +29,19 @@ function sample(id: string, kind: Assessment["kind"], original?: Original): Asse
   };
 }
 
-test("虚构考核行的查看浮签由原按钮触发，保留站月、单位和原单标识", () => {
+test("虚构考核行的查看浮签与整组进度浮签各由原按钮触发，保留站月、单位和原单标识", () => {
   const label = "虚构电站 2032-04 分钟 虚构原单";
-  const button = createElement(GroupViewButton, { label, onClick: () => undefined });
-  const html = renderToStaticMarkup(createElement(TooltipProvider, null, button));
+  const view = createElement(GroupViewButton, { label, onClick: () => undefined });
+  const progress = createElement(GroupProgressButton, { label, onClick: () => undefined });
+  const html = renderToStaticMarkup(createElement(TooltipProvider, null, view, progress));
   const buttons = html.match(/<button\b[^>]*>/g) ?? [];
-  assert.equal(buttons.length, 1);
-  assert.match(buttons[0], /data-slot="tooltip-trigger"/);
+  assert.equal(buttons.length, 2);
   assert.ok(buttons[0].includes(`aria-label="查看 ${label}"`));
-  assert.doesNotMatch(buttons[0], /\stitle=/);
+  assert.ok(buttons[1].includes(`aria-label="登记整组考核进度 ${label}"`));
+  for (const button of buttons) {
+    assert.match(button, /data-slot="tooltip-trigger"/);
+    assert.doesNotMatch(button, /\stitle=/);
+  }
 });
 
 test("同站逐月查看虚构考核详情，关闭回到各月原按钮且不滚动", () => {

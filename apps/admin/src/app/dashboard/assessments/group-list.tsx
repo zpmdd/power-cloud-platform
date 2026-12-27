@@ -133,6 +133,19 @@ export function GroupViewButton({ label, onClick }: { label: string; onClick: Mo
   );
 }
 
+export function GroupProgressButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={`登记整组考核进度 ${label}`} onClick={onClick}>
+          <PencilLine />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>修改（仅整组考核进度）</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function GroupList() {
   const scope = useYearQuery(defaults);
   return <List key={scope.key} scope={scope} />;
@@ -302,17 +315,7 @@ function List({ scope }: { scope: Scope }) {
                         />
                         {role === "operator" && (
                           <>
-                            {canRegister && (
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                title="登记整组考核进度"
-                                aria-label={`登记整组考核进度 ${title}`}
-                                onClick={() => edit(group)}
-                              >
-                                <PencilLine />
-                              </Button>
-                            )}
+                            {canRegister && <GroupProgressButton label={title} onClick={() => edit(group)} />}
                             <span title="删除规则待确认">
                               <Button variant="ghost" size="icon-sm" aria-label={`${title} 删除待确认`} disabled>
                                 <Trash2 />
