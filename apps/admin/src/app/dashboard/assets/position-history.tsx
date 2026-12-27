@@ -1,0 +1,95 @@
+import { History } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { useResource } from "@/hooks/use-resource";
+import { roles, timestamp } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { Empty, Pending } from "../_components/state";
+import {
+  type Asset,
+  type Point,
+  type PositionEntry,
+  pointLabel,
+  positionActions,
+  positionHistoryPath,
+  validPositionHistory,
+} from "./assets";
+
+function pointState(point: Point | null, locked: boolean) {
+  return `${point ? pointLabel(point) : "未标注"} · ${locked ? "已锁定" : "未锁定"}`;
+}
+
+export function PositionEntries({ rows }: { rows: PositionEntry[] }) {
+  if (!rows.length) return <Empty>暂无标注变更记录</Empty>;
+  return (
+    <ol className="divide-y text-sm">
+      {rows.map((row) => (
+        <li key={row.version} className="space-y-1 py-3 wrap-anywhere first:pt-0">
+          <p className="font-medium">
+            {positionActions[row.action]} · V{row.beforeVersion} → V{row.version}
+          </p>
+          <p>
+            {row.deviceName} · {row.deviceId} · {row.areaName}（{row.areaId}）
+          </p>
+          <p className="tabular-nums">变更前　{pointState(row.beforePosition, row.beforeLocked)}</p>
+          <p className="tabular-nums">变更后　{pointState(row.position, row.locked)}</p>
+          {row.action === "clear" && <p className="whitespace-pre-wrap">清除原因　{row.reason ?? "未填写"}</p>}
+          <p className="text-muted-foreground text-xs">
+            {roles[row.role].name} · {timestamp(row.at)}（东八区）
+          </p>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function HistoryContent({ asset }: { asset: Asset }) {
+  const { role, station } = useStation();
+  const current = station.id === asset.stationId;
+  const { data, error, reload } = useResource<PositionEntry[]>(role, current ? positionHistoryPath(asset) : null);
+  const mismatch = !current || (data !== undefined && !validPositionHistory(asset, data));
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>标注变更履历</DialogTitle>
+        <DialogDescription className="wrap-anywhere">
+          {station.name} · {station.id} · {asset.name} · {asset.id}
+          <br />
+          仅展示已有记录的图面相对位置和锁定状态，不含经纬度及投运资料。
+        </DialogDescription>
+      </DialogHeader>
+      {mismatch && <p role="alert">标注履历与本站设备或位置版本不符，请关闭并刷新核对。</p>}
+      {!mismatch && !data && <Pending error={error} reload={reload} />}
+      {!mismatch && data && data.length > 0 && data[0].version !== asset.version && (
+        <p role="status">
+          图面为 V{asset.version}，最新留版为 V{data[0].version}，请刷新核对。
+        </p>
+      )}
+      {!mismatch && data && <PositionEntries rows={data} />}
+    </>
+  );
+}
+
+export function PositionHistory({ asset, disabled }: { asset: Asset; disabled: boolean }) {
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="outline" disabled={disabled}>
+          <History /> 标注履历
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto">
+        <HistoryContent asset={asset} />
+      </DialogContent>
+    </Dialog>
+  );
+}

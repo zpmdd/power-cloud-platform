@@ -9,6 +9,7 @@ import {
   LockKeyholeOpen,
   MapPin,
   RotateCcw,
+  Trash2,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -42,6 +43,7 @@ import {
 import { MapDevicePicker } from "./map-device-picker";
 import { focusMapDevice, MapGroup } from "./map-groups";
 import { SketchBackground } from "./map-sketch";
+import { PositionHistory } from "./position-history";
 
 export const initialDisplay = { zoom: 100, markers: true, areas: true, boundary: true, controls: true };
 type Display = typeof initialDisplay;
@@ -76,6 +78,7 @@ type DeviceGrid = GridProps & {
   preview?: Point | null;
   disabled?: boolean;
   place?: (point: Point) => void;
+  clear?: { checked: boolean; choose?: (checked: boolean) => void; preview?: () => void };
 };
 
 type StationPlan = Pick<GridProps, "mode" | "display" | "update"> & {
@@ -98,6 +101,7 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
     preview = asset?.position ?? null,
     disabled = false,
     place,
+    clear,
     root,
     selectedArea,
     frames,
@@ -257,6 +261,30 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
             <LocateFixed />
             {moving ? "定位预览" : "定位设备"}
           </Button>
+          {!reading && clear && asset && (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {clear.choose && (
+                <label className="flex min-w-0 items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={clear.checked}
+                    onChange={(event) => clear.choose?.(event.target.checked)}
+                  />
+                  <span className="wrap-anywhere">选中 {asset.id} 的标注</span>
+                </label>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label={`清除图面标注 ${asset.id}`}
+                disabled={!clear.preview}
+                onClick={clear.preview}
+              >
+                <Trash2 />
+                清除标注
+              </Button>
+            </div>
+          )}
           <div className="flex items-center">
             <Button
               variant="ghost"
@@ -541,6 +569,7 @@ function DeviceBar({
         <Button size="sm" variant="ghost" disabled={disabled} onClick={() => open(asset.id)}>
           台账详情
         </Button>
+        {verified && <PositionHistory asset={asset} disabled={disabled} />}
       </div>
       {reading && verified && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -592,6 +621,29 @@ export function PositionEditor({
   );
 }
 
+export function ClearPositionPreview({ stationName, asset }: { stationName: string; asset: Asset }) {
+  return (
+    <div role="alert" className="bg-muted/40 space-y-1 rounded-lg border p-3 wrap-anywhere">
+      <p className="text-destructive font-medium">清除图面标注预览</p>
+      <p>
+        电站　{stationName} · {asset.stationId}
+      </p>
+      <p>
+        区域　{asset.areaName} · {asset.areaId}
+      </p>
+      <p>
+        设备　{asset.name} · {asset.id}
+      </p>
+      <p className="tabular-nums">
+        V{asset.version} · {positionLabel(asset)} → 未标注
+      </p>
+      <p className="text-muted-foreground text-xs leading-relaxed">
+        仅移除此相对点，原点可在标注履历中查看。保留设备台账、归属、底图、区域、锁定状态、经纬度及投运资料。
+      </p>
+    </div>
+  );
+}
+
 function DeviceEditor({
   asset,
   devices,
@@ -607,6 +659,8 @@ function DeviceEditor({
   const initial = positionDraft(asset.position);
   const [{ x, y, reference }, setDraft] = useState(initial);
   const [clearing, setClearing] = useState(false);
+  const [reason, setReason] = useState("");
+  const [clearTarget, setClearTarget] = useState<Asset | null>(null);
   const point = pointFromPercent(x, y, reference);
   const dirty =
     clearing ||
@@ -614,6 +668,21 @@ function DeviceEditor({
   const operator = role === "operator" && asset.stationId === station.id;
   const disabled = busy || Boolean(failure?.conflict);
   const editable = operator && !asset.locked && !disabled && !clearing;
+  // 首台可能只是默认展示，清除前须明确勾选当前图面的这一台。
+  const area = asset.areaId === grid.root.id ? grid.root : grid.frames?.find((f) => f.area.id === asset.areaId)?.area;
+  const identifiable =
+    operator &&
+    !asset.locked &&
+    asset.marked &&
+    !!asset.position &&
+    devices.includes(asset) &&
+    [station.name, asset.id, asset.name, asset.areaId, asset.areaName].every(
+      (v) => typeof v === "string" && v.trim(),
+    ) &&
+    area?.name === asset.areaName &&
+    grid.root.id === station.id;
+  const canChoose = identifiable && grid.display.markers && !dirty && !disabled;
+  const previewClear = canChoose && clearTarget === asset ? () => setClearing(true) : undefined;
 
   useLayoutEffect(() => {
     if (!dirty && !busy) return;
@@ -664,6 +733,15 @@ function DeviceEditor({
           disabled={busy || dirty}
           preview={clearing ? null : (point ?? asset.position)}
           place={editable ? place : undefined}
+          clear={
+            operator
+              ? {
+                  checked: clearTarget === asset,
+                  choose: canChoose ? (checked) => setClearTarget(checked ? asset : null) : undefined,
+                  preview: previewClear,
+                }
+              : undefined
+          }
         />
         <div className="min-w-0 space-y-3 text-[0.8125rem]">
           <h3 className="panel-title">位置标注 · {asset.areaName}</h3>
@@ -732,7 +810,9 @@ function DeviceEditor({
               )}
               {dirty && failure?.conflict && (
                 <p role="status" className="text-xs">
-                  {clearing ? "清除结果待核对。" : "已保留位置预览。"}点“撤销”后将重新读取位置和锁定状态。
+                  {clearing
+                    ? "请勿重复提交。点“撤销”仅退出预览并重读位置，再查看标注履历核对。"
+                    : "已保留位置预览。点“撤销”后将重新读取位置和锁定状态。"}
                 </p>
               )}
               {dirty && !failure?.conflict && point && !clearing && (
@@ -740,19 +820,29 @@ function DeviceEditor({
                   预览尚未保存{relation(asset.stationId, point)}。请先保存或撤销再切换站点、页签或筛选。
                 </p>
               )}
-              {clearing && !failure?.conflict && (
-                <p role="alert" className="text-destructive">
-                  确认清除 {asset.name} 的标注？
-                </p>
+              {clearing && (
+                <>
+                  <ClearPositionPreview stationName={station.name} asset={asset} />
+                  <label htmlFor="asset-clear-reason" className="block space-y-1">
+                    清除原因（选填，最多 200 字）
+                    <Input
+                      id="asset-clear-reason"
+                      value={reason}
+                      maxLength={200}
+                      disabled={disabled}
+                      onChange={(event) => setReason(event.target.value)}
+                    />
+                  </label>
+                </>
               )}
               <div className="flex flex-wrap gap-2">
                 {clearing ? (
                   <Button
                     variant="destructive"
-                    disabled={disabled}
-                    onClick={() => write({ x: null, y: null }, "已清除标注")}
+                    disabled={disabled || !identifiable || clearTarget !== asset}
+                    onClick={() => write({ x: null, y: null, reason: reason.trim() || undefined }, "已清除标注")}
                   >
-                    确认清除
+                    {busy ? "正在核对…" : "确认清除"}
                   </Button>
                 ) : (
                   <Button
@@ -771,6 +861,8 @@ function DeviceEditor({
                     onClick={() => {
                       setDraft(initial);
                       setClearing(false);
+                      setReason("");
+                      setClearTarget(null);
                     }}
                   >
                     <RotateCcw />
@@ -796,11 +888,18 @@ function DeviceEditor({
                   size="sm"
                   variant="ghost"
                   className="text-destructive"
-                  disabled={disabled}
-                  onClick={() => setClearing(true)}
+                  disabled={!previewClear}
+                  onClick={previewClear}
                 >
                   清除标注
                 </Button>
+              )}
+              {!asset.locked && !previewClear && (
+                <p className="text-muted-foreground text-xs">
+                  {!identifiable && "请刷新核对设备和区域。"}
+                  {identifiable &&
+                    (grid.display.markers ? "清除前请在图面工具栏勾选当前标注。" : "清除前请先显示设备。")}
+                </p>
               )}
             </div>
           )}

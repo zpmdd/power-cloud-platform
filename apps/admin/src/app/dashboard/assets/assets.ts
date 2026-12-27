@@ -203,11 +203,103 @@ export function positionLabel(asset: Asset) {
   return asset.position ? pointLabel(asset.position) : "未标注";
 }
 
-export type PositionChange = Point | { locked: boolean } | { x: null; y: null };
+export type PositionChange = Point | { locked: boolean } | { x: null; y: null; reason?: string };
+
+export const positionActions = {
+  mark: "标注",
+  move: "移动",
+  clear: "清除标注",
+  lock: "锁定",
+  unlock: "解锁",
+  save: "原值保存",
+};
+
+export type PositionEntry = Pick<Asset, "stationId" | "areaId" | "areaName" | "version" | "position" | "locked"> & {
+  deviceId: string;
+  deviceName: string;
+  beforeVersion: number;
+  beforePosition: Point | null;
+  beforeLocked: boolean;
+  action: keyof typeof positionActions;
+  role: Role;
+  at: string;
+  reason: string | null;
+};
+
+export function positionHistoryPath(asset: Asset) {
+  return stationPath(asset.stationId, `assets/${encodeURIComponent(asset.id)}/position/history`);
+}
+
+function validPoint(point: Point | null | undefined) {
+  return point === null || (!!point && [point.x, point.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1));
+}
+
+export function validPositionHistory(asset: Asset, rows: PositionEntry[]) {
+  // 旧版只有当时的最新点，不能按当前版本推算历史条数。
+  return (
+    Array.isArray(rows) &&
+    rows.every(
+      (row, index) =>
+        row?.stationId === asset.stationId &&
+        row.deviceId === asset.id &&
+        [row.deviceName, row.areaId, row.areaName].every((value) => typeof value === "string" && value.trim()) &&
+        Number.isSafeInteger(row.version) &&
+        row.version > 1 &&
+        row.beforeVersion === row.version - 1 &&
+        (!index || row.version < rows[index - 1].version) &&
+        validPoint(row.beforePosition) &&
+        validPoint(row.position) &&
+        typeof row.beforeLocked === "boolean" &&
+        typeof row.locked === "boolean" &&
+        Object.hasOwn(positionActions, row.action) &&
+        row.role === "operator" &&
+        typeof row.at === "string" &&
+        Number.isFinite(Date.parse(row.at)) &&
+        (row.reason === null || typeof row.reason === "string"),
+    )
+  );
+}
+
+export function matchesPositionClear(asset: Asset, saved: Asset, rows: PositionEntry[], reason?: string) {
+  if (!validPositionHistory(asset, rows)) return false;
+  const entry = rows.find((row) => row.version === saved.version);
+  return (
+    !!entry &&
+    entry.action === "clear" &&
+    entry.beforeVersion === asset.version &&
+    entry.deviceName === asset.name &&
+    saved.name === asset.name &&
+    entry.areaId === asset.areaId &&
+    entry.areaName === asset.areaName &&
+    saved.areaName === asset.areaName &&
+    entry.beforePosition?.x === asset.position?.x &&
+    entry.beforePosition?.y === asset.position?.y &&
+    entry.beforeLocked === asset.locked &&
+    entry.position === null &&
+    entry.locked === saved.locked &&
+    entry.at === saved.updatedAt &&
+    entry.reason === (reason?.trim() || null)
+  );
+}
 
 export async function savePosition(role: Role, asset: Asset, change: PositionChange, signal: AbortSignal) {
   if (role !== "operator") throw new ApiError("当前角色只读，不能修改位置。", 403);
   if (asset.locked && "x" in change) throw new ApiError("位置已锁定，请先解锁。", 409);
+  if (!("x" in change) || change.x !== null) return updatePosition(role, asset, change, signal);
+  if (!asset.marked || !asset.position) throw new ApiError("当前设备未标注，请重新加载核对。", 409);
+
+  // 位置回执不含清除原因。只读核对同一次留版，结果不明时沿用冲突保护，禁止重发。
+  try {
+    const saved = await updatePosition(role, asset, change, signal);
+    const rows = await jsonRequest<PositionEntry[]>(role, positionHistoryPath(asset), signal);
+    if (matchesPositionClear(asset, saved, rows, change.reason)) return saved;
+  } catch (error) {
+    if (signal.aborted || (error instanceof ApiError && error.status === 409)) throw error;
+  }
+  throw new ApiError("清除回执与标注履历暂未核清。", 409);
+}
+
+async function updatePosition(role: Role, asset: Asset, change: PositionChange, signal: AbortSignal) {
   const path = stationPath(asset.stationId, `assets/${encodeURIComponent(asset.id)}/position`);
   const saved = await jsonRequest<Detail | null>(role, path, signal, {
     method: "PUT",
