@@ -95,22 +95,24 @@ export function WorkStationCell({ name, review }: { name: string; review: boolea
 const icons = { 查看: Eye, 审核: Check, 填报: PencilLine, 补充: PencilLine };
 
 export function WorkActionButton({
+  entry,
   taskId,
   label,
   onClick,
 }: {
+  entry: WorkProps["entry"];
   taskId: string;
   label: keyof typeof icons;
   onClick: MouseEventHandler<HTMLButtonElement>;
 }) {
   const Icon = icons[label];
-  const audit = label === "审核";
+  const showHint = label === "审核" || (label === "查看" && entry !== "inspection-review");
   const button = (
     <Button
       size="sm"
       variant="ghost"
       className="text-(--series-primary)"
-      title={audit ? undefined : label}
+      title={showHint ? undefined : label}
       aria-label={`${label} · ${taskId}`}
       data-task={label === "查看" ? taskId : undefined}
       onClick={onClick}
@@ -119,7 +121,7 @@ export function WorkActionButton({
       {label}
     </Button>
   );
-  return audit ? reviewHint(label, button) : button;
+  return showHint ? reviewHint(label, button) : button;
 }
 
 export function WorkList({
@@ -329,20 +331,19 @@ export function WorkList({
                       <td>{workStatus(task)}</td>
                       <td>
                         {entry === "inspection-maintain" && label !== "查看" && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="text-(--series-primary)"
-                            aria-label={`查看 · ${task.id}`}
-                            title="查看"
-                            data-task={task.id}
+                          <WorkActionButton
+                            entry={entry}
+                            taskId={task.id}
+                            label="查看"
                             onClick={(e) => showTabs([task], e.currentTarget)}
-                          >
-                            <Eye />
-                            查看
-                          </Button>
+                          />
                         )}
-                        <WorkActionButton taskId={task.id} label={label} onClick={(e) => show(task, e.currentTarget)} />
+                        <WorkActionButton
+                          entry={entry}
+                          taskId={task.id}
+                          label={label}
+                          onClick={(e) => show(task, e.currentTarget)}
+                        />
                         {entry === "inspection-maintain" && hasTaskHistory(task) && (
                           <Button
                             variant="ghost"

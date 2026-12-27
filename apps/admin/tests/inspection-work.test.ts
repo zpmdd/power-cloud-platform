@@ -38,7 +38,12 @@ test("虚构巡检审核列表以站名格和审核按钮触发浮签，保留�
       TooltipProvider,
       null,
       createElement(WorkStationCell, { name: stationName, review: true }),
-      createElement(WorkActionButton, { taskId: task.id, label: "审核", onClick: () => undefined }),
+      createElement(WorkActionButton, {
+        entry: "inspection-review",
+        taskId: task.id,
+        label: "审核",
+        onClick: () => undefined,
+      }),
     ),
   );
   assert.match(html, /<td[^>]*data-slot="tooltip-trigger"/);
@@ -48,14 +53,36 @@ test("虚构巡检审核列表以站名格和审核按钮触发浮签，保留�
   assert.doesNotMatch(html, /\stitle=/);
 });
 
-test("虚构巡检普通站名和查看按钮沿用原生标题", () => {
+test("虚构巡检普通站名和审核列表的查看按钮沿用原生标题", () => {
   const cell = renderToStaticMarkup(createElement(WorkStationCell, { name: stationName, review: false }));
   const view = renderToStaticMarkup(
-    createElement(WorkActionButton, { taskId: task.id, label: "查看", onClick: () => undefined }),
+    createElement(WorkActionButton, {
+      entry: "inspection-review",
+      taskId: task.id,
+      label: "查看",
+      onClick: () => undefined,
+    }),
   );
   assert.ok(cell.includes(`title="${stationName}"`));
   assert.ok(view.includes('title="查看"'));
   assert.ok(view.includes(`data-task="${task.id}"`));
+});
+
+test("虚构巡检新建和维护列表由查看按钮直接触发浮签，保留回焦编号和可访问名", () => {
+  for (const entry of ["inspection-create", "inspection-maintain"] as const) {
+    const html = renderToStaticMarkup(
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(WorkActionButton, { entry, taskId: task.id, label: "查看", onClick: () => undefined }),
+      ),
+    );
+    assert.equal(html.match(/<button\b/g)?.length, 1);
+    assert.match(html, /<button[^>]*data-slot="tooltip-trigger"[^>]*>.*查看<\/button>/);
+    assert.ok(html.includes(`data-task="${task.id}"`));
+    assert.ok(html.includes(`aria-label="查看 · ${task.id}"`));
+    assert.doesNotMatch(html, /\stitle=/);
+  }
 });
 
 test("巡检详情使用任务所存的计划年度、起止日期和状态", () => {
