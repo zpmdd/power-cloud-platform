@@ -41,6 +41,7 @@ import {
   type Unit,
   type Values,
 } from "./metering";
+import { PlanHistory } from "./plan-detail";
 
 type ChangedValues = Values & { generationKwh?: number | null };
 export type Change = {
@@ -243,7 +244,16 @@ function ReadingForm({
         </DialogHeader>
         {history ? (
           <>
-            {(!dayHistory || lookup.legacy || trace?.events.length === 0) && <Changes path={path} unit={unit} />}
+            {isPlan && (
+              <PlanHistory
+                source="export"
+                period={period}
+                version={target.version}
+                value={target.values.kwh ?? null}
+                unit={unit}
+              />
+            )}
+            {dayHistory && (lookup.legacy || trace?.events.length === 0) && <Changes path={path} unit={unit} />}
             {trace && trace.events.length > 0 && <TraceHistory trace={trace} unit={unit} />}
             {dayHistory && !lookup.legacy && !trace && <Pending {...lookup} />}
           </>

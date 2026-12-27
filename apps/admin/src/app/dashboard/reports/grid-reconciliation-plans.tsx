@@ -11,9 +11,17 @@ import { gridKwhSum } from "./report";
 
 type Plan = Reconciliation["plans"][number];
 
+export function planBasis(row: Plan) {
+  if (!row.available) return "计划未核";
+  if (row.planKwh === null) return "当前未填";
+  if (row.firstVersion === undefined) return "本段首版不可核（服务未提供首版号）";
+  if (row.firstVersion === null) return "本段首版不可核";
+  return row.version === row.firstVersion ? "当前即本段首版" : `本段首版 V${row.firstVersion}`;
+}
+
 function Completion({ row, days, unit }: { row: Plan; days: number; unit: Unit }) {
   function comparison(plan: number | null) {
-    if (plan === null) return "未建计划";
+    if (plan === null) return planBasis(row);
     if (!plan) return "零计划，暂不计算";
     const result = planProgress(row.actualKwh, plan, row.count === days);
     if (!result) return "实绩未报";
@@ -33,17 +41,20 @@ function Completion({ row, days, unit }: { row: Plan; days: number; unit: Unit }
       </p>
       <dl className="space-y-2">
         <div>
-          <dt>{row.planKwh === null ? "当前计划" : `当前 V${row.version} · ${amount(row.planKwh, unit)} ${unit}`}</dt>
+          <dt>
+            {row.planKwh === null ? "当前计划" : `当前 V${row.version} · ${amount(row.planKwh, unit)} ${unit}`}
+            {row.firstVersion != null && row.version === row.firstVersion && "（本段首版）"}
+          </dt>
           <dd className="font-medium">{comparison(row.planKwh)}</dd>
         </div>
-        {row.planKwh !== null && row.version !== 1 && (
+        {row.planKwh !== null && (row.firstVersion == null || row.version !== row.firstVersion) && (
           <div className="border-t pt-2">
             {row.firstKwh == null ? (
-              <dt className="text-muted-foreground">首版计划未核，暂不对比。</dt>
+              <dt className="text-muted-foreground">{planBasis(row)}，暂不对比。</dt>
             ) : (
               <>
                 <dt>
-                  首版 V1 · {amount(row.firstKwh, unit)} {unit}
+                  {planBasis(row)} · {amount(row.firstKwh, unit)} {unit}
                 </dt>
                 <dd className="font-medium">{comparison(row.firstKwh)}</dd>
               </>

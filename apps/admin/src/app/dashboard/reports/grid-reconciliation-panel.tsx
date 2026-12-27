@@ -16,6 +16,7 @@ import { pageFor } from "../_components/workspace/navigation";
 import { amount, flag, labels, rate, types, type Unit } from "../metering/metering";
 import { type Reconciliation, type ReconciliationDay, readGridReconciliation } from "./grid-reconciliation";
 import { canExportDays, type DailyExport, exportGridDays } from "./grid-reconciliation-export";
+import { planBasis } from "./grid-reconciliation-plans";
 import { ReconciliationTrial } from "./grid-reconciliation-trial-panel";
 import { type GridReport, useReportFilter } from "./grid-report";
 import { gridKwhSum, reportedSum } from "./report";
@@ -29,8 +30,7 @@ function reportedAmount(value: number | null, unit: Unit) {
 }
 
 function planNote(plan: Reconciliation["plans"][number]) {
-  if (!plan.available) return "计划未核";
-  if (plan.planKwh === null) return "未建计划";
+  if (!plan.available || plan.planKwh === null) return planBasis(plan);
   if (plan.planKwh === 0) return "零计划，无完成率";
   if (plan.actualKwh === null) return "实绩未报";
   return "";
@@ -50,6 +50,7 @@ function PlanChecks({ data, unit }: { data: Reconciliation; unit: Unit }) {
             <dd className="text-sm tabular-nums">
               实绩 {reportedAmount(plan.actualKwh, unit)} / 计划 {amount(plan.planKwh, unit)}{" "}
               {available && version(plan.version)}
+              {available && ` · ${planBasis(plan)}`}
               {reason && ` · ${reason}`}
             </dd>
             <dd className="text-muted-foreground text-xs leading-5 tabular-nums">
@@ -329,7 +330,9 @@ function LastReading({ previous, data, unit }: { previous: Comparison; data: Rec
       (old.count === row.count &&
         old.actualKwh === row.actualKwh &&
         old.planKwh === row.planKwh &&
-        old.version === row.version)
+        old.version === row.version &&
+        old.firstVersion === row.firstVersion &&
+        old.firstKwh === row.firstKwh)
     )
       return [];
     return [
@@ -354,7 +357,7 @@ function LastReading({ previous, data, unit }: { previous: Comparison; data: Rec
   });
   if (!changes.length && !readings.length && !days.length) return null;
   function plan(row: Comparison["plans"][number]) {
-    return row.planKwh === null ? "未建" : `${amount(row.planKwh, unit)} V${row.version}`;
+    return row.planKwh === null ? planBasis(row) : `${amount(row.planKwh, unit)} V${row.version}`;
   }
   return (
     <section className="bg-muted/50 mx-4 mt-3 space-y-2 rounded-md p-3 text-sm leading-6 tabular-nums @xl:mx-5">
@@ -374,6 +377,12 @@ function LastReading({ previous, data, unit }: { previous: Comparison; data: Rec
               <dd>
                 计划 {plan(old)} → {plan(row)}
               </dd>
+              {(old.firstVersion !== row.firstVersion || old.firstKwh !== row.firstKwh) && (
+                <dd>
+                  {planBasis(old)} {amount(old.firstKwh ?? null, unit)} → {planBasis(row)}{" "}
+                  {amount(row.firstKwh ?? null, unit)}
+                </dd>
+              )}
               <dd>
                 已报合计变化{" "}
                 {delta === null ? "缺报，暂不计算" : `${delta > 0 ? "+" : ""}${amount(delta, unit)} ${unit}`}

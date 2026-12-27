@@ -31,7 +31,7 @@ export type Summary = {
   };
 };
 
-export type PlanRow = Summary & { month: string; exportPlanVersion: number | null };
+export type PlanRow = Summary & { month: string; generationPlanVersion?: number; exportPlanVersion: number | null };
 export type Annual = { year: string; months: PlanRow[]; total: Summary };
 export type Monthly = PlanRow & { stationId: string; days: Reading[]; snapshot?: string };
 

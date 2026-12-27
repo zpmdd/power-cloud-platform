@@ -23,6 +23,7 @@ export type TicketReport = {
 };
 
 type Value = number | null;
+type PlanPair = { generation: Value; export: Value };
 type NextMonthLoss = { stationId: string; month: string; total: number; known: number; reportedKwh: Value };
 type Source = {
   stationId: string;
@@ -31,7 +32,8 @@ type Source = {
   meter: Monthly | null;
   generation?: GenerationPlan;
   defects?: TicketReport;
-  firstPlans?: { generation: Value; export: Value };
+  firstPlans?: PlanPair;
+  firstPlanVersions?: PlanPair;
   nextMonthLoss?: NextMonthLoss | null;
 };
 
@@ -198,7 +200,7 @@ function followingLoss(source: Source) {
 }
 
 export function reconcileMonth(source: Source) {
-  const { stationId, month, grid, meter, generation, defects, firstPlans } = source;
+  const { stationId, month, grid, meter, generation, defects, firstPlans, firstPlanVersions } = source;
   const n = daysInMonth(month);
   const row = grid.months[0];
   requireSource(
@@ -299,11 +301,20 @@ export function reconcileMonth(source: Source) {
     const plan = (fromGeneration ? generation?.planKwh : meter.metrics.export.planKwh) ?? null;
     const version = fromGeneration ? generation?.planVersion : meter.exportPlanVersion;
     const first = firstPlans?.[kind];
-    if (firstPlans !== undefined)
+    const firstVersion = firstPlanVersions?.[kind];
+    if (firstPlans !== undefined || firstPlanVersions !== undefined)
       requireSource(
         first !== undefined &&
           validAmount(first) &&
-          (first === null || (plan !== null && (version !== 1 || first === plan))),
+          (first === null || (plan !== null && (version !== 1 || first === plan))) &&
+          (firstPlanVersions === undefined ||
+            (first === null
+              ? firstVersion === null
+              : firstVersion != null &&
+                versioned(firstVersion) &&
+                version != null &&
+                firstVersion <= version &&
+                (firstVersion !== version || first === plan))),
         "月计划首版与本次数据不符，请重新核对。",
       );
     const metric = row.metrics[kind];
@@ -314,13 +325,17 @@ export function reconcileMonth(source: Source) {
       issues.push(`${checks[index].key}计划版本未核。`);
     const mismatch =
       plan !== metric?.planKwh ||
-      (!fromGeneration && version !== row.exportPlanVersion) ||
+      (fromGeneration
+        ? [row.generationPlanVersion, meter.generationPlanVersion].some((v) => v !== undefined && v !== version)
+        : version !== row.exportPlanVersion) ||
       computed.completionRate !== metric?.completionRate ||
       computed.deviationKwh !== metric?.deviationKwh;
     return {
       ...computed,
       kind,
-      firstKwh: first,
+      // 旧响应只有原始数值，无法据此确定当前填报段的起点。
+      firstVersion,
+      firstKwh: firstVersion == null ? null : first,
       count,
       version,
       mismatch,
@@ -457,7 +472,8 @@ type ReconciliationReport = {
   meter: Monthly;
   generation: GenerationPlan;
   defects: TicketReport;
-  firstPlans?: Source["firstPlans"];
+  firstPlans?: PlanPair;
+  firstPlanVersions?: PlanPair;
   nextMonthLoss?: Source["nextMonthLoss"];
 };
 
@@ -549,6 +565,7 @@ function checkedReport(report: ReconciliationReport | null, stationId: string, m
     generation,
     defects,
     firstPlans: report.firstPlans,
+    firstPlanVersions: report.firstPlanVersions,
     nextMonthLoss: report.nextMonthLoss,
   });
   requireSource(!data.issues.length, `${data.issues.join(" ")} 请重新核对。`);

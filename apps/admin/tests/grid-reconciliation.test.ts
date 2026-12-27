@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import type { Metric, Monthly, Reading } from "../src/app/dashboard/metering/metering";
+import { PlanVersions } from "../src/app/dashboard/metering/plan-detail";
 import {
   type GenerationPlan,
   readGridReconciliation,
@@ -796,32 +797,113 @@ test("同一次查询绑定原筛选、站月和报表快照，显示服务截�
   }
 });
 
+test("虚构月计划 · 计量与核差分别采用发电重录零首版、上网当前首版", () => {
+  const x = sample("demo");
+  x.generation.planVersion = 4;
+  x.meter.generationPlanVersion = 4;
+  const data = reconcileMonth({
+    ...x,
+    firstPlans: { generation: 0, export: 80 },
+    firstPlanVersions: { generation: 3, export: 2 },
+  });
+  assert.deepEqual(
+    data.plans.map((p) => [p.firstVersion, p.firstKwh, p.completionRate]),
+    [
+      [3, 0, 81],
+      [2, 80, 87.5],
+    ],
+  );
+  const { snapshot, asOf } = combined(x);
+  const html = renderToStaticMarkup(createElement(ReconciliationDetails, { data, unit: "kWh", snapshot, asOf }));
+  assert.match(html, /计划试算.*当前 V4.*本段首版 V3 · 0 kWh.*零计划，暂不计算/);
+  assert.match(html, /当前 V2 · 80 kWh（本段首版）.*87\.500%/);
+});
+
+test("虚构月计划 · 原月保留撤回依据，同值重录从新段开始", () => {
+  const first = {
+    version: 1,
+    values: { kwh: 0 },
+    reason: "虚构首录",
+    role: "operator" as const,
+    at: "2028-02-01T08:00:00+08:00",
+  };
+  const withdrawn = {
+    ...first,
+    action: "withdraw" as const,
+    before: first.values,
+    after: null,
+    reason: "虚构原月依据",
+    at: "2028-02-01T09:00:00+08:00",
+  };
+  const after = { ...first, version: 2, reason: "虚构重录依据", at: "2028-02-02T08:00:00+08:00" };
+  const gap = renderToStaticMarkup(
+    createElement(PlanVersions, {
+      unit: "kWh",
+      history: {
+        versions: [first],
+        events: [withdrawn],
+        firstVersion: null,
+        firstKwh: null,
+        activeVersion: null,
+        activeKwh: null,
+      },
+    }),
+  );
+  assert.match(gap, /当前未填，无有效首版。末版已撤回，尚未重录。.*撤回 V1 · 0 kWh → 未填.*虚构原月依据/);
+  const resumed = renderToStaticMarkup(
+    createElement(PlanVersions, {
+      unit: "kWh",
+      history: {
+        versions: [first, after],
+        events: [withdrawn, { ...after, action: "reentry", reentryOf: 1, before: null, after: after.values }],
+        firstVersion: 2,
+        firstKwh: 0,
+        activeVersion: 2,
+        activeKwh: 0,
+      },
+    }),
+  );
+  assert.match(
+    resumed,
+    /当前 V2.*本段首版 V2 · 0 kWh.*重录首版（承接 V1 撤回）.*虚构重录依据.*原始首版.*虚构首录.*虚构原月依据/,
+  );
+});
+
+test("虚构月计划 · 旧服务仅有首值时保留现值及完成率并说明依据", () => {
+  const x = sample("demo");
+  const data = reconcileMonth({ ...x, firstPlans: { generation: 50, export: 0 } });
+  const { snapshot, asOf } = combined(x);
+  const html = renderToStaticMarkup(createElement(ReconciliationDetails, { data, unit: "kWh", snapshot, asOf }));
+  assert.match(html, /当前 V3 · 100 kWh.*81\.000%.*本段首版不可核（服务未提供首版号）.*当前 V2 · 80 kWh.*87\.500%/);
+  assert.doesNotMatch(html, /首版 V1/);
+});
+
 test("同次核对独立显示发电和上网首版，零、断档、旧服务和缺报均不冒认", async () => {
   for (const station of ["S1", "S2"]) {
     const x = sample(station);
-    const read = async (firstPlans?: unknown) => {
+    const read = async (firstPlans?: unknown, firstPlanVersions?: unknown) => {
       const result = await readGridReconciliation(
         station,
         x.month,
         x.grid,
         singleMonth,
-        async <T>() => ({ ...combined(x), firstPlans }) as T,
+        async <T>() => ({ ...combined(x), firstPlans, firstPlanVersions }) as T,
       );
       return renderToStaticMarkup(createElement(ReconciliationDetails, { ...result, unit: "kWh" }));
     };
-    const html = await read({ generation: 0, export: 100 });
+    const html = await read({ generation: 0, export: 100 }, { generation: 1, export: 1 });
     assert.match(html, /计划试算.*已报 1\/29 天.*当前 V3.*81\.000%.*首版 V1 · 0 kWh.*零计划/);
     assert.match(html, /当前 V2.*87\.500%.*首版 V1 · 100 kWh.*70\.000%.*补齐前不判达标/);
     assert.doesNotMatch(html, /按全额试算/);
-    const partial = await read({ generation: 50, export: null });
-    assert.match(partial, /首版 V1 · 50 kWh.*162\.000%.*补齐前不判达标.*首版计划未核/);
+    const partial = await read({ generation: 50, export: null }, { generation: 1, export: null });
+    assert.match(partial, /首版 V1 · 50 kWh.*162\.000%.*补齐前不判达标.*本段首版不可核/);
     assert.doesNotMatch(await read(), /首版 V1/);
     for (const first of [null, [], {}, { generation: -1, export: 5 }, { generation: 1, export: 0.5 }])
       await assert.rejects(read(first), /月计划首版/);
     x.generation.planVersion = 1;
     await assert.rejects(read({ generation: 99, export: 80 }), /月计划首版/);
-    const current = await read({ generation: 100, export: 80 });
-    assert.equal(current.match(/首版 V1/g)?.length, 1);
+    const current = await read({ generation: 100, export: 80 }, { generation: 1, export: 1 });
+    assert.equal(current.slice(current.indexOf("计划试算")).match(/首版 V1/g)?.length, 1);
   }
 });
 
