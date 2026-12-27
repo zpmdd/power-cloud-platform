@@ -263,6 +263,37 @@ def _verify_editable_plan(body, plan):
     check(not plan.get("removed"), 409, "巡检方案已移出目录，仅可查阅")
 
 
+def _retained_configuration(plan):
+    """仅复制当前方案原值，启停状态和引用版本都属于留存内容。"""
+    count = plan.get("plannedExecutionCount")
+    check(type(plan.get("enabled")) is bool and plan.get("removed", False) is False
+          and plan.get("cycle") in ("每日", "每周", "每月", "每季", "每年")
+          and (count is None or type(count) is int and 0 <= count <= 9007199254740991),
+          409, "当前巡检方案配置不完整或已移出，请刷新核对")
+    _text(plan.get("name"), "巡检方案名称")
+    _text(plan.get("workPlan"), "生产工作计划")
+    _text(plan.get("description", ""), "方案描述", 300, optional=True)
+    return dict(plan, removed=True, confirmed=True)
+
+
+def _remove_plan(db, sid, plan, body, role):
+    fields = {"stationId", "id", "name", "version", "confirmed", "reason"}
+    check(body.keys() == fields and body["confirmed"] is True, 400, "请核对并确认移出单份巡检方案")
+    check(body["stationId"] == sid == plan.get("stationId") and body["id"] == plan["id"]
+          and body["name"] == plan["name"], 409, "所选巡检方案与本站原件不符，请刷新核对")
+    check(type(plan.get("version")) is int and plan["version"] > 0, 409, "仅可移出已有正式版本的巡检方案")
+    _verify_editable_plan(body, plan)
+    reason = _text(body["reason"], "移出原因", 200)
+    data = _retained_configuration(plan)
+    originals = _bound(db, sid, plan.get("bindings"))
+    for ref, standard in zip(plan["bindings"], originals):
+        check(standard.get("stationId") == sid and standard.get("id") == ref["id"]
+              and standard.get("version") == ref["version"] and isinstance(standard["items"], list),
+              409, "巡检方案的原标准版本不符，请核对")
+    saved = _append(db, sid, "plan", plan["id"], plan["version"] + 1, data, role, reason)
+    return dict(saved, canAssign=False)
+
+
 def _save_plan(db, sid, current, body, role):
     creating = current is None
     if not creating:
@@ -448,14 +479,17 @@ def handle(db, method, sid, tail, query, role, body):
             return _save_standard(db, sid, None, body, role)
         raise Problem(404, "资源不存在")
     action = path[1:]
-    check(not action or action == ["history"] or (is_plan and action in (["impact"], ["references"])),
-          404, "路径不存在")
+    removing = is_plan and method == "POST" and action == ["remove"]
+    check(not action or action == ["history"] or removing
+          or (is_plan and action in (["impact"], ["references"])), 404, "路径不存在")
     key = path[0]
     kind = "plan" if is_plan else "standard"
     if is_plan:
         # 原号查询也服务已派任务的原版本核对，须涵盖两个目录。
         plan = next((p for p in _plans(db, sid, removed=None) if p["id"] == key), None)
         check(plan, 404, "巡检方案不存在")
+        if removing:
+            return _remove_plan(db, sid, plan, body, role)
     if method == "PUT" and action == ["references"]:
         return _update_references(db, sid, plan, body, role)
     if method == "PUT" and not action:

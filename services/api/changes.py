@@ -218,6 +218,8 @@ def _changes(sid, resource, tail, result):
         if tail[:1] == ["plans"]:
             if tail[-1] == "references":
                 label = "更新巡检方案标准引用"
+            elif tail[-1] == "remove":
+                label = "移出巡检方案"
             else:
                 label = "新增巡检方案" if len(tail) == 1 else "修订巡检方案"
             yield "inspectionPlan", label, result["id"], result["version"]
