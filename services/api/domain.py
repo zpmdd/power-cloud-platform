@@ -370,10 +370,32 @@ def task_receipt(task, *, imported=False):
     return dict(task, taskRevision=task_revision(task))
 
 
+def _check_object_completion(entries, items):
+    """同一标准、同一对象只用派单快照里的第一项作索引，不接受另传的设备或区域名。"""
+    groups = {}
+    for item in items:
+        owner = item.get("inspectionObject")
+        if not isinstance(owner, dict) or owner.get("kind") not in ("device", "area"):
+            continue
+        key = owner.get("id" if owner["kind"] == "device" else "name")
+        standard, version = item.get("standardId"), item.get("standardVersion")
+        if isinstance(standard, str) and standard and type(version) is int and isinstance(key, str) and key:
+            groups.setdefault((standard, version, owner["kind"], key), item["id"])
+    available = set(groups.values())
+    check(isinstance(entries, list) and 0 < len(entries) <= len(available), 400, "请核对巡检对象数量")
+    for entry in entries:
+        check(isinstance(entry, dict) and entry.keys() == {"itemId", "completed"}
+              and isinstance(entry["itemId"], str) and entry["itemId"] in available
+              and type(entry["completed"]) is bool, 400, "请按派单的巡检对象逐条登记完成状态")
+        available.remove(entry["itemId"])
+
+
 def _inspection_record(value, items, photos):
     """实际时间取自本次填报。照片项目按同一提交内的照片顺序保存，空位为任务级照片。"""
-    check(isinstance(value, dict) and value and value.keys() <= {"start", "end", "photoItems"},
+    check(isinstance(value, dict) and value and value.keys() <= {"start", "end", "photoItems", "objectCompletion"},
           400, "请核对巡检执行记录")
+    if "objectCompletion" in value:
+        _check_object_completion(value["objectCompletion"], items)
     if "start" in value or "end" in value:
         for key in ("start", "end"):
             raw = value.get(key)

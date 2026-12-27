@@ -18,6 +18,28 @@ class TaskHistoryTest(unittest.TestCase):
         self.task = domain.change_task(self.db, "S1", self.task["id"], role,
                                        dict(action=action, note="虚构核对", version=self.task["version"]))
 
+    def test_object_completion_belongs_to_its_submission(self):
+        device = dict(kind="device", id="S1-D1", name="虚构逆变器")
+        area = dict(kind="area", name="虚构方阵")
+        items = [dict(id=f"item-{i}", standardId="demo", standardVersion=1, name=f"虚构检查项{i}",
+                      inputType="text", inspectionObject=owner)
+                 for i, owner in enumerate((device, area, device), 1)]
+        task = domain.change_task(self.db, "S1", None, "operator", {"planId": "S1-P1"},
+                                  snapshot=dict(planVersion=1, inspectionItems=items, answers=[]))
+        states = [dict(itemId="item-1", completed=True), dict(itemId="item-2", completed=False)]
+        body = dict(action="submit", note="虚构现场记录", version=task["version"],
+                    answers=[dict(itemId=item["id"], value="虚构记录") for item in items],
+                    inspectionRecord=dict(objectCompletion=states))
+        task = domain.change_task(self.db, "S1", task["id"], "operator", body)
+        self.assertEqual(task["history"][-1]["inspectionRecord"]["objectCompletion"], states)
+        task = domain.change_task(self.db, "S1", task["id"], "reviewer",
+                                  dict(action="return", note="虚构补报", version=task["version"]))
+        body["version"] = task["version"]
+        body["inspectionRecord"] = dict(objectCompletion=[dict(itemId="item-2", completed=True)])
+        saved = domain.change_task(self.db, "S1", task["id"], "operator", body)
+        self.assertEqual(saved["history"][1]["inspectionRecord"]["objectCompletion"], states)
+        self.assertEqual(saved["history"][-1]["inspectionRecord"], body["inspectionRecord"])
+
     def test_original_text_task_remains_actionable(self):
         self.assertNotIn("planVersion", self.task)
         self.assertIs(domain.task_summary(self.task), self.task)
