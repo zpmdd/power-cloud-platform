@@ -1,4 +1,6 @@
-"""虚构原单的整组进度。单笔确认、金额和原件均不参与判定。"""
+"""虚构原单的整组进度。逐笔阶段仅供核对，不决定整组进度。"""
+
+import json
 
 from domain import check, now, report_snapshot
 
@@ -12,23 +14,64 @@ def group_id(row, original):
                             None if ref else row["id"]])
 
 
+def _current(db, sid, start, end):
+    return {row["id"]: dict(row) for row in db.execute("""
+            SELECT id, status, version, at FROM assessments_progress
+            WHERE stationId=? AND month BETWEEN ? AND ?""", (sid, start, end))}
+
+
 def include(db, sid, start, end, rows):
-    groups = {}
+    current = None
     for row in rows:
         original = row.get("original") or row.get("supplement", {}).get("original")
         if original:
-            groups.setdefault(group_id(row, original), []).append(row)
-    if not groups:
-        return
-    for progress in db.execute("""
-            SELECT id, status, version, at FROM assessments_progress
-            WHERE stationId=? AND month BETWEEN ? AND ?""", (sid, start, end)):
-        for row in groups.get(progress["id"], ()):
-            row["groupProgress"] = dict(progress)
+            if current is None:
+                current = _current(db, sid, start, end)
+            state = current.get(group_id(row, original))
+            if state:
+                row["groupProgress"] = state.copy()
+    return current or {}
 
 
 def matches(row, status):
     return "original" in row and row.get("groupProgress", {}).get("status", "unregistered") == status
+
+
+def bases(rows, current, group_ids=None):
+    """只投影整组核对依据。rows 须含所选组的全部原单成员。"""
+    result = {}
+    for row in rows:
+        original = row.get("original")
+        if not original:
+            continue
+        key = group_id(row, original)
+        if group_ids is not None and key not in group_ids:
+            continue
+        if key not in result:
+            state = current.get(key)
+            result[key] = dict(groupId=key, stationId=row["stationId"], month=row["month"],
+                               unit=original["unit"], reference=original.get("reference"),
+                               progressVersion=state["version"] if state else 0,
+                               groupProgress=state, members=[])
+        result[key]["members"].append(dict(recordId=row["id"], version=row["version"], status=row["status"]))
+    for group in result.values():
+        group["members"].sort(key=lambda member: member["recordId"])
+    return result
+
+
+def read_bases(db, sid, start, end, group_ids, current=None):
+    """按站和月份重取成员，不沿用单笔状态、奖惩类型或台账单位筛选。"""
+    if not group_ids:
+        return {}
+    if current is None:
+        current = _current(db, sid, start, end)
+    rows = db.execute("""
+            SELECT r.stationId, r.month, r.id, r.version, r.status, s.detail
+            FROM assessments_records r JOIN assessments_supplements s
+              ON s.stationId=r.stationId AND s.recordId=r.id
+            WHERE r.stationId=? AND r.month BETWEEN ? AND ?""", (sid, start, end))
+    records = (dict(row, original=json.loads(row["detail"]).get("original")) for row in rows)
+    return bases(records, current, group_ids)
 
 
 def save(db, record, status, version):

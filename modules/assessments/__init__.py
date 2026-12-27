@@ -111,7 +111,7 @@ def _period(filters, *, annual=False):
     return dict(periodType="year", year=year), year + "-01", year + "-12"
 
 
-def _list(db, sid, query):
+def _list(db, sid, query, *, include_basis=True):
     filters = _filters(query, YEAR_FIELDS | {"month", "status", "unit", "kind", "groupStatus"})
     period, start, end = _period(filters)
     items = _items(sid)
@@ -141,7 +141,7 @@ def _list(db, sid, query):
             original = json.loads(detail).get("original")
             if original is not None:
                 row["original"] = original
-    progress.include(db, sid, start, end, rows)
+    current = progress.include(db, sid, start, end, rows)
     if "groupStatus" in filters:
         status = filters["groupStatus"]
         check(status in progress.LABELS or status == "unregistered", 400, "整组考核状态无效")
@@ -149,11 +149,20 @@ def _list(db, sid, query):
         rows = [row for row in rows if progress.matches(row, status)]
     # 即便当前结果相同，也要区分不同筛选。全站的单位候选不参与本次明细导出。
     snapshot = report_snapshot(dict(stationId=sid, **period, filters=selected, records=rows))
-    return dict(stationId=sid, **period, notice=NOTICE, supportsSupplement=True, supportsOriginal=True,
-                supportsOriginalItemName=True, supportsGroupProgress=True,
-                items=items, availableUnits=sorted(units), records=rows,
-                rewardFen=sum(r["amountFen"] for r in rows if r["kind"] == "reward"),
-                penaltyFen=sum(r["amountFen"] for r in rows if r["kind"] == "penalty"), snapshot=snapshot)
+    report = dict(stationId=sid, **period, notice=NOTICE, supportsSupplement=True, supportsOriginal=True,
+                  supportsOriginalItemName=True, supportsGroupProgress=True,
+                  items=items, availableUnits=sorted(units), records=rows,
+                  rewardFen=sum(r["amountFen"] for r in rows if r["kind"] == "reward"),
+                  penaltyFen=sum(r["amountFen"] for r in rows if r["kind"] == "penalty"), snapshot=snapshot)
+    # 组依据独立于原导出快照。逐笔筛选只选出组键，不能据筛后行认定全部成员。
+    if include_basis:
+        if selected.keys() & {"status", "kind", "unit"}:
+            keys = {progress.group_id(row, row["original"]) for row in rows if "original" in row}
+            groups = progress.read_bases(db, sid, start, end, keys, current)
+        else:
+            groups = progress.bases(rows, current)
+        report.update(supportsGroupBasis=True, groupBases=groups)
+    return report
 
 
 def _empty_summary(**dimensions):
@@ -336,6 +345,13 @@ def _confirm(db, sid, rid, version, role, at, remark):
 
 def handle(db, method, sid, tail, query, role, body):
     check(station_allowed(db, role, sid), 403, "无该站权限")
+    if method == "GET" and len(tail) == 2 and tail[0] == "groups":
+        month = _month(_filters(query, {"month"}).get("month"))
+        key = tail[1]
+        check(re.fullmatch(r"[a-f0-9]{64}", key), 400, "请提供原单组标识")
+        groups = progress.read_bases(db, sid, month, month, {key})
+        check(key in groups, 404, "该站该月无此原单组，请刷新核对")
+        return groups[key]
     if method == "GET" and tail in ([], ["export"], ["annual"], ["annual", "export"]):
         export = "export" in tail
         params = query.copy()
@@ -347,7 +363,7 @@ def handle(db, method, sid, tail, query, role, body):
             check(group in ("month", "unit"), 400, "汇总方式无效")
             report = _annual(db, sid, filters)
         else:
-            report = _list(db, sid, params)
+            report = _list(db, sid, params, include_basis=not export)
         if not export:
             return report
         check_snapshot(requested, report["snapshot"])
