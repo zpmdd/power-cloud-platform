@@ -150,6 +150,11 @@ def _item(raw, index, objects):
     return item
 
 
+def _reference_open(standard):
+    # 旧版没有停止标记。空框架仍可维护，引用时另核所选版本的项目。
+    return standard.get("referenceStopped", False) is False
+
+
 def _save_standard(db, sid, key, body, role):
     fields = {"name", "sortOrder", "inspectionType", "deviceType", "items", "reason", "groupName", "inspectionAreas"}
     version = 1
@@ -158,6 +163,7 @@ def _save_standard(db, sid, key, body, role):
         fields.add("version")
         previous = _versions(db, sid, "standard", key)
         verify_version(body, previous["version"])
+        check(_reference_open(previous), 409, "巡检标准已停止新引用，原编号仅可查阅")
         version = previous["version"] + 1
         check("items" in body, 400, "请提供完整巡视项目列表")
     check(body.keys() <= fields, 400, "标准字段无效")
@@ -293,7 +299,11 @@ def _remove_plan(db, sid, plan, body, role):
     return dict(saved, canAssign=False)
 
 
-def _save_plan(db, sid, current, body, role):
+def _current_binding(plan, ref):
+    return plan is not None and not plan.get("removed") and ref in plan["bindings"]
+
+
+def _save_plan(db, sid, current, body, role, *, latest_by_id=None):
     creating = current is None
     if not creating:
         _verify_editable_plan(body, current)
@@ -303,6 +313,13 @@ def _save_plan(db, sid, current, body, role):
     check(type(body["enabled"]) is bool, 400, "方案启用状态无效")
     check(body["cycle"] in ("每日", "每周", "每月", "每季", "每年"), 400, "请选择执行周期")
     _bound(db, sid, body["bindings"])
+    for ref in body["bindings"]:
+        # 沿用同号同版与位置、启停无关。新增或换版即使指定历史版，也要核对当前状态。
+        if _current_binding(current, ref):
+            continue
+        latest = (latest_by_id or {}).get(ref["id"]) or _versions(db, sid, "standard", ref["id"])
+        # 新建方案的 409 已用于重名，未选到有效标准按引用参数错误处理。
+        check(_reference_open(latest), 400 if creating else 409, "巡检标准已停止新引用，不能新增绑定或更换版本")
     data = dict(bindings=body["bindings"], enabled=body["enabled"], cycle=body["cycle"],
                 workPlan=_text(body["workPlan"], "生产工作计划"))
     description = _text(body.get("description", (current or {}).get("description", "")), "方案描述", 300, optional=True)
@@ -328,17 +345,18 @@ def _update_references(db, sid, plan, body, role):
     _verify_editable_plan(body, plan)
     check(body.keys() == {"version", "bindings", "reason"}, 400, "仅可提交方案版本、选中引用和变更说明")
     pinned = {ref["id"]: ref["version"] for ref in plan["bindings"]}
+    latest_by_id = {}
     for standard in _bound(db, sid, body["bindings"]):
         key = standard["id"]
         check(key in pinned, 400, "只能更新本方案已引用的标准")
-        latest = _versions(db, sid, "standard", key)
-        check(latest["version"] == standard["version"], 409, "标准版本已变化，请重新核对最新版")
+        latest_by_id[key] = _versions(db, sid, "standard", key)
+        check(latest_by_id[key]["version"] == standard["version"], 409, "标准版本已变化，请重新核对最新版")
         check(standard["version"] > pinned[key], 400, "请仅选择有新版的标准")
         pinned[key] = standard["version"]
     return _save_plan(db, sid, plan, dict(
         version=plan["version"], workPlan=plan["workPlan"], cycle=plan["cycle"],
         enabled=plan["enabled"], reason=body["reason"],
-        bindings=[dict(id=key, version=version) for key, version in pinned.items()]), role)
+        bindings=[dict(id=key, version=version) for key, version in pinned.items()]), role, latest_by_id=latest_by_id)
 
 
 def _detail(db, sid, plan, version=None):
@@ -347,19 +365,27 @@ def _detail(db, sid, plan, version=None):
     return dict(row, name=plan["name"], standards=standards)
 
 
+def _reference_changes(plan, bindings, latest):
+    updates, stopped = [], []
+    for ref in bindings:
+        standard = latest[ref["id"]]
+        if not _reference_open(standard):
+            stopped.append(dict(ref, stoppedVersion=standard["version"], currentBinding=_current_binding(plan, ref)))
+        elif standard["version"] > ref["version"]:
+            updates.append(standard)
+    return dict(updates=updates, stoppedReferences=stopped)
+
+
 def _impact(db, sid, plan, version):
     # 实时统计与候选新版独立返回，保持派单详情和历史快照不变。
     selected = _detail(db, sid, plan, version)
     previous = None
     if selected["version"] > 1:
         previous = _detail(db, sid, plan, selected["version"] - 1)
-    updates = []
-    for ref in selected["bindings"]:
-        latest = _versions(db, sid, "standard", ref["id"])
-        if latest["version"] > ref["version"]:
-            updates.append(latest)
+    latest = {ref["id"]: _versions(db, sid, "standard", ref["id"]) for ref in selected["bindings"]}
+    changes = _reference_changes(plan, selected["bindings"], latest)
     tasks = _impact_tasks(db, sid, selected["id"])
-    return dict(plan=selected, previous=previous, updates=updates, **_impact_counts(selected, tasks))
+    return dict(plan=selected, previous=previous, **changes, **_impact_counts(selected, tasks))
 
 
 def _impact_tasks(db, sid, plan_id):
@@ -416,6 +442,13 @@ def _filters(query, allowed):
     return result
 
 
+def _standard_summary(standard):
+    row = standard.copy()
+    row["itemCount"] = len(row.pop("items"))
+    row["canReference"] = _reference_open(row) and row["itemCount"] > 0
+    return row
+
+
 def _catalog(db, sid, query):
     params = _filters(query, {"q", "deviceType", "planId"})
     types = _types(sid)
@@ -436,8 +469,7 @@ def _catalog(db, sid, query):
             continue
         if word not in row["name"].casefold() and word not in row["id"].casefold():
             continue
-        row["itemCount"] = len(row.pop("items"))
-        rows.append(row)
+        rows.append(_standard_summary(row))
     rows.sort(key=lambda s: (s["sortOrder"], s["name"], s["id"]))
     return dict(stationId=sid, deviceTypes=types, plans=configs, items=rows)
 
