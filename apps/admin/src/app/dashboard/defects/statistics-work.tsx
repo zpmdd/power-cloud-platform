@@ -1,16 +1,17 @@
 import { type ReactNode, useMemo, useState } from "react";
 
-import { ChartColumn, X } from "lucide-react";
+import { ChartColumn, Download, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, Station } from "@/lib/power";
 import { stationOptions } from "@/lib/station-options";
 
 import { reportSites } from "../_components/report-selection";
 import { useStation } from "../_components/scope";
-import { Empty, Pending } from "../_components/state";
+import { Empty, Failure, Pending } from "../_components/state";
 import { useTableRows } from "../organization/list-tools";
 import { useStationBatch } from "../reports/owner-report";
 import { daysInMonth } from "../reports/report";
@@ -18,6 +19,16 @@ import { belongsToSite, type SiteProfile } from "../stations/profile";
 import { type Category, categoryLabel, queryFor, type Stats } from "./defects";
 import { Choice } from "./fields";
 import { DateFields, rangeError, StatisticsExport } from "./query-controls";
+import {
+  type Dates,
+  type PeriodCounts,
+  pendingRule,
+  periodCells,
+  periodCounts,
+  periodCsv,
+  periodHeaders,
+  periodRule,
+} from "./statistics-period";
 import { useDefectReport } from "./use-defect-report";
 
 type ReportSite = Station & { owner: string; approvedMW: number | null };
@@ -65,6 +76,7 @@ function StationStatistics({ sites, retry }: { sites: Station[]; retry: () => vo
   const query = submitted && selected && !dateError ? queryFor(period) : null;
   const report = useDefectReport(role, stationId, query);
   const data = report.data;
+  const counts = periodCounts(data?.items ?? [], period);
   const path =
     query && data?.snapshot
       ? `${stationPath(stationId, "defects/stats/export")}${query}&snapshot=${data.snapshot}`
@@ -140,14 +152,26 @@ function StationStatistics({ sites, retry }: { sites: Station[]; retry: () => vo
           empty={data?.stats.total === 0}
           reload={report.reload}
         />
+        {counts.added > 0 && counts.completed !== null && selected && data?.snapshot ? (
+          <PeriodDownload
+            key={`period-${path}`}
+            site={selected}
+            period={period}
+            snapshot={data.snapshot}
+            counts={counts}
+            reload={retry}
+          />
+        ) : null}
         <p className="text-muted-foreground w-full text-xs">
-          选择授权电站后按报缺日期（东八区）统计，工作台电站不变。导出包含本次查询的全部分组和工单明细，不含待确认指标。
+          按授权电站的报缺日期（东八区）统计，工作台电站不变。统计 CSV
+          含原分组和工单明细。选定截止日且有新增时可另导出演示横表。
           {data?.snapshot === null && "当前服务未提供统计快照，暂不可导出。"}
         </p>
       </section>
       <StatisticsTables
         site={selected}
         stats={data?.stats}
+        counts={counts}
         categories={data?.categories}
         pending={query && !data ? <Pending error={report.error} reload={report.reload} /> : null}
       />
@@ -155,19 +179,75 @@ function StationStatistics({ sites, retry }: { sites: Station[]; retry: () => vo
   );
 }
 
-const measures = ["期内新增缺陷", "期内逾期完成", "期内合格", "期内未完成", "消缺合格率（%）", "消缺完成率（%）"];
+function PeriodDownload({
+  site,
+  period,
+  snapshot,
+  counts,
+  reload,
+}: {
+  site: ReportSite;
+  period: Dates;
+  snapshot: string;
+  counts: PeriodCounts;
+  reload: () => void;
+}) {
+  const { role } = useStation();
+  const { busy, failure, execute } = useOperation();
+  function save() {
+    void execute(
+      async (signal) => {
+        const [current, profile] = await Promise.all([
+          jsonRequest<{ stationId: string; snapshot: string }>(
+            role,
+            stationPath(site.id, "defects/stats/report") + queryFor(period),
+            signal,
+          ),
+          readSite(site, role, signal),
+        ]);
+        if (
+          current.stationId !== site.id ||
+          current.snapshot !== snapshot ||
+          profile.owner !== site.owner ||
+          profile.approvedMW !== site.approvedMW
+        ) {
+          throw new ApiError("统计结果或电站档案已变化，请重新加载并统计。", 409);
+        }
+        return periodCsv(site, period, counts);
+      },
+      (href) => {
+        const link = document.createElement("a");
+        link.href = href;
+        link.download = `电力云平台-缺陷统计-${site.id}-${period.startDate || "不限起日"}至${period.endDate}-虚构演示.csv`;
+        link.click();
+      },
+    );
+  }
+  return (
+    <>
+      <Button variant="outline" disabled={busy || failure?.conflict} onClick={save}>
+        <Download />
+        {busy ? "核对中…" : "导出演示横表"}
+      </Button>
+      <Failure failure={failure} onRefresh={reload} />
+    </>
+  );
+}
 
 export function StatisticsTables({
   site,
   stats,
+  counts,
   categories,
   pending,
 }: {
   site?: ReportSite;
   stats?: Stats;
+  counts: PeriodCounts;
   categories?: Category[];
   pending?: ReactNode;
 }) {
+  const values = periodCells(counts);
   const names = new Map(categories?.map((item) => [item.id, categoryLabel(item)]));
   return (
     <Tabs defaultValue="summary" className="panel min-w-0 gap-0">
@@ -192,7 +272,7 @@ export function StatisticsTables({
                   <tr>
                     <th>电站名称</th>
                     <th>核定容量（MW）</th>
-                    {measures.map((name) => (
+                    {periodHeaders.map((name) => (
                       <th key={name}>{name}</th>
                     ))}
                   </tr>
@@ -202,9 +282,9 @@ export function StatisticsTables({
                     <tr>
                       <td className="min-w-36 wrap-anywhere whitespace-normal">{site.name}</td>
                       <td>{site.approvedMW ?? "—"}</td>
-                      {measures.map((name) => (
-                        <td key={name} title="统计口径待确认">
-                          —
+                      {periodHeaders.map((name, index) => (
+                        <td key={name} className="tabular-nums">
+                          {values[index]}
                         </td>
                       ))}
                     </tr>
@@ -218,9 +298,18 @@ export function StatisticsTables({
                 </tbody>
               </table>
             </div>
-            <p className="text-muted-foreground p-4 text-xs">
-              核定容量取自电站档案。期内新增、逾期完成、合格、未完成及两项比率的统计口径待确认，横线表示暂无可用数值。
-            </p>
+            <div className="text-muted-foreground space-y-1 p-4 text-xs leading-relaxed">
+              {counts.added > 0 && (
+                <p className="text-foreground font-medium tabular-nums">
+                  {counts.completed === null
+                    ? "请补充结束日期后核算完成情况。"
+                    : `期内完成 ${counts.completed} 条 / 新增 ${counts.added} 条`}
+                  {counts.unconfirmed > 0 && `（归档时间待核 ${counts.unconfirmed} 条，暂计未完成）`}
+                </p>
+              )}
+              <p>{periodRule}</p>
+              <p>{pendingRule}核定容量取自电站档案。</p>
+            </div>
           </TabsContent>
           <TabsContent value="type" className="min-w-0">
             <GroupTable title="设备类型" counts={stats?.byDeviceType} />

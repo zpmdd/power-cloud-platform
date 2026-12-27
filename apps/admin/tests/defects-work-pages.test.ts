@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { CategoryList } from "../src/app/dashboard/defects/category-work";
+import { periodCounts, periodCsv } from "../src/app/dashboard/defects/statistics-period";
 import { StatisticsTables } from "../src/app/dashboard/defects/statistics-work";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -35,8 +36,12 @@ test("虚构类别按所选设备类型分页，行首可勾选并显示时限�
   assert.doesNotMatch(html, /虚构箱变类别/);
 });
 
+const dates = { startDate: "2026-04-01", endDate: "2026-04-20" };
+
 test("缺陷统计首屏保留三项页签和站级八列表头", () => {
-  const html = renderToStaticMarkup(createElement(StatisticsTables, {}));
+  const counts = periodCounts([], dates);
+  assert.equal(counts.rate, null);
+  const html = renderToStaticMarkup(createElement(StatisticsTables, { counts }));
   assert.match(html, /缺陷统计[\s\S]+按设备类型[\s\S]+按缺陷类别/);
   assert.deepEqual(
     Array.from(html.matchAll(/<th>([^<]+)<\/th>/g), (match) => match[1]),
@@ -54,21 +59,48 @@ test("缺陷统计首屏保留三项页签和站级八列表头", () => {
   assert.match(html, /暂无数据/);
 });
 
-test("虚构电站核定容量与匹配工单数分列，期内指标单独待确认", () => {
+test("缺陷统计按东八区截止日核对虚构报缺，横表与页面同值", () => {
+  const site = { id: "demo", name: "虚构示范站", capacityMW: 55, approvedMW: 48, owner: "虚构业主" };
+  const reportedAt = "2026-03-31T16:00:00Z";
+  const counts = periodCounts(
+    [
+      { reportedAt, status: "archived", archivedAt: "2026-04-20T15:59:59Z" },
+      { reportedAt, status: "archived", archivedAt: "2026-04-20T16:00:00Z" },
+      { reportedAt, status: "reported" },
+    ],
+    dates,
+  );
   const html = renderToStaticMarkup(
     createElement(StatisticsTables, {
-      site: { id: "demo", name: "虚构示范站", capacityMW: 55, approvedMW: 48, owner: "虚构业主" },
+      site,
+      counts,
       stats: {
         stationId: "demo",
-        total: 2,
+        total: 3,
         open: 1,
-        byStatus: { reported: 1, submitted: 0, returned: 0, archived: 1 },
-        byDeviceType: { 逆变器: 2 },
-        byCategory: { "demo-category": 2 },
+        byStatus: { reported: 1, submitted: 0, returned: 0, archived: 2 },
+        byDeviceType: { 逆变器: 3 },
+        byCategory: { "demo-category": 3 },
       },
     }),
   );
-  assert.match(html, /匹配报缺工单 2 条/);
-  assert.match(html, /虚构示范站<\/td><td>48<\/td>/);
-  assert.equal(html.match(/title="统计口径待确认">—/g)?.length, 6);
+  assert.match(html, /本地演示口径/);
+  assert.match(html, /期内完成 1 条 \/ 新增 3 条/);
+  assert.deepEqual(
+    Array.from(html.matchAll(/<td[^>]*>([^<]*)<\/td>/g), (match) => match[1]),
+    [site.name, "48", "3", "", "", "2", "", "33.33"],
+  );
+  const csv = decodeURIComponent(periodCsv(site, dates, counts));
+  assert.ok(csv.includes('"虚构示范站",48,3,,,2,,"33.33",1,0,'));
+});
+
+test("缺陷统计跨月筛选仅计报缺当月明确归档的虚构工单", () => {
+  const counts = periodCounts(
+    [
+      { reportedAt: "2026-04-30T21:00:00+08:00", status: "archived", archivedAt: "2026-05-01T09:00:00+08:00" },
+      { reportedAt: "2026-05-01T09:00:00+08:00", status: "archived", archivedAt: "2026-05-02T10:00:00+08:00" },
+    ],
+    { startDate: "2026-04-30", endDate: "2026-05-02" },
+  );
+  assert.deepEqual(counts, { added: 2, completed: 1, unfinished: 1, rate: "50.00", unconfirmed: 0 });
 });
