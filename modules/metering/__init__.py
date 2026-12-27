@@ -2,12 +2,15 @@
 import calendar
 import csv
 import io
+import json
 import re
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from random import Random
 
 from domain import station_allowed, Problem, check, check_snapshot, now, report_snapshot
+from modules.production.csv_io import _cell as _csv_cell
+from modules.sites import _text
 
 YEAR = r"[1-9][0-9]{3}"
 MONTH = YEAR + r"-(?:0[1-9]|1[0-2])"
@@ -18,6 +21,19 @@ FIELDS = {
     "plans": ("kwh",),
     "daily": ("exportKwh", "importKwh", "auxiliaryKwh", "limited", "curtailedKwh", "faultLossKwh"),
 }
+
+DETAIL_COLUMNS = {
+    "weather": "天气情况",
+    "irradiationMethod": "总辐射量计量方式",
+    "irradiationMJPerM2": "日总辐射量（MJ/m²）",
+    "averageWindMs": "日平均风速（m/s）",
+    "peakLoadMW": "日最高负荷（MW）",
+    "externalLossKwh": "日外部原因及计划检修损失电量",
+    "onDuty": "出勤人员",
+    "brief": "日生产简报",
+    "note": "备注",
+}
+TEXT_LIMITS = {"weather": 100, "irradiationMethod": 100, "onDuty": 500, "brief": 1000, "note": 1000}
 
 
 def initialize(db):
@@ -35,6 +51,12 @@ def initialize(db):
             limited INTEGER, curtailedKwh INTEGER, faultLossKwh INTEGER,
             reason TEXT, role TEXT, at TEXT,
             PRIMARY KEY(station, period, version))
+    """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS metering_daily_details(
+            station TEXT NOT NULL, period TEXT NOT NULL, version INTEGER NOT NULL, detail TEXT NOT NULL,
+            PRIMARY KEY(station, period, version),
+            FOREIGN KEY(station, period, version) REFERENCES metering_daily(station, period, version))
     """)
     # 独立虚构的月计划和表计读数，初始化不查询发电表，也不以读数推算别的电量。
     for sid, targets, lower, upper in (
@@ -67,13 +89,24 @@ def _values(kind, row):
     values = {field: row[field] if row else None for field in FIELDS[kind]}
     if values.get("limited") is not None:
         values["limited"] = bool(values["limited"])
+    if kind == "daily" and row and row["detail"] is not None:
+        values["details"] = json.loads(row["detail"])
     return values
+
+
+def _select(kind):
+    # 明细是该版的完整副本。没有匹配行时不能从旧版补回已清除的字段。
+    if kind == "daily":
+        return """SELECT r.*, d.detail FROM metering_daily r
+                  LEFT JOIN metering_daily_details d
+                  ON d.station=r.station AND d.period=r.period AND d.version=r.version"""
+    return "SELECT r.* FROM metering_plans r"
 
 
 def _current(db, sid, kind, first, last):
     # kind 仅来自 FIELDS 的固定键。按站、期间取最新版本，历史绝不参与求和。
     return {row["period"]: row for row in db.execute(f"""
-        SELECT r.* FROM metering_{kind} AS r
+        {_select(kind)}
         JOIN (SELECT station, period, MAX(version) AS version FROM metering_{kind}
               WHERE station = ? AND period BETWEEN ? AND ? GROUP BY station, period) latest
         ON r.station=latest.station AND r.period=latest.period AND r.version=latest.version
@@ -82,8 +115,8 @@ def _current(db, sid, kind, first, last):
 
 def _history(db, sid, kind, period):
     result, previous = [], None
-    for row in db.execute(f"""SELECT * FROM metering_{kind}
-            WHERE station=? AND period=? ORDER BY version""", (sid, period)):
+    for row in db.execute(f"""{_select(kind)}
+            WHERE r.station=? AND r.period=? ORDER BY r.version""", (sid, period)):
         values = _values(kind, row)
         if row["role"]:
             result.append(dict(before=previous, after=values, version=row["version"],
@@ -93,10 +126,38 @@ def _history(db, sid, kind, period):
     return result
 
 
+def _check_kwh(value):
+    check(type(value) is int and 0 <= value <= 10**9, 400, "电量应为 0 至 1000000000 的整数 kWh")
+
+
+def _details(previous, changes):
+    check(isinstance(changes, dict) and changes.keys() <= DETAIL_COLUMNS.keys(),
+          400, "请提供有效的生产日报明细对象")
+    result = previous.copy()
+    for key, value in changes.items():
+        if value is None:
+            result.pop(key, None)
+            continue
+        label = DETAIL_COLUMNS[key]
+        if key in TEXT_LIMITS:
+            value = _text(value, label, TEXT_LIMITS[key], multiline=key in ("onDuty", "brief", "note"))
+        elif key == "externalLossKwh":
+            _check_kwh(value)
+        else:
+            check(type(value) in (int, float) and 0 <= value < float("inf")
+                  and Decimal(str(value)).as_tuple().exponent >= -6,
+                  400, f"{label}应为非负数，最多保留六位小数")
+        result[key] = value
+    return result
+
+
 def _save(db, sid, kind, period, role, method, body):
     check(role == "operator", 403, "无电量录入权限")
     fields = FIELDS[kind]
-    check(set(body) <= set(fields) | {"reason", "version"} and set(body).intersection(fields),
+    writable = set(fields)
+    if kind == "daily":
+        writable.add("details")
+    check(body.keys() <= writable | {"reason", "version"} and body.keys() & writable,
           400, "请选择可修订的电量字段")
     version = body.get("version")
     check(type(version) is int and version >= 0, 400, "请提供记录版本")
@@ -117,14 +178,21 @@ def _save(db, sid, kind, period, role, method, body):
         if field == "limited":
             check(type(value) is bool, 400, "限电状态无效")
         else:
-            check(type(value) is int and 0 <= value <= 10**9,
-                  400, "电量应为 0 至 1000000000 的整数 kWh")
-    check(any(v is not None for v in values.values()), 400, "请至少保留一项读数或限电状态")
+            _check_kwh(value)
+    if kind == "daily":
+        details = _details(before.get("details", {}), body.get("details", {}))
+        if details:
+            values["details"] = details
+    check(any(v is not None for v in values.values()), 400, "请至少保留一项读数、限电状态或日报明细")
     check(values != before, 400, "记录内容未变化")
-    args = (sid, period, version + 1, *values.values(), reason.strip(), role, now())
+    args = (sid, period, version + 1, *(values[field] for field in fields), reason.strip(), role, now())
     db.execute(f"""INSERT INTO metering_{kind}
         (station, period, version, {','.join(fields)}, reason, role, at)
         VALUES ({','.join('?' for _ in args)})""", args)
+    if "details" in values:
+        db.execute("""INSERT INTO metering_daily_details(station, period, version, detail)
+                      VALUES (?, ?, ?, ?)""",
+                   (sid, period, version + 1, json.dumps(values["details"], ensure_ascii=False, allow_nan=False)))
     return dict(stationId=sid, period=period, version=version + 1, **values)
 
 
@@ -200,16 +268,30 @@ def _daily_export(sid, rows, label, unit):
     suffix = "（万 kWh）" if unit == "wan" else "（kWh）"
     output = io.StringIO(newline="")
     writer = csv.writer(output)
-    writer.writerow(["电站（虚构样例）", "日期", "发电量" + suffix, "上网电量" + suffix,
-                     "下网电量" + suffix, "综合厂用电量" + suffix, "限电状态",
-                     "限电量" + suffix, "故障损失电量" + suffix, "发电日报版本", "独立电量日报版本"])
+    header = ["电站（虚构样例）", "日期", "发电量" + suffix, "上网电量" + suffix,
+              "下网电量" + suffix, "综合厂用电量" + suffix, "限电状态",
+              "限电量" + suffix, "故障损失电量" + suffix, "发电日报版本", "独立电量日报版本"]
+    # 无明细的历史下载保持原有列数和顺序。
+    columns = DETAIL_COLUMNS if any(row.get("details") for row in rows) else {}
+    header.extend(title + suffix if key == "externalLossKwh" else title for key, title in columns.items())
+    writer.writerow(header)
     for row in rows:
+        details = row.get("details", {})
+        extra = [amount(details.get(key)) if key == "externalLossKwh" else _csv_cell(details.get(key))
+                 for key in columns]
         writer.writerow([sid, row["date"], amount(row["generationKwh"]), amount(row["exportKwh"]),
                          amount(row["importKwh"]), amount(row["auxiliaryKwh"]),
                          {True: "限电", False: "未限电", None: ""}[row["limited"]],
                          amount(row["curtailedKwh"]), amount(row["faultLossKwh"]),
-                         row["generationVersion"], row["version"]])
+                         row["generationVersion"], row["version"], *extra])
     return f"{sid}-{label}-{unit}.csv", "text/csv", "\ufeff" + output.getvalue()
+
+
+def _group_days(months, days):
+    grouped = {month: [] for month in months}
+    for day in days:
+        grouped[day["date"][:7]].append(day)
+    return grouped
 
 
 def _month_data(db, sid, months):
@@ -217,9 +299,7 @@ def _month_data(db, sid, months):
     plans = dict(db.execute("SELECT month, kwh FROM plans WHERE station=? AND month BETWEEN ? AND ?",
                             (sid, first, last)))
     targets = _current(db, sid, "plans", first, last)
-    grouped = {month: [] for month in months}
-    for row in _daily_rows(db, sid, first + "-01", last + "-31"):
-        grouped[row["date"][:7]].append(row)
+    grouped = _group_days(months, _daily_rows(db, sid, first + "-01", last + "-31"))
 
     rows = []
     for month, days in grouped.items():

@@ -60,8 +60,38 @@ S1 初始月报节选，`days` 仅展示首日，完整结果为 30 日。
 ```
 
 - `analysis` 中 `limitedDays` 为明确标记限电的天数，未报标记时为 null。`flagDays, curtailedDays, faultLossDays` 分别为已报标记、限电量、故障损失电量的天数。
-- `days` 对两个日报来源取日期并集。缺失一侧的读数和版本为 null。`generationKwh, generationVersion` 为只读发电数据。`version` 只对应独立日报。可写字段为 `exportKwh, importKwh, auxiliaryKwh, limited, curtailedKwh, faultLossKwh`。省略字段保留原值，显式 null 清空该项。须保留至少一项，含 false 或 0。
+- `days` 对两个日报来源取日期并集。缺失一侧的读数和版本为 null。`generationKwh, generationVersion` 为只读发电数据。`version` 只对应独立日报。可写字段为 `exportKwh, importKwh, auxiliaryKwh, limited, curtailedKwh, faultLossKwh` 及可选对象 `details`。读数和限电标记省略时保留原值，显式 null 清空。每份独立日报须保留至少一项读数、限电标记或明细，含 false 或 0。
 - 新增传版本 0，修订传当前版本。电量限 0 至 1000000000 整数 kWh。计划值必填。`limited` 接受布尔值或 null。`reason` 需要非空说明，最多 1000 字符。成功返回 `stationId, period, version` 及完整可写字段。参数错误或无变化返回 400，越权 403，未知记录 404，方法不支持 405，重复新增和过期版本 409，错误体为 `{"error":"记录已变更，请刷新"}` 等。
+
+### 生产日报补充明细
+
+新增或修订独立日报时，可在 `details` 中只提交有变化的子字段。省略整个对象、传空对象或省略某一项均保留对应原值。将子字段设为 `null` 可清除该项。无值字段和空明细对象在响应中省略。仅改明细也需提交当前 `version` 和 `reason`，并产生新的独立日报版本。
+
+| 子字段 | 内容 | 取值 |
+| --- | --- | --- |
+| `weather` | 天气情况 | 文本，最多 100 字 |
+| `irradiationMethod` | 总辐射量计量方式 | 文本，最多 100 字 |
+| `irradiationMJPerM2` | 日总辐射量（MJ/m²） | 非负数，最多六位小数 |
+| `averageWindMs` | 日平均风速（m/s） | 非负数，最多六位小数 |
+| `peakLoadMW` | 日最高负荷（MW） | 非负数，最多六位小数 |
+| `externalLossKwh` | 日外部原因及计划检修损失电量 | 整数 kWh，0 至 1000000000 |
+| `onDuty` | 出勤人员 | 纯文本，最多 500 字 |
+| `brief` | 日生产简报 | 纯文本，最多 1000 字 |
+| `note` | 备注 | 纯文本，最多 1000 字 |
+
+文本去除首尾空白，出勤人员、简报和备注可保留内部分行。以下为虚构修订，更新计量方式和损失电量并清除备注。
+
+```json
+{
+  "version": 1,
+  "reason": "虚构日报复核",
+  "details": {"irradiationMethod": "虚构倾斜面", "externalLossKwh": 0, "note": null}
+}
+```
+
+模块初始化时创建附表 `metering_daily_details`。用站点、日期、版本关联独立日报，在同一事务保存该版完整的非空明细。旧版不回填，发电日报和上网月计划不变。月报和区间的 `days[]`、详情的 `day`、修订历史的 `before` 和 `after` 按各自版本读取明细。日报快照随版本更新。
+
+月度生产统计复用按月分组的日报，取各日最新版本的 `details.externalLossKwh`。只合计已填值，实报零计一天。整月缺报时 `statistics.external[月份]` 的 `kwh` 为 null、`days` 为 0，不用故障损失或限电量代填。
 
 ### 生产日报区间、详情和合并导出
 
@@ -74,6 +104,8 @@ S1 初始月报节选，`days` 仅展示首日，完整结果为 30 日。
 详情的 `day` 与月报中同一自然日的记录结构相同。`sources.generation` 对应发电日报，取 `daily` 当前值和 `revisions` 历史。`sources.independent` 对应独立电量日报，取 `metering_daily` 最新版本及历史。两份来源各自返回 `{name, history}`，未报的来源为 null，已报且无操作记录时历史为空数组。历史按版本升序排列，发电修订前后值使用 `before.generationKwh` 和 `after.generationKwh`。两个版本独立计数，原发电与独立日报的历史接口保持不变。
 
 两种导出均使用查询时的最新数据，按日期升序，两份来源同日只占一行。缺报读数与版本留空，实报零保留数值，限电标记区分限电、未限电和空白。文件为带 BOM 的 UTF-8，不含修订原因。整月下载保留原文件名和整个自然月的记录。区间下载只含满足条件的行，文件名含站点、起止日期、限电条件和单位，例如 `S1-2026-11-30-2026-12-01-daily-false-wan.csv`。
+
+筛选结果没有明细时，CSV 维持原 11 列。任一天有明细时，按上表顺序在独立电量日报版本后追加 9 列，无值留空。外部原因及计划检修损失电量跟随下载单位，其他明细保持原单位。文本按普通单元格导出，简报内的换行保留在同一单元格。
 
 ## 本地验收
 
