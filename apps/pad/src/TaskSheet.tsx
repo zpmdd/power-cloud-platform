@@ -14,8 +14,9 @@ import {
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { adoptReport, canCompareOriginals, confirmed, type Draft, draftMismatch } from './drafts'
 import { OriginalItemsNotice } from './IncompleteNotice'
+import { ExecutionFields } from './InspectionExecution'
 import { AnswerSummary, InspectionFields, inspectFields, PhotoItemFields } from './InspectionFields'
-import { type Report, selectedPhotoItems, submissionAnswers } from './inspection'
+import { executionTimeError, type Report, selectedPhotoItems, submissionAnswers } from './inspection'
 import type { FileSelection } from './local-photo'
 import { DraftPictures, Gallery, HistoryPhotos, PhotoOrder, PhotoPicker } from './PhotoPanel'
 import { PlanDates } from './PlanDates'
@@ -51,6 +52,9 @@ function Timeline({ task }: { task: Task }) {
             <span>{entry.role === 'operator' ? '巡检员' : '审核员'}</span>
             <time dateTime={entry.at}>{stamp(entry.at)}</time>
             {entry.note && <p>{entry.note}</p>}
+            {entry.action === 'submit' && (
+              <ExecutionFields items={task.inspectionItems ?? []} value={entry.inspectionRecord} />
+            )}
             {entry.action === 'submit' && entry.photos?.length ? (
               <HistoryPhotos task={task} photos={entry.photos} round={submissions.indexOf(entry) + 1} />
             ) : null}
@@ -113,17 +117,25 @@ export function TaskSheet(props: SheetProps) {
   const canEdit = editable(task) && !comparing
   const locked = sending || conflict || !!stale || props.fileSelection.reading
   const report: Report = draft && !stale ? draft : { note: task.result, answers: task.answers ?? [] }
-  const { note, answers, photos = [], missingPhotos = 0, missingReferences } = report
+  const { note, answers, execution, photos = [], missingPhotos = 0, missingReferences } = report
+  const timeError = executionTimeError(execution)
   const photoItems = report.photoItems ?? selectedPhotoItems(task, photos)
   const change = (patch: Partial<Report>) =>
-    onChange({ note, answers, photos, photoItems, missingPhotos, missingReferences, ...patch })
+    onChange({ note, answers, execution, photos, photoItems, missingPhotos, missingReferences, ...patch })
   const fields = inspectFields(items, answers)
   const incomplete = fields.some(field => field.error)
   const returned = task.status === 'returned'
   const reason = returned && task.history.at(-1)
   const hasContent = note.replace(/^(设备编号|检查情况|处理措施)：/gm, '').trim().length > 0
   const canSubmit =
-    !draft?.diverged && !locked && !incomplete && hasContent && note.length <= LIMIT && online && !missingPhotos
+    !draft?.diverged &&
+    !locked &&
+    !incomplete &&
+    !timeError &&
+    hasContent &&
+    note.length <= LIMIT &&
+    online &&
+    !missingPhotos
   const [confirming, setConfirming] = useState(false)
   const modal = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
@@ -182,6 +194,7 @@ export function TaskSheet(props: SheetProps) {
                 退回原因
               </strong>
               <p>{reason.note}</p>
+              {canEdit && <p>上次登记见流转记录。本轮实际时间和对象状态请重新选填。</p>}
             </aside>
           )}
           {draft?.diverged && (
@@ -220,6 +233,7 @@ export function TaskSheet(props: SheetProps) {
                 </>
               )}
               {!!draft.missingPhotos && <p>本机未保存新图原文，无法自动核实。请在流转记录中查看对应轮次的照片。</p>}
+              {draft.execution && <ExecutionFields items={draft.task.inspectionItems ?? []} value={draft.execution} />}
               {draft.task.inspectionItems?.length ? (
                 <AnswerSummary items={draft.task.inspectionItems} answers={draft.answers} />
               ) : null}
@@ -241,6 +255,15 @@ export function TaskSheet(props: SheetProps) {
           )}
           {comparing && <h3>服务记录 · 第 {task.version} 版（只读）</h3>}
           {returned && !draft && <p class="prefill">已带入上次结果，请根据退回原因补充。</p>}
+          {canEdit && (
+            <ExecutionFields
+              items={items}
+              value={execution}
+              locked={locked}
+              error={timeError}
+              onChange={execution => change({ execution })}
+            />
+          )}
           {fields.length > 0 && (
             <InspectionFields
               fields={fields}
@@ -405,6 +428,7 @@ export function TaskSheet(props: SheetProps) {
               <PlanDates task={task} />
             </div>
             <OriginalItemsNotice task={task} compact />
+            <ExecutionFields items={items} value={execution} />
             {items.length > 0 && (
               <AnswerSummary items={items} answers={submissionAnswers(items, answers)} photoItems={photoItems} />
             )}

@@ -419,6 +419,7 @@ function StationWork({
         report.photos,
         signal,
         report.photoItems,
+        report.execution,
       )
       if (signal.aborted) return
       const mismatch = draftMismatch(updated, draft)

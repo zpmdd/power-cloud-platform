@@ -14,6 +14,7 @@ export interface InspectionItem {
   options: string[]
   example: string
   photoMark?: boolean
+  inspectionObject?: { kind: 'device'; id: string; name?: string } | { kind: 'area'; name: string }
 }
 
 export interface Answer {
@@ -23,7 +24,16 @@ export interface Answer {
 
 export type PhotoItems = (string | null)[]
 
+export interface InspectionExecution {
+  start?: string
+  end?: string
+  objectCompletion?: { itemId: string; completed: boolean }[]
+}
+
+export type InspectionRecord = InspectionExecution & { photoItems?: PhotoItems }
+
 export interface Report {
+  execution?: InspectionExecution
   note: string
   answers: Answer[]
   photos?: PhotoInput[]
@@ -151,4 +161,102 @@ export function photoRecord(items: InspectionItem[], count: number, links?: Phot
 export function samePhotoItems(expected?: PhotoItems, actual?: PhotoItems) {
   if (!expected?.some(Boolean)) return actual === undefined || (Array.isArray(actual) && actual.every(id => id === null))
   return Array.isArray(actual) && expected.length === actual.length && expected.every((id, i) => id === actual[i])
+}
+
+// 同一标准版本下，设备按编号、区域按名称归组，只登记快照里的首项。
+export function completionGroups(items: InspectionItem[]) {
+  const seen = new Set<string>()
+  return items.flatMap(item => {
+    const owner = item.inspectionObject
+    if (!owner || (owner.kind !== 'device' && owner.kind !== 'area')) return []
+    const id = owner.kind === 'device' ? owner.id : owner.name
+    if (!item.standardId.trim() || typeof id !== 'string' || !id.trim()) return []
+    const key = JSON.stringify([item.standardId, item.standardVersion, owner.kind, id])
+    if (seen.has(key)) return []
+    seen.add(key)
+    const name = owner.kind === 'device' && typeof owner.name === 'string' ? owner.name.trim() : ''
+    const label = owner.kind === 'area' ? `区域 · ${id}` : `设备 · ${name && name !== id ? name + ' · ' : ''}${id}`
+    const standard = `${item.standardName} · 第 ${item.standardVersion} 版 · ${item.standardId}`
+    return [{ itemId: item.id, label, standard }]
+  })
+}
+
+export function completionValues(value?: InspectionExecution) {
+  const choices = new Map<string, boolean>()
+  if (Array.isArray(value?.objectCompletion)) {
+    for (const entry of value.objectCompletion) {
+      if (typeof entry?.completed === 'boolean') choices.set(entry.itemId, entry.completed)
+    }
+  }
+  return choices
+}
+
+export function toSeconds(value: string) {
+  return value.length === 16 ? `${value}:00` : value
+}
+
+export function executionTimeError({ start, end }: InspectionExecution = {}) {
+  if (!start && !end) return ''
+  if (!start || !end) return '请同时填写实际开始和结束时间，或两项都留空。'
+  for (const time of [toSeconds(start), toSeconds(end)]) {
+    // 仅检查日历和时分秒，不按终端所在时区换算北京时间。
+    const date = new Date(time + 'Z')
+    if (
+      !/^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(time) ||
+      !Number.isFinite(date.getTime()) ||
+      date.toISOString().slice(0, 19) !== time
+    )
+      return '请核对实际执行日期和时间。'
+  }
+  return toSeconds(start) > toSeconds(end) ? '实际结束时间不能早于开始时间。' : ''
+}
+
+export function validDraftExecution(items: InspectionItem[], value?: InspectionExecution) {
+  if (value === undefined) return true
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const { start, end, objectCompletion } = value
+  if ((start !== undefined && typeof start !== 'string') || (end !== undefined && typeof end !== 'string')) return false
+  if (objectCompletion === undefined) return true
+  const available = new Set(completionGroups(items).map(group => group.itemId))
+  return (
+    Array.isArray(objectCompletion) &&
+    objectCompletion.every(entry => typeof entry?.completed === 'boolean' && available.delete(entry.itemId))
+  )
+}
+
+export function recordForSubmit(
+  items: InspectionItem[],
+  photoCount: number,
+  links?: PhotoItems,
+  execution: InspectionExecution = {},
+): InspectionRecord | undefined {
+  if (!validDraftExecution(items, execution)) throw new Error('请核对本次巡检执行记录。')
+  const problem = executionTimeError(execution)
+  if (problem) throw new Error(problem)
+  const record: InspectionRecord = photoRecord(items, photoCount, links) ?? {}
+  if (execution.start && execution.end) {
+    record.start = toSeconds(execution.start)
+    record.end = toSeconds(execution.end)
+  }
+  if (execution.objectCompletion?.length) {
+    const choices = completionValues(execution)
+    record.objectCompletion = completionGroups(items).flatMap(({ itemId }) => {
+      const completed = choices.get(itemId)
+      return completed === undefined ? [] : [{ itemId, completed }]
+    })
+  }
+  return record.start || record.objectCompletion || record.photoItems ? record : undefined
+}
+
+export function sameExecution(expected?: InspectionExecution, actual?: InspectionExecution) {
+  const entries = expected?.objectCompletion ?? []
+  const received = actual?.objectCompletion ?? []
+  const values = completionValues(actual)
+  return (
+    (expected?.start ? toSeconds(expected.start) : undefined) === actual?.start &&
+    (expected?.end ? toSeconds(expected.end) : undefined) === actual?.end &&
+    Array.isArray(received) &&
+    entries.length === received.length &&
+    entries.every(({ itemId, completed }) => values.get(itemId) === completed)
+  )
 }

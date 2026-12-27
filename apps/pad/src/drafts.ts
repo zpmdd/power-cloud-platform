@@ -3,9 +3,11 @@ import {
   type Answer,
   type Report,
   sameAnswers,
+  sameExecution,
   samePhotoItems,
   selectedPhotoItems,
   validDraftAnswers,
+  validDraftExecution,
   validPhotoItems,
 } from './inspection'
 import { MAX_PHOTOS, type PhotoRef, photoReceiptMatches, samePhoto } from './photos'
@@ -33,6 +35,13 @@ const draftFields = [
   'photoMark',
   'photoItems',
   'inspectionRecord',
+  'inspectionObject',
+  'kind',
+  'execution',
+  'start',
+  'end',
+  'objectCompletion',
+  'completed',
   'missingPhotos',
   'missingReferences',
   'id',
@@ -183,6 +192,7 @@ export function confirmed(task: Task, draft: Draft) {
     event.note === draft.note.trim() &&
     !draft.missingPhotos &&
     samePhotoItems(draft.photoItems, event.inspectionRecord?.photoItems) &&
+    sameExecution(draft.execution, event.inspectionRecord) &&
     photoReceiptMatches(draft.task, draft.photos ?? [], task) &&
     sameAnswers(draft.task.inspectionItems ?? [], draft.answers, event.answers) &&
     (!task.answers ||
@@ -191,7 +201,7 @@ export function confirmed(task: Task, draft: Draft) {
   )
 }
 
-// 任务退回后只允许保留最近一次提交中的引用。
+// 跨轮采用草稿时，时间和对象完成状态由本轮重新登记；照片只允许保留最近一次提交中的引用。
 export function adoptReport(task: Task, draft: Draft): Report {
   const { note, answers, photos = [], missingPhotos = 0 } = draft
   const available = photos.filter(photo => {
@@ -255,6 +265,7 @@ export function readDrafts(verified?: { scope?: string; stationId?: string; task
           value.note.length <= LIMIT &&
           validDraftAnswers(value.task.inspectionItems ?? [], value.answers ?? []) &&
           validSavedPhotos(value) &&
+          validDraftExecution(value.task.inspectionItems ?? [], value.execution) &&
           Number.isFinite(Date.parse(value.savedAt))
         ) {
           const draft = { ...value, answers: value.answers ?? value.task.answers ?? [] }
@@ -276,7 +287,7 @@ export function readDrafts(verified?: { scope?: string; stationId?: string; task
 export function writeDraft(task: Task, report: Report, previous?: Draft, scope?: string): Draft {
   const { note, answers, photos = [], missingPhotos = 0, missingReferences } = report
   const draft = {
-    task, note, answers, photos, photoItems: report.photoItems,
+    task, note, answers, photos, photoItems: report.photoItems, execution: report.execution,
     missingPhotos, missingReferences, savedAt: new Date().toISOString(),
   }
   return saveDraft(draft, previous, scope)

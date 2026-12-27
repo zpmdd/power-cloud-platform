@@ -395,6 +395,8 @@ fieldset.tabs {
   overflow-wrap: anywhere;
 }
 
+.inspection-execution input,
+.inspection-execution select,
 .photo-items select {
   display: block;
   width: 100%;
@@ -406,4 +408,50 @@ fieldset.tabs {
   background: white;
   color: var(--ink);
   font-size: 16px;
+}
+
+.inspection-execution {
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+
+.inspection-execution h3 {
+  margin-block: 14px 8px;
+  font-size: 16px;
+}
+
+.actual-times {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 10px;
+}
+
+.actual-times input {
+  min-width: 0;
+}
+
+.actual-times strong,
+.object-status small {
+  display: block;
+  margin-top: 4px;
+}
+
+.object-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.object-status > div {
+  flex: 1 1 145px;
+  min-width: 0;
+}
+
+.object-status select {
+  width: auto;
+  margin-top: 0;
 }
