@@ -53,7 +53,27 @@ export function ArchiveFields({ ticket }: { ticket: Ticket & { stationName: stri
   );
 }
 
-type Props = { items: Ticket[]; stationName: string; open: (items: Ticket[]) => void };
+export type ArchiveView = { items: Ticket[]; onCloseAutoFocus: (event: Event) => void };
+
+export function archiveView(items: Ticket[], trigger: HTMLButtonElement): ArchiveView {
+  return {
+    items,
+    onCloseAutoFocus(event) {
+      // 查看所选时可以切换档案，关闭仍回到这次打开详情的按钮。
+      const doc = trigger.ownerDocument;
+      if (
+        !trigger.isConnected ||
+        doc.activeElement !== doc.body ||
+        trigger.closest("[hidden], [inert], [aria-hidden=true], [aria-disabled=true], :disabled")
+      )
+        return;
+      event.preventDefault();
+      trigger.focus({ preventScroll: true });
+    },
+  };
+}
+
+type Props = { items: Ticket[]; stationName: string; open: (view: ArchiveView) => void };
 
 export function Archive({ items, stationName, open }: Props) {
   const { selected, marked, setChecked, header, checkbox } = useWorkSelection(items, items);
@@ -120,7 +140,7 @@ export function Archive({ items, stationName, open }: Props) {
                       size="icon-sm"
                       className="text-(--series-primary)"
                       aria-label={`查看 ${item.id} 详情与 PDF 预览`}
-                      onClick={() => open([item])}
+                      onClick={(event) => open(archiveView([item], event.currentTarget))}
                     >
                       <Eye />
                     </Button>
@@ -140,7 +160,13 @@ export function Archive({ items, stationName, open }: Props) {
         <span role="status" className="tabular-nums">
           本页已选 {selected.length} 条
         </span>
-        <Button type="button" size="sm" variant="outline" disabled={!selected.length} onClick={() => open(selected)}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={!selected.length}
+          onClick={(event) => open(archiveView(selected, event.currentTarget))}
+        >
           <Eye /> 查看所选
         </Button>
         {selected.length > 0 && (

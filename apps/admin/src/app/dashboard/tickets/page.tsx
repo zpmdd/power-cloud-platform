@@ -27,7 +27,7 @@ import {
   type Ticket,
   ticketCsvName,
 } from "./archive-filters";
-import { Archive, ArchiveFields, SelectionNav } from "./archive-list";
+import { Archive, ArchiveFields, type ArchiveView, archiveView, SelectionNav } from "./archive-list";
 import { AttachmentTile, type TicketAttachment } from "./attachment-preview";
 
 const Drills = dynamic(() => import("./_drills/drills"), {
@@ -65,7 +65,7 @@ function useFilterOptions(role: Role, path: string | null, label: string) {
   return { ...(state.revision === revision ? state : undefined), reload: () => setRevision((value) => value + 1) };
 }
 
-function TicketDialog({ items, onClose }: { items: Ticket[]; onClose: (item: Ticket) => void }) {
+function TicketDialog({ items, onCloseAutoFocus, onClose }: ArchiveView & { onClose: (item: Ticket) => void }) {
   const [index, setIndex] = useState(0);
   const item = items[index];
   const close = () => onClose(item);
@@ -103,7 +103,10 @@ function TicketDialog({ items, onClose }: { items: Ticket[]; onClose: (item: Tic
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[94dvh] grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto p-3 sm:max-w-3xl sm:p-4">
+      <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
+        className="max-h-[94dvh] grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto p-3 sm:max-w-3xl sm:p-4"
+      >
         <DialogHeader className="pr-6">
           <DialogTitle>查看两票管理</DialogTitle>
           <DialogDescription className="wrap-anywhere">
@@ -141,7 +144,7 @@ function TicketArchive() {
   const { station, role, month, update } = useStation();
   const management = useBusinessView() === "tickets";
   const [selection, setFilters] = useState<typeof initialFilters | undefined>(undefined);
-  const [viewing, view] = useState<Ticket[]>([]);
+  const [viewing, setViewing] = useState<ArchiveView>();
   const [recent, setRecent] = useState<Ticket>();
   const path = stationPath(station.id, "tickets");
   const projects = useFilterOptions(role, `${path}/filters/projects`, "项目部");
@@ -223,7 +226,12 @@ function TicketArchive() {
             recent &&
             !invalid &&
             !list.error && (
-              <Button size="sm" variant="ghost" className="text-(--series-primary)" onClick={() => view([recent])}>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-(--series-primary)"
+                onClick={(event) => setViewing(archiveView([recent], event.currentTarget))}
+              >
                 <History />
                 回看 {recent.id}
               </Button>
@@ -294,7 +302,7 @@ function TicketArchive() {
             key={JSON.stringify([query, table.visible.map((item) => item.id)])}
             items={table.visible}
             stationName={station.name}
-            open={view}
+            open={setViewing}
           />
         )}
         {rows?.length === 0 && (
@@ -314,12 +322,12 @@ function TicketArchive() {
         )}
         {rows && table.pager}
       </section>
-      {viewing.length > 0 && (
+      {viewing && (
         <TicketDialog
-          items={viewing}
+          {...viewing}
           onClose={(item) => {
             setRecent(item);
-            view([]);
+            setViewing(undefined);
           }}
         />
       )}
