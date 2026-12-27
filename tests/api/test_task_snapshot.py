@@ -80,7 +80,8 @@ class TaskSnapshotTest(unittest.TestCase):
         direct = self.request("operator", TASKS, body)
         self.assertNotEqual(direct["id"], imported["id"])
         self.assertEqual(direct["inspectionItems"], imported["inspectionItems"])
-        expected = [dict(item, standardId=s["id"], standardName=s["name"], standardVersion=s["version"])
+        expected = [dict(item, standardId=s["id"], standardName=s["name"], standardVersion=s["version"],
+                         inspectionType=s["inspectionType"], deviceType=s["deviceType"])
                     for s in plan["standards"] for item in s["items"]]
         for task, day in zip((imported, direct), DAYS):
             self.assertEqual((task["planId"], task["planVersion"], task["plannedDate"]),

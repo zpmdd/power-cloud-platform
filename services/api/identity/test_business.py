@@ -207,7 +207,8 @@ class BusinessTest(unittest.TestCase):
                 task = self.workflow(dict(planId=plan["id"], planVersion=plan["version"],
                                           plannedDate="2026-12-18"))
                 expected = [dict(item, standardId=s["id"], standardVersion=s["version"],
-                                 standardName=s["name"])
+                                 standardName=s["name"], inspectionType=s["inspectionType"],
+                                 deviceType=s["deviceType"])
                             for s in plan["standards"] for item in s["items"]]
                 items = task["inspectionItems"]
                 self.assertEqual([{k: v for k, v in i.items() if k != "id"} for i in items], expected)

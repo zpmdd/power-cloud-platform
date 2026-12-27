@@ -394,6 +394,15 @@ class InspectionsTest(unittest.TestCase):
         self.assign()
         self.assertEqual(self.request()["summary"]["archiveRate"], 3.03)
 
+    def test_history_includes_assigned_standard_types(self):
+        standards.initialize(self.db)
+        body = dict(planId="S1-P1", planVersion=1, plannedDate="2027-01-02")
+        frozen = assignment(self.db, "S1", "operator", body)
+        task = domain.change_task(self.db, "S1", None, "operator", body, snapshot=frozen)
+        items = self.request(task["id"] + "/history")["inspectionItems"]
+        self.assertEqual(items, frozen["inspectionItems"])
+        self.assertEqual({(i["inspectionType"], i["deviceType"]) for i in items}, {("日常巡检", "逆变器")})
+
     def test_each_submission_keeps_its_own_snapshot(self):
         standards.initialize(self.db)
         body = dict(planId="S1-P2", planVersion=1, plannedDate="2027-01-02")
