@@ -106,6 +106,25 @@ class AssetsTest(unittest.TestCase):
         self.assertEqual((empty["total"], empty["componentCount"], empty["byType"]), (0, 0, {}))
         self.assertEqual(empty["byStatus"], {"normal": 0, "warning": 0})
 
+    def test_component_sheet_and_position_record(self):
+        device = "S1-D1"
+        _, _, template = self.request(device + "/specifications/template")
+        csv = template.replace("额定电压,,", "额定电压,12.00,kV", 1)
+        csv = csv.replace(",,,线路长度（公里）,,", ",,虚构线甲,线路长度（公里）,3,km")
+        path = device + "/specifications/import"
+        preview = self.request(path, method="POST", body=dict(preview=True, csv=csv))
+        self.assertEqual(len(preview["changes"]), 2)
+        result = self.request(path, method="POST", body=dict(preview=False, csv=csv, version=preview["version"],
+                                                              previewId=preview["previewId"]))
+        self.assertEqual(result["imported"], 2)
+        row = self.request(device)
+        self.request(device + "/position-record", body=dict(version=row["version"], recordVersion=0,
+                                                           confirmed=True, operation="在运"))
+        saved = self.request(device)
+        self.assertEqual(saved["positionRecord"]["operation"], "在运")
+        self.assertEqual(saved["lineParameters"][0]["value"], "3")
+        self.assertEqual(saved["components"][0]["properties"][0]["value"], "12.00")
+
     def test_component_ledger(self):
         parts = self.request("components")
         self.assertEqual(len({p["serialNumber"] for p in parts}), 16)

@@ -34,6 +34,15 @@ class MeteringTest(unittest.TestCase):
         self.assertEqual(error.exception.status, status)
         self.assertTrue(str(error.exception))
 
+    def test_annual_note_keeps_generation_and_export_separate(self):
+        path = "metering/annual-plans/2026"
+        previous = self.request(path)["planNotes"]
+        text = "虚构说明，按年核对"
+        self.request(path + "/generation/note", "PUT", dict(version=previous["generation"]["version"], note=text))
+        saved = self.request(path)["planNotes"]
+        self.assertEqual(saved["generation"], dict(note=text, version=previous["generation"]["version"] + 1))
+        self.assertEqual(saved["export"], previous["export"])
+
     def export(self, month="2026-11", unit="kwh", sid="S1", role="operator"):
         name, mime, text = self.request(
             f"metering/daily/export?month={month}&unit={unit}", sid=sid, role=role)
