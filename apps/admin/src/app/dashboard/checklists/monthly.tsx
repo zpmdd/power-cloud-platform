@@ -22,7 +22,7 @@ import { FileButton } from "../_components/controls";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
-import { DepartmentNotice, isReportAvailable, mayFill, useDepartment } from "./department";
+import { DepartmentNotice, isReportAvailable, mayFill, newReportReason, useDepartment } from "./department";
 import {
   type Answer,
   type HistoryLink,
@@ -155,7 +155,7 @@ function ReportDialog({
   const detail = useReport("reportId" in source ? source : null);
   const report = "reportId" in source ? detail.data : source;
   const review = useReview(report, "reportId" in source ? source.origin : undefined, reviewed);
-  const [editRequested, setEditRequested] = useState(!("reportId" in source));
+  const [editRequested, setEditRequested] = useState(!("reportId" in source) || !!source.editDraft);
   const editing = editRequested && role === "operator" && (report?.status === "pending" || report?.status === "draft");
   const [confirmation, setConfirmation] = useState<"submit" | "discard" | null>(null);
   const [changes, setChanges] = useState<Record<string, Answer>>({});
@@ -436,7 +436,17 @@ function SnapshotExport({ report }: { report: Report }) {
   );
 }
 
-export function Monthly({ scope, manage, initial }: { scope: string; manage: () => void; initial?: HistoryLink }) {
+export function Monthly({
+  scope,
+  manage,
+  initial,
+  listFirst,
+}: {
+  scope: string;
+  manage: () => void;
+  initial?: HistoryLink;
+  listFirst: boolean;
+}) {
   const { role, month } = useStation();
   const key = `${scope}-${month}`;
   const [selection, setSelection] = useState<{ key: string; source?: Report | Match }>({ key });
@@ -451,8 +461,29 @@ export function Monthly({ scope, manage, initial }: { scope: string; manage: () 
   const department = useDepartment(current, role);
   const progress = current && isReportAvailable(current.status, department);
 
+  // 列表查询不改变页首填报月。新增前按所查月份读取本站模板及项目部占用状态。
+  const targetMonth = history.filters.month ?? month;
+  const otherMonth = role === "operator" && targetMonth !== month;
+  const otherForm = useReport(otherMonth ? { month: targetMonth } : null, key);
+  const otherDepartment = useDepartment(otherForm.data, role);
+  const targetForm = otherMonth ? otherForm : form;
+  const targetDepartment = otherMonth ? otherDepartment : department;
+  const dialogDepartment = source?.month === targetMonth ? targetDepartment : department;
+
+  function startReport() {
+    const report = targetForm.data;
+    if (!report) return { month: targetMonth, reason: targetForm.error ?? "正在读取检查表…" };
+    const reason = newReportReason(report, targetDepartment, history.filters.project);
+    return {
+      month: targetMonth,
+      reason,
+      open: !reason && mayFill(report, role, targetDepartment) ? () => setSource(report) : undefined,
+    };
+  }
+
   function reviewed() {
     form.reload();
+    if (otherMonth) otherForm.reload();
     history.reload();
   }
 
@@ -464,6 +495,7 @@ export function Monthly({ scope, manage, initial }: { scope: string; manage: () 
   function saved(next: Report) {
     setSource(undefined);
     if (next.month === month) form.replace(next);
+    else if (otherMonth && next.month === targetMonth) otherForm.replace(next);
     history.reload();
     toast.success(monthLabel(next.month) + (next.status === "draft" ? "草稿已保存" : "检查记录已提交"));
   }
@@ -547,11 +579,18 @@ export function Monthly({ scope, manage, initial }: { scope: string; manage: () 
         )}
       </section>
 
-      <HistoryPanel history={history} open={setSource} initial={initial} />
+      <HistoryPanel
+        history={history}
+        open={setSource}
+        initial={initial}
+        listFirst={listFirst}
+        start={role === "operator" ? startReport() : undefined}
+        refresh={reviewed}
+      />
       {source && (
         <ReportDialog
           source={source}
-          projectId={department.state === "ready" ? department.projectId : undefined}
+          projectId={dialogDepartment.state === "ready" ? dialogDepartment.projectId : undefined}
           close={() => setSource()}
           refresh={refresh}
           reviewed={reviewed}

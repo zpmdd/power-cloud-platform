@@ -49,7 +49,12 @@ function Checklists() {
           if (mayLeave()) setRevision((value) => value + 1);
         }}
       >
-        {tab === "monthly" && <MonthSelect />}
+        {tab === "monthly" && (
+          <>
+            <span className="text-muted-foreground text-sm">填报月</span>
+            <MonthSelect />
+          </>
+        )}
       </PageHeading>
       <Tabs value={tab} onValueChange={tabs.onValueChange} className="gap-4">
         <TabsList aria-label="检查管理">
@@ -63,10 +68,10 @@ function Checklists() {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="monthly">
-          <Monthly scope={scope} initial={initial} manage={() => tabs.onValueChange("catalog")} />
+          <Monthly scope={scope} listFirst={!!entry} initial={initial} manage={() => tabs.onValueChange("catalog")} />
         </TabsContent>
         <TabsContent value="catalog">
-          <Catalog key={scope} onHistory={(link) => mayLeave() && selectTab("monthly", link)} />
+          <Catalog scope={scope} onHistory={(link) => mayLeave() && selectTab("monthly", link)} />
         </TabsContent>
       </Tabs>
     </div>

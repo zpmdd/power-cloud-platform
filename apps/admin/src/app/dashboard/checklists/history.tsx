@@ -1,6 +1,16 @@
 import { useState } from "react";
 
-import { CircleCheck, CircleDashed, FileText, RefreshCw, Search, TriangleAlert } from "lucide-react";
+import {
+  CircleCheck,
+  CircleDashed,
+  FileText,
+  PencilLine,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  TriangleAlert,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -142,6 +152,7 @@ type Archive = {
 type Filters = Partial<Record<"project" | "month" | "status" | "reviewStatus" | "categoryId" | "itemId" | "q", string>>;
 export type HistoryLink = { field: "categoryId" | "itemId"; id: string; name: string };
 export type Match = {
+  editDraft?: boolean;
   reportId: string;
   month?: string;
   categoryId?: string;
@@ -463,25 +474,46 @@ function Submitted({
   );
 }
 
+type SearchFields = Pick<Filters, "month" | "project" | "q">;
+
+export function historySearch(filters: Filters, fields: SearchFields) {
+  return {
+    ...filters,
+    project: fields.project || undefined,
+    month: fields.month || undefined,
+    q: fields.q?.trim() || undefined,
+  };
+}
+
+type Start = { month: string; reason?: string; open?: () => void };
+
 export function HistoryPanel({
   history,
   open,
   initial,
+  listFirst,
+  start,
+  refresh,
 }: {
   history: ReturnType<typeof useHistory>;
   open: (match: Match) => void;
   initial?: HistoryLink;
+  listFirst: boolean;
+  start?: Start;
+  refresh: () => void;
 }) {
   const { filters, setFilters, data } = history;
   const [keyword, setKeyword] = useState("");
-  const pendingQuery = keyword.trim() !== (filters.q ?? "");
+  const [period, setPeriod] = useState<Pick<Filters, "project" | "month">>({});
+  const next = historySearch(filters, { ...(listFirst ? period : filters), q: keyword });
+  const pendingPeriod = next.project !== filters.project || next.month !== filters.month;
+  const pendingQuery = pendingPeriod || next.q !== filters.q;
   const options = data?.options;
   const choices = options && historyChoices(options, filters, initial);
   function pick(field: Exclude<keyof Filters, "q">) {
     return (value: string) => setFilters(changeHistoryFilter(filters, field, value));
   }
   const scoped = !!filters.categoryId || !!filters.itemId || !!filters.q;
-  const compare = scoped && data?.reports.some((record) => record.matchingItems);
   const months = options?.months ?? [];
   const monthOptions: [string, string][] = months.map((month) => [month, monthLabel(month)]);
   if (filters.month && !months.includes(filters.month)) {
@@ -489,75 +521,96 @@ export function HistoryPanel({
   }
 
   return (
-    <div className={initial ? "order-first space-y-5" : "space-y-5"}>
+    <div className={initial || listFirst ? "order-first space-y-5" : "space-y-5"}>
       <section className="panel overflow-hidden">
         <div className="space-y-3 px-4 py-3.5 @xl:px-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-baseline gap-3">
-              <h2 className="panel-title">填报记录</h2>
-              {data && (
-                <span className="text-muted-foreground text-xs">
-                  {data.reports.length} 份{scoped && " · 仅统计匹配项目"}
-                </span>
-              )}
-            </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!history.query && !keyword}
-              onClick={() => {
-                setKeyword("");
-                setFilters({});
-              }}
-            >
-              清除筛选
-            </Button>
-          </div>
           <form
-            className="flex max-w-md items-center gap-2"
+            className="flex flex-wrap items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              setFilters({ ...filters, q: keyword.trim() || undefined });
+              if (pendingQuery) setFilters(next);
+              else refresh();
             }}
           >
-            <Input
-              type="search"
-              aria-label="历史项目或类别名称"
-              placeholder="输入填报当月的项目或类别名称"
-              maxLength={120}
-              value={keyword}
-              onChange={(event) => {
-                setKeyword(event.target.value);
-                if (!event.target.value) setFilters({ ...filters, q: undefined });
-              }}
-            />
-            <Button type="submit" variant="outline">
-              <Search />
-              查询
-            </Button>
-          </form>
-          {pendingQuery && (
-            <p role="status" className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
-              {filters.q ? `当前按「${filters.q}」筛选` : "当前未按关键词筛选"}，新输入尚未应用。请先查询再导出。
-            </p>
-          )}
-          {options && choices && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Choice
-                label="项目部"
-                value={filters.project ?? "all"}
-                onChange={pick("project")}
-                options={[
-                  ["all", "全部项目部"],
-                  ...options.projects.map((project): [string, string] => [project, project]),
-                ]}
-              />
+            {options && (
+              <>
+                <span className="text-sm">项目部</span>
+                <Choice
+                  label="项目部"
+                  value={(listFirst ? period.project : filters.project) ?? "all"}
+                  onChange={
+                    listFirst
+                      ? (value) => setPeriod({ ...period, project: value === "all" ? undefined : value })
+                      : pick("project")
+                  }
+                  options={[
+                    ["all", "全部项目部"],
+                    ...options.projects.map((project): [string, string] => [project, project]),
+                  ]}
+                />
+              </>
+            )}
+            {listFirst ? (
+              <label htmlFor="checklist-history-month" className="flex items-center gap-2 text-sm whitespace-nowrap">
+                年月
+                <Input
+                  id="checklist-history-month"
+                  type="month"
+                  aria-label="记录年月"
+                  min="1000-01"
+                  max="9999-12"
+                  pattern="[1-9][0-9]{3}-(0[1-9]|1[0-2])"
+                  placeholder="YYYY-MM"
+                  className="w-40 tabular-nums"
+                  value={period.month ?? ""}
+                  onChange={(event) => setPeriod({ ...period, month: event.target.value })}
+                />
+              </label>
+            ) : (
               <Choice
                 label="记录年月"
                 value={filters.month ?? "all"}
                 onChange={pick("month")}
                 options={[["all", "全部年月"], ...monthOptions]}
               />
+            )}
+            <Input
+              type="search"
+              aria-label="历史项目或类别名称"
+              placeholder="输入填报当月的项目或类别名称"
+              className="w-60 max-w-full"
+              maxLength={120}
+              value={keyword}
+              onChange={(event) => {
+                setKeyword(event.target.value);
+                if (!listFirst && !event.target.value) setFilters({ ...filters, q: undefined });
+              }}
+            />
+            <Button type="submit" size="sm">
+              <Search /> 搜索
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setKeyword("");
+                setPeriod({});
+                setFilters({});
+                if (!history.query) history.reload();
+              }}
+            >
+              <RotateCcw /> 重置
+            </Button>
+          </form>
+          {pendingQuery && (
+            <p role="status" className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
+              {pendingPeriod && `当前记录为 ${filters.project ?? "全部项目部"} · ${filters.month ?? "全部年月"}。`}
+              {filters.q ? `当前按「${filters.q}」筛选` : "当前未按关键词筛选"}，新输入尚未应用。请先搜索再导出。
+            </p>
+          )}
+          {options && choices && (
+            <div className="flex flex-wrap items-center gap-2">
               <Choice
                 label="填报状态"
                 value={filters.status ?? "all"}
@@ -612,72 +665,177 @@ export function HistoryPanel({
           </div>
         )}
         {!data && <Pending {...history} />}
-        {data &&
-          (data.reports.length ? (
-            <div className="overflow-x-auto">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>年月</th>
-                    <th>项目部</th>
-                    <th>填报状态</th>
-                    {compare && <th>当月检查项目、结果与备注</th>}
-                    <th>已填 / 应填</th>
-                    <th>异常</th>
-                    <th className="hidden @3xl:table-cell">模板</th>
-                    <th className="hidden @4xl:table-cell">更新时间</th>
-                    <th className="text-right">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.reports.map((record) => (
-                    <tr key={record.id}>
-                      <td className="font-medium">{record.month}</td>
-                      <td>{record.project}</td>
-                      <td>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Status value={record.status} />
-                          <span className="text-muted-foreground text-xs tabular-nums">记录 V{record.version}</span>
-                          {record.status === "submitted" && <ReviewStage review={record.review} />}
-                        </div>
-                      </td>
-                      {compare && (
-                        <td>
-                          <MatchedItems items={record.matchingItems ?? []} />
-                        </td>
-                      )}
-                      <td>
-                        {record.matched.filled} / {record.matched.total}
-                      </td>
-                      <td>{record.matched.issues}</td>
-                      <td className="hidden @3xl:table-cell">V{record.templateVersion}</td>
-                      <td className="text-muted-foreground hidden @4xl:table-cell">{timestamp(record.updatedAt)}</td>
-                      <td className="text-right">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-(--series-primary)"
-                          aria-label={`${record.month} 填报详情`}
-                          onClick={() => open(history.target(record.id))}
-                        >
-                          <FileText />
-                          详情
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty>
-              {filters.status === "draft" && filters.reviewStatus
-                ? "草稿没有复核阶段。选择「全部复核阶段」可查看草稿。"
-                : "暂无符合条件的填报记录。"}
-            </Empty>
-          ))}
+        {data && (
+          <ReportList
+            reports={data.reports}
+            scoped={scoped}
+            emptyDraftStage={filters.status === "draft" && !!filters.reviewStatus}
+            start={start}
+            pending={pendingQuery}
+            open={(id, editDraft) => open({ ...history.target(id), editDraft })}
+            refresh={refresh}
+          />
+        )}
       </section>
       {data && filters.status !== "draft" && <Submitted history={history} open={open} pendingQuery={pendingQuery} />}
     </div>
+  );
+}
+
+export function ReportList({
+  reports,
+  scoped,
+  emptyDraftStage,
+  start,
+  pending,
+  open,
+  refresh,
+}: {
+  reports: Archive["reports"];
+  scoped: boolean;
+  emptyDraftStage: boolean;
+  start?: Start;
+  pending: boolean;
+  open: (id: string, editDraft?: boolean) => void;
+  refresh: () => void;
+}) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const drafts = reports.filter((record) => record.status === "draft");
+  const compare = scoped && reports.some((record) => record.matchingItems);
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3 @xl:px-5">
+        {start && (
+          <>
+            <Button
+              size="sm"
+              disabled={pending || !start.open}
+              onClick={start.open}
+              aria-label={`新增 ${start.month} 月检`}
+            >
+              <Plus /> 新增
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pending || selected.length !== 1}
+              onClick={() => open(selected[0], true)}
+            >
+              <PencilLine /> 修改
+            </Button>
+            <span className="text-muted-foreground text-xs" role="status">
+              {pending ? "请先搜索以应用新条件" : `${start.month} · ${start.reason ?? "可新增"}`}
+              {drafts.length > 0 && ` · 已选 ${selected.length} 份草稿，单选可修改`}
+            </span>
+          </>
+        )}
+        <h2 className="text-sm font-medium">
+          填报记录 {reports.length} 份{scoped && " · 仅统计匹配项目"}
+        </h2>
+        <Button
+          size="icon-sm"
+          variant="outline"
+          className="ml-auto rounded-full"
+          aria-label="刷新月检列表"
+          title="刷新月检列表"
+          onClick={refresh}
+        >
+          <RefreshCw />
+        </Button>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="data-table" aria-label="月度检查填报记录">
+          <thead>
+            <tr>
+              {start && (
+                <th className="w-10">
+                  <input
+                    type="checkbox"
+                    aria-label="全选当前列表的草稿"
+                    className="size-4 accent-(--series-primary)"
+                    disabled={!drafts.length || pending}
+                    checked={drafts.length > 0 && selected.length === drafts.length}
+                    ref={(node) => {
+                      if (node) node.indeterminate = selected.length > 0 && selected.length < drafts.length;
+                    }}
+                    onChange={(event) => setSelected(event.target.checked ? drafts.map((row) => row.id) : [])}
+                  />
+                </th>
+              )}
+              <th>项目部</th>
+              <th>年月</th>
+              <th>填报状态</th>
+              {compare && <th>当月检查项目、结果与备注</th>}
+              <th>已填 / 应填</th>
+              <th>异常</th>
+              <th className="hidden @3xl:table-cell">模板</th>
+              <th className="hidden @4xl:table-cell">更新时间</th>
+              <th className="text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {!reports.length && (
+              <tr>
+                <td colSpan={start ? 9 : 8}>
+                  <Empty>{emptyDraftStage ? "暂无数据。草稿没有复核阶段，请选择「全部复核阶段」。" : "暂无数据"}</Empty>
+                </td>
+              </tr>
+            )}
+            {reports.map((record) => (
+              <tr key={record.id}>
+                {start && (
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`选择 ${record.project} ${record.month} 月检`}
+                      className="size-4 accent-(--series-primary)"
+                      disabled={pending || record.status !== "draft"}
+                      checked={selected.includes(record.id)}
+                      onChange={(event) =>
+                        setSelected(
+                          event.target.checked ? [...selected, record.id] : selected.filter((id) => id !== record.id),
+                        )
+                      }
+                    />
+                  </td>
+                )}
+                <td className="max-w-64 [overflow-wrap:anywhere] whitespace-normal">{record.project}</td>
+                <td className="font-medium">{record.month}</td>
+                <td>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Status value={record.status} />
+                    <span className="text-muted-foreground text-xs tabular-nums">记录 V{record.version}</span>
+                    {record.status === "submitted" && <ReviewStage review={record.review} />}
+                  </div>
+                </td>
+                {compare && (
+                  <td>
+                    <MatchedItems items={record.matchingItems ?? []} />
+                  </td>
+                )}
+                <td>
+                  {record.matched.filled} / {record.matched.total}
+                </td>
+                <td>{record.matched.issues}</td>
+                <td className="hidden @3xl:table-cell">V{record.templateVersion}</td>
+                <td className="text-muted-foreground hidden @4xl:table-cell">{timestamp(record.updatedAt)}</td>
+                <td className="text-right">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-(--series-primary)"
+                    aria-label={`${record.month} 填报详情`}
+                    onClick={() => open(record.id)}
+                  >
+                    <FileText />
+                    详情
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

@@ -64,6 +64,16 @@ export function mayFill(report: Report, role: Role, check: Check) {
   return isReportAvailable(report.status, check);
 }
 
+export function newReportReason(report: Report, check: Check, project?: string) {
+  if (project && project !== report.project) return "所选项目部与本站当月检查表不符";
+  if (report.status === "draft") return "已有草稿";
+  if (report.status === "submitted") return "已提交";
+  if (check.state === "loading") return "正在核对项目部…";
+  if (check.state === "error") return check.message;
+  if (check.state === "ready" && check.blocked) return "本项目部该月已有月检";
+  if (!report.total) return "暂无可填报的检查项";
+}
+
 export function DepartmentNotice({ check, refresh }: { check: Check; refresh: () => void }) {
   if (check.state === "loading")
     return (

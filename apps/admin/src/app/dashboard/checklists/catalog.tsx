@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { History, ListFilter, PencilLine, Plus, Search } from "lucide-react";
+import { History, ListFilter, PencilLine, Plus, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -173,7 +173,7 @@ function EntryDialog({
   );
 }
 
-export function Catalog({ onHistory }: { onHistory: (link: HistoryLink) => void }) {
+export function Catalog({ scope, onHistory }: { scope: string; onHistory: (link: HistoryLink) => void }) {
   const { station, role } = useStation();
   const writable = role === "operator";
   const [edit, setEdit] = useState<Edit>();
@@ -185,8 +185,8 @@ export function Catalog({ onHistory }: { onHistory: (link: HistoryLink) => void 
   if (query) filters.set("q", query);
   if (selected) filters.set("categoryId", selected);
   if (enabled !== "all") filters.set("enabled", enabled);
-  const groups = useResource<Category[]>(role, stationPath(station.id, "checklists/categories"));
-  const list = useResource<Item[]>(role, stationPath(station.id, `checklists/items?${filters.toString()}`));
+  const groups = useResource<Category[]>(role, stationPath(station.id, "checklists/categories"), scope);
+  const list = useResource<Item[]>(role, stationPath(station.id, `checklists/items?${filters.toString()}`), scope);
   const categories = groups.data;
   const items = list.data;
 
@@ -197,6 +197,7 @@ export function Catalog({ onHistory }: { onHistory: (link: HistoryLink) => void 
   }
 
   function reset() {
+    if (!filters.size) list.reload();
     setKeyword("");
     setQuery("");
     setSelected("");
@@ -208,7 +209,7 @@ export function Catalog({ onHistory }: { onHistory: (link: HistoryLink) => void 
 
   return (
     <div className="grid items-start gap-4 @3xl:grid-cols-[15rem_minmax(0,1fr)]">
-      <section className="panel">
+      <section className="panel order-last @3xl:order-first">
         <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
           <h2 className="panel-title">检查类别</h2>
           {writable && (
@@ -219,7 +220,7 @@ export function Catalog({ onHistory }: { onHistory: (link: HistoryLink) => void 
               onClick={() => setEdit({ kind: "categories" })}
             >
               <Plus />
-              新增
+              新增类别
             </Button>
           )}
         </div>
@@ -274,30 +275,20 @@ export function Catalog({ onHistory }: { onHistory: (link: HistoryLink) => void 
       </section>
 
       <section className="panel overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 @xl:px-5">
-          <div className="space-y-1">
-            <h2 className="panel-title">其他检查项</h2>
-            <p className="text-muted-foreground text-xs">类别与项目都启用时，检查项才会进入新模板。</p>
-          </div>
-          {writable && (
-            <Button disabled={!categories.length} onClick={() => setEdit({ kind: "items" })}>
-              <Plus />
-              新增检查项
-            </Button>
-          )}
-        </div>
         <form
-          className="flex flex-wrap items-center gap-2 px-4 pb-4 @xl:px-5"
+          className="flex flex-wrap items-center gap-2 border-b px-4 py-3.5 @xl:px-5"
           onSubmit={(event) => {
             event.preventDefault();
             setQuery(keyword.trim());
           }}
         >
+          <Label htmlFor="checklist-search">关键字</Label>
           <Input
             type="search"
             className="min-w-32 flex-1 basis-48"
-            placeholder="输入项目或类别名称"
-            aria-label="检查项关键词"
+            id="checklist-search"
+            placeholder="请输入检查项目"
+            aria-describedby="checklist-search-hint"
             maxLength={120}
             value={keyword}
             onChange={(event) => {
@@ -315,86 +306,24 @@ export function Catalog({ onHistory }: { onHistory: (link: HistoryLink) => void 
               ["false", "已停用"],
             ]}
           />
-          <Button type="submit" variant="outline">
-            <Search />
-            查询
+          <Button type="submit" size="sm">
+            <Search /> 搜索
           </Button>
-          <Button type="button" variant="ghost" onClick={reset}>
-            重置
+          <Button type="button" variant="outline" size="sm" onClick={reset}>
+            <RotateCcw /> 重置
           </Button>
         </form>
-        {!items && <Pending {...list} />}
-        {items &&
-          (items.length ? (
-            <div className="overflow-x-auto">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>检查项目</th>
-                    <th>状态</th>
-                    <th className="hidden @4xl:table-cell">版本</th>
-                    <th className="text-right">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item) => (
-                    <tr key={item.id}>
-                      <td className="min-w-36 [overflow-wrap:anywhere] whitespace-normal">
-                        <div className="text-muted-foreground mb-1 text-xs">{item.category}</div>
-                        <span className="font-medium">{item.name}</span>
-                      </td>
-                      <td className={item.available ? "text-(--series-secondary)" : "text-muted-foreground"}>
-                        {item.available && "已启用"}
-                        {!item.enabled && "已停用"}
-                        {item.enabled && !item.categoryEnabled && "类别已停用"}
-                      </td>
-                      <td className="text-muted-foreground hidden @4xl:table-cell">V{item.version}</td>
-                      <td className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`查看项目 ${item.category} · ${item.name} 的历史填报`}
-                          onClick={() => onHistory({ field: "itemId", id: item.id, name: item.name })}
-                        >
-                          历史
-                        </Button>
-                        {writable && (
-                          <>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="text-(--series-primary)"
-                              aria-label={`编辑 ${item.name}`}
-                              onClick={() => setEdit({ kind: "items", entry: item })}
-                            >
-                              编辑
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label={(item.enabled ? "停用 " : "启用 ") + item.name}
-                              onClick={() => setEdit({ kind: "items", entry: item, toggle: true })}
-                            >
-                              {item.enabled ? "停用" : "启用"}
-                            </Button>
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty>
-              没有符合条件的检查项。
-              {(query || selected || enabled !== "all") && (
-                <Button size="sm" variant="outline" onClick={reset}>
-                  清除筛选
-                </Button>
-              )}
-            </Empty>
-          ))}
+        {items ? (
+          <ItemList
+            items={items}
+            hasCategory={!!categories.length}
+            onHistory={onHistory}
+            setEdit={writable ? setEdit : undefined}
+            refresh={refresh}
+          />
+        ) : (
+          <Pending {...list} />
+        )}
       </section>
       {edit && (
         <EntryDialog
@@ -406,5 +335,145 @@ export function Catalog({ onHistory }: { onHistory: (link: HistoryLink) => void 
         />
       )}
     </div>
+  );
+}
+
+export function ItemList({
+  items,
+  hasCategory,
+  onHistory,
+  setEdit,
+  refresh,
+}: {
+  items: Item[];
+  hasCategory: boolean;
+  onHistory: (link: HistoryLink) => void;
+  setEdit?: (edit: Edit) => void;
+  refresh: () => void;
+}) {
+  const [active, setActive] = useState<Item>();
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 px-4 py-3 @xl:px-5">
+        {setEdit && (
+          <>
+            <Button
+              size="sm"
+              aria-label="新增检查项目"
+              disabled={!hasCategory}
+              onClick={() => setEdit({ kind: "items" })}
+            >
+              <Plus /> 新增
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!active}
+              onClick={() => active && setEdit({ kind: "items", entry: active })}
+            >
+              <PencilLine /> 修改
+            </Button>
+          </>
+        )}
+        <p id="checklist-search-hint" className="text-muted-foreground text-xs">
+          关键字匹配项目或类别名称。类别与项目都启用时，检查项才会进入新模板。
+        </p>
+        <Button
+          size="icon-sm"
+          variant="outline"
+          className="ml-auto rounded-full"
+          aria-label="刷新检查项目和类别"
+          title="刷新检查项目和类别"
+          onClick={refresh}
+        >
+          <RefreshCw />
+        </Button>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="data-table" aria-label="其他检查项目">
+          <thead>
+            <tr>
+              <th>序号</th>
+              <th>检查类别</th>
+              <th>检查项目</th>
+              <th>状态</th>
+              <th className="hidden @4xl:table-cell">版本</th>
+              <th className="text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {!items.length && (
+              <tr>
+                <td colSpan={6}>
+                  <Empty>暂无数据</Empty>
+                </td>
+              </tr>
+            )}
+            {items.map((item, index) => (
+              <tr key={item.id} className={active === item ? "bg-muted/50" : undefined}>
+                <td>
+                  {setEdit ? (
+                    <label className="inline-flex cursor-pointer items-center gap-2">
+                      <input
+                        type="radio"
+                        name="checklist-item"
+                        aria-label={`选择 ${item.category} · ${item.name}`}
+                        className="size-4 accent-(--series-primary)"
+                        checked={active === item}
+                        onChange={() => setActive(item)}
+                      />
+                      {index + 1}
+                    </label>
+                  ) : (
+                    index + 1
+                  )}
+                </td>
+                <td className="min-w-24 [overflow-wrap:anywhere] whitespace-normal">{item.category}</td>
+                <td className="min-w-36 [overflow-wrap:anywhere] whitespace-normal">
+                  <span className="font-medium">{item.name}</span>
+                </td>
+                <td className={item.available ? "text-(--series-secondary)" : "text-muted-foreground"}>
+                  {item.available && "已启用"}
+                  {!item.enabled && "已停用"}
+                  {item.enabled && !item.categoryEnabled && "类别已停用"}
+                </td>
+                <td className="text-muted-foreground hidden @4xl:table-cell">V{item.version}</td>
+                <td className="text-right">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`查看项目 ${item.category} · ${item.name} 的历史填报`}
+                    onClick={() => onHistory({ field: "itemId", id: item.id, name: item.name })}
+                  >
+                    历史
+                  </Button>
+                  {setEdit && (
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-(--series-primary)"
+                        aria-label={`编辑 ${item.name}`}
+                        onClick={() => setEdit({ kind: "items", entry: item })}
+                      >
+                        编辑
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={(item.enabled ? "停用 " : "启用 ") + item.name}
+                        onClick={() => setEdit({ kind: "items", entry: item, toggle: true })}
+                      >
+                        {item.enabled ? "停用" : "启用"}
+                      </Button>
+                    </>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
