@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { type MouseEventHandler, useCallback, useState } from "react";
 
 import { Eye, PencilLine, Plus, Trash2 } from "lucide-react";
 
@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isSnapshot, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, Station } from "@/lib/power";
 
@@ -116,6 +117,19 @@ function Register({ reports, scope, close }: { reports: SiteReport[]; scope: Sco
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+export function GroupViewButton({ label, onClick }: { label: string; onClick: MouseEventHandler<HTMLButtonElement> }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button size="icon-sm" variant="ghost" aria-label={`查看 ${label}`} onClick={onClick}>
+          <Eye />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>查看</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -282,15 +296,10 @@ function List({ scope }: { scope: Scope }) {
                       </td>
                       <td>{groupStatuses[group.groupStatus]}</td>
                       <td className="bg-card sticky right-0 border-l">
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          title="查看"
-                          aria-label={`查看 ${title}`}
+                        <GroupViewButton
+                          label={title}
                           onClick={(event) => open(groupView(group, event.currentTarget))}
-                        >
-                          <Eye />
-                        </Button>
+                        />
                         {role === "operator" && (
                           <>
                             {canRegister && (

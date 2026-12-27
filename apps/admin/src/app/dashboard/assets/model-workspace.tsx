@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Eye } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { PageNumbers } from "../_components/page-numbers";
 import { Pending } from "../_components/state";
@@ -187,16 +188,20 @@ export function ModelWorkspace({
                   </td>
                   <td className="text-right">
                     <div className="flex justify-end gap-1">
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-haspopup="dialog"
-                        title="查看"
-                        aria-label={`查看设备型号 ${code}`}
-                        onClick={() => open(model)}
-                      >
-                        <Eye />
-                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-haspopup="dialog"
+                            aria-label={`查看设备型号 ${code}`}
+                            onClick={() => open(model)}
+                          >
+                            <Eye />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>查看</TooltipContent>
+                      </Tooltip>
                       <Button size="sm" variant="outline" onClick={() => showDevices(code)}>
                         查看设备（{model.deviceCount}）
                       </Button>

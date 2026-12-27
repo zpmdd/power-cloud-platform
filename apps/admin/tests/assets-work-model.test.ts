@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { ComponentRows } from "../src/app/dashboard/assets/component-specs";
 import { ModelWorkspace, matchesKeyword } from "../src/app/dashboard/assets/model-workspace";
+import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -42,19 +43,25 @@ test("虚构型号与厂家按关键字匹配，首屏保留选择、翻页和�
   assert.ok(matchesKeyword(rows[0].model, " demo-1 "));
   assert.ok(matchesKeyword(rows[1].model, "设备厂家"));
   const noop = () => undefined;
-  const html = renderToStaticMarkup(
-    createElement(ModelWorkspace, {
-      rows,
-      stationId: "虚构站",
-      settings: { reload: noop, replace: noop },
-      open: noop,
-      showDevices: noop,
-      reload: noop,
-    }),
-  );
+  const list = createElement(ModelWorkspace, {
+    rows,
+    stationId: "虚构站",
+    settings: { reload: noop, replace: noop },
+    open: noop,
+    showDevices: noop,
+    reload: noop,
+  });
+  const html = renderToStaticMarkup(createElement(TooltipProvider, null, list));
   assert.match(html, /全选当前页型号/);
   assert.equal(html.match(/选择型号 DEMO-/g)?.length, 4);
-  assert.match(html, /查看设备型号 DEMO-4/);
+  const triggers = html.match(/<button\b[^>]*data-slot="tooltip-trigger"[^>]*>/g) ?? [];
+  assert.equal(triggers.length, 4);
+  for (const [index, trigger] of triggers.entries()) {
+    assert.ok(trigger.includes(`aria-label="查看设备型号 DEMO-${index + 1}"`));
+    assert.match(trigger, /aria-haspopup="dialog"/);
+    assert.doesNotMatch(trigger, /\stitle=/);
+  }
+  assert.match(html, /查看设备（1）/);
   assert.match(html, /第 2 页/);
   assert.match(html, /虚构型号备注/);
 });

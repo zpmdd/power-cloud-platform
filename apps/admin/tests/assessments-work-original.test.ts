@@ -1,6 +1,12 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
 import type { Assessment, Original } from "../src/app/dashboard/assessments/assessments";
 import { groupView } from "../src/app/dashboard/assessments/group-detail";
+import { GroupViewButton } from "../src/app/dashboard/assessments/group-list";
 import { assessmentCells, assessmentGroups } from "../src/app/dashboard/assessments/group-rows";
+import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -22,6 +28,17 @@ function sample(id: string, kind: Assessment["kind"], original?: Original): Asse
     registeredAt: "2032-04-01",
   };
 }
+
+test("虚构考核行的查看浮签由原按钮触发，保留站月、单位和原单标识", () => {
+  const label = "虚构电站 2032-04 分钟 虚构原单";
+  const button = createElement(GroupViewButton, { label, onClick: () => undefined });
+  const html = renderToStaticMarkup(createElement(TooltipProvider, null, button));
+  const buttons = html.match(/<button\b[^>]*>/g) ?? [];
+  assert.equal(buttons.length, 1);
+  assert.match(buttons[0], /data-slot="tooltip-trigger"/);
+  assert.ok(buttons[0].includes(`aria-label="查看 ${label}"`));
+  assert.doesNotMatch(buttons[0], /\stitle=/);
+});
 
 test("同站逐月查看虚构考核详情，关闭回到各月原按钮且不滚动", () => {
   const months = ["2032-12", "2032-11"];

@@ -10,6 +10,7 @@ import {
   verifiedSetting,
 } from "../src/app/dashboard/assets/model-registration";
 import { ModelWorkspace, matchesKeyword } from "../src/app/dashboard/assets/model-workspace";
+import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -62,16 +63,15 @@ test("虚构型号列表同时显示工商全称和目录厂家，两者均可�
     updatedAt: null,
   };
   const noop = () => undefined;
-  const html = renderToStaticMarkup(
-    createElement(ModelWorkspace, {
-      stationId: old.stationId,
-      rows: [{ model, members: [device] }],
-      settings: { data: [current], reload: noop, replace: noop },
-      open: noop,
-      showDevices: noop,
-      reload: noop,
-    }),
-  );
+  const list = createElement(ModelWorkspace, {
+    stationId: old.stationId,
+    rows: [{ model, members: [device] }],
+    settings: { data: [current], reload: noop, replace: noop },
+    open: noop,
+    showDevices: noop,
+    reload: noop,
+  });
+  const html = renderToStaticMarkup(createElement(TooltipProvider, null, list));
   assert.match(html, /型号厂家（工商）.*型号名称/);
   assert.match(html, /虚构仪表制造有限公司.*目录厂家　虚构目录厂家/);
 });
