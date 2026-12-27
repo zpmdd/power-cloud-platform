@@ -43,7 +43,7 @@ def _alerts(messages, publications):
     return sorted(result, key=lambda a: a["at"], reverse=True)
 
 
-def _get(db, sid, tail, state):
+def _get(db, sid, tail, state, role):
     messages, subscriptions, publications = (
         sorted(rows.values(), key=lambda r: r["at"], reverse=True) for rows in state)
     extended = tail[:1] == ["overview"]
@@ -65,6 +65,9 @@ def _get(db, sid, tail, state):
     if extended:
         result.update(delayThresholdSeconds=snapshots.THRESHOLD, serverTime=now(),
                       candidates=snapshots.candidates(db, sid))
+        refs = snapshots.withdrawn_task_refs(db, sid, role, messages, result["candidates"])
+        if refs:
+            result["withdrawnTaskRefs"] = refs
     options = result["candidates"] if extended else snapshots.candidates(db, sid, "inspection")
     defects = []
     if "defects_records" in db.tables():
@@ -245,7 +248,7 @@ def handle(db, method, sid, tail, query, role, body, *, actor_id=None):
     check(not tail or collection or retry or overview, 404, "本地交换路径不存在")
     if method == "GET":
         check(not retry, 405, "请使用 POST 重试")
-        return _get(db, sid, tail, records.read(db, sid))
+        return _get(db, sid, tail, records.read(db, sid), role)
     check(role == "operator" and records.valid_actor(actor_id), 403, "仅本站运行员可操作本地交换")
     check(method == "POST" and (retry or collection and tail[0] in ("messages", "subscriptions", "publications")),
           405, "不支持此交换操作")

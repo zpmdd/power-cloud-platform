@@ -32,17 +32,65 @@ def _valid(ok):
     check(ok, 409, "本站关联记录或版本历史不完整，请核对")
 
 
-def _inspection(raw, sid, key, version):
+def _task(raw, sid, key):
     try:
         task = json.loads(raw)
     except (TypeError, ValueError, RecursionError):
         raise Problem(409, "本站巡检工单无法核对") from None
     _valid(isinstance(task, dict) and task.get("stationId") == sid and task.get("id") == key)
+    return task
+
+
+def _inspection(raw, sid, key, version):
+    task = _task(raw, sid, key)
     view = task_history_view(task, version)
     _valid(view is not None)
     if view.get("withdrawn"):
         return None  # 撤派版不作新的关联对象，原引用仍按撤派前的当版取值。
     return view["version"], view["status"]
+
+
+def _historical_refs(tasks, energy, versions):
+    # 电量仅存原号。巡检只列实际被引用的旧版，值取自原单，不能用消息正文补齐。
+    ids, rows = [], []
+    for task in tasks:
+        if not task.get("withdrawn"):
+            continue
+        key = task["id"]
+        if key in energy:
+            ids.append(key)
+        for version in sorted(versions.get(key, ())):
+            view = task_history_view(task, version)
+            _valid(view is not None and not view.get("withdrawn"))
+            rows.append(dict(recordId=key, recordVersion=view["version"], value=view["status"]))
+    if ids or rows:
+        return dict(energy=ids, inspection=rows)
+
+
+def withdrawn_task_refs(db, sid, role, messages, candidates):
+    """只给本站总览核旧引用，原号不回填到新关联选项。"""
+    energy, versions = set(), {}
+    for item in messages:
+        if item["kind"] == "energy" and item["taskId"] is not None:
+            energy.add(item["taskId"])
+        elif item["kind"] == "inspection":
+            versions.setdefault(item["recordId"], set()).add(item["recordVersion"])
+    active = {row["recordId"] for row in candidates if row["kind"] == "inspection"}
+    keys = sorted((energy | versions.keys()) - active)
+    if not keys:
+        return None
+
+    from inspection import withdrawal_reader
+
+    read = withdrawal_reader(db, sid, role, keys[0] if len(keys) == 1 else None)
+
+    def retained():
+        for key in keys:
+            row = db.execute("SELECT data FROM tasks WHERE station=? AND id=?", (sid, key)).fetchone()
+            _valid(row)
+            yield read(key, _task(row[0], sid, key))["task"]
+
+    return _historical_refs(retained(), energy, versions)
 
 
 def _rows(db, sid, kind, key, version):
