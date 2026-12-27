@@ -59,3 +59,13 @@ test("虚构电量月分析只给指定电量列补足五位，实报零与缺�
   const csv = decodeURIComponent(statisticsCsv(month, table, "虚构月分析").split(",")[1]);
   assert.ok(csv.includes('"32.00010","12.34510","0.00000","0.00",,"1.20000"'));
 });
+
+test("虚构两站的上下网读数汇总到年报、月分析和导出后仍保留十分位", () => {
+  const stations = [site("甲", 1, 0.1, 0.4), site("乙", 1, 0.2, 0.3)];
+  const annual = productionRows(stations, month, true, 0, false);
+  assert.deepEqual(annual.lines.at(-1)?.cells.slice(5, 9), ["0.0002", "0.00003", "15.00", "0.00007"]);
+  const analysis = analysisRows(stations, month);
+  assert.deepEqual(analysis.lines[0].cells.slice(1, 3), ["0.00020", "0.00003"]);
+  const csv = decodeURIComponent(statisticsCsv(month, annual, "虚构年度明细").split(",")[1]);
+  assert.ok(csv.includes('"0.0002","0.00003","15.00","0.00007"'));
+});
