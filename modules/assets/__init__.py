@@ -6,7 +6,8 @@ from domain import Problem, station_allowed, station_by_id, STATIONS, check, dev
 from modules.sites import station_attributes, station_capacities
 
 from . import (catalog, model_groups, model_reference, model_settings, plant_assignments,
-               plant_lines, position_history, position_records, register, register_manual, specifications)
+               plant_branch_names, plant_lines, position_history, position_records, register,
+               register_manual, specifications)
 
 
 # 虚构区域按父节点在前排列。所有点都相对同一张站内示意图。
@@ -58,6 +59,7 @@ def initialize(db):
     position_history.initialize(db)
     position_records.initialize(db)
     plant_assignments.initialize(db)
+    plant_branch_names.initialize(db)
     plant_lines.initialize(db)
     model_groups.initialize(db)
     register.initialize(db)
@@ -286,6 +288,11 @@ def handle(db, method, sid, tail, query, role, body):
         return register.handle(db, method, sid, tail[1:], query, role, body)
     if tail[:1] == ["model-classes"]:
         return model_groups.handle(db, method, sid, tail[1:], query, role, body, catalog.model_classes(db, sid))
+    if tail == ["plant-branch-names"]:
+        if method == "PUT" and not db.in_transaction:
+            db.begin_write()
+        _, items = _station_assets(db, station)
+        return plant_branch_names.handle(db, method, sid, query, role, body, items)
     areas, items = _station_assets(db, station)
     if tail == ["plant-lines"]:
         return plant_lines.handle(db, method, sid, query, role, body, items)
