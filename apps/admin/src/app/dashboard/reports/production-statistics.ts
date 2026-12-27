@@ -1,7 +1,7 @@
 import { decimal, type PlanRow } from "../metering/metering";
 import type { ComparisonStation, ProductionStats } from "./comparison";
 import { csvCell } from "./owner-data";
-import { aggregate, reportedSum } from "./report";
+import { aggregate, gridKwhSum, gridRate, reportedSum } from "./report";
 
 export type StatisticsSite = ComparisonStation & { statistics: ProductionStats };
 export type StatisticsView = "generation-month" | "generation-year" | "monthly-analysis";
@@ -29,7 +29,11 @@ function sumKnown(values: (number | null)[]) {
   return values.includes(null) ? null : reportedSum(values);
 }
 
-// 整数 kWh 换算为万 kWh 后最多四位有效小数。只调整尾零，不舍入或推算第五位。
+function completeGridKwh(values: (number | null)[]) {
+  return values.includes(null) ? null : gridKwhSum(values);
+}
+
+// 按列控制最少小数位，只调整尾零，保留实录精度。
 function kwh(value: number | null, minDigits = 4) {
   if (value === null) return null;
   const [whole, fraction] = decimal(value, "万 kWh").split(".");
@@ -38,9 +42,7 @@ function kwh(value: number | null, minDigits = 4) {
 
 function percent(n: number | null, d: number | null) {
   if (n === null || !d) return null;
-  const denominator = BigInt(d);
-  const amount = (BigInt(n) * BigInt(10000) + denominator / BigInt(2)) / denominator;
-  return (Number(amount) / 100).toFixed(2);
+  return gridRate(n, d).toFixed(2);
 }
 
 export function calendarProgress(month: string, today: Date) {
@@ -56,7 +58,7 @@ function yearToDate(sites: StatisticsSite[], month: string) {
   const rows = sites.flatMap(({ grid }) => grid.months);
   const actual = rows.filter((row) => row.month <= month).map((row) => row.metrics.export.actualKwh);
   const plan = rows.map((row) => row.metrics.export.planKwh);
-  return { actual: sumKnown(actual), plan: rows.length === sites.length * 12 ? sumKnown(plan) : null };
+  return { actual: completeGridKwh(actual), plan: rows.length === sites.length * 12 ? sumKnown(plan) : null };
 }
 
 function totals(
@@ -69,7 +71,7 @@ function totals(
   const supplied = aggregate(months.map((row) => row.metrics.export));
   const approved = sumKnown(sites.map((site) => site.statistics.approvedMW));
   const connected = sumKnown(sites.map((site) => site.statistics.connectedMW));
-  const imported = reportedSum(months.map((row) => row.metrics.import.actualKwh));
+  const imported = gridKwhSum(months.map((row) => row.metrics.import.actualKwh));
   const ytd = annual ? null : yearToDate(sites, month);
   const included = new Set(months.map((row) => row.month));
   const days = reportedSum(sites.flatMap((site) => [...included].map((m) => site.statistics.zeroDays[m])));
@@ -80,7 +82,7 @@ function totals(
   const planDigits = annual ? 2 : 3;
   const actualDigits = annual && level === "detail" ? 3 : 4;
   const cells: Cell[] = [
-    kwh(supplied.planKwh, level === "detail" ? planDigits : 4),
+    kwh(supplied.planKwh, planDigits),
     kwh(supplied.actualKwh, actualDigits),
     supplied.completionRate?.toFixed(2) ?? null,
     ytd ? percent(ytd.actual, ytd.plan) : kwh(imported, actualDigits),
@@ -181,7 +183,7 @@ export function analysisRows(sites: StatisticsSite[], month: string) {
     const rows = group.flatMap((s) => s.grid.months.filter((r) => r.month === month));
     if (rows.length !== group.length) continue;
     const plan = sumKnown(rows.map((r) => r.metrics.export.planKwh));
-    const actual = sumKnown(rows.map((r) => r.metrics.export.actualKwh));
+    const actual = completeGridKwh(rows.map((r) => r.metrics.export.actualKwh));
     const limit = reportedSum(rows.map((r) => r.analysis.curtailedKwh));
     const fault = reportedSum(rows.map((r) => r.analysis.faultLossKwh));
     const external = group.map((s) => s.statistics.external[month]);
@@ -196,7 +198,7 @@ export function analysisRows(sites: StatisticsSite[], month: string) {
         counts.reduce<number>((a, b) => a + (b ?? 0), 0) !== days
       )
         return null;
-      return actual + value;
+      return gridKwhSum([actual, value]);
     }
     const withLimit = add(
       limit,
@@ -219,7 +221,7 @@ export function analysisRows(sites: StatisticsSite[], month: string) {
         kwh(limit, 5),
         percent(limit, withLimit),
         kwh(fault, 5),
-        kwh(loss),
+        kwh(loss, 5),
         percent(actual, plan),
         percent(withLimit, plan),
         percent(withFault, plan),

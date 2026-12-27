@@ -47,7 +47,7 @@ test("虚构电量月年报按列显示计划和实绩，保留个位 kWh 及汇
   const annual = productionRows(stations, month, true, 0, false);
   assert.deepEqual(annual.lines[0].cells.slice(5, 9), ["32.00", "12.345", "38.58", "0.1001"]);
   assert.deepEqual(annual.lines[2].cells.slice(5, 9), ["32.0001", "12.3451", "38.58", "0.100"]);
-  assert.deepEqual(annual.lines[1].cells.slice(4, 7), ["小计", "32.0000", "12.3450"]);
+  assert.deepEqual(annual.lines[1].cells.slice(4, 7), ["小计", "32.00", "12.3450"]);
   assert.deepEqual(annual.lines.at(-1)?.cells.slice(5, 7), ["64.0001", "24.6901"]);
   const csv = decodeURIComponent(statisticsCsv(month, annual, "虚构年度明细").split(",")[1]);
   assert.ok(csv.includes('"32.0001","12.3451","38.58","0.100"'));
@@ -55,7 +55,7 @@ test("虚构电量月年报按列显示计划和实绩，保留个位 kWh 及汇
 
 test("虚构电量月分析只给指定电量列补足五位，实报零与缺报分开", () => {
   const table = analysisRows([site("甲", 320001, 123451, 1000)], month);
-  assert.deepEqual(table.lines[0].cells.slice(1, 7), ["32.00010", "12.34510", "0.00000", "0.00", null, "1.2000"]);
+  assert.deepEqual(table.lines[0].cells.slice(1, 7), ["32.00010", "12.34510", "0.00000", "0.00", null, "1.20000"]);
   const csv = decodeURIComponent(statisticsCsv(month, table, "虚构月分析").split(",")[1]);
-  assert.ok(csv.includes('"32.00010","12.34510","0.00000","0.00",,"1.2000"'));
+  assert.ok(csv.includes('"32.00010","12.34510","0.00000","0.00",,"1.20000"'));
 });

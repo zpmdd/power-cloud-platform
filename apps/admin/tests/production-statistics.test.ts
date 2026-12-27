@@ -57,7 +57,7 @@ test("年度按站逐月累计电量与小时数，容量只计一次，导出�
   assert.equal(table.lines[0].span, 12);
   assert.deepEqual(table.lines[12].cells.slice(4), [
     "小计",
-    "120.0000",
+    "120.00",
     "72.0000",
     "60.00",
     "2.4000",
@@ -67,7 +67,7 @@ test("年度按站逐月累计电量与小时数，容量只计一次，导出�
   ]);
   const csv = decodeURIComponent(statisticsCsv("2026 年", table, "虚构演示").split(",")[1]);
   assert.ok(csv.includes('"月份","计划上网电量（万kWh）","上网电量（万kWh）","完成率（%）","下网电量（万kWh）"'));
-  assert.ok(csv.includes('"小计","120.0000","72.0000"'));
+  assert.ok(csv.includes('"小计","120.00","72.0000"'));
 });
 
 test("同一项目两站的限电、故障、外因损失独立加回", () => {
@@ -77,7 +77,7 @@ test("同一项目两站的限电、故障、外因损失独立加回", () => {
   assert.deepEqual(table.lines[0].cells.slice(4, 11), [
     "20.00",
     "0.40000",
-    "0.2000",
+    "0.20000",
     "60.00",
     "75.00",
     "62.00",
