@@ -17,7 +17,7 @@ import { Pending } from "../_components/state";
 import { businessHref } from "../_components/workspace/business";
 import { ListTools } from "../organization/list-tools";
 import { DefectDetail, type useEditGuard } from "./defect-detail";
-import { queryFor, statuses } from "./defects";
+import { type Defect, queryFor, statuses } from "./defects";
 import { Choice, optionsFor, withHistory } from "./fields";
 import { DiscoveryDates, rangeError } from "./query-controls";
 import { ReportDialog } from "./report-dialog";
@@ -27,8 +27,15 @@ import { UnavailableAction, WorkTable, type WorkTarget } from "./work-table";
 
 const initial = { deviceType: "", status: "", keyword: "", discoveredFrom: "", discoveredTo: "" };
 
-export function defectWorkQuery(review: boolean, filters: typeof initial) {
-  return queryFor(review ? { status: "submitted", description: filters.keyword } : filters);
+export function defectWorkQuery(review: boolean, filters: typeof initial, byName = false) {
+  if (!review) return queryFor(filters);
+  return queryFor({ status: "submitted", [byName ? "keyword" : "description"]: filters.keyword });
+}
+
+// 服务的关键字还会命中描述、位置和类别。只保留报缺时的设备名命中项，再交给表格分页。
+export function reviewDeviceRows(records: Defect[], keyword: string) {
+  const name = keyword.trim().toLowerCase();
+  return name ? records.filter((item) => (item.deviceName || "").toLowerCase().includes(name)) : records;
 }
 
 export function DefectWork({
@@ -45,9 +52,11 @@ export function DefectWork({
   const { station, stations, role, actorId } = useStation();
   const stationName = stationOptions(stations).label(station);
   const [filters, setFilters] = useState(initial);
+  const [byName, setByName] = useState(false);
+  const reviewLabel = byName ? "设备名称" : "缺陷描述";
   const [creating, create] = useState<{ allowDiscovery: boolean } | null>(null);
   const detailPanel = useRef<HTMLDivElement>(null);
-  const query = defectWorkQuery(review, filters);
+  const query = defectWorkQuery(review, filters, byName);
   const dateError = rangeError("发现", filters.discoveredFrom, filters.discoveredTo);
   const report = useDefectReport(role, station.id, dateError ? null : query);
   const { data } = report;
@@ -127,6 +136,7 @@ export function DefectWork({
           summary={review ? "待审核工单" : "缺陷列表"}
           reset={() => {
             setFilters(initial);
+            setByName(false);
             report.reload();
           }}
           onSearch={report.reload}
@@ -176,18 +186,33 @@ export function DefectWork({
               </div>
             </>
           )}
-          <label htmlFor="defect-work-keyword" className="flex min-w-0 flex-1 basis-60 items-center gap-2 text-sm">
-            <span className="shrink-0">{review ? "缺陷描述" : "关键字"}</span>
+          <div className="flex min-w-0 flex-1 basis-60 items-center gap-2 text-sm">
+            {review ? (
+              <select
+                aria-label="审核检索字段"
+                className="bg-background h-8 rounded-md border px-2"
+                value={byName ? "deviceName" : "description"}
+                onChange={(event) => setByName(event.target.value === "deviceName")}
+              >
+                <option value="description">缺陷描述</option>
+                <option value="deviceName">设备名称</option>
+              </select>
+            ) : (
+              <label className="shrink-0" htmlFor="defect-work-keyword">
+                关键字
+              </label>
+            )}
             <Input
               id="defect-work-keyword"
+              aria-label={review ? reviewLabel : "关键字"}
               type="search"
               maxLength={1000}
               value={filters.keyword}
-              placeholder={review ? "请输入缺陷描述" : "描述、设备名称、故障类别或位置"}
-              disabled={review && Boolean(data && !data.supportsDescriptionFilter && !filters.keyword)}
+              placeholder={review ? `请输入${reviewLabel}` : "描述、设备名称、故障类别或位置"}
+              disabled={review && !byName && Boolean(data && !data.supportsDescriptionFilter && !filters.keyword)}
               onChange={(event) => setFilters({ ...filters, keyword: event.target.value })}
             />
-          </label>
+          </div>
           {review ? (
             <label className="flex items-center gap-2 text-sm">
               审核类型
@@ -206,7 +231,7 @@ export function DefectWork({
         </ListTools>
         {devices.error && <Pending {...devices} />}
         {legacy && <p className="text-muted-foreground px-4 pb-3 text-xs">当前服务不支持同版核对，仅供查阅。</p>}
-        {review && data && !data.supportsDescriptionFilter && (
+        {review && !byName && data && !data.supportsDescriptionFilter && (
           <p className="text-muted-foreground px-4 pb-3 text-xs">当前服务不支持按缺陷描述筛选。</p>
         )}
         {dateError && (
@@ -217,7 +242,7 @@ export function DefectWork({
         {!dateError && (!data || error) && <Pending error={error} reload={reload} />}
         {!dateError && !error && data && (
           <WorkTable
-            records={data.items}
+            records={review && byName ? reviewDeviceRows(data.items, filters.keyword) : data.items}
             review={review}
             stationName={stationName}
             role={role}

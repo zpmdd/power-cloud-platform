@@ -19,7 +19,7 @@ import { type Device, validReading } from "@/lib/power";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
-import { type Detail, levels, queryFor, reportDefect, validReportCategories } from "./defects";
+import { type Detail, levels, queryFor, reportDefect, reportDetails, validReportCategories } from "./defects";
 import { Choice, optionsFor } from "./fields";
 
 export function ReportDialog({
@@ -43,6 +43,9 @@ export function ReportDialog({
   const [level, setLevel] = useState<keyof typeof levels>("general");
   const [description, setDescription] = useState("");
   const [discoveredAt, setDiscoveredAt] = useState("");
+  const [discoveredBy, setDiscoveredBy] = useState("");
+  const [power, setPower] = useState("");
+  const [measures, setMeasures] = useState("");
   const [location, setLocation] = useState("");
   const [shutdown, setShutdown] = useState(false);
   const [loss, setLoss] = useState("");
@@ -57,13 +60,20 @@ export function ReportDialog({
   const options = validReportCategories(categories.data, legacy) ? categories.data : undefined;
   const category = options?.find((entry) => entry.id === categoryId);
   const validLoss = loss === "" || validReading(loss);
+  const details = reportDetails(discoveredBy, power, measures);
   const canSave =
-    role === "operator" && !busy && !failure?.conflict && category !== undefined && description.trim() && validLoss;
+    role === "operator" &&
+    !busy &&
+    !failure?.conflict &&
+    category !== undefined &&
+    description.trim() &&
+    validLoss &&
+    details !== null;
   const dirty =
     deviceId !== initialDevice ||
     level !== "general" ||
     loss !== "" ||
-    Boolean(categoryId || description || discoveredAt || location || shutdown);
+    Boolean(categoryId || description || discoveredAt || discoveredBy || power || measures || location || shutdown);
   const { confirmDiscard, discardDialog } = useDiscardChanges(dirty, "关闭后将清除本次尚未提交的报缺信息。");
   const notice = busy ? "正在提交报缺，请稍候。" : "请先提交报缺或放弃本次填写。";
   useScopeChangeNotice(busy || dirty ? notice : undefined, {
@@ -108,6 +118,7 @@ export function ReportDialog({
                       shutdown,
                       description: description.trim(),
                       location: location.trim(),
+                      ...details,
                       ...(allowDiscovery && discoveredAt ? { discoveredAt } : {}),
                       ...(loss === "" ? {} : { lostKwh: Number(loss) }),
                     },
@@ -238,6 +249,36 @@ export function ReportDialog({
               />
             </div>
             <div className="space-y-2">
+              <Label htmlFor="report-discoverer">发现人（选填）</Label>
+              <Input
+                id="report-discoverer"
+                value={discoveredBy}
+                disabled={busy}
+                maxLength={224}
+                autoComplete="off"
+                placeholder="仅填写虚构称呼"
+                onChange={(event) => setDiscoveredBy(event.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="report-power">影响发电功率（kW，选填）</Label>
+              <Input
+                id="report-power"
+                inputMode="decimal"
+                value={power}
+                disabled={busy}
+                aria-invalid={!details}
+                aria-describedby={!details ? "report-power-error" : undefined}
+                placeholder="最多三位小数，未知留空"
+                onChange={(event) => setPower(event.target.value)}
+              />
+              {!details && (
+                <p id="report-power-error" role="alert" className="text-destructive text-xs">
+                  请输入非负数，整数部分最多 12 位，最多三位小数。
+                </p>
+              )}
+            </div>
+            <div className="space-y-2">
               <Label htmlFor="report-loss">损失电量（kWh）</Label>
               <Input
                 id="report-loss"
@@ -264,6 +305,17 @@ export function ReportDialog({
               />
               设备已停机
             </Label>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="report-safety">安全措施（选填）</Label>
+            <Textarea
+              id="report-safety"
+              value={measures}
+              disabled={busy}
+              maxLength={1000}
+              placeholder="登记本次报缺已有的虚构记录"
+              onChange={(event) => setMeasures(event.target.value)}
+            />
           </div>
           <Failure failure={failure} />
         </form>

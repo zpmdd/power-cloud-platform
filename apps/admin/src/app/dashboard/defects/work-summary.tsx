@@ -1,7 +1,7 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { roles } from "@/lib/power";
 
-import { type Defect, type Detail, levels, timeText } from "./defects";
+import { type Defect, type Detail, levels, powerText, timeText } from "./defects";
 import { StatusLabel } from "./fields";
 
 export function WorkSummary({
@@ -20,11 +20,11 @@ export function WorkSummary({
     ["设备类型", item.deviceType],
     ["故障类别", item.categoryName],
     ["缺陷级别", levels[item.level]],
-    ["发现人", null],
+    ["发现人", item.discoveredBy],
     ["发现时间", timeText(item.discoveredAt)],
     ["恢复时间", timeText(item.recoveredAt)],
     ["是否部门监督", null],
-    ["影响发电功率（kW）", null],
+    ["影响发电功率（kW）", powerText(item.affectedPowerKw)],
   ];
   const events = history?.filter((event) => event.action === "start" || event.action === "progress") ?? [];
   return (
@@ -69,8 +69,11 @@ export function WorkSummary({
           <p className="text-muted-foreground text-xs">以下列出开始处理和进展记录，当前工单状态见上方。</p>
           <dl className="space-y-3">
             <div className="flex gap-2">
-              <dt className="text-muted-foreground">安全措施</dt>
-              <dd>—</dd>
+              <dt className="text-muted-foreground shrink-0">安全措施</dt>
+              <dd className="wrap-anywhere whitespace-pre-wrap">
+                {item.safetyMeasures && <span className="text-muted-foreground mr-2 text-xs">报缺时登记</span>}
+                {item.safetyMeasures ?? "—"}
+              </dd>
             </div>
             <div className="flex gap-2">
               <dt className="text-muted-foreground">附件</dt>

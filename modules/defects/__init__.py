@@ -3,6 +3,7 @@
 import re
 from collections import Counter
 from datetime import date, datetime
+from decimal import Decimal
 from itertools import islice
 from itertools import groupby
 from uuid import uuid4
@@ -45,6 +46,12 @@ def initialize(db):
             level TEXT, shutdown INTEGER, lostKwh INTEGER, reportedAt TEXT,
             status TEXT, result TEXT, version INTEGER,
             PRIMARY KEY (stationId, id))""")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS defects_report_details (
+            stationId TEXT NOT NULL, defectId TEXT NOT NULL,
+            discoveredBy TEXT, affectedWatts INTEGER, note TEXT,
+            PRIMARY KEY (stationId, defectId),
+            FOREIGN KEY (stationId, defectId) REFERENCES defects_records(stationId, id))""")
     db.execute("""
         CREATE TABLE IF NOT EXISTS defects_history (
             stationId TEXT, defectId TEXT, version INTEGER, action TEXT,
@@ -102,10 +109,26 @@ def _event(db, sid, did, version, action, status, role, at, remark, observed_at=
                    (sid, did, version, observed_at))
 
 
+def _report_details(body):
+    discovered_by = note(body, "discoveredBy", required=False)
+    check(len(discovered_by) <= 224, 400, "发现人最多填写 224 个字符")
+    measures = note(body, "safetyMeasures", required=False)
+    power = body.get("affectedPowerKw")
+    watts = None
+    if power is not None:
+        # 以整瓦保存三位小数的 kW，避免浮点乘法截尾。零值与未填分开。
+        check(type(power) in (int, float) and 0 <= power < 10**12
+              and Decimal(str(power)).as_tuple().exponent >= -3,
+              400, "影响发电功率须为非负数，整数部分最多 12 位，最多三位小数")
+        watts = int(Decimal(str(power)) * 1000)
+    return discovered_by or None, watts, measures or None
+
+
 def _report(db, sid, body, did, at, *, role="operator"):
     check("photos" not in body, 400, "仅记录处理进展或提交结果时可附图")
     check(body.keys() <= {"deviceId", "categoryId", "categoryVersion", "description", "location",
-                          "level", "shutdown", "lostKwh", "discoveredAt"})
+                          "level", "shutdown", "lostKwh", "discoveredAt",
+                          "discoveredBy", "affectedPowerKw", "safetyMeasures"})
     category_version = body.get("categoryVersion")
     if "categoryVersion" in body:
         check(role == "operator")
@@ -125,6 +148,7 @@ def _report(db, sid, body, did, at, *, role="operator"):
     lost = body.get("lostKwh")
     check(level in LEVELS and type(shutdown) is bool)
     check(lost is None or losses.valid(lost))
+    details = _report_details(body)
     inserted = db.execute("""
         INSERT INTO defects_records
             (stationId,id,deviceId,deviceType,deviceName,categoryId,categoryName,
@@ -135,6 +159,10 @@ def _report(db, sid, body, did, at, *, role="operator"):
          category["name"], description, location, level, shutdown, lost, at))
     if inserted.rowcount:
         _event(db, sid, did, 1, "report", "reported", role, at, description, discovered)
+        if any(value is not None for value in details):
+            db.execute("""
+                INSERT INTO defects_report_details (stationId, defectId, discoveredBy, affectedWatts, note)
+                VALUES (?,?,?,?,?)""", (sid, did, *details))
     return inserted.rowcount
 
 
@@ -149,12 +177,14 @@ def report_reviewed_survey(db, sid, body, role, at):
 # 只看当前提交版本。退回后或重报时留空，不回退到早先的恢复记录。
 _RECORDS = f"""
     SELECT d.*, {losses.COLUMNS},
+           info.discoveredBy, info.affectedWatts, info.note AS safetyMeasures,
            h.at AS archivedAt, discovery.observedAt AS discoveredAt,
            recovery.observedAt AS recoveredAt,
            (SELECT s.at FROM defects_history s
             WHERE s.stationId=d.stationId AND s.defectId=d.id AND s.version<=d.version
                 AND s.action='start' ORDER BY s.version LIMIT 1) AS startedAt
     FROM defects_records d
+    LEFT JOIN defects_report_details info ON info.stationId=d.stationId AND info.defectId=d.id
     LEFT JOIN defects_history h ON h.stationId=d.stationId AND h.defectId=d.id
         AND h.version=d.version AND h.action='archive' AND h.status='archived'
         AND d.status='archived'
@@ -186,6 +216,13 @@ def _item(row):
                 elapsedSeconds=_elapsed(row["reportedAt"], row["archivedAt"]))
     item["lostKwh"] = losses.reported(item["lostKwh"], item.pop("proposed"), item.pop("confirmed"),
                                       item.pop("lossMatched"))
+    # 未填项沿用原工单的响应字段与快照。
+    for field in ("discoveredBy", "safetyMeasures"):
+        if item[field] is None:
+            del item[field]
+    watts = item.pop("affectedWatts")
+    if watts is not None:
+        item["affectedPowerKw"] = watts / 1000
     return item
 
 

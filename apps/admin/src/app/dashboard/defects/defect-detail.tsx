@@ -38,6 +38,7 @@ import {
   type ManagedCategory,
   parseLossInput,
   permission,
+  powerText,
   timeText,
   validLoss,
 } from "./defects";
@@ -707,6 +708,8 @@ export function DefectSummary({
     ["所属设备", `${item.deviceName || "设备名未记录"} · ${item.deviceId?.trim() ? item.deviceId : "编号未记录"}`],
     ["缺陷等级", levels[item.level]],
     ["缺陷位置", item.location || "未填写"],
+    ["发现人", item.discoveredBy ?? "—"],
+    ["影响发电功率（kW）", powerText(item.affectedPowerKw)],
     ["损失电量", item.lostKwh === null ? unknownLoss : lossText(item.lostKwh)],
     ["报缺时停机情况", item.shutdown ? "已停机" : "未停机"],
     ["开始处理", timeText(item.startedAt)],
@@ -762,6 +765,12 @@ export function DefectSummary({
           </div>
         ))}
       </dl>
+      {item.safetyMeasures && (
+        <div className="space-y-1 text-[0.8125rem]">
+          <h3 className="text-muted-foreground">安全措施（报缺时登记）</h3>
+          <p className="wrap-anywhere whitespace-pre-wrap">{item.safetyMeasures}</p>
+        </div>
+      )}
       <CurrentDuration item={item} detail />
       <p className="text-muted-foreground text-xs leading-relaxed">
         时间均为东八区。仅作缺陷记录，不改变设备状态，不能据此推算停机时长。

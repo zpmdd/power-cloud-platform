@@ -1,6 +1,6 @@
 import { ApiError, fetchFile, jsonRequest, requireCurrentActor, stationPath } from "@/lib/api";
 import { type PhotoRef, type Role, validReading } from "@/lib/power";
-import { stripServiceText } from "@/lib/service-text";
+import { stripServiceText, trimFormText } from "@/lib/service-text";
 
 import { photoReceiptMatches, uploadedBytesMatch } from "../tasks/_components/photo-checks";
 import type { StepImage } from "./defect-photos";
@@ -27,7 +27,13 @@ export type CategoryRevision = ManagedCategory & {
   at: string;
   reason: string;
 };
-export type Defect = {
+type ReportDetails = {
+  discoveredBy?: string;
+  affectedPowerKw?: number;
+  safetyMeasures?: string;
+};
+
+export type Defect = ReportDetails & {
   id: string;
   stationId: string;
   deviceId: string | null;
@@ -170,13 +176,30 @@ export function lossForReview(item: Detail): { amount?: number; error?: string }
 export const detailPath = (stationId: string, id: string) =>
   stationPath(stationId, `defects/${encodeURIComponent(id)}`);
 
-type Report = Pick<Defect, "description" | "location" | "level" | "shutdown"> & {
-  deviceId: string;
-  categoryId: string;
-  categoryVersion?: number;
-  lostKwh?: number;
-  discoveredAt?: string;
-};
+export function reportDetails(person: string, power: string, measures: string): ReportDetails | null {
+  const discoveredBy = trimFormText(person);
+  const kw = power.trim();
+  const safetyMeasures = trimFormText(measures);
+  if (kw && !/^\d{1,12}(?:\.\d{1,3})?$/.test(kw)) return null;
+  return {
+    ...(discoveredBy && { discoveredBy }),
+    ...(kw && { affectedPowerKw: Number(kw) }),
+    ...(safetyMeasures && { safetyMeasures }),
+  };
+}
+
+export function powerText(value?: number) {
+  return typeof value === "number" && Number.isFinite(value) ? value.toFixed(3) : "—";
+}
+
+type Report = ReportDetails &
+  Pick<Defect, "description" | "location" | "level" | "shutdown"> & {
+    deviceId: string;
+    categoryId: string;
+    categoryVersion?: number;
+    lostKwh?: number;
+    discoveredAt?: string;
+  };
 
 export function validReportCategories(rows: unknown, legacy: boolean): rows is (Category & { version?: number })[] {
   if (!Array.isArray(rows)) return false;
@@ -319,6 +342,9 @@ export async function changeDefect(
     !Array.isArray(updated.history) ||
     updated.stationId !== item.stationId ||
     updated.id !== item.id ||
+    updated.discoveredBy !== item.discoveredBy ||
+    updated.affectedPowerKw !== item.affectedPowerKw ||
+    updated.safetyMeasures !== item.safetyMeasures ||
     (updated.discoveredAt ?? null) !== (item.discoveredAt ?? null) ||
     updated.version !== item.version + 1
   ) {

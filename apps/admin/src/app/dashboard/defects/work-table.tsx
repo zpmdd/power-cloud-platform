@@ -7,7 +7,7 @@ import type { Role } from "@/lib/power";
 
 import { useTableRows } from "../organization/list-tools";
 import { FaultHours } from "./current-duration";
-import { type Defect, permission, timeText } from "./defects";
+import { type Defect, permission, powerText, timeText } from "./defects";
 import { StatusLabel } from "./fields";
 
 export type WorkTarget = { item: Defect; process: boolean };
@@ -130,9 +130,20 @@ export function WorkTable({
                   )}
                   <td className="max-w-96 min-w-44 wrap-anywhere whitespace-pre-wrap">
                     {item.description}
+                    {review && item.deviceName && (
+                      <div className="text-muted-foreground mt-1 text-xs">设备名称 · {item.deviceName}</div>
+                    )}
                     <div title={item.id} className="text-muted-foreground mt-1 text-xs select-all">
                       #{item.id}
                     </div>
+                    {(item.discoveredBy || item.affectedPowerKw != null || item.safetyMeasures) && (
+                      <details className="mt-1 space-y-1 text-xs">
+                        <summary className="cursor-pointer text-(--series-primary)">报缺补充信息</summary>
+                        {item.discoveredBy && <div>发现人 · {item.discoveredBy}</div>}
+                        {item.affectedPowerKw != null && <div>影响发电功率 · {powerText(item.affectedPowerKw)} kW</div>}
+                        {item.safetyMeasures && <div>安全措施 · {item.safetyMeasures}</div>}
+                      </details>
+                    )}
                   </td>
                   {review ? (
                     <td className="text-muted-foreground">未提供</td>
