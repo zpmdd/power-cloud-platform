@@ -180,6 +180,13 @@ def _evidence(db, item, originals=True):
         detail["workHistory"] = [dict(row) for row in history]
     if originals or item["terminated"]:
         detail["pdfs"] = pdfs.references(db, item["stationId"], item["id"])
+    if item["terminated"]:
+        event = item["termination"]
+        row = db.execute("""SELECT snapshot FROM training_terminations
+            WHERE stationId=? AND recordId=? AND version=?""",
+            (item["stationId"], item["id"], event["version"])).fetchone()
+        saved = termination.original(_source(detail), event, row["snapshot"]) if row and item["workStatus"] else None
+        detail["termination"] = dict(event, snapshot=saved)
     return detail
 
 
@@ -209,13 +216,6 @@ def _termination_source(db, detail):
 def _detail(db, item, originals=False):
     detail = _evidence(db, item, originals)
     detail["attachments"] = materials(item)
-    if item["terminated"]:
-        event = item["termination"]
-        row = db.execute("""SELECT snapshot FROM training_terminations
-            WHERE stationId=? AND recordId=? AND version=?""",
-            (item["stationId"], item["id"], event["version"])).fetchone()
-        saved = termination.original(_source(detail), event, row["snapshot"]) if row and item["workStatus"] else None
-        detail["termination"] = dict(event, snapshot=saved)
     return detail
 
 
@@ -256,6 +256,31 @@ def _current(db, sid, kind, ident, as_of, body):
         termination.require_open(item)
     check(item["status"] != "voided", 409, "证件已作废，请刷新查看历史")
     return item
+
+
+def _terminate(db, sid, ident, body, role):
+    check(body.keys() == {"version", "sourceDigest", "confirm", "reason"} and body["confirm"] is True,
+          400, "请确认终止本场培训后续填报并填写原因")
+    reason = _text(body["reason"], 240, multiline=True)
+    digest = body["sourceDigest"]
+    check(isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest), 400, "请提供本场培训原件详情的核对摘要")
+    at = now()
+    current = _current(db, sid, "records", ident, at[:10], body)
+    source = _termination_source(db, _evidence(db, current))
+    check(source is not None, 409, "仅可终止进度明确为处理中且资料、履历和原件可核的培训")
+    check(report_snapshot(source) == digest, 409, "培训资料或原件已变化，请刷新后重新核对")
+
+    # 普通编辑和原件追加共用培训版本。只推进版本与时间，原进度、签到和评估留在原号。
+    version = current["version"]
+    changed = db.execute("""UPDATE training_records SET version=version+1,updatedAt=?
+        WHERE stationId=? AND id=? AND version=?""", (at, sid, ident, version))
+    check(changed.rowcount == 1, 409, "培训记录已变更，请刷新后重新核对")
+    db.execute("""INSERT INTO training_terminations
+        (stationId,recordId,beforeVersion,version,role,at,reason,snapshot)
+        VALUES(?,?,?,?,?,?,?,?)""", (sid, ident, version, version + 1, role, at, reason,
+                                    json.dumps(source, ensure_ascii=False)))
+    saved = _evidence(db, _get(db, sid, "records", ident, at[:10]))
+    return termination.receipt(saved, source, at, reason)
 
 
 def _void(db, sid, ident, body, role):
@@ -512,6 +537,10 @@ def handle(db, method, sid, tail, query, role, body):
     check(station_allowed(db, role, sid), 403, "无该站权限")
     if method == "GET" and (not tail or tail in (["records"], ["records", "export"])):
         return _records(db, sid, query, len(tail) == 2)
+    if method == "POST" and len(tail) == 3 and tail[0] == "records" and tail[2] == "terminate":
+        check(role == "operator", 403, "仅运行员可终止培训后续填报")
+        check(not query and isinstance(body, dict))
+        return _terminate(db, sid, tail[1], body, role)
     if len(tail) == 3 and tail[0] == "records" and (method, tail[2]) in (
             ("GET", "originals"), ("POST", "pdfs")):
         check(not query, 400, "培训原件接口不接受查询参数")

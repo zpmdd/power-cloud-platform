@@ -89,3 +89,11 @@ def original(source, event, raw):
             and saved == dict(source, version=event["beforeVersion"], updatedAt=saved["updatedAt"])):
         return saved
     return None
+
+
+def receipt(saved, source, at, reason):
+    """原号重读时已核对当前资料与快照，再核对本次确认的原版、时间和原因。"""
+    event = saved["termination"]
+    check(event and event["at"] == at and event["reason"] == reason and event["snapshot"] == source,
+          409, "培训终止凭据与原记录不一致，请重新核对")
+    return dict(saved, terminationEligible=False)

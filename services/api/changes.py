@@ -291,6 +291,8 @@ def _changes(sid, resource, tail, result):
         if tail[0] == "records":
             if len(tail) == 3 and tail[2] == "photos":
                 action = "追加培训图片"
+            elif len(tail) == 3 and tail[2] == "terminate":
+                action = "终止培训后续填报"
             else:
                 action = "新增培训记录" if len(tail) == 1 else "修订培训记录"
             yield "training", action, result["id"], result["version"]
