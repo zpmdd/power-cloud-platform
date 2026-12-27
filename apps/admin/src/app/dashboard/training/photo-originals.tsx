@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Download, Eye } from "lucide-react";
 import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
+import { flushSync } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { useOperation } from "@/hooks/use-resource";
@@ -73,8 +74,20 @@ function Preview({
   );
 }
 
+export function turnPdfPage(source: HTMLButtonElement, opposite: HTMLButtonElement | null, turn: () => boolean) {
+  const doc = source.ownerDocument;
+  const focused = doc.activeElement === source;
+  // PDF.js 同步通知页码变化，等两个按钮的禁用状态更新后再交接焦点。
+  const changed = flushSync(turn);
+  if (!changed || !focused || !source.disabled) return;
+  if (!opposite?.isConnected || opposite.disabled) return;
+  if (doc.activeElement === doc.body || doc.activeElement === source) opposite.focus({ preventScroll: true });
+}
+
 export function OriginalPdf({ file, url, name }: { file: Blob; url: string; name: string }) {
   const panel = useRef<HTMLDivElement>(null);
+  const previous = useRef<HTMLButtonElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
   const [styled, setStyled] = useState(false);
   const [mode, setMode] = useState<"continuous" | "native" | "failed">("continuous");
   const [viewer, setViewer] = useState<PDFViewer>();
@@ -108,13 +121,25 @@ export function OriginalPdf({ file, url, name }: { file: Blob; url: string; name
       <div className="bg-background flex flex-wrap items-center gap-2 border-b p-2">
         {mode === "continuous" && viewer && (
           <>
-            <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => viewer.previousPage()}>
+            <Button
+              ref={previous}
+              size="sm"
+              variant="outline"
+              disabled={page <= 1}
+              onClick={(event) => turnPdfPage(event.currentTarget, next.current, () => viewer.previousPage())}
+            >
               上一页
             </Button>
             <span className="text-xs tabular-nums" aria-live="polite">
               第 {page} / {viewer.pagesCount} 页
             </span>
-            <Button size="sm" variant="outline" disabled={page >= viewer.pagesCount} onClick={() => viewer.nextPage()}>
+            <Button
+              ref={next}
+              size="sm"
+              variant="outline"
+              disabled={page >= viewer.pagesCount}
+              onClick={(event) => turnPdfPage(event.currentTarget, previous.current, () => viewer.nextPage())}
+            >
               下一页
             </Button>
           </>

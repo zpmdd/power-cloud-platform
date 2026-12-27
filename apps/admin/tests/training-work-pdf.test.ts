@@ -2,7 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { OriginalPdf } from "../src/app/dashboard/training/photo-originals";
+import { OriginalPdf, turnPdfPage } from "../src/app/dashboard/training/photo-originals";
 import { readingPosition } from "../src/app/dashboard/training/read-pdf";
 import { hasPhotoList, type PhotoDetail, uploadedOriginals } from "../src/app/dashboard/training/training-photo";
 import assert from "node:assert/strict";
@@ -91,4 +91,40 @@ test("虚构原件首屏、跨页、第二页正文和末尾随放大还原保�
   Object.assign(panel, { clientHeight: 400, scrollHeight: 1220 });
   Object.assign(second, { offsetTop: 610, offsetHeight: 600 });
   assert.equal(restore(), 760);
+});
+
+test("虚构原件翻到末页和首页时交给反向按钮，正文已有焦点时仍留在正文", () => {
+  const body = {};
+  const doc = { body, activeElement: body };
+  function button(disabled: boolean) {
+    return {
+      ownerDocument: doc,
+      disabled,
+      isConnected: true,
+      focus(options: FocusOptions) {
+        assert.deepEqual(options, { preventScroll: true });
+        doc.activeElement = this;
+      },
+    } as unknown as HTMLButtonElement;
+  }
+  const previous = button(true);
+  const next = button(false);
+  function turn(source: HTMLButtonElement, opposite: HTMLButtonElement) {
+    turnPdfPage(source, opposite, () => {
+      source.disabled = true;
+      opposite.disabled = false;
+      if (doc.activeElement === source) doc.activeElement = body;
+      return true;
+    });
+  }
+
+  doc.activeElement = next;
+  turn(next, previous);
+  assert.equal(doc.activeElement, previous);
+  turn(previous, next);
+  assert.equal(doc.activeElement, next);
+  const page = {};
+  doc.activeElement = page;
+  turn(next, previous);
+  assert.equal(doc.activeElement, page);
 });
