@@ -3,6 +3,7 @@ import { Eye } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useWorkSelection } from "../tasks/_components/work-selection";
 import { statuses, type Ticket, types } from "./archive-filters";
 
@@ -60,15 +61,7 @@ export function archiveView(items: Ticket[], trigger: HTMLButtonElement): Archiv
     items,
     onCloseAutoFocus(event) {
       // 查看所选时可以切换档案，关闭仍回到这次打开详情的按钮。
-      const doc = trigger.ownerDocument;
-      if (
-        !trigger.isConnected ||
-        doc.activeElement !== doc.body ||
-        trigger.closest("[hidden], [inert], [aria-hidden=true], [aria-disabled=true], :disabled")
-      )
-        return;
-      event.preventDefault();
-      trigger.focus({ preventScroll: true });
+      restoreButtonFocus(trigger, event);
     },
   };
 }

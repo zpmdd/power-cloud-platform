@@ -14,6 +14,7 @@ import { number, type Station } from "@/lib/power";
 
 import type { ModelSetting } from "../_components/asset-model";
 import { PageHeading } from "../_components/controls";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import type { BusinessView } from "../_components/workspace/business";
@@ -142,14 +143,9 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   useEffect(() => {
     const button = returnFocus.current;
     returnFocus.current = null;
-    if (!dialog) opener.current = null;
-    if (
-      !dialog &&
-      button?.isConnected &&
-      document.activeElement === document.body &&
-      !button.closest("[hidden], [inert], [aria-hidden=true], [aria-disabled=true], :disabled")
-    ) {
-      button.focus({ preventScroll: true });
+    if (!dialog) {
+      opener.current = null;
+      restoreButtonFocus(button);
     }
   }, [dialog]);
 
