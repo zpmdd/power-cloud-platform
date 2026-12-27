@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 
 import { validPositions } from "./area-frames";
 import { type Area, type Asset, flattenAreas } from "./assets";
+import { isLineNode } from "./plant-lines";
 import { areaBranch, findPlantNode, type PlantNode, plantNodes, validAssignment } from "./plant-nodes";
 import { StationDirectory } from "./station-directory";
 
@@ -71,6 +72,7 @@ function PlantBranch({ node, selected, choose }: Omit<TreeProps, "nodes"> & { no
           {node.members && (
             <span className="text-muted-foreground ml-1 text-xs tabular-nums">
               {!node.preset && "未核定 "}
+              {isLineNode(node) && "成员 "}
               {node.members.length} 台
             </span>
           )}

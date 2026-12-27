@@ -39,6 +39,8 @@ import { assetsViewFor, isStationView, stationViews } from "./assets-view";
 import { validCatalog, versioned } from "./class-catalog";
 import { ClassControls } from "./class-controls";
 import { PlantDirectory, plantDirectory } from "./plant-directory";
+import { PlantLinePanel } from "./plant-line-panel";
+import { isLineNode } from "./plant-lines";
 import { findPlantNode, nodeDevices } from "./plant-nodes";
 import { PlantTable } from "./plant-table";
 import { initialDisplay, PositionEditor } from "./position-editor";
@@ -157,11 +159,13 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
     inventory.error,
   );
   const node = findPlantNode(nodes, nodeKey);
+  const lineView = operations && view === "line";
+  const lineTabs = operations && (lineView || isLineNode(node));
   const types = useResource<AssetType[]>(role, comparing ? null : `${base}/types`);
   const settings = useResource<ModelSetting[]>(role, view === "models" && !comparing ? `${base}/model-settings` : null);
   const located = showNeighbors && view === "map";
   const query = assetQuery(areaId, view === "parts" || stationView || located ? emptyFilters : filters);
-  const showDevices = !comparing && view !== "stats" && view !== "basics" && !recordSection;
+  const showDevices = !comparing && !lineView && view !== "stats" && view !== "basics" && !recordSection;
   const fromInventory = !!directoryTitle && showDevices && query === wholeQuery;
   const filteredList = useResource<Asset[]>(role, showDevices && !fromInventory ? base + query : null);
   const list = fromInventory ? inventory : filteredList;
@@ -235,7 +239,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
     setFilters(next);
   }
 
-  function choose(id: string, key = id) {
+  function choose(id: string, key = id, members = false) {
     if (!canLeavePosition()) return;
     setShowNeighbors(false);
     setSelected("");
@@ -243,7 +247,8 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
     setNodeKey(key);
     if (directoryTitle) {
       if (key !== nodeKey || key === station.id) setFilters(emptyFilters);
-      setView(assetsViewFor(business, key === station.id));
+      const line = operations && !members && isLineNode(findPlantNode(nodes, key));
+      setView(line ? "line" : assetsViewFor(business, key === station.id));
     }
   }
 
@@ -284,6 +289,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   const tabs = stationView
     ? stationViews
     : views.map(([key, label]) => {
+        if (key === "devices" && lineTabs) return [key, "线路成员"];
         if (key === "devices" && business === "classifications") return [deviceView, "设备模型分类"];
         if (key === "positions" && business === "positions") return [key, "设备位置标注"];
         return [key, label];
@@ -408,7 +414,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
             ) : (
               <AreaTree root={root} selected={areaId} choose={choose} blocked={switchNotice} />
             )}
-            {!stationView && view !== "parts" && classes.length > 0 && (
+            {!stationView && !lineView && view !== "parts" && classes.length > 0 && (
               <div
                 className={
                   directoryTitle ? "hidden w-60 peer-data-[collapsed=true]:hidden @5xl:block" : "hidden @5xl:block"
@@ -443,6 +449,11 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                 aria-label={stationView ? "站内视图" : "设备台账视图"}
                 className="@max-xl:w-full @max-xl:flex-wrap @max-xl:gap-y-3 @max-xl:group-data-horizontal/tabs:h-auto"
               >
+                {lineTabs && (
+                  <TabsTrigger value="line" className="@xl:px-3">
+                    线路本体
+                  </TabsTrigger>
+                )}
                 {tabs.map(([key, label]) => (
                   <TabsTrigger key={key} value={key} className="@xl:px-3">
                     {label}
@@ -450,13 +461,31 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                 ))}
               </TabsList>
             </div>
-            {areaName && view === deviceView && (
+            {areaName && (view === deviceView || lineView) && (
               <h2 className="panel-title px-4 pt-3 [overflow-wrap:anywhere]">{areaName}</h2>
             )}
             {node?.note && view === deviceView && (
               <p className="text-muted-foreground px-4 py-2 text-xs">{node.note}</p>
             )}
-            {node?.members && view !== deviceView && (
+            {lineView && (
+              <TabsContent value="line">
+                {node && ledger ? (
+                  <PlantLinePanel
+                    key={node.key}
+                    node={node}
+                    reportEdit={setPositionNotice}
+                    refresh={inventory.reload}
+                    choose={(key, members) => choose(station.id, key, members)}
+                  />
+                ) : (
+                  <Pending
+                    error={inventory.data ? "未能核对当前线路归属，请刷新或重选节点。" : inventory.error}
+                    reload={refresh}
+                  />
+                )}
+              </TabsContent>
+            )}
+            {node?.members && !lineView && view !== deviceView && (
               <p className="text-muted-foreground px-4 py-2 text-xs">分组仅筛选节点清单。当前视图按原站内区域显示。</p>
             )}
             {view === "basics" && (
@@ -474,7 +503,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                 正在定位设备并显示同区域点位。返回清单后保留原筛选。
               </p>
             )}
-            {!stationView && !located && view !== "parts" && (
+            {!stationView && !lineView && !located && view !== "parts" && (
               <AssetFilters filters={filters} change={filter} types={groups} classes={classes} />
             )}
             {(view === deviceView || view === "stats") && !missingClass && versioned(classes) && (
