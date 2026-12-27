@@ -8,6 +8,7 @@ import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
 import { WorkspaceLink } from "../_components/workspace/workspace";
 import { Choice, CsvButton } from "./controls";
+import { detailLabel, lossKeys } from "./daily-details";
 import { DailyExport, DailyRange, limitOptions } from "./daily-range";
 import { DailyTable } from "./daily-range-table";
 import { decimal, flag, type Monthly, type Target, type Unit } from "./metering";
@@ -67,6 +68,7 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
   const rows = data.days.filter(
     (row) => (day === "all" || row.date === day) && (limit === "all" || String(row.limited) === limit),
   );
+  const losses = rows.some((row) => lossKeys.some((key) => row.details?.[key] != null)) ? lossKeys : [];
 
   return (
     <section className="panel overflow-hidden">
@@ -100,6 +102,7 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
                 `故障损失电量（${unit}）`,
                 "发电日报版本",
                 "独立电量日报版本",
+                ...losses.map((key) => detailLabel(key, unit)),
               ]}
               rows={rows.map((row) => [
                 row.date,
@@ -112,6 +115,7 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
                 decimal(row.faultLossKwh, unit),
                 row.generationVersion,
                 row.version,
+                ...losses.map((key) => decimal(row.details?.[key] ?? null, unit)),
               ])}
             />
           )}

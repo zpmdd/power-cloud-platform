@@ -22,7 +22,7 @@ FIELDS = {
     "daily": ("exportKwh", "importKwh", "auxiliaryKwh", "limited", "curtailedKwh", "faultLossKwh"),
 }
 
-DETAIL_COLUMNS = {
+BASE_DETAIL_COLUMNS = {
     "weather": "天气情况",
     "irradiationMethod": "总辐射量计量方式",
     "irradiationMJPerM2": "日总辐射量（MJ/m²）",
@@ -33,6 +33,12 @@ DETAIL_COLUMNS = {
     "brief": "日生产简报",
     "note": "备注",
 }
+LOSS_COLUMNS = {
+    "dispatchLimitLossKwh": "日调度限负荷损失电量",
+    "equipmentFaultLossKwh": "日设备故障损失电量",
+}
+DETAIL_COLUMNS = {**BASE_DETAIL_COLUMNS, **LOSS_COLUMNS}
+KWH_DETAILS = {"externalLossKwh", *LOSS_COLUMNS}
 TEXT_LIMITS = {"weather": 100, "irradiationMethod": 100, "onDuty": 500, "brief": 1000, "note": 1000}
 
 
@@ -141,7 +147,7 @@ def _details(previous, changes):
         label = DETAIL_COLUMNS[key]
         if key in TEXT_LIMITS:
             value = _text(value, label, TEXT_LIMITS[key], multiline=key in ("onDuty", "brief", "note"))
-        elif key == "externalLossKwh":
+        elif key in KWH_DETAILS:
             _check_kwh(value)
         else:
             check(type(value) in (int, float) and 0 <= value < float("inf")
@@ -271,13 +277,16 @@ def _daily_export(sid, rows, label, unit):
     header = ["电站（虚构样例）", "日期", "发电量" + suffix, "上网电量" + suffix,
               "下网电量" + suffix, "综合厂用电量" + suffix, "限电状态",
               "限电量" + suffix, "故障损失电量" + suffix, "发电日报版本", "独立电量日报版本"]
-    # 无明细的历史下载保持原有列数和顺序。
-    columns = DETAIL_COLUMNS if any(row.get("details") for row in rows) else {}
-    header.extend(title + suffix if key == "externalLossKwh" else title for key, title in columns.items())
+    # 只在结果含有新损失项时追加两列，保留旧日报的列数和顺序。实报零也算已填。
+    keys = {key for row in rows for key in row.get("details", {})}
+    columns = BASE_DETAIL_COLUMNS if keys else {}
+    if keys.intersection(LOSS_COLUMNS):
+        columns = DETAIL_COLUMNS
+    header.extend(title + suffix if key in KWH_DETAILS else title for key, title in columns.items())
     writer.writerow(header)
     for row in rows:
         details = row.get("details", {})
-        extra = [amount(details.get(key)) if key == "externalLossKwh" else _csv_cell(details.get(key))
+        extra = [amount(details.get(key)) if key in KWH_DETAILS else _csv_cell(details.get(key))
                  for key in columns]
         writer.writerow([sid, row["date"], amount(row["generationKwh"]), amount(row["exportKwh"]),
                          amount(row["importKwh"]), amount(row["auxiliaryKwh"]),

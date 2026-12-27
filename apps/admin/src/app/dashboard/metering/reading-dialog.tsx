@@ -141,7 +141,9 @@ export function ReadingDialog({
     if (values[field] === undefined) invalid = true;
   }
   if (!isPlan) values.limited = status === "unknown" ? null : status === "true";
-  const hasValue = Object.values(values).some((value) => value != null);
+  const hasValue =
+    Object.values(values).some((value) => value != null) ||
+    (!isPlan && detailKeys.some((key) => (key in patch ? patch[key] : target.values.details?.[key]) != null));
   const changed =
     changedDetails ||
     (Object.keys(values) as (keyof Values)[]).some((field) => values[field] !== (target.values[field] ?? null));
@@ -267,7 +269,9 @@ export function ReadingDialog({
               )}
             </div>
             {!isPlan && <DetailFields inputs={draft} change={setDraft} errors={errors} unit={unit} disabled={busy} />}
-            {!isPlan && !hasValue && <p className="text-muted-foreground text-xs">请至少填写一项读数或限电状态。</p>}
+            {!isPlan && !hasValue && (
+              <p className="text-muted-foreground text-xs">请至少填写一项读数、限电状态或日报明细。</p>
+            )}
             <div className="space-y-2">
               <Label htmlFor="metering-reason">{action}依据</Label>
               <Textarea

@@ -52,6 +52,8 @@ export type DailyDetails = {
   irradiationMJPerM2?: number | null;
   averageWindMs?: number | null;
   peakLoadMW?: number | null;
+  dispatchLimitLossKwh?: Kwh;
+  equipmentFaultLossKwh?: Kwh;
   externalLossKwh?: Kwh;
   onDuty?: string | null;
   brief?: string | null;

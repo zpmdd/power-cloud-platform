@@ -15,7 +15,7 @@ import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
-import { DailyValues } from "./daily-details";
+import { DailyValues, detailText, lossKeys, lossLabels } from "./daily-details";
 import { amount, dailyFields, flag, labels, type Reading, type Unit } from "./metering";
 import { type Change, ChangeList } from "./reading-dialog";
 
@@ -58,6 +58,7 @@ function DayValues({ detail, unit }: { detail: Detail; unit: Unit }) {
   const rows = [
     ["发电量", amount(day.generationKwh, unit), sources.generation?.name],
     ...dailyFields.map((key) => [labels[key], amount(day[key], unit), sources.independent?.name]),
+    ...lossKeys.map((key) => [lossLabels[key], detailText(day.details, key, unit), sources.independent?.name]),
     [labels.limited, flag(day.limited), sources.independent?.name],
   ];
   return (
@@ -127,7 +128,7 @@ export function DailyDetail({
         <DialogHeader>
           <DialogTitle>查看生产日报</DialogTitle>
           <DialogDescription>
-            按北京时间的日报日期查看。缺报显示为 —，实报零值保留。限电量和故障损失按独立日报原口径展示。
+            按北京时间的日报日期查看。缺报显示为 —，实报零值保留。调度限负荷与设备故障损失单独填报，不与原读数自动相加。
           </DialogDescription>
         </DialogHeader>
         {changed && (
