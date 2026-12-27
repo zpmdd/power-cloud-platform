@@ -1,6 +1,7 @@
 """按站点保存虚构部门树。稳定编号绑定档案和方案，编码只用来展示和查重。"""
 import json
 from collections import defaultdict
+from datetime import datetime
 
 from domain import Problem, check
 
@@ -28,12 +29,52 @@ def read(db, sid, version):
     try:
         items = json.loads(row[1])
         check(isinstance(items, list) and items, 409, "部门目录为空，请核实原有记录")
-        check(all(type(d["enabled"]) is bool and all(isinstance(d[k], str) and d[k].strip()
-                  for k in ("name", "code", "kind")) for d in items),
+        check(all(type(d["enabled"]) is bool and _valid_sort(d.get("sort"))
+                  and all(isinstance(d[k], str) and d[k].strip() for k in ("name", "code", "kind"))
+                  for d in items),
               409, "部门资料不完整，请核实原有记录")
         return _ordered(items, sid, 409)
     except (TypeError, ValueError, KeyError):
         raise Problem(409, "部门目录不完整，请核实原有记录") from None
+
+
+def _valid_sort(value):
+    return value is None or (type(value) is int and 0 <= value <= 9007199254740991)
+
+
+def _registered_at(detail, key, at):
+    try:
+        event = json.loads(detail)
+        if (event["created"] is True and event["before"] is None and event["after"]["id"] == key
+                and datetime.fromisoformat(at).tzinfo is not None):
+            return at
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def creation_times(db, data):
+    # 新增编号只用于定位首次登记的历史版本，时间必须取自同站同编号的新增记录。
+    sid = data["stationId"]
+    prefix = sid + "-DV"
+    keys = {row["id"] for row in data["departments"]}
+    versions = []
+    for key in keys:
+        suffix = key.removeprefix(prefix)
+        if key.startswith(prefix) and suffix.isdecimal() and len(suffix) <= len(str(data["version"])):
+            version = int(suffix)
+            if 1 < version <= data["version"]:
+                versions.append(version)
+    dates = {}
+    for start in range(0, len(versions), 500):
+        batch = versions[start:start + 500]
+        marks = ",".join("?" for _ in batch)
+        rows = db.execute(f"""SELECT version,subject,at,detail FROM organization_history
+                              WHERE station=? AND kind='department' AND version IN ({marks})""", (sid, *batch))
+        for version, key, at, detail in rows:
+            if key in keys and key == f"{prefix}{version}" and _registered_at(detail, key, at):
+                dates[key] = at
+    return dates
 
 
 def stage(db, data, edited):
@@ -104,8 +145,10 @@ def _check_disable(data, key):
 
 
 def propose(db, data, before, body):
-    check(set(body) == {"version", "name", "code", "kind", "parentId", "enabled"},
+    check(set(body) - {"sort"} == {"version", "name", "code", "kind", "parentId", "enabled"},
           400, "请完整提供版本、部门名称、类别编码、类型、上级和启用状态")
+    sort = body.get("sort", (before or {}).get("sort"))
+    check(_valid_sort(sort), 400, "同级排序请填写 0 至 9007199254740991 的整数，或留空")
     sid, items = data["stationId"], data["departments"]
     if before is None:
         key = f"{sid}-DV{data['version'] + 1}"
@@ -135,6 +178,8 @@ def propose(db, data, before, body):
     if not body["enabled"]:
         _check_disable(data, key)
     after = dict(id=key, parentId=parent, name=name, code=code, kind=body["kind"], enabled=body["enabled"])
+    if sort is not None:
+        after["sort"] = sort
     if before is not None and before["parentId"] == parent:
         nodes = [after if item["id"] == key else item for item in items]
     else:

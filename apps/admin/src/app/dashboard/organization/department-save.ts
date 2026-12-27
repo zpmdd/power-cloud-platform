@@ -19,13 +19,14 @@ import type { Department, DepartmentPreview, EditorProps } from "./organization"
 
 export type DepartmentProps = Omit<EditorProps, "save"> & {
   item?: Department;
+  parentId?: string;
   close: () => void;
   save: (next: DepartmentReceipt, id: string) => void;
 };
 
-export function useDepartmentSave({ data, item, readOnly, save, close, refresh }: DepartmentProps) {
+export function useDepartmentSave({ data, item, parentId, readOnly, save, close, refresh }: DepartmentProps) {
   const { role, station } = useStation();
-  const [initial] = useState(() => departmentForm(data.version, item));
+  const [initial] = useState(() => departmentForm(data.version, item, parentId));
   const [form, setForm] = useState(initial);
   const [trial, setTrial] = useState<DepartmentPreview>();
   const [unconfirmed, setUnconfirmed] = useState(false);

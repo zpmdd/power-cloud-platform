@@ -1,17 +1,18 @@
 import { useState } from "react";
 
-import { CircleCheck, Eye, Link2, Pencil, UserRound } from "lucide-react";
+import { CircleCheck, Eye, Link2, Pencil, Plus, UserRound } from "lucide-react";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
+import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { DepartmentEditor } from "./department-editor";
-import { canEditDepartments, departmentMembers, namedId } from "./department-model";
+import { canEditDepartments, departmentMembers, departmentRows, namedId } from "./department-model";
 import { useDirectoryColumns, useDirectorySelection } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import { ListTools, RowInfo, useTableRows } from "./list-tools";
@@ -48,6 +49,11 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
   const maintenance = supported && role === "operator";
   const editable = canEditDepartments(data, station.id, role, readOnly);
   const [savedId, setSavedId] = useState("");
+  const [parentId, setParentId] = useState("");
+  function create(parent = "") {
+    setParentId(parent);
+    edit("new");
+  }
   const branches = new Set(data.departments.flatMap((d) => (d.parentId ? [d.parentId] : [])));
   const [collapsed, setCollapsed] = useState<string[]>(() => (view === "departments" ? [...branches] : []));
   const [keyword, setKeyword] = useState("");
@@ -58,7 +64,9 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
     "部门名称",
     "部门类型",
     "类别编码",
+    "排序",
     "状态",
+    "创建时间",
     "上级部门",
     "成员（含下级）",
   ]);
@@ -76,7 +84,7 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
     setCode("");
     setStatus("all");
   }
-  const rows = data.departments.filter((item) => {
+  const rows = departmentRows(data.departments).filter((item) => {
     if (!filtering) {
       if (item.parentId && (hidden.has(item.parentId) || folded.has(item.parentId))) {
         hidden.add(item.id);
@@ -104,8 +112,8 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
         actions={
           <>
             {maintenance && (
-              <Button size="sm" disabled={!editable} onClick={() => edit("new")}>
-                新增部门
+              <Button size="sm" disabled={!editable} onClick={() => create()}>
+                <Plus /> 新增部门
               </Button>
             )}
             <Button
@@ -145,6 +153,7 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
           <p>授权草案尚未处理完毕。请先在电站授权中保存、撤销修改或核对保存结果，再维护部门。</p>
         )}
         {filtering && <p>筛选时显示所有匹配部门，重置后恢复原展开状态。</p>}
+        <p>同级按排序值从小到大排列，未设置的排在最后。没有首次登记记录的部门，创建时间留空。</p>
         {saved && filtering && !rows.includes(saved) && (
           <p role="status">
             已保存的 {namedId(data.departments, saved.id)} 不在当前筛选范围内。
@@ -161,7 +170,9 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
               <th>部门名称</th>
               {shown("部门类型") && <th>部门类型</th>}
               {shown("类别编码") && <th>类别编码</th>}
+              {shown("排序") && <th title="同级排序">排序</th>}
               {shown("状态") && <th>状态</th>}
+              {shown("创建时间") && <th>创建时间</th>}
               {shown("上级部门") && <th>上级部门</th>}
               {shown("成员（含下级）") && <th className="text-right">成员（含下级）</th>}
               <th className="text-right">操作</th>
@@ -171,6 +182,8 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
             {rows.map((item) => {
               const branch = !filtering && branches.has(item.id);
               const label = choiceName(data.departments, item);
+              const at = data.departmentCreatedAt?.[item.id];
+              const createdAt = at && Number.isFinite(Date.parse(at)) ? timestamp(at) : "";
               return (
                 <tr key={item.id} className={item.id === savedId ? "bg-muted/50" : undefined}>
                   <td>
@@ -198,11 +211,13 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
                   </td>
                   {shown("部门类型") && <td>{item.kind}</td>}
                   {shown("类别编码") && <td>{item.code}</td>}
+                  {shown("排序") && <td>{item.sort}</td>}
                   {shown("状态") && (
                     <td>
                       <State enabled={item.enabled} />
                     </td>
                   )}
+                  {shown("创建时间") && <td>{createdAt}</td>}
                   {shown("上级部门") && (
                     <td className="max-w-64 min-w-32 wrap-anywhere whitespace-pre-wrap">
                       {item.parentId ? namedId(data.departments, item.parentId) : "—"}
@@ -233,6 +248,10 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
                         <dd>{item.kind}</dd>
                         <dt>类别编码</dt>
                         <dd>{item.code}</dd>
+                        <dt>同级排序</dt>
+                        <dd>{item.sort}</dd>
+                        <dt>创建时间</dt>
+                        <dd>{createdAt}</dd>
                         <dt>上级部门</dt>
                         <dd>{item.parentId ? namedId(data.departments, item.parentId) : "根部门"}</dd>
                         <dt>状态</dt>
@@ -257,6 +276,19 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
                       ) : (
                         <span className="text-muted-foreground text-xs">根部门只读</span>
                       ))}
+                    {maintenance && item.enabled && (
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        className="text-(--series-primary)"
+                        disabled={!editable}
+                        title="新增下级部门"
+                        aria-label={`在${label}下新增部门`}
+                        onClick={() => create(item.id)}
+                      >
+                        <Plus />
+                      </Button>
+                    )}
                     <RowInfo label={`关联说明 · ${label}`} icon={<Link2 />}>
                       <p>关联对象和用途尚未确认。此处仅提供说明，不执行关联操作。</p>
                     </RowInfo>
@@ -272,6 +304,7 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
         <DepartmentEditor
           data={data}
           item={editing === "new" ? undefined : editing}
+          parentId={editing === "new" ? parentId : undefined}
           readOnly={readOnly}
           refresh={refresh}
           close={() => edit()}

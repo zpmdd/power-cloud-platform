@@ -93,6 +93,7 @@ export function DepartmentImpact({ data, trial }: { data: Directory; trial: Depa
                   {item.code} · {item.kind} · {item.enabled ? "启用" : "停用"}
                 </p>
                 <p>上级 · {item.parentId && namedId(data.departments, item.parentId)}</p>
+                {data.departmentSorting && <p>同级排序 · {item.sort ?? "未设置"}</p>}
               </>
             ) : (
               <p>本站尚无此部门，试算不占用编号。</p>

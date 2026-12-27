@@ -106,6 +106,22 @@ export function DepartmentEditor(props: DepartmentProps) {
                     </SelectContent>
                   </Select>
                 </div>
+                {data.departmentSorting && (
+                  <label htmlFor="department-sort" className="space-y-1.5">
+                    同级排序
+                    <Input
+                      id="department-sort"
+                      type="number"
+                      min={0}
+                      max={Number.MAX_SAFE_INTEGER}
+                      step={1}
+                      value={form.sort ?? ""}
+                      placeholder="选填，从 0 开始，留空排在最后"
+                      disabled={locked}
+                      onChange={(e) => edit({ sort: e.target.value === "" ? null : e.target.valueAsNumber })}
+                    />
+                  </label>
+                )}
               </div>
               <label className="flex items-center gap-2">
                 <input

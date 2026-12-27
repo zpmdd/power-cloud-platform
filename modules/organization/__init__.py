@@ -54,7 +54,8 @@ def read_for_access(db):
 
 
 def _snapshot(data):
-    return dict(data, menuLayoutEditing=True, loginActions=catalog.login_actions(), loginGuide=catalog.login_guide(),
+    return dict(data, departmentSorting=True, menuLayoutEditing=True,
+                loginActions=catalog.login_actions(), loginGuide=catalog.login_guide(),
                 preview=preview(data, data["draft"] or data["baseline"]))
 
 
@@ -117,7 +118,7 @@ def _get(db, data, tail, query):
         subject = _item(data[tail[0]], tail[1])
         return history.read(db, data["stationId"], subject["id"], include_departments=tail[0] == "departments")
     if not tail:
-        return _snapshot(data)
+        return dict(_snapshot(data), departmentCreatedAt=departments.creation_times(db, data))
     if len(tail) == 2 and tail[0] in ("users", "roles"):
         return _item(data[tail[0]], tail[1])
     if tail == ["preview"]:
@@ -253,6 +254,7 @@ def handle(db, method, sid, tail, query, role, body):
     data["version"] += 1
     snapshot = _snapshot(data)
     history.record(db, snapshot, at, kind, before, after, impact)
+    snapshot["departmentCreatedAt"] = departments.creation_times(db, data)
     if creating:
         snapshot["createdDepartmentId" if kind == "department" else "createdUserId"] = after["id"]
     return snapshot

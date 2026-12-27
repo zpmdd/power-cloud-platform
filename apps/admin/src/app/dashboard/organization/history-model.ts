@@ -80,6 +80,7 @@ function sameDepartment(item: Department | null, copy: Department | null, statio
     item.code === copy.code &&
     typeof item.kind === "string" &&
     item.kind === copy.kind &&
+    item.sort === copy.sort &&
     typeof item.enabled === "boolean" &&
     item.enabled === copy.enabled
   );
@@ -187,6 +188,7 @@ export function describe(entry: Adjustment) {
     add("部门名称", before?.name ?? "", after.name);
     add("类别编码", before?.code ?? "", after.code);
     add("部门类型", before?.kind ?? "", after.kind);
+    add("同级排序", String(before?.sort ?? ""), String(after.sort ?? ""));
     add("上级部门", before ? parent(before) : "", parent(after));
     add("状态", before ? state(before.enabled) : "", state(after.enabled));
   } else if (entry.kind === "role") {

@@ -2,7 +2,7 @@ import type { Role } from "@/lib/power";
 
 export type Named = { id: string; name: string };
 type TreeItem = Named & { parentId: string | null };
-export type Department = TreeItem & { code: string; kind: string; enabled: boolean };
+export type Department = TreeItem & { code: string; kind: string; enabled: boolean; sort?: number | null };
 export type Profile = Named & {
   enabled: boolean;
   primaryDepartmentId: string;
@@ -51,6 +51,8 @@ export type Directory = {
   version: number;
   stationId: string;
   departmentEditing?: boolean;
+  departmentSorting?: boolean;
+  departmentCreatedAt?: Record<string, string>;
   menuLayoutEditing?: boolean;
   ownerDepartmentId: string;
   departments: Department[];

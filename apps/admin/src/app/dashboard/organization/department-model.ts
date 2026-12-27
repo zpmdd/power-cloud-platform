@@ -5,6 +5,35 @@ import type { Department, Directory, Named } from "./organization";
 export type DepartmentForm = Omit<Department, "id" | "parentId"> & { parentId: string; version: number };
 export const departmentKinds = ["项目部", "部门", "班组"];
 
+function validSort(value: Department["sort"]) {
+  return value == null || (Number.isSafeInteger(value) && value >= 0);
+}
+
+// 仅重排部门表的同级行，保留同序及未填项的原相对顺序，不重排共享目录。
+export function departmentRows(rows: Department[]) {
+  if (!rows.some((row) => row.sort != null)) return rows;
+  const children = new Map<string | null, Department[]>();
+  for (const row of rows) {
+    const siblings = children.get(row.parentId);
+    if (siblings) siblings.push(row);
+    else children.set(row.parentId, [row]);
+  }
+  const result: Department[] = [];
+  const unset = Number.MAX_SAFE_INTEGER + 1;
+  const stack = children.get(null) ?? [];
+  while (stack.length) {
+    const row = stack.pop();
+    if (!row) break;
+    result.push(row);
+    const branch = children.get(row.id);
+    if (branch) {
+      branch.sort((a, b) => (a.sort ?? unset) - (b.sort ?? unset));
+      for (let i = branch.length - 1; i >= 0; i--) stack.push(branch[i]);
+    }
+  }
+  return result;
+}
+
 export function canEditDepartments(data: Directory, stationId: string, role: Role, readOnly = false) {
   return role === "operator" && !readOnly && stationId === data.stationId && data.departmentEditing === true;
 }
@@ -22,6 +51,7 @@ export function validTree(rows: (Department | null)[], stationId: string) {
       typeof row.name !== "string" ||
       typeof row.kind !== "string" ||
       typeof row.code !== "string" ||
+      !validSort(row.sort) ||
       (seen.size && (!row.parentId || !seen.has(row.parentId)))
     )
       return false;
@@ -80,20 +110,26 @@ export function disableReasons(data: Directory, id: string) {
   return reasons;
 }
 
-export function departmentForm(version: number, item?: Department): DepartmentForm {
+export function departmentForm(version: number, item?: Department, parentId = ""): DepartmentForm {
   return {
     version,
     name: item?.name ?? "",
     code: item?.code ?? "",
     kind: item?.kind ?? "部门",
-    parentId: item?.parentId ?? "",
+    parentId: item?.parentId ?? parentId,
+    ...(item?.sort != null && { sort: item.sort }),
     enabled: item?.enabled ?? true,
   };
 }
 
 export function sameFields(a: DepartmentForm, b: Omit<Department, "id">) {
   return (
-    a.name === b.name && a.code === b.code && a.kind === b.kind && a.parentId === b.parentId && a.enabled === b.enabled
+    a.name === b.name &&
+    a.code === b.code &&
+    a.kind === b.kind &&
+    a.parentId === b.parentId &&
+    a.enabled === b.enabled &&
+    (a.sort ?? null) === (b.sort ?? null)
   );
 }
 
@@ -113,6 +149,7 @@ export function checkDepartment(data: Directory, form: DepartmentForm, item?: De
   else if (!/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(code))
     error = "类别编码须以英文字母开头，限 32 位字母、数字、下划线或短横线。";
   else if (!departmentKinds.includes(body.kind)) error = "请选择部门类型。";
+  else if (!validSort(body.sort)) error = "同级排序请填写非负整数，最大为 9007199254740991，或留空。";
   else if (!parents.some((row) => row.id === body.parentId)) error = "请选择本站已启用的上级，不能选本部门及其下级。";
   else if (body.code !== item?.code && others.some((row) => row.code.toUpperCase() === body.code))
     error = "本站已占用该类别编码，停用部门也保留编码。";

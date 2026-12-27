@@ -66,7 +66,7 @@ export function matchesDepartmentPreview(
   item: Department | undefined,
   result: DepartmentPreview | null,
 ) {
-  const { version, ...fields } = body;
+  const { version, sort, ...fields } = body;
   const id = item?.id ?? `${data.stationId}-DV${version + 1}`;
   return (
     result?.stationId === data.stationId &&
@@ -80,7 +80,7 @@ export function matchesDepartmentPreview(
       data.departments.find((d) => d.id === id),
       item,
     ) &&
-    equal(result.after, { id, ...fields }) &&
+    equal(result.after, { id, ...fields, ...(sort != null && { sort }) }) &&
     Array.isArray(result.users) &&
     result.users.every((row) => {
       if (!validImpact(data, row)) return false;
