@@ -55,20 +55,26 @@ def registered_project(db, report):
 
 
 @contextmanager
-def reserve(db, sid, month, report_id):
+def report_change(db):
     # HTTP 入口已持有写事务。独立模块调用也保留外层事务的提交和回滚权。
     if not db.in_transaction:
         db.begin_write()
-    db.execute("SAVEPOINT checklists_create")
+    db.execute("SAVEPOINT checklists_report")
     try:
+        yield
+    except Exception:
+        db.execute("ROLLBACK TO checklists_report")
+        raise
+    finally:
+        db.execute("RELEASE checklists_report")
+
+
+@contextmanager
+def reserve(db, sid, month, report_id):
+    with report_change(db):
         row = db.execute("""
             INSERT INTO checklists_project_months VALUES(?,?,?,?)
             ON CONFLICT(projectId,month) DO NOTHING
         """, (project_code(db, sid), month, sid, report_id))
         check(row.rowcount == 1, 409, OCCUPIED)
         yield
-    except Exception:
-        db.execute("ROLLBACK TO checklists_create")
-        raise
-    finally:
-        db.execute("RELEASE checklists_create")

@@ -43,7 +43,7 @@ class DraftHistoryTest(unittest.TestCase):
 
     def test_same_number_refill_and_returned_submission_keep_separate_snapshots(self):
         at = "2026-10-05T09:00:00+08:00"
-        answers = {"b": dict(result="ok", note="虚构本次备注")}
+        answers = checklists._answers(self.original["items"], [dict(id="b", result="ok", note="虚构本次备注")])
         first = checklists._report(dict(self.row, version=5, updatedAt=at, answers=json.dumps(answers)))
         events = [self.withdrawal, dict(projectId=self.project, version=5, action="refill", role="operator",
                                         at=at, reason=None, requestId="b" * 32, snapshot=json.dumps(first))]
@@ -61,3 +61,19 @@ class DraftHistoryTest(unittest.TestCase):
         self.assertEqual(history["current"], returned)
         report = checklists.history_view("demo", [returned], dict(month="2026-10", reviewStatus="returned"))
         self.assertEqual((report["summary"]["reportCount"], report["summary"]["ok"]), (1, 2))
+
+    def test_note_only_refill_keeps_blank_results_and_prior_version_digests(self):
+        original = draft_history.timeline(self.original, self.project, [])
+        saved = checklists._report(dict(self.row, status="withdrawn", version=4, updatedAt=self.withdrawal["at"]))
+        withdrawn = draft_history.timeline(saved, self.project, [self.withdrawal])
+        answers = checklists._answers(saved["items"], [dict(id="b", result="", note="  虚构新说明  ")])
+        at = "2026-10-06T09:00:00+08:00"
+        first = checklists._report(dict(self.row, version=5, updatedAt=at, answers=json.dumps(answers)))
+        event = dict(projectId=self.project, version=5, action="refill", role="operator",
+                     at=at, reason=None, requestId="c" * 32, snapshot=json.dumps(first))
+        view = draft_history.timeline(first, self.project, [self.withdrawal, event])
+        self.assertEqual([(i["result"], i["note"]) for i in first["items"]], [("", ""), ("", "虚构新说明")])
+        self.assertEqual((first["filled"], first["issues"]), (0, 0))
+        self.assertEqual(view["history"][0]["draft"]["items"][0]["note"], "虚构原备注")
+        self.assertEqual(draft_history.prior_digest(view, 0), original["sourceDigest"])
+        self.assertEqual(draft_history.prior_digest(view, 1), withdrawn["sourceDigest"])

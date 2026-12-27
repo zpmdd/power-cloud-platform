@@ -246,6 +246,21 @@ def _insert(db, form, answers, status, at):
     return report_id
 
 
+def _answers(snapshot, entries, previous=None):
+    answers = dict(previous or {})
+    ids = {item["id"] for item in snapshot}
+    seen = set()
+    check(isinstance(entries, list), 400, "请按项目填写检查结果")
+    for answer in entries:
+        check(isinstance(answer, dict) and answer.keys() == {"id", "result", "note"})
+        item_id = _text(answer["id"], 64)
+        check(item_id in ids and item_id not in seen, 400, "检查项重复或不属于本表")
+        seen.add(item_id)
+        check(answer["result"] in ("", "ok", "issue"), 400, "检查结果无效")
+        answers[item_id] = dict(result=answer["result"], note=_text(answer["note"], 300, False))
+    return answers
+
+
 def _write_report(db, sid, report_id, body):
     fields = {"month", "templateVersion"} if report_id is None else {"version"}
     check(body.keys() == fields | {"action", "answers"}, 400, "填报字段无效")
@@ -267,18 +282,9 @@ def _write_report(db, sid, report_id, body):
         check(row["status"] == "draft", 409, "已提交的月度填报不可修改")
         snapshot, answers = json.loads(row["snapshot"]), json.loads(row["answers"])
 
-    ids = {item["id"] for item in snapshot}
-    seen = set()
-    check(isinstance(body["answers"], list), 400, "请按项目填写检查结果")
-    for answer in body["answers"]:
-        check(isinstance(answer, dict) and answer.keys() == {"id", "result", "note"})
-        item_id = _text(answer["id"], 64)
-        check(item_id in ids and item_id not in seen, 400, "检查项重复或不属于本表")
-        seen.add(item_id)
-        check(answer["result"] in ("", "ok", "issue"), 400, "检查结果无效")
-        answers[item_id] = dict(result=answer["result"], note=_text(answer["note"], 300, False))
+    answers = _answers(snapshot, body["answers"], answers)
     if status == "submitted":
-        check(all(answers.get(key, {}).get("result") for key in ids), 400, "请逐项填写检查结果后提交")
+        check(all(answers.get(item["id"], {}).get("result") for item in snapshot), 400, "请逐项填写检查结果后提交")
 
     at = now()
     if report_id is None:
@@ -291,8 +297,47 @@ def _write_report(db, sid, report_id, body):
     return reviews.describe(db, _report(_by_id(db, sid, report_id)))
 
 
+def _change_draft(db, sid, report_id, role, body):
+    current = _report(_by_id(db, sid, report_id))
+    view = draft_history.read(db, current, role)
+    reason = draft_history.validate(view, body)
+    answers = None
+    if body["action"] == "refill":
+        # 首次重填只沿用原模板，未填项的结果和备注都从空白起。
+        answers = _answers(current["items"], body["answers"])
+        check(any(a["result"] or a["note"] for a in answers.values()), 400, "请先填写本次检查结果或备注")
+    if draft_history.already_saved(view, body, reason, answers):
+        return view
+
+    at = now()
+    if answers is None:
+        draft_history.append(db, view, body, role, at, reason, current)
+        update, values = "status='withdrawn'", ()
+    else:
+        update, values = "status='draft',answers=?", (json.dumps(answers),)
+    changed = db.execute(f"""UPDATE checklists_reports SET {update},version=version+1,updatedAt=?
+                             WHERE stationId=? AND id=? AND month=? AND templateVersion=?
+                             AND version=? AND status=? AND submittedAt IS NULL""",
+                         (*values, at, sid, report_id, current["month"], current["templateVersion"],
+                          current["version"], current["status"]))
+    check(changed.rowcount == 1, 409, "月检记录已变化，请重新核对")
+    saved = _report(_by_id(db, sid, report_id))
+    if answers is not None:
+        draft_history.append(db, view, body, role, at, None, saved)
+    return draft_history.read(db, saved, role)
+
+
 def handle(db, method, sid, tail, query, role, body):
     check(station_allowed(db, role, sid), 403, "无该站权限")
+    if len(tail) == 3 and tail[0] == "reports" and tail[2] == "draft-history":
+        check(not query)
+        if method == "GET":
+            return draft_history.read(db, _report(_by_id(db, sid, tail[1])), role)
+        check(method == "POST", 405, "月检草稿履历仅支持查询、撤回与首次重填")
+        check(role == "operator", 403, "仅运行员可撤回或重填月检草稿")
+        check(isinstance(body, dict))
+        with department.report_change(db):
+            return _change_draft(db, sid, tail[1], role, body)
     if len(tail) == 3 and tail[0] == "reports" and tail[2] == "review":
         check(method in ("GET", "POST"), 405, "月检复核仅支持查询和追加")
         check(not query and (method == "GET" or isinstance(body, dict)))
@@ -325,9 +370,6 @@ def handle(db, method, sid, tail, query, role, body):
             reports = [] if filters.get("status") in ("draft", "withdrawn") else _reports(
                 db, sid, dict(filters, status="submitted"), detail=True, include_reviews="reviewStatus" in filters)
             return export_csv(sid, reports, filters, requested)
-        if len(tail) == 3 and tail[0] == "reports" and tail[2] == "draft-history":
-            check(not query)
-            return draft_history.read(db, _report(_by_id(db, sid, tail[1])))
         if len(tail) == 3 and tail[0] == "reports" and tail[2] == "export":
             check(not query)
             record = _report(_by_id(db, sid, tail[1]))
