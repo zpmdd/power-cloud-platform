@@ -40,6 +40,8 @@ def _inspection(raw, sid, key, version):
     _valid(isinstance(task, dict) and task.get("stationId") == sid and task.get("id") == key)
     view = task_history_view(task, version)
     _valid(view is not None)
+    if view.get("withdrawn"):
+        return None  # 撤派版不作新的关联对象，原引用仍按撤派前的当版取值。
     return view["version"], view["status"]
 
 
@@ -48,7 +50,9 @@ def _rows(db, sid, kind, key, version):
     if kind == "inspection":
         for tid, raw in db.execute("SELECT id,data FROM tasks WHERE station=? AND (? IS NULL OR id=?)",
                                    (sid, key, key)):
-            yield tid, *_inspection(raw, sid, tid, version)
+            reference = _inspection(raw, sid, tid, version)
+            if reference is not None:
+                yield tid, *reference
         return
     if kind == "defect":
         active = f" AND {withdrawals.ACTIVE}" if version is None else ""

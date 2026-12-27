@@ -240,6 +240,35 @@ def _valid_reschedule(event, previous, work_year):
             and (previous is None or before == previous))
 
 
+def has_task_withdrawal(task):
+    """只识别留痕，不能据此宣称原件已核实。"""
+    history = task.get("history")
+    return isinstance(history, list) and any(
+        isinstance(event, dict) and event.get("action") == "withdraw" for event in history)
+
+
+def unstarted_assignment(task):
+    """流转已按版本核对后，核实首派信息、顺序及未办理原值。"""
+    first = task["history"][0]
+    if (first.keys() != {"action", "role", "at", "note"} or first["note"] != task.get("title")
+            or not first["note"].strip() or task.get("status") != "assigned"
+            or not all(isinstance(task.get(k), str) and task[k].strip()
+                       for k in ("stationId", "id", "planId", "workPlan", "cycle"))
+            or "workYear" in task and (not isinstance(task["workYear"], str)
+                                       or not re.fullmatch(r"[1-9][0-9]{3}", task["workYear"]))
+            or "occurrence" in task and (type(task["occurrence"]) is not int
+                                         or not 1 <= task["occurrence"] <= 9_007_199_254_740_991)
+            or task.get("result") != "" or task.get("answers") != [] or task.get("photos", []) != []
+            or "inspectionRecord" in task or not task.get("inspectionItems") or not valid_task_items(task)
+            or type(task.get("planVersion")) is not int or task["planVersion"] < 1):
+        return False
+    try:
+        times = [datetime.fromisoformat(row["at"].removesuffix("Z")) for row in task["history"]]
+        return all(a <= b for a, b in zip(times, times[1:]))
+    except TypeError:
+        return False
+
+
 def task_history_view(task, version=None):
     """按指定版本核对巡检状态和计划日期。旧版引用只重放截至当版的动作。"""
     history = task.get("history")
@@ -254,7 +283,7 @@ def task_history_view(task, version=None):
         return None
     state = None
     schedule = None
-    for event in (history if current else history[:version]):
+    for index, event in enumerate(history if current else history[:version], 1):
         if not isinstance(event, dict) or not isinstance(event.get("note"), str):
             return None
         at = event.get("at")
@@ -274,6 +303,14 @@ def task_history_view(task, version=None):
             if state != "assigned" or not _valid_reschedule(event, schedule, task.get("workYear")):
                 return None
             schedule = event["after"]
+        elif action == "withdraw":
+            # 末次撤派保留原办理阶段，不能截成中途事件或继续流转。
+            if (index != len(history) or state != "assigned" or not unstarted_assignment(task)
+                    or event.keys() != {"action", "role", "at", "note", "before"}
+                    or event["role"] != "operator" or not event["note"].strip() or len(event["note"]) > 1000
+                    or not _valid_task_period(event["before"]) or schedule is not None and event["before"] != schedule):
+                return None
+            schedule = event["before"]
         else:
             if not isinstance(action, str) or action not in TRANSITIONS:
                 return None
@@ -285,9 +322,9 @@ def task_history_view(task, version=None):
         return None
     start = task.get("plannedDate")
     end = task.get("plannedEndDate", start)
-    # 首派事件没有日期。第一次调期前的计划只保存在该次 before 中。
+    # 首派事件没有日期。第一次调期或直接撤派时的 before 保留首版计划。
     if (version == 1 and not current and isinstance(history[1], dict)
-            and history[1].get("action") == "reschedule"):
+            and history[1].get("action") in ("reschedule", "withdraw")):
         schedule = history[1].get("before")
         if not _valid_task_period(schedule):
             return None
@@ -296,6 +333,8 @@ def task_history_view(task, version=None):
             return None
         start, end = schedule["plannedDate"], schedule["plannedEndDate"]
     view = dict(version=version, status=state)
+    if history[version - 1]["action"] == "withdraw":
+        view["withdrawn"] = True
     if start is not None:
         view["plannedDate"] = start
         if end != start:
@@ -312,7 +351,7 @@ def _inspection_snapshot(task):
     return _snapshot_digest([task["stationId"], task["planId"], task["planVersion"], task["inspectionItems"]])
 
 
-def imported_forms(db, sid, tid=None):
+def imported_forms(db, sid, tid=None, *, receipts=None):
     """按站点和完整工单号合并独立留存的摘要与首次批派回执。列表与批审共用整站查询。"""
     sql, args = "SELECT task,digest FROM task_item_snapshots WHERE station=?", (sid,)
     if tid is not None:
@@ -338,6 +377,8 @@ def imported_forms(db, sid, tid=None):
             key = original.get("id")
             if not isinstance(key, str) or not key or (tid is not None and key != tid):
                 continue
+            if receipts is not None:
+                receipts.setdefault(key, []).append(original)
             try:
                 digest = _inspection_snapshot(original)
             except (KeyError, TypeError, ValueError):
@@ -410,6 +451,8 @@ def _item_notice(task, original):
 def task_summary(task, original=None):
     if not valid_task_history(task):
         # 不向客户端提供可被误读为完整流程的局部事件，也不改动数据库中的原始值。
+        if has_task_withdrawal(task):
+            task = dict(task, readOnly=True, withdrawalUnverified=True)
         task = {**task, "history": [], "historyIncomplete": True}
     if not valid_task_items(task, original):
         return {**task, "inspectionItems": [], "itemsIncomplete": True}
@@ -422,6 +465,10 @@ def task_revision(task):
 
 
 def task_receipt(task, *, imported=False):
+    if has_task_withdrawal(task) or task.get("readOnly"):
+        retained = dict(task, readOnly=True)
+        retained.pop("taskRevision", None)
+        return retained
     # 导入重取只核验首次回执自身，不能用后来的任务或项目原件改变首次回执。
     if imported and (not valid_task_history(task) or not valid_task_items(task)):
         return task
@@ -504,6 +551,7 @@ def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, ch
                   400, "巡检任务核对值无效，请重新读取任务")
         verify_version(body, task.get("version"))
         check(valid_task_history(task), 409, "巡检流转资料不完整或与当前版本不符，仅可查看，请核实")
+        check(not has_task_withdrawal(task), 409, "巡检任务已有撤派记录，仅可查看")
         if forms is None:
             forms = imported_forms(db, sid, tid)
         original = forms.get(tid)

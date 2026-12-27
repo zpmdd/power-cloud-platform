@@ -14,7 +14,7 @@ from time import perf_counter
 from urllib.parse import parse_qs, quote, urlsplit
 
 from database import Database, Error, session, settings
-from domain import (Problem, SCOPES, STATIONS, change_task, check, check_snapshot, devices,
+from domain import (Problem, SCOPES, STATIONS, change_task, check, check_snapshot, devices, has_task_withdrawal,
                     imported_forms, initialize, monthly, plans, report_snapshot, revise, task_receipt, task_summary,
                     trial_sites)
 from identity import AccountDirectory, Identity
@@ -25,7 +25,7 @@ from modules import ACTOR_MODULES, REGISTRY, report_encoding
 from modules.assets.register import XLSX_MIME
 from modules.sites import trials
 from changes import record_changes
-from inspection import assignment, reschedule
+from inspection import assignment, reschedule, withdrawal_reader
 import access_trial
 import production_dispatch
 import task_batch
@@ -91,12 +91,20 @@ def content_disposition(name, mime):
     return "; ".join(parts)
 
 
+def _station_tasks(db, sid, *, retained):
+    for key, raw in db.execute("SELECT id,data FROM tasks WHERE station=? ORDER BY pc_order DESC", (sid,)):
+        task = json.loads(raw)
+        check(isinstance(task, dict) and task.get("stationId") == sid and task.get("id") == key,
+              409, "巡检任务与本站原号不一致，请核对")
+        if has_task_withdrawal(task) == retained:
+            yield key, task
+
+
 def _task_list(db, sid):
     forms = imported_forms(db, sid)
     available = REGISTRY["evidence"].list_verifier(db, sid)
     tasks = []
-    for key, raw in db.execute("SELECT id,data FROM tasks WHERE station=? ORDER BY pc_order DESC", (sid,)):
-        task = json.loads(raw)
+    for key, task in _station_tasks(db, sid, retained=False):
         task.pop("taskRevision", None)
         summary = task_summary(task, forms.get(key))
         if (not summary.get("historyIncomplete") and not summary.get("itemsIncomplete")
@@ -104,6 +112,15 @@ def _task_list(db, sid):
             summary = task_receipt(summary)
         tasks.append(summary)
     return tasks
+
+
+def _task_withdrawals(db, sid, role):
+    read = withdrawal_reader(db, sid, role)
+    items, unverified = [], []
+    for key, task in _station_tasks(db, sid, retained=True):
+        view = read(key, task)["task"]
+        (items if view.get("withdrawn") else unverified).append(view)
+    return dict(stationId=sid, items=items, unverified=unverified)
 
 
 def route(db, method, url, role, body, allowed_stations=None, actor_id=None):
@@ -184,6 +201,15 @@ def route(db, method, url, role, body, allowed_stations=None, actor_id=None):
             return plans(sid, db)
         if resource == "tasks" and not tail:
             return _task_list(db, sid)
+        if resource == "tasks" and tail == ["withdrawals"]:
+            check(not url.query, 400, "巡检撤派清单不接受筛选参数")
+            return _task_withdrawals(db, sid, role)
+        if resource == "tasks" and len(tail) == 2 and tail[1] == "withdrawal":
+            check(not url.query, 400, "巡检原单核对不接受筛选参数")
+            row = db.execute("SELECT data FROM tasks WHERE station=? AND id=?", (sid, tail[0])).fetchone()
+            check(row, 404, "任务不存在")
+            read = withdrawal_reader(db, sid, role, tail[0])
+            return read(tail[0], json.loads(row[0]))
     if method == "PUT" and resource == "energy" and len(tail) == 1:
         return revise(db, sid, tail[0], role, body)
     if method == "PUT" and resource == "tasks" and len(tail) == 1:

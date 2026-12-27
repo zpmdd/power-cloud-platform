@@ -7,7 +7,7 @@ from datetime import date, datetime
 from hashlib import sha256
 
 from database import Error
-from domain import SCOPES, Problem, check, devices, valid_task_history
+from domain import SCOPES, Problem, check, devices, has_task_withdrawal, valid_task_history
 
 from . import snapshots
 
@@ -118,7 +118,7 @@ def day_values(db, sid, day):
     return values
 
 
-def check_links(db, sid, item):
+def check_links(db, sid, item, *, historical=False):
     device = item["deviceId"]
     check(any(d["id"] == device for d in devices(sid)), 404, "本站设备不存在")
     if item["defectId"] is not None:
@@ -134,6 +134,7 @@ def check_links(db, sid, item):
             raise Problem(409, INVALID) from None
         require(isinstance(task, dict) and task.get("stationId") == sid
                 and task.get("id") == item["taskId"] and valid_task_history(task))
+        check(historical or not has_task_withdrawal(task), 409, "已有撤派记录的巡检任务不能新关联")
 
 
 def same_sample(original, item):
@@ -170,7 +171,7 @@ def _snapshot_value(db, sid, item, event, cache):
             require(cache[key] == event["expectedValue"])
             return cache[key]
         require(all(event[k] is None for k in ("recordId", "recordVersion", "expectedValue")))
-    check_links(db, sid, item)
+    check_links(db, sid, item, historical=True)
     day = item["date"]
     require(valid_date(day))
     if day not in cache:

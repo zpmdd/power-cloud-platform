@@ -3,7 +3,8 @@ import json
 import re
 from datetime import date
 
-from domain import (Problem, check, imported_forms, note, now, plans, task_revision,
+from domain import (Problem, check, has_task_withdrawal, imported_forms, note, now, plans,
+                    task_history_view, task_receipt, task_revision, task_summary, unstarted_assignment,
                     valid_task_history, valid_task_items, verify_version)
 from modules import evidence, standards
 
@@ -69,6 +70,7 @@ def assignment(db, sid, role, body):
 def _pending_period(task, original):
     """只接收首派后尚无办理痕迹、能核对原项目和计划的工单。"""
     check(valid_task_history(task), 409, "巡检工单流转记录不完整，请核对原单")
+    check(not has_task_withdrawal(task), 409, "巡检任务已有撤派记录，仅可查看")
     check(task["status"] == "assigned" and task.get("result") == "" and task.get("answers", []) == []
           and task.get("photos", []) == [] and "inspectionRecord" not in task
           and all(event["action"] in ("assign", "reschedule")
@@ -92,6 +94,70 @@ def _check_original_plan(task, plan):
           and plan["workPlan"] == task.get("workPlan") and plan["cycle"] == task.get("cycle")
           and all(row.get("stationId") == task["stationId"] for row in plan["standards"])
           and _plan_items(plan) == task["inspectionItems"], 409, "原工作计划或巡检标准与工单不符，请核对")
+
+
+def _first_assignment(task, plan, receipts):
+    """按首派绑定版和第一次调期前的时间还原原单，批派还要逐份对齐留存回执。"""
+    _check_original_plan(task, plan)
+    if (plan.get("removed") or plan["name"] != task["title"]
+            or plan["bindings"] != [dict(id=s["id"], version=s["version"]) for s in plan["standards"]]):
+        return None
+    first = task_history_view(task, 1)
+    if not first or not valid_day(first.get("plannedDate")):
+        return None
+    issued = dict(task, history=task["history"][:1])
+    issued.pop("plannedEndDate", None)
+    issued.update(first)
+    return issued if all(record == issued for record in receipts) else None
+
+
+def _withdrawal_view(task, role, original):
+    candidate = False
+    if has_task_withdrawal(task):
+        task = task_receipt(task)
+        if original is None:
+            task["withdrawalUnverified"] = True
+        else:
+            start = original["plannedDate"]
+            task.update(withdrawn=True, originalSchedule=dict(
+                plannedDate=start, plannedEndDate=original.get("plannedEndDate", start)))
+    elif original is not None and role == "operator":
+        task = task_receipt(task)
+        candidate = True
+    return dict(task=task, original=original, candidate=candidate)
+
+
+def withdrawal_reader(db, sid, role, tid=None):
+    """清单与原号回查共用。只读本站已有的派单依据，不复用现行方案。"""
+    receipts, versions = {}, {}
+    forms = imported_forms(db, sid, tid, receipts=receipts)
+    available = evidence.list_verifier(db, sid)
+
+    def read(key, task):
+        check(isinstance(task, dict) and task.get("stationId") == sid and task.get("id") == key,
+              409, "巡检任务与本站原号不一致，请核对")
+        task = {k: v for k, v in task.items() if k not in (
+            "taskRevision", "readOnly", "withdrawn", "withdrawalUnverified", "originalSchedule")}
+        summary = task_summary(task, forms.get(key))
+        original = None
+        if (forms.get(key) and not summary.get("historyIncomplete") and not summary.get("itemsIncomplete")
+                and unstarted_assignment(task) and available(key, task)):
+            try:
+                if not has_task_withdrawal(task):
+                    _pending_period(task, forms[key])
+                ref = task["planId"], task["planVersion"]
+                if ref not in versions:
+                    versions[ref] = standards.handle(db, "GET", sid, ["plans", ref[0]],
+                                                     {"version": [str(ref[1])]}, role, {})
+                original = _first_assignment(task, versions[ref], receipts.get(key, ()))
+            except Problem as exc:
+                if exc.status not in (400, 404, 409):
+                    raise
+            except (KeyError, TypeError, ValueError, AttributeError):
+                pass  # 旧原件字段不全时只读，不能据此认定撤派。
+        return _withdrawal_view(summary, role, original)
+
+    return read
 
 
 def _requested_period(body, before, work_year):

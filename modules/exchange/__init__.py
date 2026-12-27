@@ -65,6 +65,7 @@ def _get(db, sid, tail, state):
     if extended:
         result.update(delayThresholdSeconds=snapshots.THRESHOLD, serverTime=now(),
                       candidates=snapshots.candidates(db, sid))
+    options = result["candidates"] if extended else snapshots.candidates(db, sid, "inspection")
     defects = []
     if "defects_records" in db.tables():
         defects = [dict(id=key, deviceId=device) for key, device in db.execute(
@@ -75,8 +76,7 @@ def _get(db, sid, tail, state):
                 devices=[dict(id=d["id"], name=d["name"]) for d in devices(sid)],
                 days=[dict(date=day, version=version, kwh=value) for day, version, value in db.execute(
                     "SELECT day,version,kwh FROM daily WHERE station=? ORDER BY day DESC", (sid,))],
-                defects=defects, tasks=[dict(id=key) for (key,) in db.execute(
-                    "SELECT id FROM tasks WHERE station=? ORDER BY id", (sid,))])
+                defects=defects, tasks=[dict(id=row["recordId"]) for row in options if row["kind"] == "inspection"])
 
 
 def _id(prefix):

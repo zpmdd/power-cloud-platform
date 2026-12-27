@@ -6,7 +6,7 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
 
-from domain import Problem, station_allowed, check, plans, valid_task_history
+from domain import Problem, station_allowed, check, has_task_withdrawal, plans, valid_task_history
 from modules import production, sites
 
 from .execution import export_csv, selection
@@ -212,7 +212,12 @@ def handle(db, method, sid, tail, query, role, body):
         check(row, 404, "任务不存在")
         task = json.loads(row["data"])
         check(task["stationId"] == sid and task["id"] == tail[0], 404, "任务不存在")
-        return {**task, **_inspection_metrics(task)}
+        metrics = _inspection_metrics(task)
+        if has_task_withdrawal(task):
+            from inspection import withdrawal_reader
+            read = withdrawal_reader(db, sid, role, tail[0])
+            task = read(tail[0], task)["task"]
+        return {**task, **metrics}
 
     check(tail in ([], ["report"]), 404, "资源不存在")
     filters = _filters(query)
