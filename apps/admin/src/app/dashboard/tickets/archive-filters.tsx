@@ -3,8 +3,10 @@ import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { stationOptions } from "@/lib/station-options";
 
 import { MonthSelect } from "../_components/controls";
+import { useStation } from "../_components/scope";
 
 export const types = { work: "工作票", operation: "操作票" };
 export const statuses = { archived: "已归档", voided: "已作废" };
@@ -74,7 +76,11 @@ export function matchesArchive(row: Ticket, stationId: string, params: URLSearch
   return (!from || completedAt.slice(0, from.length) >= from) && (!to || completedAt.slice(0, to.length) <= to);
 }
 
-export function archiveQuery(filters: Filters, month: string): { query?: string; hint?: string; error?: string } {
+export function archiveQuery(
+  filters: Filters,
+  month: string,
+  management = false,
+): { query?: string; hint?: string; error?: string } {
   const { mode, type, status, project, startDate, endDate, completedFrom, completedTo, keyword, number } = filters;
   const params = new URLSearchParams();
   if (type !== "all") params.set("type", type);
@@ -88,7 +94,11 @@ export function archiveQuery(filters: Filters, month: string): { query?: string;
     if (mode === "month") {
       params.set("month", month);
     } else if (mode === "completed") {
-      if (!completedFrom && !completedTo) return { hint: "请选择完成日期的起点或终点，可跨归档月份查询。" };
+      if (!completedFrom && !completedTo) {
+        if (!management) return { hint: "请选择完成日期的起点或终点，可跨归档月份查询。" };
+        // 仅给管理清单指定完整归档范围，避免空条件触发服务的默认月份或排除完成时间未知的档案。
+        params.set("startDate", "0001-01-01");
+      }
       const lastMinute = completedTo.length === 10 ? `${completedTo}T23:59` : completedTo;
       if (lastMinute && completedFrom > lastMinute) return { error: "完成时间的起点不能晚于终点。" };
       if (completedFrom) params.set("completedFrom", completedFrom);
@@ -124,6 +134,7 @@ function periodLabel(params: URLSearchParams) {
   if (month && /^\d{4}-\d{2}$/.test(month)) return `归档月${month}`;
   const number = params.get("number");
   if (number) return `跨月编号回查-${filterCode(number)}`;
+  if (params.get("startDate") === "0001-01-01" && !params.has("endDate")) return "不限日期";
   const completed = params.has("completedFrom") || params.has("completedTo");
   const basis = completed ? "完成时间" : "归档日";
   const start = dateLabel(params.get(completed ? "completedFrom" : "startDate"));
@@ -193,28 +204,86 @@ function CompletionBound({
   );
 }
 
+function StationFilter() {
+  const { station, stations, update, changeNotice } = useStation();
+  const { sites, label, selectable } = stationOptions(stations);
+  return (
+    <Select
+      value={station.id}
+      disabled={Boolean(changeNotice)}
+      onValueChange={(id) => {
+        if (!changeNotice && selectable(id)) update({ stationId: id });
+      }}
+    >
+      <SelectTrigger aria-label="电站名称" title="切换当前授权电站" className="max-w-full">
+        <SelectValue>{label(station)}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {sites.map((site) => (
+          <SelectItem key={site.id} value={site.id} disabled={!selectable(site.id)}>
+            {label(site)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export function ArchiveFilters({
   filters,
   projects,
   legacy,
   change,
-  reset,
+  management,
 }: {
   filters: Filters;
   projects?: string[];
   legacy: boolean;
   change: (next: Filters) => void;
-  reset: () => void;
+  management: boolean;
 }) {
   const { mode, type, status, keyword, number, startDate, endDate } = filters;
   const byNumber = mode === "number";
   return (
-    <div className="space-y-3 px-3 py-3 @xl:px-5">
-      <div className="flex flex-wrap items-center gap-2">
+    <>
+      <Select
+        value={filters.project}
+        disabled={!projects?.length && filters.project === "all"}
+        onValueChange={(value) => change({ ...filters, project: value })}
+      >
+        <SelectTrigger className="max-w-full" aria-label="项目部">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">全部项目部</SelectItem>
+          {projects?.map((project) => (
+            <SelectItem key={project} value={project}>
+              {project}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {management && <StationFilter />}
+      {management ? (
+        <Select value={type} onValueChange={(value) => change({ ...filters, type: value })}>
+          <SelectTrigger aria-label="类型">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">全部类型</SelectItem>
+            {Object.entries(types).map(([value, label]) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : (
         <div className="bg-muted/70 inline-flex rounded-lg p-1">
           {(["all", "work", "operation"] as const).map((value) => (
             <Button
               key={value}
+              type="button"
               size="sm"
               variant={type === value ? "outline" : "ghost"}
               aria-pressed={type === value}
@@ -224,116 +293,89 @@ export function ArchiveFilters({
             </Button>
           ))}
         </div>
-        <Select
-          value={filters.project}
-          disabled={!projects?.length && filters.project === "all"}
-          onValueChange={(value) => change({ ...filters, project: value })}
-        >
-          <SelectTrigger className="max-w-full" aria-label="项目部">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">全部项目部</SelectItem>
-            {projects?.map((project) => (
-              <SelectItem key={project} value={project}>
-                {project}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={status} onValueChange={(value) => change({ ...filters, status: value })}>
-          <SelectTrigger aria-label="档案状态">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">全部状态</SelectItem>
-            {Object.entries(statuses).map(([value, label]) => (
-              <SelectItem key={value} value={value}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button size="sm" variant="ghost" onClick={reset}>
-          重置筛选
-        </Button>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Select value={mode} onValueChange={(value) => change({ ...filters, mode: value })}>
-          <SelectTrigger aria-label="检索方式">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="month">归档月份</SelectItem>
-            <SelectItem value="range">归档日期范围</SelectItem>
-            <SelectItem value="completed" disabled={legacy}>
-              完成时间
-            </SelectItem>
-            <SelectItem value="number">编号回查</SelectItem>
-          </SelectContent>
-        </Select>
-        {mode === "month" && <MonthSelect />}
-        {mode === "completed" && !legacy && (
-          <>
-            <CompletionBound
-              label="起"
-              value={filters.completedFrom}
-              change={(completedFrom) => change({ ...filters, completedFrom })}
-            />
-            <CompletionBound
-              label="止"
-              value={filters.completedTo}
-              change={(completedTo) => change({ ...filters, completedTo })}
-            />
-          </>
-        )}
-        {mode === "range" && (
-          <div className="flex max-w-full flex-wrap items-center gap-2">
-            <label htmlFor="tickets-start-date" className="flex max-w-full items-center gap-2 text-sm">
-              <span className="shrink-0">起</span>
-              <Input
-                id="tickets-start-date"
-                type="date"
-                className="w-40"
-                aria-label="归档开始日期"
-                value={startDate}
-                max={endDate || "9999-12-31"}
-                onChange={(event) => change({ ...filters, startDate: event.target.value })}
-              />
-            </label>
-            <label htmlFor="tickets-end-date" className="flex max-w-full items-center gap-2 text-sm">
-              <span className="shrink-0">止</span>
-              <Input
-                id="tickets-end-date"
-                type="date"
-                className="w-40"
-                aria-label="归档结束日期"
-                value={endDate}
-                min={startDate || "0001-01-01"}
-                max="9999-12-31"
-                onChange={(event) => change({ ...filters, endDate: event.target.value })}
-              />
-            </label>
-          </div>
-        )}
-        <div className="relative min-w-0 grow basis-52 @2xl:max-w-xs">
-          <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
-          <Input
-            type="search"
-            aria-label={byNumber ? "跨月回查档案编号" : "按档案编号或名称查询"}
-            placeholder={byNumber ? "输入档案编号，跨月回查" : "搜索档案编号或名称"}
-            className="pl-8"
-            value={byNumber ? number : keyword}
-            maxLength={60}
-            onChange={(event) => change({ ...filters, [byNumber ? "number" : "keyword"]: event.target.value })}
-          />
-        </div>
-      </div>
-      {mode === "completed" && !legacy && (
-        <p className="text-muted-foreground text-xs leading-relaxed">
-          按东八区完成时间查询，不限归档月份。时刻留空时包含当天全部记录。未记录完成时间的档案不参与筛选。
-        </p>
       )}
-    </div>
+      <Select value={status} onValueChange={(value) => change({ ...filters, status: value })}>
+        <SelectTrigger aria-label="档案状态">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">全部状态</SelectItem>
+          {Object.entries(statuses).map(([value, label]) => (
+            <SelectItem key={value} value={value}>
+              {label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Select value={mode} onValueChange={(value) => change({ ...filters, mode: value })}>
+        <SelectTrigger aria-label="检索方式">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="month">归档月份</SelectItem>
+          <SelectItem value="range">归档日期范围</SelectItem>
+          <SelectItem value="completed" disabled={legacy}>
+            完成时间
+          </SelectItem>
+          <SelectItem value="number">编号回查</SelectItem>
+        </SelectContent>
+      </Select>
+      {mode === "month" && <MonthSelect />}
+      {mode === "completed" && !legacy && (
+        <>
+          <CompletionBound
+            label="起"
+            value={filters.completedFrom}
+            change={(completedFrom) => change({ ...filters, completedFrom })}
+          />
+          <CompletionBound
+            label="止"
+            value={filters.completedTo}
+            change={(completedTo) => change({ ...filters, completedTo })}
+          />
+        </>
+      )}
+      {mode === "range" && (
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          <label htmlFor="tickets-start-date" className="flex max-w-full items-center gap-2 text-sm">
+            <span className="shrink-0">起</span>
+            <Input
+              id="tickets-start-date"
+              type="date"
+              className="w-40"
+              aria-label="归档开始日期"
+              value={startDate}
+              max={endDate || "9999-12-31"}
+              onChange={(event) => change({ ...filters, startDate: event.target.value })}
+            />
+          </label>
+          <label htmlFor="tickets-end-date" className="flex max-w-full items-center gap-2 text-sm">
+            <span className="shrink-0">止</span>
+            <Input
+              id="tickets-end-date"
+              type="date"
+              className="w-40"
+              aria-label="归档结束日期"
+              value={endDate}
+              min={startDate || "0001-01-01"}
+              max="9999-12-31"
+              onChange={(event) => change({ ...filters, endDate: event.target.value })}
+            />
+          </label>
+        </div>
+      )}
+      <div className="relative min-w-0 grow basis-52 @2xl:max-w-xs">
+        <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
+        <Input
+          type="search"
+          aria-label={byNumber ? "跨月回查档案编号" : "按档案编号或名称查询"}
+          placeholder={byNumber ? "输入档案编号，跨月回查" : "搜索档案编号或名称"}
+          className="pl-8"
+          value={byNumber ? number : keyword}
+          maxLength={60}
+          onChange={(event) => change({ ...filters, [byNumber ? "number" : "keyword"]: event.target.value })}
+        />
+      </div>
+    </>
   );
 }
