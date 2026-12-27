@@ -40,6 +40,7 @@ import {
 import { assetsViewFor, isStationView, stationViews } from "./assets-view";
 import { validCatalog, versioned } from "./class-catalog";
 import { ClassControls } from "./class-controls";
+import { type DeviceTab, deviceReturnTargets, rememberDeviceTab } from "./device-tabs";
 import { overviewOperationsHref, takeOverviewStation } from "./overview-station";
 import { PlantDirectory, plantDirectory } from "./plant-directory";
 import { PlantLinePanel } from "./plant-line-panel";
@@ -130,14 +131,15 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   const stationView = operations && isStationView(view);
   const recordSection = stationView && view !== "geography" && view !== "basics" ? view : null;
   const deviceView = business === "classifications" ? "classifications" : "devices";
-  const [deviceTabs, setDeviceTabs] = useState<string[]>([]);
+  const [deviceTabs, setDeviceTabs] = useState<DeviceTab[]>([]);
   const [filters, setFilters] = useState(emptyFilters);
   const [selected, setSelected] = useState("");
   const [showNeighbors, setShowNeighbors] = useState(false);
   const [dialog, setDialog] = useState<Selection | undefined>(undefined);
   const standalone = operations && dialog?.kind === "device";
   const opener = useRef<HTMLButtonElement | null>(null);
-  const returnFocus = useRef<HTMLButtonElement | null>(null);
+  const currentView = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<(HTMLButtonElement | null)[]>([]);
   const [modelRevision, setModelRevision] = useState(0);
   const [display, setDisplay] = useState(initialDisplay);
   const [hasCatalog, setHasCatalog] = useState(business === "classifications");
@@ -149,11 +151,12 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
 
   // 仅正常关闭请求回焦，详情间跳转和主动定位不打断新目标。
   useEffect(() => {
-    const button = returnFocus.current;
-    returnFocus.current = null;
+    const targets = returnFocus.current;
+    returnFocus.current = [];
     if (!dialog) {
       opener.current = null;
-      restoreButtonFocus(button);
+      // 原入口已聚焦或用户已移到别处时，restoreButtonFocus 会跳过后续目标。
+      for (const button of targets) restoreButtonFocus(button);
     }
   }, [dialog]);
 
@@ -262,13 +265,16 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   function open(id: string, section?: DeviceSection) {
     if (operations) {
       if (!canLeavePosition()) return;
-      setDeviceTabs((tabs) => (tabs.includes(id) ? tabs : [...tabs, id]));
+      const button = dialog ? null : opener.current;
+      setDeviceTabs((tabs) => rememberDeviceTab(tabs, { id, button }));
     }
     setDialog({ kind: "device", id, section });
   }
 
   function close() {
-    returnFocus.current = opener.current;
+    returnFocus.current = standalone
+      ? deviceReturnTargets(deviceTabs, dialog.id, currentView.current)
+      : [opener.current];
     setDialog(undefined);
   }
 
@@ -358,7 +364,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
         <WorkspaceDetails active={standalone && dialog.id} list={close}>
           <fieldset className="flex min-w-0 items-center gap-1">
             <legend className="sr-only">设备台账详情</legend>
-            {deviceTabs.map((id) => {
+            {deviceTabs.map(({ id, button }) => {
               const active = standalone && dialog.id === id;
               return (
                 <div key={id} className="bg-background flex h-8 items-center rounded-lg border pr-1">
@@ -368,7 +374,11 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                     className="h-7 max-w-64"
                     title={`设备台账详情 · ${id}`}
                     aria-pressed={active}
-                    onClick={() => !active && open(id)}
+                    onClick={() => {
+                      if (active || !canLeavePosition()) return;
+                      opener.current = button;
+                      setDialog({ kind: "device", id });
+                    }}
                   >
                     <span className="truncate">设备台账详情 · {id}</span>
                   </Button>
@@ -378,7 +388,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                     aria-label={`关闭设备台账详情 ${id}`}
                     onClick={() => {
                       if (active) close();
-                      setDeviceTabs((tabs) => tabs.filter((tab) => tab !== id));
+                      setDeviceTabs((tabs) => tabs.filter((tab) => tab.id !== id));
                     }}
                   >
                     <X />
@@ -453,12 +463,12 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                 className="@max-xl:w-full @max-xl:flex-wrap @max-xl:gap-y-3 @max-xl:group-data-horizontal/tabs:h-auto"
               >
                 {lineTabs && (
-                  <TabsTrigger value="line" className="@xl:px-3">
+                  <TabsTrigger ref={lineView ? currentView : undefined} value="line" className="@xl:px-3">
                     线路本体
                   </TabsTrigger>
                 )}
                 {tabs.map(([key, label]) => (
-                  <TabsTrigger key={key} value={key} className="@xl:px-3">
+                  <TabsTrigger key={key} ref={key === view ? currentView : undefined} value={key} className="@xl:px-3">
                     {label}
                   </TabsTrigger>
                 ))}
