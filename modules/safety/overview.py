@@ -2,8 +2,9 @@
 import json
 from datetime import datetime, timedelta, timezone
 
-from domain import Problem, check, valid_task_history
+from domain import Problem, check
 from modules import tickets as ticket_archive
+from modules.inspections.dispatch import assigned_day, dispatch_counts, withdrawal_check
 
 
 LOCAL = timezone(timedelta(hours=8))
@@ -23,21 +24,10 @@ def _business_day(value):
         return ""
 
 
-def _dispatch_day(task):
-    # 仅凭首条派发确定所属期间，不能用计划日或残留的提交、归档时间替代。
-    history = task.get("history")
-    first = history[0] if isinstance(history, list) and history else None
-    if isinstance(first, dict) and first.get("action") == "assign" and first.get("role") == "operator":
-        day = _business_day(first.get("at"))
-        if day:
-            return day
-    raise Problem(409, UNKNOWN_DISPATCH)
-
-
 def overview(db, sid, start, end, *, include_project=False, include_ticket_details=False, versions=None):
     # 历史库可只含部分台账。读取时不建表、不补种子。
     tables = db.tables() - {"pc_storage"}
-    events, tickets, inspections = [], [], []
+    events, tickets, inspections, withdrawn = [], [], [], []
     if "equipment_records" in tables:
         rows = db.execute("SELECT id, data FROM equipment_records "
                           "WHERE station=? AND kind='events' ORDER BY id", (sid,))
@@ -64,6 +54,7 @@ def overview(db, sid, start, end, *, include_project=False, include_ticket_detai
                 versions.setdefault("tickets", {})[row["id"]] = row["version"]
             tickets.append(item)
     if "tasks" in tables:
+        retained = withdrawal_check(db, sid)
         rows = db.execute("SELECT id, data FROM tasks WHERE station=? ORDER BY id", (sid,))
         for ident, data in rows:
             try:
@@ -73,13 +64,20 @@ def overview(db, sid, start, end, *, include_project=False, include_ticket_detai
             check(isinstance(task, dict), 409, UNKNOWN_DISPATCH)
             if task.get("stationId", sid) != sid:
                 continue
-            day = _dispatch_day(task)
+            day = assigned_day(task)
             if start <= day <= end:
-                check(valid_task_history(task), 409,
-                      "巡检工单流转资料不完整或与当前版本不符，无法统计本期巡检派发，请核实后重试")
+                removed = retained(ident, task)
+                item = dict(id=ident, title=task["title"], date=day, status=task["status"])
                 if versions is not None:
-                    versions.setdefault("patrols", {})[ident] = task["version"]
-                inspections.append(dict(id=ident, title=task["title"], date=day, status=task["status"]))
+                    versions.setdefault("withdrawnPatrols" if removed else "patrols", {})[ident] = task["version"]
+                if removed:
+                    withdrawn.append(dict(item, withdrawn=True, readOnly=True, version=task["version"]))
+                else:
+                    inspections.append(item)
         inspections.sort(key=lambda item: item["date"], reverse=True)
-    return {"stationId": sid, "from": start, "to": end, "events": events,
-            "tickets": tickets, "inspections": inspections}
+    result = {"stationId": sid, "from": start, "to": end, "events": events,
+              "tickets": tickets, "inspections": inspections}
+    if withdrawn:
+        result["withdrawnInspections"] = sorted(withdrawn, key=lambda item: item["date"], reverse=True)
+        result["patrolCounts"] = dispatch_counts(len(inspections) + len(withdrawn), len(withdrawn))
+    return result

@@ -47,6 +47,10 @@ def export_report(db, sid, filters, *, include_ticket_details=False, requested=N
         metrics.update(STATION_METRICS)
         groups["events"] = station["events"]
         groups["patrols"] = station["inspections"]
+        if station.get("withdrawnInspections"):
+            metrics["patrols"] = ("巡检派发", "首次派发日，仅有效单")
+            metrics["withdrawnPatrols"] = ("巡检撤派留存", "首次派发日")
+            groups["withdrawnPatrols"] = station["withdrawnInspections"]
         for kind in ("work", "operation"):
             groups[kind] = [row for row in station["tickets"] if row["type"] == kind]
 
@@ -67,7 +71,7 @@ def export_report(db, sid, filters, *, include_ticket_details=False, requested=N
         for item in sorted(groups[key], key=lambda row: row["date"], reverse=True):
             ticket = extended and key in ("work", "operation")
             name = item.get("project", "来源无项目部字段") or ("未记录" if ticket else "未填项目部")
-            status = item.get("status", "")
+            status = "已撤派" if key == "withdrawnPatrols" else item.get("status", "")
             label_map = STATUS_LABELS.get("tickets" if ticket else item.get("kind", key), {})
             completed = _cell(item["completedAt"] or "未记录") if ticket else ""
             write_row((*common, "明细", label, basis, "", item["date"], _cell(item["id"]),

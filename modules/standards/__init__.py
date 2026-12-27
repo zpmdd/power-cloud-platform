@@ -1,11 +1,10 @@
 """电力云平台 · 虚构巡检配置。为派单提供固定版本的标准，已派任务只读。"""
 import json
 import re
-from datetime import datetime
 from uuid import uuid4
 
-from domain import (Problem, station_allowed, STATIONS, check, devices, now, plans, register_plan,
-                    valid_task_history, verify_version)
+from domain import Problem, station_allowed, STATIONS, check, devices, now, plans, register_plan, verify_version
+from modules.inspections.dispatch import assigned_day, dispatch_counts, withdrawal_check
 
 
 def initialize(db):
@@ -359,17 +358,37 @@ def _impact(db, sid, plan, version):
         latest = _versions(db, sid, "standard", ref["id"])
         if latest["version"] > ref["version"]:
             updates.append(latest)
-    tasks = (json.loads(row[0]) for row in db.execute("SELECT data FROM tasks WHERE station=?", (sid,)))
+    tasks = _impact_tasks(db, sid, selected["id"])
     return dict(plan=selected, previous=previous, updates=updates, **_impact_counts(selected, tasks))
+
+
+def _impact_tasks(db, sid, plan_id):
+    retained = withdrawal_check(db, sid)
+    for key, raw in db.execute("SELECT id,data FROM tasks WHERE station=?", (sid,)):
+        task = json.loads(raw)
+        if task["planId"] != plan_id:
+            continue
+        check(task.get("stationId", sid) == sid and task.get("id", key) == key,
+              409, "巡检任务与本站原号不一致，请核对")
+        try:
+            task["withdrawn"] = retained(key, task)
+        except Problem as exc:
+            if exc.status != 409:
+                raise
+            # 旧单可能只留有方案和标准引用。保留已知影响，不据此判为有效或已撤派。
+            task["withdrawn"] = None
+        yield task
 
 
 def _impact_counts(selected, tasks):
     counts = {(ref["id"], ref["version"]): 0 for ref in selected["bindings"]}
-    total = matched = unversioned = 0
+    total = matched = unversioned = withdrawn = unverified = 0
     for task in tasks:
         if task["planId"] != selected["id"]:
             continue
         total += 1
+        withdrawn += task.get("withdrawn") is True
+        unverified += task.get("withdrawn", False) is None
         assigned = task.get("planVersion")
         if type(assigned) is not int or assigned <= 0:
             unversioned += 1
@@ -382,7 +401,9 @@ def _impact_counts(selected, tasks):
                 and type(item.get("standardVersion")) is int}
         for key in counts.keys() & refs:
             counts[key] += 1
-    return dict(taskCount=total, versionTaskCount=matched, unversionedTaskCount=unversioned,
+    split = (dict(unverifiedCount=unverified, issuedCount=None, effectiveCount=None, withdrawnCount=None)
+             if unverified else dispatch_counts(total, withdrawn))
+    return dict(taskCount=total, versionTaskCount=matched, unversionedTaskCount=unversioned, **split,
                 referenceCounts=[dict(id=k, version=v, taskCount=n) for (k, v), n in counts.items()])
 
 
@@ -421,20 +442,6 @@ def _catalog(db, sid, query):
     return dict(stationId=sid, deviceTypes=types, plans=configs, items=rows)
 
 
-def _assigned_month(task):
-    # 只有首条确认为派单时才能排除其他月份，不能用计划日期或首次提交时间代替。
-    history = task.get("history")
-    first = history[0] if isinstance(history, list) and history else None
-    if isinstance(first, dict) and first.get("action") == "assign" and first.get("role") == "operator":
-        at = first.get("at")
-        if isinstance(at, str) and len(at) >= 16:
-            try:
-                return datetime.fromisoformat(at.removesuffix("Z")).date().isoformat()[:7]
-            except ValueError:
-                pass
-    raise Problem(409, "巡检工单流转资料不完整，无法确认派单月份，请核实后重试")
-
-
 def _plan_list(db, sid, query):
     params = _filters(query, {"month", "enabled", "q", "removed"})
     month = params.get("month")
@@ -452,14 +459,19 @@ def _plan_list(db, sid, query):
         if word not in plan["name"].casefold() and word not in plan["workPlan"].casefold():
             continue
         rows[plan["id"]] = dict(plan, taskCount=0, executedCount=0)
-    for record in db.execute("SELECT data FROM tasks WHERE station=?", (sid,)):
-        task = json.loads(record[0])
+    retained = withdrawal_check(db, sid)
+    for key, raw in db.execute("SELECT id,data FROM tasks WHERE station=?", (sid,)):
+        task = json.loads(raw)
         plan = rows.get(task["planId"])
-        if plan is None or (month and _assigned_month(task) != month):
+        if plan is None or (month and assigned_day(task)[:7] != month):
             continue
-        check(valid_task_history(task), 409, "巡检工单流转资料不完整或与当前版本不符，请核实后重试")
         plan["taskCount"] += 1
-        plan["executedCount"] += int(any(event["action"] == "submit" for event in task["history"]))
+        if retained(key, task):
+            plan["withdrawnCount"] = plan.get("withdrawnCount", 0) + 1
+        elif any(event["action"] == "submit" for event in task["history"]):
+            plan["executedCount"] += 1
+    for plan in rows.values():
+        plan.update(dispatch_counts(plan["taskCount"], plan.get("withdrawnCount", 0)))
     return dict(stationId=sid, month=month, items=list(rows.values()))
 
 

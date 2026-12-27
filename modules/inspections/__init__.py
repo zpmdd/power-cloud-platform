@@ -6,9 +6,10 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
 
-from domain import Problem, station_allowed, check, has_task_withdrawal, plans, valid_task_history
+from domain import station_allowed, check, has_task_withdrawal, plans, valid_task_history
 from modules import production, sites
 
+from .dispatch import assigned_day as _assigned_day, dispatch_counts, local_day, withdrawal_check
 from .execution import export_csv, selection
 
 
@@ -71,17 +72,6 @@ def _inspection_metrics(task):
     return _metrics(task["history"])
 
 
-def _assigned_day(task):
-    # 先确认能否按派单日排除范围外的单据。不能把缺少首条派单的工单归到提交日。
-    history = task.get("history")
-    first = history[0] if isinstance(history, list) and history else None
-    if isinstance(first, dict) and first.get("action") == "assign" and first.get("role") == "operator":
-        at = first.get("at")
-        if isinstance(at, str) and _valid_day(at[:10]):
-            return at[:10]
-    raise Problem(409, "巡检工单流转资料不完整，无法确认派单日期，请核实后重试")
-
-
 def _matches_period(task, year, lower, upper):
     start = task.get("plannedDate")
     end = task.get("plannedEndDate", start)
@@ -97,8 +87,9 @@ def _items(db, sid, filters, work_plans=None, plan_ids=None, *, months=None):
     start, end = filters.get("startDate"), filters.get("endDate")
     planned_start, planned_end = filters.get("plannedStartDate"), filters.get("plannedEndDate")
     planned_year = filters.get("plannedYear")
-    for row in db.execute("SELECT data FROM tasks WHERE station=? ORDER BY pc_order DESC", (sid,)):
-        task = json.loads(row["data"])
+    retained = withdrawal_check(db, sid)
+    for key, raw in db.execute("SELECT id,data FROM tasks WHERE station=? ORDER BY pc_order DESC", (sid,)):
+        task = json.loads(raw)
         check(task["stationId"] == sid, 403, "任务不属于当前站点")
         # 只从本站已派任务收集工作计划。切换筛选时，历史方案中使用过的旧名称仍可选择。
         name = task.get("workPlan")
@@ -116,12 +107,18 @@ def _items(db, sid, filters, work_plans=None, plan_ids=None, *, months=None):
             continue
         if months is not None and day[:7] not in months:
             continue
-        metrics = _inspection_metrics(task)
-        del task["history"]
+        withdrawn = retained(key, task)
+        metrics = _metrics(task.pop("history"))
+        task.pop("withdrawn", None)
+        if withdrawn:
+            task.pop("taskRevision", None)
+            task.update(withdrawn=True, readOnly=True)
         yield {**task, **metrics}
 
 
 def _summary(items):
+    issued = len(items)
+    items = [item for item in items if not item.get("withdrawn")]
     total = len(items)
 
     def rate(count):
@@ -137,7 +134,8 @@ def _summary(items):
     return dict(total=total, byStatus=by_status, executedCount=executed,
                 returnedTaskCount=sum(item["returnCount"] > 0 for item in items),
                 returnCount=sum(item["returnCount"] for item in items),
-                executionRate=rate(executed), archiveRate=rate(by_status["archived"]))
+                executionRate=rate(executed), archiveRate=rate(by_status["archived"]),
+                **dispatch_counts(issued, issued - total))
 
 
 def _execution_summary(items):
@@ -171,7 +169,7 @@ def _execution(db, sid, role, query, export):
             date_field = "assignedAt"
         for task in tasks:
             check(task["stationId"] == sid, 403, "任务不属于当前站点")
-            month = task[date_field][:7]
+            month = (local_day(task["assignedAt"]) if task_type == "inspection" else task["startDate"])[:7]
             if month in by_month:
                 counts = task
                 if task_type == "production":
@@ -182,7 +180,8 @@ def _execution(db, sid, role, query, export):
                         continue
                     counts = _metrics(task["history"])
                 by_month[month].append(dict(status=task["status"], submitCount=counts["submitCount"],
-                                            returnCount=counts["returnCount"]))
+                                            returnCount=counts["returnCount"],
+                                            withdrawn=task_type == "inspection" and task.get("withdrawn", False)))
 
         # 区间比例由区间内全部任务计算，避免平均各月比例造成偏差。
         selected = [row for rows in by_month.values() for row in rows]
@@ -233,12 +232,15 @@ def handle(db, method, sid, tail, query, role, body):
     if historical:
         result["historicalPlanIds"] = historical
     if not tail:
+        if result["summary"].get("withdrawnCount"):
+            result["withdrawnItems"] = [item for item in items if item.get("withdrawn")]
+            items = [item for item in items if not item.get("withdrawn")]
         return dict(result, items=items)
 
     by_plan, by_month = defaultdict(list), defaultdict(list)
     for item in items:
         by_plan[item["planId"]].append(item)
-        by_month[item["assignedAt"][:7]].append(item)
+        by_month[local_day(item["assignedAt"])[:7]].append(item)
     for pid in historical:
         if pid in by_plan or pid == selected:
             names[pid] = f"历史编号 {pid}（目录缺失）"

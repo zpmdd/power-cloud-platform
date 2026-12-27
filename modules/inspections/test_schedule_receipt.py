@@ -5,7 +5,7 @@ import unittest
 import changes
 import domain
 import inspection
-from modules import inspections
+from modules import inspections, standards
 from modules.exchange import snapshots
 
 
@@ -61,6 +61,35 @@ class ScheduleReceiptTest(unittest.TestCase):
         self.assertEqual(view["task"], dict(order, readOnly=True, withdrawn=True, originalSchedule=day))
         self.assertEqual(inspections._inspection_metrics(order), dict(
             assignedAt=self.order["history"][0]["at"], updatedAt=event["at"], submitCount=0, returnCount=0))
+
+    def test_issued_effective_and_retained_by_original_number(self):
+        first, = self.order["history"]
+        day = dict(plannedDate="2026-11-01", plannedEndDate="2026-11-01")
+        last = dict(action="withdraw", role="operator", at="2026-11-01T08:00:00+08:00",
+                    note="虚构重复任务", before=day)
+        retained = dict(self.order, id="retained", version=2, history=[first, last])
+        original = inspection._first_assignment(retained, self.plan, [])
+        retained = inspection._withdrawal_view(retained, "operator", original)["task"]
+        answers = [dict(itemId="standard:2:1", value="虚构结果")]
+        submit = dict(action="submit", role="operator", at="2026-11-01T09:00:00+08:00",
+                      note="虚构结果", answers=answers)
+        history = [first, submit,
+                   dict(action="return", role="reviewer", at="2026-11-01T10:00:00+08:00", note="虚构补充"),
+                   dict(submit, at="2026-11-01T11:00:00+08:00"),
+                   dict(action="archive", role="reviewer", at="2026-11-01T12:00:00+08:00", note="虚构归档")]
+        archived = dict(self.order, id="done", version=5, status="archived", answers=answers,
+                        result="虚构结果", history=history)
+        orders = [self.order, archived, retained]
+        self.assertEqual({inspections._assigned_day(t)[:7] for t in orders}, {"2026-10"})
+        rows = [dict(t, **inspections._inspection_metrics(t)) for t in orders]
+        totals = inspections._execution_summary(rows)
+        impact = standards._impact_counts(self.plan, orders)
+        for counts in (totals, impact):
+            self.assertEqual((counts["issuedCount"], counts["effectiveCount"], counts["withdrawnCount"]), (3, 2, 1))
+        self.assertEqual((totals["total"], totals["inProgressCount"], totals["executedCount"]), (2, 1, 1))
+        self.assertEqual((totals["returnCount"], totals["executionRate"], totals["archiveRate"]), (1, 50, 50))
+        self.assertEqual((impact["taskCount"], impact["versionTaskCount"], impact["referenceCounts"][0]["taskCount"]),
+                         (3, 3, 3))
 
     def test_retained_import_and_references_by_version(self):
         first = dict(plannedDate="2026-11-01", plannedEndDate="2026-11-01")
