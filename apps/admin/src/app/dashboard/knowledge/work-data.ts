@@ -1,5 +1,13 @@
 import type { Defect } from "../defects/defects";
-import { instant, localTimeText, runningPeriod, secondsSinceDiscovery } from "../defects/elapsed";
+import {
+  hoursText,
+  instant,
+  localTimeText,
+  recordedRecoverySeconds,
+  recoveryIntervalSeconds,
+  runningPeriod,
+  secondsSinceDiscovery,
+} from "../defects/elapsed";
 import type { KnowledgeCase } from "./case-info";
 import type { Category } from "./case-search";
 import { matchesCase } from "./case-source";
@@ -117,10 +125,13 @@ export function matchesQuery(row: WorkRow, query: Query) {
   );
 }
 
-export function faultHours(row: WorkRow, now: number) {
-  const seconds = row.recoverySeconds;
-  if (seconds != null && Number.isSafeInteger(seconds) && seconds >= 0) return (seconds / 3600).toFixed(1);
-  const period = "status" in row && runningPeriod(row);
-  const running = period ? secondsSinceDiscovery(period, now) : null;
-  return running == null ? "—" : `约 ${(running / 3600).toFixed(1)}`;
+// 故障时长列只取实录。原调用方显式传入参考时刻时仍可单独取估算值。
+export function faultHours(row: WorkRow, now?: number) {
+  if ("source" in row) return hoursText(recoveryIntervalSeconds(row));
+  if (now !== undefined) {
+    const period = runningPeriod(row);
+    const running = period && secondsSinceDiscovery(period, now);
+    if (running !== null) return `约 ${hoursText(running)}`;
+  }
+  return hoursText(recordedRecoverySeconds(row));
 }

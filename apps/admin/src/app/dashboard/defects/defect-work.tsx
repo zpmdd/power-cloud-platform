@@ -15,6 +15,7 @@ import { StationSelect } from "../_components/header/station-select";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { ListTools } from "../organization/list-tools";
+import { FaultHoursNote } from "./current-duration";
 import { DefectDetail, type useEditGuard } from "./defect-detail";
 import { type Defect, queryFor, statuses } from "./defects";
 import { Choice, optionsFor, withHistory } from "./fields";
@@ -31,10 +32,15 @@ export function defectWorkQuery(review: boolean, filters: typeof initial, byName
   return queryFor({ status: "submitted", [byName ? "keyword" : "description"]: filters.keyword });
 }
 
-// 服务的关键字还会命中描述、位置和类别。只保留报缺时的设备名命中项，再交给表格分页。
-export function reviewDeviceRows(records: Defect[], keyword: string) {
+// 服务的关键字还会命中描述、位置和类别。按报缺时的设备名称、类型收窄后再分页。
+export function reviewDeviceRows(records: Defect[], keyword: string, deviceType = "") {
   const name = keyword.trim().toLowerCase();
-  return name ? records.filter((item) => (item.deviceName || "").toLowerCase().includes(name)) : records;
+  if (!name && !deviceType) return records;
+  return records.filter(
+    (item) =>
+      (!deviceType || item.deviceType === deviceType) &&
+      (!name || (item.deviceName || "").toLowerCase().includes(name)),
+  );
 }
 
 export function DefectWork({
@@ -67,8 +73,11 @@ export function DefectWork({
   );
   const mismatch = devices.data?.some((device) => device.stationId !== undefined && device.stationId !== station.id);
   const available = mismatch ? [] : (devices.data ?? []);
-  const types = [...new Set(available.map((device) => device.type))].map((name) => ({ id: name, name }));
   const wrongStatus = review && data?.items.some((item) => item.status !== "submitted");
+  const deviceTypes = review
+    ? (wrongStatus ? [] : (data?.items ?? [])).flatMap((item) => (item.deviceType?.trim() ? [item.deviceType] : []))
+    : available.map((device) => device.type);
+  const types = [...new Set(deviceTypes)].map((name) => ({ id: name, name }));
   const unsupported = report.error === "筛选项无效" && (filters.discoveredFrom || filters.discoveredTo);
   let error = report.error;
   if (unsupported) error = "当前服务不支持发现日期筛选，请清除发现日期。";
@@ -100,7 +109,7 @@ export function DefectWork({
       >
         <ListTools
           label={review ? "消缺审核" : "缺陷故障"}
-          filtering={review ? Boolean(filters.keyword.trim()) : Boolean(query)}
+          filtering={review ? Boolean(filters.keyword.trim() || filters.deviceType) : Boolean(query)}
           summary={review ? "待审核工单" : "缺陷列表"}
           reset={() => {
             setFilters(initial);
@@ -132,27 +141,25 @@ export function DefectWork({
               <StationSelect />
             </div>
           </div>
+          <div className="flex min-w-0 items-center gap-2 text-sm">
+            <span className="shrink-0">设备类型</span>
+            <Choice
+              label="设备类型"
+              value={filters.deviceType}
+              options={withHistory(types, filters.deviceType)}
+              onChange={(deviceType) => setFilters({ ...filters, deviceType })}
+            />
+          </div>
           {!review && (
-            <>
-              <div className="flex min-w-0 items-center gap-2 text-sm">
-                <span className="shrink-0">设备类型</span>
-                <Choice
-                  label="设备类型"
-                  value={filters.deviceType}
-                  options={withHistory(types, filters.deviceType)}
-                  onChange={(deviceType) => setFilters({ ...filters, deviceType })}
-                />
-              </div>
-              <div className="flex min-w-0 items-center gap-2 text-sm">
-                <span className="shrink-0">状态</span>
-                <Choice
-                  label="状态"
-                  value={filters.status}
-                  options={optionsFor(statuses)}
-                  onChange={(status) => setFilters({ ...filters, status })}
-                />
-              </div>
-            </>
+            <div className="flex min-w-0 items-center gap-2 text-sm">
+              <span className="shrink-0">状态</span>
+              <Choice
+                label="状态"
+                value={filters.status}
+                options={optionsFor(statuses)}
+                onChange={(status) => setFilters({ ...filters, status })}
+              />
+            </div>
           )}
           <div className="flex min-w-0 flex-1 basis-60 items-center gap-2 text-sm">
             {review ? (
@@ -210,7 +217,10 @@ export function DefectWork({
         {!dateError && (!data || error) && <Pending error={error} reload={reload} />}
         {!dateError && !error && data && (
           <WorkTable
-            records={review && byName ? reviewDeviceRows(data.items, filters.keyword) : data.items}
+            key={review ? filters.deviceType : ""}
+            records={
+              review ? reviewDeviceRows(data.items, byName ? filters.keyword : "", filters.deviceType) : data.items
+            }
             review={review}
             stationName={stationName}
             role={role}
@@ -218,11 +228,7 @@ export function DefectWork({
             open={open}
           />
         )}
-        {!review && (
-          <p className="text-muted-foreground border-t px-4 py-2 text-xs">
-            故障时长按发现至记录恢复计算。待消缺或退回后未恢复的“约”为本机估算，未记录显示“—”。
-          </p>
-        )}
+        {!review && <FaultHoursNote />}
       </TabsContent>
       {detail && (
         <TabsContent ref={detailPanel} value="detail" className="min-w-0">

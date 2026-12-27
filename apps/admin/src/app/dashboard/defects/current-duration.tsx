@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { type Defect, elapsedText } from "./defects";
-import { recordedRecoverySeconds, runningPeriod, secondsSinceDiscovery } from "./elapsed";
+import { hoursText, recordedRecoverySeconds, runningPeriod, secondsSinceDiscovery } from "./elapsed";
 
 // 一页工单共用一个时钟，切回标签页时按实际时刻重算，不用定时器次数累加。
 const listeners = new Set<() => void>();
@@ -38,10 +38,18 @@ function subscribe(update: () => void) {
 const readClock = () => now;
 const initialClock = () => null;
 
-function Estimate({ period }: { period: { start: number; reported: number } }) {
+function Estimate({ period, compact }: { period: { start: number; reported: number }; compact?: boolean }) {
   const current = useSyncExternalStore(subscribe, readClock, initialClock);
   if (current === null) return null;
   const seconds = secondsSinceDiscovery(period, current);
+  if (compact) {
+    return seconds === null ? null : (
+      <span className="text-muted-foreground mt-1 block text-xs whitespace-nowrap tabular-nums">
+        发现至今估算
+        <br />约 {hoursText(seconds)} h
+      </span>
+    );
+  }
   return (
     <span role="timer" aria-live="off" className="text-(--series-primary) tabular-nums">
       发现至当前（本机估算） {seconds === null ? "请核对本机时间" : elapsedText(seconds)}
@@ -53,8 +61,21 @@ export function FaultHours({ item }: { item: Defect }) {
   const seconds = recordedRecoverySeconds(item);
   return (
     <span title="发现至本次记录恢复，缺少有效起止时刻时不估算" className="tabular-nums">
-      {seconds === null ? "—" : (Math.round(seconds / 360) / 10).toFixed(1)}
+      {hoursText(seconds)}
     </span>
+  );
+}
+
+export function PendingHours({ item }: { item: Defect }) {
+  const period = runningPeriod(item);
+  return period ? <Estimate period={period} compact /> : null;
+}
+
+export function FaultHoursNote() {
+  return (
+    <p className="text-muted-foreground border-t px-4 py-2 text-xs">
+      故障时长按发现至本次记录恢复计算，起止时刻不全显示“—”。状态下方的本机估算不计入故障时长。
+    </p>
   );
 }
 

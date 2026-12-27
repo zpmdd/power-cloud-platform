@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import type { Role } from "@/lib/power";
 
 import { useTableRows } from "../organization/list-tools";
-import { FaultHours } from "./current-duration";
+import { FaultHours, PendingHours } from "./current-duration";
 import { type Defect, permission, powerText, timeText } from "./defects";
 import { StatusLabel } from "./fields";
 
@@ -130,8 +130,11 @@ export function WorkTable({
                   )}
                   <td className="max-w-96 min-w-44 wrap-anywhere whitespace-pre-wrap">
                     {item.description}
-                    {review && item.deviceName && (
-                      <div className="text-muted-foreground mt-1 text-xs">设备名称 · {item.deviceName}</div>
+                    {review && (
+                      <div className="text-muted-foreground mt-1 text-xs">
+                        设备名称 · {item.deviceName || "未提供"}　设备类型 ·{" "}
+                        {item.deviceType?.trim() ? item.deviceType : "未提供"}
+                      </div>
                     )}
                     <div title={item.id} className="text-muted-foreground mt-1 text-xs select-all">
                       #{item.id}
@@ -159,6 +162,7 @@ export function WorkTable({
                       </td>
                       <td>
                         <StatusLabel status={item.status} />
+                        <PendingHours item={item} />
                       </td>
                     </>
                   )}

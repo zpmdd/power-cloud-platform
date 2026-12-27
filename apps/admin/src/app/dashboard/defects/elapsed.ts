@@ -44,14 +44,23 @@ export function firstRecovery(value?: string | null) {
   return Math.ceil((start.ms + Number(start.tail > 0)) / 1000) * 1000;
 }
 
-// 只取当前提交的起止时刻。与服务端一样先按整秒计，保留微秒尾差造成的借位。
+// 待消缺、退回工单不沿用其他轮次的恢复记录。
 export function recordedRecoverySeconds(item: Observation) {
   if (item.status !== "submitted" && item.status !== "archived") return null;
+  return recoveryIntervalSeconds(item);
+}
+
+// 与服务端一样先按整秒计，保留微秒尾差造成的借位。
+export function recoveryIntervalSeconds(item: Pick<Observation, "discoveredAt" | "recoveredAt">) {
   const start = parseTime(item.discoveredAt);
   const end = parseTime(item.recoveredAt);
   if (!start || !end) return null;
   const seconds = Math.floor((end.ms - start.ms - Number(end.tail < start.tail)) / 1000);
   return seconds >= 0 ? seconds : null;
+}
+
+export function hoursText(seconds: number | null) {
+  return seconds === null ? "—" : (Math.round(seconds / 360) / 10).toFixed(1);
 }
 
 export function runningPeriod(item: Observation) {

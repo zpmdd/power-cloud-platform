@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
+import { FaultHoursNote, PendingHours } from "../defects/current-duration";
 import { StatusLabel } from "../defects/fields";
 import { type KnowledgeCase, recorded } from "./case-info";
 import { ShareDialog, useSharePreview } from "./case-table";
@@ -23,7 +24,6 @@ type Props = {
 export function WorkTable({ rows, manage, query, refresh, view }: Props) {
   const { role, station } = useStation();
   const [selected, setSelected] = useState<string[]>([]);
-  const [now] = useState(Date.now);
   const { deviceType, keyword, shared, discoveredFrom, discoveredTo } = query;
   const filters = Object.fromEntries(
     Object.entries({ deviceType, keyword: keyword.trim(), shared, discoveredFrom, discoveredTo }).filter(
@@ -149,11 +149,14 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                       <td className="min-w-28 whitespace-normal tabular-nums">{recorded(row.recoveredAt, "—")}</td>
                     </>
                   )}
-                  <td className="whitespace-nowrap tabular-nums">{faultHours(row, now)}</td>
+                  <td className="whitespace-nowrap tabular-nums" title="发现至本次记录恢复，缺少有效起止时刻时不估算">
+                    {faultHours(row)}
+                  </td>
                   {manage && (
                     <>
                       <td className="whitespace-nowrap">
                         {status === "example" ? "独立案例" : <StatusLabel status={status} />}
+                        {"status" in row && <PendingHours item={row} />}
                       </td>
                       <td>
                         <div className="flex items-center gap-2 whitespace-nowrap">
@@ -208,11 +211,7 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
           </tbody>
         </table>
       </div>
-      {manage && (
-        <p className="text-muted-foreground border-t px-4 py-2 text-xs">
-          故障时长按发现至恢复计算。“约”为本页载入时的估算值，“—”为未提供。
-        </p>
-      )}
+      {manage && <FaultHoursNote />}
       {canWrite && action && <ShareDialog action={action} close={() => setAction(undefined)} refresh={refresh} />}
     </>
   );
