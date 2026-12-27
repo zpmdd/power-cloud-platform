@@ -9,6 +9,7 @@ import { timestamp } from "@/lib/power";
 import { PreviewDialog } from "../_components/preview-dialog";
 import { ImagePreview } from "./image-preview";
 import type { PhotoSession } from "./photo-requests";
+import { useTrainingOpener } from "./return-focus";
 import { type PhotoDetail, type TrainingPhoto, uploadedOriginals } from "./training-photo";
 
 export function PhotoInfo({ file }: { file: Pick<TrainingPhoto, "name" | "size" | "sha256"> }) {
@@ -99,6 +100,7 @@ function Original({
   const extension = photo.mime === "image/png" ? "png" : "jpg";
   const filename = pdf ? `电力云平台-培训原件-${photo.id}.pdf` : `电力云平台-培训图片-${photo.id}.${extension}`;
   const [preview, setPreview] = useState<Blob | "loading">();
+  const previewOpener = useTrainingOpener(!!preview);
   const { execute, busy, failure } = useOperation({ readOnly: true });
   function open(download: boolean) {
     if (!download && pdf) setPreview("loading");
@@ -152,7 +154,10 @@ function Original({
           disabled={busy}
           title="预览"
           aria-label={`预览${pdf ? "PDF 原件" : "原图"} ${photo.name}`}
-          onClick={() => open(false)}
+          onClick={(event) => {
+            previewOpener.current = event.currentTarget;
+            open(false);
+          }}
         >
           <Eye />
         </Button>

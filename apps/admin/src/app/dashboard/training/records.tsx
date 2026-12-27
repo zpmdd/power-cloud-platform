@@ -28,6 +28,7 @@ import { ListTools, useTableRows } from "../organization/list-tools";
 import { Materials } from "./materials";
 import { detailPath } from "./photo-requests";
 import { usePhotos } from "./photo-upload";
+import { useTrainingOpener } from "./return-focus";
 import { choiceLabel, Editor, Field, FilterChoice, Heading, useVisibleSelection } from "./shared";
 import {
   canMaintainLesson,
@@ -112,6 +113,7 @@ export function Records() {
   const [filters, setFilters] = useState(emptyFilters);
   const [editor, setEditor] = useState<{ entry?: Lesson }>();
   const [detail, setDetail] = useState<{ record: Lesson; workStatuses?: WorkStatuses }>();
+  const detailOpener = useTrainingOpener(!!detail);
   const { project, keyword, dateFrom, dateTo, titleExact } = filters;
   const range = Boolean(dateFrom || dateTo);
   const invalidRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
@@ -454,7 +456,10 @@ export function Records() {
                         size="sm"
                         className="text-(--series-primary)"
                         title="查看"
-                        onClick={() => setDetail({ record: item, workStatuses: data.workStatuses })}
+                        onClick={(event) => {
+                          detailOpener.current = event.currentTarget;
+                          setDetail({ record: item, workStatuses: data.workStatuses });
+                        }}
                       >
                         <Eye />
                         查看
