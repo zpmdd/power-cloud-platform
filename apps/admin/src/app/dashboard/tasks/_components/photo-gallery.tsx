@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 
 import Image from "next/image";
 
@@ -14,39 +14,52 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { ApiError, errorMessage, fetchFile, stationPath } from "@/lib/api";
-import type { Task } from "@/lib/power";
+import type { PhotoRef, Station, Task } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { useBusinessView } from "../../_components/workspace/business-view";
 import { repeatedPhotoNames, validPhotoGroup } from "./photo-checks";
 import { maxPhotoBytes, type Photo, supportedImage } from "./photo-files";
 import { readTaskPhoto } from "./photo-originals";
-import { PhotoRecord } from "./photo-record";
+import { linkedPhotoRecord, PhotoRecord, WorkRecordWindow } from "./photo-record";
 
 type Owner = { taskId: string; task?: Task; defectId?: never } | { defectId: string; taskId?: never; task?: never };
 
-export function ReviewPhoto({ src, name, failed }: { src: string; name: string; failed: () => void }) {
+type ReviewProps = {
+  src: string;
+  name: string;
+  failed: () => void;
+  source?: { task: Task; photo: PhotoRef; station: Pick<Station, "id" | "name"> };
+};
+
+export function ReviewPhoto({ src, name, failed, source }: ReviewProps) {
+  const record = useMemo(() => source && linkedPhotoRecord(source.task, source.photo, source.station), [source]);
+  const recordId = useId();
+  const [showRecord, setShowRecord] = useState(false);
   const [scale, zoom] = useState(100);
   const [angle, rotate] = useState(0);
   const side = angle % 180 !== 0;
   return (
     <>
-      <div className="bg-muted flex h-[min(60dvh,40rem)] min-w-0 overflow-auto rounded-lg">
-        <div
-          className="[container-type:size] relative m-auto shrink-0 overflow-hidden"
-          style={{ width: `${scale}%`, height: `${scale}%` }}
-        >
+      <div className="relative min-w-0">
+        <div className="bg-muted flex h-[min(60dvh,40rem)] min-w-0 overflow-auto rounded-lg">
           <div
-            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
-            style={{
-              width: side ? "100cqh" : "100cqw",
-              height: side ? "100cqw" : "100cqh",
-              transform: `rotate(${angle}deg)`,
-            }}
+            className="[container-type:size] relative m-auto shrink-0 overflow-hidden"
+            style={{ width: `${scale}%`, height: `${scale}%` }}
           >
-            <Image unoptimized fill src={src} alt={name} className="object-contain" onError={failed} />
+            <div
+              className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
+              style={{
+                width: side ? "100cqh" : "100cqw",
+                height: side ? "100cqw" : "100cqh",
+                transform: `rotate(${angle}deg)`,
+              }}
+            >
+              <Image unoptimized fill src={src} alt={name} className="object-contain" onError={failed} />
+            </div>
           </div>
         </div>
+        {record && <WorkRecordWindow id={recordId} open={showRecord} record={record} />}
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
         <Button
@@ -101,7 +114,21 @@ export function ReviewPhoto({ src, name, failed }: { src: string; name: string; 
         >
           <RotateCw />
         </Button>
+        {record && (
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-10"
+            aria-controls={recordId}
+            aria-describedby={showRecord ? recordId : undefined}
+            aria-expanded={showRecord}
+            onClick={() => setShowRecord((shown) => !shown)}
+          >
+            {showRecord ? "隐藏工作记录" : "显示工作记录"}
+          </Button>
+        )}
       </div>
+      {record && <PhotoRecord record={record} />}
     </>
   );
 }
@@ -210,10 +237,12 @@ function Preview({
             </DialogDescription>
           </DialogHeader>
           {review && taskId ? (
-            <>
-              <ReviewPhoto src={src} name={photo.name} failed={failed} />
-              {task && "id" in photo && <PhotoRecord task={task} photo={photo} />}
-            </>
+            <ReviewPhoto
+              src={src}
+              name={photo.name}
+              failed={failed}
+              source={task && "id" in photo ? { task, photo, station } : undefined}
+            />
           ) : (
             <div className="bg-muted relative h-[min(65dvh,42rem)] rounded-lg">
               <Image unoptimized fill src={src} alt={photo.name} className="object-contain" onError={failed} />
