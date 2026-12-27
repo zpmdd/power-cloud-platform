@@ -21,7 +21,8 @@ import {
   comparisonTable,
   comparisonTypes,
   distinctStations,
-  manualModuleSummary,
+  type ModuleRegistration,
+  moduleColumns,
   type StationStats,
   verifyStations,
 } from "./comparison";
@@ -70,19 +71,39 @@ function downloadTable(csv: string) {
   link.click();
 }
 
-export function ModuleCounts({ connected, manual }: { connected: string; manual: ManualModules | null }) {
+export function ModuleCounts({
+  connected,
+  registration,
+  manual,
+}: {
+  connected: string;
+  registration?: ModuleRegistration;
+  manual?: ManualModules | null;
+}) {
   return (
-    <div className="space-y-0.5 whitespace-nowrap tabular-nums">
-      <div>接入 {connected || "—"} 行</div>
-      <div className="text-foreground text-xs">
-        手工登记数量 {manual?.quantity == null ? "—" : number(manual.quantity)}
-      </div>
-      <div className="text-muted-foreground text-xs">
-        {!manual && "手工数据未核齐"}
-        {manual?.records === 0 && "无手工记录"}
-        {manual && manual.records > 0 && `已填 ${number(manual.recorded)} / ${number(manual.records)} 行`}
-      </div>
-    </div>
+    <>
+      {registration && (
+        <td className="text-right whitespace-nowrap tabular-nums">
+          <div className="font-medium text-blue-700 dark:text-blue-300">
+            {registration.blocks === null ? "—" : number(registration.blocks)}
+          </div>
+          <div className="text-muted-foreground text-xs">{registration.label}</div>
+        </td>
+      )}
+      <td className="text-right whitespace-nowrap text-blue-700 tabular-nums dark:text-blue-300">
+        {manual === undefined ? connected : `接入 ${connected || "—"} 行`}
+      </td>
+      {manual !== undefined && (
+        <td className="space-y-0.5 text-right whitespace-nowrap tabular-nums">
+          <div>手工登记数量 {manual?.quantity == null ? "—" : number(manual.quantity)}</div>
+          <div className="text-muted-foreground text-xs">
+            {!manual && "手工数据未核齐"}
+            {manual?.records === 0 && "无手工记录"}
+            {manual && manual.records > 0 && `已填 ${number(manual.recorded)} / ${number(manual.records)} 行`}
+          </div>
+        </td>
+      )}
+    </>
   );
 }
 
@@ -90,11 +111,13 @@ function RowCells({
   cells,
   headers,
   typeCount,
+  registration,
   manual,
 }: {
   cells: (string | number)[];
   headers: string[];
   typeCount: number;
+  registration?: ModuleRegistration;
   manual?: ManualModules | null;
 }) {
   return (
@@ -110,17 +133,16 @@ function RowCells({
         const capacity = typeCount > 0 && index === 1;
         let text = typeof cell === "number" ? number(cell) : cell;
         if (capacity && !cell) text = "—";
+        if (headers[index + 1] === "组件") {
+          return <ModuleCounts key="组件" connected={text} registration={registration} manual={manual} />;
+        }
         const alignment = typeof cell === "number" || capacity ? "text-right" : "";
         return (
           <td
             key={headers[index + 1]}
             className={deviceCount ? "text-right text-blue-700 dark:text-blue-300" : alignment}
           >
-            {manual !== undefined && headers[index + 1] === "组件" ? (
-              <ModuleCounts connected={text} manual={manual} />
-            ) : (
-              text
-            )}
+            {text}
           </td>
         );
       })}
@@ -144,7 +166,7 @@ function Report({
   const { role } = useStation();
   const { busy, execute } = useOperation();
   const table = comparisonTable(rows, types, useBusinessView() === "asset-statistics");
-  const manual = manualModuleSummary(table, filters);
+  const { registrations, manual, headers } = moduleColumns(table, filters);
 
   function exportCurrent() {
     void execute(
@@ -173,9 +195,13 @@ function Report({
           {busy ? "正在核对授权…" : "导出 CSV"}
         </Button>
       </div>
-      {manual && (
+      {table.typeCount > 0 && (
         <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed">
-          组件接入行数与手工登记数量分开统计，均不与部件数相加。各站均有手工组件记录且数量填齐时，才合计手工登记数量。
+          {registrations
+            ? "组件块数取自整站档案，每站只计一次。仅合计已登记值，未填报或未返回不计为零。"
+            : "已限定设备范围，组件仅列符合条件的接入行数，不列整站档案块数和手工登记数量。"}
+          {manual && "各站均有在册手工组件记录且数量填齐时，才合计手工登记数量。"}
+          各来源与设备台数、部件数分别统计，不相加。
         </p>
       )}
       <div className="overflow-x-auto">
@@ -183,7 +209,7 @@ function Report({
           <caption className="sr-only">授权站点设备数量与全站装机对照</caption>
           <thead>
             <tr>
-              {table.headers.map((header, index) => (
+              {headers.map((header, index) => (
                 <th
                   key={header}
                   scope="col"
@@ -201,6 +227,7 @@ function Report({
                   cells={cells}
                   headers={table.headers}
                   typeCount={table.typeCount}
+                  registration={registrations?.body[index]}
                   manual={manual?.body[index]}
                 />
               </tr>
@@ -212,6 +239,7 @@ function Report({
                 cells={table.footer}
                 headers={table.headers}
                 typeCount={table.typeCount}
+                registration={registrations?.footer}
                 manual={manual?.footer}
               />
             </tr>
@@ -277,7 +305,7 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
     revision,
   );
   const stats = useComparisonData(
-    useCallback((signal) => comparisonStats(role, sites, filters, signal), [role, sites, filters]),
+    useCallback((signal) => comparisonStats(role, sites, filters, signal, report), [role, sites, filters, report]),
     revision,
   );
   const all = !blocked && types?.data ? stats?.data : undefined;

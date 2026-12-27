@@ -1,10 +1,13 @@
 import { ApiError, errorMessage, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, Station } from "@/lib/power";
 
+import type { SiteProfile } from "../stations/profile";
+import { authorizedProfile } from "../stations/trial-station";
+import { moduleSummary } from "../work/home/overview";
 import { type AssetType, assetQuery, type Filters, type ManualModules, matchesStationName, type Stats } from "./assets";
 
-type Attributes = { stationId: string; owner: string; energyType: string };
-export type StationStats = Stats & Attributes & { stationName: string };
+export type StationStats = Stats &
+  Pick<SiteProfile, "owner" | "energyType" | "pvModuleCount"> & { stationName: string };
 
 export function distinctStations(stations: Station[]) {
   return Array.from(new Map(stations.map((site) => [site.id, site])).values());
@@ -88,33 +91,52 @@ function checkStats(site: Station, row: Stats) {
   }
 }
 
-export function comparisonStats(role: Role, sites: Station[], filters: Filters, signal: AbortSignal) {
+export function comparisonStats(role: Role, sites: Station[], filters: Filters, signal: AbortSignal, ledger = false) {
+  const readModules = ledger && wholeStation(filters);
   return forStations(sites, async (site): Promise<StationStats> => {
     // Area and model class identifiers belong to one station only.
     const query = assetQuery(site.id, { ...filters, modelClassId: "" });
     const row = await jsonRequest<Stats>(role, stationPath(site.id, `assets/stats${query}`), signal);
     checkStats(site, row);
-    let { owner, energyType } = row;
-    if (!owner?.trim() || !energyType?.trim()) {
-      const profile = await jsonRequest<Partial<Attributes> & { name?: string }>(
-        role,
-        stationPath(site.id, "sites"),
-        signal,
-      );
-      if (!matchesStationName(site.name, profile.name)) {
-        throw new ApiError("档案站名与授权站点不一致，请刷新授权站点", 409);
+    const needAttributes = !row.owner?.trim() || !row.energyType?.trim();
+    let profile: SiteProfile | undefined;
+    if (readModules || needAttributes) {
+      profile = await jsonRequest<SiteProfile>(role, stationPath(site.id, "sites"), signal);
+      const matches = readModules
+        ? authorizedProfile(site, profile)
+        : profile.stationId === site.id && matchesStationName(site.name, profile.name);
+      if (!matches) {
+        throw new ApiError("档案与授权站点不一致，请刷新授权站点", 409);
       }
-      if (profile.stationId !== site.id || !profile.owner?.trim() || !profile.energyType?.trim()) {
-        throw new ApiError("站点档案缺少对应业主或能源类型", 409);
-      }
-      owner = profile.owner;
-      energyType = profile.energyType;
     }
-    return { ...row, stationName: site.name, owner, energyType };
+    const { owner, energyType } = needAttributes && profile ? profile : row;
+    if (!owner?.trim() || !energyType?.trim()) throw new ApiError("站点档案缺少对应业主或能源类型", 409);
+    return {
+      ...row,
+      stationName: site.name,
+      owner,
+      energyType,
+      pvModuleCount: readModules ? profile?.pvModuleCount : undefined,
+    };
   });
 }
 
 const ledgerTypes = ["线路", "主变", "SVG", "高压开关柜", "接地变", "箱变", "风机", "逆变器", "组件"];
+
+const moduleHeaders = {
+  profile: "组件档案登记（块）",
+  connected: "组件（接入行数）",
+  manual: "组件手工登记数量",
+};
+
+export type ModuleRegistration = { blocks: number | null; label: string };
+
+function registration(pvModuleCount: StationStats["pvModuleCount"]): ModuleRegistration {
+  if (pvModuleCount === undefined) return { blocks: null, label: "未返回" };
+  if (pvModuleCount === null) return { blocks: null, label: "未填报" };
+  if (!count(pvModuleCount)) return { blocks: null, label: "未核齐" };
+  return { blocks: pvModuleCount, label: "已登记" };
+}
 
 // 手工登记按数量统计，单独核对，不能拿接入设备的行数或部件数补缺。
 function checkedModules({ manualModules: data }: StationStats) {
@@ -138,8 +160,17 @@ export function comparisonTable(rows: StationStats[], types: string[], ledger = 
       ? rows.reduce((total, row) => total + (row.approvedMW ?? 0), 0).toFixed(3)
       : "";
     const manualModules = rows.map(checkedModules);
+    const { sum: blocks, reported } = moduleSummary(rows);
+    const coverage = `已登记 ${reported} / ${rows.length} 站`;
     return {
       typeCount: kinds.length,
+      registrations: {
+        body: rows.map((row) => registration(row.pvModuleCount)),
+        footer: {
+          blocks,
+          label: blocks !== null && reported < rows.length ? `已填小计 · ${coverage}` : coverage,
+        },
+      },
       manualModules: manualModules.some((data) => data?.records) ? manualModules : undefined,
       headers: [
         "序号",
@@ -208,9 +239,13 @@ function deviceFilters(filters: Filters) {
   ].filter(Boolean);
 }
 
+function wholeStation(filters: Filters) {
+  return !filters.modelClassId && !deviceFilters(filters).length;
+}
+
 export function manualModuleSummary(table: ComparisonTable, filters: Filters) {
   const body = table.manualModules;
-  if (!body || filters.modelClassId || deviceFilters(filters).length) return;
+  if (!body || !wholeStation(filters)) return;
   const footer: ManualModules = { records: 0, recorded: 0, quantity: 0 };
   for (const data of body) {
     if (!data) return { body, footer: null };
@@ -225,18 +260,39 @@ export function manualModuleSummary(table: ComparisonTable, filters: Filters) {
   return { body, footer };
 }
 
+export function moduleColumns(table: ComparisonTable, filters: Filters) {
+  const registrations = wholeStation(filters) ? table.registrations : undefined;
+  const manual = manualModuleSummary(table, filters);
+  const headers = table.headers.flatMap((header) =>
+    header === "组件"
+      ? [
+          ...(registrations ? [moduleHeaders.profile] : []),
+          moduleHeaders.connected,
+          ...(manual ? [moduleHeaders.manual] : []),
+        ]
+      : header,
+  );
+  return { registrations, manual, headers };
+}
+
 export function comparisonCSV(table: ComparisonTable, filters: Filters) {
   const selected = deviceFilters(filters);
   const scope = selected.length ? selected.join("、") : "全部设备";
-  const manual = manualModuleSummary(table, filters);
-  const headers = table.headers.map((header) => (manual && header === "组件" ? "组件（接入行数）" : header));
-  const extra = manual ? ["组件手工登记数量", "组件登记覆盖（已填行数）", "组件登记覆盖（台账行数）"] : [];
+  const { registrations, manual } = moduleColumns(table, filters);
+  const headers = table.headers.map((header) => (header === "组件" ? moduleHeaders.connected : header));
+  const moduleIndex = headers.indexOf(moduleHeaders.connected);
+  if (registrations) headers.splice(moduleIndex, 0, moduleHeaders.profile, "组件档案登记情况");
+  const extra = manual ? [moduleHeaders.manual, "组件登记覆盖（已填行数）", "组件登记覆盖（台账行数）"] : [];
   const lines = [
     [...headers, ...extra, "设备筛选（不折算全站装机）"],
     ...[...table.body, table.footer].map((row, index) => {
-      const data = index === table.body.length ? manual?.footer : manual?.body[index];
+      const footer = index === table.body.length;
+      const data = footer ? manual?.footer : manual?.body[index];
+      const profile = footer ? registrations?.footer : registrations?.body[index];
       const values = manual ? [data?.quantity ?? "", data?.recorded ?? "", data?.records ?? ""] : [];
-      return [...row, ...values, scope];
+      const cells = [...row, ...values, scope];
+      if (profile) cells.splice(moduleIndex, 0, profile.blocks ?? "", profile.label);
+      return cells;
     }),
   ];
   return `\uFEFF${lines.map((line) => line.map(csvCell).join(",")).join("\r\n")}\r\n`;

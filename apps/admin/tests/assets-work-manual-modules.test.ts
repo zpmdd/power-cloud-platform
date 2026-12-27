@@ -7,6 +7,7 @@ import {
   comparisonCSV,
   comparisonTable,
   manualModuleSummary,
+  moduleColumns,
   type StationStats,
 } from "../src/app/dashboard/assets/comparison";
 import { ModuleCounts } from "../src/app/dashboard/assets/station-comparison";
@@ -34,6 +35,48 @@ function station(id: string, manualModules?: ManualModules): StationStats {
 }
 
 const first = station("甲", { records: 2, recorded: 2, quantity: 70 });
+
+test("虚构整站档案保留登记零，页面和 CSV 分列已填小计、接入行与手工数量", () => {
+  const rows = [
+    { ...first, pvModuleCount: 240 },
+    { ...station("乙", first.manualModules), pvModuleCount: 0 },
+    { ...station("丙", first.manualModules), pvModuleCount: null },
+    station("丁", first.manualModules),
+  ];
+  const table = comparisonTable(rows, [], true);
+  const { headers, registrations, manual } = moduleColumns(table, emptyFilters);
+  assert.deepEqual(headers.slice(10, 14), ["逆变器", "组件档案登记（块）", "组件（接入行数）", "组件手工登记数量"]);
+  assert.ok(registrations);
+  assert.deepEqual(
+    registrations.body.map((item) => item.blocks),
+    [240, 0, null, null],
+  );
+  assert.deepEqual(registrations.footer, { blocks: 240, label: "已填小计 · 已登记 2 / 4 站" });
+  const html = renderToStaticMarkup(
+    createElement(ModuleCounts, { connected: "8", registration: registrations.footer, manual: manual?.footer }),
+  );
+  assert.match(html, />240<.*已填小计 · 已登记 2 \/ 4 站.*接入 8 行.*手工登记数量 280.*已填 8 \/ 8 行/);
+  const csv = comparisonCSV(table, emptyFilters);
+  assert.ok(csv.includes('"组件档案登记（块）","组件档案登记情况","组件（接入行数）"'));
+  assert.ok(csv.includes(',0,"已登记",2,'));
+  assert.ok(csv.includes(',"","未填报",2,'));
+  assert.ok(csv.includes(',"","未返回",2,'));
+  assert.ok(csv.includes(',240,"已填小计 · 已登记 2 / 4 站",8,'));
+  assert.ok(csv.endsWith(',280,8,8,"全部设备"\r\n'));
+});
+
+test("虚构台账按设备类型筛选时组件只列接入行数", () => {
+  const table = comparisonTable([{ ...first, pvModuleCount: 240 }], [], true);
+  const filters = { ...emptyFilters, type: "组件" };
+  const { headers } = moduleColumns(table, filters);
+  assert.deepEqual(
+    headers.filter((name) => name.includes("组件")),
+    ["组件（接入行数）"],
+  );
+  const csv = comparisonCSV(table, filters);
+  assert.ok(csv.includes('"组件（接入行数）"'));
+  assert.doesNotMatch(csv, /档案登记|手工登记/);
+});
 
 test("虚构两站手工数量单独汇总，接入行和部件列保持原数", () => {
   const second = station("乙", { records: 1, recorded: 1, quantity: 30 });
