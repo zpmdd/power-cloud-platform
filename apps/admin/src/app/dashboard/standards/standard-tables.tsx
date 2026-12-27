@@ -177,12 +177,14 @@ function FillCells({ item }: { item: CheckItem }) {
 export function ProjectGrid<T extends { item: CheckItem & { id?: string } }>({
   label,
   rows,
+  numberByTarget = false,
   result,
   action,
   empty,
 }: {
   label: string;
   rows: T[];
+  numberByTarget?: boolean;
   result?: (row: T) => ReactNode;
   action?: (row: T) => ReactNode;
   empty?: string;
@@ -220,10 +222,12 @@ export function ProjectGrid<T extends { item: CheckItem & { id?: string } }>({
             </td>
           </tr>
         )}
-        {targets.map(([targetKey, members]) =>
-          grouped(members, ({ item }) => projectName(item)).map(([project, entries], groupIndex) =>
+        {targets.map(([targetKey, members]) => {
+          let targetPosition = 0;
+          return grouped(members, ({ item }) => projectName(item)).map(([project, entries], groupIndex) =>
             entries.map((row, position) => {
               const { item } = row;
+              targetPosition += 1;
               return (
                 <tr key={item.id ?? JSON.stringify([targetKey, item.name])}>
                   {groupIndex === 0 && position === 0 && (
@@ -240,7 +244,7 @@ export function ProjectGrid<T extends { item: CheckItem & { id?: string } }>({
                     </td>
                   )}
                   <td className="min-w-36">
-                    {position + 1}. {item.standard}
+                    {numberByTarget ? targetPosition : position + 1}. {item.standard}
                     {project !== item.name && (
                       <div className="text-muted-foreground mt-1 text-xs">填报项 · {item.name}</div>
                     )}
@@ -257,8 +261,8 @@ export function ProjectGrid<T extends { item: CheckItem & { id?: string } }>({
                 </tr>
               );
             }),
-          ),
-        )}
+          );
+        })}
       </tbody>
     </table>
   );
@@ -270,6 +274,7 @@ export function ProjectTable({ standard, edit }: { standard?: Standard; edit?: (
       <ProjectGrid
         label="巡检项目"
         rows={(standard?.items ?? []).map((item, index) => ({ item, index }))}
+        numberByTarget
         empty={standard ? "当前版本只有标准框架，添加巡视项目后即可在方案中引用。" : "暂无数据，请选择巡检标准。"}
         action={({ item, index }) =>
           edit ? (

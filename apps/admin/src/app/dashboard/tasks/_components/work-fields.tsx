@@ -385,7 +385,11 @@ export function StandardTable({
                 task={task}
               />
             ) : (
-              <ProjectGrid label={`${selected.name}巡视项目`} rows={selected.items.map((item) => ({ item }))} />
+              <ProjectGrid
+                label={`${selected.name}巡视项目`}
+                rows={selected.items.map((item) => ({ item }))}
+                numberByTarget={!inspection}
+              />
             )}
           </div>
         </div>

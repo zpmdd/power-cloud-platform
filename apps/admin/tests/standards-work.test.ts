@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import type { CheckItem, Standard } from "../src/app/dashboard/standards/shared";
 import { ProjectTable, StandardTree } from "../src/app/dashboard/standards/standard-tables";
+import { answerValues, checkItems } from "../src/app/dashboard/tasks/_components/answers";
+import { InspectionResults, StandardTable, TaskItems } from "../src/app/dashboard/tasks/_components/work-fields";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -69,6 +71,59 @@ test("巡检项目按实际层级切换表头，同一对象与项目跨行，�
   ]);
   assert.match(grouped, /巡视对象.*巡视项目.*巡视标准/);
   assert.match(grouped, /rowSpan="2"[^>]*>虚构卡片.*rowSpan="2"[^>]*>图例核对/i);
-  assert.match(grouped, /勾选.*相机标识.*红、蓝.*编辑项目 虚构卡片 出现的颜色/);
-  assert.match(grouped, /下拉.*红、蓝.*<td>蓝<\/td>.*编辑项目 虚构卡片 主色/);
+  assert.match(grouped, /1\. 注明标记颜色.*勾选.*相机标识.*红、蓝.*编辑项目 虚构卡片 出现的颜色/);
+  assert.match(grouped, /2\. 注明标记颜色.*下拉.*可选值（单选）.*红\/蓝.*单项示例 · 蓝.*编辑项目 虚构卡片 主色/);
+});
+
+test("标准和方案按同一巡视对象的显示顺序跨项目编号，工单与结果仍按项目编号", () => {
+  const items = ["A", "B", "C"].flatMap((phase) =>
+    ["上段", "下段", "单段"].map(
+      (project): CheckItem => ({
+        target: project === "单段" ? "虚构仪表乙" : "虚构仪表甲",
+        project,
+        name: `${project}${phase}相`,
+        standard: `${project}${phase}相（伏）`,
+        method: "目视",
+        inputType: "number",
+        options: [],
+        example: "12",
+      }),
+    ),
+  );
+  const standard = { ...record, items };
+  for (const view of [
+    createElement(ProjectTable, { standard }),
+    createElement(StandardTable, { standards: [standard] }),
+  ]) {
+    const html = renderToStaticMarkup(view);
+    assert.match(html, /rowSpan="6"[^>]*>虚构仪表甲.*rowSpan="3"[^>]*>上段.*rowSpan="3"[^>]*>下段/i);
+    assert.deepEqual(html.match(/\d+\. [上下单]段[ABC]相/g), [
+      "1. 上段A相",
+      "2. 上段B相",
+      "3. 上段C相",
+      "4. 下段A相",
+      "5. 下段B相",
+      "6. 下段C相",
+      "1. 单段A相",
+      "2. 单段B相",
+      "3. 单段C相",
+    ]);
+  }
+
+  const inspection = checkItems(
+    items.map((item) => ({
+      ...item,
+      id: item.name,
+      standardId: record.id,
+      standardName: record.name,
+      standardVersion: record.version,
+    })),
+    answerValues(),
+  );
+  for (const view of [
+    createElement(TaskItems, { inspection, review: false }),
+    createElement(InspectionResults, { group: inspection.groups[0], target: "虚构仪表甲" }),
+  ]) {
+    assert.match(renderToStaticMarkup(view), /3\. 上段C相.*1\. 下段A相.*3\. 下段C相/);
+  }
 });
