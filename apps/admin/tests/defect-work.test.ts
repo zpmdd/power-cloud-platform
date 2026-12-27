@@ -44,18 +44,24 @@ function table(records: Defect[], review: boolean) {
   );
 }
 
-test("工单和共享清单的未开放操作保留悬停提示、禁用状态和读屏名称", () => {
+test("工单和共享清单的未开放操作静态渲染保留禁用和读屏说明，仅工具栏使用原生提示", () => {
   for (const action of ["修改", "删除"] as const) {
     const toolbar = renderToStaticMarkup(createElement(UnavailableAction, { action }));
-    const icon = renderToStaticMarkup(
+    const icon = renderToStaticMarkup(createElement(UnavailableAction, { action, iconOnly: true }));
+    const shared = renderToStaticMarkup(
       createElement(UnavailableAction, { action, iconOnly: true, label: `${action}未接入` }),
     );
-    for (const html of [toolbar, icon]) {
-      assert.ok(html.includes(`title="${action} · 暂未开放"`));
+    for (const html of [toolbar, icon, shared]) {
       assert.match(html, /<button[^>]+ disabled=""/);
+      assert.doesNotMatch(html, /tabindex=/i);
     }
+    assert.ok(toolbar.includes(`title="${action} · 暂未开放"`));
     assert.ok(toolbar.includes(`aria-label="${action}"`));
-    assert.ok(icon.includes(`aria-label="${action}未接入"`));
+    assert.doesNotMatch(icon + shared, /title=/);
+    assert.ok(icon.includes(`aria-label="${action}"`));
+    assert.match(icon, /aria-description="暂未开放"/);
+    assert.ok(shared.includes(`aria-label="${action}未接入"`));
+    assert.doesNotMatch(shared, /aria-description=/);
   }
 });
 

@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { Eye, Pencil, Send, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Role } from "@/lib/power";
 
 import { useTableRows } from "../organization/list-tools";
@@ -25,6 +26,8 @@ const headers = [
 ];
 const reviewHeaders = ["电站名称", "缺陷描述", "审核类型", "操作"];
 
+const subscribeToHydration = () => () => undefined;
+
 export function UnavailableAction({
   action,
   iconOnly = false,
@@ -35,19 +38,34 @@ export function UnavailableAction({
   label?: string;
 }) {
   const Icon = action === "修改" ? Pencil : Trash2;
-  return (
-    <span title={`${action} · 暂未开放`}>
+  const hint = `${action} · 暂未开放`;
+  // 静态列表保留禁用按钮与读屏说明，挂载后才使用页面的浮签和 Portal。
+  const hydrated = useSyncExternalStore(
+    subscribeToHydration,
+    () => true,
+    () => false,
+  );
+  const trigger = (
+    <span className={iconOnly ? "inline-flex align-middle" : undefined} title={iconOnly ? undefined : hint}>
       <Button
         type="button"
         disabled
         variant={iconOnly ? "ghost" : "outline"}
         size={iconOnly ? "icon-sm" : "sm"}
         aria-label={label}
+        aria-description={iconOnly && label === action ? "暂未开放" : undefined}
       >
         <Icon />
         {!iconOnly && action}
       </Button>
     </span>
+  );
+  if (!iconOnly || !hydrated) return trigger;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+      <TooltipContent sideOffset={4}>{hint}</TooltipContent>
+    </Tooltip>
   );
 }
 
