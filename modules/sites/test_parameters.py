@@ -1,7 +1,7 @@
 """仅核对虚构电站参数的版本值。"""
 import unittest
 
-from modules.stations import revision
+from modules.sites.parameters import revision
 
 
 class ParameterTests(unittest.TestCase):

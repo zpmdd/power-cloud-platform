@@ -1,6 +1,8 @@
 """电力云平台 · 站点演示档案。全部资料为虚构样例。"""
 import re
 
+from . import parameters
+
 from domain import Problem, station_allowed, STATIONS, check, devices, now, verify_version
 
 
@@ -72,6 +74,7 @@ def initialize(db):
             station TEXT NOT NULL, version INTEGER NOT NULL, owner_alias TEXT NOT NULL,
             description TEXT NOT NULL, status TEXT NOT NULL, role TEXT NOT NULL, at TEXT NOT NULL,
             PRIMARY KEY(station, version))""")
+    parameters.initialize(db)
     for site in STATIONS:
         sid = site["id"]
         if sid in _SEEDS:
@@ -87,7 +90,8 @@ _VERSIONS = """
 
 
 def _current(db, sid):
-    row = db.execute(_VERSIONS + " LIMIT 1", (sid,)).fetchone()
+    query = parameters.VERSIONS if sid in _PROFILES else _VERSIONS
+    row = db.execute(query + " LIMIT 1", (sid,)).fetchone()
     check(row, 404, "本站暂无演示档案")
     return dict(row)
 
@@ -103,21 +107,27 @@ def _text(value, label, limit, multiline=False):
 
 def _update(db, sid, role, body):
     check(role == "operator", 403, "仅运行员可维护演示档案")
-    check(isinstance(body, dict) and body.keys() == {"version", "ownerAlias", "description", "status"},
-          400, "请仅提交版本、业主别名、业务简介和档案状态")
+    required = {"version", "ownerAlias", "description", "status"}
+    allowed = required | parameters.FIELDS if sid in _PROFILES else required
+    check(isinstance(body, dict) and required <= body.keys() <= allowed,
+          400, "请核对档案版本、业主别名、业务简介、档案状态和可选电站参数")
     current = _current(db, sid)
     verify_version(body, current["version"])
     alias = _text(body["ownerAlias"], "业主别名", 40)
     description = _text(body["description"], "业务简介", 500, multiline=True)
     status = body["status"]
     check(status in ("active", "inactive"), 400, "档案状态须为启用或停用")
-    check((alias, description, status) != (current["ownerAlias"], current["description"], current["status"]),
+    fields = parameters.revision(current, body) if sid in _PROFILES else {}
+    check((alias, description, status) != (current["ownerAlias"], current["description"], current["status"])
+          or any(current[key] != value for key, value in fields.items()),
           400, "档案内容未变更")
     saved = db.execute("""
         INSERT INTO sites_versions(station,version,owner_alias,description,status,role,at)
         VALUES (?,?,?,?,?,?,?) ON CONFLICT(station,version) DO NOTHING""",
                        (sid, current["version"] + 1, alias, description, status, role, now()))
     check(saved.rowcount == 1, 409, "档案已变更，请刷新")
+    if fields:
+        parameters.save(db, sid, current["version"] + 1, fields)
 
 
 def handle(db, method, sid, tail, query, role, body):
@@ -137,7 +147,7 @@ def handle(db, method, sid, tail, query, role, body):
     check(site and sid in _PROFILES, 404, "本站暂无演示档案")
     check(not query, 400, "档案接口不接受查询参数")
     if method == "GET" and tail == ["history"]:
-        return [dict(row) for row in db.execute(_VERSIONS, (sid,))]
+        return [dict(row) for row in db.execute(parameters.VERSIONS, (sid,))]
     if not tail and method in ("GET", "PUT"):
         if method == "PUT":
             _update(db, sid, role, body)

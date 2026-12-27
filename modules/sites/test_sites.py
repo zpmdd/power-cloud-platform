@@ -37,6 +37,18 @@ class SiteTests(unittest.TestCase):
         self.assertEqual(exc.exception.status, status)
         self.assertTrue(str(exc.exception))
 
+    def test_profile_parameter_versions(self):
+        current = self.call()
+        body = {key: current[key] for key in ("version", "description", "ownerAlias", "status")}
+        values = dict(address="虚构试验场甲区", actualMW=48.125, pvModuleCount=68000)
+        updated = self.call("PUT", body={**body, **values})
+        self.assertEqual({key: updated[key] for key in values}, values)
+        self.call("PUT", body=dict(body, version=updated["version"], description="虚构说明修订"))
+        latest, saved, original = self.history()
+        for entry in (latest, saved, self.call()):
+            self.assertEqual({key: entry[key] for key in values}, values)
+        self.assertTrue(all(original[key] is None for key in values))
+
     def test_authoritative_station_and_device_data(self):
         for site in domain.STATIONS:
             sid = site["id"]

@@ -77,6 +77,15 @@ export function equipment(site: Station, data?: Stats) {
   if (values.every(count) && values.reduce((sum, n) => sum + n, 0) === data.total) return data;
 }
 
+// 光伏组件按档案登记的块数求和，未填的站与实报零分开。
+export function moduleSummary(profiles?: Pick<SiteProfile, "pvModuleCount">[]) {
+  const counts = (profiles ?? []).flatMap(({ pvModuleCount: n }) =>
+    n != null && Number.isSafeInteger(n) && n >= 0 ? [n] : [],
+  );
+  const sum = reportedSum(counts);
+  return { sum: Number.isSafeInteger(sum) ? sum : null, reported: counts.length };
+}
+
 // 只合计台账明确返回的分类。设备下的通用部件数不能换算为光伏组件块数。
 export function equipmentTotals(rows: Pick<Stats, "total" | "byType">[]) {
   return {

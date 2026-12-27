@@ -40,6 +40,7 @@ import {
   equipmentTotals,
   generationMix,
   gigawatts,
+  moduleSummary,
   type SiteEnergy,
   sources,
 } from "./home/overview";
@@ -120,7 +121,8 @@ async function readEquipment(site: Station, role: Role, signal: AbortSignal) {
   return stats;
 }
 
-function Equipment({ sites }: { sites: Station[] }) {
+function Equipment({ sites, profiles }: { sites: Station[]; profiles?: SiteProfile[] }) {
+  const blocks = moduleSummary(profiles);
   const { rows, error } = useStationBatch(sites, readEquipment);
   const stats = rows && equipmentTotals(rows);
   const modules = stats?.count("组件");
@@ -132,7 +134,7 @@ function Equipment({ sites }: { sites: Station[] }) {
       </h3>
       <div className={styles.equipment}>
         {equipmentTypes.map(([label, Icon, unit]) => {
-          const count = label === "组件" ? null : stats?.count(label);
+          const count = label === "组件" ? blocks.sum : stats?.count(label);
           return (
             <div key={label}>
               <Icon />
@@ -146,7 +148,10 @@ function Equipment({ sites }: { sites: Station[] }) {
       </div>
       <p>
         {stats ? (
-          <>{modules != null && `组件台账 ${number(modules)} 条 · `}组件块数未提供，未列的分类留空。</>
+          <>
+            {modules != null && `组件台账 ${number(modules)} 条 · `}
+            {profiles ? `组件块数已登记 ${blocks.reported}/${sites.length} 站，仅计已登记值。` : "组件块数未提供。"}
+          </>
         ) : (
           (error ?? "正在读取设备…")
         )}
@@ -305,7 +310,11 @@ function Overview({ sites }: { sites: Station[] }) {
         {power.legacy && <p role="status">旧版服务仅提供本站发电量，设备仍按授权站统计。</p>}
         <Generation month={month} rows={power.rows} error={power.error} />
         <Generation month={year} rows={power.rows} error={power.error} />
-        <Equipment key={all ? "all" : "station"} sites={selected} />
+        <Equipment
+          key={all ? "all" : "station"}
+          sites={selected}
+          profiles={all ? profiles.rows : profiles.rows?.filter((item) => item.stationId === station.id)}
+        />
         <Defects />
       </div>
       <div className={styles.center}>

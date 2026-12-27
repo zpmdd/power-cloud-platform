@@ -1,4 +1,9 @@
-import { equipmentTotals, generationMix, type SiteEnergy } from "../src/app/dashboard/work/home/overview";
+import {
+  equipmentTotals,
+  generationMix,
+  moduleSummary,
+  type SiteEnergy,
+} from "../src/app/dashboard/work/home/overview";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -54,4 +59,6 @@ test("虚构设备台账按类型合计，保留明示零值，区分未列类�
   assert.equal(stats.count("SVG"), 1);
   assert.equal(stats.count("风机"), 0);
   assert.equal(stats.count("组件"), null);
+  assert.deepEqual(moduleSummary([{ pvModuleCount: 1200 }, {}, { pvModuleCount: 0 }]), { sum: 1200, reported: 2 });
+  assert.deepEqual(moduleSummary([{ pvModuleCount: null }]), { sum: null, reported: 0 });
 });
