@@ -15,6 +15,7 @@ import { PreviewDialog } from "../_components/preview-dialog";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useMenuApplication } from "../_components/workspace/menu-application";
+import { capacityText, connectedOperating, validOperating } from "../devices/register-operating";
 import type { RegisterRow } from "../devices/registration";
 import { PartTable, RunState } from "./asset-tables";
 import {
@@ -297,8 +298,10 @@ function DeviceDetails({
     canRead ? stationPath(station.id, `assets/register/${encodeURIComponent(device.id)}`) : null,
   );
   const row = register.data;
-  const valid = row && row.stationId === station.id && row.id === device.id;
-  const capacity = device.parameters?.find((item) => item.name === "额定容量" || item.name === "额定无功容量");
+  const valid = row && row.stationId === station.id && row.id === device.id && validOperating(row.operating);
+  const capacity = device.parameters?.find((item) => item.name === "额定容量");
+  const reactive = device.parameters?.find((item) => item.name === "额定无功容量");
+  const operating = connectedOperating(valid ? row : undefined, capacity ? `${capacity.value} ${capacity.unit}` : "");
   const areas = flattenAreas(root);
   const path = device.areaPath
     .slice(1)
@@ -314,8 +317,10 @@ function DeviceDetails({
           ["设备类型", device.type],
           ["型号厂家", device.manufacturer || "未提供"],
           ["设备型号", device.model || "未提供"],
-          ["运行状态", device.sampleProfile ? `${device.sampleProfile.operation}（虚构样本）` : "未提供"],
-          ["额定容量/数量", capacity ? `${capacity.value} ${capacity.unit}（${capacity.name}）` : "未提供"],
+          ["运行状态（登记值，非实时）", operating.runState],
+          ["额定容量/数量", capacityText(operating) || "未提供"],
+          ...(reactive ? [["型号额定无功容量", `${reactive.value} ${reactive.unit}`]] : []),
+          ...(device.sampleProfile ? [["虚构样本状态", device.sampleProfile.operation]] : []),
           ["投运日期", valid ? (row.commissionedAt ?? "未记录") : "未提供"],
           ["备注", valid ? row.note || "—" : "未提供"],
         ]

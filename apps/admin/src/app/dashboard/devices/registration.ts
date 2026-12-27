@@ -5,6 +5,7 @@ import {
   matchesDevice,
   validConfirmation,
 } from "../_components/asset-model";
+import { type Operating, sameOperating } from "./register-operating";
 
 export type RegisterRow = {
   id: string;
@@ -15,6 +16,7 @@ export type RegisterRow = {
   registeredAt: string | null;
   organization: string;
   note: string;
+  operating?: Operating;
   modelConfirmation?: ModelConfirmation;
 };
 
@@ -78,6 +80,7 @@ export function confirmationReceived(previous: RegisterRow, next: RegisterRow | 
     next.registeredAt === previous.registeredAt &&
     next.organization === previous.organization &&
     next.note === previous.note &&
+    sameOperating(previous.operating, next.operating) &&
     validConfirmation(saved, next.version) &&
     matchesModel(saved, setting) &&
     saved.registerVersion === next.version &&

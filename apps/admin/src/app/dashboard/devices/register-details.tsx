@@ -14,10 +14,12 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { type Role, roles, timestamp } from "@/lib/power";
+import { trimFormText } from "@/lib/service-text";
 
 import { type CatalogDevice, validConfirmation } from "../_components/asset-model";
 import { useDiscardChanges } from "../_components/discard-changes";
@@ -25,13 +27,21 @@ import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { RegisterAttachments } from "./register-attachments";
 import { RegisterModel } from "./register-model";
+import {
+  capacityText,
+  type Operating,
+  runStates,
+  sameOperating,
+  unrecorded,
+  validOperating,
+} from "./register-operating";
 import { type RegisterRow, sameConfirmation } from "./registration";
 
 export type { RegisterRow } from "./registration";
 
 type Revision = RegisterRow & { at: string; role: Role; batchId: string | null };
 
-export function RegisterFields({ row }: { row: RegisterRow }) {
+export function RegisterFields({ row, history = false }: { row: RegisterRow; history?: boolean }) {
   const saved = row.modelConfirmation;
   return (
     <dl className="space-y-2 text-[0.8125rem]">
@@ -40,6 +50,12 @@ export function RegisterFields({ row }: { row: RegisterRow }) {
         ["投运日期", row.commissionedAt],
         ["登记日期", row.registeredAt],
         ["运维单位", row.organization],
+        ...(history
+          ? [
+              ["登记容量/数量", capacityText(row.operating ?? unrecorded) || "未登记"],
+              ["运行状态（台账）", row.operating?.runState ?? unrecorded.runState],
+            ]
+          : []),
         ["备注", row.note],
       ].map(([term, value]) => (
         <div key={term} className="flex justify-between gap-3">
@@ -88,7 +104,9 @@ function RevisionHistory({ id }: { id: string }) {
     stationPath(station.id, `assets/register/${encodeURIComponent(id)}/history`),
   );
   if (!history.data) return <Pending {...history} />;
-  if (history.data.some((entry) => entry.stationId !== station.id || entry.id !== id)) {
+  if (
+    history.data.some((entry) => entry.stationId !== station.id || entry.id !== id || !validOperating(entry.operating))
+  ) {
     return <Pending error="修订记录与本站设备不匹配" reload={history.reload} />;
   }
   if (!history.data.length) return <Empty>该设备暂无台账修订记录</Empty>;
@@ -101,7 +119,7 @@ function RevisionHistory({ id }: { id: string }) {
             {timestamp(entry.at)} · {roles[entry.role].name} · {revisionSource(entry)}
           </div>
           {entry.batchId && <p className="text-muted-foreground text-xs break-all">批次 {entry.batchId}</p>}
-          <RegisterFields row={entry} />
+          <RegisterFields row={entry} history />
         </li>
       ))}
     </ol>
@@ -117,6 +135,12 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
   const [commissionedAt, setCommissioned] = useState(row.commissionedAt ?? "");
   const [registeredAt, setRegistered] = useState(row.registeredAt ?? "");
   const [note, setNote] = useState(row.note);
+  const initial = row.operating ?? unrecorded;
+  const [rated, setRated] = useState(initial.rated);
+  const [quantity, setQuantity] = useState(initial.quantity?.toString() ?? "");
+  const [runState, setRunState] = useState(initial.runState);
+  const operating = { rated: trimFormText(rated), quantity: quantity ? Number(quantity) : null, runState };
+  const operatingChanged = !sameOperating(initial, operating);
   const body = {
     version: row.version,
     assetCode: assetCode.trim(),
@@ -125,7 +149,8 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
     organization: organization.trim(),
     note: note.trim(),
   };
-  const changed = (Object.keys(body) as (keyof typeof body)[]).some((key) => body[key] !== row[key]);
+  const changed =
+    operatingChanged || (Object.keys(body) as (keyof typeof body)[]).some((key) => body[key] !== row[key]);
   const needsReview = Boolean(failure?.conflict);
   const dirty = changed || needsReview;
   const { confirmDiscard, discardDialog } = useDiscardChanges(
@@ -151,7 +176,7 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
         role,
         stationPath(station.id, `assets/register/${encodeURIComponent(row.id)}`),
         signal,
-        { method: "PUT", body },
+        { method: "PUT", body: operatingChanged ? { ...body, operating } : body },
       );
       if (
         updated?.stationId === station.id &&
@@ -162,6 +187,7 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
         updated.registeredAt === body.registeredAt &&
         updated.organization === body.organization &&
         updated.note === body.note &&
+        sameOperating(operatingChanged ? operating : row.operating, updated.operating) &&
         sameConfirmation(row, updated)
       ) {
         return updated;
@@ -245,6 +271,53 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
                 onChange={(event) => setOrganization(event.target.value)}
               />
             </div>
+            <fieldset className="grid min-w-0 gap-3 rounded-lg border p-3 sm:col-span-2 sm:grid-cols-2">
+              <legend className="px-1 text-sm font-medium">运行资料登记</legend>
+              <div className="space-y-2">
+                <Label htmlFor="register-rated">额定容量（含单位）</Label>
+                <Input
+                  id="register-rated"
+                  value={rated}
+                  maxLength={32}
+                  placeholder="如 20 MVA 或 50 kW"
+                  onChange={(event) => setRated(event.target.value)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="register-quantity">数量（台）</Label>
+                <Input
+                  id="register-quantity"
+                  inputMode="numeric"
+                  pattern="[1-9][0-9]{0,8}"
+                  maxLength={9}
+                  title="请填写正整数，最多 9 位"
+                  value={quantity}
+                  onChange={(event) => setQuantity(event.target.value)}
+                />
+              </div>
+              <div className="space-y-2 sm:col-span-2">
+                <Label htmlFor="register-run-state">运行状态（台账）</Label>
+                <Select
+                  value={runState}
+                  disabled={busy || needsReview}
+                  onValueChange={(value: Operating["runState"]) => setRunState(value)}
+                >
+                  <SelectTrigger id="register-run-state" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {runStates.map((state) => (
+                      <SelectItem key={state} value={state}>
+                        {state}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <p className="text-muted-foreground text-xs leading-relaxed sm:col-span-2">
+                容量和数量均可留空，留空会清除对应登记值。运行状态仅供台账记录，不改变设备或投运状态，也不代表实时工况。
+              </p>
+            </fieldset>
             <div className="space-y-2 sm:col-span-2">
               <Label htmlFor="register-note">备注</Label>
               <Textarea

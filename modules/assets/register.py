@@ -155,6 +155,29 @@ def _validated(old, body):
                 note=_text(body["note"], "备注", 300))
 
 
+def _revision(old, body):
+    """仅单笔修订可登记运行资料。旧请求和七列导入继续保留原快照。"""
+    if "operating" not in body:
+        return _validated(old, body)
+    fields = dict(body)
+    operating = fields.pop("operating")
+    row = _validated(old, fields)
+    check(isinstance(operating, dict) and operating.keys() == {"rated", "quantity", "runState"},
+          400, "请提交完整的台账运行资料")
+    rated = _text(operating["rated"], "额定容量", 32)
+    if rated:
+        match = re.fullmatch(r"([0-9]{1,12}(?:\.[0-9]{1,6})?) *[kM]?(?:VA|W|Wh|Wp)", rated)
+        check(match and float(match[1]) > 0, 400, "额定容量须为正数并带单位，如 20 MVA 或 50 kW")
+    quantity = operating["quantity"]
+    check(quantity is None or (type(quantity) is int and 1 <= quantity <= 999999999),
+          400, "数量须为 1 至 999999999 的整数或留空")
+    state = operating["runState"]
+    check(state in ("未登记", "在运", "停运", "检修"), 400, "请选择台账运行状态")
+    if old.get("operating") or rated or quantity or state != "未登记":
+        row["operating"] = dict(rated=rated, quantity=quantity, runState=state)
+    return row
+
+
 def _save(db, sid, changes, role, preview=None, total=None, *, at=None):
     """先释放本批旧编号，再写新版本，整批交换编号也不会留下半次修改。"""
     at = at or now()
@@ -378,7 +401,7 @@ def handle(db, method, sid, tail, query, role, body):
         check(role == "operator", 403, "仅运行员可修订设备台账")
         check(tail[0] in records, 404, "本站没有该设备")
         old = records[tail[0]]
-        row = _validated(old, body)
+        row = _revision(old, body)
         check(row != old, 400, "登记资料未修改")
         return _save(db, sid, [(None, row)], role)
     if method == "POST" and tail in (["import"], ["import.xlsx"]):

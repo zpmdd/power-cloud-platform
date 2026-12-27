@@ -28,6 +28,7 @@ import { RegisterActions } from "./register-import";
 import { RegisterTools, UnavailableDelete, useRegisterRows } from "./register-list";
 import { type Draft, type ManualRow, runStates, validManual } from "./register-manual";
 import { ManualDetails } from "./register-manual-details";
+import { capacityText, validOperating } from "./register-operating";
 import {
   type CatalogEntry,
   type DeviceRow,
@@ -90,7 +91,8 @@ function DevicePanel({ selected, children }: { selected: DeviceRow; children: (d
             ["所属站点", station.name],
             ["设备间隔编码", selected.bayCode || "未提供"],
             ["设备类型", device.type],
-            ["额定容量/数量", selected.rated || "未提供"],
+            ["额定容量/数量", capacityText(selected) || "未提供"],
+            ["运行状态（台账）", selected.runState],
             ["型号", device.model || model || "未记录"],
             ["厂家", manufacturer || "暂无资料"],
           ].map(([term, value]) => (
@@ -145,7 +147,14 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const invalid =
     source.some((device) => !device.id || (device.stationId && device.stationId !== station.id)) ||
     new Set(source.map((device) => device.id)).size !== source.length;
-  const connected = withCatalog(station.id, invalid ? [] : source, catalog.data, ratings.data);
+  const records = new Map(register.data?.map((row) => [row.id, row]));
+  const matched =
+    register.data?.every((row) => row.stationId === station.id && validOperating(row.operating)) &&
+    records.size === register.data.length &&
+    source.length === records.size &&
+    source.every((device) => records.has(device.id));
+  const registrations = matched ? records : undefined;
+  const connected = withCatalog(station.id, invalid ? [] : source, catalog.data, ratings.data, registrations);
   const manualReady =
     Array.isArray(manual.data) &&
     manual.data.every((row) => validManual(row, station.id)) &&
@@ -155,19 +164,15 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const devices = [...manualRows, ...connected];
   const missingManufacturers = connected.filter((device) => !device.manufacturer).length;
   const loadingCatalog = catalog.data === undefined && !catalog.error;
-  const records = new Map(register.data?.map((row) => [row.id, row]));
-  const matched =
-    register.data?.every((row) => row.stationId === station.id) &&
-    records.size === register.data.length &&
-    connected.length === records.size &&
-    connected.every((device) => records.has(device.id));
   const warnings = connected.filter((device) => device.status === "warning").length;
-  const registrations = matched ? records : undefined;
   const filtered = filterDevices(devices, applied, registrations);
   const table = useRegisterRows(filtered);
   if (invalid) return <Pending error="设备编号缺失、重复或与当前站点不匹配" reload={list.reload} />;
   const selected = table.visible.find((device) => device.id === id);
-  const waiting = Boolean(!selected && id && applied.query.trim() && !register.data && !register.error);
+  const waiting =
+    !register.data &&
+    !register.error &&
+    ((applied.runState !== "all" && applied.source !== "manual") || Boolean(!selected && id && applied.query.trim()));
   const current = selected ?? (work || waiting ? undefined : table.visible[0]);
   const record = current && matched ? records.get(current.id) : undefined;
   const one = table.one;
@@ -280,6 +285,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
           ，不接入采集、告警或其他业务。Excel 与 CSV
           样表仅含本站已接入设备，不受筛选影响。勾选一台已接入设备可导入部件。删除未开放。
         </p>
+        <p>运行状态由台账登记，不代表实时工况。未登记容量时显示可用的型号容量。容量、数量和运行状态不随样表导入。</p>
         {role !== "operator" && <p>{roles[role].name}只读，可下载样表和查看历史记录，不能修订、预检或导入台账。</p>}
       </div>
       {!list.data && <Pending {...list} />}
@@ -378,7 +384,6 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                     ...filters,
                     source: value,
                     status: value === "manual" ? "all" : filters.status,
-                    runState: value === "connected" ? "all" : filters.runState,
                   })
                 }
               >
@@ -418,12 +423,8 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                   onChange={(event) => change({ ...filters, query: event.target.value })}
                 />
               </label>
-              <Select
-                value={filters.runState}
-                disabled={filters.source === "connected" || filters.status !== "all"}
-                onValueChange={(runState) => change({ ...filters, runState })}
-              >
-                <SelectTrigger aria-label="手工登记运行状态">
+              <Select value={filters.runState} onValueChange={(runState) => change({ ...filters, runState })}>
+                <SelectTrigger aria-label="台账运行状态">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
@@ -437,7 +438,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
               </Select>
               <Select
                 value={filters.status}
-                disabled={filters.source === "manual" || filters.runState !== "all"}
+                disabled={filters.source === "manual"}
                 onValueChange={(status) => change({ ...filters, status })}
               >
                 <SelectTrigger aria-label="告警状态">
@@ -453,7 +454,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
             <div aria-live="polite" className="text-muted-foreground px-4 pb-3 text-xs">
               当前匹配 {filtered.length} / {devices.length} 条{loadingManual && " · 正在加载手工台账…"}
               {loadingCatalog && connected.length > 0 && " · 正在加载厂家资料…"}
-              {ratings.error && " · 额定容量资料暂不可用"}
+              {ratings.error && " · 型号容量暂不可用"}
             </div>
             <div className={cn("overflow-auto", !work && "max-h-60 @4xl:max-h-none")}>
               <table className="data-table [&_td]:px-2.5 [&_th]:px-2.5">
@@ -507,12 +508,8 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                           {row.model || "—"}
                           <div className="text-muted-foreground text-xs">{row.manufacturer}</div>
                         </td>
-                        <td>
-                          {[row.rated, row.source === "manual" && row.quantity ? `${row.quantity} 台` : ""]
-                            .filter(Boolean)
-                            .join(" / ") || "—"}
-                        </td>
-                        <td className="text-muted-foreground">{row.source === "manual" ? row.runState : "未提供"}</td>
+                        <td>{capacityText(row) || "—"}</td>
+                        <td className="text-muted-foreground">{row.runState}</td>
                         <td>{row.source === "manual" ? "不适用" : <DeviceStatus status={row.status} />}</td>
                         <td>
                           <div className="flex justify-end">

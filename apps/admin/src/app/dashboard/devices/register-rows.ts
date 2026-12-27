@@ -1,6 +1,7 @@
 import type { Device } from "@/lib/power";
 
 import type { ManualRow } from "./register-manual";
+import { connectedOperating } from "./register-operating";
 import type { RegisterRow } from "./registration";
 
 export type ListedDevice = Device & { stationId?: string; model?: string };
@@ -14,7 +15,13 @@ export type CatalogEntry = {
 };
 export type Rating = { stationId: string; id: string; model: string; value: number; unit: string };
 
-export function withCatalog(stationId: string, devices: ListedDevice[], catalog?: CatalogEntry[], ratings?: Rating[]) {
+export function withCatalog(
+  stationId: string,
+  devices: ListedDevice[],
+  catalog?: CatalogEntry[],
+  ratings?: Rating[],
+  records?: Map<string, RegisterRow>,
+) {
   const entries = new Map<string, CatalogEntry | null>();
   for (const entry of Array.isArray(catalog) ? catalog : []) {
     if (entry?.stationId !== stationId) continue;
@@ -36,6 +43,7 @@ export function withCatalog(stationId: string, devices: ListedDevice[], catalog?
       rating && rating.model === model && model && Number.isFinite(rating.value) && rating.unit?.trim()
         ? `${rating.value} ${rating.unit}`
         : "";
+    const record = records?.get(device.id);
     return {
       ...device,
       source: "connected" as const,
@@ -43,7 +51,7 @@ export function withCatalog(stationId: string, devices: ListedDevice[], catalog?
       manufacturer,
       matched,
       bayCode,
-      rated,
+      ...connectedOperating(record?.stationId === stationId && record.id === device.id ? record : undefined, rated),
     };
   });
 }
@@ -67,9 +75,7 @@ export function filterDevices<T extends DeviceRow | ManualRow>(
     const record = registrationFor(device, records);
     return (
       (!filters.source || filters.source === "all" || device.source === filters.source) &&
-      (!filters.runState ||
-        filters.runState === "all" ||
-        (device.source === "manual" && device.runState === filters.runState)) &&
+      (!filters.runState || filters.runState === "all" || device.runState === filters.runState) &&
       (filters.status === "all" || (device.source === "connected" && device.status === filters.status)) &&
       (filters.type === "all" || device.type === filters.type) &&
       [

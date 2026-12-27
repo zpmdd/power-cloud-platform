@@ -1,6 +1,7 @@
+import { runStates } from "./register-operating";
 import { type DraftSource, newDeviceFields } from "./register-rows";
 
-export const runStates = ["未登记", "在运", "停运", "检修"] as const;
+export { runStates };
 
 export const manualTextFields = [
   ["name", "设备名称", 80, true],
