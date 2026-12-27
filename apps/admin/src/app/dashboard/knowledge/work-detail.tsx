@@ -62,7 +62,7 @@ export function WorkDetail({ row, allowOriginal, close, refresh }: Props) {
       )}
       {detail && <DefectFields row={detail} order={verifiedOrder} stationName={station.name} />}
       {detail && "source" in detail && <ShareHistory id={detail.id} />}
-      <div className="flex justify-end">
+      <div className="flex justify-center">
         <Button variant="outline" onClick={close}>
           关闭
         </Button>
@@ -132,7 +132,7 @@ export function DefectFields({ row, order, stationName }: { row: WorkRow; order?
                   {order.safetyMeasures}
                 </dd>
               </div>
-              <div className="flex gap-3">
+              <div className="col-span-full flex gap-3">
                 <dt className="text-muted-foreground">附件</dt>
                 <dd>{processing?.some((event) => event.photos?.length) ? "见下方原单节点" : "未提供"}</dd>
               </div>

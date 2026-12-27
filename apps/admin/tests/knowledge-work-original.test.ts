@@ -7,6 +7,9 @@ import type { KnowledgeCase } from "../src/app/dashboard/knowledge/case-info";
 import { finalSubmission, samePublication } from "../src/app/dashboard/knowledge/case-source";
 import { faultHours, type WorkRow } from "../src/app/dashboard/knowledge/work-data";
 import { DefectFields } from "../src/app/dashboard/knowledge/work-detail";
+import { WorkChoice } from "../src/app/dashboard/knowledge/work-page";
+import { WorkViewButton } from "../src/app/dashboard/knowledge/work-table";
+import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -38,6 +41,32 @@ function fields(row: WorkRow, order: Detail) {
   return renderToStaticMarkup(createElement(DefectFields, { row, order, stationName: "虚构站点" }));
 }
 
+test("虚构共享管理选中设备类型、状态和共享状态后仍有框外名称", () => {
+  for (const [label, id, name] of [
+    ["设备类型", sample.deviceType, sample.deviceType],
+    ["状态", "archived", "已归档"],
+    ["共享状态", "true", "已共享"],
+  ]) {
+    const html = renderToStaticMarkup(
+      createElement(WorkChoice, { label, value: id, options: [{ id, name }], onChange: () => undefined }),
+    );
+    assert.ok(html.includes(`>${label}</span><div`));
+    assert.ok(html.includes(`aria-label="${label}"`));
+    assert.ok(html.includes(`title="${name}"`));
+  }
+});
+
+test("虚构共享管理的查看眼形保留完整工单号，仅使用一枚页内提示", () => {
+  const button = createElement(WorkViewButton, { row: open, manage: true, busy: false, view: () => undefined });
+  const html = renderToStaticMarkup(createElement(TooltipProvider, null, button));
+  const buttons = html.match(/<button\b[^>]*>/g) ?? [];
+  assert.equal(buttons.length, 1);
+  assert.match(buttons[0], /data-slot="tooltip-trigger"/);
+  assert.ok(buttons[0].includes(`aria-label="查看 ${open.deviceName} · ${open.id}"`));
+  assert.doesNotMatch(buttons[0], /\stitle=/);
+  assert.match(html, /lucide-eye/);
+});
+
 test("待消缺详情回看报缺时登记的发现人、零功率和措施，操作人独立留空", () => {
   const item = { ...open, discoveredBy: "虚构发现人甲", affectedPowerKw: 0, safetyMeasures: "虚构措施甲" };
   const html = fields(item, item);
@@ -45,6 +74,19 @@ test("待消缺详情回看报缺时登记的发现人、零功率和措施，�
   assert.match(html, /影响发电功率（kW）<\/dt><dd>0\.000<\/dd>/);
   assert.match(html, /报缺时登记<\/span>虚构措施甲/);
   assert.match(html, /操作人<\/dt><dd><\/dd>/);
+  const step = html.split("</dl>").find((part) => part.includes(">安全措施</dt>"));
+  assert.ok(step);
+  assert.match(step, /@xl:grid-cols-2/);
+  const cells = Array.from(step.matchAll(/<div class="([^"]*)"><dt[^>]*>([^<]+)<\/dt>/g));
+  assert.deepEqual(
+    cells.map(([, classes, label]) => [label, classes.includes("col-span-full")]),
+    [
+      ["安全措施", true],
+      ["附件", true],
+      ["操作人", false],
+      ["操作时间", false],
+    ],
+  );
   assert.equal(faultHours(item, Date.parse("2026-02-01T09:30:00+08:00")), "约 1.5");
 });
 

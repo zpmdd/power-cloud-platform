@@ -4,6 +4,7 @@ import { Eye } from "lucide-react";
 import { Switch } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
@@ -19,8 +20,37 @@ type Props = {
   manage: boolean;
   query: Query;
   refresh: () => void;
-  view: (row: WorkRow) => void;
+  view: (row: WorkRow, trigger: HTMLButtonElement) => void;
 };
+
+export function WorkViewButton({
+  row,
+  manage,
+  busy,
+  view,
+}: Pick<Props, "manage" | "view"> & { row: WorkRow; busy: boolean }) {
+  const trigger = (
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      title={manage ? undefined : "查看"}
+      aria-label={`查看 ${row.deviceName} · ${row.id}`}
+      disabled={busy}
+      onClick={(event) => view(row, event.currentTarget)}
+    >
+      <Eye />
+    </Button>
+  );
+  if (!manage) return trigger;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+      <TooltipContent side="top" sideOffset={4}>
+        查看
+      </TooltipContent>
+    </Tooltip>
+  );
+}
 
 export function WorkTable({ rows, manage, query, refresh, view }: Props) {
   const { role, station } = useStation();
@@ -188,16 +218,7 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                   )}
                   <td>
                     <div className="flex justify-end">
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        title="查看"
-                        aria-label={`查看 ${name}`}
-                        disabled={busy}
-                        onClick={() => view(row)}
-                      >
-                        <Eye />
-                      </Button>
+                      <WorkViewButton row={row} manage={manage} busy={busy} view={view} />
                       {canWrite && (
                         <>
                           <UnavailableAction action="修改" iconOnly label="修改未接入" />

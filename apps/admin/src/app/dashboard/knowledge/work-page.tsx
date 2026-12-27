@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { type ComponentProps, useEffect, useId, useRef, useState } from "react";
 
 import { ChevronDown, ChevronRight } from "lucide-react";
 
@@ -10,6 +10,7 @@ import { stationPath } from "@/lib/api";
 import { stationOptions } from "@/lib/station-options";
 
 import { PageHeading } from "../_components/controls";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { businessHref } from "../_components/workspace/business";
@@ -23,6 +24,25 @@ import type { Category } from "./case-search";
 import { childrenOf, deviceTypes, emptyQuery, matchesQuery, type Query, type WorkRow, workRows } from "./work-data";
 import { WorkDetail } from "./work-detail";
 import { WorkTable } from "./work-table";
+
+export function WorkChoice({
+  showLabel = true,
+  width = "w-36",
+  ...props
+}: ComponentProps<typeof Choice> & { showLabel?: boolean; width?: "w-36" | "w-40" }) {
+  const field = (
+    <div className={`${width} ${showLabel ? "min-w-0" : "max-w-full"}`}>
+      <Choice {...props} />
+    </div>
+  );
+  if (!showLabel) return field;
+  return (
+    <div className="flex max-w-full min-w-0 items-center gap-2 text-sm">
+      <span className="shrink-0">{props.label}</span>
+      {field}
+    </div>
+  );
+}
 
 export function KnowledgeWork({ manage }: { manage: boolean }) {
   const { role, station, hiddenPages } = useStation();
@@ -39,6 +59,12 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
   const [expanded, expand] = useState("");
   const [detail, select] = useState<WorkRow>();
   const [tab, setTab] = useState("list");
+  const viewButton = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (detail || !viewButton.current) return;
+    restoreButtonFocus(viewButton.current);
+    viewButton.current = null;
+  }, [detail]);
   const rows = workRows(station.id, manage, cases.data ?? [], orders.data ?? []);
   const types = deviceTypes(categories.data ?? [], rows);
   const results = rows.filter((row) => matchesQuery(row, query));
@@ -142,27 +168,28 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
           refresh={refresh}
         >
           {manage && <StationChoice />}
-          <div className="w-40 max-w-full">
-            <Choice label="设备类型" value={query.deviceType} options={types} onChange={(type) => choose(type)} />
-          </div>
+          <WorkChoice
+            showLabel={manage}
+            width="w-40"
+            label="设备类型"
+            value={query.deviceType}
+            options={types}
+            onChange={(type) => choose(type)}
+          />
           {manage && (
             <>
-              <div className="w-36 max-w-full">
-                <Choice
-                  label="状态"
-                  value={query.status}
-                  onChange={(status) => change({ status })}
-                  options={optionsFor({ ...statuses, example: "独立案例" })}
-                />
-              </div>
-              <div className="w-36 max-w-full">
-                <Choice
-                  label="共享状态"
-                  value={query.shared}
-                  onChange={(shared) => change({ shared })}
-                  options={optionsFor({ true: "已共享", false: "未共享" })}
-                />
-              </div>
+              <WorkChoice
+                label="状态"
+                value={query.status}
+                onChange={(status) => change({ status })}
+                options={optionsFor({ ...statuses, example: "独立案例" })}
+              />
+              <WorkChoice
+                label="共享状态"
+                value={query.shared}
+                onChange={(shared) => change({ shared })}
+                options={optionsFor({ true: "已共享", false: "未共享" })}
+              />
             </>
           )}
           <label htmlFor={keywordId} className="flex min-w-0 grow basis-72 items-center gap-2 text-sm">
@@ -222,7 +249,8 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
               manage={manage}
               query={query}
               refresh={refresh}
-              view={(row) => {
+              view={(row, trigger) => {
+                if (manage) viewButton.current = trigger;
                 select(row);
                 setTab("detail");
               }}
