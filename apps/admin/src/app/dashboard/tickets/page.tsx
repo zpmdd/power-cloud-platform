@@ -20,6 +20,7 @@ import { useBusinessView } from "../_components/workspace/business-view";
 import { ListTools, useTableRows } from "../organization/list-tools";
 import {
   ArchiveFilters,
+  archiveExportParams,
   archiveQuery,
   initialFilters,
   matchesArchive,
@@ -34,32 +35,33 @@ const Drills = dynamic(() => import("./_drills/drills"), {
 });
 
 type Detail = Ticket & { stationName: string; attachment: TicketAttachment };
-type ProjectOptions = { data?: string[]; unsupported?: boolean; error?: string };
+type FilterOptions = { data?: string[]; unsupported?: boolean; error?: string };
 
 // 旧服务按档案编号查找 filters。保留 HTTP 状态，避免仅据错误文字回落。
-function useProjectOptions(role: Role, path: string) {
+function useFilterOptions(role: Role, path: string | null, label: string) {
   const [revision, setRevision] = useState(0);
-  const [state, setState] = useState<ProjectOptions & { revision: number }>({ revision: 0 });
+  const [state, setState] = useState<FilterOptions & { revision: number }>({ revision: 0 });
   useEffect(() => {
+    if (!path) return;
     const controller = new AbortController();
-    const finish = (result: ProjectOptions) => {
+    const finish = (result: FilterOptions) => {
       if (!controller.signal.aborted) setState({ ...result, revision });
     };
     void jsonRequest<unknown>(role, path, controller.signal).then(
       (data) => {
         if (Array.isArray(data) && data.every((name) => typeof name === "string" && name.trim())) finish({ data });
-        else finish({ error: "返回的项目部清单格式无效" });
+        else finish({ error: `返回的${label}清单格式无效` });
       },
       (error) => {
         if (error instanceof ApiError && error.status === 404 && error.message === "档案不存在") {
           finish({ unsupported: true });
         } else {
-          finish({ error: errorMessage(error) || "项目部接口未返回错误说明" });
+          finish({ error: errorMessage(error) || `${label}接口未返回错误说明` });
         }
       },
     );
     return () => controller.abort();
-  }, [role, path, revision]);
+  }, [role, path, label, revision]);
   return { ...(state.revision === revision ? state : undefined), reload: () => setRevision((value) => value + 1) };
 }
 
@@ -80,6 +82,10 @@ function TicketDialog({ item, close }: { item: Ticket; close: () => void }) {
       data.title !== item.title ||
       (data.project ?? null) !== (item.project ?? null) ||
       (data.completedAt ?? null) !== (item.completedAt ?? null) ||
+      (data.subtype ?? null) !== (item.subtype ?? null) ||
+      (data.businessStatus ?? null) !== (item.businessStatus ?? null) ||
+      (data.qualified ?? null) !== (item.qualified ?? null) ||
+      (data.remark ?? null) !== (item.remark ?? null) ||
       typeof data.stationName !== "string" ||
       !data.attachment ||
       !data.attachment.id ||
@@ -108,8 +114,9 @@ function TicketDialog({ item, close }: { item: Ticket; close: () => void }) {
               <p className="text-muted-foreground text-xs">该虚构档案已标记作废，保留原附件以供回查。</p>
             )}
             <AttachmentTile attachment={ticket.attachment} ticketPath={path} />
-            <p className="text-sm">
-              <span className="text-muted-foreground mr-4">备注</span>未提供
+            <p className="text-sm wrap-anywhere whitespace-pre-wrap">
+              <span className="text-muted-foreground mr-4">备注</span>
+              {ticket.remark ?? "未提供"}
             </p>
           </>
         ) : (
@@ -133,11 +140,14 @@ function TicketArchive() {
   const [selected, select] = useState<Ticket>();
   const [recent, setRecent] = useState<Ticket>();
   const path = stationPath(station.id, "tickets");
-  const projects = useProjectOptions(role, `${path}/filters/projects`);
+  const projects = useFilterOptions(role, `${path}/filters/projects`, "项目部");
+  const subtypes = useFilterOptions(role, management ? `${path}/filters/subtypes` : null, "细分票种");
   const defaults = management && !projects.unsupported ? { ...initialFilters, mode: "completed" } : initialFilters;
   const filters = selection ?? defaults;
   const checkingProjects = !projects.data && !projects.unsupported && !projects.error;
-  const unsupported = projects.unsupported && (filters.mode === "completed" || filters.project !== "all");
+  const unsupported =
+    (projects.unsupported && (filters.mode === "completed" || filters.project !== "all")) ||
+    ((projects.unsupported || subtypes.unsupported) && filters.subtype.length > 0);
   const { query, hint, error } = unsupported ? {} : archiveQuery(filters, month, management);
   const list = useResource<Ticket[]>(role, query ? `${path}?${query}` : null);
   const params = new URLSearchParams(query);
@@ -159,8 +169,16 @@ function TicketArchive() {
   const rows = invalid || waitingForStatus ? undefined : list.data;
   const table = useTableRows(rows ?? [], {});
   const missingStatus = rows?.some((row) => row.status === undefined);
-  const exportPath = `${path}/export?${legacy ? "" : "includeDetails=1&"}${query ?? ""}`;
-  const canExport = Boolean(query && rows?.length && !missingStatus && (legacy || projects.data));
+  const includeBusiness = management && !legacy && Boolean(subtypes.data);
+  const exportParams = archiveExportParams(params, legacy, includeBusiness);
+  const exportPath = `${path}/export?${exportParams}`;
+  const canExport = Boolean(
+    query &&
+      rows?.length &&
+      !missingStatus &&
+      (legacy || projects.data) &&
+      (!management || includeBusiness || legacy || subtypes.unsupported),
+  );
   const filtered = query !== archiveQuery(defaults, month, management).query;
   const empty = filters.mode === "month" ? "该站本月暂无两票档案。" : "该站暂无两票档案。";
   function change(next?: typeof initialFilters) {
@@ -170,6 +188,7 @@ function TicketArchive() {
   function refresh() {
     list.reload();
     projects.reload();
+    if (management) subtypes.reload();
   }
 
   return (
@@ -178,7 +197,7 @@ function TicketArchive() {
         <FileButton
           key={canExport ? exportPath : "disabled"}
           path={exportPath}
-          filename={ticketCsvName(station.id, params, { legacy })}
+          filename={ticketCsvName(station.id, exportParams, { legacy })}
           disabled={!canExport}
         />
       </PageHeading>
@@ -207,6 +226,7 @@ function TicketArchive() {
           <ArchiveFilters
             filters={filters}
             projects={projects.data}
+            subtypes={legacy ? undefined : subtypes.data}
             legacy={legacy}
             change={change}
             management={management}
@@ -219,9 +239,14 @@ function TicketArchive() {
               : "按东八区完成时间查询，不限归档月份。时刻留空时包含当天全部记录，未记录完成时间的档案不参与筛选。"}
           </p>
         )}
-        {canExport && (params.has("project") || params.has("q") || params.has("number")) && (
+        {includeBusiness && (
+          <p className="text-muted-foreground px-4 pb-3 text-xs">
+            业务状态和合格栏按虚构档案原值展示。导出含细分票种、业务状态、合格和备注。
+          </p>
+        )}
+        {canExport && (params.has("project") || params.has("q") || params.has("number") || params.has("subtype")) && (
           <p className="text-muted-foreground px-3 pb-3 text-xs @xl:px-5">
-            文件名用短标识区分项目部、编号和关键词，不显示这些筛选内容的原文。
+            文件名用短标识区分项目部、细分票种、编号和关键词，不显示这些筛选内容的原文。
           </p>
         )}
         {legacy && (
@@ -231,6 +256,14 @@ function TicketArchive() {
             {missingStatus && "服务未提供档案状态，无法导出。"}
             {canExport && "导出沿用原有 8 列，不含项目部和完成时间。"}
           </p>
+        )}
+        {management && !legacy && subtypes.unsupported && (
+          <p role="status" className="text-muted-foreground px-4 pb-3 text-sm">
+            当前服务仅支持票种大类，导出沿用原有 10 列。{unsupported && "请重置筛选后再查询。"}
+          </p>
+        )}
+        {management && !legacy && subtypes.error && (
+          <Pending error={`细分票种加载失败（${subtypes.error}），暂时无法导出。请重试。`} reload={subtypes.reload} />
         )}
         {projectError && (
           <Pending error={`项目部选项加载失败（${projectError}），暂时无法导出。请重试。`} reload={projects.reload} />

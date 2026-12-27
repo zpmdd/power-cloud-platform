@@ -2,7 +2,15 @@ import { Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { stationOptions } from "@/lib/station-options";
 
 import { MonthSelect } from "../_components/controls";
@@ -20,11 +28,16 @@ export type Ticket = {
   status?: keyof typeof statuses;
   project?: string | null;
   completedAt?: string | null;
+  subtype?: string | null;
+  businessStatus?: string | null;
+  qualified?: boolean | null;
+  remark?: string | null;
 };
 
 export const initialFilters = {
   mode: "month",
   type: "all",
+  subtype: "",
   status: "all",
   project: "all",
   startDate: "",
@@ -50,7 +63,11 @@ export function matchesArchive(row: Ticket, stationId: string, params: URLSearch
   if (typeof row.title !== "string" || !validDay(archivedOn)) return false;
   if (type !== "work" && type !== "operation") return false;
   if (status !== "archived" && status !== "voided" && !(legacy && status === undefined)) return false;
-  if (project != null && (typeof project !== "string" || !project.trim())) return false;
+  for (const value of [project, row.subtype, row.businessStatus, row.remark]) {
+    if (value != null && (typeof value !== "string" || !value.trim())) return false;
+  }
+  if (row.qualified != null && typeof row.qualified !== "boolean") return false;
+  if (params.has("subtype") && row.subtype !== params.get("subtype")) return false;
   if (params.has("type") && type !== params.get("type")) return false;
   if (params.has("status") && status !== params.get("status")) return false;
   if (params.has("project") && project !== params.get("project")) return false;
@@ -84,6 +101,7 @@ export function archiveQuery(
   const { mode, type, status, project, startDate, endDate, completedFrom, completedTo, keyword, number } = filters;
   const params = new URLSearchParams();
   if (type !== "all") params.set("type", type);
+  if (filters.subtype) params.set("subtype", filters.subtype);
   if (status !== "all") params.set("status", status);
   if (project !== "all") params.set("project", project);
   if (mode === "number") {
@@ -111,6 +129,15 @@ export function archiveQuery(
     }
   }
   return { query: params.toString() };
+}
+
+export function archiveExportParams(params: URLSearchParams, legacy: boolean, includeBusiness: boolean) {
+  const result = new URLSearchParams(params);
+  if (!legacy) {
+    result.set("includeDetails", "1");
+    if (includeBusiness) result.set("includeBusiness", "1");
+  }
+  return result;
 }
 
 // FNV-1a 64 位短标识仅用于区分筛选，不把查询原文放进文件名或通知。
@@ -153,6 +180,8 @@ export function ticketCsvName(
 ) {
   const site = /^[A-Za-z0-9_-]{1,16}$/.test(stationId) ? stationId : `站点${filterCode(stationId)}`;
   const type = params.get("type");
+  const category = type === "work" || type === "operation" ? types[type] : "全部票种";
+  const subtype = params.get("subtype");
   const status = params.get("status");
   const project = params.get("project");
   const keyword = params.get("q");
@@ -160,11 +189,12 @@ export function ticketCsvName(
   if (reportPeriod && /^\d{4}-W?\d{2}$/.test(reportPeriod)) parts.push(reportPeriod);
   parts.push(
     reportPeriod ? `按${periodLabel(params)}` : periodLabel(params),
-    type === "work" || type === "operation" ? types[type] : "全部票种",
+    subtype ? `细分票种${filterCode(subtype)}` : category,
     status === "archived" || status === "voided" ? statuses[status] : "全部状态",
     project ? `项目部${filterCode(project)}` : "全站",
   );
   if (keyword) parts.push(`关键词${filterCode(keyword)}`);
+  if (params.get("includeBusiness") === "1") parts.push("含业务栏");
   if (legacy) parts.push("旧版8列");
   return `${parts.join("-")}-虚构.csv`;
 }
@@ -232,12 +262,14 @@ function StationFilter() {
 export function ArchiveFilters({
   filters,
   projects,
+  subtypes = [],
   legacy,
   change,
   management,
 }: {
   filters: Filters;
   projects?: string[];
+  subtypes?: string[];
   legacy: boolean;
   change: (next: Filters) => void;
   management: boolean;
@@ -265,9 +297,15 @@ export function ArchiveFilters({
       </Select>
       {management && <StationFilter />}
       {management ? (
-        <Select value={type} onValueChange={(value) => change({ ...filters, type: value })}>
-          <SelectTrigger aria-label="类型">
-            <SelectValue />
+        <Select
+          value={filters.subtype ? `subtype:${filters.subtype}` : type}
+          onValueChange={(value) => {
+            const subtype = value.startsWith("subtype:") ? value.slice("subtype:".length) : "";
+            change({ ...filters, type: subtype ? "all" : value, subtype });
+          }}
+        >
+          <SelectTrigger aria-label="类型" className="max-w-full">
+            <SelectValue>{filters.subtype || undefined}</SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">全部类型</SelectItem>
@@ -276,6 +314,16 @@ export function ArchiveFilters({
                 {label}
               </SelectItem>
             ))}
+            {subtypes.length > 0 && (
+              <SelectGroup>
+                <SelectLabel>本站细分票种</SelectLabel>
+                {subtypes.map((name) => (
+                  <SelectItem key={name} value={`subtype:${name}`}>
+                    {name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            )}
           </SelectContent>
         </Select>
       ) : (

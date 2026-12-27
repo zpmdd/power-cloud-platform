@@ -9,6 +9,20 @@ function statusLabel(ticket: Ticket) {
   return ticket.status ? statuses[ticket.status] : "未提供";
 }
 
+function qualification(ticket: Ticket) {
+  if (ticket.qualified == null) return "未提供";
+  return ticket.qualified ? "是" : "否";
+}
+
+function QualificationTag({ ticket }: { ticket: Ticket }) {
+  if (ticket.qualified == null) return "未提供";
+  return (
+    <span className="rounded-md bg-(--series-primary)/10 px-2 py-0.5 text-xs font-medium text-(--series-primary)">
+      {qualification(ticket)}
+    </span>
+  );
+}
+
 function completionTime(ticket: Ticket) {
   if (ticket.status === "voided" || !ticket.completedAt) return "未记录";
   return ticket.completedAt.replace("T", " ").replace(/\+08:00$/, "");
@@ -17,13 +31,14 @@ function completionTime(ticket: Ticket) {
 export function ArchiveFields({ ticket }: { ticket: Ticket & { stationName: string } }) {
   const fields = [
     ["电站名称", ticket.stationName],
-    ["类型", types[ticket.type]],
-    ["业务状态", "未提供"],
+    ["类型", ticket.subtype ?? "未提供"],
+    ["业务状态", ticket.businessStatus ?? "未提供"],
     ["完成时间（东八区）", completionTime(ticket)],
-    ["合格", "未提供"],
+    ["合格", qualification(ticket)],
     ["项目部", ticket.project ?? "未记录"],
     ["归档日期", ticket.archivedOn],
     ["档案状态", statusLabel(ticket)],
+    ["票种大类", types[ticket.type]],
   ];
   return (
     <dl className="grid gap-3 border-y py-4 sm:grid-cols-3">
@@ -66,10 +81,15 @@ export function Archive({ items, stationName, open }: Props) {
             <tr key={item.id}>
               <td className="hidden wrap-anywhere whitespace-normal @3xl:table-cell">{item.project ?? "未记录"}</td>
               <td className="hidden wrap-anywhere whitespace-normal @3xl:table-cell">{stationName}</td>
-              <td className="hidden @xl:table-cell">{types[item.type]}</td>
+              <td className="hidden wrap-anywhere whitespace-normal @xl:table-cell">
+                {item.subtype ?? "未提供"}
+                <div className="text-muted-foreground text-xs">{types[item.type]}</div>
+              </td>
               <td className="hidden whitespace-normal @4xl:table-cell">{time}</td>
-              <td className="hidden @5xl:table-cell">未提供</td>
-              <td className="hidden @5xl:table-cell">未提供</td>
+              <td className="hidden @5xl:table-cell">
+                <QualificationTag ticket={item} />
+              </td>
+              <td className="hidden @5xl:table-cell">{item.businessStatus ?? "未提供"}</td>
               <td className="text-muted-foreground space-y-1 text-xs wrap-anywhere whitespace-normal">
                 <div className="text-foreground text-sm font-medium">{item.title}</div>
                 <div>{item.id}</div>
@@ -77,9 +97,12 @@ export function Archive({ items, stationName, open }: Props) {
                   {item.project ?? "未记录"} · {stationName}
                 </div>
                 <div className="@xl:hidden">
-                  {types[item.type]} · {statusLabel(item)} · 归档 {item.archivedOn}
+                  {types[item.type]} · {item.subtype ?? "细分未提供"} · {statusLabel(item)} · 归档 {item.archivedOn}
                 </div>
                 <div className="@4xl:hidden">完成时间 {time}</div>
+                <div className="@5xl:hidden">
+                  合格 <QualificationTag ticket={item} /> · 业务状态 {item.businessStatus ?? "未提供"}
+                </div>
               </td>
               <td className="hidden @xl:table-cell">{statusLabel(item)}</td>
               <td className="hidden @xl:table-cell">{item.archivedOn}</td>

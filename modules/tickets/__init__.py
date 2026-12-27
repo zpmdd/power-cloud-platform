@@ -36,6 +36,31 @@ SAMPLE_COMPLETIONS = {
     "S2-W-20261226": "2026-12-24T09:05:00+08:00",
 }
 
+# 虚构原票逐项登记（细分票种、业务状态、合格栏、备注），空项不作推断。
+SAMPLE_BUSINESS = {
+    "S1-W-20261005": ("电气第二种工作票", None, None, None),
+    "S1-O-20261012": ("模拟操作票", None, None, None),
+    "S1-O-20261018": ("模拟操作票", "已完成", True, None),
+    "S1-W-20261026": ("电气第一种工作票", "已完成", False, "目录样例（虚构）"),
+    "S1-W-20261105": ("电气第二种工作票", None, None, "图册样例（虚构）"),
+    "S1-O-20261112": ("模拟操作票", None, None, None),
+    "S1-O-20261118": ("模拟操作票", "已完成", False, "看板样例（虚构）"),
+    "S1-W-20261126": ("电气第一种工作票", "已完成", True, None),
+    "S1-W-20261205": ("电气第一种工作票", None, None, None),
+    "S1-O-20261218": ("模拟操作票", "已完成", None, "跨月样例（虚构）"),
+    "S1-W-20261226": ("电气第二种工作票", "已完成", True, None),
+    "S2-W-20261005": ("电气第一种工作票", None, None, None),
+    "S2-O-20261018": ("模拟操作票", None, None, "展示样例（虚构）"),
+    "S2-W-20261026": ("电气第一种工作票", "已完成", True, None),
+    "S2-O-20261112": ("模拟操作票", None, None, None),
+    "S2-O-20261118": ("模拟操作票", "已完成", True, None),
+    "S2-W-20261126": ("电气第一种工作票", "已完成", None, "目录样例（虚构）"),
+    "S2-W-20261205": ("电气第一种工作票", None, None, None),
+    "S2-O-20261212": ("模拟操作票", None, None, None),
+    "S2-O-20261218": ("模拟操作票", "已完成", True, None),
+    "S2-W-20261226": ("电气第一种工作票", "已完成", False, None),
+}
+
 
 def _samples():
     for sid in STATION_NAMES:
@@ -49,8 +74,10 @@ def _samples():
             ):
                 archived = f"{month}-{day:02}"
                 ticket_id = f"{sid}-{kind[0].upper()}-{archived.replace('-', '')}"
+                subtype, business_status, qualified, remark = SAMPLE_BUSINESS.get(ticket_id, (None, None, None, None))
                 yield dict(stationId=sid, id=ticket_id, type=kind, title=title + "（虚构）",
                            archivedOn=archived, status=status, project=project,
+                           subtype=subtype, businessStatus=business_status, qualified=qualified, remark=remark,
                            completedAt=SAMPLE_COMPLETIONS.get(ticket_id) if status == "archived" else None)
 
 
@@ -72,13 +99,13 @@ def initialize(db):
 
 
 def _ticket(row):
-    # 同号不同内容的历史条目也没有来源，不能套用样例的项目部、时间或状态。
+    # 同号不同内容的历史条目也没有来源，不能套用样例的补充登记。
     record = dict(row)
     sample = SAMPLES.get((record["stationId"], record["id"]))
     matched = sample and all(sample[key] == value for key, value in record.items())
     record["status"] = sample["status"] if matched else "archived"
-    record["project"] = sample["project"] if matched else None
-    record["completedAt"] = sample["completedAt"] if matched else None
+    for key in ("project", "completedAt", "subtype", "businessStatus", "qualified", "remark"):
+        record[key] = sample[key] if matched else None
     return record
 
 
@@ -94,7 +121,7 @@ def _period(filters):
                     raise Problem(400, "归档日期无效") from None
         check(not start or not end or start <= end, 400, "开始日期不能晚于结束日期")
         return start or "0001-01-01", end or "9999-12-31"
-    if "month" not in filters and filters.keys() & {"number", "project", "completedFrom", "completedTo"}:
+    if "month" not in filters and filters.keys() & {"number", "project", "subtype", "completedFrom", "completedTo"}:
         return "0001-01-01", "9999-12-31"
     month = filters.get("month", "2026-11")
     check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", month), 400, "归档月份无效")
@@ -145,7 +172,7 @@ def archived_between(db, sid, start, end):
 
 def _list(db, sid, query):
     check(query.keys() <= {"month", "startDate", "endDate", "number", "status", "type", "q",
-                           "project", "completedFrom", "completedTo"},
+                           "project", "subtype", "completedFrom", "completedTo"},
           400, "不支持该筛选条件")
     for values in query.values():
         check(len(values) == 1 and values[0].strip(), 400, "筛选条件须为单个非空值")
@@ -153,6 +180,8 @@ def _list(db, sid, query):
     start, end = _period(filters)
     project = filters.get("project", "").strip()
     check(len(project) <= 80, 400, "项目部最多 80 个字符")
+    subtype = filters.get("subtype", "").strip()
+    check(len(subtype) <= 80, 400, "细分票种最多 80 个字符")
     completed_from = _completion_limit(filters.get("completedFrom"))
     completed_to = _completion_limit(filters.get("completedTo"), upper=True)
     check(not completed_from or not completed_to or completed_from <= completed_to,
@@ -167,6 +196,8 @@ def _list(db, sid, query):
     items = []
     for item in _archive_rows(db, sid, start, end, kind=kind, number=number, keyword=keyword):
         if (status and item["status"] != status) or (project and item["project"] != project):
+            continue
+        if subtype and item["subtype"] != subtype:
             continue
         completed = item["completedAt"]
         if completed_from and (not completed or completed < completed_from):
@@ -186,19 +217,25 @@ def _cell(value):
     return "'" + value if text.startswith(("=", "+", "-", "@")) else value
 
 
-def _export(db, sid, items, include_details):
+def _export(db, sid, items, include_details, include_business=False):
     out = io.StringIO(newline="")
     writer = csv.writer(out, quoting=csv.QUOTE_ALL)
     columns = ["站点编号", "电站（虚构样例）", "档案编号", "票种", "档案名称",
                "档案状态", "归档日期", "附件名称"]
     if include_details:
         columns.extend(["项目部", "完成时间（东八区）"])
+    if include_business:
+        columns.extend(["细分票种", "业务状态", "合格", "备注"])
     writer.writerow(columns)
     for item in items:
         row = [sid, station_by_id(db, sid)["name"], item["id"], TYPES[item["type"]], item["title"],
                STATUSES[item["status"]], item["archivedOn"], _filename(item)]
         if include_details:
             row.extend([item["project"] or "未记录", item["completedAt"] or "未记录"])
+        if include_business:
+            qualified = {True: "是", False: "否", None: "未提供"}[item["qualified"]]
+            row.extend([item["subtype"] or "未提供", item["businessStatus"] or "未提供",
+                        qualified, item["remark"] or "未提供"])
         writer.writerow(map(_cell, row))
     return f"{sid}-tickets.csv", "text/csv", "\ufeff" + out.getvalue()
 
@@ -230,12 +267,15 @@ def handle(db, method, sid, tail, query, role, body):
         filters = query.copy()
         details = filters.pop("includeDetails", ["0"])
         check(details in (["0"], ["1"]), 400, "清单扩展字段选项无效")
-        return _export(db, sid, _list(db, sid, filters), details == ["1"])
-    if tail == ["filters", "projects"]:
-        check(not query, 400, "项目部列表不支持筛选条件")
+        business = filters.pop("includeBusiness", ["0"])
+        check(business in (["0"], ["1"]), 400, "清单业务字段选项无效")
+        return _export(db, sid, _list(db, sid, filters), details == ["1"], business == ["1"])
+    if tail in (["filters", "projects"], ["filters", "subtypes"]):
+        key, label = ("project", "项目部") if tail[1] == "projects" else ("subtype", "细分票种")
+        check(not query, 400, label + "列表不支持筛选条件")
         rows = db.execute("SELECT id,stationId,type,title,archivedOn FROM tickets_archive WHERE stationId=?",
                           (sid,))
-        return sorted({item["project"] for item in map(_ticket, rows) if item["project"]})
+        return sorted({item[key] for item in map(_ticket, rows) if item[key]})
 
     check(not query, 400, "详情及附件不支持筛选条件")
     row = db.execute(
