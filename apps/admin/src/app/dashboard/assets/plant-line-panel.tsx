@@ -227,25 +227,70 @@ function LineDetails({ row }: { row: LineRecord }) {
   );
 }
 
-export function PlantLinePanel({
-  node,
-  choose,
-  reportEdit,
-  refresh,
-}: {
+export function ReadOnlyLineTable({ lines }: { lines: NonNullable<ReturnType<typeof lineRows>> }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="data-table @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2" aria-label="送出线路本体档案">
+        <thead>
+          <tr>
+            <th>线路名（目录）</th>
+            <th>设备名称</th>
+            <th>设备类型</th>
+            <th>经纬度</th>
+            <th>位置标注</th>
+            <th>位置锁定</th>
+            <th>档案</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map(({ line, row }) => (
+            <tr key={line.key}>
+              <td className="max-w-48 wrap-anywhere whitespace-normal">{row.lineName}</td>
+              {row.profile ? (
+                <>
+                  <td className="max-w-56 wrap-anywhere whitespace-normal">{row.profile.name}</td>
+                  <td className="max-w-40 wrap-anywhere whitespace-normal">{row.profile.type}</td>
+                  <td>未提供</td>
+                  <td>未提供</td>
+                  <td>未提供</td>
+                  <td>
+                    <LineDetails row={row} />
+                  </td>
+                </>
+              ) : (
+                <td colSpan={6} className="text-muted-foreground">
+                  未登记线路本体档案
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+type PanelProps = {
   node: PlantNode;
-  choose: (key: string, members: boolean) => void;
-  reportEdit: Notice;
   refresh: () => void;
-}) {
+} & ({ readOnly: true } | { readOnly?: false; choose: (key: string, members: boolean) => void; reportEdit: Notice });
+
+export function PlantLinePanel(props: PanelProps) {
+  const { node, refresh } = props;
   const { station, role } = useStation();
-  const records = useResource<LineRecord[]>(role, stationPath(station.id, "assets/plant-lines"));
-  const [editing, setEditing] = useState<LineRecord>();
   const single = !!node.preset?.lineName;
-  if (!single && !node.children.length) return <Empty>本站尚未登记此类线路归属。</Empty>;
+  const empty = !single && !node.children.length;
+  const records = useResource<LineRecord[]>(
+    role,
+    props.readOnly && empty ? null : stationPath(station.id, "assets/plant-lines"),
+  );
+  const [editing, setEditing] = useState<LineRecord>();
+  if (empty) return <Empty>{props.readOnly ? "本站尚无送出线路归属目录。" : "本站尚未登记此类线路归属。"}</Empty>;
   if (records.data === undefined) return <Pending error={records.error} reload={records.reload} />;
   const displayed = lineRows(node, station.id, records.data);
   if (!displayed) return <Pending error="线路档案与本站目录不一致，请重读。" reload={refresh} />;
+  if (props.readOnly) return <ReadOnlyLineTable lines={displayed} />;
+  const { choose, reportEdit } = props;
   return (
     <>
       <p className="text-muted-foreground px-4 py-2 text-xs">

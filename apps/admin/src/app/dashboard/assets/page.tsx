@@ -506,6 +506,16 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                 正在定位设备并显示同区域点位。返回清单后保留原筛选。
               </p>
             )}
+            {business === "classifications" && view === deviceView && ledger && node?.preset?.kind === "outgoing" && (
+              <>
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2">
+                  <h3 className="panel-title">线路本体</h3>
+                  <span className="text-muted-foreground text-xs">只读档案 · 下方筛选和设备统计仅针对线路成员</span>
+                </div>
+                <PlantLinePanel key={node.key} node={node} refresh={inventory.reload} readOnly />
+                <h3 className="panel-title border-t px-4 pt-3">线路成员</h3>
+              </>
+            )}
             {!stationView && !lineView && !located && view !== "parts" && (
               <AssetFilters filters={filters} change={filter} types={groups} classes={classes} />
             )}
