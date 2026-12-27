@@ -37,6 +37,7 @@ import {
   type PlanRow,
   readPlanSite,
 } from "./plan-data";
+import { RemovePlan, selectedRemoval } from "./plan-removal";
 import { PlanSwitch } from "./plan-switch";
 import { RemovedPlans } from "./removed-plans";
 
@@ -505,14 +506,14 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
   };
   const refresh = () => scope.refresh();
   const saved = ({ id }: { id: string }) => scope.refresh(id);
-  const canCreate = role === "operator" && options.selectable(station.id);
+  const canMaintain = role === "operator" && options.selectable(station.id);
   return (
     <div className="space-y-4">
       <PageHeading
         title="巡检方案"
         detail={
-          canCreate
-            ? `仅可在工作台电站「${options.label(station)}」新建、配置方案和生成任务。其他电站仅供查看。`
+          canMaintain
+            ? `仅可在工作台电站「${options.label(station)}」新建、配置、移出方案和生成任务。其他电站仅供查看。`
             : "按电站查阅巡检方案 · 只读"
         }
       >
@@ -527,14 +528,14 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
           refresh={refresh}
           actions={
             <>
-              {canCreate && <PlanAction reload={refresh} saved={saved} />}
+              {canMaintain && <PlanAction reload={refresh} saved={saved} />}
               {role === "operator" && checked.length > 0 && (
                 <Button size="sm" variant="ghost" onClick={() => setChecked([])}>
                   清除已选（{checked.length}）
                 </Button>
               )}
               {checked.length > 1 && (
-                <span className="text-muted-foreground text-xs">配置、停止新派和下达需逐条操作，请只选一个方案</span>
+                <span className="text-muted-foreground text-xs">配置、移出和下达需逐条操作，请只选一个方案</span>
               )}
               {picked && role === "operator" && (
                 <>
@@ -544,17 +545,11 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
                   {!("legacy" in picked) && (
                     <PlanAction key={picked.id} id={picked.id} saved={saved} reload={refresh} />
                   )}
-                  {!("legacy" in picked) && picked.enabled && (
-                    <PlanSwitch
-                      key={`${picked.id}:stop:${picked.version}`}
-                      plan={picked}
-                      stopOnly
-                      saved={saved}
-                      reload={refresh}
-                    />
-                  )}
-                  {canAssign(role, picked) && <Assign key={`${picked.id}:assign`} plan={picked} reload={refresh} />}
                 </>
+              )}
+              <RemovePlan plan={canMaintain ? selectedRemoval(checked, table.visible) : undefined} reload={refresh} />
+              {picked && canAssign(role, picked) && (
+                <Assign key={`${picked.id}:assign`} plan={picked} reload={refresh} />
               )}
             </>
           }
@@ -624,6 +619,9 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
                         />
                         {local(plan) && !("legacy" in plan) && (
                           <PlanAction id={plan.id} saved={saved} reload={refresh} />
+                        )}
+                        {canMaintain && local(plan) && !("legacy" in plan) && (
+                          <RemovePlan row plan={plan} reload={refresh} />
                         )}
                       </div>
                     </td>

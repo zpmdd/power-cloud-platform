@@ -25,7 +25,7 @@ import {
 } from "./shared";
 
 export const planStates = { true: "启用", false: "停用" };
-const cycles = ["每日", "每周", "每月", "每季", "每年"];
+export const cycles = ["每日", "每周", "每月", "每季", "每年"];
 
 function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: PlanImpact; catalog: Catalog }) {
   const { station, role } = useStation();

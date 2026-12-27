@@ -2,7 +2,6 @@ import { useState } from "react";
 
 import { Switch } from "radix-ui";
 
-import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
 
 import { useStation } from "../_components/scope";
@@ -11,32 +10,15 @@ import { Issued, PlanDiff } from "../standards/changes";
 import { type Configuration, type EditorActions, type PlanImpact, SaveDialog } from "../standards/shared";
 import { configurationProblem, detailPath, statusRevision } from "./plan-data";
 
-type Props = { plan: Configuration; stopOnly?: boolean } & Omit<EditorActions, "close">;
+type Props = { plan: Configuration } & Omit<EditorActions, "close">;
 
 const stopEffect = "停用后不再派发新任务，已生成任务不受影响";
 
 export function PlanStatusTrigger({
   plan,
-  stopOnly,
   disabled,
   onOpen,
-}: Pick<Props, "plan" | "stopOnly"> & { disabled: boolean; onOpen: () => void }) {
-  if (stopOnly) {
-    if (disabled) return null;
-    return (
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        aria-haspopup="dialog"
-        aria-label={`停止新派 ${plan.name} · ${plan.id}`}
-        title={stopEffect}
-        onClick={onOpen}
-      >
-        停止新派
-      </Button>
-    );
-  }
+}: Pick<Props, "plan"> & { disabled: boolean; onOpen: () => void }) {
   const title = plan.enabled ? `核对并停用方案。${stopEffect}` : "核对并启用方案";
   return (
     <div className="flex items-center gap-2">
@@ -55,13 +37,12 @@ export function PlanStatusTrigger({
   );
 }
 
-export function PlanSwitch({ plan, stopOnly, saved, reload }: Props) {
+export function PlanSwitch({ plan, saved, reload }: Props) {
   const { role, station } = useStation();
   const [open, setOpen] = useState(false);
   const allowed =
     role === "operator" &&
     plan.stationId === station.id &&
-    (!stopOnly || plan.enabled) &&
     plan.version > 0 &&
     !!plan.workPlan.trim() &&
     plan.bindings.length > 0;
@@ -78,7 +59,7 @@ export function PlanSwitch({ plan, stopOnly, saved, reload }: Props) {
 
   return (
     <>
-      <PlanStatusTrigger plan={plan} stopOnly={stopOnly} disabled={!allowed} onOpen={() => setOpen(true)} />
+      <PlanStatusTrigger plan={plan} disabled={!allowed} onOpen={() => setOpen(true)} />
       {open && allowed && (
         <SaveDialog
           title={`${action}巡检方案`}
