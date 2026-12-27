@@ -25,7 +25,7 @@ from modules import ACTOR_MODULES, REGISTRY, report_encoding
 from modules.assets.register import XLSX_MIME
 from modules.sites import trials
 from changes import record_changes
-from inspection import assignment, reschedule, withdrawal_reader
+from inspection import assignment, reschedule, withdraw, withdrawal_reader
 import access_trial
 import production_dispatch
 import task_batch
@@ -218,6 +218,9 @@ def route(db, method, url, role, body, allowed_stations=None, actor_id=None):
     if method == "POST" and resource == "tasks":
         if not tail:
             return task_receipt(change_task(db, sid, None, role, body, snapshot=assignment(db, sid, role, body)))
+        if len(tail) == 2 and tail[1] == "withdraw":
+            check(not url.query, 400, "巡检撤派不接受查询参数")
+            return withdraw(db, sid, tail[0], role, body)
         if len(tail) == 2 and tail[1] == "actions":
             evidence = REGISTRY["evidence"]
             task = change_task(db, sid, tail[0], role, body, save_photos=evidence.save,

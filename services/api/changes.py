@@ -9,7 +9,7 @@ PROJECT_DISPATCH_ACTION = "按项目部批量下达"
 SURVEY_DEFECT_ACTION = "航巡复核建单"
 _IMAGERY = {"capture": "登记航巡首批影像", "interpret": "标注航巡初判", "recapture": "登记航巡复检影像",
             "compare": "提交航巡比对", "return": "退回航巡比对", "approve": "通过航巡复核"}
-_TASK = {"assign": "巡检派单", "reschedule": "调整巡检任务日期",
+_TASK = {"assign": "巡检派单", "reschedule": "调整巡检任务日期", "withdraw": "撤回误派巡检任务",
          "submit": "提交巡检结果", "return": "退回巡检结果", "archive": "巡检归档"}
 _PRODUCTION = {"assign": "下达生产任务", "reschedule": "调整生产任务日期", "withdraw": "撤回误派生产任务",
                "submit": "提交生产结果", "return": "退回生产结果", "archive": "生产任务归档"}
@@ -48,6 +48,15 @@ def _aerial(item):
 
 def _event(resource, labels, result):
     return resource, labels[result["history"][-1]["action"]], result["id"], result["version"]
+
+
+def inspection_actions_match(db, task):
+    """仅核本站原号的派单、调期摘要，不读取操作者资料。"""
+    rows = db.execute("""SELECT version,action FROM activity_records
+                         WHERE stationId=? AND resource='task' AND subjectId=? ORDER BY id""",
+                      (task["stationId"], task["id"]))
+    return [(version, action) for version, action in rows] == [
+        (index, _TASK[step["action"]]) for index, step in enumerate(task["history"], 1)]
 
 
 def _production(tail, result):

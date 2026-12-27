@@ -67,6 +67,34 @@ def _historical_refs(tasks, energy, versions):
         return dict(energy=ids, inspection=rows)
 
 
+def can_retain_inspection(db, sid, task):
+    """撤派前只核本单引用。旧无时间电量仍依赖旧清单，不能让关联号从中消失。"""
+    key = task["id"]
+    energy = db.execute("""
+            SELECT e.kind,e.recordId,e.recordVersion,e.expectedValue
+            FROM exchange_messages m LEFT JOIN exchange_events e
+              ON e.stationId=m.stationId AND e.messageId=m.id
+            WHERE m.stationId=? AND m.taskId=?""", (sid, key))
+    inspections = db.execute("""
+            SELECT m.id,e.recordVersion,e.expectedValue
+            FROM exchange_events e LEFT JOIN exchange_messages m
+              ON m.stationId=e.stationId AND m.id=e.messageId
+            WHERE e.stationId=? AND e.kind='inspection' AND e.recordId=?""", (sid, key))
+    return _compatible_task_refs(task, energy, inspections)
+
+
+def _compatible_task_refs(task, energy, inspections):
+    if any(tuple(row) != ("energy", None, None, None) for row in energy):
+        return False
+    for message, version, value in inspections:
+        if not message or type(version) is not int or value != "assigned":
+            return False
+        view = task_history_view(task, version)
+        if not view or view.get("withdrawn") or view["status"] != value:
+            return False
+    return True
+
+
 def withdrawn_task_refs(db, sid, role, messages, candidates):
     """只给本站总览核旧引用，原号不回填到新关联选项。"""
     energy, versions = set(), {}

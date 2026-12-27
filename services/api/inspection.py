@@ -1,12 +1,14 @@
-"""巡检派单快照与未执行工单的计划日期。"""
+"""巡检派单快照、未执行工单调期与单张撤派。"""
 import json
 import re
 from datetime import date
 
+from changes import inspection_actions_match
 from domain import (Problem, check, has_task_withdrawal, imported_forms, note, now, plans,
                     task_history_view, task_receipt, task_revision, task_summary, unstarted_assignment,
                     valid_task_history, valid_task_items, verify_version)
 from modules import evidence, standards
+from modules.exchange.snapshots import can_retain_inspection
 
 
 def valid_day(value):
@@ -111,8 +113,7 @@ def _first_assignment(task, plan, receipts):
     return issued if all(record == issued for record in receipts) else None
 
 
-def _withdrawal_view(task, role, original):
-    candidate = False
+def _withdrawal_view(task, role, original, source=None):
     if has_task_withdrawal(task):
         task = task_receipt(task)
         if original is None:
@@ -121,10 +122,33 @@ def _withdrawal_view(task, role, original):
             start = original["plannedDate"]
             task.update(withdrawn=True, originalSchedule=dict(
                 plannedDate=start, plannedEndDate=original.get("plannedEndDate", start)))
-    elif original is not None and role == "operator":
-        task = task_receipt(task)
-        candidate = True
-    return dict(task=task, original=original, candidate=candidate)
+    elif original is not None and role == "operator" and source:
+        return dict(task=task_receipt(task), original=original, candidate=True, source=source)
+    return dict(task=task, original=original, candidate=False)
+
+
+def _assignment_source(original, receipts):
+    # 导入只接收方案、版本及起止日期。缺少回执本身不能证明是单张派发。
+    direct = "workYear" in original or "occurrence" in original
+    if direct and not receipts:
+        return "single"
+    if not direct and len(receipts) == 1 and receipts[0] == original:
+        return "import"
+    return None
+
+
+def _withdrawal_source(db, sid, task, original, receipts):
+    source = _assignment_source(original, receipts)
+    if not source or not task.get("inspectionSnapshot") or not {
+            "task_imports", "activity_records", "exchange_messages", "exchange_events"} <= db.tables():
+        return None
+    # imported_forms 也能从导入回执重算项目摘要。办理时须另有独立留存的原件。
+    row = db.execute("SELECT digest FROM task_item_snapshots WHERE station=? AND task=?",
+                     (sid, task["id"])).fetchone()
+    if (row and row[0] == task["inspectionSnapshot"] and inspection_actions_match(db, task)
+            and can_retain_inspection(db, sid, task)):
+        return source
+    return None
 
 
 def withdrawal_reader(db, sid, role, tid=None):
@@ -136,6 +160,7 @@ def withdrawal_reader(db, sid, role, tid=None):
     def read(key, task):
         check(isinstance(task, dict) and task.get("stationId") == sid and task.get("id") == key,
               409, "巡检任务与本站原号不一致，请核对")
+        stored = task
         task = {k: v for k, v in task.items() if k not in (
             "taskRevision", "readOnly", "withdrawn", "withdrawalUnverified", "originalSchedule")}
         summary = task_summary(task, forms.get(key))
@@ -155,7 +180,10 @@ def withdrawal_reader(db, sid, role, tid=None):
                     raise
             except (KeyError, TypeError, ValueError, AttributeError):
                 pass  # 旧原件字段不全时只读，不能据此认定撤派。
-        return _withdrawal_view(summary, role, original)
+        source = None
+        if original is not None and role == "operator" and stored == task and not has_task_withdrawal(task):
+            source = _withdrawal_source(db, sid, task, original, receipts.get(key, ()))
+        return _withdrawal_view(summary, role, original, source)
 
     return read
 
@@ -172,11 +200,7 @@ def _requested_period(body, before, work_year):
     return after
 
 
-def reschedule(db, sid, tid, role, body):
-    check(role == "operator", 403, "仅运行员可调整巡检计划")
-    fields = {"version", "taskRevision", "plannedDate", "reason", "confirmedNotStarted", "confirmedOfflineDrafts"}
-    check(isinstance(body, dict) and body.keys() - {"plannedEndDate"} == fields,
-          400, "请提交工单版本、核对值、新计划日期、调整原因和两项确认")
+def _confirmed_task(db, sid, tid, body):
     check(body["confirmedNotStarted"] is True and body["confirmedOfflineDrafts"] is True,
           400, "请确认尚未开工并已协调离线草稿")
     check(type(body["version"]) is int and body["version"] > 0, 400, "请提供当前巡检工单版本")
@@ -189,9 +213,41 @@ def reschedule(db, sid, tid, role, body):
     task = json.loads(row[0])
     check(isinstance(task, dict) and task.get("stationId") == sid and task.get("id") == tid,
           409, "巡检工单与当前站点或编号不符，请刷新")
-    task.pop("taskRevision", None)
     verify_version(body, task.get("version"))
     check(revision == task_revision(task), 409, "巡检任务内容已变更，请刷新后重新核对")
+    return task, reason
+
+
+def withdraw(db, sid, tid, role, body):
+    check(role == "operator", 403, "仅运行员可撤派巡检任务")
+    fields = {"version", "taskRevision", "reason", "confirmedNotStarted", "confirmedOfflineDrafts"}
+    check(isinstance(body, dict) and body.keys() == fields, 400, "请提交工单版本、核对值、撤派原因和两项确认")
+    task, reason = _confirmed_task(db, sid, tid, body)
+    read = withdrawal_reader(db, sid, role, tid)
+    current = read(tid, task)
+    check(current["candidate"] and current["task"]["taskRevision"] == body["taskRevision"],
+          409, "仅能撤派来源、首派原件和关联均可核实的未执行巡检任务，请重新核对原号")
+
+    start = task["plannedDate"]
+    before = dict(plannedDate=start, plannedEndDate=task.get("plannedEndDate", start))
+    event = dict(action="withdraw", role=role, at=now(), note=reason, before=before)
+    retained = dict(task, version=task["version"] + 1, history=[*task["history"], event])
+    # 按原号回查的同一规则核对末版，只保存原单业务字段及新履历。
+    result = read(tid, retained)
+    check(result["task"].get("withdrawn") and result["original"] == current["original"],
+          409, "无法核对撤派履历与首派计划，请刷新后核实")
+    changed = db.execute("UPDATE tasks SET data=? WHERE station=? AND id=?", (json.dumps(retained), sid, tid))
+    check(changed.rowcount == 1, 409, "巡检工单已变更，请刷新后核对")
+    return result["task"]
+
+
+def reschedule(db, sid, tid, role, body):
+    check(role == "operator", 403, "仅运行员可调整巡检计划")
+    fields = {"version", "taskRevision", "plannedDate", "reason", "confirmedNotStarted", "confirmedOfflineDrafts"}
+    check(isinstance(body, dict) and body.keys() - {"plannedEndDate"} == fields,
+          400, "请提交工单版本、核对值、新计划日期、调整原因和两项确认")
+    task, reason = _confirmed_task(db, sid, tid, body)
+    task.pop("taskRevision", None)
     before = _pending_period(task, imported_forms(db, sid, tid).get(tid))
     evidence.require_available(db, sid, tid, task)
     # 只查首派引用的方案和标准版本，后续模板修订不改变原工单。

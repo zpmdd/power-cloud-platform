@@ -42,7 +42,9 @@ class ScheduleReceiptTest(unittest.TestCase):
         self.assertTrue(domain.valid_task_history(self.order))
         self.assertTrue(domain.unstarted_assignment(self.order))
         original = inspection._first_assignment(self.order, self.plan, [])
-        detail = inspection._withdrawal_view(self.order, "operator", original)
+        source = inspection._assignment_source(original, [])
+        detail = inspection._withdrawal_view(self.order, "operator", original, source)
+        self.assertEqual(detail["source"], "single")
         self.assertEqual(detail["original"], self.order)
         self.assertTrue(detail["candidate"])
         self.assertEqual(detail["task"]["taskRevision"], domain.task_revision(self.order))
@@ -59,6 +61,8 @@ class ScheduleReceiptTest(unittest.TestCase):
         self.assertFalse(view["candidate"])
         self.assertEqual(view["original"], self.order)
         self.assertEqual(view["task"], dict(order, readOnly=True, withdrawn=True, originalSchedule=day))
+        self.assertEqual(list(changes._changes("demo", "tasks", ["order", "withdraw"], view["task"])),
+                         [("task", "撤回误派巡检任务", "order", 2)])
         self.assertEqual(inspections._inspection_metrics(order), dict(
             assignedAt=self.order["history"][0]["at"], updatedAt=event["at"], submitCount=0, returnCount=0))
 
@@ -106,6 +110,11 @@ class ScheduleReceiptTest(unittest.TestCase):
         ]
         task = dict(issued, version=4, history=history, **final)
         raw = json.dumps(task)
+        previous = dict(task, version=3, history=history[:3])
+        original = inspection._first_assignment(previous, self.plan, [issued])
+        self.assertEqual(inspection._assignment_source(original, [issued]), "import")
+        self.assertTrue(snapshots._compatible_task_refs(
+            previous, [("energy", None, None, None)], [("虚构消息甲", 1, "assigned"), ("虚构消息乙", 3, "assigned")]))
         self.assertEqual(domain.task_history_view(task), dict(version=4, status="assigned", withdrawn=True, **final))
         self.assertEqual(inspection._first_assignment(task, self.plan, [issued]), issued)
         self.assertTrue(domain.valid_task_items(task, self.original))
