@@ -88,7 +88,7 @@ function RowCells({ cells, headers, typeCount }: { cells: (string | number)[]; h
             key={headers[index + 1]}
             className={deviceCount ? "text-right text-blue-700 dark:text-blue-300" : alignment}
           >
-            {deviceCount && cell === 0 ? <span className="sr-only">0</span> : text}
+            {text}
           </td>
         );
       })}
@@ -275,7 +275,7 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
             <p className="text-muted-foreground text-xs leading-relaxed">
               表格和 CSV
               仅包含同时符合电站、业主和能源类型筛选的站点。全站装机按站点计一次，设备筛选只影响数量。站内区域和模型分类仅用于单站视图。
-              {report && "设备类型空格代表零台，导出写为 0。核定容量未维护时显示破折号，并保留合计空值。"}
+              {report && "未返回的类型留空，明确填报的零值显示为 0。核定容量未维护时显示破折号，并保留合计空值。"}
             </p>
           </div>
           {!blocked && types?.data && (

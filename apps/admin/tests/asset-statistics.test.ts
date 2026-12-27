@@ -17,7 +17,7 @@ function station(name: string, approvedMW: number | null): StationStats {
     unmarked: 2,
     locked: 0,
     byStatus: { normal: 3, warning: 0 },
-    byType: { 逆变器: 2, 气象仪: 1 },
+    byType: { 逆变器: 2, 气象仪: 1, 线路: 0 },
     byModel: {},
     byArea: {},
   };
@@ -40,7 +40,8 @@ test("设备台账按类型固定顺序，保留其他类型并逐列合计", ()
     "组件",
     "类型 · 气象仪",
   ]);
-  assert.deepEqual(table.footer.slice(0, 13), ["", "合计", "13.000", 0, 0, 0, 0, 0, 0, 0, 4, 0, 2]);
+  assert.equal(table.body[0][0], "001");
+  assert.deepEqual(table.footer.slice(0, 13), ["", "合计", "13.000", 0, "", "", "", "", "", "", 4, "", 2]);
   assert.equal(table.footer.length, table.headers.length);
   assert.equal(table.footer[table.headers.indexOf("全站装机 (MW)")], 16);
   assert.ok(comparisonCSV(table, emptyFilters).includes('"合计","13.000"'));

@@ -140,16 +140,27 @@ export function comparisonTable(rows: StationStats[], types: string[], ledger = 
         "站点编号",
       ],
       body: rows.map((row, i) => [
-        i + 1,
+        String(i + 1).padStart(3, "0"),
         row.stationName,
         row.approvedMW?.toFixed(3) ?? "",
-        ...counts[i],
+        ...kinds.map((kind, col) => (Object.hasOwn(row.byType, kind) ? counts[i][col] : "")),
         row.owner,
         row.energyType,
         ...stats[i],
         row.stationId,
       ]),
-      footer: ["", "合计", approved, ...sum(kinds, counts), "", "", ...sum(fields, stats), ""],
+      footer: [
+        "",
+        "合计",
+        approved,
+        ...sum(kinds, counts).map((total, col) =>
+          rows.some((row) => Object.hasOwn(row.byType, kinds[col])) ? total : "",
+        ),
+        "",
+        "",
+        ...sum(fields, stats),
+        "",
+      ],
     };
   }
   return {
