@@ -5,13 +5,14 @@ import { roles, statusNames, type Task, timestamp } from "@/lib/power";
 import { useStation } from "../../_components/scope";
 import { Pending } from "../../_components/state";
 import { actionLabels, eventStatuses, eventTypes, type IncidentDetail } from "../../equipment/records";
+import { taskEventNote } from "../../tasks/_components/task-history";
 import { types } from "../../tickets/archive-filters";
 import { AttachmentPreview, type TicketAttachment } from "../../tickets/attachment-preview";
 import { completionTime, type StationItem, type TicketArchive, ticketProject, ticketStatus } from "./report-metrics";
 
 type Archive = TicketArchive & { attachment: TicketAttachment };
 
-const taskActions = { assign: "派发", submit: "提交", return: "退回", archive: "归档" };
+const taskActions = { assign: "派发", reschedule: "调整计划日期", submit: "提交", return: "退回", archive: "归档" };
 
 export function SourceRecord({ row }: { row: StationItem }) {
   const { role, station } = useStation();
@@ -84,7 +85,9 @@ export function SourceRecord({ row }: { row: StationItem }) {
                       {timestamp(entry.at)}
                     </time>
                   </div>
-                  {entry.note && <p className="whitespace-pre-wrap">{entry.note}</p>}
+                  {entry.note && (
+                    <p className="whitespace-pre-wrap">{"status" in entry ? entry.note : taskEventNote(entry)}</p>
+                  )}
                 </li>
               );
             })}

@@ -67,6 +67,7 @@ export type InspectionRecord = {
   objectCompletion?: { itemId: string; completed: boolean }[];
 };
 export type PhotoRef = { id: string; name: string; mime: "image/png" | "image/jpeg"; size: number; sha256?: string };
+export type InspectionPeriod = { plannedDate: string; plannedEndDate: string };
 export type Task = {
   taskRevision?: string;
   plannedDate?: string;
@@ -88,15 +89,17 @@ export type Task = {
   historyIncomplete?: boolean;
   itemsIncomplete?: boolean;
   itemsUnverified?: boolean;
-  history: {
-    action: "assign" | TaskAction;
+  history: ({
     role: Role;
     at: string;
     note: string;
     answers?: Answer[];
     photos?: PhotoRef[];
     inspectionRecord?: InspectionRecord;
-  }[];
+  } & (
+    | { action: "assign" | TaskAction }
+    | { action: "reschedule"; before: InspectionPeriod; after: InspectionPeriod }
+  ))[];
 };
 
 export function allowedActions(role: Role, status: TaskStatus): TaskAction[] {

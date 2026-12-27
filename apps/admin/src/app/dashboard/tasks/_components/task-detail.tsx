@@ -1,6 +1,6 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useState } from "react";
 
-import { Archive, ArrowLeft, ClipboardPlus, CornerUpLeft, Send } from "lucide-react";
+import { Archive, ArrowLeft, CalendarRange, ClipboardPlus, CornerUpLeft, Send } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -37,12 +37,13 @@ import { PhotoGallery } from "./photo-gallery";
 import { initialPhotos, PhotoPicker, type PhotoSelection } from "./photo-picker";
 import { PlanPeriod } from "./plan-period";
 import { PendingReceipt, taskAction } from "./task-action";
-import { hasTaskHistory, hasTaskItems, needsOriginalCheck, taskIssue } from "./task-history";
+import { hasTaskHistory, hasTaskItems, needsOriginalCheck, taskEventNote, taskIssue } from "./task-history";
 import { TaskFacts, TaskItems } from "./work-fields";
 import { taskCaption } from "./work-task";
 
 const actions = {
   assign: { name: "生成任务", icon: ClipboardPlus },
+  reschedule: { name: "调整计划日期", icon: CalendarRange },
   submit: { name: "提交审核", icon: Send },
   return: { name: "退回补充", icon: CornerUpLeft },
   archive: { name: "审核归档", icon: Archive },
@@ -152,7 +153,7 @@ export const Timeline = memo(function Timeline({ task }: { task: Task }) {
                 </div>
                 {entry.note && (
                   <p className="mt-1 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-(--axis-ink)">
-                    {entry.note}
+                    {taskEventNote(entry)}
                   </p>
                 )}
                 {entry.action === "submit" && (

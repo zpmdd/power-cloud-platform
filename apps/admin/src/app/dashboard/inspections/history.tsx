@@ -29,9 +29,16 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { PhotoGallery } from "../tasks/_components/photo-gallery";
 import { PlanPeriod } from "../tasks/_components/plan-period";
+import { hasTaskHistory, taskEventNote } from "../tasks/_components/task-history";
 import { type Inspection, statusColor } from "./inspection";
 
-const actions = { assign: "派单", submit: "提交结果", return: "退回补充", archive: "审核归档" };
+const actions = {
+  assign: "派单",
+  reschedule: "调整计划日期",
+  submit: "提交结果",
+  return: "退回补充",
+  archive: "审核归档",
+};
 const types = { text: "文本", number: "数字", choice: "单选", multiChoice: "多选" };
 
 function ItemHistory({ items, answers, open }: { items: InspectionItem[]; answers?: Answer[]; open: boolean }) {
@@ -111,7 +118,8 @@ function SubmissionPhotos({
   );
 }
 
-function Timeline({ task }: { task: Task & Inspection }) {
+export function InspectionTimeline({ task }: { task: Task & Inspection }) {
+  if (!hasTaskHistory(task)) return <p role="alert">巡检流转记录不完整，请核实后刷新。</p>;
   const items = task.inspectionItems ?? [];
   const lastSubmission = task.history.findLastIndex((entry) => entry.action === "submit");
   let round = 0;
@@ -168,7 +176,7 @@ function Timeline({ task }: { task: Task & Inspection }) {
                   </time>
                 </div>
                 <p className="mt-1 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-(--axis-ink)">
-                  {entry.note || "未填写审核意见"}
+                  {taskEventNote(entry) || "未填写审核意见"}
                 </p>
                 {items.length > 0 && entry.action === "assign" && (
                   <ItemHistory items={items} open={lastSubmission === -1} />
@@ -190,7 +198,7 @@ function Timeline({ task }: { task: Task & Inspection }) {
         })}
       </ol>
       <p className="text-muted-foreground border-t pt-3 text-xs leading-relaxed">
-        仅展示虚构任务的派单、提交和审核记录。照片按每次提交分别保留，未接入真实现场照片、巡检轨迹或实际作业起止时间。
+        仅展示虚构任务的派单、调期、提交和审核记录。照片按每次提交分别保留，未接入真实现场照片、巡检轨迹或实际作业起止时间。
       </p>
     </div>
   );
@@ -221,7 +229,7 @@ function HistoryDetail({ item, refresh }: Props) {
           </Button>
         </div>
       )}
-      <Timeline task={history.data} />
+      <InspectionTimeline task={history.data} />
     </>
   );
 }

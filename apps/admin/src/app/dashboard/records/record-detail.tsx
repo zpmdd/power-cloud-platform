@@ -9,6 +9,7 @@ import { WithdrawnRecord } from "../defects/withdrawal-record";
 import type { Item, Results } from "../production/production";
 import { maxPhotoBytes, maxPhotos, supportedImage } from "../tasks/_components/photo-files";
 import { PhotoGallery } from "../tasks/_components/photo-gallery";
+import { hasTaskHistory, taskEventNote } from "../tasks/_components/task-history";
 import { DefectAttributes, DefectTimes } from "./defect-summary";
 import { names, type RecordDetail, savedInspectionPlan, savedText } from "./records";
 
@@ -173,6 +174,8 @@ const actions = {
 export function RecordBody({ record }: { record: RecordDetail }) {
   const defect = "reportedAt" in record;
   if (defect && record.withdrawal) return <WithdrawnRecord item={record} />;
+  const inspection = "assignedAt" in record ? record : undefined;
+  if (inspection && !hasTaskHistory(inspection)) return <p role="alert">巡检流转记录不完整，请核实后刷新。</p>;
   let round = 0;
   return (
     <div className="space-y-4 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] tabular-nums">
@@ -196,6 +199,7 @@ export function RecordBody({ record }: { record: RecordDetail }) {
         {record.history.map((event, index) => {
           const step = index + 1;
           const defectEvent = defect ? record.history[index] : undefined;
+          const productionEvent = "startDate" in record ? record.history[index] : undefined;
           if (event.action === "submit") round++;
           const resubmitted =
             event.action === "submit" && record.history.some((past, i) => i < index && past.action === "return");
@@ -212,17 +216,17 @@ export function RecordBody({ record }: { record: RecordDetail }) {
                   {defect ? timeText(event.at) : timestamp(event.at)}
                 </time>
               </div>
-              {event.action === "reschedule" && (
+              {productionEvent?.action === "reschedule" && (
                 <p>
-                  原计划 {event.before.startDate} 至 {event.before.endDate}
+                  原计划 {productionEvent.before.startDate} 至 {productionEvent.before.endDate}
                   <br />
-                  调整为 {event.after.startDate} 至 {event.after.endDate}
+                  调整为 {productionEvent.after.startDate} 至 {productionEvent.after.endDate}
                 </p>
               )}
               {event.note && (
                 <p className="whitespace-pre-wrap">
                   {event.action === "correct" && "订正原因 · "}
-                  {event.note}
+                  {inspection ? taskEventNote(inspection.history[index]) : event.note}
                 </p>
               )}
               {defectEvent?.action === "correct" && defectEvent.correction && (

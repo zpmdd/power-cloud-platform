@@ -79,6 +79,10 @@ export function matchesTaskAction(
         entry.at === step.at &&
         entry.role === step.role &&
         entry.note === step.note &&
+        (entry.action !== "reschedule" ||
+          (step.action === "reschedule" &&
+            samePeriod(entry.before, step.before) &&
+            samePeriod(entry.after, step.after))) &&
         sameInspectionRecord(entry.inspectionRecord, step.inspectionRecord) &&
         sameAnswers(entry.answers, step.answers)
       );

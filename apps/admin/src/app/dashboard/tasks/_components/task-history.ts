@@ -3,13 +3,16 @@ import {
   type Answer,
   allowedActions,
   type InspectionItem,
+  type InspectionPeriod,
   type Task,
   type TaskAction,
   type TaskStatus,
 } from "@/lib/power";
 
+import { dateProblem, type PlannedTask } from "../../plans/plan-dates";
 import { checkItems } from "./answers";
 import { taskPhotosConsistent } from "./photo-checks";
+import { samePeriod } from "./plan-period";
 
 const afterAction: Record<TaskAction, TaskStatus> = {
   submit: "submitted",
@@ -17,15 +20,40 @@ const afterAction: Record<TaskAction, TaskStatus> = {
   archive: "archived",
 };
 
-type HistorySource = Pick<Task, "historyIncomplete" | "version" | "status"> & {
+type HistorySource = Pick<
+  PlannedTask,
+  "historyIncomplete" | "version" | "status" | "plannedDate" | "plannedEndDate" | "workYear"
+> & {
   history?: (Task["history"][number] | null)[] | null;
 };
 
-// 旧服务可能直接返回残缺的历史。计划、答案、照片等可选资料不参与流转校验。
-export function hasTaskHistory({ historyIncomplete, history, version, status }: HistorySource) {
+function validPeriod(period?: InspectionPeriod | null) {
+  return (
+    typeof period?.plannedDate === "string" &&
+    typeof period.plannedEndDate === "string" &&
+    period.plannedDate.length === 10 &&
+    period.plannedEndDate.length === 10 &&
+    Object.keys(period).length === 2 &&
+    !dateProblem(period.plannedDate, period.plannedEndDate)
+  );
+}
+
+export function taskEventNote(event: Task["history"][number]) {
+  if (event.action !== "reschedule") return event.note;
+  const { before, after } = event;
+  return [
+    `原计划 ${before.plannedDate} 至 ${before.plannedEndDate}`,
+    `调整为 ${after.plannedDate} 至 ${after.plannedEndDate}`,
+    `调期原因 · ${event.note}`,
+  ].join("\n");
+}
+
+export function hasTaskHistory(task: HistorySource) {
+  const { historyIncomplete, history, version, status } = task;
   if (historyIncomplete || !Array.isArray(history) || !history.length || history.length !== version) return false;
 
   let state: TaskStatus | undefined;
+  let schedule: InspectionPeriod | undefined;
   for (const event of history) {
     if (
       typeof event?.note !== "string" ||
@@ -37,12 +65,21 @@ export function hasTaskHistory({ historyIncomplete, history, version, status }: 
     if (!state) {
       if (event.action !== "assign" || event.role !== "operator") return false;
       state = "assigned";
+    } else if (event.action === "reschedule") {
+      // 调期只占一个版本。首派没有日期，第一次调整的 before 保留原计划。
+      const { before, after } = event;
+      if (state !== "assigned" || event.role !== "operator" || Object.keys(event).length !== 6) return false;
+      if (!event.note.trim() || Array.from(event.note).length > 1000) return false;
+      if (!validPeriod(before) || !validPeriod(after) || samePeriod(before, after)) return false;
+      if (schedule && !samePeriod(schedule, before)) return false;
+      if (after.plannedDate.slice(0, 4) !== (task.workYear || before.plannedDate.slice(0, 4))) return false;
+      schedule = after;
     } else {
       if (event.action === "assign" || !allowedActions(event.role, state).includes(event.action)) return false;
       state = afterAction[event.action];
     }
   }
-  return state === status;
+  return state === status && (!schedule || samePeriod(schedule, task));
 }
 
 type ItemSource = Pick<Task, "itemsIncomplete" | "planVersion" | "answers"> & {
