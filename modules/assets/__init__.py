@@ -2,11 +2,11 @@
 
 from collections import Counter, defaultdict
 
-from domain import Problem, station_allowed, station_by_id, STATIONS, check, devices, now, verify_version
+from domain import Problem, station_allowed, station_by_id, STATIONS, check, devices, note, now, verify_version
 from modules.sites import station_attributes, station_capacities
 
 from . import (catalog, model_groups, model_reference, model_settings, plant_assignments,
-               plant_lines, position_records, register, register_manual, specifications)
+               plant_lines, position_history, position_records, register, register_manual, specifications)
 
 
 # 虚构区域按父节点在前排列。所有点都相对同一张站内示意图。
@@ -55,6 +55,7 @@ def initialize(db):
             FOREIGN KEY(station, device) REFERENCES assets_positions(station, device))
     """)
     catalog.initialize(db)
+    position_history.initialize(db)
     position_records.initialize(db)
     plant_assignments.initialize(db)
     plant_lines.initialize(db)
@@ -228,8 +229,8 @@ def _types(rows):
             for kind, models in groups.items()]
 
 
-def _update_position(db, dev, body):
-    check(body.keys() <= {"x", "y", "locked", "version"}, 400, "仅接受站内相对位置及锁定状态")
+def _update_position(db, station, dev, body, role):
+    check(body.keys() <= {"x", "y", "locked", "version", "reason"}, 400, "仅接受相对位置、锁定状态及清除原因")
     verify_version(body, dev["version"])
     locked = body.get("locked", dev["locked"])
     check(type(locked) is bool, 400, "锁定状态无效")
@@ -245,11 +246,30 @@ def _update_position(db, dev, body):
         pos = dev["position"]
         x, y = (pos["x"], pos["y"]) if pos else (None, None)
     check(x is not None or not locked, 400, "未标注的位置不能锁定")
-    result = db.execute("""
-        UPDATE assets_positions SET x=?, y=?, locked=?, version=version+1, updated_at=?
-        WHERE station=? AND device=? AND version=?
-    """, (x, y, locked, now(), dev["stationId"], dev["id"], dev["version"]))
-    check(result.rowcount == 1, 409, "记录已变更，请刷新")
+    clearing = "x" in body and x is None
+    check(not clearing or dev["marked"], 409, "当前设备尚未标注，请刷新核对")
+    check(clearing or "reason" not in body, 400, "仅清除标注时可填写原因")
+    reason = note(body, "reason", required=False)
+    check(len(reason) <= 200, 400, "清除原因最多 200 字")
+    if not db.in_transaction:
+        db.begin_write()
+    db.execute("SAVEPOINT assets_position_save")
+    try:
+        result = db.execute("""
+            UPDATE assets_positions SET x=?, y=?, locked=?, version=version+1, updated_at=?
+            WHERE station=? AND device=? AND version=? AND area=? AND locked=?
+        """, (x, y, locked, now(), dev["stationId"], dev["id"], dev["version"], dev["areaId"], dev["locked"]))
+        check(result.rowcount == 1, 409, "记录已变更，请刷新")
+        saved = _station_assets(db, station)[1][dev["id"]]
+        expected = dict(x=x, y=y) if x is not None else None
+        check(saved["position"] == expected and saved["locked"] == locked, 409, "标注保存结果不符，请刷新")
+        position_history.append(db, dev, saved, role, reason or None)
+        return _detail(db, saved)
+    except Exception:
+        db.execute("ROLLBACK TO assets_position_save")
+        raise
+    finally:
+        db.execute("RELEASE assets_position_save")
 
 
 def _detail(db, dev):
@@ -292,6 +312,9 @@ def handle(db, method, sid, tail, query, role, body):
         if len(tail) == 1:
             check(tail[0] in items, 404, "设备不存在")
             return _detail(db, items[tail[0]])
+        if len(tail) == 3 and tail[1:] == ["position", "history"]:
+            check(tail[0] in items, 404, "设备不存在")
+            return position_history.history(db, sid, tail[0])
         if len(tail) == 3 and tail[1:] == ["binding", "history"]:
             check(tail[0] in items, 404, "设备不存在")
             return catalog.binding_history(db, sid, tail[0])
@@ -320,8 +343,8 @@ def handle(db, method, sid, tail, query, role, body):
         check(not query, 400, "修改不支持查询参数")
         check(tail[0] in items, 404, "设备不存在")
         if tail[1] == "position":
-            _update_position(db, items[tail[0]], body)
-        elif tail[1] == "position-record":
+            return _update_position(db, station, items[tail[0]], body, role)
+        if tail[1] == "position-record":
             position_records.save(db, items[tail[0]], body, role)
         else:
             catalog.change_binding(db, items[tail[0]], body, role)
