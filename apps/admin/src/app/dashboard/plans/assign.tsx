@@ -21,7 +21,7 @@ import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { useWorkspace } from "../_components/workspace/workspace";
 import { canAssign, createTask, type PlanRow } from "./plan-data";
-import { dateProblem, matchesPeriod, periodLabel } from "./plan-dates";
+import { assignmentFields, dateProblem, matchesPeriod, periodLabel } from "./plan-dates";
 
 export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) {
   const { role, station, update } = useStation();
@@ -30,7 +30,10 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
   const [open, setOpen] = useState(false);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
-  const issue = dateProblem(start, end);
+  const [year, setYear] = useState("");
+  const [occurrence, setOccurrence] = useState("");
+  const { fields, issue: fieldIssue } = assignmentFields(year.trim(), occurrence.trim());
+  const issue = dateProblem(start, end) ?? fieldIssue;
   const blocked = busy || Boolean(failure?.conflict);
   if (!canAssign(role, plan)) return null;
   return (
@@ -41,6 +44,8 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
         if (show) {
           setStart("");
           setEnd("");
+          setYear("");
+          setOccurrence("");
         }
         setOpen(show);
       }}
@@ -60,10 +65,10 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
           <span className="text-muted-foreground text-xs">方案编号 {plan.id}</span>
           <p className="font-medium">{plan.name}</p>
           {"legacy" in plan ? (
-            <p className="text-muted-foreground text-xs">旧版方案无版本信息，无法指定计划日期。</p>
+            <p className="text-muted-foreground text-xs">旧版方案无版本信息，无法指定计划日期、年度和巡检次数。</p>
           ) : (
             <p className="text-muted-foreground text-xs">
-              方案 V{plan.version} · {plan.cycle} · 关联 {plan.bindings.length} 项标准
+              方案 V{plan.version} · 已启用 · {plan.cycle} · 关联 {plan.bindings.length} 项标准
             </p>
           )}
         </div>
@@ -72,9 +77,9 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
           className="space-y-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (blocked || issue) return;
+            if (blocked || issue || !fields) return;
             void execute(
-              (signal) => createTask(role, station.id, plan, start, signal, end),
+              (signal) => createTask(role, station.id, plan, start, signal, end, fields),
               (task) => {
                 setOpen(false);
                 update({ taskId: task.id });
@@ -84,6 +89,11 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
                   toast.warning("巡检任务已生成，回执与所选计划日期不符，请核对任务，避免重复派单。", {
                     description: `所选 ${periodLabel(start, end)}，回执 ${periodLabel(task.plannedDate, task.plannedEndDate)}`,
                   });
+                } else if (
+                  (fields.workYear !== undefined && task.workYear !== fields.workYear) ||
+                  (fields.occurrence !== undefined && task.occurrence !== fields.occurrence)
+                ) {
+                  toast.warning("巡检任务已生成，回执与所填年度或巡检次数不符，请核对任务，避免重复派单。");
                 } else {
                   toast.success("巡检任务已生成", {
                     description: `计划日期 · ${periodLabel(task.plannedDate, task.plannedEndDate)}`,
@@ -126,6 +136,35 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
               </div>
               <p className="text-muted-foreground text-xs leading-relaxed">
                 两项留空按派单当天（北京时间）安排。只填开始日期按单日安排，跨日也只生成一张任务。
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="min-w-0 space-y-1.5">
+                  <Label htmlFor="work-year">年度（选填）</Label>
+                  <Input
+                    id="work-year"
+                    name="workYear"
+                    inputMode="numeric"
+                    placeholder="四位年度"
+                    value={year}
+                    onChange={(event) => setYear(event.target.value)}
+                    disabled={blocked}
+                  />
+                </div>
+                <div className="min-w-0 space-y-1.5">
+                  <Label htmlFor="occurrence">第几次（选填）</Label>
+                  <Input
+                    id="occurrence"
+                    name="occurrence"
+                    inputMode="numeric"
+                    placeholder="正整数"
+                    value={occurrence}
+                    onChange={(event) => setOccurrence(event.target.value)}
+                    disabled={blocked}
+                  />
+                </div>
+              </div>
+              <p className="text-muted-foreground text-xs leading-relaxed">
+                年度可与计划开始年不同，留空时按计划开始年筛选。第几次仅标明本次序号，不会批量生成任务。
               </p>
               {issue && (
                 <p role="alert" className="text-destructive text-sm">

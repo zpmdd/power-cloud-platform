@@ -30,6 +30,7 @@ import { PlanPeriod, samePeriod } from "./plan-period";
 import { matchesTaskAction } from "./task-action";
 import { OriginalItemsNotice, Timeline } from "./task-detail";
 import { needsOriginalCheck, taskIssue, taskVersionKey } from "./task-history";
+import { taskCaption } from "./work-task";
 
 export const reviewLimit = 20;
 type ReviewProps = {
@@ -165,7 +166,7 @@ function ReviewRow({
             onChange={toggle}
           />
           <span className="space-y-1">
-            <span className="block font-medium">{task.title}</span>
+            <span className="block font-medium">{taskCaption(task)}</span>
             <span className="text-muted-foreground block text-xs">
               {task.id} · V{task.version} · <PlanPeriod task={task} />
             </span>
@@ -233,7 +234,9 @@ function ReviewPanel({
     `重新加载将放弃${discarded.join("及")}，无法恢复。`,
   );
   const keyword = query.trim().toLowerCase();
-  const visible = tasks.filter((task) => [task.title, task.id].some((value) => value.toLowerCase().includes(keyword)));
+  const visible = tasks.filter((task) =>
+    [taskCaption(task), task.id].some((value) => value.toLowerCase().includes(keyword)),
+  );
   const selected = visible.filter((task) => checked.has(task.id));
   const unverifiedCount = decision?.tasks.filter(needsOriginalCheck).length ?? 0;
   const stale =
@@ -337,7 +340,7 @@ function ReviewPanel({
               type="search"
               className="min-w-0 flex-1 basis-36"
               aria-label="筛选待审任务"
-              placeholder="任务名称或编号"
+              placeholder="名称、年度、第几次或编号"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -424,7 +427,7 @@ function ReviewPanel({
                     {task.id} · V{task.version}
                   </p>
                   <p className="text-muted-foreground text-xs">
-                    {task.title} · <PlanPeriod task={task} />
+                    {taskCaption(task)} · <PlanPeriod task={task} />
                   </p>
                   <OriginalItemsNotice task={task} compact />
                 </div>

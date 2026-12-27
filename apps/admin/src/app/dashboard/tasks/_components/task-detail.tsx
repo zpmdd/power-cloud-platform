@@ -38,6 +38,7 @@ import { PlanPeriod } from "./plan-period";
 import { PendingReceipt, taskAction } from "./task-action";
 import { hasTaskHistory, hasTaskItems, needsOriginalCheck, taskIssue } from "./task-history";
 import { TaskFacts, TaskItems } from "./work-fields";
+import { taskCaption } from "./work-task";
 
 const actions = {
   assign: { name: "生成任务", icon: ClipboardPlus },
@@ -506,7 +507,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
                       <DialogHeader>
                         <DialogTitle>确认归档这条巡检任务？</DialogTitle>
                         <DialogDescription className="[overflow-wrap:anywhere]">
-                          {task.title} · #{task.id} · V{task.version}
+                          {taskCaption(task)} · #{task.id} · V{task.version}
                           <span className="my-1 block">
                             <PlanPeriod task={task} />
                           </span>

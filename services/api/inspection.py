@@ -1,4 +1,5 @@
 """将当前启用的巡检方案转换为派单时的只读快照。"""
+import re
 from datetime import date
 
 from domain import check, now, plans
@@ -20,11 +21,12 @@ def assignment(db, sid, role, body):
     check(any(p["id"] == key for p in plans(sid, db)), 400, "方案无效")
     plan = standards.handle(db, "GET", sid, ["plans", key], {}, role, {})
     check(plan["enabled"], 409, "巡检方案已停用，请刷新后选择其他方案")
-    check(body.keys() <= {"planId", "planVersion", "plannedDate", "plannedEndDate"}, 400,
-          "派单仅接受方案编号、方案版本和计划起止日期，请核对字段名")
+    check(body.keys() <= {"planId", "planVersion", "plannedDate", "plannedEndDate", "workYear", "occurrence"},
+          400, "派单仅接受方案编号、方案版本、计划起止日期、年度和巡检次数，请核对字段名")
     check("plannedEndDate" not in body or "plannedDate" in body, 400, "指定结束日期时须填写计划开始日期")
     if "planVersion" not in body:
         check("plannedDate" not in body, 400, "指定计划日期时需传入方案版本")
+        check("workYear" not in body and "occurrence" not in body, 400, "指定年度或巡检次数时需传入方案版本")
         return {}  # 保留旧客户端的文字工单格式。
     version = body["planVersion"]
     check(type(version) is int and version > 0, 400, "方案版本无效")
@@ -45,4 +47,13 @@ def assignment(db, sid, role, body):
                     cycle=plan["cycle"], inspectionItems=items, answers=[])
     if end != day:
         snapshot["plannedEndDate"] = end
+    if "workYear" in body:
+        year = body["workYear"]
+        check(isinstance(year, str) and re.fullmatch(r"[1-9][0-9]{3}", year), 400, "请填写四位年度")
+        snapshot["workYear"] = year
+    if "occurrence" in body:
+        occurrence = body["occurrence"]
+        check(type(occurrence) is int and 0 < occurrence <= 9_007_199_254_740_991,
+              400, "巡检次数须为正整数，最大为 9007199254740991")
+        snapshot["occurrence"] = occurrence
     return snapshot

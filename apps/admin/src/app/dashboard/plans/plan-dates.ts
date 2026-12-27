@@ -2,6 +2,22 @@ import type { Task } from "@/lib/power";
 
 export type PlannedTask = Task & { plannedEndDate?: string };
 
+export function assignmentFields(year: string, occurrence: string) {
+  const fields: Pick<Task, "workYear" | "occurrence"> = {};
+  if (year) {
+    if (!/^[1-9][0-9]{3}$/.test(year)) return { issue: "请填写四位年度。" };
+    fields.workYear = year;
+  }
+  if (occurrence) {
+    const value = Number(occurrence);
+    if (!/^\d+$/.test(occurrence) || !Number.isSafeInteger(value) || value < 1) {
+      return { issue: "第几次须填写正整数，最大为 9007199254740991。" };
+    }
+    fields.occurrence = value;
+  }
+  return { fields, issue: null };
+}
+
 function validDay(day: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
   const date = new Date(day);

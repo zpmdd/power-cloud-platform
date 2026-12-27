@@ -97,11 +97,15 @@ export async function createTask(
   plannedDate: string,
   signal: AbortSignal,
   plannedEndDate = "",
+  fields: Pick<Task, "workYear" | "occurrence"> = {},
 ) {
   if (plan.stationId !== stationId) throw scopeError();
   if (!canAssign(role, plan)) throw new ApiError("当前角色或方案状态不允许生成任务。", 403);
   const body: Record<string, unknown> = { planId: plan.id };
   if ("legacy" in plan && (plannedDate || plannedEndDate)) throw new ApiError("旧版方案不支持指定计划日期。", 400);
+  if ("legacy" in plan && (fields.workYear !== undefined || fields.occurrence !== undefined)) {
+    throw new ApiError("旧版方案不支持指定年度和巡检次数。", 400);
+  }
   const issue = dateProblem(plannedDate, plannedEndDate);
   if (issue) throw new ApiError(issue, 400);
   if (plannedDate) body.plannedDate = plannedDate;
@@ -112,6 +116,8 @@ export async function createTask(
     const problem = detailProblem(plan, latest);
     if (problem) throw new ApiError(problem, 409);
     body.planVersion = plan.version;
+    if (fields.workYear !== undefined) body.workYear = fields.workYear;
+    if (fields.occurrence !== undefined) body.occurrence = fields.occurrence;
   }
   const task = await jsonRequest<PlannedTask>(role, stationPath(stationId, "tasks"), signal, {
     method: "POST",

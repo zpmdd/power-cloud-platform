@@ -21,6 +21,7 @@ import { answerText, type checkItems } from "./answers";
 import { latestRecord, recordedPhotos } from "./inspection-record";
 import { PhotoGallery } from "./photo-gallery";
 import { startYear } from "./plan-period";
+import { workTitle } from "./work-task";
 
 export function StationField() {
   const { station, stations, changeNotice, update } = useStation();
@@ -102,9 +103,9 @@ export function TaskFacts({ task, stationName }: { task: PlannedTask; stationNam
   const record = latestRecord(task);
   const fields = [
     ["电站名称", stationName],
-    ["年度", startYear(task)],
+    ["年度", task.workYear ?? (task.plannedDate ? `${startYear(task)}（计划开始年）` : "")],
     ["工作计划", task.workPlan],
-    ["工作任务", task.title],
+    ["工作任务", workTitle(task)],
     ["计划开始时间", task.plannedDate],
     ["计划结束时间", task.plannedEndDate ?? task.plannedDate],
     ["实际开始时间", record?.start?.replace("T", " ")],

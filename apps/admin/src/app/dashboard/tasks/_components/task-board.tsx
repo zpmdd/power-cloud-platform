@@ -24,7 +24,7 @@ import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
 import { type EditState, OriginalItemsNotice, TaskDetail, type TaskDraft } from "./task-detail";
 import { type TaskIssue, taskIssue, taskVersionKey } from "./task-history";
 import { WorkList } from "./work-list";
-import { matchesWorkTask, workYear } from "./work-task";
+import { matchesWorkTask, taskYear, workTag, workYear } from "./work-task";
 
 // 两个页面独立登录，链接只指向对应模式的首页。
 const padEnabled = !localIdentity || process.env.NEXT_PUBLIC_ACCOUNT_PAD === "1";
@@ -157,7 +157,8 @@ export function TaskBoard() {
     dirty.length > 0,
     `刷新将放弃本页全部 ${dirty.length} 张任务未提交的内容和选图，包括筛选隐藏的任务。重新加载后无法恢复。`,
   );
-  const years = new Set(all.map(startYear).filter(Boolean));
+  const yearOf = entry ? taskYear : startYear;
+  const years = new Set(all.map(yearOf).filter(Boolean));
   if (initialYear) years.add(initialYear);
   if (year.startsWith("value:")) years.add(year.slice("value:".length));
   const yearChoices = [...years].sort().reverse();
@@ -169,13 +170,10 @@ export function TaskBoard() {
   const matching = all.filter(
     (task) =>
       !reversed &&
-      (year === "all" || planValue(startYear(task)) === year) &&
+      (year === "all" || planValue(yearOf(task)) === year) &&
       overlapsPeriod(task, from, to) &&
       (workPlan === "all" || planValue(task.workPlan) === workPlan) &&
-      (!keyword ||
-        (entry
-          ? matchesWorkTask(task, keyword)
-          : [task.title, task.id, task.planId].some((value) => value.toLowerCase().includes(keyword)))),
+      (!keyword || matchesWorkTask(task, keyword)),
   );
   const filtered = matching.filter((task) => status === "all" || task.status === status);
   const incomplete = new Map<Task, TaskIssue>();
@@ -225,7 +223,7 @@ export function TaskBoard() {
       <div className="space-y-4">
         <PageHeading
           title="巡检任务"
-          detail={`${station.name} · ${role === "manager" ? "只读" : "按计划开始年度筛选，切换电站将同步工作台"}`}
+          detail={`${station.name} · ${role === "manager" ? "只读" : "切换电站将同步工作台"} · 按任务年度筛选，未填写时按计划开始年筛选`}
         />
         {wrongStation ? (
           <Pending error="任务列表与当前站点不符，请重新加载。" reload={refresh} />
@@ -279,7 +277,7 @@ export function TaskBoard() {
                     id="work-task"
                     type="search"
                     className="text-foreground"
-                    placeholder="任务名称、计划日期或编号"
+                    placeholder="名称、第几次、日期或编号"
                     value={query}
                     onChange={(e) => {
                       setQuery(e.target.value);
@@ -533,7 +531,7 @@ export function TaskBoard() {
                     className="pl-8"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="任务名称或编号"
+                    placeholder="名称、第几次、日期或编号"
                   />
                 </div>
                 <Button
@@ -564,6 +562,7 @@ export function TaskBoard() {
                   </span>
                   <span className="text-muted-foreground flex flex-wrap justify-between gap-1 text-xs tabular-nums">
                     <span>#{task.id.slice(0, 8)}</span>
+                    {workTag(task)}
                     <PlanPeriod task={task} />
                     {!task.plannedDate && !incomplete.get(task)?.historyIncomplete && (
                       <span>派单 {timestamp(task.history[0].at).slice(0, 16)}</span>
@@ -599,6 +598,7 @@ export function TaskBoard() {
                   任务编号 {selected.id} · V{selected.version}
                 </p>
                 <div className="flex flex-wrap gap-x-5 gap-y-1 pt-1 text-[0.8125rem] [overflow-wrap:anywhere] tabular-nums">
+                  {workTag(selected)}
                   <PlanPeriod task={selected} />
                   <span>执行周期 {selected.cycle?.trim() || "未记录"}</span>
                   {selected.planVersion !== undefined && <span>方案版本 V{selected.planVersion}</span>}

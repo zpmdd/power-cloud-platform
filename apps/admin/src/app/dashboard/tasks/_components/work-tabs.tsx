@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { Task } from "@/lib/power";
 
-import { workTitle } from "./work-task";
+import { workTag, workTitle } from "./work-task";
 
 type Props = {
   listTitle: string;
@@ -45,7 +45,7 @@ export function WorkTabs({ listTitle, tabs, current, locked, title, select, clos
             {listTitle}
           </TabsTrigger>
           {tabs.map((task) => {
-            const label = `${title(task)} · #${task.id}`;
+            const label = [title(task), workTag(task), `#${task.id}`].filter(Boolean).join(" · ");
             return (
               <div key={task.id} className="flex shrink-0 items-center">
                 <TabsTrigger

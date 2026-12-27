@@ -251,7 +251,7 @@ export function WorkList({
                           {workTitle(task)}
                         </button>
                         <p className="text-muted-foreground text-xs">
-                          #{task.id} · V{task.version}
+                          {task.workYear && `${task.workYear}年度 · `}#{task.id} · V{task.version}
                         </p>
                         <OriginalItemsNotice task={task} compact />
                         {issue.has(task) && <p className="text-xs">{issue.get(task)?.reason} · 只读</p>}
@@ -305,7 +305,7 @@ export function WorkList({
           title={
             { 填报: "填报巡检任务", 补充: "补充巡检任务", 查看: "查看详情", 审核: "巡检任务审核处理" }[action(selected)]
           }
-          description={`${selected.title} · #${selected.id} · V${selected.version}`}
+          description={`${workTitle(selected)} · #${selected.id} · V${selected.version}`}
         >
           {noticeText}
           {detail(selected, false)}
