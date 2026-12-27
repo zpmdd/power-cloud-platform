@@ -58,7 +58,9 @@ function UpdateDialog({ impact, ...actions }: EditorActions & { impact: PlanImpa
       {updates.map((latest) => {
         const current = plan.standards.find((row) => row.id === latest.id);
         if (!current) return null;
-        const count = impact.referenceCounts.find((ref) => ref.id === current.id)?.taskCount;
+        const count = impact.referenceCounts.find(
+          (ref) => ref.id === current.id && ref.version === current.version,
+        )?.taskCount;
         return (
           <section key={latest.id} className="space-y-2">
             <label className="flex items-start gap-2 font-medium [overflow-wrap:anywhere]">
@@ -74,7 +76,7 @@ function UpdateDialog({ impact, ...actions }: EditorActions & { impact: PlanImpa
               {current.name} · V{current.version} → V{latest.version}
             </label>
             <p className="text-muted-foreground text-xs">
-              本方案已派任务中，{count} 单留有该标准 V{current.version} 的项目快照。
+              本方案全期历史中，{count ?? "—"} 单留有该标准 V{current.version} 的项目快照。
               {!latest.items.length && "最新版没有项目，暂不可更新。"}
             </p>
             <StandardDiff before={current} after={latest} />
@@ -134,7 +136,7 @@ function PlanContents({ impact, historical, update }: { impact: PlanImpact; hist
             <StandardSection standard={standard} index={index} />
             <p className="text-muted-foreground text-xs wrap-anywhere">
               {historical && `标准编号 ${standard.id} · `}
-              本方案中有 {count ?? "—"} 个已派任务保留该标准 V{standard.version} 的项目快照。
+              本方案全期历史中，{count ?? "—"} 单留有该标准 V{standard.version} 的项目快照。
             </p>
             {prior && prior.version !== standard.version && (
               <details className="space-y-2">
@@ -179,13 +181,10 @@ export function Preview({
   const history = useResource<(PlanRevision | Standard)[]>(role, target.history ? `${path}/history` : null);
   const latest = history.data?.[0];
   const mismatch =
-    !!removed &&
+    isPlan &&
     !!history.data &&
-    (!latest ||
-      !("removed" in latest) ||
-      !latest.removed ||
-      latest.version !== removed.version ||
-      history.data.some((row) => row.stationId !== sid || row.id !== removed.id));
+    (history.data.some((row) => row.stationId !== sid || row.id !== target.id) ||
+      (!!removed && (!latest || !("removed" in latest) || !latest.removed || latest.version !== removed.version)));
   const selected = mismatch ? undefined : (history.data?.find((row) => String(row.version) === version) ?? latest);
   const previous = history.data?.find((row) => row.version === (selected?.version ?? 0) - 1);
   const query = selected ? `?version=${selected.version}` : "";
@@ -198,7 +197,13 @@ export function Preview({
     !!plan &&
     (plan.stationId !== sid ||
       plan.id !== target.id ||
-      (!!selected && plan.version !== selected.version) ||
+      (!!selected &&
+        (plan.version !== selected.version ||
+          !("bindings" in selected) ||
+          selected.bindings.length !== plan.bindings.length ||
+          selected.bindings.some(
+            (ref, index) => ref.id !== plan.bindings[index].id || ref.version !== plan.bindings[index].version,
+          ))) ||
       (!target.history && !currentPlan(plan)));
   function refresh() {
     close();

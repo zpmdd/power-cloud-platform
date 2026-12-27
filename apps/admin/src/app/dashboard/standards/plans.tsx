@@ -10,12 +10,13 @@ import { monthLabel, type Plan } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { type DispatchCounts, dispatchLabel } from "../plans/dispatch-counts";
 import { currentPlan } from "../plans/plan-data";
 import { PlanAction, planStates } from "./plan-editor";
 import { Preview, type PreviewTarget } from "./preview";
 import { type Configuration, Picker } from "./shared";
 
-type PlanRow = Configuration & { taskCount: number; executedCount: number };
+type PlanRow = Configuration & DispatchCounts & { executedCount: number };
 
 export function PlanList() {
   const { station, role, month } = useStation();
@@ -26,12 +27,16 @@ export function PlanList() {
   const query = new URLSearchParams({ month });
   if (search) query.set("q", search);
   if (status !== "all") query.set("enabled", status);
-  const { data, error, reload } = useResource<{ stationId: string; items: PlanRow[] }>(
+  const { data, error, reload } = useResource<{ stationId: string; month?: string; items: PlanRow[] }>(
     role,
     stationPath(station.id, `standards/plans?${query}`),
   );
-  const wrongSite = data && (data.stationId !== station.id || data.items.some((plan) => plan.stationId !== station.id));
-  const rows = wrongSite ? undefined : data?.items.filter(currentPlan);
+  const mismatch =
+    data &&
+    (data.stationId !== station.id ||
+      (data.month !== undefined && data.month !== month) ||
+      data.items.some((plan) => plan.stationId !== station.id));
+  const rows = mismatch ? undefined : data?.items.filter(currentPlan);
   function open(plan: Plan, history: boolean) {
     setPreview({ ...plan, kind: "plan", history });
   }
@@ -89,7 +94,7 @@ export function PlanList() {
           }}
         />
       </div>
-      {!rows && <Pending error={wrongSite ? "方案列表与当前站点不匹配，请刷新。" : error} reload={reload} />}
+      {!rows && <Pending error={mismatch ? "方案列表与当前站点或派单月份不匹配，请刷新。" : error} reload={reload} />}
       {rows?.length === 0 && <Empty>没有符合条件的巡检方案。</Empty>}
       {rows && rows.length > 0 && (
         <>
@@ -102,7 +107,7 @@ export function PlanList() {
                   <th className="text-right">计划执行数</th>
                   <th>派单状态</th>
                   <th>标准数</th>
-                  <th className="text-right">派单数</th>
+                  <th>当月派发</th>
                   <th className="text-right">当月执行数</th>
                   <th className="text-right">操作</th>
                 </tr>
@@ -122,7 +127,7 @@ export function PlanList() {
                       {plan.enabled ? "启用" : "停用"}
                     </td>
                     <td>{plan.bindings.length}</td>
-                    <td className="text-right">{plan.taskCount}</td>
+                    <td className="max-w-56 whitespace-normal">{dispatchLabel(plan)}</td>
                     <td className="text-right">{plan.executedCount}</td>
                     <td className="text-right">
                       <Button size="sm" variant="ghost" onClick={() => open(plan, false)}>
@@ -141,7 +146,7 @@ export function PlanList() {
           </div>
           <p className="text-muted-foreground border-t px-4 py-3 text-xs leading-relaxed">
             {monthLabel(month)}
-            按派单月统计，包含各版本任务。当月执行数为至少提交过一次的任务数，退回后再提交只计一次。计划执行数按周期填写，不触发自动派单。
+            按首次派单月统计各版本，调期不换月。有效单含归档，曾提交即计执行，退回重提只计一次。详情与历史展示方案全期影响。
           </p>
         </>
       )}

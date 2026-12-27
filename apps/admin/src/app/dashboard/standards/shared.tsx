@@ -21,6 +21,7 @@ import type { InspectionObject, Plan } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
+import type { DispatchCounts } from "../plans/dispatch-counts";
 
 export const inputTypes = { choice: "单选", multiChoice: "多选", number: "数值", text: "文本" };
 export const displayTypes = { check: "勾选", dropdown: "下拉" };
@@ -62,11 +63,10 @@ export type Configuration = Plan &
     bindings: Reference[];
   };
 export type PlanDetail = Configuration & { standards: Standard[] };
-export type PlanImpact = {
+export type PlanImpact = DispatchCounts & {
   plan: PlanDetail;
   previous: PlanDetail | null;
   updates: Standard[];
-  taskCount: number;
   versionTaskCount: number;
   unversionedTaskCount: number;
   referenceCounts: (Reference & { taskCount: number })[];

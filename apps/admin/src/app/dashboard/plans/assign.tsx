@@ -20,6 +20,8 @@ import { useOperation } from "@/hooks/use-resource";
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { useWorkspace } from "../_components/workspace/workspace";
+import { taskYear } from "../tasks/_components/work-task";
+import { dispatchLabel } from "./dispatch-counts";
 import { canAssign, createTask, type PlanRow } from "./plan-data";
 import { assignmentFields, dateProblem, matchesPeriod, periodLabel } from "./plan-dates";
 
@@ -71,6 +73,7 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
               方案 V{plan.version} · 已启用 · {plan.cycle} · 关联 {plan.bindings.length} 项标准
             </p>
           )}
+          <p className="text-muted-foreground text-xs">本次下达前的全期清单 · {dispatchLabel(plan)}</p>
         </div>
         <form
           id="create-inspection"
@@ -83,20 +86,27 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
               (task) => {
                 setOpen(false);
                 update({ taskId: task.id });
+                const version = task.planVersion ? `V${task.planVersion}` : "版本未记录";
+                const times = task.occurrence ? ` · 第${task.occurrence}次` : "";
+                const receipt = `${station.name} · 任务 ${task.id} V${task.version} · 方案 ${task.planId} ${version} · 年度 ${taskYear(task) || "未记录"}${times}`;
                 if (!("legacy" in plan) && task.planVersion !== plan.version) {
-                  toast.warning("巡检任务已生成，服务未确认方案版本，请核对任务中的巡检项目和计划日期。");
+                  toast.warning("巡检任务已生成，服务未确认方案版本，请核对任务中的巡检项目和计划日期。", {
+                    description: receipt,
+                  });
                 } else if (start && !matchesPeriod(task, start, end)) {
                   toast.warning("巡检任务已生成，回执与所选计划日期不符，请核对任务，避免重复派单。", {
-                    description: `所选 ${periodLabel(start, end)}，回执 ${periodLabel(task.plannedDate, task.plannedEndDate)}`,
+                    description: `${receipt} · 所选 ${periodLabel(start, end)}，回执 ${periodLabel(task.plannedDate, task.plannedEndDate)}`,
                   });
                 } else if (
                   (fields.workYear !== undefined && task.workYear !== fields.workYear) ||
                   (fields.occurrence !== undefined && task.occurrence !== fields.occurrence)
                 ) {
-                  toast.warning("巡检任务已生成，回执与所填年度或巡检次数不符，请核对任务，避免重复派单。");
+                  toast.warning("巡检任务已生成，回执与所填年度或巡检次数不符，请核对任务，避免重复派单。", {
+                    description: receipt,
+                  });
                 } else {
                   toast.success("巡检任务已生成", {
-                    description: `计划日期 · ${periodLabel(task.plannedDate, task.plannedEndDate)}`,
+                    description: `${receipt} · 首派计划 ${periodLabel(task.plannedDate, task.plannedEndDate)}`,
                   });
                 }
                 openPage("/dashboard/tasks");

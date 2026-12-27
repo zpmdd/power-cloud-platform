@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { ArrowRight, Download, FileUp } from "lucide-react";
 import { toast } from "sonner";
@@ -17,12 +17,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError } from "@/lib/api";
+import { statusNames, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { useWorkspace } from "../_components/workspace/workspace";
+import { taskYear } from "../tasks/_components/work-task";
 import { type CheckedImport, confirmImport, downloadTemplate, type ImportReport, previewImport } from "./import-data";
 import { type PlannedTask, periodLabel } from "./plan-dates";
+import { type ReceiptState, readReceipts } from "./receipt-status";
 
 const repeatWarning = "重新导入同一文件可能再次派单，请先到「巡检任务」核对。";
 
@@ -92,39 +95,101 @@ function Preview({ report, failed }: { report: ImportReport; failed: boolean }) 
   );
 }
 
+export function ReceiptStatus({ state }: { state?: ReceiptState }) {
+  if (!state) return <p>正在核对本站原号…</p>;
+  if (state.kind === "pending")
+    return (
+      <p>
+        待核 · {state.withdrawalUnverified ? "原号有撤派记录，原件尚未核清" : "暂未核清当前去向"}
+        。保留首派回执，请勿重复导入。
+      </p>
+    );
+  const { task } = state;
+  const period = periodLabel(task.plannedDate, task.plannedEndDate);
+  if (state.kind === "withdrawn")
+    return (
+      <div className="space-y-1">
+        <p>
+          已核撤派 · 只读 · 任务 V{task.version} · 撤派前计划 {period}
+        </p>
+        <p className="whitespace-pre-wrap">
+          {timestamp(state.event.at)} · {state.event.note}
+        </p>
+      </div>
+    );
+  return (
+    <p>
+      仍有效 · 任务 V{task.version} · {statusNames[task.status]} · 当前计划 {period}
+    </p>
+  );
+}
+
 function Receipt({ tasks, close }: { tasks: PlannedTask[]; close: () => void }) {
-  const { update } = useStation();
+  const { update, station, role } = useStation();
   const { openPage } = useWorkspace();
+  const [revision, refresh] = useState(0);
+  const [result, setResult] = useState<{ revision: number; rows?: ReceiptState[] } | undefined>(undefined);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void readReceipts(role, station.id, tasks, signal).then(
+      (rows) => {
+        if (!signal.aborted) setResult({ revision, rows });
+      },
+      () => {
+        if (!signal.aborted) setResult({ revision });
+      },
+    );
+    return () => controller.abort();
+  }, [role, station.id, tasks, revision]);
+  const current = result?.revision === revision ? result : undefined;
+  const rows = current?.rows;
+  const effective = rows?.filter((row) => row.kind === "effective").length;
+  const withdrawn = rows?.filter((row) => row.kind === "withdrawn").length;
+  const pending = rows?.filter((row) => row.kind === "pending").length;
   return (
     <div className="space-y-3">
       <p role="status" className="text-sm">
-        本批共 {tasks.length} 张巡检任务。可按下方编号在「巡检任务」中查阅。
+        本批首派回执 {tasks.length} 单
+        {rows && ` · 待核 ${pending} 单。已核部分中仍有效 ${effective} 单，已核撤派 ${withdrawn} 单。`}
+        {current && !rows && " · 清单未能读取，原号待核"}
       </p>
+      <p className="text-muted-foreground text-xs">
+        按本站完整原号核对，不受当前列表筛选影响。任务年度未填时按计划开始年。退出有效清单不代表导入失败，请勿重发。
+      </p>
+      <Button type="button" variant="outline" size="sm" disabled={!current} onClick={() => refresh(revision + 1)}>
+        重新核对原号
+      </Button>
       <ol className="max-h-[50dvh] divide-y overflow-y-auto rounded-lg border">
-        {tasks.map((task) => (
+        {tasks.map((task, index) => (
           <li key={task.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
             <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
               <p className="font-medium">{task.title}</p>
-              <p className="text-sm tabular-nums">{periodLabel(task.plannedDate, task.plannedEndDate)}</p>
+              <p className="text-sm tabular-nums">
+                首派计划 {periodLabel(task.plannedDate, task.plannedEndDate)} · 年度 {taskYear(task) || "未记录"}
+              </p>
               <p className="text-muted-foreground text-xs tabular-nums">
-                {task.planId} V{task.planVersion} · {task.inspectionItems?.length} 项
+                方案 {task.planId} V{task.planVersion} · {task.inspectionItems?.length} 项
               </p>
               <p className="text-xs">
-                任务编号 <code className="break-all select-all">{task.id}</code>
+                任务编号 <code className="break-all select-all">{task.id}</code> · 首派 V{task.version}
               </p>
+              <ReceiptStatus state={current && !rows ? { kind: "pending" } : rows?.[index]} />
             </div>
-            <Button
-              size="sm"
-              variant="outline"
-              aria-label={`查看任务详情 · ${task.id}`}
-              onClick={() => {
-                close();
-                update({ taskId: task.id });
-                openPage("/dashboard/tasks");
-              }}
-            >
-              查看详情 <ArrowRight />
-            </Button>
+            {rows?.[index]?.kind === "effective" && (
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={`查看任务详情 · ${task.id}`}
+                onClick={() => {
+                  close();
+                  update({ taskId: task.id });
+                  openPage("/dashboard/tasks");
+                }}
+              >
+                查看详情 <ArrowRight />
+              </Button>
+            )}
           </li>
         ))}
       </ol>
@@ -217,7 +282,9 @@ function ImportDialog({
           </DialogDescription>
         </DialogHeader>
         <Failure failure={failure} onRefresh={checked ? undefined : reset} />
-        {tasks && <Receipt tasks={tasks} close={() => changeOpen(false)} />}
+        {tasks?.every((task) => task.stationId === station.id) && (
+          <Receipt key={station.id} tasks={tasks} close={() => changeOpen(false)} />
+        )}
         {checked && (
           <>
             {failure && (

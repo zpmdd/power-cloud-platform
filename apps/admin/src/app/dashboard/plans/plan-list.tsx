@@ -27,6 +27,7 @@ import { TaskBoard } from "../tasks/_components/task-board";
 import { StandardTable, WorkDialog } from "../tasks/_components/work-fields";
 import { useWorkSelection } from "../tasks/_components/work-selection";
 import { Assign } from "./assign";
+import { dispatchLabel } from "./dispatch-counts";
 import { ImportTasks } from "./import-tasks";
 import {
   canAssign,
@@ -85,7 +86,7 @@ function Preview({ plan, reload }: PlanProps) {
       <div className="space-y-4 p-5">
         <p className="text-muted-foreground text-sm">旧版服务仅提供方案目录，暂无周期和标准版本信息。</p>
         <p className="text-sm tabular-nums">
-          已归档 {plan.archivedCount} 条 · 未归档 {plan.taskCount - plan.archivedCount} 条
+          有效清单中已归档 {plan.archivedCount} 条 · 未归档 {plan.effectiveCount - plan.archivedCount} 条
         </p>
         {!workspace && <Assign plan={plan} reload={reload} />}
       </div>
@@ -188,8 +189,12 @@ function PlanPanel({ plan, reload, stationName }: PlanProps & { stationName?: st
             <dd className="mt-1">{plannedCount(plan)}</dd>
           </div>
           <div>
-            <dt className="text-muted-foreground text-xs">累计执行数</dt>
-            <dd className="mt-1">{plan.executedCount}</dd>
+            <dt className="text-muted-foreground text-xs">{"legacy" in plan ? "有效清单已执行" : "累计执行数"}</dt>
+            <dd className="mt-1">{plan.executedCount ?? "待核"}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground text-xs">本方案 · 全期</dt>
+            <dd className="mt-1">{dispatchLabel(plan)}</dd>
           </div>
           <div className="min-w-0">
             <dt className="text-muted-foreground text-xs">描述</dt>
@@ -336,18 +341,16 @@ function Directory({
               <span>
                 计划执行数 <strong className="text-foreground font-semibold">{plannedCount(plan)}</strong>
               </span>
+              <span>{dispatchLabel(plan)}</span>
               <span>
-                派单数 <strong className="text-foreground font-semibold">{plan.taskCount}</strong>
-              </span>
-              <span>
-                累计执行数 <strong className="text-foreground font-semibold">{plan.executedCount}</strong>
+                已执行 <strong className="text-foreground font-semibold">{plan.executedCount ?? "待核"}</strong>
               </span>
             </span>
           </button>
         ))}
       </div>
       <p className="text-muted-foreground p-4 text-xs leading-relaxed">
-        计划执行数按周期填写。累计执行数按方案统计至少提交过一次的任务，退回重提只计一次。
+        计划执行数按周期填写。全期各版本按有效任务统计，提交过即计执行，退回重提只计一次。
       </p>
     </section>
   );
@@ -601,7 +604,10 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
                     <PlanIdentityCells plan={plan} />
                     <td>{plannedCount(plan)}</td>
                     <td>{"legacy" in plan ? "未记录" : plan.cycle}</td>
-                    <td>{plan.executedCount}</td>
+                    <td className="max-w-64 whitespace-normal">
+                      {plan.executedCount ?? "待核"}
+                      <span className="text-muted-foreground mt-1 block text-xs">{dispatchLabel(plan)}</span>
+                    </td>
                     <td>
                       {role === "operator" && local(plan) && !("legacy" in plan) ? (
                         <PlanSwitch plan={plan} saved={saved} reload={refresh} />
@@ -633,7 +639,7 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
         )}
         {rows && table.pager}
         <p className="text-muted-foreground border-t p-4 text-xs">
-          计划执行数按周期填写，未填显示为 —。累计执行数为本方案各版本至少提交过一次的任务数，退回重提只计一次。
+          计划执行数按周期填写，未填显示为 —。按各站本方案全期统计，有效单含归档，提交过即计执行，退回重提只计一次。
         </p>
       </section>
       {opened && active && (

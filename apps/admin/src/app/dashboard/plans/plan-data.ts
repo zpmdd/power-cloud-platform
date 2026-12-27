@@ -2,15 +2,24 @@ import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Plan, Role, Station, Task } from "@/lib/power";
 
 import type { Configuration, Reference, Revision, Standard } from "../standards/shared";
+import type { DispatchCounts } from "./dispatch-counts";
 import { dateProblem, type PlannedTask } from "./plan-dates";
 
 type SitePlan = Configuration & { stationId: string };
-type Counts = { taskCount: number; executedCount: number };
+type Counts = DispatchCounts & { executedCount: number };
 type OldPlan = Plan & { stationId?: string; enabled?: boolean; workPlan?: string; removed?: boolean };
-export type PlanRow = Counts & (SitePlan | (OldPlan & { stationId: string; legacy: true; archivedCount: number }));
+export type PlanRow =
+  | (SitePlan & Counts)
+  | (OldPlan & {
+      stationId: string;
+      legacy: true;
+      effectiveCount: number;
+      archivedCount: number;
+      executedCount: number | null;
+    });
 export type Details = SitePlan & { standards: (Standard & { stationId: string })[] };
 export type RemovedPlan = SitePlan & Revision & Counts & { removed: true };
-type Listing<T = SitePlan & Counts> = { stationId: string; items: T[] };
+type Listing<T = SitePlan & Counts> = { stationId: string; month?: string | null; items: T[] };
 
 // 旧版未记录移出标记。停用仍属现行，不能根据启停位决定目录。
 export function currentPlan(plan: Pick<Configuration, "id" | "removed">) {
@@ -23,6 +32,18 @@ export const detailPath = (stationId: string, id: string) =>
 const scopeError = () => new ApiError("方案与当前站点不匹配，请刷新后重试。", 403);
 const incomplete = () => new ApiError("巡检方案目录不完整，请刷新核对。", 409);
 
+export function legacyCounts(effective: Pick<Task, "status" | "history" | "historyIncomplete">[]) {
+  return {
+    effectiveCount: effective.length,
+    executedCount: effective.some(
+      (task) => task.historyIncomplete || !Array.isArray(task.history) || !task.history.length,
+    )
+      ? null
+      : effective.filter((task) => task.history.some(({ action }) => action === "submit")).length,
+    archivedCount: effective.filter((task) => task.status === "archived").length,
+  };
+}
+
 async function legacyPlans(role: Role, stationId: string, signal: AbortSignal, directory: boolean): Promise<PlanRow[]> {
   const plans = await jsonRequest<OldPlan[]>(role, stationPath(stationId, "plans"), signal);
   if (directory && !Array.isArray(plans)) throw incomplete();
@@ -34,20 +55,15 @@ async function legacyPlans(role: Role, stationId: string, signal: AbortSignal, d
   )
     throw scopeError();
 
-  return plans.filter(currentPlan).map(({ id, name, enabled, workPlan }) => {
-    const issued = tasks.filter((task) => task.planId === id);
-    return {
-      legacy: true,
-      stationId,
-      id,
-      name,
-      enabled,
-      workPlan,
-      taskCount: issued.length,
-      executedCount: issued.filter((task) => task.history.some(({ action }) => action === "submit")).length,
-      archivedCount: issued.filter((task) => task.status === "archived").length,
-    };
-  });
+  return plans.filter(currentPlan).map(({ id, name, enabled, workPlan }) => ({
+    legacy: true,
+    stationId,
+    id,
+    name,
+    enabled,
+    workPlan,
+    ...legacyCounts(tasks.filter((task) => task.planId === id)),
+  }));
 }
 
 export async function loadPlans(
@@ -64,7 +80,7 @@ export async function loadPlans(
     if (error instanceof ApiError && error.status === 404) return legacyPlans(role, stationId, signal, directory);
     throw error;
   }
-  if (directory && !Array.isArray(result.items)) throw incomplete();
+  if (result.month != null || (directory && !Array.isArray(result.items))) throw incomplete();
   if (result.stationId !== stationId || result.items.some((row) => row.stationId !== stationId)) throw scopeError();
   return result.items.filter(currentPlan);
 }
@@ -80,7 +96,7 @@ export async function readRemovedSite(site: Station, role: Role, signal: AbortSi
     signal,
   );
   if (result.stationId !== site.id) throw scopeError();
-  if (!Array.isArray(result.items)) throw incomplete();
+  if (result.month != null || !Array.isArray(result.items)) throw incomplete();
   for (const plan of result.items) {
     if (plan.stationId !== site.id) throw scopeError();
     if (
@@ -100,16 +116,18 @@ export async function readRemovedSite(site: Station, role: Role, signal: AbortSi
 function siteRows<T extends PlanRow>(site: Station, plans: T[]) {
   const ids = new Set<string>();
   return plans.map((plan) => {
+    const total = "legacy" in plan ? plan.effectiveCount : plan.taskCount;
     if (
       typeof plan.id !== "string" ||
       !plan.id.trim() ||
       ids.has(plan.id) ||
       typeof plan.name !== "string" ||
       !plan.name.trim() ||
-      !Number.isSafeInteger(plan.taskCount) ||
-      !Number.isSafeInteger(plan.executedCount) ||
-      plan.executedCount < 0 ||
-      plan.executedCount > plan.taskCount ||
+      !Number.isSafeInteger(total) ||
+      total < 0 ||
+      (plan.executedCount === null
+        ? !("legacy" in plan)
+        : !Number.isSafeInteger(plan.executedCount) || plan.executedCount < 0 || plan.executedCount > total) ||
       (plan.workPlan !== undefined && typeof plan.workPlan !== "string") ||
       (plan.enabled !== undefined && typeof plan.enabled !== "boolean")
     )

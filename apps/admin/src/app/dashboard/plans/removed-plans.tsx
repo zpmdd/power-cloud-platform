@@ -18,6 +18,7 @@ import { Empty, Pending } from "../_components/state";
 import { ListTools, useTableRows } from "../organization/list-tools";
 import { useStationBatch } from "../reports/owner-report";
 import { Preview } from "../standards/preview";
+import { dispatchBreakdown } from "./dispatch-counts";
 import { type RemovedPlan, readRemovedSite } from "./plan-data";
 
 type Row = RemovedPlan & { stationName: string };
@@ -41,8 +42,9 @@ export function RemovedRow({ plan, view }: { plan: Row; view: () => void }) {
         <div className="text-muted-foreground text-xs">{timestamp(plan.at)}</div>
       </td>
       <td className="min-w-40 wrap-anywhere whitespace-pre-wrap">{plan.reason}</td>
-      <td>
+      <td className="max-w-56 whitespace-normal">
         {plan.taskCount} / {plan.executedCount}
+        <span className="text-muted-foreground mt-1 block text-xs">{dispatchBreakdown(plan)}</span>
       </td>
       <td>
         <Button variant="ghost" size="sm" aria-label={`历史与影响 · ${plan.name} · ${plan.id}`} onClick={view}>
@@ -104,7 +106,7 @@ function RemovedDirectory({ sites }: { sites: Station[] }) {
         <DialogTitle>已移出的巡检方案</DialogTitle>
         <DialogDescription className="wrap-anywhere">
           {sites.length === 1 ? sites[0].name : `所选范围共 ${sites.length} 个电站`} ·
-          仅供查阅。保留原标准绑定和各版已派任务，累计执行数按曾提交的任务计。
+          仅供查阅。保留原标准绑定和各版已派任务，按全期有效单统计执行，曾提交即计一次。
         </DialogDescription>
       </DialogHeader>
       <section className="min-w-0 rounded-lg border">

@@ -1,3 +1,4 @@
+import { dispatchBreakdown } from "../plans/dispatch-counts";
 import {
   type CheckItem,
   type Configuration,
@@ -137,11 +138,12 @@ export function Issued({ impact }: { impact: PlanImpact }) {
   return (
     <div className="bg-muted/60 rounded-lg p-3 text-[0.8125rem] leading-relaxed">
       <p>
-        本方案累计已派 <strong>{impact.taskCount}</strong> 单 · V{impact.plan.version} 已派 {impact.versionTaskCount} 单
-        · 未记录方案版本 {impact.unversionedTaskCount} 单
+        本方案{impact.unverifiedCount ? "历史留存" : "累计已派"} <strong>{impact.taskCount}</strong> 单 · V
+        {impact.plan.version} 已派 {impact.versionTaskCount} 单 · 未记录方案版本 {impact.unversionedTaskCount} 单
       </p>
+      <p>全期各版本 · {dispatchBreakdown(impact)}</p>
       <p className="text-muted-foreground text-xs">
-        统计包含所有月份和已归档任务。旧式文字单没有项目快照。变更只影响后续派单，既有任务及记录均不改写。
+        各版派发和标准引用按原单留存，已核撤派仍保留历史。有效单含归档。变更只影响后续派单，既有记录不改写。
       </p>
     </div>
   );
