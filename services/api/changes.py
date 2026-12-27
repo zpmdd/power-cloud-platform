@@ -126,6 +126,11 @@ def _asset(tail, result):
     elif tail in (["register", "import"], ["register", "import.xlsx"]):
         for row in result["rows"]:
             yield "asset", "导入设备台账资料", row["id"], row["version"]
+    elif tail[:2] == ["register", "manual"]:
+        action = "登记手工台账" if len(tail) == 2 else "修订手工台账"
+        if tail[3:] == ["retire"]:
+            action = "手工台账退役留档"
+        yield "asset", action, result["id"], result["version"]
     elif tail[:1] == ["register"]:
         yield "asset", "修订设备台账资料", result["id"], result["version"]
     elif len(tail) == 2 and tail[1] == "binding":
