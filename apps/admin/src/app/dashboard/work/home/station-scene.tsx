@@ -1,4 +1,13 @@
-import { type FocusEvent, type KeyboardEvent, useId, useRef, useState } from "react";
+import {
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Crosshair, MapPin, Minus, Plus, X } from "lucide-react";
 
@@ -8,6 +17,7 @@ import { useStation } from "../../_components/scope";
 import { ScreenLink } from "../../_components/screen-link";
 import { amount } from "../../metering/metering";
 import { capacity, fieldValue, type SiteProfile } from "../../stations/profile";
+import { useLocalMap, useMapPan } from "../local-map";
 import type { SiteEnergy } from "./overview";
 import styles from "./overview.module.css";
 import { OverviewLink } from "./overview-link";
@@ -81,6 +91,32 @@ function Landscape({ zoom, solar }: { zoom: number; solar: boolean }) {
   );
 }
 
+function LocalScene({ url, zoom, children }: { url: string; zoom: number; children: ReactNode }) {
+  const viewport = useRef<HTMLElement>(null);
+  const { events } = useMapPan(viewport, zoom > 1);
+  useLayoutEffect(() => {
+    const box = viewport.current;
+    if (!box) return;
+    box.scrollLeft = ((zoom - 1) * box.clientWidth) / 2;
+    box.scrollTop = ((zoom - 1) * box.clientHeight) / 2;
+  }, [zoom]);
+  const size = `${zoom * 100}%`;
+  return (
+    <section ref={viewport} className={styles.viewport} aria-label="本站虚构底图" tabIndex={zoom > 1 ? 0 : -1}>
+      <div className={styles.plane} style={{ width: size, height: size }}>
+        <div
+          aria-hidden
+          className={styles.photo}
+          data-pan={zoom > 1}
+          style={{ backgroundImage: `url("${url}")` }}
+          {...events}
+        />
+        {children}
+      </div>
+    </section>
+  );
+}
+
 const scales = [1, 1.3, 1.7, 2.2, 3];
 
 export function StationScene({
@@ -95,7 +131,23 @@ export function StationScene({
   const { station, stations, role, month, changeNotice, update } = useStation();
   const { sites, label, selectable } = stationOptions(stations);
   const stationName = label(station);
+  const scene = useRef<HTMLElement>(null);
+  const { url, picker, reset, active } = useLocalMap();
   const [level, setLevel] = useState(1);
+  useLayoutEffect(() => {
+    setLevel(url ? 0 : 1);
+  }, [url]);
+  // 总览的统计范围独立于选站，仅读取同一面板内发电与设备的开关。
+  useEffect(() => {
+    if (!active) return;
+    const scope = scene.current
+      ?.closest(`.${styles.columns}`)
+      ?.querySelector(`.${styles.column}:first-child > .${styles.switcher}`);
+    if (!scope) return;
+    const observer = new MutationObserver(reset);
+    observer.observe(scope, { subtree: true, attributeFilter: ["aria-pressed"] });
+    return () => observer.disconnect();
+  }, [active, reset]);
   const [open, setOpen] = useState(false);
   const cardId = useId();
   const marker = useRef<HTMLButtonElement>(null);
@@ -115,9 +167,63 @@ export function StationScene({
     if (kwh === undefined) return error ? "未取得" : "读取中…";
     return kwh === null ? "尚未上报" : `${amount(kwh, "kWh")} kWh`;
   }
+  const pin = (
+    <div
+      className={styles.pin}
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") setOpen(true);
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === "mouse") setOpen(false);
+      }}
+    >
+      <button
+        type="button"
+        {...cardKeys}
+        ref={marker}
+        aria-expanded={open}
+        aria-controls={open ? cardId : undefined}
+        aria-label={`查看${stationName}信息`}
+        className={styles.marker}
+        onClick={() => setOpen(true)}
+      >
+        <MapPin />
+        <span>{stationName}</span>
+      </button>
+      {open && (
+        <div className={styles.card} id={cardId}>
+          <h4>
+            {stationName}
+            <button type="button" aria-label="收起站点信息" {...cardKeys} onClick={close}>
+              <X />
+            </button>
+          </h4>
+          <dl>
+            <div>
+              <dt>装机容量</dt>
+              <dd>{capacity(station.capacityMW)} MW</dd>
+            </div>
+            <div>
+              <dt>电压等级</dt>
+              <dd>{profile ? fieldValue(profile, "voltageLevel") : "未提供"}</dd>
+            </div>
+            <div>
+              <dt>{month} 发电量</dt>
+              <dd>{reading(energy?.monthly.actualKwh)}</dd>
+            </div>
+            <div>
+              <dt>{month.slice(0, 4)} 年发电量</dt>
+              <dd>{reading(energy?.annual.actualKwh)}</dd>
+            </div>
+          </dl>
+          <OverviewLink {...cardKeys} view="operations" />
+        </div>
+      )}
+    </div>
+  );
   return (
-    <section className={styles.scene} aria-label="授权站点定位">
-      <Landscape zoom={scales[level]} solar={profile?.energyType === "光伏"} />
+    <section ref={scene} className={styles.scene} data-local={Boolean(url)} aria-label="授权站点定位">
+      {!url && <Landscape zoom={scales[level]} solar={profile?.energyType === "光伏"} />}
       <div className={styles.pick}>
         <select
           aria-label="定位授权站点"
@@ -143,7 +249,7 @@ export function StationScene({
           >
             <Plus />
           </button>
-          <button type="button" aria-label="恢复场景比例" onClick={() => setLevel(1)}>
+          <button type="button" aria-label="恢复场景比例" onClick={() => setLevel(url ? 0 : 1)}>
             <Crosshair />
           </button>
           <button type="button" aria-label="缩小场景" disabled={!level} onClick={() => setLevel(level - 1)}>
@@ -151,61 +257,20 @@ export function StationScene({
           </button>
         </div>
       </div>
-      <div
-        className={styles.pin}
-        onPointerEnter={(event) => {
-          if (event.pointerType === "mouse") setOpen(true);
-        }}
-        onPointerLeave={(event) => {
-          if (event.pointerType === "mouse") setOpen(false);
-        }}
-      >
-        <button
-          type="button"
-          {...cardKeys}
-          ref={marker}
-          aria-expanded={open}
-          aria-controls={open ? cardId : undefined}
-          aria-label={`查看${stationName}信息`}
-          className={styles.marker}
-          onClick={() => setOpen(true)}
-        >
-          <MapPin />
-          <span>{stationName}</span>
-        </button>
-        {open && (
-          <div className={styles.card} id={cardId}>
-            <h4>
-              {stationName}
-              <button type="button" aria-label="收起站点信息" {...cardKeys} onClick={close}>
-                <X />
-              </button>
-            </h4>
-            <dl>
-              <div>
-                <dt>装机容量</dt>
-                <dd>{capacity(station.capacityMW)} MW</dd>
-              </div>
-              <div>
-                <dt>电压等级</dt>
-                <dd>{profile ? fieldValue(profile, "voltageLevel") : "未提供"}</dd>
-              </div>
-              <div>
-                <dt>{month} 发电量</dt>
-                <dd>{reading(energy?.monthly.actualKwh)}</dd>
-              </div>
-              <div>
-                <dt>{month.slice(0, 4)} 年发电量</dt>
-                <dd>{reading(energy?.annual.actualKwh)}</dd>
-              </div>
-            </dl>
-            <OverviewLink {...cardKeys} view="operations" />
-          </div>
-        )}
-      </div>
+      {url ? (
+        <LocalScene key={url} url={url} zoom={scales[level]}>
+          {pin}
+        </LocalScene>
+      ) : (
+        pin
+      )}
       <div className={styles.caption}>
-        <span>虚构示意 · 非实景　{scales[level]}×</span>
+        <span>
+          {url ? "本站虚构底图" : "虚构示意 · 非实景"}　{scales[level]}×
+        </span>
+        {url && level > 0 && <span>拖动平移</span>}
         <ScreenLink role={role} site={station} month={month} />
+        <div className={styles.layers}>{picker}</div>
       </div>
     </section>
   );

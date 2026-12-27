@@ -400,6 +400,57 @@
   min-height: 544px;
   background: #193f4a;
 }
+.scene[data-local="true"] {
+  display: grid;
+  grid-template-rows: auto minmax(510px, 1fr) auto;
+  gap: var(--gap);
+  padding-block: var(--gap);
+}
+.scene[data-local="true"] :is(.pick, .caption) {
+  position: static;
+  margin-inline: var(--gap);
+}
+.viewport {
+  position: relative;
+  overflow: auto;
+  overscroll-behavior: contain;
+  container-type: inline-size;
+}
+.viewport:focus-visible {
+  outline: 2px solid #ffda88;
+  outline-offset: -2px;
+}
+.plane {
+  position: relative;
+}
+.photo {
+  position: absolute;
+  inset: 0;
+  background: #041f3f center / contain no-repeat;
+}
+.photo[data-pan="true"] {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.photo[data-pan="true"]:active {
+  cursor: grabbing;
+}
+.layers {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: min(6px, var(--radius));
+  background: #041f3fe6;
+}
+.layers [data-slot="button"] {
+  background: #093863;
+  color: #edfaff;
+  border-color: #4385a6;
+}
+.layers [data-slot="button"]:hover {
+  background: #116895;
+  border-color: var(--ice);
+}
 .landscape,
 .scene::before {
   position: absolute;
@@ -584,4 +635,8 @@
   .caption {
     justify-content: center;
   }
+}
+.plane .pin {
+  top: 50%;
+  max-width: calc(100cqi - 18px);
 }

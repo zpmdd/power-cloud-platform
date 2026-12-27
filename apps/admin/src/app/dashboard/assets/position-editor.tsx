@@ -1,4 +1,4 @@
-import { type MouseEvent, type PointerEvent, useLayoutEffect, useRef, useState } from "react";
+import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
 import {
@@ -21,6 +21,7 @@ import { useOperation } from "@/hooks/use-resource";
 
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { useLocalMap, useMapPan } from "../work/local-map";
 import { AreaFrames, AreaKey, buildAreaFrames, validPositions } from "./area-frames";
 import { devicePageSize } from "./asset-device-page";
 import { boundaryRelation, type Control, frameView, markerGroups, pickedPoint, stationOutline } from "./asset-map";
@@ -99,34 +100,10 @@ function StationGrid({
   const viewport = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const focus = useRef<Point | null>(null);
-  const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
-  const dragged = useRef<boolean>(false);
-  const canPan = illustrated && zoom > 100;
+  const { url, picker } = useLocalMap();
+  const canPan = (illustrated === true || Boolean(url)) && zoom > 100;
+  const { dragged, events } = useMapPan(viewport, canPan);
   const sketch = frames?.some((frame) => frame.polygon);
-  function startPan(event: PointerEvent<HTMLButtonElement>) {
-    dragged.current = false;
-    const box = viewport.current;
-    if (!canPan || !box || !event.isPrimary || event.button !== 0) return;
-    drag.current = {
-      id: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-      left: box.scrollLeft,
-      top: box.scrollTop,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }
-  function pan(event: PointerEvent<HTMLButtonElement>) {
-    const box = viewport.current;
-    const start = drag.current;
-    if (!box || !start || start.id !== event.pointerId) return;
-    const dx = event.clientX - start.x;
-    const dy = event.clientY - start.y;
-    if (!dragged.current && Math.hypot(dx, dy) < 5) return;
-    dragged.current = true;
-    box.scrollLeft = start.left - dx;
-    box.scrollTop = start.top - dy;
-  }
   function selectPin(id: string) {
     const panel = grid.current?.closest('[role="tabpanel"]');
     select(id);
@@ -287,6 +264,10 @@ function StationGrid({
           </div>
         </div>
       </div>
+      <div className="text-muted-foreground mt-2">
+        {picker}
+        {url && <p className="mt-1 text-xs">底图按网格铺满，仅作相对位置参考。切换设备或范围后需重新选择。</p>}
+      </div>
       <div
         ref={viewport}
         className="relative h-[clamp(16rem,54cqi,28rem)] overflow-auto overscroll-contain pt-7 pr-7 pb-12 pl-14"
@@ -297,12 +278,11 @@ function StationGrid({
           style={{
             width: `${zoom}%`,
             height: `${zoom}%`,
-            backgroundImage:
-              "linear-gradient(to right, var(--border) 1px, transparent 1px), linear-gradient(to bottom, var(--border) 1px, transparent 1px)",
-            backgroundSize: "10% 10%",
+            backgroundImage: `linear-gradient(to right, var(--border) 1px, transparent 1px), linear-gradient(to bottom, var(--border) 1px, transparent 1px)${url ? `, url("${url}")` : ""}`,
+            backgroundSize: "10% 10%, 10% 10%, 100% 100%",
           }}
         >
-          {sketch && <SketchBackground />}
+          {!url && sketch && <SketchBackground />}
           {["0%", "50%", "100%"].map((label) => (
             <span key={label} className="pointer-events-none" aria-hidden>
               <span className="absolute top-full mt-5 -translate-x-1/2" style={{ left: label }}>
@@ -326,11 +306,7 @@ function StationGrid({
               type="button"
               aria-label={reading ? "点击网格读取相对位置，按回车读取中心点" : editHint}
               onClick={reading || (place && visible) ? pick : undefined}
-              onPointerDown={startPan}
-              onPointerMove={pan}
-              onLostPointerCapture={() => {
-                drag.current = null;
-              }}
+              {...events}
               className={cn(
                 "focus-visible:ring-ring absolute inset-0 size-full focus-visible:ring-2",
                 canPan ? "cursor-grab! touch-none select-none active:cursor-grabbing!" : "cursor-crosshair!",
