@@ -52,12 +52,14 @@ def _current(db, sid, items):
             row["type"], row["manufacturer"] = pairs[0]
         else:
             row.update(type="", manufacturer="", status="conflict")
+            row.pop("registeredManufacturerName", None)
         result[model] = row
     return result
 
 
-def _save(db, row, body, role):
-    check(isinstance(body, dict) and body.keys() == {"version", "type", "manufacturer", "enabled", "note", "reason"},
+def _revision(row, body, role):
+    fields = {"version", "type", "manufacturer", "enabled", "note", "reason"}
+    check(isinstance(body, dict) and body.keys() - {"registeredManufacturerName"} == fields,
           400, "请提交完整的型号设置、版本及原因")
     check(type(body["enabled"]) is bool and type(body["version"]) is int and body["version"] >= 0,
           400, "启用状态须为布尔值，版本须为非负整数")
@@ -71,8 +73,23 @@ def _save(db, row, body, role):
     check(body["type"] == row["type"] and body["manufacturer"] == row["manufacturer"],
           409, "型号的设备类型或厂家已变化，请刷新后核对")
     status = "enabled" if body["enabled"] else "disabled"
-    check(row["status"] != status or row["note"] != note, 400, "型号登记状态和备注未修改")
+    # 旧版只提交状态和备注。缺省沿用上版全称，普通厂家始终用于核对设备目录。
+    previous = row.get("registeredManufacturerName", "")
+    name = body.get("registeredManufacturerName", previous)
+    check(isinstance(name, str), 400, "厂家工商登记全称须为文本")
+    name = name.strip(_TRIM)
+    check(len(name) <= 100 and not any(c in name for c in "\r\n\u2028\u2029"),
+          400, "厂家工商登记全称须为不超过 100 字的单行文本")
+    check(row["status"] != status or row["note"] != note or name != previous,
+          400, "登记状态、厂家工商登记全称和备注均未修改")
     updated = dict(row, status=status, version=row["version"] + 1, note=note, reason=reason, at=now(), role=role)
+    if "registeredManufacturerName" in body:
+        updated["registeredManufacturerName"] = name
+    return updated
+
+
+def _save(db, row, body, role):
+    updated = _revision(row, body, role)
     result = db.execute("""
         INSERT INTO assets_model_settings(station,model,version,snapshot)
         VALUES(?,?,?,?) ON CONFLICT(station,model,version) DO NOTHING

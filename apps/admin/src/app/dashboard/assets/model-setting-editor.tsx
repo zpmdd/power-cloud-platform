@@ -11,16 +11,23 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 
-import type { ModelSetting } from "../_components/asset-model";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
-import { type RegistrationStatus, type SettingChange, settingChange, verifiedSetting } from "./model-registration";
+import {
+  type ModelSetting,
+  type RegistrationStatus,
+  type SettingChange,
+  settingChange,
+  validRegisteredName,
+  verifiedSetting,
+} from "./model-registration";
 
 export function ModelSettingEditor({
   setting,
@@ -41,10 +48,14 @@ export function ModelSettingEditor({
   const { busy, failure, execute } = useOperation();
   const initial = setting.status === "enabled" || setting.status === "disabled" ? setting.status : undefined;
   const [status, setStatus] = useState<RegistrationStatus | undefined>(initial);
+  const previousName = setting.registeredManufacturerName ?? "";
+  const [registeredName, setRegisteredName] = useState(previousName);
+  const validName = validRegisteredName(registeredName.trim());
   const [note, setNote] = useState(setting.note);
   const [reason, setReason] = useState("");
   const review = Boolean(failure?.conflict);
-  const dirty = review || initial !== status || note !== setting.note || reason !== "";
+  const dirty =
+    review || initial !== status || registeredName !== previousName || note !== setting.note || reason !== "";
   const { confirmDiscard, discardDialog } = useDiscardChanges(
     dirty,
     review
@@ -56,7 +67,7 @@ export function ModelSettingEditor({
     setBlocked(true);
     return () => setBlocked(false);
   }, [setBlocked]);
-  const change = settingChange(setting, status, note, reason);
+  const change = settingChange(setting, status, note, reason, registeredName);
   const disabled = busy || review || role !== "operator" || setting.stationId !== station.id;
   const noteLength = Array.from(note.trim()).length;
   const reasonLength = Array.from(reason.trim()).length;
@@ -110,7 +121,7 @@ export function ModelSettingEditor({
         >
           <fieldset disabled={disabled} className="min-w-0 space-y-4">
             <legend className="text-sm font-medium [overflow-wrap:anywhere]">
-              {setting.type} · {setting.manufacturer} · 全站关联 {setting.deviceIds.length} 台
+              {setting.type} · 目录厂家　{setting.manufacturer} · 全站关联 {setting.deviceIds.length} 台
             </legend>
             <div className="space-y-2">
               <div className="flex flex-wrap gap-4">
@@ -132,6 +143,24 @@ export function ModelSettingEditor({
               <p className="text-muted-foreground text-xs leading-relaxed">
                 只决定本站台账能否选用该型号，不改变现役设备和已有登记。请仅填写虚构资料。
               </p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="model-registered-name">厂家工商登记全称（选填）</Label>
+              <Input
+                id="model-registered-name"
+                value={registeredName}
+                onChange={(event) => setRegisteredName(event.target.value)}
+                aria-invalid={!validName}
+                aria-describedby="model-registered-name-hint"
+              />
+              <p id="model-registered-name-hint" className="text-muted-foreground text-xs">
+                本站虚构登记，未作工商核验。限 100 字，留空显示“未登记”。
+              </p>
+              {!validName && (
+                <p role="alert" className="text-destructive text-xs">
+                  全称须为不超过 100 字的单行文本。
+                </p>
+              )}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="model-setting-note">型号备注（选填）</Label>
@@ -160,8 +189,8 @@ export function ModelSettingEditor({
               备注最多 300 字，原因须填写 1 至 200 字，首尾空白不计。
             </p>
           )}
-          {initial && initial === status && note.trim() === setting.note && (
-            <p className="text-muted-foreground text-xs">请修改登记状态或备注后再保存。</p>
+          {initial && initial === status && registeredName.trim() === previousName && note.trim() === setting.note && (
+            <p className="text-muted-foreground text-xs">请修改登记状态、厂家工商登记全称或备注后再保存。</p>
           )}
           <Failure failure={failure} onRefresh={dismiss} />
           {review && children}

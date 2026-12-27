@@ -20,6 +20,21 @@ ROW = f"register/{DEVICE}"
 CONFIRM = ROW + "/model"
 
 
+class ManufacturerNameTest(unittest.TestCase):
+    def test_name_revision_and_legacy_note(self):
+        first = dict(stationId="虚构站", model="虚构型号", deviceIds=["虚构设备"], status="enabled",
+                     version=1, type="虚构仪表", manufacturer="虚构目录厂家", note="")
+        body = dict(version=1, type=first["type"], manufacturer=first["manufacturer"],
+                    enabled=True, note="", reason="补充虚构全称")
+        name = "虚构仪表制造有限公司"
+        second = assets.model_settings._revision(first, dict(body, registeredManufacturerName=f" {name} "), "operator")
+        third = assets.model_settings._revision(second, dict(body, version=2, note="虚构备注"), "operator")
+        self.assertNotIn("registeredManufacturerName", first)
+        self.assertEqual((second["version"], second["registeredManufacturerName"]), (2, name))
+        self.assertEqual((third["version"], third["registeredManufacturerName"], third["manufacturer"]),
+                         (3, name, first["manufacturer"]))
+
+
 class ModelSettingsTest(unittest.TestCase):
     def setUp(self):
         self.db = testkit.module_db(self)

@@ -11,14 +11,13 @@ import { ListTools } from "../organization/list-tools";
 import { Choice, Keyword } from "./asset-filters";
 import type { Model } from "./assets";
 import { ModelDeviceList, type ModelRow } from "./model-device-list";
-import { registrationFor, type SettingsResource } from "./model-registration";
+import { registeredNameText, registrationFor, type SettingsResource } from "./model-registration";
 import { RegistrationLabel, SettingsUnavailable } from "./model-settings-panel";
 
-export function matchesKeyword(model: Model, keyword: string, conflict = false) {
+export function matchesKeyword(model: Model, keyword: string, conflict = false, registeredName?: string) {
   const text = keyword.trim().toLowerCase();
-  return (
-    model.model.toLowerCase().includes(text) || (!conflict && (model.manufacturer || "").toLowerCase().includes(text))
-  );
+  if (model.model.toLowerCase().includes(text)) return true;
+  return !conflict && [model.manufacturer, registeredName].some((name) => name?.toLowerCase().includes(text));
 }
 
 export function ModelWorkspace({
@@ -53,7 +52,10 @@ export function ModelWorkspace({
   );
   const filtered = items.filter(({ model, setting }) => {
     const conflict = setting?.status === "conflict";
-    return (!type || (!conflict && model.type === type)) && matchesKeyword(model, keyword, conflict);
+    return (
+      (!type || (!conflict && model.type === type)) &&
+      matchesKeyword(model, keyword, conflict, setting?.registeredManufacturerName)
+    );
   });
   const pages = Math.max(1, Math.ceil(filtered.length / size));
   const current = Math.min(page, pages);
@@ -95,7 +97,7 @@ export function ModelWorkspace({
           }}
         />
         <Keyword
-          label="关键字（型号/厂家）"
+          label="关键字（型号/目录厂家/工商全称）"
           value={keyword}
           change={(value) => {
             setKeyword(value);
@@ -104,7 +106,7 @@ export function ModelWorkspace({
         />
       </ListTools>
       <p className="text-muted-foreground px-4 pb-3 text-xs">
-        仅列本站当前设备范围关联的型号。勾选可跨页保留，修改查询条件清空选择。登记状态只影响后续登记。
+        仅列本站当前设备范围关联的型号。工商全称仅为本站虚构登记，未作工商核验。勾选可跨页保留，修改查询条件清空选择。登记状态只影响后续登记。
       </p>
       {(settings.error !== undefined || (settings.data !== undefined && items.some((row) => !row.setting))) && (
         <SettingsUnavailable settings={settings} />
@@ -156,7 +158,12 @@ export function ModelWorkspace({
                       onChange={(e) => toggle([code], e.target.checked)}
                     />
                   </td>
-                  <td>{conflict ? "待核对" : model.manufacturer || "—"}</td>
+                  <td className="max-w-64 min-w-40 wrap-anywhere whitespace-normal">
+                    {registeredNameText(setting, settings)}
+                    <p className="text-muted-foreground mt-1 text-xs">
+                      目录厂家　{conflict ? "待核对" : model.manufacturer || "—"}
+                    </p>
+                  </td>
                   <td>
                     <button
                       type="button"

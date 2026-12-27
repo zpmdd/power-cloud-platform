@@ -7,10 +7,15 @@ import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { roles, timestamp } from "@/lib/power";
 
-import { type ModelSetting, modelStatusLabels } from "../_components/asset-model";
+import { modelStatusLabels } from "../_components/asset-model";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
-import { type SettingsResource, validSettingHistory } from "./model-registration";
+import {
+  type ModelSetting,
+  registeredNameText,
+  type SettingsResource,
+  validSettingHistory,
+} from "./model-registration";
 import { ModelSettingEditor } from "./model-setting-editor";
 
 const colors = {
@@ -95,8 +100,9 @@ function SettingHistory({ setting }: { setting: ModelSetting }) {
               {item.at && <time dateTime={item.at}>{timestamp(item.at)}</time>}
             </div>
             <p>
-              {item.type} · {item.manufacturer}
+              {item.type} · 目录厂家　{item.manufacturer}
             </p>
+            <p>厂家工商登记全称　{registeredNameText(item)}</p>
             <p className="whitespace-pre-wrap">备注　{item.note || "无"}</p>
             <p className="whitespace-pre-wrap">原因　{item.reason}</p>
             <p className="text-muted-foreground">当时关联设备　{item.deviceIds.join("、")}</p>
@@ -142,6 +148,15 @@ export function ModelSettingsPanel({
       <p className="text-muted-foreground text-xs leading-relaxed">
         仅启用后可在本站台账中选择该型号。停用保留已有登记，现役设备不变。
       </p>
+      {!conflict && (
+        <div className="space-y-1 wrap-anywhere">
+          <p>目录厂家　{setting.manufacturer}</p>
+          <p>厂家工商登记全称　{registeredNameText(setting)}</p>
+          <p className="text-muted-foreground text-xs">
+            基本资料中的厂家来自设备目录。工商全称由本站单独登记，仅限虚构资料，未作工商核验。
+          </p>
+        </div>
+      )}
       {conflict && (
         <p role="alert" className="text-destructive">
           本站同型号的类型或厂家资料冲突，暂不能设置或登记。
