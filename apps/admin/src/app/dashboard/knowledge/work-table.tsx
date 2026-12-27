@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
-import { FaultHoursNote, PendingHours } from "../defects/current-duration";
+import { FaultHoursCell, FaultHoursNote } from "../defects/current-duration";
 import { StatusLabel } from "../defects/fields";
 import { type KnowledgeCase, recorded } from "./case-info";
 import { ShareDialog, useSharePreview } from "./case-table";
@@ -149,14 +149,24 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                       <td className="min-w-28 whitespace-normal tabular-nums">{recorded(row.recoveredAt, "—")}</td>
                     </>
                   )}
-                  <td className="whitespace-nowrap tabular-nums" title="发现至本次记录恢复，缺少有效起止时刻时不估算">
-                    {faultHours(row)}
-                  </td>
+                  {manage && "status" in row ? (
+                    <FaultHoursCell item={row} />
+                  ) : (
+                    <td
+                      className={
+                        manage
+                          ? "min-w-28 text-center whitespace-nowrap tabular-nums"
+                          : "whitespace-nowrap tabular-nums"
+                      }
+                      title="发现至本次记录恢复，缺少有效起止时刻时不估算"
+                    >
+                      {faultHours(row)}
+                    </td>
+                  )}
                   {manage && (
                     <>
                       <td className="whitespace-nowrap">
                         {status === "example" ? "独立案例" : <StatusLabel status={status} />}
-                        {"status" in row && <PendingHours item={row} />}
                       </td>
                       <td>
                         <div className="flex items-center gap-2 whitespace-nowrap">

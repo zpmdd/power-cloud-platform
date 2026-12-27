@@ -42,14 +42,7 @@ function Estimate({ period, compact }: { period: { start: number; reported: numb
   const current = useSyncExternalStore(subscribe, readClock, initialClock);
   if (current === null) return null;
   const seconds = secondsSinceDiscovery(period, current);
-  if (compact) {
-    return seconds === null ? null : (
-      <span className="text-muted-foreground mt-1 block text-xs whitespace-nowrap tabular-nums">
-        发现至今估算
-        <br />约 {hoursText(seconds)} h
-      </span>
-    );
-  }
+  if (compact) return seconds === null ? null : <EstimatedHours seconds={seconds} />;
   return (
     <span role="timer" aria-live="off" className="text-(--series-primary) tabular-nums">
       发现至当前（本机估算） {seconds === null ? "请核对本机时间" : elapsedText(seconds)}
@@ -57,24 +50,41 @@ function Estimate({ period, compact }: { period: { start: number; reported: numb
   );
 }
 
+export function EstimatedHours({ seconds }: { seconds: number }) {
+  return (
+    <span
+      className="text-muted-foreground mt-1 block text-xs whitespace-nowrap tabular-nums"
+      title="发现至当前，不计入故障时长实录"
+    >
+      本机估算
+      <br />约 {hoursText(seconds)} h
+    </span>
+  );
+}
+
 export function FaultHours({ item }: { item: Defect }) {
   const seconds = recordedRecoverySeconds(item);
   return (
-    <span title="发现至本次记录恢复，缺少有效起止时刻时不估算" className="tabular-nums">
+    <span title="发现至本次记录恢复的实录，起止时刻不全显示“—”" className="tabular-nums">
       {hoursText(seconds)}
     </span>
   );
 }
 
-export function PendingHours({ item }: { item: Defect }) {
+export function FaultHoursCell({ item }: { item: Defect }) {
   const period = runningPeriod(item);
-  return period ? <Estimate period={period} compact /> : null;
+  return (
+    <td className="min-w-28 text-center whitespace-nowrap tabular-nums">
+      <FaultHours item={item} />
+      {period && <Estimate period={period} compact />}
+    </td>
+  );
 }
 
 export function FaultHoursNote() {
   return (
     <p className="text-muted-foreground border-t px-4 py-2 text-xs">
-      故障时长按发现至本次记录恢复计算，起止时刻不全显示“—”。状态下方的本机估算不计入故障时长。
+      故障时长首行是发现至本次记录恢复的实录，起止时刻不全显示“—”。待消缺或已退回时，同列下方的本机估算从发现计至当前，不计入故障时长实录。
     </p>
   );
 }

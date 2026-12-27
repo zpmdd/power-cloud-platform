@@ -2,9 +2,11 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { FaultHours, FaultHoursNote } from "../src/app/dashboard/defects/current-duration";
+import { EstimatedHours, FaultHours, FaultHoursNote } from "../src/app/dashboard/defects/current-duration";
 import { defectWorkQuery, reviewDeviceRows } from "../src/app/dashboard/defects/defect-work";
 import type { Defect, Detail } from "../src/app/dashboard/defects/defects";
+import { runningPeriod, secondsSinceDiscovery } from "../src/app/dashboard/defects/elapsed";
+import { WorkTable } from "../src/app/dashboard/defects/work-table";
 import type { KnowledgeCase } from "../src/app/dashboard/knowledge/case-info";
 import { faultHours } from "../src/app/dashboard/knowledge/work-data";
 import { DefectFields } from "../src/app/dashboard/knowledge/work-detail";
@@ -36,7 +38,7 @@ const order: Defect = {
   lostKwh: null,
 };
 
-test("工作台与共享案例统一按实际起止保留一位小数，发现至今估算单列", () => {
+test("工作台与共享案例统一按实际起止保留一位小数", () => {
   const archived: KnowledgeCase = {
     ...record,
     source: "defect",
@@ -54,6 +56,9 @@ test("工作台与共享案例统一按实际起止保留一位小数，发现�
   };
   assert.match(renderToStaticMarkup(createElement(FaultHours, { item: order })), />1\.2</);
   assert.equal(faultHours(archived), "1.2");
+});
+
+test("待消缺和退回单保留故障时长实录占位，本机估算另起一行", () => {
   const pending: Defect = {
     ...order,
     version: 1,
@@ -63,8 +68,28 @@ test("工作台与共享案例统一按实际起止保留一位小数，发现�
     recoverySeconds: null,
   };
   assert.equal(faultHours(pending), "—");
-  assert.equal(faultHours(pending, Date.parse("2026-02-01T10:00:00+08:00")), "约 2.0");
-  assert.match(renderToStaticMarkup(createElement(FaultHoursNote)), /状态下方的本机估算不计入故障时长/);
+  const now = Date.parse("2026-02-01T10:00:00+08:00");
+  assert.equal(faultHours(pending, now), "约 2.0");
+  const returned: Defect = { ...pending, id: "demo-2", status: "returned", version: 3 };
+  const list = renderToStaticMarkup(
+    createElement(WorkTable, {
+      records: [pending, returned],
+      stationName: "虚构示例站",
+      role: "operator",
+      review: false,
+      readOnly: false,
+      open: () => undefined,
+    }),
+  );
+  assert.match(list, /实录[^>]*>—<\/span><\/td><td>.*待消缺.*实录[^>]*>—<\/span><\/td><td>.*已退回/);
+  // 静态渲染尚未订阅页面时钟，单独按虚构参考时刻核对估算行。
+  const period = runningPeriod(returned);
+  assert.ok(period);
+  const seconds = secondsSinceDiscovery(period, now);
+  assert.ok(seconds !== null);
+  const estimate = renderToStaticMarkup(createElement(EstimatedHours, { seconds }));
+  assert.match(estimate, /class="[^"]*block[^"]*"[^>]*>本机估算<br\/>约 2\.0 h/);
+  assert.match(renderToStaticMarkup(createElement(FaultHoursNote)), /同列下方的本机估算.*不计入故障时长实录/);
 });
 
 test("审核按登记的设备类型与描述或设备名称交集显示", () => {

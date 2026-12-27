@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import type { Role } from "@/lib/power";
 
 import { useTableRows } from "../organization/list-tools";
-import { FaultHours, PendingHours } from "./current-duration";
+import { FaultHoursCell } from "./current-duration";
 import { type Defect, permission, powerText, timeText } from "./defects";
 import { StatusLabel } from "./fields";
 
@@ -157,12 +157,9 @@ export function WorkTable({
                       </td>
                       <td className="w-26 min-w-24 whitespace-normal">{timeText(item.discoveredAt)}</td>
                       <td className="w-26 min-w-24 whitespace-normal">{timeText(item.recoveredAt)}</td>
-                      <td className="text-center">
-                        <FaultHours item={item} />
-                      </td>
+                      <FaultHoursCell item={item} />
                       <td>
                         <StatusLabel status={item.status} />
-                        <PendingHours item={item} />
                       </td>
                     </>
                   )}

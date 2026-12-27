@@ -125,7 +125,7 @@ export function matchesQuery(row: WorkRow, query: Query) {
   );
 }
 
-// 故障时长列只取实录。原调用方显式传入参考时刻时仍可单独取估算值。
+// 默认只返回实录。共享管理另行展示本机估算，原调用方仍可传入参考时刻单取估算值。
 export function faultHours(row: WorkRow, now?: number) {
   if ("source" in row) return hoursText(recoveryIntervalSeconds(row));
   if (now !== undefined) {
