@@ -1,14 +1,21 @@
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Plan, Role, Station, Task } from "@/lib/power";
 
-import type { Configuration, Reference, Standard } from "../standards/shared";
+import type { Configuration, Reference, Revision, Standard } from "../standards/shared";
 import { dateProblem, type PlannedTask } from "./plan-dates";
 
 type SitePlan = Configuration & { stationId: string };
 type Counts = { taskCount: number; executedCount: number };
-type OldPlan = Plan & { stationId?: string; enabled?: boolean; workPlan?: string };
+type OldPlan = Plan & { stationId?: string; enabled?: boolean; workPlan?: string; removed?: boolean };
 export type PlanRow = Counts & (SitePlan | (OldPlan & { stationId: string; legacy: true; archivedCount: number }));
 export type Details = SitePlan & { standards: (Standard & { stationId: string })[] };
+export type RemovedPlan = SitePlan & Revision & Counts & { removed: true };
+type Listing<T = SitePlan & Counts> = { stationId: string; items: T[] };
+
+// 旧版未记录移出标记。停用仍属现行，不能根据启停位决定目录。
+export function currentPlan(plan: Pick<Configuration, "id" | "removed">) {
+  return plan.removed === undefined || plan.removed === false;
+}
 
 export const detailPath = (stationId: string, id: string) =>
   stationPath(stationId, `standards/plans/${encodeURIComponent(id)}`);
@@ -27,7 +34,7 @@ async function legacyPlans(role: Role, stationId: string, signal: AbortSignal, d
   )
     throw scopeError();
 
-  return plans.map(({ id, name, enabled, workPlan }) => {
+  return plans.filter(currentPlan).map(({ id, name, enabled, workPlan }) => {
     const issued = tasks.filter((task) => task.planId === id);
     return {
       legacy: true,
@@ -49,7 +56,6 @@ export async function loadPlans(
   signal: AbortSignal,
   directory = false,
 ): Promise<PlanRow[]> {
-  type Listing = { stationId: string; items: (SitePlan & Counts)[] };
   let result: Listing;
   try {
     result = await jsonRequest<Listing>(role, stationPath(stationId, "standards/plans"), signal);
@@ -60,12 +66,38 @@ export async function loadPlans(
   }
   if (directory && !Array.isArray(result.items)) throw incomplete();
   if (result.stationId !== stationId || result.items.some((row) => row.stationId !== stationId)) throw scopeError();
-  return result.items;
+  return result.items.filter(currentPlan);
+}
+
+export async function readPlanSite(site: Station, role: Role, signal: AbortSignal) {
+  return siteRows(site, await loadPlans(role, site.id, signal, true));
+}
+
+export async function readRemovedSite(site: Station, role: Role, signal: AbortSignal) {
+  const result = await jsonRequest<Listing<RemovedPlan>>(
+    role,
+    stationPath(site.id, "standards/plans?removed=true"),
+    signal,
+  );
+  if (result.stationId !== site.id) throw scopeError();
+  if (!Array.isArray(result.items)) throw incomplete();
+  for (const plan of result.items) {
+    if (plan.stationId !== site.id) throw scopeError();
+    if (
+      plan.removed !== true ||
+      plan.version < 1 ||
+      typeof plan.reason !== "string" ||
+      !plan.reason.trim() ||
+      typeof plan.at !== "string" ||
+      !Number.isFinite(Date.parse(plan.at))
+    )
+      throw incomplete();
+  }
+  return siteRows(site, result.items);
 }
 
 // 保留尚未配置的零版方案。按站核对编号，显示名来自工作台站点清单。
-export async function readPlanSite(site: Station, role: Role, signal: AbortSignal) {
-  const plans = await loadPlans(role, site.id, signal, true);
+function siteRows<T extends PlanRow>(site: Station, plans: T[]) {
   const ids = new Set<string>();
   return plans.map((plan) => {
     if (
@@ -114,6 +146,7 @@ export function detailProblem(plan: SitePlan, details: Details) {
   ) {
     return "方案或标准与当前站点不匹配，请刷新。";
   }
+  if (!currentPlan(plan) || !currentPlan(details)) return "该方案已移出目录，请刷新后查阅历史。";
   if (details.version !== plan.version || details.enabled !== plan.enabled || details.cycle !== plan.cycle)
     return "方案状态或版本已变化，请刷新后重新核对。";
   if (
@@ -162,7 +195,7 @@ export function statusRevision({
 }
 
 export function canAssign(role: Role, plan: PlanRow) {
-  if (role !== "operator") return false;
+  if (role !== "operator" || !currentPlan(plan)) return false;
   if ("legacy" in plan) return plan.enabled !== false;
   return plan.enabled === true && plan.version > 0 && plan.bindings.length > 0;
 }

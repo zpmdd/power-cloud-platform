@@ -15,6 +15,7 @@ import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useSearchTabs } from "../_components/workspace/safety-tabs";
+import { currentPlan } from "../plans/plan-data";
 import { CatalogTools } from "./catalog-tools";
 import { PlanList } from "./plans";
 import { Preview, type PreviewTarget } from "./preview";
@@ -63,7 +64,8 @@ function Library() {
     catalog.data &&
     (catalog.data.stationId !== station.id || catalog.data.items.some((row) => row.stationId !== station.id));
   const data = wrongSite ? undefined : catalog.data;
-  const options = planChoices(data?.plans, plan);
+  const plans = data?.plans.filter(currentPlan);
+  const options = planChoices(plans, plan);
   const summary = data?.items.find((row) => row.id === selected);
   const detail = useResource<Standard>(
     role,
@@ -73,7 +75,7 @@ function Library() {
     detail.data &&
     (detail.data.stationId !== station.id || detail.data.id !== summary?.id || detail.data.version !== summary.version);
   const current = mismatch ? undefined : detail.data;
-  const linked = data?.plans.filter((row) => row.bindings.some((ref) => ref.id === summary?.id)) ?? [];
+  const linked = plans?.filter((row) => row.bindings.some((ref) => ref.id === summary?.id)) ?? [];
   const writable = role === "operator";
 
   function select(id: string) {
@@ -264,8 +266,8 @@ function Library() {
                   </div>
                 </div>
                 <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                  <span>关联方案</span>
-                  {!linked.length && <span>尚未引用</span>}
+                  <span>现行关联方案</span>
+                  {!linked.length && <span>暂无现行引用</span>}
                   {linked.map((row) => {
                     const bound = row.bindings.find((ref) => ref.id === current.id);
                     return (

@@ -8,11 +8,12 @@ import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { currentPlan, type RemovedPlan } from "../plans/plan-data";
 import { Issued, PlanDiff, StandardDiff } from "./changes";
 import { type EditorActions, Items, Picker, type PlanImpact, type Revision, SaveDialog, type Standard } from "./shared";
 
 export type PreviewTarget = { id: string; name: string; kind: "standard" | "plan"; history: boolean };
-type PlanRevision = Revision & { bindings: PlanImpact["plan"]["bindings"] };
+type PlanRevision = Revision & Pick<PlanImpact["plan"], "bindings" | "stationId" | "removed">;
 
 function StandardSection({ standard, index }: { standard: Standard; index?: number }) {
   return (
@@ -95,7 +96,9 @@ function PlanContents({ impact, historical, update }: { impact: PlanImpact; hist
         <span>{plan.workPlan || "尚未配置"}</span>
         <span>{plan.cycle}</span>
         <span>计划执行数 {plan.plannedExecutionCount ?? "—"}</span>
-        <span className={plan.enabled ? "text-(--series-secondary)" : "text-muted-foreground"}>
+        <span className={plan.enabled && !historical ? "text-(--series-secondary)" : "text-muted-foreground"}>
+          {plan.removed && "已移出 · 原"}
+          {historical && !plan.removed && "当版"}
           {plan.enabled ? "启用" : "停用"}
         </span>
       </div>
@@ -123,12 +126,15 @@ function PlanContents({ impact, historical, update }: { impact: PlanImpact; hist
       {plan.standards.map((standard, index) => {
         const prior = previous?.standards.find((row) => row.id === standard.id);
         const latest = updates.find((row) => row.id === standard.id);
-        const count = impact.referenceCounts.find((ref) => ref.id === standard.id)?.taskCount;
+        const count = impact.referenceCounts.find(
+          (ref) => ref.id === standard.id && ref.version === standard.version,
+        )?.taskCount;
         return (
           <div key={standard.id} className="space-y-2">
             <StandardSection standard={standard} index={index} />
-            <p className="text-muted-foreground text-xs">
-              本方案中有 {count} 个已派任务保留该标准 V{standard.version} 的项目快照。
+            <p className="text-muted-foreground text-xs wrap-anywhere">
+              {historical && `标准编号 ${standard.id} · `}
+              本方案中有 {count ?? "—"} 个已派任务保留该标准 V{standard.version} 的项目快照。
             </p>
             {prior && prior.version !== standard.version && (
               <details className="space-y-2">
@@ -159,7 +165,7 @@ export function Preview({
   close,
   onChanged,
 }: {
-  target: PreviewTarget;
+  target: PreviewTarget | (RemovedPlan & { stationName: string; kind: "plan"; history: true });
   close: () => void;
   onChanged: () => void;
 }) {
@@ -167,22 +173,43 @@ export function Preview({
   const [version, setVersion] = useState("");
   const [confirm, setConfirm] = useState(false);
   const isPlan = target.kind === "plan";
-  const path = stationPath(station.id, `standards/${isPlan ? "plans/" : ""}${target.id}`);
+  const removed = "removed" in target && target.removed === true ? target : undefined;
+  const sid = removed?.stationId ?? station.id;
+  const path = stationPath(sid, `standards/${isPlan ? "plans/" : ""}${encodeURIComponent(target.id)}`);
   const history = useResource<(PlanRevision | Standard)[]>(role, target.history ? `${path}/history` : null);
-  const selected = history.data?.find((row) => String(row.version) === version) ?? history.data?.[0];
+  const latest = history.data?.[0];
+  const mismatch =
+    !!removed &&
+    !!history.data &&
+    (!latest ||
+      !("removed" in latest) ||
+      !latest.removed ||
+      latest.version !== removed.version ||
+      history.data.some((row) => row.stationId !== sid || row.id !== removed.id));
+  const selected = mismatch ? undefined : (history.data?.find((row) => String(row.version) === version) ?? latest);
   const previous = history.data?.find((row) => row.version === (selected?.version ?? 0) - 1);
   const query = selected ? `?version=${selected.version}` : "";
   const record = useResource<PlanImpact>(
     role,
     isPlan && (!target.history || selected) ? `${path}/impact${query}` : null,
   );
+  const plan = record.data?.plan;
+  const wrongPlan =
+    !!plan &&
+    (plan.stationId !== sid ||
+      plan.id !== target.id ||
+      (!!selected && plan.version !== selected.version) ||
+      (!target.history && !currentPlan(plan)));
   function refresh() {
     close();
     onChanged();
   }
-  if (confirm && role === "operator" && !target.history && record.data) {
+  if (confirm && role === "operator" && !target.history && record.data && !wrongPlan) {
     return <UpdateDialog impact={record.data} close={() => setConfirm(false)} saved={refresh} reload={refresh} />;
   }
+  const description = target.history
+    ? "按保存时的内容与顺序回看，不改变现行版本。"
+    : "派单采用当前启用的方案及其引用版本。周期不会自动触发派单。";
   return (
     <Dialog
       open
@@ -195,15 +222,14 @@ export function Preview({
           <DialogTitle className="leading-normal [overflow-wrap:anywhere]">
             {target.name} · {target.history ? "版本历史" : "方案详情"}
           </DialogTitle>
-          <DialogDescription>
-            {station.name} ·{" "}
-            {target.history
-              ? "按保存时的内容与顺序回看，不改变现行版本。"
-              : "派单采用当前启用的方案及其引用版本。周期不会自动触发派单。"}
+          <DialogDescription className="wrap-anywhere">
+            {removed?.stationName ?? station.name} ·{" "}
+            {removed ? `${removed.id} · V${removed.version} 已移出目录，仅供回看原绑定与已派任务影响。` : description}
           </DialogDescription>
         </DialogHeader>
         {target.history && !history.data && <Pending {...history} />}
-        {target.history && history.data?.length === 0 && <Empty>暂无配置历史</Empty>}
+        {(mismatch || wrongPlan) && <Pending error="方案目录或版本已变化，请刷新核对。" reload={refresh} />}
+        {!mismatch && target.history && history.data?.length === 0 && <Empty>暂无配置历史</Empty>}
         {selected && history.data && (
           <div className="min-w-0 space-y-2">
             <Picker
@@ -227,6 +253,7 @@ export function Preview({
           </>
         )}
         {isPlan &&
+          !wrongPlan &&
           (!target.history || selected) &&
           (record.data ? (
             <PlanContents impact={record.data} historical={target.history} update={() => setConfirm(true)} />

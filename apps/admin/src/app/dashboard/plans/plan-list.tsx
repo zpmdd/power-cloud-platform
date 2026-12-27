@@ -38,6 +38,7 @@ import {
   readPlanSite,
 } from "./plan-data";
 import { PlanSwitch } from "./plan-switch";
+import { RemovedPlans } from "./removed-plans";
 
 type PlanProps = { plan: PlanRow; reload: () => void };
 
@@ -514,7 +515,9 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
             ? `仅可在工作台电站「${options.label(station)}」新建、配置方案和生成任务。其他电站仅供查看。`
             : "按电站查阅巡检方案 · 只读"
         }
-      />
+      >
+        <RemovedPlans sites={sites} />
+      </PageHeading>
       <section className="panel min-w-0 overflow-hidden">
         <ListTools
           label="巡检方案"
@@ -697,6 +700,7 @@ function StationPlans() {
         detail={`${station.name} · ${role === "operator" ? "选择方案，核对后生成巡检任务" : "只读"}`}
         reload={() => reload()}
       >
+        <RemovedPlans sites={[station]} />
         <PlanAction reload={() => reload()} saved={({ id }) => reload(id)} />
         {role === "operator" && (
           <ImportTasks visibleIds={new Set(visible.map((row) => row.id))} reload={() => reload()} />

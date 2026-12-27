@@ -10,6 +10,7 @@ import { monthLabel, type Plan } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { currentPlan } from "../plans/plan-data";
 import { PlanAction, planStates } from "./plan-editor";
 import { Preview, type PreviewTarget } from "./preview";
 import { type Configuration, Picker } from "./shared";
@@ -30,7 +31,7 @@ export function PlanList() {
     stationPath(station.id, `standards/plans?${query}`),
   );
   const wrongSite = data && (data.stationId !== station.id || data.items.some((plan) => plan.stationId !== station.id));
-  const rows = wrongSite ? undefined : data?.items;
+  const rows = wrongSite ? undefined : data?.items.filter(currentPlan);
   function open(plan: Plan, history: boolean) {
     setPreview({ ...plan, kind: "plan", history });
   }

@@ -1,3 +1,4 @@
+import { currentPlan } from "../plans/plan-data";
 import type { Configuration, Reference } from "../standards/shared";
 import type { Plan, PlanFilters } from "./production";
 
@@ -40,7 +41,7 @@ export function inspectionPlans(data: InspectionListing | undefined, stationId: 
     )
       return;
     ids.add(plan.id);
-    if (plan.version > 0) plans.push(plan);
+    if (plan.version > 0 && currentPlan(plan)) plans.push(plan);
   }
   return plans;
 }

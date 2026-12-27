@@ -112,6 +112,7 @@ export function PlanDiff({
   names: Map<string, string>;
 }) {
   const rows: Change[] = [];
+  if (after.removed && !before.removed) rows.push(["方案目录", "现行", "已移出"]);
   if (before.enabled !== after.enabled)
     rows.push(["派单状态", before.enabled ? "启用" : "停用", after.enabled ? "启用" : "停用"]);
   if ((before.description ?? "") !== (after.description ?? ""))

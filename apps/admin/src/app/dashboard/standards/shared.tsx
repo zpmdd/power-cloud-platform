@@ -54,6 +54,7 @@ export type Configuration = Plan &
   Reference & {
     stationId: string;
     enabled: boolean;
+    removed?: boolean;
     cycle: string;
     plannedExecutionCount?: number | null;
     workPlan: string;
