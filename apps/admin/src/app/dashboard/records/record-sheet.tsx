@@ -16,6 +16,7 @@ import { useResource } from "@/hooks/use-resource";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { productionStatus } from "../production/production";
 import { RecordBody } from "./record-detail";
 import { matches, type RecordDetail, type Row, recordPath, type Section, sections } from "./records";
 
@@ -53,6 +54,17 @@ function Detail({ section, item, reload }: Props) {
   if (!record) return <Pending {...resource} />;
   if (!matches(record, station.id, section, item.id)) {
     return <Pending error="详情与所选站点或记录不符，请重新加载列表。" reload={reload} />;
+  }
+  if (
+    item.status === "withdrawn" &&
+    (!("startDate" in record) ||
+      productionStatus(record) !== "withdrawn" ||
+      record.version !== item.version ||
+      record.startDate !== item.day ||
+      record.endDate !== item.endDate ||
+      record.history.at(-1)?.note !== item.withdrawalReason)
+  ) {
+    return <Pending error="未能核实原号的撤派版本、计划或原因，请重新加载列表。" reload={reload} />;
   }
   return (
     <div className="space-y-4">

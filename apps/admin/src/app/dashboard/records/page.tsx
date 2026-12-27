@@ -21,6 +21,7 @@ import { Empty, Pending } from "../_components/state";
 import { useMenuApplication } from "../_components/workspace/menu-application";
 import { useSearchTabs } from "../_components/workspace/safety-tabs";
 import { statuses as defectStatuses } from "../defects/defects";
+import { productionStatusNames } from "../production/production";
 import { StationActivity } from "./activity";
 import { DefectAttributes, DefectTimes } from "./defect-summary";
 import { RecordSheet } from "./record-sheet";
@@ -46,12 +47,14 @@ function Rows({
   reload,
   section,
   year,
+  withdrawals,
 }: {
   data?: Source;
   error?: string;
   reload: () => void;
   section: Section;
   year: string;
+  withdrawals: boolean;
 }) {
   const { station } = useStation();
   const [bucket, setBucket] = useState(0);
@@ -62,10 +65,18 @@ function Rows({
   const tasks = section !== "defects";
   const view = sections[section];
   const { choiceLabel, searchLabel } = view;
-  const options = section === "defects" ? defectStatuses : statusNames;
   if (!data) return <Pending error={error} reload={reload} />;
-  const items = annualRows(data, station.id, section, year);
-  if (!items) return <Pending error="记录与当前站点或业务类型不符，请重新加载。" reload={reload} />;
+  const items = annualRows(data, station.id, section, year, withdrawals);
+  if (!items) return <Pending error="记录与本站或所选范围不符，请核对原件后重新加载。" reload={reload} />;
+  const options =
+    section === "defects"
+      ? defectStatuses
+      : {
+          ...statusNames,
+          ...(items.some((item) => item.status === "withdrawalUnverified") && {
+            withdrawalUnverified: productionStatusNames.withdrawalUnverified,
+          }),
+        };
   const { counts, archived, inMonth, byStatus, selected, planYears, planNames, deviceTypes, planError } = summarize(
     items,
     bucket,
@@ -76,6 +87,7 @@ function Rows({
     tasks ? "" : choice,
   );
   const choices = tasks ? planNames : deviceTypes;
+  const resultLabel = section === "defects" ? "最新消缺结果" : "最近填报";
   const peak = Math.max(1, ...counts);
   const planFiltered = plan.year !== "all" || Boolean(plan.from || plan.to);
   const filtered = bucket > 0 || status !== "all" || Boolean(query || choice) || planFiltered;
@@ -93,10 +105,12 @@ function Rows({
       <header className="flex flex-wrap items-center justify-between gap-3 p-4 @xl:px-5">
         <div>
           <h2 className="panel-title">
-            {year} 年共 {items.length} 条，已归档 {archived} 条
+            {year} 年
+            {withdrawals ? `撤派留存 ${items.length} 条 · 只读` : `共 ${items.length} 条，已归档 ${archived} 条`}
           </h2>
           <p className="text-muted-foreground mt-1 text-xs">
-            按{view.date}统计。{section === "inspections" && "跨日巡检只计一单。"}
+            {withdrawals ? "按撤派前的计划开始日归年、归月，不计入任务清单。" : `按${view.date}统计。`}
+            {section === "inspections" && "跨日巡检只计一单。"}
             点击月份查看明细，筛选仅影响下方列表。
             {section === "defects" && "搜索时加 # 只查编号。"}
           </p>
@@ -232,19 +246,21 @@ function Rows({
               title={tasks ? "输入关键词查找任务，加 # 只查编号" : "输入关键词查找缺陷，加 # 只查编号"}
             />
           </div>
-          <Select value={status} onValueChange={setStatus}>
-            <SelectTrigger size="sm" aria-label="筛选当前状态">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value="all">全部状态（{inMonth}）</SelectItem>
-              {Object.entries(options).map(([key, label]) => (
-                <SelectItem key={key} value={key}>
-                  {label}（{byStatus[key as Status] ?? 0}）
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {!withdrawals && (
+            <Select value={status} onValueChange={setStatus}>
+              <SelectTrigger size="sm" aria-label="筛选当前状态">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem value="all">全部状态（{inMonth}）</SelectItem>
+                {Object.entries(options).map(([key, label]) => (
+                  <SelectItem key={key} value={key}>
+                    {label}（{byStatus[key as Status] ?? 0}）
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <Button size="sm" variant="outline" disabled={!filtered} onClick={reset}>
             <RotateCcw />
             重置
@@ -259,7 +275,7 @@ function Rows({
                 ? "data-table @max-2xl:[&_td]:px-2 @max-2xl:[&_th]:px-2"
                 : "data-table @max-3xl:block @max-3xl:[&_tbody]:block @max-3xl:[&_td]:border-0 @max-3xl:[&_td]:py-1"
             }
-            aria-label={view.label}
+            aria-label={withdrawals ? "年度生产撤派留存" : view.label}
           >
             <thead className={tasks ? undefined : "@max-3xl:sr-only"}>
               <tr>
@@ -269,7 +285,7 @@ function Rows({
                 <th>{section === "defects" ? "设备与缺陷 / 编号" : "任务 / 单号"}</th>
                 {!tasks && <th>发现与恢复（东八区）</th>}
                 <th>当前状态</th>
-                <th className="hidden @3xl:table-cell">{section === "defects" ? "最新消缺结果" : "最近填报"}</th>
+                <th className="hidden @3xl:table-cell">{withdrawals ? "撤派原因" : resultLabel}</th>
                 <th className="text-right">操作</th>
               </tr>
             </thead>
@@ -300,7 +316,10 @@ function Rows({
                     }
                   >
                     <p className="line-clamp-2 font-medium">{item.title}</p>
-                    <p className="text-muted-foreground mt-1 text-xs tabular-nums select-all">#{item.id}</p>
+                    <p className="text-muted-foreground mt-1 text-xs tabular-nums select-all">
+                      #{item.id}
+                      {withdrawals && ` · V${item.version}`}
+                    </p>
                     {item.defect && (
                       <div className="mt-1 space-y-1">
                         <p className="text-muted-foreground text-xs leading-5 whitespace-pre-wrap">
@@ -342,7 +361,7 @@ function Rows({
                     {Object.hasOwn(names, item.status) ? names[item.status] : "状态不明"}
                   </td>
                   <td className="hidden max-w-80 min-w-40 [overflow-wrap:anywhere] whitespace-pre-wrap @3xl:table-cell">
-                    <p className="line-clamp-2">{item.result || "—"}</p>
+                    <p className="line-clamp-2">{item.withdrawalReason ?? (item.result || "—")}</p>
                   </td>
                   <td className="text-right">
                     <RecordSheet item={item} section={section} reload={reload} />
@@ -355,7 +374,9 @@ function Rows({
       ) : (
         !planError && (
           <Empty>
-            {items.length ? "没有符合当前筛选条件的记录" : `本站 ${year} 年暂无相关记录`}
+            {items.length
+              ? "没有符合当前筛选条件的记录"
+              : `本站 ${year} 年暂无${withdrawals ? "已核实的撤派记录" : "相关记录"}`}
             {filtered && (
               <Button variant="outline" size="sm" onClick={reset}>
                 清除筛选
@@ -378,11 +399,16 @@ export default function Page() {
     setTab((current) => current ?? "production");
   }, [checking]);
   const [year, setYear] = useState(month.slice(0, 4));
+  const [showWithdrawals, setShowWithdrawals] = useState(false);
   const section = !tab || (tab === "activity" && role !== "manager") ? "production" : tab;
-  const tabs = useSearchTabs("records", section, (value) => setTab(value as typeof tab));
+  const withdrawals = section === "production" && showWithdrawals;
+  const tabs = useSearchTabs("records", section, (value) => {
+    setShowWithdrawals(false);
+    setTab(value as typeof tab);
+  });
   const view = !tab || section === "activity" || section === "exchange" ? null : sections[section];
   const url = {
-    production: `production/tasks?year=${year}`,
+    production: `production/${withdrawals ? "withdrawals" : "tasks"}?year=${year}`,
     inspections: `inspections?year=${year}`,
     defects: "defects",
     activity: null,
@@ -449,7 +475,35 @@ export default function Page() {
           {section === "activity" && <StationActivity key={station.id} />}
           {section === "exchange" && <Exchange key={JSON.stringify([station.id, role, actorId, username])} />}
           {section !== "activity" && section !== "exchange" && (
-            <Rows key={`${station.id}:${section}:${year}`} section={section} year={year} {...response} />
+            <>
+              {section === "production" && (
+                <div className="mb-3 flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant={withdrawals ? "outline" : "default"}
+                    aria-pressed={!withdrawals}
+                    onClick={() => setShowWithdrawals(false)}
+                  >
+                    任务清单
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={withdrawals ? "default" : "outline"}
+                    aria-pressed={withdrawals}
+                    onClick={() => setShowWithdrawals(true)}
+                  >
+                    撤派留存
+                  </Button>
+                </div>
+              )}
+              <Rows
+                key={`${station.id}:${section}:${year}:${withdrawals}`}
+                section={section}
+                year={year}
+                withdrawals={withdrawals}
+                {...response}
+              />
+            </>
           )}
         </TabsContent>
       </Tabs>

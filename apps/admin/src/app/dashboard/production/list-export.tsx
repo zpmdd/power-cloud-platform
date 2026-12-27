@@ -2,11 +2,11 @@ import { Download } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { type Station, statusNames } from "@/lib/power";
+import type { Station } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { type ApprovalRequest, requestStates } from "./preapproval";
-import { type ProductionTask, projectName } from "./production";
+import { type ProductionTask, productionStatus, productionStatusNames, projectName } from "./production";
 
 type Row = ApprovalRequest | ProductionTask;
 
@@ -50,7 +50,7 @@ export function listCsv(station: Station, rows: Row[]) {
       row.cycle,
       row.startDate,
       row.endDate,
-      request ? requestStates[row.status] : statusNames[row.status],
+      request ? requestStates[row.status] : productionStatusNames[productionStatus(row)],
       ...(individual ? [request ? "" : row.workYear, request ? "" : row.dispatchRemark] : []),
     ];
   });

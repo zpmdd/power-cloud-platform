@@ -1,5 +1,5 @@
 import { stationPath } from "@/lib/api";
-import { statusNames, type Task, type TaskStatus } from "@/lib/power";
+import type { Task } from "@/lib/power";
 
 import {
   type Defect,
@@ -9,7 +9,7 @@ import {
 } from "../defects/defects";
 import { localTimeText } from "../defects/elapsed";
 import type { Inspection, InspectionList } from "../inspections/inspection";
-import { type ProductionTask, taskPath } from "../production/production";
+import { type ProductionTask, productionStatus, productionStatusNames, taskPath } from "../production/production";
 import { overlapsPeriod, startYear } from "../tasks/_components/plan-period";
 
 export const sections = {
@@ -39,28 +39,18 @@ export const sections = {
   },
 };
 export type Section = keyof typeof sections;
-export const names = { ...statusNames, ...defectStatuses };
-export type Status = TaskStatus | Defect["status"];
+export const names = { ...productionStatusNames, ...defectStatuses };
+export type Status = keyof typeof names;
 export type Source = ProductionTask[] | InspectionList | Defect[];
 
-// 原有生产单没有方案版本，新版详情还会记录每次调期前后的日期。
-type Schedule = Pick<ProductionTask, "startDate" | "endDate">;
-type Reschedule = Pick<ProductionTask["history"][number], "role" | "at" | "note"> & {
-  action: "reschedule";
-  before: Schedule;
-  after: Schedule;
-};
-type ProductionDetail = Omit<ProductionTask, "history"> & {
-  planVersion?: number | null;
-  history: (ProductionTask["history"][number] | Reschedule)[];
-};
-export type RecordDetail = ProductionDetail | (Task & Inspection) | DefectDetail;
+export type RecordDetail = ProductionTask | (Task & Inspection) | DefectDetail;
 export type Row = Pick<Inspection, "id" | "version" | "title" | "result"> & {
   section: Section;
   day: string;
   endDate?: string;
   planName?: string;
   category?: string;
+  withdrawalReason?: string;
   inspectionPlan?: ReturnType<typeof savedInspectionPlan>;
   defect?: { record: Defect; deviceName?: string; description?: string; deviceType?: string };
   status: Status;
@@ -116,7 +106,7 @@ export function recordPath(station: string, section: Section, id: string) {
   return stationPath(station, `inspections/${key}/history`);
 }
 
-function kind(item: ProductionDetail | Inspection | Defect): Section {
+function kind(item: ProductionTask | Inspection | Defect): Section {
   if ("reportedAt" in item) return "defects";
   return "startDate" in item ? "production" : "inspections";
 }
@@ -133,7 +123,13 @@ export function reportedDay(at: string) {
 }
 
 // 生产任务按计划开始日，巡检与缺陷按服务端保存的东八区业务日期归属。
-export function annualRows(data: Source, station: string, section: Section, year: string): Row[] | undefined {
+export function annualRows(
+  data: Source,
+  station: string,
+  section: Section,
+  year: string,
+  withdrawals = false,
+): Row[] | undefined {
   if (!Array.isArray(data) && (data.stationId !== station || section !== "inspections")) return;
   const rows: Row[] = [];
   for (const item of Array.isArray(data) ? data : data.items) {
@@ -150,8 +146,12 @@ export function annualRows(data: Source, station: string, section: Section, year
         defect: { record: item, deviceName, description, deviceType: savedText(item.deviceType) },
       });
     } else if ("startDate" in item) {
+      const state = productionStatus(item);
+      if (withdrawals !== (state === "withdrawn")) return;
       rows.push({
         ...fields,
+        status: state,
+        ...(state === "withdrawn" && { withdrawalReason: item.history.at(-1)?.note }),
         day: item.startDate,
         endDate: item.endDate,
         title: item.title,

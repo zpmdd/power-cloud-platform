@@ -24,6 +24,8 @@ import {
   hasTaskHistory,
   type Production,
   type ProductionTask,
+  productionStatus,
+  productionStatusNames,
   projectName,
   type Review,
   taskIssues,
@@ -45,6 +47,8 @@ const tones = {
   submitted: "bg-amber-500/10 text-amber-800 dark:text-amber-300",
   returned: "bg-red-500/10 text-red-700 dark:text-red-300",
   archived: "bg-teal-500/10 text-(--series-secondary)",
+  withdrawn: "bg-muted text-muted-foreground",
+  withdrawalUnverified: "bg-amber-500/10 text-amber-800 dark:text-amber-300",
 };
 const clear: Criteria = { q: "", project: "", category: "", year: "", month: "", planId: "", status: "" };
 const months: [string, string][] = Array.from({ length: 12 }, (_, index) => [
@@ -172,7 +176,7 @@ export function TaskList({
         (task) =>
           (!filters.category || task.category === filters.category) &&
           (!filters.planId || task.planId === filters.planId) &&
-          (approvedOnly ? origins.has(task) : !filters.status || task.status === filters.status) &&
+          (!approvedOnly || origins.has(task)) &&
           (byWorkYear || !startPrefix || task.startDate.startsWith(startPrefix)) &&
           (task.title.includes(filters.q.trim()) || task.planName.includes(filters.q.trim())),
       );
@@ -182,6 +186,7 @@ export function TaskList({
   const shown = matching?.filter((task) => {
     if (task.stationId !== station.id || (filters.project && projectName(task) !== filters.project)) return false;
     if (locatedId) return task.id === locatedId;
+    if (filters.status && !approvedOnly && productionStatus(task) !== filters.status) return false;
     if (byWorkYear && filters.year && (task.workYear ?? task.startDate.slice(0, 4)) !== filters.year) return false;
     if (byWorkYear && filters.month && task.startDate.slice(5, 7) !== filters.month) return false;
     if (business && !task.title.includes(filters.q.trim())) return false;
@@ -197,7 +202,7 @@ export function TaskList({
   const selectable = batch || adjustList;
   const reviewable = selectable
     ? (shown?.filter(
-        (task) => task.status === (batch ? "submitted" : "assigned") && hasTaskHistory(task) && !listMismatch(task),
+        (task) => task.status === (batch ? "submitted" : "assigned") && !taskIssues(task) && !listMismatch(task),
       ) ?? [])
     : [];
   const pageRows = business ? reviewable.filter((row) => screen.includes(row)) : reviewable;
@@ -216,7 +221,7 @@ export function TaskList({
   }
   function stale(task: ProductionTask) {
     const current = shown?.find((row) => row.id === task.id);
-    return !current || listMismatch(current) || !hasTaskHistory(current) || !retainsTask(task, current);
+    return !current || listMismatch(current) || !!taskIssues(current) || !retainsTask(task, current);
   }
 
   function change(patch: Partial<Criteria>, range?: Partial<Pick<TaskSearch, "number" | "period">>) {
@@ -330,7 +335,8 @@ export function TaskList({
     <>
       {titles[mode]}
       <span role="status" className="text-muted-foreground ml-2 text-xs font-normal">
-        本站共 {rows.length} 条{shown && (filtering || locatedId) && ` · 当前显示 ${shown.length} 条`}
+        {fromRecord ? "站内记录 · 原号回看" : `本站共 ${rows.length} 条`}
+        {!fromRecord && shown && (filtering || locatedId) && ` · 当前显示 ${shown.length} 条`}
         {creating && " · 列表显示已下达工单，按方案新建和导入均需确认后下达"}
         {mode === "execute" && canAct && " · 运行员可填报或补充"}
         {origins.size > 0 && " · “审核通过”仅指执行前预审"}
@@ -544,6 +550,7 @@ export function TaskList({
                 </tr>
               )}
               {screen.map((task) => {
+                const status = productionStatus(task);
                 const issue = taskIssues(task) || (listMismatch(task) && "工单核对依据已变化，请刷新");
                 const complete = !issue;
                 const actions = maintenance || !complete ? [] : allowedActions(role, task.status);
@@ -553,7 +560,7 @@ export function TaskList({
                 const preapprovalHint =
                   requestId ||
                   (firstEvent?.action === "assign" && (firstEvent.role === "reviewer" || firstEvent.approvalRequestId));
-                const latest = hasTaskFlow(task) ? task.history.at(-1) : undefined;
+                const latest = status !== "withdrawalUnverified" && hasTaskFlow(task) ? task.history.at(-1) : undefined;
                 let action = "详情";
                 if (actions.includes("submit")) action = task.status === "returned" ? "重新填报" : "执行填报";
                 if (actions.includes("archive")) action = "审核结果";
@@ -592,7 +599,7 @@ export function TaskList({
                     )}
                     <td>
                       <TaskTitle title={task.title} workYear={executionList ? task.workYear : undefined} />
-                      {!complete && (
+                      {!complete && status === task.status && (
                         <p className="text-destructive mt-1 text-xs whitespace-normal">{issue}，仅可查看</p>
                       )}
                       <p
@@ -658,8 +665,8 @@ export function TaskList({
                       {!origin && mode === "execute" && preapprovalHint && (
                         <span className="text-muted-foreground mb-1 block text-xs">预审待核实</span>
                       )}
-                      <span className={cn("rounded-md px-1.5 py-0.5 text-xs font-medium", tones[task.status])}>
-                        {statusNames[task.status]}
+                      <span className={cn("rounded-md px-1.5 py-0.5 text-xs font-medium", tones[status])}>
+                        {productionStatusNames[status]}
                       </span>
                     </td>
                     <td className="text-muted-foreground hidden text-xs @5xl:table-cell">
@@ -721,6 +728,7 @@ export function TaskList({
       {selected && (
         <TaskDialog
           task={selected}
+          fromRecord={fromRecord}
           origin={origins.get(selected)}
           stale={!maintenance && hasTaskHistory(selected) && stale(selected)}
           readOnly={maintenance}

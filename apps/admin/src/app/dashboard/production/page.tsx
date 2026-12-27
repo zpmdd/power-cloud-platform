@@ -32,6 +32,7 @@ import {
   type ProductionTask,
   projectName,
   taskLabel,
+  taskPath,
   taskTab,
   versionedPlans,
 } from "./production";
@@ -111,8 +112,20 @@ export default function Page() {
   const view = record ? "history" : current;
   const dispatchNotice = view === "dispatch" ? changeNotice : undefined;
   const menuEntry = view === "requests" ? "requests" : "tasks";
-  const missing = record && data && !tasks.some((task) => task.id === record.id);
-  const linkError = record?.error ?? (missing ? "本站未找到该生产工单，请在站内记录核对编号。" : "");
+  // 已撤派原号不在默认清单。站内记录只按本站完整单号读取，不并入任务或方案统计。
+  const linked = useResource<ProductionTask>(
+    role,
+    record?.id ? `${taskPath(station.id)}/${encodeURIComponent(record.id)}` : null,
+    JSON.stringify([actorId, username]),
+  );
+  const original = linked.data;
+  const linkError =
+    record?.error ??
+    linked.error ??
+    (original && (original.stationId !== station.id || original.id !== record?.id)
+      ? "工单编号或站点与所选记录不符，请重新加载。"
+      : "");
+  const waiting = !!record?.id && !original;
 
   useLayoutEffect(() => {
     // 菜单重读可能晚于搜索框关闭。仅当焦点还在本组旧页签时跟随审核目标。
@@ -137,6 +150,7 @@ export default function Page() {
 
   function reloadData() {
     resource.reload();
+    if (record?.id) linked.reload();
     approvals.reload();
     profile.reload();
   }
@@ -258,13 +272,13 @@ export default function Page() {
           </Button>
         </div>
       )}
-      {!data && !linkError && (
+      {(!data || waiting) && !linkError && (
         <Pending
           error={mismatch || malformed ? "生产数据缺失或站点信息不符，请刷新本站数据。" : resource.error}
           reload={refresh}
         />
       )}
-      {data && !linkError && (
+      {data && !waiting && !linkError && (
         <Tabs
           value={view}
           onValueChange={(next) => (dispatchNotice ? toast.warning(dispatchNotice) : show(next))}
@@ -395,7 +409,7 @@ export default function Page() {
                   }
                   currentProject={currentProject}
                   data={data}
-                  rows={{ create: tasks, execute: execution, review, history: tasks }[mode]}
+                  rows={{ create: tasks, execute: execution, review, history: original ? [original] : tasks }[mode]}
                   issued={issued}
                   imported={imported}
                   saved={saved}

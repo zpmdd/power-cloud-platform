@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError } from "@/lib/api";
-import { allowedActions, roles, statusNames, timestamp } from "@/lib/power";
+import { allowedActions, roles, timestamp } from "@/lib/power";
 
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
@@ -30,6 +30,8 @@ import {
   hasTaskHistory,
   type Item,
   type ProductionTask,
+  productionStatus,
+  productionStatusNames,
   projectName,
   type Results,
   readItem,
@@ -44,6 +46,7 @@ import type { ExecutionOrigin } from "./task-origin";
 const actionNames = {
   assign: "下达任务",
   reschedule: "调整计划",
+  withdraw: "原号已撤派",
   submit: "提交结果审核",
   return: "退回补充",
   archive: "审核归档",
@@ -178,6 +181,16 @@ function HistoryList({
                   {timestamp(entry.at)}
                 </time>
               </div>
+              {entry.action === "assign" && task.originalSchedule && (
+                <p>
+                  首次计划　{task.originalSchedule.startDate} 至 {task.originalSchedule.endDate}
+                </p>
+              )}
+              {entry.action === "withdraw" && (
+                <p>
+                  撤派前计划　{entry.before.startDate} 至 {entry.before.endDate}
+                </p>
+              )}
               {entry.action === "reschedule" && (
                 <div className="space-y-1 text-xs tabular-nums">
                   <p className="text-muted-foreground">
@@ -195,7 +208,11 @@ function HistoryList({
                   <p className="text-destructive">本轮说明或执行项答案无法核实。</p>
                 ))}
               {entry.action !== "submit" && typeof entry.note === "string" && entry.note && (
-                <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{entry.note}</p>
+                <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                  {entry.action === "withdraw" && "撤派原因　"}
+                  {entry.action === "reschedule" && "调期原因　"}
+                  {entry.note}
+                </p>
               )}
               {entry.action === "submit" && (
                 <SubmissionPhotos
@@ -302,17 +319,26 @@ export function checkTaskReceipt(
   return updated;
 }
 
-export function TaskDialog({ task, origin, readOnly, close, refresh, saved, stale }: Props) {
+export function TaskDialog({
+  task,
+  origin,
+  readOnly,
+  close,
+  refresh,
+  saved,
+  stale,
+  fromRecord,
+}: Props & { fromRecord?: boolean }) {
   const { role, station } = useStation();
   const wrongStation = task.stationId !== station.id;
   const detail = useResource<ProductionTask>(
     role,
-    wrongStation ? null : `${taskPath(station.id)}/${encodeURIComponent(task.id)}`,
+    wrongStation || fromRecord ? null : `${taskPath(station.id)}/${encodeURIComponent(task.id)}`,
     `${task.version}:${revisionIssue(task) ?? task.taskRevision ?? ""}`,
   );
-  const mismatch =
-    wrongStation || (detail.data && (detail.data.stationId !== station.id || detail.data.id !== task.id));
-  if (!detail.data || mismatch)
+  const current = fromRecord ? task : detail.data;
+  const mismatch = wrongStation || (current && (current.stationId !== station.id || current.id !== task.id));
+  if (!current || mismatch)
     return (
       <Dialog
         open
@@ -332,18 +358,19 @@ export function TaskDialog({ task, origin, readOnly, close, refresh, saved, stal
         </DialogContent>
       </Dialog>
     );
-  const complete = hasTaskHistory(detail.data);
+  const complete = hasTaskHistory(current);
   const changed =
-    detail.data.version !== task.version ||
+    current.version !== task.version ||
+    productionStatus(current) !== productionStatus(task) ||
     complete !== hasTaskHistory(task) ||
-    (complete && !retainsTask(task, detail.data));
+    (complete && !retainsTask(task, current));
   return (
     <TaskContent
-      key={`${station.id}:${role}:${detail.data.id}:${detail.data.version}`}
-      task={detail.data}
+      key={`${station.id}:${role}:${current.id}:${current.version}`}
+      task={current}
       origin={changed || stale || !complete ? undefined : origin}
       stale={stale}
-      readOnly={readOnly || changed || !complete}
+      readOnly={readOnly || !!fromRecord || changed || !complete || productionStatus(current) !== current.status}
       close={changed ? refresh : close}
       refresh={refresh}
       saved={saved}
@@ -354,10 +381,11 @@ export function TaskDialog({ task, origin, readOnly, close, refresh, saved, stal
 
 function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, stale }: Props & { changed: boolean }) {
   const { role, station } = useStation();
+  const status = productionStatus(task);
   const actions = readOnly ? [] : allowedActions(role, task.status);
   const editing = actions.includes("submit");
   const reviewing = actions.includes("archive");
-  const latest = hasTaskFlow(task) ? task.history.at(-1) : undefined;
+  const latest = status !== "withdrawalUnverified" && hasTaskFlow(task) ? task.history.at(-1) : undefined;
   const issue = photoIssue(task);
   const invalidRevision = revisionIssue(task);
   const invalidItems = taskItemIssue(task);
@@ -421,8 +449,8 @@ function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, s
         <DialogHeader className="pr-6">
           <DialogTitle className="[overflow-wrap:anywhere]">{task.title}</DialogTitle>
           <DialogDescription>
-            {station.name} · 项目部 {projectName(task)} · {statusNames[task.status]} · V{task.version}
-            {readOnly && " · 只读"}
+            {station.name} · 项目部 {projectName(task)} · {productionStatusNames[status]} · V{task.version}
+            {readOnly && status === task.status && " · 只读"}
           </DialogDescription>
         </DialogHeader>
         <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
@@ -523,7 +551,8 @@ function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, s
           />
         ) : (
           <p role="alert" className="text-destructive text-sm">
-            工单流转资料不完整，仅可查看。请刷新后核对。
+            {status === "withdrawalUnverified" ? "撤派原件未能核实，无法确认办理状态。" : "工单流转资料不完整，"}
+            仅可查看。请刷新后核对。
           </p>
         )}
         {photoBlocked && (reviewing || editing) && (

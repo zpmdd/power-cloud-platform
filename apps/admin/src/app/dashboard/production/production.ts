@@ -1,5 +1,5 @@
 import { ApiError, isSnapshot, jsonRequest, stationPath } from "@/lib/api";
-import { allowedActions, type Role, type TaskAction, type TaskStatus } from "@/lib/power";
+import { allowedActions, type Role, statusNames, type TaskAction, type TaskStatus } from "@/lib/power";
 import { stripServiceText } from "@/lib/service-text";
 
 import { type ProductionPhoto, photoIssue, withVerifiedPhotos } from "./production-photos";
@@ -48,6 +48,10 @@ export type ProductionTask = Work &
     itemResults: Results;
     version: number;
     taskRevision?: string;
+    readOnly?: boolean;
+    withdrawn?: boolean;
+    withdrawalUnverified?: boolean;
+    originalSchedule?: Schedule;
     photosUnavailable?: boolean;
     itemsIncomplete?: boolean;
     history: ({
@@ -65,6 +69,7 @@ export type ProductionTask = Work &
           description?: string;
         }
       | { action: "reschedule"; before: Schedule; after: Schedule }
+      | { action: "withdraw"; before: Schedule }
     ))[];
   };
 
@@ -83,7 +88,17 @@ export type PlanFilters = typeof emptyPlanFilters;
 const afterAction: Record<TaskAction, TaskStatus> = { submit: "submitted", return: "returned", archive: "archived" };
 type HistorySource = Schedule &
   Partial<Pick<ProductionTask, "items" | "itemResults" | "result" | "itemsIncomplete">> &
-  Pick<ProductionTask, "status" | "version" | "photosUnavailable" | "taskRevision"> & {
+  Pick<
+    ProductionTask,
+    | "status"
+    | "version"
+    | "photosUnavailable"
+    | "taskRevision"
+    | "readOnly"
+    | "withdrawn"
+    | "withdrawalUnverified"
+    | "originalSchedule"
+  > & {
     history?: (ProductionTask["history"][number] | null)[] | null;
   };
 
@@ -107,14 +122,40 @@ function sameSchedule(a: Schedule, b: Schedule) {
   return a.startDate === b.startDate && a.endDate === b.endDate;
 }
 
+// 撤派沿用原四态。留存标记和末项必须相互印证，不能仅凭 assigned 判断还能办理。
+function retained(task: HistorySource) {
+  return (
+    task.readOnly ||
+    task.withdrawn ||
+    task.withdrawalUnverified ||
+    !!task.originalSchedule ||
+    (Array.isArray(task.history) && task.history.some((event) => event?.action === "withdraw"))
+  );
+}
+
 // 与服务端一致，每版恰有一次流转。旧单无需项目部、方案版本或预审编号。
 export function hasTaskFlow(task: HistorySource) {
   const { history } = task;
   if (!Array.isArray(history) || !history.length || history.length !== task.version) return false;
+  const kept = retained(task);
+  if (
+    kept &&
+    (task.withdrawn !== true ||
+      task.readOnly !== true ||
+      task.withdrawalUnverified ||
+      task.taskRevision !== undefined ||
+      !validSchedule(task.originalSchedule) ||
+      history.at(-1)?.action !== "withdraw")
+  )
+    return false;
   let state: TaskStatus | undefined;
-  let schedule: Schedule | undefined;
-  for (const event of history) {
+  let schedule = task.originalSchedule;
+  for (const [index, event] of history.entries()) {
     if (!event || !validHistoryTime(event.at)) return false;
+    if (kept) {
+      if (event.role !== "operator" || typeof event.note !== "string" || !event.note.trim()) return false;
+      if (index && Date.parse(event.at) < Date.parse(history[index - 1]?.at ?? "")) return false;
+    }
     if (!state) {
       // 预审通过时由审核员下达，直接下达由运行员发起。
       if (event.action !== "assign" || (event.role !== "operator" && event.role !== "reviewer")) return false;
@@ -125,8 +166,10 @@ export function hasTaskFlow(task: HistorySource) {
       if (!validSchedule(before) || !validSchedule(after) || sameSchedule(before, after)) return false;
       if (schedule && !sameSchedule(before, schedule)) return false;
       schedule = after;
+    } else if (event.action === "withdraw") {
+      if (index !== task.version - 1 || !validSchedule(event.before) || !sameSchedule(event.before, task)) return false;
     } else {
-      if (event.action === "assign" || !allowedActions(event.role, state).includes(event.action)) return false;
+      if (kept || event.action === "assign" || !allowedActions(event.role, state).includes(event.action)) return false;
       state = afterAction[event.action];
     }
   }
@@ -141,7 +184,34 @@ export function hasTaskHistory(task: HistorySource) {
   return hasTaskFlow(task) && !taskItemIssue(task) && !photoIssue(task) && !revisionIssue(task);
 }
 
+export const productionStatusNames = {
+  ...statusNames,
+  withdrawn: "已撤派 · 只读",
+  withdrawalUnverified: "撤派资料待核 · 只读",
+};
+
+export function productionStatus(task: ProductionTask) {
+  if (!retained(task)) return task.status;
+  if (!hasTaskHistory(task)) return "withdrawalUnverified";
+  const first = task.history[0];
+  return first.action === "assign" &&
+    first.note === task.planName &&
+    typeof first.project === "string" &&
+    first.project.trim() &&
+    first.project === task.project &&
+    Number.isSafeInteger(first.planVersion) &&
+    first.planVersion === task.planVersion &&
+    (task.planVersion ?? 0) > 0 &&
+    typeof first.description === "string" &&
+    first.description === task.description &&
+    !first.approvalRequestId &&
+    !task.approvalRequestId
+    ? "withdrawn"
+    : "withdrawalUnverified";
+}
+
 export function taskIssues(task: ProductionTask) {
+  if (retained(task)) return productionStatusNames[productionStatus(task)];
   return [
     !hasTaskFlow(task) && "流转资料不完整",
     taskItemIssue(task),
@@ -331,6 +401,7 @@ export function taskLabel(task: ProductionTask) {
 }
 
 export function taskTab(task: ProductionTask) {
+  if (retained(task)) return "history";
   if (task.status === "assigned" || task.status === "returned") return "execute";
   if (task.status === "submitted") return "review";
   return "history";
