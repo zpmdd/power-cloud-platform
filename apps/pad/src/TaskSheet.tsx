@@ -20,7 +20,7 @@ import { executionTimeError, type Report, selectedPhotoItems, submissionAnswers 
 import type { FileSelection } from './local-photo'
 import { DraftPictures, Gallery, HistoryPhotos, PhotoOrder, PhotoPicker } from './PhotoPanel'
 import { PlanDates } from './PlanDates'
-import { actions, dispatchDate, editable, LIMIT, labels, stamp, type Task } from './tasks'
+import { dispatchDate, editable, historyLabel, LIMIT, labels, stamp, type Task } from './tasks'
 
 interface SheetProps {
   station?: string
@@ -48,7 +48,7 @@ function Timeline({ task }: { task: Task }) {
       <ol>
         {[...task.history].reverse().map((entry, index) => (
           <li key={index}>
-            <b>{actions[entry.action]}</b>
+            <b>{historyLabel(task.history, task.history.length - index - 1)}</b>
             <span>{entry.role === 'operator' ? '巡检员' : '审核员'}</span>
             <time dateTime={entry.at}>{stamp(entry.at)}</time>
             {entry.note && <p>{entry.note}</p>}
@@ -206,6 +206,11 @@ export function TaskSheet(props: SheetProps) {
           {stale && (
             <aside class="old-draft">
               <strong>{draft.temporary ? '本页有旧版修改，尚未保存' : '本机有旧版草稿，请核对'}</strong>
+              {task.history[1]?.action === 'reschedule' && (
+                <p>
+                  第 {draft.task.version} 版 · <PlanDates task={draft.task} />
+                </p>
+              )}
               <p>{draft.note || '（空草稿）'}</p>
               {draft.photos?.length || draft.missingPhotos ? (
                 <p>

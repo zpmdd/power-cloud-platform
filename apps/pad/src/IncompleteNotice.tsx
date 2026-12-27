@@ -1,5 +1,5 @@
 import { AlertTriangle, ClipboardList } from 'lucide-preact'
-import { actions, type Board, stamp, type Task } from './tasks'
+import { type Board, historyLabel, stamp, type Task } from './tasks'
 
 export function OriginalItemsNotice({ task, compact }: { task: Task; compact?: boolean }) {
   if (task.itemsUnverified !== true || !task.inspectionItems?.length || task.itemsIncomplete) return null
@@ -42,9 +42,9 @@ export function IncompleteNotice({ board }: { board: Board }) {
                   <strong>
                     {issue.title} · #{issue.id}
                   </strong>
-                  {issue.history?.map((event, index) => (
+                  {issue.history?.map((event, index, history) => (
                     <p key={index}>
-                      <time dateTime={event.at}>{stamp(event.at)}</time> · {actions[event.action]}
+                      <time dateTime={event.at}>{stamp(event.at)}</time> · {historyLabel(history, index)}
                       {event.note && ` · ${event.note}`}
                     </p>
                   ))}

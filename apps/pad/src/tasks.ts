@@ -39,10 +39,25 @@ export const labels = {
 }
 export const actions = {
   assign: '派发任务',
+  reschedule: '调整计划',
   submit: '提交结果',
   return: '审核退回',
   archive: '审核归档',
 }
+
+type PlanPeriod = { plannedDate: string; plannedEndDate: string }
+
+type TaskEvent = {
+  role: string
+  at: string
+  note: string
+  answers?: Answer[]
+  photos?: PhotoRef[]
+  inspectionRecord?: InspectionRecord
+} & (
+  | { action: 'reschedule'; before: PlanPeriod; after: PlanPeriod }
+  | { action: Exclude<keyof typeof actions, 'reschedule'> }
+)
 
 export interface Task {
   id: string
@@ -53,6 +68,7 @@ export interface Task {
   result: string
   version: number
   taskRevision?: string
+  workYear?: string
   plannedDate?: string
   plannedEndDate?: string
   planVersion?: number
@@ -62,15 +78,7 @@ export interface Task {
   historyIncomplete?: boolean
   itemsIncomplete?: boolean
   itemsUnverified?: boolean
-  history: {
-    action: keyof typeof actions
-    role: string
-    at: string
-    note: string
-    answers?: Answer[]
-    photos?: PhotoRef[]
-    inspectionRecord?: InspectionRecord
-  }[]
+  history: TaskEvent[]
 }
 
 export interface Board {
@@ -92,8 +100,33 @@ export function plannedOn(task: Task, day: string) {
   return !!start && start <= day && day <= (task.plannedEndDate ?? start)
 }
 
-export function samePeriod(a: Task, b: Task) {
+export function samePeriod(a: Partial<PlanPeriod>, b: Partial<PlanPeriod>) {
   return a.plannedDate === b.plannedDate && (a.plannedEndDate ?? a.plannedDate) === (b.plannedEndDate ?? b.plannedDate)
+}
+
+function validPeriod(period: PlanPeriod) {
+  return (
+    !!period &&
+    Object.keys(period).length === 2 &&
+    isDay(period.plannedDate) &&
+    isDay(period.plannedEndDate) &&
+    period.plannedDate <= period.plannedEndDate
+  )
+}
+
+function periodText({ plannedDate, plannedEndDate }: PlanPeriod) {
+  return plannedDate === plannedEndDate ? plannedDate : `${plannedDate} 至 ${plannedEndDate}`
+}
+
+export function historyLabel(history: TaskEvent[], index: number) {
+  const event = history[index]
+  const firstChange = history[1]
+  if (firstChange?.action !== 'reschedule') return actions[event.action]
+  const label = `第 ${index + 1} 版 · ${actions[event.action]}`
+  if (event.action === 'assign') return `${label} · 首派计划 ${periodText(firstChange.before)}`
+  if (event.action === 'reschedule')
+    return `${label} · 原计划 ${periodText(event.before)} → 新计划 ${periodText(event.after)}`
+  return label
 }
 
 type IncomingTask = Omit<Task, 'history'> & { history?: Task['history'] | null }
@@ -193,6 +226,7 @@ interface Transition {
 
 const transitions: Record<keyof typeof actions, Transition> = {
   assign: { role: 'operator', from: [null], to: 'assigned' },
+  reschedule: { role: 'operator', from: ['assigned'], to: 'assigned' },
   submit: { role: 'operator', from: ['assigned', 'returned'], to: 'submitted' },
   return: { role: 'reviewer', from: ['submitted'], to: 'returned' },
   archive: { role: 'reviewer', from: ['submitted'], to: 'archived' },
@@ -211,6 +245,7 @@ function checkTask(task: IncomingTask | null, stationId: string) {
   if (!task.history.length) return noHistory
 
   let state: Task['status'] | null = null
+  let schedule: PlanPeriod | undefined
   for (const event of task.history) {
     if (!event || typeof event.action !== 'string' || !Object.hasOwn(transitions, event.action)) return 'invalid'
     const step = transitions[event.action]
@@ -226,8 +261,24 @@ function checkTask(task: IncomingTask | null, stationId: string) {
       !validRecordedAnswers(items, event.answers, incomplete && event.action === 'submit')
     )
       return 'invalid'
+    if (event.action === 'reschedule') {
+      const { before, after, note } = event
+      if (
+        Object.keys(event).length !== 6 ||
+        !/[^\p{White_Space}\u001c-\u001f]/u.test(note) ||
+        [...note].length > LIMIT ||
+        !validPeriod(before) ||
+        !validPeriod(after) ||
+        samePeriod(before, after) ||
+        (schedule && !samePeriod(schedule, before)) ||
+        after.plannedDate.slice(0, 4) !== (task.workYear || before.plannedDate.slice(0, 4))
+      )
+        return 'invalid'
+      schedule = after
+    }
     state = step.to
   }
+  if (schedule && !samePeriod(schedule, task)) return 'invalid'
   if (!consistentPhotos(task.photos, task.history)) return 'invalid'
   if (task.historyIncomplete) return noHistory
   if (task.history.length !== task.version || state !== task.status) return 'invalid'

@@ -153,6 +153,8 @@ function sameHistory(task: Task, saved: Task) {
       entry.role === step.role &&
       entry.at === step.at &&
       entry.note === step.note &&
+      (entry.action !== 'reschedule' ||
+        (step.action === 'reschedule' && samePeriod(entry.before, step.before) && samePeriod(entry.after, step.after))) &&
       sameRecordedAnswers(entry.answers, step.answers) &&
       samePhotos(entry.photos, step.photos)
     )
@@ -161,6 +163,8 @@ function sameHistory(task: Task, saved: Task) {
 
 function recordMismatch(task: Task, draft: Draft) {
   if (!samePeriod(task, draft.task)) return '计划日期已变更'
+  // 即使又调回了原日期，旧稿也只属于调期前的版本。
+  if (task.history[draft.task.version]?.action === 'reschedule') return '计划曾调整'
   if (!sameItems(task, draft)) return '巡检项目已变更'
   if (!sameHistory(task, draft.task)) return '办理记录已变更'
 }
@@ -235,6 +239,34 @@ function validSavedPhotos(draft: Draft) {
   return photos.every(photo => photo && 'id' in photo && Object.keys(photo).length === 1 && prior.delete(photo.id))
 }
 
+// 账号草稿不存调期前后日期。仅从已核准的同一单、同一版次事件取回，保留草稿自己的计划、版本和结果。
+export function readDraftPlan(saved: Task, current: Task) {
+  if (
+    saved.stationId !== current.stationId ||
+    saved.id !== current.id ||
+    saved.planId !== current.planId ||
+    saved.planVersion !== current.planVersion ||
+    saved.version > current.version ||
+    !Array.isArray(saved.history) ||
+    saved.history[1]?.action !== 'reschedule' ||
+    Object.hasOwn(saved.history[1], 'before')
+  )
+    return saved
+  const history = saved.history.map((event, index) => {
+    const source = current.history[index]
+    return event?.action === 'reschedule' &&
+      source?.action === 'reschedule' &&
+      !Object.hasOwn(event, 'before') &&
+      !Object.hasOwn(event, 'after') &&
+      event.role === source.role &&
+      event.at === source.at &&
+      event.note === source.note
+      ? { ...event, before: source.before, after: source.after }
+      : event
+  })
+  return { ...saved, workYear: saved.workYear ?? current.workYear, history }
+}
+
 // 仅缓存实际编辑过的任务，可在页面已加载但 API 暂不可用时继续填写。
 export function readDrafts(verified?: { scope?: string; stationId?: string; tasks: Task[] }) {
   const drafts = new Map<string, Draft>()
@@ -257,6 +289,10 @@ export function readDrafts(verified?: { scope?: string; stationId?: string; task
           continue
         }
         const value: Draft = JSON.parse(raw)
+        if (verified?.scope !== undefined && value?.task?.history?.[1]?.action === 'reschedule') {
+          const current = verified.tasks.find(task => task.id === value.task.id && task.stationId === stationId)
+          if (current) value.task = readDraftPlan(value.task, current)
+        }
         if (
           isStationTask(value?.task, stationId) &&
           editable(value.task) &&
