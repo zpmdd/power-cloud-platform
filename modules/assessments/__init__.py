@@ -49,6 +49,12 @@ def initialize(db):
             stationId TEXT NOT NULL, id TEXT NOT NULL, month TEXT NOT NULL,
             status TEXT NOT NULL, version INTEGER NOT NULL, at TEXT NOT NULL,
             PRIMARY KEY(stationId, id))""")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS assessments_progress_history (
+            stationId TEXT NOT NULL, id TEXT NOT NULL, month TEXT NOT NULL,
+            version INTEGER NOT NULL, detail TEXT NOT NULL,
+            PRIMARY KEY(stationId, id, version),
+            FOREIGN KEY(stationId, id) REFERENCES assessments_progress(stationId, id))""")
     db.execute("""CREATE INDEX IF NOT EXISTS assessments_month
                   ON assessments_records(stationId, month, status)""")
     for site in STATIONS:
@@ -157,11 +163,11 @@ def _list(db, sid, query, *, include_basis=True):
     # 组依据独立于原导出快照。逐笔筛选只选出组键，不能据筛后行认定全部成员。
     if include_basis:
         if selected.keys() & {"status", "kind", "unit"}:
-            keys = {progress.group_id(row, row["original"]) for row in rows if "original" in row}
+            keys = {progress.group_id(row, row.get("original")) for row in rows} - {None}
             groups = progress.read_bases(db, sid, start, end, keys, current)
         else:
             groups = progress.bases(rows, current)
-        report.update(supportsGroupBasis=True, groupBases=groups)
+        report.update(supportsGroupBasis=True, groupBases=groups, supportsVerifiedGroupProgress=True)
     return report
 
 
@@ -272,14 +278,44 @@ def _supplement(fields):
     return result
 
 
-def _registered(db, sid, rid, body):
+def _source_complete(original):
+    try:
+        _original(original)
+        return True
+    except Problem:
+        return False
+
+
+def _group(db, sid, month, key):
+    check(re.fullmatch(r"[a-f0-9]{64}", key), 400, "请提供原单组标识")
+    groups = progress.read_bases(db, sid, month, month, {key}, source_check=_source_complete)
+    check(key in groups, 404, "该站该月无此原单组，请刷新核对")
+    return groups[key]
+
+
+def _check_initial(db, sid, month, rid, original, status):
+    """单笔登记只可初始化新组，加入已有组时只能沿用其当前进度。"""
+    check(isinstance(status, str) and status in progress.LABELS, 400, "请选择整组考核状态")
+    key = progress.group_id(dict(stationId=sid, month=month, id=rid), original)
+    existing = progress.read_bases(db, sid, month, month, {key}).get(key)
+    if existing:
+        current = existing["groupProgress"]
+        check(current and current["status"] == status, 409,
+              "该原单已有成员，请选择保留原进度，调整进度需另行核对整组")
+
+
+def _registered(db, sid, rid, body, role):
     record = _detail(db, sid, rid)
     if "groupStatus" in body:
         current = record.get("groupProgress")
         if current:
             check(current["status"] == body["groupStatus"], 400, "整组已有其他进度，请选择沿用或从原单行修改")
         else:
-            record["groupProgress"] = progress.save(db, record, body["groupStatus"], 0)
+            key = progress.group_id(record, record["supplement"]["original"])
+            group = _group(db, sid, record["month"], key)
+            check(group["members"] == [dict(recordId=rid, version=record["version"], status="pending")],
+                  409, "原单组成员已变化，请刷新核对")
+            record["groupProgress"] = progress.save(db, group, role, body, initial=True)
     return record
 
 
@@ -298,12 +334,14 @@ def _create(db, sid, role, body):
     kind = body.get("kind")
     check(kind in ("reward", "penalty"), 400, "请选择奖励或惩罚")
     rid = uuid4().hex
+    if "groupStatus" in body:
+        _check_initial(db, sid, month, rid, supplement["original"], body["groupStatus"])
     inserted = _register(db, sid, rid, month, item, value, kind, amount, role, now(), note(body))
     check(inserted, 409, "登记编号已存在，请刷新")
     if supplement:
         db.execute("""INSERT INTO assessments_supplements(stationId, recordId, detail)
                       VALUES (?, ?, ?)""", (sid, rid, json.dumps(supplement, ensure_ascii=False)))
-    return _registered(db, sid, rid, body)
+    return _registered(db, sid, rid, body, role)
 
 
 def _attach_original(db, sid, role, body):
@@ -318,6 +356,8 @@ def _attach_original(db, sid, role, body):
     verify_version(body, version)
     fields = record.get("supplement", {})
     check("original" not in fields, 409, "该笔已登记原单，请刷新核对")
+    if "groupStatus" in body:
+        _check_initial(db, sid, record["month"], rid, original, body["groupStatus"])
     changed = db.execute("""
         UPDATE assessments_records SET version=version+1
         WHERE stationId=? AND id=? AND version=? AND status='pending'""", (sid, rid, version))
@@ -331,7 +371,7 @@ def _attach_original(db, sid, role, body):
                    (sid, rid, detail))
     db.execute("INSERT INTO assessments_history VALUES (?,?,?,'original',?,?,?)",
                (sid, rid, version + 1, role, now(), remark))
-    return _registered(db, sid, rid, body)
+    return _registered(db, sid, rid, body, role)
 
 
 def _confirm(db, sid, rid, version, role, at, remark):
@@ -345,13 +385,14 @@ def _confirm(db, sid, rid, version, role, at, remark):
 
 def handle(db, method, sid, tail, query, role, body):
     check(station_allowed(db, role, sid), 403, "无该站权限")
-    if method == "GET" and len(tail) == 2 and tail[0] == "groups":
+    if method == "GET" and tail[:1] == ["groups"] and len(tail) >= 2 and tail[2:] in ([], ["history"]):
         month = _month(_filters(query, {"month"}).get("month"))
-        key = tail[1]
-        check(re.fullmatch(r"[a-f0-9]{64}", key), 400, "请提供原单组标识")
-        groups = progress.read_bases(db, sid, month, month, {key})
-        check(key in groups, 404, "该站该月无此原单组，请刷新核对")
-        return groups[key]
+        group = _group(db, sid, month, tail[1])
+        if len(tail) == 3:
+            return progress.history(db, group)
+        blocked = progress.block_reason(group)
+        return dict(group, supportsVerifiedGroupProgress=True, progressBlockReason=blocked,
+                    canChangeProgress=role == "operator" and not blocked)
     if method == "GET" and tail in ([], ["export"], ["annual"], ["annual", "export"]):
         export = "export" in tail
         params = query.copy()
@@ -372,15 +413,20 @@ def handle(db, method, sid, tail, query, role, body):
     if method == "GET" and len(tail) == 1:
         return _detail(db, sid, tail[0])
     if method == "POST":
+        if len(tail) == 3 and tail[0] == "groups" and tail[2] == "progress":
+            check(role == "operator", 403, "仅运行员可登记整组进度")
+            if not db.in_transaction:
+                db.begin_write()
+            month = _month(body.get("month"))
+            group = _group(db, sid, month, tail[1])
+            saved = progress.save(db, group, role, body)
+            return dict(stationId=sid, month=month, groupId=group["groupId"], **saved)
         if not tail:
             check(role == "operator", 403, "仅运行员可登记")
-            if "progressVersion" in body:
-                check(body.keys() == {"recordId", "progressVersion", "groupStatus"})
-                rid = body["recordId"]
-                check(isinstance(rid, str) and 1 <= len(rid) <= 224)
-                record = _detail(db, sid, rid)
-                saved = progress.save(db, record, body["groupStatus"], body["progressVersion"])
-                return dict(stationId=sid, month=record["month"], recordId=rid, **saved)
+            check("progressVersion" not in body, 409,
+                  "仅凭单笔编号不能修改整组进度，请更新页面后核对全部成员并填写原因")
+            if "groupStatus" in body and not db.in_transaction:
+                db.begin_write()
             if "recordId" in body:
                 return _attach_original(db, sid, role, body)
             return _create(db, sid, role, body)

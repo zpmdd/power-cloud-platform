@@ -20,6 +20,36 @@ from domain import Problem
 from modules import activity, assessments
 
 
+class ProgressBasisTests(unittest.TestCase):
+    """仅核对虚构内存成员与已存进度的展示。"""
+
+    def test_ordered_members_and_initial_version(self):
+        row = dict(stationId="example", month="2033-01", id="sample-2", version=1, status="pending",
+                   original=dict(unit="分", reference="虚构原单甲", value="1"))
+        groups = assessments.progress.bases([row, dict(row, id="sample-1", version=2)], {},
+                                           source_check=assessments._source_complete)
+        group, = groups.values()
+        self.assertIsNone(assessments.progress.block_reason(group))
+        self.assertEqual((group["progressVersion"], group["groupProgress"]), (0, None))
+        self.assertEqual(group["members"], [dict(recordId="sample-1", version=2, status="pending"),
+                                            dict(recordId="sample-2", version=1, status="pending")])
+
+    def test_retained_progress_starts_at_known_version(self):
+        row = dict(stationId="example", month="2033-01", id="sample-1", version=1, status="pending")
+        key = assessments.progress.group_id(row, dict(unit="分"))
+        before = dict(id=key, version=2, status="pending", at="2033-01-02T09:00:00+08:00")
+        after = dict(id=key, version=3, status="processing", at="2033-01-03T09:00:00+08:00")
+        group = dict(stationId=row["stationId"], month=row["month"], groupId=key,
+                     groupProgress=after, progressVersion=3)
+        entry = dict(version=3, before=before, after=after, role="operator", at=after["at"],
+                     reason="虚构进度说明", source="group",
+                     members=[dict(recordId=row["id"], version=row["version"], status=row["status"])])
+        view = assessments.progress.history_view(group, [entry])
+        self.assertEqual(view["history"], [entry])
+        self.assertEqual(view["groupProgress"], after)
+        self.assertFalse(view["historyComplete"])
+
+
 class AssessmentTests(unittest.TestCase):
     def setUp(self):
         self.db = testkit.module_db(self)
@@ -55,8 +85,11 @@ class AssessmentTests(unittest.TestCase):
         first = self.call(method="POST", body=dict(entry, groupStatus="pending"))
         second = self.call(method="POST", body=entry)
         self.assertEqual(first["groupProgress"], second["groupProgress"])
-        body = dict(recordId=first["id"], progressVersion=1, groupStatus="processing")
-        self.call(method="POST", body=body)
+        path = "groups/" + first["groupProgress"]["id"]
+        group = self.call(path, query="month=2027-01")
+        body = {field: group[field] for field in ("stationId", "month", "groupId", "members", "progressVersion")}
+        body.update(groupStatus="processing", confirmed=True, reason="虚构整组核对")
+        self.call(path + "/progress", method="POST", body=body)
         result = self.call(query="month=2027-01&groupStatus=processing")
         self.assertEqual({line["id"] for line in result["records"]}, {first["id"], second["id"]})
         for line in result["records"]:
@@ -334,7 +367,7 @@ class AssessmentTests(unittest.TestCase):
         self.db.rollback()
         self.assertEqual(testkit.contents(self.db), {
             "assessments_records": [], "assessments_history": [],
-            "assessments_supplements": [], "assessments_progress": [],
+            "assessments_supplements": [], "assessments_progress": [], "assessments_progress_history": [],
         })
         assessments.initialize(self.db)
         self.assertEqual(self.call(), initial)

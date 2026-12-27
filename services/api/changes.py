@@ -265,7 +265,10 @@ def _changes(sid, resource, tail, result):
     elif resource == "terminals":
         yield from _terminal(tail, result)
     elif resource == "assessments":
-        action = "确认考核奖惩" if tail else "登记考核奖惩"
+        if tail[:1] == ["groups"] and tail[2:] == ["progress"]:
+            action = "登记整组考核进度" if result["version"] == 1 else "修改整组考核进度"
+        else:
+            action = "确认考核奖惩" if tail else "登记考核奖惩"
         yield "assessment", action, result["id"], result["version"]
     elif resource == "knowledge" and tail == ["shares"]:
         action = "共享缺陷案例" if result["shared"] else "取消案例共享"
