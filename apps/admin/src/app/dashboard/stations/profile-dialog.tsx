@@ -26,12 +26,24 @@ import {
   capacity,
   capacityCell,
   fieldValue,
+  moduleCountCell,
   type ProfileVersion,
+  parameterDraft,
+  parameterKeys,
+  parseParameters,
   profileFacts,
   type SiteProfile,
   statusNames,
 } from "./profile";
 import { profileAccess, savedProfile } from "./trial-station";
+
+function parameterFacts(entry: ProfileVersion) {
+  return [
+    ["电站地址", entry.address?.trim() || "未提供"],
+    ["实际容量 (MW)", capacityCell(entry.actualMW)],
+    ["光伏组件 (块)", moduleCountCell(entry.pvModuleCount)],
+  ];
+}
 
 function ProfileHistory({ stationId }: { stationId: string }) {
   const { role } = useStation();
@@ -56,6 +68,14 @@ function ProfileHistory({ stationId }: { stationId: string }) {
             <span className="text-muted-foreground">业主别名　</span>
             {entry.ownerAlias}
           </p>
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm tabular-nums sm:grid-cols-3">
+            {parameterFacts(entry).map(([label, value]) => (
+              <div key={label} className="min-w-0">
+                <dt className="text-muted-foreground text-xs">{label}</dt>
+                <dd className="wrap-anywhere">{value}</dd>
+              </div>
+            ))}
+          </dl>
           <p className="leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">{entry.description}</p>
         </li>
       ))}
@@ -63,7 +83,13 @@ function ProfileHistory({ stationId }: { stationId: string }) {
   );
 }
 
-export function ProfileFacts({ profile }: { profile: SiteProfile }) {
+export function ProfileFacts({
+  profile,
+  editingParameters = false,
+}: {
+  profile: SiteProfile;
+  editingParameters?: boolean;
+}) {
   const facts = [
     ["调度名称", fieldValue(profile, "dispatchName")],
     ["电站类型", fieldValue(profile, "stationType")],
@@ -75,9 +101,8 @@ export function ProfileFacts({ profile }: { profile: SiteProfile }) {
     ...(profile.trial && profile.projectId ? [["项目部编号", profile.projectId]] : []),
     ["业主", profile.owner],
     ["业主简称", fieldValue(profile, "ownerShortName")],
-    ["电站地址", fieldValue(profile, "address")],
+    ...(editingParameters ? [] : parameterFacts(profile)),
     ["核定容量 (MW)", capacityCell(profile.approvedMW)],
-    ["实际容量 (MW)", capacityCell(profile.actualMW)],
     ["并网容量 (MW)", capacityCell(profile.connectedMW)],
     ["开工日期", profile.constructionDate],
     ["并网日期", profile.gridDate],
@@ -114,6 +139,7 @@ export function ProfileDialog({
   const [history, setHistory] = useState(false);
   const [alias, setAlias] = useState(profile.ownerAlias);
   const [description, setDescription] = useState(profile.description);
+  const [parameters, setParameters] = useState(() => parameterDraft(profile));
   const [selectedStatus, setStatus] = useState<string>(profile.status);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const { busy, failure, execute } = useOperation();
@@ -124,11 +150,23 @@ export function ProfileDialog({
   const action = status === "active" ? "恢复测试站" : "停用测试站";
   const canReadHistory = !profile.trial || profile.status === "active";
   const review = profile.trial ? "一站试验台" : "版本历史";
-  const body = { version: profile.version, status, ownerAlias: alias.trim(), description: description.trim() };
+  const parsed = parameters && parseParameters(parameters);
+  const parameterError = typeof parsed === "string" ? parsed : undefined;
+  const body = {
+    version: profile.version,
+    status,
+    ownerAlias: alias.trim(),
+    description: description.trim(),
+    ...(typeof parsed === "string" ? null : parsed),
+  };
   const changed =
-    status !== profile.status || body.ownerAlias !== profile.ownerAlias || body.description !== profile.description;
+    status !== profile.status ||
+    body.ownerAlias !== profile.ownerAlias ||
+    body.description !== profile.description ||
+    Boolean(parameterError) ||
+    parameterKeys.some((key) => key in body && body[key] !== profile[key]);
   const valid = Boolean(body.ownerAlias && body.description);
-  const canSave = editable && valid && changed && !busy && !failure?.conflict;
+  const canSave = editable && valid && !parameterError && changed && !busy && !failure?.conflict;
   let notice: string | undefined;
   if (busy) notice = "正在保存站点档案，请稍候。";
   else if (unconfirmed) notice = `站点档案的保存结果尚未确认，请先核对${review}。`;
@@ -193,7 +231,7 @@ export function ProfileDialog({
           <ProfileHistory stationId={profile.stationId} />
         ) : (
           <div className="min-w-0 space-y-4">
-            <ProfileFacts profile={profile} />
+            <ProfileFacts profile={profile} editingParameters={editable && !!parameters} />
             {editable ? (
               <form
                 id="site-profile"
@@ -240,6 +278,52 @@ export function ProfileDialog({
                     </div>
                   )}
                 </div>
+                {!parameters && !profile.trial && (
+                  <p className="text-muted-foreground text-xs">当前服务未提供电站参数维护，仍可修改原档案。</p>
+                )}
+                {parameters && (
+                  <fieldset disabled={busy} className="grid min-w-0 gap-3 sm:grid-cols-2">
+                    <legend className="mb-1 text-sm font-medium">虚构电站参数（选填）</legend>
+                    <p className="text-muted-foreground col-span-full text-xs">
+                      未登记请留空，填 0 表示已确认数值为零。请勿填写真实位置或实测数据。
+                    </p>
+                    <div className="col-span-full space-y-2">
+                      <Label htmlFor="site-address">电站地址描述</Label>
+                      <Input
+                        id="site-address"
+                        maxLength={120}
+                        value={parameters.address}
+                        placeholder="请在虚构描述中注明“虚构”"
+                        onChange={(event) => setParameters({ ...parameters, address: event.target.value })}
+                      />
+                    </div>
+                    <div className="min-w-0 space-y-2">
+                      <Label htmlFor="site-actual-mw">实际容量 (MW)</Label>
+                      <Input
+                        id="site-actual-mw"
+                        inputMode="decimal"
+                        value={parameters.actualMW}
+                        placeholder="最多三位小数"
+                        onChange={(event) => setParameters({ ...parameters, actualMW: event.target.value })}
+                      />
+                    </div>
+                    <div className="min-w-0 space-y-2">
+                      <Label htmlFor="site-pv-module-count">光伏组件 (块)</Label>
+                      <Input
+                        id="site-pv-module-count"
+                        inputMode="numeric"
+                        value={parameters.pvModuleCount}
+                        placeholder="按块数填写整数"
+                        onChange={(event) => setParameters({ ...parameters, pvModuleCount: event.target.value })}
+                      />
+                    </div>
+                    {parameterError && (
+                      <p role="alert" className="text-destructive col-span-full text-sm">
+                        {parameterError}
+                      </p>
+                    )}
+                  </fieldset>
+                )}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <Label htmlFor="site-description">业务简介</Label>

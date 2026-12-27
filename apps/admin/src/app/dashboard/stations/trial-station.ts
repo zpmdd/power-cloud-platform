@@ -1,6 +1,6 @@
 import type { Role, Station } from "@/lib/power";
 
-import { belongsToSite, type SiteProfile } from "./profile";
+import { belongsToSite, parameterKeys, type SiteProfile, type StationParameters } from "./profile";
 
 export type TrialProfile = SiteProfile & { trial: true; projectId: string };
 type TrialDraft = { name: string; capacity: string; projectMode: string };
@@ -162,7 +162,7 @@ export function confirmedTrial(receipt: TrialProfile, value: unknown) {
 
 export function savedProfile(
   profile: SiteProfile,
-  body: { version: number; status: string; ownerAlias: string; description: string },
+  body: { version: number; status: string; ownerAlias: string; description: string } & Partial<StationParameters>,
   next: SiteProfile,
 ) {
   return (
@@ -173,6 +173,7 @@ export function savedProfile(
     next.version === body.version + 1 &&
     next.ownerAlias === body.ownerAlias &&
     next.description === body.description &&
+    parameterKeys.every((key) => !(key in body) || next[key] === body[key]) &&
     next.status === body.status
   );
 }

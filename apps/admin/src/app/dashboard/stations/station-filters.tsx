@@ -127,7 +127,7 @@ export function StationFilters({
           type="search"
           aria-label="关键字"
           placeholder="调度名称、地址、电压等级、容量"
-          title="按电站名称、调度名称、业主简称、地址、电压等级、核定或实际容量（MW）查找"
+          title="按调度名称、地址、电压等级、核定或实际容量（MW）查找"
           value={filters.keyword}
           onChange={(event) => change({ ...filters, keyword: event.target.value })}
         />,

@@ -185,7 +185,9 @@ export function StationTable({ create, creating }: { create?: () => void; creati
                     <td>{fieldValue(profile, "stationType")}</td>
                     <td>{fieldValue(profile, "serviceMode")}</td>
                     <td>{fieldValue(profile, "serviceStatus")}</td>
-                    <td>{fieldValue(profile, "address")}</td>
+                    <td className="max-w-64 min-w-32 wrap-anywhere whitespace-normal">
+                      {fieldValue(profile, "address")}
+                    </td>
                     <td className="text-right">{capacityCell(profile.approvedMW)}</td>
                     <td className="text-right">{capacityCell(profile.actualMW)}</td>
                     <td className="bg-card sticky right-0">
