@@ -25,12 +25,14 @@ import { businessHref } from "../_components/workspace/business";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { WorkspaceLink } from "../_components/workspace/workspace";
 import { ComponentImport } from "../assets/component-import";
+import { RegisterBatches } from "./register-batches";
 import { RegisterDetails, RegisterEdit, type RegisterRow } from "./register-details";
 import { RegisterDraft } from "./register-draft";
 import { RegisterActions } from "./register-import";
 import { RegisterTools, UnavailableDelete, useRegisterRows } from "./register-list";
 import { type Draft, type ManualRow, runStates, validManual } from "./register-manual";
 import { ManualDetails } from "./register-manual-details";
+import { RegisterMoreActions } from "./register-more";
 import { capacityText, validOperating } from "./register-operating";
 import {
   type CatalogEntry,
@@ -159,6 +161,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const writable = role === "operator";
   const [id, setId] = useState("");
   const [linkedId, setLinkedId] = useState<string | undefined>(undefined);
+  const [more, setMore] = useState<"actions" | "batches">();
   const [draft, setDraft] = useState<Draft>();
   const [editing, setEditing] = useState<RegisterRow>();
   const [filters, setFilters] = useState(defaults);
@@ -175,6 +178,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
     source.every((device) => records.has(device.id));
   const registrations = matched ? records : undefined;
   const connected = withCatalog(station.id, invalid ? [] : source, catalog.data, ratings.data, registrations);
+  const registerActionsDisabled = !matched || !connected.length;
   const manualReady =
     Array.isArray(manual.data) &&
     manual.data.every((row) => validManual(row, station.id)) &&
@@ -317,7 +321,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
             站点档案
           </WorkspaceLink>
         </Button>
-        <RegisterActions disabled={!matched || !connected.length} reload={register.reload} />
+        <RegisterActions disabled={registerActionsDisabled} reload={register.reload} />
       </PageHeading>
       <div id="register-scope" className="text-muted-foreground space-y-1 text-sm leading-relaxed">
         <p>
@@ -375,41 +379,62 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
               }}
               refresh={refresh}
               actions={
-                writable && (
-                  <>
-                    <Button size="sm" variant="outline" onClick={() => setDraft({})}>
-                      <Plus />
-                      新增
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!checked || pending}
-                      onClick={() => checked && edit(checked)}
+                <>
+                  {writable && (
+                    <>
+                      <Button size="sm" variant="outline" onClick={() => setDraft({})}>
+                        <Plus />
+                        新增
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!checked || pending}
+                        onClick={() => checked && edit(checked)}
+                      >
+                        <PencilLine />
+                        修改
+                      </Button>
+                      <UnavailableDelete count={table.selected.length} />
+                      <Button size="sm" variant="outline" disabled={!one || pending} onClick={() => one && copy(one)}>
+                        <Copy />
+                        复制
+                      </Button>
+                    </>
+                  )}
+                  <Popover open={more === "actions"} onOpenChange={(open) => setMore(open ? "actions" : undefined)}>
+                    <PopoverTrigger asChild>
+                      <Button size="sm" variant="outline">
+                        更多
+                        <ChevronDown />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="start"
+                      aria-label="更多台账操作"
+                      onCloseAutoFocus={(event) => {
+                        if (more === "batches" || (work && current)) event.preventDefault();
+                      }}
                     >
-                      <PencilLine />
-                      修改
-                    </Button>
-                    <UnavailableDelete count={table.selected.length} />
-                    <Button size="sm" variant="outline" disabled={!one || pending} onClick={() => one && copy(one)}>
-                      <Copy />
-                      复制
-                    </Button>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <Button size="sm" variant="outline">
-                          更多
-                          <ChevronDown />
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent className="text-sm">暂无可用的更多操作。</PopoverContent>
-                    </Popover>
+                      <RegisterMoreActions
+                        one={one}
+                        count={table.selected.length}
+                        pending={pending}
+                        view={(id) => {
+                          setMore(undefined);
+                          selectDevice(id);
+                        }}
+                        history={registerActionsDisabled ? undefined : () => setMore("batches")}
+                      />
+                    </PopoverContent>
+                  </Popover>
+                  {writable && (
                     <ComponentImport
                       deviceId={one?.source === "connected" ? one.id : undefined}
                       disabled={!checked || pending}
                     />
-                  </>
-                )
+                  )}
+                </>
               }
             >
               <Select
@@ -641,6 +666,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
             : panel}
         </div>
       )}
+      {more === "batches" && <RegisterBatches close={() => setMore(undefined)} />}
       {writable && editing && (
         <RegisterEdit row={editing} close={() => setEditing(undefined)} reload={register.reload} />
       )}
