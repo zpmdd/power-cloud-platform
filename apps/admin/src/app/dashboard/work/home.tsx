@@ -8,6 +8,7 @@ import {
   Cable,
   CircuitBoard,
   Factory,
+  LayoutGrid,
   Maximize,
   Minimize,
   RefreshCw,
@@ -49,7 +50,7 @@ import styles from "./home/overview.module.css";
 import { OverviewLink } from "./home/overview-link";
 import { StationScene } from "./home/station-scene";
 
-const icons = { 风电: Wind, 光伏: Sun, 储能: BatteryCharging, 其他: Zap, 未分类: Zap };
+const icons = { 风电: Wind, 光伏: Sun, 储能: BatteryCharging, 其他: LayoutGrid, 未分类: Zap };
 const equipmentTypes = [
   ["主变", UtilityPole, "台"],
   ["箱变", Boxes, "台"],
@@ -73,7 +74,7 @@ function Clock() {
 function Generation({ month, rows, error }: { month: string; rows?: SiteEnergy[]; error?: string }) {
   const yearly = month.length === 4;
   const days = yearly ? 365 + Number(daysInMonth(`${month}-02`) === 29) : daysInMonth(month);
-  const mix = rows && generationMix(rows, yearly ? "annual" : "monthly");
+  const mix = generationMix(rows ?? [], yearly ? "annual" : "monthly");
   const count = rows?.length ?? 0;
   return (
     <section className={styles.panel}>
@@ -82,10 +83,10 @@ function Generation({ month, rows, error }: { month: string; rows?: SiteEnergy[]
         <small>{yearly ? `${month} 全年` : month}</small>
       </h3>
       <div className={styles.output}>
-        <strong>{amount(mix?.actualKwh ?? null, "万 kWh")}</strong> 万千瓦时
+        <strong>{amount(mix.actualKwh, "万 kWh")}</strong> 万千瓦时
       </div>
       <div className={styles.split}>
-        {mix?.sources.map(({ name, actualKwh, count }) => {
+        {mix.sources.map(({ name, actualKwh, count }) => {
           const Icon = icons[name];
           return (
             <div key={name}>
@@ -100,7 +101,7 @@ function Generation({ month, rows, error }: { month: string; rows?: SiteEnergy[]
         })}
       </div>
       <p>
-        {mix ? (
+        {rows ? (
           <>
             {count > 1 && `已报 ${mix.reported}/${count} 站 · `}
             {count === 1 && "本站已报 "}

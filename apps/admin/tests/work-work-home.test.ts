@@ -37,6 +37,7 @@ test("授权站月发电量按能源类型归集实报电量与站日，保留�
       { name: "风电", actualKwh: 12501, count: 2 },
       { name: "光伏", actualKwh: 0, count: 1 },
       { name: "储能", actualKwh: null, count: 0 },
+      { name: "其他", actualKwh: null, count: 0 },
     ],
   });
 });
@@ -46,7 +47,27 @@ test("全年与本站使用相应站点的全年实报数据", () => {
   assert.equal(year.actualKwh, 43001);
   assert.equal(year.sources[0].actualKwh, 35001);
   assert.equal(year.dayCount, 12);
-  assert.equal(generationMix([sites[1]], "annual").actualKwh, 8000);
+  const solar = generationMix([sites[1]], "annual");
+  assert.equal(solar.actualKwh, 8000);
+  assert.deepEqual(solar.sources, [
+    { name: "风电", actualKwh: null, count: 0 },
+    { name: "光伏", actualKwh: 8000, count: 1 },
+    { name: "储能", actualKwh: null, count: 0 },
+    { name: "其他", actualKwh: null, count: 0 },
+  ]);
+});
+
+test("月年发电量的其他只占一格，未分类独立列出", () => {
+  const rows = [
+    { ...sites[0], stationId: "虚构甲", energyType: "未分类" },
+    { ...sites[1], stationId: "虚构乙", energyType: "其他" },
+  ];
+  for (const period of ["monthly", "annual"] as const) {
+    assert.deepEqual(generationMix(rows, period).sources.slice(3), [
+      { name: "其他", actualKwh: rows[1][period].actualKwh, count: 1 },
+      { name: "未分类", actualKwh: rows[0][period].actualKwh, count: 1 },
+    ]);
+  }
 });
 
 test("虚构设备台账按类型合计，保留明示零值，区分未列类型", () => {

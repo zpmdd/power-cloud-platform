@@ -22,9 +22,13 @@ export function generationMix(rows: SiteEnergy[], period: "monthly" | "annual") 
   const grouped = new Map<(typeof sources)[number] | "其他" | "未分类", (number | null)[]>(
     sources.map((name) => [name, []]),
   );
+  grouped.set("其他", []);
   for (const row of rows) {
     const type = row.energyType?.trim();
-    const name = !type || type === "未提供" ? "未分类" : (sources.find((source) => source === type) ?? "其他");
+    const name =
+      !type || type === "未提供" || type === "未分类"
+        ? "未分类"
+        : (sources.find((source) => source === type) ?? "其他");
     const values = grouped.get(name) ?? [];
     values.push(row[period].actualKwh);
     grouped.set(name, values);
