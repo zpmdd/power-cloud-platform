@@ -17,7 +17,7 @@ import { jsonRequest } from "@/lib/api";
 import { useStation } from "../../_components/scope";
 import { Failure } from "../../_components/state";
 import { AssignmentFields, PlanFields, ReturnReason } from "./record-fields";
-import { Status } from "./records";
+import { HazardSource, Status } from "./records";
 import {
   assignmentFields,
   canRevise,
@@ -91,7 +91,7 @@ export function RevisionDialog({ row, back, saved, close, refresh }: Props) {
             <Status row={row} />
           </DialogTitle>
           <DialogDescription className="text-xs [overflow-wrap:anywhere]">
-            {station.name} · #{row.id.slice(0, 8)} · V{row.version} · 仅填写虚构演示信息
+            {station.name} · #{check ? row.id.slice(0, 8) : row.id} · V{row.version} · 仅填写虚构演示信息
           </DialogDescription>
         </DialogHeader>
         {!check && (
@@ -99,6 +99,10 @@ export function RevisionDialog({ row, back, saved, close, refresh }: Props) {
             <p className="font-medium whitespace-pre-wrap">{row.description}</p>
             <p className="text-muted-foreground">
               {row.location} · 发现于 {row.foundDate}
+            </p>
+            <HazardSource inspectionId={row.inspectionId} />
+            <p>
+              调整前 · 责任人 {row.owner} · 整改期限 {row.dueDate}
             </p>
           </div>
         )}

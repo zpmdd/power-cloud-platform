@@ -1,7 +1,7 @@
 import { type ComponentProps, useState } from "react";
 
 import { cn } from "cn";
-import { ChevronDown, ChevronRight, FileUp, PencilLine, Plus, Search, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, FileUp, History, PencilLine, Plus, Search, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -55,6 +55,42 @@ export function Status({ row }: { row: SafetyRecord }) {
     <span className={cn("shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium", tones[row.status])}>
       {labelOf(row)}
     </span>
+  );
+}
+
+export function HazardSource({ inspectionId }: Pick<Hazard, "inspectionId">) {
+  let source = "来源未记录";
+  if (inspectionId === null) source = "独立登记，未关联检查";
+  else if (inspectionId?.trim()) source = `关联检查 #${inspectionId}`;
+  return (
+    <div className="space-y-1 [overflow-wrap:anywhere]">
+      <p className="font-medium">隐患来源 · {source}</p>
+      <p className="text-muted-foreground text-xs leading-relaxed">
+        调整责任人和期限会保留原号、发现日期和检查关联。历次调整、整改、退回与复查销号可在处理记录中查看。
+      </p>
+    </div>
+  );
+}
+
+export function HazardSourceButton({
+  selected,
+  open,
+}: {
+  selected: SafetyRecord[];
+  open: (next: DialogState) => void;
+}) {
+  const row = selected.length === 1 && !isInspection(selected[0]) ? selected[0] : undefined;
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      title={row ? `查看隐患 #${row.id} 的来源与留存` : "请在本页勾选一条隐患"}
+      disabled={!row}
+      onClick={() => row && open({ type: "detail", kind: "hazards", id: row.id })}
+    >
+      <History />
+      查看来源与留存
+    </Button>
   );
 }
 
@@ -322,10 +358,14 @@ export function Records({
                     <PencilLine />
                     修改
                   </Button>
-                  <Button size="sm" variant="outline" disabled>
-                    <Trash2 />
-                    删除（规则待确认）
-                  </Button>
+                  {checks ? (
+                    <Button size="sm" variant="outline" disabled>
+                      <Trash2 />
+                      删除（规则待确认）
+                    </Button>
+                  ) : (
+                    <HazardSourceButton selected={selected} open={open} />
+                  )}
                   {!checks && (
                     <Button size="sm" variant="outline" onClick={() => open({ type: "import" })}>
                       <FileUp />

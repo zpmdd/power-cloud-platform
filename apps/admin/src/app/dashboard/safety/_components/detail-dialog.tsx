@@ -21,7 +21,7 @@ import { useStation } from "../../_components/scope";
 import { Failure, Pending } from "../../_components/state";
 import { completionTime } from "./hazard-ledger";
 import { ReturnReason } from "./record-fields";
-import { Status } from "./records";
+import { HazardSource, Status } from "./records";
 import { RevisionDialog } from "./revision-dialog";
 import {
   type Action,
@@ -223,6 +223,7 @@ function Summary({ row }: { row: SafetyRecord }) {
           </div>
         )}
       </dl>
+      {!check && <HazardSource inspectionId={row.inspectionId} />}
       {result && (
         <div className="space-y-1">
           <h3 className="font-medium">{check ? "检查结果" : "最近一次整改说明"}</h3>
@@ -243,6 +244,7 @@ const validCount = (value: string) => !value || (/^\d+$/.test(value) && Number.i
 function DetailContent({ row, open, saved, refresh, close, edit = false }: DetailProps) {
   const { station, role } = useStation();
   const check = isInspection(row);
+  const inspectionId = check ? null : row.inspectionId;
   const { busy, failure, execute } = useOperation();
   const [note, setNote] = useState("");
   const [checkedDate, setCheckedDate] = useState(today);
@@ -383,21 +385,18 @@ function DetailContent({ row, open, saved, refresh, close, edit = false }: Detai
             )}
           </section>
         )}
-        {!check &&
-          (row.inspectionId ? (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              className="justify-self-start"
-              onClick={() => open({ type: "detail", kind: "inspections", id: row.inspectionId ?? "" })}
-            >
-              查看关联检查 #{row.inspectionId.slice(0, 8)}
-              <ChevronRight />
-            </Button>
-          ) : (
-            <p className="text-muted-foreground text-xs">独立登记，未关联检查</p>
-          ))}
+        {inspectionId?.trim() && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            className="justify-self-start"
+            onClick={() => open({ type: "detail", kind: "inspections", id: inspectionId })}
+          >
+            查看关联检查
+            <ChevronRight />
+          </Button>
+        )}
         <Timeline row={row} />
         {executeCheck && (
           <div className="min-w-0 space-y-2">
