@@ -4,7 +4,7 @@
 
 ## 首次准备
 
-macOS 或 Linux 需要 Python 3.9 及以上。单独运行 API 无需 Node.js。后台和大屏需要 Node.js 22 或更高版本，PAD 需要 22.12 或更高版本。
+macOS 或 Linux 需要 Python 3.9 及以上。单独运行 API 无需 Node.js。启动器要求后台使用 Node.js 22.13.0 及以上版本，PAD 使用 22.12 及以上版本，大屏使用 22 及以上版本。多端同启时取最高要求。
 
 启动 API 前，按[数据库配置](../database/README.md)安装驱动并准备本次开发或演示专用的独立空库，不要使用在用环境。默认使用 MySQL，达梦需在启动 API 的终端设置 `POWER_DB_DRIVER=dm`。两种模式使用同一个驱动。
 

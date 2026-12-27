@@ -8,7 +8,7 @@
 python3 -B scripts/verify/verify.py
 ```
 
-支持 macOS 和 Linux。请准备 Git、支持 SSL 的 Python 3.9 或更高版本，激活独立环境并运行 `python3 -m pip install -r services/api/requirements.txt`。Docker 必须连接本机，提前准备 `mysql:8.0.36` 镜像。各模式均会启动临时 MySQL，使用内存卷和随机回环端口，结束时删除容器。缺少镜像不会自动拉取。本机 HTTPS 联测用 `openssl` 生成一次性回环证书，缺少该命令时跳过此项。前端验证还需要 Node.js 22.12 以上版本和 npm。无需启动开发服务。
+支持 macOS 和 Linux。请准备 Git、支持 SSL 的 Python 3.9 或更高版本，激活独立环境并运行 `python3 -m pip install -r services/api/requirements.txt`。Docker 必须连接本机，提前准备 `mysql:8.0.36` 镜像。各模式均会启动临时 MySQL，使用内存卷和随机回环端口，结束时删除容器。缺少镜像不会自动拉取。本机 HTTPS 联测用 `openssl` 生成一次性回环证书，缺少该命令时跳过此项。前端验证还需要 Node.js 22.13.0 以上版本和 npm。无需启动开发服务。
 
 ## 选择版本和范围
 

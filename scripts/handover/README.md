@@ -8,7 +8,7 @@
 
 1. 准备 macOS 或 Linux、Git、支持 SSL 的 Python 3.9 或更高版本。激活独立 Python 环境，按 `services/api/requirements.txt` 安装 `PyMySQL[rsa]` 及依赖。
 2. 确认 Docker 指向本机、引擎已启动、缓存中有 `mysql:8.0.36`，且允许使用临时内存卷和随机回环端口。仅试 API 也需要此镜像。不要使用远端 Docker 上下文。
-3. 试启三端还需要 Node.js 22.12 或更高版本、配套 npm 和同平台同锁文件的 npm 缓存。试启不会自动拉取镜像或在线补包。
+3. 试启三端还需要 Node.js 22.13.0 或更高版本、配套 npm 和同平台同锁文件的 npm 缓存。试启不会自动拉取镜像或在线补包。
 
 ```sh
 python3 -B scripts/handover/handover.py HEAD

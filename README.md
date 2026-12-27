@@ -4,7 +4,7 @@
 
 ## 开始体验
 
-macOS 或 Linux 需要 Python 3.9 及以上版本、Node.js 22.12 及以上版本和 npm。大屏需要浏览器支持 WebGL 2。API 和开发启动器默认使用 **MySQL**，可显式切换到达梦。请先按[数据库配置与复验](scripts/database/README.md)准备驱动、独立空库和私密环境变量。再在仓库根目录执行以下命令。
+在 macOS 或 Linux 上启动三端需要 Python 3.9 及以上版本、Node.js 22.13.0 及以上版本和 npm。大屏需要浏览器支持 WebGL 2。API 和开发启动器默认使用 **MySQL**，可显式切换到达梦。请先按[数据库配置与复验](scripts/database/README.md)准备驱动、独立空库和私密环境变量。再在仓库根目录执行以下命令。
 
 ```sh
 npm --prefix apps/admin ci

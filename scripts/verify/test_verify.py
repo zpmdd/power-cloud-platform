@@ -38,7 +38,7 @@ class VerifyTest(unittest.TestCase):
                 self.assertIn("grep", run.call_args.args[0])
                 self.assertFalse((work / "source").exists())
 
-    def cli(self, *args, failures=None, node="v22.12.0", licenses=True, self_tests=False, notices=False, recovery=False):
+    def cli(self, *args, failures=None, node="v22.13.0", licenses=True, self_tests=False, notices=False, recovery=False):
         self.started = []
         output = io.StringIO()
 

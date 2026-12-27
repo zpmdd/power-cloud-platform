@@ -56,7 +56,7 @@ from pathlib import Path
 if any(k.startswith(("POWER_DB_", "POWER_ACCOUNT_")) for k in os.environ):
     sys.exit(13)
 if sys.argv[1] == "--version":
-    print(os.environ.get("TEST_NODE", "v22.12.0"))
+    print(os.environ.get("TEST_NODE", "v22.13.0"))
     sys.exit(0)
 # 模拟前端从 .env.local 为进程中未指定的选项补值。
 if Path(".env.local").exists():
@@ -205,9 +205,12 @@ sys.exit(dev.main())
         self.env["TEST_NODE"] = "v21.9.0"
         self.assertIn("22.0", self.run_cli("check", "screen", success=False))
         self.env["TEST_NODE"] = "v22.0.0"
-        self.assertNotIn("pad=", self.run_cli("check"))
-        self.assertIn("22.12", self.run_cli("check", "--with-pad", success=False))
+        self.run_cli("check", "screen")
         self.env["TEST_NODE"] = "v22.12.0"
+        self.run_cli("check", "pad")
+        self.assertIn("22.13", self.run_cli("check", "--with-pad", success=False))
+        self.env["TEST_NODE"] = "v22.13.0"
+        self.assertNotIn("pad=", self.run_cli("check"))
         self.assertIn("pad=", self.run_cli("check", "--with-pad"))
         (self.root / "apps/pad/node_modules/demo/package.json").unlink()
         self.assertIn("apps/pad ci", self.run_cli("start", "pad", success=False))
@@ -274,10 +277,11 @@ sys.exit(dev.main())
     def test_account_pad_preflight(self):
         self.frontends()
         account = ("--account-mode",)
-        self.env["TEST_NODE"] = "v22.0.0"
-        self.run_cli("check", *account)
-        self.assertIn("22.12", self.run_cli("check", "--with-pad", *account, success=False))
         self.env["TEST_NODE"] = "v22.12.0"
+        self.run_cli("check", "pad", *account)
+        self.assertIn("22.13", self.run_cli("check", "--with-pad", *account, success=False))
+        self.env["TEST_NODE"] = "v22.13.0"
+        self.run_cli("check", *account)
         for names in (("api", "admin", "pad"), ("pad",)):
             with self.subTest(names=names):
                 message = self.run_cli("check", *names, *account, "--api-port",

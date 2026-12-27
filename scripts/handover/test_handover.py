@@ -158,7 +158,7 @@ class HandoverTest(unittest.TestCase):
             self.assertNotIn("VITE_IDENTITY_MODE", env)
             self.assertEqual(env["npm_config_offline"], "true")
             if cmd[1] == "--version":
-                return "v22.12.0" if cmd[0] == "node" else "10.1.0"
+                return "v22.13.0" if cmd[0] == "node" else "10.1.0"
             if cmd[:2] == ["npm", "ci"]:
                 self.assertIn("--offline", cmd)
                 self.assertIn("--ignore-scripts", cmd)
@@ -214,7 +214,7 @@ class HandoverTest(unittest.TestCase):
         def command(cmd, cwd, env, **options):
             self.assertFalse(any(k.startswith("POWER_") for k in env))
             if cmd[1] == "--version":
-                return "v22.12.0" if cmd[0] == "node" else "10.1.0"
+                return "v22.13.0" if cmd[0] == "node" else "10.1.0"
 
         with patch.object(h, "run", command), patch.object(h, "mysql", database), \
                 patch.object(h, "launch", launch), patch.object(h, "probe_api"), patch.object(h, "probe_app"), \
@@ -281,7 +281,7 @@ def create_server(config):
             self.assertEqual(run.call_count, 4)
         self.assertEqual(self.result("failed")["versions"]["node"], "v22.11.0")
         self.report.unlink()
-        with patch.object(h, "run", side_effect=[None] * 3 + ["v22.12.0", FileNotFoundError("fictional-marker")]):
+        with patch.object(h, "run", side_effect=[None] * 3 + ["v22.13.0", FileNotFoundError("fictional-marker")]):
             self.assertIn("npm", self.cli(self.commit, expected=1))
 
     def test_failed_install_does_not_start_services_or_publish_diagnostics(self):

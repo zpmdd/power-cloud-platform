@@ -75,7 +75,8 @@ def check_dependencies(names):
     frontends = [name for name in names if name != "api"]
     if not frontends:
         return
-    minimum = (22, 12) if "pad" in names else (22, 0)
+    required = {"admin": (22, 13), "pad": (22, 12), "screen": (22, 0)}
+    minimum = max(required[name] for name in frontends)
     if not shutil.which("node"):
         raise RuntimeError("请先安装 Node.js")
     version = subprocess.check_output(["node", "--version"], env=frontend_env(), text=True, timeout=5).strip()

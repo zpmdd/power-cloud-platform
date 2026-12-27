@@ -181,8 +181,8 @@ def backend(source, env, checks):
 def install_environment(source, env):
     version = subprocess.check_output(["node", "--version"], cwd=source, env=env, text=True).strip()
     match = re.match(r"v(\d+)\.(\d+)\.", version)
-    if not match or tuple(map(int, match.groups())) < (22, 12):
-        raise RuntimeError(f"当前 Node.js {version}，三端验证需要 22.12 及以上版本")
+    if not match or tuple(map(int, match.groups())) < (22, 13):
+        raise RuntimeError(f"当前 Node.js {version}，三端验证需要 22.13.0 及以上版本")
     cache = Path(os.getenv("npm_config_cache") or os.getenv("NPM_CONFIG_CACHE")
                  or Path.home() / ".npm").expanduser().resolve()
     if cache == ROOT or ROOT in cache.parents:

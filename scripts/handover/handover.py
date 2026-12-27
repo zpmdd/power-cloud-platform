@@ -28,7 +28,7 @@ with create_server(fresh()) as service:
         ready.write(str(service.server_port))
     service.serve_forever()
 """
-NEED_NODE = "请在当前终端启用 Node.js 22.12 或以上版本及配套 npm，或用 --api-only 仅试 API"
+NEED_NODE = "请在当前终端启用 Node.js 22.13.0 或以上版本及配套 npm，或用 --api-only 仅试 API"
 NEED_CACHE = "请用 npm_config_cache 指向仓库外同平台、同锁文件的完整缓存，并核对可用空间"
 NEED_MYSQL = "请核对配套原生版本、独立 Python 环境的 PyMySQL[rsa]、本机 Docker 和已缓存的 mysql:8.0.36"
 CHECK_BOOT = "请检查临时 MySQL、该版本入口、回环监听权限、临时空间和可用内存"
@@ -117,7 +117,7 @@ def dependencies(result, source, env, api_only):
             require(match)
             result["versions"][tool] = version
             if tool == "node":
-                require(tuple(map(int, match.groups())) >= (22, 12))
+                require(tuple(map(int, match.groups())) >= (22, 13))
     with step(result, "npm 缓存", NEED_CACHE):
         # 缓存位置同 verify，空白机器上不让 npm 创建持久目录。
         cache = Path(os.getenv("npm_config_cache") or os.getenv("NPM_CONFIG_CACHE")
