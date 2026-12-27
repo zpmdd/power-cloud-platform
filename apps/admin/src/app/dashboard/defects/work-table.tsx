@@ -157,6 +157,16 @@ export function WorkTable({
             {visible.map((item) => {
               const reviewType = item.reportReviewType?.trim() ? item.reportReviewType : undefined;
               const canProcess = !readOnly && Boolean(permission(role, item.status));
+              const processButton = !review && canProcess && (
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={`处理工单 ${item.id}`}
+                  onClick={() => open({ item, process: true })}
+                >
+                  <Send />
+                </Button>
+              );
               return (
                 <tr key={item.id} className={checked.has(item.id) ? "bg-(--series-primary)/8" : undefined}>
                   <td className="text-center">
@@ -227,16 +237,13 @@ export function WorkTable({
                         <Eye />
                       </Button>
                       {maintenance && <UnavailableAction action="修改" iconOnly />}
-                      {!review && canProcess && (
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          title="处理"
-                          aria-label={`处理工单 ${item.id}`}
-                          onClick={() => open({ item, process: true })}
-                        >
-                          <Send />
-                        </Button>
+                      {processButton && hydrated ? (
+                        <Tooltip>
+                          <TooltipTrigger asChild>{processButton}</TooltipTrigger>
+                          <TooltipContent sideOffset={4}>处理</TooltipContent>
+                        </Tooltip>
+                      ) : (
+                        processButton
                       )}
                       {maintenance && <UnavailableAction action="删除" iconOnly />}
                     </div>

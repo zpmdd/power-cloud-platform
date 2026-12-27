@@ -65,6 +65,14 @@ test("工单和共享清单的未开放操作静态渲染保留禁用和读屏�
   }
 });
 
+test("普通缺陷列表的虚构工单保留一个可用的处理按钮，不叠加原生处理提示", () => {
+  const html = table([item], false);
+  const buttons = html.match(/<button\b[^>]*aria-label="处理工单 DEMO-01"[^>]*>/g) ?? [];
+  assert.equal(buttons.length, 1);
+  assert.doesNotMatch(buttons[0], /\s(?:disabled|title)=/);
+  assert.doesNotMatch(html, /title="处理"/);
+});
+
 test("管理查询按设备、状态、关键字和发现日期取交集，消缺审核只查待审核单的描述", () => {
   const filters = {
     keyword: " 虚构示例 ",
