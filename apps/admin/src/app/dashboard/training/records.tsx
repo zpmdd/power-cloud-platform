@@ -1,4 +1,4 @@
-import { type MouseEventHandler, useState } from "react";
+import { type MouseEventHandler, type PropsWithChildren, useState } from "react";
 
 import { Eye, Pencil, Plus } from "lucide-react";
 
@@ -583,6 +583,35 @@ export function Records() {
   );
 }
 
+export function RecordDetailLayout({
+  description,
+  busy,
+  onClose,
+  children,
+}: PropsWithChildren<{ description: string; busy: boolean; onClose: () => void }>) {
+  return (
+    <>
+      <DialogHeader className="min-w-0 pr-6">
+        <DialogTitle className="leading-snug wrap-anywhere">查看月度培训工作填报</DialogTitle>
+        <DialogDescription className="wrap-anywhere">{description}</DialogDescription>
+      </DialogHeader>
+      <section
+        aria-label="培训详情与附件"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: 让键盘用户可以直接滚动长文，不必先跳到附件按钮。
+        tabIndex={0}
+        className="focus-visible:outline-ring min-h-0 min-w-0 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:outline-offset-2"
+      >
+        {children}
+      </section>
+      <DialogFooter>
+        <Button variant="outline" disabled={busy} onClick={onClose}>
+          关闭
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
 function RecordDetail({
   record,
   workStatuses,
@@ -618,107 +647,105 @@ function RecordDetail({
       saved(next);
     },
   );
+  const requestClose = () => photos.requestClose(close, refresh);
   return (
     <>
       <Dialog
         open
         onOpenChange={(open) => {
-          if (!open) photos.requestClose(close, refresh);
+          if (!open) requestClose();
         }}
       >
         <DialogContent
           showCloseButton={!photos.busy}
-          className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-5xl"
+          className="max-h-[90dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-5xl"
         >
-          <DialogHeader>
-            <DialogTitle className="pr-6 leading-snug wrap-anywhere">查看月度培训工作填报</DialogTitle>
-            <DialogDescription className="wrap-anywhere">
-              {station.name} · 培训号 {record.id} · V{record.version} · 虚构样例
-            </DialogDescription>
-          </DialogHeader>
-          {changed && <Pending error="培训详情与所选记录或版本不符，请刷新列表后重新查看。" reload={refresh} />}
-          {current === undefined && <Pending {...report} />}
-          {item && (
-            <div className="min-w-0 space-y-4 wrap-anywhere">
-              <dl className="grid gap-3 sm:grid-cols-3">
-                <div>
-                  <dt className="text-muted-foreground text-xs">项目部</dt>
-                  <dd>{item.project}</dd>
+          <RecordDetailLayout
+            description={`${station.name} · 培训号 ${record.id} · V${record.version} · 虚构样例`}
+            busy={!!photos.busy}
+            onClose={requestClose}
+          >
+            {changed && <Pending error="培训详情与所选记录或版本不符，请刷新列表后重新查看。" reload={refresh} />}
+            {current === undefined && <Pending {...report} />}
+            {item && (
+              <div className="min-w-0 space-y-4 wrap-anywhere">
+                <dl className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <dt className="text-muted-foreground text-xs">项目部</dt>
+                    <dd>{item.project}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground text-xs">负责人</dt>
+                    <dd>{item.owner}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground text-xs">状态</dt>
+                    <dd>{workLabel(item.workStatus, workStatuses)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground text-xs">培训日期</dt>
+                    <dd>{item.date}</dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-muted-foreground text-xs">培训项目</dt>
+                    <dd className="whitespace-pre-wrap">{item.title}</dd>
+                  </div>
+                </dl>
+                <div className="space-y-1">
+                  <h3 className="font-medium">培训内容</h3>
+                  <p className="leading-relaxed whitespace-pre-wrap">{item.content}</p>
                 </div>
-                <div>
-                  <dt className="text-muted-foreground text-xs">负责人</dt>
-                  <dd>{item.owner}</dd>
+                <div className="space-y-1">
+                  <h3 className="font-medium">
+                    效果评估 · 签到 {item.attendees} 人次 · {stages[item.status]}
+                  </h3>
+                  <p className="leading-relaxed whitespace-pre-wrap">{item.assessment || "暂无评估记录"}</p>
                 </div>
-                <div>
-                  <dt className="text-muted-foreground text-xs">状态</dt>
-                  <dd>{workLabel(item.workStatus, workStatuses)}</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground text-xs">培训日期</dt>
-                  <dd>{item.date}</dd>
-                </div>
-                <div className="sm:col-span-2">
-                  <dt className="text-muted-foreground text-xs">培训项目</dt>
-                  <dd className="whitespace-pre-wrap">{item.title}</dd>
-                </div>
-              </dl>
-              <div className="space-y-1">
-                <h3 className="font-medium">培训内容</h3>
-                <p className="leading-relaxed whitespace-pre-wrap">{item.content}</p>
-              </div>
-              <div className="space-y-1">
-                <h3 className="font-medium">
-                  效果评估 · 签到 {item.attendees} 人次 · {stages[item.status]}
-                </h3>
-                <p className="leading-relaxed whitespace-pre-wrap">{item.assessment || "暂无评估记录"}</p>
-              </div>
-              {item.workStatus === null && <p className="text-muted-foreground text-sm">暂无工作进度登记</p>}
-              {!!item.workHistory?.length && (
-                <details className="space-y-2">
-                  <summary className="cursor-pointer font-medium">工作进度记录 · {item.workHistory.length} 次</summary>
-                  <ol className="space-y-1 text-sm">
-                    {item.workHistory.map((event) => (
-                      <li key={event.version}>
-                        V{event.version} · {workLabel(event.workStatus, workStatuses)} · {timestamp(event.at)} ·{" "}
-                        {roles[event.role].name}
-                      </li>
-                    ))}
-                  </ol>
-                </details>
-              )}
-              {photos.section ??
-                (item.photoUploads === undefined ? (
-                  <p className="text-muted-foreground text-sm">
-                    当前服务仅显示自动生成材料，升级服务后可追加和查看本机虚构原件。
-                  </p>
+                {item.workStatus === null && <p className="text-muted-foreground text-sm">暂无工作进度登记</p>}
+                {!!item.workHistory?.length && (
+                  <details className="space-y-2">
+                    <summary className="cursor-pointer font-medium">
+                      工作进度记录 · {item.workHistory.length} 次
+                    </summary>
+                    <ol className="space-y-1 text-sm">
+                      {item.workHistory.map((event) => (
+                        <li key={event.version}>
+                          V{event.version} · {workLabel(event.workStatus, workStatuses)} · {timestamp(event.at)} ·{" "}
+                          {roles[event.role].name}
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
+                )}
+                {photos.section ??
+                  (item.photoUploads === undefined ? (
+                    <p className="text-muted-foreground text-sm">
+                      当前服务仅显示自动生成材料，升级服务后可追加和查看本机虚构原件。
+                    </p>
+                  ) : (
+                    <Pending error="原件清单缺失或顺序有误，请刷新列表后再查看。" reload={refresh} />
+                  ))}
+                <h3 className="border-t pt-4 font-medium">自动生成材料 · 培训进度图与 PDF</h3>
+                <p className="text-muted-foreground text-xs">
+                  下方材料由本条培训记录即时生成，上传原件请在附件列表查看。
+                </p>
+                {Array.isArray(item.attachments) && item.attachments.length === 2 ? (
+                  <Materials
+                    key={item.version}
+                    attachments={item.attachments}
+                    title={item.title}
+                    content={item.content}
+                    assessment={item.assessment}
+                  />
                 ) : (
-                  <Pending error="原件清单缺失或顺序有误，请刷新列表后再查看。" reload={refresh} />
-                ))}
-              <h3 className="border-t pt-4 font-medium">自动生成材料 · 培训进度图与 PDF</h3>
-              <p className="text-muted-foreground text-xs">
-                下方材料由本条培训记录即时生成，上传原件请在附件列表查看。
-              </p>
-              {Array.isArray(item.attachments) && item.attachments.length === 2 ? (
-                <Materials
-                  key={item.version}
-                  attachments={item.attachments}
-                  title={item.title}
-                  content={item.content}
-                  assessment={item.assessment}
-                />
-              ) : (
-                <p role="status">当前记录未提供生成材料。</p>
-              )}
-              <p className="text-muted-foreground text-xs">
-                V{item.version} · 更新于 {timestamp(item.updatedAt)} · 进度图与 PDF 由虚构记录生成
-              </p>
-            </div>
-          )}
-          <DialogFooter>
-            <Button variant="outline" disabled={!!photos.busy} onClick={() => photos.requestClose(close, refresh)}>
-              关闭
-            </Button>
-          </DialogFooter>
+                  <p role="status">当前记录未提供生成材料。</p>
+                )}
+                <p className="text-muted-foreground text-xs">
+                  V{item.version} · 更新于 {timestamp(item.updatedAt)} · 进度图与 PDF 由虚构记录生成
+                </p>
+              </div>
+            )}
+          </RecordDetailLayout>
         </DialogContent>
       </Dialog>
       {photos.discardDialog}

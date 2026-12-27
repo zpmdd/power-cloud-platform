@@ -5,7 +5,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { OriginalPdf, Originals, turnPdfPage } from "../src/app/dashboard/training/photo-originals";
 import { photoSession } from "../src/app/dashboard/training/photo-requests";
 import { readingPosition } from "../src/app/dashboard/training/read-pdf";
+import { RecordDetailLayout } from "../src/app/dashboard/training/records";
 import { hasPhotoList, type PhotoDetail, uploadedOriginals } from "../src/app/dashboard/training/training-photo";
+import { Dialog } from "../src/components/ui/dialog";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -75,6 +77,30 @@ test("虚构培训附件行的预览浮签保留文件名读屏标签，下载�
   );
   assert.doesNotMatch(html, /title="预览"/);
   assert.equal(html.match(/title="下载"/g)?.length, 3);
+});
+
+test("虚构培训长文和单件表同在可聚焦滚动区，标题和关闭按钮留在区外", () => {
+  const sample = originalSample();
+  const item = { ...sample, version: 2, photos: sample.photos.slice(0, 1), pdfs: [] };
+  const session = photoSession("operator", item.stationId);
+  const detail = createElement(
+    RecordDetailLayout,
+    { description: item.title, busy: false, onClose: () => undefined },
+    "虚构色卡练习\n".repeat(10),
+    "\n虚构末行",
+    createElement(Originals, { session, item }),
+  );
+  const html = renderToStaticMarkup(
+    createElement(TooltipProvider, null, createElement(Dialog, { open: true }, detail)),
+  );
+  const [header, body, footer] = html.split(/<section\b|<\/section>/);
+  assert.match(header, /查看月度培训工作填报/);
+  assert.match(body, /aria-label="培训详情与附件"/);
+  assert.match(body, /tabindex="0"/i);
+  assert.match(body, /overflow-y-auto/);
+  assert.match(body, /虚构色卡练习\n\n虚构末行/);
+  assert.match(body, /aria-label="预览原图 虚构图片\.jpg"/);
+  assert.match(footer, />关闭<\/button>/);
 });
 
 test("上传原件独立使用可聚焦的连续阅读区，加载时不以生成摘要或浏览器插件占位", () => {
