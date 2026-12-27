@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   ChartColumn,
@@ -24,6 +24,7 @@ import type { Device, Station } from "@/lib/power";
 
 import { PageHeading } from "../_components/controls";
 import { ReportStation } from "../_components/report-station";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
@@ -32,7 +33,7 @@ import { CategoryDialog } from "./category-dialog";
 import { CategoryWork } from "./category-work";
 import { DefectDetail, DefectSummary, useEditGuard } from "./defect-detail";
 import { DefectList, OrderLocator, type OrderTarget, pageSize } from "./defect-list";
-import { DefectWork } from "./defect-work";
+import { DefectWork, defectTab } from "./defect-work";
 import { categoryLabel, type DrillField, elapsedRanges, levels, queryFor, shutdownStates, statuses } from "./defects";
 import { Choice, optionsFor, withHistory } from "./fields";
 import { DiscoveryDates, type Period, ReportDates, rangeError, StatisticsExport } from "./query-controls";
@@ -102,13 +103,20 @@ export default function DefectsPage() {
   const work = entry === "defects" || entry === "resolution-review";
   const categories = entry === "defect-categories";
   const statistics = entry === "defect-statistics";
-  const [view, setView] = useState(() => {
-    if (work) return "work";
-    if (categories) return "categories";
-    if (statistics) return "period";
-    return "orders";
+  const [{ tab, detail }, setTab] = useState(() => {
+    if (work) return defectTab(entry, "work");
+    if (categories) return defectTab(entry, "categories");
+    if (statistics) return defectTab(entry, "period");
+    return defectTab(entry, "orders");
   });
-  const [detail, open] = useState<WorkTarget | null>(null);
+  const view = tab === "detail" ? "work" : tab;
+  const workTrigger = useRef<HTMLButtonElement>(null);
+  const viewer = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (detail || !viewer.current) return;
+    if (tab === "work") restoreButtonFocus(viewer.current.isConnected ? viewer.current : workTrigger.current);
+    viewer.current = null;
+  }, [detail, tab]);
   const orders = useViewState(entry === "resolution-review" ? { ...defaults, status: "submitted" } : defaults);
   const report = useViewState();
   let hint = roleHints[role];
@@ -118,22 +126,23 @@ export default function DefectsPage() {
   if (view === "work" && entry === "resolution-review") {
     hint = role === "reviewer" ? "仅列待审核工单，查看后可退回或归档" : "仅列待审核工单，当前岗位只读";
   }
+  function open(target: WorkTarget | null, trigger?: HTMLButtonElement) {
+    if (target) viewer.current = trigger ?? null;
+    setTab(defectTab(entry, target ? "detail" : "work", target));
+  }
   function leave(next: string) {
-    if (next === "detail" || (!detail && next === view)) return;
-    orders.guard.request(() => {
-      open(null);
-      setView(next);
-    });
+    if (next === tab || (next === "detail" && !detail)) return;
+    orders.guard.request(() => setTab(defectTab(entry, next, detail)));
   }
   return (
-    <Tabs value={detail ? "detail" : view} onValueChange={leave} className="min-w-0 gap-4">
+    <Tabs value={tab} onValueChange={leave} className="min-w-0 gap-4">
       {detail && (
         <WorkspaceDetail
           title="查看详情"
-          active
+          active={tab === "detail"}
           disabled={orders.guard.saving}
           list={() => leave("work")}
-          close={() => leave("work")}
+          close={() => orders.guard.request(() => open(null))}
         />
       )}
       <PageHeading
@@ -158,7 +167,9 @@ export default function DefectsPage() {
             </TabsTrigger>
           )}
           {work && (
-            <TabsTrigger value="work">{entry === "resolution-review" ? "消缺审核" : "缺陷故障管理"}</TabsTrigger>
+            <TabsTrigger ref={workTrigger} value="work">
+              {entry === "resolution-review" ? "消缺审核" : "缺陷故障管理"}
+            </TabsTrigger>
           )}
           <TabsTrigger value="orders">
             <ClipboardList />
@@ -171,7 +182,12 @@ export default function DefectsPage() {
         </TabsList>
       </PageHeading>
       {work && view === "work" && (
-        <DefectWork review={entry === "resolution-review"} detail={detail} open={open} guard={orders.guard} />
+        <DefectWork
+          review={entry === "resolution-review"}
+          detail={tab === "detail" ? detail : null}
+          open={open}
+          guard={orders.guard}
+        />
       )}
       {categories && (
         <TabsContent value="categories" className="min-w-0">

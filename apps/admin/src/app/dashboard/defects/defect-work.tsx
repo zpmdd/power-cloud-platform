@@ -14,6 +14,7 @@ import { stationOptions } from "@/lib/station-options";
 import { StationSelect } from "../_components/header/station-select";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import type { BusinessView } from "../_components/workspace/business";
 import { ListTools } from "../organization/list-tools";
 import { FaultHoursNote } from "./current-duration";
 import { DefectDetail, type useEditGuard } from "./defect-detail";
@@ -26,6 +27,12 @@ import { WorkSummary } from "./work-summary";
 import { UnavailableAction, WorkTable, type WorkTarget } from "./work-table";
 
 const initial = { deviceType: "", status: "", keyword: "", discoveredFrom: "", discoveredTo: "" };
+
+// 只有缺陷管理的普通查看可在回到清单时保留，办理和审核仍随离开清退。
+export function defectTab(entry: BusinessView | undefined, tab: string, detail: WorkTarget | null = null) {
+  const keep = tab === "work" && entry === "defects" && !detail?.process;
+  return { tab, detail: tab === "detail" || keep ? detail : null };
+}
 
 export function defectWorkQuery(review: boolean, filters: typeof initial, byName = false) {
   if (!review) return queryFor(filters);
@@ -60,7 +67,7 @@ export function DefectWork({
 }: {
   review: boolean;
   detail: WorkTarget | null;
-  open: (item: WorkTarget | null) => void;
+  open: (item: WorkTarget | null, trigger?: HTMLButtonElement) => void;
   guard: ReturnType<typeof useEditGuard>;
 }) {
   const { station, stations, role, actorId } = useStation();
@@ -256,14 +263,14 @@ export function DefectWork({
             stationName={stationName}
             role={role}
             readOnly={legacy}
-            open={open}
+            open={(target, trigger) => open(legacy && !review ? { ...target, summaryOnly: true } : target, trigger)}
           />
         )}
         {!review && <FaultHoursNote />}
       </TabsContent>
       {detail && (
         <TabsContent ref={detailPanel} value="detail" className="min-w-0">
-          {legacy ? (
+          {legacy || detail.summaryOnly ? (
             <section className="panel">
               <WorkSummary item={detail.item} stationName={stationName} />
               <p className="p-4 wrap-anywhere">最新处理结果 · {detail.item.result || "尚未提交处理结果"}</p>

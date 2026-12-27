@@ -11,7 +11,7 @@ import { FaultHoursCell } from "./current-duration";
 import { type Defect, permission, powerText, timeText } from "./defects";
 import { StatusLabel } from "./fields";
 
-export type WorkTarget = { item: Defect; process: boolean };
+export type WorkTarget = { item: Defect; process: boolean; summaryOnly?: boolean };
 
 const headers = [
   "电站名称",
@@ -86,7 +86,7 @@ export function WorkTable({
   review: boolean;
   role: Role;
   readOnly: boolean;
-  open: (target: WorkTarget) => void;
+  open: (target: WorkTarget, trigger?: HTMLButtonElement) => void;
 }) {
   const { visible, pager } = useTableRows(records, {});
   const [checked, setChecked] = useState(new Set<string>());
@@ -157,6 +157,19 @@ export function WorkTable({
             {visible.map((item) => {
               const reviewType = item.reportReviewType?.trim() ? item.reportReviewType : undefined;
               const canProcess = !readOnly && Boolean(permission(role, item.status));
+              const viewButton = (
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  title={review ? "查看" : undefined}
+                  aria-label={`查看工单 ${item.id}`}
+                  onClick={(event) =>
+                    open({ item, process: review && canProcess }, review ? undefined : event.currentTarget)
+                  }
+                >
+                  <Eye />
+                </Button>
+              );
               const processButton = !review && canProcess && (
                 <Button
                   size="icon-sm"
@@ -227,15 +240,16 @@ export function WorkTable({
                   )}
                   <td className="w-px">
                     <div className="flex items-center text-(--series-primary)">
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        title="查看"
-                        aria-label={`查看工单 ${item.id}`}
-                        onClick={() => open({ item, process: review && canProcess })}
-                      >
-                        <Eye />
-                      </Button>
+                      {!review && hydrated ? (
+                        <Tooltip>
+                          <TooltipTrigger asChild>{viewButton}</TooltipTrigger>
+                          <TooltipContent side="top" sideOffset={4}>
+                            查看
+                          </TooltipContent>
+                        </Tooltip>
+                      ) : (
+                        viewButton
+                      )}
                       {maintenance && <UnavailableAction action="修改" iconOnly />}
                       {processButton && hydrated ? (
                         <Tooltip>

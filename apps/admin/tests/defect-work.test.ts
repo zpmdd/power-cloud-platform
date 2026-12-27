@@ -2,7 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { defectWorkQuery } from "../src/app/dashboard/defects/defect-work";
+import { defectTab, defectWorkQuery } from "../src/app/dashboard/defects/defect-work";
 import type { Defect } from "../src/app/dashboard/defects/defects";
 import { WorkSummary } from "../src/app/dashboard/defects/work-summary";
 import { UnavailableAction, WorkTable } from "../src/app/dashboard/defects/work-table";
@@ -63,6 +63,25 @@ test("工单和共享清单的未开放操作静态渲染保留禁用和读屏�
     assert.ok(shared.includes(`aria-label="${action}未接入"`));
     assert.doesNotMatch(shared, /aria-description=/);
   }
+});
+
+test("虚构缺陷普通查看回清单后可切回原单，显式关闭清除详情", () => {
+  const target = { item, process: false };
+  const opened = defectTab("defects", "detail", target);
+  const list = defectTab("defects", "work", opened.detail);
+  assert.equal(list.tab, "work");
+  assert.equal(list.detail, target);
+  const returned = defectTab("defects", "detail", list.detail);
+  assert.equal(returned.tab, "detail");
+  assert.equal(returned.detail?.item, item);
+  assert.deepEqual(defectTab("defects", "work", null), { tab: "work", detail: null });
+});
+
+test("虚构缺陷普通查看只保留一个带完整编号的按钮，不叠加原生查看提示", () => {
+  const html = table([item], false);
+  const buttons = html.match(/<button\b[^>]*aria-label="查看工单 DEMO-01"[^>]*>/g) ?? [];
+  assert.equal(buttons.length, 1);
+  assert.doesNotMatch(buttons[0], /\s(?:disabled|title)=/);
 });
 
 test("普通缺陷列表的虚构工单保留一个可用的处理按钮，不叠加原生处理提示", () => {
