@@ -1,4 +1,4 @@
-import { type MouseEventHandler, type ReactElement, type ReactNode, useRef, useState } from "react";
+import { type MouseEventHandler, type ReactElement, type ReactNode, useMemo, useRef, useState } from "react";
 
 import { Check, Eye, History, PencilLine } from "lucide-react";
 
@@ -14,7 +14,7 @@ import { Empty, Pending } from "../../_components/state";
 import { WorkspaceLink } from "../../_components/workspace/workspace";
 import { ListTools, useTableRows } from "../../organization/list-tools";
 import { ImportTasks } from "../../plans/import-tasks";
-import type { PlannedTask } from "../../plans/plan-dates";
+import { dateProblem, type PlannedTask } from "../../plans/plan-dates";
 import { BatchReview, reviewLimit } from "./batch-review";
 import { useReviewPosition } from "./review-list-state";
 import { OriginalItemsNotice, Timeline } from "./task-detail";
@@ -61,6 +61,24 @@ type WorkProps = {
   editLabel: (task: Task) => string;
   detail: (task: Task, readOnly: boolean) => ReactNode;
 };
+
+// 仅调整清单行序。同日保留来序，缺少有效开始日的行留在筛选后的位置。
+export function orderByPlannedStart(rows: readonly PlannedTask[]) {
+  const positions: number[] = [];
+  const dated: { start: string; task: PlannedTask }[] = [];
+  rows.forEach((task, index) => {
+    const start = task.plannedDate;
+    if (!start || dateProblem(start, "")) return;
+    positions.push(index);
+    dated.push({ start, task });
+  });
+  dated.sort((a, b) => a.start.localeCompare(b.start));
+  const ordered = rows.slice();
+  dated.forEach(({ task }, index) => {
+    ordered[positions[index]] = task;
+  });
+  return ordered;
+}
 
 export function focusWorkEntry(list: HTMLElement | null, id: string, trigger?: HTMLButtonElement) {
   if (!list || list.closest("[hidden], [inert]")) return;
@@ -160,7 +178,8 @@ export function WorkList({
   const tabs = openIds.flatMap((id) => byId.get(id) ?? []);
   const current = activeId ? byId.get(activeId) : undefined;
   const list = useRef<HTMLElement>(null);
-  const table = useTableRows(rows, {}, useReviewPosition(review));
+  const displayRows = useMemo(() => orderByPlannedStart(rows), [rows]);
+  const table = useTableRows(displayRows, {}, useReviewPosition(review));
   const {
     selected: chosen,
     setChecked,
