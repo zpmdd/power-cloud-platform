@@ -3,7 +3,6 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import type { Original } from "./assessments";
-import type { Group } from "./group-rows";
 import { decimalPattern, originalNumbers, originalUnits, validOriginalItemName } from "./original";
 
 export function OriginalFields({
@@ -93,11 +92,11 @@ export function OriginalFields({
   );
 }
 
-export function OriginalListTotal({ total, conflicting }: Pick<Group, "total" | "conflicting">) {
-  if (conflicting) return "原单总额不一致";
-  if (total?.startsWith("-") && /[1-9]/.test(total))
-    return <strong className="font-medium text-red-700 dark:text-red-300">{total}</strong>;
-  return total ?? "未提供";
+export function AssessmentAmount({ amount, conflicting }: { amount?: string | number | null; conflicting?: boolean }) {
+  if (conflicting) return "原单总额不一致，请逐笔核对";
+  if (typeof amount === "string" && amount.startsWith("-") && /[1-9]/.test(amount))
+    return <strong className="font-medium text-red-700 dark:text-red-300">{amount}</strong>;
+  return amount ?? <span className="sr-only">未提供金额</span>;
 }
 
 export function OriginalDetails({ data }: { data: Original }) {
@@ -108,7 +107,7 @@ export function OriginalDetails({ data }: { data: Original }) {
       <p>考核单位　{data.unit}</p>
       {(Object.keys(originalNumbers) as (keyof typeof originalNumbers)[]).map((key) => (
         <p key={key}>
-          {originalNumbers[key]}　{data[key] ?? "未提供"}
+          {originalNumbers[key]}　{key === "value" ? (data.value ?? "未提供") : <AssessmentAmount amount={data[key]} />}
         </p>
       ))}
       <p className="text-muted-foreground text-xs">按原文登记，独立于整数台账。结算规则待确认。</p>

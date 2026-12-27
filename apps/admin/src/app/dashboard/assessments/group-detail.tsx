@@ -19,6 +19,7 @@ import { AssessmentDialog } from "./assessment-dialog";
 import { type Assessment, type Detail, kinds, type Supplement, statuses, yuan } from "./assessments";
 import { type Group, groupStatuses, itemStatuses } from "./group-rows";
 import { originalForService } from "./original";
+import { AssessmentAmount } from "./original-fields";
 import { Attachment } from "./supplement";
 
 type ItemProps = {
@@ -84,8 +85,12 @@ export function GroupItem({ row, view, original, allowItemName, material }: Item
       <td>{data ? (data.value ?? "未提供") : row.value}</td>
       <td>{data?.unit ?? row.unit}</td>
       <td>{material?.unitPrice ?? "未提供"}</td>
-      <td>{data ? (data.amountYuan ?? "未提供") : yuan(row.amountFen)}</td>
-      {original && <td>{data?.totalYuan ?? "未提供"}</td>}
+      <td>{original ? <AssessmentAmount amount={data?.amountYuan} /> : yuan(row.amountFen)}</td>
+      {original && (
+        <td>
+          <AssessmentAmount amount={data?.totalYuan} />
+        </td>
+      )}
       <td>
         <Attachment image={material?.attachment} item={itemName} />
       </td>
@@ -146,12 +151,21 @@ export function GroupDetail({
             {group.progress && ` · V${group.progress.version}`}
           </span>
           <span>逐笔状态　{itemStatuses[group.status]}</span>
-          <span>总金额（元）　{group.total ?? (group.conflicting ? "原单总额不一致，请逐笔核对" : "未提供")}</span>
+          <span>
+            总金额（元）　
+            <AssessmentAmount amount={group.total} conflicting={group.conflicting} />
+          </span>
         </div>
         <h3 className="panel-title">考核明细</h3>
         <div className="flex flex-wrap gap-4 text-sm tabular-nums">
-          <span>奖励金额（元）　{group.reward?.amount ?? "未提供"}</span>
-          <span>惩罚金额（元）　{group.penalty?.amount ?? "未提供"}</span>
+          <span>
+            奖励金额（元）　
+            <AssessmentAmount amount={group.reward?.amount} />
+          </span>
+          <span>
+            惩罚金额（元）　
+            <AssessmentAmount amount={group.penalty?.amount} />
+          </span>
         </div>
         <div className="overflow-x-auto">
           <table className="data-table tabular-nums" aria-label="考核明细">
