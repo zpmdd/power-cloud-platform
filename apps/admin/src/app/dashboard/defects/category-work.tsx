@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { History, Pencil, Plus } from "lucide-react";
+import { Ban, History, Pencil, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -14,9 +14,8 @@ import { Pending } from "../_components/state";
 import { ListTools, useTableRows } from "../organization/list-tools";
 import { CategoryHistory, type CategoryView } from "./category-dialog";
 import { CategoryEditor } from "./category-editor";
-import type { Category } from "./defects";
+import type { Category, ManagedCategory } from "./defects";
 import { managedCatalog, useDefectReport } from "./use-defect-report";
-import { UnavailableAction } from "./work-table";
 
 // 导航项不创建类别。新增时只允许选择本站设备清单中的实际类型。
 const deviceGroups = [
@@ -84,6 +83,13 @@ export function CategoryWork({ select }: { select: SelectCategory }) {
   );
 }
 
+export function categoryTargets(visible: Category[], checked: ReadonlySet<string>, managed?: ManagedCategory[]) {
+  const items = new Map(managed?.map((item) => [item.id, item]));
+  const selected = visible.filter((item) => checked.has(item.id));
+  const single = checked.size === 1 && selected.length === 1 ? items.get(selected[0].id) : undefined;
+  return { items, selected, single };
+}
+
 export function CategoryList({
   deviceType,
   choose,
@@ -108,7 +114,6 @@ export function CategoryList({
   const [checked, setChecked] = useState(new Set<string>());
   const [view, setView] = useState<CategoryView | undefined>(undefined);
   const managed = managedCatalog(categories) ? categories : undefined;
-  const items = new Map(managed?.map((item) => [item.id, item]));
   const writable = !readOnly && !!managed;
   const counts = new Map<string, number>();
   for (const { deviceType: type } of categories) counts.set(type, (counts.get(type) ?? 0) + 1);
@@ -118,8 +123,25 @@ export function CategoryList({
     (row) => row.deviceType === deviceType && row.name.toLowerCase().includes(keyword.trim().toLowerCase()),
   );
   const { visible, pager, first } = useTableRows(rows, {});
-  const selected = visible.filter((item) => checked.has(item.id));
-  const single = checked.size === 1 && selected.length === 1 ? items.get(selected[0].id) : undefined;
+  const { items, selected, single } = categoryTargets(visible, checked, managed);
+  function disableAction(item: ManagedCategory | undefined, source: "toolbar" | "row") {
+    const toolbar = source === "toolbar";
+    const target = writable && !view && item?.enabled ? item : undefined;
+    return (
+      <Button
+        type="button"
+        size="sm"
+        variant={toolbar ? "outline" : "ghost"}
+        disabled={!target}
+        aria-label={toolbar ? "停用所选类别" : `停用类别 ${item?.name}`}
+        title={toolbar ? "勾选本页一个已启用的类别后停用" : undefined}
+        onClick={() => target && setView({ mode: "toggle", item: target })}
+      >
+        {toolbar && <Ban />}
+        停用
+      </Button>
+    );
+  }
   function toggle(rows: Category[], value: boolean) {
     const next = new Set(checked);
     for (const item of rows) {
@@ -185,7 +207,7 @@ export function CategoryList({
                   <Pencil />
                   修改
                 </Button>
-                <UnavailableAction action="删除" />
+                {disableAction(single, "toolbar")}
               </>
             )
           }
@@ -292,7 +314,7 @@ export function CategoryList({
                       <Button variant="ghost" size="sm" className="text-(--series-primary)" onClick={() => select(row)}>
                         查看记录
                       </Button>
-                      {writable && item && <UnavailableAction action="删除" iconOnly />}
+                      {writable && item && disableAction(item, "row")}
                     </td>
                   </tr>
                 );

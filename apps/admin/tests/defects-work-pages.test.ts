@@ -2,7 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { CategoryList } from "../src/app/dashboard/defects/category-work";
+import { CategoryList, categoryTargets } from "../src/app/dashboard/defects/category-work";
 import { periodCounts, periodCsv } from "../src/app/dashboard/defects/statistics-period";
 import { StatisticsTables } from "../src/app/dashboard/defects/statistics-work";
 import assert from "node:assert/strict";
@@ -14,7 +14,7 @@ test("虚构类别按所选设备类型分页，行首可勾选并显示时限�
     deviceType: "逆变器",
     name: `虚构类别${i}`,
     limitHours: 24,
-    enabled: true,
+    enabled: i !== 1,
     version: 1,
   }));
   const html = renderToStaticMarkup(
@@ -33,9 +33,26 @@ test("虚构类别按所选设备类型分页，行首可勾选并显示时限�
   assert.match(html, /全选本页[\s\S]+类别名称[\s\S]+消缺时限（h）[\s\S]+状态[\s\S]+操作/);
   assert.equal(html.match(/aria-label="选择类别 /g)?.length, 10);
   assert.equal(html.match(/role="switch"/g)?.length, 10);
+  const stops = html.match(/<button[^>]*aria-label="停用[^"]*"[^>]*>.*?<\/button>/g) ?? [];
+  assert.equal(stops.length, 11);
+  assert.match(stops[0], /停用所选类别/);
+  assert.match(stops[0], /disabled=""/);
+  assert.match(stops[1], /停用类别 虚构类别0">停用<\/button>/);
+  assert.doesNotMatch(stops[1], /disabled=""/);
+  assert.match(stops[2], /停用类别 虚构类别1/);
+  assert.match(stops[2], /disabled=""/);
+  assert.match(html, /修改类别 虚构类别0.*?类别历史 虚构类别0.*?查看记录.*?停用类别 虚构类别0/);
   assert.match(html, /虚构类别0<\/td><td>24<\/td>/);
   assert.match(html, /第 2 页/);
   assert.doesNotMatch(html, /虚构箱变类别/);
+});
+
+test("虚构类别按本页单选和操作行分别定位到各自的类别版本", () => {
+  const first = { id: "demo-a", name: "虚构接点", deviceType: "线路", limitHours: 24, enabled: true, version: 2 };
+  const second = { ...first, id: "demo-b", name: "虚构导线", version: 3 };
+  const { single, items } = categoryTargets([first, second], new Set([second.id]), [second, first]);
+  assert.equal(single, second);
+  assert.equal(items.get(first.id), first);
 });
 
 test("虚构缺陷类别重读后仍按同一设备类型和名称关键字显示新结果", () => {

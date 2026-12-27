@@ -127,7 +127,9 @@ export function CategoryEditor({
                 {item.name} · {item.limitHours} 小时
               </p>
               <p className="text-muted-foreground">
-                {enabled ? "启用后可再次选择此类别报缺。" : "停用后不能再选择此类别报缺，已有工单仍可查询和处理。"}
+                {enabled
+                  ? "启用后可再次选择此类别报缺。"
+                  : "停用后不能再选择此类别报缺。类别变更历史保留，已有工单沿用原类别名称，仍可查询和处理。"}
               </p>
             </div>
           ) : (
