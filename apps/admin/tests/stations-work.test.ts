@@ -1,3 +1,5 @@
+import { businessHref } from "../src/app/dashboard/_components/workspace/business";
+import { initialWorkspace, visit } from "../src/app/dashboard/_components/workspace/navigation";
 import {
   capacityCell,
   defaultFilters,
@@ -5,6 +7,11 @@ import {
   type SiteProfile,
   selectStations,
 } from "../src/app/dashboard/stations/profile";
+import {
+  finishTableRefresh,
+  initialTableFilters,
+  rememberTableFilters,
+} from "../src/app/dashboard/stations/station-refresh";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -47,6 +54,27 @@ test("虚构站按业主、电站、调度名称和四项分类联查，服务�
     voltageLevel: "110 kV",
   };
   assert.ok(matches(site, profile, filters, "table"));
+});
+
+test("虚构电站列表重读后仅用本次筛选匹配新档案", () => {
+  const { recent } = visit(initialWorkspace, businessHref("stations"));
+  const scope = { role: "operator", stationId: site.id } as const;
+  const filters = { ...defaultFilters, owner: profile.owner, stationId: site.id, serviceStatus: "服务中" };
+  rememberTableFilters(recent, scope, filters);
+  const restored = initialTableFilters(recent, scope);
+  finishTableRefresh(recent);
+  assert.deepEqual(restored, filters);
+  const other = { ...site, id: "demo-b", name: "示例乙站（虚构）" };
+  const records = [
+    { site: other, profile: { ...profile, stationId: other.id, name: other.name } },
+    { site: { ...site }, profile: { ...profile, version: 2, dispatchName: "虚构甲调新名" } },
+  ];
+  const rows = records.filter((row) => matches(row.site, row.profile, restored, "table"));
+  assert.deepEqual(
+    rows.map((row) => row.profile.dispatchName),
+    ["虚构甲调新名"],
+  );
+  assert.deepEqual(initialTableFilters(recent, scope), defaultFilters);
 });
 
 test("核定和实际容量分别按三位小数展示，实际缺项保留空值", () => {

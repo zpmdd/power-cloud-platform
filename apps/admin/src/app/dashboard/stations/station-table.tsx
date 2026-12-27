@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 
 import { Eye, Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -11,6 +11,7 @@ import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useWorkspace } from "../_components/workspace/workspace";
 import { ListTools, useTableRows } from "../organization/list-tools";
 import {
   capacityCell,
@@ -23,6 +24,7 @@ import {
 } from "./profile";
 import { ProfileDialog } from "./profile-dialog";
 import { StationFilters } from "./station-filters";
+import { finishTableRefresh, initialTableFilters, rememberTableFilters } from "./station-refresh";
 import { authorizedProfile, profileAccess, trialStation } from "./trial-station";
 
 function StationRecord({ site, record }: { site: Station; record: (id: string, profile: SiteProfile | null) => void }) {
@@ -43,14 +45,17 @@ function StationRecord({ site, record }: { site: Station; record: (id: string, p
 }
 
 export function StationTable({ create, creating }: { create?: () => void; creating: boolean }) {
-  const { station, stations, role, mayLeave, reload } = useStation();
+  const scope = useStation();
+  const { station, stations, role, mayLeave, reload } = scope;
+  const { recent } = useWorkspace();
   const options = stationOptions(stations);
   const sites = options.sites.filter((site) => options.selectable(site.id));
   const [records, setRecords] = useState(new Map<string, SiteProfile | null>());
   const record = useCallback((id: string, profile: SiteProfile | null) => {
     setRecords((prev) => (prev.get(id) === profile ? prev : new Map(prev).set(id, profile)));
   }, []);
-  const [filters, setFilters] = useState(defaultFilters);
+  const [filters, setFilters] = useState(() => initialTableFilters(recent, scope));
+  useLayoutEffect(() => finishTableRefresh(recent), [recent]);
   const [selected, setSelected] = useState<string[]>([]);
   const [dialog, setDialog] = useState<{ profile: SiteProfile; readOnly: boolean }>();
   const loading = sites.some((site) => !records.has(site.id));
@@ -77,7 +82,9 @@ export function StationTable({ create, creating }: { create?: () => void; creati
     return !creating && profileAccess(localIdentity, station.id, role, profile, false) !== "read";
   }
   function refresh() {
-    if (mayLeave()) reload();
+    if (!mayLeave()) return;
+    rememberTableFilters(recent, scope, filters);
+    reload();
   }
   return (
     <section className="panel @container min-w-0" aria-label="电站档案列表">
