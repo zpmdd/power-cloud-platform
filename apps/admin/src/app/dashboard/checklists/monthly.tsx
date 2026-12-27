@@ -457,13 +457,17 @@ export function Monthly({
   }
   const form = useReport({ month }, key);
   const history = useHistory(key, initial);
+  // 空字符串表示已切到按年、尚未输入，不能退回页首月份新增。
+  const [year, setYear] = useState<string | undefined>(undefined);
   const current = form.data;
   const department = useDepartment(current, role);
   const progress = current && isReportAvailable(current.status, department);
 
   // 列表查询不改变页首填报月。新增前按所查月份读取本站模板及项目部占用状态。
-  const targetMonth = history.filters.month ?? month;
-  const otherMonth = role === "operator" && targetMonth !== month;
+  const annual = year !== undefined || !!history.filters.year;
+  const chooseMonth = "新增月检前，请按月选择具体月份并搜索。";
+  const targetMonth = annual ? undefined : (history.filters.month ?? month);
+  const otherMonth = role === "operator" && !!targetMonth && targetMonth !== month;
   const otherForm = useReport(otherMonth ? { month: targetMonth } : null, key);
   const otherDepartment = useDepartment(otherForm.data, role);
   const targetForm = otherMonth ? otherForm : form;
@@ -471,6 +475,7 @@ export function Monthly({
   const dialogDepartment = source?.month === targetMonth ? targetDepartment : department;
 
   function startReport() {
+    if (!targetMonth) return { reason: chooseMonth };
     const report = targetForm.data;
     if (!report) return { month: targetMonth, reason: targetForm.error ?? "正在读取检查表…" };
     const reason = newReportReason(report, targetDepartment, history.filters.project);
@@ -550,12 +555,15 @@ export function Monthly({
                     {current.review ? "查看详情与复核" : "查看详情"}
                   </Button>
                 )}
-                {mayFill(current, role, department) && (
-                  <Button onClick={() => setSource(current)}>
-                    <FilePenLine />
-                    {current.id ? "继续填报" : "开始填报"}
-                  </Button>
-                )}
+                {mayFill(current, role, department) &&
+                  (annual && !current.id ? (
+                    <span className="text-muted-foreground text-xs">{chooseMonth}</span>
+                  ) : (
+                    <Button onClick={() => setSource(current)}>
+                      <FilePenLine />
+                      {current.id ? "继续填报" : "开始填报"}
+                    </Button>
+                  ))}
               </div>
             </div>
             {current.total ? (
@@ -584,6 +592,7 @@ export function Monthly({
         open={setSource}
         initial={initial}
         listFirst={listFirst}
+        yearInput={listFirst ? { value: year, change: setYear } : undefined}
         start={role === "operator" ? startReport() : undefined}
         refresh={reviewed}
       />

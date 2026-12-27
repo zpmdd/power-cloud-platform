@@ -150,7 +150,9 @@ type Archive = {
     categories: (Totals & { categoryId: string; category: string; reports: { id: string; month: string }[] })[];
   };
 };
-type Filters = Partial<Record<"project" | "month" | "status" | "reviewStatus" | "categoryId" | "itemId" | "q", string>>;
+type Filters = Partial<
+  Record<"project" | "month" | "year" | "status" | "reviewStatus" | "categoryId" | "itemId" | "q", string>
+>;
 export type HistoryLink = { field: "categoryId" | "itemId"; id: string; name: string };
 export type Match = {
   editDraft?: boolean;
@@ -276,11 +278,16 @@ export function matchesHistory(data: Archive | null, stationId: string, filters:
   return (
     data?.stationId === stationId &&
     Array.isArray(data.reports) &&
+    (!filters.year || (!filters.month && /^[1-9]\d{3}$/.test(filters.year))) &&
     (!filters.reviewStatus || supportsStages(data.options)) &&
     data.reports.every(
       (row: Archive["reports"][number] | null) =>
         row?.stationId === stationId &&
         (!filters.month || row.month === filters.month) &&
+        (!filters.year ||
+          (typeof row.month === "string" &&
+            /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(row.month) &&
+            row.month.startsWith(filters.year))) &&
         (!filters.project || row.project === filters.project) &&
         (!filters.status || row.status === filters.status) &&
         (!filters.reviewStatus ||
@@ -293,6 +300,8 @@ export function matchesHistory(data: Archive | null, stationId: string, filters:
 export function changeHistoryFilter(filters: Filters, field: Exclude<keyof Filters, "q">, value: string) {
   const next = { ...filters, [field]: value === "all" ? undefined : value };
   if (field === "categoryId") next.itemId = undefined;
+  if (field === "year") delete next.month;
+  if (field === "month") delete next.year;
   return next;
 }
 
@@ -367,6 +376,16 @@ function Counts({ values }: { values: Totals }) {
   );
 }
 
+export function historyExport(stationId: string, query: string, snapshot?: string) {
+  const params = new URLSearchParams(query);
+  const range = params.get("month") ?? params.get("year");
+  if (snapshot) params.set("snapshot", snapshot);
+  return {
+    path: snapshot ? stationPath(stationId, `checklists/export?${params}`) : "",
+    filename: `${stationId}-checklists${range ? `-${range}` : ""}.csv`,
+  };
+}
+
 function Submitted({
   history,
   open,
@@ -381,16 +400,17 @@ function Submitted({
   if (!summary) return null;
   const snapshot = history.data?.snapshot;
   const verified = isSnapshot(snapshot);
-  const params = new URLSearchParams(history.query);
-  if (verified) params.set("snapshot", snapshot);
-  const path =
-    verified && !pendingQuery && summary.total > 0 ? stationPath(station.id, `checklists/export?${params}`) : "";
+  const { path, filename } = historyExport(
+    station.id,
+    history.query,
+    verified && !pendingQuery && summary.total > 0 ? snapshot : undefined,
+  );
   return (
     <section className="panel overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 @xl:px-5">
         <div className="space-y-1">
           <h2 className="panel-title">
-            已提交月报汇总{" "}
+            已提交月报汇总{history.filters.year && ` · ${history.filters.year} 年`}{" "}
             <span className="text-muted-foreground ml-2 text-xs font-normal">{summary.reportCount} 份</span>
           </h2>
           <p className="text-muted-foreground text-xs">
@@ -412,12 +432,7 @@ function Submitted({
             <RefreshCw />
             刷新记录
           </Button>
-          <FileButton
-            key={path}
-            path={path}
-            filename={`${station.id}-checklists${history.filters.month ? `-${history.filters.month}` : ""}.csv`}
-            disabled={!path}
-          />
+          <FileButton key={path} path={path} filename={filename} disabled={!path} />
         </div>
       </div>
       {summary.categories.length ? (
@@ -475,24 +490,23 @@ function Submitted({
   );
 }
 
-type SearchFields = Pick<Filters, "month" | "project" | "q">;
+type SearchFields = Pick<Filters, "month" | "year" | "project" | "q">;
 
 export function historySearch(filters: Filters, fields: SearchFields) {
-  return {
-    ...filters,
-    project: fields.project || undefined,
-    month: fields.month || undefined,
-    q: fields.q?.trim() || undefined,
-  };
+  const next = { ...filters, project: fields.project || undefined, q: fields.q?.trim() || undefined };
+  return fields.year
+    ? changeHistoryFilter(next, "year", fields.year)
+    : changeHistoryFilter(next, "month", fields.month || "all");
 }
 
-type Start = { month: string; reason?: string; open?: () => void };
+type Start = { month: string; reason?: string; open?: () => void } | { month?: never; reason: string; open?: never };
 
 export function HistoryPanel({
   history,
   open,
   initial,
   listFirst,
+  yearInput,
   start,
   refresh,
 }: {
@@ -500,16 +514,19 @@ export function HistoryPanel({
   open: (match: Match) => void;
   initial?: HistoryLink;
   listFirst: boolean;
+  yearInput?: { value?: string; change: (year?: string) => void };
   start?: Start;
   refresh: () => void;
 }) {
   const { filters, setFilters, data } = history;
   const [keyword, setKeyword] = useState("");
   const [period, setPeriod] = useState<Pick<Filters, "project" | "month">>({});
-  const next = historySearch(filters, { ...(listFirst ? period : filters), q: keyword });
-  const pendingPeriod = next.project !== filters.project || next.month !== filters.month;
+  const year = yearInput?.value;
+  const next = historySearch(filters, { ...(listFirst ? period : filters), year, q: keyword });
+  const pendingPeriod = next.project !== filters.project || next.month !== filters.month || year !== filters.year;
   const pendingQuery = pendingPeriod || next.q !== filters.q;
   const panel = useFilterPanel("月检列表", !!history.query, pendingQuery);
+  const activeRange = filters.year ? `${filters.year} 年全年` : (filters.month ?? "全部年月");
   const options = data?.options;
   const choices = options && historyChoices(options, filters, initial);
   function pick(field: Exclude<keyof Filters, "q">) {
@@ -553,30 +570,60 @@ export function HistoryPanel({
               </>
             )}
             {listFirst ? (
-              <label
-                htmlFor="checklist-history-month"
-                className="flex flex-wrap items-center gap-2 text-sm whitespace-nowrap"
-              >
-                年月
-                <Input
-                  id="checklist-history-month"
-                  type="month"
-                  aria-label="记录年月"
-                  aria-describedby={period.month ? undefined : `${panel.controls}-month-hint`}
-                  min="1000-01"
-                  max="9999-12"
-                  pattern="[1-9][0-9]{3}-(0[1-9]|1[0-2])"
-                  placeholder="YYYY-MM"
-                  className="w-40 tabular-nums"
-                  value={period.month ?? ""}
-                  onChange={(event) => setPeriod({ ...period, month: event.target.value })}
-                />
-                {!period.month && (
-                  <span id={`${panel.controls}-month-hint`} className="text-muted-foreground text-xs">
-                    请选择年份和月份（YYYY-MM）
-                  </span>
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <label htmlFor={year === undefined ? "checklist-history-month" : "checklist-history-year"}>年月</label>
+                {yearInput && (
+                  <Choice
+                    label="年月筛选方式"
+                    value={year === undefined ? "month" : "year"}
+                    options={[
+                      ["month", "按月"],
+                      ["year", "按年（补充）"],
+                    ]}
+                    onChange={(mode) => {
+                      setPeriod({ project: period.project });
+                      yearInput.change(mode === "year" ? "" : undefined);
+                    }}
+                  />
                 )}
-              </label>
+                {yearInput && year !== undefined ? (
+                  <Input
+                    id="checklist-history-year"
+                    type="text"
+                    inputMode="numeric"
+                    aria-label="记录年份"
+                    placeholder="请选择年份"
+                    title="请输入四位年份（1000 至 9999）"
+                    pattern="[1-9][0-9]{3}"
+                    required
+                    maxLength={4}
+                    className="w-32 tabular-nums"
+                    value={year}
+                    onChange={(event) => yearInput.change(event.target.value)}
+                  />
+                ) : (
+                  <>
+                    <Input
+                      id="checklist-history-month"
+                      type="month"
+                      aria-label="记录年月"
+                      aria-describedby={period.month ? undefined : `${panel.controls}-month-hint`}
+                      min="1000-01"
+                      max="9999-12"
+                      pattern="[1-9][0-9]{3}-(0[1-9]|1[0-2])"
+                      placeholder="YYYY-MM"
+                      className="w-40 tabular-nums"
+                      value={period.month ?? ""}
+                      onChange={(event) => setPeriod({ ...period, month: event.target.value })}
+                    />
+                    {!period.month && (
+                      <span id={`${panel.controls}-month-hint`} className="text-muted-foreground text-xs">
+                        请选择年份和月份（YYYY-MM）
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
             ) : (
               <Choice
                 label="记录年月"
@@ -607,6 +654,7 @@ export function HistoryPanel({
               onClick={() => {
                 setKeyword("");
                 setPeriod({});
+                yearInput?.change();
                 setFilters({});
                 if (!history.query) history.reload();
               }}
@@ -616,7 +664,7 @@ export function HistoryPanel({
           </form>
           {pendingQuery && (
             <p role="status" className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
-              {pendingPeriod && `当前记录为 ${filters.project ?? "全部项目部"} · ${filters.month ?? "全部年月"}。`}
+              {pendingPeriod && `当前记录为 ${filters.project ?? "全部项目部"} · ${activeRange}。`}
               {filters.q ? `当前按「${filters.q}」筛选` : "当前未按关键词筛选"}，新输入尚未应用。请先搜索再导出。
             </p>
           )}
@@ -721,6 +769,7 @@ export function ReportList({
   panel?: FilterPanel;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
+  const startHint = start?.month ? `${start.month} · ${start.reason ?? "可新增"}` : start?.reason;
   const drafts = reports.filter((record) => record.status === "draft");
   const compare = scoped && reports.some((record) => record.matchingItems);
   return (
@@ -732,7 +781,7 @@ export function ReportList({
               size="sm"
               disabled={pending || !start.open}
               onClick={start.open}
-              aria-label={`新增 ${start.month} 月检`}
+              aria-label={start.month ? `新增 ${start.month} 月检` : "新增月检"}
             >
               <Plus /> 新增
             </Button>
@@ -745,7 +794,7 @@ export function ReportList({
               <PencilLine /> 修改
             </Button>
             <span className="text-muted-foreground text-xs" role="status">
-              {pending ? "请先搜索以应用新条件" : `${start.month} · ${start.reason ?? "可新增"}`}
+              {pending && start.month ? "请先搜索以应用新条件" : startHint}
               {drafts.length > 0 && ` · 已选 ${selected.length} 份草稿，单选可修改`}
             </span>
           </>
