@@ -8,7 +8,9 @@ import {
   LockKeyhole,
   LockKeyholeOpen,
   MapPin,
+  PencilLine,
   RotateCcw,
+  Save,
   Trash2,
   ZoomIn,
   ZoomOut,
@@ -19,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useOperation } from "@/hooks/use-resource";
+import { ApiError } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
@@ -36,6 +39,7 @@ import {
   type Point,
   type PositionChange,
   pointFromPercent,
+  pointLabel,
   positionDraft,
   positionLabel,
   savePosition,
@@ -78,6 +82,7 @@ type DeviceGrid = GridProps & {
   preview?: Point | null;
   disabled?: boolean;
   place?: (point: Point) => void;
+  editor?: { focus?: () => void; save?: () => void; saving: boolean };
   clear?: { checked: boolean; choose?: (checked: boolean) => void; preview?: () => void };
 };
 
@@ -101,6 +106,7 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
     preview = asset?.position ?? null,
     disabled = false,
     place,
+    editor,
     clear,
     root,
     selectedArea,
@@ -136,6 +142,11 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
   function locate(point: Control) {
     setProbe(point);
     resize(Math.max(zoom, 200), point);
+  }
+  function locateDevice() {
+    setProbe(undefined);
+    update({ markers: true });
+    if (preview) resize(Math.max(zoom, 200), preview);
   }
   const reference = { points, boundary, controls, probe, locate };
   function focusArea(id: string) {
@@ -204,7 +215,13 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
           <MapPin className="size-4" />
           虚构站内示意图 · {stationId} · {!selectedArea || selectedArea === root ? "全站" : selectedArea.name}
         </span>
-        <div className="flex flex-wrap items-center gap-1">
+        {!reading && editor && asset && (
+          <span className="min-w-0 wrap-anywhere">
+            当前设备　{asset.name} · {asset.id} · V{asset.version}
+            {moving && preview && <span className="text-(--series-primary)"> · 预览 {pointLabel(preview)}</span>}
+          </span>
+        )}
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           {points && (
             <>
               <Button
@@ -248,19 +265,27 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
             {visible ? <EyeOff /> : <Eye />}
             {visible ? "隐藏设备" : "显示设备"}
           </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!preview}
-            onClick={() => {
-              setProbe(undefined);
-              update({ markers: true });
-              resize(Math.max(zoom, 200), preview);
-            }}
-          >
+          <Button size="sm" variant="outline" disabled={!preview} onClick={locateDevice}>
             <LocateFixed />
             {moving ? "定位预览" : "定位设备"}
           </Button>
+          {!reading && editor && asset && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-label={`编辑标注 ${asset.name} · ${asset.id}`}
+              aria-controls={editor.focus ? "asset-position-x" : undefined}
+              disabled={!editor.focus}
+              onClick={() => {
+                locateDevice();
+                editor.focus?.();
+              }}
+            >
+              <PencilLine />
+              编辑标注
+            </Button>
+          )}
           {!reading && clear && asset && (
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               {clear.choose && (
@@ -284,6 +309,19 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
                 清除标注
               </Button>
             </div>
+          )}
+          {!reading && editor && asset && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-label={`保存标注 ${asset.name} · ${asset.id}`}
+              disabled={!editor.save}
+              onClick={editor.save}
+            >
+              <Save />
+              {editor.saving ? "正在保存…" : "保存标注"}
+            </Button>
           )}
           <div className="flex items-center">
             <Button
@@ -656,6 +694,7 @@ function DeviceEditor({
 }: GridProps & Actions & { asset: Asset }) {
   const { role, station } = useStation();
   const { busy, execute, failure } = useOperation();
+  const xInput = useRef<HTMLInputElement>(null);
   const initial = positionDraft(asset.position);
   const [{ x, y, reference }, setDraft] = useState(initial);
   const [clearing, setClearing] = useState(false);
@@ -667,20 +706,21 @@ function DeviceEditor({
     (point ? point.x !== asset.position?.x || point.y !== asset.position?.y : x !== initial.x || y !== initial.y);
   const operator = role === "operator" && asset.stationId === station.id;
   const disabled = busy || Boolean(failure?.conflict);
-  const editable = operator && !asset.locked && !disabled && !clearing;
-  // 首台可能只是默认展示，清除前须明确勾选当前图面的这一台。
   const area = asset.areaId === grid.root.id ? grid.root : grid.frames?.find((f) => f.area.id === asset.areaId)?.area;
-  const identifiable =
+  const current =
     operator &&
     !asset.locked &&
-    asset.marked &&
-    !!asset.position &&
     devices.includes(asset) &&
     [station.name, asset.id, asset.name, asset.areaId, asset.areaName].every(
       (v) => typeof v === "string" && v.trim(),
     ) &&
     area?.name === asset.areaName &&
     grid.root.id === station.id;
+  const editable = current && !disabled && !clearing;
+  const saving = busy && dirty && !clearing;
+  const saveDraft = editable && dirty && point ? () => write(point, "位置已保存") : undefined;
+  // 首台可能只是默认展示，清除前须明确勾选当前图面的这一台。
+  const identifiable = current && asset.marked && !!asset.position;
   const canChoose = identifiable && grid.display.markers && !dirty && !disabled;
   const previewClear = canChoose && clearTarget === asset ? () => setClearing(true) : undefined;
 
@@ -702,10 +742,23 @@ function DeviceEditor({
     setDraft(positionDraft(next));
   }
 
+  function focusPosition() {
+    xInput.current?.focus({ preventScroll: true });
+    xInput.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
   function write(change: PositionChange, message: string) {
     if (!operator || disabled) return;
     void execute(
-      (signal) => savePosition(role, asset, change, signal),
+      async (signal) => {
+        try {
+          return await savePosition(role, asset, change, signal);
+        } catch (error) {
+          if (!("x" in change) || change.x === null || signal.aborted) throw error;
+          if (error instanceof ApiError && error.status >= 400 && error.status < 500) throw error;
+          throw new ApiError("保存结果尚未核清，请勿重复提交。撤销预览并重读后查看标注履历。", 409);
+        }
+      },
       (saved) => {
         toast.success(`${saved.name} · ${message}`, { description: `${positionLabel(saved)} · V${saved.version}` });
         refresh();
@@ -733,6 +786,7 @@ function DeviceEditor({
           disabled={busy || dirty}
           preview={clearing ? null : (point ?? asset.position)}
           place={editable ? place : undefined}
+          editor={operator ? { focus: editable ? focusPosition : undefined, save: saveDraft, saving } : undefined}
           clear={
             operator
               ? {
@@ -746,8 +800,8 @@ function DeviceEditor({
         <div className="min-w-0 space-y-3 text-[0.8125rem]">
           <h3 className="panel-title">位置标注 · {asset.areaName}</h3>
           <div className="space-y-1">
-            <p className="text-muted-foreground">
-              {asset.id} · 当前位置 · V{asset.version}
+            <p id="asset-position-current" className="text-muted-foreground wrap-anywhere">
+              {asset.name} · {asset.id} · 当前位置 · V{asset.version}
               {asset.locked && " · 已锁定"}
             </p>
             <p className="font-medium tabular-nums">
@@ -766,13 +820,15 @@ function DeviceEditor({
                 <label htmlFor="asset-position-x" className="space-y-1">
                   X（%）
                   <Input
+                    ref={xInput}
                     id="asset-position-x"
+                    aria-describedby="asset-position-current"
                     inputMode="decimal"
                     value={x}
                     disabled={!editable}
                     placeholder="0–100"
                     maxLength={16}
-                    className="tabular-nums"
+                    className="scroll-mt-28 tabular-nums"
                     onChange={(e) => {
                       grid.update({ markers: true });
                       const x = e.target.value;
@@ -784,6 +840,7 @@ function DeviceEditor({
                   Y（%）
                   <Input
                     id="asset-position-y"
+                    aria-describedby="asset-position-current"
                     inputMode="decimal"
                     value={y}
                     disabled={!editable}
@@ -845,13 +902,8 @@ function DeviceEditor({
                     {busy ? "正在核对…" : "确认清除"}
                   </Button>
                 ) : (
-                  <Button
-                    disabled={disabled || !dirty || !point}
-                    onClick={() => {
-                      if (point) write(point, "位置已保存");
-                    }}
-                  >
-                    {busy ? "正在保存…" : "保存位置"}
+                  <Button type="button" disabled={!saveDraft} onClick={saveDraft}>
+                    {saving ? "正在保存…" : "保存位置"}
                   </Button>
                 )}
                 {dirty && (
