@@ -45,6 +45,9 @@ export type InspectionItem = {
   standardName: string;
   target: string;
   name: string;
+  project?: string;
+  displayType?: "check" | "dropdown";
+  photoMark?: boolean;
   standard: string;
   method: string;
   inputType: "text" | "number" | "choice" | "multiChoice";

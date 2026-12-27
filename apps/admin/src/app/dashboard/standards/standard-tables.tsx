@@ -1,10 +1,10 @@
-import { Fragment, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 
 import { ChevronRight, PencilLine, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
-import { type Catalog, FillType, type Standard } from "./shared";
+import { type Catalog, type CheckItem, FillType, projectName, type Standard } from "./shared";
 import type { ProjectFocus } from "./standard-editor";
 
 type Summary = Catalog["items"][number];
@@ -112,89 +112,130 @@ export function StandardTree({
   );
 }
 
-// 仅在标准目录内合并同一对象和项目。编辑与派单仍按原数组下标定位。
-export function ProjectTable({ standard, edit }: { standard?: Standard; edit?: (focus: ProjectFocus) => void }) {
-  const items = standard?.items ?? [];
-  const showProject = !items.length || items.some((item) => item.project ?? item.name);
-  const targets = grouped(
-    items.map((item, index) => ({ item, index })),
-    ({ item }) => item.target,
-  );
+// 只合并当前标准内的层级。保留整行，以原填报项编号关联结果、以原下标维护项目。
+export function ProjectGrid<T extends { item: CheckItem & { id?: string } }>({
+  label,
+  rows,
+  result,
+  action,
+  empty,
+}: {
+  label: string;
+  rows: T[];
+  result?: (row: T) => ReactNode;
+  action?: (row: T) => ReactNode;
+  empty?: string;
+}) {
+  const showProject = !rows.length || rows.some(({ item }) => projectName(item));
+  const targets = grouped(rows, ({ item }) => item.target);
   return (
-    <div className="max-h-[62dvh] overflow-auto">
-      <table className="data-table min-w-[40rem] table-fixed [&_td]:px-2 [&_th]:px-2" aria-label="巡检项目">
-        <thead>
-          <tr>
-            <th className="w-[13%]">巡视对象</th>
-            {showProject && <th className="w-[13%]">巡视项目</th>}
-            <th>巡视标准</th>
-            <th className="w-[13%]">巡视方法</th>
-            <th className="w-[14%]">填报类型</th>
-            <th className="w-[13%]">填写示例</th>
-            <th className="w-19 text-center">操作</th>
-          </tr>
-        </thead>
-        <tbody className="[overflow-wrap:anywhere] whitespace-normal">
-          {!items.length && (
-            <tr>
-              <td colSpan={7} className="text-muted-foreground h-32 text-center">
-                {standard ? "当前版本只有标准框架，添加巡视项目后即可在方案中引用。" : "暂无数据，请选择巡检标准。"}
-              </td>
-            </tr>
+    <table
+      className={action ? "data-table min-w-[40rem] table-fixed [&_td]:px-2 [&_th]:px-2" : "data-table"}
+      aria-label={label}
+    >
+      <thead>
+        <tr>
+          <th className="w-[13%]">巡视对象</th>
+          {showProject && <th className="w-[13%]">巡视项目</th>}
+          <th>巡视标准</th>
+          {result ? (
+            <th>填报结果</th>
+          ) : (
+            <>
+              <th className="w-[13%]">巡视方法</th>
+              <th className="w-[14%]">填报类型</th>
+              <th className="w-[13%]">填写示例</th>
+            </>
           )}
-          {targets.map(([target, members]) =>
-            grouped(members, ({ item }) => item.project ?? item.name).map(([project, rows], groupIndex) =>
-              rows.map(({ item, index }, position) => (
-                <tr key={JSON.stringify([target, item.name])}>
+          {action && <th className="w-19 text-center">操作</th>}
+        </tr>
+      </thead>
+      <tbody className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+        {!rows.length && empty && (
+          <tr>
+            <td colSpan={7} className="text-muted-foreground h-32 text-center">
+              {empty}
+            </td>
+          </tr>
+        )}
+        {targets.map(([target, members]) =>
+          grouped(members, ({ item }) => projectName(item)).map(([project, entries], groupIndex) =>
+            entries.map((row, position) => {
+              const { item } = row;
+              return (
+                <tr key={item.id ?? JSON.stringify([target, item.name])}>
                   {groupIndex === 0 && position === 0 && (
-                    <td rowSpan={members.length} className="font-medium">
+                    <td rowSpan={members.length} className="min-w-24 font-medium">
                       {target}
                     </td>
                   )}
-                  {showProject && position === 0 && <td rowSpan={rows.length}>{project || "—"}</td>}
-                  <td>
+                  {showProject && position === 0 && (
+                    <td className="min-w-24" rowSpan={entries.length}>
+                      {project || "—"}
+                    </td>
+                  )}
+                  <td className="min-w-36">
                     {position + 1}. {item.standard}
                     {project !== item.name && (
                       <div className="text-muted-foreground mt-1 text-xs">填报项 · {item.name}</div>
                     )}
                   </td>
-                  <td>{item.method}</td>
-                  <td>
-                    <FillType item={item} />
-                  </td>
-                  <td>{item.example}</td>
-                  <td className="text-center">
-                    {edit ? (
-                      <div className="flex justify-center gap-0.5">
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          title="编辑项目"
-                          aria-label={`编辑项目 ${target} ${item.name}`}
-                          onClick={() => edit({ index })}
-                        >
-                          <PencilLine />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          title="在维护窗中移除项目"
-                          aria-label={`在维护窗中移除项目 ${target} ${item.name}`}
-                          onClick={() => edit({ index, remove: true })}
-                        >
-                          <Trash2 />
-                        </Button>
-                      </div>
-                    ) : (
-                      <span className="text-muted-foreground text-xs">只读</span>
-                    )}
-                  </td>
+                  {result ? (
+                    <td className="min-w-24">{result(row)}</td>
+                  ) : (
+                    <>
+                      <td className="min-w-20">{item.method}</td>
+                      <td className="min-w-24">
+                        <FillType item={item} />
+                      </td>
+                      <td>{item.example || "—"}</td>
+                    </>
+                  )}
+                  {action && <td className="text-center">{action(row)}</td>}
                 </tr>
-              )),
-            ),
-          )}
-        </tbody>
-      </table>
+              );
+            }),
+          ),
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+export function ProjectTable({ standard, edit }: { standard?: Standard; edit?: (focus: ProjectFocus) => void }) {
+  return (
+    <div className="max-h-[62dvh] overflow-auto">
+      <ProjectGrid
+        label="巡检项目"
+        rows={(standard?.items ?? []).map((item, index) => ({ item, index }))}
+        empty={standard ? "当前版本只有标准框架，添加巡视项目后即可在方案中引用。" : "暂无数据，请选择巡检标准。"}
+        action={({ item, index }) =>
+          edit ? (
+            <div className="flex justify-center gap-0.5">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title="编辑项目"
+                aria-label={`编辑项目 ${item.target} ${item.name}`}
+                onClick={() => edit({ index })}
+              >
+                <PencilLine />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title="在维护窗中移除项目"
+                aria-label={`在维护窗中移除项目 ${item.target} ${item.name}`}
+                onClick={() => edit({ index, remove: true })}
+              >
+                <Trash2 />
+              </Button>
+            </div>
+          ) : (
+            <span className="text-muted-foreground text-xs">只读</span>
+          )
+        }
+      />
     </div>
   );
 }

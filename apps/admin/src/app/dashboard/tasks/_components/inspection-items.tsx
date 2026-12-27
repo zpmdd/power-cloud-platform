@@ -7,9 +7,16 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { InspectionItem } from "@/lib/power";
 
+import { FillKind, projectName } from "../../standards/shared";
 import { answerText, type checkItems, type Value } from "./answers";
 
-const typeLabels = { choice: "单选", multiChoice: "多选", number: "数值", text: "文本" };
+export function inspectionLabel(item: InspectionItem) {
+  const project = projectName(item);
+  return project && project !== item.name
+    ? `${item.target} · ${project} · ${item.name}`
+    : `${item.target} · ${item.name}`;
+}
+
 type Change = (id: string, value: Value) => void;
 type FieldProps = {
   item: InspectionItem;
@@ -25,11 +32,12 @@ function Field({ item, value, error, disabled, change }: FieldProps) {
   const props = {
     disabled,
     required: true,
-    "aria-label": `${item.target} · ${item.name}`,
+    "aria-label": inspectionLabel(item),
     "aria-invalid": invalid,
     "aria-describedby": invalid ? id : undefined,
   };
   const text = typeof value === "string" ? value : "";
+  const dropdown = item.inputType === "choice" && item.displayType === "dropdown";
   const multiple = item.inputType === "multiChoice";
   const selected = Array.isArray(value) ? value : [];
   return (
@@ -52,7 +60,24 @@ function Field({ item, value, error, disabled, change }: FieldProps) {
           onChange={(event) => change(item.id, event.target.value)}
         />
       )}
-      {(item.inputType === "choice" || multiple) && (
+      {dropdown && (
+        <select
+          {...props}
+          value={text}
+          className="bg-background text-foreground h-9 w-full min-w-0 rounded-md border px-2 text-sm"
+          onChange={(event) => change(item.id, event.currentTarget.value)}
+        >
+          <option value="" disabled>
+            请选择
+          </option>
+          {item.options.map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </select>
+      )}
+      {((item.inputType === "choice" && !dropdown) || multiple) && (
         <fieldset
           disabled={disabled}
           aria-describedby={props["aria-describedby"]}
@@ -109,9 +134,11 @@ const Item = memo(function Item({
       <div className="min-w-0 space-y-1">
         <h4 className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
           <span>
-            {position}. {item.target} · {item.name}
+            {position}. {inspectionLabel(item)}
           </span>
-          <span className="text-muted-foreground text-xs font-normal">{typeLabels[item.inputType]}</span>
+          <span className="text-muted-foreground text-xs font-normal">
+            <FillKind item={item} />
+          </span>
           {!error && <Check aria-label="已填" className="size-4 text-(--series-secondary)" />}
         </h4>
         <div className="space-y-0.5 text-[0.8125rem] leading-relaxed text-(--axis-ink)">
@@ -144,7 +171,7 @@ export function InspectionItems({
     const row = list.current?.querySelector<HTMLElement>('[data-incomplete="true"]');
     const group = row?.closest("details");
     if (group) group.open = true;
-    row?.querySelector<HTMLElement>("input, textarea")?.focus({ preventScroll: true });
+    row?.querySelector<HTMLElement>("input, textarea, select")?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "center" });
   }
 

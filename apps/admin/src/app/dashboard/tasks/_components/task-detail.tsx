@@ -29,7 +29,7 @@ import { useDiscardChanges } from "../../_components/discard-changes";
 import { useStation } from "../../_components/scope";
 import { Failure } from "../../_components/state";
 import { answerText, answerValues, checkItems, type Value } from "./answers";
-import { InspectionItems } from "./inspection-items";
+import { InspectionItems, inspectionLabel } from "./inspection-items";
 import { latestRecord, recordedPhotos, recordForSubmit, toSeconds } from "./inspection-record";
 import { latestPhotos, taskPhotosConsistent } from "./photo-checks";
 import { PhotoGallery } from "./photo-gallery";
@@ -103,7 +103,7 @@ function SubmissionDetails({
           {items.map((item) => (
             <div key={item.id} className="space-y-1 py-2">
               <dt className="text-muted-foreground">
-                {item.standardName} V{item.standardVersion} · {item.target} · {item.name}
+                {item.standardName} V{item.standardVersion} · {inspectionLabel(item)}
               </dt>
               <dd className="whitespace-pre-wrap">{answerText(values.get(item.id))}</dd>
               {validPhotos &&

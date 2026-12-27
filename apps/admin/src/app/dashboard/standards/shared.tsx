@@ -185,16 +185,31 @@ export function OrderButtons<T>({
   );
 }
 
+export function projectName(item: CheckItem) {
+  // 旧版缺字段沿用填报项名称，显式空字符串表示对象下直接列标准。
+  return typeof item.project === "string" ? item.project.trim() : item.name;
+}
+
 export function fillLabel(item: CheckItem) {
-  return item.displayType ? displayTypes[item.displayType] : inputTypes[item.inputType];
+  if (item.inputType === "choice" && item.displayType === "dropdown") return displayTypes.dropdown;
+  if (item.inputType === "multiChoice" && item.displayType === "check") return displayTypes.check;
+  return inputTypes[item.inputType];
+}
+
+export function FillKind({ item }: { item: CheckItem }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {fillLabel(item)}
+      {item.photoMark === true && <Camera className="size-3.5" aria-label="相机标识" />}
+    </span>
+  );
 }
 
 export function FillType({ item }: { item: CheckItem }) {
   return (
     <>
-      <div className="flex flex-wrap items-center gap-1 font-medium">
-        {fillLabel(item)}
-        {item.photoMark && <Camera className="size-3.5" aria-label="相机标识" />}
+      <div className="font-medium">
+        <FillKind item={item} />
       </div>
       {item.options.length > 0 && (
         <div className="text-muted-foreground mt-1 text-xs">

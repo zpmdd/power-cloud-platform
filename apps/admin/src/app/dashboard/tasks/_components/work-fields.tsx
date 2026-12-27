@@ -15,7 +15,8 @@ import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../../_components/scope";
 import type { PlannedTask } from "../../plans/plan-dates";
-import { type CheckItem, inputTypes } from "../../standards/shared";
+import type { CheckItem } from "../../standards/shared";
+import { ProjectGrid } from "../../standards/standard-tables";
 import { answerText, type checkItems } from "./answers";
 import { latestRecord, recordedPhotos } from "./inspection-record";
 import { PhotoGallery } from "./photo-gallery";
@@ -151,13 +152,7 @@ export function StandardTable({
   const [index, select] = useState(0);
   const [target, setTarget] = useState("");
   const selected = standards[index];
-  const submission = task?.history?.findLast((entry) => entry.action === "submit");
-  const rows = inspection?.groups[index]?.rows;
   if (!selected) return null;
-  const visible = selected.items
-    .map((item, i) => ({ item, row: rows?.[i] }))
-    .filter(({ item }) => !review || item.target === target);
-  const showName = !visible.length || visible.some(({ item }) => item.name?.trim());
   return (
     <section className="min-w-0 space-y-3">
       <h3 className="panel-title">{review ? "任务执行记录" : "巡检标准项目"}</h3>
@@ -239,50 +234,11 @@ export function StandardTable({
             </p>
           )}
           <div key={JSON.stringify([index, target])} className="max-h-[54dvh] overflow-auto rounded-md border">
-            <table className="data-table" aria-label={`${selected.name}巡视项目`}>
-              <thead>
-                <tr>
-                  <th>巡视对象</th>
-                  {showName && <th>巡视项目</th>}
-                  <th>巡视标准</th>
-                  {!review && (
-                    <>
-                      <th>巡视方法</th>
-                      <th>填报类型</th>
-                      <th>填写示例</th>
-                    </>
-                  )}
-                  {review && <th>填报结果</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {visible.map(({ item, row }, i) => (
-                  <tr key={row?.item.id ?? i} className="[&_td]:wrap-anywhere [&_td]:whitespace-pre-wrap">
-                    <td className="min-w-24">{item.target}</td>
-                    {showName && <td className="min-w-24">{item.name}</td>}
-                    <td className="min-w-36">{item.standard}</td>
-                    {!review && (
-                      <>
-                        <td className="min-w-20">{item.method}</td>
-                        <td className="min-w-24">
-                          {inputTypes[item.inputType]}
-                          {item.options.length > 0 && (
-                            <div className="text-muted-foreground text-xs">{item.options.join("、")}</div>
-                          )}
-                        </td>
-                        <td className="min-w-24">{item.example || "—"}</td>
-                      </>
-                    )}
-                    {review && (
-                      <td className="min-w-24">
-                        {answerText(row?.value)}
-                        {task && row && <ResultPhotos task={task} itemId={row.item.id} entry={submission} />}
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {review && inspection ? (
+              <InspectionResults group={inspection.groups[index]} target={target} task={task} />
+            ) : (
+              <ProjectGrid label={`${selected.name}巡视项目`} rows={selected.items.map((item) => ({ item }))} />
+            )}
           </div>
         </div>
       </div>
@@ -290,18 +246,33 @@ export function StandardTable({
   );
 }
 
-function ResultPhotos({
+export function InspectionResults({
+  group,
+  target,
   task,
-  itemId,
-  entry,
 }: {
-  task: PlannedTask;
-  itemId: string;
-  entry?: PlannedTask["history"][number];
+  group: Inspection["groups"][number];
+  target: string;
+  task?: PlannedTask;
 }) {
-  const photos = recordedPhotos(entry, itemId);
-  if (!photos.length) return null;
-  return <PhotoGallery taskId={task.id} task={task} photos={photos} origin="本项填报" />;
+  const submission = task?.history?.findLast((entry) => entry.action === "submit");
+  return (
+    <ProjectGrid
+      label={`${group.standard.standardName}巡视项目`}
+      rows={group.rows.filter(({ item }) => item.target === target)}
+      result={({ item, value }) => {
+        const photos = recordedPhotos(submission, item.id);
+        return (
+          <>
+            {answerText(value)}
+            {task && photos.length > 0 && (
+              <PhotoGallery taskId={task.id} task={task} photos={photos} origin="本项填报" />
+            )}
+          </>
+        );
+      }}
+    />
+  );
 }
 
 export function TaskItems({
