@@ -2,13 +2,14 @@
 
 import { useState } from "react";
 
-import { Eye, PencilLine, Plus, Trash2 } from "lucide-react";
+import { PencilLine, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { stationOptions } from "@/lib/station-options";
@@ -34,6 +35,7 @@ import {
 import { dailyTimeNote, TimeCells, TimeHeaders } from "../metering/daily-times";
 import { amount, availableDays, type Reading, type Target, type Unit } from "../metering/metering";
 import { ReadingDialog } from "../metering/reading-dialog";
+import { MeteringViewButton } from "../metering/view-button";
 import { ListTools, useTableRows } from "../organization/list-tools";
 
 type Edit = Target & { availableDates?: string[] };
@@ -106,6 +108,19 @@ function AddReport({ filters, days, open }: { filters: Filters; days: Reading[];
 function limitedColor(value: boolean | null) {
   if (value === null) return "text-muted-foreground";
   return value ? "bg-blue-500/10 text-blue-700 dark:text-blue-300" : "bg-destructive/10 text-destructive";
+}
+
+export function DailyStationCell({ name }: { name: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <td>{name}</td>
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={4} className="wrap-anywhere whitespace-pre-wrap">
+        {name}
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 function ProductionList() {
@@ -327,7 +342,7 @@ function ProductionList() {
                             }
                           />
                         </td>
-                        <td>{stationName}</td>
+                        <DailyStationCell name={stationName} />
                         <td>{row.date}</td>
                         <TimeCells times={timing.times?.[row.date]} />
                         <td className="max-w-48 [overflow-wrap:anywhere] whitespace-normal">
@@ -343,15 +358,11 @@ function ProductionList() {
                           </span>
                         </td>
                         <td>
-                          <Button
-                            aria-label={`查看 ${row.date} 生产日报`}
-                            title="查看"
-                            size="icon-sm"
-                            variant="ghost"
+                          <MeteringViewButton
+                            label={`${row.date} 生产日报`}
+                            viewing={detail === row}
                             onClick={() => setDialog(row)}
-                          >
-                            <Eye />
-                          </Button>
+                          />
                           {writable && (
                             <Button
                               aria-label={`${row.version === null ? "补录" : "修订"} ${row.date} 独立日报`}

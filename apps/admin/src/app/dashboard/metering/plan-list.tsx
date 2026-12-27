@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Eye, PencilLine, Plus, Trash2 } from "lucide-react";
+import { PencilLine, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
@@ -25,6 +25,7 @@ import {
   planTable,
   planTypes,
 } from "./plan-rows";
+import { MeteringViewButton } from "./view-button";
 import { useYearQuery, YearExport } from "./year-tools";
 
 async function readPlans(site: Station, role: Role, signal: AbortSignal, year: string) {
@@ -194,15 +195,11 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                         <td key={planHeaders[i]}>{value || "—"}</td>
                       ))}
                       <td className="bg-card sticky right-0 border-l">
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          title="查看"
-                          aria-label={`查看 ${title}`}
+                        <MeteringViewButton
+                          label={title}
+                          viewing={dialog?.view === "detail" && dialog.line === line}
                           onClick={() => open({ view: "detail", line })}
-                        >
-                          <Eye />
-                        </Button>
+                        />
                         {canEdit(line) && (
                           <>
                             <Button
