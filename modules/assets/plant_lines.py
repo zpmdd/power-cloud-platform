@@ -5,6 +5,7 @@ import json
 from domain import check, now, verify_version
 
 from .register import _text
+from .specifications import _LINE as _LINE_NAMES
 
 
 _FIELDS = {
@@ -22,13 +23,37 @@ def initialize(db):
     """)
 
 
-def _profile(fields):
-    check(isinstance(fields, dict) and fields.keys() == _FIELDS.keys() | {"runState"},
+def _line_parameters(rows, previous):
+    check(isinstance(rows, list) and 1 <= len(rows) <= len(_LINE_NAMES),
+          400, "请提供线路本体参数，无资料时省略参数列表")
+    by_name = {}
+    for row in rows:
+        check(isinstance(row, dict) and row.keys() == {"name", "value"}, 400, "请核对线路参数字段")
+        name, value = row["name"], row["value"]
+        check(name in _LINE_NAMES and name not in by_name, 400, "请使用规定的线路参数名称且不要重复")
+        check(isinstance(value, str) and value.strip() and value.isprintable() and len(value) <= 200,
+              400, "线路参数值须为不超过 200 字的非空单行文本")
+        by_name[name] = row
+    for row in previous:
+        by_name.setdefault(row["name"], row)
+    return [by_name[name] for name in _LINE_NAMES if name in by_name]
+
+
+def _profile(fields, old=None):
+    check(isinstance(fields, dict) and fields.keys() - {"lineParameters"} == _FIELDS.keys() | {"runState"},
           400, "请核对线路档案字段")
     check(fields["runState"] in ("未登记", "在运", "停运", "检修"), 400, "请核对线路运行状态")
     values = {key: _text(fields[key], label, limit, required=key == "name")
               for key, (label, limit) in _FIELDS.items()}
-    return dict(values, runState=fields["runState"])
+    values["runState"] = fields["runState"]
+    # 参数随本体档案登记，六项未变时不单独改参。旧表单只提交六项。
+    if old:
+        check(any(old[key] != value for key, value in values.items()), 400, "线路档案未修改")
+        if "lineParameters" in old:
+            values["lineParameters"] = old["lineParameters"]
+    if "lineParameters" in fields:
+        values["lineParameters"] = _line_parameters(fields["lineParameters"], values.get("lineParameters", ()))
+    return values
 
 
 def _records(db, sid, items):
@@ -64,8 +89,7 @@ def handle(db, method, sid, query, role, body, items):
           409, "本站线路归属已变化，请刷新目录")
     current = records[kind, name]
     verify_version(body, current["version"])
-    fields = _profile(body["profile"])
-    check(fields != current["profile"], 400, "线路档案未修改")
+    fields = _profile(body["profile"], current["profile"])
     result = db.execute("""
         INSERT INTO assets_plant_lines(station, kind, line_name, version, data, role, at)
         VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING
