@@ -68,20 +68,30 @@ function downloadTable(csv: string) {
   link.click();
 }
 
-function RowCells({ cells, headers }: { cells: (string | number)[]; headers: string[] }) {
+function RowCells({ cells, headers, typeCount }: { cells: (string | number)[]; headers: string[]; typeCount: number }) {
   return (
     <>
       <th
         scope="row"
-        className="bg-card sticky left-0 z-10 max-w-48 min-w-32 [overflow-wrap:anywhere] whitespace-normal"
+        className={`bg-card sticky left-0 z-10 max-w-48 [overflow-wrap:anywhere] whitespace-normal ${typeCount ? "w-14" : "min-w-32"}`}
       >
         {cells[0]}
       </th>
-      {cells.slice(1).map((cell, index) => (
-        <td key={headers[index + 1]} className={typeof cell === "number" ? "text-right" : ""}>
-          {typeof cell === "number" ? number(cell) : cell}
-        </td>
-      ))}
+      {cells.slice(1).map((cell, index) => {
+        const deviceCount = index >= 2 && index < 2 + typeCount;
+        const capacity = typeCount > 0 && index === 1;
+        let text = typeof cell === "number" ? number(cell) : cell;
+        if (capacity && !cell) text = "—";
+        const alignment = typeof cell === "number" || capacity ? "text-right" : "";
+        return (
+          <td
+            key={headers[index + 1]}
+            className={deviceCount ? "text-right text-blue-700 dark:text-blue-300" : alignment}
+          >
+            {deviceCount && cell === 0 ? <span className="sr-only">0</span> : text}
+          </td>
+        );
+      })}
     </>
   );
 }
@@ -101,7 +111,7 @@ function Report({
 }) {
   const { role } = useStation();
   const { busy, execute } = useOperation();
-  const table = comparisonTable(rows, types);
+  const table = comparisonTable(rows, types, useBusinessView() === "asset-statistics");
 
   function exportCurrent() {
     void execute(
@@ -149,13 +159,13 @@ function Report({
           <tbody>
             {table.body.map((cells, index) => (
               <tr key={rows[index].stationId}>
-                <RowCells cells={cells} headers={table.headers} />
+                <RowCells cells={cells} headers={table.headers} typeCount={table.typeCount} />
               </tr>
             ))}
           </tbody>
           <tfoot className="bg-muted/50 border-t font-semibold">
             <tr>
-              <RowCells cells={table.footer} headers={table.headers} />
+              <RowCells cells={table.footer} headers={table.headers} typeCount={table.typeCount} />
             </tr>
           </tfoot>
         </table>
@@ -225,7 +235,11 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
 
   return (
     <div className="space-y-5">
-      <PageHeading title="多站设备统计" detail={`工作台已授权 ${sites.length} 站 · 仅统计虚构设备资料`} reload={retry}>
+      <PageHeading
+        title={report ? "设备台账统计" : "多站设备统计"}
+        detail={`工作台已授权 ${sites.length} 站 · 仅统计虚构设备资料`}
+        reload={retry}
+      >
         <Button variant="outline" onClick={back}>
           <ArrowLeft />
           {report ? "本站台账统计" : "返回设备运维中心"}
@@ -261,6 +275,7 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
             <p className="text-muted-foreground text-xs leading-relaxed">
               表格和 CSV
               仅包含同时符合电站、业主和能源类型筛选的站点。全站装机按站点计一次，设备筛选只影响数量。站内区域和模型分类仅用于单站视图。
+              {report && "设备类型空格代表零台，导出写为 0。核定容量未维护时显示破折号，并保留合计空值。"}
             </p>
           </div>
           {!blocked && types?.data && (

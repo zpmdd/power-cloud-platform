@@ -114,36 +114,55 @@ export function comparisonStats(role: Role, sites: Station[], filters: Filters, 
   });
 }
 
-export function comparisonTable(rows: StationStats[], types: string[]) {
-  const headers = [
-    "电站（虚构样例）",
-    "业主",
-    "能源类型",
-    "全站装机 (MW)",
-    "设备 (台)",
-    "部件 (件)",
-    "已标注 (台)",
-    "告警 (台)",
-    ...types.map((kind) => `类型 · ${kind} (台)`),
-  ];
-  const values = rows.map((row) => [
-    row.capacityMW,
-    row.total,
-    row.componentCount,
-    row.marked,
-    row.byStatus.warning,
-    ...types.map((kind) => (Object.hasOwn(row.byType, kind) ? row.byType[kind] : 0)),
-  ]);
-  const totals = headers.slice(3).map((_, column) => values.reduce((sum, cells) => sum + cells[column], 0));
+const ledgerTypes = ["线路", "主变", "SVG", "高压开关柜", "接地变", "箱变", "风机", "逆变器", "组件"];
+
+export function comparisonTable(rows: StationStats[], types: string[], ledger = false) {
+  const kinds = ledger ? [...new Set([...ledgerTypes, ...types])] : types;
+  const fields = ["全站装机 (MW)", "设备 (台)", "部件 (件)", "已标注 (台)", "告警 (台)"];
+  const stats = rows.map((row) => [row.capacityMW, row.total, row.componentCount, row.marked, row.byStatus.warning]);
+  const counts = rows.map((row) => kinds.map((kind) => (Object.hasOwn(row.byType, kind) ? row.byType[kind] : 0)));
+  const sum = (keys: string[], values: number[][]) =>
+    keys.map((_, column) => values.reduce((total, cells) => total + cells[column], 0));
+  if (ledger) {
+    const approved = rows.every((row) => row.approvedMW != null)
+      ? rows.reduce((total, row) => total + (row.approvedMW ?? 0), 0).toFixed(3)
+      : "";
+    return {
+      typeCount: kinds.length,
+      headers: [
+        "序号",
+        "电站名称",
+        "核定容量（MW）",
+        ...kinds.map((kind) => (ledgerTypes.includes(kind) ? kind : `类型 · ${kind}`)),
+        "业主",
+        "能源类型",
+        ...fields,
+        "站点编号",
+      ],
+      body: rows.map((row, i) => [
+        i + 1,
+        row.stationName,
+        row.approvedMW?.toFixed(3) ?? "",
+        ...counts[i],
+        row.owner,
+        row.energyType,
+        ...stats[i],
+        row.stationId,
+      ]),
+      footer: ["", "合计", approved, ...sum(kinds, counts), "", "", ...sum(fields, stats), ""],
+    };
+  }
   return {
-    headers,
-    body: rows.map((row, index) => [
+    typeCount: 0,
+    headers: ["电站（虚构样例）", "业主", "能源类型", ...fields, ...kinds.map((kind) => `类型 · ${kind} (台)`)],
+    body: rows.map((row, i) => [
       `${row.stationName} · ${row.stationId}`,
       row.owner,
       row.energyType,
-      ...values[index],
+      ...stats[i],
+      ...counts[i],
     ]),
-    footer: [`合计 · ${rows.length} 站`, "", "", ...totals],
+    footer: [`合计 · ${rows.length} 站`, "", "", ...sum(fields, stats), ...sum(kinds, counts)],
   };
 }
 
