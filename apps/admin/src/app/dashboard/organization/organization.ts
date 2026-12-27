@@ -50,9 +50,11 @@ export type Preview = {
 export type Directory = {
   version: number;
   stationId: string;
+  fictional?: boolean;
   departmentEditing?: boolean;
   departmentSorting?: boolean;
   departmentCreatedAt?: Record<string, string>;
+  profileCreatedAt?: Record<string, string>;
   menuLayoutEditing?: boolean;
   ownerDepartmentId: string;
   departments: Department[];

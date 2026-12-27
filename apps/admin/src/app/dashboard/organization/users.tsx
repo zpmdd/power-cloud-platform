@@ -18,6 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import { AccountTrial, useAccountTrial } from "./account-trial";
+import { registrationTime } from "./directory-display";
 import { useDirectoryColumns, useDirectorySelection } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import { ListTools, RowInfo, useTableRows } from "./list-tools";
@@ -74,7 +75,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
   const [name, setName] = useState("");
   const { shown, picker } = useDirectoryColumns(
     "用户",
-    ["档案号", "姓名", "部门", "状态", "档案角色"],
+    ["档案号", "姓名", "部门", "状态", "创建时间", "档案角色"],
     ["姓名", "档案号"],
   );
   const [state, setState] = useState("all");
@@ -227,6 +228,9 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
           <Filter label="全部档案状态" value={state} change={setState} />
           <Filter label="全部角色" value={assignedRole} change={setAssignedRole} options={data.roles} quoteNames />
         </ListTools>
+        {shown("创建时间") && (
+          <p className="text-muted-foreground px-4 pb-3 text-xs">创建时间取自首次建档记录，无法核实的留空。</p>
+        )}
         {created && !table.visible.includes(created) && (
           <div role="status" className="bg-muted/50 flex flex-wrap items-center gap-2 px-4 py-2 text-xs">
             新增的虚构档案 {created.name}（{created.id}）不在当前页。
@@ -244,6 +248,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
                 {shown("姓名") && table.heading("姓名")}
                 {shown("部门") && <th>部门</th>}
                 {shown("状态") && <th>状态</th>}
+                {shown("创建时间") && <th title="首次建档时间，无登记记录时留空">创建时间</th>}
                 {shown("档案角色") && <th>档案角色</th>}
                 <th className="text-right">操作</th>
               </tr>
@@ -269,6 +274,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
                       <State enabled={item.enabled} />
                     </td>
                   )}
+                  {shown("创建时间") && <td>{registrationTime(data.profileCreatedAt?.[item.id])}</td>}
                   {shown("档案角色") && (
                     <td>
                       <div className="max-w-52 min-w-24 whitespace-normal">{names(data.roles, item.roleIds)}</div>

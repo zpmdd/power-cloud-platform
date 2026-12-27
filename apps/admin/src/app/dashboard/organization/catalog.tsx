@@ -1,18 +1,18 @@
 import { useState } from "react";
 
-import { CircleCheck, Eye, Link2, Pencil, Plus, UserRound } from "lucide-react";
+import { CircleCheck, Download, Eye, Link2, Pencil, Plus, UserRound } from "lucide-react";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { DepartmentEditor } from "./department-editor";
 import { canEditDepartments, departmentMembers, departmentRows, namedId } from "./department-model";
+import { localDirectoryCsv, registrationTime } from "./directory-display";
 import { useDirectoryColumns, useDirectorySelection } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import { ListTools, RowInfo, useTableRows } from "./list-tools";
@@ -182,8 +182,7 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
             {rows.map((item) => {
               const branch = !filtering && branches.has(item.id);
               const label = choiceName(data.departments, item);
-              const at = data.departmentCreatedAt?.[item.id];
-              const createdAt = at && Number.isFinite(Date.parse(at)) ? timestamp(at) : "";
+              const createdAt = registrationTime(data.departmentCreatedAt?.[item.id]);
               return (
                 <tr key={item.id} className={item.id === savedId ? "bg-muted/50" : undefined}>
                   <td>
@@ -352,12 +351,32 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
   });
   const { picker, shown } = useDirectoryColumns("角色", ["角色名称", "权限字符", "分配状态", "创建时间", "数据范围"]);
   const selection = useDirectorySelection(table.visible, setEditing, !!readOnly);
+  const sheet = data.fictional === true ? localDirectoryCsv(table.visible, shown("分配状态")) : undefined;
   return (
     <section className="panel overflow-hidden">
       <ListTools
         label="角色列表"
         columns={picker}
-        actions={role === "operator" && selection.modify}
+        actions={
+          <>
+            {role === "operator" && selection.modify}
+            {sheet &&
+              (sheet.count ? (
+                <Button asChild variant="outline" size="sm">
+                  <a
+                    href={`data:text/csv;charset=utf-8,${encodeURIComponent(sheet.csv)}`}
+                    download="本地虚构角色清单.csv"
+                  >
+                    <Download /> 导出本页虚构清单（{sheet.count}）
+                  </a>
+                </Button>
+              ) : (
+                <Button disabled variant="outline" size="sm">
+                  <Download /> 本页无可导出项
+                </Button>
+              ))}
+          </>
+        }
         summary={`角色管理 · ${rows.length} 个`}
         refresh={reloadList}
         filtering={Boolean(start || end || code || keyword || name || state !== "all")}
@@ -403,6 +422,11 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
         </div>
         <SearchBox value={keyword} change={setKeyword} label="搜索动作或标识" />
       </ListTools>
+      <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
+        当前目录未提供独立的显示顺序。
+        {sheet && `本地 CSV 仅含本页内置虚构名称${shown("分配状态") ? "和分配状态" : ""}，不按勾选范围导出。`}
+        {sheet && sheet.count < table.visible.length && `已略过 ${table.visible.length - sheet.count} 条非内置名称。`}
+      </p>
       <div className="overflow-x-auto">
         <table aria-label="虚构角色档案" className="data-table [&_input]:accent-primary [&_input]:size-4">
           <thead>
@@ -569,14 +593,17 @@ export function Menus({
           }}
         />
       </ListTools>
-      {nodes && (
-        <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
-          目录保留{profile ? "所选岗位的" : "全部"}动作，含已停用入口。点击排序只改变列表显示。
-          {scope !== "all" && "按节点自身状态筛选，保留匹配项的上级路径。"}
-          {change && "启停和位置调整作用于本站完整方案，预览确认后才保存。"}
-          {profile && !profile.assignable && "该岗位已停止新分配。"}
-        </p>
-      )}
+      <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
+        目录未记录单个菜单的创建时间。
+        {nodes && (
+          <>
+            目录保留{profile ? "所选岗位的" : "全部"}动作，含已停用入口。点击排序只改变列表显示。
+            {scope !== "all" && "按节点自身状态筛选，保留匹配项的上级路径。"}
+            {change && "启停和位置调整作用于本站完整方案，预览确认后才保存。"}
+            {profile && !profile.assignable && "该岗位已停止新分配。"}
+          </>
+        )}
+      </p>
       {!rows && <Pending {...filtered} />}
       {rows && !rows.length && <Empty>没有匹配的菜单或动作</Empty>}
       {rows && rows.length > 0 && (

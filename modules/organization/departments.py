@@ -53,11 +53,12 @@ def _registered_at(detail, key, at):
     return None
 
 
-def creation_times(db, data):
+def creation_times(db, data, *, kind="department"):
     # 新增编号只用于定位首次登记的历史版本，时间必须取自同站同编号的新增记录。
     sid = data["stationId"]
-    prefix = sid + "-DV"
-    keys = {row["id"] for row in data["departments"]}
+    group, marker = {"department": ("departments", "-DV"), "user": ("users", "-PV")}[kind]
+    prefix = sid + marker
+    keys = {row["id"] for row in data[group]}
     versions = []
     for key in keys:
         suffix = key.removeprefix(prefix)
@@ -70,7 +71,7 @@ def creation_times(db, data):
         batch = versions[start:start + 500]
         marks = ",".join("?" for _ in batch)
         rows = db.execute(f"""SELECT version,subject,at,detail FROM organization_history
-                              WHERE station=? AND kind='department' AND version IN ({marks})""", (sid, *batch))
+                              WHERE station=? AND kind=? AND version IN ({marks})""", (sid, kind, *batch))
         for version, key, at, detail in rows:
             if key in keys and key == f"{prefix}{version}" and _registered_at(detail, key, at):
                 dates[key] = at

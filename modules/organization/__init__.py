@@ -59,6 +59,11 @@ def _snapshot(data):
                 preview=preview(data, data["draft"] or data["baseline"]))
 
 
+def _with_creation_times(db, snapshot):
+    return dict(snapshot, departmentCreatedAt=departments.creation_times(db, snapshot),
+                profileCreatedAt=departments.creation_times(db, snapshot, kind="user"))
+
+
 def _item(items, key):
     item = next((item for item in items if item["id"] == key), None)
     check(item, 404, "本站无该对象")
@@ -118,7 +123,7 @@ def _get(db, data, tail, query):
         subject = _item(data[tail[0]], tail[1])
         return history.read(db, data["stationId"], subject["id"], include_departments=tail[0] == "departments")
     if not tail:
-        return dict(_snapshot(data), departmentCreatedAt=departments.creation_times(db, data))
+        return _with_creation_times(db, _snapshot(data))
     if len(tail) == 2 and tail[0] in ("users", "roles"):
         return _item(data[tail[0]], tail[1])
     if tail == ["preview"]:
@@ -254,7 +259,6 @@ def handle(db, method, sid, tail, query, role, body):
     data["version"] += 1
     snapshot = _snapshot(data)
     history.record(db, snapshot, at, kind, before, after, impact)
-    snapshot["departmentCreatedAt"] = departments.creation_times(db, data)
     if creating:
         snapshot["createdDepartmentId" if kind == "department" else "createdUserId"] = after["id"]
-    return snapshot
+    return _with_creation_times(db, snapshot)

@@ -154,6 +154,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
       </ListTools>
       <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
         标有“示例”的配置只供查看，不授予权限，不产生操作入口。页面地址对应工作台入口，未提供的项目显示横线。
+        目录未记录单个菜单的创建时间。
         {filtering && "按节点自身状态筛选，保留上级路径。"}
       </p>
       <div className="max-h-[60dvh] overflow-auto">

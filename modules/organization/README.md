@@ -8,7 +8,7 @@
 
 | 方法和后缀 | 请求与响应 |
 | --- | --- |
-| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、departmentEditing、menuLayoutEditing、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
+| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、departmentEditing、departmentSorting、departmentCreatedAt、profileCreatedAt、menuLayoutEditing、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
 | GET /departments | 部门数组。id、parentId、name、code、kind、enabled。按父子顺序排列，根的 parentId 为 null。可传 name、code、kind、enabled |
 | POST /departments/preview 或 /departments/{id}/preview | 试算新增或调整部门。返回当前组织版本和拟调整后的人员影响，不保存 |
 | POST /departments | 确认新增，返回新目录和仅本次回执携带的 createdDepartmentId |
@@ -96,6 +96,12 @@
 试算不保存、不占号。按已存草案或样例基准计算新档案的预计动作，`before.reason` 为“未建档”，此前的部门来源、角色和动作均为空。确认后站内版本加一，编号为站号、`-PV` 和保存后的版本，例如 `S1-PV2`。版本过期或预计编号已存在均返回 409。档案启停和角色只参与模拟，不创建登录身份，不发布授权。
 
 核对回执时检查站点、保存后的版本、`createdUserId` 与预览的 `userId`，再按编号核对姓名、启停、主兼职部门及角色。没有收到回执时先读本站历史和目录。按预期版本、编号及 `after` 内容确认是否已创建，避免用新版号重复新建同名档案。
+
+## 目录只读字段与本地虚构清单
+
+组织快照和保存回执的 `profileCreatedAt` 按虚构档案编号提供可核实的首次登记时间。编号中的版本只用于定位历史。必须匹配本站、本条档案及其新增版本，且当时明确为新建、原档为空，才取该条历史带时区的 `at`。初始样例和无确切记录的留空。菜单没有逐项建档时间，方案保存时间只描述整份方案。
+
+角色目录的 CSV 在本地生成，只取当前页的内置虚构称呼。分配状态列可见时，清单沿用该列的启用、停用文字。自填的非内置名称略过，页面显示略过数量。目录没有独立的角色显示顺序值，清单保留页面排列，不生成序号。导出不请求其他接口。
 
 ## 按部门试选电站
 
