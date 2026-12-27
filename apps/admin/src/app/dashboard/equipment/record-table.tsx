@@ -1,6 +1,6 @@
 import { type ComponentProps, Fragment, type ReactNode, useId, useLayoutEffect, useState } from "react";
 
-import { Check, Eye, PencilLine, Trash2 } from "lucide-react";
+import { Check, Eye, History, PencilLine, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -37,7 +37,8 @@ type TableProps = {
   onToolView: (view: ToolView) => void;
   onRetire: (tool: Tool) => void;
   reload: () => void;
-  onSelection?: (id?: string) => void;
+  onSelection?: (event?: Incident) => void;
+  onRetention: (event: Incident) => void;
   children: ReactNode;
 };
 
@@ -103,6 +104,32 @@ export function EditRecord({ id, open }: { id?: string; open: TableProps["open"]
   return (
     <Button size="sm" variant="outline" disabled={id === undefined} onClick={() => id !== undefined && open(id, true)}>
       <PencilLine /> 修改
+    </Button>
+  );
+}
+
+export function eventTarget(row?: Incident | Tool) {
+  if (
+    row &&
+    "description" in row &&
+    row.status === "reported" &&
+    row.completedAt === null &&
+    row.actions.includes("analyze")
+  )
+    return row;
+}
+
+export function EventRetention({ event, open }: { event?: Incident; open: TableProps["onRetention"] }) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={!event}
+      aria-label={event ? `事件留存 · 核对原说明与更正依据 ${event.id}` : "事件留存"}
+      onClick={() => event && open(event)}
+    >
+      <History /> 事件留存
     </Button>
   );
 }
@@ -195,6 +222,7 @@ function RecordTable<T extends Tool | Incident>({
   onRetire,
   reload,
   onSelection,
+  onRetention,
   children,
   rows,
   fields,
@@ -204,28 +232,35 @@ function RecordTable<T extends Tool | Incident>({
   const { visible, heading, pager } = useTableRows(rows, fields);
   const [picked, setPicked] = useState<T[]>([]);
   const operator = role === "operator";
-  const editable = (item: T) =>
-    operator && ("code" in item || (item.status === "reported" && item.actions.includes("analyze")));
+  const editable = (item: T) => operator && ("code" in item || !!eventTarget(item));
   const available = visible.filter(editable);
   const selected = available.filter((row) => picked.includes(row));
   const single = selected.length === 1 ? selected[0] : undefined;
-  const selectedId = single?.id;
+  const event = eventTarget(single);
   useLayoutEffect(() => {
-    onSelection?.(selectedId);
-  }, [onSelection, selectedId]);
+    onSelection?.(event);
+  }, [onSelection, event]);
   if (!data) return null;
   const all = available.length > 0 && selected.length === available.length;
   const loans = kind === "tools" && data.supportsLoans;
   return (
     <>
       {operator && (
-        <div className={`flex items-center gap-2 px-4 pb-3 @xl:px-5 ${kind === "tools" ? "flex-wrap" : ""}`}>
-          {!onSelection && <EditRecord id={selectedId} open={open} />}
+        <div className="flex flex-wrap items-center gap-2 px-4 pb-3 @xl:px-5">
+          {!onSelection && <EditRecord id={single?.id} open={open} />}
+          {!onSelection && kind === "events" && <EventRetention event={event} open={onRetention} />}
           {kind === "tools" && (
             <RetireTool tool={single && "code" in single ? single : undefined} onRetire={onRetire} />
           )}
           <span className="text-muted-foreground text-xs" aria-live="polite">
-            本页已选 {selected.length} 条 · 选择一条{kind === "events" ? "可更正的事件" : "工器具"}后修改
+            本页已选 {selected.length} 条 ·{" "}
+            {event ? (
+              <span className="wrap-anywhere">
+                事件编号 {event.id} · V{event.version}
+              </span>
+            ) : (
+              <>选择一条{kind === "events" ? "可更正的事件" : "工器具"}后修改</>
+            )}
           </span>
         </div>
       )}

@@ -21,8 +21,16 @@ import { EventExport } from "./event-export";
 import { RecordImports } from "./imports";
 import { RecordDialog } from "./record-dialog";
 import { RecordFilters } from "./record-filters";
-import { EditRecord, Records, type ToolView } from "./record-table";
-import { accidentTypes, type Detail, eventStatuses, type Kind, type Results, type Tool } from "./records";
+import { EditRecord, EventRetention, Records, type ToolView } from "./record-table";
+import {
+  accidentTypes,
+  type Detail,
+  eventStatuses,
+  type Incident,
+  type Kind,
+  type Results,
+  type Tool,
+} from "./records";
 import { demoRule, validLoan } from "./tool-loan";
 import { LoanRecords } from "./tool-loans";
 
@@ -40,11 +48,12 @@ export default function EquipmentPage() {
   const filterId = useId();
   const [expanded, setExpanded] = useState({ events: true, tools: true });
   const [dialog, setDialog] = useState<
-    (Partial<ToolView> & { startEditing?: boolean; retirement?: Tool; revision: number }) | undefined
+    | (Partial<ToolView> & { startEditing?: boolean; retention?: Incident; retirement?: Tool; revision: number })
+    | undefined
   >(undefined);
   const events = kind === "events";
   const incident = events && entry === "incidents";
-  const [selectedEvent, setSelectedEvent] = useState<string>();
+  const [selectedEvent, setSelectedEvent] = useState<Incident>();
   const current = filters[kind];
   const filtering = Object.values(current).some(Boolean);
   const params = new URLSearchParams();
@@ -88,6 +97,7 @@ export default function EquipmentPage() {
         return !day || day < current.foundFrom || (!!current.foundTo && day > current.foundTo);
       }));
   const data = mismatch ? undefined : list.data;
+  const selected = selectedEvent && data?.items.includes(selectedEvent) ? selectedEvent : undefined;
   const filterStatus = data ? "已筛选" : "有筛选条件";
   const counts = data?.accidentCounts;
   const declarations =
@@ -107,9 +117,10 @@ export default function EquipmentPage() {
     });
   }
 
-  function refreshDetail(id?: string) {
+  function refreshDetail(id?: string, retention?: Incident) {
     setDialog({
       id,
+      retention,
       revision: (dialog?.revision ?? 0) + 1,
       onCloseAutoFocus: dialog?.inspection && dialog.id === id ? dialog.onCloseAutoFocus : undefined,
     });
@@ -138,6 +149,7 @@ export default function EquipmentPage() {
 
   if (tabs.pending) return tabs.pending;
   const openRecord = (id: string, startEditing?: boolean) => setDialog({ id, startEditing, revision: 0 });
+  const openRetention = (event: Incident) => setDialog({ id: event.id, retention: event, revision: 0 });
   const imports = (
     <RecordImports
       key={kind}
@@ -290,7 +302,12 @@ export default function EquipmentPage() {
             {incident && (
               <>
                 {add}
-                {role === "operator" && <EditRecord id={selectedEvent} open={openRecord} />}
+                {role === "operator" && (
+                  <>
+                    <EditRecord id={selected?.id} open={openRecord} />
+                    <EventRetention event={selected} open={openRetention} />
+                  </>
+                )}
                 {/* 共用导入组件先输出历史入口，事件工具栏将它排在导入之后。 */}
                 <div className="flex flex-wrap gap-2 [reading-flow:flex-visual] [&>button:first-child]:order-last">
                   {imports}
@@ -327,6 +344,13 @@ export default function EquipmentPage() {
             </div>
           </div>
           {incident && <div className="flex flex-wrap items-center gap-2 px-4 pb-3 @xl:px-5">{summary}</div>}
+          {events && (
+            <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed @xl:px-5">
+              事件按原号留存，便于追溯更正依据和办理记录。
+              {role === "operator" && "流转前，单选一条进入「事件留存」，核对原说明后可选「更正资料」。"}
+              已流转事件可从行末查看历史。
+            </p>
+          )}
           {!invalidRange && !data && (
             <Pending reload={list.reload} error={mismatch ? "记录与当前站点或日期不符，请重新读取。" : list.error} />
           )}
@@ -344,6 +368,7 @@ export default function EquipmentPage() {
             onToolView={(view) => setDialog({ ...view, revision: 0 })}
             onRetire={(tool) => setDialog({ id: tool.id, startEditing: true, retirement: tool, revision: 0 })}
             onSelection={incident ? setSelectedEvent : undefined}
+            onRetention={openRetention}
             reload={list.reload}
           >
             <Empty>
@@ -370,13 +395,14 @@ export default function EquipmentPage() {
           kind={kind}
           id={dialog.id}
           startEditing={dialog.startEditing}
+          retention={dialog.retention}
           inspection={dialog.inspection}
           retirement={dialog.retirement}
           onCloseAutoFocus={dialog.onCloseAutoFocus}
           project={current.project || (data?.projects.length === 1 ? data.projects[0] : "")}
           close={() => setDialog(undefined)}
           saved={saved}
-          refresh={() => refreshDetail(dialog.id)}
+          refresh={() => refreshDetail(dialog.id, dialog.retention)}
         />
       )}
     </div>

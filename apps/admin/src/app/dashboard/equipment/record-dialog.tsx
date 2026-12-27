@@ -29,6 +29,7 @@ import {
   type Detail,
   type EventSnapshot,
   eventTypes,
+  type Incident,
   type IncidentDetail,
   inspectable,
   inspectionReceipt,
@@ -96,7 +97,8 @@ function EventEditor({ project, event }: { project: string; event?: IncidentDeta
       {event && (
         <div className="bg-muted/50 space-y-1 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
           <p>
-            事件编号 {event.id} · 登记于 {timestamp(event.history[0].at)}
+            事件编号 {event.id} · 登记于 {timestamp(event.history[0].at)} · 发生月 {event.occurredAt.slice(0, 7)}
+            {occurredAt && occurredAt.slice(0, 7) !== event.occurredAt.slice(0, 7) && ` → ${occurredAt.slice(0, 7)}`}
           </p>
           <p className="text-muted-foreground text-xs leading-relaxed">
             本地演示仅允许在流转前更正。更正前后资料和原因将保留，原导入回执不变。周月报按更正后的发生日统计。
@@ -186,7 +188,7 @@ function Snapshot({ label, data }: { label: string; data: EventSnapshot }) {
   );
 }
 
-function EventTracking({ event }: { event: IncidentDetail }) {
+export function EventTracking({ event, retention = false }: { event: IncidentDetail; retention?: boolean }) {
   const choices = Object.fromEntries(event.actions.map((action) => [action, actionLabels[action]]));
   return (
     <>
@@ -201,7 +203,13 @@ function EventTracking({ event }: { event: IncidentDetail }) {
           事件编号 {event.id} · 登记于 {timestamp(event.history[0].at)}
         </p>
         <p>事故类别（自述） · {accidentOptions[event.accidentType ?? "unrecorded"]}</p>
-        <p className="whitespace-pre-wrap">{event.description}</p>
+        {retention && <p className="whitespace-pre-wrap">原登记说明 · {event.history[0].note}</p>}
+        {(!retention || event.description !== event.history[0].note) && (
+          <p className="whitespace-pre-wrap">
+            {retention && "当前说明 · "}
+            {event.description}
+          </p>
+        )}
         <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
           <span>发生时间 {timestamp(event.occurredAt)}</span>
           <span>发现时间 {event.foundAt ? timestamp(event.foundAt) : "未知"}</span>
@@ -209,7 +217,13 @@ function EventTracking({ event }: { event: IncidentDetail }) {
           <span>东八区</span>
         </div>
       </div>
-      {event.actions.length > 0 && (
+      {retention && (
+        <p className="text-muted-foreground text-xs leading-relaxed">
+          发生月 {event.occurredAt.slice(0, 7)} ·
+          更正保留事件原号和状态。更正前后资料及原因可在跟踪记录中查看，原导入回执不变。
+        </p>
+      )}
+      {!retention && event.actions.length > 0 && (
         <>
           <Choice
             name="action"
@@ -447,6 +461,7 @@ type DialogProps = {
   kind: Kind;
   id?: string;
   startEditing?: boolean;
+  retention?: Incident;
   inspection?: Tool;
   retirement?: Tool;
   onCloseAutoFocus?: (event: Event) => void;
@@ -460,6 +475,7 @@ export function RecordDialog({
   kind,
   id,
   startEditing = false,
+  retention,
   inspection,
   retirement: initialRetirement,
   onCloseAutoFocus,
@@ -486,15 +502,19 @@ export function RecordDialog({
     detail.data &&
     (detail.data.stationId !== station.id ||
       detail.data.id !== id ||
+      (!!retention && (retention.stationId !== station.id || retention.id !== id || !("description" in detail.data))) ||
       ("description" in detail.data &&
         (detail.data.history[0]?.action !== "report" || detail.data.history.length !== detail.data.version)));
   const record = mismatch ? undefined : detail.data;
   const event = record && "description" in record ? record : undefined;
   const tool = record && "code" in record ? record : undefined;
   const canEditTool = role === "operator" && !!tool;
+  const changed = retention && event && retention.version !== event.version;
   const canCorrect =
     role === "operator" &&
+    !changed &&
     event?.status === "reported" &&
+    event.completedAt === null &&
     event.actions.includes("analyze") &&
     event.history.every((step, index) => step.action === (index ? "correct" : "report"));
   const editing = requestedEdit && (canEditTool || canCorrect);
@@ -514,12 +534,14 @@ export function RecordDialog({
   }
   const remarks = retirement && tool ? retirementRemarks(tool, reason) : "";
   const length = Array.from(remarks).length;
-  const canSave = !targetIssue && (editing || (!id && role === "operator") || Boolean(event?.actions.length));
+  const canSave =
+    !targetIssue && (editing || (!id && role === "operator") || (!retention && Boolean(event?.actions.length)));
   const disabled = busy || !!failure?.conflict;
   const saveDisabled = disabled || (!!retirement && (!confirmed || !reason.trim() || length > 1000));
   let saveLabel = editing && event ? "保存更正" : "保存记录";
   let title = kind === "events" ? "登记不安全事件" : "新增安全工器具";
   if (id) title = kind === "events" ? "事件详情与跟踪" : "查看工器具";
+  if (retention) title = "事件留存";
   if (editing) title = kind === "events" ? "更正事件基本资料" : "维护工器具台账";
   if (retirement) {
     title = "维护工器具台账 · 报废确认";
@@ -589,7 +611,7 @@ export function RecordDialog({
           <DialogDescription>
             {station.name} · {roles[role].name}
             {record && ` · V${record.version}`}
-            {record && !canSave && !canEditTool && " · 只读"}
+            {record && !canSave && !canEditTool && !canCorrect && " · 只读"}
           </DialogDescription>
         </DialogHeader>
         {id && !record ? (
@@ -601,12 +623,12 @@ export function RecordDialog({
           <form onChange={() => setDirty(true)} onSubmit={submit} className="min-w-0 space-y-4">
             <fieldset disabled={disabled} className="min-w-0 space-y-4">
               {kind === "events" && (!id || (editing && canCorrect)) && <EventEditor project={project} event={event} />}
-              {event && requestedEdit && !canCorrect && (
+              {event && (requestedEdit || retention) && !canCorrect && (
                 <p role="status" className="text-muted-foreground text-sm">
-                  当前事件已不可更正，请核对处理进度。
+                  {changed ? "事件版本已更新，请关闭并刷新清单后重新选择。" : "当前事件已不可更正，请核对处理进度。"}
                 </p>
               )}
-              {event && !editing && <EventTracking event={event} />}
+              {event && !editing && <EventTracking event={event} retention={!!retention} />}
               {kind === "tools" && !target && (!id || editing) && (
                 <ToolEditor
                   project={project}
