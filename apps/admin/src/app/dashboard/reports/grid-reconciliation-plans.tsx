@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { amount, type Unit } from "../metering/metering";
 import type { Reconciliation } from "./grid-reconciliation";
 import { assumeCurtailment, planProgress, type Trial } from "./grid-reconciliation-trial";
+import { gridKwhSum } from "./report";
 
 type Plan = Reconciliation["plans"][number];
 
@@ -97,7 +98,7 @@ function Curtailment({ trial, plan, unit }: { trial: Trial; plan: number | null;
             {(
               [
                 ["保持原值", actual, plan, result.unchanged],
-                ["仅加回上网量", actual + result.value, plan, result.added],
+                ["仅加回上网量", gridKwhSum([actual, result.value]), plan, result.added],
                 ["仅扣减计划", actual, plan - result.value, result.deducted],
               ] as const
             ).map(([title, numerator, denominator, value]) => (
@@ -123,8 +124,8 @@ export function PlanTrial({ trial, plans, unit }: { trial: Trial; plans: Plan[];
       <summary className="cursor-pointer font-medium text-(--series-primary)">计划试算 · 首版对照与限电调整</summary>
       <div className="mt-3 min-w-0 space-y-3 [overflow-wrap:anywhere] tabular-nums">
         <p className="text-muted-foreground text-xs leading-5">
-          使用同一次核对的已报合计，缺报不补零。计划进度保留三位小数，是否达到计划以整数 kWh
-          的差额为准。试算不改变月报或考核结果，不保存、不导出。
+          使用同一次核对的已报合计，缺报不补零。计划进度保留三位小数，是否达到计划按实绩与计划的原值比较。
+          上网实绩精确到 0.1 kWh。试算不改变月报或考核结果，不保存、不导出。
         </p>
         <div className="grid gap-3 @xl:grid-cols-2">
           {plans.map((row) => (

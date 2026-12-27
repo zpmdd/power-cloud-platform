@@ -18,7 +18,7 @@ import { type Reconciliation, type ReconciliationDay, readGridReconciliation } f
 import { canExportDays, type DailyExport, exportGridDays } from "./grid-reconciliation-export";
 import { ReconciliationTrial } from "./grid-reconciliation-trial-panel";
 import { type GridReport, useReportFilter } from "./grid-report";
-import { reportedSum } from "./report";
+import { gridKwhSum, reportedSum } from "./report";
 
 function version(value: number | null | undefined) {
   return value != null && Number.isSafeInteger(value) && value > 0 ? `V${value}` : "版本未核";
@@ -302,17 +302,18 @@ type Comparison = NonNullable<ReturnType<typeof readingSummary>>;
 function LastReading({ previous, data, unit }: { previous: Comparison; data: Reconciliation; unit: Unit }) {
   if (previous.stationId !== data.stationId || previous.month !== data.month) return null;
   const readings = readingFields.flatMap(([key, label]) => {
+    const sumReadings = key === "supplied" || key === "imported" ? gridKwhSum : reportedSum;
     const rows = data.days.flatMap((day, index) => {
       const old = previous.days[index];
       if (old?.date !== day.date || old[key] === day[key]) return [];
       const before = old[key];
       const after = day[key];
-      const delta = typeof before === "number" && typeof after === "number" ? after - before : null;
+      const delta = typeof before === "number" && typeof after === "number" ? sumReadings([after, -before]) : null;
       return [{ date: day.date, before, after, delta }];
     });
     if (!rows.length) return [];
     const total = (days: Comparison["days"] | ReconciliationDay[]) => {
-      const sum = reportedSum(days.map((day) => (day[key] === null ? null : Number(day[key]))));
+      const sum = sumReadings(days.map((day) => (day[key] === null ? null : Number(day[key]))));
       if (sum === null) return "未报";
       return key === "limited" ? `${sum} 天` : `${amount(sum, unit)} ${unit}`;
     };
@@ -332,7 +333,11 @@ function LastReading({ previous, data, unit }: { previous: Comparison; data: Rec
     )
       return [];
     return [
-      { row, old, delta: old.actualKwh === null || row.actualKwh === null ? null : row.actualKwh - old.actualKwh },
+      {
+        row,
+        old,
+        delta: old.actualKwh === null || row.actualKwh === null ? null : gridKwhSum([row.actualKwh, -old.actualKwh]),
+      },
     ];
   });
   const days = data.days.flatMap((day) => {

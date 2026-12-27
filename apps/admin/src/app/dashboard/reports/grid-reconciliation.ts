@@ -4,7 +4,7 @@ import type { Defect } from "../defects/defects";
 import { instant } from "../defects/elapsed";
 import { dailyFields, kinds, type Monthly, type Reading, type Summary } from "../metering/metering";
 import { type GridReport, progress } from "./grid-report";
-import { aggregate, daysInMonth, reportedSum } from "./report";
+import { aggregate, daysInMonth, gridKwhSum, isGridAmount, reportedSum } from "./report";
 
 export type GenerationPlan = {
   stationId: string;
@@ -43,8 +43,18 @@ function hasExport(metrics?: Monthly["metrics"]) {
   return !!metrics?.export;
 }
 
-function validAmount(value: Value | undefined) {
-  return value == null || (Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000);
+function validAmount(value: Value | undefined, grid = false) {
+  return (
+    value == null ||
+    ((grid ? isGridAmount(value) : Number.isSafeInteger(value)) && value >= 0 && value <= 1_000_000_000)
+  );
+}
+
+function validDailyAmounts(day: Reading) {
+  return (
+    validAmount(day.generationKwh) &&
+    dailyFields.every((field) => validAmount(day[field], field === "exportKwh" || field === "importKwh"))
+  );
 }
 
 function versioned(value: Value | undefined) {
@@ -147,14 +157,19 @@ function compare(
   readings: Value[],
   monthly: Value | undefined,
   dayCount: number | null | undefined,
-  isDays = false,
+  kind: "integer" | "grid" | "days" = "integer",
 ) {
-  const value = reportedSum(readings);
+  const value = kind === "grid" ? gridKwhSum(readings) : reportedSum(readings);
   const count = readings.filter((n) => n !== null).length;
-  const reported = Number.isSafeInteger(monthly) ? (monthly ?? null) : null;
+  const valid = kind === "grid" ? isGridAmount(monthly) && monthly >= 0 : Number.isSafeInteger(monthly);
+  const reported = valid ? (monthly ?? null) : null;
   const reportedDays = Number.isSafeInteger(dayCount) ? (dayCount ?? null) : null;
   const mismatch = monthly === undefined || monthly !== value || reportedDays !== count;
-  return { key, isDays, value, count, reported, reportedDays, delta: difference(value, reported), mismatch };
+  const delta =
+    kind === "grid" && value !== null && reported !== null
+      ? gridKwhSum([value, -reported])
+      : difference(value, reported);
+  return { key, isDays: kind === "days", value, count, reported, reportedDays, delta, mismatch };
 }
 
 function followingLoss(source: Source) {
@@ -207,7 +222,7 @@ export function reconcileMonth(source: Source) {
       day &&
         dates.includes(day.date) &&
         !readings.has(day.date) &&
-        [day.generationKwh, day.exportKwh, day.curtailedKwh, day.faultLossKwh].every(validAmount) &&
+        validDailyAmounts(day) &&
         (day.limited == null || typeof day.limited === "boolean"),
       "日报存在无效日期、重复日期或读数异常，请重新核对。",
     );
@@ -257,6 +272,7 @@ export function reconcileMonth(source: Source) {
       days.map((d) => d.supplied),
       row.metrics.export.actualKwh,
       row.metrics.export.dayCount,
+      "grid",
     ),
     compare(
       "限电量",
@@ -275,7 +291,7 @@ export function reconcileMonth(source: Source) {
       days.map((d) => (d.limited === null ? null : Number(d.limited))),
       analysis.limitedDays,
       analysis.flagDays,
-      true,
+      "days",
     ),
   ];
   const plans = (["generation", "export"] as const).map((kind, index) => {
@@ -448,7 +464,8 @@ type ReconciliationReport = {
 function validReading(day: Reading) {
   if (!day || (day.limited !== null && typeof day.limited !== "boolean")) return false;
   const values = dailyFields.map((field) => day[field]);
-  if (![day.generationKwh, ...values].every((value) => value !== undefined && validAmount(value))) return false;
+  if (day.generationKwh === undefined || values.some((value) => value === undefined) || !validDailyAmounts(day))
+    return false;
   const generated = day.generationKwh !== null;
   const metered = day.limited !== null || values.some((value) => value !== null);
   return (
@@ -519,7 +536,8 @@ function checkedReport(report: ReconciliationReport | null, stationId: string, m
     const values = meter.days.map((day) => day[`${kind}Kwh`]);
     const metric = meter.metrics[kind];
     requireSource(
-      metric.actualKwh === reportedSum(values) && metric.dayCount === values.filter((value) => value !== null).length,
+      metric.actualKwh === (kind === "import" ? gridKwhSum(values) : reportedSum(values)) &&
+        metric.dayCount === values.filter((value) => value !== null).length,
       "下网或厂用电日报与月报不一致，请重新核对。",
     );
   }

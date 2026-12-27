@@ -63,8 +63,8 @@ const columns = [
   "核对快照",
 ];
 
-// 整月逐日核对使用原始整数，缺报留空。只选取表内字段，排除人员、工单正文和试算值。
-function dayRows(data: Reconciliation) {
+// 整月逐日核对保留原始 kWh（上网可含一位小数），缺报留空。只导出表内字段。
+export function dayRows(data: Reconciliation) {
   return data.days.map((day) => [
     day.date,
     day.generation,

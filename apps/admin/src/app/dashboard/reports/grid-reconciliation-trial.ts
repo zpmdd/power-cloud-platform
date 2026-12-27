@@ -1,22 +1,22 @@
 import { isSnapshot } from "@/lib/api";
 
 import type { Reconciliation, ReconciliationDay } from "./grid-reconciliation";
-import { daysInMonth } from "./report";
+import { daysInMonth, gridKwhSum, isGridAmount, reportedSum } from "./report";
 
 type Quantity = "supplied" | "generation" | "curtailed" | "fault";
 type Day = Pick<ReconciliationDay, Quantity | "date" | "limited" | "unverified">;
 export type TrialSource = { days: readonly Day[]; issues: readonly string[] };
 
 function monthly(days: readonly Day[], key: Quantity) {
-  let sum = 0;
-  let count = 0;
-  for (const day of days) {
-    const value = day[key];
-    if (value === null) continue;
-    sum += value;
-    count++;
-  }
-  return { count, value: count === days.length ? sum : null };
+  const values = days.map((day) => day[key]);
+  const count = values.filter((value) => value !== null).length;
+  const sum = key === "supplied" ? gridKwhSum : reportedSum;
+  return { count, value: count === days.length ? sum(values) : null };
+}
+
+// 比值的分子、分母统一按 0.1 kWh 换算为整数，再进行高精度运算。
+function tenths(kwh: number) {
+  return BigInt(kwh * 10);
 }
 
 // 先按整数分数求差，最后一次舍入。两个分母的乘积可超出安全整数。
@@ -29,10 +29,10 @@ function percent(numerator: bigint, denominator: bigint, places: 3 | 5 = 5) {
 }
 
 export function planProgress(actual: number | null, plan: number | null, complete: boolean) {
-  if (actual === null || plan === null || plan <= 0) return null;
+  if (!isGridAmount(actual) || actual < 0 || plan === null || !Number.isSafeInteger(plan) || plan <= 0) return null;
   return {
-    rate: percent(BigInt(actual), BigInt(plan), 3),
-    delta: actual - plan,
+    rate: percent(tenths(actual), tenths(plan), 3),
+    delta: (actual * 10 - plan * 10) / 10,
     reached: complete ? actual >= plan : null,
   };
 }
@@ -40,24 +40,27 @@ export function planProgress(actual: number | null, plan: number | null, complet
 export function assumeCurtailment(trial: Trial, plan: number | null, text: string) {
   const actual = trial.supplied.value;
   const limit = trial.curtailed.value;
-  if (actual === null || plan === null || plan <= 0 || limit === null || text === "") return null;
+  if (actual === null || plan === null || !Number.isSafeInteger(plan) || plan <= 0 || limit === null || text === "")
+    return null;
   const value = Number(text);
   if (!/^\d+$/.test(text) || !Number.isSafeInteger(value) || value > limit)
     return { error: "请输入范围内的整数 kWh。" };
-  const rate = (a: number, b: number) => (b > 0 ? percent(BigInt(a), BigInt(b)) : null);
+  const supplied = tenths(actual);
+  const planned = tenths(plan);
+  const adjustment = tenths(value);
   return {
     value,
-    unchanged: rate(actual, plan),
-    added: rate(actual + value, plan),
-    deducted: rate(actual, plan - value),
+    unchanged: percent(supplied, planned),
+    added: percent(supplied + adjustment, planned),
+    deducted: planned > adjustment ? percent(supplied, planned - adjustment) : null,
   };
 }
 
 function ratio(actual: ReturnType<typeof monthly>, curtailed: number | null) {
-  const denominator = actual.value === null || curtailed === null ? null : actual.value + curtailed;
+  const denominator = actual.value === null || curtailed === null ? null : gridKwhSum([actual.value, curtailed]);
   const rate =
     denominator !== null && denominator > 0 && curtailed !== null
-      ? percent(BigInt(curtailed), BigInt(denominator))
+      ? percent(tenths(curtailed), tenths(denominator))
       : null;
   return { ...actual, denominator, rate };
 }
@@ -76,7 +79,8 @@ export function trialForMonth({ days, issues }: TrialSource, snapshot?: string) 
         day.date !== `${month}-${String(i + 1).padStart(2, "0")}` ||
         day.unverified !== false ||
         (day.limited !== null && typeof day.limited !== "boolean") ||
-        [day.supplied, day.generation, day.curtailed, day.fault].some(
+        (day.supplied !== null && (!isGridAmount(day.supplied) || day.supplied < 0 || day.supplied > 1_000_000_000)) ||
+        [day.generation, day.curtailed, day.fault].some(
           (v) => v !== null && (!Number.isSafeInteger(v) || v < 0 || v > 1_000_000_000),
         ) ||
         (day.limited === false && day.curtailed !== null && day.curtailed > 0),
@@ -90,9 +94,9 @@ export function trialForMonth({ days, issues }: TrialSource, snapshot?: string) 
   const generation = ratio(monthly(days, "generation"), curtailed.value);
   let difference = null;
   if (supplied.denominator && generation.denominator && curtailed.value !== null) {
-    const a = BigInt(supplied.denominator);
-    const b = BigInt(generation.denominator);
-    difference = percent(BigInt(curtailed.value) * (b - a), a * b);
+    const a = tenths(supplied.denominator);
+    const b = tenths(generation.denominator);
+    difference = percent(tenths(curtailed.value) * (b - a), a * b);
   }
   const overlapDays: { date: string; curtailed: number; fault: number; upper: number }[] = [];
   let range = null;
