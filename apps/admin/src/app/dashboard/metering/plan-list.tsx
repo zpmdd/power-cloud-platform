@@ -3,6 +3,7 @@ import { useState } from "react";
 import { PencilLine, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, Station } from "@/lib/power";
 
@@ -56,6 +57,21 @@ async function readPlans(site: Station, role: Role, signal: AbortSignal, year: s
     );
     return planLines(site, year, report);
   }
+}
+
+export function PlanEditButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button size="icon-sm" variant="ghost" aria-label={`修改 ${label}`} onClick={onClick}>
+          <PencilLine />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={4}>
+        修改
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 export function PlanList() {
@@ -202,15 +218,7 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                         />
                         {canEdit(line) && (
                           <>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              title="修改"
-                              aria-label={`修改 ${title}`}
-                              onClick={() => open({ view: "edit", line })}
-                            >
-                              <PencilLine />
-                            </Button>
+                            <PlanEditButton label={title} onClick={() => open({ view: "edit", line })} />
                             <span title={remove}>
                               <Button size="icon-sm" variant="ghost" disabled aria-label={`${title} · ${remove}`}>
                                 <Trash2 />
