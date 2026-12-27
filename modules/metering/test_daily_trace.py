@@ -3,6 +3,7 @@
 import json
 import unittest
 
+from changes import _changes
 from modules import metering
 
 
@@ -74,3 +75,34 @@ class DailyTraceTest(unittest.TestCase):
                                         {self.day: trace["firstVersion"]})[self.day]
         self.assertEqual(times["independentFirstAt"], "2030-05-02 02:00:00")
         self.assertEqual(times["independentRevisedAt"], "2030-05-02 03:00:00")
+
+    def test_daily_event_references_and_labels(self):
+        first = self.reading(1, auxiliaryKwh=10)
+        last = self.reading(2, auxiliaryKwh=0)
+        active = metering._daily_trace("DEMO", self.day, [first, last], "operator")
+        self.assertTrue(active["supportsWithdrawalAndReentry"])
+        key = dict(stationId="DEMO", period=self.day, source="independent")
+        fields = dict(key, version=2, reason="虚构日报核对", confirmed=True)
+        withdrawal = metering._event_reference(active, "withdraw", dict(fields, firstVersion=1))
+        self.assertEqual(withdrawal, dict(key, action="withdraw", version=2))
+
+        retained = dict(last, withdrawn_version=2, withdrawn_role="operator",
+                        withdrawn_reason="虚构误录", withdrawn_at="2030-05-02T02:30:00+08:00")
+        trace = metering._daily_trace("DEMO", self.day, [first, retained], "operator")
+        reentry = metering._event_reference(trace, "reentry", dict(fields, reentryOf=2, auxiliaryKwh=0))
+        self.assertEqual(reentry, dict(key, action="reentry", version=3, reentryOf=withdrawal["version"]))
+        for ref, label in ((withdrawal, "撤回独立计量日报"), (reentry, "重新填报独立计量日报")):
+            labels = list(_changes("DEMO", "metering", ["daily", self.day, ref["action"]], ref))
+            self.assertEqual(labels, [("reading", label, self.day, ref["version"])])
+
+    def test_same_reading_from_blank_and_revision_from_current(self):
+        old = self.reading(1, exportKwh=0, limited=0, detail=json.dumps(dict(_exportTenth=5, weather="虚构晴天")))
+        original = metering._values("daily", old)
+        same, _, _ = metering._reading_values("daily", original, current=None)
+        self.assertEqual(same, original)
+        fresh, stored, extra = metering._reading_values("daily", dict(exportKwh=0.5, details={}), current=None)
+        self.assertEqual((fresh["exportKwh"], stored["exportKwh"], extra), (0.5, 0, {"_exportTenth": 5}))
+        self.assertNotIn("details", fresh)
+        self.assertIsNone(fresh["limited"])
+        revised, _, _ = metering._reading_values("daily", dict(importKwh=0), current=old)
+        self.assertEqual(revised, dict(original, importKwh=0))

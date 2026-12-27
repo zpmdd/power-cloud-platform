@@ -240,7 +240,13 @@ def _changes(sid, resource, tail, result):
         if tail[0] == "plans":
             yield "gridPlan", "新建上网计划" if version == 1 else "修订上网计划", result["period"], version
         elif tail[0] == "daily":
-            yield "reading", "新增独立计量日报" if version == 1 else "修订独立计量日报", result["period"], version
+            if result.get("action") == "withdraw":
+                label = "撤回独立计量日报"
+            elif result.get("action") == "reentry":
+                label = "重新填报独立计量日报"
+            else:
+                label = "新增独立计量日报" if version == 1 else "修订独立计量日报"
+            yield "reading", label, result["period"], version
     elif resource == "safety":
         yield from _safety(tail, result)
     elif resource == "equipment":

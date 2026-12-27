@@ -200,26 +200,15 @@ def _details(previous, changes):
     return result
 
 
-def _save(db, sid, kind, period, role, method, body):
-    check(role == "operator", 403, "无电量录入权限")
-    fields = FIELDS[kind]
-    writable = set(fields)
-    if kind == "daily":
-        writable.add("details")
-    check(body.keys() <= writable | {"reason", "version"} and body.keys() & writable,
-          400, "请选择可修订的电量字段")
-    version = body.get("version")
-    check(type(version) is int and version >= 0, 400, "请提供记录版本")
+def _reason(body):
     reason = body.get("reason")
     check(isinstance(reason, str) and reason.strip() and len(reason) <= 1000,
           400, "请填写 1 至 1000 字的依据")
-    current = _latest(db, sid, kind, period, period).get(period)
-    check(not current or current.get("withdrawn_version") is None, 409, "该日独立日报已撤回，请核对原日期留痕")
-    if method == "POST":
-        check(not current, 409, "记录已存在，请刷新")
-    else:
-        check(current, 404, "记录不存在")
-    check(version == (current["version"] if current else 0), 409, "记录已变更，请刷新")
+    return reason.strip()
+
+
+def _reading_values(kind, body, current):
+    fields = FIELDS[kind]
     before = _values(kind, current)
     values = {field: body.get(field, before[field]) for field in fields}
     stored = values.copy()
@@ -244,14 +233,45 @@ def _save(db, sid, kind, period, role, method, body):
             extra.update(details)
     check(any(v is not None for v in values.values()), 400, "请至少保留一项读数、限电状态或日报明细")
     check(values != before, 400, "记录内容未变化")
-    args = (sid, period, version + 1, *(stored[field] for field in fields), reason.strip(), role, now())
+    return values, stored, extra
+
+
+def _append_values(db, kind, record, body, current):
+    values, stored, extra = _reading_values(kind, body, current)
+    fields = FIELDS[kind]
+    key = (record["stationId"], record["period"], record["version"])
+    args = (*key, *(stored[field] for field in fields), record["reason"], record["role"], record["at"])
     db.execute(f"""INSERT INTO metering_{kind}
         (station, period, version, {','.join(fields)}, reason, role, at)
         VALUES ({','.join('?' for _ in args)})""", args)
     if extra:
         db.execute("""INSERT INTO metering_daily_details(station, period, version, detail)
                       VALUES (?, ?, ?, ?)""",
-                   (sid, period, version + 1, json.dumps(extra, ensure_ascii=False, allow_nan=False)))
+                   (*key, json.dumps(extra, ensure_ascii=False, allow_nan=False)))
+    return values
+
+
+def _save(db, sid, kind, period, role, method, body):
+    check(role == "operator", 403, "无电量录入权限")
+    writable = set(FIELDS[kind])
+    if kind == "daily":
+        writable.add("details")
+    check(body.keys() <= writable | {"reason", "version"} and body.keys() & writable,
+          400, "请选择可修订的电量字段")
+    version = body.get("version")
+    check(type(version) is int and version >= 0, 400, "请提供记录版本")
+    reason = _reason(body)
+    if kind == "daily" and not db.in_transaction:
+        db.begin_write()
+    current = _latest(db, sid, kind, period, period).get(period)
+    check(not current or current.get("withdrawn_version") is None, 409, "该日独立日报已撤回，请核对原日期留痕")
+    if method == "POST":
+        check(not current, 409, "记录已存在，请刷新")
+    else:
+        check(current, 404, "记录不存在")
+    check(version == (current["version"] if current else 0), 409, "记录已变更，请刷新")
+    record = dict(stationId=sid, period=period, version=version + 1, reason=reason, role=role, at=now())
+    values = _append_values(db, kind, record, body, current)
     return dict(stationId=sid, period=period, version=version + 1, **values)
 
 
@@ -395,11 +415,56 @@ def _daily_trace(sid, period, rows, role):
             events.append(dict(action="withdraw", version=latest, reason=reason, role=withdrawn_role,
                                at=at, before=values, after=None))
     active = latest if latest and latest != withdrawn else None
-    return dict(stationId=sid, period=period, latestVersion=latest, activeVersion=active,
+    return dict(stationId=sid, period=period, source="independent", supportsWithdrawalAndReentry=True,
+                latestVersion=latest, activeVersion=active,
                 firstVersion=first, manualHistoryVerified=verified,
                 withdrawalCandidate=verified and active is not None and role == "operator",
                 reentryOf=withdrawn if verified and withdrawn == latest else None,
                 versions=versions, events=events)
+
+
+def _event_reference(trace, action, body):
+    required = {"stationId", "period", "source", "version", "confirmed", "reason"}
+    if action == "withdraw":
+        check(body.keys() == required | {"firstVersion"}, 400, "请核对整份独立日报和本段首版")
+    else:
+        check(action == "reentry" and body.keys() - {*FIELDS["daily"], "details"} == required | {"reentryOf"},
+              400, "请核对原撤回依据和重新填报内容")
+    check(body["confirmed"] is True and body["source"] == trace["source"],
+          400, "请明确确认仅办理独立日报")
+    check(body["stationId"] == trace["stationId"] and body["period"] == trace["period"],
+          409, "电站或日报日期已变化，请刷新核对")
+    version = trace["latestVersion"]
+    check(type(body["version"]) is int and body["version"] == version and trace["manualHistoryVerified"],
+          409, "独立日报版本已变化或人工首录履历不完整，请核对原日期留痕")
+    ref = dict(stationId=trace["stationId"], period=trace["period"], source=trace["source"], action=action)
+    if action == "withdraw":
+        check(trace["withdrawalCandidate"] and trace["activeVersion"] == version
+              and type(body["firstVersion"]) is int and body["firstVersion"] == trace["firstVersion"],
+              409, "该日已无可撤回的独立日报或本段首版已变化，请刷新核对")
+        return dict(ref, version=version)
+    # 站点、原日和被撤回版唯一指向一次撤回，续号后该依据随即失效。
+    check(trace["activeVersion"] is None and type(body["reentryOf"]) is int
+          and body["reentryOf"] == trace["reentryOf"] == version,
+          409, "该日已无待重录的撤回记录，请刷新核对")
+    return dict(ref, version=version + 1, reentryOf=version)
+
+
+def _daily_change(db, sid, period, role, action, body):
+    check(role == "operator", 403, "无电量录入权限")
+    if not db.in_transaction:
+        db.begin_write()
+    trace = _daily_trace(sid, period, _versions(db, sid, "daily", period), role)
+    event = _event_reference(trace, action, body)
+    event.update(reason=_reason(body), role=role, at=now())
+    if action == "withdraw":
+        db.execute("""INSERT INTO metering_daily_withdrawals(station, period, version, reason, role, at)
+                      VALUES (?, ?, ?, ?, ?, ?)""",
+                   (sid, period, event["version"], event["reason"], role, event["at"]))
+    else:
+        # 重录沿原键续号，但读数和明细都从空白开始，允许与被撤回的原值相同。
+        _append_values(db, "daily", event, body, current=None)
+    return event
 
 
 def _project_times(days, generation, independent, first_versions=None):
@@ -672,11 +737,14 @@ def handle(db, method, sid, tail, query, role, body):
             return dict(stationId=sid, snapshot=report["snapshot"], times=_daily_times(db, sid, report["days"]))
         times = _daily_times(db, sid, report["days"]) if include_times else None
         return _daily_export(sid, report["days"], label, unit, times)
-    if len(tail) == 3 and tail[0] == "daily" and tail[2] == "trace":
-        check(method == "GET", 405, "独立日报留痕仅支持查询")
+    if len(tail) == 3 and tail[0] == "daily" and tail[2] in ("trace", "withdraw", "reentry"):
         check(not query)
         _report_date(tail[1])
-        return _daily_trace(sid, tail[1], _versions(db, sid, "daily", tail[1]), role)
+        if tail[2] == "trace":
+            check(method == "GET", 405, "独立日报留痕仅支持查询")
+            return _daily_trace(sid, tail[1], _versions(db, sid, "daily", tail[1]), role)
+        check(method == "POST", 405, "请提交独立日报办理确认")
+        return _daily_change(db, sid, tail[1], role, tail[2], body)
     if tail[0] in FIELDS and (len(tail) == 2 or tail[2:] == ["history"]):
         check(not query)
         kind, period = tail[:2]
