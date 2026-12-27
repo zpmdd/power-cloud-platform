@@ -21,28 +21,33 @@ function ExactChoice({
   value,
   options,
   change,
+  loading,
   className = "min-w-32",
 }: {
   label: string;
   value: string;
   options: Map<string, string>;
   change: (value: string) => void;
+  loading?: boolean;
   className?: string;
 }) {
-  // 旧选项失效时不回显原名称，也不把筛选范围静默放宽为全部。
-  const invalid = Boolean(value && !options.has(value));
+  // 分站档案尚未读齐时，缺少候选只表示等待，不回显旧名或放宽筛选。
+  const missing = Boolean(value && !options.has(value));
+  const waiting = loading && missing;
+  const invalid = !loading && missing;
   const selected = value ? `item:${value}` : "all";
+  const fallback = loading ? "" : "unavailable";
   return (
     <Select
-      value={invalid ? "unavailable" : selected}
+      value={missing ? fallback : selected}
       onValueChange={(next) => {
         if (next === "all") change("");
         else if (next.startsWith("item:") && options.has(next.slice(5))) change(next.slice(5));
       }}
-      disabled={!value && !options.size}
+      disabled={value ? waiting : !options.size}
     >
-      <SelectTrigger aria-label={`筛选${label}`} aria-invalid={invalid} className={className}>
-        <SelectValue />
+      <SelectTrigger aria-label={`筛选${label}`} aria-invalid={invalid} aria-busy={waiting} className={className}>
+        <SelectValue placeholder={waiting ? "选项加载中…" : undefined} />
       </SelectTrigger>
       <SelectContent position="popper">
         <SelectItem value="all">全部{label}</SelectItem>
@@ -68,6 +73,7 @@ export function StationFilters({
   change,
   error,
   table = false,
+  loading,
 }: {
   filters: Filters;
   stations: Station[];
@@ -75,6 +81,7 @@ export function StationFilters({
   change: (next: Filters) => void;
   error?: string;
   table?: boolean;
+  loading?: boolean;
 }) {
   const owners = new Map<string, string>();
   for (const { owner } of profiles) {
@@ -99,19 +106,28 @@ export function StationFilters({
         label={label}
         value={filters[key] === "all" ? "" : filters[key]}
         options={choices}
+        loading={loading}
         change={(value) => change({ ...filters, [key]: value || "all" })}
         className={table ? "w-full min-w-0" : undefined}
       />
     );
   }
   const ownerChoice = (
-    <ExactChoice label="业主" value={filters.owner} options={owners} change={chooseOwner} className="w-full min-w-0" />
+    <ExactChoice
+      label="业主"
+      value={filters.owner}
+      options={owners}
+      loading={loading}
+      change={chooseOwner}
+      className="w-full min-w-0"
+    />
   );
   const siteChoice = (
     <ExactChoice
       label={table ? "电站名称" : "电站"}
       value={filters.stationId}
       options={sites}
+      loading={loading}
       change={(stationId) => change({ ...filters, stationId })}
       className="w-full min-w-0"
     />

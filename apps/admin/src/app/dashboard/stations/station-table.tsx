@@ -128,6 +128,7 @@ export function StationTable({ create, creating }: { create?: () => void; creati
       >
         <StationFilters
           table
+          loading={loading}
           filters={filters}
           stations={loaded.map(({ site }) => site)}
           profiles={loaded.map(({ profile }) => profile)}

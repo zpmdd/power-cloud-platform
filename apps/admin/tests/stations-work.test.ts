@@ -1,3 +1,7 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
 import { businessHref } from "../src/app/dashboard/_components/workspace/business";
 import { initialWorkspace, visit } from "../src/app/dashboard/_components/workspace/navigation";
 import {
@@ -7,6 +11,7 @@ import {
   type SiteProfile,
   selectStations,
 } from "../src/app/dashboard/stations/profile";
+import { StationFilters } from "../src/app/dashboard/stations/station-filters";
 import {
   finishTableRefresh,
   initialTableFilters,
@@ -75,6 +80,43 @@ test("虚构电站列表重读后仅用本次筛选匹配新档案", () => {
     ["虚构甲调新名"],
   );
   assert.deepEqual(initialTableFilters(recent, scope), defaultFilters);
+});
+
+test("虚构电站档案读回期间已选下拉显示加载提示，读完沿用服务方式和关键字", () => {
+  const filters = {
+    ...defaultFilters,
+    stationId: site.id,
+    owner: profile.owner,
+    keyword: "（虚构）",
+    stationType: "地面光伏",
+    serviceMode: "驻站运维",
+    serviceStatus: "服务中",
+    voltageLevel: "110 kV",
+  };
+  function render(loading: boolean) {
+    return renderToStaticMarkup(
+      createElement(StationFilters, {
+        table: true,
+        loading,
+        filters,
+        stations: loading ? [] : [site],
+        profiles: loading ? [] : [profile],
+        change: () => undefined,
+      }),
+    );
+  }
+  const waiting = render(true);
+  assert.equal(waiting.match(/选项加载中…/g)?.length, 6);
+  assert.match(waiting, /aria-label="筛选服务方式"[^>]*aria-busy="true"/);
+  assert.doesNotMatch(waiting, /驻站运维|示例甲站|示例业主/);
+  const ready = render(false);
+  assert.equal(ready.match(/aria-busy="false"/g)?.length, 6);
+  assert.doesNotMatch(ready, /选项加载中…|data-placeholder=/);
+  for (const html of [waiting, ready]) {
+    assert.match(html, /value="（虚构）"/);
+    assert.doesNotMatch(html, /需重选|aria-invalid="true"/);
+  }
+  assert.ok(matches(site, profile, filters, "table"));
 });
 
 test("核定和实际容量分别按三位小数展示，实际缺项保留空值", () => {
