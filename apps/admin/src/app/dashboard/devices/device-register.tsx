@@ -29,11 +29,12 @@ import { RegisterBatches } from "./register-batches";
 import { RegisterDetails, RegisterEdit, type RegisterRow } from "./register-details";
 import { RegisterDraft } from "./register-draft";
 import { RegisterActions } from "./register-import";
-import { RegisterTools, UnavailableDelete, useRegisterRows } from "./register-list";
-import { type Draft, type ManualRow, runStates, validManual } from "./register-manual";
-import { ManualDetails } from "./register-manual-details";
+import { RegisterTools, useRegisterRows } from "./register-list";
+import { type Draft, type ManualRow, runStates, validManualList } from "./register-manual";
+import { ManualDetails, RetiredManuals } from "./register-manual-details";
 import { RegisterMoreActions } from "./register-more";
 import { capacityText, validOperating } from "./register-operating";
+import { RetireButton, RetireManual } from "./register-retirement";
 import {
   type CatalogEntry,
   consumeDeviceId,
@@ -166,6 +167,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const detailFromMore = useRef<string | null>(null);
   const [draft, setDraft] = useState<Draft>();
   const [editing, setEditing] = useState<RegisterRow>();
+  const [retiring, setRetiring] = useState<ManualRow>();
   const [filters, setFilters] = useState(defaults);
   const [applied, setApplied] = useState(defaults);
   const source = list.data ?? [];
@@ -182,8 +184,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const connected = withCatalog(station.id, invalid ? [] : source, catalog.data, ratings.data, registrations);
   const registerActionsDisabled = !matched || !connected.length;
   const manualReady =
-    Array.isArray(manual.data) &&
-    manual.data.every((row) => validManual(row, station.id)) &&
+    validManualList(manual.data, station.id) &&
     new Set([...connected, ...manual.data].map((row) => row.id)).size === connected.length + manual.data.length;
   const manualRows = manualReady ? (manual.data ?? []) : [];
   const loadingManual = manual.data === undefined && !manual.error;
@@ -211,6 +212,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
     filters.status !== applied.status ||
     filters.source !== applied.source ||
     filters.runState !== applied.runState;
+  const retirementBlocked = !manualReady || pending || !!draft || !!editing || !!retiring || !!changeNotice;
   function focusMore(event: Event) {
     const trigger = moreTrigger.current;
     if (!trigger?.isConnected) return;
@@ -221,7 +223,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
     trigger.focus({ preventScroll: true });
   }
   function locate(target: string) {
-    if (draft || editing || changeNotice) {
+    if (draft || editing || retiring || changeNotice) {
       toast.info("请先完成当前操作，再打开设备链接。");
       return;
     }
@@ -336,9 +338,12 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
       </PageHeading>
       <div id="register-scope" className="text-muted-foreground space-y-1 text-sm leading-relaxed">
         <p>
-          <strong className="text-foreground font-medium">新增与复制只保存到本站手工台账</strong>
-          ，不接入采集、告警或其他业务。Excel 与 CSV
-          样表仅含本站已接入设备，不受筛选影响。勾选一台已接入设备可导入部件。删除未开放。
+          <strong className="text-foreground font-medium">新增与复制先填写草稿，保存后进入本站手工台账</strong>
+          ，不接入采集或告警。Excel 与 CSV 样表仅含本站已接入设备，不受筛选影响。勾选一台已接入设备可导入部件。
+        </p>
+        <p>
+          {writable && "退役留档仅限本页勾选的一条在册手工档案或操作所在行。"}
+          停运不等于退役。已接入设备须先核清在办业务、点位和历史引用，暂不提供退役。
         </p>
         <p>运行状态由台账登记，不代表实时工况。未登记容量时显示可用的型号容量。容量、数量和运行状态不随样表导入。</p>
         {role !== "operator" && <p>{roles[role].name}只读，可下载样表和查看历史记录，不能修订、预检或导入台账。</p>}
@@ -406,13 +411,14 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                         <PencilLine />
                         修改
                       </Button>
-                      <UnavailableDelete count={table.selected.length} />
+                      <RetireButton one={one} blocked={retirementBlocked} review={setRetiring} />
                       <Button size="sm" variant="outline" disabled={!one || pending} onClick={() => one && copy(one)}>
                         <Copy />
                         复制
                       </Button>
                     </>
                   )}
+                  <RetiredManuals />
                   <Popover open={more === "actions"} onOpenChange={(open) => setMore(open ? "actions" : undefined)}>
                     <PopoverTrigger asChild>
                       <Button ref={moreTrigger} size="sm" variant="outline">
@@ -628,7 +634,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                                 >
                                   <Copy />
                                 </Button>
-                                <UnavailableDelete target={`${row.name} · ${row.id}`} />
+                                <RetireButton row={row} blocked={retirementBlocked} review={setRetiring} />
                               </>
                             )}
                           </div>
@@ -687,6 +693,26 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
         </div>
       )}
       {more === "batches" && <RegisterBatches close={() => setMore(undefined)} onCloseAutoFocus={focusMore} />}
+      {writable && retiring && (
+        <RetireManual
+          row={retiring}
+          close={() => setRetiring(undefined)}
+          refresh={() => {
+            setRetiring(undefined);
+            table.clear();
+            manual.reload();
+          }}
+          saved={(receipt, active) => {
+            setRetiring(undefined);
+            table.clear();
+            if (id === receipt.id) setId("");
+            manual.replace(active);
+            toast.success(
+              `手工档案 ${receipt.assetCode} 已退役留档并核对 V${receipt.version}，可在“已退役手工档案”中查询。`,
+            );
+          }}
+        />
+      )}
       {writable && editing && (
         <RegisterEdit row={editing} close={() => setEditing(undefined)} reload={register.reload} />
       )}

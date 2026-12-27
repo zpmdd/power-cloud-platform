@@ -1,3 +1,5 @@
+import { stripServiceText } from "@/lib/service-text";
+
 import { runStates } from "./register-operating";
 import { type DraftSource, newDeviceFields } from "./register-rows";
 
@@ -26,6 +28,7 @@ export type ManualRow = ManualValues & {
   version: number;
   at: string;
   role: "operator";
+  retirement?: { beforeVersion: number; reason: string };
 };
 
 export type Draft = { copy?: DraftSource; edit?: ManualRow };
@@ -54,7 +57,8 @@ export function matchesManual(row: ManualValues, values: ManualValues) {
   );
 }
 
-export function validManual(row: ManualRow | null, station: string): row is ManualRow {
+// 日常维护和线路草稿只接受在册档案，退役档案和历史头版须明确指定。
+export function validManual(row: ManualRow | null, station: string, retired = false): row is ManualRow {
   return (
     !!row &&
     row.stationId === station &&
@@ -63,12 +67,64 @@ export function validManual(row: ManualRow | null, station: string): row is Manu
     Number.isSafeInteger(row.version) &&
     row.version > 0 &&
     row.role === "operator" &&
+    typeof row.at === "string" &&
     Number.isFinite(Date.parse(row.at)) &&
+    (retired
+      ? row.version > 1 &&
+        row.retirement?.beforeVersion === row.version - 1 &&
+        typeof row.retirement.reason === "string" &&
+        !!stripServiceText(row.retirement.reason) &&
+        Array.from(row.retirement.reason).length <= 200
+      : !("retirement" in row)) &&
     runStates.includes(row.runState) &&
     (row.quantity === null || (Number.isSafeInteger(row.quantity) && row.quantity > 0)) &&
     manualTextFields.every(
       ([key, , limit, required]) =>
         typeof row[key] === "string" && Array.from(row[key]).length <= limit && (!required || !!row[key].trim()),
     )
+  );
+}
+
+export function validManualList(rows: ManualRow[] | undefined, station: string, retired = false): rows is ManualRow[] {
+  return (
+    Array.isArray(rows) &&
+    rows.every((row) => validManual(row, station, retired)) &&
+    new Set(rows.map((row) => row.id)).size === rows.length
+  );
+}
+
+export function sameManualVersion(row: ManualRow | null, expected: ManualRow) {
+  return (
+    validManual(row, expected.stationId, !!expected.retirement) &&
+    row.id === expected.id &&
+    row.version === expected.version &&
+    row.at === expected.at &&
+    row.retirement?.reason === expected.retirement?.reason &&
+    matchesManual(row, expected)
+  );
+}
+
+export function validManualHistory(entries: ManualRow[], row: ManualRow) {
+  return (
+    Array.isArray(entries) &&
+    entries.length === row.version &&
+    sameManualVersion(entries[0], row) &&
+    entries
+      .slice(1)
+      .every(
+        (item, i) => validManual(item, row.stationId) && item.id === row.id && item.version === row.version - 1 - i,
+      ) &&
+    (!row.retirement || matchesManual(entries[1], row))
+  );
+}
+
+export function retirementReceived(before: ManualRow, reason: string, receipt: ManualRow | null): receipt is ManualRow {
+  return (
+    !before.retirement &&
+    validManual(receipt, before.stationId, true) &&
+    receipt.id === before.id &&
+    receipt.version === before.version + 1 &&
+    receipt.retirement?.reason === reason &&
+    matchesManual(receipt, before)
   );
 }
