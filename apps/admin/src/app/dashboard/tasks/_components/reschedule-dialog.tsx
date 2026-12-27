@@ -1,0 +1,198 @@
+import { useState } from "react";
+
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { timestamp } from "@/lib/power";
+
+import { restoreButtonFocus } from "../../_components/return-focus";
+import { useStation } from "../../_components/scope";
+import { useTaskForm } from "../../production/task-dialog";
+import { type AdjustableTask, adjustPlan, type PlanChange, planChangeProblem } from "./task-action";
+import { taskYear } from "./work-task";
+
+type Props = {
+  task: AdjustableTask;
+  trigger: HTMLButtonElement;
+  stale: boolean;
+  close: () => void;
+  refresh: () => void;
+};
+
+export function PlanChangeFields({
+  task,
+  value,
+  change,
+}: {
+  task: AdjustableTask;
+  value: PlanChange;
+  change: (next: PlanChange) => void;
+}) {
+  const year = taskYear(task);
+  return (
+    <>
+      <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-sm wrap-anywhere">
+        <p className="font-medium">
+          {task.title} · 方案 {task.planId} V{task.planVersion}
+        </p>
+        <p>
+          {task.workPlan} · {task.cycle} · 巡检次数 {task.occurrence ?? "未记录"}
+        </p>
+        <p>
+          派单日 {timestamp(task.history[0].at).slice(0, 10)} · 业务年度 {task.workYear ?? "未记录"}
+        </p>
+        <p>
+          原计划 {task.plannedDate} 至 {task.plannedEndDate ?? task.plannedDate}
+        </p>
+        {value.plannedDate && (
+          <p className="font-medium text-(--series-primary)">
+            新计划 {value.plannedDate} 至 {value.plannedEndDate || value.plannedDate}
+          </p>
+        )}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label htmlFor="inspection-plan-start" className="grid min-w-0 gap-1">
+          新开始日期
+          <Input
+            id="inspection-plan-start"
+            type="date"
+            required
+            min={`${year}-01-01`}
+            max={`${year}-12-31`}
+            value={value.plannedDate}
+            onChange={(e) => change({ ...value, plannedDate: e.target.value })}
+          />
+        </label>
+        <label htmlFor="inspection-plan-end" className="grid min-w-0 gap-1">
+          新结束日期（同日可留空）
+          <Input
+            id="inspection-plan-end"
+            type="date"
+            min={value.plannedDate}
+            value={value.plannedEndDate}
+            onChange={(e) => change({ ...value, plannedEndDate: e.target.value })}
+          />
+        </label>
+      </div>
+      <p className="text-muted-foreground text-xs">
+        新开始日期限{task.workYear ? "业务年度" : "原计划开始年"} {year}{" "}
+        年，结束日期可跨年。保留原单号、派单日和巡检项目。
+      </p>
+      <label htmlFor="inspection-plan-reason" className="grid gap-1">
+        调整原因（必填，最多 1000 字）
+        <Textarea
+          id="inspection-plan-reason"
+          required
+          rows={3}
+          value={value.reason}
+          onChange={(e) => change({ ...value, reason: e.target.value })}
+        />
+      </label>
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          required
+          checked={value.confirmedNotStarted}
+          className="mt-1"
+          onChange={(e) => change({ ...value, confirmedNotStarted: e.target.checked })}
+        />
+        我已核实本单尚未开工。
+      </label>
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          required
+          checked={value.confirmedOfflineDrafts}
+          className="mt-1"
+          onChange={(e) => change({ ...value, confirmedOfflineDrafts: e.target.checked })}
+        />
+        我已与执行人员协调本单的离线草稿。
+      </label>
+      <p className="text-muted-foreground text-xs">此确认不代表终端已回执。旧稿保留在原版本，不自动带入新计划。</p>
+    </>
+  );
+}
+
+export function RescheduleDialog({ task, trigger, stale, close, refresh }: Props) {
+  const { station, role } = useStation();
+  const [change, setChange] = useState<PlanChange>({
+    plannedDate: task.plannedDate,
+    plannedEndDate: task.plannedEndDate ?? "",
+    reason: "",
+    confirmedNotStarted: false,
+    confirmedOfflineDrafts: false,
+  });
+  const dirty =
+    change.plannedDate !== task.plannedDate ||
+    change.plannedEndDate !== (task.plannedEndDate ?? "") ||
+    !!change.reason ||
+    change.confirmedNotStarted ||
+    change.confirmedOfflineDrafts;
+  const form = useTaskForm({
+    dirty,
+    label: "巡检计划调整",
+    close,
+    refresh,
+    stale: stale || role !== "operator" || station.id !== task.stationId,
+  });
+  const issue = planChangeProblem(task, change);
+  return (
+    <Dialog open onOpenChange={(open) => !open && form.requestClose()}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto"
+        showCloseButton={!form.busy}
+        onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
+      >
+        <DialogHeader>
+          <DialogTitle>调整巡检计划日期</DialogTitle>
+          <DialogDescription className="wrap-anywhere">
+            {station.name} · #{task.id} · 任务 V{task.version} · 待填报
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          id="inspection-reschedule"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (issue || form.blocked) return;
+            form.submit(
+              (signal) => adjustPlan(signal, role, station.id, task, change),
+              (next) => {
+                toast.success(`巡检任务 #${next.id} 已更新至 V${next.version}，按当前条件刷新。`);
+                refresh();
+              },
+            );
+          }}
+        >
+          <fieldset disabled={form.blocked} className="min-w-0 space-y-3 text-sm">
+            <PlanChangeFields task={task} value={change} change={setChange} />
+          </fieldset>
+          {issue && !form.reload && (
+            <p role="status" className="text-muted-foreground mt-3 text-sm">
+              {issue}
+            </p>
+          )}
+          {form.error}
+        </form>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={form.busy} onClick={form.requestClose}>
+            {form.reload ? "关闭并刷新" : "取消"}
+          </Button>
+          <Button type="submit" form="inspection-reschedule" disabled={form.blocked || !!issue}>
+            {form.busy ? "正在核对并保存…" : "确认调整"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+      {form.discardDialog}
+    </Dialog>
+  );
+}

@@ -1,6 +1,6 @@
 import { type MouseEventHandler, type ReactElement, type ReactNode, useMemo, useRef, useState } from "react";
 
-import { Check, Eye, History, PencilLine } from "lucide-react";
+import { Check, ClipboardList, ClipboardPlus, Eye, History, PencilLine } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -16,7 +16,9 @@ import { ListTools, useTableRows } from "../../organization/list-tools";
 import { ImportTasks } from "../../plans/import-tasks";
 import { dateProblem, type PlannedTask } from "../../plans/plan-dates";
 import { BatchReview, reviewLimit } from "./batch-review";
+import { RescheduleDialog } from "./reschedule-dialog";
 import { useReviewPosition } from "./review-list-state";
+import { type AdjustableTask, canAdjustPlan } from "./task-action";
 import { OriginalItemsNotice, Timeline } from "./task-detail";
 import { hasTaskHistory, type TaskIssue, taskIssue } from "./task-history";
 import { type InspectionPosition, InspectionPositions, StationField, TaskFacts, WorkDialog } from "./work-fields";
@@ -110,17 +112,19 @@ export function WorkStationCell({ name, review }: { name: string; review: boolea
   return review ? reviewHint(name, cell) : cell;
 }
 
-const icons = { 查看: Eye, 审核: Check, 填报: PencilLine, 补充: PencilLine };
+const icons = { 查看: Eye, 审核: Check, 调整计划: PencilLine, 填报: ClipboardList, 补充: ClipboardPlus };
 
 export function WorkActionButton({
   entry,
   taskId,
   label,
+  disabled,
   onClick,
 }: {
   entry: WorkProps["entry"];
   taskId: string;
   label: keyof typeof icons;
+  disabled?: boolean;
   onClick: MouseEventHandler<HTMLButtonElement>;
 }) {
   const Icon = icons[label];
@@ -133,6 +137,7 @@ export function WorkActionButton({
       title={showHint ? undefined : label}
       aria-label={`${label} · ${taskId}`}
       data-task={label === "查看" ? taskId : undefined}
+      disabled={disabled}
       onClick={onClick}
     >
       <Icon />
@@ -168,6 +173,10 @@ export function WorkList({
   const canBatch = review && role === "reviewer";
   const canSelect = !review || canBatch;
   const [editing, edit] = useState<{ id: string; trigger: HTMLElement; history?: boolean }>();
+  const [adjusting, adjust] = useState<{ task: AdjustableTask; trigger: HTMLButtonElement }>();
+  // 调期后会按原条件重读本站，先保护列表中所有任务（含筛选隐藏行）的草稿。
+  const adjustmentLocked =
+    entry === "inspection-maintain" && (locked || dirty.length > 0 || all.some((task) => editLabel(task)));
   // 仅保留当前页签的选择。重读或变更版本时工单对象会替换。
   const [positions] = useState(() => new WeakMap<Task, InspectionPosition>());
   const [viewTriggers] = useState(() => new WeakMap<Task, HTMLButtonElement>());
@@ -322,6 +331,10 @@ export function WorkList({
               <tbody>
                 {table.visible.map((task) => {
                   const label = action(task);
+                  const target =
+                    entry === "inspection-maintain" && label === "填报" && canAdjustPlan(task, station.id)
+                      ? task
+                      : undefined;
                   return (
                     <tr key={task.id} className={marked.has(task) ? "bg-muted/50" : undefined}>
                       {canSelect && <td>{checkbox(task, `选择任务 ${task.id}`)}</td>}
@@ -357,6 +370,15 @@ export function WorkList({
                             onClick={(e) => showTabs([task], e.currentTarget)}
                           />
                         )}
+                        {target && (
+                          <WorkActionButton
+                            entry={entry}
+                            taskId={target.id}
+                            label="调整计划"
+                            disabled={adjustmentLocked}
+                            onClick={(event) => adjust({ task: target, trigger: event.currentTarget })}
+                          />
+                        )}
                         <WorkActionButton
                           entry={entry}
                           taskId={task.id}
@@ -387,6 +409,18 @@ export function WorkList({
           <Empty>{all.length ? "没有符合条件的巡检任务" : "本站暂无巡检任务"}</Empty>
         ))}
       {table.pager}
+      {adjusting && (
+        <RescheduleDialog
+          task={adjusting.task}
+          trigger={adjusting.trigger}
+          stale={adjustmentLocked || entry !== "inspection-maintain" || !rows.includes(adjusting.task)}
+          close={() => adjust(undefined)}
+          refresh={() => {
+            adjust(undefined);
+            if (!adjustmentLocked) reload();
+          }}
+        />
+      )}
       {editing && selected && (
         <WorkDialog
           trigger={editing.trigger}

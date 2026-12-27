@@ -1,6 +1,8 @@
-import { ApiError, errorMessage, identityState, jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, errorMessage, identityState, isSnapshot, jsonRequest, stationPath } from "@/lib/api";
 import { type Answer, allowedActions, type InspectionRecord, type Role, type Task, type TaskAction } from "@/lib/power";
+import { trimFormText } from "@/lib/service-text";
 
+import { dateProblem, type PlannedTask } from "../../plans/plan-dates";
 import { answerValues } from "./answers";
 import { completionKey, completionValues } from "./inspection-record";
 import { latestPhotos, retainsPhotos, submissionPhotosMatch } from "./photo-checks";
@@ -8,6 +10,7 @@ import { type Photo, photoPayload } from "./photo-files";
 import { readTaskPhoto, requireTaskScope } from "./photo-originals";
 import { samePeriod } from "./plan-period";
 import { taskIssue } from "./task-history";
+import { taskYear } from "./work-task";
 
 type Operation = {
   action: TaskAction;
@@ -110,6 +113,149 @@ async function readReceipt(role: Role, task: Task, signal: AbortSignal) {
   if (!Array.isArray(tasks) || tasks.some((item) => item?.stationId !== task.stationId)) return;
   const found = tasks.filter((item) => item?.id === task.id);
   return found.length === 1 ? found[0] : undefined;
+}
+
+export type AdjustableTask = PlannedTask & {
+  plannedDate: string;
+  planVersion: number;
+  taskRevision: string;
+  inspectionSnapshot?: string;
+};
+
+export function canAdjustPlan(task: PlannedTask, stationId: string): task is AdjustableTask {
+  return (
+    task.stationId === stationId &&
+    typeof task.id === "string" &&
+    !!task.id.trim() &&
+    task.status === "assigned" &&
+    isSnapshot(task.taskRevision) &&
+    typeof task.planId === "string" &&
+    !!task.planId.trim() &&
+    Number.isSafeInteger(task.planVersion) &&
+    !!task.workPlan?.trim() &&
+    !!task.cycle?.trim() &&
+    !!task.plannedDate &&
+    (task.plannedEndDate === undefined || !!task.plannedEndDate) &&
+    !dateProblem(task.plannedDate, task.plannedEndDate ?? task.plannedDate) &&
+    !!task.inspectionItems?.length &&
+    !task.itemsUnverified &&
+    (!("inspectionSnapshot" in task) || isSnapshot(task.inspectionSnapshot)) &&
+    !taskIssue(task) &&
+    task.result === "" &&
+    !task.answers?.length &&
+    !task.photos?.length &&
+    !("inspectionRecord" in task) &&
+    task.history.every(
+      (event) =>
+        (event.action === "assign" || event.action === "reschedule") &&
+        !("result" in event || "answers" in event || "photos" in event || "inspectionRecord" in event),
+    )
+  );
+}
+
+export type PlanChange = {
+  plannedDate: string;
+  plannedEndDate: string;
+  reason: string;
+  confirmedNotStarted: boolean;
+  confirmedOfflineDrafts: boolean;
+};
+
+export function planChangeProblem(task: AdjustableTask, change: PlanChange) {
+  const { plannedDate, plannedEndDate } = change;
+  if (!plannedDate) return "请选择新开始日期。";
+  const year = taskYear(task);
+  if (plannedDate.slice(0, 4) !== year) return `新开始日期须在 ${year} 年内，结束日期可跨年。`;
+  const issue = dateProblem(plannedDate, plannedEndDate);
+  if (issue) return issue;
+  if (samePeriod(task, { plannedDate, plannedEndDate: plannedEndDate || plannedDate })) return "请更改开始或结束日期。";
+  const reason = trimFormText(change.reason);
+  if (!reason || Array.from(reason).length > 1000) return "请填写 1 至 1000 字的调整原因。";
+  if (!change.confirmedNotStarted || !change.confirmedOfflineDrafts) return "请分别确认尚未开工和已协调离线草稿。";
+}
+
+// 按派发时的项目顺序和原有历史核对，不使用当前方案替代旧版本。
+function sameOrder(task: AdjustableTask, next: AdjustableTask) {
+  return (
+    task.id === next.id &&
+    task.title === next.title &&
+    task.planId === next.planId &&
+    task.planVersion === next.planVersion &&
+    task.workPlan === next.workPlan &&
+    task.cycle === next.cycle &&
+    task.workYear === next.workYear &&
+    task.occurrence === next.occurrence &&
+    task.inspectionSnapshot === next.inspectionSnapshot &&
+    JSON.stringify(task.inspectionItems) === JSON.stringify(next.inspectionItems) &&
+    JSON.stringify(task.history) === JSON.stringify(next.history.slice(0, task.version))
+  );
+}
+
+export function matchesPlanChange(task: AdjustableTask, next: PlannedTask, change: PlanChange) {
+  if (
+    !canAdjustPlan(next, task.stationId) ||
+    next.version !== task.version + 1 ||
+    next.taskRevision === task.taskRevision
+  )
+    return false;
+  const last = next.history[task.version];
+  return (
+    sameOrder(task, next) &&
+    last.action === "reschedule" &&
+    last.note === trimFormText(change.reason) &&
+    samePeriod(last.before, task) &&
+    last.after.plannedDate === change.plannedDate &&
+    last.after.plannedEndDate === (change.plannedEndDate || change.plannedDate)
+  );
+}
+
+export async function adjustPlan(
+  signal: AbortSignal,
+  role: Role,
+  stationId: string,
+  task: AdjustableTask,
+  change: PlanChange,
+) {
+  const { account } = identityState.getState();
+  requireTaskScope(account, role, stationId, signal);
+  if (role !== "operator" || !canAdjustPlan(task, stationId)) throw new ApiError("请重新核对本站未执行任务。", 409);
+  const issue = planChangeProblem(task, change);
+  if (issue) throw new ApiError(issue, 400);
+  const current = await readReceipt(role, task, signal).catch((error: unknown) => {
+    signal.throwIfAborted();
+    throw new ApiError(`未能核对原单，本次未提交调整。${errorMessage(error)}`, 409);
+  });
+  requireTaskScope(account, role, stationId, signal);
+  if (
+    !current ||
+    !canAdjustPlan(current, stationId) ||
+    current.version !== task.version ||
+    current.taskRevision !== task.taskRevision ||
+    !samePeriod(current, task) ||
+    !sameOrder(task, current)
+  )
+    throw new ApiError("当前任务已变化，请重新加载后按原单号核对。", 409);
+  const { plannedDate, plannedEndDate, confirmedNotStarted, confirmedOfflineDrafts } = change;
+  const next = await jsonRequest<PlannedTask>(
+    role,
+    stationPath(stationId, `tasks/${encodeURIComponent(task.id)}`),
+    signal,
+    {
+      method: "PUT",
+      body: {
+        version: task.version,
+        taskRevision: task.taskRevision,
+        plannedDate,
+        ...(plannedEndDate && plannedEndDate !== plannedDate && { plannedEndDate }),
+        reason: trimFormText(change.reason),
+        confirmedNotStarted,
+        confirmedOfflineDrafts,
+      },
+    },
+  );
+  requireTaskScope(account, role, stationId, signal);
+  if (!next || !matchesPlanChange(task, next, change)) throw new PendingReceipt("调期回执与原单或新计划不符。");
+  return next;
 }
 
 export async function taskAction(
