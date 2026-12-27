@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { History, ListFilter, PencilLine, Plus, RotateCcw, Search } from "lucide-react";
+import { Ban, History, ListFilter, PencilLine, Plus, RotateCcw, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -92,7 +92,11 @@ function EntryDialog({
             {action}
             {label}
           </DialogTitle>
-          <DialogDescription>变更仅影响新填报的月份，已保存的记录保留原检查项。</DialogDescription>
+          <DialogDescription>
+            {toggle && !enabled
+              ? "停用后，新月检模板不再包含此项目。已有草稿和已提交的月检保留原模板。"
+              : "变更仅影响新填报的月份，已保存的记录保留原检查项。"}
+          </DialogDescription>
         </DialogHeader>
         <form
           id="checklist-entry"
@@ -104,7 +108,7 @@ function EntryDialog({
         >
           {toggle ? (
             <p className="bg-muted rounded-lg p-3 [overflow-wrap:anywhere]">
-              {group?.name} · {name}
+              {group?.name} · {name} · V{entry?.version}
             </p>
           ) : (
             <>
@@ -322,6 +326,7 @@ export function Catalog({ scope, onHistory }: { scope: string; onHistory: (link:
             panel={panel}
             items={items}
             hasCategory={!!categories.length}
+            editing={!!edit}
             onHistory={onHistory}
             setEdit={writable ? setEdit : undefined}
             refresh={refresh}
@@ -348,9 +353,36 @@ export function Catalog({ scope, onHistory }: { scope: string; onHistory: (link:
   );
 }
 
+export function ItemStatusButton(
+  props: ({ row: Item } | { selected: Item | undefined }) & { setEdit: (edit: Edit) => void },
+) {
+  const inline = "row" in props;
+  const item = inline ? props.row : props.selected;
+  const target = inline || (item?.enabled && item.available) ? item : undefined;
+  const action = inline && !props.row.enabled ? "启用" : "停用";
+  return (
+    <Button
+      type="button"
+      variant={inline ? "ghost" : "outline"}
+      size="sm"
+      aria-haspopup="dialog"
+      aria-label={inline ? `${action} ${props.row.name}` : "停用所选检查项目"}
+      title={
+        target ? `${action} ${target.category} · ${target.name} · V${target.version}` : "请选择一个已启用的检查项目"
+      }
+      disabled={!target}
+      onClick={target && (() => props.setEdit({ kind: "items", entry: target, toggle: true }))}
+    >
+      {!inline && <Ban />}
+      {action}
+    </Button>
+  );
+}
+
 export function ItemList({
   items,
   hasCategory,
+  editing = false,
   onHistory,
   setEdit,
   refresh,
@@ -358,12 +390,14 @@ export function ItemList({
 }: {
   items: Item[];
   hasCategory: boolean;
+  editing?: boolean;
   onHistory: (link: HistoryLink) => void;
   setEdit?: (edit: Edit) => void;
   refresh: () => void;
   panel?: FilterPanel;
 }) {
-  const [active, setActive] = useState<Item>();
+  const [picked, setPicked] = useState<Item>();
+  const active = picked && items.includes(picked) ? picked : undefined;
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 px-4 py-3 @xl:px-5">
@@ -385,6 +419,12 @@ export function ItemList({
             >
               <PencilLine /> 修改
             </Button>
+            <ItemStatusButton selected={hasCategory && !editing ? active : undefined} setEdit={setEdit} />
+            {active && (
+              <Button type="button" size="sm" variant="ghost" disabled={editing} onClick={() => setPicked(undefined)}>
+                清除勾选
+              </Button>
+            )}
           </>
         )}
         <p id="checklist-search-hint" className="text-muted-foreground text-xs">
@@ -423,7 +463,7 @@ export function ItemList({
                         aria-label={`选择 ${item.category} · ${item.name}`}
                         className="size-4 accent-(--series-primary)"
                         checked={active === item}
-                        onChange={() => setActive(item)}
+                        onChange={() => setPicked(item)}
                       />
                       {index + 1}
                     </label>
@@ -461,14 +501,7 @@ export function ItemList({
                       >
                         编辑
                       </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={(item.enabled ? "停用 " : "启用 ") + item.name}
-                        onClick={() => setEdit({ kind: "items", entry: item, toggle: true })}
-                      >
-                        {item.enabled ? "停用" : "启用"}
-                      </Button>
+                      <ItemStatusButton row={item} setEdit={setEdit} />
                     </>
                   )}
                 </td>
