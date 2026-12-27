@@ -16,12 +16,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
-import { jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { type Role, roles, timestamp } from "@/lib/power";
+import { stationOptions } from "@/lib/station-options";
 
-import { useStation } from "../_components/scope";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { Choice } from "./controls";
+import { DetailFields, detailInputs, detailKeys, detailLabel, detailPatch, detailText } from "./daily-details";
 import {
   amount,
   dailyFields,
@@ -45,7 +47,9 @@ export type Change = {
   at: string;
 };
 
-function display(key: keyof ChangedValues, values: ChangedValues | null, unit: Unit) {
+type ReadingKey = Exclude<keyof ChangedValues, "details">;
+
+function display(key: ReadingKey, values: ChangedValues | null, unit: Unit) {
   if (key === "limited") return flag(values?.limited ?? null);
   return amount(values?.[key] ?? null, unit);
 }
@@ -73,7 +77,9 @@ export function ChangeList({ changes, unit }: { changes: Change[]; unit: Unit })
               {roles[entry.role].name} · {timestamp(entry.at)}
             </div>
             {(Object.keys(entry.after) as (keyof ChangedValues)[])
-              .filter((key) => (entry.before?.[key] ?? null) !== entry.after[key])
+              .filter(
+                (key): key is ReadingKey => key !== "details" && (entry.before?.[key] ?? null) !== entry.after[key],
+              )
               .map((key) => (
                 <div key={key} className="flex flex-wrap items-center gap-x-2 text-[0.8125rem] tabular-nums">
                   <span className="text-muted-foreground mr-auto">
@@ -82,6 +88,15 @@ export function ChangeList({ changes, unit }: { changes: Change[]; unit: Unit })
                   {display(key, entry.before, unit)}
                   <ArrowRight className="text-muted-foreground size-3.5" />
                   {display(key, entry.after, unit)}
+                </div>
+              ))}
+            {detailKeys
+              .filter((key) => (entry.before?.details?.[key] ?? null) !== (entry.after.details?.[key] ?? null))
+              .map((key) => (
+                <div key={key} className="space-y-1 text-[0.8125rem] [overflow-wrap:anywhere] whitespace-pre-wrap">
+                  <div className="text-muted-foreground">{detailLabel(key, unit)}</div>
+                  <p>原值　{detailText(entry.before?.details, key, unit)}</p>
+                  <p>现值　{detailText(entry.after.details, key, unit)}</p>
                 </div>
               ))}
             <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{entry.reason}</p>
@@ -93,20 +108,26 @@ export function ChangeList({ changes, unit }: { changes: Change[]; unit: Unit })
 
 export function ReadingDialog({
   target,
+  availableDates,
   unit,
   close,
   refresh,
 }: {
   target: Target;
+  availableDates?: string[];
   unit: Unit;
   close: () => void;
   refresh: () => void;
 }) {
-  const { station, role } = useStation();
+  const { station, stations, role } = useStation();
   const { busy, failure, execute } = useOperation();
   const isPlan = target.kind === "plans";
   const fields: readonly Field[] = isPlan ? ["kwh"] : dailyFields;
-  const path = stationPath(station.id, `metering/${target.kind}/${target.period}`);
+  const [period, setPeriod] = useState(target.period);
+  const path = stationPath(station.id, `metering/${target.kind}/${period}`);
+  const [draft, setDraft] = useState(() => detailInputs(target.values.details, unit));
+  const { patch, errors } = detailPatch(draft, target.values.details, unit);
+  const changedDetails = !isPlan && Object.keys(patch).length > 0;
   const [history, setHistory] = useState(target.history);
   const [reason, setReason] = useState("");
   const [status, setStatus] = useState(String(target.values.limited ?? "unknown"));
@@ -114,19 +135,23 @@ export function ReadingDialog({
     Object.fromEntries(fields.map((field) => [field, decimal(target.values[field] ?? null, unit)])),
   );
   const values: Values = {};
-  let invalid = false;
+  let invalid = !isPlan && Object.keys(errors).length > 0;
   for (const field of fields) {
     values[field] = parseReading(inputs[field], unit);
     if (values[field] === undefined) invalid = true;
   }
   if (!isPlan) values.limited = status === "unknown" ? null : status === "true";
   const hasValue = Object.values(values).some((value) => value != null);
-  const changed = (Object.keys(values) as (keyof Values)[]).some(
-    (field) => values[field] !== (target.values[field] ?? null),
-  );
+  const changed =
+    changedDetails ||
+    (Object.keys(values) as (keyof Values)[]).some((field) => values[field] !== (target.values[field] ?? null));
+  useScopeChangeNotice(!isPlan && (busy || invalid || changed || reason) ? "请先保存或取消当前日报。" : undefined, {
+    month: true,
+    navigation: true,
+  });
   const canSave =
     role === "operator" && !busy && !failure?.conflict && reason.trim() && !invalid && changed && hasValue;
-  const name = isPlan ? "上网计划" : "电量日报";
+  const name = isPlan ? "上网计划" : "生产日报";
   const action = target.version === null ? "新增" : "修订";
   const hint = unit === "万 kWh" ? "0 至 100000，最多四位小数" : "0 至 1000000000 的整数";
   return (
@@ -136,11 +161,14 @@ export function ReadingDialog({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent
+        showCloseButton={!busy}
+        className={`max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto ${isPlan ? "sm:max-w-lg" : "sm:max-w-3xl"}`}
+      >
         <DialogHeader>
           <DialogTitle>{history ? `${name}记录` : action + name}</DialogTitle>
           <DialogDescription>
-            {station.name} · {target.period} · {unit} {target.version && ` · V${target.version}`}
+            {stationOptions(stations).label(station)} · {period} · {unit} {target.version && ` · V${target.version}`}
           </DialogDescription>
         </DialogHeader>
         {history ? (
@@ -153,20 +181,51 @@ export function ReadingDialog({
               event.preventDefault();
               if (!canSave) return;
               void execute(
-                (signal) =>
-                  jsonRequest(role, path, signal, {
+                async (signal) => {
+                  const version = target.version ?? 0;
+                  const saved = await jsonRequest<
+                    (Values & { stationId: string; period: string; version: number }) | null
+                  >(role, path, signal, {
                     method: target.version === null ? "POST" : "PUT",
-                    body: { ...values, version: target.version ?? 0, reason: reason.trim() },
-                  }),
+                    body: {
+                      ...values,
+                      ...(changedDetails ? { details: patch } : {}),
+                      version,
+                      reason: reason.trim(),
+                    },
+                  });
+                  if (
+                    !isPlan &&
+                    (saved?.stationId !== station.id ||
+                      saved.period !== period ||
+                      saved.version !== version + 1 ||
+                      detailKeys.some((key) => key in patch && (saved.details?.[key] ?? null) !== patch[key]))
+                  )
+                    throw new ApiError("保存结果与当前日报不符，请重载核对后再操作。", 409);
+                },
                 () => {
-                  toast.success(`${target.period} ${name}已${action}`);
+                  toast.success(`${period} ${name}已${action}`);
                   refresh();
                 },
               );
             }}
           >
+            {availableDates && (
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                填报日期
+                <Choice
+                  label="填报日期"
+                  value={period}
+                  options={Object.fromEntries(availableDates.map((date) => [date, date]))}
+                  change={setPeriod}
+                  disabled={busy}
+                />
+                <span className="text-muted-foreground text-xs">仅列查询期间未填独立日报的日期。</span>
+              </div>
+            )}
             <p className="text-muted-foreground text-xs">
-              请输入{hint}。{!isPlan && "留空表示缺报，填 0 表示实报为零。发电量请在原生产日报中修订。"}
+              电量请输入{hint}。
+              {!isPlan && "留空表示缺报，填 0 表示实报为零。仅保存独立日报，日发电量请在发电日报中填报或修订。"}
             </p>
             <div className={`grid gap-3 ${isPlan ? "" : "sm:grid-cols-2"}`}>
               {fields.map((field) => {
@@ -207,6 +266,7 @@ export function ReadingDialog({
                 </div>
               )}
             </div>
+            {!isPlan && <DetailFields inputs={draft} change={setDraft} errors={errors} unit={unit} disabled={busy} />}
             {!isPlan && !hasValue && <p className="text-muted-foreground text-xs">请至少填写一项读数或限电状态。</p>}
             <div className="space-y-2">
               <Label htmlFor="metering-reason">{action}依据</Label>

@@ -46,14 +46,37 @@ export const labels = {
 };
 export type Field = Exclude<keyof typeof labels, "limited">;
 export const dailyFields = ["exportKwh", "importKwh", "auxiliaryKwh", "curtailedKwh", "faultLossKwh"] as const;
-export type Values = Partial<Record<Field, Kwh>> & { limited?: boolean | null };
+export type DailyDetails = {
+  weather?: string | null;
+  irradiationMethod?: string | null;
+  irradiationMJPerM2?: number | null;
+  averageWindMs?: number | null;
+  peakLoadMW?: number | null;
+  externalLossKwh?: Kwh;
+  onDuty?: string | null;
+  brief?: string | null;
+  note?: string | null;
+};
+export type Values = Partial<Record<Field, Kwh>> & { limited?: boolean | null; details?: DailyDetails | null };
 export type Reading = Record<(typeof dailyFields)[number], Kwh> & {
   date: string;
+  details?: DailyDetails | null;
   generationKwh: Kwh;
   generationVersion: number | null;
   version: number | null;
   limited: boolean | null;
 };
+
+export function availableDays({ startDate, endDate }: { startDate: string; endDate: string }, days: Reading[]) {
+  const existing = new Set(days.filter((row) => row.version !== null).map((row) => row.date));
+  const dates: string[] = [];
+  const end = Date.parse(endDate);
+  for (let day = Date.parse(startDate); day <= end; day += 86400000) {
+    const date = new Date(day).toISOString().slice(0, 10);
+    if (!existing.has(date)) dates.push(date);
+  }
+  return dates;
+}
 
 export type Target = {
   kind: "plans" | "daily";

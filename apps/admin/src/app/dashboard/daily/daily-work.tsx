@@ -1,0 +1,385 @@
+"use client";
+
+import { useState } from "react";
+
+import { Eye, PencilLine, Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useOperation, useResource } from "@/hooks/use-resource";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import { stationOptions } from "@/lib/station-options";
+
+import { MonthSelect, PageHeading } from "../_components/controls";
+import { useStation } from "../_components/scope";
+import { Empty, Failure, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
+import { EnergyReport } from "../energy/_components/energy-report";
+import { Choice } from "../metering/controls";
+import { DailyDetail } from "../metering/daily-detail";
+import { detailText, limitedLabel } from "../metering/daily-details";
+import {
+  DailyExport,
+  type DailyResult,
+  type Filters,
+  limitOptions,
+  matches,
+  queryFor,
+  rangeError,
+} from "../metering/daily-range";
+import { amount, availableDays, type Reading, type Target, type Unit } from "../metering/metering";
+import { ReadingDialog } from "../metering/reading-dialog";
+import { ListTools, useTableRows } from "../organization/list-tools";
+
+type Edit = Target & { availableDates?: string[] };
+
+export function DailyWork() {
+  const entry = useBusinessView();
+  const { hiddenPages, month, mayLeave } = useStation();
+  const [view, setView] = useState("merged");
+  if (entry !== "daily" || hiddenPages?.includes("metering")) return <EnergyReport daily />;
+  return (
+    <Tabs
+      value={view}
+      onValueChange={(value) => {
+        if (mayLeave()) setView(value);
+      }}
+      className="min-w-0 gap-4"
+    >
+      <TabsList aria-label="日报类型">
+        <TabsTrigger value="merged">合并日报</TabsTrigger>
+        <TabsTrigger value="generation">发电日报</TabsTrigger>
+      </TabsList>
+      <TabsContent value="merged" className="min-w-0">
+        <ProductionList key={month} />
+      </TabsContent>
+      <TabsContent value="generation" className="min-w-0">
+        <EnergyReport daily />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+function AddReport({ filters, days, open }: { filters: Filters; days: Reading[]; open: (target: Edit) => void }) {
+  const { station, role } = useStation();
+  const { busy, execute, failure } = useOperation({ readOnly: true });
+  function add() {
+    void execute(
+      async (signal) => {
+        // 限电筛选可能隐藏同日的独立日报，选填日期须核对未筛选的区间。
+        if (filters.limit === "all") return days;
+        const all: Filters = { ...filters, limit: "all" };
+        const result = await jsonRequest<DailyResult>(
+          role,
+          stationPath(station.id, `metering/daily?${queryFor(all)}`),
+          signal,
+        );
+        if (!matches(result, station.id, all)) throw new ApiError("无法核对填报日期，请重新查询。", 409);
+        return result.days;
+      },
+      (rows) => {
+        const availableDates = availableDays(filters, rows);
+        if (!availableDates.length) {
+          toast.info("本区间的独立日报已全部填报，请选择其他日期区间或修订已有记录。");
+          return;
+        }
+        open({ kind: "daily", period: availableDates[0], availableDates, version: null, values: {}, history: false });
+      },
+    );
+  }
+  return (
+    <>
+      <Button size="sm" onClick={add} disabled={busy}>
+        <Plus />
+        {busy ? "核对日期中…" : "新增"}
+      </Button>
+      <Failure failure={failure} />
+    </>
+  );
+}
+
+function limitedColor(value: boolean | null) {
+  if (value === null) return "text-muted-foreground";
+  return value ? "bg-blue-500/10 text-blue-700 dark:text-blue-300" : "bg-destructive/10 text-destructive";
+}
+
+function ProductionList() {
+  const { role, station, stations, month, update } = useStation();
+  const options = stationOptions(stations);
+  const stationName = options.label(station);
+  const writable = role === "operator";
+  const [year, monthNumber] = month.split("-").map(Number);
+  const initial: Filters = {
+    startDate: `${month}-01`,
+    endDate: `${month}-${new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()}`,
+    limit: "all",
+  };
+  const [unit, setUnit] = useState<Unit>("万 kWh");
+  const [filters, setFilters] = useState(initial);
+  const [selected, setSelected] = useState<Reading[]>([]);
+  const [dialog, setDialog] = useState<Reading | Edit>();
+  const detail = dialog && "date" in dialog ? dialog : undefined;
+  const edit = dialog && "kind" in dialog ? dialog : undefined;
+  const error = rangeError(filters);
+  const query = error ? "" : queryFor(filters);
+  const result = useResource<DailyResult | null>(
+    role,
+    query ? stationPath(station.id, `metering/daily?${query}`) : null,
+  );
+  const mismatch = result.data !== undefined && !matches(result.data, station.id, filters);
+  const data = mismatch ? undefined : result.data;
+  const days = data?.days.slice().reverse() ?? [];
+  const { visible, pager, first } = useTableRows(days, {});
+  const selectedRow = selected.length === 1 ? selected[0] : undefined;
+  const pageChecked = visible.every((row) => selected.includes(row));
+  function change(patch: Partial<Filters>) {
+    setFilters({ ...filters, ...patch });
+    setSelected([]);
+    first();
+  }
+  function reload() {
+    setDialog(undefined);
+    setSelected([]);
+    result.reload();
+  }
+  function modify(row: Reading) {
+    setDialog({ kind: "daily", period: row.date, version: row.version, values: row, history: false });
+  }
+  return (
+    <div className="min-w-0 space-y-4">
+      <PageHeading
+        title="生产日报"
+        detail={
+          <>
+            {stationName} · 虚构样例{!writable && " · 只读"}
+          </>
+        }
+      >
+        <MonthSelect />
+        <Choice
+          label="电量单位"
+          value={unit}
+          options={{ "万 kWh": "万 kWh", kWh: "kWh" }}
+          change={(value) => setUnit(value as Unit)}
+        />
+      </PageHeading>
+      <section className="panel overflow-hidden">
+        <ListTools
+          label="生产日报"
+          summary={
+            selected.length
+              ? `已选 ${selected.length} 条${selectedRow ? ` · ${selectedRow.date}` : ""}`
+              : "生产日报列表"
+          }
+          filtering={query !== queryFor(initial)}
+          onSearch={() => {
+            first();
+            reload();
+          }}
+          reset={() => {
+            change(initial);
+            reload();
+          }}
+          refresh={reload}
+          actions={
+            data && (
+              <>
+                {writable && (
+                  <>
+                    <AddReport
+                      filters={filters}
+                      days={days}
+                      open={(target) => setDialog((current) => current ?? target)}
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!selectedRow}
+                      onClick={() => selectedRow && modify(selectedRow)}
+                    >
+                      <PencilLine />
+                      {selectedRow?.version === null ? "补录" : "修改"}
+                    </Button>
+                    <span title="删除规则待确认，未开放删除">
+                      <Button disabled variant="outline" size="sm">
+                        <Trash2 />
+                        删除
+                      </Button>
+                    </span>
+                  </>
+                )}
+                <DailyExport
+                  key={query + unit}
+                  filters={filters}
+                  unit={unit}
+                  snapshot={data.snapshot}
+                  empty={!days.length}
+                  refresh={reload}
+                />
+              </>
+            )
+          }
+        >
+          <Label htmlFor="daily-station">电站名称</Label>
+          <select
+            id="daily-station"
+            className="bg-background h-9 max-w-full rounded-md border px-2 text-sm"
+            value={station.id}
+            onChange={(event) => {
+              const stationId = event.target.value;
+              if (options.selectable(stationId)) update({ stationId });
+            }}
+          >
+            {options.sites.map((site) => (
+              <option key={site.id} value={site.id} disabled={!options.selectable(site.id)}>
+                {options.label(site)}
+              </option>
+            ))}
+          </select>
+          <fieldset aria-label="填报日期" className="flex min-w-0 flex-wrap items-center gap-2">
+            <Label htmlFor="daily-start">填报日期</Label>
+            <Input
+              type="date"
+              id="daily-start"
+              aria-label="填报开始日期"
+              className="w-auto max-w-full"
+              value={filters.startDate}
+              onChange={(event) => change({ startDate: event.target.value })}
+            />
+            <span>至</span>
+            <Input
+              type="date"
+              aria-label="填报结束日期"
+              className="w-auto max-w-full"
+              value={filters.endDate}
+              onChange={(event) => change({ endDate: event.target.value })}
+            />
+          </fieldset>
+          <span className="text-sm font-medium">是否限电</span>
+          <Choice
+            label="是否限电"
+            options={{ ...limitOptions, true: "是", false: "否" }}
+            value={filters.limit}
+            change={(value) => change({ limit: value as Filters["limit"] })}
+          />
+        </ListTools>
+        <p className="text-muted-foreground px-4 pb-3 text-xs">
+          填报日期为北京时间的日报所属日，最多查询 366 天。导出包含筛选结果的所有页。缺报显示为 —，零值照实展示。
+          {writable && " 选中一条可修改或补录独立日报。删除规则待确认。"}
+        </p>
+        {error && (
+          <p role="alert" className="text-destructive p-4">
+            {error}
+          </p>
+        )}
+        {!error && !data && (
+          <Pending reload={reload} error={mismatch ? "返回的电站、日期或限电状态与查询不符。" : result.error} />
+        )}
+        {data && (
+          <>
+            {days.length ? (
+              <div className="overflow-x-auto border-t">
+                <table className="data-table" aria-label="生产日报区间列表">
+                  <thead>
+                    <tr>
+                      <th>
+                        <input
+                          type="checkbox"
+                          aria-label="全选本页日报"
+                          checked={pageChecked}
+                          onChange={(event) => {
+                            const other = selected.filter((day) => !visible.includes(day));
+                            setSelected(event.target.checked ? [...other, ...visible] : other);
+                          }}
+                        />
+                      </th>
+                      <th>电站名称</th>
+                      <th>填报日期</th>
+                      <th>总辐射量计量方式</th>
+                      <th className="text-right">日发电量（{unit}）</th>
+                      <th className="text-right">日上网电量（{unit}）</th>
+                      <th className="text-right">日下网电量（{unit}）</th>
+                      <th className="text-right">综合厂用电量（{unit}）</th>
+                      <th>是否限电</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visible.map((row) => (
+                      <tr key={row.date} data-state={selected.includes(row) ? "selected" : undefined}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`选择 ${row.date} 日报`}
+                            checked={selected.includes(row)}
+                            onChange={(event) =>
+                              setSelected(
+                                event.target.checked ? [...selected, row] : selected.filter((day) => row !== day),
+                              )
+                            }
+                          />
+                        </td>
+                        <td>{stationName}</td>
+                        <td>{row.date}</td>
+                        <td className="max-w-48 [overflow-wrap:anywhere] whitespace-normal">
+                          {detailText(row.details, "irradiationMethod", unit)}
+                        </td>
+                        <td className="text-right">{amount(row.generationKwh, unit)}</td>
+                        <td className="text-right">{amount(row.exportKwh, unit)}</td>
+                        <td className="text-right">{amount(row.importKwh, unit)}</td>
+                        <td className="text-right">{amount(row.auxiliaryKwh, unit)}</td>
+                        <td>
+                          <span className={`rounded px-2 py-0.5 text-xs ${limitedColor(row.limited)}`}>
+                            {limitedLabel(row.limited)}
+                          </span>
+                        </td>
+                        <td>
+                          <Button
+                            aria-label={`查看 ${row.date} 生产日报`}
+                            title="查看"
+                            size="icon-sm"
+                            variant="ghost"
+                            onClick={() => setDialog(row)}
+                          >
+                            <Eye />
+                          </Button>
+                          {writable && (
+                            <Button
+                              aria-label={`${row.version === null ? "补录" : "修订"} ${row.date} 独立日报`}
+                              title={row.version === null ? "补录" : "修订"}
+                              size="icon-sm"
+                              variant="ghost"
+                              onClick={() => modify(row)}
+                            >
+                              <PencilLine />
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <Empty>当前电站、日期及限电条件下暂无日报。</Empty>
+            )}
+            {pager}
+          </>
+        )}
+      </section>
+      {detail && <DailyDetail row={detail} close={() => setDialog(undefined)} refresh={reload} unit={unit} />}
+      {writable && edit && (
+        <ReadingDialog
+          target={edit}
+          availableDates={edit.availableDates}
+          unit={unit}
+          close={() => setDialog(undefined)}
+          refresh={reload}
+        />
+      )}
+    </div>
+  );
+}

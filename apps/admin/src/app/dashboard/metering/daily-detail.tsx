@@ -11,9 +11,11 @@ import {
 } from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
+import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { DailyValues } from "./daily-details";
 import { amount, dailyFields, flag, labels, type Reading, type Unit } from "./metering";
 import { type Change, ChangeList } from "./reading-dialog";
 
@@ -37,7 +39,7 @@ function SourceHistory({
     );
   const count = source.history.length;
   return (
-    <details className="group rounded-lg border" open={count > 0}>
+    <details className="group rounded-lg border">
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2.5 text-sm">
         <span className="font-medium">{source.name}</span>
         <span className="text-xs font-medium text-(--series-primary)">V{version}</span>
@@ -60,7 +62,8 @@ function DayValues({ detail, unit }: { detail: Detail; unit: Unit }) {
   ];
   return (
     <>
-      <div className="overflow-x-auto rounded-lg border">
+      <details className="overflow-x-auto rounded-lg border">
+        <summary className="cursor-pointer px-3 py-2 text-sm">当日电量及来源（{unit}）</summary>
         <table className="data-table" aria-label="当日电量及来源">
           <thead>
             <tr>
@@ -79,7 +82,7 @@ function DayValues({ detail, unit }: { detail: Detail; unit: Unit }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </details>
       <section className="space-y-2">
         <h3 className="font-medium">来源与修订记录</h3>
         <SourceHistory source={sources.generation} name="发电日报" version={day.generationVersion} unit={unit} />
@@ -100,9 +103,17 @@ export function DailyDetail({
   close: () => void;
   refresh: () => void;
 }) {
-  const { role, station } = useStation();
-  const result = useResource<Detail>(role, stationPath(station.id, `metering/daily/${row.date}`));
-  const detail = result.data;
+  const { role, station, stations } = useStation();
+  const result = useResource<(Partial<Detail> & { stationId: string }) | null>(
+    role,
+    stationPath(station.id, `metering/daily/${row.date}`),
+  );
+  const data = result.data;
+  const detail =
+    data?.stationId === station.id && data.day?.date === row.date && data.sources
+      ? { day: data.day, sources: data.sources }
+      : undefined;
+  const mismatch = data !== undefined && !detail;
   const changed =
     detail && (row.generationVersion !== detail.day.generationVersion || row.version !== detail.day.version);
   return (
@@ -112,19 +123,26 @@ export function DailyDetail({
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] min-w-0 grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[90dvh] min-w-0 grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-4xl">
         <DialogHeader>
-          <DialogTitle>生产日报详情</DialogTitle>
+          <DialogTitle>查看生产日报</DialogTitle>
           <DialogDescription>
-            {station.name} · {row.date} · {unit}。电量缺报显示为 —，实报零值保留。
+            按北京时间的日报日期查看。缺报显示为 —，实报零值保留。限电量和故障损失按独立日报原口径展示。
           </DialogDescription>
         </DialogHeader>
         {changed && (
           <p role="status" className="bg-muted rounded-lg p-3 text-sm">
-            本日数据已更新，详情展示最新版本。请刷新列表同步月报。
+            本日数据已更新，详情展示最新版本。请刷新列表。
           </p>
         )}
-        {detail ? <DayValues detail={detail} unit={unit} /> : <Pending {...result} />}
+        {detail ? (
+          <>
+            <DailyValues day={detail.day} stationName={stationOptions(stations).label(station)} unit={unit} />
+            <DayValues detail={detail} unit={unit} />
+          </>
+        ) : (
+          <Pending reload={result.reload} error={mismatch ? "返回的电站或日期与所选日报不符。" : result.error} />
+        )}
         <DialogFooter>
           {changed && (
             <Button variant="outline" onClick={refresh}>

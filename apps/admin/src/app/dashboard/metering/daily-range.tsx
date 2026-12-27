@@ -17,8 +17,8 @@ import type { Reading, Target, Unit } from "./metering";
 
 export const limitOptions = { all: "全部限电状态", true: "限电", false: "未限电", null: "未填状态" };
 type Limit = keyof typeof limitOptions;
-type Filters = { startDate: string; endDate: string; limit: Limit };
-type DailyResult = { stationId: string; startDate: string; endDate: string; days: Reading[]; snapshot?: string };
+export type Filters = { startDate: string; endDate: string; limit: Limit };
+export type DailyResult = { stationId: string; startDate: string; endDate: string; days: Reading[]; snapshot?: string };
 
 function calendarDay(value: string) {
   if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return null;
@@ -26,7 +26,7 @@ function calendarDay(value: string) {
   return Number.isFinite(day.getTime()) && day.toISOString().startsWith(value) ? day.getTime() : null;
 }
 
-function rangeError({ startDate, endDate }: Filters): string | null {
+export function rangeError({ startDate, endDate }: Filters): string | null {
   if (!startDate || !endDate) return "请同时填写起始和结束日报日期。";
   const start = calendarDay(startDate);
   const end = calendarDay(endDate);
@@ -36,13 +36,13 @@ function rangeError({ startDate, endDate }: Filters): string | null {
   return null;
 }
 
-function queryFor({ startDate, endDate, limit }: Filters) {
+export function queryFor({ startDate, endDate, limit }: Filters) {
   const params = new URLSearchParams({ startDate, endDate });
   if (limit !== "all") params.set("curtailed", limit);
   return params.toString();
 }
 
-function matches(result: DailyResult | null, stationId: string, { startDate, endDate, limit }: Filters) {
+export function matches(result: DailyResult | null, stationId: string, { startDate, endDate, limit }: Filters) {
   return (
     result?.stationId === stationId &&
     result.startDate === startDate &&
