@@ -150,7 +150,8 @@ def _list(db, sid, query):
     # 即便当前结果相同，也要区分不同筛选。全站的单位候选不参与本次明细导出。
     snapshot = report_snapshot(dict(stationId=sid, **period, filters=selected, records=rows))
     return dict(stationId=sid, **period, notice=NOTICE, supportsSupplement=True, supportsOriginal=True,
-                supportsGroupProgress=True, items=items, availableUnits=sorted(units), records=rows,
+                supportsOriginalItemName=True, supportsGroupProgress=True,
+                items=items, availableUnits=sorted(units), records=rows,
                 rewardFen=sum(r["amountFen"] for r in rows if r["kind"] == "reward"),
                 penaltyFen=sum(r["amountFen"] for r in rows if r["kind"] == "penalty"), snapshot=snapshot)
 
@@ -221,13 +222,17 @@ def _register(db, sid, rid, month, item, value, kind, amount, role, at, remark):
 
 
 def _original(fields):
-    check(isinstance(fields, dict) and fields.keys() <= {"unit", "reference", "value", "amountYuan", "totalYuan"},
-          400, "请核对原单字段")
+    allowed = {"unit", "reference", "itemName", "value", "amountYuan", "totalYuan"}
+    check(isinstance(fields, dict) and fields.keys() <= allowed, 400, "请核对原单字段")
     check(fields.get("unit") in ("分", "电量(kWh)"), 400, "请选择原单考核单位")
     if "reference" in fields:
         ref = fields["reference"]
         check(isinstance(ref, str) and ref == ref.strip() and ref.isprintable() and 1 <= len(ref) <= 40,
               400, "请填写不超过 40 字的虚构原单标识")
+    if "itemName" in fields:
+        name = fields["itemName"]
+        check(isinstance(name, str) and name == name.strip() and name.isprintable() and 1 <= len(name) <= 80,
+              400, "原单项目名称须为 1 至 80 字的单行文本，首尾不能有空白")
     values = fields.keys() & {"value", "amountYuan", "totalYuan"}
     check(values, 400, "请至少登记一项原单数值")
     for key in values:

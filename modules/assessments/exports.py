@@ -48,6 +48,9 @@ def records_csv(report):
 
     include = any("original" in row for row in report["records"])
     columns = ("原单标识", "原单考核单位", "原单考核值", "原单金额（元）", "原单总额（元，勿累加）") if include else ()
+    show_name = include and any(row.get("original", {}).get("itemName") for row in report["records"])
+    if show_name:
+        columns += ("原单项目名称",)
 
     show_progress = any("groupProgress" in row for row in report["records"])
     if show_progress:
@@ -60,6 +63,8 @@ def records_csv(report):
             original = row.get("original", {})
             extra = [original.get(key, "") for key in
                      ("reference", "unit", "value", "amountYuan", "totalYuan")] if include else []
+            if show_name:
+                extra.append(original.get("itemName", ""))
             if show_progress:
                 state = row.get("groupProgress")
                 extra.append(LABELS[state["status"]] if state else ("未登记" if original else "不适用"))
