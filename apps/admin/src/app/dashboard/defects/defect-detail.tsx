@@ -22,6 +22,7 @@ import { number, type Role } from "@/lib/power";
 
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { OrderCategoryReference } from "./category-dialog";
 import { CurrentDuration } from "./current-duration";
 import { DefectPhotoPicker, type StepImage } from "./defect-photos";
 import { lossText, Timeline } from "./defect-timeline";
@@ -680,9 +681,10 @@ export function DefectSummary({
           </Dialog>
         )}
       </div>
+      <OrderCategoryReference item={item} canReadHistory={!!history || !!currentCategory} />
       {currentCategory && (!currentCategory.enabled || currentCategory.name !== item.categoryName) && (
         <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
-          工单保留报缺时的类别名称，当前类别为{categoryLabel(currentCategory, false)}。
+          工单保留报缺时的类别名称，目录记录为{categoryLabel(currentCategory, false)}。
         </p>
       )}
       <p className="text-sm leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">{item.description}</p>

@@ -3,7 +3,14 @@ import { useState } from "react";
 import { ArrowLeft, History, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useResource } from "@/hooks/use-resource";
 import { roles, timestamp } from "@/lib/power";
@@ -11,51 +18,120 @@ import { roles, timestamp } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { CategoryEditor } from "./category-editor";
-import { type Category, type CategoryRevision, categoryPath, type ManagedCategory } from "./defects";
+import {
+  type Category,
+  type CategoryRevision,
+  categoryPath,
+  categoryStatus,
+  type Defect,
+  type ManagedCategory,
+  type RemovedCategory,
+} from "./defects";
 import { Choice } from "./fields";
 
-const events = { seed: "初始样例", create: "新增", update: "变更" };
+const events = { seed: "初始样例", create: "新增", update: "变更", remove: "移出目录" };
 
-export function CategoryHistory({ item, back }: { item: ManagedCategory; back: () => void }) {
-  const { station, role } = useStation();
-  const history = useResource<CategoryRevision[]>(role, `${categoryPath(station.id, item.id)}/history`);
+type CategoryRef = Pick<Category, "id" | "name" | "deviceType">;
+
+export function CategoryHistory({
+  item,
+  back,
+  stationId,
+}: {
+  item: CategoryRef;
+  back?: () => void;
+  stationId?: string;
+}) {
+  const { station, stations, role, actorId } = useStation();
+  const source = stationId === undefined ? station : stations.find((entry) => entry.id === stationId);
+  const history = useResource<CategoryRevision[]>(
+    role,
+    source ? `${categoryPath(source.id, item.id)}/history` : null,
+    actorId,
+  );
   return (
     <>
       <DialogHeader>
         <DialogTitle>类别变更历史</DialogTitle>
         <DialogDescription className="[overflow-wrap:anywhere]">
-          {station.name} · {item.deviceType} · {item.name}
+          {source?.name ?? "原单电站不可用"} · {item.deviceType} · {item.name} · #{item.id}
         </DialogDescription>
       </DialogHeader>
-      <Button className="w-fit" variant="outline" size="sm" onClick={back}>
-        <ArrowLeft />
-        返回类别列表
-      </Button>
-      {!history.data && <Pending {...history} />}
-      {history.data?.length === 0 && <Empty>暂无变更记录。</Empty>}
-      <ol className="divide-y">
-        {history.data
-          ?.slice()
-          .reverse()
-          .map((event) => (
-            <li key={event.version} className="space-y-1.5 py-3 first:pt-0">
-              <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                <span className="font-medium text-(--series-primary)">
-                  V{event.version} · {events[event.action]}
-                </span>
-                <span>{event.role === "system" ? "系统" : roles[event.role].name}</span>
-                <time dateTime={event.at} className="tabular-nums">
-                  {timestamp(event.at)}
-                </time>
-              </div>
-              <div className="font-medium [overflow-wrap:anywhere]">
-                {event.name} · {event.limitHours} 小时 · {event.enabled ? "已启用" : "已停用"}
-              </div>
-              {event.reason && <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{event.reason}</p>}
-            </li>
-          ))}
-      </ol>
+      {back && (
+        <Button className="w-fit" variant="outline" size="sm" onClick={back}>
+          <ArrowLeft />
+          返回类别列表
+        </Button>
+      )}
+      {stationId && (
+        <p className="text-muted-foreground text-xs">下列时限属于各版类别，原单未记录报缺时的类别版本和消缺时限。</p>
+      )}
+      {source && !history.data && <Pending {...history} />}
+      {history.data && <CategoryVersions rows={history.data} />}
     </>
+  );
+}
+
+export function CategoryVersions({ rows }: { rows: CategoryRevision[] }) {
+  if (!rows.length) return <Empty>暂无变更记录。</Empty>;
+  return (
+    <ol className="divide-y">
+      {rows
+        .slice()
+        .reverse()
+        .map((event) => (
+          <li key={event.version} className="space-y-1.5 py-3 first:pt-0">
+            <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+              <span className="font-medium text-(--series-primary)">
+                V{event.version} · {events[event.action]}
+              </span>
+              <span>{event.role === "system" ? "系统" : roles[event.role].name}</span>
+              <time dateTime={event.at} className="tabular-nums">
+                {timestamp(event.at)}
+              </time>
+            </div>
+            <div className="font-medium [overflow-wrap:anywhere]">
+              {event.name} · {event.limitHours} 小时 · {categoryStatus(event)}
+            </div>
+            {event.reason && <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{event.reason}</p>}
+          </li>
+        ))}
+    </ol>
+  );
+}
+
+export function CategoryHistoryButton({ item, stationId }: { item: CategoryRef; stationId?: string }) {
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button type="button" variant="outline" size="sm" aria-label={`查看类别 ${item.name} 的历版时限`}>
+          <History />
+          历版时限
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[90dvh] min-w-0 grid-cols-1 overflow-y-auto sm:max-w-3xl">
+        <CategoryHistory item={item} stationId={stationId} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function OrderCategoryReference({ item, canReadHistory }: { item: Defect; canReadHistory: boolean }) {
+  if (!item.categoryId) return null;
+  return (
+    <div className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs wrap-anywhere">
+      <span>原单类别编号 #{item.categoryId} · 未记录报缺时的类别版本和消缺时限。</span>
+      {canReadHistory && (
+        <CategoryHistoryButton
+          item={{
+            id: item.categoryId,
+            name: item.categoryName,
+            deviceType: item.deviceType?.trim() ? item.deviceType : "设备类型未记录",
+          }}
+          stationId={item.stationId}
+        />
+      )}
+    </div>
   );
 }
 
@@ -64,6 +140,7 @@ export type CategoryView = { mode: "create" } | { mode: "edit" | "toggle" | "his
 export function CategoryDialog({
   types,
   categories,
+  removedCategories,
   managed,
   readOnly,
   error,
@@ -73,6 +150,7 @@ export function CategoryDialog({
 }: {
   types: { id: string; name: string }[];
   categories?: Category[];
+  removedCategories?: RemovedCategory[];
   managed?: ManagedCategory[];
   readOnly: boolean;
   error?: string;
@@ -102,6 +180,7 @@ export function CategoryDialog({
         toggle={view.mode === "toggle"}
         types={types}
         categories={managed}
+        removedCategories={removedCategories}
         close={back}
         reload={() => {
           back();
@@ -127,7 +206,7 @@ export function CategoryDialog({
               <DialogTitle>缺陷类别{canWrite ? "管理" : "查询"}</DialogTitle>
               <DialogDescription>
                 {station.name} · 仅供虚构演示。
-                {categories && (managed ? "停用类别保留历史工单。" : "当前仅可查询启用类别。")}
+                {categories && (managed ? "仅列现行类别，停用类别保留历史工单。" : "当前仅可查询启用类别。")}
               </DialogDescription>
             </DialogHeader>
             <div className="flex flex-wrap items-center gap-2">

@@ -3,13 +3,23 @@ import { useEffect, useMemo, useState } from "react";
 import { ApiError, errorMessage, jsonRequest, stationPath } from "@/lib/api";
 import type { Role } from "@/lib/power";
 
-import { type Category, type Defect, type ManagedCategory, type Stats, type Status, statuses } from "./defects";
+import {
+  type Category,
+  type Defect,
+  type ManagedCategory,
+  type RemovedCategory,
+  type Stats,
+  type Status,
+  statuses,
+  validCategoryRows,
+} from "./defects";
 
 type Report = {
   stationId: string;
   items: Defect[];
   stats: Stats;
   categories: ManagedCategory[];
+  removedCategories?: RemovedCategory[];
   snapshot: string;
   supportsDescriptionFilter?: boolean;
   correctableIds?: string[];
@@ -18,6 +28,11 @@ type Report = {
 
 type LegacyReport = Omit<Report, "snapshot" | "categories"> & { snapshot: null; categories: Category[] };
 
+// 仅用于原单查询和统计查名。维护和报缺各自只读现行目录与可用候选。
+export function recordCategories(report: Pick<LegacyReport, "categories" | "removedCategories">) {
+  return report.removedCategories ? [...report.categories, ...report.removedCategories] : report.categories;
+}
+
 function missingRoute(error: unknown, message = "资源不存在") {
   return error instanceof ApiError && error.status === 404 && error.message === message;
 }
@@ -25,10 +40,29 @@ function missingRoute(error: unknown, message = "资源不存在") {
 export function managedCatalog(categories: Category[]): categories is ManagedCategory[] {
   return categories.every(
     (category) =>
+      !("action" in category && category.action === "remove") &&
       "enabled" in category &&
       typeof category.enabled === "boolean" &&
       "version" in category &&
       Number.isSafeInteger(category.version),
+  );
+}
+
+function validRemovedCategories(current: Category[], removed?: RemovedCategory[]) {
+  if (removed === undefined) return true;
+  const ids = new Set(current.map((item) => item.id));
+  return (
+    validCategoryRows(removed, false) &&
+    removed.every(
+      (row) =>
+        row.action === "remove" &&
+        row.enabled === false &&
+        !ids.has(row.id) &&
+        typeof row.reason === "string" &&
+        (row.role === "operator" || row.role === "system") &&
+        typeof row.at === "string" &&
+        Number.isFinite(Date.parse(row.at)),
+    )
   );
 }
 
@@ -78,6 +112,7 @@ async function readReport(role: Role, stationId: string, query: string, signal: 
     !data.stats.byDeviceType ||
     !Array.isArray(data.items) ||
     !Array.isArray(data.categories) ||
+    !validRemovedCategories(data.categories, data.removedCategories) ||
     (data.snapshot !== null && !managedCatalog(data.categories))
   ) {
     throw new ApiError("缺陷明细、统计或类别数据不完整，请重新加载。", 0);

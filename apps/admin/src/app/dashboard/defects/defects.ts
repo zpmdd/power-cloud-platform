@@ -22,11 +22,12 @@ export type Action = "start" | "progress" | "submit" | "return" | "archive";
 export type Category = { id: string; deviceType: string; name: string; limitHours: number };
 export type ManagedCategory = Category & { enabled: boolean; version: number };
 export type CategoryRevision = ManagedCategory & {
-  action: "seed" | "create" | "update";
+  action: "seed" | "create" | "update" | "remove";
   role: "system" | "operator";
   at: string;
   reason: string;
 };
+export type RemovedCategory = CategoryRevision & { action: "remove"; enabled: false };
 type ReportDetails = {
   discoveredBy?: string;
   affectedPowerKw?: number;
@@ -119,9 +120,14 @@ export function elapsedText(seconds?: number | null) {
   return [hours && `${hours} 小时`, minutes && `${minutes} 分`, `${seconds % 60} 秒`].filter(Boolean).join(" ");
 }
 
+export function categoryStatus(item: ManagedCategory) {
+  if ("action" in item && item.action === "remove") return "已移出";
+  return item.enabled ? "已启用" : "已停用";
+}
+
 export function categoryLabel(item: Category | ManagedCategory, showType = true) {
   const prefix = showType ? `${item.deviceType} · ` : "";
-  const status = "enabled" in item && !item.enabled ? "（已停用）" : "";
+  const status = "enabled" in item && !item.enabled ? `（${categoryStatus(item)}）` : "";
   return `${prefix}「${item.name}」${status}`;
 }
 
@@ -231,7 +237,7 @@ type Report = ReportDetails &
     discoveredAt?: string;
   };
 
-export function validReportCategories(rows: unknown, legacy: boolean): rows is (Category & { version?: number })[] {
+export function validCategoryRows(rows: unknown, legacy: boolean): rows is (Category & { version?: number })[] {
   if (!Array.isArray(rows)) return false;
   const ids = new Set<string>();
   for (const row of rows) {
@@ -251,6 +257,13 @@ export function validReportCategories(rows: unknown, legacy: boolean): rows is (
     ids.add(row.id);
   }
   return true;
+}
+
+export function validReportCategories(rows: unknown, legacy: boolean): rows is (Category & { version?: number })[] {
+  return (
+    validCategoryRows(rows, legacy) &&
+    rows.every((row) => !("action" in row && row.action === "remove") && !("enabled" in row && row.enabled === false))
+  );
 }
 
 export function reportDefect(

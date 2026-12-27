@@ -1,6 +1,7 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { roles } from "@/lib/power";
 
+import { OrderCategoryReference } from "./category-dialog";
 import { FaultHours } from "./current-duration";
 import { DefectPhotos } from "./defect-photos";
 import { ReviewRecords } from "./defect-timeline";
@@ -102,6 +103,7 @@ export function WorkSummary({
           </dd>
         </div>
       </dl>
+      <OrderCategoryReference item={item} canReadHistory={!!history} />
       <p className="text-muted-foreground text-xs">
         时间均为东八区。故障时长按发现至本次记录恢复计算，起止时刻不全时显示“—”。报缺时间 {timeText(item.reportedAt)} ·
         损失电量 {item.lostKwh == null ? "未填" : `${item.lostKwh} kWh`}

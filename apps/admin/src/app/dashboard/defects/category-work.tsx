@@ -5,6 +5,7 @@ import { Ban, History, Pencil, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import type { Device } from "@/lib/power";
@@ -14,7 +15,8 @@ import { Pending } from "../_components/state";
 import { ListTools, useTableRows } from "../organization/list-tools";
 import { CategoryHistory, type CategoryView } from "./category-dialog";
 import { CategoryEditor } from "./category-editor";
-import type { Category, ManagedCategory } from "./defects";
+import type { Category, ManagedCategory, RemovedCategory } from "./defects";
+import { RemovedCategories } from "./removed-categories";
 import { managedCatalog, useDefectReport } from "./use-defect-report";
 
 // 导航项不创建类别。新增时只允许选择本站设备清单中的实际类型。
@@ -53,6 +55,8 @@ export function CategoryWork({ select }: { select: SelectCategory }) {
   const { station, role, actorId } = useStation();
   const [deviceType, choose] = useState(deviceGroups[0]);
   const [keyword, setKeyword] = useState("");
+  const [directory, setDirectory] = useState("current");
+  const [removedKeyword, setRemovedKeyword] = useState("");
   const report = useDefectReport(role, station.id, "");
   const devices = useResource<(Device & { stationId?: string })[]>(role, stationPath(station.id, "devices"), actorId);
   function reload() {
@@ -68,7 +72,7 @@ export function CategoryWork({ select }: { select: SelectCategory }) {
       />
     );
   }
-  return (
+  const current = (
     <CategoryList
       deviceType={deviceType}
       choose={choose}
@@ -76,10 +80,33 @@ export function CategoryWork({ select }: { select: SelectCategory }) {
       setKeyword={setKeyword}
       types={[...new Set(devices.data.map((d) => d.type))]}
       categories={report.data.categories}
+      removedCategories={report.data.removedCategories}
       readOnly={role !== "operator" || !report.data.snapshot}
       select={select}
       reload={reload}
     />
+  );
+  if (!report.data.snapshot) return current;
+  const removed = report.data.removedCategories ?? [];
+  return (
+    <Tabs value={directory} onValueChange={setDirectory} className="min-w-0">
+      <TabsList aria-label="缺陷类别目录">
+        <TabsTrigger value="current">现行目录</TabsTrigger>
+        <TabsTrigger value="removed">已移出（{removed.length}）</TabsTrigger>
+      </TabsList>
+      <TabsContent value="current" className="min-w-0">
+        {current}
+      </TabsContent>
+      <TabsContent value="removed" className="min-w-0">
+        <RemovedCategories
+          records={removed}
+          keyword={removedKeyword}
+          setKeyword={setRemovedKeyword}
+          select={select}
+          reload={reload}
+        />
+      </TabsContent>
+    </Tabs>
   );
 }
 
@@ -97,6 +124,7 @@ export function CategoryList({
   setKeyword,
   types,
   categories,
+  removedCategories,
   readOnly,
   select,
   reload,
@@ -107,6 +135,7 @@ export function CategoryList({
   setKeyword: (text: string) => void;
   types: string[];
   categories: Category[];
+  removedCategories?: RemovedCategory[];
   readOnly: boolean;
   select: SelectCategory;
   reload: () => void;
@@ -356,6 +385,7 @@ export function CategoryList({
             toggle={view.mode === "toggle"}
             types={types.map((name) => ({ id: name, name }))}
             categories={managed}
+            removedCategories={removedCategories}
             close={close}
             reload={(saved) => {
               close();

@@ -29,7 +29,7 @@ import {
   periodHeaders,
   periodRule,
 } from "./statistics-period";
-import { useDefectReport } from "./use-defect-report";
+import { recordCategories, useDefectReport } from "./use-defect-report";
 
 type ReportSite = Station & { owner: string; approvedMW: number | null };
 
@@ -172,7 +172,7 @@ function StationStatistics({ sites, retry }: { sites: Station[]; retry: () => vo
         site={selected}
         stats={data?.stats}
         counts={counts}
-        categories={data?.categories}
+        categories={data && recordCategories(data)}
         pending={query && !data ? <Pending error={report.error} reload={report.reload} /> : null}
       />
     </div>

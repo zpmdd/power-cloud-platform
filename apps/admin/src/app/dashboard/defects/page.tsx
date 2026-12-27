@@ -41,7 +41,7 @@ import { ReportDialog } from "./report-dialog";
 import { selectOrder } from "./selection";
 import { Statistics } from "./statistics";
 import { StatisticsWork } from "./statistics-work";
-import { managedCatalog, useDefectReport } from "./use-defect-report";
+import { managedCatalog, recordCategories, useDefectReport } from "./use-defect-report";
 import { WithdrawnOrders } from "./withdrawn-orders";
 import type { WorkTarget } from "./work-table";
 
@@ -122,7 +122,7 @@ export default function DefectsPage() {
   const report = useViewState();
   let hint = roleHints[role];
   if (view === "categories") {
-    hint = role === "operator" ? "按设备类型维护本站类别，停用后保留历史工单" : "本站类别只读";
+    hint = role === "operator" ? "停用类别仍在现行目录，已移出类别仅供查阅" : "本站类别只读";
   }
   if (view === "work" && entry === "resolution-review") {
     hint = role === "reviewer" ? "仅列待审核工单，查看后可退回或归档" : "仅列待审核工单，当前岗位只读";
@@ -258,6 +258,7 @@ function StationDefects({
   const records = data?.items;
   const stats = data?.stats;
   const categories = data?.categories;
+  const lookup = data ? recordCategories(data) : [];
   const legacy = data?.snapshot === null;
   const managed = categories && managedCatalog(categories) ? categories : undefined;
   const workOrders = !readOnly && !legacy;
@@ -275,7 +276,7 @@ function StationDefects({
   const types = [...new Set(allDevices.map((device) => device.type))].map((name) => ({ id: name, name }));
   const deviceOptions = allDevices.filter((device) => !filters.deviceType || device.type === filters.deviceType);
   const type = deviceOptions.find((device) => device.id === filters.deviceId)?.type ?? filters.deviceType;
-  const categoryOptions = (categories ?? [])
+  const categoryOptions = lookup
     .filter((category) => !type || category.deviceType === type)
     .map((category) => ({ id: category.id, name: categoryLabel(category, !type), textValue: category.name }));
   const { setFilters: saveFilters } = criteria;
@@ -301,6 +302,10 @@ function StationDefects({
     return next && review && row?.status !== "submitted" ? undefined : row;
   }
   const selected = selection(target);
+  const categoryRecord =
+    selected &&
+    (managed?.find((item) => item.id === selected.categoryId) ??
+      data?.removedCategories?.find((item) => item.id === selected.categoryId));
   const missingId = workOrders && !selected && !review ? (target?.id ?? sourceId) : undefined;
   // Keep supported fields usable while the next query is loading.
   const [supportsRecovery, setSupportsRecovery] = useState(false);
@@ -523,7 +528,7 @@ function StationDefects({
         <div inert={saving}>
           <Statistics
             stats={data.stats}
-            categories={data.categories}
+            categories={lookup}
             records={data.items}
             filters={filters}
             drill={drill}
@@ -611,7 +616,7 @@ function StationDefects({
               id={selected.id}
               guard={guard}
               reviewVersion={review && target ? selected.version : undefined}
-              currentCategory={managed?.find((item) => item.id === selected.categoryId)}
+              currentCategory={categoryRecord}
               refresh={() => {
                 if (!target && sourceId === undefined) select(selected.id);
                 report.reload();
@@ -620,10 +625,7 @@ function StationDefects({
           )}
           {selected && !workOrders && (
             <section className="panel">
-              <DefectSummary
-                item={selected}
-                currentCategory={managed?.find((item) => item.id === selected.categoryId)}
-              />
+              <DefectSummary item={selected} currentCategory={categoryRecord} />
               <div className="space-y-2 p-4 text-sm @xl:px-5">
                 <h3 className="panel-title">最新处理结果</h3>
                 <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{selected.result || "尚未提交处理结果"}</p>
@@ -637,6 +639,7 @@ function StationDefects({
         <CategoryDialog
           types={types}
           categories={categories}
+          removedCategories={data?.removedCategories}
           managed={managed}
           readOnly={legacy}
           error={report.error}

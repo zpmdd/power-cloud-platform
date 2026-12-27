@@ -18,7 +18,7 @@ import { useOperation } from "@/hooks/use-resource";
 
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
-import { type ManagedCategory, saveCategory } from "./defects";
+import { type ManagedCategory, type RemovedCategory, saveCategory } from "./defects";
 import { Choice } from "./fields";
 
 export function CategoryEditor({
@@ -27,6 +27,7 @@ export function CategoryEditor({
   toggle,
   types,
   categories,
+  removedCategories = [],
   close,
   reload,
 }: {
@@ -35,6 +36,7 @@ export function CategoryEditor({
   toggle: boolean;
   types: { id: string; name: string }[];
   categories: ManagedCategory[];
+  removedCategories?: RemovedCategory[];
   close: () => void;
   reload: (saved?: ManagedCategory) => void;
 }) {
@@ -50,7 +52,7 @@ export function CategoryEditor({
   const operation = toggle ? toggleLabel : editLabel;
   const limitHours = Number(hours);
   const validHours = /^\d+$/.test(hours) && limitHours >= 1 && limitHours <= 8760;
-  const duplicate = categories.some(
+  const duplicate = [...categories, ...removedCategories].some(
     (other) =>
       other.id !== item?.id &&
       other.deviceType === deviceType &&
@@ -148,7 +150,7 @@ export function CategoryEditor({
                 />
                 {duplicate && (
                   <p className="text-destructive text-xs" role="alert">
-                    此设备类型已有同名类别，请检查启用和停用项。
+                    此设备类型已有同名类别，请检查现行目录及移出记录。
                   </p>
                 )}
               </div>
