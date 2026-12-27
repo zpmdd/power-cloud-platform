@@ -5,7 +5,7 @@ import re
 from datetime import date, timedelta
 
 from domain import Problem, check, report_snapshot
-from .overview import overview
+from .overview import _business_day, overview
 
 METRICS = {
     "inspectionCount": ("安全生产检查", "实际检查日"),
@@ -37,13 +37,17 @@ def period(filters):
     return dict(periodType=kind, period=value, startDate=start.isoformat(), endDate=end.isoformat())
 
 
-def _matches(kind, entry, start, end):
+def _matches(kind, entry, start, end, *, with_links=False):
     if kind == "inspections":
         checked = entry["checkedDate"]
         if checked and start <= checked <= end:
             yield "inspectionCount", checked, entry["version"]
         return
 
+    if with_links:
+        day = _business_day(entry.get("completedAt"))
+        if start <= day <= end:
+            yield "hazardCompletion", day, entry["version"]
     found = entry["foundDate"]
     if found > end:
         return
@@ -66,12 +70,16 @@ def report_rows(db, sid, dates, project, *, versions=None, with_links=False):
     """汇总、下钻和导出按相同的逐条记录计数。"""
     rows = db.execute("SELECT kind, data FROM safety_records WHERE station=? ORDER BY pc_order DESC",
                       (sid,))
+    yield from _report_items(rows, sid, dates, project, versions=versions, with_links=with_links)
+
+
+def _report_items(rows, sid, dates, project, *, versions=None, with_links=False):
     for kind, data in rows:
         entry = json.loads(data)
         name = entry.get("project") or ""
         if project and name != project:
             continue
-        for metric, day, version in _matches(kind, entry, dates["startDate"], dates["endDate"]):
+        for metric, day, version in _matches(kind, entry, dates["startDate"], dates["endDate"], with_links=with_links):
             if versions is not None:
                 # 整改等明细使用动作发生时的版本，另保留来源单据的当前版本。
                 versions.setdefault(kind, {})[entry["id"]] = entry.get("version")
@@ -82,6 +90,10 @@ def report_rows(db, sid, dates, project, *, versions=None, with_links=False):
                 check(entry.get("stationId") == sid, 409, "检查或隐患的站点与报表不符")
                 row.update(inspector=entry.get("inspector"), inspectionId=entry.get("inspectionId"),
                            sourceVersion=entry.get("version"))
+                if metric == "inspectionCount":
+                    row.update(problemCount=entry.get("problemCount"), rectifiedCount=entry.get("rectifiedCount"))
+                elif metric == "hazardCompletion":
+                    row["completedAt"] = entry["completedAt"]
             yield metric, row
 
 

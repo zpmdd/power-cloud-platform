@@ -1,7 +1,7 @@
 """电力云平台 · 安全生产检查、隐患治理与复查。种子数据均为虚构。"""
 import json
 import re
-from datetime import date
+from datetime import date, datetime
 from uuid import uuid4
 
 from domain import Problem, station_allowed, check, now
@@ -195,6 +195,46 @@ def _revise(db, sid, kind, ident, role, body):
     return _save(db, sid, kind, ident, entry)
 
 
+def _completion(value, found, at):
+    check(isinstance(value, str) and re.fullmatch(
+        r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?(\+08:00)?", value),
+        400, "请填写北京时间的实际完成时刻")
+    try:
+        stamp = datetime.fromisoformat(value.removesuffix("+08:00")).isoformat(timespec="seconds") + "+08:00"
+    except ValueError:
+        raise Problem(400, "实际完成时间无效") from None
+    check(found <= stamp[:10] and stamp <= at, 400, "实际完成时间不能早于发现日或晚于当前时间")
+    return stamp
+
+
+def _record_action(entry, action, role, status, body, at):
+    fields = {"action", "version", "note"}
+    if action == "execute":
+        fields.update(("checkedDate", "problemCount", "rectifiedCount"))
+    elif action == "submit":
+        fields.add("completedAt")
+    check(body.keys() <= fields)
+    note = _text(body, "note", required=action != "archive")
+    reported = {}
+    if action == "execute":
+        checked = _day(body, "checkedDate")
+        check(checked <= at[:10], 400, "检查日期不能晚于今天")
+        for key, label in (("problemCount", "发现问题数量"), ("rectifiedCount", "整改数量")):
+            value = body.get(key)
+            if value is not None:
+                check(type(value) is int and 0 <= value < 2 ** 53, 400, f"{label}须为可准确表示的非负整数")
+                reported[key] = value
+        entry.update(checkedDate=checked, result=note)
+    elif action == "submit":
+        if body.get("completedAt") is not None:
+            reported["completedAt"] = _completion(body["completedAt"], entry["foundDate"], at)
+        # 每次整改单独自述。重提未填时只保留上次提交的历史值。
+        entry.pop("completedAt", None)
+        entry["rectification"] = note
+    entry.update(reported)
+    _record(entry, action, role, at, note, status, **reported)
+
+
 def _change(db, sid, kind, ident, role, body):
     action = _text(body, "action")
     check(action in TRANSITIONS[kind], 400, "动作无效")
@@ -204,22 +244,10 @@ def _change(db, sid, kind, ident, role, body):
     check(type(body.get("version")) is int, 400, "版本无效")
     check(body["version"] == entry["version"], 409, "记录已变更，请刷新")
     check(entry["status"] in allowed, 409, "当前状态不允许此操作")
-    fields = {"action", "version", "note"}
-    if action == "execute":
-        fields.add("checkedDate")
-    check(body.keys() <= fields)
-    note = _text(body, "note", required=action != "archive")
-    at = now()
-    if action == "execute":
-        checked = _day(body, "checkedDate")
-        check(checked <= at[:10], 400, "检查日期不能晚于今天")
-        entry.update(checkedDate=checked, result=note)
-    elif action == "submit":
-        entry["rectification"] = note
-    elif kind == "inspections" and action == "archive":
+    if kind == "inspections" and action == "archive":
         check(all(h["status"] == "archived" for h in _linked(db, sid, ident)),
               409, "检查仍有关联隐患未销号")
-    _record(entry, action, role, at, note, status)
+    _record_action(entry, action, role, status, body, now())
     return _save(db, sid, kind, ident, entry)
 
 

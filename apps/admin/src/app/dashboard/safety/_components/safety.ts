@@ -6,15 +6,18 @@ export type Action = "execute" | "submit" | "return" | "archive";
 export const planFields = ["project", "unit", "inspector", "plannedDate", "content"] as const;
 export const assignmentFields = ["owner", "dueDate"] as const;
 export type Snapshot = Partial<Record<(typeof planFields)[number] | (typeof assignmentFields)[number], string>>;
-type HistoryEntry = {
-  action: "plan" | "register" | "revise" | "reassign" | Action;
-  role: Role;
-  note: string;
-  at: string;
-  version?: number;
-  before?: Snapshot;
-  after?: Snapshot;
-};
+export type CheckReport = { problemCount?: number; rectifiedCount?: number };
+type FixReport = { completedAt?: string };
+type HistoryEntry = CheckReport &
+  FixReport & {
+    action: "plan" | "register" | "revise" | "reassign" | Action;
+    role: Role;
+    note: string;
+    at: string;
+    version?: number;
+    before?: Snapshot;
+    after?: Snapshot;
+  };
 
 type Entry = {
   id: string;
@@ -25,26 +28,28 @@ type Entry = {
   history: HistoryEntry[];
 };
 
-export type Inspection = Entry & {
-  status: "planned" | "executed" | "archived";
-  unit: string;
-  inspector?: string;
-  content: string;
-  plannedDate: string;
-  checkedDate: string | null;
-  result: string;
-};
+export type Inspection = Entry &
+  CheckReport & {
+    status: "planned" | "executed" | "archived";
+    unit: string;
+    inspector?: string;
+    content: string;
+    plannedDate: string;
+    checkedDate: string | null;
+    result: string;
+  };
 
-export type Hazard = Entry & {
-  status: "registered" | "submitted" | "returned" | "archived";
-  inspectionId: string | null;
-  location: string;
-  description: string;
-  owner: string;
-  foundDate: string;
-  dueDate: string;
-  rectification: string;
-};
+export type Hazard = Entry &
+  FixReport & {
+    status: "registered" | "submitted" | "returned" | "archived";
+    inspectionId: string | null;
+    location: string;
+    description: string;
+    owner: string;
+    foundDate: string;
+    dueDate: string;
+    rectification: string;
+  };
 
 export type SafetyRecord = Inspection | Hazard;
 
@@ -197,8 +202,9 @@ export function updateRecord(
   note: string,
   checkedDate: string,
   signal: AbortSignal,
+  reported: CheckReport | FixReport = {},
 ) {
-  const body = { action, version: row.version, note: note.trim() };
+  const body = { ...reported, action, version: row.version, note: note.trim() };
   return postRecord(
     role,
     row.stationId,

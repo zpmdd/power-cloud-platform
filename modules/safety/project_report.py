@@ -26,6 +26,8 @@ def project_rows(sid, dates, records, events, *, organization=None, archives=())
                           if organization and name and name == organization["project"] else None)
             groups[name] = dict(project=name, productionDepartment=department,
                                 inspectors=set(), missingInspector=False, events=[], ticketCounts={},
+                                problemCount=None, rectifiedCount=None, problemReports=0, rectifiedReports=0,
+                                hazardCompletions=[],
                                 eventCounts=None if events is None else dict.fromkeys(EVENTS, 0),
                                 checks=set(), linked={}, closed=set(), **dict.fromkeys(METRICS, 0))
         return groups[name]
@@ -33,11 +35,19 @@ def project_rows(sid, dates, records, events, *, organization=None, archives=())
     for metric, item in records:
         name = item["project"]
         row = group(name)
-        row[metric] += 1
         ident = item["id"]
         versions[name].setdefault(item["kind"], {})[ident] = item.get("sourceVersion", item["version"])
+        if metric == "hazardCompletion":
+            row["hazardCompletions"].append(dict(id=ident, completedAt=item["completedAt"]))
+            continue
+        row[metric] += 1
         if metric == "inspectionCount":
             row["checks"].add(ident)
+            for key, reported in (("problemCount", "problemReports"), ("rectifiedCount", "rectifiedReports")):
+                value = item.get(key)
+                if value is not None:
+                    row[key] = (row[key] or 0) + value
+                    row[reported] += 1
             if item.get("inspector"):
                 row["inspectors"].add(item["inspector"])
             else:
@@ -86,6 +96,7 @@ def project_rows(sid, dates, records, events, *, organization=None, archives=())
 
     rows = []
     for name, row in sorted(groups.items()):
+        row["hazardCompletions"].sort(key=lambda item: (item["completedAt"], item["id"]))
         row["accidentCounts"] = equipment.accident_counts(row.pop("events"))
         for counts in row["ticketCounts"].values():
             if counts["judged"]:
@@ -158,12 +169,14 @@ def project_csv(sid, dates, rows):
                      *(f"{label}（{basis}）" for label, basis in METRICS.values()),
                      *(f"{ticket} · {column}（份）" for ticket in WORK_TICKETS
                        for column in ("合格", "已判定", "判定未提供")),
-                     "统计口径"])
+                     "统计口径", "已填发现问题数量的检查（次）", "已填整改数量的检查（次）",
+                     "隐患实际完成时间（最近一次自述，东八区，含编号）"])
     for row in rows:
         inspectors = "、".join(row["inspectors"])
         if inspectors and row["missingInspector"]:
             inspectors += "（部分未采集）"
         counts = row["eventCounts"]
+        completions = "\n".join(f'{item["completedAt"]} · #{item["id"]}' for item in row["hazardCompletions"])
         totals, judgments = [], []
         for subtype in WORK_TICKETS:
             stat = row["ticketCounts"].get(subtype)
@@ -178,8 +191,12 @@ def project_csv(sid, dates, rows):
                          _cell(row["productionDepartment"] or MISSING),
                          _cell(row["project"]) if row["project"] else "未填项目部",
                          *(row["accidentCounts"].get(key, MISSING) for key in equipment.ACCIDENT_TYPES),
-                         _cell(inspectors or MISSING), MISSING, MISSING, *totals,
+                         _cell(inspectors or MISSING),
+                         row["problemCount"] if row["problemReports"] else MISSING,
+                         row["rectifiedCount"] if row["rectifiedReports"] else MISSING, *totals,
                          *(counts[key] if counts is not None else MISSING for key in EVENTS),
                          row["linkedCount"], row["linkedClosed"], *(row[key] for key in METRICS),
-                         *judgments, "事故按发生日及登记自述。工作票按归档日含作废留档，合格率按合格份数除以已判定份数。"])
+                         *judgments, "事故按发生日及登记自述。工作票按归档日含作废留档，合格率按合格份数除以已判定份数。"
+                         "问题和整改各按实际检查日汇总已填自述项数。隐患按最近一次提交自述的完成日列示，与销号分开。",
+                         row["problemReports"], row["rectifiedReports"], _cell(completions or MISSING)])
     return f"{sid}-safety-projects-{dates['period']}.csv", "text/csv", "\ufeff" + output.getvalue()

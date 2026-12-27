@@ -16,6 +16,7 @@ import { HazardConditions } from "./hazard-filters";
 import { HazardTemplate } from "./hazard-import";
 import {
   closedTime,
+  completionTime,
   emptyHazardFilters,
   hazardFilterError,
   lastSubmission,
@@ -374,6 +375,7 @@ export function Records({
                         <th>检查内容</th>
                         <th>检查时间</th>
                         <th>检查人</th>
+                        <th>发现问题 / 整改（自述项数）</th>
                         <th>归档时间</th>
                       </>
                     ) : (
@@ -382,7 +384,7 @@ export function Records({
                         <th>隐患内容</th>
                         <th>负责人</th>
                         <th>发现时间</th>
-                        <th>完成时间</th>
+                        <th>完成时间（自述）</th>
                         <th>最近提交 / 复查销号</th>
                       </>
                     )}
@@ -554,6 +556,9 @@ function WorkColumns({ row }: { row: SafetyRecord }) {
       <td className="max-w-44 truncate" title={row.inspector}>
         {row.inspector?.trim() ? row.inspector : "未采集"}
       </td>
+      <td>
+        {row.problemCount ?? "未填"} / {row.rectifiedCount ?? "未填"}
+      </td>
     </>
   ) : (
     <>
@@ -564,7 +569,9 @@ function WorkColumns({ row }: { row: SafetyRecord }) {
         {validDay(row.foundDate) ? row.foundDate : "未采集"}
         <div className="text-muted-foreground text-xs">期限 {row.dueDate}</div>
       </td>
-      <td title="现有记录只区分提交整改与复查销号，未单独采集完成时间">未采集</td>
+      <td className="whitespace-nowrap" title="最近一次提交整改时自述的实际完成时间（北京时间）">
+        {completionTime(row) || "未填"}
+      </td>
     </>
   );
 }

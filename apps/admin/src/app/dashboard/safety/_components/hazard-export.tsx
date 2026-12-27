@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import type { Station } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
-import { closedTime, lastSubmission, validDay } from "./hazard-ledger";
+import { closedTime, completionTime, lastSubmission, validDay } from "./hazard-ledger";
 import { type Hazard, hazardLabels } from "./safety";
 
 function cell(value: string | number | null | undefined) {
@@ -36,6 +36,7 @@ export function hazardCsv(station: Station, rows: Hazard[]) {
     "复查销号时间（东八区）",
     "当前状态",
     "版本",
+    "实际完成时间（最近一次提交自述，东八区）",
   ];
   const lines = rows.map((row) => {
     if (row.stationId !== station.id) throw new Error("隐患所属电站不一致");
@@ -55,6 +56,7 @@ export function hazardCsv(station: Station, rows: Hazard[]) {
       closedTime(row),
       hazardLabels[row.status],
       row.version,
+      completionTime(row),
     ];
   });
   return `\uFEFF${[headers, ...lines].map((line) => line.map(cell).join(",")).join("\r\n")}\r\n`;

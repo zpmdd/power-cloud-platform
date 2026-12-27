@@ -44,6 +44,11 @@ export function closedTime(row: Hazard) {
   return row.status === "archived" ? localTime(row.archivedAt) : "";
 }
 
+export function completionTime(row: { completedAt?: string }) {
+  const value = localTime(row.completedAt);
+  return value.length === 19 ? value : "";
+}
+
 export function lastSubmission(row: Hazard) {
   if (!Array.isArray(row.history)) return "";
   return localTime(row.history.findLast((entry) => entry.action === "submit")?.at);

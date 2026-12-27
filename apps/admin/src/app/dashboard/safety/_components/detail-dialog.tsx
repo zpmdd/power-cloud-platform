@@ -19,6 +19,7 @@ import { roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { Failure, Pending } from "../../_components/state";
+import { completionTime } from "./hazard-ledger";
 import { ReturnReason } from "./record-fields";
 import { Status } from "./records";
 import { RevisionDialog } from "./revision-dialog";
@@ -167,6 +168,14 @@ function Timeline({ row }: { row: SafetyRecord }) {
                   {entry.note}
                 </p>
               )}
+              {entry.action === "execute" && (
+                <p className="text-muted-foreground text-xs">
+                  检查自述（项） · 发现问题 {entry.problemCount ?? "未填"} · 整改 {entry.rectifiedCount ?? "未填"}
+                </p>
+              )}
+              {entry.action === "submit" && (
+                <p className="text-muted-foreground text-xs">本次自述完成时间 · {completionTime(entry) || "未填"}</p>
+              )}
               {revision && entry.before && entry.after && (
                 <Changes plan={entry.action === "revise"} before={entry.before} after={entry.after} />
               )}
@@ -186,12 +195,15 @@ function Summary({ row }: { row: SafetyRecord }) {
         ["检查人", row.inspector?.length ? row.inspector : "未填"],
         ["计划日期", row.plannedDate],
         ["实际检查日", row.checkedDate ?? "尚未执行"],
+        ["发现问题数量（自述）", row.problemCount ?? "未填"],
+        ["整改数量（自述）", row.rectifiedCount ?? "未填"],
       ]
     : [
         ["整改责任人", row.owner],
         ["发现日期", row.foundDate],
         ["整改期限", row.dueDate],
         ["隐患位置", row.location],
+        ["完成时间（最近自述，东八区）", completionTime(row) || "未填"],
       ];
   const result = check ? row.result : row.rectification;
   return (
@@ -224,12 +236,18 @@ function Summary({ row }: { row: SafetyRecord }) {
 
 type DetailProps = DialogProps & { row: SafetyRecord; open: Props["open"]; edit?: boolean };
 
+const countLabels = { problemCount: "发现问题数量", rectifiedCount: "整改数量" };
+const countFields = Object.keys(countLabels) as (keyof typeof countLabels)[];
+const validCount = (value: string) => !value || (/^\d+$/.test(value) && Number.isSafeInteger(Number(value)));
+
 function DetailContent({ row, open, saved, refresh, close, edit = false }: DetailProps) {
   const { station, role } = useStation();
   const check = isInspection(row);
   const { busy, failure, execute } = useOperation();
   const [note, setNote] = useState("");
   const [checkedDate, setCheckedDate] = useState(today);
+  const [counts, setCounts] = useState({ problemCount: "", rectifiedCount: "" });
+  const [completedAt, setCompletedAt] = useState<string | null>("");
   const [confirm, setConfirm] = useState(false);
   const [editing, setEditing] = useState(edit);
   const linked = useResource<Hazard[]>(
@@ -246,6 +264,8 @@ function DetailContent({ row, open, saved, refresh, close, edit = false }: Detai
   const submitFix = allowed.includes("submit");
   const editable = canRevise(role, row);
   const dateValid = /^[1-9]\d{3}-\d{2}-\d{2}$/.test(checkedDate) && checkedDate <= today();
+  const countsValid = countFields.every((key) => validCount(counts[key]));
+  const completionValid = completedAt !== null && completedAt <= timestamp(new Date().toISOString()).replace(" ", "T");
   const archiveText = check ? "归档检查" : "复查销号";
   const notesLabel = check ? "检查结果" : "整改说明";
   const reviewHint = check ? "可选填归档意见" : "退回时请说明原因，通过时可选填";
@@ -259,10 +279,16 @@ function DetailContent({ row, open, saved, refresh, close, edit = false }: Detai
   function perform(action: Action) {
     if (blocked || !allowed.includes(action)) return;
     if (action !== "archive" && !note.trim()) return;
-    if (action === "execute" && !dateValid) return;
+    if (action === "execute" && (!dateValid || !countsValid)) return;
+    if (action === "submit" && !completionValid) return;
     if (action === "archive" && (!canArchive || !confirm)) return;
+    const reported = {
+      ...(action === "execute" && counts.problemCount !== "" && { problemCount: Number(counts.problemCount) }),
+      ...(action === "execute" && counts.rectifiedCount !== "" && { rectifiedCount: Number(counts.rectifiedCount) }),
+      ...(action === "submit" && completedAt && { completedAt }),
+    };
     void execute(
-      (signal) => updateRecord(role, row, action, note, checkedDate, signal),
+      (signal) => updateRecord(role, row, action, note, checkedDate, signal, reported),
       (next) => saved(next, messages[action]),
     );
   }
@@ -388,6 +414,56 @@ function DetailContent({ row, open, saved, refresh, close, edit = false }: Detai
               aria-invalid={!dateValid}
             />
             {!dateValid && <p className="text-destructive text-xs">请填写不晚于今天的检查日期。</p>}
+            <div className="grid gap-3 pt-1 sm:grid-cols-2">
+              {countFields.map((key) => (
+                <div key={key} className="space-y-2">
+                  <Label htmlFor={key}>{countLabels[key]}（项，选填）</Label>
+                  <Input
+                    id={key}
+                    inputMode="numeric"
+                    value={counts[key]}
+                    disabled={blocked}
+                    aria-invalid={!validCount(counts[key])}
+                    onChange={(event) => setCounts({ ...counts, [key]: event.target.value })}
+                  />
+                </div>
+              ))}
+            </div>
+            <p className="text-muted-foreground text-xs">
+              虚构检查自述。两项分别按实际检查日计入本项目周月报，留空不计，填 0 表示实报零项。
+            </p>
+            {!countsValid && (
+              <p role="alert" className="text-destructive text-xs">
+                数量须为可准确表示的非负整数。
+              </p>
+            )}
+          </div>
+        )}
+        {submitFix && !check && (
+          <div className="min-w-0 space-y-2">
+            <Label htmlFor="safety-completed">实际完成时间（北京时间，选填）</Label>
+            <Input
+              id="safety-completed"
+              className="min-w-0"
+              type="datetime-local"
+              defaultValue={completedAt ?? ""}
+              step={1}
+              min={`${row.foundDate}T00:00`}
+              disabled={blocked}
+              aria-invalid={!completionValid}
+              onInput={(event) => {
+                const input = event.currentTarget;
+                setCompletedAt(input.validity.valid ? input.value : null);
+              }}
+            />
+            <p className="text-muted-foreground text-xs">
+              虚构整改自述，按完成日列入周月报。重提留空只保留历次记录，提交后仍需复查。
+            </p>
+            {!completionValid && (
+              <p role="alert" className="text-destructive text-xs">
+                请填写发现日开始至当前之间的有效完成时间，或清空此项。
+              </p>
+            )}
           </div>
         )}
         {(executeCheck || submitFix || canArchive) && (
@@ -415,12 +491,12 @@ function DetailContent({ row, open, saved, refresh, close, edit = false }: Detai
             {confirm ? "返回核对" : "关闭"}
           </Button>
           {executeCheck && (
-            <Button disabled={blocked || !dateValid || !note.trim()} onClick={() => perform("execute")}>
+            <Button disabled={blocked || !dateValid || !countsValid || !note.trim()} onClick={() => perform("execute")}>
               提交检查结果
             </Button>
           )}
           {submitFix && (
-            <Button disabled={blocked || !note.trim()} onClick={() => perform("submit")}>
+            <Button disabled={blocked || !completionValid || !note.trim()} onClick={() => perform("submit")}>
               <Send />
               {row.status === "returned" ? "重新提交整改" : "提交整改"}
             </Button>

@@ -9,6 +9,7 @@ import { useOperation } from "@/hooks/use-resource";
 import { download, isSnapshot } from "@/lib/api";
 
 import { useStation } from "../../_components/scope";
+import { completionTime } from "./hazard-ledger";
 import { measures, type SafetyMetric } from "./report-metrics";
 import { type Report, safetyPath } from "./safety";
 
@@ -22,6 +23,11 @@ export type ProjectRow = Pick<Report, SafetyMetric> & {
   accidentCounts?: Partial<Record<(typeof accidents)[number], number>>;
   ticketCounts?: Partial<Record<(typeof tickets)[number], TicketStat>>;
   inspectors: string[];
+  problemCount?: number | null;
+  problemReports?: number;
+  rectifiedCount?: number | null;
+  rectifiedReports?: number;
+  hazardCompletions?: { id: string; completedAt: string }[];
   missingInspector: boolean;
   linkedCount: number;
   linkedClosed: number;
@@ -87,6 +93,30 @@ function validSources(row: ProjectRow, org: ProjectData["organization"]) {
   );
 }
 
+function validReports(row: ProjectRow, data: ProjectData) {
+  function validQuantity(value?: number | null, reports?: number) {
+    if (reports === undefined) return value === undefined;
+    return (
+      count(reports) &&
+      reports <= row.inspectionCount &&
+      (reports === 0 ? value === null : typeof value === "number" && count(value))
+    );
+  }
+  const times = row.hazardCompletions;
+  return (
+    validQuantity(row.problemCount, row.problemReports) &&
+    validQuantity(row.rectifiedCount, row.rectifiedReports) &&
+    (times === undefined ||
+      (Array.isArray(times) &&
+        times.every((item) => {
+          if (!item || typeof item.id !== "string" || !item.id) return false;
+          const day = completionTime(item).slice(0, 10);
+          return data.startDate <= day && day <= data.endDate;
+        }) &&
+        new Set(times.map((item) => item.id)).size === times.length))
+  );
+}
+
 export function validProjectRows(data: ProjectData) {
   const org = data.organization;
   return (
@@ -102,6 +132,7 @@ export function validProjectRows(data: ProjectData) {
         row &&
         typeof row.project === "string" &&
         validSources(row, org) &&
+        validReports(row, data) &&
         isSnapshot(row.snapshot) &&
         Array.isArray(row.inspectors) &&
         row.inspectors.every((name) => typeof name === "string" && name.trim()) &&
@@ -164,15 +195,31 @@ export function ReportBasis() {
     <div className="text-muted-foreground space-y-1 text-xs leading-relaxed">
       <p>事故按同一项目发生日和明确登记的事故自述计数，仅供核对。事件类型另列，未登记的事故类别不补零。</p>
       <p>工作票按归档日和实录票种计份，含作废留档。合格率为合格份数占已判定份数的比例。未提供判定的票不进分母。</p>
-      <p>检查人员按实际检查日汇集。问题及整改数量未采集，另列本期实检关联的本期发现隐患及其中本期复查销号数。</p>
+      <p>
+        发现问题、整改按项目和实际检查日分别合计已填自述项数。已填次数与实检次数分列，空值不参与合计。关联隐患和复查销号另计。
+      </p>
+      <p>
+        隐患按最近一次提交自述的实际完成日列示（北京时间），退回后保留上次自述直至重提。实际完成时间不代表复查通过。
+      </p>
     </div>
   );
 }
 
-function Source({ label, count, accident }: { label: string; count?: number; accident?: number }) {
+function Source({
+  label,
+  count,
+  value,
+  coverage,
+}: {
+  label: string;
+  count?: number;
+  value?: number | null;
+  coverage?: string;
+}) {
   return (
     <td>
-      {accident ?? missing}
+      {value ?? missing}
+      {coverage && <div className="text-muted-foreground mt-1 text-xs">{coverage}</div>}
       <div className="text-muted-foreground mt-1 text-xs">
         {label} {count ?? missing}
       </div>
@@ -181,6 +228,9 @@ function Source({ label, count, accident }: { label: string; count?: number; acc
 }
 
 function BreakdownTable({ rows }: { rows: ProjectRow[] }) {
+  const completions = rows.flatMap((row) =>
+    (row.hazardCompletions ?? []).map((item) => ({ ...item, project: projectName(row) })),
+  );
   return (
     <div className="overflow-x-auto">
       <table
@@ -233,16 +283,34 @@ function BreakdownTable({ rows }: { rows: ProjectRow[] }) {
             <tr key={row.snapshot}>
               <td className="max-w-52 wrap-anywhere whitespace-normal">{row.productionDepartment ?? missing}</td>
               <td className="max-w-52 wrap-anywhere whitespace-normal">{projectName(row)}</td>
-              <Source label="人身事件" count={row.eventCounts?.person} accident={row.accidentCounts?.person} />
-              <Source label="设备事件" count={row.eventCounts?.equipment} accident={row.accidentCounts?.equipment} />
+              <Source label="人身事件" count={row.eventCounts?.person} value={row.accidentCounts?.person} />
+              <Source label="设备事件" count={row.eventCounts?.equipment} value={row.accidentCounts?.equipment} />
               <td>{row.accidentCounts?.traffic ?? missing}</td>
-              <Source label="火灾事件" count={row.eventCounts?.fire} accident={row.accidentCounts?.fire} />
+              <Source label="火灾事件" count={row.eventCounts?.fire} value={row.accidentCounts?.fire} />
               <td className="max-w-52 wrap-anywhere whitespace-normal">
                 {row.inspectors.join("、") || missing}
                 {row.inspectors.length > 0 && row.missingInspector && "（部分未采集）"}
               </td>
-              <Source label="关联隐患" count={row.linkedCount} />
-              <Source label="其中销号" count={row.linkedClosed} />
+              <Source
+                label="关联隐患"
+                count={row.linkedCount}
+                value={row.problemCount}
+                coverage={
+                  row.problemReports !== undefined && row.inspectionCount
+                    ? `已填 ${row.problemReports} / 实检 ${row.inspectionCount} 次`
+                    : undefined
+                }
+              />
+              <Source
+                label="其中销号"
+                count={row.linkedClosed}
+                value={row.rectifiedCount}
+                coverage={
+                  row.rectifiedReports !== undefined && row.inspectionCount
+                    ? `已填 ${row.rectifiedReports} / 实检 ${row.inspectionCount} 次`
+                    : undefined
+                }
+              />
               {tickets.flatMap((name) => {
                 const stat = row.ticketCounts?.[name];
                 const rate = stat?.rate ? `${stat.rate}%` : "未提供";
@@ -267,6 +335,22 @@ function BreakdownTable({ rows }: { rows: ProjectRow[] }) {
           ))}
         </tbody>
       </table>
+      {completions.length > 0 && (
+        <details className="border-t p-3 text-sm">
+          <summary className="cursor-pointer font-medium">本期隐患实际完成时间（自述）</summary>
+          <ul className="mt-2 max-h-56 divide-y overflow-y-auto text-xs">
+            {completions.map((item) => (
+              <li key={item.id} className="flex flex-wrap gap-x-3 py-2 wrap-anywhere">
+                <time dateTime={item.completedAt} className="tabular-nums">
+                  {completionTime(item)}
+                </time>
+                <span>{item.project}</span>
+                <span>#{item.id}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }
