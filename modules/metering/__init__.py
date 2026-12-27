@@ -405,11 +405,16 @@ def _group_days(months, days):
     return grouped
 
 
+def _plans(db, sid, first, last):
+    plans = dict(db.execute("""
+        SELECT month, kwh FROM plans WHERE station=? AND month BETWEEN ? AND ? AND kwh IS NOT NULL
+    """, (sid, first, last)))
+    return plans, _current(db, sid, "plans", first, last)
+
+
 def _month_data(db, sid, months):
     first, last = months[0], months[-1]
-    plans = dict(db.execute("SELECT month, kwh FROM plans WHERE station=? AND month BETWEEN ? AND ?",
-                            (sid, first, last)))
-    targets = _current(db, sid, "plans", first, last)
+    plans, targets = _plans(db, sid, first, last)
     grouped = _group_days(months, _daily_rows(db, sid, first + "-01", last + "-31"))
 
     rows = []
@@ -482,6 +487,28 @@ def _annual(db, sid, query):
     return dict(stationId=sid, year=year, months=rows, total=_total(rows)), grouped
 
 
+def _annual_plans(db, sid):
+    """只按计划确定有记录的年份，跨年列表不取日报。"""
+    plans, targets = _plans(db, sid, "1000-01", "9999-12")
+    years = sorted({m[:4] for m in plans.keys() | targets.keys() if re.fullmatch(MONTH, m)}, reverse=True)
+    notes = plan_notes.read_years(db, sid, years)
+    result = []
+    for year in years:
+        months = []
+        for number in range(1, 13):
+            month = f"{year}-{number:02}"
+            target = targets.get(month)
+            metrics = dict(generation=dict(planKwh=plans.get(month)),
+                           export=dict(planKwh=target["kwh"] if target else None))
+            months.append(dict(month=month, exportPlanVersion=target["version"] if target else None,
+                               metrics=metrics))
+        totals = {kind: dict(planKwh=_sum(row["metrics"][kind]["planKwh"] for row in months))
+                  for kind in plan_notes.KINDS}
+        result.append(dict(stationId=sid, year=year, months=months, total=dict(metrics=totals),
+                           planNotes=notes[year]))
+    return dict(stationId=sid, years=result)
+
+
 def annual_with_days(db, sid, query, role):
     """供站内报表在本次读取中复用逐日来源，年报接口仍只返回汇总。"""
     check(station_allowed(db, role, sid), 403, "无该站权限")
@@ -518,6 +545,10 @@ def handle(db, method, sid, tail, query, role, body):
     if not tail:
         check(method == "GET", 405, "月报仅支持查询")
         return _monthly(db, sid, query)
+    if tail == ["annual-plans"]:
+        check(method == "GET", 405, "年度计划仅支持查询")
+        check(not query, 400, "跨年计划列表不接受查询参数")
+        return _annual_plans(db, sid)
     if tail[0] == "annual-plans" and len(tail) in (2, 4):
         year = tail[1]
         check(not query and re.fullmatch(YEAR, year), 400, "请指定四位计划年度")

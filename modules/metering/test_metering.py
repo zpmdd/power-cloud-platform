@@ -34,6 +34,39 @@ class MeteringTest(unittest.TestCase):
         self.assertEqual(error.exception.status, status)
         self.assertTrue(str(error.exception))
 
+    def test_annual_plans_list_keeps_latest_versions_and_zero(self):
+        path = "metering/annual-plans"
+        plan = "metering/plans/2031-03"
+        self.request(plan, "POST", dict(version=0, kwh=120, reason="虚构年度安排"))
+        self.request(plan, "PUT", dict(version=1, kwh=0, reason="虚构月计划修订"))
+        self.request(path + "/2026/generation/note", "PUT", dict(version=0, note="虚构发电安排"))
+        self.request(path + "/2031/export/note", "PUT", dict(version=0, note="虚构上网安排"))
+        self.request(path + "/2031/export/note", "PUT", dict(version=1, note="虚构修订说明"))
+
+        result = self.request(path)
+        self.assertEqual(set(result), {"stationId", "years"})
+        self.assertEqual(result["stationId"], "S1")
+        self.assertEqual([row["year"] for row in result["years"]], ["2031", "2026"])
+        latest, prior = result["years"]
+        self.assertEqual(latest["total"]["metrics"],
+                         {"generation": {"planKwh": None}, "export": {"planKwh": 0}})
+        self.assertEqual(latest["months"][2]["exportPlanVersion"], 2)
+        self.assertEqual(latest["planNotes"]["export"], dict(version=2, note="虚构修订说明"))
+        self.assertEqual(prior["planNotes"]["generation"], dict(version=1, note="虚构发电安排"))
+
+        def plans_only(row):
+            return {kind: dict(planKwh=row["metrics"][kind]["planKwh"]) for kind in ("generation", "export")}
+
+        for listed in result["years"]:
+            year = listed["year"]
+            annual = self.request(path + "/" + year)
+            monthly = [dict(month=f"{year}-{number:02}", exportPlanVersion=row["exportPlanVersion"],
+                            metrics=plans_only(row)) for number, row in enumerate(annual["months"], 1)]
+            self.assertEqual(len(monthly), 12)
+            self.assertEqual(listed, dict(stationId="S1", year=year, months=monthly,
+                                          total=dict(metrics=plans_only(annual["total"])),
+                                          planNotes=annual["planNotes"]))
+
     def test_annual_note_keeps_generation_and_export_separate(self):
         path = "metering/annual-plans/2026"
         previous = self.request(path)["planNotes"]

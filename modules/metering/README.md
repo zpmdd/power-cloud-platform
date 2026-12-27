@@ -21,9 +21,19 @@
 | `GET /daily/export?startDate=2026-11-30&endDate=2026-12-01&curtailed=false&unit=wan` | 本站按同样的日期和限电条件导出 CSV，可省略限电条件和单位。 |
 | `GET /daily/export?month=2026-11&unit=wan` | 本站整月合并日报 CSV。默认月份 2026-11，默认单位 `kwh`。使用 `wan` 时整度仍显示四位小数，含非零十分位的上下网读数显示五位小数。 |
 | `GET /annual?year=2026&startMonth=1&endMonth=12` | 默认 2026 全年。起止月为 1 至 12，可带前导零。返回 `stationId, year, months, total`。包含区间内每个自然月和全区间合计。 |
+| `GET /annual-plans` | 本站跨年计划列表，无查询参数。按年度降序返回有发电或上网计划的年份，只含计划与年度备注。 |
+| `GET /annual-plans/2026` | 指定年度的完整年报，保留实绩、分析及两类年度备注。 |
 | `POST /plans/2027-01`、`PUT /plans/2026-11` | 新增、修订上网月计划，提交 `kwh, version, reason`。 |
 | `POST /daily/2027-01-01`、`PUT /daily/2026-11-01` | 新增、修订独立日报，提交 `version, reason` 和至少一个可写字段。 |
 | `GET /plans/2026-11/history`、`GET /daily/2026-11-01/history` | 按版本升序返回 `[{before,after,version,reason,role,at}]`。前后值为完整可写字段对象，新增时 `before` 为 null。虚构种子不计入操作历史。 |
+
+### 跨年计划列表
+
+`GET /annual-plans` 返回 `stationId` 和 `years`。每个年度只出现一次，无计划时 `years` 为空数组。按站批读发电月计划和各月最新版上网计划，独立读取年度备注。只有日报或备注的年度不列入。
+
+- 每个年度含 `stationId`、四位字符串 `year`、`months`、`total` 和 `planNotes`。每年按一月至十二月依次列出 `month`（YYYY-MM）、`exportPlanVersion` 和 `metrics`。有上网计划时返回该月最新版本，否则为 null。
+- 月份和本年 `total` 下的 `metrics` 均只含 `generation.planKwh` 和 `export.planKwh`。计划以整数 kWh 表示，零计划保留 0，未填为 null。各类计划单独合计，全年均未填的类型合计为 null，不计算跨年合计。
+- `planNotes.generation` 与 `planNotes.export` 分别返回最新的 `version` 和 `note`，未登记时为 `{"version":0,"note":null}`。单年查询和备注修订仍使用原有年度路径。
 
 ### 核对查询和下载版本
 

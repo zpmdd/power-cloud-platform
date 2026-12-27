@@ -2,6 +2,8 @@
 from domain import check, now
 from modules.sites import _text
 
+KINDS = ("generation", "export")
+
 
 def initialize(db):
     db.execute("""
@@ -21,7 +23,23 @@ def _latest(db, sid, year, kind):
 
 
 def read(db, sid, year):
-    return {kind: _latest(db, sid, year, kind) for kind in ("generation", "export")}
+    return {kind: _latest(db, sid, year, kind) for kind in KINDS}
+
+
+def read_years(db, sid, years):
+    """批读各年度两类备注的最新版本。已清空的备注仍保留版次。"""
+    notes = {year: {kind: dict(version=0, note=None) for kind in KINDS} for year in years}
+    if not notes:
+        return notes
+    for year, kind, version, note in db.execute("""
+        SELECT n.period, n.kind, n.version, n.note FROM metering_plan_notes n
+        JOIN (SELECT station, period, kind, MAX(version) AS version FROM metering_plan_notes
+              WHERE station=? AND period BETWEEN ? AND ? GROUP BY station, period, kind) latest
+        ON n.station=latest.station AND n.period=latest.period AND n.kind=latest.kind AND n.version=latest.version
+    """, (sid, min(notes), max(notes))):
+        if year in notes and kind in KINDS:
+            notes[year][kind] = dict(version=version, note=note)
+    return notes
 
 
 def revision(current, body):
@@ -39,7 +57,7 @@ def revision(current, body):
 
 def save(db, sid, year, kind, role, body):
     check(role == "operator", 403, "无年度备注录入权限")
-    check(kind in ("generation", "export"), 400, "计划类型无效")
+    check(kind in KINDS, 400, "计划类型无效")
     query = ("SELECT 1 FROM plans WHERE station=? AND month BETWEEN ? AND ? LIMIT 1"
              if kind == "generation" else
              "SELECT 1 FROM metering_plans WHERE station=? AND period BETWEEN ? AND ? LIMIT 1")
