@@ -9,12 +9,13 @@ WORK_STATUS = {"processing": "处理中", "completed": "已完成"}
 
 def _image(item):
     count = item["attendees"]
+    heading = "签到与评估阶段" + (" · 已终止后续填报" if item.get("terminated") else "")
     steps = (("课程登记", item["date"], True), ("人员签到", f"{count} 人次" if count else "待签到", count),
              ("效果评估", "已记录" if item["assessment"] else "待填写", item["assessment"]))
     parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="840" height="220" viewBox="0 0 840 220">',
              '<rect width="840" height="220" rx="16" fill="#102d46"/>',
              '<g font-family="sans-serif" fill="#f1f9ff">',
-             '<text x="32" y="43" font-size="22" font-weight="600">签到与评估阶段</text>',
+             f'<text x="32" y="43" font-size="22" font-weight="600">{heading}</text>',
              f'<text x="808" y="42" text-anchor="end" font-size="18" fill="#bed5ea">'
              f'虚构样例 · {escape(item["stationId"])} · V{item["version"]}</text>',
              '<path d="M150 93 H690" stroke="#40617c" stroke-width="3"/>']
@@ -42,6 +43,13 @@ def _sheets(item):
                      ("签到人数", f'{item["attendees"]} 人（{stages[item["status"]]}）'),
                      ("培训内容", item["content"]), ("效果评估", item["assessment"] or "待填写")]),
     ]
+    event = item.get("termination")
+    if event:
+        sections.append(("已终止后续填报", [
+            ("培训号", event["recordId"]), ("原版与终止版", f'V{event["beforeVersion"]} → V{event["version"]}'),
+            ("办理岗位", "运行员" if event["role"] == "operator" else event["role"]),
+            ("终止时间", event["at"]), ("终止原因", event["reason"]),
+        ]))
     pages = []
     for heading, entries in sections:
         fields = []

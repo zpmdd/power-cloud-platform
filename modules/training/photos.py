@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from domain import Problem, check, verify_version
 from modules.evidence.images import MAX_BYTES, decode
+from .termination import require_open
 
 
 _EXTENSIONS = {"image/png": (".png",), "image/jpeg": (".jpg", ".jpeg")}
@@ -45,6 +46,7 @@ def append(db, record, body, at):
           400, "请提供培训记录版本和图片列表")
     check(type(body["version"]) is int and body["version"] > 0, 400, "培训记录版本须为正整数")
     verify_version(body, record["version"])
+    require_open(record)
     files = body["photos"]
     check(isinstance(files, list) and 1 <= len(files) <= 3, 400, "每次请追加 1 至 3 张培训图片")
 

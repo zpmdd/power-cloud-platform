@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from domain import Problem, check, verify_version
 from modules.evidence.images import MAX_BYTES, valid_name
+from .termination import require_open
 
 
 PREFIX = "data:application/pdf;base64,"
@@ -55,6 +56,7 @@ def append(db, record, body, at):
           400, "请提供当前培训版本、PDF 文件名及原件")
     check(type(body["version"]) is int and body["version"] > 0, 400, "培训记录版本须为正整数")
     verify_version(body, record["version"])
+    require_open(record)
     content = decode(body["name"], body["dataUrl"])
     sid, ident, version = record["stationId"], record["id"], record["version"] + 1
     result = db.execute("""UPDATE training_records SET version=?,updatedAt=?

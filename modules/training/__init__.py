@@ -9,8 +9,8 @@ from collections import defaultdict
 from datetime import date, timedelta
 from uuid import uuid4
 
-from domain import Problem, station_allowed, STATIONS, check, now, verify_version
-from . import pdfs, photos
+from domain import Problem, station_allowed, STATIONS, check, now, report_snapshot, verify_version
+from . import pdfs, photos, termination
 from .materials import WORK_STATUS, materials
 
 
@@ -18,7 +18,11 @@ RECORD = ("date", "project", "title", "owner", "content", "attendees", "assessme
 # 原件追加也会递增版本，取该版本之前（含本版）最后一次手工登记的进度。
 RECORD_ROWS = """SELECT r.*, (SELECT h.workStatus FROM training_work_history h
     WHERE h.stationId=r.stationId AND h.recordId=r.id AND h.version<=r.version
-    ORDER BY h.version DESC LIMIT 1) AS workStatus FROM training_records r """
+    ORDER BY h.version DESC LIMIT 1) AS workStatus,
+    t.version AS terminationVersion, t.beforeVersion, t.at AS terminatedAt,
+    t.role AS terminationRole, t.reason AS terminationReason
+    FROM training_records r LEFT JOIN training_terminations t
+    ON t.stationId=r.stationId AND t.recordId=r.id """
 CERTIFICATE = ("personId", "person", "department", "project", "category", "number", "reviewDate")
 FIELDS = {"records": RECORD, "certificates": CERTIFICATE}
 STATUS = {"valid": "有效", "due": "即将到期", "expired": "已过期"}
@@ -44,6 +48,7 @@ def initialize(db):
         FOREIGN KEY(stationId, recordId) REFERENCES training_records(stationId, id))""")
     photos.initialize(db)
     pdfs.initialize(db)
+    termination.initialize(db)
     db.execute("""CREATE TABLE IF NOT EXISTS training_certificates (
         stationId TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL, updatedAt TEXT NOT NULL,
         personId TEXT NOT NULL, person TEXT NOT NULL, department TEXT NOT NULL, project TEXT NOT NULL,
@@ -144,6 +149,7 @@ def _describe(kind, row, as_of):
     item = dict(row)
     if kind == "records":
         item["status"] = "evaluated" if item["assessment"] else ("held" if item["attendees"] else "planned")
+        termination.describe(item)
     else:
         days = (date.fromisoformat(item["reviewDate"]) - date.fromisoformat(as_of)).days
         item.update(asOf=as_of, daysToReview=days, urgent=0 <= days <= 7,
@@ -164,14 +170,52 @@ def _get(db, sid, kind, ident, as_of):
     return item
 
 
-def _detail(db, item):
-    detail = dict(item, attachments=materials(item), photoUploads=True,
+def _evidence(db, item, originals=True):
+    detail = dict(item, photoUploads=not item["terminated"],
                   photos=photos.references(db, item["stationId"], item["id"]))
     if item["workStatus"]:
         history = db.execute("SELECT version, workStatus, at, role FROM training_work_history "
                              "WHERE stationId=? AND recordId=? AND version<=? ORDER BY version DESC",
                              (item["stationId"], item["id"], item["version"]))
         detail["workHistory"] = [dict(row) for row in history]
+    if originals or item["terminated"]:
+        detail["pdfs"] = pdfs.references(db, item["stationId"], item["id"])
+    return detail
+
+
+def _source(detail):
+    return {key: detail[key] for key in ("stationId", "id", "version", "updatedAt", *RECORD,
+                                         "status", "workStatus", "workHistory", "photos", "pdfs")}
+
+
+def _termination_source(db, detail):
+    """只据完整原件详情判断。旧记录缺进度或操作依据时仍可照常查阅。"""
+    if (detail["terminated"] or detail["workStatus"] != "processing" or "pdfs" not in detail
+            or "activity_records" not in db.tables()):
+        return None
+    try:
+        fields = _record_fields(detail)
+    except Problem:
+        return None
+    if any(detail[key] != value for key, value in fields.items()):
+        return None
+    actions = db.execute("""SELECT version,action FROM activity_records
+        WHERE stationId=? AND resource='training' AND subjectId=? ORDER BY id""",
+        (detail["stationId"], detail["id"])).fetchall()
+    source = _source(detail)
+    return source if termination.matches(source, actions) else None
+
+
+def _detail(db, item, originals=False):
+    detail = _evidence(db, item, originals)
+    detail["attachments"] = materials(item)
+    if item["terminated"]:
+        event = item["termination"]
+        row = db.execute("""SELECT snapshot FROM training_terminations
+            WHERE stationId=? AND recordId=? AND version=?""",
+            (item["stationId"], item["id"], event["version"])).fetchone()
+        saved = termination.original(_source(detail), event, row["snapshot"]) if row and item["workStatus"] else None
+        detail["termination"] = dict(event, snapshot=saved)
     return detail
 
 
@@ -208,6 +252,8 @@ def _history(db, sid, ident=None):
 def _current(db, sid, kind, ident, as_of, body):
     item = _get(db, sid, kind, ident, as_of)
     verify_version(body, item["version"])
+    if kind == "records":
+        termination.require_open(item)
     check(item["status"] != "voided", 409, "证件已作废，请刷新查看历史")
     return item
 
@@ -307,14 +353,23 @@ def _records(db, sid, query, export=False):
         if keyword and not any(keyword in row[key].casefold() for key in ("title", "owner", "content")):
             continue
         items.append(_describe("records", row, None))
-    source = json.dumps([sid, {**params, **period}, [(r["id"], r["version"]) for r in items]], sort_keys=True)
+    versions = [(r["id"], r["version"], r["termination"]) if r["terminated"]
+                else (r["id"], r["version"]) for r in items]
+    source = json.dumps([sid, {**params, **period}, versions], sort_keys=True)
     snapshot = hashlib.sha256(source.encode()).hexdigest()
     check(requested is None or requested == snapshot, 409, "培训记录或筛选条件已变更，请刷新后重试")
     if export:
         label = period["month"] or f"{period['dateFrom'] or 'start'}_{period['dateTo'] or 'end'}"
         return _records_csv(sid, label, items, progress == "1")
     return dict(stationId=sid, **period, projects=sorted(projects), titles=sorted(titles), snapshot=snapshot,
-                workStatuses=WORK_STATUS, records=items, attendees=sum(item["attendees"] for item in items))
+                workStatuses=WORK_STATUS, records=items, **_record_totals(items))
+
+
+def _record_totals(items):
+    return dict(attendees=sum(item["attendees"] for item in items),
+                attendedCount=sum(item["attendees"] > 0 for item in items),
+                terminatedCount=sum(item["terminated"] for item in items),
+                completedCount=sum(not item["terminated"] and item["workStatus"] == "completed" for item in items))
 
 
 def _totals(items):
@@ -381,14 +436,20 @@ def _records_csv(sid, period, items, include_progress=False):
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     stages = {"planned": "待签到", "held": "待评估", "evaluated": "已评估"}
+    # 未命中终止场次时保留原有两种列布局。
+    extra = ["填报终止", "终止前版本", "终止时间", "办理岗位", "终止原因"] if any(
+        item["terminated"] for item in items) else []
     writer.writerow(["电站（虚构样例）", "培训日期", "培训项目", "培训内容", "项目部", "负责人",
                      "签到人数", "签到与评估阶段" if include_progress else "状态", "效果评估",
-                     *(["工作进度"] if include_progress else []), "记录编号", "版本", "更新时间"])
+                     *(["工作进度"] if include_progress else []), "记录编号", "版本", "更新时间", *extra])
     for item in items:
+        event = item["termination"]
+        facts = (["已终止", event["beforeVersion"], event["at"], _safe(event["role"]), _safe(event["reason"])]
+                 if event else [""] * len(extra))
         writer.writerow([sid, item["date"], *(_safe(item[k]) for k in ("title", "content", "project", "owner")),
                          item["attendees"], stages[item["status"]], _safe(item["assessment"]),
                          *([WORK_STATUS.get(item["workStatus"], "未登记")] if include_progress else []),
-                         item["id"], item["version"], item["updatedAt"]])
+                         item["id"], item["version"], item["updatedAt"], *facts])
     return f"{sid}-training-{period}.csv", "text/csv", "\ufeff" + output.getvalue()
 
 
@@ -460,7 +521,13 @@ def handle(db, method, sid, tail, query, role, body):
         item = _get(db, sid, "records", tail[1], at[:10])
         if method == "POST":
             item = pdfs.append(db, item, body, at)
-        return dict(_detail(db, item), pdfs=pdfs.references(db, sid, tail[1]))
+        detail = _detail(db, item, originals=True)
+        if method == "GET":
+            source = _termination_source(db, detail)
+            detail["terminationEligible"] = source is not None
+            if source is not None:
+                detail["sourceDigest"] = report_snapshot(source)
+        return detail
     if method == "GET" and len(tail) == 4 and tail[0] == "records" and tail[2] == "pdfs":
         check(not query, 400, "读取培训 PDF 不接受查询参数")
         return pdfs.download(db, sid, tail[1], tail[3])
