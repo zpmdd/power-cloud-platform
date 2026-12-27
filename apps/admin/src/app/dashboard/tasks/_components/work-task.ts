@@ -2,7 +2,7 @@ import { statusNames, type Task } from "@/lib/power";
 
 import type { BusinessView } from "../../_components/workspace/business";
 import { type PlannedTask, periodLabel } from "../../plans/plan-dates";
-import { latestRecord } from "./inspection-record";
+import { completionValues, latestRecord } from "./inspection-record";
 import { startYear } from "./plan-period";
 import { hasTaskHistory } from "./task-history";
 
@@ -49,6 +49,9 @@ export function workStatus(task: Task) {
   if (!hasTaskHistory(task)) return name;
   if (task.status === "archived") return `审核通过 · ${name}`;
   const record = latestRecord(task);
-  if (task.status === "submitted" && record?.start && record.end) return `执行完毕 · ${name}`;
+  if (task.status === "submitted") {
+    if ([...completionValues(record).values()].includes(false)) return `有对象未完成 · ${name}`;
+    if (record?.start && record.end) return `执行完毕 · ${name}`;
+  }
   return name;
 }

@@ -39,6 +39,23 @@ test("巡检工作台按入口初始化年度，按计划期和提交记录展�
   assert.ok(matchesWorkTask(task, "2027-05-31"));
   assert.ok(matchesWorkTask(task, "#sample-one"));
   assert.equal(workStatus(task), "执行完毕 · 待审核");
+  const submit = task.history[1];
+  assert.equal(
+    workStatus({
+      ...task,
+      history: [
+        task.history[0],
+        {
+          ...submit,
+          inspectionRecord: {
+            ...submit.inspectionRecord,
+            objectCompletion: [{ itemId: "sample-1", completed: false }],
+          },
+        },
+      ],
+    }),
+    "有对象未完成 · 待审核",
+  );
   assert.equal(
     workStatus({
       ...task,
