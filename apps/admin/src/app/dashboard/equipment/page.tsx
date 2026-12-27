@@ -21,7 +21,7 @@ import { EventExport } from "./event-export";
 import { RecordImports } from "./imports";
 import { RecordDialog } from "./record-dialog";
 import { RecordFilters } from "./record-filters";
-import { EditRecord, Records } from "./record-table";
+import { EditRecord, Records, type ToolView } from "./record-table";
 import { accidentTypes, type Detail, eventStatuses, type Kind, type Results } from "./records";
 import { demoRule, validLoan } from "./tool-loan";
 import { LoanRecords } from "./tool-loans";
@@ -39,7 +39,7 @@ export default function EquipmentPage() {
   const [filters, setFilters] = useState({ events: blank, tools: blank });
   const filterId = useId();
   const [expanded, setExpanded] = useState({ events: true, tools: true });
-  const [dialog, setDialog] = useState<{ id?: string; startEditing?: boolean; revision: number } | undefined>(
+  const [dialog, setDialog] = useState<(Partial<ToolView> & { startEditing?: boolean; revision: number }) | undefined>(
     undefined,
   );
   const events = kind === "events";
@@ -337,6 +337,7 @@ export default function EquipmentPage() {
             kind={kind}
             data={data}
             open={openRecord}
+            onToolView={(view) => setDialog({ ...view, revision: 0 })}
             onSelection={incident ? setSelectedEvent : undefined}
             reload={list.reload}
           >
@@ -364,6 +365,7 @@ export default function EquipmentPage() {
           kind={kind}
           id={dialog.id}
           startEditing={dialog.startEditing}
+          onCloseAutoFocus={dialog.onCloseAutoFocus}
           project={current.project || (data?.projects.length === 1 ? data.projects[0] : "")}
           close={() => setDialog(undefined)}
           saved={saved}

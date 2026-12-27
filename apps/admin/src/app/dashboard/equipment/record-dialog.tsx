@@ -404,13 +404,23 @@ type DialogProps = {
   kind: Kind;
   id?: string;
   startEditing?: boolean;
+  onCloseAutoFocus?: (event: Event) => void;
   project: string;
   close: () => void;
   saved: (record: Detail) => void;
   refresh: () => void;
 };
 
-export function RecordDialog({ kind, id, startEditing = false, project, close, saved, refresh }: DialogProps) {
+export function RecordDialog({
+  kind,
+  id,
+  startEditing = false,
+  onCloseAutoFocus,
+  project,
+  close,
+  saved,
+  refresh,
+}: DialogProps) {
   const { station, role } = useStation();
   const [requestedEdit, setEditing] = useState(startEditing);
   const [dirty, setDirty] = useState(false);
@@ -478,6 +488,7 @@ export function RecordDialog({ kind, id, startEditing = false, project, close, s
       <DialogContent
         className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-2xl"
         showCloseButton={!busy}
+        onCloseAutoFocus={tool && !requestedEdit ? onCloseAutoFocus : undefined}
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>

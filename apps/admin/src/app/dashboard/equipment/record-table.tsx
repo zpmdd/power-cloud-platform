@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { timestamp } from "@/lib/power";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { useTableRows } from "../organization/list-tools";
 import {
@@ -21,10 +22,17 @@ import {
 import { CheckDue, EventStatus } from "./status";
 import { LoanCell } from "./tool-loans";
 
+export type ToolView = { id: string; onCloseAutoFocus: (event: Event) => void };
+
+export function toolView(id: string, trigger: HTMLButtonElement): ToolView {
+  return { id, onCloseAutoFocus: (event) => restoreButtonFocus(trigger, event) };
+}
+
 type TableProps = {
   data?: Results;
   kind: Kind;
   open: (id: string, edit?: boolean) => void;
+  onToolView: (view: ToolView) => void;
   reload: () => void;
   onSelection?: (id?: string) => void;
   children: ReactNode;
@@ -100,6 +108,7 @@ function RecordTable<T extends Tool | Incident>({
   data,
   kind,
   open,
+  onToolView,
   reload,
   onSelection,
   children,
@@ -205,7 +214,9 @@ function RecordTable<T extends Tool | Incident>({
                       className="text-(--series-primary)"
                       size="sm"
                       title={tracking ? "处理跟踪" : "查看"}
-                      onClick={() => open(item.id)}
+                      onClick={(event) =>
+                        kind === "tools" ? onToolView(toolView(item.id, event.currentTarget)) : open(item.id)
+                      }
                     >
                       <Eye />
                       {tracking ? "处理跟踪" : "查看"}
