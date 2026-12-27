@@ -163,7 +163,7 @@ def _plan_counts(rows):
     return dict(issued=len(rows), effective=len(rows) - withdrawn, withdrawn=withdrawn, executed=executed)
 
 
-def _pending_references(rows, plan_id):
+def _pending_references(rows, plan_id, *, include_dates=False):
     # 重提可能已改用其他方案。以现行待审申请最后一次提请为准，旧引用版照列。
     pending = []
     for row in rows:
@@ -179,19 +179,28 @@ def _pending_references(rows, plan_id):
                     or not isinstance(request["id"], str) or not request["id"].strip()
                     or not all(type(request[k]) is int and request[k] > 0 for k in ("version", "planVersion"))):
                 return None
-            pending.append({key: request[key] for key in ("id", "version", "planVersion")})
-        except (KeyError, TypeError, ValueError, StopIteration):
+            reference = {key: request[key] for key in ("id", "version", "planVersion")}
+            if include_dates:
+                # 复用申请原计划范围，不用当前工作台月份重算旧申请。
+                _dates(request)
+                reference.update(startDate=request["startDate"], endDate=request["endDate"])
+            pending.append(reference)
+        except (KeyError, TypeError, ValueError, StopIteration, Problem):
             return None
     return pending
 
 
-def _stop_view(plan, tasks, pending):
+def _stop_view(plan, tasks, pending, *, work_id=None):
     counts = _plan_counts(tasks)
     work = plan.get("workTasks", [])
     view = dict(plan=plan, workTaskCount=1 + len(work),
                 itemCount=len(plan["items"]) + sum(len(row["items"]) for row in work),
                 counts=counts, inProgressCount=None, pending=pending,
                 pendingCount=len(pending) if pending is not None else None)
+    if work_id is not None:
+        # 计数仍属整份方案，确认依据另绑定本版唯一追加号。
+        templates._work_index(plan, work_id)
+        view["workTaskId"] = work_id
     if counts is not None:
         view["inProgressCount"] = sum(not row.get("withdrawn") and row["status"] != "archived" for row in tasks)
     # 数量相同也可能已有原单流转，确认须对应刚核过的整份范围。
@@ -201,13 +210,14 @@ def _stop_view(plan, tasks, pending):
     return dict(view, impactSnapshot=snapshot)
 
 
-def _stop_impact(db, plan):
+def _stop_impact(db, plan, *, work_id=None):
     sid, key = plan["stationId"], plan["id"]
     saved = templates.stop_source(plan, templates.at_version(db, sid, key, plan["version"]))
     tasks = _tasks(db, sid, {"planId": [key]}, scope="history")
     rows = db.execute("""SELECT * FROM production_approval_requests
         WHERE stationId=? AND status='pending' ORDER BY pc_order DESC""", (sid,))
-    return _stop_view(saved, tasks, _pending_references(rows, key))
+    pending = _pending_references(rows, key, include_dates=work_id is not None)
+    return _stop_view(saved, tasks, pending, work_id=work_id)
 
 
 def _date(value):
@@ -777,6 +787,10 @@ def handle(db, method, sid, tail, query, role, body):
         if len(tail) == 3 and tail[0] == "plans" and tail[2] == "stop-impact":
             check(not query, 400, "停止新派须核对整份生产方案")
             return _stop_impact(db, templates.current(db, sid, tail[1]))
+        if len(tail) == 3 and tail[0] == "plans" and tail[2] == "retire-impact":
+            check(query.keys() == {"workTaskId"} and len(query["workTaskId"]) == 1
+                  and query["workTaskId"][0].strip(), 400, "请按原号核对一条追加工作任务")
+            return _stop_impact(db, templates.current(db, sid, tail[1]), work_id=query["workTaskId"][0])
         if len(tail) == 3 and tail[0] == "plans" and tail[2] == "tasks":
             check("planId" not in query, 400, "方案编号请使用路径中的原号")
             templates.version(db, sid, tail[1])

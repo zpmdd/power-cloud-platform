@@ -248,6 +248,22 @@ def _work_values(body):
                 months=sorted(months), items=_items(body["items"]))
 
 
+def _work_index(plan, work_id):
+    check(isinstance(work_id, str) and work_id.strip(), 400, "请选择一条有编号的追加工作任务")
+    index = next((i for i, task in enumerate(plan.get("workTasks", [])) if task["id"] == work_id), None)
+    check(index is not None and work_id not in plan.get("retiredWorkTaskIds", []),
+          409, "所选工作任务已变化，请刷新方案")
+    return index
+
+
+def _retired_work_revision(plan, work_id):
+    """只改变下一版编排。退出前的任务和执行项仍按原方案版、原任务号回看。"""
+    index = _work_index(plan, work_id)
+    tasks = plan["workTasks"]
+    return dict(plan, version=plan["version"] + 1, workTasks=tasks[:index] + tasks[index + 1:],
+                retiredWorkTaskIds=[*plan.get("retiredWorkTaskIds", []), work_id])
+
+
 def revise_work_task(plan, change):
     """只追加或完整修订一条任务，主任务及其他任务保留在同版方案中。"""
     check(isinstance(change, dict) and change.keys() - {"id"} == _FIELDS - {"name"},
@@ -255,17 +271,19 @@ def revise_work_task(plan, change):
     fields = _work_values(change)
     tasks = list(plan.get("workTasks", []))
     if "id" in change:
-        index = next((i for i, task in enumerate(tasks) if task["id"] == change["id"]), None)
-        check(index is not None, 409, "该工作任务不在当前方案中，请刷新")
+        index = _work_index(plan, change["id"])
         tasks[index] = dict(fields, id=change["id"])
     else:
-        tasks.append(dict(fields, id="work-" + uuid4().hex))
+        key = "work-" + uuid4().hex
+        check(key not in plan.get("retiredWorkTaskIds", []) and all(task["id"] != key for task in tasks),
+              409, "工作任务编号已使用，请重新追加")
+        tasks.append(dict(fields, id=key))
     return dict(plan, version=plan["version"] + 1, workTasks=tasks)
 
 
 def select_work_task(plan, work_id):
-    task = next((row for row in plan.get("workTasks", []) if row["id"] == work_id), None)
-    check(task is not None, 409, "所选工作任务已变化，请刷新方案")
+    index = _work_index(plan, work_id)
+    task = plan["workTasks"][index]
     # 下达仍引用原方案编号，按所选任务的月份和必填执行项核对。
     return dict(plan, **{key: task[key] for key in _FIELDS - {"name"}})
 
@@ -293,7 +311,7 @@ def initial_for_retry(db, sid, plan_id, body):
 
 
 def stop_source(plan, saved):
-    """停止新派只沿用完整原版，不用目录投影重建或补齐原件。"""
+    """停止新派或退出追加任务只沿用完整原版，不用目录投影重建或补齐原件。"""
     require_available(plan)
     message = "方案原版与当前编排不一致或内容不完整，请核对"
     check(saved and report_snapshot(saved) == report_snapshot(plan), 409, message)
@@ -321,13 +339,22 @@ def save(db, sid, role, body, plan_id=None, *, read_impact=None):
     check(role == "operator", 403, "无生产方案维护权限")
     editing = plan_id is not None
     work_change = editing and isinstance(body, dict) and "workTask" in body
-    stopping = editing and isinstance(body, dict) and "action" in body
-    if stopping:
+    scope_change = editing and isinstance(body, dict) and "action" in body
+    reason_label = "修改原因"
+    if scope_change:
+        retiring = body["action"] == "retireWorkTask"
+        check(retiring or body["action"] == "stopDispatch", 400, "生产方案修订动作无效")
+        reason_label = "退出编排原因" if retiring else "停止新派原因"
         fields = {"action", "stationId", "id", "name", "version", "confirmed", "reason", "impactSnapshot"}
-        check(body.keys() == fields and body["action"] == "stopDispatch" and body["confirmed"] is True
-              and read_impact is not None, 400, "请单独确认整份生产方案停止新派")
+        if retiring:
+            fields.add("workTaskId")
+        check(body.keys() == fields and body["confirmed"] is True and read_impact is not None,
+              400, "请单独确认一条追加工作任务退出编排" if retiring else "请单独确认整份生产方案停止新派")
+        if retiring:
+            check(isinstance(body["workTaskId"], str) and body["workTaskId"].strip(),
+                  400, "请选择一条有编号的追加工作任务")
         check(isinstance(body["impactSnapshot"], str) and re.fullmatch("[a-f0-9]{64}", body["impactSnapshot"]),
-              400, "请先核对停止新派的影响范围")
+              400, "请先核对退出编排的影响范围" if retiring else "请先核对停止新派的影响范围")
     elif work_change:
         check(body.keys() == {"workTask", "version", "reason"}, 400, "请单独修订方案内工作任务")
     else:
@@ -340,17 +367,18 @@ def save(db, sid, role, body, plan_id=None, *, read_impact=None):
         check(type(body["version"]) is int, 400, "方案版本须为整数")
         check(body["version"] == old_version, 409, "方案已变更，请刷新")
         check(available(previous), 409, "生产方案已停止新派，仅供查阅")
-        reason = text(body["reason"], "停止新派原因" if stopping else "修改原因")
-        if stopping:
+        reason = text(body["reason"], reason_label)
+        if scope_change:
             check(body["stationId"] == sid == previous["stationId"] and body["id"] == plan_id == previous["id"]
                   and body["name"] == previous["name"], 409, "所选生产方案与本站原件不符，请刷新核对")
-            impact = read_impact(db, previous)
+            impact = read_impact(db, previous, work_id=body.get("workTaskId"))
             check(impact["impactSnapshot"] is not None, 409, "方案关联数量尚未核清，请核对原单")
             check(body["impactSnapshot"] == impact["impactSnapshot"], 409, "方案影响范围已变化，请重新核对")
-            plan = _stopped_revision(impact["plan"])
+            plan = (_retired_work_revision(impact["plan"], body["workTaskId"]) if retiring
+                    else _stopped_revision(impact["plan"]))
         elif work_change:
             plan = revise_work_task(previous, body["workTask"])
-        if stopping or work_change:
+        if scope_change or work_change:
             _record(db, plan, role, reason)
             return plan
     else:
