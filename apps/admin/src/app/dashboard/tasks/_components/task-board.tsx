@@ -21,6 +21,7 @@ import { Empty, Pending } from "../../_components/state";
 import { useBusinessView } from "../../_components/workspace/business-view";
 import { BatchReview } from "./batch-review";
 import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
+import { useTaskFilters } from "./review-list-state";
 import { type EditState, OriginalItemsNotice, TaskDetail, type TaskDraft } from "./task-detail";
 import { type TaskIssue, taskIssue, taskVersionKey } from "./task-history";
 import { WorkList } from "./work-list";
@@ -133,14 +134,10 @@ export function TaskBoard() {
     });
   }, []);
   const entry = useBusinessView();
-  const [status, setStatus] = useState(entry === "inspection-review" ? "submitted" : "all");
   const initialYear = workYear(entry, month);
   const defaultYear = initialYear ? planValue(initialYear) : "all";
-  const [year, setYear] = useState(defaultYear);
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [workPlan, setWorkPlan] = useState("all");
-  const [query, setQuery] = useState("");
+  const { status, setStatus, year, setYear, from, setFrom, to, setTo, workPlan, setWorkPlan, query, setQuery, clear } =
+    useTaskFilters(entry === "inspection-review", defaultYear);
   const wrongStation = tasks.data?.some((task) => task.stationId !== station.id);
   const all = wrongStation ? [] : (tasks.data ?? []);
   const dirty = all.filter((task) => editing.get(task)?.dirty);
@@ -189,14 +186,6 @@ export function TaskBoard() {
     else reviewable.push(task);
   }
   const selected = filtered.find((task) => task.id === taskId) ?? filtered[0];
-  function clear() {
-    setStatus(entry === "inspection-review" ? "submitted" : "all");
-    setYear(defaultYear);
-    setFrom("");
-    setTo("");
-    setWorkPlan("all");
-    setQuery("");
-  }
   function reload() {
     setDrafts(new WeakMap());
     setEditing(new Map());

@@ -14,6 +14,7 @@ import { ListTools, useTableRows } from "../../organization/list-tools";
 import { ImportTasks } from "../../plans/import-tasks";
 import type { PlannedTask } from "../../plans/plan-dates";
 import { BatchReview, reviewLimit } from "./batch-review";
+import { useReviewPosition } from "./review-list-state";
 import { OriginalItemsNotice, Timeline } from "./task-detail";
 import { hasTaskHistory, type TaskIssue, taskIssue } from "./task-history";
 import { type InspectionPosition, InspectionPositions, StationField, TaskFacts, WorkDialog } from "./work-fields";
@@ -94,7 +95,7 @@ export function WorkList({
   const tabs = openIds.flatMap((id) => byId.get(id) ?? []);
   const current = activeId ? byId.get(activeId) : undefined;
   const list = useRef<HTMLElement>(null);
-  const table = useTableRows(rows, {});
+  const table = useTableRows(rows, {}, useReviewPosition(review));
   const {
     selected: chosen,
     setChecked,

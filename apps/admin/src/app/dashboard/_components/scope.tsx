@@ -20,6 +20,7 @@ import { type Account, checkExpiry, identityState, localIdentity } from "@/lib/a
 import { type Role, roles, type Station } from "@/lib/power";
 import { authorizedStations, type StationLocation, stationLocation, validNode } from "@/lib/station-options";
 
+import { ReviewListProvider } from "../tasks/_components/review-list-state";
 import { useBeforeUnload } from "./discard-changes";
 import { Login } from "./login";
 import { Empty, Pending } from "./state";
@@ -289,7 +290,7 @@ export function StationContent({ children }: { children: ReactNode }) {
         </div>
       )}
       <div key={role + station.id} className="@container min-w-0 inert:opacity-60" inert={navigating}>
-        {children}
+        <ReviewListProvider>{children}</ReviewListProvider>
       </div>
     </>
   );

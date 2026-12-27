@@ -135,10 +135,18 @@ export function RowInfo({ label, icon, children }: { label: string; icon: ReactN
   );
 }
 
-export function useTableRows<T>(rows: T[], fields: Record<string, (item: T) => string>) {
+type Position = { page: number; size: number };
+
+export function useTableRows<T>(
+  rows: T[],
+  fields: Record<string, (item: T) => string>,
+  retained?: { position: Position; move: (next: Position) => void },
+) {
   const [sort, setSort] = useState({ name: "", descending: false });
-  const [page, setPage] = useState(1);
-  const [size, setSize] = useState(10);
+  const [local, setLocal] = useState({ page: 1, size: 10 });
+  const { page, size } = retained?.position ?? local;
+  const move = retained?.move ?? setLocal;
+  const setPage = (next: number) => move({ page: next, size });
   const pages = Math.max(1, Math.ceil(rows.length / size));
   const current = Math.min(page, pages);
   const field = fields[sort.name];
@@ -176,8 +184,7 @@ export function useTableRows<T>(rows: T[], fields: Record<string, (item: T) => s
         aria-label="每页条数"
         value={size}
         onChange={(event) => {
-          setSize(Number(event.target.value));
-          setPage(1);
+          move({ page: 1, size: Number(event.target.value) });
         }}
       >
         {[10, 20, 50].map((n) => (
