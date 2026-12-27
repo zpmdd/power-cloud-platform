@@ -68,6 +68,44 @@ export function archiveView(items: Ticket[], trigger: HTMLButtonElement): Archiv
 
 type Props = { items: Ticket[]; stationName: string; open: (view: ArchiveView) => void };
 
+export function ArchiveToolbar({
+  selected,
+  open,
+  clear,
+}: {
+  selected: Ticket[];
+  open: Props["open"];
+  clear: () => void;
+}) {
+  const ticket = selected.length === 1 ? selected[0] : undefined;
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-sm">
+      <span role="status" className="min-w-0 wrap-anywhere tabular-nums">
+        本页已选 {selected.length} 条
+        {ticket && ` · ${ticket.id} · 档案状态 ${statusLabel(ticket)} · 业务状态 ${ticket.businessStatus ?? "未提供"}`}
+      </span>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={!selected.length}
+        onClick={(event) => open(archiveView(selected, event.currentTarget))}
+      >
+        <Eye /> {selected.length > 1 ? "逐条查看所选" : "查看所选来源档案"}
+      </Button>
+      {selected.length > 0 && (
+        <Button type="button" size="sm" variant="ghost" onClick={clear}>
+          清空勾选
+        </Button>
+      )}
+      <span className="text-muted-foreground text-xs">勾选仅供本页查阅，翻页清空。导出仍按全部筛选结果。</span>
+      <p className="text-muted-foreground w-full text-xs leading-relaxed">
+        原票作废状态随来源保留，原附件随原票留存。档案页只读，不提供删除操作。
+      </p>
+    </div>
+  );
+}
+
 export function Archive({ items, stationName, open }: Props) {
   const { selected, marked, setChecked, header, checkbox } = useWorkSelection(items, items);
   const table = (
@@ -149,26 +187,7 @@ export function Archive({ items, stationName, open }: Props) {
   );
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-sm">
-        <span role="status" className="tabular-nums">
-          本页已选 {selected.length} 条
-        </span>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={!selected.length}
-          onClick={(event) => open(archiveView(selected, event.currentTarget))}
-        >
-          <Eye /> 查看所选
-        </Button>
-        {selected.length > 0 && (
-          <Button type="button" size="sm" variant="ghost" onClick={() => setChecked([])}>
-            清空勾选
-          </Button>
-        )}
-        <span className="text-muted-foreground text-xs">勾选仅供本页查阅，翻页清空。导出仍按全部筛选结果。</span>
-      </div>
+      <ArchiveToolbar selected={selected} open={open} clear={() => setChecked([])} />
       <div className="overflow-x-auto">{table}</div>
     </>
   );
