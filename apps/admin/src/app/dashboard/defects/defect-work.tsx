@@ -24,8 +24,10 @@ import { Choice, optionsFor, withHistory } from "./fields";
 import { DiscoveryDates, rangeError } from "./query-controls";
 import { ReportDialog } from "./report-dialog";
 import { useDefectReport } from "./use-defect-report";
+import { WithdrawalDialog } from "./withdrawal-dialog";
+import { WithdrawnDialog } from "./withdrawn-orders";
 import { WorkSummary } from "./work-summary";
-import { CorrectionAction, UnavailableAction, WorkTable, type WorkTarget } from "./work-table";
+import { CorrectionAction, WithdrawalAction, WorkTable, type WorkTarget } from "./work-table";
 
 const initial = { deviceType: "", status: "", keyword: "", discoveredFrom: "", discoveredTo: "" };
 
@@ -80,6 +82,7 @@ export function DefectWork({
   const [creating, create] = useState<{ allowDiscovery: boolean } | null>(null);
   const [selected, selectOne] = useState<Defect>();
   const [editing, edit] = useState<Defect>();
+  const [withdrawing, withdraw] = useState<Defect>();
   const detailPanel = useRef<HTMLDivElement>(null);
   const query = defectWorkQuery(review, filters, byName);
   const dateError = rangeError("发现", filters.discoveredFrom, filters.discoveredTo);
@@ -111,6 +114,10 @@ export function DefectWork({
     canReport && !error && Array.isArray(data?.correctableIds)
       ? { ids: new Set(data.correctableIds), edit }
       : undefined;
+  const withdrawals =
+    canReport && !error && Array.isArray(data?.withdrawableIds)
+      ? { ids: new Set(data.withdrawableIds), open: withdraw }
+      : undefined;
   const target = selected && data?.items.includes(selected) ? selected : undefined;
 
   function reload() {
@@ -138,7 +145,7 @@ export function DefectWork({
         <ListTools
           label={review ? "消缺审核" : "缺陷故障"}
           filtering={review ? Boolean(filters.keyword.trim() || filters.deviceType || reviewType) : Boolean(query)}
-          summary={review ? "待审核工单" : "缺陷列表"}
+          summary={review ? "待审核工单" : "有效缺陷列表"}
           reset={() => {
             setFilters(initial);
             setByName(false);
@@ -148,20 +155,23 @@ export function DefectWork({
           onSearch={report.reload}
           refresh={reload}
           actions={
-            canReport && (
-              <>
-                <Button
-                  size="sm"
-                  disabled={!data || !available.length}
-                  onClick={() => create({ allowDiscovery: Boolean(data?.stats.byRecovery) })}
-                >
-                  <Plus />
-                  新增
-                </Button>
-                <CorrectionAction item={target} controls={corrections} />
-                <UnavailableAction action="删除" />
-              </>
-            )
+            <>
+              {canReport && (
+                <>
+                  <Button
+                    size="sm"
+                    disabled={!data || !available.length}
+                    onClick={() => create({ allowDiscovery: Boolean(data?.stats.byRecovery) })}
+                  >
+                    <Plus />
+                    新增
+                  </Button>
+                  <CorrectionAction item={target} controls={corrections} />
+                  <WithdrawalAction item={target} controls={withdrawals} />
+                </>
+              )}
+              {!review && !legacy && <WithdrawnDialog stationName={stationName} />}
+            </>
           }
         >
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
@@ -273,7 +283,8 @@ export function DefectWork({
             role={role}
             readOnly={legacy}
             corrections={corrections}
-            selectOne={corrections ? selectOne : undefined}
+            withdrawals={withdrawals}
+            selectOne={corrections || withdrawals ? selectOne : undefined}
             open={(target, trigger) => open(legacy && !review ? { ...target, summaryOnly: true } : target, trigger)}
           />
         )}
@@ -297,6 +308,18 @@ export function DefectWork({
             />
           )}
         </TabsContent>
+      )}
+      {withdrawing && withdrawals?.ids.has(withdrawing.id) && data?.items.includes(withdrawing) && (
+        <WithdrawalDialog
+          target={withdrawing}
+          stationName={stationName}
+          close={() => withdraw(undefined)}
+          refresh={() => {
+            withdraw(undefined);
+            selectOne(undefined);
+            refreshList();
+          }}
+        />
       )}
       {editing && (
         <CorrectionDialog

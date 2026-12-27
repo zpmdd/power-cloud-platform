@@ -42,6 +42,7 @@ import { selectOrder } from "./selection";
 import { Statistics } from "./statistics";
 import { StatisticsWork } from "./statistics-work";
 import { managedCatalog, useDefectReport } from "./use-defect-report";
+import { WithdrawnOrders } from "./withdrawn-orders";
 import type { WorkTarget } from "./work-table";
 
 const defaults = {
@@ -300,6 +301,7 @@ function StationDefects({
     return next && review && row?.status !== "submitted" ? undefined : row;
   }
   const selected = selection(target);
+  const missingId = workOrders && !selected && !review ? (target?.id ?? sourceId) : undefined;
   // Keep supported fields usable while the next query is loading.
   const [supportsRecovery, setSupportsRecovery] = useState(false);
   const [supportsDescription, setSupportsDescription] = useState(false);
@@ -309,7 +311,7 @@ function StationDefects({
     setSupportsDescription(data.supportsDescriptionFilter === true);
   }, [data, station.id]);
   const hasRecovery = selected ? "recoveredAt" in selected : supportsRecovery;
-  const emptyText = query ? `没有符合条件的${pendingReview ? "待审核" : ""}缺陷记录。` : "本站暂无缺陷记录。";
+  const emptyText = query ? `没有符合条件的${pendingReview ? "待审核" : ""}缺陷记录。` : "本站暂无有效缺陷记录。";
   const emptyMessage = byDiscovery ? `${emptyText}已排除未记录发现时间的工单。` : emptyText;
 
   function setFilters(next: typeof defaults, clearSelection = false) {
@@ -536,7 +538,7 @@ function StationDefects({
       {showResults && sourceId !== undefined && (
         <div role="status" className="bg-muted flex flex-wrap items-center gap-2 rounded-lg px-4 py-3 text-sm">
           <span className="min-w-0 flex-1 basis-56 [overflow-wrap:anywhere]">
-            {selected ? "已定位站内记录" : "当前结果中未找到唯一匹配的来源单，请核对筛选条件和单号。"}
+            {selected ? "已定位站内记录" : "当前筛选下未找到唯一匹配的有效工单。来源单号"}
             <span className="ml-1 select-all">#{sourceId}</span>
           </span>
           <Button
@@ -567,6 +569,7 @@ function StationDefects({
           }}
         />
       )}
+      {showResults && missingId && <WithdrawnOrders key={missingId} sourceId={missingId} />}
       {showResults && records && records.length === 0 && (
         <div className="panel">
           <Empty>
@@ -599,7 +602,7 @@ function StationDefects({
           />
           {!selected && (
             <section className="panel">
-              <Empty>未选中工单。请核对完整单号，或从当前列表选择一条记录。</Empty>
+              <Empty>未选中有效工单。请核对完整单号，或从当前列表选择一条记录。</Empty>
             </section>
           )}
           {selected && workOrders && (

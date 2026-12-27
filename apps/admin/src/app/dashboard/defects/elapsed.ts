@@ -2,7 +2,7 @@ import type { Defect } from "./defects";
 
 type Observation = Pick<
   Defect,
-  "discoveredAt" | "reportedAt" | "status" | "recoveredAt" | "recoverySeconds" | "archivedAt"
+  "discoveredAt" | "reportedAt" | "status" | "recoveredAt" | "recoverySeconds" | "archivedAt" | "withdrawal"
 >;
 
 const east = 8 * 3_600_000;
@@ -66,6 +66,7 @@ export function hoursText(seconds: number | null) {
 export function runningPeriod(item: Observation) {
   // 退回后早先提交的恢复时刻只属于当次历史。待审或已归档但未填恢复时刻也不推定还在故障。
   if (
+    item.withdrawal ||
     (item.status !== "reported" && item.status !== "returned") ||
     item.recoveredAt != null ||
     item.recoverySeconds != null ||

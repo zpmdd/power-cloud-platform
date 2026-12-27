@@ -42,6 +42,8 @@ export type HistoricalResult = {
 
 export type DepartmentMark = { value: boolean | null; sourceNote: string };
 
+export type Withdrawal = { previousVersion: number; version: number; role: Role; at: string; reason: string };
+
 export type Defect = ReportDetails & {
   id: string;
   stationId: string;
@@ -66,15 +68,17 @@ export type Defect = ReportDetails & {
   status: Status;
   version: number;
   result: string;
+  withdrawal?: Withdrawal;
 };
 type ReportText = Pick<Defect, "description" | "location">;
 export type Correction = { before: ReportText; after: ReportText };
-// 旧调用方（含关联来源单）的事件集合保持原样。普通原单详情另含订正。
-export type Detail<Extra extends "correct" = never> = Defect & {
+// 旧调用方（含关联来源单）的事件集合保持原样。原单按号读回另含订正和撤回。
+export type Detail<Extra extends "correct" | "withdraw" = never> = Defect & {
   imageryId?: string;
   history: (Pick<Defect, "version" | "status" | "discoveredAt" | "recoveredAt" | "recoverySeconds"> & {
     action: "report" | Action | Extra;
     correction?: Correction;
+    before?: Defect;
     role: Role;
     at: string;
     note: string;
@@ -85,7 +89,7 @@ export type Detail<Extra extends "correct" = never> = Defect & {
     photos?: PhotoRef[];
   })[];
 };
-export type OrderDetail = Detail<"correct">;
+export type OrderDetail = Detail<"correct" | "withdraw">;
 type DurationCounts = Record<Exclude<keyof typeof elapsedRanges, "known">, number>;
 export type Stats = {
   stationId: string;
@@ -353,6 +357,111 @@ export async function correctDefect(
   });
   if (!saved || !confirmedCorrection(item, after, reason, saved)) {
     throw new ApiError("未能核对订正结果，请重新加载后查看原单履历。", 409);
+  }
+  return saved;
+}
+
+// 比较原单的业务值，版本和新增事件单独核对。
+function sameReport(a: Defect, b: Defect) {
+  const fields = [
+    "stationId",
+    "id",
+    "deviceId",
+    "deviceName",
+    "deviceType",
+    "categoryId",
+    "categoryName",
+    "description",
+    "location",
+    "level",
+    "shutdown",
+    "lostKwh",
+    "reportedAt",
+    "discoveredAt",
+    "discoveredBy",
+    "affectedPowerKw",
+    "safetyMeasures",
+    "reportReviewType",
+    "status",
+    "result",
+    "startedAt",
+    "recoveredAt",
+    "recoverySeconds",
+    "archivedAt",
+    "elapsedSeconds",
+  ] as const;
+  return fields.every((field) => a[field] === b[field]);
+}
+
+export function matchesWithdrawalTarget(target: Defect, item: OrderDetail) {
+  return (
+    !item.withdrawal &&
+    !item.imageryId &&
+    item.status === "reported" &&
+    target.version === item.version &&
+    sameReport(target, item) &&
+    Array.isArray(item.history) &&
+    item.history.length === item.version &&
+    item.history.every((step, index) => step.version === index + 1 && step.action === (index ? "correct" : "report"))
+  );
+}
+
+export function withdrawalBefore(item: OrderDetail) {
+  const mark = item.withdrawal;
+  if (!Array.isArray(item.history)) return;
+  const last = item.history.at(-1);
+  if (
+    mark &&
+    item.status === "reported" &&
+    mark.version === item.version &&
+    mark.previousVersion === item.version - 1 &&
+    item.history.length === item.version &&
+    item.history.every((event, index) => event.version === index + 1) &&
+    last?.action === "withdraw" &&
+    last.version === item.version &&
+    last.status === item.status &&
+    last.role === mark.role &&
+    last.at === mark.at &&
+    instant(mark.at) !== null &&
+    last.note === mark.reason &&
+    mark.reason &&
+    last.before?.version === mark.previousVersion &&
+    sameReport(last.before, item)
+  )
+    return last.before;
+}
+
+export function confirmedWithdrawal(item: OrderDetail, reason: string, saved: OrderDetail | null) {
+  if (
+    !saved ||
+    saved.version !== item.version + 1 ||
+    saved.withdrawal?.reason !== reason ||
+    saved.withdrawal.role !== "operator"
+  )
+    return false;
+  const before = withdrawalBefore(saved);
+  return (
+    !!before &&
+    sameReport(item, before) &&
+    item.history.length === item.version &&
+    item.history.every((step, index) => retainsStep(step, saved.history[index], index + 1))
+  );
+}
+
+export async function withdrawDefect(
+  role: Role,
+  item: OrderDetail,
+  signal: AbortSignal,
+  reason: string,
+  actorId?: string,
+) {
+  requireCurrentActor({ role, stationId: item.stationId, actorId }, signal);
+  const saved = await jsonRequest<OrderDetail | null>(role, `${detailPath(item.stationId, item.id)}/actions`, signal, {
+    method: "POST",
+    body: { action: "withdraw", version: item.version, reason },
+  });
+  if (!saved || !confirmedWithdrawal(item, reason, saved)) {
+    throw new ApiError("未能核对撤回结果，请按原单号查阅履历，勿重复提交。", 409);
   }
   return saved;
 }

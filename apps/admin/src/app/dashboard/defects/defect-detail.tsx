@@ -46,6 +46,7 @@ import { firstRecovery } from "./elapsed";
 import { StatusLabel } from "./fields";
 import { emptyResult, HistoricalResultFields, progressExtract } from "./historical-result";
 import { SurveyEvidence } from "./survey-evidence";
+import { WithdrawnRecord } from "./withdrawal-record";
 import { WorkSummary } from "./work-summary";
 
 export { Timeline };
@@ -576,6 +577,17 @@ export function DefectDetail({
   if (!item) return <Pending {...detail} />;
   if (item.id !== id || item.stationId !== station.id) {
     return <Pending error="工单与所选电站或编号不符，请重新加载。" reload={refresh} />;
+  }
+  if (item.withdrawal) {
+    return (
+      <section className="panel space-y-3 p-4">
+        <h2 className="panel-title">已撤回原单 · {work?.stationName ?? station.name}</h2>
+        <WithdrawnRecord item={item} />
+        <Button variant="outline" size="sm" onClick={refresh}>
+          刷新有效清单
+        </Button>
+      </section>
+    );
   }
   if (reviewVersion !== undefined && (item.version !== reviewVersion || item.status !== "submitted")) {
     return <Pending error="待审核工单已变更，请重新加载后再核对。" reload={refresh} />;

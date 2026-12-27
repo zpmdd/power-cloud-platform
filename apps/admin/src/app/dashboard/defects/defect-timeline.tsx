@@ -1,4 +1,4 @@
-import { Archive, ClipboardPlus, Clock, CornerUpLeft, NotebookPen, Pencil, Send } from "lucide-react";
+import { Archive, ClipboardPlus, Clock, CornerUpLeft, NotebookPen, Pencil, Send, Undo2 } from "lucide-react";
 
 import { number, roles } from "@/lib/power";
 
@@ -10,6 +10,7 @@ import { HistoricalResultNote } from "./historical-result";
 const actions = {
   report: { label: "设备报缺", icon: ClipboardPlus },
   correct: { label: "订正缺陷原单", icon: Pencil },
+  withdraw: { label: "撤回误报", icon: Undo2 },
   start: { label: "开始处理", icon: Clock },
   progress: { label: "处理进展", icon: NotebookPen },
   submit: { label: "提交审核", icon: Send },
@@ -76,6 +77,7 @@ export function Timeline({
               {event.note && (
                 <p className="mt-1 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-(--axis-ink)">
                   {event.action === "correct" && "订正原因 · "}
+                  {event.action === "withdraw" && "撤回原因 · "}
                   {event.note}
                 </p>
               )}

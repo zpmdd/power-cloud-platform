@@ -5,6 +5,7 @@ import { type Answer, type InspectionItem, number, type PhotoRef, roles, timesta
 import { CorrectionValues } from "../defects/defect-timeline";
 import { elapsedText, levels, timeText } from "../defects/defects";
 import { SurveyEvidence } from "../defects/survey-evidence";
+import { WithdrawnRecord } from "../defects/withdrawal-record";
 import type { Item, Results } from "../production/production";
 import { maxPhotoBytes, maxPhotos, supportedImage } from "../tasks/_components/photo-files";
 import { PhotoGallery } from "../tasks/_components/photo-gallery";
@@ -160,6 +161,7 @@ const actions = {
   assign: "下达任务",
   report: "设备报缺",
   correct: "订正缺陷原单",
+  withdraw: "撤回误报",
   start: "开始处理",
   progress: "记录进展",
   submit: "提交结果",
@@ -170,6 +172,7 @@ const actions = {
 
 export function RecordBody({ record }: { record: RecordDetail }) {
   const defect = "reportedAt" in record;
+  if (defect && record.withdrawal) return <WithdrawnRecord item={record} />;
   let round = 0;
   return (
     <div className="space-y-4 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] tabular-nums">

@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 
-import { Eye, Pencil, Send, Trash2 } from "lucide-react";
+import { Eye, Pencil, Send, Trash2, Undo2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -53,8 +53,12 @@ function WorkAction({
   label = action,
   description,
   onClick,
-}: ActionProps & { description?: string; onClick?: () => void }) {
-  const Icon = action === "修改" ? Pencil : Trash2;
+}: Omit<ActionProps, "action"> & {
+  action: ActionProps["action"] | "撤回误报";
+  description?: string;
+  onClick?: () => void;
+}) {
+  const Icon = { 修改: Pencil, 删除: Trash2, 撤回误报: Undo2 }[action];
   const hint = `${action} · ${description ?? "暂未开放"}`;
   const hydrated = useHydrated();
   const trigger = (
@@ -111,6 +115,39 @@ export function singleSelection(records: Defect[], checked: ReadonlySet<string>)
   return checked.size === 1 ? records.find((item) => checked.has(item.id)) : undefined;
 }
 
+type WithdrawalControls = { ids: ReadonlySet<string>; open: (item: Defect) => void };
+
+function withdrawalHint(item?: Defect, controls?: WithdrawalControls): string | undefined {
+  if (!controls) return "当前清单未提供可撤回范围";
+  if (!item) return "请只勾选一张可撤回的独立报缺单";
+  if (item.withdrawal) return "已撤回，仅可查阅原单";
+  if (item.id.startsWith("demo-")) return "系统预置单，保留原单";
+  if (item.startedAt || item.status !== "reported") return "已进入处理流程或状态不符，不能撤回";
+  if (controls.ids.has(item.id) && Number.isSafeInteger(item.version) && item.version > 0) return undefined;
+  return "当前不可撤回，仅限未处理、无关联的独立报缺单";
+}
+
+export function WithdrawalAction({
+  item,
+  controls,
+  iconOnly,
+}: {
+  item?: Defect;
+  controls?: WithdrawalControls;
+  iconOnly?: boolean;
+}) {
+  const hint = withdrawalHint(item, controls);
+  return (
+    <WorkAction
+      action="撤回误报"
+      iconOnly={iconOnly}
+      label={iconOnly && item ? `撤回误报 工单 ${item.id}` : "撤回误报"}
+      description={hint ?? `保留原单和履历 · #${item?.id}`}
+      onClick={!hint && item && controls ? () => controls.open(item) : undefined}
+    />
+  );
+}
+
 export function WorkTable({
   records,
   stationName,
@@ -118,6 +155,7 @@ export function WorkTable({
   role,
   readOnly,
   corrections,
+  withdrawals,
   selectOne,
   open,
 }: {
@@ -127,6 +165,7 @@ export function WorkTable({
   role: Role;
   readOnly: boolean;
   corrections?: CorrectionControls;
+  withdrawals?: WithdrawalControls;
   selectOne?: (item: Defect | undefined) => void;
   open: (target: WorkTarget, trigger?: HTMLButtonElement) => void;
 }) {
@@ -302,7 +341,7 @@ export function WorkTable({
                       ) : (
                         processButton
                       )}
-                      {maintenance && <UnavailableAction action="删除" iconOnly />}
+                      {maintenance && <WithdrawalAction item={item} controls={withdrawals} iconOnly />}
                     </div>
                   </td>
                 </tr>

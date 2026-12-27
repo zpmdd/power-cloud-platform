@@ -13,6 +13,7 @@ type Report = {
   snapshot: string;
   supportsDescriptionFilter?: boolean;
   correctableIds?: string[];
+  withdrawableIds?: string[];
 };
 
 type LegacyReport = Omit<Report, "snapshot" | "categories"> & { snapshot: null; categories: Category[] };
@@ -96,6 +97,7 @@ async function readReport(role: Role, stationId: string, query: string, signal: 
     if (Object.hasOwn(counts, item.status)) counts[item.status]++;
   }
   if (
+    data.items.some((item) => item.withdrawal) ||
     data.items.length !== data.stats.total ||
     (Object.keys(statuses) as Status[]).some((key) => counts[key] !== data.stats.byStatus[key])
   ) {
