@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, Suspense, useEffect, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 
 import { useSearchParams } from "next/navigation";
 
@@ -162,6 +162,8 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const [id, setId] = useState("");
   const [linkedId, setLinkedId] = useState<string | undefined>(undefined);
   const [more, setMore] = useState<"actions" | "batches">();
+  const moreTrigger = useRef<HTMLButtonElement>(null);
+  const detailFromMore = useRef<string | null>(null);
   const [draft, setDraft] = useState<Draft>();
   const [editing, setEditing] = useState<RegisterRow>();
   const [filters, setFilters] = useState(defaults);
@@ -209,6 +211,15 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
     filters.status !== applied.status ||
     filters.source !== applied.source ||
     filters.runState !== applied.runState;
+  function focusMore(event: Event) {
+    const trigger = moreTrigger.current;
+    if (!trigger?.isConnected) return;
+    const doc = trigger.ownerDocument;
+    // 详情可能切到另一个对话框，不能抢走新窗口的焦点。
+    if (doc.activeElement !== doc.body || doc.querySelector('[role="dialog"][data-state="open"]')) return;
+    event.preventDefault();
+    trigger.focus({ preventScroll: true });
+  }
   function locate(target: string) {
     if (draft || editing || changeNotice) {
       toast.info("请先完成当前操作，再打开设备链接。");
@@ -404,7 +415,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                   )}
                   <Popover open={more === "actions"} onOpenChange={(open) => setMore(open ? "actions" : undefined)}>
                     <PopoverTrigger asChild>
-                      <Button size="sm" variant="outline">
+                      <Button ref={moreTrigger} size="sm" variant="outline">
                         更多
                         <ChevronDown />
                       </Button>
@@ -421,6 +432,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                         count={table.selected.length}
                         pending={pending}
                         view={(id) => {
+                          detailFromMore.current = work ? id : null;
                           setMore(undefined);
                           selectDevice(id);
                         }}
@@ -652,7 +664,15 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                     }
                   }}
                 >
-                  <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+                  <DialogContent
+                    className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+                    onCloseAutoFocus={(event) => {
+                      if (detailFromMore.current !== current.id) return;
+                      if (event.target instanceof HTMLElement && event.target.isConnected) return;
+                      detailFromMore.current = null;
+                      focusMore(event);
+                    }}
+                  >
                     <DialogHeader>
                       <DialogTitle>{locating ? "设备台账详情" : current.name}</DialogTitle>
                       <DialogDescription>
@@ -666,7 +686,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
             : panel}
         </div>
       )}
-      {more === "batches" && <RegisterBatches close={() => setMore(undefined)} />}
+      {more === "batches" && <RegisterBatches close={() => setMore(undefined)} onCloseAutoFocus={focusMore} />}
       {writable && editing && (
         <RegisterEdit row={editing} close={() => setEditing(undefined)} reload={register.reload} />
       )}

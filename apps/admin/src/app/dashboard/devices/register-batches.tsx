@@ -103,10 +103,12 @@ export function RegisterBatches({
   initialId,
   report,
   close,
+  onCloseAutoFocus,
 }: {
   initialId?: string;
   report?: Preview;
   close: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { station } = useStation();
   const [id, setId] = useState(initialId);
@@ -117,7 +119,10 @@ export function RegisterBatches({
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg">
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{id ? "导入明细" : "导入记录"}</DialogTitle>
           <DialogDescription>
