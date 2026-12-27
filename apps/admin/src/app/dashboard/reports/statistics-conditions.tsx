@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type Ref, useState } from "react";
 
 import { CalendarDays, ChevronLeft, ChevronRight, Search } from "lucide-react";
 
@@ -130,6 +130,7 @@ export function StatisticsConditions({
   change,
   lagOnly,
   setLagOnly,
+  exportRef,
   reload,
 }: {
   kind: StatisticsView;
@@ -140,6 +141,7 @@ export function StatisticsConditions({
   change: (value: Filters) => void;
   lagOnly: boolean;
   setLagOnly: (value: boolean) => void;
+  exportRef: Ref<HTMLDivElement>;
   reload: () => void;
 }) {
   return (
@@ -188,10 +190,13 @@ export function StatisticsConditions({
           【当年完成率】与当前时间进度比负偏差在10%以上
         </label>
       )}
-      <Button type="button" onClick={reload}>
-        <Search />
-        统计
-      </Button>
+      <div className="flex items-center gap-2">
+        <Button type="button" onClick={reload}>
+          <Search />
+          统计
+        </Button>
+        <div data-statistics-export className="contents" ref={exportRef} />
+      </div>
     </>
   );
 }

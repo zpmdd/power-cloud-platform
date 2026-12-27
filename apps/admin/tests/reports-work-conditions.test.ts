@@ -19,10 +19,14 @@ const controls = {
   change: idle,
   lagOnly: false,
   setLagOnly: idle,
+  exportRef: idle,
   reload: idle,
 };
 
-function text(html: string) {
+function conditionsText(html: string) {
+  // 静态渲染只核对实际挂载位置，下载内容由已加载的报表提供。
+  assert.match(html, /统计<\/button><div data-statistics-export/);
+  assert.equal(html.match(/data-statistics-export/g)?.length, 1);
   return html
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
@@ -38,7 +42,7 @@ test("月报按业主、电站名称、年月、负偏差、统计排列", () =>
       scope: { ...scope, station: { ...scope.station, value: "demo" } },
     }),
   );
-  assert.match(text(html), /^业主 虚构业主甲 电站名称 虚构电站乙 月份 2031-02 .*负偏差.* 统计$/);
+  assert.match(conditionsText(html), /^业主 虚构业主甲 电站名称 虚构电站乙 月份 2031-02 .*负偏差.* 统计$/);
   assert.match(html, /type="checkbox"[^>]*checked/);
 });
 
@@ -50,7 +54,7 @@ test("年报不自动选站，默认全年显示两位月号与四位年度", ()
       scope,
     }),
   );
-  assert.equal(text(html), "业主 虚构业主甲 电站名称 请选择 年度 2031 月度 01 – 12 统计");
+  assert.equal(conditionsText(html), "业主 虚构业主甲 电站名称 请选择 年度 2031 月度 01 – 12 统计");
   const period = gridPeriod(controls.month, true, controls.filters);
   assert.deepEqual([period.year, period.start, period.end], ["2031", 1, 12]);
 });
@@ -62,7 +66,7 @@ test("月度分析按工作台年月显示月份与统计，查询起止为同�
       kind: "monthly-analysis",
     }),
   );
-  assert.equal(text(html), "月份 2031-02 统计");
+  assert.equal(conditionsText(html), "月份 2031-02 统计");
   const period = gridPeriod(controls.month, false, controls.filters);
   assert.deepEqual([period.year, period.start, period.end], ["2031", 2, 2]);
 });

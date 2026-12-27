@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { Info } from "lucide-react";
+import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -55,12 +56,14 @@ function Explanation({ label, text }: { label: string; text: string }) {
 
 function Results({
   source,
+  exportSlot,
   kind,
   month,
   period,
   lagOnly,
 }: {
   source: CheckedReport;
+  exportSlot: HTMLDivElement | null;
   kind: StatisticsView;
   month: string;
   period: string;
@@ -81,6 +84,20 @@ function Results({
       ? `本版按东八区日历天数计算，取今日与所选月末的较早日期。年度时间进度 ${(progress * 100).toFixed(2)}%，落后至少 10 个百分点的站行标红。`
       : "";
   const note = explanations[kind] + timeNote + (lagOnly ? "仅列进度落后的电站。" : "");
+  // 只移动显示位置，导出仍随当前结果一起卸载并取消复核。
+  const actions = (
+    <>
+      {table.lines.length > 0 && (
+        <ComparisonDownload
+          source={source}
+          key={JSON.stringify([period, source.report.snapshot, lagOnly])}
+          filename={`电力云平台-${name}-${period}${lagOnly ? "-负偏差" : ""}-虚构.csv`}
+          csv={() => statisticsCsv(period, table, note)}
+        />
+      )}
+      <Explanation label="统计与导出说明" text={`${note}导出前会再次核对当前数据版本，缺项留空。`} />
+    </>
+  );
   return (
     <section className="panel overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
@@ -91,15 +108,7 @@ function Results({
           {total && <>覆盖 {total.cells[2]} · </>}
           {table.coverage}
         </span>
-        {table.lines.length > 0 && (
-          <ComparisonDownload
-            source={source}
-            key={JSON.stringify([period, source.report.snapshot, lagOnly])}
-            filename={`电力云平台-${name}-${period}${lagOnly ? "-负偏差" : ""}-虚构.csv`}
-            csv={() => statisticsCsv(period, table, note)}
-          />
-        )}
-        <Explanation label="统计与导出说明" text={`${note}导出前会再次核对当前数据版本，缺项留空。`} />
+        {exportSlot && table.lines.length > 0 ? createPortal(actions, exportSlot) : actions}
       </div>
       {table.lines.length === 0 ? (
         <Empty>{lagOnly ? "没有达到负偏差条件的可比电站。" : "当前条件下没有可显示的记录。"}</Empty>
@@ -144,6 +153,7 @@ export function ProductionTables({ kind }: { kind: StatisticsView }) {
   const [filters, change] = useReportFilter(initialFilters);
   const [revision, setRevision] = useState(0);
   const [lagOnly, setLagOnly] = useState(false);
+  const [exportSlot, setExportSlot] = useState<HTMLDivElement | null>(null);
   const reload = () => setRevision((n) => n + 1);
   const annual = kind === "generation-year";
   const period = gridPeriod(month, annual, filters);
@@ -162,6 +172,7 @@ export function ProductionTables({ kind }: { kind: StatisticsView }) {
       change={change}
       lagOnly={lagOnly}
       setLagOnly={setLagOnly}
+      exportRef={setExportSlot}
       reload={reload}
     />
   );
@@ -180,7 +191,14 @@ export function ProductionTables({ kind }: { kind: StatisticsView }) {
               legacy={<Empty>请使用支持统计明细的服务后重新统计。</Empty>}
             >
               {(source) => (
-                <Results kind={kind} month={month} period={period.label} source={source} lagOnly={lagOnly} />
+                <Results
+                  kind={kind}
+                  month={month}
+                  period={period.label}
+                  source={source}
+                  lagOnly={lagOnly}
+                  exportSlot={exportSlot}
+                />
               )}
             </ComparisonReport>
           ) : (
