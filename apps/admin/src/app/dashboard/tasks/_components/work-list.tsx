@@ -7,6 +7,7 @@ import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import type { Plan, Task } from "@/lib/power";
 
+import { restoreButtonFocus } from "../../_components/return-focus";
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { WorkspaceLink } from "../../_components/workspace/workspace";
@@ -60,6 +61,16 @@ type WorkProps = {
   detail: (task: Task, readOnly: boolean) => ReactNode;
 };
 
+export function focusWorkEntry(list: HTMLElement | null, id: string, trigger?: HTMLButtonElement) {
+  if (!list || list.closest("[hidden], [inert]")) return;
+  if (trigger?.dataset.task === id && list.contains(trigger) && !trigger.disabled) {
+    restoreButtonFocus(trigger);
+    return;
+  }
+  const row = list.querySelector<HTMLButtonElement>(`button[data-task="${CSS.escape(id)}"]:enabled`);
+  (row ?? list.querySelector("h2"))?.focus();
+}
+
 export function WorkList({
   entry,
   rows,
@@ -88,6 +99,7 @@ export function WorkList({
   const [editing, edit] = useState<{ id: string; trigger: HTMLElement; history?: boolean }>();
   // 仅保留当前页签的选择。重读或变更版本时工单对象会替换。
   const [positions] = useState(() => new WeakMap<Task, InspectionPosition>());
+  const [viewTriggers] = useState(() => new WeakMap<Task, HTMLButtonElement>());
   const selected = editing && all.find((task) => task.id === editing.id);
   const [openIds, setOpenIds] = useState<string[]>([]);
   const [activeId, setActiveId] = useState("");
@@ -118,32 +130,35 @@ export function WorkList({
     if (id) update({ taskId: id });
     setActiveId(id);
   }
-  function showTabs(tasks: Task[]) {
+  function showTabs(tasks: Task[], trigger?: HTMLButtonElement) {
     if (locked || !tasks.length) return;
+    for (const task of tasks) {
+      if (trigger?.dataset.task === task.id) viewTriggers.set(task, trigger);
+      else viewTriggers.delete(task);
+    }
     setOpenIds([...new Set([...openIds, ...tasks.map((task) => task.id)])]);
     select(tasks[0].id);
   }
   function close(id: string) {
     if (locked) return;
     const closing = byId.get(id);
-    if (closing) positions.delete(closing);
+    const trigger = closing && viewTriggers.get(closing);
+    if (closing) {
+      positions.delete(closing);
+      viewTriggers.delete(closing);
+    }
     setOpenIds(openIds.filter((value) => value !== id));
     if (id !== activeId && (activeId || tabs.length > 1)) return;
     select("");
-    requestAnimationFrame(() => {
-      const row = Array.from(list.current?.querySelectorAll<HTMLButtonElement>("[data-task]") ?? []).find(
-        (button) => button.dataset.task === id,
-      );
-      (row ?? list.current?.querySelector("h2"))?.focus();
-    });
+    requestAnimationFrame(() => focusWorkEntry(list.current, id, trigger));
   }
-  function show(task: Task, trigger: HTMLElement) {
+  function show(task: Task, trigger: HTMLButtonElement) {
     if (locked) return;
     const label = action(task);
     if (label === "填报" || label === "补充") {
       update({ taskId: task.id });
       edit({ id: task.id, trigger });
-    } else showTabs([task]);
+    } else showTabs([task], label === "查看" ? trigger : undefined);
   }
   function action(task: Task) {
     if (review && role === "reviewer" && task.status === "submitted" && !issue.has(task)) return "审核";
@@ -274,7 +289,7 @@ export function WorkList({
                             aria-label={`查看 · ${task.id}`}
                             title="查看"
                             data-task={task.id}
-                            onClick={() => showTabs([task])}
+                            onClick={(e) => showTabs([task], e.currentTarget)}
                           >
                             <Eye />
                             查看
@@ -286,6 +301,7 @@ export function WorkList({
                           className="text-(--series-primary)"
                           title={label}
                           aria-label={`${label} · ${task.id}`}
+                          data-task={label === "查看" ? task.id : undefined}
                           onClick={(e) => show(task, e.currentTarget)}
                         >
                           <Icon />
