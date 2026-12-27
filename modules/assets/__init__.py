@@ -312,6 +312,12 @@ def handle(db, method, sid, tail, query, role, body):
         if len(tail) == 1:
             check(tail[0] in items, 404, "设备不存在")
             return _detail(db, items[tail[0]])
+        if len(tail) == 3 and tail[1] == "plant-assignment":
+            check(tail[0] in items, 404, "设备不存在")
+            if tail[2] == "history":
+                return plant_assignments.history(db, sid, tail[0])
+            if tail[2] == "impact":
+                return plant_assignments.impact(items[tail[0]], items)
         if len(tail) == 3 and tail[1:] == ["position", "history"]:
             check(tail[0] in items, 404, "设备不存在")
             return position_history.history(db, sid, tail[0])
@@ -336,8 +342,13 @@ def handle(db, method, sid, tail, query, role, body):
     if method == "PUT" and len(tail) == 2 and tail[1] == "plant-assignment":
         check(not query, 400, "修改不支持查询参数")
         check(tail[0] in items, 404, "设备不存在")
-        plant_assignments.save(db, items[tail[0]], body, role)
-        return _detail(db, _station_assets(db, station)[1][tail[0]])
+        change = plant_assignments.save(db, items[tail[0]], body, role, items)
+        saved = _station_assets(db, station)[1][tail[0]]
+        current = saved["plantAssignment"]
+        check(current["version"] == change["version"] and current["target"] == change["target"]
+              and current.get("released") == change.get("released") and saved["areaId"] == change["areaId"],
+              409, "设备归属保存结果不符，请刷新核对")
+        return dict(_detail(db, saved), plantAssignmentChange=change)
     if method == "PUT" and len(tail) == 2 and tail[1] in ("position", "binding", "position-record"):
         check(role == "operator", 403, "无模型分类绑定权限" if tail[1] == "binding" else "无标注权限")
         check(not query, 400, "修改不支持查询参数")
