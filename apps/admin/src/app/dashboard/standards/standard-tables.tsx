@@ -4,7 +4,16 @@ import { ChevronRight, Copy, PencilLine, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
-import { type Catalog, type CheckItem, FillType, objectKey, objectLabel, projectName, type Standard } from "./shared";
+import {
+  type Catalog,
+  type CheckItem,
+  FillKind,
+  FillType,
+  objectKey,
+  objectLabel,
+  projectName,
+  type Standard,
+} from "./shared";
 import type { ProjectFocus } from "./standard-editor";
 
 type Summary = Catalog["items"][number];
@@ -128,6 +137,42 @@ export function StandardTree({
   );
 }
 
+function FillCells({ item }: { item: CheckItem }) {
+  const { inputType, displayType, options, example } = item;
+  const paired =
+    inputType === "choice" &&
+    displayType === "dropdown" &&
+    Array.isArray(options) &&
+    options.length === 2 &&
+    options.every((option) => typeof option === "string" && option.trim()) &&
+    options[0].trim() !== options[1].trim();
+
+  return (
+    <>
+      <td className="min-w-24">
+        {paired || !Array.isArray(options) ? (
+          <div className="font-medium">
+            <FillKind item={item} />
+          </div>
+        ) : (
+          <FillType item={item} />
+        )}
+      </td>
+      <td>
+        {paired ? (
+          <>
+            <div className="text-muted-foreground text-xs">可选值（单选）</div>
+            {options.join("/")}
+            {example && <div className="text-muted-foreground mt-1 text-xs">单项示例 · {example}</div>}
+          </>
+        ) : (
+          example || "—"
+        )}
+      </td>
+    </>
+  );
+}
+
 // 只合并当前标准内的层级。保留整行，以原填报项编号关联结果、以原下标维护项目。
 export function ProjectGrid<T extends { item: CheckItem & { id?: string } }>({
   label,
@@ -205,10 +250,7 @@ export function ProjectGrid<T extends { item: CheckItem & { id?: string } }>({
                   ) : (
                     <>
                       <td className="min-w-20">{item.method}</td>
-                      <td className="min-w-24">
-                        <FillType item={item} />
-                      </td>
-                      <td>{item.example || "—"}</td>
+                      <FillCells item={item} />
                     </>
                   )}
                   {action && <td className="text-center">{action(row)}</td>}
