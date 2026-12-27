@@ -3,7 +3,7 @@ import csv
 import io
 import unittest
 
-from modules.safety.project_report import project_csv, project_rows
+from modules.safety.project_report import project_csv, project_rows, project_scope
 from modules.safety.reports import period
 
 
@@ -21,10 +21,19 @@ class ProjectReportTests(unittest.TestCase):
             ("openAtEnd", dict(id="independent", kind="hazards", project=group, version=1)),
         ]
         events = [
-            dict(stationId="demo", id="one", type="fire", project=group, occurredAt="2026-11-30T09:00:00+08:00"),
+            dict(stationId="demo", id="one", type="fire", project=group, accidentType="traffic",
+                 occurredAt="2026-11-29T16:00:00Z"),
             dict(stationId="demo", id="two", type="person", project="虚构项目乙", occurredAt="2026-12-06T15:00:00+08:00"),
+            dict(stationId="demo", id="three", type="other", project=group, accidentType="equipment",
+                 occurredAt="2026-12-06T23:59:00+08:00"),
         ]
-        rows = {row["project"]: row for row in project_rows("demo", dates, records, events)}
+        org = dict(productionDepartment="虚构生产部", project=group)
+        rows = {row["project"]: row for row in project_rows("demo", dates, records, events, organization=org)}
+        self.assertEqual(project_scope({"productionDepartment": "虚构生产部"}, org), group)
+        self.assertEqual(rows[group]["productionDepartment"], "虚构生产部")
+        self.assertIsNone(rows["虚构项目乙"]["productionDepartment"])
+        self.assertEqual(rows[group]["accidentCounts"], {"traffic": 1, "equipment": 1})
+        self.assertEqual(rows["虚构项目乙"]["accidentCounts"], {})
         self.assertEqual(rows[group]["inspectors"], ["虚构检查组"])
         self.assertEqual(rows[group]["hazardCount"], 2)
         self.assertEqual((rows[group]["linkedCount"], rows[group]["linkedClosed"]), (1, 1))
@@ -34,7 +43,17 @@ class ProjectReportTests(unittest.TestCase):
     def test_month_csv(self):
         dates = period({"month": "2026-12"})
         item = dict(id="entry", kind="inspections", project="虚构项目乙", version=2, inspector="虚构检查组")
-        rows = project_rows("demo", dates, [("inspectionCount", item)], [])
+        org = dict(productionDepartment="虚构生产部", project=item["project"])
+        archives = [
+            dict(stationId="demo", id=f"demo-{i}", project=item["project"], type="work", subtype="电气第二种工作票",
+                 archivedOn="2026-12-08", businessStatus="已完成", qualified=value, remark="虚构说明")
+            for i, value in enumerate([True, False, None])
+        ]
+        archives.append(dict(stationId="demo", id="wind", project=item["project"], type="work", subtype="风机工作票",
+                             archivedOn="2026-12-09", qualified=None))
+        events = [dict(stationId="demo", id=kind, type="other", accidentType=kind, project=item["project"],
+                       occurredAt="2026-12-07T13:00:00+08:00") for kind in ("person", "fire")]
+        rows = project_rows("demo", dates, [("inspectionCount", item)], events, organization=org, archives=archives)
         _, mime, text = project_csv("demo", dates, rows)
         self.assertEqual(mime, "text/csv")
         header, values = csv.reader(io.StringIO(text.lstrip("\ufeff")))
@@ -44,5 +63,30 @@ class ProjectReportTests(unittest.TestCase):
         self.assertEqual(data["周期"], dates["period"])
         self.assertEqual(data["检查人员"], "虚构检查组")
         self.assertEqual(data["安全生产检查（实际检查日）"], "1")
-        self.assertEqual(data["火灾事故（次）"], "未采集")
+        self.assertEqual(data["生产部"], "虚构生产部")
+        self.assertEqual(data["火灾事故（次）"], "1")
+        self.assertEqual(data["人身事故（次）"], "1")
+        self.assertEqual(data["设备事故（次）"], "未采集")
         self.assertEqual(data["电气第一种工作票 · 合格率（%）"], "未采集")
+        self.assertEqual(data["电气第二种工作票 · 数量（份）"], "3")
+        self.assertEqual(data["电气第二种工作票 · 已判定（份）"], "2")
+        self.assertEqual(data["电气第二种工作票 · 判定未提供（份）"], "1")
+        self.assertEqual(data["电气第二种工作票 · 合格率（%）"], "50.00")
+        self.assertEqual(data["风机工作票 · 数量（份）"], "1")
+        self.assertEqual(data["风机工作票 · 合格率（%）"], "未提供")
+
+    def test_weekly_ticket_projects(self):
+        dates = period({"week": "2026-W49"})
+        org = dict(productionDepartment="虚构生产部", project="虚构项目甲")
+        first = dict(stationId="demo", id="a", type="work", subtype="电气第一种工作票", project="虚构项目甲",
+                     archivedOn="2026-11-30", completedAt="2026-11-30T08:00:00+08:00", qualified=False)
+        second = dict(first, id="b", project="虚构项目乙", archivedOn="2026-12-06", qualified=True)
+        rows = project_rows("demo", dates, [], [], organization=org, archives=[first, second])
+        by_name = {row["project"]: row for row in rows}
+        selected = by_name[project_scope(org, org)]
+        self.assertEqual(selected["ticketCounts"]["电气第一种工作票"],
+                         dict(count=1, judged=1, qualified=0, rate="0.00"))
+        self.assertEqual(by_name["虚构项目乙"]["ticketCounts"]["电气第一种工作票"]["rate"], "100.00")
+        self.assertIsNone(by_name["虚构项目乙"]["productionDepartment"])
+        scoped = project_rows("demo", dates, [], [], organization=org, archives=[first])
+        self.assertEqual(selected["snapshot"], scoped[0]["snapshot"])

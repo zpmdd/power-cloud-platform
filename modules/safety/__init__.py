@@ -349,7 +349,7 @@ def handle(db, method, sid, tail, query, role, body):
         from .project_report import project_report
         check(method == "GET", 403, "项目报表仅供查询")
         export = len(tail) == 2
-        filters = _filters(query, allowed | ({"snapshot", "unassigned"} if export else set()))
+        filters = _filters(query, allowed | {"productionDepartment"} | ({"snapshot", "unassigned"} if export else set()))
         return project_report(db, sid, role, filters, export=export)
     if method == "GET" and (not tail or tail == ["stats"]):
         filters = query.copy()

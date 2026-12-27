@@ -9,21 +9,23 @@ import { useResource } from "@/hooks/use-resource";
 
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
-import { type ProjectData, ProjectTable, ReportDownload, validProjectRows } from "./project-table";
+import { type ProjectData, ProjectTable, ReportBasis, ReportDownload, validProjectRows } from "./project-table";
 import { reportQuery, safetyPath, weeksInMonth, weeksInYear } from "./safety";
 import { ProjectSelect } from "./scope-select";
 
 type Props = {
   week: string;
+  department: string;
   project: string;
   projects: string[];
   initialMonth: string;
   weekly: boolean;
-  apply: (month: string, week: string, project: string) => void;
+  apply: (month: string, week: string, project: string, department: string) => void;
 };
 
-export function ProjectReport({ week, project, projects, initialMonth, weekly, apply }: Props) {
+export function ProjectReport({ week, department, project, projects, initialMonth, weekly, apply }: Props) {
   const { station, role, month } = useStation();
+  const [division, setDivision] = useState(department);
   const [name, setName] = useState(project);
   const [period, setPeriod] = useState(month);
   const [type, setType] = useState(week ? "week" : "month");
@@ -32,8 +34,13 @@ export function ProjectReport({ week, project, projects, initialMonth, weekly, a
   const weeks = weeksInYear(year);
   const selected = weeks.find((item) => item.value === choice) ?? weeks[0];
   const isWeek = type === "week";
-  const dirty = name !== project || (isWeek ? week !== selected?.value : Boolean(week) || period !== month);
-  const query = reportQuery(month, week, "");
+  const dirty =
+    division !== department ||
+    name !== project ||
+    (isWeek ? week !== selected?.value : Boolean(week) || period !== month);
+  const query = new URLSearchParams(reportQuery(month, week, ""));
+  const requestedDepartment = division && department;
+  if (requestedDepartment) query.set("productionDepartment", requestedDepartment);
   const result = useResource<ProjectData>(role, safetyPath(station.id, `project-report?${query}`));
   const data = result.data;
   const range = week
@@ -50,12 +57,25 @@ export function ProjectReport({ week, project, projects, initialMonth, weekly, a
       data.period !== (week || month) ||
       data.startDate !== range?.start ||
       data.endDate !== range?.end ||
-      !validProjectRows(data));
+      !validProjectRows(data) ||
+      (requestedDepartment &&
+        (data.organization?.productionDepartment !== requestedDepartment ||
+          data.organization.project !== project ||
+          data.rows.some((row) => row.productionDepartment !== requestedDepartment))));
   const report = invalid ? undefined : data;
   const rows = report?.rows.filter((row) => !project || row.project === project) ?? [];
-  const names = [...new Set([...projects, ...(report?.rows.map((row) => row.project) ?? [])].filter(Boolean))];
+  const org = report?.organization;
+  const departmentLabel = org ? "全部生产部" : "未采集";
+  const names =
+    division && org
+      ? [org.project]
+      : [
+          ...new Set(
+            [...projects, org?.project ?? "", ...(report?.rows.map((row) => row.project) ?? [])].filter(Boolean),
+          ),
+        ];
   let error = result.error;
-  if (invalid) error = "项目报表与本站或统计周期不符，无法展示或下载。";
+  if (invalid) error = "项目报表与本站、生产部或统计周期不符，请重置后重新查询。";
   else if (result.errorStatus === 404) error = "当前服务未提供项目分项表，可展开下方原有统计与明细。";
 
   return (
@@ -64,20 +84,35 @@ export function ProjectReport({ week, project, projects, initialMonth, weekly, a
         className="flex flex-wrap items-center gap-3 border-b p-4 text-sm"
         onSubmit={(event) => {
           event.preventDefault();
-          if (isWeek && !selected) return;
+          if ((isWeek && !selected) || (division && division !== org?.productionDepartment)) return;
           let target = isWeek ? month : period;
           if (isWeek && !weeksInMonth(month).some((item) => item.value === selected.value)) {
             target = selected.start.slice(0, 7);
           }
-          apply(target, isWeek ? selected.value : "", name);
+          apply(target, isWeek ? selected.value : "", division && org ? org.project : name, division);
         }}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           生产部
-          <Select disabled>
-            <SelectTrigger aria-label="生产部" title="现有记录未采集生产部">
-              <SelectValue placeholder="未采集" />
+          <Select
+            disabled={!org}
+            value={division ? `#${division}` : "*"}
+            onValueChange={(value) => {
+              setDivision(value === "*" ? "" : value.slice(1));
+              setName("");
+            }}
+          >
+            <SelectTrigger
+              aria-label="生产部"
+              className="max-w-48"
+              title={division || (org ? "全部生产部" : "本站未提供生产部归属")}
+            >
+              <SelectValue>{division ? `「${division}」` : departmentLabel}</SelectValue>
             </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="*">全部生产部</SelectItem>
+              {org && <SelectItem value={`#${org.productionDepartment}`}>「{org.productionDepartment}」</SelectItem>}
+            </SelectContent>
           </Select>
         </div>
         <div className="flex min-w-0 items-center gap-2">
@@ -155,6 +190,7 @@ export function ProjectReport({ week, project, projects, initialMonth, weekly, a
               initialMonth,
               weekly ? (options.find((item) => item.start.startsWith(initialMonth)) ?? options[0]).value : "",
               "",
+              "",
             );
           }}
         >
@@ -177,10 +213,8 @@ export function ProjectReport({ week, project, projects, initialMonth, weekly, a
               {(project && rows.length ? rows[0].snapshot : report.snapshot).slice(0, 12)} ·
               下载时核对版本，变更后请重新搜索。
             </p>
-            <p>
-              事件按发生日和台账类型计数，未采集事故认定及交通分类。检查人员按实际检查日汇集。关联隐患限本期实检发现的关联记录，其中销号按本期复查销号统计。
-            </p>
-            <p>生产部归属、问题与整改口径、工作票细分类型及合格判定未采集。未填项目部的记录单列。</p>
+            <ReportBasis />
+            <p>生产部仅匹配站点档案的所属项目。项目部未填的记录单列，其他项目不推定生产部。</p>
           </div>
         </>
       )}

@@ -3,24 +3,29 @@ import csv
 import io
 
 from domain import check, check_snapshot, report_snapshot
-from modules import equipment
+from modules import equipment, sites, tickets
 from .export import _cell
 from .overview import _business_day
 from .reports import METRICS, period, report_rows
 
 
 EVENTS = {"person": "人身", "equipment": "设备", "fire": "火灾"}
+WORK_TICKETS = ("电气第一种工作票", "电气第二种工作票", "风机工作票")
 MISSING = "未采集"
+UNPROVIDED = "未提供"
 
 
-def project_rows(sid, dates, records, events):
+def project_rows(sid, dates, records, events, *, organization=None, archives=()):
     groups = {}
     versions = {}
 
     def group(name):
         if name not in groups:
             versions[name] = {}
-            groups[name] = dict(project=name, inspectors=set(), missingInspector=False,
+            department = (organization["productionDepartment"]
+                          if organization and name and name == organization["project"] else None)
+            groups[name] = dict(project=name, productionDepartment=department,
+                                inspectors=set(), missingInspector=False, events=[], ticketCounts={},
                                 eventCounts=None if events is None else dict.fromkeys(EVENTS, 0),
                                 checks=set(), linked={}, closed=set(), **dict.fromkeys(METRICS, 0))
         return groups[name]
@@ -42,6 +47,7 @@ def project_rows(sid, dates, records, events):
         elif metric == "closedCount":
             row["closed"].add(ident)
 
+    event_ids = set()
     for event in events or ():
         check(event.get("stationId") == sid, 409, "事件站点与报表不符")
         day = _business_day(event.get("occurredAt"))
@@ -50,14 +56,42 @@ def project_rows(sid, dates, records, events):
         name = event.get("project") or ""
         row = group(name)
         versions[name].setdefault("events", {})[event["id"]] = event.get("version")
+        if name.strip() and event["id"] not in event_ids:
+            event_ids.add(event["id"])
+            row["events"].append(event)
         kind = event.get("type")
         if kind not in equipment.EVENT_TYPES:
             row["eventCounts"] = None
         elif kind in EVENTS and row["eventCounts"] is not None:
             row["eventCounts"][kind] += 1
 
+    ticket_ids = set()
+    for ticket in archives:
+        check(ticket.get("stationId") == sid, 409, "票据站点与报表不符")
+        name = ticket.get("project") or ""
+        subtype = ticket.get("subtype")
+        if (ticket.get("type") != "work" or subtype not in WORK_TICKETS or not name.strip()
+                or not dates["startDate"] <= ticket["archivedOn"] <= dates["endDate"]
+                or ticket["id"] in ticket_ids):
+            continue
+        ticket_ids.add(ticket["id"])
+        row = group(name)
+        # 档案按归档日计一次。业务状态、完成时间和备注仅随来源核版，不参与合格判定。
+        versions[name].setdefault("tickets", {})[ticket["id"]] = ticket
+        counts = row["ticketCounts"].setdefault(subtype, dict(count=0, judged=0, qualified=0))
+        counts["count"] += 1
+        if isinstance(ticket.get("qualified"), bool):
+            counts["judged"] += 1
+            counts["qualified"] += int(ticket["qualified"])
+
     rows = []
     for name, row in sorted(groups.items()):
+        row["accidentCounts"] = equipment.accident_counts(row.pop("events"))
+        for counts in row["ticketCounts"].values():
+            if counts["judged"]:
+                counts["rate"] = f'{100 * counts["qualified"] / counts["judged"]:.2f}'
+            else:
+                counts.update(qualified=None, rate=None)
         checks = row.pop("checks")
         linked = {key for key, parent in row.pop("linked").items() if parent in checks}
         row["linkedCount"] = len(linked)
@@ -68,27 +102,45 @@ def project_rows(sid, dates, records, events):
     return rows
 
 
-def project_report(db, sid, role, filters, *, export):
-    check("week" in filters or "month" in filters, 400, "请选择统计周期")
-    dates = period(filters)
+def project_scope(filters, organization):
     project = filters.get("project")
     if "unassigned" in filters:
         check(not project and filters["unassigned"] == "1", 400, "请选择单个项目范围")
         project = ""
-    # 只用事件模块的公开查询。历史库缺该来源时不建表、不以零代替未知。
+    if "productionDepartment" in filters:
+        check(organization and filters["productionDepartment"] == organization["productionDepartment"]
+              and project in (None, organization["project"]), 409, "生产部与本站项目归属不符，请重新查询")
+        project = organization["project"]
+    return project
+
+
+def project_report(db, sid, role, filters, *, export):
+    check("week" in filters or "month" in filters, 400, "请选择统计周期")
+    dates = period(filters)
+    organization = None
+    department = sites.production_department(sid)
+    if department:
+        assigned = sites.assigned_project(db, sid)
+        if assigned:
+            organization = dict(project=assigned, productionDepartment=department)
+    project = project_scope(filters, organization)
+    # 仅走公开只读接口，缺少来源时不建表、不补值。
+    tables = db.tables()
     events = None
-    if "equipment_records" in db.tables():
+    if "equipment_records" in tables:
         result = equipment.handle(db, "GET", sid, ["events"], {}, role, None)
         check(result["stationId"] == sid, 409, "事件台账与报表站点不符")
         events = result["items"]
     records = report_rows(db, sid, dates, project, with_links=True)
-    rows = project_rows(sid, dates, records, events)
+    archives = (tickets.archived_between(db, sid, dates["startDate"], dates["endDate"])
+                if "tickets_archive" in tables else ())
+    rows = project_rows(sid, dates, records, events, organization=organization, archives=archives)
     if project is not None:
         rows = [row for row in rows if row["project"] == project]
     snapshot = (rows[0]["snapshot"] if project is not None and rows else
                 report_snapshot([sid, dates, project, [row["snapshot"] for row in rows]]))
     if not export:
-        return dict(stationId=sid, **dates, rows=rows, snapshot=snapshot)
+        return dict(stationId=sid, **dates, organization=organization, rows=rows, snapshot=snapshot)
     check("snapshot" in filters, 400, "请先查询项目报表")
     check_snapshot([filters["snapshot"]], snapshot)
     return project_csv(sid, dates, rows)
@@ -97,22 +149,37 @@ def project_report(db, sid, role, filters, *, export):
 def project_csv(sid, dates, rows):
     output = io.StringIO(newline="")
     writer = csv.writer(output, quoting=csv.QUOTE_ALL)
-    tickets = ("电气第一种工作票", "电气第二种工作票", "风机工作票")
     writer.writerow(["站点（虚构）", "周期", "开始日期", "结束日期", "生产部", "项目部",
                      "人身事故（次）", "设备事故（次）", "交通事故（次）", "火灾事故（次）",
                      "检查人员", "发现问题数量", "整改数量",
-                     *(f"{ticket} · {column}" for ticket in tickets for column in ("数量（份）", "合格率（%）")),
+                     *(f"{ticket} · {column}" for ticket in WORK_TICKETS for column in ("数量（份）", "合格率（%）")),
                      *(f"按发生日 · {name}事件（起）" for name in EVENTS.values()),
                      "本期实检关联隐患（项）", "其中本期复查销号（项）",
-                     *(f"{label}（{basis}）" for label, basis in METRICS.values())])
+                     *(f"{label}（{basis}）" for label, basis in METRICS.values()),
+                     *(f"{ticket} · {column}（份）" for ticket in WORK_TICKETS
+                       for column in ("合格", "已判定", "判定未提供")),
+                     "统计口径"])
     for row in rows:
         inspectors = "、".join(row["inspectors"])
         if inspectors and row["missingInspector"]:
             inspectors += "（部分未采集）"
         counts = row["eventCounts"]
-        writer.writerow([sid, dates["period"], dates["startDate"], dates["endDate"], MISSING,
+        totals, judgments = [], []
+        for subtype in WORK_TICKETS:
+            stat = row["ticketCounts"].get(subtype)
+            if stat:
+                totals.extend((stat["count"], stat["rate"] or UNPROVIDED))
+                judgments.extend((stat["qualified"] if stat["judged"] else UNPROVIDED,
+                                  stat["judged"], stat["count"] - stat["judged"]))
+            else:
+                totals.extend((MISSING, MISSING))
+                judgments.extend((MISSING, MISSING, MISSING))
+        writer.writerow([sid, dates["period"], dates["startDate"], dates["endDate"],
+                         _cell(row["productionDepartment"] or MISSING),
                          _cell(row["project"]) if row["project"] else "未填项目部",
-                         *([MISSING] * 4), _cell(inspectors or MISSING), *([MISSING] * 8),
+                         *(row["accidentCounts"].get(key, MISSING) for key in equipment.ACCIDENT_TYPES),
+                         _cell(inspectors or MISSING), MISSING, MISSING, *totals,
                          *(counts[key] if counts is not None else MISSING for key in EVENTS),
-                         row["linkedCount"], row["linkedClosed"], *(row[key] for key in METRICS)])
+                         row["linkedCount"], row["linkedClosed"], *(row[key] for key in METRICS),
+                         *judgments, "事故按发生日及登记自述。工作票按归档日含作废留档，合格率按合格份数除以已判定份数。"])
     return f"{sid}-safety-projects-{dates['period']}.csv", "text/csv", "\ufeff" + output.getvalue()

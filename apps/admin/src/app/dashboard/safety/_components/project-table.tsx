@@ -12,8 +12,15 @@ import { useStation } from "../../_components/scope";
 import { measures, type SafetyMetric } from "./report-metrics";
 import { type Report, safetyPath } from "./safety";
 
+const tickets = ["电气第一种工作票", "电气第二种工作票", "风机工作票"] as const;
+const accidents = ["person", "equipment", "traffic", "fire"] as const;
+type TicketStat = { count: number; judged: number; qualified: number | null; rate: string | null };
+
 export type ProjectRow = Pick<Report, SafetyMetric> & {
   project: string;
+  productionDepartment?: string | null;
+  accidentCounts?: Partial<Record<(typeof accidents)[number], number>>;
+  ticketCounts?: Partial<Record<(typeof tickets)[number], TicketStat>>;
   inspectors: string[];
   missingInspector: boolean;
   linkedCount: number;
@@ -22,6 +29,7 @@ export type ProjectRow = Pick<Report, SafetyMetric> & {
   snapshot: string;
 };
 export type ProjectData = Pick<Report, "stationId" | "periodType" | "period" | "startDate" | "endDate"> & {
+  organization?: { productionDepartment: string; project: string } | null;
   rows: ProjectRow[];
   snapshot: string;
 };
@@ -34,19 +42,66 @@ const metrics: SafetyMetric[] = [
   "openAtStart",
   "openAtEnd",
 ];
-const tickets = ["电气第一种工作票", "电气第二种工作票", "风机工作票"];
 const missing = "未采集";
 const projectName = (row: ProjectRow) => (row.project ? `「${row.project}」` : "未填项目部");
 
+const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
+
+function validTicket(stat: TicketStat) {
+  return (
+    stat &&
+    count(stat.count) &&
+    stat.count > 0 &&
+    count(stat.judged) &&
+    stat.judged <= stat.count &&
+    (stat.judged === 0
+      ? stat.rate === null && stat.qualified === null
+      : stat.qualified !== null &&
+        count(stat.qualified) &&
+        stat.qualified <= stat.judged &&
+        typeof stat.rate === "string" &&
+        /^\d{1,3}\.\d{2}$/.test(stat.rate) &&
+        // 百分比保留两位小数，按半个末位核对分子分母。
+        Math.abs(Number(stat.rate.replace(".", "")) * stat.judged - 10000 * stat.qualified) * 2 <= stat.judged)
+  );
+}
+
+function validSources(row: ProjectRow, org: ProjectData["organization"]) {
+  const department = org && row.project === org.project ? org.productionDepartment : null;
+  if ((row.productionDepartment ?? null) !== department) return false;
+  if (org === undefined && row.ticketCounts === undefined && row.accidentCounts === undefined) return true;
+  const { ticketCounts, accidentCounts } = row;
+  return (
+    ticketCounts &&
+    typeof ticketCounts === "object" &&
+    !Array.isArray(ticketCounts) &&
+    accidentCounts &&
+    typeof accidentCounts === "object" &&
+    !Array.isArray(accidentCounts) &&
+    Object.entries(ticketCounts).every(
+      ([name, stat]) => row.project.trim() && tickets.some((t) => t === name) && validTicket(stat),
+    ) &&
+    Object.entries(accidentCounts).every(
+      ([name, n]) => row.project.trim() && accidents.some((a) => a === name) && count(n) && n > 0,
+    )
+  );
+}
+
 export function validProjectRows(data: ProjectData) {
-  const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  const org = data.organization;
   return (
     isSnapshot(data.snapshot) &&
+    (org == null ||
+      (typeof org.project === "string" &&
+        org.project.trim() &&
+        typeof org.productionDepartment === "string" &&
+        org.productionDepartment.trim())) &&
     Array.isArray(data.rows) &&
     data.rows.every(
       (row) =>
         row &&
         typeof row.project === "string" &&
+        validSources(row, org) &&
         isSnapshot(row.snapshot) &&
         Array.isArray(row.inspectors) &&
         row.inspectors.every((name) => typeof name === "string" && name.trim()) &&
@@ -72,6 +127,7 @@ export function ReportDownload({ data, row }: { data: ProjectData; row?: Project
   const query = new URLSearchParams({ [data.periodType]: data.period, snapshot });
   if (row?.project) query.set("project", row.project);
   else if (row) query.set("unassigned", "1");
+  if (row?.productionDepartment) query.set("productionDepartment", row.productionDepartment);
   useEffect(() => {
     if (failure) toast.error(failure.message);
   }, [failure]);
@@ -103,10 +159,20 @@ export function ReportDownload({ data, row }: { data: ProjectData; row?: Project
   );
 }
 
-function Source({ label, count }: { label: string; count?: number }) {
+export function ReportBasis() {
+  return (
+    <div className="text-muted-foreground space-y-1 text-xs leading-relaxed">
+      <p>事故按同一项目发生日和明确登记的事故自述计数，仅供核对。事件类型另列，未登记的事故类别不补零。</p>
+      <p>工作票按归档日和实录票种计份，含作废留档。合格率为合格份数占已判定份数的比例。未提供判定的票不进分母。</p>
+      <p>检查人员按实际检查日汇集。问题及整改数量未采集，另列本期实检关联的本期发现隐患及其中本期复查销号数。</p>
+    </div>
+  );
+}
+
+function Source({ label, count, accident }: { label: string; count?: number; accident?: number }) {
   return (
     <td>
-      {missing}
+      {accident ?? missing}
       <div className="text-muted-foreground mt-1 text-xs">
         {label} {count ?? missing}
       </div>
@@ -165,22 +231,38 @@ function BreakdownTable({ rows }: { rows: ProjectRow[] }) {
         <tbody>
           {rows.map((row) => (
             <tr key={row.snapshot}>
-              <td>{missing}</td>
+              <td className="max-w-52 wrap-anywhere whitespace-normal">{row.productionDepartment ?? missing}</td>
               <td className="max-w-52 wrap-anywhere whitespace-normal">{projectName(row)}</td>
-              <Source label="人身事件" count={row.eventCounts?.person} />
-              <Source label="设备事件" count={row.eventCounts?.equipment} />
-              <td>{missing}</td>
-              <Source label="火灾事件" count={row.eventCounts?.fire} />
+              <Source label="人身事件" count={row.eventCounts?.person} accident={row.accidentCounts?.person} />
+              <Source label="设备事件" count={row.eventCounts?.equipment} accident={row.accidentCounts?.equipment} />
+              <td>{row.accidentCounts?.traffic ?? missing}</td>
+              <Source label="火灾事件" count={row.eventCounts?.fire} accident={row.accidentCounts?.fire} />
               <td className="max-w-52 wrap-anywhere whitespace-normal">
                 {row.inspectors.join("、") || missing}
                 {row.inspectors.length > 0 && row.missingInspector && "（部分未采集）"}
               </td>
               <Source label="关联隐患" count={row.linkedCount} />
               <Source label="其中销号" count={row.linkedClosed} />
-              {tickets.flatMap((name) => [
-                <td key={`${name}数量`}>{missing}</td>,
-                <td key={`${name}合格率`}>{missing}</td>,
-              ])}
+              {tickets.flatMap((name) => {
+                const stat = row.ticketCounts?.[name];
+                const rate = stat?.rate ? `${stat.rate}%` : "未提供";
+                return [
+                  <td key={`${name}数量`}>{stat?.count ?? missing}</td>,
+                  <td key={`${name}合格率`}>
+                    {stat ? rate : missing}
+                    {stat && (
+                      <div className="text-muted-foreground mt-1 text-xs">
+                        {stat.judged > 0 && (
+                          <div>
+                            合格 {stat.qualified} / 已判定 {stat.judged}
+                          </div>
+                        )}
+                        {stat.count > stat.judged && <div>未提供 {stat.count - stat.judged} 份</div>}
+                      </div>
+                    )}
+                  </td>,
+                ];
+              })}
             </tr>
           ))}
         </tbody>
@@ -207,7 +289,7 @@ export function ProjectTable({ data, rows }: { data: ProjectData; rows: ProjectR
           <tbody>
             {rows.map((row) => (
               <tr key={row.snapshot}>
-                <td>{missing}</td>
+                <td className="max-w-72 wrap-anywhere whitespace-normal">{row.productionDepartment ?? missing}</td>
                 <td className="max-w-72 wrap-anywhere whitespace-normal">{projectName(row)}</td>
                 <td>{data.period}</td>
                 <td>
@@ -245,9 +327,7 @@ export function ProjectTable({ data, rows }: { data: ProjectData; rows: ProjectR
               </DialogDescription>
             </DialogHeader>
             <BreakdownTable rows={[detail]} />
-            <p className="text-muted-foreground text-xs">
-              事件按发生日统计，关联隐患限本期实检且本期发现，其中销号限本期复查销号。事故认定与票据合格判定未采集。
-            </p>
+            <ReportBasis />
             <dl className="grid gap-3 sm:grid-cols-3">
               {metrics.map((key) => (
                 <div key={key} className="rounded-md border p-3">

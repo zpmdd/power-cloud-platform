@@ -49,12 +49,16 @@ export default function SafetyPage() {
   const [initialMonth] = useState(month);
   const [revision, setRevision] = useState(0);
   const [reportProject, setReportProject] = useState("");
+  const [department, setDepartment] = useState("");
   const [ledgerProjects, setLedgerProjects] = useState({ inspections: "", hazards: "" });
   const ledgerProject = tab === "hazards" ? ledgerProjects.hazards : ledgerProjects.inspections;
   const project = ledgerFirst ? ledgerProject : reportProject;
   function setProject(value: string, kind = tab) {
     if (ledgerFirst) setLedgerProjects((current) => ({ ...current, [kind]: value }));
-    else setReportProject(value);
+    else {
+      setReportProject(value);
+      setDepartment("");
+    }
   }
   const weeks = weeksInMonth(month);
   const [selectedWeek, setSelectedWeek] = useState(() =>
@@ -152,16 +156,18 @@ export default function SafetyPage() {
       {reportFirst ? (
         <>
           <ProjectReport
-            key={JSON.stringify([month, week, project, revision])}
+            key={JSON.stringify([month, week, department, project, revision])}
             weekly={entry === "safety-week"}
             week={week}
             projects={projects}
+            department={department}
             project={project}
             initialMonth={initialMonth}
-            apply={(target, nextWeek, name) => {
+            apply={(target, nextWeek, name, nextDepartment) => {
               if (target !== month) update({ month: target });
               setSelectedWeek(nextWeek);
-              setProject(name);
+              setReportProject(name);
+              setDepartment(nextDepartment);
               setRevision((value) => value + 1);
               report.reload();
             }}
