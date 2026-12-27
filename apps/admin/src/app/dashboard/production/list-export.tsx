@@ -17,6 +17,7 @@ function cell(value: string | number | null | undefined) {
 }
 
 export function listCsv(station: Station, rows: Row[]) {
+  const individual = rows.some((row) => "workYear" in row);
   const header = [
     "电站编号",
     "电站",
@@ -31,6 +32,7 @@ export function listCsv(station: Station, rows: Row[]) {
     "计划开始日期",
     "计划结束日期",
     "状态",
+    ...(individual ? ["下达年度", "下达备注"] : []),
   ];
   const lines = rows.map((row) => {
     if (row.stationId !== station.id) throw new Error("电站不一致");
@@ -49,6 +51,7 @@ export function listCsv(station: Station, rows: Row[]) {
       row.startDate,
       row.endDate,
       request ? requestStates[row.status] : statusNames[row.status],
+      ...(individual ? [request ? "" : row.workYear, request ? "" : row.dispatchRemark] : []),
     ];
   });
   return `\uFEFF${[header, ...lines].map((line) => line.map(cell).join(",")).join("\r\n")}\r\n`;

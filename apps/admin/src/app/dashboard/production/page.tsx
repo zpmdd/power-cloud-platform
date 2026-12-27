@@ -48,7 +48,7 @@ const feedback = {
 };
 
 export default function Page() {
-  const { station, role, actorId, username } = useStation();
+  const { station, role, actorId, username, changeNotice, month } = useStation();
   const menu = useMenuApplication();
   const resource = useResource<Production>(role, stationPath(station.id, "production"));
   const profile = useResource<{ stationId: string; project?: string }>(role, stationPath(station.id, "sites"));
@@ -106,6 +106,7 @@ export default function Page() {
   const initial = { operator: execution.length ? "execute" : "plans", reviewer: "review", manager: "history" };
   const current = tab && (tab !== "requests" || versioned) ? tab : initial[role];
   const view = record ? "history" : current;
+  const dispatchNotice = view === "dispatch" ? changeNotice : undefined;
   const menuEntry = view === "requests" ? "requests" : "tasks";
   const missing = record && data && !tasks.some((task) => task.id === record.id);
   const linkError = record?.error ?? (missing ? "本站未找到该生产工单，请在站内记录核对编号。" : "");
@@ -188,7 +189,7 @@ export default function Page() {
       </Suspense>
       <PageHeading
         title="生产计划任务"
-        reload={refresh}
+        reload={dispatchNotice ? undefined : refresh}
         detail={
           <>
             {station.name} · 虚构演示 ·{" "}
@@ -197,39 +198,41 @@ export default function Page() {
           </>
         }
       >
-        {!record &&
-          data &&
-          overview &&
-          canCreateAndSubmit(role, station.id, currentProject, overview, approvals.data) && (
-            <NewPlanApprovalButton
-              key={JSON.stringify([station.id, role, actorId, username])}
-              plans={data.plans}
-              project={currentProject}
+        <div className="contents" inert={!!dispatchNotice}>
+          {!record &&
+            data &&
+            overview &&
+            canCreateAndSubmit(role, station.id, currentProject, overview, approvals.data) && (
+              <NewPlanApprovalButton
+                key={JSON.stringify([station.id, role, actorId, username])}
+                plans={data.plans}
+                project={currentProject}
+                refresh={refresh}
+                saved={requestSaved}
+              />
+            )}
+          {data && !record && versioned && role === "operator" && (
+            <CrossDispatchButton
+              key={JSON.stringify(["dispatch", station.id, role, actorId, username])}
               refresh={refresh}
-              saved={requestSaved}
             />
           )}
-        {data && !record && versioned && role === "operator" && (
-          <CrossDispatchButton
-            key={JSON.stringify(["dispatch", station.id, role, actorId, username])}
-            refresh={refresh}
-          />
-        )}
-        {data && !record && versioned && role === "operator" && view !== "create" && (
-          <CreateByPlanButton
-            key={station.id}
-            plans={data.plans}
-            currentProject={currentProject}
-            refresh={refresh}
-            issued={issued}
-          />
-        )}
-        {data && !record && !versioned && view !== "plans" && role === "operator" && (
-          <Button onClick={() => show("plans")}>
-            <Plus />
-            按方案下达
-          </Button>
-        )}
+          {data && !record && versioned && role === "operator" && view !== "create" && (
+            <CreateByPlanButton
+              key={station.id}
+              plans={data.plans}
+              currentProject={currentProject}
+              refresh={refresh}
+              issued={issued}
+            />
+          )}
+          {data && !record && !versioned && view !== "plans" && role === "operator" && (
+            <Button onClick={() => show("plans")}>
+              <Plus />
+              按方案下达
+            </Button>
+          )}
+        </div>
       </PageHeading>
       {data &&
         !record &&
@@ -257,7 +260,11 @@ export default function Page() {
         />
       )}
       {data && !linkError && (
-        <Tabs value={view} onValueChange={show} className="min-w-0 gap-4">
+        <Tabs
+          value={view}
+          onValueChange={(next) => (dispatchNotice ? toast.warning(dispatchNotice) : show(next))}
+          className="min-w-0 gap-4"
+        >
           <div className="overflow-x-auto border-b">
             <TabsList ref={tabList} variant="line" aria-label="生产计划任务" className="mb-0.5 gap-2 @lg:gap-4">
               {entry === "dispatch" && <TabsTrigger value="dispatch">工作任务下达</TabsTrigger>}
@@ -293,7 +300,7 @@ export default function Page() {
           {entry === "dispatch" && (
             <TabsContent value="dispatch" className="min-w-0">
               <WorkDispatch
-                key={JSON.stringify([station.id, role, actorId, username])}
+                key={JSON.stringify([station.id, role, actorId, username, month])}
                 plans={data.plans}
                 currentProject={currentProject}
                 issued={issued}

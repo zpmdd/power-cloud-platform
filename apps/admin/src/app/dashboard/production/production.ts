@@ -25,11 +25,18 @@ export type PlanFields = Omit<Plan, "id" | "stationId" | "version">;
 export type PlanRevision = { version: number; role: Role | null; at: string | null; reason: string; plan: Plan };
 export type Schedule = { startDate: string; endDate: string };
 export type DispatchItem = Schedule & { planId: string; planVersion: number };
+export type IndividualWork = Pick<Plan, "title" | "category" | "cycle"> & {
+  year: string;
+  remark: string;
+  extraItems: Item[];
+};
 export type Results = Record<string, string | number>;
 
 export type ProductionTask = Work &
   Schedule & {
     project?: string;
+    workYear?: string;
+    dispatchRemark?: string;
     planId: string;
     planName: string;
     planVersion?: number | null;
@@ -275,7 +282,14 @@ export function reviewTasks(
   );
 }
 
-export async function assignTask(signal: AbortSignal, role: Role, plan: Plan, dates: Schedule, requestId: string) {
+export async function assignTask(
+  signal: AbortSignal,
+  role: Role,
+  plan: Plan,
+  dates: Schedule,
+  requestId: string,
+  individual?: { project: string; work: IndividualWork },
+) {
   const task = await jsonRequest<ProductionTask>(role, taskPath(plan.stationId), signal, {
     method: "POST",
     body: {
@@ -283,6 +297,7 @@ export async function assignTask(signal: AbortSignal, role: Role, plan: Plan, da
       startDate: dates.startDate,
       endDate: dates.endDate,
       ...(plan.version !== undefined && { planVersion: plan.version, requestId }),
+      ...individual,
     },
   });
   if (
@@ -290,7 +305,17 @@ export async function assignTask(signal: AbortSignal, role: Role, plan: Plan, da
     task.planId !== plan.id ||
     task.startDate !== dates.startDate ||
     task.endDate !== dates.endDate ||
-    (plan.version !== undefined && task.planVersion !== plan.version)
+    (plan.version !== undefined && task.planVersion !== plan.version) ||
+    (individual &&
+      (task.project !== individual.project ||
+        task.workYear !== individual.work.year ||
+        task.dispatchRemark !== individual.work.remark ||
+        task.title !== individual.work.title ||
+        task.cycle !== individual.work.cycle ||
+        task.category !== individual.work.category ||
+        !Array.isArray(task.items) ||
+        task.items.length !== plan.items.length ||
+        task.items.some((item, i) => item.id !== plan.items[i].id)))
   ) {
     throw new ApiError("下达回执与所选电站或任务不符，请核对本站工单。", 502);
   }

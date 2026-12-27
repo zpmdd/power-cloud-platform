@@ -39,7 +39,7 @@ import { ScheduleFields } from "./schedule-fields";
 const allMonths = Array.from({ length: 12 }, (_, i) => i + 1);
 const types = { text: "文本", integer: "整数", choice: "单选" };
 
-function draft(item: Item) {
+export function draft(item: Item) {
   return {
     id: item.id,
     type: item.type,
@@ -52,7 +52,7 @@ function draft(item: Item) {
 
 type Draft = ReturnType<typeof draft>;
 
-function readDraft(row: Draft): Item | string {
+export function readDraft(row: Draft): Item | string {
   const base = { id: row.id, label: trimFormText(row.label) };
   if (!base.label) return "请填写执行项名称。";
   if (row.type === "text") return { ...base, type: "text" };
@@ -71,7 +71,7 @@ function readDraft(row: Draft): Item | string {
   return { ...base, type: "choice", options };
 }
 
-function ItemEditor({
+export function ItemEditor({
   row,
   position,
   change,

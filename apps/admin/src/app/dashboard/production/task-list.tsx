@@ -105,15 +105,19 @@ export function TaskList({
   const enhanced = versionedPlans(data.plans);
   const batch = enhanced && mode === "review" && role === "reviewer";
   const canAdjust = enhanced && !fromRecord && mode !== "review" && role === "operator";
+  // 服务日期筛选按自然年。已填写下达年度时，工作台从同一批工单按年度与计划开始月筛选。
+  const byWorkYear = business && data.tasks.some((task) => task.workYear);
   const query = taskQuery(
-    filters,
+    byWorkYear ? { ...filters, year: "", month: "" } : filters,
     data.tasks.some((task) => !!task.project),
   );
   const remoteQuery = mode === "history" && !!query;
   const remote = useResource<ProductionTask[]>(role, remoteQuery ? `${taskPath(station.id)}?${query}` : null);
   const years = [
     month.slice(0, 4),
-    ...data.tasks.flatMap((task) => (task.startDate ? [task.startDate.slice(0, 4)] : [])),
+    ...data.tasks.flatMap((task) =>
+      task.startDate ? [(byWorkYear && task.workYear) || task.startDate.slice(0, 4)] : [],
+    ),
   ];
   const plans = Object.fromEntries([
     ...data.tasks.map((task) => [task.planId, task.planName]),
@@ -127,15 +131,17 @@ export function TaskList({
           (!filters.category || task.category === filters.category) &&
           (!filters.planId || task.planId === filters.planId) &&
           (!filters.status || task.status === filters.status) &&
-          (!startPrefix || task.startDate.startsWith(startPrefix)) &&
+          (byWorkYear || !startPrefix || task.startDate.startsWith(startPrefix)) &&
           (task.title.includes(filters.q.trim()) || task.planName.includes(filters.q.trim())),
       );
 
   const needle = number.trim().replace(/^#/, "").toLowerCase();
-  const filtering = query || filters.project || needle || byPeriod;
+  const filtering = query || filters.project || needle || byPeriod || startPrefix;
   const shown = matching?.filter((task) => {
     if (task.stationId !== station.id || (filters.project && projectName(task) !== filters.project)) return false;
     if (locatedId) return task.id === locatedId;
+    if (byWorkYear && filters.year && (task.workYear ?? task.startDate.slice(0, 4)) !== filters.year) return false;
+    if (byWorkYear && filters.month && task.startDate.slice(5, 7) !== filters.month) return false;
     if (business && !task.title.includes(filters.q.trim())) return false;
     if (dateError || (byPeriod && !overlapsPeriod(task, period))) return false;
     return task.id.toLowerCase().includes(needle) || task.approvalRequestId?.toLowerCase().includes(needle);
@@ -526,7 +532,10 @@ export function TaskList({
                         <td className="max-w-40 wrap-anywhere">{sites.label(station)}</td>
                         <td className="max-w-60 wrap-anywhere whitespace-pre-wrap">
                           {task.planName}
-                          <p className="text-muted-foreground text-xs">{task.cycle}</p>
+                          <p className="text-muted-foreground text-xs">
+                            {task.workYear && `${task.workYear} 年度 · `}
+                            {task.cycle}
+                          </p>
                         </td>
                       </>
                     )}

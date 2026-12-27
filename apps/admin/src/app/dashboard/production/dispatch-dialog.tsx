@@ -25,6 +25,7 @@ import {
   type DispatchItem,
   datesFor,
   dispatch,
+  type IndividualWork,
   type Item,
   type Plan,
   type ProductionTask,
@@ -44,8 +45,8 @@ type CreateProps = {
 };
 
 type Props = CreateProps & { close: () => void; initialSchedule?: Schedule } & (
-    | { plan: Plan; batch: boolean }
-    | { plan?: undefined; batch: true }
+    | { plan: Plan; batch: false; individual?: { project: string; work: IndividualWork } }
+    | { plan?: Plan; batch: true; individual?: never }
   );
 
 export function CreateByPlanButton({ plans, currentProject, refresh, issued }: CreateProps) {
@@ -105,7 +106,17 @@ export function DispatchDialog(props: Props) {
   return <DispatchForm key={JSON.stringify([station.id, month, props.batch, plan?.id, plan?.version])} {...props} />;
 }
 
-function DispatchForm({ plan, plans, currentProject, batch, close, refresh, issued, initialSchedule }: Props) {
+function DispatchForm({
+  plan,
+  plans,
+  currentProject,
+  batch,
+  close,
+  refresh,
+  issued,
+  initialSchedule,
+  individual,
+}: Props) {
   const { role, station, month } = useStation();
   const { busy, failure, execute } = useOperation();
   const [initialDates] = useState(() => initialSchedule ?? datesFor(month));
@@ -205,7 +216,7 @@ function DispatchForm({ plan, plans, currentProject, batch, close, refresh, issu
       try {
         const tasks = preview
           ? (await dispatch(signal, role, station.id, preview.items, { preview: false, requestId, project })).tasks
-          : [await assignTask(signal, role, rows[0].plan, rows[0].dates, requestId)];
+          : [await assignTask(signal, role, rows[0].plan, rows[0].dates, requestId, individual)];
         if (tasks.some((task) => typeof task.id !== "string" || !task.id.trim()))
           throw new ApiError("下达回执缺少工单编号，请核对本站工单。", 502);
         return tasks;
@@ -367,10 +378,23 @@ function DispatchForm({ plan, plans, currentProject, batch, close, refresh, issu
                       方案说明　{row.plan.description}
                     </p>
                   )}
+                  {individual && (
+                    <div className="space-y-1 text-sm [overflow-wrap:anywhere]">
+                      <p>
+                        {individual.project} · {individual.work.year} 年度 · {individual.work.category}
+                      </p>
+                      {individual.work.remark && <p className="whitespace-pre-wrap">备注　{individual.work.remark}</p>}
+                      <ol className="list-inside list-decimal">
+                        {row.plan.items.map((item) => (
+                          <li key={item.id}>{item.label}</li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
                   {row.checked && (
                     <ScheduleFields
                       value={row.dates}
-                      disabled={frozen}
+                      disabled={frozen || !!individual}
                       months={row.plan.months}
                       change={(dates) => change(row.key, { dates })}
                     />
