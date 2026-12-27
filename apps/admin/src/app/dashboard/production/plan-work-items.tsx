@@ -7,9 +7,9 @@ import { SearchField } from "./filters";
 import { type PlanWorkRow, planWorkRows, searchPlanWork } from "./plan-work-items-data";
 import { instruction, type Plan, type ProductionTask } from "./production";
 
-type Props = { plan: Plan; tasks: ProductionTask[] };
+type Props = { plan: Plan; tasks: ProductionTask[]; taskId?: string };
 
-export function PlanWorkItems({ plan, tasks }: Props) {
+export function PlanWorkItems({ plan, tasks, taskId }: Props) {
   const { station } = useStation();
   if (plan.stationId !== station.id) {
     return (
@@ -18,12 +18,19 @@ export function PlanWorkItems({ plan, tasks }: Props) {
       </p>
     );
   }
-  return <WorkList key={JSON.stringify([plan.stationId, plan.id, plan.version])} plan={plan} tasks={tasks} />;
+  return (
+    <WorkList
+      key={JSON.stringify([plan.stationId, plan.id, plan.version, taskId])}
+      taskId={taskId}
+      plan={plan}
+      tasks={tasks}
+    />
+  );
 }
 
-function WorkList({ plan, tasks }: Props) {
+function WorkList({ plan, tasks, taskId }: Props) {
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(taskId ? `work:${taskId}` : "");
   const { rows, incomplete } = planWorkRows(plan, tasks);
   const orders = rows.filter((row) => row.order).length;
   const missing = rows.filter(
@@ -75,6 +82,7 @@ function WorkList({ plan, tasks }: Props) {
               >
                 <span className="block font-medium text-(--series-primary)">
                   {row.order ? `工单 #${row.order.id.slice(-10)}` : "当前模板"}
+                  {row.workTaskId && ` · 任务 ${row.workTaskId}`}
                   {row.order?.missingHistory && <span className="text-destructive ml-2">流转资料不完整</span>}
                   {row.itemIssue && <span className="text-destructive ml-2">执行项或结果异常</span>}
                   {row.photoIssue && <span className="text-destructive ml-2">原图异常</span>}

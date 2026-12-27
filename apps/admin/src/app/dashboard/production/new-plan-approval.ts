@@ -15,6 +15,23 @@ export function readablePlan(plan: Plan | null) {
     !!plan &&
     typeof plan.name === "string" &&
     typeof plan.title === "string" &&
+    (plan.workTasks === undefined ||
+      (Array.isArray(plan.workTasks) &&
+        plan.workTasks.every(
+          (task) =>
+            task &&
+            filled(task.id) &&
+            filled(task.title) &&
+            filled(task.cycle) &&
+            filled(task.category) &&
+            Array.isArray(task.months) &&
+            task.months.length > 0 &&
+            task.months.every((m) => Number.isInteger(m) && m >= 1 && m <= 12) &&
+            Array.isArray(task.items) &&
+            task.items.length > 0 &&
+            task.items.every(validItem),
+        ) &&
+        new Set(plan.workTasks.map((task) => task.id)).size === plan.workTasks.length)) &&
     (plan.description == null || typeof plan.description === "string") &&
     Array.isArray(plan.items) &&
     plan.items.every((item) => item && (item.type !== "choice" || Array.isArray(item.options))) &&

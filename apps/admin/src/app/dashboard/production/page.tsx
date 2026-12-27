@@ -66,6 +66,7 @@ export default function Page() {
   const [batchReceipt, setBatchReceipt] = useState<ApprovalBatch>();
   const [record, setRecord] = useState<RecordTarget | undefined>(undefined);
   const [importIds, setImportIds] = useState<string[]>([]);
+  const [workTaskId, setWorkTaskId] = useState<string>();
   const [planId, setPlanId] = useState("");
   // 刷新时面板会卸载。保留本次筛选，供核对新版本后再次导出。
   const [planFilters, setPlanFilters] = useState(emptyPlanFilters);
@@ -147,6 +148,7 @@ export default function Page() {
     const { id, requestId, stationId, version } = request;
     show("requests", id, requestId ? { id, requestId, stationId, version } : undefined);
     setPlanId(request.planId);
+    setWorkTaskId(undefined);
     reloadData();
     const message = { pending: "已提请执行前预审", returned: "预审已退回，等待修改", approved: "预审已通过并下达工单" };
     toast.success(message[request.status], {
@@ -317,11 +319,14 @@ export default function Page() {
               tasks={tasks}
               currentProject={currentProject}
               initialId={planId}
+              initialTaskId={workTaskId}
+              workTaskSupport={data.workTaskSupport === true}
               issued={issued}
               imported={imported}
               requestSaved={requests ? requestSaved : undefined}
               refresh={refresh}
-              planSaved={(plan) => {
+              planSaved={(plan, taskId) => {
+                setWorkTaskId(taskId);
                 setPlanId(plan.id);
                 show("plans");
                 resource.reload();

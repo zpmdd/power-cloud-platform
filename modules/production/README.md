@@ -8,12 +8,12 @@
 
 | 请求 | 参数及返回 |
 | --- | --- |
-| GET 前缀本身 | 返回 `{stationId, plans, tasks, plansSnapshot, newPlanApproval, batchApproval}`，每个方案的整数 `version` 用于修改及下达，`plansSnapshot` 用于核对整份方案目录 |
+| GET 前缀本身 | 返回 `{stationId, plans, tasks, plansSnapshot, newPlanApproval, batchApproval, workTaskSupport}`，每个方案的整数 `version` 用于修改及下达，`plansSnapshot` 用于核对整份方案目录 |
 | GET `/plans` | 按 ID 排序的方案数组，可按 `category`、`q` 查询。非空说明以 `description` 返回 |
 | GET `/plans/export` | 下载本站方案清单 CSV，与方案查询使用相同筛选和顺序，可传 `snapshot` 核对方案目录版本 |
 | GET `/plans/{id}` | 单个方案，字段为 `id, stationId, name, title, category, cycle, months, items` 和可选 `description` |
 | POST `/plans` | operator 新增方案，返回带 `version` 的完整方案 |
-| PUT `/plans/{id}` | operator 提交完整可编辑字段、当前 `version` 和必填 `reason`，返回新版方案 |
+| PUT `/plans/{id}` | operator 提交完整可编辑字段或单条 `workTask`、当前 `version` 和必填 `reason`，返回新版方案 |
 | GET `/plans/{id}/history` | 按版本升序返回 `[{version, role, at, reason, plan}]`，plan 为当时的完整方案 |
 | GET `/requests`、`/requests/{id}` | 本站执行前预审申请数组或单条申请，含历次计划、审核意见及通过后生成的工单编号 |
 | POST `/requests` | operator 提请执行前预审，返回申请 |
@@ -36,6 +36,14 @@
 列表筛选按条件交集处理，未选条件直接省略。每个参数只传一次。方案查询的 `q` 匹配当前方案名称、任务标题或方案说明的子串。工单查询的 `q` 仍匹配派发时的方案名称或任务标题。`category`、`planId`、`status` 精确匹配。`year` 和 `month` 按计划开始日期筛选，例如 `GET /tasks?year=2026&month=2026-11&status=submitted`。无匹配结果返回 `[]`。
 
 写入使用 JSON。成功直接返回对象，失败返回 `{"error":"说明"}`。参数错误返回 400，越权返回 403，本站找不到方案或任务返回 404。版本或状态冲突、本站方案重名、同一请求号用于不同下达内容均返回 409。遇到版本冲突时，重新读取数据并核对变更。
+
+## 方案内工作任务
+
+生产概览的 `workTaskSupport: true` 表示支持方案内独立任务。主任务仍用方案顶层字段，追加任务在带版本的方案及版本历史中以 `workTasks` 数组返回。旧版缺省表示只有主任务。旧的方案列表、单个方案查询、CSV 导入和批量下达继续使用主任务。
+
+运行员可向 `PUT /plans/{id}` 提交 `{version, reason, workTask}`。工作任务必填 `title, category, cycle, months, items`，沿用主任务的月份和执行项校验。新增时省略任务编号，返回方案中最后一项含服务分配的 `id`。修改时带该项的 `id` 和完整任务内容。修改主任务仍用旧的整份方案请求，保留已追加任务。每次保存生成一个完整方案新版本，待审申请沿用原方案版本核对规则。没有独立删除操作。
+
+工作任务下达页可在原单次 `POST /tasks` 含 `work` 的请求顶层传 `workTaskId`，同时传原方案编号、版本、本站项目部和计划日期。沿用直接下达确认，按所选任务核对执行月份，保留该任务必填项，临时执行项只追加。工单与首次下达记录保存原方案版本和所选任务编号。未指定编号时仍取主任务。执行前预审入口仅使用主任务，单次下达不会替申请办结预审。
 
 ## 项目部与历史记录
 

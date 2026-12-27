@@ -26,9 +26,20 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
   const [planId, setPlanId] = useState("");
   const [dates, setDates] = useState(() => datesFor(month));
   const [dialog, setDialog] = useState<"edit" | "assign">();
-  const plan = plans.find((row) => row.id === planId && row.stationId === station.id);
+  const [workTaskId, setWorkTaskId] = useState("");
+  const source = plans.find((row) => row.id === planId && row.stationId === station.id);
+  const selectedTask = source?.workTasks?.find((task) => task.id === workTaskId);
+  let plan = source;
+  if (workTaskId) {
+    plan = undefined;
+    if (source && selectedTask) {
+      const { title, category, cycle, months, items } = selectedTask;
+      plan = { ...source, title, category, cycle, months, items };
+    }
+  }
   const operator = role === "operator";
   const editable = operator && versionedPlans(plans);
+  const canAssign = operator && (!workTaskId || (editable && !!currentProject));
   const [year, setYear] = useState(month.slice(0, 4));
   const [changes, setChanges] = useState<Partial<Pick<Plan, "title" | "category" | "cycle">>>({});
   const [remark, setRemark] = useState("");
@@ -57,6 +68,17 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
   const { confirmDiscard, discardDialog } = useDiscardChanges(dirty, "继续操作会放弃本次任务修改及附加执行项。");
   useScopeChangeNotice(dirty ? "请提交或重置本次下达内容。" : undefined, { month: true, navigation: true });
   const close = () => setDialog(undefined);
+  function switchWork(nextPlan: string, nextTask: string) {
+    const apply = () => {
+      setPlanId(nextPlan);
+      setWorkTaskId(nextTask);
+      setChanges({});
+      setRows([]);
+      setRemark("");
+    };
+    if (taskChanged) confirmDiscard(apply);
+    else apply();
+  }
   function resetWork() {
     setChanges({});
     setRows([]);
@@ -102,17 +124,7 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
             id="dispatch-plan"
             required
             value={planId}
-            onChange={(event) => {
-              const id = event.target.value;
-              if (taskChanged)
-                confirmDiscard(() => {
-                  setPlanId(id);
-                  setChanges({});
-                  setRows([]);
-                  setRemark("");
-                });
-              else setPlanId(id);
-            }}
+            onChange={(event) => switchWork(event.target.value, "")}
             className="bg-background h-9 w-full rounded-md border px-2 text-sm"
           >
             <option value="">请选择工作计划</option>
@@ -123,6 +135,28 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
             ))}
           </select>
         </div>
+        {source && !!source.workTasks?.length && (
+          <div className="col-span-full min-w-0 space-y-2">
+            <Label htmlFor="dispatch-work">方案内工作任务</Label>
+            <select
+              id="dispatch-work"
+              disabled={operator && !editable}
+              className="bg-background h-9 w-full rounded-md border px-2 text-sm"
+              value={workTaskId}
+              onChange={(event) => switchWork(planId, event.target.value)}
+            >
+              <option value="">主任务 · {source.title}</option>
+              {source.workTasks.map((task) => (
+                <option key={task.id} value={task.id}>
+                  {task.category} · {task.title} · {task.id}
+                </option>
+              ))}
+            </select>
+            <p className="text-muted-foreground text-xs">
+              仅本次直接下达选定任务，沿用该任务的月份及必填执行项。批量、导入和执行前预审使用主任务。
+            </p>
+          </div>
+        )}
         <fieldset disabled={!editable || !plan} className="col-span-full grid gap-4 sm:grid-cols-2">
           <div className="col-span-full space-y-2">
             <Label htmlFor="dispatch-title">工作任务（必填）</Label>
@@ -236,17 +270,19 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
         )}
         {operator && (
           <Button
-            disabled={!plan?.items.length || !!scheduleError(dates, plan?.months) || (editable && invalid)}
+            disabled={
+              !canAssign || !plan?.items.length || !!scheduleError(dates, plan?.months) || (editable && invalid)
+            }
             onClick={() => setDialog("assign")}
           >
             提交并核对
           </Button>
         )}
       </div>
-      {editable && plan && dialog === "edit" && (
-        <PlanEditor plan={plan} plans={plans} saved={refresh} close={close} refresh={refresh} />
+      {editable && plan && source && dialog === "edit" && (
+        <PlanEditor plan={source} task={selectedTask} plans={plans} saved={refresh} close={close} refresh={refresh} />
       )}
-      {operator && plan && dialog === "assign" && (
+      {canAssign && plan && dialog === "assign" && (
         <DispatchDialog
           plan={
             editable
@@ -259,7 +295,9 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
                 }
               : plan
           }
-          individual={editable && currentProject ? { project: currentProject, work } : undefined}
+          individual={
+            editable && currentProject ? { project: currentProject, work, workTaskId: selectedTask?.id } : undefined
+          }
           plans={plans}
           initialSchedule={dates}
           batch={false}

@@ -30,24 +30,28 @@ import {
   planPath,
   supportsDescriptions,
   versionedPlans,
+  type WorkTask,
 } from "./production";
 import { planExportPath } from "./production-csv";
 import { RequestDialog } from "./request-dialog";
 import { WorkPlans } from "./work-plans";
+import { taskRows } from "./work-tasks";
 
 type Props = Pick<Production, "plans" | "plansSnapshot" | "tasks"> & {
   filters: DirectoryFilters;
   changeFilters: (filters: DirectoryFilters) => void;
   currentProject?: string;
   initialId: string;
+  initialTaskId?: string;
+  workTaskSupport: boolean;
   refresh: () => void;
   issued: (tasks: ProductionTask[]) => void;
   imported: (tasks: ProductionTask[]) => void;
-  planSaved: (plan: Plan) => void;
+  planSaved: (plan: Plan, taskId?: string) => void;
   requestSaved?: (request: ApprovalRequest) => void;
 };
 
-function monthsOf(plan: Plan) {
+function monthsOf(plan: Pick<Plan, "months">) {
   return plan.months.length === 12 ? "每月" : `${plan.months.join("、")} 月`;
 }
 
@@ -89,11 +93,13 @@ export function PlanPanel(props: Props) {
   const planType = filters.planType ?? "";
   const showProduction = planType !== "inspection";
   const showInspection = inspection.visible && planType !== "production";
-  const [workPlan, setWorkPlan] = useState("");
+  const [workPlan, setWorkPlan] = useState(itemsFirst && plans.some((p) => p.id === initialId) ? initialId : "");
+  const target = plans.find((row) => row.id === workPlan);
+  const [taskId, setTaskId] = useState(itemsFirst ? props.initialTaskId : undefined);
   const [selected, setSelected] = useState(initialId);
-  const [dialog, setDialog] = useState<"new" | "edit" | "history" | "assign" | "batch" | "request" | "import" | null>(
-    null,
-  );
+  const [dialog, setDialog] = useState<
+    "task" | "new" | "edit" | "history" | "assign" | "batch" | "request" | "import" | null
+  >(null);
   const close = () => setDialog(null);
   const versioned = versionedPlans(plans);
   const descriptions = supportsDescriptions(plans);
@@ -103,15 +109,21 @@ export function PlanPanel(props: Props) {
     catalog && !(showInspection && inspection.pending) ? directoryRows(plans, inspection.plans ?? [], filters) : [];
   let matches: Plan[];
   if (catalog) matches = rows.flatMap((row) => (row.type === "production" ? [row.plan] : []));
-  else if (itemsFirst)
-    matches = plans.filter((plan) => (!workPlan || plan.id === workPlan) && plan.title.includes(query.trim()));
+  else if (itemsFirst) matches = plans.filter((row) => !workPlan || row.id === workPlan);
   else
     matches = plans.filter(
       (plan) =>
         (!category || plan.category === category) &&
         [plan.name, plan.title, plan.description ?? ""].some((value) => value.includes(query.trim())),
     );
-  const plan = matches.find((row) => row.id === selected) ?? (directory && !workPlan ? undefined : matches[0]);
+  const plan = matches.find((row) => row.id === selected) ?? (directory ? undefined : matches[0]);
+  const activeTask = plan?.workTasks?.find((row) => row.id === taskId);
+  const work = activeTask ?? plan;
+  function select(id: string, task?: WorkTask) {
+    setSelected(id);
+    setTaskId(task?.id);
+  }
+  const taskNotice = props.workTaskSupport ? "" : "当前服务仅支持方案主任务。";
   const inspectionVersion = showInspection && inspection.plans ? inspectionSnapshot(inspection.plans) : undefined;
   const productionVersion = showProduction ? (props.plansSnapshot ?? undefined) : undefined;
   const productionNotice = showProduction ? download.notice : "";
@@ -137,36 +149,38 @@ export function PlanPanel(props: Props) {
         <WorkPlans
           items={itemsFirst}
           plans={plans}
-          rows={itemsFirst ? directoryRows(matches, [], emptyPlanFilters) : rows}
+          rows={itemsFirst ? taskRows(plans, workPlan, query) : rows}
           planType={planType}
           allowInspection={inspection.visible}
           canCreateInspection={!!inspection.plans}
           filterType={(planType) => {
-            setSelected("");
+            select("");
             changeFilters({ ...filters, planType });
           }}
           active={plan}
-          select={setSelected}
+          activeTask={activeTask}
+          select={select}
+          addTask={itemsFirst && editable && props.workTaskSupport ? () => setDialog("task") : undefined}
           query={query}
           search={(query) => {
-            setSelected("");
+            select("");
             changeFilters({ ...filters, query });
           }}
           planId={workPlan}
           filterPlan={(id) => {
-            setSelected(id);
+            select("");
             setWorkPlan(id);
           }}
           refresh={refresh}
           reset={() => {
-            setSelected("");
+            select("");
             setWorkPlan("");
             changeFilters(emptyPlanFilters);
           }}
           edit={
             editable
-              ? (row) => {
-                  if (row) setSelected(row.id);
+              ? (row, task) => {
+                  if (row) select(row.id, task);
                   setDialog(row ? "edit" : "new");
                 }
               : undefined
@@ -183,7 +197,7 @@ export function PlanPanel(props: Props) {
               />
             )
           }
-          notice={itemsFirst ? "" : [productionNotice, inspectionNotice].filter(Boolean).join(" ")}
+          notice={itemsFirst ? taskNotice : [productionNotice, inspectionNotice].filter(Boolean).join(" ")}
         />
       ) : (
         <section className="min-w-0 border-b @3xl:border-r @3xl:border-b-0">
@@ -271,14 +285,14 @@ export function PlanPanel(props: Props) {
           )}
         </section>
       )}
-      {plan && (
+      {plan && work && (
         <section className="min-w-0 space-y-5 p-4 @xl:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
-              <h2 className="panel-title">{plan.title}</h2>
+              <h2 className="panel-title whitespace-pre-wrap">{work.title}</h2>
               <p className="text-muted-foreground text-xs leading-5">
                 {plan.name}
-                {plan.version && ` · V${plan.version}`} · {plan.cycle} · {monthsOf(plan)}执行
+                {plan.version && ` · V${plan.version}`} · {work.cycle} · {monthsOf(work)}执行
               </p>
               {versioned && <p className="text-muted-foreground text-xs">方案编号　{plan.id}</p>}
             </div>
@@ -297,7 +311,12 @@ export function PlanPanel(props: Props) {
               </p>
             </div>
           )}
-          {role === "operator" && (
+          {activeTask && (
+            <p className="text-muted-foreground text-sm wrap-anywhere">
+              方案内任务编号　{activeTask.id} · 请在工作任务下达中选择本任务。批量、导入和执行前预审使用主任务。
+            </p>
+          )}
+          {!activeTask && role === "operator" && (
             <div className="flex flex-wrap gap-2">
               <Button disabled={!plan.items.length} onClick={() => setDialog("assign")}>
                 <Send />
@@ -323,12 +342,12 @@ export function PlanPanel(props: Props) {
               )}
             </div>
           )}
-          {editable && requestSaved && (
+          {!activeTask && editable && requestSaved && (
             <p className="text-muted-foreground text-xs leading-5">
               可直接下达，也可提请执行前预审。预审通过后才生成工单。
             </p>
           )}
-          <PlanWorkItems plan={plan} tasks={tasks} />
+          <PlanWorkItems plan={plan} tasks={tasks} taskId={activeTask?.id} />
           {dialog === "history" && <PlanHistory plan={plan} close={close} />}
           {editable && requestSaved && dialog === "request" && (
             <RequestDialog
@@ -356,9 +375,13 @@ export function PlanPanel(props: Props) {
       {editable && dialog === "import" && (
         <ImportDialog currentProject={currentProject} close={close} refresh={refresh} imported={imported} />
       )}
+      {editable && target && props.workTaskSupport && dialog === "task" && (
+        <PlanEditor plan={target} task="new" plans={plans} close={close} refresh={refresh} saved={planSaved} />
+      )}
       {editable && (dialog === "new" || dialog === "edit") && (
         <PlanEditor
           plan={dialog === "edit" ? plan : undefined}
+          task={itemsFirst && dialog === "edit" ? (activeTask ?? "main") : undefined}
           plans={plans}
           close={close}
           refresh={refresh}
@@ -406,16 +429,23 @@ function PlanHistory({ plan, close }: { plan: Plan; close: () => void }) {
               </p>
               {entry.reason && <p className="whitespace-pre-wrap">{entry.reason}</p>}
               <p className="whitespace-pre-wrap">方案说明　{entry.plan.description || "未记录"}</p>
-              <p>
-                {entry.plan.title} · {entry.plan.category} · {entry.plan.cycle} · {monthsOf(entry.plan)}
-              </p>
-              <ul className="text-muted-foreground space-y-1 text-xs">
-                {entry.plan.items.map((item) => (
-                  <li key={item.id}>
-                    {item.label} · {instruction(item)}
-                  </li>
-                ))}
-              </ul>
+              {[entry.plan, ...(entry.plan.workTasks ?? [])].map((item) => (
+                <div key={item.id} className="space-y-1 border-t pt-2">
+                  <p className="text-muted-foreground text-xs">
+                    {item === entry.plan ? "主任务" : `任务编号　${item.id}`}
+                  </p>
+                  <p className="whitespace-pre-wrap">
+                    {item.title} · {item.category} · {item.cycle} · {monthsOf(item)}
+                  </p>
+                  <ul className="text-muted-foreground space-y-1 text-xs">
+                    {item.items.map((field) => (
+                      <li key={field.id}>
+                        {field.label} · {instruction(field)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </details>
           ))}
       </DialogContent>

@@ -9,6 +9,7 @@ export type PlanWorkRow = {
   cycle: string;
   months: string;
   planVersion?: number | null;
+  workTaskId?: string;
   items: Item[];
   itemIssue?: string;
   photoIssue?: string;
@@ -44,6 +45,7 @@ function issuedRow(task: ProductionTask): PlanWorkRow {
     cycle: task.cycle || "周期未记录",
     months: original,
     planVersion: task.planVersion,
+    workTaskId: task.workTaskId,
     items: validFrozenItems(task.items) ? task.items : [],
     itemIssue: taskItemIssue(task),
     photoIssue: photoIssue(task),
@@ -57,19 +59,20 @@ function issuedRow(task: ProductionTask): PlanWorkRow {
 }
 
 export function planWorkRows(plan: Plan, tasks: ProductionTask[]) {
-  const valid = validFrozenItems(plan.items);
-  const rows: PlanWorkRow[] = [
-    {
-      key: `template:${plan.id}`,
-      title: plan.title,
-      category: categoryName(plan.category),
-      cycle: plan.cycle,
-      months: allowedMonths(plan.months),
+  const rows: PlanWorkRow[] = [plan, ...(plan.workTasks ?? [])].map((work) => {
+    const valid = validFrozenItems(work.items);
+    return {
+      key: work === plan ? `template:${plan.id}` : `work:${work.id}`,
+      workTaskId: work === plan ? undefined : work.id,
+      title: work.title,
+      category: categoryName(work.category),
+      cycle: work.cycle,
+      months: allowedMonths(work.months),
       planVersion: plan.version,
-      items: valid ? plan.items : [],
+      items: valid ? work.items : [],
       itemIssue: valid ? undefined : "模板执行项有误",
-    },
-  ];
+    };
+  });
   const orders = new Map<string, ProductionTask | null>();
   let incomplete = false;
   for (const task of tasks) {

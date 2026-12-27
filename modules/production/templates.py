@@ -58,7 +58,7 @@ def _matches_keyword(plan, keyword):
 
 def plans(db, sid, query, *, plan_id=None, versioned=True):
     keyword, category = _filters(query)
-    # 基础字段仍以原方案表为准，仅从每份方案的最新版本取说明。
+    # 基础字段仍以原方案表为准，从最新版本取说明及独立工作任务。
     sql = """
         SELECT p.*, r.version, r.snapshot FROM production_plans p
         JOIN production_plan_revisions r ON r.stationId=p.stationId AND r.planId=p.id
@@ -75,7 +75,10 @@ def plans(db, sid, query, *, plan_id=None, versioned=True):
     result = []
     for row in db.execute(sql + " ORDER BY p.id", args):
         plan = dict(row)
-        plan["description"] = _read_snapshot(plan.pop("snapshot"))["description"]
+        saved = _read_snapshot(plan.pop("snapshot"))
+        plan["description"] = saved["description"]
+        if versioned and "workTasks" in saved:
+            plan["workTasks"] = saved["workTasks"]
         if not _matches_keyword(plan, keyword):
             continue
         plan["months"] = json.loads(plan["months"])
@@ -191,16 +194,41 @@ def _values(body, previous_description=""):
     description = body.get("description", previous_description)
     check(isinstance(description, str) and len(description) <= 300,
           400, "方案说明须为不超过 300 字的文本")
+    return dict(name=_plan_text(body["name"], "方案名称"),
+                description=description.strip(), **_work_values(body))
+
+
+def _work_values(body):
     months = body["months"]
     check(isinstance(months, list) and months and
           all(type(m) is int and 1 <= m <= 12 for m in months)
           and len(months) == len(set(months)), 400, "请填写不重复的 1 至 12 月执行月份")
-    return dict(name=_plan_text(body["name"], "方案名称"),
-                description=description.strip(),
-                title=text(body["title"], "任务标题"),
+    return dict(title=text(body["title"], "任务标题"),
                 category=_plan_text(body["category"], "任务类别"),
                 cycle=_plan_text(body["cycle"], "执行周期"),
                 months=sorted(months), items=_items(body["items"]))
+
+
+def revise_work_task(plan, change):
+    """只追加或完整修订一条任务，主任务及其他任务保留在同版方案中。"""
+    check(isinstance(change, dict) and change.keys() - {"id"} == _FIELDS - {"name"},
+          400, "请核对方案内工作任务字段")
+    fields = _work_values(change)
+    tasks = list(plan.get("workTasks", []))
+    if "id" in change:
+        index = next((i for i, task in enumerate(tasks) if task["id"] == change["id"]), None)
+        check(index is not None, 409, "该工作任务不在当前方案中，请刷新")
+        tasks[index] = dict(fields, id=change["id"])
+    else:
+        tasks.append(dict(fields, id="work-" + uuid4().hex))
+    return dict(plan, version=plan["version"] + 1, workTasks=tasks)
+
+
+def select_work_task(plan, work_id):
+    task = next((row for row in plan.get("workTasks", []) if row["id"] == work_id), None)
+    check(task is not None, 409, "所选工作任务已变化，请刷新方案")
+    # 下达仍引用原方案编号，按所选任务的月份和必填执行项核对。
+    return dict(plan, **{key: task[key] for key in _FIELDS - {"name"}})
 
 
 def dispatch_work(snapshot, work):
@@ -231,7 +259,11 @@ def initial_for_retry(db, sid, plan_id, body):
 def save(db, sid, role, body, plan_id=None):
     check(role == "operator", 403, "无生产方案维护权限")
     editing = plan_id is not None
-    _check_fields(body, editing)
+    work_change = editing and isinstance(body, dict) and "workTask" in body
+    if work_change:
+        check(body.keys() == {"workTask", "version", "reason"}, 400, "请单独修订方案内工作任务")
+    else:
+        _check_fields(body, editing)
     description = ""
     if editing:
         previous = current(db, sid, plan_id)
@@ -240,9 +272,15 @@ def save(db, sid, role, body, plan_id=None):
         check(type(body["version"]) is int, 400, "方案版本须为整数")
         check(body["version"] == old_version, 409, "方案已变更，请刷新")
         reason = text(body["reason"], "修改原因")
+        if work_change:
+            plan = revise_work_task(previous, body["workTask"])
+            _record(db, plan, role, reason)
+            return plan
     else:
         old_version, plan_id, reason = 0, "prod-plan-" + uuid4().hex, "新增方案"
     plan = dict(stationId=sid, id=plan_id, version=old_version + 1, **_values(body, description))
+    if editing and "workTasks" in previous:
+        plan["workTasks"] = previous["workTasks"]
     other = db.execute("SELECT 1 FROM production_plans WHERE stationId=? AND name=? AND id<>?",
                        (sid, plan["name"], plan_id)).fetchone()
     check(not other, 409, "本站已有同名生产方案")

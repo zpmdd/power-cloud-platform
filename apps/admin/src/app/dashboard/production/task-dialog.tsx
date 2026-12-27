@@ -428,6 +428,7 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed, stale }: 
             {task.cycle}
           </p>
           {task.description && <p className="whitespace-pre-wrap">方案说明　{task.description}</p>}
+          {task.workTaskId && <p className="wrap-anywhere">方案内任务编号　{task.workTaskId}</p>}
           {task.workYear && <p>下达年度　{task.workYear}</p>}
           {task.dispatchRemark && <p className="whitespace-pre-wrap">下达备注　{task.dispatchRemark}</p>}
           <p className="tabular-nums">

@@ -118,6 +118,7 @@ const frozenFields = [
   "id",
   "planId",
   "planVersion",
+  "workTaskId",
   "approvalRequestId",
   "planName",
   "title",

@@ -45,7 +45,7 @@ type CreateProps = {
 };
 
 type Props = CreateProps & { close: () => void; initialSchedule?: Schedule } & (
-    | { plan: Plan; batch: false; individual?: { project: string; work: IndividualWork } }
+    | { plan: Plan; batch: false; individual?: { project: string; work: IndividualWork; workTaskId?: string } }
     | { plan?: Plan; batch: true; individual?: never }
   );
 
@@ -383,6 +383,7 @@ function DispatchForm({
                       <p>
                         {individual.project} · {individual.work.year} 年度 · {individual.work.category}
                       </p>
+                      {individual.workTaskId && <p>方案内任务编号　{individual.workTaskId}</p>}
                       {individual.work.remark && <p className="whitespace-pre-wrap">备注　{individual.work.remark}</p>}
                       <ol className="list-inside list-decimal">
                         {row.plan.items.map((item) => (

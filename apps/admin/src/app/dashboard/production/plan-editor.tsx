@@ -33,8 +33,10 @@ import {
   scheduleError,
   supportsDescriptions,
   validSchedule,
+  type WorkTask,
 } from "./production";
 import { ScheduleFields } from "./schedule-fields";
+import { saveWorkTask } from "./work-tasks";
 
 const allMonths = Array.from({ length: 12 }, (_, i) => i + 1);
 const types = { text: "文本", integer: "整数", choice: "单选" };
@@ -164,8 +166,8 @@ export function ItemEditor({
 
 type Approval = { project: string; saved: (request: ApprovalRequest) => void };
 type Props = { plans: Plan[]; close: () => void; refresh: () => void } & (
-  | { plan?: Plan; saved: (plan: Plan) => void; approval?: never }
-  | { plan?: never; saved?: never; approval: Approval }
+  | { plan?: Plan; saved: (plan: Plan, taskId?: string) => void; approval?: never; task?: "new" | "main" | WorkTask }
+  | { plan?: never; saved?: never; approval: Approval; task?: never }
 );
 
 export function NewPlanApprovalButton({ plans, refresh, ...approval }: Approval & Pick<Props, "plans" | "refresh">) {
@@ -205,26 +207,28 @@ export function PlanEditor(props: Props) {
   return <PlanForm key={JSON.stringify([station.id, plan?.id, plan?.version])} {...props} />;
 }
 
-function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
+function PlanForm({ plan, plans, close, refresh, saved, approval, task }: Props) {
   const { role, station, month } = useStation();
   const { busy, failure, execute } = useOperation();
+  const selected = typeof task === "object" ? task : undefined;
+  const source = task === "new" ? undefined : (selected ?? plan);
   const [initial] = useState(() => ({
     values: {
       name: plan?.name ?? "",
-      title: plan?.title ?? "",
-      category: plan?.category ?? "",
-      cycle: plan?.cycle ?? "逐月",
+      title: source?.title ?? "",
+      category: source?.category ?? "",
+      cycle: source?.cycle ?? "逐月",
     },
     description: plan?.description ?? "",
-    months: plan?.months ?? allMonths,
-    rows: plan ? plan.items.map(draft) : [draft({ id: "item1", type: "text", label: "" })],
+    months: source?.months ?? allMonths,
+    rows: source ? source.items.map(draft) : [draft({ id: "item1", type: "text", label: "" })],
     dates: datesFor(month),
   }));
   const [values, setValues] = useState(initial.values);
   const { cleaned, errors } = validatePlanText(values);
   const [description, setDescription] = useState(initial.description);
   const descriptionLength = Array.from(description).length;
-  const descriptions = supportsDescriptions(plans);
+  const descriptions = !task && supportsDescriptions(plans);
   const [months, setMonths] = useState(initial.months);
   const [rows, setRows] = useState(initial.rows);
   const [reason, setReason] = useState("");
@@ -280,7 +284,9 @@ function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
   }
 
   const createTitle = approval ? "新建方案并送审" : "新增生产方案";
-  const saveLabel = busy ? "正在保存…" : "保存方案";
+  const editTitle = task === "new" ? "新增工作任务" : "修改工作任务";
+  const saveLabel = task ? "保存任务" : "保存方案";
+  const submitLabel = approval ? "核对送审内容" : saveLabel;
   return (
     <Dialog
       open
@@ -290,9 +296,11 @@ function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
         <DialogHeader>
-          <DialogTitle>{plan ? `编辑生产方案 · V${plan.version}` : createTitle}</DialogTitle>
+          <DialogTitle>{plan ? `${task ? editTitle : "编辑生产方案"} · V${plan.version}` : createTitle}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
             {station.name} · {approval ? approvalHint : "仅用于后续手动下达，已下达的工单保持原样。"}
+            {task && " 本次只保存一项任务，方案将生成新版本。"}
+            {selected && ` 任务编号 ${selected.id}`}
           </DialogDescription>
         </DialogHeader>
         {rejection && (
@@ -313,29 +321,39 @@ function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
               setProposal(prepareSubmission(approval.project, fields, dates, note));
               return;
             }
+            if (plan && task && task !== "main") {
+              void execute(
+                (signal) => saveWorkTask(signal, role, plan, fields, reason, selected?.id),
+                (result) => saved(result.plan, result.taskId),
+              );
+              return;
+            }
             void execute((signal) => savePlan(signal, role, station.id, fields, plan, reason), saved);
           }}
         >
           <div className="grid gap-3 sm:grid-cols-2">
-            {planTextFields.map(([key, label]) => (
-              <div className="min-w-0 space-y-2" key={key}>
-                <Label htmlFor={`production-plan-${key}`}>{label}</Label>
-                <Input
-                  required
-                  id={`production-plan-${key}`}
-                  aria-invalid={Boolean(errors[key])}
-                  aria-describedby={errors[key] ? `production-plan-${key}-error` : undefined}
-                  value={values[key]}
-                  disabled={blocked}
-                  onChange={(event) => setValues({ ...values, [key]: event.target.value })}
-                />
-                {errors[key] && (
-                  <p id={`production-plan-${key}-error`} role="alert" className="text-destructive text-xs">
-                    {errors[key]}
-                  </p>
-                )}
-              </div>
-            ))}
+            {planTextFields.map(([key, label]) => {
+              const Control = key === "title" ? Textarea : Input;
+              return (
+                <div className="min-w-0 space-y-2" key={key}>
+                  <Label htmlFor={`production-plan-${key}`}>{label}</Label>
+                  <Control
+                    required
+                    id={`production-plan-${key}`}
+                    aria-invalid={Boolean(errors[key])}
+                    aria-describedby={errors[key] ? `production-plan-${key}-error` : undefined}
+                    value={values[key]}
+                    disabled={blocked || (!!task && key === "name")}
+                    onChange={(event) => setValues({ ...values, [key]: event.target.value })}
+                  />
+                  {errors[key] && (
+                    <p id={`production-plan-${key}-error`} role="alert" className="text-destructive text-xs">
+                      {errors[key]}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
           </div>
           {duplicate && (
             <p role="alert" className="text-destructive text-xs">
@@ -460,7 +478,7 @@ function PlanForm({ plan, plans, close, refresh, saved, approval }: Props) {
             取消
           </Button>
           <Button type="submit" form="production-template" disabled={!valid}>
-            {approval ? "核对送审内容" : saveLabel}
+            {busy ? "正在保存…" : submitLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

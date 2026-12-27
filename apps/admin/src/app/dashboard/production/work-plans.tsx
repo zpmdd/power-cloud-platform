@@ -8,11 +8,12 @@ import { ListTools, RowInfo, useTableRows } from "../organization/list-tools";
 import { PlanAction } from "../standards/plan-editor";
 import type { Configuration } from "../standards/shared";
 import { Filter, SearchField } from "./filters";
-import { type DirectoryRow, planTypes } from "./plan-directory";
+import { planTypes } from "./plan-directory";
 import { InspectionDetails } from "./plan-directory-actions";
-import { instruction, type Plan } from "./production";
+import { instruction, type Plan, type WorkTask } from "./production";
+import type { WorkRow } from "./work-tasks";
 
-export function ExecutionItems({ plan, actions }: { plan?: Plan; actions?: ReactNode }) {
+export function ExecutionItems({ plan, actions }: { plan?: Pick<Plan, "items">; actions?: ReactNode }) {
   return (
     <section className="min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 p-4">
@@ -57,20 +58,22 @@ export function ExecutionItems({ plan, actions }: { plan?: Plan; actions?: React
 type Props = {
   items: boolean;
   plans: Plan[];
-  rows: DirectoryRow[];
+  rows: WorkRow[];
   planType: string;
   filterType: (value: string) => void;
   allowInspection: boolean;
   canCreateInspection: boolean;
   notice: string;
   active?: Plan;
-  select: (id: string) => void;
+  activeTask?: WorkTask;
+  select: (id: string, task?: WorkTask) => void;
   query: string;
   search: (value: string) => void;
   planId: string;
   filterPlan: (id: string) => void;
   reset: () => void;
-  edit?: (plan?: Plan) => void;
+  addTask?: () => void;
+  edit?: (plan?: Plan, task?: WorkTask) => void;
   refresh: () => void;
   actions?: ReactNode;
 };
@@ -85,6 +88,8 @@ export function WorkPlans({
   canCreateInspection,
   notice,
   active,
+  activeTask,
+  addTask,
   select,
   query,
   search,
@@ -103,8 +108,8 @@ export function WorkPlans({
   const single = checked.length === 1 ? rows.find((row) => row.key === checked[0]) : undefined;
   const label = items ? "工作任务列表" : "生产计划方案";
   const createInspection = canCreateInspection && planType !== "production";
-  function view(row: DirectoryRow) {
-    select(row.type === "production" ? row.plan.id : "");
+  function view(row: WorkRow) {
+    select(row.type === "production" ? row.plan.id : "", row.task);
     if (row.type === "inspection") setPreview(row.plan);
   }
   function restart() {
@@ -126,6 +131,12 @@ export function WorkPlans({
           }}
           actions={
             <>
+              {addTask && (
+                <Button size="sm" disabled={!planId} onClick={addTask}>
+                  <Plus />
+                  新增任务
+                </Button>
+              )}
               {edit && planType !== "inspection" && (
                 <Button size="sm" onClick={() => edit()}>
                   <Plus />
@@ -142,7 +153,7 @@ export function WorkPlans({
                   variant="outline"
                   disabled={!single}
                   onClick={() => {
-                    if (single) edit(single.plan);
+                    if (single) edit(single.plan, single.task);
                   }}
                 >
                   <PencilLine />
@@ -237,36 +248,48 @@ export function WorkPlans({
             </thead>
             <tbody>
               {shown.map((row) => (
-                <tr key={row.key} className={row.plan === active ? "bg-(--series-primary)/5" : ""}>
+                <tr
+                  key={row.key}
+                  className={row.plan === active && row.task === activeTask ? "bg-(--series-primary)/5" : ""}
+                >
                   <td>
                     <input
                       type="checkbox"
                       checked={checked.includes(row.key)}
-                      aria-label={`选择 ${planTypes[row.type]} · ${row.plan.name} · ${row.plan.id}`}
+                      aria-label={`选择 ${planTypes[row.type]} · ${row.plan.name} · ${row.task?.id ?? row.plan.id}`}
                       onChange={(e) => {
                         setChecked(e.target.checked ? [...checked, row.key] : checked.filter((id) => id !== row.key));
-                        if (e.target.checked) select(row.type === "production" ? row.plan.id : "");
+                        if (e.target.checked) select(row.type === "production" ? row.plan.id : "", row.task);
                       }}
                     />
                   </td>
-                  {items && row.type === "production" && (
-                    <td className="wrap-anywhere whitespace-pre-wrap">{row.plan.category}</td>
+                  {items && row.type === "production" && row.span && (
+                    <td rowSpan={row.span} className="min-w-20 wrap-anywhere whitespace-pre-wrap">
+                      {(row.task ?? row.plan).category}
+                    </td>
                   )}
                   <td className="wrap-anywhere whitespace-pre-wrap">
                     <button
                       type="button"
                       className="text-left font-medium text-(--series-primary) hover:underline"
-                      aria-pressed={row.type === "production" ? active === row.plan : undefined}
+                      aria-pressed={
+                        row.type === "production" ? active === row.plan && row.task === activeTask : undefined
+                      }
                       onClick={() => view(row)}
                     >
-                      {items && row.type === "production" ? row.plan.title : row.plan.name}
+                      {items && row.type === "production" ? (row.task ?? row.plan).title : row.plan.name}
                     </button>
                     {items && row.type === "production" && (
                       <RowInfo label={row.plan.name} icon={<Info />}>
                         {row.plan.description || "暂无说明"}
                       </RowInfo>
                     )}
-                    {items && !planId && <p className="text-muted-foreground text-xs">{row.plan.name}</p>}
+                    {items && (
+                      <p className="text-muted-foreground text-xs">
+                        {!planId && `${row.plan.name} · `}
+                        {row.task ? `任务 ${row.task.id}` : "主任务"}
+                      </p>
+                    )}
                     {!items && (
                       <p className="text-muted-foreground text-xs">
                         {row.plan.id} · {row.plan.version ? `V${row.plan.version}` : "旧版未标版本"}
@@ -275,8 +298,8 @@ export function WorkPlans({
                   </td>
                   {items && row.type === "production" ? (
                     <>
-                      <td>{row.plan.cycle}</td>
-                      <td>{row.plan.months.join("、")}</td>
+                      <td>{(row.task ?? row.plan).cycle}</td>
+                      <td className="max-w-40 whitespace-normal">{(row.task ?? row.plan).months.join("、")}</td>
                     </>
                   ) : (
                     <>
@@ -294,8 +317,8 @@ export function WorkPlans({
                       <Button
                         size="icon-sm"
                         variant="ghost"
-                        aria-label={`修改 ${row.plan.name}`}
-                        onClick={() => edit(row.plan)}
+                        aria-label={`修改 ${row.plan.name} ${row.task?.id ?? ""}`}
+                        onClick={() => edit(row.plan, row.task)}
                       >
                         <PencilLine />
                       </Button>
@@ -321,7 +344,7 @@ export function WorkPlans({
         {!items && pager}
         <p className="text-muted-foreground px-4 py-2 text-xs">
           {items
-            ? "每个生产方案对应一项当前任务。执行月份为允许开始的月份，已派工单详见下方记录。"
+            ? "选择生产计划方案后可按权限新增任务。执行月份为允许开始的月份，任务随方案一起保存版本。"
             : "导出包含全部匹配方案。生产与巡检分开配置、下达。"}
           {allowInspection && " 巡检仅列已保存版本，关联工作计划见详情。"}
         </p>
@@ -329,7 +352,7 @@ export function WorkPlans({
       {allowInspection && preview && <InspectionDetails plan={preview} close={() => setPreview(undefined)} />}
       {items && (
         <div className="border-t @4xl:border-t-0 @4xl:border-l">
-          <ExecutionItems plan={active} />
+          <ExecutionItems plan={activeTask ?? active} />
         </div>
       )}
     </div>

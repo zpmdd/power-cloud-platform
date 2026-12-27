@@ -80,7 +80,8 @@ def _decode_task(row):
     if (isinstance(history, list) and history and isinstance(history[0], dict)
             and history[0].get("action") == "assign"):
         assigned = history[0]
-        for key in ("planVersion", "approvalRequestId", "description", "project", "workYear", "dispatchRemark"):
+        for key in ("planVersion", "approvalRequestId", "description", "project",
+                    "workYear", "dispatchRemark", "workTaskId"):
             if key in assigned:
                 data[key] = assigned[key]
     return data
@@ -152,21 +153,25 @@ def _check_project(body, project):
     check(body.get("project", project) == project, 400, "项目部与本站档案不符，请刷新后核对")
 
 
-def _snapshot(plan, body, project):
+def _snapshot(plan, body, project, *, work_id=None):
     version = plan["version"]
     if "planVersion" in body:
         check(type(body["planVersion"]) is int, 400, "方案版本须为整数")
         check(body["planVersion"] == version, 409, "方案已变更，请刷新后核对最新方案")
+    if work_id is not None:
+        plan = templates.select_work_task(plan, work_id)
     check(templates.valid_items(plan["items"]), 400, "生产方案缺少执行项或执行项定义无效")
     start, end = _dates(body)
     check(start.month in plan["months"], 400, "计划开始日期不在方案执行月份内")
-    return dict(planId=plan["id"], planName=plan["name"], description=plan["description"],
-                project=project,
-                planVersion=version, title=plan["title"], category=plan["category"], cycle=plan["cycle"],
-                items=plan["items"], startDate=start.isoformat(), endDate=end.isoformat())
+    snapshot = dict(planId=plan["id"], planName=plan["name"], description=plan["description"],
+                    project=project, planVersion=version, title=plan["title"], category=plan["category"],
+                    cycle=plan["cycle"], items=plan["items"], startDate=start.isoformat(), endDate=end.isoformat())
+    if work_id is not None:
+        snapshot["workTaskId"] = work_id
+    return snapshot
 
 
-def _plan_snapshot(db, sid, body, project=None):
+def _plan_snapshot(db, sid, body, project=None, *, work_id=None):
     check(isinstance(body, dict) and body.keys() <= {"planId", "planVersion", "startDate", "endDate", "project"},
           400, "下达字段无效")
     plan_id = body.get("planId")
@@ -174,7 +179,7 @@ def _plan_snapshot(db, sid, body, project=None):
     if project is None:
         project = sites.assigned_project(db, sid)
     _check_project(body, project)
-    return _snapshot(templates.current(db, sid, plan_id), body, project)
+    return _snapshot(templates.current(db, sid, plan_id), body, project, work_id=work_id)
 
 
 def _draft(sid, snapshot, index):
@@ -196,6 +201,8 @@ def _issue(db, role, task, *, approval_id=None):
     event["project"] = task["project"]
     if "workYear" in task:
         event.update(workYear=task["workYear"], dispatchRemark=task["dispatchRemark"])
+    if "workTaskId" in task:
+        event["workTaskId"] = task["workTaskId"]
     task["history"].append(event)
     check(valid_task_items(task), 409, "下达时的生产执行项不完整，请核实方案")
     # 下达时保存工作内容及执行项，后续查询不依赖模板现值。
@@ -277,7 +284,10 @@ def _dispatch(db, sid, role, body, *, batch, from_csv=False):
     elif not batch and "work" in data:
         check("planVersion" in data and "project" in data, 400, "请核对方案版本和本站项目部")
         work = data.pop("work")
-        base = _plan_snapshot(db, sid, data, project)
+        work_id = data.pop("workTaskId", None)
+        if "workTaskId" in body:
+            check(isinstance(work_id, str) and work_id.strip(), 400, "请选择方案内工作任务")
+        base = _plan_snapshot(db, sid, data, project, work_id=work_id)
         snapshots = [templates.dispatch_work(base, work)]
     else:
         snapshots = _batch(rows, prepare) if batch else [_plan_snapshot(db, sid, data, project)]
@@ -530,7 +540,7 @@ def handle(db, method, sid, tail, query, role, body):
         if not tail:
             check(not query)
             return dict(templates.catalog(db, sid), tasks=_tasks(db, sid, {}),
-                        newPlanApproval=True, batchApproval=True)
+                        newPlanApproval=True, batchApproval=True, workTaskSupport=True)
         if len(tail) == 3 and tail[0] == "plans" and tail[2] == "history":
             check(not query)
             return templates.history(db, sid, tail[1])

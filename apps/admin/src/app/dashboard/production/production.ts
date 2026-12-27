@@ -20,8 +20,9 @@ type Work = {
   items: Item[];
   description?: string;
 };
-export type Plan = Work & { name: string; months: number[]; version?: number };
-export type PlanFields = Omit<Plan, "id" | "stationId" | "version">;
+export type WorkTask = Pick<Work, "id" | "title" | "category" | "cycle" | "items"> & { months: number[] };
+export type Plan = Work & { name: string; months: number[]; version?: number; workTasks?: WorkTask[] };
+export type PlanFields = Omit<Plan, "id" | "stationId" | "version" | "workTasks">;
 export type PlanRevision = { version: number; role: Role | null; at: string | null; reason: string; plan: Plan };
 export type Schedule = { startDate: string; endDate: string };
 export type DispatchItem = Schedule & { planId: string; planVersion: number };
@@ -36,6 +37,7 @@ export type ProductionTask = Work &
   Schedule & {
     project?: string;
     workYear?: string;
+    workTaskId?: string;
     dispatchRemark?: string;
     planId: string;
     planName: string;
@@ -72,6 +74,7 @@ export type Production = {
   plansSnapshot?: string | null;
   tasks: ProductionTask[];
   newPlanApproval?: boolean;
+  workTaskSupport?: boolean;
   batchApproval?: boolean;
 };
 export const emptyPlanFilters = { query: "", category: "" };
@@ -288,7 +291,7 @@ export async function assignTask(
   plan: Plan,
   dates: Schedule,
   requestId: string,
-  individual?: { project: string; work: IndividualWork },
+  individual?: { project: string; work: IndividualWork; workTaskId?: string },
 ) {
   const task = await jsonRequest<ProductionTask>(role, taskPath(plan.stationId), signal, {
     method: "POST",
@@ -308,6 +311,7 @@ export async function assignTask(
     (plan.version !== undefined && task.planVersion !== plan.version) ||
     (individual &&
       (task.project !== individual.project ||
+        task.workTaskId !== individual.workTaskId ||
         task.workYear !== individual.work.year ||
         task.dispatchRemark !== individual.work.remark ||
         task.title !== individual.work.title ||
