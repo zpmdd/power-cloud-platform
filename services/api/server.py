@@ -56,7 +56,7 @@ def screen_method(url, parts):
 
 
 def request_limit(method, parts):
-    """图片、台账附件和 Excel 工作簿单独限长。普通表单仍用原上限。"""
+    """图片、培训 PDF、台账附件和 Excel 工作簿单独限长。普通表单仍用原上限。"""
     if (method == "POST" and len(parts) in (5, 7) and parts[:3] == ["", "api", "stations"]
             and parts[3] and parts[4] == "imagery" and
             (len(parts) == 5 or parts[5] and parts[6] == "recapture")):
@@ -69,6 +69,8 @@ def request_limit(method, parts):
             return 4 * 1024 * 1024
         if len(parts) == 8 and parts[4:6] == ["training", "records"] and parts[6] and parts[7] == "photos":
             return 4 * 1024 * 1024
+        if len(parts) == 8 and parts[4:6] == ["training", "records"] and parts[6] and parts[7] == "pdfs":
+            return 1024 * 1024  # 一份 512 KiB 原件和编码开销。
         if len(parts) == 8 and parts[4:6] == ["assets", "register"] and parts[6] and parts[7] == "attachments":
             return 1024 * 1024  # 单份 512 KiB 原件经过 Base64 编码，外加文件名与版本等字段。
         if parts[4:] == ["assets", "register", "import.xlsx"]:

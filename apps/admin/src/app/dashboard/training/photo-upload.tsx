@@ -213,7 +213,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
             )}
           </div>
           <p className="text-muted-foreground text-xs">
-            每次 1–3 张 PNG 或 JPEG，每张不超过 512 KiB。{item.pdfs && "PDF 须单独追加，每次 1 份，不超过 40 KiB。"}
+            每次 1–3 张 PNG 或 JPEG，每张不超过 512 KiB。{item.pdfs && "PDF 须单独追加，每次 1 份，不超过 512 KiB。"}
             原样保存，追加后不能删除或替换。
           </p>
           {!!files.length && (

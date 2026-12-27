@@ -38,7 +38,6 @@ export type PhotoDetail = LessonDetail & { photoUploads: true; photos: TrainingP
 
 export const photoLimit = 3;
 export const byteLimit = 512 * 1024;
-export const pdfLimit = 40 * 1024;
 
 function validName(name: string, mime: string) {
   if (typeof name !== "string" || !name || name.trim() !== name || Array.from(name).length > 128) return false;
@@ -49,7 +48,7 @@ function validName(name: string, mime: string) {
 }
 
 function signature(bytes: Uint8Array): OriginalInfo["mime"] | undefined {
-  if (bytes[0] === 37 && bytes.length <= pdfLimit) {
+  if (bytes[0] === 37) {
     const text = new TextDecoder("latin1").decode(bytes);
     if (/^%PDF-(?:1\.[0-7]|2\.0)[\r\n]/.test(text) && /startxref\s+\d+\s+%%EOF\s*$/.test(text))
       return "application/pdf";
@@ -66,12 +65,12 @@ function signature(bytes: Uint8Array): OriginalInfo["mime"] | undefined {
 
 async function inspect(blob: Blob, signal: AbortSignal) {
   signal.throwIfAborted();
-  if (!blob.size || blob.size > byteLimit) throw new ApiError("请选择非空原件，图片限 512 KiB，PDF 限 40 KiB。", 400);
+  if (!blob.size || blob.size > byteLimit) throw new ApiError("请选择不超过 512 KiB 的非空原件。", 400);
   const bytes = new Uint8Array(await blob.arrayBuffer());
   signal.throwIfAborted();
   const mime = signature(bytes);
   if (!mime || (blob.type && mime !== blob.type) || bytes.length !== blob.size)
-    throw new ApiError("格式或长度不符，请使用完整的 PNG、JPEG 或 40 KiB 以内的 PDF。", 400);
+    throw new ApiError("格式或长度不符，请使用完整的 PNG、JPEG 或 PDF。", 400);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   signal.throwIfAborted();
   const sha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -80,7 +79,6 @@ async function inspect(blob: Blob, signal: AbortSignal) {
 
 // 只对原始字节做 Base64 编码，不改动上传内容。
 export async function prepareOriginal(file: File, signal: AbortSignal): Promise<SelectedPhoto> {
-  if (file.type === "application/pdf" && file.size > pdfLimit) throw new ApiError("PDF 原件不能超过 40 KiB。", 400);
   const { bytes, mime, sha256 } = await inspect(file, signal);
   if (!validName(file.name.trim(), mime) || /[\p{C}\p{Z}]/u.test(file.name.replaceAll(" ", "")))
     throw new ApiError("请使用不含路径的文件名，长度不超过 128 个字符，扩展名须与原件格式相符。", 400);
@@ -158,7 +156,7 @@ export function hasPhotoList(item: LessonDetail): item is PhotoDetail {
         !validName(photo.name, photo.mime) ||
         !Number.isSafeInteger(photo.size) ||
         photo.size < 1 ||
-        photo.size > (pdf ? pdfLimit : byteLimit) ||
+        photo.size > byteLimit ||
         typeof photo.sha256 !== "string" ||
         !/^[a-f0-9]{64}$/.test(photo.sha256) ||
         !Number.isSafeInteger(photo.version) ||

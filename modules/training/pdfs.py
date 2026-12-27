@@ -7,11 +7,9 @@ from pathlib import PureWindowsPath
 from uuid import uuid4
 
 from domain import Problem, check, verify_version
-from modules.evidence.images import valid_name
+from modules.evidence.images import MAX_BYTES, valid_name
 
 
-# 普通 JSON 请求上限为 64 KiB，给 Base64、文件名与版本留出空间。
-MAX_BYTES = 40 * 1024
 PREFIX = "data:application/pdf;base64,"
 _DAMAGED = "培训 PDF 原件缺失或损坏，请核对备份后重试"
 
@@ -42,13 +40,13 @@ def _valid(name, content):
 def decode(name, data_url):
     check(isinstance(data_url, str) and data_url.startswith(PREFIX), 400, "请选择虚构 PDF 文件")
     payload = data_url[len(PREFIX):]
-    check(len(payload) <= 4 * ((MAX_BYTES + 2) // 3), 400, "培训 PDF 原件不能超过 40 KiB")
+    check(len(payload) <= 4 * ((MAX_BYTES + 2) // 3), 400, "培训 PDF 原件不能超过 512 KiB")
     try:
         content = base64.b64decode(payload, validate=True)
     except (ValueError, binascii.Error):
         raise Problem(400, "PDF 编码无效，请重新选择") from None
     check(_valid(name, content) and base64.b64encode(content).decode("ascii") == payload,
-          400, "请使用不含路径的 PDF 文件名和完整的虚构 PDF 原件，限 40 KiB")
+          400, "请使用不含路径的 PDF 文件名和完整的虚构 PDF 原件，限 512 KiB")
     return content
 
 

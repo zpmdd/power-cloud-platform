@@ -39,6 +39,20 @@ class TrainingTests(unittest.TestCase):
             self.call(*args, **kwargs)
         self.assertEqual(caught.exception.status, code)
 
+    def test_training_pdf_round_trip(self):
+        record = self.call("records", month="2026-11")["records"][0]
+        path = "records/" + record["id"]
+        detail = self.call(path + "/originals")
+        pdf = detail["attachments"][1]["base64"]
+        saved = self.call(path + "/pdfs", "POST", dict(version=detail["version"], name="虚构培训资料.pdf",
+                                                       dataUrl=training.pdfs.PREFIX + pdf))
+        current = self.call(path + "/originals")
+        self.assertEqual(current["version"], detail["version"] + 1)
+        self.assertEqual(current["pdfs"], saved["pdfs"])
+        key = current["pdfs"][0]["id"]
+        result = training.handle(self.db, "GET", "S1", [*path.split("/"), "pdfs", key], {}, "operator", {})
+        self.assertEqual(result[1:], ("application/pdf", base64.b64decode(pdf)))
+
     def test_monthly_filter_and_empty(self):
         self.assertEqual(self.call(), self.call("records", month="2026-11"))
         for month in ("2026-10", "2026-11", "2026-12"):
