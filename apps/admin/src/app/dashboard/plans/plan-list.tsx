@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { type MouseEventHandler, useEffect, useState } from "react";
 
 import { cn } from "cn";
 import { ArrowRight, ChevronDown, ClipboardList, Eye, RotateCw } from "lucide-react";
@@ -8,6 +8,7 @@ import { ArrowRight, ChevronDown, ClipboardList, Eye, RotateCw } from "lucide-re
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useResource } from "@/hooks/use-resource";
 import { errorMessage } from "@/lib/api";
 
@@ -330,6 +331,31 @@ function Directory({
   );
 }
 
+export function PlanViewButton({
+  plan,
+  onClick,
+}: {
+  plan: Pick<PlanRow, "name" | "id">;
+  onClick: MouseEventHandler<HTMLButtonElement>;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-(--series-primary)"
+          aria-label={`查看 ${plan.name} · ${plan.id}`}
+          onClick={onClick}
+        >
+          <Eye /> 查看
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top">查看</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function StationPlans() {
   const { station, role } = useStation();
   const entry = useBusinessView();
@@ -476,16 +502,10 @@ function StationPlans() {
                       </td>
                       <td>
                         <div className="flex gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-(--series-primary)"
-                            title="查看"
-                            aria-label={`查看 ${plan.name} · ${plan.id}`}
+                          <PlanViewButton
+                            plan={plan}
                             onClick={(event) => open({ id: plan.id, trigger: event.currentTarget })}
-                          >
-                            <Eye /> 查看
-                          </Button>
+                          />
                           {!("legacy" in plan) && <PlanAction id={plan.id} saved={saved} reload={refresh} />}
                         </div>
                       </td>
