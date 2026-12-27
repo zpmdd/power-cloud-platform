@@ -209,7 +209,9 @@ def _plan_snapshot(db, sid, body, project=None, *, work_id=None):
     if project is None:
         project = sites.assigned_project(db, sid)
     _check_project(body, project)
-    return _snapshot(templates.current(db, sid, plan_id), body, project, work_id=work_id)
+    plan = templates.current(db, sid, plan_id)
+    templates.require_available(plan)
+    return _snapshot(plan, body, project, work_id=work_id)
 
 
 def _draft(sid, snapshot, index):
@@ -548,9 +550,7 @@ def _direct_originals(db, sid, tasks):
         try:
             key = task["planId"], task["planVersion"]
             if key not in plans:
-                row = db.execute("""SELECT snapshot FROM production_plan_revisions
-                    WHERE stationId=? AND planId=? AND version=?""", (sid, *key)).fetchone()
-                plans[key] = templates._read_snapshot(row[0]) if row else None
+                plans[key] = templates.at_version(db, sid, *key)
             original = _original_assignment(task, plans[key]) if plans[key] else None
             if original:
                 originals[task["id"]] = original
@@ -716,7 +716,9 @@ def handle(db, method, sid, tail, query, role, body):
         check(method == "POST", 405, "请下载样表或提交生产任务 CSV")
     if tail == ["plans", "export"]:
         check(method == "GET", 405, "生产方案清单仅供下载")
-        return csv_io.export(sid, templates.export_plans(db, sid, query))
+        scope, filters = templates.plan_scope(query)
+        rows = templates.export_plans(db, sid, filters, include_stopped=scope != "available")
+        return csv_io.export(sid, rows, show_availability=scope is not None)
     if method == "GET":
         if not tail:
             check(not query)
@@ -740,10 +742,17 @@ def handle(db, method, sid, tail, query, role, body):
             return approvals.read(db, sid, tail[1] if len(tail) == 2 else None)
         if tail[0] == "plans":
             if len(tail) == 1:
-                return templates.plans(db, sid, query, versioned=False)
+                scope, filters = templates.plan_scope(query)
+                return templates.plans(db, sid, filters, versioned=scope is not None,
+                                       include_stopped=scope != "available")
             if len(tail) == 2:
-                check(not query)
-                return templates.current(db, sid, tail[1], versioned=False)
+                if not query or query == {"version": ["current"]}:
+                    return templates.current(db, sid, tail[1], versioned=bool(query))
+                check(query.keys() == {"version"} and len(query["version"]) == 1
+                      and re.fullmatch("[1-9][0-9]{0,15}", query["version"][0]), 400, "方案版本无效")
+                plan = templates.at_version(db, sid, tail[1], int(query["version"][0]))
+                check(plan, 404, "本站没有该版生产方案")
+                return plan
         if tail[0] == "tasks":
             if len(tail) == 4 and tail[2] == "photos":
                 check(not query, 400, "照片读取不接受查询参数")

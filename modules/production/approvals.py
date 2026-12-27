@@ -147,8 +147,10 @@ def act(db, sid, key, role, body, plan_snapshot, issue, *, single=True):
         # 模板变更后仍可退回，以便运行员核对最新方案后重提。
         status = "returned"
     else:
-        check(templates.version(db, sid, request["planId"]) == request["planVersion"],
+        current = templates.current(db, sid, request["planId"])
+        check(current["version"] == request["planVersion"],
               409, "预审方案已变更，请退回后按最新方案重新提请预审")
+        templates.require_available(current)
         task = dict(_snapshot(request), stationId=sid, status="assigned", result="", itemResults={}, history=[])
         issue(db, role, task, approval_id=key)
         status, task_id = "approved", task["id"]

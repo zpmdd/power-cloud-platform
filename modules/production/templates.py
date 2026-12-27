@@ -7,6 +7,7 @@ from domain import Problem, check, check_snapshot, now, report_snapshot
 
 
 _FIELDS = {"name", "title", "category", "cycle", "months", "items"}
+_REVISION_FIELDS = ("enabled", "workTasks", "retiredWorkTaskIds")
 
 
 def initialize(db):
@@ -45,6 +46,43 @@ def _read_snapshot(data):
     return plan
 
 
+def available(plan):
+    # 旧版没有启停字段。只判断这一版，不从上一版寻找可派替代。
+    return plan.get("enabled", True) is True
+
+
+def require_available(plan):
+    check(available(plan), 409, "生产方案已停止新派，请核对其他可用方案")
+
+
+def _current_plan(row, versioned):
+    """只有当前编排排除已退出的任务，旧版回查直接使用原快照。"""
+    plan = dict(row)
+    saved = _read_snapshot(plan.pop("snapshot"))
+    plan["description"] = saved["description"]
+    if versioned:
+        plan.update({key: saved[key] for key in _REVISION_FIELDS if key in saved})
+        if plan.get("retiredWorkTaskIds"):
+            retired = set(plan["retiredWorkTaskIds"])
+            plan["workTasks"] = [task for task in plan.get("workTasks", []) if task["id"] not in retired]
+    else:
+        if "enabled" in saved:
+            plan["enabled"] = saved["enabled"]
+        del plan["version"]
+        if not plan["description"]:
+            del plan["description"]
+    plan["months"] = json.loads(plan["months"])
+    plan["items"] = json.loads(plan["items"])
+    return plan
+
+
+def plan_scope(query):
+    filters = query.copy()
+    scope = filters.pop("scope", None)
+    check(scope is None or scope in (["all"], ["available"]), 400, "方案范围无效")
+    return (scope[0] if scope else None), filters
+
+
 def _filters(query):
     check(query.keys() <= {"q", "category"} and
           all(len(values) == 1 and values[0].strip() for values in query.values()),
@@ -53,10 +91,10 @@ def _filters(query):
 
 
 def _matches_keyword(plan, keyword):
-    return not keyword or any(keyword in plan[k] for k in ("name", "title", "description"))
+    return not keyword or any(keyword in plan.get(k, "") for k in ("name", "title", "description"))
 
 
-def plans(db, sid, query, *, plan_id=None, versioned=True):
+def plans(db, sid, query, *, plan_id=None, versioned=True, include_stopped=False):
     keyword, category = _filters(query)
     # 基础字段仍以原方案表为准，从最新版本取说明及独立工作任务。
     sql = """
@@ -74,46 +112,47 @@ def plans(db, sid, query, *, plan_id=None, versioned=True):
         args.append(category)
     result = []
     for row in db.execute(sql + " ORDER BY p.id", args):
-        plan = dict(row)
-        saved = _read_snapshot(plan.pop("snapshot"))
-        plan["description"] = saved["description"]
-        if versioned and "workTasks" in saved:
-            plan["workTasks"] = saved["workTasks"]
-        if not _matches_keyword(plan, keyword):
-            continue
-        plan["months"] = json.loads(plan["months"])
-        plan["items"] = json.loads(plan["items"])
-        if not versioned:
-            del plan["version"]
-            if not plan["description"]:
-                del plan["description"]
-        result.append(plan)
+        plan = _current_plan(row, versioned)
+        if (include_stopped or available(plan)) and _matches_keyword(plan, keyword):
+            result.append(plan)
     return result
 
 
 def catalog(db, sid):
+    return _catalog_view(sid, plans(db, sid, {}, include_stopped=True))
+
+
+def _catalog_view(sid, rows):
     # 页面从整份本站方案目录筛选。工单及预审流转不改变方案版本。
-    data = dict(stationId=sid, plans=plans(db, sid, {}))
+    data = dict(stationId=sid, plans=rows)
     data["plansSnapshot"] = report_snapshot(data)
+    data["availablePlanIds"] = [plan["id"] for plan in rows if available(plan)]
     return data
 
 
-def export_plans(db, sid, query):
+def export_plans(db, sid, query, *, include_stopped=True):
     if "snapshot" not in query:
-        return plans(db, sid, query)
+        return plans(db, sid, query, include_stopped=include_stopped)
     filters = query.copy()
     requested = filters.pop("snapshot")
     keyword, category = _filters(filters)
     data = catalog(db, sid)
     check_snapshot(requested, data["plansSnapshot"])
-    return [p for p in data["plans"] if (not category or p["category"] == category)
+    return [p for p in data["plans"] if (include_stopped or available(p))
+            and (not category or p["category"] == category)
             and _matches_keyword(p, keyword)]
 
 
 def current(db, sid, plan_id, *, versioned=True):
-    rows = plans(db, sid, {}, plan_id=plan_id, versioned=versioned)
+    rows = plans(db, sid, {}, plan_id=plan_id, versioned=versioned, include_stopped=True)
     check(rows, 404, "生产方案不存在")
     return rows[0]
+
+
+def at_version(db, sid, plan_id, number):
+    row = db.execute("""SELECT snapshot FROM production_plan_revisions
+        WHERE stationId=? AND planId=? AND version=?""", (sid, plan_id, number)).fetchone()
+    return _read_snapshot(row[0]) if row else None
 
 
 def history(db, sid, plan_id):
@@ -249,10 +288,7 @@ def initial_for_retry(db, sid, plan_id, body):
     """同一请求只对照创建时的快照。后来改名、修订或重提均不改变首次响应中的方案。"""
     _check_fields(body, False)
     expected = dict(stationId=sid, id=plan_id, version=1, **_values(body))
-    row = db.execute("""
-        SELECT snapshot FROM production_plan_revisions WHERE stationId=? AND planId=? AND version=1""",
-                     (sid, plan_id)).fetchone()
-    check(row and _read_snapshot(row[0]) == expected, 409, "无法按相同请求标识核对首次新增方案")
+    check(at_version(db, sid, plan_id, 1) == expected, 409, "无法按相同请求标识核对首次新增方案")
     return expected
 
 
@@ -271,6 +307,7 @@ def save(db, sid, role, body, plan_id=None):
         description = previous["description"]
         check(type(body["version"]) is int, 400, "方案版本须为整数")
         check(body["version"] == old_version, 409, "方案已变更，请刷新")
+        check(available(previous), 409, "生产方案已停止新派，仅供查阅")
         reason = text(body["reason"], "修改原因")
         if work_change:
             plan = revise_work_task(previous, body["workTask"])
@@ -279,8 +316,8 @@ def save(db, sid, role, body, plan_id=None):
     else:
         old_version, plan_id, reason = 0, "prod-plan-" + uuid4().hex, "新增方案"
     plan = dict(stationId=sid, id=plan_id, version=old_version + 1, **_values(body, description))
-    if editing and "workTasks" in previous:
-        plan["workTasks"] = previous["workTasks"]
+    if editing:
+        plan.update({key: previous[key] for key in _REVISION_FIELDS if key in previous})
     other = db.execute("SELECT 1 FROM production_plans WHERE stationId=? AND name=? AND id<>?",
                        (sid, plan["name"], plan_id)).fetchone()
     check(not other, 409, "本站已有同名生产方案")

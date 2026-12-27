@@ -8,6 +8,8 @@ import unicodedata
 
 from domain import Problem, check
 
+from . import templates
+
 
 _HEADER = ("电站编号", "生产方案编号", "方案版本", "计划开始日期", "计划结束日期")
 _PLAN_HEADER = ("电站编号", "生产方案编号", "方案名称", "任务标题", "类别",
@@ -34,17 +36,23 @@ def _download(name, header, rows):
     return name, "text/csv", "\ufeff" + output.getvalue()
 
 
-def export(sid, plans):
-    rows = ((p["stationId"], p["id"], p["name"], p["title"], p["category"], p["cycle"],
-             "、".join(map(str, p["months"])), p["version"], len(p["items"]), p["description"])
-            for p in plans)
-    return _download(f"生产方案清单-{sid}（虚构）.csv", _PLAN_HEADER, rows)
+def export(sid, plans, *, show_availability=False):
+    header = _PLAN_HEADER + ("派用状态",) if show_availability else _PLAN_HEADER
+
+    def cells(p):
+        row = [p["stationId"], p["id"], p["name"], p["title"], p["category"], p["cycle"],
+               "、".join(map(str, p["months"])), p["version"], len(p["items"]), p["description"]]
+        if show_availability:
+            row.append("可新派" if templates.available(p) else "已停止新派")
+        return row
+
+    return _download(f"生产方案清单-{sid}（虚构）.csv", header, map(cells, plans))
 
 
 def sample(sid, plans):
     rows = []
     for plan in plans:
-        if not plan["months"] or not plan["items"]:
+        if not templates.available(plan) or not plan["months"] or not plan["items"]:
             continue
         month = 11 if 11 in plan["months"] else plan["months"][0]
         period = f"2026-{month:02}"
@@ -129,6 +137,7 @@ def inspect(sid, rows, preview_id, load_plan, snapshot):
         row.update(planName=plan["name"], title=plan["title"], currentVersion=plan["version"])
         if not errors:
             try:
+                templates.require_available(plan)
                 snapshots.append(snapshot(plan, row))
             except Problem as exc:
                 errors.append(str(exc))
