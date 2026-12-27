@@ -20,6 +20,8 @@ test("虚构类别按所选设备类型分页，行首可勾选并显示时限�
   const html = renderToStaticMarkup(
     createElement(CategoryList, {
       deviceType: "逆变器",
+      keyword: "",
+      setKeyword: () => undefined,
       types: ["逆变器", "箱变"],
       categories: [...categories, { ...categories[0], id: "demo-box", deviceType: "箱变", name: "虚构箱变类别" }],
       readOnly: false,
@@ -34,6 +36,33 @@ test("虚构类别按所选设备类型分页，行首可勾选并显示时限�
   assert.match(html, /虚构类别0<\/td><td>24<\/td>/);
   assert.match(html, /第 2 页/);
   assert.doesNotMatch(html, /虚构箱变类别/);
+});
+
+test("虚构缺陷类别重读后仍按同一设备类型和名称关键字显示新结果", () => {
+  const current = { id: "sample-line", deviceType: "线路", name: "虚构接点", limitHours: 24 };
+  const render = (limitHours: number) =>
+    renderToStaticMarkup(
+      createElement(CategoryList, {
+        deviceType: current.deviceType,
+        keyword: "接点",
+        setKeyword: () => undefined,
+        choose: () => undefined,
+        types: ["线路", "箱变"],
+        categories: [
+          { ...current, limitHours },
+          { ...current, id: "sample-other", name: "虚构导线" },
+          { ...current, id: "sample-box", deviceType: "箱变", name: "虚构箱变接点" },
+        ],
+        readOnly: true,
+        reload: () => undefined,
+        select: () => undefined,
+      }),
+    );
+  assert.match(render(24), /虚构接点<\/td><td>24<\/td>/);
+  const updated = render(12);
+  assert.match(updated, /value="接点"/);
+  assert.match(updated, /虚构接点<\/td><td>12<\/td>/);
+  assert.equal(updated.match(/aria-label="选择类别 /g)?.length, 1);
 });
 
 const dates = { startDate: "2026-04-01", endDate: "2026-04-20" };

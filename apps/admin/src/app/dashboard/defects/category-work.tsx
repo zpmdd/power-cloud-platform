@@ -53,6 +53,7 @@ type SelectCategory = (category: Category) => void;
 export function CategoryWork({ select }: { select: SelectCategory }) {
   const { station, role, actorId } = useStation();
   const [deviceType, choose] = useState(deviceGroups[0]);
+  const [keyword, setKeyword] = useState("");
   const report = useDefectReport(role, station.id, "");
   const devices = useResource<(Device & { stationId?: string })[]>(role, stationPath(station.id, "devices"), actorId);
   function reload() {
@@ -72,6 +73,8 @@ export function CategoryWork({ select }: { select: SelectCategory }) {
     <CategoryList
       deviceType={deviceType}
       choose={choose}
+      keyword={keyword}
+      setKeyword={setKeyword}
       types={[...new Set(devices.data.map((d) => d.type))]}
       categories={report.data.categories}
       readOnly={role !== "operator" || !report.data.snapshot}
@@ -84,6 +87,8 @@ export function CategoryWork({ select }: { select: SelectCategory }) {
 export function CategoryList({
   deviceType,
   choose,
+  keyword,
+  setKeyword,
   types,
   categories,
   readOnly,
@@ -92,13 +97,14 @@ export function CategoryList({
 }: {
   deviceType: string;
   choose: (name: string) => void;
+  keyword: string;
+  setKeyword: (text: string) => void;
   types: string[];
   categories: Category[];
   readOnly: boolean;
   select: SelectCategory;
   reload: () => void;
 }) {
-  const [keyword, setKeyword] = useState("");
   const [checked, setChecked] = useState(new Set<string>());
   const [view, setView] = useState<CategoryView | undefined>(undefined);
   const managed = managedCatalog(categories) ? categories : undefined;
@@ -332,6 +338,7 @@ export function CategoryList({
             reload={(saved) => {
               close();
               if (saved) choose(saved.deviceType);
+              setKeyword("");
               reload();
             }}
           />

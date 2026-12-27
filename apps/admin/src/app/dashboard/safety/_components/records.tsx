@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 
 import { cn } from "cn";
 import { ChevronDown, ChevronRight, FileUp, PencilLine, Plus, Search, Trash2 } from "lucide-react";
@@ -76,6 +76,25 @@ function ledgerDay(row: SafetyRecord) {
 function checkedDayLabel(row: Inspection) {
   if (row.status === "planned") return "尚未执行";
   return validDay(row.checkedDate) ? row.checkedDate : "未记录检查日";
+}
+
+type ExtraConditions = ComponentProps<typeof HazardConditions>;
+
+export function RecordTools({
+  children,
+  extra,
+  ...tools
+}: ComponentProps<typeof ListTools> & { extra?: ExtraConditions }) {
+  return (
+    <ListTools {...tools}>
+      {children}
+      {extra && (
+        <div className="order-last min-w-0 basis-full">
+          <HazardConditions {...extra} />
+        </div>
+      )}
+    </ListTools>
+  );
 }
 
 export function Records({
@@ -271,10 +290,15 @@ export function Records({
     </span>
   );
   const download = !checks && <HazardExport rows={rows.filter((row): row is Hazard => !isInspection(row))} />;
+  const extra: ExtraConditions | undefined =
+    !checks && expanded
+      ? { filters, owners, change: (patch) => setFilters((current) => ({ ...current, ...patch })) }
+      : undefined;
   return (
     <>
       {toolbar ? (
-        <ListTools
+        <RecordTools
+          extra={extra}
           label={checks ? "安全生产检查" : "隐患排查治理"}
           summary={summary}
           filtering={hasFilters}
@@ -317,7 +341,7 @@ export function Records({
           }
         >
           {fields}
-        </ListTools>
+        </RecordTools>
       ) : (
         <div className="flex flex-wrap items-center gap-2 p-4 @xl:px-5">
           {fields}
@@ -332,13 +356,7 @@ export function Records({
           </div>
         </div>
       )}
-      {!checks && expanded && (
-        <HazardConditions
-          filters={filters}
-          owners={owners}
-          change={(patch) => setFilters((current) => ({ ...current, ...patch }))}
-        />
-      )}
+      {!toolbar && extra && <HazardConditions {...extra} />}
       {(error || unavailable) && (
         <p role="alert" className="text-destructive px-4 py-3 text-sm @xl:px-5">
           {error || "报表站点或周期与当前选择不符，请刷新后重试。"}

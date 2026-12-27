@@ -66,6 +66,8 @@ test("故障类别按设备顺序补齐导航，本站原类别保留，预置�
   const html = renderToStaticMarkup(
     createElement(CategoryList, {
       deviceType: "箱逆变一体机",
+      keyword: "",
+      setKeyword: () => undefined,
       types: ["一体机"],
       categories: [{ id: "fictional-type", deviceType: "一体机", name: "虚构原类别", limitHours: 24 }],
       readOnly: true,
