@@ -17,7 +17,15 @@ export function inViewHint(x: number, y: number, button: Bounds, hint: Bounds) {
   );
 }
 
-export function ViewHint({ children, sideOffset }: { children: ReactElement; sideOffset?: number }) {
+export function ViewHint({
+  children,
+  sideOffset,
+  text = "查看",
+}: {
+  children: ReactElement;
+  sideOffset?: number;
+  text?: string;
+}) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -31,7 +39,7 @@ export function ViewHint({ children, sideOffset }: { children: ReactElement; sid
     }
   }
 
-  // 让眼形独立响应首次移入，不受相邻铅笔移向其浮签时的悬停保护影响。
+  // 每个按钮独立响应首次移入，不受相邻按钮的悬停保护影响。
   return (
     <TooltipProvider>
       <Tooltip open={open} onOpenChange={setOpen}>
@@ -39,7 +47,7 @@ export function ViewHint({ children, sideOffset }: { children: ReactElement; sid
           {children}
         </TooltipTrigger>
         <TooltipContent ref={content} side="top" sideOffset={sideOffset} onPointerLeave={leave}>
-          查看
+          {text}
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

@@ -4,10 +4,10 @@ import { BookMinus, Eye, Pencil } from "lucide-react";
 import { Switch } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
+import { ViewHint } from "../_components/view-hint";
 import { FaultHoursCell, FaultHoursNote } from "../defects/current-duration";
 import { StatusLabel } from "../defects/fields";
 import { UnavailableAction } from "../defects/work-table";
@@ -44,14 +44,7 @@ export function WorkViewButton({
     </Button>
   );
   if (!manage) return trigger;
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-      <TooltipContent side="top" sideOffset={4}>
-        查看
-      </TooltipContent>
-    </Tooltip>
-  );
+  return <ViewHint sideOffset={4}>{trigger}</ViewHint>;
 }
 
 type WithdrawScope = { checked: KnowledgeCase[] } | { row: WorkRow };
@@ -100,12 +93,9 @@ export function WithdrawButton(
     </Button>
   );
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{disabled ? <span className="inline-flex">{button}</span> : button}</TooltipTrigger>
-      <TooltipContent side="top" sideOffset={4}>
-        取消共享 · {hint}
-      </TooltipContent>
-    </Tooltip>
+    <ViewHint sideOffset={4} text={`取消共享 · ${hint}`}>
+      {disabled ? <span className="inline-flex">{button}</span> : button}
+    </ViewHint>
   );
 }
 
@@ -287,23 +277,18 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                       {canWrite && (
                         <>
                           {target ? (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  type="button"
-                                  size="icon-sm"
-                                  variant="ghost"
-                                  aria-label={`修改共享说明 ${name}`}
-                                  disabled={blocked}
-                                  onClick={(event) => setEditing({ row: target, trigger: event.currentTarget })}
-                                >
-                                  <Pencil />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent side="top" sideOffset={4}>
-                                修改 · 共享说明
-                              </TooltipContent>
-                            </Tooltip>
+                            <ViewHint sideOffset={4} text="修改 · 共享说明">
+                              <Button
+                                type="button"
+                                size="icon-sm"
+                                variant="ghost"
+                                aria-label={`修改共享说明 ${name}`}
+                                disabled={blocked}
+                                onClick={(event) => setEditing({ row: target, trigger: event.currentTarget })}
+                              >
+                                <Pencil />
+                              </Button>
+                            </ViewHint>
                           ) : (
                             <UnavailableAction
                               action="修改"
