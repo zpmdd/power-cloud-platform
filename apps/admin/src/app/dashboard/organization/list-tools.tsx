@@ -43,6 +43,26 @@ type ToolsProps = {
   onSearch?: () => void;
 };
 
+type ToggleProps = { label: string; controls: string; open: boolean; onOpenChange: (open: boolean) => void };
+
+export function FilterToggle({ label, controls, open, onOpenChange }: ToggleProps) {
+  const toggle = `${open ? "收起" : "展开"}${label}筛选`;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon-sm"
+      aria-controls={controls}
+      aria-expanded={open}
+      title={toggle}
+      aria-label={toggle}
+      onClick={() => onOpenChange(!open)}
+    >
+      <Search />
+    </Button>
+  );
+}
+
 export function ListTools({
   label,
   summary,
@@ -57,7 +77,6 @@ export function ListTools({
   const [open, setOpen] = useState(true);
   const id = useId();
   const result = useRef<HTMLHeadingElement>(null);
-  const toggle = `${open ? "收起" : "展开"}${label}筛选`;
   return (
     <>
       <form
@@ -87,17 +106,7 @@ export function ListTools({
         </h2>
         {actions}
         <div className="ml-auto flex items-center gap-1.5">
-          <Button
-            variant="outline"
-            size="icon-sm"
-            aria-controls={id}
-            aria-expanded={open}
-            title={toggle}
-            aria-label={toggle}
-            onClick={() => setOpen(!open)}
-          >
-            <Search />
-          </Button>
+          <FilterToggle label={label} controls={id} open={open} onOpenChange={setOpen} />
           <Button
             variant="outline"
             size="icon-sm"
