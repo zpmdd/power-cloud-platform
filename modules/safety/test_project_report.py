@@ -3,7 +3,7 @@ import csv
 import io
 import unittest
 
-from modules.safety.project_report import project_csv, project_rows, project_scope
+from modules.safety.project_report import project_csv, project_period, project_rows, project_scope
 from modules.safety.reports import period
 
 
@@ -90,3 +90,39 @@ class ProjectReportTests(unittest.TestCase):
         self.assertIsNone(by_name["虚构项目乙"]["productionDepartment"])
         scoped = project_rows("demo", dates, [], [], organization=org, archives=[first])
         self.assertEqual(selected["snapshot"], scoped[0]["snapshot"])
+
+    def test_weekly_operation_tickets(self):
+        week = project_period({"week": "2026-W49"})
+        self.assertEqual(week["ticketColumns"], ("电气第一种工作票", "电气第二种工作票", "风机工作票", "操作票"))
+        first = dict(stationId="demo", id="a", project="虚构甲", type="operation", subtype=None,
+                     archivedOn="2026-11-30", status="archived", qualified=True)
+        last = dict(first, id="b", archivedOn="2026-12-06", subtype="模拟操作票", qualified=False)
+        voided = dict(last, id="c", status="voided", qualified=None)
+        pending = dict(last, id="d", project="虚构乙", qualified=None)
+        work = dict(last, id="e", project="虚构丙", type="work", subtype="风机工作票")
+        archives = [first, first, last, voided, pending, work, dict(last, id="f", project=None)]
+        rows = project_rows("demo", week, [], [], archives=archives)
+        by_name = {row["project"]: row for row in rows}
+        self.assertEqual(set(by_name), {"虚构甲", "虚构乙", "虚构丙"})
+        self.assertEqual(by_name["虚构甲"]["operationTickets"], dict(count=3, judged=2, qualified=1, rate="50.00"))
+        self.assertEqual(by_name["虚构乙"]["operationTickets"], dict(count=1, judged=0, qualified=None, rate=None))
+        self.assertIsNone(by_name["虚构丙"]["operationTickets"])
+        self.assertEqual(by_name["虚构丙"]["ticketCounts"]["风机工作票"]["rate"], "0.00")
+        updated = project_rows("demo", week, [], [], archives=[dict(pending, remark="虚构补记")])[0]
+        self.assertEqual(updated["operationTickets"], by_name["虚构乙"]["operationTickets"])
+        self.assertNotEqual(updated["snapshot"], by_name["虚构乙"]["snapshot"])
+
+        text = project_csv("demo", week, rows)[2]
+        exported = {r["项目部"]: r for r in csv.DictReader(io.StringIO(text.lstrip("\ufeff")))}
+        main = exported["虚构甲"]
+        self.assertEqual(list(main).index("操作票 · 数量（份）"), list(main).index("风机工作票 · 合格率（%）") + 1)
+        self.assertEqual([v for k, v in main.items() if k.startswith("操作票 · ")], ["3", "50.00", "1", "2", "1"])
+        self.assertEqual(exported["虚构乙"]["操作票 · 合格率（%）"], "未提供")
+        self.assertEqual(exported["虚构丙"]["操作票 · 数量（份）"], "未采集")
+
+        month = project_period({"month": "2026-12"})
+        monthly = project_rows("demo", month, [], [], archives=archives)
+        self.assertEqual(monthly, project_rows("demo", month, [], [], archives=[work]))
+        self.assertNotIn("ticketColumns", month)
+        self.assertNotIn("operationTickets", monthly[0])
+        self.assertNotIn("操作票", project_csv("demo", month, monthly)[2])
