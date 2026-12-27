@@ -52,8 +52,11 @@ const months: [string, string][] = Array.from({ length: 12 }, (_, index) => [
   `${index + 1} 月`,
 ]);
 
+export type TaskSearch = { filters: Criteria; number: string; period: typeof allDates };
+
 type Props = {
   mode: keyof typeof titles;
+  retained?: { search?: TaskSearch; change: (search: TaskSearch) => void };
   fromRecord: boolean;
   locatedId: string;
   clearLocation: () => void;
@@ -66,6 +69,25 @@ type Props = {
   issued: (tasks: ProductionTask[]) => void;
   imported: (tasks: ProductionTask[]) => void;
 };
+
+export function taskListQuery(
+  mode: Props["mode"],
+  business: boolean,
+  tasks: Pick<ProductionTask, "workYear" | "project">[],
+  local: TaskSearch,
+  retained?: TaskSearch,
+) {
+  const search = retained ?? local;
+  const { filters } = search;
+  const approvedOnly = mode === "execute" && filters.status === "preapproved";
+  // 服务日期筛选按自然年。已填写下达年度时，工作台从同一批工单按年度与计划开始月筛选。
+  const byWorkYear = business && tasks.some((task) => task.workYear);
+  const query = taskQuery(
+    { ...filters, ...(byWorkYear && { year: "", month: "" }), ...(approvedOnly && { status: "" }) },
+    tasks.some((task) => !!task.project),
+  );
+  return { ...search, approvedOnly, byWorkYear, query, remoteQuery: mode === "history" && !!query };
+}
 
 export function TaskTitle({ title, workYear }: Pick<ProductionTask, "title" | "workYear">) {
   // 只认明确标出的年份，设备编号和年月日期都不能代替下达年度。
@@ -81,6 +103,7 @@ export function TaskTitle({ title, workYear }: Pick<ProductionTask, "title" | "w
 
 export function TaskList({
   mode,
+  retained,
   data,
   currentProject,
   rows,
@@ -101,11 +124,17 @@ export function TaskList({
   const creating = mode === "create";
   const [importOpen, setImportOpen] = useState(false);
   const defaults = { ...clear, year: business ? initialWorkYear(entry, mode, month) : "" };
-  const [filters, setFilters] = useState(defaults);
+  const [local, setLocal] = useState<TaskSearch>({ filters: defaults, number: "", period: allDates });
+  const { filters, number, period, approvedOnly, byWorkYear, query, remoteQuery } = taskListQuery(
+    mode,
+    business,
+    data.tasks,
+    local,
+    retained?.search,
+  );
+  const setSearch = retained?.change ?? setLocal;
   const sites = stationOptions(stations);
   const result = useRef<HTMLHeadingElement>(null);
-  const [number, setNumber] = useState("");
-  const [period, setPeriod] = useState(allDates);
   const [selected, setSelected] = useState(() =>
     fromRecord && mode === "history"
       ? rows.find((task) => task.stationId === station.id && task.id === locatedId)
@@ -123,16 +152,8 @@ export function TaskList({
     mode === "execute" && enhanced && rows.some((task) => task.stationId === station.id && task.approvalRequestId);
   const requests = useResource<ApprovalRequest[]>(role, checkOrigins ? requestPath(station.id) : null);
   const origins = useMemo(() => executionOrigins(station.id, rows, requests.data), [station.id, rows, requests.data]);
-  const approvedOnly = mode === "execute" && filters.status === "preapproved";
   const batch = enhanced && mode === "review" && role === "reviewer";
   const canAdjust = enhanced && !fromRecord && mode !== "review" && role === "operator";
-  // 服务日期筛选按自然年。已填写下达年度时，工作台从同一批工单按年度与计划开始月筛选。
-  const byWorkYear = business && data.tasks.some((task) => task.workYear);
-  const query = taskQuery(
-    { ...filters, ...(byWorkYear && { year: "", month: "" }), ...(approvedOnly && { status: "" }) },
-    data.tasks.some((task) => !!task.project),
-  );
-  const remoteQuery = mode === "history" && !!query;
   const remote = useResource<ProductionTask[]>(role, remoteQuery ? `${taskPath(station.id)}?${query}` : null);
   const years = [
     month.slice(0, 4),
@@ -198,18 +219,16 @@ export function TaskList({
     return !current || listMismatch(current) || !hasTaskHistory(current) || !retainsTask(task, current);
   }
 
-  function change(patch: Partial<Criteria>) {
+  function change(patch: Partial<Criteria>, range?: Partial<Pick<TaskSearch, "number" | "period">>) {
     first();
     setChoosing(false);
     setChecked([]);
     setDecision(undefined);
-    setFilters((current) => ({ ...current, ...patch }));
+    setSearch({ filters: { ...filters, ...patch }, number, period, ...range });
   }
 
   function reset() {
-    change(defaults);
-    setNumber("");
-    setPeriod(allDates);
+    change(defaults, { number: "", period: allDates });
   }
   const stageStatuses: Record<string, string> =
     mode === "review"
@@ -300,20 +319,10 @@ export function TaskList({
         aria-label="工单或申请编号、尾号"
         placeholder="工单或申请编号、尾号"
         value={number}
-        onChange={(event) => {
-          setNumber(event.target.value);
-          change({});
-        }}
+        onChange={(event) => change({}, { number: event.target.value })}
       />
       {(maintenance || business) && (
-        <TaskPeriodFilter
-          value={period}
-          change={(next) => {
-            setPeriod(next);
-            change({});
-          }}
-          error={dateError}
-        />
+        <TaskPeriodFilter value={period} change={(period) => change({}, { period })} error={dateError} />
       )}
     </>
   );

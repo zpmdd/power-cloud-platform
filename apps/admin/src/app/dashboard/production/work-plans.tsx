@@ -107,6 +107,10 @@ export function WorkPlans({
   const all = !!shown.length && shown.every((row) => checked.includes(row.key));
   const single = checked.length === 1 ? rows.find((row) => row.key === checked[0]) : undefined;
   const label = items ? "工作任务列表" : "生产计划方案";
+  const chosen = planId ? plans.find((p) => p.id === planId) : undefined;
+  const planOptions = items ? plans.map((p): [string, string] => [p.id, p.name]) : [];
+  const planLabel = planId ? (chosen?.name ?? "原方案已不在当前清单") : "全部方案";
+  if (planId && !chosen) planOptions.push([planId, planLabel]);
   const createInspection = canCreateInspection && planType !== "production";
   function view(row: WorkRow) {
     select(row.type === "production" ? row.plan.id : "", row.task);
@@ -121,7 +125,7 @@ export function WorkPlans({
       <section className="min-w-0">
         <ListTools
           label={label}
-          summary={items ? `${plans.find((p) => p.id === planId)?.name ?? "全部方案"} — 工作任务列表` : label}
+          summary={items ? `${planLabel} — 工作任务列表` : label}
           filtering={Boolean(query || planId || planType)}
           refresh={refresh}
           onSearch={first}
@@ -132,7 +136,7 @@ export function WorkPlans({
           actions={
             <>
               {addTask && (
-                <Button size="sm" disabled={!planId} onClick={addTask}>
+                <Button size="sm" disabled={!chosen} onClick={addTask}>
                   <Plus />
                   新增任务
                 </Button>
@@ -173,7 +177,7 @@ export function WorkPlans({
             <Filter
               label="生产计划方案"
               quoteNames
-              options={plans.map((p) => [p.id, p.name] as [string, string])}
+              options={planOptions}
               value={planId}
               change={(id) => {
                 restart();

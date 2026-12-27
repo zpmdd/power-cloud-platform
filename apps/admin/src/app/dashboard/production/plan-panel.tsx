@@ -15,7 +15,7 @@ import { useBusinessView } from "../_components/workspace/business-view";
 import { DispatchDialog } from "./dispatch-dialog";
 import { Filter, SearchField } from "./filters";
 import { ImportDialog } from "./import-dialog";
-import { type DirectoryFilters, directoryRows, inspectionSnapshot } from "./plan-directory";
+import { type DirectoryFilters, directoryRows, inspectionSnapshot, workPlanId } from "./plan-directory";
 import { DirectoryExport, useInspectionDirectory } from "./plan-directory-actions";
 import { PlanEditor } from "./plan-editor";
 import { PlanWorkItems } from "./plan-work-items";
@@ -93,10 +93,10 @@ export function PlanPanel(props: Props) {
   const planType = filters.planType ?? "";
   const showProduction = planType !== "inspection";
   const showInspection = inspection.visible && planType !== "production";
-  const [workPlan, setWorkPlan] = useState(itemsFirst && plans.some((p) => p.id === initialId) ? initialId : "");
+  const workPlan = itemsFirst ? workPlanId(plans, initialId, filters) : "";
   const target = plans.find((row) => row.id === workPlan);
   const [taskId, setTaskId] = useState(itemsFirst ? props.initialTaskId : undefined);
-  const [selected, setSelected] = useState(initialId);
+  const [selected, setSelected] = useState(itemsFirst && filters.planId !== undefined ? "" : initialId);
   const [dialog, setDialog] = useState<
     "task" | "new" | "edit" | "history" | "assign" | "batch" | "request" | "import" | null
   >(null);
@@ -164,18 +164,17 @@ export function PlanPanel(props: Props) {
           query={query}
           search={(query) => {
             select("");
-            changeFilters({ ...filters, query });
+            changeFilters(itemsFirst ? { ...filters, query, planId: workPlan } : { ...filters, query });
           }}
           planId={workPlan}
           filterPlan={(id) => {
             select("");
-            setWorkPlan(id);
+            changeFilters({ ...filters, planId: id });
           }}
           refresh={refresh}
           reset={() => {
             select("");
-            setWorkPlan("");
-            changeFilters(emptyPlanFilters);
+            changeFilters(itemsFirst ? { ...emptyPlanFilters, planId: "" } : emptyPlanFilters);
           }}
           edit={
             editable

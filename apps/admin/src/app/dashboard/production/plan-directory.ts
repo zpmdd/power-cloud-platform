@@ -2,11 +2,16 @@ import type { Configuration, Reference } from "../standards/shared";
 import type { Plan, PlanFilters } from "./production";
 
 export const planTypes = { production: "生产任务", inspection: "巡检任务" };
-export type DirectoryFilters = PlanFilters & { planType?: string };
+export type DirectoryFilters = PlanFilters & { planType?: string; planId?: string };
 export type DirectoryRow =
   | { key: string; type: "production"; plan: Plan }
   | { key: string; type: "inspection"; plan: Configuration };
 export type InspectionListing = { stationId: string; items: (Configuration | null)[] };
+
+// 只有尚未手选时才沿用保存后的定位，显式选择“全部”也算手选。
+export function workPlanId(plans: Plan[], initialId: string, filters: DirectoryFilters) {
+  return filters.planId ?? (plans.some((plan) => plan.id === initialId) ? initialId : "");
+}
 
 // 巡检目录中的零版仅登记了名称，不能当作已保存的方案。
 export function inspectionPlans(data: InspectionListing | undefined, stationId: string) {

@@ -21,6 +21,7 @@ import { CrossDispatchButton } from "./cross-dialog";
 import { CreateByPlanButton } from "./dispatch-dialog";
 import { ImportReceipt } from "./import-receipt";
 import { type ApprovalAnchor, canCreateAndSubmit, matchesLocation, readablePlan } from "./new-plan-approval";
+import type { DirectoryFilters } from "./plan-directory";
 import { NewPlanApprovalButton } from "./plan-editor";
 import { PlanPanel } from "./plan-panel";
 import { type ApprovalRequest, requestPath } from "./preapproval";
@@ -36,7 +37,7 @@ import {
 } from "./production";
 import { RecordLink, type RecordTarget } from "./record-link";
 import { RequestPanel } from "./request-panel";
-import { TaskList } from "./task-list";
+import { TaskList, type TaskSearch } from "./task-list";
 import { WorkDispatch } from "./work-dispatch";
 import { initialWorkTab } from "./work-entry";
 
@@ -68,8 +69,9 @@ export default function Page() {
   const [importIds, setImportIds] = useState<string[]>([]);
   const [workTaskId, setWorkTaskId] = useState<string>();
   const [planId, setPlanId] = useState("");
-  // 刷新时面板会卸载。保留本次筛选，供核对新版本后再次导出。
-  const [planFilters, setPlanFilters] = useState(emptyPlanFilters);
+  // 刷新时面板会卸载。仅保留当前栏的查询条件，勾选和操作状态随列表销毁。
+  const [planFilters, setPlanFilters] = useState<DirectoryFilters>(emptyPlanFilters);
+  const [taskSearch, setTaskSearch] = useState<TaskSearch>();
   const overview = resource.data;
   const mismatch =
     (!!overview && overview.stationId !== station.id) || (!!profile.data && profile.data.stationId !== station.id);
@@ -125,6 +127,7 @@ export default function Page() {
     // 用户已在页内改选，菜单核对完成后不再执行上一次搜索。
     menu?.prepareSearch();
     setPlanFilters(emptyPlanFilters);
+    if (next !== view || id || locatedId || record) setTaskSearch(undefined);
     setRecord(undefined);
     setTab(next);
     setLocatedId(id);
@@ -385,6 +388,11 @@ export default function Page() {
                   clearLocation={() => show(mode)}
                   locateRequest={!record && requests ? (id) => show("requests", id) : undefined}
                   mode={mode}
+                  retained={
+                    !record && !locatedId && mode !== "execute" && mode === initialWorkTab(entry)
+                      ? { search: taskSearch, change: setTaskSearch }
+                      : undefined
+                  }
                   currentProject={currentProject}
                   data={data}
                   rows={{ create: tasks, execute: execution, review, history: tasks }[mode]}
