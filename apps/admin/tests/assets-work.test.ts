@@ -2,10 +2,10 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { buildAreaFrames } from "../src/app/dashboard/assets/area-frames";
+import { AreaFrames, areaOutlines, buildAreaFrames } from "../src/app/dashboard/assets/area-frames";
 import { type Area, type Asset, pointFromPercent, positionDraft } from "../src/app/dashboard/assets/assets";
 import { findPlantNode, nodeDevices, plantNodes } from "../src/app/dashboard/assets/plant-nodes";
-import { initialDisplay, PositionEditor } from "../src/app/dashboard/assets/position-editor";
+import { initialDisplay, PositionEditor, StationGrid } from "../src/app/dashboard/assets/position-editor";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -76,6 +76,35 @@ test("虚构站内点位按百分比回填，移动点位后原区域多边形�
   const original = buildAreaFrames(root, boost, devices, devices, true)?.[0];
   assert.ok(original?.polygon);
   assert.equal(buildAreaFrames(root, boost, updated, updated, true)?.[0].polygon, original.polygon);
+});
+
+test("虚构站图层用预设轮廓显示区域名，地理位置和标注共用只读工具", () => {
+  const outlines = areaOutlines(root);
+  const labels = renderToStaticMarkup(
+    createElement(AreaFrames, { frames: outlines, focus: "", size: { width: 900, height: 480 }, points: [] }),
+  );
+  assert.match(labels, /发电区/);
+  assert.match(labels, /一号方阵/);
+  assert.match(labels, /升压区/);
+  for (const mode of ["map", "positions"] as const) {
+    const html = renderToStaticMarkup(
+      createElement(StationGrid, {
+        mode,
+        stationId: root.id,
+        outlines,
+        display: initialDisplay,
+        update: () => undefined,
+      }),
+    );
+    assert.match(html, /虚构站内示意图 · S1 · 全站/);
+    assert.match(html, /放大示意图/);
+    const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
+    assert.ok(buttons.some((button) => button.includes("隐藏区域") && !button.includes('disabled=""')));
+    assert.ok(buttons.some((button) => button.includes("隐藏设备") && button.includes('disabled=""')));
+    assert.ok(buttons.some((button) => button.includes("定位设备") && button.includes('disabled=""')));
+    assert.ok(html.includes(outlines[0].polygon));
+    assert.doesNotMatch(html, /data-device-id|无已标注点|台设备|台账详情|选择本机底图/);
+  }
 });
 
 test("虚构站图层同时展示定位目标、附近设备与独立区域图例", () => {

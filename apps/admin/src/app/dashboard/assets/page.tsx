@@ -19,7 +19,7 @@ import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import type { BusinessView } from "../_components/workspace/business";
 import { WorkspaceDetails } from "../_components/workspace/workspace-tabs";
-import { validPositions } from "./area-frames";
+import { areaOutlines, validPositions } from "./area-frames";
 import { AssetDetails, type Selection } from "./asset-details";
 import { AreaTree, AssetFilters, ClassTree } from "./asset-filters";
 import { AssetStats } from "./asset-stats";
@@ -47,7 +47,7 @@ import { PlantLinePanel } from "./plant-line-panel";
 import { isLineNode } from "./plant-lines";
 import { findPlantNode, nodeDevices } from "./plant-nodes";
 import { PlantTable } from "./plant-table";
-import { initialDisplay, PositionEditor } from "./position-editor";
+import { initialDisplay, PositionEditor, StationGrid } from "./position-editor";
 import { StationBasics } from "./station-basics";
 import { StationComparison } from "./station-comparison";
 import { StationRecords } from "./station-records";
@@ -329,6 +329,21 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   ) {
     return <Pending error="台账数据与当前站点不匹配" reload={refresh} />;
   }
+  const ready = !!root && !!groups;
+  // 只有工作台站根的默认地图可先画独立图层，节点、筛选和设备定位仍走原清单路径。
+  const stationPlan =
+    ((operations && view === "geography") || (business === "positions" && view === "positions")) &&
+    nodeKey === station.id &&
+    areaId === station.id &&
+    fromInventory &&
+    !selected &&
+    !dialog &&
+    !areas.error &&
+    !types.error &&
+    !list.error &&
+    !catalog.error &&
+    (root === undefined || groups === undefined || list.data === undefined);
+  const mapModes = stationPlan ? [] : (["map", "positions"] as const);
   return (
     <div className="@container/assets space-y-5">
       <PageHeading
@@ -399,7 +414,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
           </fieldset>
         </WorkspaceDetails>
       )}
-      {(!root || !groups) && <Pending error={areas.error ?? types.error} reload={refresh} />}
+      {!ready && !stationPlan && <Pending error={areas.error ?? types.error} reload={refresh} />}
       {catalog.error && <Pending error={`模型分类加载失败，${catalog.error}`} reload={catalog.reload} />}
       {missingClass && !stationView && view !== "parts" && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -409,23 +424,23 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
           </Button>
         </div>
       )}
-      {root && groups && (
+      {(ready || stationPlan) && (
         <div className={directoryTitle ? directoryGrid : "grid items-start gap-4 @5xl:grid-cols-[13rem_minmax(0,1fr)]"}>
           <div className="min-w-0 space-y-4" hidden={standalone}>
             {directoryTitle ? (
               <PlantDirectory
                 title={directoryTitle}
-                nodes={nodes}
+                nodes={ready ? nodes : undefined}
                 selected={nodeKey}
-                notice={notice}
+                notice={ready ? notice : undefined}
                 blocked={switchNotice}
                 pick={(id) => (id === station.id ? choose(id) : pick(id))}
                 choose={(item) => choose(item.areaId, item.key)}
               />
             ) : (
-              <AreaTree root={root} selected={areaId} choose={choose} blocked={switchNotice} />
+              root && <AreaTree root={root} selected={areaId} choose={choose} blocked={switchNotice} />
             )}
-            {!stationView && !lineView && view !== "parts" && classes.length > 0 && (
+            {ready && !stationView && !lineView && view !== "parts" && classes.length > 0 && (
               <div
                 className={
                   directoryTitle
@@ -468,7 +483,13 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                   </TabsTrigger>
                 )}
                 {tabs.map(([key, label]) => (
-                  <TabsTrigger key={key} ref={key === view ? currentView : undefined} value={key} className="@xl:px-3">
+                  <TabsTrigger
+                    key={key}
+                    ref={key === view ? currentView : undefined}
+                    value={key}
+                    disabled={!ready && key !== view}
+                    className="@xl:px-3"
+                  >
                     {label}
                   </TabsTrigger>
                 ))}
@@ -529,7 +550,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                 <h3 className="panel-title border-t px-4 pt-3">线路成员</h3>
               </>
             )}
-            {!stationView && !lineView && !located && view !== "parts" && (
+            {ready && !stationView && !lineView && !located && view !== "parts" && (
               <AssetFilters filters={filters} change={filter} types={groups} classes={classes} />
             )}
             {(view === deviceView || view === "stats") && !missingClass && versioned(classes) && (
@@ -609,7 +630,22 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
             <TabsContent value="parts">
               {devices ? <Parts key={areaId} devices={devices} areaId={areaId} open={open} /> : <Pending {...list} />}
             </TabsContent>
-            {(["map", "positions"] as const).map((mode) => (
+            {stationPlan && (
+              <TabsContent value={view} className="space-y-3 p-4">
+                <p role="status" className="text-muted-foreground text-sm">
+                  正在读取本站资料，设备点位核对完成后显示。
+                </p>
+                <StationGrid
+                  key={station.id}
+                  stationId={station.id}
+                  mode={view === "geography" ? "map" : "positions"}
+                  outlines={root && areaOutlines(root)}
+                  display={display}
+                  update={(patch) => setDisplay((previous) => ({ ...previous, ...patch }))}
+                />
+              </TabsContent>
+            )}
+            {mapModes.map((mode) => (
               <TabsContent key={mode} value={mode === "map" && view === "geography" ? "geography" : mode}>
                 {!devices && <Pending {...list} />}
                 {devices && !current && !selected && <Empty>该区域没有符合筛选条件的设备</Empty>}
@@ -628,7 +664,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                     </div>
                   </Empty>
                 )}
-                {devices && (
+                {devices && root && (
                   <PositionEditor
                     illustrated={Boolean(directoryTitle)}
                     key={JSON.stringify([station.id, areaId, current?.id, current?.version])}
@@ -656,10 +692,14 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               </TabsContent>
             ))}
             <TabsContent value="stats">
-              {stats.data ? <AssetStats stats={stats.data} root={root} classes={classes} /> : <Pending {...stats} />}
+              {root && stats.data ? (
+                <AssetStats stats={stats.data} root={root} classes={classes} />
+              ) : (
+                <Pending {...stats} />
+              )}
             </TabsContent>
           </Tabs>
-          {dialog && (
+          {root && dialog && (
             <AssetDetails
               key={JSON.stringify([station.id, dialog.kind, dialog.id, dialog.kind === "device" && dialog.section])}
               selection={dialog}

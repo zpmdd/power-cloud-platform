@@ -79,13 +79,21 @@ export function buildAreaFrames(root: Area, selected: Area, saved: Asset[], devi
   return frames;
 }
 
+// 预设多边形只取本站区域，不推算设备范围或标注台数。
+export function areaOutlines(root: Area) {
+  return flattenAreas(root).flatMap((area) => {
+    const shape = sketchArea(root.id, area);
+    return shape ? [{ area, ...shape }] : [];
+  });
+}
+
 export function AreaFrames({
   frames,
   focus,
   size,
   points,
 }: {
-  frames: Frame[];
+  frames: Omit<Frame, "count">[];
   focus: string;
   size: { width: number; height: number };
   points: Point[];

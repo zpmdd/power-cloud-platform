@@ -22,7 +22,7 @@ import { useOperation } from "@/hooks/use-resource";
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { useLocalMap, useMapPan } from "../work/local-map";
-import { AreaFrames, AreaKey, buildAreaFrames, validPositions } from "./area-frames";
+import { AreaFrames, AreaKey, type areaOutlines, buildAreaFrames, validPositions } from "./area-frames";
 import { devicePageSize } from "./asset-device-page";
 import { boundaryRelation, type Control, frameView, markerGroups, pickedPoint, stationOutline } from "./asset-map";
 import { type Probe, ReferenceKey, ReferenceLayer } from "./asset-map-layer";
@@ -72,28 +72,41 @@ function centerGrid(frame: HTMLDivElement | null, plane: HTMLDivElement | null, 
     zoom === 100 ? 0 : plane.offsetTop + (point?.y ?? 0.5) * plane.clientHeight - frame.clientHeight / 2;
 }
 
-function StationGrid({
-  mode,
-  illustrated,
-  asset,
-  devices,
-  select,
-  preview = asset?.position ?? null,
-  disabled = false,
-  place,
-  display: { zoom, markers: visible, areas, boundary, controls },
-  update,
-  root,
-  selectedArea,
-  frames,
-}: GridProps & {
+type DeviceGrid = GridProps & {
   preview?: Point | null;
   disabled?: boolean;
   place?: (point: Point) => void;
-}) {
+};
+
+type StationPlan = Pick<GridProps, "mode" | "display" | "update"> & {
+  stationId: string;
+  outlines?: ReturnType<typeof areaOutlines>;
+};
+
+export function StationGrid(props: StationPlan | DeviceGrid) {
+  const {
+    mode,
+    display: { zoom, markers: visible, areas, boundary, controls },
+    update,
+  } = props;
+  const plan = "stationId" in props;
+  const stationId = plan ? props.stationId : props.root.id;
+  const {
+    asset,
+    devices,
+    select,
+    preview = asset?.position ?? null,
+    disabled = false,
+    place,
+    root,
+    selectedArea,
+    frames,
+  }: Partial<DeviceGrid> = plan ? {} : props;
+  const outlines = plan ? props.outlines : frames;
+  const illustrated = plan || props.illustrated;
   const [isolated, isolate] = useState("");
   const [probe, setProbe] = useState<Probe | undefined>(undefined);
-  const points = stationOutline(root.id);
+  const points = stationOutline(stationId);
   const reading = mode === "map";
   const moving = preview && (asset?.position?.x !== preview.x || asset?.position?.y !== preview.y);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -106,7 +119,7 @@ function StationGrid({
   const sketch = frames?.some((frame) => frame.polygon);
   function selectPin(id: string) {
     const panel = grid.current?.closest('[role="tabpanel"]');
-    select(id);
+    select?.(id);
     if (panel) requestAnimationFrame(() => focusMapDevice(panel, id));
   }
   function resize(next: number, point = probe ?? preview) {
@@ -143,7 +156,7 @@ function StationGrid({
     focus.current = null;
   }, [zoom, asset?.position]);
 
-  const markers = (visible ? devices : []).flatMap((item) => {
+  const markers = (visible && devices ? devices : []).flatMap((item) => {
     const point = item.id === asset?.id ? preview : item.position;
     if (!point) return [];
     // 百分比显示会舍入，同址只认当前图层中两轴都相等的点。
@@ -185,7 +198,7 @@ function StationGrid({
       <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
         <span className="text-foreground flex min-w-0 items-center gap-1.5 font-medium">
           <MapPin className="size-4" />
-          虚构站内示意图 · {root.id} · {selectedArea === root ? "全站" : selectedArea.name}
+          虚构站内示意图 · {stationId} · {!selectedArea || selectedArea === root ? "全站" : selectedArea.name}
         </span>
         <div className="flex flex-wrap items-center gap-1">
           {points && (
@@ -211,11 +224,23 @@ function StationGrid({
               </Button>
             </>
           )}
-          <Button variant="outline" size="sm" aria-pressed={areas} onClick={() => update({ areas: !areas })}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={plan && !outlines?.length}
+            aria-pressed={areas}
+            onClick={() => update({ areas: !areas })}
+          >
             {areas ? <EyeOff /> : <Eye />}
             {areas ? "隐藏区域" : "显示区域"}
           </Button>
-          <Button variant="outline" size="sm" aria-pressed={visible} onClick={() => update({ markers: !visible })}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={plan}
+            aria-pressed={visible}
+            onClick={() => update({ markers: !visible })}
+          >
             {visible ? <EyeOff /> : <Eye />}
             {visible ? "隐藏设备" : "显示设备"}
           </Button>
@@ -264,10 +289,12 @@ function StationGrid({
           </div>
         </div>
       </div>
-      <div className="text-muted-foreground mt-2">
-        {picker}
-        {url && <p className="mt-1 text-xs">底图按网格铺满，仅作相对位置参考。切换设备或范围后需重新选择。</p>}
-      </div>
+      {!plan && (
+        <div className="text-muted-foreground mt-2">
+          {picker}
+          {url && <p className="mt-1 text-xs">底图按网格铺满，仅作相对位置参考。切换设备或范围后需重新选择。</p>}
+        </div>
+      )}
       <div
         ref={viewport}
         className="relative h-[clamp(16rem,54cqi,28rem)] overflow-auto overscroll-contain pt-7 pr-7 pb-12 pl-14"
@@ -293,9 +320,9 @@ function StationGrid({
               </span>
             </span>
           ))}
-          {areas && frames && (
+          {areas && outlines && (
             <AreaFrames
-              frames={frames}
+              frames={outlines}
               focus={isolated}
               size={size}
               points={groups ? [...groups, ...anchors] : anchors}
@@ -324,7 +351,7 @@ function StationGrid({
               disabled={disabled}
               locate={({ item, point }) => {
                 setProbe(undefined);
-                select(item.id);
+                select?.(item.id);
                 resize(Math.max(zoom, 200), point);
               }}
             />
@@ -393,7 +420,7 @@ function StationGrid({
             })}
         </div>
       </div>
-      {groups && (
+      {groups && devices && (
         <p className="mb-2 text-center text-xs leading-relaxed" role="status">
           {moving || (!preview && asset?.position)
             ? `预览 ${markers.length} 台，已保存 ${devices.filter((item) => item.position).length} 台`
