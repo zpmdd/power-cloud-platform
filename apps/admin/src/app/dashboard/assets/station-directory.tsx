@@ -106,7 +106,7 @@ export function StationDirectory({
   if (pick && (tree.kind !== "ready" || !station.region)) {
     return (
       <div className="text-sm">
-        <h2 className="panel-title mr-8">{title}</h2>
+        <h2 className="panel-title mr-8 @5xl/assets:mr-16">{title}</h2>
         <p className="text-muted-foreground text-xs">地区资料未提供或有冲突，请直接选择电站。</p>
         <ul>{options.sites.map((site) => entry(site, options.label(site)))}</ul>
       </div>
@@ -128,8 +128,8 @@ export function StationDirectory({
     <div className="mt-2 text-[0.8125rem]">
       <button
         type="button"
-        className="hover:bg-muted flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left"
-        style={{ paddingRight: pick ? "2.25rem" : undefined }}
+        className="hover:bg-muted flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left data-[picker=true]:pr-9 @5xl/assets:data-[picker=true]:pr-16"
+        data-picker={Boolean(pick)}
         aria-expanded={expanded}
         aria-controls={id}
         onClick={() => setExpanded(!expanded)}

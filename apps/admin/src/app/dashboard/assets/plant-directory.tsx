@@ -1,11 +1,12 @@
-import { useEffect, useId, useState } from "react";
+import { type CSSProperties, type PointerEvent, useEffect, useId, useRef, useState } from "react";
 
-import { ChevronRight, Folder, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ChevronRight, Folder, GripVertical, PanelLeftClose, PanelLeftOpen, RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
 import { validPositions } from "./area-frames";
 import { type Area, type Asset, flattenAreas } from "./assets";
+import { directoryWidth, dragWidth, keyWidth } from "./directory-width";
 import { isLineNode } from "./plant-lines";
 import { areaBranch, findPlantNode, type PlantNode, plantNodes, validAssignment } from "./plant-nodes";
 import { StationDirectory } from "./station-directory";
@@ -89,6 +90,62 @@ function PlantBranch({ node, selected, choose }: Omit<TreeProps, "nodes"> & { no
   );
 }
 
+function DirectoryHandle({ id, width, resize }: { id: string; width: number; resize: (value: number) => void }) {
+  const drag = useRef<{ pointer: number; x: number; start: number; rem: number } | null>(null);
+
+  function move(event: PointerEvent<HTMLButtonElement>) {
+    const origin = drag.current;
+    if (origin?.pointer !== event.pointerId) return;
+    resize(dragWidth(origin.start, event.clientX - origin.x, origin.rem));
+  }
+
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: 可调分隔条需要支持聚焦和键盘操作。
+    <button
+      type="button"
+      role="separator"
+      aria-controls={id}
+      aria-label="调整站内目录宽度"
+      aria-orientation="vertical"
+      aria-valuemin={directoryWidth.min}
+      aria-valuemax={directoryWidth.max}
+      aria-valuenow={width}
+      aria-valuetext={`${width} rem`}
+      title="左右拖动或按左右方向键调宽，Home / End 调至最窄或最宽，按回车恢复默认"
+      className="group before:bg-border hover:before:bg-primary focus-visible:outline-ring active:before:bg-primary absolute inset-y-0 -right-px z-10 hidden w-4 translate-x-full cursor-col-resize touch-none items-center justify-center select-none before:absolute before:inset-y-0 before:w-px focus-visible:outline-2 @5xl/assets:flex"
+      onKeyDown={(event) => {
+        const next = keyWidth(width, event.key);
+        if (next === undefined) return;
+        event.preventDefault();
+        resize(next);
+      }}
+      onPointerDown={(event) => {
+        if (event.button !== 0 || !event.isPrimary || drag.current) return;
+        event.preventDefault();
+        event.currentTarget.focus({ preventScroll: true });
+        event.currentTarget.setPointerCapture(event.pointerId);
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        drag.current = { pointer: event.pointerId, x: event.clientX, start: width, rem };
+      }}
+      onPointerMove={move}
+      onPointerUp={(event) => {
+        if (drag.current?.pointer !== event.pointerId) return;
+        move(event);
+        drag.current = null;
+      }}
+      onLostPointerCapture={(event) => {
+        if (drag.current?.pointer !== event.pointerId) return;
+        resize(drag.current.start);
+        drag.current = null;
+      }}
+    >
+      <span className="bg-background text-muted-foreground group-hover:text-primary relative flex h-9 w-4 items-center justify-center rounded-full border shadow-sm">
+        <GripVertical aria-hidden className="size-3.5" />
+      </span>
+    </button>
+  );
+}
+
 export function PlantDirectory({
   title,
   blocked,
@@ -104,9 +161,14 @@ export function PlantDirectory({
   notice?: string;
 }) {
   const [collapsed, setCollapsed] = useState(false);
+  const [width, setWidth] = useState(directoryWidth.initial);
   const id = useId();
   return (
-    <aside className="panel peer relative min-w-0 p-2 @5xl:data-[collapsed=false]:w-60" data-collapsed={collapsed}>
+    <aside
+      className="panel peer relative min-w-0 p-2 @5xl/assets:data-[collapsed=false]:w-(--directory-width)"
+      data-collapsed={collapsed}
+      style={{ "--directory-width": `${width}rem` } as CSSProperties}
+    >
       <Button
         size="icon-sm"
         variant="ghost"
@@ -118,6 +180,22 @@ export function PlantDirectory({
       >
         {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
       </Button>
+      {!collapsed && (
+        <>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            title="恢复目录默认宽度"
+            aria-label="恢复目录默认宽度"
+            className="absolute top-3 right-9 hidden @5xl/assets:inline-flex"
+            onClick={() => setWidth(directoryWidth.initial)}
+          >
+            <RotateCcw />
+          </Button>
+          <DirectoryHandle id={id} width={width} resize={setWidth} />
+        </>
+      )}
       <div id={id} hidden={collapsed}>
         <StationDirectory blocked={blocked} title={title} pick={pick} selected={selected}>
           {choose && nodes.length > 0 && (

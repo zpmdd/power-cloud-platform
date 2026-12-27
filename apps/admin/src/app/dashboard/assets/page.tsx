@@ -64,6 +64,8 @@ const directoryTitles: Partial<Record<BusinessView, string>> = {
   positions: "厂站模型",
 };
 
+const directoryGrid = "grid min-w-0 grid-cols-1 items-start gap-4 @5xl/assets:grid-cols-[auto_minmax(0,1fr)]";
+
 function stationList(rows: (Asset | null)[] | null, stationId: string): rows is Asset[] {
   return Array.isArray(rows) && rows.every((row) => row?.stationId === stationId && !!row.id);
 }
@@ -94,9 +96,9 @@ function Entry({ business }: { business?: BusinessView }) {
   }
   if (title && !entered)
     return (
-      <div className="space-y-5">
+      <div className="@container/assets space-y-5">
         <PageHeading title={title} detail="从授权目录选择电站，展开箭头仅切换下级目录。" />
-        <div className="grid items-start gap-4 @5xl:grid-cols-[auto_minmax(0,1fr)]">
+        <div className={directoryGrid}>
           <PlantDirectory title={title} pick={pick} />
           <div className="panel min-h-48">
             <Empty>请选择电站</Empty>
@@ -394,13 +396,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
         </div>
       )}
       {root && groups && (
-        <div
-          className={
-            directoryTitle
-              ? "grid items-start gap-4 @5xl:grid-cols-[auto_minmax(0,1fr)]"
-              : "grid items-start gap-4 @5xl:grid-cols-[13rem_minmax(0,1fr)]"
-          }
-        >
+        <div className={directoryTitle ? directoryGrid : "grid items-start gap-4 @5xl:grid-cols-[13rem_minmax(0,1fr)]"}>
           <div className="min-w-0 space-y-4" hidden={standalone}>
             {directoryTitle ? (
               <PlantDirectory
@@ -418,7 +414,9 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
             {!stationView && !lineView && view !== "parts" && classes.length > 0 && (
               <div
                 className={
-                  directoryTitle ? "hidden w-60 peer-data-[collapsed=true]:hidden @5xl:block" : "hidden @5xl:block"
+                  directoryTitle
+                    ? "hidden [contain:inline-size] peer-data-[collapsed=true]:hidden @5xl/assets:block"
+                    : "hidden @5xl:block"
                 }
               >
                 <ClassTree
