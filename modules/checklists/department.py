@@ -44,6 +44,16 @@ def availability(db, sid, month):
                 project=assigned_project(db, sid), occupied=occupied(db, sid, month))
 
 
+def registered_project(db, report):
+    """仅凭同项目部的月份占用不能认定是本站这份原件。"""
+    sid = report["stationId"]
+    row = db.execute("""SELECT projectId FROM checklists_project_months
+                        WHERE stationId=? AND reportId=? AND month=?""",
+                     (sid, report["id"], report["month"])).fetchone()
+    check(row and row["projectId"] == project_code(db, sid), 409, "请核对月检原件及项目部月份登记")
+    return row["projectId"]
+
+
 @contextmanager
 def reserve(db, sid, month, report_id):
     # HTTP 入口已持有写事务。独立模块调用也保留外层事务的提交和回滚权。

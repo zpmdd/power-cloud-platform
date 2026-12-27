@@ -7,8 +7,9 @@ from database import IntegrityError
 from domain import station_allowed, Problem, check, now, verify_version
 from modules.sites import assigned_project
 
-from . import department, reviews
-from .history import ITEM_FILTERS, REVIEW_STATUSES, export_csv, history_view, matches_review, matching_items
+from . import department, draft_history, reviews
+from .history import (ITEM_FILTERS, REVIEW_STATUSES, export_csv, history_view, matches_review,
+                      matching_items, require_submitted)
 
 
 def initialize(db):
@@ -32,6 +33,7 @@ def initialize(db):
             PRIMARY KEY(stationId,id), UNIQUE(stationId,month))""")
     department.initialize(db)
     reviews.initialize(db)
+    draft_history.initialize(db)
     seed_stations(db, ("S1", "S2"), initial=True)
 
 
@@ -197,7 +199,7 @@ def _report_filters(query):
     if "month" in filters:
         _month(filters["month"])
     if "status" in filters:
-        check(filters["status"] in ("draft", "submitted"), 400, "填报状态无效")
+        check(filters["status"] in ("draft", "withdrawn", "submitted"), 400, "填报状态无效")
     if "reviewStatus" in filters:
         check(filters["reviewStatus"] in REVIEW_STATUSES, 400, "复核阶段无效")
     return filters
@@ -261,6 +263,7 @@ def _write_report(db, sid, report_id, body):
     else:
         row = _by_id(db, sid, report_id)
         verify_version(body, row["version"])
+        check(row["status"] != "withdrawn", 409, "草稿已撤回，请按原号核对最新整表和撤回记录")
         check(row["status"] == "draft", 409, "已提交的月度填报不可修改")
         snapshot, answers = json.loads(row["snapshot"]), json.loads(row["answers"])
 
@@ -319,13 +322,16 @@ def handle(db, method, sid, tail, query, role, body):
             requested = params.pop("snapshot", None)
             filters = _report_filters(params)
             # 保留用户原选条件，只有取数时才限定已提交，避免混淆未筛状态与显式筛选。
-            reports = [] if filters.get("status") == "draft" else _reports(
+            reports = [] if filters.get("status") in ("draft", "withdrawn") else _reports(
                 db, sid, dict(filters, status="submitted"), detail=True, include_reviews="reviewStatus" in filters)
             return export_csv(sid, reports, filters, requested)
+        if len(tail) == 3 and tail[0] == "reports" and tail[2] == "draft-history":
+            check(not query)
+            return draft_history.read(db, _report(_by_id(db, sid, tail[1])))
         if len(tail) == 3 and tail[0] == "reports" and tail[2] == "export":
             check(not query)
             record = _report(_by_id(db, sid, tail[1]))
-            check(record["status"] == "submitted", 409, "草稿尚未提交，无法导出")
+            require_submitted(record["status"])
             return export_csv(sid, [record], {"month": record["month"]})
         if len(tail) == 2 and tail[0] == "reports":
             check(not query)

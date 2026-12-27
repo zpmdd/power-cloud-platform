@@ -89,7 +89,7 @@ def _in_year(reports, filters):
 
 
 def history_view(sid, reports, filters):
-    """记录列表含草稿，完成情况只计已提交月表的匹配项目。"""
+    """列表保留草稿和已撤回原件，完成情况只计已提交月表的匹配项目。"""
     reports = _in_year(reports, filters)
     records, categories, months, submitted = [], {}, [], []
     summary = dict(_counts(), reportCount=0)
@@ -144,12 +144,18 @@ def _cell(value):
     return text
 
 
+def require_submitted(status):
+    check(status != "withdrawn", 409, "草稿已撤回，无法导出")
+    check(status == "submitted", 409, "草稿尚未提交，无法导出")
+
+
 def export_csv(sid, reports, filters, requested=None):
     submitted = [(report, matching_items(report, filters))
                  for report in _in_year(reports, filters) if report["status"] == "submitted"]
     if requested is not None:
         check_snapshot(requested, _snapshot(sid, filters, submitted))
-    check(filters.get("status") != "draft", 409, "草稿尚未提交，无法导出")
+    if "status" in filters:
+        require_submitted(filters["status"])
     output = io.StringIO(newline="")
     writer = csv.writer(output, quoting=csv.QUOTE_ALL)
     writer.writerow(("站点（虚构样例）", "项目部", "年月", "填报状态", "提交时间", "填报版本", "模板版本",
