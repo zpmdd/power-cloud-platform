@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from domain import Problem, station_allowed, station_by_id, STATIONS, check, devices, now, verify_version
 from modules.sites import station_attributes, station_capacities
 
-from . import catalog, model_groups, model_reference, model_settings, position_records, register, specifications
+from . import catalog, model_groups, model_reference, model_settings, plant_assignments, position_records, register, specifications
 
 
 # 虚构区域按父节点在前排列。所有点都相对同一张站内示意图。
@@ -55,6 +55,7 @@ def initialize(db):
     """)
     catalog.initialize(db)
     position_records.initialize(db)
+    plant_assignments.initialize(db)
     model_groups.initialize(db)
     register.initialize(db)
     specifications.initialize(db)
@@ -112,6 +113,7 @@ def _station_assets(db, station):
         WHERE p.station=?
     """, (sid,))}
     records = position_records.latest(db, sid)
+    assignments = plant_assignments.latest(db, sid)
     items = {}
     for dev in devices(sid):
         did = dev["id"]
@@ -129,6 +131,7 @@ def _station_assets(db, station):
             dev, **model_reference.device_info(dev), areaId=aid, areaName=areas[aid]["name"], areaPath=path[::-1],
             bayCode=f"{sid}-BAY-{did.removeprefix(sid + '-')}",
             binding=dict(modelClassId=pos["model_class"], version=pos["binding_version"]),
+            plantAssignment=assignments.get(did, dict(version=0, target=None)),
             manufacturer=_CATALOG.get(dev["type"], ("", ()))[0],
             componentCount=len(parts[did]), components=parts[did],
             marked=marked, locked=bool(pos["locked"]), version=pos["version"],
@@ -300,6 +303,11 @@ def handle(db, method, sid, tail, query, role, body):
                     if part["id"] == tail[1]:
                         return part
             raise Problem(404, "部件不存在")
+    if method == "PUT" and len(tail) == 2 and tail[1] == "plant-assignment":
+        check(not query, 400, "修改不支持查询参数")
+        check(tail[0] in items, 404, "设备不存在")
+        plant_assignments.save(db, items[tail[0]], body, role)
+        return _detail(db, _station_assets(db, station)[1][tail[0]])
     if method == "PUT" and len(tail) == 2 and tail[1] in ("position", "binding", "position-record"):
         check(role == "operator", 403, "无模型分类绑定权限" if tail[1] == "binding" else "无标注权限")
         check(not query, 400, "修改不支持查询参数")

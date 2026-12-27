@@ -3,65 +3,45 @@ import { useEffect, useId, useState } from "react";
 import { ChevronRight, Folder, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { errorMessage, jsonRequest, stationPath } from "@/lib/api";
 
-import { useStation } from "../_components/scope";
-import { type Area, type Asset, assetQuery, emptyFilters, type Model } from "./assets";
-import { areaBranch, type PlantNode, plantNodes, primaryTypes } from "./plant-nodes";
+import { validPositions } from "./area-frames";
+import { type Area, type Asset, flattenAreas } from "./assets";
+import { areaBranch, findPlantNode, type PlantNode, plantNodes, validAssignment } from "./plant-nodes";
 import { StationDirectory } from "./station-directory";
 
-export function usePlantDirectory(root?: Area) {
-  const { role, station } = useStation();
-  const [result, setResult] = useState<{ root: Area; rows: Asset[]; models: Model[]; error?: string } | undefined>(
-    undefined,
-  );
-  const boost = root?.children.find((item) => item.id === `${station.id}-A2` && item.name === "升压区");
-  useEffect(() => {
-    if (!root || root.id !== station.id || !boost || !boost.deviceIds) return;
-    const controller = new AbortController();
-    const signal = controller.signal;
-    const base = stationPath(station.id, "assets");
-    async function read(area: Area) {
-      const assets = await jsonRequest<Asset[]>(role, base + assetQuery(area.id, emptyFilters), signal);
-      const rows = assets.filter(
-        (row) =>
-          row.stationId === station.id &&
-          row.areaId === area.id &&
-          area.deviceIds?.includes(row.id) &&
-          primaryTypes.has(row.type),
-      );
-      const names = [...new Set(rows.map((row) => row.model))];
-      const models = await Promise.all(
-        names.map((name) => jsonRequest<Model>(role, `${base}/models/${encodeURIComponent(name)}`, signal)),
-      );
-      return { rows, models };
-    }
-    void read(boost).then(
-      (value) => {
-        if (!signal.aborted) setResult({ root, ...value });
-      },
-      (error) => {
-        if (!signal.aborted) setResult({ root, rows: [], models: [], error: errorMessage(error) });
-      },
-    );
-    return () => controller.abort();
-  }, [root, boost, role, station.id]);
-  const current = root === result?.root ? result : undefined;
+export function plantDirectory(root: Area | undefined, rows?: Asset[], error?: string) {
   if (!root) return { nodes: [] };
-  if (boost?.deviceIds && !current) return { nodes: [], notice: "正在读取设备分组…" };
-  if (!current || current.error) {
-    return {
-      nodes: root.children.map(areaBranch),
-      notice: current?.error ? `型号分组读取失败，暂按原区域显示。 ${current.error}` : undefined,
-    };
+  if (!rows && !error) return { nodes: [], notice: "正在读取本站设备归属…" };
+  const ids = flattenAreas(root).flatMap((area) => area.deviceIds ?? []);
+  if (
+    !rows ||
+    !validPositions(root, root, rows) ||
+    rows.length !== root.deviceCount ||
+    ids.length !== rows.length ||
+    new Set(ids).size !== ids.length ||
+    flattenAreas(root).some((area) => !Array.isArray(area.deviceIds)) ||
+    rows.some((item) => item.plantAssignment !== undefined && !validAssignment(item.plantAssignment))
+  ) {
+    return { nodes: root.children.map(areaBranch), notice: error ?? "归属清单与本站设备未能核对，暂按原分区显示。" };
   }
-  return { nodes: plantNodes(root, current.rows, current.models) };
+  const supported = rows.every((item) => item.plantAssignment !== undefined);
+  return {
+    nodes: plantNodes(root, rows),
+    ledger: supported ? rows : undefined,
+    notice: supported
+      ? "分组按虚构归属登记。未核定设备保留在原分区。"
+      : "未提供完整归属资料，未核定设备仍按原分区显示。",
+  };
 }
 
 type TreeProps = { nodes: PlantNode[]; selected: string; choose: (node: PlantNode) => void };
 
 function PlantBranch({ node, selected, choose }: Omit<TreeProps, "nodes"> & { node: PlantNode }) {
-  const [open, setOpen] = useState(false);
+  const containsSelection = !!findPlantNode(node.children, selected);
+  const [open, setOpen] = useState(containsSelection);
+  useEffect(() => {
+    if (containsSelection) setOpen(true);
+  }, [containsSelection]);
   const id = useId();
   return (
     <li>
@@ -88,7 +68,12 @@ function PlantBranch({ node, selected, choose }: Omit<TreeProps, "nodes"> & { no
           className="hover:bg-muted min-w-0 flex-1 rounded-md px-1 py-1.5 text-left wrap-anywhere aria-pressed:bg-(--series-primary)/10 aria-pressed:text-(--series-primary)"
         >
           {node.name}
-          {node.unavailable && <span className="text-muted-foreground ml-1 text-xs">待核</span>}
+          {node.members && (
+            <span className="text-muted-foreground ml-1 text-xs tabular-nums">
+              {!node.preset && "未核定 "}
+              {node.members.length} 台
+            </span>
+          )}
         </button>
       </div>
       {node.children.length > 0 && (

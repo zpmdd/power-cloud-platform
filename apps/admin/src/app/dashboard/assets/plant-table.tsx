@@ -21,6 +21,7 @@ import { useTableRows } from "../organization/list-tools";
 import { RunState } from "./asset-run-state";
 import {
   type Asset,
+  assignPlantDevice,
   type ModelClass,
   type OpenDevice,
   pointFromPercent,
@@ -30,6 +31,7 @@ import {
 } from "./assets";
 import { bindingClass } from "./class-binding";
 import { classLabels } from "./class-catalog";
+import { plantTarget, type TargetDraft, targetKey, targetLabel, targetNames, validAssignment } from "./plant-nodes";
 import {
   degreeLabel,
   plantRecord,
@@ -45,7 +47,9 @@ type Props = {
   devices: Asset[];
   classes: ModelClass[];
   classification: boolean;
-  unavailable?: boolean;
+  ledger?: Asset[];
+  preset?: TargetDraft;
+  assigned: (key: string) => void;
   operations: boolean;
   open: OpenDevice;
   locate: (id: string, target?: "map" | "positions") => void;
@@ -53,6 +57,185 @@ type Props = {
   refresh: () => void;
   reportEdit: (notice?: string) => void;
 };
+
+function assignmentLabel(item: Asset) {
+  const record = item.plantAssignment;
+  return record?.target && validAssignment(record) ? targetLabel(record.target) : `${item.areaName}（原分区，未核定）`;
+}
+
+function AssignmentDialog({
+  ledger,
+  preset,
+  initial,
+  assigned,
+  reportEdit,
+  close,
+}: Pick<Props, "preset" | "assigned" | "reportEdit"> & {
+  ledger: Asset[];
+  initial?: Asset;
+  close: (reload: boolean) => void;
+}) {
+  const { station, role } = useStation();
+  const { busy, failure, execute } = useOperation();
+  const [device, selectDevice] = useState(initial?.id ?? "");
+  const [draft, setDraft] = useState<TargetDraft>(preset ?? { kind: "" });
+  const [confirmed, confirm] = useState(false);
+  const item = ledger.find((row) => row.id === device && row.stationId === station.id);
+  const target = plantTarget(draft);
+  const previous = item?.plantAssignment?.target;
+  const same = !!target && !!previous && targetKey(target) === targetKey(previous);
+  const disabled = role !== "operator" || busy || !!failure?.conflict;
+  const fieldClass = "h-9 w-full min-w-0 rounded-md border bg-background px-2";
+  const id = useId();
+  useLayoutEffect(() => {
+    reportEdit(busy ? "正在登记设备归属，请稍候。" : "请先确认或取消设备台账绑定。");
+    return () => reportEdit();
+  }, [busy, reportEdit]);
+  function cancel() {
+    if (!busy) close(!!failure?.conflict);
+  }
+  function field(key: "voltageKv" | "lineName" | "arrayName", label: string) {
+    const names = new Set<string>();
+    for (const row of ledger) {
+      const value: TargetDraft | null | undefined = row.plantAssignment?.target;
+      if (value?.kind !== draft.kind || (key === "arrayName" && value.lineName !== draft.lineName)) continue;
+      const name = value[key];
+      if (name) names.add(name);
+    }
+    return (
+      <div className="min-w-0 space-y-1">
+        <label htmlFor={id + key}>{label}</label>
+        <Input
+          id={id + key}
+          required
+          list={`${id}-${key}-options`}
+          autoComplete="off"
+          maxLength={key === "voltageKv" ? 8 : 40}
+          inputMode={key === "voltageKv" ? "decimal" : "text"}
+          value={draft[key] ?? ""}
+          onChange={(e) => {
+            confirm(false);
+            setDraft({ ...draft, [key]: e.target.value, ...(key === "lineName" ? { arrayName: "" } : {}) });
+          }}
+        />
+        <datalist id={`${id}-${key}-options`}>
+          {[...names].map((name) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
+      </div>
+    );
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) cancel();
+      }}
+    >
+      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>绑定设备台账</DialogTitle>
+          <DialogDescription>
+            {station.name} · 仅登记本站已接入设备的虚构归属，不更改型号、厂家、位置或接线。
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="min-w-0 space-y-4 text-sm"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (disabled || !confirmed || same || !target || !item) return;
+            void execute(
+              (signal) => assignPlantDevice(role, item, target, signal),
+              (saved) => {
+                toast.success(`${item.name} · 已登记至 ${targetLabel(target)} · V${saved.version}`);
+                close(false);
+                assigned(targetKey(target));
+              },
+            );
+          }}
+        >
+          <fieldset disabled={disabled} className="min-w-0 space-y-3">
+            <label className="block space-y-1">
+              本站设备
+              <select
+                className={fieldClass}
+                required
+                value={device}
+                onChange={(event) => {
+                  confirm(false);
+                  selectDevice(event.currentTarget.value);
+                }}
+              >
+                <option value="">请选择设备</option>
+                {ledger.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {row.name} · {row.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {item && (
+              <p className="text-muted-foreground wrap-anywhere">
+                原归属 · {assignmentLabel(item)} · V{item.plantAssignment?.version}
+              </p>
+            )}
+            <label className="block space-y-1">
+              目标分组
+              <select
+                className={fieldClass}
+                required
+                value={draft.kind}
+                onChange={(event) => {
+                  confirm(false);
+                  setDraft({ kind: event.currentTarget.value });
+                }}
+              >
+                <option value="">请选择分组</option>
+                {Object.entries(targetNames).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {draft.kind === "primary" && field("voltageKv", "电压等级（kV，正数，最多四位整数和三位小数）")}
+            {(draft.kind === "collector" || draft.kind === "outgoing") && field("lineName", "虚构线路名")}
+            {draft.kind === "collector" && field("arrayName", "虚构方阵名")}
+            {draft.kind && !target && (
+              <p className="text-muted-foreground text-xs">请补全分组资料，名称限 40 字且首尾不留空格。</p>
+            )}
+            {target && (
+              <p className="bg-muted rounded-md p-2 wrap-anywhere" role="status">
+                {same ? "归属未改变" : "将绑定至"} · {targetLabel(target)}
+              </p>
+            )}
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                required
+                disabled={!item || !target || same}
+                checked={confirmed}
+                onChange={(e) => confirm(e.target.checked)}
+              />
+              已核对设备，确认仅保存本机虚构归属
+            </label>
+          </fieldset>
+          <Failure failure={failure} />
+          {failure?.conflict && <p>关闭后重读设备归属，请核对最新版本。</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
+              取消
+            </Button>
+            <Button type="submit" disabled={disabled || !confirmed || same || !item || !target}>
+              {busy ? "保存中…" : "确认绑定"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 function ChangeDialog({
   change: { item, action },
@@ -260,7 +443,9 @@ export function PlantTable(props: Props) {
   return (
     <>
       <PageRows
-        key={JSON.stringify(visible.map((row) => [row.id, row.version, row.positionRecord?.version]))}
+        key={JSON.stringify(
+          visible.map((row) => [row.id, row.version, row.positionRecord?.version, row.plantAssignment?.version]),
+        )}
         {...props}
         devices={visible}
         start={start}
@@ -276,7 +461,9 @@ function PageRows({
   classes,
   classification,
   operations,
-  unavailable,
+  ledger,
+  preset,
+  assigned,
   open,
   locate,
   binding,
@@ -286,6 +473,7 @@ function PageRows({
   const { role } = useStation();
   const [checked, check] = useState<string[]>([]);
   const [change, setChange] = useState<Change>();
+  const [assigning, setAssigning] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const operator = role === "operator";
   const showClass = classification || (operations && classes.length > 0);
@@ -331,6 +519,19 @@ function PageRows({
             <MapPin />
             设备位置标注
           </Button>
+          {classification && operator && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!ledger?.length || checked.length > 1}
+              onClick={(event) => {
+                trigger.current = event.currentTarget;
+                setAssigning(true);
+              }}
+            >
+              绑定设备台账
+            </Button>
+          )}
           {classification && (
             <Button size="sm" variant="outline" disabled={!canBind} onClick={() => selected && binding(selected.id)}>
               {operator ? "绑定模型分类" : "分类绑定详情"}
@@ -423,6 +624,9 @@ function PageRows({
                       {item.name}
                     </button>
                     <p className="text-muted-foreground text-xs">{item.id}</p>
+                    <p className="text-muted-foreground mt-1 max-w-52 text-xs wrap-anywhere whitespace-normal">
+                      归属 · {assignmentLabel(item)}
+                    </p>
                     {operations && item.bayCode && (
                       <p className="text-muted-foreground text-xs @3xl:hidden">间隔 {item.bayCode}</p>
                     )}
@@ -556,13 +760,27 @@ function PageRows({
                   colSpan={(operations ? 10 : 9) + Number(showClass)}
                   className="text-muted-foreground py-6 text-center"
                 >
-                  {unavailable ? "未提供节点归属" : "当前节点没有符合条件的设备"}
+                  当前节点没有符合条件的设备
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+      {assigning && ledger && (
+        <AssignmentDialog
+          ledger={ledger}
+          preset={preset}
+          initial={selected}
+          reportEdit={reportEdit}
+          assigned={assigned}
+          close={(reload) => {
+            setAssigning(false);
+            if (reload) refresh();
+            else trigger.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
       {change && (
         <ChangeDialog
           change={change}

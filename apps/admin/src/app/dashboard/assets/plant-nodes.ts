@@ -1,4 +1,4 @@
-import type { Area, Asset, Model } from "./assets";
+import type { Area, Asset, Model, PlantAssignment, PlantTarget } from "./assets";
 
 export type PlantNode = {
   key: string;
@@ -7,88 +7,141 @@ export type PlantNode = {
   children: PlantNode[];
   members?: string[];
   note?: string;
-  unavailable?: boolean;
+  preset?: TargetDraft;
 };
 
-type Primary = Pick<Asset, "id" | "type" | "model">;
-export const primaryTypes = new Set(["主变", "箱变", "SVG"]);
+export const targetNames = {
+  primary: "一次设备 · 电压等级组",
+  auxiliary: "一次设备 · 站用电系统",
+  secondary: "二次设备",
+  collector: "集电线路 · 方阵",
+  outgoing: "送出线路",
+};
 
-export function voltageGroups(devices: Primary[], models: Model[]) {
-  const groups = new Map<number, string[]>();
-  for (const item of devices) {
-    const model = models.find(
-      (row) =>
-        row.model === item.model &&
-        row.type === item.type &&
-        Array.isArray(row.deviceIds) &&
-        row.deviceIds.includes(item.id),
-    );
-    const voltage = model?.parameters?.find((p) => p.name === "高压侧电压" || p.name === "额定电压");
-    if (voltage?.unit !== "kV" || !Number.isFinite(voltage.value) || voltage.value <= 0) continue;
-    const members = groups.get(voltage.value) ?? [];
-    members.push(item.id);
-    groups.set(voltage.value, members);
-  }
-  return [...groups.entries()].sort(([left], [right]) => right - left);
+export type TargetDraft = { kind: string; voltageKv?: string; lineName?: string; arrayName?: string };
+
+export function plantTarget({ kind, voltageKv, lineName, arrayName }: TargetDraft): PlantTarget | undefined {
+  const name = (text?: string) =>
+    typeof text === "string" && text.trim() === text && text.length > 0 && text.length <= 40 && !/\p{C}/u.test(text);
+  if (
+    kind === "primary" &&
+    typeof voltageKv === "string" &&
+    /^(?:0|[1-9]\d{0,3})(?:\.\d{1,3})?$/.test(voltageKv) &&
+    Number(voltageKv) > 0
+  )
+    return { kind, voltageKv: String(Number(voltageKv)) };
+  if (kind === "auxiliary" || kind === "secondary") return { kind };
+  if (kind === "outgoing" && lineName && name(lineName)) return { kind, lineName };
+  if (kind === "collector" && lineName && arrayName && name(lineName) && name(arrayName))
+    return { kind, lineName, arrayName };
+}
+
+export function validAssignment(row?: PlantAssignment) {
+  if (!row || !Number.isSafeInteger(row.version) || row.version < 0) return false;
+  if (!row.version) return row.target === null;
+  const value = row.target;
+  if (!value || typeof value !== "object") return false;
+  const target = plantTarget(value);
+  return !!target && Object.keys(value).length === Object.keys(target).length && targetKey(value) === targetKey(target);
+}
+
+// 节点键保留路径各段边界，同名方阵只能在同一条集电线路内合并。
+export function targetKey({ kind, voltageKv, lineName, arrayName }: TargetDraft) {
+  return JSON.stringify([kind, voltageKv, lineName, arrayName]);
+}
+
+export function targetLabel(target: PlantTarget) {
+  if (target.kind === "primary") return `一次设备 / ${target.voltageKv} kV 设备`;
+  if (target.kind === "collector") return `集电线路 / ${target.lineName} / ${target.arrayName}`;
+  if (target.kind === "outgoing") return `送出线路 / ${target.lineName}`;
+  return targetNames[target.kind];
 }
 
 export function areaBranch(area: Area): PlantNode {
   return { key: area.id, areaId: area.id, name: area.name, children: area.children.map(areaBranch) };
 }
 
-// 厂站树是对现有区域的只读导航。分组键仅供界面选中，不作为区域编号发给服务。
-export function plantNodes(root: Area, primary: Primary[] = [], models: Model[] = []) {
-  const boost = root.children.find((area) => area.id === `${root.id}-A2` && area.name === "升压区");
-  const yard = root.children.find((area) => area.id === `${root.id}-A1` && area.name === "发电区");
-  if (!boost?.deviceIds || !yard?.deviceIds || boost.children.length) return root.children.map(areaBranch);
-  function pending(area: Area, name: string, children: PlantNode[] = []): PlantNode {
+// 归属分组可以跨图面区域，始终在本站清单按设备编号取交集。旧分区仅保留未登记设备。
+export function plantNodes(root: Area, rows: Asset[], _legacyModels?: Model[]) {
+  const assigned = new Set<string>();
+  const groups = new Map<string, PlantNode>();
+  function group(preset: TargetDraft, name: string, parent?: PlantNode) {
+    const key = targetKey(preset);
+    const existing = groups.get(key);
+    if (existing) return existing;
+    const node: PlantNode = { key, name, areaId: root.id, preset, members: [], children: [] };
+    groups.set(key, node);
+    parent?.children.push(node);
+    return node;
+  }
+  const primary = group({ kind: "primary" }, "一次设备");
+  const secondary = group({ kind: "secondary" }, "二次设备");
+  const collector = group({ kind: "collector" }, "集电线路");
+  const outgoing = group({ kind: "outgoing" }, "送出线路");
+  for (const item of rows) {
+    const record = item.plantAssignment;
+    if (item.stationId !== root.id || !record?.target || !validAssignment(record) || assigned.has(item.id)) continue;
+    assigned.add(item.id);
+    const target = record.target;
+    if (target.kind === "primary") {
+      group(target, `${target.voltageKv} kV 设备`, primary).members?.push(item.id);
+    } else if (target.kind === "collector") {
+      const line = group({ kind: "collector", lineName: target.lineName }, target.lineName, collector);
+      group(target, target.arrayName, line).members?.push(item.id);
+    } else if (target.kind === "outgoing") {
+      group(target, target.lineName, outgoing).members?.push(item.id);
+    } else if (target.kind === "auxiliary") {
+      group(target, "站用电系统", primary).members?.push(item.id);
+    } else {
+      secondary.members?.push(item.id);
+    }
+  }
+  group({ kind: "auxiliary" }, "站用电系统", primary);
+  function sortAndCount(node: PlantNode): string[] {
+    const level = (child: PlantNode) => Number(child.preset?.voltageKv ?? 0);
+    node.children.sort((a, b) =>
+      node === primary ? level(b) - level(a) : a.name.localeCompare(b.name, "zh-CN", { numeric: true }),
+    );
+    if (node.children.length) node.members = node.children.flatMap(sortAndCount);
+    node.note = node.members?.length
+      ? "按本站虚构台账归属显示，含下级登记设备。此分组不代表电气接线。"
+      : "本站此节点尚无明确登记的设备。";
+    return node.members ?? [];
+  }
+  for (const node of [primary, secondary, collector, outgoing]) sortAndCount(node);
+
+  function original(area: Area): PlantNode {
     return {
-      key: `${area.id}/${name}`,
+      key: area.id,
       areaId: area.id,
-      name,
-      children,
-      members: [],
-      unavailable: true,
-      note: `本站未提供${name}归属，暂不能核对该节点设备。`,
+      name: area.name,
+      members: area.deviceIds?.filter((id) => !assigned.has(id)),
+      children: area.children.map(original),
+      note: "按原分区显示直属设备，厂站归属未核定。",
     };
   }
-  const ids = primary.map((item) => item.id);
-  const primaryNode: PlantNode = {
-    key: `${boost.id}/primary`,
-    areaId: boost.id,
-    name: "一次设备",
-    members: ids,
-    note: "虚构分类按升压区的主变、箱变和 SVG 筛选。电压取型号高压侧或额定电压，缺项只列在一次设备中。",
-    children: voltageGroups(primary, models).map(([kv, members]) => ({
-      key: `${boost.id}/kv/${kv}`,
-      areaId: boost.id,
-      name: `${kv} kV 设备`,
-      members,
-      children: [],
-      note: "按型号高压侧电压或额定电压归类，未核定接线关系。",
-    })),
+  const boost = root.children.find((area) => area.id === `${root.id}-A2` && area.name === "升压区");
+  const yard = root.children.find((area) => area.id === `${root.id}-A1` && area.name === "发电区");
+  const branch = (area: Area | undefined, name: string, children: PlantNode[]): PlantNode => {
+    const node = area ? original(area) : { key: `${root.id}/${name}`, areaId: root.id, members: [], children: [] };
+    return { ...node, name, children: [...children, ...node.children] };
   };
-  primaryNode.children.push(pending(boost, "站用电系统"));
-  const collector = pending(yard, "集电线路", yard.children.map(areaBranch));
-  collector.note = "下列方阵取自发电区。线路归属未提供，暂按区域浏览方阵。";
-  const nodes: PlantNode[] = [
-    {
-      ...areaBranch(boost),
-      name: "升压站",
-      members: boost.deviceIds.filter((id) => !ids.includes(id)),
-      note: "升压区直属设备中已归入一次设备的记录请展开查看。",
-      children: [primaryNode, pending(boost, "二次设备")],
-    },
-    {
-      ...areaBranch(yard),
-      name: "厂区",
-      members: yard.deviceIds,
-      note: "仅显示发电区直属设备，展开集电线路查看方阵。",
-      children: [collector],
-    },
-    pending(root, "送出线路"),
-    ...root.children.filter((item) => item !== boost && item !== yard).map(areaBranch),
+  const nodes = [
+    branch(boost, "升压站", [primary, secondary]),
+    branch(yard, "厂区", [collector]),
+    outgoing,
+    ...root.children.filter((item) => item !== boost && item !== yard).map(original),
   ];
+  const direct = root.deviceIds?.filter((id) => !assigned.has(id));
+  if (direct?.length)
+    nodes.push({
+      key: `${root.id}/direct`,
+      name: "站直属设备",
+      areaId: root.id,
+      members: direct,
+      children: [],
+      note: "厂站归属未核定。",
+    });
   return nodes;
 }
 
@@ -103,5 +156,5 @@ export function findPlantNode(items: PlantNode[], key: string): PlantNode | unde
 export function nodeDevices(rows: Asset[], node?: PlantNode) {
   if (!node?.members) return rows;
   const allowed = new Set(node.members);
-  return rows.filter((row) => row.areaId === node.areaId && allowed.has(row.id));
+  return rows.filter((row) => (node.preset ? row.stationId : row.areaId) === node.areaId && allowed.has(row.id));
 }

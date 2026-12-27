@@ -38,7 +38,7 @@ import {
 import { assetsViewFor, isStationView, stationViews } from "./assets-view";
 import { validCatalog, versioned } from "./class-catalog";
 import { ClassControls } from "./class-controls";
-import { PlantDirectory, usePlantDirectory } from "./plant-directory";
+import { PlantDirectory, plantDirectory } from "./plant-directory";
 import { findPlantNode, nodeDevices } from "./plant-nodes";
 import { PlantTable } from "./plant-table";
 import { initialDisplay, PositionEditor } from "./position-editor";
@@ -149,18 +149,22 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   }, [dialog]);
 
   const areas = useResource<Area>(role, comparing ? null : `${base}/areas`);
-  const { nodes, notice } = usePlantDirectory(directoryTitle ? areas.data : undefined);
+  const wholeQuery = assetQuery(station.id, emptyFilters);
+  const inventory = useResource<Asset[]>(role, directoryTitle && !comparing ? base + wholeQuery : null);
+  const { nodes, notice, ledger } = plantDirectory(
+    directoryTitle ? areas.data : undefined,
+    inventory.data,
+    inventory.error,
+  );
   const node = findPlantNode(nodes, nodeKey);
   const types = useResource<AssetType[]>(role, comparing ? null : `${base}/types`);
   const settings = useResource<ModelSetting[]>(role, view === "models" && !comparing ? `${base}/model-settings` : null);
   const located = showNeighbors && view === "map";
   const query = assetQuery(areaId, view === "parts" || stationView || located ? emptyFilters : filters);
-  const list = useResource<Asset[]>(
-    role,
-    comparing || view === "stats" || view === "basics" || recordSection || (node?.unavailable && view === deviceView)
-      ? null
-      : base + query,
-  );
+  const showDevices = !comparing && view !== "stats" && view !== "basics" && !recordSection;
+  const fromInventory = !!directoryTitle && showDevices && query === wholeQuery;
+  const filteredList = useResource<Asset[]>(role, showDevices && !fromInventory ? base + query : null);
+  const list = fromInventory ? inventory : filteredList;
   // Keep the saved area outline stable when a device filter hides some or all of its points.
   const areaQuery = assetQuery(areaId, emptyFilters);
   const showsMap = !comparing && (view === "positions" || view === "map" || view === "geography");
@@ -168,7 +172,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   const positions = query === areaQuery ? list : unfiltered;
   const stats = useResource<Stats>(role, !comparing && view === "stats" ? `${base}/stats${query}` : null);
   const devices = list.data && stationList(list.data, station.id) ? list.data : undefined;
-  const tableRows = node?.unavailable ? [] : devices && nodeDevices(devices, node);
+  const tableRows = devices && nodeDevices(devices, node);
   const nodeMissing = directoryTitle && nodeKey !== station.id && !node;
   const current = selected ? devices?.find((item) => item.id === selected) : devices?.[0];
 
@@ -200,6 +204,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
 
   function refreshAssignments() {
     setModelRevision((revision) => revision + 1);
+    if (!fromInventory) inventory.reload();
     list.reload();
     stats.reload();
   }
@@ -217,6 +222,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
     types.reload();
     settings.reload();
     catalog.reload();
+    if (!fromInventory) inventory.reload();
     list.reload();
     unfiltered.reload();
     stats.reload();
@@ -269,6 +275,11 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
 
   const root = areas.data;
   const tableArea = root && flattenAreas(root).find((item) => item.id === areaId);
+  if (ledger && devices && view === deviceView && !fromInventory) {
+    const versions = new Map(ledger.map((item) => [item.id, item.plantAssignment?.version]));
+    if (devices.some((item) => !versions.has(item.id) || versions.get(item.id) !== item.plantAssignment?.version))
+      return <Pending error="本站设备归属已变化，请刷新后核对。" reload={refresh} />;
+  }
   const areaName = node?.name ?? (directoryTitle && root && areaId !== root.id ? tableArea?.name : undefined);
   const tabs = stationView
     ? stationViews
@@ -397,7 +408,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
             ) : (
               <AreaTree root={root} selected={areaId} choose={choose} blocked={switchNotice} />
             )}
-            {!stationView && !node?.unavailable && view !== "parts" && classes.length > 0 && (
+            {!stationView && view !== "parts" && classes.length > 0 && (
               <div
                 className={
                   directoryTitle ? "hidden w-60 peer-data-[collapsed=true]:hidden @5xl:block" : "hidden @5xl:block"
@@ -426,7 +437,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
             }}
             className={standalone ? "hidden" : "panel @container gap-0 overflow-hidden"}
           >
-            <div hidden={node?.unavailable && view === deviceView} className="overflow-x-auto border-b px-3 pt-2 pb-1">
+            <div className="overflow-x-auto border-b px-3 pt-2 pb-1">
               <TabsList
                 variant="line"
                 aria-label={stationView ? "站内视图" : "设备台账视图"}
@@ -463,10 +474,10 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                 正在定位设备并显示同区域点位。返回清单后保留原筛选。
               </p>
             )}
-            {!stationView && !located && view !== "parts" && !node?.unavailable && (
+            {!stationView && !located && view !== "parts" && (
               <AssetFilters filters={filters} change={filter} types={groups} classes={classes} />
             )}
-            {(view === deviceView || view === "stats") && !node?.unavailable && !missingClass && versioned(classes) && (
+            {(view === deviceView || view === "stats") && !missingClass && versioned(classes) && (
               <ClassControls
                 rows={classes}
                 selected={filters.modelClassId}
@@ -483,7 +494,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               />
             )}
             <TabsContent value={deviceView}>
-              {nodeMissing && <Empty>{notice ?? "原节点不在本站目录，请重新选取。"}</Empty>}
+              {nodeMissing && <Empty>{inventory.data ? "原节点不在本站目录，请重新选取。" : notice}</Empty>}
               {!nodeMissing && !tableRows && <Pending {...list} />}
               {!nodeMissing && tableRows && (
                 <>
@@ -494,7 +505,15 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                       classes={classes}
                       classification={business === "classifications"}
                       operations={operations}
-                      unavailable={node?.unavailable}
+                      ledger={ledger}
+                      preset={node?.preset}
+                      assigned={(key) => {
+                        setAreaId(station.id);
+                        setNodeKey(key);
+                        setFilters(emptyFilters);
+                        setSelected("");
+                        refreshAssignments();
+                      }}
                       open={open}
                       locate={locate}
                       binding={(id) => setDialog({ kind: "binding", id })}
@@ -511,13 +530,11 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                       binding={(id) => setDialog({ kind: "binding", id })}
                     />
                   )}
-                  {!node?.unavailable && (
-                    <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs tabular-nums">
-                      <span>共 {tableRows.length} 台设备</span>
-                      <span>告警 {tableRows.filter((item) => item.status === "warning").length} 台</span>
-                      <span>未标注 {tableRows.filter((item) => !item.marked).length} 台</span>
-                    </div>
-                  )}
+                  <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs tabular-nums">
+                    <span>共 {tableRows.length} 台设备</span>
+                    <span>告警 {tableRows.filter((item) => item.status === "warning").length} 台</span>
+                    <span>未标注 {tableRows.filter((item) => !item.marked).length} 台</span>
+                  </div>
                 </>
               )}
             </TabsContent>
@@ -574,6 +591,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                     open={open}
                     refresh={() => {
                       setSelected(current?.id ?? "");
+                      if (!fromInventory) inventory.reload();
                       list.reload();
                       unfiltered.reload();
                       stats.reload();

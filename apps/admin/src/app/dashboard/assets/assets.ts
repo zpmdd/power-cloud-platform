@@ -1,6 +1,8 @@
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { DeviceDetail, Role } from "@/lib/power";
 
+import { targetKey, validAssignment } from "./plant-nodes";
+
 export type Area = {
   id: string;
   name: string;
@@ -71,7 +73,14 @@ export type PositionRecord = {
   latitude: string | null;
   operation: "在运" | "未投运" | null;
 };
+export type PlantTarget =
+  | { kind: "primary"; voltageKv: string }
+  | { kind: "auxiliary" | "secondary" }
+  | { kind: "collector"; lineName: string; arrayName: string }
+  | { kind: "outgoing"; lineName: string };
+export type PlantAssignment = { version: number; target: PlantTarget | null };
 export type Asset = DeviceDetail & {
+  plantAssignment?: PlantAssignment;
   positionRecord?: PositionRecord;
   bayCode?: string;
   binding?: Binding;
@@ -129,6 +138,30 @@ export function matchesStationName(expected: string, reported?: string | null) {
 
 export const emptyFilters = { q: "", type: "", model: "", status: "", marking: "", locked: "", modelClassId: "" };
 export type Filters = typeof emptyFilters;
+
+export async function assignPlantDevice(role: Role, item: Asset, target: PlantTarget, signal: AbortSignal) {
+  if (role !== "operator") throw new ApiError("仅本站运行员可登记设备归属。", 403);
+  const previous = item.plantAssignment;
+  if (!previous || !validAssignment(previous)) throw new ApiError("请刷新本站设备归属。", 409);
+  const path = stationPath(item.stationId, `assets/${encodeURIComponent(item.id)}/plant-assignment`);
+  const saved = await jsonRequest<Asset | null>(role, path, signal, {
+    method: "PUT",
+    body: { version: previous.version, target, confirmed: true },
+  });
+  const result = saved?.plantAssignment;
+  if (
+    !saved ||
+    saved.stationId !== item.stationId ||
+    saved.id !== item.id ||
+    !result?.target ||
+    !validAssignment(result) ||
+    result.version !== previous.version + 1 ||
+    targetKey(result.target) !== targetKey(target)
+  ) {
+    throw new ApiError("绑定回执与本站设备、归属或版本不符，请刷新核对。", 409);
+  }
+  return result;
+}
 
 export function assetQuery(areaId: string, filters: Filters) {
   const { q, type, model, status, marking, locked, modelClassId } = filters;
