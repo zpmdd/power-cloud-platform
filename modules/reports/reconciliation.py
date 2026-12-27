@@ -9,28 +9,26 @@ from modules.defects.timestamps import matches_dates
 from .grid import grid_with_days
 
 
-def _first_plan(entries, version, current):
-    """只在修订连续且末值与本次月计划一致时给出首版。"""
-    if not entries or len(entries) != version or entries[-1]["kwh"] != current:
-        return None
-    previous = None
-    for index, row in enumerate(entries, 1):
-        value = row["kwh"]
-        if (row["version"] != index or row.get("beforeKwh", previous) != previous
-                or type(value) is not int or not 0 <= value <= 10**9):
-            return None
-        previous = value
-    return entries[0]["kwh"]
-
-
-def _first_plans(db, sid, month, role, plan, meter):
-    # 旧发电计划的原值来自首次修订前值。上网计划初版没有操作人，历史接口可能省略该行。
-    generated = generation.handle(db, "GET", sid, ["plans", month, "history"], {}, role, {})
-    exported = [dict(row) for row in db.execute(
-        "SELECT version, kwh FROM metering_plans WHERE station=? AND period=? ORDER BY version",
-        (sid, month))]
-    return {"generation": _first_plan(generated, plan["planVersion"], plan["planKwh"]),
-            "export": _first_plan(exported, meter["exportPlanVersion"], meter["metrics"]["export"]["planKwh"])}
+def _plan_basis(meter, plan, traces):
+    """连续性和续报起点由两类计划各自核定，仅取与本月有效版一致的本段首版。"""
+    values = dict(generation=None, export=None)
+    versions = values.copy()
+    sid, month = meter["stationId"], meter["month"]
+    for kind, trace in traces.items():
+        current = meter["metrics"][kind]["planKwh"]
+        version = meter[kind + "PlanVersion"]
+        if current is None or (trace["stationId"], trace["period"], trace["source"]) != (sid, month, kind):
+            continue
+        if (trace["activeVersion"], trace["activeKwh"]) != (version, current):
+            continue
+        if kind == "generation" and (
+                (plan["stationId"], plan["month"]) != (sid, month)
+                or (plan["planVersion"], plan["planKwh"]) != (version, current)):
+            continue
+        first, value = trace["firstVersion"], trace["firstKwh"]
+        if first is not None and value is not None:
+            versions[kind], values[kind] = first, value
+    return dict(firstPlans=values, firstPlanVersions=versions)
 
 
 def _next_month_loss(db, sid, month, tickets):
@@ -81,7 +79,10 @@ def reconcile(db, sid, query, role):
         period = {"month": [month]}
         meter = metering.monthly_report(sid, grid["months"][0], grouped[month])
         plan = generation.handle(db, "GET", sid, [], period, role, {})
-        first_plans = _first_plans(db, sid, month, role, plan, meter)
+        traces = {kind: module.handle(db, "GET", sid, ["plans", month, "trace"], {}, role, {})
+                  for kind, module in (("generation", generation), ("export", metering))
+                  if meter["metrics"][kind]["planKwh"] is not None}
+        basis = _plan_basis(meter, plan, traces)
         tickets = defects.handle(db, "GET", sid, ["stats", "report"], period, role, {})
         following = _next_month_loss(db, sid, month, tickets["items"])
 
@@ -91,7 +92,7 @@ def reconcile(db, sid, query, role):
                   stats={k: tickets["stats"][k] for k in ("stationId", "total")},
                   items=[{k: item[k] for k in fields} for item in tickets["items"]])
     snapshot = report_snapshot(dict(stationId=sid, month=month, grid=expected, meter=meter["snapshot"],
-                                    planVersion=plan["planVersion"], firstPlans=first_plans,
+                                    planVersion=plan["planVersion"], **basis,
                                     defects=losses["snapshot"], nextMonthLoss=following))
     return dict(stationId=sid, month=month, asOf=as_of, gridSnapshot=expected, snapshot=snapshot,
-                meter=meter, generation=plan, firstPlans=first_plans, defects=losses, nextMonthLoss=following)
+                meter=meter, generation=plan, **basis, defects=losses, nextMonthLoss=following)
