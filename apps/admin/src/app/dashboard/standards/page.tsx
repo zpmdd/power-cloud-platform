@@ -15,6 +15,7 @@ import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useSearchTabs } from "../_components/workspace/safety-tabs";
+import { CatalogTools } from "./catalog-tools";
 import { PlanList } from "./plans";
 import { Preview, type PreviewTarget } from "./preview";
 import { type Catalog, Picker, type Standard } from "./shared";
@@ -43,6 +44,7 @@ function planChoices(plans: Catalog["plans"] | undefined, selected: PlanChoice) 
 
 function Library() {
   const { station, role } = useStation();
+  const [filtersOpen, setFiltersOpen] = useState(true);
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [device, setDevice] = useState("all");
@@ -112,63 +114,71 @@ function Library() {
   return (
     <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(18rem,32%)_minmax(0,1fr)]">
       <section className="panel overflow-hidden">
-        <div className="flex min-h-14 items-center justify-between gap-2 px-4 py-3">
-          <h2 className="panel-title">巡检标准{data && ` · ${data.items.length}`}</h2>
-          {writable && (
-            <Button size="sm" disabled={!data?.deviceTypes.length} onClick={() => setEditing({ mode: "new" })}>
-              <Plus />
-              新增标准
-            </Button>
-          )}
-        </div>
-        <form
-          className="grid grid-cols-2 gap-2 border-b px-3 pb-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            select("");
-            setSearch(q.trim());
-          }}
+        <CatalogTools
+          count={data?.items.length}
+          open={filtersOpen}
+          onOpenChange={setFiltersOpen}
+          filtered={filters.size > 0}
+          pending={q.trim() !== search}
+          refresh={edit || preview ? undefined : reload}
+          actions={
+            writable && (
+              <Button size="sm" disabled={!data?.deviceTypes.length} onClick={() => setEditing({ mode: "new" })}>
+                <Plus />
+                新增标准
+              </Button>
+            )
+          }
         >
-          <Input
-            className="col-span-2"
-            type="search"
-            placeholder="请输入关键字"
-            aria-label="标准名称或编号"
-            maxLength={80}
-            value={q}
-            onChange={(event) => setQ(event.target.value)}
-          />
-          <Picker
-            label="筛选设备类型"
-            value={device}
-            change={(value) => {
+          <form
+            className="grid grid-cols-2 gap-2 border-b px-3 pb-3"
+            onSubmit={(event) => {
+              event.preventDefault();
               select("");
-              setDevice(value);
+              setSearch(q.trim());
             }}
-            options={{
-              all: "全部设备类型",
-              ...Object.fromEntries(data?.deviceTypes.map((kind) => [kind, kind]) ?? []),
-            }}
-          />
-          <Picker
-            label="筛选关联方案"
-            value={plan.id}
-            change={(id) => {
-              select("");
-              setPlan(options[id]);
-            }}
-            options={options}
-          />
-          <div className="col-span-2 flex items-center gap-1">
-            <Button size="sm" variant="outline" type="submit">
-              <Search />
-              查询
-            </Button>
-            <Button size="sm" variant="ghost" type="button" onClick={reset}>
-              重置
-            </Button>
-          </div>
-        </form>
+          >
+            <Input
+              className="col-span-2"
+              type="search"
+              placeholder="请输入关键字"
+              aria-label="标准名称或编号"
+              maxLength={80}
+              value={q}
+              onChange={(event) => setQ(event.target.value)}
+            />
+            <Picker
+              label="筛选设备类型"
+              value={device}
+              change={(value) => {
+                select("");
+                setDevice(value);
+              }}
+              options={{
+                all: "全部设备类型",
+                ...Object.fromEntries(data?.deviceTypes.map((kind) => [kind, kind]) ?? []),
+              }}
+            />
+            <Picker
+              label="筛选关联方案"
+              value={plan.id}
+              change={(id) => {
+                select("");
+                setPlan(options[id]);
+              }}
+              options={options}
+            />
+            <div className="col-span-2 flex items-center gap-1">
+              <Button size="sm" variant="outline" type="submit">
+                <Search />
+                查询
+              </Button>
+              <Button size="sm" variant="ghost" type="button" onClick={reset}>
+                重置
+              </Button>
+            </div>
+          </form>
+        </CatalogTools>
         {!data && (
           <Pending error={wrongSite ? "标准目录与当前站点不符，请重新加载。" : catalog.error} reload={catalog.reload} />
         )}
