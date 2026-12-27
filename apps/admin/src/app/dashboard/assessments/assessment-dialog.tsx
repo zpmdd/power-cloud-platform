@@ -21,13 +21,24 @@ import { monthLabel, number, roles, timestamp } from "@/lib/power";
 
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
-import { type Detail, type Item, kinds, type Original, parseFen, type Supplement, statuses, yuan } from "./assessments";
+import {
+  type Detail,
+  type Item,
+  kinds,
+  type Original,
+  parseFen,
+  progressLabels,
+  type Supplement,
+  statuses,
+  yuan,
+} from "./assessments";
 import { validOriginal } from "./original";
 import { OriginalDetails, OriginalFields } from "./original-fields";
 import { Attachment, SupplementFields } from "./supplement";
 
 export type Selection = ({ items: Item[]; supportsSupplement?: boolean } | { id: string; month: string }) & {
   supportsOriginal?: boolean;
+  supportsGroupProgress?: boolean;
 };
 const actions = { register: "登记", original: "补登原单", confirm: "确认处理" };
 
@@ -39,7 +50,7 @@ function RecordDetails({ record }: { record: Detail }) {
           ["考核项", record.itemName],
           ["考核值", `${number(record.value)} ${record.unit}`],
           [`${kinds[record.kind]}金额`, `${yuan(record.amountFen)} 元`],
-          ["处理状态", statuses[record.status]],
+          ["逐笔状态", statuses[record.status]],
         ].map(([title, value]) => (
           <div key={title}>
             <dt className="text-muted-foreground text-xs">{title}</dt>
@@ -49,7 +60,12 @@ function RecordDetails({ record }: { record: Detail }) {
       </dl>
       {record.supplement && (
         <div className="space-y-2 text-sm wrap-anywhere">
-          {record.supplement.original && <OriginalDetails data={record.supplement.original} />}
+          {record.supplement.original && (
+            <>
+              <OriginalDetails data={record.supplement.original} />
+              <p>考核状态（整组）　{record.groupProgress ? progressLabels[record.groupProgress.status] : "未登记"}</p>
+            </>
+          )}
           <p>单价（元）　{record.supplement.unitPrice ?? "未提供"}</p>
           <p className="whitespace-pre-wrap">备注　{record.supplement.remark ?? "未提供"}</p>
           <div className="flex items-center gap-2">
@@ -106,6 +122,7 @@ export function AssessmentDialog({
   const [reading, setReading] = useState(false);
   const [original, setOriginal] = useState<Original>({ unit: "" });
   const [include, setInclude] = useState(false);
+  const [progress, setProgress] = useState("keep");
   const register = "items" in selection && role === "operator";
   const validRecord =
     "id" in selection &&
@@ -120,7 +137,8 @@ export function AssessmentDialog({
     detail.data?.status === "pending" &&
     !detail.data.supplement?.original;
   const withOriginal = attach || include;
-  const changedOriginal = Object.values(original).some(Boolean);
+  const setInitial = withOriginal && selection.supportsGroupProgress && progress !== "keep";
+  const changedOriginal = Object.values(original).some(Boolean) || setInitial;
   useScopeChangeNotice(
     changedOriginal ||
       busy ||
@@ -147,6 +165,7 @@ export function AssessmentDialog({
     !failure?.conflict;
   const submitLabel = attach ? "补登原单" : "保存登记";
   const actionLabel = confirm ? "确认处理" : submitLabel;
+  const notePlaceholder = confirm ? "填写核对结果，确认后无法重复处理" : "填写登记依据";
   const writing = register || confirm || attach;
   const item = register ? selection.items.find((option) => option.id === itemId) : undefined;
 
@@ -179,8 +198,10 @@ export function AssessmentDialog({
               event.preventDefault();
               if (!ready) return;
               const material = include ? { ...supplement, original } : supplement;
+              const initial = setInitial ? { groupStatus: progress } : {};
               const body = register
                 ? {
+                    ...initial,
                     month,
                     itemId,
                     kind,
@@ -192,6 +213,7 @@ export function AssessmentDialog({
                       : {}),
                   }
                 : {
+                    ...initial,
                     version: detail.data?.version,
                     note: note.trim(),
                     ...(attach ? { recordId: detail.data?.id, original } : {}),
@@ -206,6 +228,7 @@ export function AssessmentDialog({
                     const copy = saved.supplement?.original;
                     if (
                       !copy ||
+                      (setInitial && saved.groupProgress?.status !== progress) ||
                       saved.stationId !== station.id ||
                       saved.month !== ("month" in selection ? selection.month : month) ||
                       ("id" in selection && selection.id !== saved.id) ||
@@ -325,6 +348,27 @@ export function AssessmentDialog({
               </p>
             )}
             {withOriginal && <OriginalFields data={original} change={setOriginal} disabled={busy || reading} />}
+            {withOriginal && selection.supportsGroupProgress && (
+              <div className="space-y-2">
+                <Label htmlFor="assessment-progress">整组考核状态（选填）</Label>
+                <Select value={progress} onValueChange={setProgress} disabled={busy || reading}>
+                  <SelectTrigger id="assessment-progress" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="keep">保留原进度，未登记则留空</SelectItem>
+                    {Object.entries(progressLabels).map(([key, label]) => (
+                      <SelectItem key={key} value={key}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-muted-foreground text-xs">
+                  仅登记原单进度，不改变逐笔状态。调整已有进度请从整组行内操作。
+                </p>
+              </div>
+            )}
             <div className="space-y-2">
               <Label htmlFor="assessment-note">{confirm ? "处理意见" : "登记说明"}</Label>
               <Textarea
@@ -333,7 +377,7 @@ export function AssessmentDialog({
                 maxLength={1000}
                 disabled={busy}
                 value={note}
-                placeholder={confirm ? "填写核对结果，确认后无法重复处理" : "填写登记依据"}
+                placeholder={notePlaceholder}
                 onChange={(event) => setNote(event.target.value)}
               />
             </div>

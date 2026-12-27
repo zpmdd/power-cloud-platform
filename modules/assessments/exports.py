@@ -5,6 +5,8 @@ import io
 import re
 import unicodedata
 
+from .progress import LABELS
+
 
 ORIGINAL_DECIMAL = re.compile(r"[+-]?(0|[1-9][0-9]{0,11})(\.[0-9]{1,4})?")
 
@@ -47,6 +49,10 @@ def records_csv(report):
     include = any("original" in row for row in report["records"])
     columns = ("原单标识", "原单考核单位", "原单考核值", "原单金额（元）", "原单总额（元，勿累加）") if include else ()
 
+    show_progress = any("groupProgress" in row for row in report["records"])
+    if show_progress:
+        columns += ("整组考核状态",)
+
     def rows():
         yield ("站点编号（本机虚构台账）", "考核月份", "考核项", "考核单位", "考核值",
                "奖惩类型", "金额（元）", "处理状态", "登记时间", *columns, "版本", "记录编号")
@@ -54,6 +60,9 @@ def records_csv(report):
             original = row.get("original", {})
             extra = [original.get(key, "") for key in
                      ("reference", "unit", "value", "amountYuan", "totalYuan")] if include else []
+            if show_progress:
+                state = row.get("groupProgress")
+                extra.append(LABELS[state["status"]] if state else ("未登记" if original else "不适用"))
             yield (sid, row["month"], row["itemName"], row["unit"], row["value"],
                    kinds[row["kind"]], _yuan(row["amountFen"]), statuses[row["status"]],
                    row["registeredAt"], *extra, row["version"], row["id"])

@@ -1,9 +1,10 @@
 import type { Station } from "@/lib/power";
 
-import { type Assessment, statuses, yuan } from "./assessments";
+import { type Assessment, progressLabels, statuses, yuan } from "./assessments";
 import { originalSum, validOriginal } from "./original";
 
-export const groupStatuses = { ...statuses, mixed: "待处理 / 已确认" };
+export const itemStatuses = { ...statuses, mixed: "待处理 / 已确认" };
+export const groupStatuses = { ...progressLabels, unregistered: "未登记", ledger: "不适用" };
 export const assessmentHeaders = [
   "考核月份",
   "电站名称",
@@ -13,7 +14,7 @@ export const assessmentHeaders = [
   "惩罚考核值",
   "惩罚考核金额（元）",
   "考核总金额（元）",
-  "考核状态",
+  "逐笔状态",
 ];
 
 export const sources = { auto: "原单优先", original: "仅原单", ledger: "整数台账" };
@@ -50,6 +51,21 @@ export function assessmentGroups(site: Station, records: Assessment[], source = 
     const first = items[0];
     const status = items.every((row) => row.status === first.status) ? first.status : ("mixed" as const);
     const original = source === "ledger" ? undefined : first.original;
+    const progress = original ? first.groupProgress : undefined;
+    if (
+      original &&
+      ((progress &&
+        (!Object.hasOwn(progressLabels, progress.status) ||
+          !Number.isSafeInteger(progress.version) ||
+          progress.version < 1)) ||
+        items.some(
+          (row) =>
+            row.groupProgress?.id !== progress?.id ||
+            row.groupProgress?.version !== progress?.version ||
+            row.groupProgress?.status !== progress?.status,
+        ))
+    )
+      throw new Error("原单整组进度不一致，请刷新核对。");
     function summarize(kind: Assessment["kind"]) {
       const part = items.filter((row) => row.kind === kind);
       if (!part.length) return;
@@ -74,6 +90,8 @@ export function assessmentGroups(site: Station, records: Assessment[], source = 
       unit: original?.unit ?? first.unit,
       items,
       status,
+      progress,
+      groupStatus: original ? (progress?.status ?? ("unregistered" as const)) : ("ledger" as const),
       original: !!original,
       reference: original?.reference,
       total: totals.size === 1 ? total : null,
@@ -85,6 +103,13 @@ export function assessmentGroups(site: Station, records: Assessment[], source = 
 }
 
 export type Group = ReturnType<typeof assessmentGroups>[number];
+
+export function matchesGroup(row: Group, filters: { status: string; groupStatus: string }) {
+  return (
+    (filters.status === "all" || filters.status === row.status) &&
+    (filters.groupStatus === "all" || filters.groupStatus === row.groupStatus)
+  );
+}
 
 export function assessmentCells(row: Group, label: string) {
   const { reward, penalty } = row;
@@ -98,6 +123,6 @@ export function assessmentCells(row: Group, label: string) {
     penalty?.value ?? null,
     penalty?.amount ?? null,
     row.total,
-    groupStatuses[row.status],
+    itemStatuses[row.status],
   ];
 }

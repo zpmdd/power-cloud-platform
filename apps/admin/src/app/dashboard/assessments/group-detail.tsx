@@ -16,7 +16,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { AssessmentDialog } from "./assessment-dialog";
 import { type Assessment, type Detail, kinds, statuses, yuan } from "./assessments";
-import type { Group } from "./group-rows";
+import { type Group, groupStatuses, itemStatuses } from "./group-rows";
 import { Attachment } from "./supplement";
 
 function ItemRow({
@@ -50,12 +50,13 @@ function ItemRow({
       detail.stationId !== row.stationId ||
       detail.month !== row.month ||
       detail.id !== row.id ||
-      detail.version !== row.version)
+      detail.version !== row.version ||
+      (original && detail.groupProgress?.version !== row.groupProgress?.version))
   ) {
     return (
       <tr>
         <td colSpan={original ? 9 : 8}>
-          <Pending error="明细已变化，请刷新后核对。" reload={reload} />
+          <Pending error="明细或整组进度已变化，请刷新后核对。" reload={reload} />
         </td>
       </tr>
     );
@@ -95,7 +96,9 @@ export function GroupDetail({
   close,
   reload,
   supportsOriginal,
+  supportsGroupProgress,
 }: {
+  supportsGroupProgress?: boolean;
   supportsOriginal?: boolean;
   group: Group;
   name: string;
@@ -123,6 +126,11 @@ export function GroupDetail({
           <span>
             数值来源　{group.original ? "原单" : "整数台账"} {group.reference}
           </span>
+          <span>
+            考核状态（整组）　{groupStatuses[group.groupStatus]}
+            {group.progress && ` · V${group.progress.version}`}
+          </span>
+          <span>逐笔状态　{itemStatuses[group.status]}</span>
           <span>总金额（元）　{group.total ?? (group.conflicting ? "原单总额不一致，请逐笔核对" : "未提供")}</span>
         </div>
         <h3 className="panel-title">考核明细</h3>
@@ -165,7 +173,7 @@ export function GroupDetail({
         </DialogFooter>
         {selected && (
           <AssessmentDialog
-            selection={{ id: selected.id, month: group.month, supportsOriginal }}
+            selection={{ id: selected.id, month: group.month, supportsOriginal, supportsGroupProgress }}
             target={{ id: group.site.id, name, month: group.month }}
             close={() => select(undefined)}
             refresh={reload}

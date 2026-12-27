@@ -23,9 +23,19 @@ import { useStationBatch } from "../reports/owner-report";
 import { AssessmentDialog } from "./assessment-dialog";
 import { matchesReport, type Report } from "./assessments";
 import { GroupDetail } from "./group-detail";
-import { assessmentCells, assessmentGroups, assessmentHeaders, type Group, groupStatuses, sources } from "./group-rows";
+import {
+  assessmentCells,
+  assessmentGroups,
+  assessmentHeaders,
+  type Group,
+  groupStatuses,
+  itemStatuses,
+  matchesGroup,
+  sources,
+} from "./group-rows";
+import { ProgressDialog } from "./progress-dialog";
 
-const defaults = { start: "1", end: "12", status: "all", source: "auto" };
+const defaults = { start: "1", end: "12", status: "all", groupStatus: "all", source: "auto" };
 const months = Array.from({ length: 12 }, (_, i) => String(i + 1));
 function options(list: string[]) {
   return Object.fromEntries(list.map((n) => [n, `${n} 月`]));
@@ -40,6 +50,7 @@ async function readGroups(site: Station, role: Role, signal: AbortSignal, query:
     items: report.items,
     supportsSupplement: report.supportsSupplement,
     supportsOriginal: report.supportsOriginal,
+    supportsGroupProgress: report.supportsGroupProgress,
     snapshot: report.snapshot,
     groups: assessmentGroups(site, report.records, source),
   };
@@ -63,6 +74,7 @@ function Register({ reports, scope, close }: { reports: SiteReport[]; scope: Sco
           items: target.items,
           supportsSupplement: target.supportsSupplement,
           supportsOriginal: target.supportsOriginal,
+          supportsGroupProgress: target.supportsGroupProgress,
         }}
         target={{ id, name: label(target.site), month: `${filters.year}-${period.padStart(2, "0")}` }}
         close={close}
@@ -126,11 +138,12 @@ function List({ scope }: { scope: Scope }) {
   );
   const { rows: reports, error } = useStationBatch(sites, read, query);
   const groups = (reports?.flatMap((r) => r.groups) ?? [])
-    .filter((g) => filters.status === "all" || g.status === filters.status)
+    .filter((g) => matchesGroup(g, filters))
     .sort((a, b) => b.month.localeCompare(a.month));
   const { visible, pager } = useTableRows(groups, {});
   const [dialog, open] = useState<Group | "add" | null>(null);
   const close = () => open(null);
+  const [editing, edit] = useState<Group | null>(null);
   const canExport = reports?.every((r) => isSnapshot(r.snapshot));
   return (
     <section className="panel min-w-0 overflow-hidden">
@@ -150,11 +163,12 @@ function List({ scope }: { scope: Scope }) {
               )}
               <YearExport
                 name={`两个细则-${filters.year}-${filters.start}至${filters.end}月`}
-                headers={[...assessmentHeaders, "数值来源", "原单标识"]}
+                headers={[...assessmentHeaders, "数值来源", "原单标识", "整组考核状态"]}
                 rows={groups.map((g) => [
                   ...assessmentCells(g, label(g.site)),
                   g.original ? "原单" : "台账",
                   g.reference ?? null,
+                  groupStatuses[g.groupStatus],
                 ])}
                 sites={sites}
                 query={query}
@@ -188,11 +202,18 @@ function List({ scope }: { scope: Scope }) {
           options={sources}
           change={(source) => setDraft({ ...draft, source })}
         />
-        状态
+        考核状态
         <Choice
-          label="状态"
+          label="整组考核状态"
+          value={draft.groupStatus}
+          options={{ all: "全部整组状态", ...groupStatuses }}
+          change={(groupStatus) => setDraft({ ...draft, groupStatus })}
+        />
+        逐笔状态
+        <Choice
+          label="逐笔状态"
           value={draft.status}
-          options={{ all: "全部状态", ...groupStatuses }}
+          options={{ all: "全部逐笔状态", ...itemStatuses }}
           change={(status) => setDraft({ ...draft, status })}
         />
       </ListTools>
@@ -223,6 +244,9 @@ function List({ scope }: { scope: Scope }) {
                   <th rowSpan={2} scope="col">
                     数值来源
                   </th>
+                  <th rowSpan={2} scope="col">
+                    考核状态（整组）
+                  </th>
                   <th rowSpan={2} className="bg-muted sticky right-0 border-l">
                     操作
                   </th>
@@ -238,6 +262,8 @@ function List({ scope }: { scope: Scope }) {
               <tbody>
                 {visible.map((group) => {
                   const title = `${label(group.site)} ${group.month} ${group.unit} ${group.reference ?? ""}`;
+                  const canRegister =
+                    group.original && reports.some((r) => r.site.id === group.site.id && r.supportsGroupProgress);
                   return (
                     <tr key={group.key}>
                       {assessmentCells(group, label(group.site)).map((cell, i) => (
@@ -249,6 +275,7 @@ function List({ scope }: { scope: Scope }) {
                         {group.original ? "原单" : "台账"}
                         {group.reference && <div className="text-muted-foreground text-xs">{group.reference}</div>}
                       </td>
+                      <td>{groupStatuses[group.groupStatus]}</td>
                       <td className="bg-card sticky right-0 border-l">
                         <Button
                           size="icon-sm"
@@ -261,11 +288,17 @@ function List({ scope }: { scope: Scope }) {
                         </Button>
                         {role === "operator" && (
                           <>
-                            <span title="整组修改规则待确认">
-                              <Button variant="ghost" size="icon-sm" aria-label={`${title} 修改待确认`} disabled>
+                            {canRegister && (
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                title="登记整组考核进度"
+                                aria-label={`登记整组考核进度 ${title}`}
+                                onClick={() => edit(group)}
+                              >
                                 <PencilLine />
                               </Button>
-                            </span>
+                            )}
                             <span title="删除规则待确认">
                               <Button variant="ghost" size="icon-sm" aria-label={`${title} 删除待确认`} disabled>
                                 <Trash2 />
@@ -282,18 +315,22 @@ function List({ scope }: { scope: Scope }) {
           </div>
           {!groups.length && <Empty>当前范围暂无符合条件的考核记录。</Empty>}
           <p className="text-muted-foreground px-4 py-2 text-xs">
-            原单优先按笔取原单，未登记原单的记录取整数台账。两种来源分别汇总，状态按整组筛选。
+            原单优先按笔取原单，未登记原单的记录取整数台账。两种来源分别汇总。整组考核状态由运行员按原单登记，未登记保留空态，整数台账不适用。逐笔状态单独筛选。
             同站、同月、同单位且标识相同的原单才合并，缺标识逐笔列出。分项缺值时不补零。总额按原单登记，符号及结算规则待确认。
-            {role === "operator" && "整组修改及删除规则待确认。"}
+            {role === "operator" && "行内修改仅登记原单进度，删除规则待确认。"}
             {!canExport && "当前服务未提供可核对的版本，暂不能导出。"}
           </p>
           {pager}
         </>
       )}
+      {editing && (
+        <ProgressDialog group={editing} name={label(editing.site)} close={() => edit(null)} reload={reload} />
+      )}
       {dialog === "add" && reports && <Register reports={reports} scope={scope} close={close} />}
       {dialog && dialog !== "add" && (
         <GroupDetail
           supportsOriginal={reports?.find((r) => r.site.id === dialog.site.id)?.supportsOriginal}
+          supportsGroupProgress={reports?.find((r) => r.site.id === dialog.site.id)?.supportsGroupProgress}
           group={dialog}
           name={label(dialog.site)}
           close={close}

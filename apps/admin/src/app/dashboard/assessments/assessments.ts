@@ -2,6 +2,8 @@ import type { Role } from "@/lib/power";
 
 export const kinds = { reward: "奖励", penalty: "惩罚" };
 export const statuses = { pending: "待处理", confirmed: "已确认" };
+export const progressLabels = { pending: statuses.pending, processing: "处理中", confirmed: statuses.confirmed };
+export type GroupProgress = { id: string; status: keyof typeof progressLabels; version: number; at: string };
 
 export type Item = { id: string; name: string; unit: string };
 export type Original = {
@@ -14,6 +16,7 @@ export type Original = {
 
 export type Assessment = {
   original?: Original;
+  groupProgress?: GroupProgress;
   id: string;
   stationId: string;
   month: string;
@@ -39,6 +42,7 @@ export type Report = (YearPeriod | { periodType?: "month"; month: string }) & {
   snapshot?: string;
   supportsSupplement?: boolean;
   supportsOriginal?: boolean;
+  supportsGroupProgress?: boolean;
   availableUnits?: string[];
   items: Item[];
   records: Assessment[];

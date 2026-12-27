@@ -166,6 +166,7 @@ function Records() {
                 items: data.items,
                 supportsSupplement: data.supportsSupplement,
                 supportsOriginal: data.supportsOriginal,
+                supportsGroupProgress: data.supportsGroupProgress,
               })
             }
           >
@@ -331,7 +332,12 @@ function Records() {
                               className="text-(--series-primary)"
                               aria-label={`${row.month} ${row.itemName} ${kinds[row.kind]} ${yuan(row.amountFen)} 元，${review ? "查看并处理" : "查看明细"}`}
                               onClick={() =>
-                                setSelection({ id: row.id, month: row.month, supportsOriginal: data.supportsOriginal })
+                                setSelection({
+                                  id: row.id,
+                                  month: row.month,
+                                  supportsOriginal: data.supportsOriginal,
+                                  supportsGroupProgress: data.supportsGroupProgress,
+                                })
                               }
                             >
                               {review ? "查看并处理" : "明细"}

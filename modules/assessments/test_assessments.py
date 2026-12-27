@@ -317,7 +317,10 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM assessments_history").fetchone()[0], 24)
         self.assertTrue(self.db.in_transaction)
         self.db.rollback()
-        self.assertEqual(testkit.contents(self.db), {"assessments_records": [], "assessments_history": []})
+        self.assertEqual(testkit.contents(self.db), {
+            "assessments_records": [], "assessments_history": [],
+            "assessments_supplements": [], "assessments_progress": [],
+        })
         assessments.initialize(self.db)
         self.assertEqual(self.call(), initial)
 

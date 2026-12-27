@@ -9,6 +9,7 @@ from domain import (station_allowed, STATIONS, Problem, check, check_snapshot, n
 
 from modules.evidence.images import decode
 
+from . import progress
 from .exports import ORIGINAL_DECIMAL, annual_csv, records_csv
 
 NOTICE = "本机虚构台账，金额仅供核对，不参与结算"
@@ -43,6 +44,11 @@ def initialize(db):
             stationId TEXT NOT NULL, recordId TEXT NOT NULL, detail TEXT NOT NULL,
             PRIMARY KEY(stationId, recordId),
             FOREIGN KEY(stationId, recordId) REFERENCES assessments_records(stationId, id))""")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS assessments_progress (
+            stationId TEXT NOT NULL, id TEXT NOT NULL, month TEXT NOT NULL,
+            status TEXT NOT NULL, version INTEGER NOT NULL, at TEXT NOT NULL,
+            PRIMARY KEY(stationId, id))""")
     db.execute("""CREATE INDEX IF NOT EXISTS assessments_month
                   ON assessments_records(stationId, month, status)""")
     for site in STATIONS:
@@ -106,14 +112,14 @@ def _period(filters, *, annual=False):
 
 
 def _list(db, sid, query):
-    filters = _filters(query, YEAR_FIELDS | {"month", "status", "unit", "kind"})
+    filters = _filters(query, YEAR_FIELDS | {"month", "status", "unit", "kind", "groupStatus"})
     period, start, end = _period(filters)
     items = _items(sid)
     # 已登记的单位取自记录快照，考核项调整后仍可筛选历史单位。
     units = {item["unit"] for item in items}
     units.update(row[0] for row in db.execute(
         "SELECT DISTINCT unit FROM assessments_records WHERE stationId=?", (sid,)))
-    # 列表和明细快照仅增加原单数值。附图、备注仍只在单笔详情返回。
+    # 列表和明细快照含原单数值与独立进度。附图、备注仍只在单笔详情返回。
     sql = """SELECT r.*, s.detail AS supplementDetail FROM assessments_records r
              LEFT JOIN assessments_supplements s ON r.stationId=s.stationId AND r.id=s.recordId
              WHERE r.stationId=? AND r.month BETWEEN ? AND ?"""
@@ -135,10 +141,16 @@ def _list(db, sid, query):
             original = json.loads(detail).get("original")
             if original is not None:
                 row["original"] = original
+    progress.include(db, sid, start, end, rows)
+    if "groupStatus" in filters:
+        status = filters["groupStatus"]
+        check(status in progress.LABELS or status == "unregistered", 400, "整组考核状态无效")
+        selected["groupStatus"] = status
+        rows = [row for row in rows if progress.matches(row, status)]
     # 即便当前结果相同，也要区分不同筛选。全站的单位候选不参与本次明细导出。
     snapshot = report_snapshot(dict(stationId=sid, **period, filters=selected, records=rows))
     return dict(stationId=sid, **period, notice=NOTICE, supportsSupplement=True, supportsOriginal=True,
-                items=items, availableUnits=sorted(units), records=rows,
+                supportsGroupProgress=True, items=items, availableUnits=sorted(units), records=rows,
                 rewardFen=sum(r["amountFen"] for r in rows if r["kind"] == "reward"),
                 penaltyFen=sum(r["amountFen"] for r in rows if r["kind"] == "penalty"), snapshot=snapshot)
 
@@ -188,6 +200,7 @@ def _detail(db, sid, rid):
                        (sid, rid)).fetchone()
     if extra:
         record["supplement"] = json.loads(extra[0])
+        progress.include(db, sid, record["month"], record["month"], [record])
     record["history"] = [dict(r) for r in db.execute("""
         SELECT version, action, role, at, note FROM assessments_history
         WHERE stationId=? AND recordId=? ORDER BY version""", (sid, rid))]
@@ -245,9 +258,21 @@ def _supplement(fields):
     return result
 
 
+def _registered(db, sid, rid, body):
+    record = _detail(db, sid, rid)
+    if "groupStatus" in body:
+        current = record.get("groupProgress")
+        if current:
+            check(current["status"] == body["groupStatus"], 400, "整组已有其他进度，请选择沿用或从原单行修改")
+        else:
+            record["groupProgress"] = progress.save(db, record, body["groupStatus"], 0)
+    return record
+
+
 def _create(db, sid, role, body):
-    check(body.keys() <= {"month", "itemId", "value", "kind", "amountFen", "note", "supplement"})
+    check(body.keys() <= {"month", "itemId", "value", "kind", "amountFen", "note", "supplement", "groupStatus"})
     supplement = _supplement(body.get("supplement", {}))
+    check("groupStatus" not in body or "original" in supplement, 400, "请先登记原单")
     month = _month(body.get("month"))
     item_id = body.get("itemId")
     check(isinstance(item_id, str) and item_id.strip(), 400, "请选择考核项")
@@ -264,12 +289,12 @@ def _create(db, sid, role, body):
     if supplement:
         db.execute("""INSERT INTO assessments_supplements(stationId, recordId, detail)
                       VALUES (?, ?, ?)""", (sid, rid, json.dumps(supplement, ensure_ascii=False)))
-    return _detail(db, sid, rid)
+    return _registered(db, sid, rid, body)
 
 
 def _attach_original(db, sid, role, body):
     """待处理记录可独立补登一次原单，不改已有台账数值或其他材料。"""
-    check(body.keys() == {"recordId", "version", "original", "note"})
+    check(body.keys() - {"groupStatus"} == {"recordId", "version", "original", "note"})
     rid = body["recordId"]
     check(isinstance(rid, str) and 1 <= len(rid) <= 224)
     original = _original(body["original"])
@@ -292,7 +317,7 @@ def _attach_original(db, sid, role, body):
                    (sid, rid, detail))
     db.execute("INSERT INTO assessments_history VALUES (?,?,?,'original',?,?,?)",
                (sid, rid, version + 1, role, now(), remark))
-    return _detail(db, sid, rid)
+    return _registered(db, sid, rid, body)
 
 
 def _confirm(db, sid, rid, version, role, at, remark):
@@ -328,6 +353,13 @@ def handle(db, method, sid, tail, query, role, body):
     if method == "POST":
         if not tail:
             check(role == "operator", 403, "仅运行员可登记")
+            if "progressVersion" in body:
+                check(body.keys() == {"recordId", "progressVersion", "groupStatus"})
+                rid = body["recordId"]
+                check(isinstance(rid, str) and 1 <= len(rid) <= 224)
+                record = _detail(db, sid, rid)
+                saved = progress.save(db, record, body["groupStatus"], body["progressVersion"])
+                return dict(stationId=sid, month=record["month"], recordId=rid, **saved)
             if "recordId" in body:
                 return _attach_original(db, sid, role, body)
             return _create(db, sid, role, body)
