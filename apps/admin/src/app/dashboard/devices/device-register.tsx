@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 
 import { cn } from "cn";
 import { ChevronDown, Copy, Cpu, Eye, Factory, FileText, PencilLine, Plus } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -24,14 +25,16 @@ import { RegisterDetails, RegisterEdit, type RegisterRow } from "./register-deta
 import { RegisterDraft } from "./register-draft";
 import { RegisterActions } from "./register-import";
 import { RegisterTools, UnavailableDelete, useRegisterRows } from "./register-list";
+import { type Draft, type ManualRow, runStates, validManual } from "./register-manual";
+import { ManualDetails } from "./register-manual-details";
 import {
   type CatalogEntry,
   type DeviceRow,
-  type DraftSource,
   defaults,
   filterDevices,
   type ListedDevice,
   type Rating,
+  registrationFor,
   withCatalog,
 } from "./register-rows";
 
@@ -128,11 +131,12 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const list = useResource<ListedDevice[]>(role, stationPath(station.id, "devices"));
   const catalog = useResource<CatalogEntry[]>(role, stationPath(station.id, "assets"));
   const register = useResource<RegisterRow[]>(role, stationPath(station.id, "assets/register"));
+  const manual = useResource<ManualRow[]>(role, stationPath(station.id, "assets/register/manual"));
   const ratings = useResource<Rating[]>(role, stationPath(station.id, "assets/register/ratings"));
   const work = useBusinessView() === "devices";
   const writable = role === "operator";
   const [id, setId] = useState("");
-  const [draft, setDraft] = useState<DraftSource | null>();
+  const [draft, setDraft] = useState<Draft>();
   const [editing, setEditing] = useState<RegisterRow>();
   const [filters, setFilters] = useState(defaults);
   const [applied, setApplied] = useState(defaults);
@@ -140,17 +144,25 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const invalid =
     source.some((device) => !device.id || (device.stationId && device.stationId !== station.id)) ||
     new Set(source.map((device) => device.id)).size !== source.length;
-  const devices = withCatalog(station.id, invalid ? [] : source, catalog.data, ratings.data);
-  const missingManufacturers = devices.filter((device) => !device.manufacturer).length;
+  const connected = withCatalog(station.id, invalid ? [] : source, catalog.data, ratings.data);
+  const manualReady =
+    Array.isArray(manual.data) &&
+    manual.data.every((row) => validManual(row, station.id)) &&
+    new Set([...connected, ...manual.data].map((row) => row.id)).size === connected.length + manual.data.length;
+  const manualRows = manualReady ? (manual.data ?? []) : [];
+  const loadingManual = manual.data === undefined && !manual.error;
+  const devices = [...manualRows, ...connected];
+  const missingManufacturers = connected.filter((device) => !device.manufacturer).length;
   const loadingCatalog = catalog.data === undefined && !catalog.error;
   const records = new Map(register.data?.map((row) => [row.id, row]));
   const matched =
     register.data?.every((row) => row.stationId === station.id) &&
     records.size === register.data.length &&
-    devices.length === records.size &&
-    devices.every((device) => records.has(device.id));
-  const warnings = devices.filter((device) => device.status === "warning").length;
-  const filtered = filterDevices(devices, applied, matched ? records : undefined);
+    connected.length === records.size &&
+    connected.every((device) => records.has(device.id));
+  const warnings = connected.filter((device) => device.status === "warning").length;
+  const registrations = matched ? records : undefined;
+  const filtered = filterDevices(devices, applied, registrations);
   const table = useRegisterRows(filtered);
   if (invalid) return <Pending error="设备编号缺失、重复或与当前站点不匹配" reload={list.reload} />;
   const selected = table.visible.find((device) => device.id === id);
@@ -158,8 +170,13 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const current = selected ?? (work || waiting ? undefined : table.visible[0]);
   const record = current && matched ? records.get(current.id) : undefined;
   const one = table.one;
-  const checked = matched && one ? records.get(one.id) : undefined;
-  const pending = filters.query !== applied.query || filters.type !== applied.type || filters.status !== applied.status;
+  const checked = one && registrationFor(one, registrations);
+  const pending =
+    filters.query !== applied.query ||
+    filters.type !== applied.type ||
+    filters.status !== applied.status ||
+    filters.source !== applied.source ||
+    filters.runState !== applied.runState;
   function selectDevice(next: string) {
     onChoose?.();
     setId(next);
@@ -180,44 +197,72 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
     catalog.reload();
     register.reload();
     ratings.reload();
+    manual.reload();
   }
-  function edit(row: RegisterRow) {
+  function edit(row: RegisterRow | ManualRow) {
     selectDevice(work ? "" : row.id);
-    setEditing(row);
+    if ("source" in row) setDraft({ edit: row });
+    else setEditing(row);
   }
-  const panel = current && (
-    <DevicePanel key={current.id} selected={current}>
-      {(detail) => (
-        <>
-          {record && (
-            <RegisterDetails
-              key={record.version}
-              row={record}
-              device={{
-                id: detail.id,
-                type: detail.type,
-                model: detail.model,
-                manufacturer:
-                  current.matched && detail.type === current.type && detail.model === current.model
-                    ? current.manufacturer
-                    : "",
-              }}
-              select={selectDevice}
-              edit={() => setEditing(record)}
-              reload={register.reload}
-            />
+  function saved(row: ManualRow) {
+    manual.replace([row, ...manualRows.filter((item) => item.id !== row.id)]);
+    setDraft(undefined);
+    table.reset();
+    const reset = !filterDevices([row], applied).length;
+    if (reset) {
+      setApplied(defaults);
+      if (!pending) setFilters(defaults);
+    }
+    selectDevice(row.id);
+    toast.success(`手工台账 ${row.assetCode} 已保存并回读 V${row.version}${reset ? "，已重置筛选" : ""}`);
+  }
+  const panel =
+    current?.source === "manual" ? (
+      <ManualDetails
+        key={`${current.id}-${current.version}`}
+        row={current}
+        edit={() => edit(current)}
+        reload={manual.reload}
+      />
+    ) : (
+      current && (
+        <DevicePanel key={current.id} selected={current}>
+          {(detail) => (
+            <>
+              {record && (
+                <RegisterDetails
+                  key={record.version}
+                  row={record}
+                  device={{
+                    id: detail.id,
+                    type: detail.type,
+                    model: detail.model,
+                    manufacturer:
+                      current.matched && detail.type === current.type && detail.model === current.model
+                        ? current.manufacturer
+                        : "",
+                  }}
+                  select={selectDevice}
+                  edit={() => setEditing(record)}
+                  reload={register.reload}
+                />
+              )}
+              {!register.data && !register.error && <Pending {...register} />}
+            </>
           )}
-          {!register.data && !register.error && <Pending {...register} />}
-        </>
-      )}
-    </DevicePanel>
-  );
+        </DevicePanel>
+      )
+    );
 
   return (
     <div className="space-y-5">
       <PageHeading
         title="设备台账"
-        detail={station.name + (list.data ? ` · ${devices.length} 台设备 · ${warnings} 台告警` : "")}
+        detail={
+          station.name +
+          (list.data ? ` · 已接入 ${connected.length} 台 · ${warnings} 台告警` : "") +
+          (manualReady ? ` · 手工台账 ${manualRows.length} 条` : "")
+        }
         reload={list.data ? undefined : refresh}
       >
         <Button variant="outline" asChild>
@@ -226,17 +271,29 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
             站点档案
           </WorkspaceLink>
         </Button>
-        <RegisterActions disabled={!matched || !devices.length} reload={register.reload} />
+        <RegisterActions disabled={!matched || !connected.length} reload={register.reload} />
       </PageHeading>
       <div id="register-scope" className="text-muted-foreground space-y-1 text-sm leading-relaxed">
         <p>
-          <strong className="text-foreground font-medium">Excel 与 CSV 样表均含本站全部设备的当前登记值</strong>
-          ，不受筛选影响。仅修订现有设备的虚构资料。新增与复制仅供填写，删除及部件导入未开放。
+          <strong className="text-foreground font-medium">新增与复制只保存到本站手工台账</strong>
+          ，不接入采集、告警或其他业务。Excel 与 CSV 样表仅含本站已接入设备，不受筛选影响。删除及部件导入未开放。
         </p>
         {role !== "operator" && <p>{roles[role].name}只读，可下载样表和查看历史记录，不能修订、预检或导入台账。</p>}
       </div>
       {!list.data && <Pending {...list} />}
-      {devices.length > 0 && catalog.error && (
+      {manual.errorStatus === 404 ? (
+        <p role="status" className="text-muted-foreground text-sm">
+          当前服务未提供手工台账，仍可查看已接入设备及原登记记录。
+        </p>
+      ) : (
+        (manual.error ?? (manual.data !== undefined && !manualReady)) && (
+          <Pending
+            error={manual.error ? `手工台账暂不可用（${manual.error}）` : "手工台账与本站清单不匹配"}
+            reload={manual.reload}
+          />
+        )
+      )}
+      {connected.length > 0 && catalog.error && (
         <Pending error={`厂家资料暂不可用（${catalog.error}），仍可查询基础设备。`} reload={catalog.reload} />
       )}
       {!loadingCatalog && !catalog.error && missingManufacturers > 0 && (
@@ -272,7 +329,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
               actions={
                 writable && (
                   <>
-                    <Button size="sm" variant="outline" onClick={() => setDraft(null)}>
+                    <Button size="sm" variant="outline" onClick={() => setDraft({})}>
                       <Plus />
                       新增
                     </Button>
@@ -290,7 +347,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                       size="sm"
                       variant="outline"
                       disabled={!one || pending}
-                      onClick={() => one && setDraft({ ...one, organization: checked?.organization })}
+                      onClick={() => one && setDraft({ copy: { ...one, organization: checked?.organization } })}
                     >
                       <Copy />
                       复制
@@ -312,6 +369,26 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 )
               }
             >
+              <Select
+                value={filters.source}
+                onValueChange={(value) =>
+                  change({
+                    ...filters,
+                    source: value,
+                    status: value === "manual" ? "all" : filters.status,
+                    runState: value === "connected" ? "all" : filters.runState,
+                  })
+                }
+              >
+                <SelectTrigger aria-label="档案来源">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="all">全部来源</SelectItem>
+                  <SelectItem value="connected">已接入设备</SelectItem>
+                  <SelectItem value="manual">手工台账</SelectItem>
+                </SelectContent>
+              </Select>
               <div className="flex items-center gap-2">
                 设备类型
                 <Select value={filters.type} onValueChange={(type) => change({ ...filters, type })}>
@@ -333,13 +410,34 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 <Input
                   id="register-query"
                   type="search"
-                  placeholder="设备名称/型号/厂家"
+                  placeholder="设备名称/型号/厂家/编号"
                   aria-label="搜索设备"
                   value={filters.query}
                   onChange={(event) => change({ ...filters, query: event.target.value })}
                 />
               </label>
-              <Select value={filters.status} onValueChange={(status) => change({ ...filters, status })}>
+              <Select
+                value={filters.runState}
+                disabled={filters.source === "connected" || filters.status !== "all"}
+                onValueChange={(runState) => change({ ...filters, runState })}
+              >
+                <SelectTrigger aria-label="手工登记运行状态">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="all">全部运行状态</SelectItem>
+                  {runStates.map((state) => (
+                    <SelectItem key={state} value={state}>
+                      {state}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select
+                value={filters.status}
+                disabled={filters.source === "manual" || filters.runState !== "all"}
+                onValueChange={(status) => change({ ...filters, status })}
+              >
                 <SelectTrigger aria-label="告警状态">
                   <SelectValue />
                 </SelectTrigger>
@@ -351,8 +449,8 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
               </Select>
             </RegisterTools>
             <div aria-live="polite" className="text-muted-foreground px-4 pb-3 text-xs">
-              当前匹配 {filtered.length} / {devices.length} 台
-              {loadingCatalog && devices.length > 0 && " · 正在加载厂家资料…"}
+              当前匹配 {filtered.length} / {devices.length} 条{loadingManual && " · 正在加载手工台账…"}
+              {loadingCatalog && connected.length > 0 && " · 正在加载厂家资料…"}
               {ratings.error && " · 额定容量资料暂不可用"}
             </div>
             <div className={cn("overflow-auto", !work && "max-h-60 @4xl:max-h-none")}>
@@ -373,7 +471,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 </thead>
                 <tbody>
                   {table.visible.map((row) => {
-                    const registered = matched ? records.get(row.id) : undefined;
+                    const registered = registrationFor(row, registrations);
                     return (
                       <tr
                         key={row.id}
@@ -391,7 +489,13 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                           >
                             {row.name}
                           </button>
-                          <div className="text-muted-foreground text-xs">设备编号 {row.id}</div>
+                          {row.source === "manual" ? (
+                            <div className="text-xs text-(--series-primary)">
+                              手工台账 · V{row.version} · 未接入采集
+                            </div>
+                          ) : (
+                            <div className="text-muted-foreground text-xs">已接入设备 · {row.id}</div>
+                          )}
                           {registered && (
                             <div className="text-muted-foreground text-xs">资产编号 {registered.assetCode || "—"}</div>
                           )}
@@ -401,11 +505,13 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                           {row.model || "—"}
                           <div className="text-muted-foreground text-xs">{row.manufacturer}</div>
                         </td>
-                        <td>{row.rated || "—"}</td>
-                        <td className="text-muted-foreground">未提供</td>
                         <td>
-                          <DeviceStatus status={row.status} />
+                          {[row.rated, row.source === "manual" && row.quantity ? `${row.quantity} 台` : ""]
+                            .filter(Boolean)
+                            .join(" / ") || "—"}
                         </td>
+                        <td className="text-muted-foreground">{row.source === "manual" ? row.runState : "未提供"}</td>
+                        <td>{row.source === "manual" ? "不适用" : <DeviceStatus status={row.status} />}</td>
                         <td>
                           <div className="flex justify-end">
                             <Button
@@ -450,16 +556,19 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 </tbody>
               </table>
             </div>
-            {!devices.length && <Empty>本站暂无设备</Empty>}
-            {!!devices.length && !filtered.length && !waiting && !(applied.query && loadingCatalog) && (
-              <Empty>没有符合条件的设备</Empty>
-            )}
+            {!devices.length && !loadingManual && <Empty>{manualReady ? "本站暂无设备" : "本站暂无已接入设备"}</Empty>}
+            {!!devices.length &&
+              !filtered.length &&
+              !loadingManual &&
+              !waiting &&
+              !(applied.query && loadingCatalog) && <Empty>没有符合条件的设备</Empty>}
             {table.pager}
           </section>
           {waiting && <Pending {...register} />}
           {work
             ? current &&
-              !editing && (
+              !editing &&
+              !draft && (
                 <Dialog
                   open
                   onOpenChange={(open) => {
@@ -483,7 +592,15 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
       {writable && editing && (
         <RegisterEdit row={editing} close={() => setEditing(undefined)} reload={register.reload} />
       )}
-      {writable && draft !== undefined && <RegisterDraft source={draft} close={() => setDraft(undefined)} />}
+      {writable && draft && (
+        <RegisterDraft
+          draft={draft}
+          close={() => setDraft(undefined)}
+          saved={saved}
+          reload={manual.reload}
+          available={manualReady}
+        />
+      )}
     </div>
   );
 }

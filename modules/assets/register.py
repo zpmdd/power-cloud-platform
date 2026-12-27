@@ -1,4 +1,4 @@
-"""电力云平台 · 仅维护已有虚构设备的登记资料，不扩充设备目录。"""
+"""电力云平台 · 已接入设备登记与独立手工台账，均不扩充设备目录。"""
 
 import base64
 import binascii
@@ -57,6 +57,17 @@ def initialize(db):
         ON assets_register(station, batch, line) WHERE batch IS NOT NULL
     """)
     register_attachments.initialize(db)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS assets_register_manual(
+            station TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL,
+            active INTEGER NOT NULL DEFAULT 1, code_key TEXT NOT NULL,
+            at TEXT NOT NULL, data TEXT NOT NULL,
+            PRIMARY KEY(station, id, version))
+    """)
+    db.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS assets_manual_code
+        ON assets_register_manual(station, code_key) WHERE active=1
+    """)
 
 
 def _key(value):
@@ -337,6 +348,9 @@ def _import(db, sid, records, body, role, workbook):
 
 def handle(db, method, sid, tail, query, role, body):
     check(not query, 400, "登记资料接口不支持查询参数")
+    if tail[:1] == ["manual"]:
+        from . import register_manual
+        return register_manual.handle(db, method, sid, tail[1:], role, body)
     if tail[1:2] == ["attachments"]:
         return register_attachments.handle(db, method, sid, tail, role, body)
     if method == "GET" and tail[:1] == ["imports"] and len(tail) <= 2:

@@ -212,7 +212,9 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
                 value={assetCode}
                 onChange={(event) => setCode(event.target.value)}
               />
-              <p className="text-muted-foreground text-xs">本站唯一，忽略大小写。投运、登记日期均可留空。</p>
+              <p className="text-muted-foreground text-xs">
+                在本站已接入设备中唯一，忽略大小写。投运、登记日期均可留空。
+              </p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="commissioned">投运日期</Label>

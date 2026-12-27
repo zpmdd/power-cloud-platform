@@ -1,5 +1,6 @@
 import type { Device } from "@/lib/power";
 
+import type { ManualRow } from "./register-manual";
 import type { RegisterRow } from "./registration";
 
 export type ListedDevice = Device & { stationId?: string; model?: string };
@@ -35,19 +36,41 @@ export function withCatalog(stationId: string, devices: ListedDevice[], catalog?
       rating && rating.model === model && model && Number.isFinite(rating.value) && rating.unit?.trim()
         ? `${rating.value} ${rating.unit}`
         : "";
-    return { ...device, model: model || assetModel, manufacturer, matched, bayCode, rated };
+    return {
+      ...device,
+      source: "connected" as const,
+      model: model || assetModel,
+      manufacturer,
+      matched,
+      bayCode,
+      rated,
+    };
   });
 }
 
 export type DeviceRow = ReturnType<typeof withCatalog>[number];
-export const defaults = { query: "", type: "all", status: "all" };
+export const defaults = { query: "", type: "all", status: "all", source: "all", runState: "all" };
+type Filters = Pick<typeof defaults, "query" | "type" | "status"> &
+  Partial<Pick<typeof defaults, "source" | "runState">>;
 
-export function filterDevices(rows: DeviceRow[], filters: typeof defaults, records?: Map<string, RegisterRow>) {
+export function registrationFor(device: DeviceRow | ManualRow, records?: Map<string, RegisterRow>) {
+  return device.source === "manual" ? device : records?.get(device.id);
+}
+
+export function filterDevices<T extends DeviceRow | ManualRow>(
+  rows: T[],
+  filters: Filters,
+  records?: Map<string, RegisterRow>,
+) {
   const keyword = filters.query.trim().toLowerCase();
   return rows.filter((device) => {
-    const record = records?.get(device.id);
+    const record = registrationFor(device, records);
     return (
-      (filters.status === "all" || device.status === filters.status) &&
+      (!filters.source || filters.source === "all" || device.source === filters.source) &&
+      (!filters.runState ||
+        filters.runState === "all" ||
+        (device.source === "manual" && device.runState === filters.runState)) &&
+      (filters.status === "all" || (device.source === "connected" && device.status === filters.status)) &&
       (filters.type === "all" || device.type === filters.type) &&
       [
         device.id,
@@ -65,6 +88,7 @@ export function filterDevices(rows: DeviceRow[], filters: typeof defaults, recor
 
 export type DraftSource = Pick<DeviceRow, "id" | "name" | "model" | "manufacturer" | "type" | "rated"> & {
   organization?: string;
+  quantity?: number | null;
 };
 
 export function newDeviceFields(source: DraftSource | null) {
