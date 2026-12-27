@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { ChevronRight, Copy, History, PencilLine, Plus, Search } from "lucide-react";
+import { Copy, History, PencilLine, Plus, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,8 +17,9 @@ import { Empty, Pending } from "../_components/state";
 import { useSearchTabs } from "../_components/workspace/safety-tabs";
 import { PlanList } from "./plans";
 import { Preview, type PreviewTarget } from "./preview";
-import { type Catalog, Items, Picker, type Standard } from "./shared";
-import { type StandardEdit, StandardEditor } from "./standard-editor";
+import { type Catalog, Picker, type Standard } from "./shared";
+import { type ProjectFocus, type StandardEdit, StandardEditor } from "./standard-editor";
+import { ProjectTable, StandardTree } from "./standard-tables";
 
 type PlanChoice = { id: string; label: string; textValue: string };
 const allPlans = { id: "all", label: "全部巡检方案", textValue: "全部巡检方案" };
@@ -47,25 +48,51 @@ function Library() {
   const [device, setDevice] = useState("all");
   const [plan, setPlan] = useState(allPlans);
   const [selected, setSelected] = useState("");
-  const [editing, setEditing] = useState<StandardEdit>();
+  const [editing, setEditing] = useState<
+    { mode: "new" } | { mode: "edit" | "copy"; id: string; version: number; focus?: ProjectFocus } | undefined
+  >(undefined);
   const [preview, setPreview] = useState<PreviewTarget>();
   const filters = new URLSearchParams();
   if (search) filters.set("q", search);
   if (device !== "all") filters.set("deviceType", device);
   if (plan.id !== "all") filters.set("planId", plan.id);
   const catalog = useResource<Catalog>(role, stationPath(station.id, `standards?${filters}`));
-  const data = catalog.data;
+  const wrongSite =
+    catalog.data &&
+    (catalog.data.stationId !== station.id || catalog.data.items.some((row) => row.stationId !== station.id));
+  const data = wrongSite ? undefined : catalog.data;
   const options = planChoices(data?.plans, plan);
-  const summary = data?.items.find((row) => row.id === selected) ?? data?.items[0];
+  const summary = data?.items.find((row) => row.id === selected);
   const detail = useResource<Standard>(
     role,
-    summary ? stationPath(station.id, `standards/${summary.id}?version=${summary.version}`) : null,
+    summary ? stationPath(station.id, `standards/${encodeURIComponent(summary.id)}?version=${summary.version}`) : null,
   );
-  const current = detail.data;
+  const mismatch =
+    detail.data &&
+    (detail.data.stationId !== station.id || detail.data.id !== summary?.id || detail.data.version !== summary.version);
+  const current = mismatch ? undefined : detail.data;
   const linked = data?.plans.filter((row) => row.bindings.some((ref) => ref.id === summary?.id)) ?? [];
   const writable = role === "operator";
 
+  function select(id: string) {
+    setEditing(undefined);
+    setSelected(id);
+  }
+
+  function editStandard(row: Catalog["items"][number] | Standard, focus?: ProjectFocus) {
+    setSelected(row.id);
+    setEditing({ mode: "edit", id: row.id, version: row.version, focus });
+  }
+
+  // 从未选中的标准行进入维护时，等该行指定版本返回后再打开。
+  let edit: StandardEdit | undefined;
+  if (editing?.mode === "new") edit = editing;
+  else if (editing && current && editing.id === current.id && editing.version === current.version) {
+    edit = { ...editing, source: current };
+  }
+
   function reset() {
+    select("");
     setQ("");
     setSearch("");
     setDevice("all");
@@ -78,171 +105,184 @@ function Library() {
   }
 
   return (
-    <div className="space-y-4">
-      <form
-        className="flex flex-wrap items-center gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setSearch(q.trim());
-        }}
-      >
-        <Input
-          type="search"
-          className="max-w-xs"
-          placeholder="标准名称或编号"
-          aria-label="标准名称或编号"
-          maxLength={80}
-          value={q}
-          onChange={(event) => setQ(event.target.value)}
-        />
-        <div className="w-36">
+    <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(18rem,32%)_minmax(0,1fr)]">
+      <section className="panel overflow-hidden">
+        <div className="flex min-h-14 items-center justify-between gap-2 px-4 py-3">
+          <h2 className="panel-title">巡检标准{data && ` · ${data.items.length}`}</h2>
+          {writable && (
+            <Button size="sm" disabled={!data?.deviceTypes.length} onClick={() => setEditing({ mode: "new" })}>
+              <Plus />
+              新增标准
+            </Button>
+          )}
+        </div>
+        <form
+          className="grid grid-cols-2 gap-2 border-b px-3 pb-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            select("");
+            setSearch(q.trim());
+          }}
+        >
+          <Input
+            className="col-span-2"
+            type="search"
+            placeholder="请输入关键字"
+            aria-label="标准名称或编号"
+            maxLength={80}
+            value={q}
+            onChange={(event) => setQ(event.target.value)}
+          />
           <Picker
             label="筛选设备类型"
             value={device}
-            change={setDevice}
+            change={(value) => {
+              select("");
+              setDevice(value);
+            }}
             options={{
               all: "全部设备类型",
               ...Object.fromEntries(data?.deviceTypes.map((kind) => [kind, kind]) ?? []),
             }}
           />
-        </div>
-        <div className="w-60 max-w-full">
-          <Picker label="筛选关联方案" value={plan.id} change={(id) => setPlan(options[id])} options={options} />
-        </div>
-        <Button variant="outline" type="submit">
-          <Search />
-          查询
-        </Button>
-        <Button variant="ghost" type="button" onClick={reset}>
-          重置
-        </Button>
-        {writable && (
-          <Button
-            type="button"
-            className="@3xl:ml-auto"
-            disabled={!data?.deviceTypes.length}
-            onClick={() => setEditing({ mode: "new" })}
-          >
-            <Plus />
-            新建标准
-          </Button>
+          <Picker
+            label="筛选关联方案"
+            value={plan.id}
+            change={(id) => {
+              select("");
+              setPlan(options[id]);
+            }}
+            options={options}
+          />
+          <div className="col-span-2 flex items-center gap-1">
+            <Button size="sm" variant="outline" type="submit">
+              <Search />
+              查询
+            </Button>
+            <Button size="sm" variant="ghost" type="button" onClick={reset}>
+              重置
+            </Button>
+          </div>
+        </form>
+        {!data && (
+          <Pending error={wrongSite ? "标准目录与当前站点不符，请重新加载。" : catalog.error} reload={catalog.reload} />
         )}
-      </form>
-      {!data && <Pending {...catalog} />}
-      {data && !summary && (
-        <div className="panel">
-          <Empty>
-            没有符合条件的巡检标准。
-            {filters.size > 0 && (
-              <Button variant="outline" size="sm" onClick={reset}>
-                清除筛选
-              </Button>
-            )}
-          </Empty>
+        {data &&
+          (data.items.length ? (
+            <StandardTree
+              rows={data.items}
+              filtered={filters.size > 0}
+              selected={selected}
+              select={select}
+              edit={writable ? editStandard : undefined}
+            />
+          ) : (
+            <Empty>
+              没有符合条件的巡检标准。
+              {filters.size > 0 && (
+                <Button variant="outline" size="sm" onClick={reset}>
+                  清除筛选
+                </Button>
+              )}
+            </Empty>
+          ))}
+      </section>
+      <section className="panel overflow-hidden">
+        <div className="flex min-h-14 items-center justify-between gap-2 border-b px-4 py-3">
+          <h2 className="panel-title">巡检项目{current && ` · ${current.items.length}`}</h2>
+          {writable && current && (
+            <Button size="sm" disabled={current.items.length >= 30} onClick={() => editStandard(current, "add")}>
+              <Plus />
+              新增项目
+            </Button>
+          )}
         </div>
-      )}
-      {data && summary && (
-        <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(13rem,24%)_minmax(0,1fr)]">
-          <section className="panel overflow-hidden">
-            <h2 className="panel-title border-b px-4 py-3">标准列表 · {data.items.length}</h2>
-            <div className="max-h-64 divide-y overflow-y-auto @4xl:max-h-[64dvh]">
-              {data.items.map((row) => (
-                <button
-                  key={row.id}
-                  type="button"
-                  aria-pressed={summary.id === row.id}
-                  onClick={() => setSelected(row.id)}
-                  className="hover:bg-muted/60 aria-pressed:bg-muted flex w-full items-center justify-between gap-1 px-4 py-3 text-left aria-pressed:text-(--series-primary)"
-                >
-                  <span className="min-w-0 space-y-1">
-                    <span className="block font-medium [overflow-wrap:anywhere]">{row.name}</span>
-                    <span className="text-muted-foreground block text-xs">
-                      {row.deviceType} · {row.itemCount} 项 · V{row.version}
-                    </span>
-                  </span>
-                  <ChevronRight className="size-4 shrink-0" />
-                </button>
-              ))}
-            </div>
-          </section>
-          <section className="panel overflow-hidden">
-            {!current && <Pending {...detail} />}
+        {summary && !current ? (
+          <Pending
+            error={mismatch ? "标准与当前站点、编号或版本不符，请重新加载。" : detail.error}
+            reload={detail.reload}
+          />
+        ) : (
+          <>
             {current && (
-              <>
-                <div className="space-y-3 p-4 @xl:px-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
-                      <h2 className="panel-title">
-                        {current.name} <span className="text-sm text-(--series-primary)">V{current.version}</span>
-                      </h2>
-                      <p className="text-muted-foreground text-xs">
-                        {current.deviceType} · {current.inspectionType} · 排序 {current.sortOrder} ·{" "}
-                        {current.items.length} 个项目
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() =>
-                          setPreview({ id: current.id, name: current.name, kind: "standard", history: true })
-                        }
-                      >
-                        <History />
-                        版本历史
-                      </Button>
-                      {writable && (
-                        <>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setEditing({ mode: "copy", source: current })}
-                          >
-                            <Copy />
-                            复制
-                          </Button>
-                          <Button size="sm" onClick={() => setEditing({ mode: "edit", source: current })}>
-                            <PencilLine />
-                            维护标准
-                          </Button>
-                        </>
-                      )}
-                    </div>
+              <div className="space-y-2 border-b px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+                    <h3 className="font-medium">
+                      {current.name} <span className="text-(--series-primary)">V{current.version}</span>
+                    </h3>
+                    <p className="text-muted-foreground text-xs">
+                      {current.groupName && `${current.groupName} · `}
+                      {current.deviceType} · {current.inspectionType} · 排序 {current.sortOrder}
+                    </p>
                   </div>
-                  <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                    <span>关联方案</span>
-                    {!linked.length && <span>尚未引用</span>}
-                    {linked.map((row) => {
-                      const bound = row.bindings.find((ref) => ref.id === current.id);
-                      return (
+                  <div className="flex flex-wrap gap-1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        setPreview({ id: current.id, name: current.name, kind: "standard", history: true })
+                      }
+                    >
+                      <History />
+                      版本历史
+                    </Button>
+                    {writable && (
+                      <>
                         <Button
-                          key={row.id}
-                          variant="link"
-                          size="xs"
-                          className="h-auto max-w-full px-0 text-left whitespace-normal text-(--series-primary)"
-                          onClick={() => setPreview({ id: row.id, name: row.name, kind: "plan", history: false })}
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setEditing({ mode: "copy", id: current.id, version: current.version })}
                         >
-                          {row.name} · 引用 V{bound?.version}
-                          {bound && bound.version < current.version && ` → 最新 V${current.version}`}
+                          <Copy />
+                          复制
                         </Button>
-                      );
-                    })}
+                        <Button size="sm" variant="outline" onClick={() => editStandard(current)}>
+                          <PencilLine />
+                          维护标准
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </div>
-                <Items standard={current} />
-                <div className="text-muted-foreground flex flex-wrap justify-between gap-2 border-t px-4 py-3 text-xs">
-                  <span className="[overflow-wrap:anywhere]">编号 {current.id}</span>
-                  <span>更新于 {timestamp(current.at)}</span>
+                <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  <span>关联方案</span>
+                  {!linked.length && <span>尚未引用</span>}
+                  {linked.map((row) => {
+                    const bound = row.bindings.find((ref) => ref.id === current.id);
+                    return (
+                      <Button
+                        key={row.id}
+                        variant="link"
+                        size="xs"
+                        className="h-auto max-w-full px-0 text-left whitespace-normal text-(--series-primary)"
+                        onClick={() => setPreview({ id: row.id, name: row.name, kind: "plan", history: false })}
+                      >
+                        {row.name} · 引用 V{bound?.version}
+                        {bound && bound.version < current.version && ` → 最新 V${current.version}`}
+                      </Button>
+                    );
+                  })}
                 </div>
-              </>
+              </div>
             )}
-          </section>
-        </div>
-      )}
+            <ProjectTable
+              standard={current}
+              edit={writable && current ? (focus) => editStandard(current, focus) : undefined}
+            />
+            {current && (
+              <div className="text-muted-foreground flex flex-wrap justify-between gap-2 border-t px-4 py-3 text-xs">
+                <span className="[overflow-wrap:anywhere]">编号 {current.id}</span>
+                <span>更新于 {timestamp(current.at)}</span>
+              </div>
+            )}
+          </>
+        )}
+      </section>
       {preview && <Preview target={preview} close={() => setPreview(undefined)} onChanged={reload} />}
-      {data && writable && editing && (
+      {data && writable && edit && (
         <StandardEditor
-          edit={editing}
+          edit={edit}
           deviceTypes={data.deviceTypes}
           close={() => setEditing(undefined)}
           reload={reload}

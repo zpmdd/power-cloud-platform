@@ -1,4 +1,4 @@
-import { type CheckItem, type Configuration, inputTypes, type PlanImpact, type Standard } from "./shared";
+import { type CheckItem, type Configuration, fillLabel, type PlanImpact, type Standard } from "./shared";
 
 type Change = [field: string, before: string, after: string];
 
@@ -34,9 +34,11 @@ function itemMap(items: CheckItem[]) {
 
 function fields(item: CheckItem) {
   return {
+    巡视项目: item.project ?? item.name,
     巡视标准: item.standard,
-    检查方法: item.method,
-    填报类型: inputTypes[item.inputType],
+    巡视方法: item.method,
+    填报类型: fillLabel(item),
+    相机标识: item.photoMark ? "显示" : "",
     选项: item.options.join("、"),
     示例: item.example,
   };
@@ -46,11 +48,12 @@ export function StandardDiff({ before, after }: { before: Standard; after: Stand
   const rows: Change[] = [];
   for (const [key, label] of [
     ["name", "标准名称"],
+    ["groupName", "标准分组"],
     ["deviceType", "设备类型"],
     ["inspectionType", "巡检类型"],
     ["sortOrder", "排序号"],
   ] as const) {
-    if (before[key] !== after[key]) rows.push([label, String(before[key]), String(after[key])]);
+    if (before[key] !== after[key]) rows.push([label, String(before[key] ?? ""), String(after[key] ?? "")]);
   }
   const oldItems = itemMap(before.items);
   const newItems = itemMap(after.items);

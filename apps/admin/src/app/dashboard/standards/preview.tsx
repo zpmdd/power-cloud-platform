@@ -23,6 +23,7 @@ function StandardSection({ standard, index }: { standard: Standard; index?: numb
           {standard.name} · V{standard.version}
         </h3>
         <p className="text-muted-foreground text-xs">
+          {standard.groupName && `${standard.groupName} · `}
           {standard.deviceType} · {standard.inspectionType} · 排序 {standard.sortOrder} · {standard.items.length} 项
         </p>
       </div>

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 
-import { Plus } from "lucide-react";
+import { Camera, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 import {
   type CheckItem,
+  displayTypes,
   type EditorActions,
   inputTypes,
   OrderButtons,
@@ -18,7 +19,11 @@ import {
 } from "./shared";
 
 type DraftItem = { key: number; item: CheckItem };
-export type StandardEdit = { mode: "new" } | { mode: "edit" | "copy"; source: Standard };
+export type ProjectFocus = "add" | { index: number; remove?: boolean };
+export type StandardEdit = { mode: "new" } | { mode: "edit" | "copy"; source: Standard; focus?: ProjectFocus };
+
+const types = { ...displayTypes, ...inputTypes };
+const controls = { check: "multiChoice", dropdown: "choice" } as const;
 
 function blank(): CheckItem {
   return { target: "", name: "", standard: "", method: "", inputType: "choice", options: [], example: "" };
@@ -37,14 +42,19 @@ function Fields({ row, update }: { row: DraftItem; update: (patch: Partial<Check
   const choice = item.inputType === "choice" || multi;
   const numeric = item.inputType === "number";
   const invalid = invalidExample(item);
+  const options = [...new Set(item.options.map((option) => option.trim()).filter(Boolean))];
+  const examples = item.example ? item.example.split("、") : [];
+  const canPick =
+    options.length >= 2 &&
+    (multi ? examples.every((option) => options.includes(option)) : !item.example || options.includes(item.example));
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       {(
         [
           ["target", "巡视对象"],
-          ["name", "巡视项目"],
+          ["name", "填报项名称"],
           ["standard", "巡视标准"],
-          ["method", "检查方法"],
+          ["method", "巡视方法"],
         ] as const
       ).map(([field, label]) => (
         <div className="space-y-1.5" key={field}>
@@ -59,42 +69,102 @@ function Fields({ row, update }: { row: DraftItem; update: (patch: Partial<Check
         </div>
       ))}
       <div className="space-y-1.5">
+        <Label htmlFor={`${prefix}project`}>巡视项目</Label>
+        <Input
+          id={`${prefix}project`}
+          value={item.project ?? item.name}
+          maxLength={80}
+          placeholder="不分层"
+          onChange={(event) => update({ project: event.target.value })}
+        />
+        <p className="text-muted-foreground text-xs">默认沿用填报项名称。清空后直接列在巡视对象下。</p>
+      </div>
+      <div className="space-y-1.5">
         <span className="font-medium">填报类型</span>
         <Picker
           label="填报类型"
-          value={item.inputType}
-          options={inputTypes}
+          value={item.displayType ?? item.inputType}
+          options={types}
           change={(value) => {
-            const keepOptions = value === "choice" || value === "multiChoice";
+            const displayType = value === "check" || value === "dropdown" ? value : undefined;
+            const inputType = displayType ? controls[displayType] : (value as CheckItem["inputType"]);
             update({
-              inputType: value as CheckItem["inputType"],
-              options: keepOptions ? item.options : [],
-              example: "",
+              inputType,
+              displayType,
+              options: inputType === "choice" || inputType === "multiChoice" ? item.options : [],
+              example: inputType === item.inputType ? item.example : "",
             });
           }}
         />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor={`${prefix}example`}>填写示例（可选）</Label>
-        <Input
-          id={`${prefix}example`}
-          value={item.example}
-          maxLength={numeric ? undefined : 160}
-          aria-invalid={invalid}
-          aria-describedby={numeric ? `${prefix}number-hint` : undefined}
-          placeholder={multi ? "多个选项用顿号分隔" : "填写一条示例"}
-          onChange={(event) => update({ example: event.target.value })}
-        />
-        {numeric && (
-          <p
-            id={`${prefix}number-hint`}
-            className={invalid ? "text-destructive text-xs" : "text-muted-foreground text-xs"}
-          >
-            {invalid && "请重新填写或留空。"}可带负号，整数部分 1 至 12 位，可选小数部分 1 至 6 位，例如
-            -12.5。不支持科学计数法。
-          </p>
+        {item.displayType && (
+          <p className="text-muted-foreground text-xs">任务端沿用{inputTypes[item.inputType]}填报。</p>
         )}
       </div>
+      <label className="flex items-center gap-2 self-center text-sm">
+        <input
+          className="accent-primary size-4"
+          type="checkbox"
+          checked={!!item.photoMark}
+          onChange={(event) => update({ photoMark: event.target.checked || undefined })}
+        />
+        <Camera className="size-4" />
+        显示相机标识（仅提示）
+      </label>
+      {item.displayType === "check" && canPick && (
+        <fieldset className="space-y-1.5">
+          <legend className="font-medium">填写示例（可选）</legend>
+          <div className="flex flex-wrap gap-2">
+            {options.map((option) => (
+              <label key={option} className="inline-flex items-center gap-1 [overflow-wrap:anywhere]">
+                <input
+                  type="checkbox"
+                  className="accent-primary size-4 shrink-0"
+                  checked={examples.includes(option)}
+                  onChange={(event) => {
+                    const next = event.target.checked ? [...examples, option] : examples.filter((v) => v !== option);
+                    update({ example: next.join("、") });
+                  }}
+                />
+                {option}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      {item.displayType === "dropdown" && canPick && (
+        <div className="space-y-1.5">
+          <span className="font-medium">填写示例（可选）</span>
+          <Picker
+            label="填写示例"
+            value={String(options.indexOf(item.example))}
+            options={{ "-1": "不填写示例", ...Object.fromEntries(options.entries()) }}
+            change={(index) => update({ example: options[Number(index)] ?? "" })}
+          />
+        </div>
+      )}
+      {(!item.displayType || !canPick) && (
+        <div className="space-y-1.5">
+          <Label htmlFor={`${prefix}example`}>填写示例（可选）</Label>
+          <Input
+            id={`${prefix}example`}
+            value={item.example}
+            maxLength={numeric ? undefined : 160}
+            aria-invalid={invalid}
+            aria-describedby={numeric ? `${prefix}number-hint` : undefined}
+            placeholder={multi ? "多个选项用顿号分隔" : "填写一条示例"}
+            onChange={(event) => update({ example: event.target.value })}
+          />
+          {numeric && (
+            <p
+              id={`${prefix}number-hint`}
+              className={invalid ? "text-destructive text-xs" : "text-muted-foreground text-xs"}
+            >
+              {invalid && "请重新填写或留空。"}可带负号，整数部分 1 至 12 位，可选小数部分 1 至 6 位，例如
+              -12.5。不支持科学计数法。
+            </p>
+          )}
+        </div>
+      )}
       {choice && (
         <div className="space-y-1.5 sm:col-span-2">
           <Label htmlFor={`${prefix}options`}>填报选项</Label>
@@ -127,14 +197,22 @@ export function StandardEditor({
   const [name, setName] = useState(
     edit.mode === "copy" ? `${edit.source.name.slice(0, 76)}（副本）` : (source?.name ?? ""),
   );
+  const [groupName, setGroupName] = useState(source?.groupName ?? "");
   const [inspectionType, setInspectionType] = useState(source?.inspectionType ?? "日常巡检");
   const [deviceType, setDeviceType] = useState(source?.deviceType ?? deviceTypes[0]);
   const [order, setOrder] = useState(String(source?.sortOrder ?? 10));
-  const [rows, setRows] = useState<DraftItem[]>(() => source?.items.map((item, key) => ({ key, item })) ?? []);
+  const focus = edit.mode === "edit" ? edit.focus : undefined;
+  const [rows, setRows] = useState<DraftItem[]>(() => {
+    const initial = source?.items.map((item, key) => ({ key, item })) ?? [];
+    if (focus === "add" && initial.length < 30) initial.push({ key: initial.length, item: blank() });
+    return initial;
+  });
+  const target = focus === "add" ? { index: source?.items.length ?? 0, remove: false } : focus;
   const nextKey = useRef(rows.length);
   const invalidIndex = rows.findIndex(({ item }) => invalidExample(item));
   const body = {
     name: name.trim(),
+    groupName: groupName.trim() || (current?.groupName ? "" : undefined),
     inspectionType: inspectionType.trim(),
     deviceType,
     sortOrder: Number(order),
@@ -146,6 +224,7 @@ export function StandardEditor({
     <SaveDialog
       {...actions}
       title={title}
+      initialFocusId={target && `inspection-${target.index}-${target.remove ? "remove" : "target"}`}
       body={body}
       canSave={Boolean(deviceType) && invalidIndex === -1}
       path={current ? `standards/${current.id}` : "standards"}
@@ -154,6 +233,7 @@ export function StandardEditor({
           {source
             ? `来源 V${source.version}，保存不会替换方案中的引用版本。`
             : "可先保存框架，再进入详情添加巡视项目。"}
+          {target?.remove && " 在对应项目中移除后，保存配置才会生效。"}
           {invalidIndex >= 0 && (
             <button
               type="button"
@@ -203,10 +283,25 @@ export function StandardEditor({
           <Label htmlFor="inspection-type">巡检类型</Label>
           <Input
             id="inspection-type"
+            list="inspection-types"
             required
             value={inspectionType}
             maxLength={32}
             onChange={(event) => setInspectionType(event.target.value)}
+          />
+          <datalist id="inspection-types">
+            <option value="区域" />
+            <option value="设备" />
+          </datalist>
+        </div>
+        <div className="space-y-1.5 sm:col-span-2">
+          <Label htmlFor="standard-group">标准分组（可选）</Label>
+          <Input
+            id="standard-group"
+            value={groupName}
+            maxLength={80}
+            placeholder="留空时按适用设备类型分组"
+            onChange={(event) => setGroupName(event.target.value)}
           />
         </div>
       </div>
@@ -216,7 +311,13 @@ export function StandardEditor({
           <fieldset key={row.key} className="space-y-3 rounded-lg border p-3">
             <div className="flex items-center justify-between">
               <span className="font-medium text-(--series-primary)">第 {index + 1} 项</span>
-              <OrderButtons label={`第 ${index + 1} 项`} rows={rows} index={index} update={setRows} />
+              <OrderButtons
+                removeId={`inspection-${row.key}-remove`}
+                label={`第 ${index + 1} 项`}
+                rows={rows}
+                index={index}
+                update={setRows}
+              />
             </div>
             <Fields
               row={row}

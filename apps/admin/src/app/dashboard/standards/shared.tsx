@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 
-import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Camera, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -23,9 +23,14 @@ import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 
 export const inputTypes = { choice: "单选", multiChoice: "多选", number: "数值", text: "文本" };
+export const displayTypes = { check: "勾选", dropdown: "下拉" };
+
 export type CheckItem = {
   target: string;
   name: string;
+  project?: string;
+  displayType?: keyof typeof displayTypes;
+  photoMark?: boolean;
   standard: string;
   method: string;
   inputType: keyof typeof inputTypes;
@@ -38,6 +43,7 @@ type Framework = Revision & {
   stationId: string;
   name: string;
   inspectionType: string;
+  groupName?: string;
   deviceType: string;
   sortOrder: number;
 };
@@ -121,11 +127,13 @@ export function Picker({
 }
 
 export function OrderButtons<T>({
+  removeId,
   label,
   rows,
   index,
   update,
 }: {
+  removeId?: string;
   label: string;
   rows: T[];
   index: number;
@@ -165,6 +173,7 @@ export function OrderButtons<T>({
         type="button"
         size="icon-sm"
         variant="ghost"
+        id={removeId}
         title="移除"
         aria-label={`移除${label}`}
         className="text-destructive"
@@ -173,6 +182,27 @@ export function OrderButtons<T>({
         <Trash2 />
       </Button>
     </div>
+  );
+}
+
+export function fillLabel(item: CheckItem) {
+  return item.displayType ? displayTypes[item.displayType] : inputTypes[item.inputType];
+}
+
+export function FillType({ item }: { item: CheckItem }) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-1 font-medium">
+        {fillLabel(item)}
+        {item.photoMark && <Camera className="size-3.5" aria-label="相机标识" />}
+      </div>
+      {item.options.length > 0 && (
+        <div className="text-muted-foreground mt-1 text-xs">
+          {item.displayType && `${inputTypes[item.inputType]} · `}
+          {item.options.join("、")}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -193,7 +223,10 @@ export function Items({ standard }: { standard: Standard }) {
           {standard.items.map((item, index) => (
             <tr key={JSON.stringify([item.target, item.name])} className="align-top">
               <td>
-                <div className="text-muted-foreground text-xs">{item.target}</div>
+                <div className="text-muted-foreground text-xs">
+                  {item.target}
+                  {item.project && ` / ${item.project}`}
+                </div>
                 <div className="mt-1 font-medium">
                   {index + 1}. {item.name}
                 </div>
@@ -201,8 +234,7 @@ export function Items({ standard }: { standard: Standard }) {
               <td>{item.standard}</td>
               <td>{item.method}</td>
               <td>
-                <div className="font-medium">{inputTypes[item.inputType]}</div>
-                {item.options.length > 0 && <div className="mt-1">{item.options.join("、")}</div>}
+                <FillType item={item} />
                 {item.example && <div className="text-muted-foreground mt-1 text-xs">示例　{item.example}</div>}
               </td>
             </tr>
@@ -252,6 +284,7 @@ export function SaveDialog({
   saved,
   canSave = true,
   submitLabel = "保存配置",
+  initialFocusId,
 }: EditorActions & {
   title: string;
   detail: ReactNode;
@@ -261,6 +294,7 @@ export function SaveDialog({
   children: ReactNode;
   canSave?: boolean;
   submitLabel?: string;
+  initialFocusId?: string;
 }) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
@@ -311,6 +345,12 @@ export function SaveDialog({
       <DialogContent
         className="max-h-[92dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-3xl"
         showCloseButton={!busy}
+        onOpenAutoFocus={(event) => {
+          const field = initialFocusId && document.getElementById(initialFocusId);
+          if (!field) return;
+          event.preventDefault();
+          field.focus();
+        }}
         onPointerDownOutside={(event) => event.preventDefault()}
       >
         <DialogHeader className="pr-6">

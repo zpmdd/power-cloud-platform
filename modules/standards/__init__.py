@@ -100,7 +100,8 @@ def _text(value, label, limit=80, optional=False):
 
 def _item(raw, index):
     prefix = f"第 {index} 项"
-    fields = {"target", "name", "standard", "method", "inputType", "options", "example"}
+    fields = {"target", "name", "standard", "method", "inputType", "options", "example",
+              "project", "displayType", "photoMark"}
     check(isinstance(raw, dict) and raw.keys() <= fields, 400, prefix + "字段无效")
     kind = raw.get("inputType")
     check(kind in ("choice", "multiChoice", "number", "text"), 400, prefix + "填报类型无效")
@@ -127,16 +128,30 @@ def _item(raw, index):
                   400, prefix + "填写示例须从选项中选择，多选用顿号分隔")
     else:
         check(not options, 400, prefix + "文本或数值填报不应有选项")
-    return dict(target=_text(raw.get("target"), prefix + "巡视对象"),
-                name=_text(raw.get("name"), prefix + "巡视项目"),
+    item = dict(target=_text(raw.get("target"), prefix + "巡视对象"),
+                name=_text(raw.get("name"), prefix + "填报项名称"),
                 standard=_text(raw.get("standard"), prefix + "巡视标准", 300),
-                method=_text(raw.get("method"), prefix + "检查方法", 300),
+                method=_text(raw.get("method"), prefix + "巡视方法", 300),
                 inputType=kind, options=options, example=example)
+    # 任务仍需非空名称。未分层的标准可显式省去巡视项目，不改变旧版填报协议。
+    if "project" in raw:
+        project = _text(raw["project"], prefix + "巡视项目", optional=True)
+        if project != item["name"]:
+            item["project"] = project
+    if "displayType" in raw:
+        check((raw["displayType"], kind) in (("check", "multiChoice"), ("dropdown", "choice")),
+              400, prefix + "填报样式与类型不符")
+        item["displayType"] = raw["displayType"]
+    check(type(raw.get("photoMark", False)) is bool, 400, prefix + "相机标识无效")
+    if raw.get("photoMark"):
+        item["photoMark"] = True
+    return item
 
 
 def _save_standard(db, sid, key, body, role):
-    fields = {"name", "sortOrder", "inspectionType", "deviceType", "items", "reason"}
+    fields = {"name", "sortOrder", "inspectionType", "deviceType", "items", "reason", "groupName"}
     version = 1
+    previous = {}
     if key is not None:
         fields.add("version")
         previous = _versions(db, sid, "standard", key)
@@ -152,15 +167,18 @@ def _save_standard(db, sid, key, body, role):
     check(isinstance(raw, list) and len(raw) <= 30, 400, "巡视项目须为列表且最多 30 项")
     items = [_item(item, i) for i, item in enumerate(raw, 1)]
     check(len({(item["target"], item["name"]) for item in items}) == len(items),
-          400, "同一巡视对象的项目名称不能重复")
+          400, "同一巡视对象的填报项名称不能重复")
     data = dict(name=name, deviceType=body["deviceType"], sortOrder=order, items=items,
                 inspectionType=_text(body.get("inspectionType"), "巡检类型", 32))
+    group = _text(body.get("groupName", previous.get("groupName", "")), "标准分组", optional=True)
+    if group:
+        data["groupName"] = group
     reason = _text(body.get("reason", "" if key else "新建标准"), "变更说明", 200)
     for other in _current(db, sid, "standard"):
         if other["id"] != key:
             check(name.casefold() != other["name"].casefold(), 400, "本站已有同名标准")
     if key is not None:
-        check(any(previous[k] != v for k, v in data.items()), 400, "标准内容未变更")
+        check(any(previous.get(k) != data.get(k) for k in data.keys() | {"groupName"}), 400, "标准内容未变更")
     return _append(db, sid, "standard", key or (sid + "-" + uuid4().hex), version, data, role, reason)
 
 
