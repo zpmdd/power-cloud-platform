@@ -106,6 +106,24 @@ class AssetsTest(unittest.TestCase):
         self.assertEqual((empty["total"], empty["componentCount"], empty["byType"]), (0, 0, {}))
         self.assertEqual(empty["byStatus"], {"normal": 0, "warning": 0})
 
+    def test_station_manual_module_quantities(self):
+        before = self.request("stats")
+        self.assertEqual(before["manualModules"], dict(records=0, recorded=0, quantity=None))
+        form = dict(name="虚构组件甲", type="组件", model="", manufacturer="", organization="",
+                    bayCode="", assetCode="DEMO-MA", rated="", quantity=100, runState="未登记")
+        first = self.request("register/manual", method="POST", body=form)
+        self.request("register/manual/" + first["id"], body=dict(form, version=first["version"], quantity=120))
+        self.request("register/manual", method="POST",
+                     body=dict(form, name="虚构组件乙", assetCode="DEMO-MB", quantity=180))
+        self.request("register/manual", method="POST",
+                     body=dict(form, name="虚构支架", assetCode="DEMO-S", type="组件支架", quantity=5))
+
+        expected = dict(before, manualModules=dict(records=2, recorded=2, quantity=300))
+        self.assertEqual(self.request("stats"), expected)
+        self.assertEqual(self.request("stats?areaId=S1"), expected)
+        self.assertNotIn("manualModules", self.request("stats?areaId=S1-A1"))
+        self.assertNotIn("manualModules", self.request("stats?areaId=S1&type=逆变器"))
+
     def test_component_sheet_and_position_record(self):
         device = "S1-D1"
         _, _, template = self.request(device + "/specifications/template")

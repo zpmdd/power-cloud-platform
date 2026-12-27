@@ -6,7 +6,7 @@ from domain import Problem, station_allowed, station_by_id, STATIONS, check, dev
 from modules.sites import station_attributes, station_capacities
 
 from . import (catalog, model_groups, model_reference, model_settings, plant_assignments,
-               plant_lines, position_records, register, specifications)
+               plant_lines, position_records, register, register_manual, specifications)
 
 
 # 虚构区域按父节点在前排列。所有点都相对同一张站内示意图。
@@ -277,7 +277,10 @@ def handle(db, method, sid, tail, query, role, body):
         if not tail or tail in (["stats"], ["types"], ["models"], ["components"]):
             rows = _filter(db, sid, items, areas, query, components=tail == ["components"])
             if tail == ["stats"]:
-                return _stats(db, station, rows)
+                stats = _stats(db, station, rows)
+                if not query or (query.keys() == {"areaId"} and query["areaId"][0].strip() == sid):
+                    stats["manualModules"] = register_manual.module_summary(register_manual.active_rows(db, sid))
+                return stats
             if tail == ["types"]:
                 return _types(rows)
             if tail == ["models"]:

@@ -24,7 +24,7 @@
 |PUT `/{deviceId}/binding`|变更模型分类，返回完整设备详情|
 |GET `/{deviceId}/binding/history`|分类变更记录，按绑定版本倒序，初始返回 `[]`|
 |GET `/components`，GET `/components/{componentId}`|部件数组或单个部件，含 `id, stationId, deviceId, name, model, serialNumber`|
-|GET `/stats`|筛选后的设备与部件数量，字段见下方示例|
+|GET `/stats`|筛选后的设备与部件数量，整站另列手工台账的组件登记数量|
 |PUT `/{deviceId}/position`|修改示意图位置或锁定状态，返回更新后的完整设备详情|
 |GET `/register`|查询现有设备的[登记资料及 CSV 样表](#设备登记资料及-csv-样表)|
 |GET、POST `/register/{deviceId}/attachments`|查询或逐份追加[设备登记附件](#设备登记附件)|
@@ -67,6 +67,14 @@
   "byType": {"逆变器": 1}, "byModel": {"DEMO-03": 1}, "byModelClass": {"S1-MC-INV-B": 1}
 }
 ```
+
+### 整站手工台账的组件数量
+
+`GET /api/stations/S1/assets/stats` 或仅传 `?areaId=S1` 时，另返回 `manualModules`。它只统计本站当前有效的手工档案，按设备类型精确匹配“组件”。例如，两条虚构档案分别登记 120 件和 180 件，返回 `{"records":2,"recorded":2,"quantity":300}`。
+
+- `records` 是组件档案行数，`recorded` 是其中已填数量的行数。至少一行且全部填写时，`quantity` 才返回登记数量之和。缺一项或无组件档案时返回 `null`。
+- 手工登记数量与接入设备的 `byType`、`total` 和设备下的部件数 `componentCount` 分开显示，不相加、不替代，不按容量推算。
+- 查询下级区域或带设备筛选时省略 `manualModules`。旧服务也可能省略此字段，缺失时不能当作零。
 
 ## 维护记录与分类绑定
 

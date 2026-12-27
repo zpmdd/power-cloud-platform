@@ -5,10 +5,19 @@ import unittest
 import domain
 import testkit
 from modules import assets
-from modules.assets.register_manual import _validated
+from modules.assets.register_manual import _validated, module_summary
 
 
 class ManualRegisterTest(unittest.TestCase):
+    def test_module_quantities(self):
+        rows = [dict(type="组件", quantity=120), dict(type="组件支架", quantity=5),
+                dict(type="组件", quantity=180)]
+        self.assertEqual(module_summary(rows), dict(records=2, recorded=2, quantity=300))
+
+    def test_module_quantity_pending(self):
+        rows = [dict(type="组件", quantity=120), dict(type="组件", quantity=None, rated="3 kW")]
+        self.assertEqual(module_summary(rows), dict(records=2, recorded=1, quantity=None))
+
     def test_manual_save_and_version_history(self):
         db = testkit.module_db(self)
         domain.initialize(db)

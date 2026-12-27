@@ -77,13 +77,32 @@ def _save(db, sid, role, body, old=None):
     return row
 
 
+def active_rows(db, sid):
+    for row in db.execute("""
+        SELECT data FROM assets_register_manual
+        WHERE station=? AND active=1 ORDER BY at DESC, id
+    """, (sid,)):
+        yield json.loads(row["data"])
+
+
+def module_summary(rows):
+    """仅汇总组件登记数，缺项时不把部分数量当作整站合计。"""
+    records = recorded = total = 0
+    for row in rows:
+        if row["type"] != "组件":
+            continue
+        records += 1
+        quantity = row.get("quantity")
+        if quantity is not None:
+            recorded += 1
+            total += quantity
+    return dict(records=records, recorded=recorded, quantity=total if records and recorded == records else None)
+
+
 def handle(db, method, sid, tail, role, body):
     if method == "GET":
         if not tail:
-            return [json.loads(r["data"]) for r in db.execute("""
-                SELECT data FROM assets_register_manual
-                WHERE station=? AND active=1 ORDER BY at DESC, id
-            """, (sid,))]
+            return list(active_rows(db, sid))
         if len(tail) == 1:
             return _current(db, sid, tail[0])
         if tail[1:] == ["history"]:
