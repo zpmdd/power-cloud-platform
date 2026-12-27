@@ -2,9 +2,10 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { inViewHint } from "../src/app/dashboard/_components/view-hint";
 import type { Assessment, Original } from "../src/app/dashboard/assessments/assessments";
 import { groupView } from "../src/app/dashboard/assessments/group-detail";
-import { GroupProgressButton, GroupViewButton, inViewHint } from "../src/app/dashboard/assessments/group-list";
+import { GroupProgressButton, GroupViewButton } from "../src/app/dashboard/assessments/group-list";
 import { assessmentCells, assessmentGroups } from "../src/app/dashboard/assessments/group-rows";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
@@ -44,13 +45,14 @@ test("虚构考核行的查看浮签与整组进度浮签各由原按钮触发�
   }
 });
 
-test("虚构考核行的查看提示保留按钮、文字和中间通道，移至同行空白即可收起", () => {
+test("虚构列表行查看提示保留按钮、文字和中间通道，同行及左下方空白均在范围外", () => {
   const button = { left: 60, right: 90, top: 50, bottom: 80 };
   const hint = { left: 45, right: 105, top: 10, bottom: 40 };
   assert.ok(inViewHint(75, 65, button, hint));
   assert.ok(inViewHint(72, 45, button, hint));
   assert.ok(inViewHint(55, 25, button, hint));
   assert.equal(inViewHint(25, 65, button, hint), false);
+  assert.equal(inViewHint(25, 100, button, hint), false);
   assert.ok(inViewHint(72, 45, hint, button));
 });
 

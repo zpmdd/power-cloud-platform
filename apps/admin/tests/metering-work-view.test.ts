@@ -37,7 +37,7 @@ test("虚构发电计划次行修改浮签独立于首行查看的提示范围",
   const second = "虚构示例站 2032 年 计划上网电量";
   const onClick = () => undefined;
   const view = createElement(MeteringViewButton, { label: first, viewing: false, onClick });
-  const eye = renderToStaticMarkup(createElement(TooltipProvider, null, view));
+  const eye = renderToStaticMarkup(view);
   const pencil = renderToStaticMarkup(createElement(PlanEditButton, { label: second, onClick }));
   assert.ok(eye.includes(`aria-label="查看 ${first}"`));
   assert.ok(pencil.includes(`aria-label="修改 ${second}"`));

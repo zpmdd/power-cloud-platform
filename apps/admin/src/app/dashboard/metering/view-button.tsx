@@ -3,9 +3,9 @@ import { useEffect, useRef } from "react";
 import { Eye } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { restoreButtonFocus } from "../_components/return-focus";
+import { ViewHint } from "../_components/view-hint";
 
 export function MeteringViewButton({
   label,
@@ -24,15 +24,10 @@ export function MeteringViewButton({
   }, [viewing]);
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button ref={button} size="icon-sm" variant="ghost" aria-label={`查看 ${label}`} onClick={onClick}>
-          <Eye />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={4}>
-        查看
-      </TooltipContent>
-    </Tooltip>
+    <ViewHint sideOffset={4}>
+      <Button ref={button} size="icon-sm" variant="ghost" aria-label={`查看 ${label}`} onClick={onClick}>
+        <Eye />
+      </Button>
+    </ViewHint>
   );
 }
