@@ -1,4 +1,4 @@
-"""安全检查误排的只读依据。取消只认原号末次事件，保留原计划及其修订。"""
+"""安全检查误排的核对依据。取消只认原号末次事件，保留原计划及其修订。"""
 import json
 from collections import Counter
 from datetime import datetime
@@ -74,12 +74,18 @@ def link_counts(sid, rows):
             hazard = json.loads(data)
         except (ValueError, TypeError):
             return None
-        if (not isinstance(hazard, dict) or hazard.get("stationId") != sid or hazard.get("id") != ident
+        if (not isinstance(hazard, dict) or hazard.get("stationId") != sid or not ident or hazard.get("id") != ident
                 or "inspectionId" not in hazard or hazard["inspectionId"] != source):
             return None
         if source is not None:
+            if not isinstance(source, str) or not source.strip() or source != source.strip():
+                return None
             counts[source] += 1
     return counts
+
+
+def _linked_count(counts, ident, source):
+    return counts.get(ident, 0) if counts is not None and source is None else None
 
 
 def items(rows, sid, role, *, scope=None, include=False, counts=None):
@@ -92,11 +98,22 @@ def items(rows, sid, role, *, scope=None, include=False, counts=None):
         if retained:
             entry.update(cancelled=True, readOnly=True)
         if include:
-            linked = counts.get(ident, 0) if counts is not None and source is None else None
+            linked = _linked_count(counts, ident, source)
             candidate = role == "operator" and not retained and eligible(entry, sid, ident, linked)
             entry.update(cancelled=retained, linkedHazardCount=linked,
-                         cancellationCandidate=candidate, supportsCancellation=False)
+                         cancellationCandidate=candidate, supportsCancellation=True)
         yield entry
+
+
+def _sources(db, sid, ident, include):
+    counts = None
+    if include:
+        counts = link_counts(sid, db.execute(
+            "SELECT id, inspectionId, data FROM safety_records WHERE station=? AND kind='hazards'", (sid,)))
+    sql = "SELECT id, inspectionId, data FROM safety_records WHERE station=? AND kind='inspections'"
+    rows = (db.execute(sql + " AND id=?", (sid, ident)) if ident is not None
+            else db.execute(sql + " ORDER BY pc_order DESC", (sid,)))
+    return rows, counts
 
 
 def read(db, sid, role, filters, ident=None):
@@ -105,11 +122,29 @@ def read(db, sid, role, filters, ident=None):
           400, "请选择有效检查状态或单独查询已撤销计划")
     option = filters.get("includeCancellation", "0")
     check(option in ("0", "1"), 400, "撤销依据选项须为 0 或 1")
-    counts = None
-    if option == "1":
-        counts = link_counts(sid, db.execute(
-            "SELECT id, inspectionId, data FROM safety_records WHERE station=? AND kind='hazards'", (sid,)))
-    sql = "SELECT id, inspectionId, data FROM safety_records WHERE station=? AND kind='inspections'"
-    rows = (db.execute(sql + " AND id=?", (sid, ident)) if ident is not None
-            else db.execute(sql + " ORDER BY pc_order DESC", (sid,)))
+    rows, counts = _sources(db, sid, ident, option == "1")
     return items(rows, sid, role, scope=scope if ident is None else None, include=option == "1", counts=counts)
+
+
+def original_plan(db, sid, ident, version):
+    """在调用方写事务内复核原记录，不把清单的展示字段写入历史。"""
+    rows, counts = _sources(db, sid, ident, True)
+    return verify_plan(sid, ident, version, rows.fetchone(), counts)
+
+
+def verify_plan(sid, ident, version, row, counts):
+    from . import PLAN_FIELDS
+
+    check(row and row[0] == ident, 404, "检查不存在")
+    try:
+        entry = json.loads(row[2])
+    except (ValueError, TypeError):
+        raise Problem(409, "无法核清检查计划，请核对原记录") from None
+    check(isinstance(entry, dict), 409, "无法核清检查计划，请核对原记录")
+    check(not cancelled(entry), 409, "检查计划已撤销，仅可查阅")
+    check(entry.get("version") == version, 409, "检查计划已变更，请刷新")
+    linked = _linked_count(counts, ident, row[1])
+    check(linked is not None, 409, "无法核清隐患关联，请核对本站记录")
+    check(eligible(entry, sid, ident, linked), 409, "仅可撤销履历完整、未执行且无关联隐患的检查计划")
+    before = {key: entry[key] for key in PLAN_FIELDS if key in entry}
+    return entry, dict(previousVersion=version, before=before, linkedHazardCount=linked)

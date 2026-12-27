@@ -18,7 +18,7 @@ _APPROVAL = {"submit": "提请执行前预审", "return": "退回预审申请",
 DEFECT_ACTIONS = {"report": "登记缺陷", "correct": "订正缺陷原单", "withdraw": "撤回缺陷误报",
                   "start": "开始处理缺陷", "progress": "记录处理进展",
                   "submit": "提交消缺结果", "return": "退回消缺结果", "archive": "消缺归档"}
-_SAFETY = {"plan": "新建安全检查计划", "revise": "修订安全检查计划",
+_SAFETY = {"plan": "新建安全检查计划", "revise": "修订安全检查计划", "cancel": "撤销误排检查计划",
            "execute": "执行安全检查", "archive": "安全检查归档"}
 _HAZARD = {"register": "登记隐患", "reassign": "调整整改安排", "submit": "提交整改结果",
            "return": "退回整改结果", "archive": "隐患销号"}

@@ -2,6 +2,7 @@
 import json
 import unittest
 
+from changes import _changes
 from . import inspection_plans
 from .project_report import project_rows
 from .reports import _report_items, period
@@ -12,8 +13,8 @@ REVISED = dict(ORIGINAL, plannedDate="2030-03-05", inspector="虚构检查员")
 PLAN = dict(action="plan", role="operator", at="2030-03-01T09:00:00+08:00", note=ORIGINAL["content"])
 REVISION = dict(action="revise", version=2, role="operator", at="2030-03-01T10:00:00+08:00",
                 note="虚构改期", before=dict(ORIGINAL, inspector=""), after=REVISED)
-CANCEL = dict(action="cancel", version=3, role="operator", at="2030-03-01T11:00:00+08:00",
-              note="虚构重复排期", before=REVISED)
+CANCEL = dict(action="cancel", version=3, previousVersion=2, role="operator", at="2030-03-01T11:00:00+08:00",
+              note="虚构重复排期", before=REVISED, confirmed=True, linkedHazardCount=0)
 PENDING = dict(ORIGINAL, id="demo-a", stationId="demo", status="planned", checkedDate=None,
                result="", archivedAt=None, version=1, history=[PLAN])
 ADJUSTED = dict(PENDING, **REVISED, id="demo-b", version=2, history=[PLAN, REVISION])
@@ -31,11 +32,24 @@ class InspectionPlanTest(unittest.TestCase):
                          [ADJUSTED, PENDING])
         active = list(inspection_plans.items(rows, "demo", "operator", scope="active", include=True, counts={}))
         self.assertEqual([(item["version"], item["cancellationCandidate"]) for item in active], [(2, True), (1, True)])
-        self.assertFalse(active[0]["supportsCancellation"])
+        self.assertTrue(active[0]["supportsCancellation"])
         retained, = inspection_plans.items(rows, "demo", "operator", scope="cancelled")
         original, = inspection_plans.items(stored(RETAINED), "demo", "operator")
         self.assertEqual(original, retained)
         self.assertEqual(retained, dict(RETAINED, cancelled=True, readOnly=True))
+
+    def test_original_version_and_receipt(self):
+        original = dict(ADJUSTED, id=RETAINED["id"])
+        row, = stored(original)
+        source, basis = inspection_plans.verify_plan("demo", original["id"], 2, row, {})
+        self.assertEqual(basis, dict(before=REVISED, previousVersion=2, linkedHazardCount=0))
+        receipt, = inspection_plans.items(stored(RETAINED), "demo", "operator")
+        event = receipt["history"][-1]
+        self.assertEqual(receipt["history"][:-1], source["history"])
+        self.assertEqual({key: event[key] for key in basis}, basis)
+        self.assertEqual((event["version"], receipt["version"]), (3, 3))
+        actions = _changes("demo", "safety", ["inspections", source["id"], "actions"], receipt)
+        self.assertEqual(list(actions), [("safety", "撤销误排检查计划", original["id"], 3)])
 
     def test_actual_inspection_and_linked_hazard_totals(self):
         executed = dict(PENDING, id="demo-d", status="executed", version=2, checkedDate="2030-03-04",

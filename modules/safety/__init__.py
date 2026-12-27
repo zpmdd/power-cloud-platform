@@ -239,8 +239,26 @@ def _record_action(entry, action, role, status, body, at):
     _record(entry, action, role, at, note, status, **reported)
 
 
+def _cancel_plan(db, sid, ident, role, body):
+    check(role == "operator", 403, "仅运行员可以撤销检查计划")
+    fields = {"action", "stationId", "id", "version", "reason", "confirmed"}
+    check(body.keys() == fields and body["confirmed"] is True, 400, "请明确确认撤销单份误排检查计划")
+    check(body["stationId"] == sid and body["id"] == ident, 409, "请核对原站和检查编号")
+    version = body["version"]
+    check(type(version) is int and version > 0, 400, "版本无效")
+    reason = _text(body, "reason")
+    entry, basis = inspection_plans.original_plan(db, sid, ident, version)
+    _record(entry, "cancel", role, now(), reason, entry["status"], version=version + 1, confirmed=True, **basis)
+    _save(db, sid, "inspections", ident, entry)
+    saved = next(inspection_plans.read(db, sid, role, {}, ident), None)
+    check(saved == dict(entry, cancelled=True, readOnly=True), 409, "撤销记录与原计划不符，请重新核对")
+    return saved
+
+
 def _change(db, sid, kind, ident, role, body):
     action = _text(body, "action")
+    if kind == "inspections" and action == "cancel":
+        return _cancel_plan(db, sid, ident, role, body)
     check(action in TRANSITIONS[kind], 400, "动作无效")
     actor, allowed, status = TRANSITIONS[kind][action]
     check(role == actor, 403, "无操作权限")
