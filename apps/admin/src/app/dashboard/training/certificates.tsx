@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Pencil, Plus } from "lucide-react";
+import { Ban, History, Pencil, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -58,6 +58,28 @@ const defaults = {
 };
 const emptyCatalog = { snapshot: "", choices: [] as ReturnType<typeof organizationChoices> };
 
+export function CertificateVoidButton(
+  props: ({ row: Certificate } | { selected: Certificate | undefined }) & { review: (item: Certificate) => void },
+) {
+  const inline = "row" in props;
+  const item = inline ? props.row : props.selected;
+  return (
+    <Button
+      type="button"
+      variant={inline ? "ghost" : "outline"}
+      size={inline ? "sm" : "default"}
+      className="text-destructive"
+      aria-haspopup="dialog"
+      title={item ? `核对证件并填写作废原因 · V${item.version}` : "请只勾选一份在册证件"}
+      disabled={!item}
+      onClick={item && (() => props.review(item))}
+    >
+      {!inline && <Ban />}
+      {inline ? "作废" : "作废选中项"}
+    </Button>
+  );
+}
+
 export function Certificates({ statistics }: { statistics: boolean }) {
   const { role, station } = useStation();
   const editable = role === "operator";
@@ -87,7 +109,9 @@ export function Certificates({ statistics }: { statistics: boolean }) {
   const independent = !selected && Boolean(filters.department || filters.project);
   const split = statistics || separate || independent;
   const categories = certificateColumns(ledger?.filters.category ?? []);
-  const selection = useVisibleSelection(statistics ? [] : (ledger?.certificates ?? []));
+  const current = editable && !statistics ? (ledger?.certificates ?? []) : [];
+  const selection = useVisibleSelection(current);
+  if (voidItem && !current.includes(voidItem)) setVoidItem(undefined);
   const label = statistics ? "持证情况统计" : "安全持证管理";
   const pinned = new URLSearchParams(query);
   if (ledger) pinned.set("asOf", ledger.asOf);
@@ -98,6 +122,9 @@ export function Certificates({ statistics }: { statistics: boolean }) {
     exportQuery.set("includeScope", "1");
   }
   const filename = statistics ? `certificates-${exportGroups[group]}` : "certificates";
+  function reviewVoid(item: Certificate) {
+    if (!editor && !history && !voidItem && current.includes(item)) setVoidItem(item);
+  }
   function refresh() {
     setEditor(undefined);
     setHistory(undefined);
@@ -128,17 +155,6 @@ export function Certificates({ statistics }: { statistics: boolean }) {
           onSearch={refresh}
           actions={
             <>
-              {!statistics && (
-                <Button variant="outline" onClick={() => setHistory({ kind: "voided" })}>
-                  作废记录
-                </Button>
-              )}
-              <FileButton
-                key={exportQuery.toString()}
-                path={`${path}/export?${exportQuery}`}
-                filename={ledger ? `${station.id}-${filename}-${ledger.asOf}.csv` : "certificates.csv"}
-                disabled={!ledger?.summary.total}
-              />
               {editable && !statistics && (
                 <>
                   <Button onClick={() => setEditor({})}>
@@ -153,7 +169,25 @@ export function Certificates({ statistics }: { statistics: boolean }) {
                     <Pencil />
                     修改
                   </Button>
+                  <CertificateVoidButton selected={selection.single} review={reviewVoid} />
                 </>
+              )}
+              <FileButton
+                key={exportQuery.toString()}
+                path={`${path}/export?${exportQuery}`}
+                filename={ledger ? `${station.id}-${filename}-${ledger.asOf}.csv` : "certificates.csv"}
+                disabled={!ledger?.summary.total}
+              />
+              {!statistics && (
+                <Button
+                  variant="outline"
+                  aria-haspopup="dialog"
+                  title="查询本站已作废的证件及历史"
+                  onClick={() => setHistory({ kind: "voided" })}
+                >
+                  <History />
+                  作废记录
+                </Button>
               )}
             </>
           }
@@ -285,7 +319,7 @@ export function Certificates({ statistics }: { statistics: boolean }) {
                 selection={editable ? selection : undefined}
                 edit={editable ? (entry) => setEditor({ entry }) : undefined}
                 history={(item) => setHistory({ kind: "history", id: item.id })}
-                cancel={editable ? setVoidItem : undefined}
+                cancel={editable ? reviewVoid : undefined}
               />
             )}
             <p className="text-muted-foreground border-t px-4 py-3 text-xs leading-relaxed">
@@ -464,11 +498,7 @@ function CertificateTable({
                       修改
                     </Button>
                   )}
-                  {cancel && (
-                    <Button size="sm" variant="ghost" className="text-destructive" onClick={() => cancel(item)}>
-                      作废
-                    </Button>
-                  )}
+                  {cancel && <CertificateVoidButton row={item} review={cancel} />}
                 </td>
               )}
             </tr>
