@@ -40,6 +40,20 @@ import { ListTools, useTableRows } from "../organization/list-tools";
 
 type Edit = Target & { availableDates?: string[] };
 
+const emptyFilters: Filters = { startDate: "", endDate: "", limit: "all" };
+
+// 空白只表示未手选日期。查询、核对、导出与填报始终共用明确的站内区间。
+export function dailyListRange(month: string, input: Filters) {
+  const [year, monthNumber] = month.split("-").map(Number);
+  const end = Date.UTC(year, monthNumber, 0);
+  const endDate = new Date(end).toISOString().slice(0, 10);
+  const monthDates = { startDate: `${month}-01`, endDate };
+  const automatic = !input.startDate && !input.endDate;
+  const start = Math.max(Date.UTC(1000, 0, 1), end - 365 * 86400000);
+  const filters = automatic ? { ...input, startDate: new Date(start).toISOString().slice(0, 10), endDate } : input;
+  return { automatic, filters, monthDates };
+}
+
 export function DailyWork() {
   const entry = useBusinessView();
   const { hiddenPages, month, mayLeave } = useStation();
@@ -67,9 +81,24 @@ export function DailyWork() {
   );
 }
 
-function AddReport({ filters, days, open }: { filters: Filters; days: Reading[]; open: (target: Edit) => void }) {
+function AddReport({
+  filters,
+  days,
+  automatic,
+  open,
+}: {
+  filters: Filters;
+  days: Reading[];
+  automatic: boolean;
+  open: (target: Edit) => void;
+}) {
   const { station, role } = useStation();
   const { busy, execute, failure } = useOperation({ readOnly: true });
+  const [choices, setChoices] = useState<string[]>([]);
+  function start(period: string, availableDates: string[]) {
+    setChoices([]);
+    open({ kind: "daily", period, availableDates, version: null, values: {}, history: false });
+  }
   function add() {
     void execute(
       async (signal) => {
@@ -90,8 +119,33 @@ function AddReport({ filters, days, open }: { filters: Filters; days: Reading[];
           toast.info("本区间的独立日报已全部填报，请选择其他日期区间或修订已有记录。");
           return;
         }
-        open({ kind: "daily", period: availableDates[0], availableDates, version: null, values: {}, history: false });
+        if (automatic) setChoices(availableDates.reverse());
+        else start(availableDates[0], availableDates);
       },
+    );
+  }
+  if (choices.length > 0) {
+    return (
+      <>
+        <select
+          aria-label="新增日报的填报日期"
+          className="bg-background h-9 rounded-md border px-2 text-sm"
+          value=""
+          onChange={(event) => start(event.target.value, choices)}
+        >
+          <option value="" disabled>
+            请选择填报日期
+          </option>
+          {choices.map((date) => (
+            <option key={date} value={date}>
+              {date}
+            </option>
+          ))}
+        </select>
+        <Button size="sm" variant="outline" onClick={() => setChoices([])}>
+          取消新增
+        </Button>
+      </>
     );
   }
   return (
@@ -128,14 +182,10 @@ function ProductionList() {
   const options = stationOptions(stations);
   const stationName = options.label(station);
   const writable = role === "operator";
-  const [year, monthNumber] = month.split("-").map(Number);
-  const initial: Filters = {
-    startDate: `${month}-01`,
-    endDate: `${month}-${new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()}`,
-    limit: "all",
-  };
+  const [stationChosen, setStationChosen] = useState(false);
+  const [input, setInput] = useState(emptyFilters);
+  const { automatic, filters, monthDates } = dailyListRange(month, input);
   const [unit, setUnit] = useState<Unit>("万 kWh");
-  const [filters, setFilters] = useState(initial);
   const [selected, setSelected] = useState<Reading[]>([]);
   const [dialog, setDialog] = useState<Reading | Edit>();
   const detail = dialog && "date" in dialog ? dialog : undefined;
@@ -154,7 +204,7 @@ function ProductionList() {
   const selectedRow = selected.length === 1 ? selected[0] : undefined;
   const pageChecked = visible.every((row) => selected.includes(row));
   function change(patch: Partial<Filters>) {
-    setFilters({ ...filters, ...patch });
+    setInput({ ...input, ...patch });
     setSelected([]);
     first();
   }
@@ -192,13 +242,14 @@ function ProductionList() {
               ? `已选 ${selected.length} 条${selectedRow ? ` · ${selectedRow.date}` : ""}`
               : "生产日报列表"
           }
-          filtering={query !== queryFor(initial)}
+          filtering={stationChosen || !automatic || input.limit !== "all"}
           onSearch={() => {
             first();
             reload();
           }}
           reset={() => {
-            change(initial);
+            setStationChosen(false);
+            change(emptyFilters);
             reload();
           }}
           refresh={reload}
@@ -208,6 +259,8 @@ function ProductionList() {
                 {writable && (
                   <>
                     <AddReport
+                      key={`${stationChosen}:${automatic}:${query}`}
+                      automatic={automatic}
                       filters={filters}
                       days={days}
                       open={(target) => setDialog((current) => current ?? target)}
@@ -246,12 +299,20 @@ function ProductionList() {
           <select
             id="daily-station"
             className="bg-background h-9 max-w-full rounded-md border px-2 text-sm"
-            value={station.id}
+            value={stationChosen ? station.id : ""}
             onChange={(event) => {
               const stationId = event.target.value;
-              if (options.selectable(stationId)) update({ stationId });
+              if (stationId && !options.selectable(stationId)) return;
+              if (stationId && stationId !== station.id) {
+                update({ stationId });
+                return;
+              }
+              setStationChosen(!!stationId);
+              setSelected([]);
+              first();
             }}
           >
+            <option value="">请选择</option>
             {options.sites.map((site) => (
               <option key={site.id} value={site.id} disabled={!options.selectable(site.id)}>
                 {options.label(site)}
@@ -265,7 +326,7 @@ function ProductionList() {
               id="daily-start"
               aria-label="填报开始日期"
               className="w-auto max-w-full"
-              value={filters.startDate}
+              value={input.startDate}
               onChange={(event) => change({ startDate: event.target.value })}
             />
             <span>至</span>
@@ -273,9 +334,12 @@ function ProductionList() {
               type="date"
               aria-label="填报结束日期"
               className="w-auto max-w-full"
-              value={filters.endDate}
+              value={input.endDate}
               onChange={(event) => change({ endDate: event.target.value })}
             />
+            <Button type="button" variant="outline" size="sm" onClick={() => change(monthDates)}>
+              仅看所选月
+            </Button>
           </fieldset>
           <span className="text-sm font-medium">是否限电</span>
           <Choice
@@ -285,6 +349,12 @@ function ProductionList() {
             change={(value) => change({ limit: value as Filters["limit"] })}
           />
         </ListTools>
+        {!error && (
+          <p className="px-4 pb-2 text-sm wrap-anywhere" aria-live="polite">
+            {automatic ? "默认查询（截至所选月末）" : "查询范围"} · {stationChosen ? "" : "当前站 "}
+            {stationName} · {filters.startDate} 至 {filters.endDate} · {limitOptions[filters.limit]}
+          </p>
+        )}
         <p className="text-muted-foreground px-4 pb-3 text-xs">
           {dailyTimeNote}最多查询 366 天。导出包含筛选结果的所有页。缺报显示为 —，零值照实展示。
           {writable && " 选中一条可修改或补录独立日报。删除规则待确认。"}
