@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useState } from "react";
 
-import { ArrowLeft, Download } from "lucide-react";
+import { ArrowLeft, Download, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useOperation } from "@/hooks/use-resource";
 import { errorMessage } from "@/lib/api";
 import { number, type Station } from "@/lib/power";
@@ -179,6 +180,35 @@ function choices(items: string[]): [string, string][] {
   return Array.from(new Set(items), (item) => [item, item]);
 }
 
+export function StatisticsChoice({ label, value, options, change }: ComponentProps<typeof Choice>) {
+  const prompt = label === "电站名称" ? "请选择" : `请选择${label}`;
+  const selected = options.find(([id]) => id === value)?.[1] ?? value;
+  return (
+    <Select value={`v${value}`} onValueChange={(next) => change(next.slice(1))}>
+      <div className="flex max-w-full min-w-0 items-center gap-2 text-sm">
+        <span className="shrink-0">{label}</span>
+        <SelectTrigger
+          aria-label={label}
+          title={selected || `全部${label}`}
+          className="min-w-0 *:data-[slot=select-value]:min-w-0"
+        >
+          <SelectValue>
+            <span className={value ? "truncate" : "text-muted-foreground truncate"}>{selected || prompt}</span>
+          </SelectValue>
+        </SelectTrigger>
+      </div>
+      <SelectContent position="popper" collisionPadding={8}>
+        <SelectItem value="v">全部{label}</SelectItem>
+        {options.map(([id, name]) => (
+          <SelectItem key={id} value={`v${id}`} className="[overflow-wrap:anywhere] whitespace-normal">
+            {name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export function StationComparison({ initial, back }: { initial: Filters; back: () => void }) {
   const { role, stations } = useStation();
   const report = useBusinessView() === "asset-statistics";
@@ -215,8 +245,9 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
         )
       : undefined;
   const error = blocked || (types?.error ?? stats?.error);
+  const Filter = report ? StatisticsChoice : Choice;
   const siteFilter = all && (
-    <Choice
+    <Filter
       label={report ? "电站名称" : "电站"}
       value={stationId}
       change={setStationId}
@@ -224,7 +255,7 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
     />
   );
   const energyFilter = all && (
-    <Choice label="能源类型" value={energy} change={setEnergy} options={choices(all.map((site) => site.energyType))} />
+    <Filter label="能源类型" value={energy} change={setEnergy} options={choices(all.map((site) => site.energyType))} />
   );
 
   function clearStations() {
@@ -254,7 +285,7 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
               {all && (
                 <>
                   {report ? energyFilter : siteFilter}
-                  <Choice
+                  <Filter
                     label="业主"
                     value={owner}
                     change={setOwner}
@@ -262,7 +293,8 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
                   />
                   {report ? siteFilter : energyFilter}
                   {report && (
-                    <Button size="sm" onClick={retry}>
+                    <Button type="button" size="sm" onClick={retry}>
+                      <Search />
                       统计
                     </Button>
                   )}
@@ -273,6 +305,7 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
               )}
             </div>
             <p className="text-muted-foreground text-xs leading-relaxed">
+              {report && "未选择的条件不限范围。"}
               表格和 CSV
               仅包含同时符合电站、业主和能源类型筛选的站点。全站装机按站点计一次，设备筛选只影响数量。站内区域和模型分类仅用于单站视图。
               {report && "未返回的类型留空，明确填报的零值显示为 0。核定容量未维护时显示破折号，并保留合计空值。"}
