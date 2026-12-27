@@ -125,7 +125,7 @@ export function retirementBlock(tool: Tool): string | undefined {
   return Array.from(retirementRemarks(tool, "")).length >= 1000 ? "原备注没有足够空间追加报废原因" : undefined;
 }
 
-export function retirementTarget(original: Tool, current: ToolDetail) {
+export function matchesToolVersion(original: Tool, current: ToolDetail) {
   const last = Array.isArray(current.history) && current.history.at(-1);
   const fields = [
     "version",
@@ -150,9 +150,68 @@ export function retirementTarget(original: Tool, current: ToolDetail) {
   );
 }
 
+export { matchesToolVersion as retirementTarget };
+
+export function inspectable(tool: Tool) {
+  return (
+    !!tool.id &&
+    !!tool.code &&
+    Number.isSafeInteger(tool.version) &&
+    tool.version > 0 &&
+    Object.hasOwn(activeToolStatuses, tool.status) &&
+    Number.isInteger(tool.cycleMonths) &&
+    tool.cycleMonths >= 1 &&
+    tool.cycleMonths <= 120
+  );
+}
+
+export function inspectionReceipt(tool: ToolDetail, body: Record<string, unknown>, saved: Detail | null) {
+  const { version, lastCheckDate, inspectionReport } = body;
+  if (
+    !saved ||
+    !("code" in saved) ||
+    version !== tool.version ||
+    typeof lastCheckDate !== "string" ||
+    !lastCheckDate ||
+    typeof inspectionReport !== "string" ||
+    !inspectionReport ||
+    !saved.nextCheckDate
+  )
+    return false;
+  // 沿用台账的自然月口径，目标月没有同一日时取月末。
+  const [year, month, day] = lastCheckDate.split("-").map(Number);
+  const next = new Date(Date.UTC(year, month + tool.cycleMonths, 0));
+  next.setUTCDate(Math.min(day, next.getUTCDate()));
+  if (!Number.isFinite(next.getTime())) return false;
+  const expected = {
+    ...tool,
+    version: tool.version + 1,
+    lastCheckDate,
+    nextCheckDate: next.toISOString().slice(0, 10),
+  };
+  if (!matchesToolVersion(expected, saved)) return false;
+  const last = saved.history.at(-1);
+  return (
+    last?.role === "operator" &&
+    !last.movement &&
+    !last.toolImages &&
+    last.inspectionReport === inspectionReport &&
+    tool.history.every((previous, index) => {
+      const row = saved.history[index];
+      return (
+        row?.version === previous.version &&
+        row.lastCheckDate === previous.lastCheckDate &&
+        row.nextCheckDate === previous.nextCheckDate &&
+        row.cycleMonths === previous.cycleMonths &&
+        row.inspectionReport === previous.inspectionReport
+      );
+    })
+  );
+}
+
 export function retirementReceipt(tool: ToolDetail, remarks: string, saved: Detail | null) {
   if (!saved || !("code" in saved) || saved.loan?.state !== "blocked") return false;
-  if (!retirementTarget({ ...tool, version: tool.version + 1, status: "retired", remarks }, saved)) return false;
+  if (!matchesToolVersion({ ...tool, version: tool.version + 1, status: "retired", remarks }, saved)) return false;
   const last = saved.history.at(-1);
   return last?.role === "operator" && !last.movement && !last.inspectionReport && !last.toolImages;
 }

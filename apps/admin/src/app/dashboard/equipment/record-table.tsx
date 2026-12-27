@@ -1,6 +1,6 @@
-import { type ComponentProps, Fragment, type ReactNode, useLayoutEffect, useState } from "react";
+import { type ComponentProps, Fragment, type ReactNode, useId, useLayoutEffect, useState } from "react";
 
-import { Eye, PencilLine, Trash2 } from "lucide-react";
+import { Check, Eye, PencilLine, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -14,6 +14,7 @@ import {
   eventStatuses,
   eventTypes,
   type Incident,
+  inspectable,
   type Kind,
   type Results,
   retirementBlock,
@@ -23,7 +24,7 @@ import {
 import { CheckDue, EventStatus } from "./status";
 import { LoanCell } from "./tool-loans";
 
-export type ToolView = { id: string; onCloseAutoFocus: (event: Event) => void };
+export type ToolView = { id: string; inspection?: Tool; onCloseAutoFocus: (event: Event) => void };
 
 export function toolView(id: string, trigger: HTMLButtonElement): ToolView {
   return { id, onCloseAutoFocus: (event) => restoreButtonFocus(trigger, event) };
@@ -148,6 +149,44 @@ export function RetireTool({ tool, row, onRetire }: { tool?: Tool; row?: boolean
   );
 }
 
+export function InspectionAction({
+  tool,
+  tableId,
+  open,
+}: {
+  tool: Tool;
+  tableId: string;
+  open: TableProps["onToolView"];
+}) {
+  if (!inspectable(tool)) return null;
+  const id = `${tableId}-${encodeURIComponent(JSON.stringify([tool.stationId, tool.id, tool.code]))}`;
+  return (
+    <RecordAction
+      id={id}
+      type="button"
+      kind="tools"
+      label={tool.code}
+      title="登记检验"
+      size="icon-sm"
+      variant="ghost"
+      onClick={(event) => {
+        const doc = event.currentTarget.ownerDocument;
+        open({
+          id: tool.id,
+          inspection: tool,
+          onCloseAutoFocus: (event) => {
+            // 保存后清单可能重绘，只回到同一张表中仍可见的同站、同件、同号入口。
+            const button = doc.getElementById(id);
+            if (button instanceof HTMLButtonElement) restoreButtonFocus(button, event);
+          },
+        });
+      }}
+    >
+      <Check />
+    </RecordAction>
+  );
+}
+
 function RecordTable<T extends Tool | Incident>({
   data,
   kind,
@@ -161,6 +200,7 @@ function RecordTable<T extends Tool | Incident>({
   fields,
 }: TableProps & { rows: T[]; fields: Record<string, (item: T) => string> }) {
   const { role } = useStation();
+  const tableId = useId();
   const { visible, heading, pager } = useTableRows(rows, fields);
   const [picked, setPicked] = useState<T[]>([]);
   const operator = role === "operator";
@@ -283,7 +323,10 @@ function RecordTable<T extends Tool | Incident>({
                       </RecordAction>
                     )}
                     {kind === "tools" && editable(item) && "code" in item && (
-                      <RetireTool row tool={item} onRetire={onRetire} />
+                      <>
+                        <RetireTool row tool={item} onRetire={onRetire} />
+                        <InspectionAction tool={item} tableId={tableId} open={onToolView} />
+                      </>
                     )}
                   </td>
                 </tr>

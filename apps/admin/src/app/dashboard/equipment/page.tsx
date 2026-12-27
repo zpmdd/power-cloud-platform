@@ -108,7 +108,11 @@ export default function EquipmentPage() {
   }
 
   function refreshDetail(id?: string) {
-    setDialog({ id, revision: (dialog?.revision ?? 0) + 1 });
+    setDialog({
+      id,
+      revision: (dialog?.revision ?? 0) + 1,
+      onCloseAutoFocus: dialog?.inspection && dialog.id === id ? dialog.onCloseAutoFocus : undefined,
+    });
     list.reload();
   }
 
@@ -125,7 +129,7 @@ export default function EquipmentPage() {
           : eventStatuses[record.status],
       });
     } else {
-      toast.success("台账已保存", {
+      toast.success(dialog?.inspection ? "检验记录已保存" : "台账已保存", {
         description: `${record.code} · ${record.nextCheckDate ? `下次校验 ${record.nextCheckDate}` : "未登记校验日期"}`,
       });
     }
@@ -366,6 +370,7 @@ export default function EquipmentPage() {
           kind={kind}
           id={dialog.id}
           startEditing={dialog.startEditing}
+          inspection={dialog.inspection}
           retirement={dialog.retirement}
           onCloseAutoFocus={dialog.onCloseAutoFocus}
           project={current.project || (data?.projects.length === 1 ? data.projects[0] : "")}
