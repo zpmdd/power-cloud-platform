@@ -55,6 +55,7 @@ import { PlantLineDetails } from "./plant-line-details";
 import { PlantLinePanel } from "./plant-line-panel";
 import { isLineNode } from "./plant-lines";
 import { findPlantNode, nodeDevices } from "./plant-nodes";
+import { matchesDestination, originalNodeKey, type ReleaseExpected } from "./plant-release";
 import { PlantTable } from "./plant-table";
 import { initialDisplay, PositionEditor, StationGrid } from "./position-editor";
 import { StationBasics } from "./station-basics";
@@ -135,6 +136,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   const base = stationPath(station.id, "assets");
   const [areaId, setAreaId] = useState(station.id);
   const [nodeKey, setNodeKey] = useState(station.id);
+  const [release, setRelease] = useState<ReleaseExpected>();
   const [view, setView] = useState<string>(() => assetsViewFor(business));
   const [comparing, setComparing] = useState(business === "asset-statistics");
   const stationView = operations && isStationView(view);
@@ -199,6 +201,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   const devices = list.data && stationList(list.data, station.id) ? list.data : undefined;
   const tableRows = devices && nodeDevices(devices, node);
   const nodeMissing = directoryTitle && nodeKey !== station.id && !node;
+  const destination = release?.stationId === station.id && originalNodeKey(release) === nodeKey ? release : undefined;
   const current = selected ? devices?.find((item) => item.id === selected) : devices?.[0];
 
   // Older station services have no classification endpoint. Keep the tree available across empty filters.
@@ -255,6 +258,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
 
   function filter(next: Filters) {
     if (!canLeavePosition()) return;
+    setRelease(undefined);
     setShowNeighbors(false);
     setSelected("");
     setFilters(next);
@@ -262,6 +266,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
 
   function choose(id: string, key = id, members = false) {
     if (!canLeavePosition()) return;
+    setRelease(undefined);
     setShowNeighbors(false);
     setSelected("");
     setAreaId(id);
@@ -590,6 +595,18 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               />
             )}
             <TabsContent value={deviceView}>
+              {destination && (
+                <p role="status" className="bg-muted mx-4 my-2 rounded-md p-3 text-sm wrap-anywhere">
+                  {destination.deviceName} · {destination.deviceId} · 原分区 {destination.areaName}（
+                  {destination.areaId}）{node && node.name !== destination.areaName && ` · 目录「${node.name}」`} · 归属
+                  V{destination.beforeVersion + 1} ·{" "}
+                  {node &&
+                  ledger?.some((row) => matchesDestination(row, destination)) &&
+                  tableRows?.some((row) => matchesDestination(row, destination))
+                    ? "已解除厂站归属，可在本行查看归属历史。"
+                    : "解除去向尚未核清。若目录未更新，请刷新清单核对，勿重复提交。"}
+                </p>
+              )}
               {nodeMissing && <Empty>{inventory.data ? "原节点不在本站目录，请重新选取。" : notice}</Empty>}
               {!nodeMissing && !tableRows && <Pending {...list} />}
               {!nodeMissing && tableRows && (
@@ -604,10 +621,19 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                       ledger={ledger}
                       preset={node?.preset}
                       assigned={(key) => {
+                        setRelease(undefined);
                         setAreaId(station.id);
                         setNodeKey(key);
                         setFilters(emptyFilters);
                         setSelected("");
+                        refreshAssignments();
+                      }}
+                      released={(expected) => {
+                        setRelease(expected);
+                        setAreaId(expected.areaId);
+                        setNodeKey(originalNodeKey(expected));
+                        setSelected("");
+                        areas.reload();
                         refreshAssignments();
                       }}
                       open={open}

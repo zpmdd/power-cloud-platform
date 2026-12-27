@@ -13,6 +13,16 @@ import {
   plantTarget,
   targetKey,
 } from "../src/app/dashboard/assets/plant-nodes";
+import {
+  type AssignmentChange,
+  matchesDestination,
+  matchesHistory,
+  matchesImpact,
+  matchesRelease,
+  originalNodeKey,
+  releaseReason,
+} from "../src/app/dashboard/assets/plant-release";
+import { AssignmentVersions, ReleaseButton, ReleaseSummary } from "../src/app/dashboard/assets/plant-release-dialog";
 import { assignmentLabel } from "../src/app/dashboard/assets/plant-table";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -195,4 +205,81 @@ test("虚构运维目录分列一次设备直属与合计，直列厂区线路�
   assert.deepEqual(nodeDevices(rows, second.children[0]), [rows[3]]);
   assert.deepEqual(nodeDevices(rows, original), [rows[4]]);
   assert.deepEqual(nodeDevices(rows, yard.total), rows.slice(2, 4));
+});
+
+function impactFields(item: Asset, beforeTarget: PlantTarget, lineMembers: number) {
+  return {
+    stationId: root.id,
+    deviceId: item.id,
+    deviceName: item.name,
+    areaId: item.areaId,
+    areaPath: item.areaPath,
+    areaName: item.areaName,
+    beforeVersion: 1,
+    beforeTarget,
+    branchMembers: 1,
+    branchRemaining: 0,
+    lineMembers,
+    lineRemaining: lineMembers - 1,
+  };
+}
+
+test("虚构厂站归属按单选与本行分列，方阵末台按整站核对同线剩余成员", () => {
+  const target = { kind: "collector", lineName: "虚构同名线", arrayName: "虚构东阵" } as const;
+  const selected = asset("丙", target);
+  const row = asset("丁", { ...target, arrayName: "虚构西阵" });
+  const review = () => undefined;
+  const toolbar = renderToStaticMarkup(createElement(ReleaseButton, { selected, review }));
+  const inline = renderToStaticMarkup(createElement(ReleaseButton, { row, review }));
+  assert.match(toolbar, /解除所选厂站归属 虚构设备丙 · 丙 · V1/);
+  assert.match(inline, /解除本行厂站归属 虚构设备丁 · 丁 · V1/);
+  const { ledger } = plantDirectory(root, [
+    asset("甲", null),
+    asset("乙", { kind: "outgoing", lineName: target.lineName }),
+    selected,
+    row,
+    asset("戊", null),
+  ]);
+  assert.ok(ledger);
+  const expected = impactFields(selected, target, 2);
+  assert.ok(matchesImpact({ version: 1, expected }, selected, ledger));
+  assert.equal(originalNodeKey(expected), "demo-A11");
+  const html = renderToStaticMarkup(createElement(ReleaseSummary, { expected }));
+  assert.ok(html.includes("厂区 / 集电线路 / 虚构同名线 / 虚构东阵 · V1"));
+  assert.match(html, /虚构原方阵.*该分支 1 台，解除后余 0 台.*整条线路 2 台，解除后余 1 台/);
+});
+
+test("虚构厂站归属按原键保留末台线路档案，根直属去向与已有两版历史对应", () => {
+  const target = { kind: "outgoing", lineName: "虚构送出线" } as const;
+  const item = { ...asset("甲", target), areaId: root.id, areaName: root.name, areaPath: [root.id] };
+  const expected = impactFields(item, target, 1);
+  assert.ok(matchesImpact({ version: 1, expected }, item, [item]));
+  assert.equal(originalNodeKey(expected), "demo/direct");
+  assert.match(renderToStaticMarkup(createElement(ReleaseSummary, { expected })), /站直属设备.*无成员线路档案/);
+  const released = { version: 2, target: null, released: true } as const;
+  const current = { ...item, plantAssignment: released };
+  const rows: AssignmentChange[] = [
+    {
+      ...expected,
+      ...released,
+      action: "release",
+      reason: "虚构调整",
+      role: "operator",
+      at: "2026-10-12T12:00:00+08:00",
+    },
+    {
+      stationId: root.id,
+      deviceId: item.id,
+      version: 1,
+      action: "assign",
+      target,
+      role: "operator",
+      at: "2026-10-11T12:00:00+08:00",
+    },
+  ];
+  assert.ok(matchesRelease(rows[0], item, expected, releaseReason(" 虚构调整 ")));
+  assert.ok(matchesDestination(current, expected));
+  assert.ok(matchesHistory(rows, current));
+  const html = renderToStaticMarkup(createElement(AssignmentVersions, { rows }));
+  assert.match(html, /V2 · 解除归属.*虚构送出线.*站直属设备.*虚构调整.*V1 · 登记归属.*变更前 · 未记录/);
 });

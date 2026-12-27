@@ -42,6 +42,8 @@ import {
   saveRecord,
   validDegrees,
 } from "./plant-record";
+import { type ReleaseExpected, releaseUnavailable } from "./plant-release";
+import { AssignmentHistory, ReleaseButton, ReleaseDialog } from "./plant-release-dialog";
 
 type Change = { item: Asset; action: "设置位置" | "位置锁定" | "位置解锁" | RecordAction };
 type Props = {
@@ -51,6 +53,7 @@ type Props = {
   ledger?: Asset[];
   preset?: TargetDraft;
   assigned: (key: string) => void;
+  released: (expected: ReleaseExpected) => void;
   operations: boolean;
   open: OpenDevice;
   locate: (id: string, target?: "map" | "positions") => void;
@@ -496,6 +499,7 @@ function PageRows({
   ledger,
   preset,
   assigned,
+  released,
   open,
   locate,
   binding,
@@ -506,6 +510,7 @@ function PageRows({
   const [checked, check] = useState<string[]>([]);
   const [change, setChange] = useState<Change>();
   const [assigning, setAssigning] = useState(false);
+  const [releasing, setReleasing] = useState<Asset>();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const operator = role === "operator";
   const showClass = classification || (operations && classes.length > 0);
@@ -513,6 +518,12 @@ function PageRows({
   const all = devices.length > 0 && checked.length === devices.length;
   const labels = classLabels(classes);
   const canBind = selected && bindingClass(classes, selected);
+  const canReview = classification && operator && ledger && devices.some((row) => !releaseUnavailable(row));
+  function review(item: Asset, button: HTMLButtonElement) {
+    if (!canReview || releaseUnavailable(item) || assigning || change || releasing) return;
+    trigger.current = button;
+    setReleasing(item);
+  }
   function edit(item: Asset, action: Change["action"], button: HTMLButtonElement) {
     trigger.current = button;
     setChange({ item, action });
@@ -569,6 +580,15 @@ function PageRows({
               {operator ? "绑定模型分类" : "分类绑定详情"}
             </Button>
           )}
+          {classification &&
+            operator &&
+            (canReview ? (
+              <ReleaseButton selected={selected} review={review} />
+            ) : (
+              <span className="text-muted-foreground text-xs">
+                {ledger ? "本页没有可解除的厂站归属，原分区和固定节点保留。" : "整站归属资料未核清，暂不能解除。"}
+              </span>
+            ))}
           <span className="text-muted-foreground text-xs" role="status">
             本页已选 {checked.length} 台 · 请单选操作{!operator && " · 只读"}
           </span>
@@ -657,8 +677,12 @@ function PageRows({
                     </button>
                     <p className="text-muted-foreground text-xs">{item.id}</p>
                     <p className="text-muted-foreground mt-1 max-w-52 text-xs wrap-anywhere whitespace-normal">
-                      归属 · {assignmentLabel(item)}
+                      归属 ·{" "}
+                      {classification && !validAssignment(item.plantAssignment)
+                        ? `${item.areaName}（归属资料未提供或不完整）`
+                        : assignmentLabel(item)}
                     </p>
+                    {classification && <AssignmentHistory item={item} />}
                     {operations && item.bayCode && (
                       <p className="text-muted-foreground text-xs @3xl:hidden">间隔 {item.bayCode}</p>
                     )}
@@ -786,6 +810,7 @@ function PageRows({
                         <PencilLine />
                       </Button>
                     )}
+                    {canReview && <ReleaseButton row={item} review={review} />}
                     {!operations && !operator && !item.marked && "—"}
                   </td>
                 </tr>
@@ -804,6 +829,23 @@ function PageRows({
           </tbody>
         </table>
       </div>
+      {releasing && ledger && (
+        <ReleaseDialog
+          item={releasing}
+          ledger={ledger}
+          reportEdit={reportEdit}
+          close={(reload) => {
+            setReleasing(undefined);
+            if (reload) refresh();
+            else trigger.current?.focus({ preventScroll: true });
+          }}
+          saved={(expected) => {
+            check([]);
+            setReleasing(undefined);
+            released(expected);
+          }}
+        />
+      )}
       {assigning && ledger && (
         <AssignmentDialog
           ledger={ledger}
