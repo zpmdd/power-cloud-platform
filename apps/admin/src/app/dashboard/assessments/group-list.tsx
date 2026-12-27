@@ -33,6 +33,7 @@ import {
   matchesGroup,
   sources,
 } from "./group-rows";
+import { OriginalListTotal } from "./original-fields";
 import { ProgressDialog } from "./progress-dialog";
 
 const defaults = { start: "1", end: "12", status: "all", groupStatus: "all", source: "auto" };
@@ -268,7 +269,11 @@ function List({ scope }: { scope: Scope }) {
                     <tr key={group.key}>
                       {assessmentCells(group, label(group.site)).map((cell, i) => (
                         <td key={assessmentHeaders[i]} className={i >= 3 && i <= 7 ? "text-right" : undefined}>
-                          {cell ?? (i === 7 && group.conflicting ? "原单总额不一致" : "未提供")}
+                          {i === 7 ? (
+                            <OriginalListTotal total={group.total} conflicting={group.conflicting} />
+                          ) : (
+                            (cell ?? "未提供")
+                          )}
                         </td>
                       ))}
                       <td>
@@ -316,7 +321,7 @@ function List({ scope }: { scope: Scope }) {
           {!groups.length && <Empty>当前范围暂无符合条件的考核记录。</Empty>}
           <p className="text-muted-foreground px-4 py-2 text-xs">
             原单优先按笔取原单，未登记原单的记录取整数台账。两种来源分别汇总。整组考核状态由运行员按原单登记，未登记保留空态，整数台账不适用。逐笔状态单独筛选。
-            同站、同月、同单位且标识相同的原单才合并，缺标识逐笔列出。分项缺值时不补零。总额按原单登记，符号及结算规则待确认。
+            同站、同月、同单位且标识相同的原单才合并，缺标识逐笔列出。分项缺值时不补零。总额保留原单符号和精度，红色仅标示已登记的负总额。结算规则待确认。
             {role === "operator" && "行内修改仅登记原单进度，删除规则待确认。"}
             {!canExport && "当前服务未提供可核对的版本，暂不能导出。"}
           </p>

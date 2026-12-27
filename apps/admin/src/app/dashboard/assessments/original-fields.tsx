@@ -3,6 +3,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import type { Original } from "./assessments";
+import type { Group } from "./group-rows";
 import { decimalPattern, originalNumbers, originalUnits } from "./original";
 
 export function OriginalFields({
@@ -67,6 +68,13 @@ export function OriginalFields({
       })}
     </fieldset>
   );
+}
+
+export function OriginalListTotal({ total, conflicting }: Pick<Group, "total" | "conflicting">) {
+  if (conflicting) return "原单总额不一致";
+  if (total?.startsWith("-") && /[1-9]/.test(total))
+    return <strong className="font-medium text-red-700 dark:text-red-300">{total}</strong>;
+  return total ?? "未提供";
 }
 
 export function OriginalDetails({ data }: { data: Original }) {
