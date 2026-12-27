@@ -38,15 +38,28 @@ export function sidebarSections(groups: PageGroup[], page?: Page, preview?: stri
   };
 }
 
+// 仅默认生产目录的这次切换联动收起旧组，手动重开后解除，不改工作台的折叠偏好。
+export function foldedSiblingAfterOpen(rows: ReturnType<typeof sidebarRows>, id: string, previous?: string) {
+  const reports = "work-production-reports";
+  if (id === "work-production-safety" && rows.some((row) => row.id === reports && row.open)) return reports;
+  return previous === id ? undefined : previous;
+}
+
 // 新生产目录先展示各组标题，已展开的组和当前入口继续遵循工作台的手动折叠设置。
-export function sidebarRows(groups: PageGroup[], current: Page | undefined, folded: string[], expanded: string[]) {
+export function sidebarRows(
+  groups: PageGroup[],
+  current: Page | undefined,
+  folded: string[],
+  expanded: string[],
+  foldedSibling?: string,
+) {
   return groups.map((group) => {
     const { id, label } = group;
     const active = contains(group, current);
     const direct = id === directGroup;
     const production = id.startsWith(productionPrefix);
     const initial = production && !expanded.includes(id);
-    const open = direct || (!folded.includes(id) && (!initial || active));
+    const open = direct || (id !== foldedSibling && !folded.includes(id) && (!initial || active));
     const short = production && label.startsWith("生产") ? label.slice(2, 4) : shortGroupLabel(label);
     return { ...group, active, direct, initial, open, short };
   });

@@ -11,7 +11,7 @@ import { WorkspaceLink } from "../workspace/workspace";
 import { useSidebarSections } from "./section-navigation";
 import styles from "./sidebar.module.css";
 import { type Bounds, resizeOffset } from "./sidebar-scroll";
-import { sidebarRows } from "./sidebar-sections";
+import { foldedSiblingAfterOpen, sidebarRows } from "./sidebar-sections";
 
 function shift(row: Bounds | undefined, offset: number) {
   return row && { top: row.top + offset, bottom: row.bottom + offset };
@@ -36,7 +36,11 @@ export function NavMain() {
   const { folded, toggleGroup, groups: allGroups } = useMenuWorkspace();
   const { current, groups, selected } = useSidebarSections();
   const [expanded, setExpanded] = useState<string[]>([]);
-  const rows = useMemo(() => sidebarRows(groups, current, folded, expanded), [groups, current, folded, expanded]);
+  const [foldedSibling, setFoldedSibling] = useState<string>();
+  const rows = useMemo(
+    () => sidebarRows(groups, current, folded, expanded, foldedSibling),
+    [groups, current, folded, expanded, foldedSibling],
+  );
   const { setOpenMobile, isMobile } = useSidebar();
   const menu = useRef<HTMLElement>(null);
   const marker = useRef<HTMLDivElement>(null);
@@ -140,7 +144,10 @@ export function NavMain() {
                   className={styles.heading}
                   onClick={(event) => {
                     toggled.current = event.currentTarget;
-                    if (!open && initial) setExpanded([...expanded, id]);
+                    if (!open) {
+                      if (initial) setExpanded([...expanded, id]);
+                      setFoldedSibling(foldedSiblingAfterOpen(rows, id, foldedSibling));
+                    }
                     if (open || folded.includes(id)) toggleGroup(id);
                   }}
                   aria-label={label}
