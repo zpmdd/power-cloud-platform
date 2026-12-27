@@ -296,7 +296,10 @@ export function TaskList({
         {mode === "execute" && canAct && " · 运行员可填报或补充"}
         {mode === "review" && canAct && " · 审核员可退回或归档"}
         {!canAct && !canAdjust && " · 本页只读"}
-        {!locatedId && " · 年度和月份按计划开始日筛选"}
+        {!locatedId &&
+          (byWorkYear
+            ? " · 年度按下达年度筛选，未记录时取计划开始年。月份按计划开始月筛选"
+            : " · 年度和月份按计划开始日筛选")}
       </span>
     </>
   );
