@@ -28,6 +28,7 @@ import { ComponentImport } from "../assets/component-import";
 import { RegisterBatches } from "./register-batches";
 import { RegisterDetails, RegisterEdit, type RegisterRow } from "./register-details";
 import { RegisterDraft } from "./register-draft";
+import { ImpactButton, impactTarget } from "./register-impact";
 import { RegisterActions } from "./register-import";
 import { RegisterTools, useRegisterRows } from "./register-list";
 import { type Draft, type ManualRow, runStates, validManualList } from "./register-manual";
@@ -212,7 +213,8 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
     filters.status !== applied.status ||
     filters.source !== applied.source ||
     filters.runState !== applied.runState;
-  const retirementBlocked = !manualReady || pending || !!draft || !!editing || !!retiring || !!changeNotice;
+  const impactBlocked = pending || !!draft || !!editing || !!retiring || !!changeNotice;
+  const retirementBlocked = !manualReady || impactBlocked;
   function focusMore(event: Event) {
     const trigger = moreTrigger.current;
     if (!trigger?.isConnected) return;
@@ -343,7 +345,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
         </p>
         <p>
           {writable && "退役留档仅限本页勾选的一条在册手工档案或操作所在行。"}
-          停运不等于退役。已接入设备须先核清在办业务、点位和历史引用，暂不提供退役。
+          停运不等于退役。已接入设备由接入目录管理，勾选本页一台或在行末查看退役影响，台账不提供接入设备退役。
         </p>
         <p>运行状态由台账登记，不代表实时工况。未登记容量时显示可用的型号容量。容量、数量和运行状态不随样表导入。</p>
         {role !== "operator" && <p>{roles[role].name}只读，可下载样表和查看历史记录，不能修订、预检或导入台账。</p>}
@@ -411,13 +413,16 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                         <PencilLine />
                         修改
                       </Button>
-                      <RetireButton one={one} blocked={retirementBlocked} review={setRetiring} />
+                      {one?.source !== "connected" && (
+                        <RetireButton one={one} blocked={retirementBlocked} review={setRetiring} />
+                      )}
                       <Button size="sm" variant="outline" disabled={!one || pending} onClick={() => one && copy(one)}>
                         <Copy />
                         复制
                       </Button>
                     </>
                   )}
+                  <ImpactButton target={impactBlocked ? undefined : impactTarget(station.id, one, checked)} />
                   <RetiredManuals />
                   <Popover open={more === "actions"} onOpenChange={(open) => setMore(open ? "actions" : undefined)}>
                     <PopoverTrigger asChild>
@@ -636,6 +641,12 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                                 </Button>
                                 <RetireButton row={row} blocked={retirementBlocked} review={setRetiring} />
                               </>
+                            )}
+                            {row.source === "connected" && (
+                              <ImpactButton
+                                inline
+                                target={impactBlocked ? undefined : impactTarget(station.id, row, registered)}
+                              />
                             )}
                           </div>
                         </td>
