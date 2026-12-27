@@ -45,6 +45,20 @@ class DefectCase(unittest.TestCase):
 
 
 class ReportFieldsTest(DefectCase):
+    def test_department_mark_is_separate_from_results(self):
+        item = self.call(body=dict(REPORT))
+        path = item["id"] + "/actions"
+        result = dict(qualified=True, completedLate=False, sourceNote="虚构验收资料")
+        mark = dict(value=False, sourceNote="虚构原单甲")
+        self.call(path, dict(action="progress", version=1, note="摘录结果", historicalResult=result))
+        updated = self.call(path, dict(action="progress", version=2, note="摘录原单", departmentMark=mark))
+        history = self.call(item["id"])["history"]
+        self.assertEqual(updated["history"], history)
+        self.assertEqual(history[1]["historicalResult"], result)
+        self.assertNotIn("departmentMark", history[1])
+        self.assertEqual(history[2]["departmentMark"], mark)
+        self.assertNotIn("historicalResult", history[2])
+
     def test_monthly_qualification_matches_registered_results(self):
         with patch("modules.defects.now", return_value="2027-07-05T12:00:00+08:00"):
             item = self.call(body=dict(REPORT, description="虚构设备的月度合格记录"))
