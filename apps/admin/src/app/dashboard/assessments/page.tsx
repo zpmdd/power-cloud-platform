@@ -168,6 +168,7 @@ function Records() {
                 supportsOriginal: data.supportsOriginal,
                 supportsOriginalItemName: data.supportsOriginalItemName,
                 supportsGroupProgress: data.supportsGroupProgress,
+                supportsGroupBasis: data.supportsGroupBasis,
               })
             }
           >
@@ -336,9 +337,12 @@ function Records() {
                                 setSelection({
                                   id: row.id,
                                   month: row.month,
+                                  version: row.version,
+                                  hasOriginal: !!row.original,
                                   supportsOriginal: data.supportsOriginal,
                                   supportsOriginalItemName: data.supportsOriginalItemName,
                                   supportsGroupProgress: data.supportsGroupProgress,
+                                  supportsGroupBasis: data.supportsGroupBasis,
                                 })
                               }
                             >

@@ -29,14 +29,12 @@ import {
   assessmentCells,
   assessmentGroups,
   assessmentHeaders,
-  type Group,
   groupStatuses,
   itemStatuses,
   matchesGroup,
   sources,
 } from "./group-rows";
 import { AssessmentAmount } from "./original-fields";
-import { ProgressDialog } from "./progress-dialog";
 
 const defaults = { start: "1", end: "12", status: "all", groupStatus: "all", source: "auto" };
 const months = Array.from({ length: 12 }, (_, i) => String(i + 1));
@@ -55,6 +53,9 @@ async function readGroups(site: Station, role: Role, signal: AbortSignal, query:
     supportsOriginal: report.supportsOriginal,
     supportsOriginalItemName: report.supportsOriginalItemName,
     supportsGroupProgress: report.supportsGroupProgress,
+    supportsGroupBasis: report.supportsGroupBasis,
+    supportsVerifiedGroupProgress: report.supportsVerifiedGroupProgress,
+    groupBases: report.groupBases,
     snapshot: report.snapshot,
     groups: assessmentGroups(site, report.records, source),
   };
@@ -80,6 +81,7 @@ function Register({ reports, scope, close }: { reports: SiteReport[]; scope: Sco
           supportsOriginal: target.supportsOriginal,
           supportsOriginalItemName: target.supportsOriginalItemName,
           supportsGroupProgress: target.supportsGroupProgress,
+          supportsGroupBasis: target.supportsGroupBasis,
         }}
         target={{ id, name: label(target.site), month: `${filters.year}-${period.padStart(2, "0")}` }}
         close={close}
@@ -133,15 +135,15 @@ export function GroupViewButton({ label, onClick }: { label: string; onClick: Mo
   );
 }
 
-export function GroupProgressButton({ label, onClick }: { label: string; onClick: () => void }) {
+export function GroupEditButton({ label, onClick }: { label: string; onClick: MouseEventHandler<HTMLButtonElement> }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={`登记整组考核进度 ${label}`} onClick={onClick}>
+        <Button variant="ghost" size="icon-sm" aria-label={`修改 ${label}`} onClick={onClick}>
           <PencilLine />
         </Button>
       </TooltipTrigger>
-      <TooltipContent>修改（仅整组考核进度）</TooltipContent>
+      <TooltipContent>修改</TooltipContent>
     </Tooltip>
   );
 }
@@ -172,7 +174,6 @@ function List({ scope }: { scope: Scope }) {
   const [dialog, open] = useState<GroupView | "add" | null>(null);
   const groupReport = dialog && dialog !== "add" ? reports?.find((r) => r.site.id === dialog.group.site.id) : undefined;
   const close = () => open(null);
-  const [editing, edit] = useState<Group | null>(null);
   const canExport = reports?.every((r) => isSnapshot(r.snapshot));
   return (
     <section className="panel min-w-0 overflow-hidden">
@@ -290,9 +291,7 @@ function List({ scope }: { scope: Scope }) {
               </thead>
               <tbody>
                 {visible.map((group) => {
-                  const title = `${label(group.site)} ${group.month} ${group.unit} ${group.reference ?? ""}`;
-                  const canRegister =
-                    group.original && reports.some((r) => r.site.id === group.site.id && r.supportsGroupProgress);
+                  const title = `${label(group.site)} ${group.month} ${group.unit} ${group.reference ?? (group.original ? group.items.map((row) => row.id).join("、") : "整数台账")}`;
                   return (
                     <tr key={group.key}>
                       {assessmentCells(group, label(group.site)).map((cell, i) => (
@@ -316,7 +315,10 @@ function List({ scope }: { scope: Scope }) {
                         />
                         {role === "operator" && (
                           <>
-                            {canRegister && <GroupProgressButton label={title} onClick={() => edit(group)} />}
+                            <GroupEditButton
+                              label={title}
+                              onClick={(event) => open({ ...groupView(group, event.currentTarget), editing: true })}
+                            />
                             <span title="删除规则待确认">
                               <Button variant="ghost" size="icon-sm" aria-label={`${title} 删除待确认`} disabled>
                                 <Trash2 />
@@ -335,26 +337,15 @@ function List({ scope }: { scope: Scope }) {
           <p className="text-muted-foreground px-4 py-2 text-xs">
             原单优先按笔取原单，未登记原单的记录取整数台账。两种来源分别汇总。整组考核状态由运行员按原单登记，未登记保留空态，整数台账不适用。逐笔状态单独筛选。
             同站、同月、同单位且标识相同的原单才合并，缺标识逐笔列出。未提供的金额留空，分项缺值不补零。原单金额保留符号和精度，红色标示非零负金额。结算规则待确认。
-            {role === "operator" && "行内修改仅登记原单进度，删除规则待确认。"}
+            {role === "operator" && "修改可逐笔核对补登条件，整组进度须从原单行单独核对。删除规则待确认。"}
             {!canExport && "当前服务未提供可核对的版本，暂不能导出。"}
           </p>
           {pager}
         </>
       )}
-      {editing && (
-        <ProgressDialog group={editing} name={label(editing.site)} close={() => edit(null)} reload={reload} />
-      )}
       {dialog === "add" && reports && <Register reports={reports} scope={scope} close={close} />}
       {dialog && dialog !== "add" && (
-        <GroupDetail
-          {...dialog}
-          supportsOriginal={groupReport?.supportsOriginal}
-          supportsOriginalItemName={groupReport?.supportsOriginalItemName}
-          supportsGroupProgress={groupReport?.supportsGroupProgress}
-          name={label(dialog.group.site)}
-          close={close}
-          reload={reload}
-        />
+        <GroupDetail {...dialog} report={groupReport} name={label(dialog.group.site)} close={close} reload={reload} />
       )}
     </section>
   );

@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
-import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, isSnapshot, jsonRequest, stationPath } from "@/lib/api";
 import { monthLabel, number, roles, timestamp } from "@/lib/power";
 
 import { useScopeChangeNotice, useStation } from "../_components/scope";
@@ -25,26 +25,44 @@ import {
   type Detail,
   type Item,
   kinds,
+  matchesReport,
   type Original,
   parseFen,
   progressLabels,
+  type Report,
   type Supplement,
   statuses,
   yuan,
 } from "./assessments";
+import { newOriginalGroup } from "./group-progress";
 import { originalForService, validOriginal } from "./original";
 import { OriginalDetails, OriginalFields } from "./original-fields";
 import { Attachment, SupplementFields } from "./supplement";
 
 export type Selection = (
   | { items: Item[]; supportsSupplement?: boolean }
-  | { id: string; month: string; originalView?: boolean }
+  | { id: string; month: string; version: number; hasOriginal: boolean; originalView?: boolean }
 ) & {
   supportsOriginal?: boolean;
   supportsOriginalItemName?: boolean;
   supportsGroupProgress?: boolean;
+  supportsGroupBasis?: boolean;
 };
 const actions = { register: "登记", original: "补登原单", confirm: "确认处理" };
+
+function originalBlock(selection: Extract<Selection, { id: string }>, record: Detail) {
+  if (record.status === "confirmed") return "该笔已确认，资料只读。";
+  if (record.supplement?.original || record.original) return "该笔已有原单，缺项也不能重复补登。";
+  if (!selection.supportsOriginal) return "当前服务不支持补登原单。";
+  if (
+    selection.hasOriginal ||
+    record.status !== "pending" ||
+    selection.version !== record.version ||
+    !Number.isSafeInteger(record.version) ||
+    record.version < 1
+  )
+    return "列表和该笔资料已不一致，请刷新后核对。";
+}
 
 export function RecordDetails({
   record,
@@ -58,6 +76,9 @@ export function RecordDetails({
   const original = record.supplement?.original && originalForService(record.supplement.original, allowItemName);
   return (
     <div className="space-y-4">
+      <p className="text-sm wrap-anywhere">
+        记录号　{record.id} · V{record.version}
+      </p>
       <dl className="bg-muted/60 grid grid-cols-2 gap-3 rounded-lg p-3 text-[0.8125rem] tabular-nums">
         {[
           [original?.itemName ? "台账考核项" : "考核项", record.itemName],
@@ -124,7 +145,7 @@ export function AssessmentDialog({
   const current = useStation();
   const { role } = current;
   const station = target ?? current.station;
-  const month = target?.month ?? current.month;
+  const month = "month" in selection ? selection.month : (target?.month ?? current.month);
   const base = stationPath(station.id, "assessments");
   const path = "id" in selection ? `${base}/${encodeURIComponent(selection.id)}` : null;
   const detail = useResource<Detail>(role, path);
@@ -149,14 +170,24 @@ export function AssessmentDialog({
     detail.data.id === selection.id &&
     detail.data.month === selection.month;
   const confirm = validRecord && detail.data?.status === "pending" && role === "reviewer";
-  const attach =
-    selection.supportsOriginal &&
-    validRecord &&
-    role === "operator" &&
-    detail.data?.status === "pending" &&
-    !detail.data.supplement?.original;
+  const blocked = validRecord && detail.data && originalBlock(selection, detail.data);
+  const attach = validRecord && role === "operator" && !blocked;
   const withOriginal = attach || include;
-  const setInitial = withOriginal && selection.supportsGroupProgress && progress !== "keep";
+  const initialOption = withOriginal && selection.supportsGroupProgress && !!original.unit;
+  const monthQuery = new URLSearchParams({ month });
+  const lookup = useResource<Report>(
+    role,
+    initialOption && selection.supportsGroupBasis && original.reference ? `${base}?${monthQuery}` : null,
+  );
+  const fullMonth =
+    lookup.data &&
+    matchesReport(lookup.data, station.id, monthQuery, false) &&
+    lookup.data.supportsGroupBasis &&
+    lookup.data.groupBases
+      ? lookup.data
+      : undefined;
+  const canInitialize = initialOption && newOriginalGroup(original, fullMonth);
+  const setInitial = canInitialize && progress !== "keep";
   const changedOriginal = Object.values(original).some(Boolean) || setInitial;
   useScopeChangeNotice(
     changedOriginal ||
@@ -199,13 +230,16 @@ export function AssessmentDialog({
         <DialogHeader>
           <DialogTitle>{register ? "登记奖惩" : "考核明细"}</DialogTitle>
           <DialogDescription>
-            {station.name} · {monthLabel("month" in selection ? selection.month : month)} · 本机虚构台账
+            {station.name} · {monthLabel(month)} · 本机虚构台账
           </DialogDescription>
         </DialogHeader>
         {path && !detail.data && <Pending {...detail} />}
         {detail.data &&
           (validRecord ? (
-            <RecordDetails record={detail.data} originalView={selection.originalView} allowItemName={allowItemName} />
+            <>
+              <RecordDetails record={detail.data} originalView={selection.originalView} allowItemName={allowItemName} />
+              {role === "operator" && blocked && <p className="text-muted-foreground text-sm">{blocked}</p>}
+            </>
           ) : (
             <Pending error="记录与所选电站或月份不符。" reload={detail.reload} />
           ))}
@@ -245,12 +279,26 @@ export function AssessmentDialog({
                   });
                   if (withOriginal) {
                     const copy = saved.supplement?.original;
+                    const entry = Array.isArray(saved.history) ? saved.history.at(-1) : undefined;
                     if (
                       !copy ||
-                      (setInitial && saved.groupProgress?.status !== progress) ||
+                      (setInitial &&
+                        (!isSnapshot(saved.groupProgress?.id) || saved.groupProgress?.status !== progress)) ||
                       saved.stationId !== station.id ||
-                      saved.month !== ("month" in selection ? selection.month : month) ||
-                      ("id" in selection && selection.id !== saved.id) ||
+                      saved.month !== month ||
+                      !saved.id ||
+                      saved.status !== "pending" ||
+                      saved.version !== ("id" in selection ? selection.version + 1 : 1) ||
+                      entry?.version !== saved.version ||
+                      entry.action !== (attach ? "original" : "register") ||
+                      entry.note !== note.trim() ||
+                      entry.role !== role ||
+                      ("id" in selection &&
+                        (selection.id !== saved.id ||
+                          saved.itemId !== detail.data?.itemId ||
+                          saved.value !== detail.data?.value ||
+                          saved.amountFen !== detail.data?.amountFen ||
+                          saved.kind !== detail.data?.kind)) ||
                       (Object.keys(original) as (keyof Original)[]).some((key) => copy[key] !== original[key])
                     )
                       throw new ApiError("原单回执不符，请刷新后核对。", 409);
@@ -348,6 +396,7 @@ export function AssessmentDialog({
                       disabled={busy || reading}
                       onChange={(e) => {
                         setInclude(e.target.checked);
+                        setProgress("keep");
                         if (!e.target.checked) setDraft(originalForService(draft, false));
                       }}
                     />
@@ -373,13 +422,22 @@ export function AssessmentDialog({
               <OriginalFields
                 data={original}
                 allowItemName={allowItemName}
-                change={setDraft}
+                change={(next) => {
+                  if (next.reference !== draft.reference || next.unit !== draft.unit) setProgress("keep");
+                  setDraft(next);
+                }}
                 disabled={busy || reading}
               />
             )}
-            {withOriginal && selection.supportsGroupProgress && (
+            {initialOption && !canInitialize && (
+              <p role="status" className="text-muted-foreground text-xs">
+                {fullMonth ? "该原单组已有成员，保留原进度，未登记则留空。" : "尚未核清原月组依据，仅保留原进度。"}{" "}
+                如需调整，请在原单行核对整组。
+              </p>
+            )}
+            {canInitialize && (
               <div className="space-y-2">
-                <Label htmlFor="assessment-progress">整组考核状态（选填）</Label>
+                <Label htmlFor="assessment-progress">新原单组初始进度（选填）</Label>
                 <Select value={progress} onValueChange={setProgress} disabled={busy || reading}>
                   <SelectTrigger id="assessment-progress" className="w-full">
                     <SelectValue />
@@ -394,7 +452,7 @@ export function AssessmentDialog({
                   </SelectContent>
                 </Select>
                 <p className="text-muted-foreground text-xs">
-                  仅登记原单进度，不改变逐笔状态。调整已有进度请从整组行内操作。
+                  仅新组可随本笔初登，原因取登记说明。加入已有组沿用原进度，不改变逐笔状态。
                 </p>
               </div>
             )}

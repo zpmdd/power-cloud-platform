@@ -37,6 +37,18 @@ type YearPeriod =
   | { periodType?: "year"; year: string }
   | { periodType: "range"; year: string; startMonth: number; endMonth: number };
 
+export type GroupMember = { recordId: string; version: number; status: Assessment["status"] };
+export type GroupBasis = {
+  stationId: string;
+  month: string;
+  groupId: string;
+  unit: string;
+  reference: string | null;
+  members: GroupMember[];
+  progressVersion: number;
+  groupProgress: GroupProgress | null;
+};
+
 export type Report = (YearPeriod | { periodType?: "month"; month: string }) & {
   notice: string;
   stationId: string;
@@ -45,6 +57,9 @@ export type Report = (YearPeriod | { periodType?: "month"; month: string }) & {
   supportsOriginal?: boolean;
   supportsOriginalItemName?: boolean;
   supportsGroupProgress?: boolean;
+  supportsGroupBasis?: boolean;
+  supportsVerifiedGroupProgress?: boolean;
+  groupBases?: Record<string, GroupBasis>;
   availableUnits?: string[];
   items: Item[];
   records: Assessment[];

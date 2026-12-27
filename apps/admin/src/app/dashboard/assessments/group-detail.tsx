@@ -16,10 +16,12 @@ import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { AssessmentDialog } from "./assessment-dialog";
-import { type Assessment, type Detail, kinds, type Supplement, statuses, yuan } from "./assessments";
+import { type Assessment, type Detail, kinds, type Report, type Supplement, statuses, yuan } from "./assessments";
+import { listedGroup } from "./group-progress";
 import { type Group, groupStatuses, itemStatuses } from "./group-rows";
 import { originalForService } from "./original";
 import { AssessmentAmount } from "./original-fields";
+import { ProgressDialog } from "./progress-dialog";
 import { Attachment } from "./supplement";
 
 type ItemProps = {
@@ -75,11 +77,15 @@ export function GroupItem({ row, view, original, allowItemName, material }: Item
           variant="link"
           className="h-auto p-0 text-left wrap-anywhere whitespace-pre-wrap"
           onClick={view}
+          aria-label={`查看 ${itemName} · ${row.id} · V${row.version}`}
           title="查看登记与处理记录"
         >
           {itemName}
         </Button>
-        <div className="text-muted-foreground text-xs">{statuses[row.status]}</div>
+        <div className="text-muted-foreground text-xs wrap-anywhere">
+          {row.id} · V{row.version} · {statuses[row.status]}
+          {row.original && " · 已有原单"}
+        </div>
       </td>
       <td>{kinds[row.kind]}</td>
       <td>{data ? (data.value ?? "未提供") : row.value}</td>
@@ -99,7 +105,7 @@ export function GroupItem({ row, view, original, allowItemName, material }: Item
   );
 }
 
-export type GroupView = { group: Group; onCloseAutoFocus: (event: Event) => void };
+export type GroupView = { group: Group; editing?: boolean; onCloseAutoFocus: (event: Event) => void };
 
 export function groupView(group: Group, trigger: HTMLButtonElement): GroupView {
   return { group, onCloseAutoFocus: (event) => restoreButtonFocus(trigger, event) };
@@ -111,18 +117,31 @@ export function GroupDetail({
   name,
   close,
   reload,
-  supportsOriginal,
-  supportsOriginalItemName,
-  supportsGroupProgress,
+  report,
+  editing = false,
 }: GroupView & {
-  supportsGroupProgress?: boolean;
-  supportsOriginal?: boolean;
-  supportsOriginalItemName?: boolean;
+  report?: Pick<
+    Report,
+    | "supportsOriginal"
+    | "supportsOriginalItemName"
+    | "supportsGroupProgress"
+    | "supportsGroupBasis"
+    | "supportsVerifiedGroupProgress"
+    | "groupBases"
+  >;
   name: string;
   close: () => void;
   reload: () => void;
 }) {
   const [selected, select] = useState<Assessment>();
+  const [progressOpen, setProgressOpen] = useState(false);
+  const basis =
+    report?.supportsGroupBasis === true && report.supportsVerifiedGroupProgress === true
+      ? listedGroup(group, report.groupBases)
+      : undefined;
+  const itemHint = group.items.some((row) => row.status === "pending" && !row.original)
+    ? "请按编号选择下方考核项。重读该笔后，仅待处理且缺少整份原单的记录可补登一次。"
+    : "本行各笔已有原单或已确认，单笔资料只读。可选择考核项查看原件和记录。";
   return (
     <Dialog
       open
@@ -135,7 +154,7 @@ export function GroupDetail({
         className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-5xl"
       >
         <DialogHeader>
-          <DialogTitle>查看两个细则详情</DialogTitle>
+          <DialogTitle>{editing ? "修改两个细则" : "查看两个细则详情"}</DialogTitle>
           <DialogDescription>
             选择考核项可查整数台账和处理记录。单价、原单金额和总额各自登记，不推算结算金额。
           </DialogDescription>
@@ -156,6 +175,20 @@ export function GroupDetail({
             <AssessmentAmount amount={group.total} conflicting={group.conflicting} />
           </span>
         </div>
+        {group.original &&
+          (basis ? (
+            <Button variant="outline" className="justify-self-start" onClick={() => setProgressOpen(true)}>
+              {editing ? "核对整组进度与历史" : "查看整组进度与历史"}
+            </Button>
+          ) : (
+            <p className="text-muted-foreground text-sm">缺少可核对的整组依据或服务能力，仅显示已有进度和逐笔资料。</p>
+          ))}
+        {editing && (
+          <div className="space-y-1 text-sm">
+            {!group.original && <p>台账行不代表原单组。请在原单行单独核对整组进度。</p>}
+            <p>{report?.supportsOriginal ? itemHint : "当前服务不支持补登，可逐笔查看。"}</p>
+          </div>
+        )}
         <h3 className="panel-title">考核明细</h3>
         <div className="flex flex-wrap gap-4 text-sm tabular-nums">
           <span>
@@ -194,7 +227,7 @@ export function GroupDetail({
                   key={row.id}
                   row={row}
                   original={group.original}
-                  allowItemName={supportsOriginalItemName === true}
+                  allowItemName={report?.supportsOriginalItemName === true}
                   view={() => select(row)}
                   reload={reload}
                 />
@@ -207,16 +240,29 @@ export function GroupDetail({
             关闭
           </Button>
         </DialogFooter>
+        {progressOpen && basis && (
+          <ProgressDialog
+            group={group}
+            listed={basis}
+            name={name}
+            editing={editing}
+            close={() => setProgressOpen(false)}
+            reload={reload}
+          />
+        )}
         {selected && (
           <AssessmentDialog
             key={selected.id}
             selection={{
               id: selected.id,
               month: group.month,
+              version: selected.version,
+              hasOriginal: !!selected.original,
               originalView: group.original,
-              supportsOriginal,
-              supportsOriginalItemName,
-              supportsGroupProgress,
+              supportsOriginal: report?.supportsOriginal,
+              supportsOriginalItemName: report?.supportsOriginalItemName,
+              supportsGroupProgress: report?.supportsGroupProgress,
+              supportsGroupBasis: report?.supportsGroupBasis,
             }}
             target={{ id: group.site.id, name, month: group.month }}
             close={() => select(undefined)}

@@ -3,10 +3,20 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { inViewHint } from "../src/app/dashboard/_components/view-hint";
-import type { Assessment, Original } from "../src/app/dashboard/assessments/assessments";
-import { groupView } from "../src/app/dashboard/assessments/group-detail";
-import { GroupProgressButton, GroupViewButton } from "../src/app/dashboard/assessments/group-list";
+import type { Assessment, GroupBasis, Original, Report } from "../src/app/dashboard/assessments/assessments";
+import { GroupItem, groupView } from "../src/app/dashboard/assessments/group-detail";
+import { GroupEditButton, GroupViewButton } from "../src/app/dashboard/assessments/group-list";
+import {
+  type CurrentGroup,
+  listedGroup,
+  newOriginalGroup,
+  type ProgressHistory,
+  progressBlock,
+  progressRecorded,
+  progressRequest,
+} from "../src/app/dashboard/assessments/group-progress";
 import { assessmentCells, assessmentGroups } from "../src/app/dashboard/assessments/group-rows";
+import { HistoryList } from "../src/app/dashboard/assessments/progress-dialog";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -30,19 +40,109 @@ function sample(id: string, kind: Assessment["kind"], original?: Original): Asse
   };
 }
 
-test("虚构考核行的查看浮签与整组进度浮签各由原按钮触发，保留站月、单位和原单标识", () => {
+test("虚构考核行的查看与修改保留站月、单位和原单标识", () => {
   const label = "虚构电站 2032-04 分钟 虚构原单";
   const view = createElement(GroupViewButton, { label, onClick: () => undefined });
-  const progress = createElement(GroupProgressButton, { label, onClick: () => undefined });
-  const html = renderToStaticMarkup(view) + renderToStaticMarkup(createElement(TooltipProvider, null, progress));
+  const edit = createElement(GroupEditButton, { label, onClick: () => undefined });
+  const html = renderToStaticMarkup(view) + renderToStaticMarkup(createElement(TooltipProvider, null, edit));
   const buttons = html.match(/<button\b[^>]*>/g) ?? [];
   assert.equal(buttons.length, 2);
   assert.ok(buttons[0].includes(`aria-label="查看 ${label}"`));
-  assert.ok(buttons[1].includes(`aria-label="登记整组考核进度 ${label}"`));
+  assert.ok(buttons[1].includes(`aria-label="修改 ${label}"`));
   for (const button of buttons) {
     assert.match(button, /data-slot="tooltip-trigger"/);
     assert.doesNotMatch(button, /\stitle=/);
   }
+  const row = sample("sample-a", "reward");
+  const item = renderToStaticMarkup(
+    createElement(GroupItem, { row, original: false, allowItemName: true, view: () => undefined }),
+  );
+  assert.ok(item.includes(`aria-label="查看 ${row.itemName} · ${row.id} · V${row.version}"`));
+});
+
+test("虚构原单组按原月完整成员核对进度版本和有据履历", () => {
+  const original = { unit: "分", reference: "虚构原单", value: "2.10" };
+  const rows = [sample("b", "reward", original), { ...sample("a", "penalty", original), version: 2 }];
+  const [group] = assessmentGroups(site, rows);
+  const groupId = "a".repeat(64);
+  const basis: GroupBasis = {
+    stationId: site.id,
+    month: group.month,
+    groupId,
+    unit: original.unit,
+    reference: original.reference,
+    progressVersion: 0,
+    groupProgress: null,
+    members: [
+      { recordId: "a", version: 2, status: "pending" },
+      { recordId: "b", version: 1, status: "pending" },
+    ],
+  };
+  const listed = listedGroup(group, { [groupId]: basis });
+  assert.ok(listed);
+  const current: CurrentGroup = {
+    ...basis,
+    supportsVerifiedGroupProgress: true,
+    sourceComplete: true,
+    canChangeProgress: true,
+    progressBlockReason: null,
+  };
+  assert.equal(progressBlock(group, listed, current), undefined);
+  const body = progressRequest(current, "processing", "虚构核对说明", true);
+  assert.deepEqual(body.members, basis.members);
+  const after = { id: groupId, version: 1, status: "processing" as const, at: "2032-04-02T09:00:00+08:00" };
+  const saved = { ...after, stationId: site.id, month: group.month, groupId };
+  const next = { ...current, progressVersion: 1, groupProgress: after };
+  const history: ProgressHistory = {
+    ...next,
+    historyComplete: true,
+    history: [
+      {
+        version: 1,
+        before: null,
+        after,
+        members: basis.members,
+        reason: body.reason,
+        source: "group",
+        role: "operator",
+        at: after.at,
+      },
+    ],
+  };
+  assert.ok(progressRecorded(current, body, saved, next, history));
+  const html = renderToStaticMarkup(createElement(HistoryList, { data: history }));
+  assert.match(html, /未登记 → 处理中 · V1/);
+  assert.ok(html.includes(body.reason) && html.includes("a · V2") && html.includes("b · V1"));
+});
+
+test("虚构原月内随单初登区分独立新单与已有原单", () => {
+  const original = { unit: "分", reference: "虚构原单", value: "0.20" };
+  const groupId = "b".repeat(64);
+  const month: Report = {
+    notice: "虚构",
+    stationId: site.id,
+    month: "2032-04",
+    items: [],
+    records: [sample("a", "reward", original)],
+    rewardFen: 101,
+    penaltyFen: 0,
+    supportsGroupBasis: true,
+    groupBases: {
+      [groupId]: {
+        groupId,
+        stationId: site.id,
+        month: "2032-04",
+        unit: original.unit,
+        reference: original.reference,
+        progressVersion: 0,
+        groupProgress: null,
+        members: [{ recordId: "a", version: 1, status: "pending" }],
+      },
+    },
+  };
+  assert.equal(newOriginalGroup(original, month), false);
+  assert.ok(newOriginalGroup({ ...original, reference: "虚构新单" }, month));
+  assert.ok(newOriginalGroup({ unit: "分", value: "1.00" }, month));
 });
 
 test("虚构列表行查看提示保留按钮、文字和中间通道，同行及左下方空白均在范围外", () => {
