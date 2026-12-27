@@ -76,7 +76,7 @@ test("同一项目两站的限电、故障、外因损失独立加回", () => {
   assert.deepEqual(table.lines[0].cells.slice(-3), [62, 62, 62]);
   assert.deepEqual(table.lines[0].cells.slice(4, 11), [
     "20.00",
-    "0.4000",
+    "0.40000",
     "0.2000",
     "60.00",
     "75.00",

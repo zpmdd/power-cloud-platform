@@ -29,8 +29,11 @@ function sumKnown(values: (number | null)[]) {
   return values.includes(null) ? null : reportedSum(values);
 }
 
-function kwh(value: number | null) {
-  return value === null ? null : decimal(value, "万 kWh");
+// 整数 kWh 换算为万 kWh 后最多四位有效小数。只调整尾零，不舍入或推算第五位。
+function kwh(value: number | null, minDigits = 4) {
+  if (value === null) return null;
+  const [whole, fraction] = decimal(value, "万 kWh").split(".");
+  return `${whole}.${fraction.replace(/0+$/, "").padEnd(minDigits, "0")}`;
 }
 
 function percent(n: number | null, d: number | null) {
@@ -56,7 +59,13 @@ function yearToDate(sites: StatisticsSite[], month: string) {
   return { actual: sumKnown(actual), plan: rows.length === sites.length * 12 ? sumKnown(plan) : null };
 }
 
-function totals(sites: StatisticsSite[], months: PlanRow[], annual: boolean, month: string) {
+function totals(
+  sites: StatisticsSite[],
+  months: PlanRow[],
+  annual: boolean,
+  month: string,
+  level: "detail" | "summary" = "summary",
+) {
   const supplied = aggregate(months.map((row) => row.metrics.export));
   const approved = sumKnown(sites.map((site) => site.statistics.approvedMW));
   const connected = sumKnown(sites.map((site) => site.statistics.connectedMW));
@@ -68,11 +77,13 @@ function totals(sites: StatisticsSite[], months: PlanRow[], annual: boolean, mon
     connected && supplied.actualKwh !== null && months.every((row) => row.metrics.export.dayCount)
       ? (supplied.actualKwh / (connected * 1000)).toFixed(2)
       : null;
+  const planDigits = annual ? 2 : 3;
+  const actualDigits = annual && level === "detail" ? 3 : 4;
   const cells: Cell[] = [
-    kwh(supplied.planKwh),
-    kwh(supplied.actualKwh),
+    kwh(supplied.planKwh, level === "detail" ? planDigits : 4),
+    kwh(supplied.actualKwh, actualDigits),
     supplied.completionRate?.toFixed(2) ?? null,
-    ytd ? percent(ytd.actual, ytd.plan) : kwh(imported),
+    ytd ? percent(ytd.actual, ytd.plan) : kwh(imported, actualDigits),
     hours,
     days,
     connected?.toFixed(3) ?? null,
@@ -106,7 +117,7 @@ export function productionRows(
       const info = [owner, statistics.province, name, statistics.approvedMW?.toFixed(3) ?? null];
       if (annual) {
         for (const [index, row] of months.entries()) {
-          const { cells } = totals([site], [row], true, month);
+          const { cells } = totals([site], [row], true, month, "detail");
           lines.push({
             key: `${stationId}/${row.month}`,
             cells: [...info, row.month, ...cells],
@@ -116,7 +127,7 @@ export function productionRows(
         const subtotal = totals([site], months, true, month);
         lines.push({ key: `${stationId}/subtotal`, cells: [...info, "小计", ...subtotal.cells], summary: true });
       } else {
-        const { cells, ytd } = totals([site], months, false, month);
+        const { cells, ytd } = totals([site], months, false, month, "detail");
         const lag = !!ytd?.plan && ytd.actual !== null && progress - ytd.actual / ytd.plan >= 0.1 - Number.EPSILON;
         if (lagOnly && !lag) continue;
         lines.push({ key: stationId, cells: [...info, ...cells], lag });
@@ -203,11 +214,11 @@ export function analysisRows(sites: StatisticsSite[], month: string) {
       key,
       cells: [
         group[0].statistics.project,
-        kwh(plan),
-        kwh(actual),
-        kwh(limit),
+        kwh(plan, 5),
+        kwh(actual, 5),
+        kwh(limit, 5),
         percent(limit, withLimit),
-        kwh(fault),
+        kwh(fault, 5),
         kwh(loss),
         percent(actual, plan),
         percent(withLimit, plan),
