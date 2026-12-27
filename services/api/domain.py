@@ -370,8 +370,33 @@ def task_receipt(task, *, imported=False):
     return dict(task, taskRevision=task_revision(task))
 
 
+def _inspection_record(value, items, photos):
+    """实际时间取自本次填报。照片项目按同一提交内的照片顺序保存，空位为任务级照片。"""
+    check(isinstance(value, dict) and value and value.keys() <= {"start", "end", "photoItems"},
+          400, "请核对巡检执行记录")
+    if "start" in value or "end" in value:
+        for key in ("start", "end"):
+            raw = value.get(key)
+            check(isinstance(raw, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}", raw),
+                  400, "请完整填写实际开始和结束时间（北京时间）")
+            try:
+                datetime.fromisoformat(raw)
+            except ValueError:
+                raise Problem(400, "请核对实际执行日期和时间") from None
+        check(value["start"] <= value["end"], 400, "实际结束时间须不早于开始时间")
+    if "photoItems" in value:
+        links = value["photoItems"]
+        ids = {item["id"] for item in items}
+        check(isinstance(photos, list) and isinstance(links, list) and 0 < len(links) == len(photos)
+              and all(key is None or (isinstance(key, str) and key in ids) for key in links),
+              400, "请按本次提交的照片顺序选择巡检项目")
+    return value
+
+
 def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, check_photos=None, forms=None):
     details = {}
+    if "inspectionRecord" in body:
+        check(tid is not None and body.get("action") == "submit", 400, "仅填报时可提供执行记录")
     if tid is None:
         check(role == "operator", 403, "无派单权限")
         check("photos" not in body, 400, "派单时不能上传巡检照片")
@@ -417,6 +442,9 @@ def change_task(db, sid, tid, role, body, *, snapshot=None, save_photos=None, ch
             check("answers" not in body, 400, "本次操作不接受逐项填报")
         if action == "submit":
             task["result"] = remark
+            if "inspectionRecord" in body:
+                details["inspectionRecord"] = _inspection_record(
+                    body["inspectionRecord"], task.get("inspectionItems") or [], body.get("photos", []))
             if save_refs:
                 check(save_photos is not None, 503, "照片暂不可用，请稍后重试")
                 refs = save_photos(db, sid, tid, task["version"] + 1, body.get("photos", []))

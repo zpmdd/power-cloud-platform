@@ -30,6 +30,7 @@ import { useStation } from "../../_components/scope";
 import { Failure } from "../../_components/state";
 import { answerText, answerValues, checkItems, type Value } from "./answers";
 import { InspectionItems } from "./inspection-items";
+import { latestRecord, recordedPhotos, recordForSubmit, toSeconds } from "./inspection-record";
 import { latestPhotos, taskPhotosConsistent } from "./photo-checks";
 import { PhotoGallery } from "./photo-gallery";
 import { initialPhotos, PhotoPicker, type PhotoSelection } from "./photo-picker";
@@ -76,7 +77,7 @@ function SubmissionDetails({
 }) {
   const [open, setOpen] = useState(false);
   const photos = validPhotos ? (entry.photos ?? []) : [];
-  if (!items.length && !photos.length && !entry.answers?.length) {
+  if (!items.length && !photos.length && !entry.answers?.length && !entry.inspectionRecord?.start) {
     return validPhotos && entry.photos ? <p className="text-muted-foreground mt-1 text-xs">本次未附照片。</p> : null;
   }
   const values = open && items.length && entry.answers?.length ? answerValues(entry.answers) : null;
@@ -86,6 +87,12 @@ function SubmissionDetails({
         本次填报明细{(items.length > 0 || !!entry.answers?.length) && ` · ${entry.answers?.length ?? 0} 项`}
         {validPhotos && entry.photos && ` · 照片 ${photos.length} 张`}
       </summary>
+      {open && entry.inspectionRecord?.start && (
+        <p>
+          实际执行（北京时间） {entry.inspectionRecord.start.replace("T", " ")} 至{" "}
+          {entry.inspectionRecord.end?.replace("T", " ")}
+        </p>
+      )}
       {open && photos.length > 0 && (
         <PhotoGallery task={task} taskId={task.id} photos={photos} origin={`提交 V${version}`} />
       )}
@@ -99,6 +106,8 @@ function SubmissionDetails({
                 {item.standardName} V{item.standardVersion} · {item.target} · {item.name}
               </dt>
               <dd className="whitespace-pre-wrap">{answerText(values.get(item.id))}</dd>
+              {validPhotos &&
+                recordedPhotos(entry, item.id).map((photo) => <dd key={photo.id}>对应照片 · {photo.name}</dd>)}
             </div>
           ))}
         </dl>
@@ -166,6 +175,7 @@ const resultText = { submit: "巡检结果已提交", return: "已退回，等�
 type Decision = "" | "archive" | "return";
 export type TaskDraft = {
   decision?: Decision;
+  times?: { start: string; end: string };
   note: string;
   values: Map<string, Value>;
   selection: PhotoSelection;
@@ -213,18 +223,22 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
   const available = complete && actionable ? allowedActions(role, task.status) : [];
   const submitting = available.includes("submit");
   const reviewing = available.includes("archive");
+  const recorded = latestRecord(task);
   const original = useMemo(
     () => ({
+      times: { start: recorded?.start ?? "", end: recorded?.end ?? "" },
       note: submitting ? task.result : "",
       selection: initialPhotos(task),
       values: answerValues(task.answers ?? []),
     }),
-    [task, submitting],
+    [task, submitting, recorded],
   );
   const [draft] = useState(() => (complete && actionable ? drafts.get(task) : undefined));
   const [decision, decide] = useState<Decision>(draft?.decision ?? "");
   const [note, setNote] = useState(draft?.note ?? original.note);
   const [selection, setSelection] = useState(draft?.selection ?? original.selection);
+  const [times, setTimes] = useState(draft?.times ?? original.times);
+  const timeIssue = Boolean(times.start) !== Boolean(times.end) || toSeconds(times.start) > toSeconds(times.end);
   const [values, setValues] = useState(draft?.values ?? original.values);
   const change = useCallback((id: string, value: Value) => {
     setValues((previous) => new Map(previous).set(id, value));
@@ -245,6 +259,9 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
     (submitting &&
       (preparing ||
         confirmed ||
+        times.start !== original.times.start ||
+        times.end !== original.times.end ||
+        selection.photoItems.some((item, i) => item !== original.selection.photoItems[i]) ||
         photos.length !== original.selection.photos.length ||
         photos.some((photo, index) => photo !== original.selection.photos[index]) ||
         Array.from(values).some(([id, value]) => !sameValue(value, original.values.get(id)))));
@@ -252,9 +269,23 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
   useLayoutEffect(() => {
     if (!submitting && !reviewing) return;
     if (dirty || conflict)
-      drafts.set(task, { decision, note, values, selection, pending, conflict: conflict ? failure : undefined });
+      drafts.set(task, { decision, note, values, times, selection, pending, conflict: conflict ? failure : undefined });
     else drafts.delete(task);
-  }, [drafts, task, submitting, reviewing, decision, note, values, selection, pending, failure, dirty, conflict]);
+  }, [
+    drafts,
+    task,
+    submitting,
+    reviewing,
+    decision,
+    note,
+    values,
+    times,
+    selection,
+    pending,
+    failure,
+    dirty,
+    conflict,
+  ]);
   // 列表只关心编辑状态，逐字输入不需要重新核对整站的历史。
   useLayoutEffect(() => {
     if (actionable) track(task, { dirty, preparing, busy, conflict });
@@ -270,12 +301,19 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
     if (blocked || !available.includes(action) || task.stationId !== station.id) return false;
     if (noteLength > 1000 || (action !== "archive" && !noteLength)) return false;
     if (action !== "submit") return !work || decision === action;
-    return inspection.remaining === 0 && !selection.preparing && (!selection.photos.length || selection.confirmed);
+    return (
+      !timeIssue &&
+      inspection.remaining === 0 &&
+      !selection.preparing &&
+      (!selection.photos.length || selection.confirmed)
+    );
   }
 
   function perform(action: TaskAction, readOnly = false) {
     if (readOnly ? busy || action !== pending?.action : !canPerform(action)) return;
-    const operation = { action, note: note.trim(), photos, answers: inspection.answers };
+    const inspectionRecord =
+      action === "submit" ? recordForSubmit(times.start, times.end, selection.photoItems) : undefined;
+    const operation = { action, note: note.trim(), photos, answers: inspection.answers, inspectionRecord };
     setConfirming(false);
     const { execute } = readOnly ? read : write;
     void execute(
@@ -363,9 +401,33 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
             <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{last.note}</p>
           </div>
         )}
+        {submitting && (
+          <fieldset disabled={blocked} className="space-y-2">
+            <legend className="font-medium">实际执行时间（北京时间，选填）</legend>
+            <div className="grid gap-3 @lg:grid-cols-2">
+              {(["start", "end"] as const).map((key) => (
+                <label key={key} className="grid min-w-0 gap-1 text-xs">
+                  {key === "start" ? "实际开始时间" : "实际结束时间"}
+                  <input
+                    type="datetime-local"
+                    step={1}
+                    value={times[key]}
+                    className="bg-background min-w-0 rounded-md border p-2"
+                    onChange={(event) => setTimes({ ...times, [key]: event.currentTarget.value })}
+                  />
+                </label>
+              ))}
+            </div>
+            {timeIssue && (
+              <p role="alert" className="text-destructive text-xs">
+                请同时填写起止时间，结束时间不能早于开始时间。
+              </p>
+            )}
+          </fieldset>
+        )}
         {inspection.total > 0 &&
           (work && !submitting ? (
-            <TaskItems inspection={inspection} review={work === "review"} />
+            <TaskItems inspection={inspection} review={work === "review"} task={complete ? task : undefined} />
           ) : (
             <InspectionItems inspection={inspection} disabled={blocked} change={submitting ? change : undefined} />
           ))}
@@ -414,6 +476,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
                       setPending(undefined);
                       decide("");
                       setNote(original.note);
+                      setTimes(original.times);
                       setValues(original.values);
                       setSelection(original.selection);
                     })

@@ -198,6 +198,8 @@ CSV 响应的 `Content-Digest` 携带本次文件原始字节的 SHA-256 摘要�
 
 ## 巡检和消缺原图
 
+巡检提交动作支持可选的 `inspectionRecord`。虚构示例为 `{"start":"2027-05-01T09:30:00","end":"2027-05-01T09:45:08","photoItems":[null,"sample-meter"]}`。实际开始和结束按北京时间成对记录到秒，支持只提供时间或只关联照片。照片项目数组与同次提交的照片逐一对应，空值表示整次巡检，其他值取派单项目编号。每次只保存在本轮提交的历史事件上。退回后可沿用照片并重新选择项目，之前的事件保持原样。旧记录不从计划时间或审批时间推算实际时间。
+
 本站的 `GET /evidence/{taskId}/{photoId}` 和 `GET /defects/{defectId}/photos/{photoId}` 成功返回 PNG 或 JPEG 时，沿用 CSV 的 `Content-Digest: sha-256=:<Base64>:` 格式。对本次响应体的原始图片字节计算 SHA-256，再将摘要编码为 Base64。允许的本机来源可通过 CORS 读取 `Content-Digest` 和 `Content-Disposition`。文件名仍为图片编号加 `.png` 或 `.jpg`，缓存策略仍为 `no-store`。
 
 图片引用含 `id`、`name`、`mime`、`size`。新巡检图使用 32 位小写十六进制编号，第 13 位为 `8`。任务当前照片和提交历史中每处引用都须保存小写十六进制 `sha256`，沿用时原样保留。即使只剩早先一轮的引用，缺少摘要也会拒绝读取。消缺图的校验记录按处理轮次单独保存。

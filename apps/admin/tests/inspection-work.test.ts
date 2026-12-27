@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ExecutionGrid } from "../src/app/dashboard/inspections/execution";
 import type { PlannedTask } from "../src/app/dashboard/plans/plan-dates";
 import { answerValues, checkItems } from "../src/app/dashboard/tasks/_components/answers";
+import { recordedPhotos, recordForSubmit } from "../src/app/dashboard/tasks/_components/inspection-record";
 import { TaskFacts, TaskItems } from "../src/app/dashboard/tasks/_components/work-fields";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -30,7 +31,21 @@ const task: PlannedTask = {
 };
 
 test("巡检详情使用任务所存的计划年度、起止日期和状态", () => {
-  const html = renderToStaticMarkup(createElement(TaskFacts, { task, stationName }));
+  const record = recordForSubmit("2027-05-01T09:30", "2027-05-01T09:45:08", [null, "sample-meter"]);
+  const photo = { id: "sample-a", name: "虚构全景", mime: "image/png" as const, size: 30 };
+  const submission = {
+    ...task.history[1],
+    inspectionRecord: record,
+    photos: [photo, { ...photo, id: "sample-b", name: "虚构仪表" }],
+  };
+  const html = renderToStaticMarkup(
+    createElement(TaskFacts, { task: { ...task, history: [task.history[0], submission] }, stationName }),
+  );
+  assert.ok(html.includes("2027-05-01 09:30:00") && html.includes("2027-05-01 09:45:08"));
+  assert.deepEqual(
+    recordedPhotos(submission, "sample-meter").map((item) => item.id),
+    ["sample-b"],
+  );
   for (const value of [stationName, task.title, task.workPlan, "2027", "2027-05-01", "2027-05-31", "待审核"])
     assert.ok(value && html.includes(value));
 });

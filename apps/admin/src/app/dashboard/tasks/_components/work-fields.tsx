@@ -17,6 +17,8 @@ import { useStation } from "../../_components/scope";
 import type { PlannedTask } from "../../plans/plan-dates";
 import { type CheckItem, inputTypes } from "../../standards/shared";
 import { answerText, type checkItems } from "./answers";
+import { latestRecord, recordedPhotos } from "./inspection-record";
+import { PhotoGallery } from "./photo-gallery";
 import { startYear } from "./plan-period";
 
 export function StationField() {
@@ -96,6 +98,7 @@ export function WorkDialog({
 }
 
 export function TaskFacts({ task, stationName }: { task: PlannedTask; stationName: string }) {
+  const record = latestRecord(task);
   const fields = [
     ["电站名称", stationName],
     ["年度", startYear(task)],
@@ -103,6 +106,8 @@ export function TaskFacts({ task, stationName }: { task: PlannedTask; stationNam
     ["工作任务", task.title],
     ["计划开始时间", task.plannedDate],
     ["计划结束时间", task.plannedEndDate ?? task.plannedDate],
+    ["实际开始时间", record?.start?.replace("T", " ")],
+    ["实际结束时间", record?.end?.replace("T", " ")],
     ["任务状态", statusNames[task.status]],
     ["执行周期", task.cycle],
     ["巡检方案", task.planId + (task.planVersion ? ` · V${task.planVersion}` : "")],
@@ -136,14 +141,17 @@ export function StandardTable({
   standards,
   inspection,
   review = false,
+  task,
 }: {
   standards: Section[];
   inspection?: Inspection;
   review?: boolean;
+  task?: PlannedTask;
 }) {
   const [index, select] = useState(0);
   const [target, setTarget] = useState("");
   const selected = standards[index];
+  const submission = task?.history?.findLast((entry) => entry.action === "submit");
   const rows = inspection?.groups[index]?.rows;
   if (!selected) return null;
   const visible = selected.items
@@ -265,7 +273,12 @@ export function StandardTable({
                         <td className="min-w-24">{item.example || "—"}</td>
                       </>
                     )}
-                    {review && <td className="min-w-24">{answerText(row?.value)}</td>}
+                    {review && (
+                      <td className="min-w-24">
+                        {answerText(row?.value)}
+                        {task && row && <ResultPhotos task={task} itemId={row.item.id} entry={submission} />}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -277,12 +290,34 @@ export function StandardTable({
   );
 }
 
-export function TaskItems({ inspection, review }: { inspection: Inspection; review: boolean }) {
+function ResultPhotos({
+  task,
+  itemId,
+  entry,
+}: {
+  task: PlannedTask;
+  itemId: string;
+  entry?: PlannedTask["history"][number];
+}) {
+  const photos = recordedPhotos(entry, itemId);
+  if (!photos.length) return null;
+  return <PhotoGallery taskId={task.id} task={task} photos={photos} origin="本项填报" />;
+}
+
+export function TaskItems({
+  inspection,
+  review,
+  task,
+}: {
+  inspection: Inspection;
+  review: boolean;
+  task?: PlannedTask;
+}) {
   const standards = inspection.groups.map(({ standard, rows }) => ({
     id: standard.standardId,
     name: standard.standardName,
     version: standard.standardVersion,
     items: rows.map(({ item }) => item),
   }));
-  return <StandardTable standards={standards} inspection={inspection} review={review} />;
+  return <StandardTable standards={standards} inspection={inspection} review={review} task={task} />;
 }

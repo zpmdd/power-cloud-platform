@@ -52,6 +52,7 @@ export type InspectionItem = {
   example: string;
 };
 export type Answer = { itemId: string; value: string | string[] };
+export type InspectionRecord = { start?: string; end?: string; photoItems?: (string | null)[] };
 export type PhotoRef = { id: string; name: string; mime: "image/png" | "image/jpeg"; size: number; sha256?: string };
 export type Task = {
   taskRevision?: string;
@@ -79,6 +80,7 @@ export type Task = {
     note: string;
     answers?: Answer[];
     photos?: PhotoRef[];
+    inspectionRecord?: InspectionRecord;
   }[];
 };
 

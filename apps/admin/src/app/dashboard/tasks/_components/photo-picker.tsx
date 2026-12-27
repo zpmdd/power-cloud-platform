@@ -6,15 +6,25 @@ import { Button } from "@/components/ui/button";
 import type { Task } from "@/lib/power";
 
 import { useDiscardChanges } from "../../_components/discard-changes";
+import { latestRecord } from "./inspection-record";
 import { latestPhotos } from "./photo-checks";
 import { maxPhotos, type Photo, preparePhoto } from "./photo-files";
 import { PhotoGallery } from "./photo-gallery";
 
-export type PhotoSelection = { photos: Photo[]; confirmed: boolean; preparing: boolean; sequence: number };
+export type PhotoSelection = {
+  photos: Photo[];
+  photoItems: (string | null)[];
+  confirmed: boolean;
+  preparing: boolean;
+  sequence: number;
+};
 
 export function initialPhotos(task: Task): PhotoSelection {
+  const photos = task.status === "returned" ? latestPhotos(task) : [];
+  const links = latestRecord(task)?.photoItems;
   return {
-    photos: task.status === "returned" ? latestPhotos(task) : [],
+    photos,
+    photoItems: photos.map((_, index) => (links?.length === photos.length ? links[index] : null)),
     confirmed: false,
     preparing: false,
     sequence: (task.version - 1) * maxPhotos,
@@ -32,7 +42,7 @@ export function PhotoPicker({
   update: (selection: PhotoSelection) => void;
   disabled: boolean;
 }) {
-  const { photos, confirmed, preparing } = selection;
+  const { photos, photoItems, confirmed, preparing } = selection;
   const chooser = useRef<HTMLInputElement>(null);
   const sequence = useRef(selection.sequence);
   const attempt = useRef(0);
@@ -51,7 +61,8 @@ export function PhotoPicker({
 
   function replace(next: Photo[]) {
     setError("");
-    update({ photos: next, confirmed: false, preparing: false, sequence: sequence.current });
+    const links = next.map((photo) => photoItems[photos.indexOf(photo)] ?? null);
+    update({ photos: next, photoItems: links, confirmed: false, preparing: false, sequence: sequence.current });
   }
 
   async function add(files: (File | undefined)[]) {
@@ -106,6 +117,29 @@ export function PhotoPicker({
           remove={(photo) => replace(photos.filter((item) => item !== photo))}
         />
       )}
+      {!!task.inspectionItems?.length &&
+        photos.map((photo, index) => (
+          <label key={"id" in photo ? photo.id : photo.name} className="grid gap-1 text-xs">
+            第 {index + 1} 张 · {photo.name} · 对应巡视项目
+            <select
+              className="bg-background max-w-full min-w-0 rounded-md border p-2"
+              disabled={disabled || preparing}
+              value={photoItems[index] ?? ""}
+              onChange={(event) => {
+                const links = [...photoItems];
+                links[index] = event.currentTarget.value || null;
+                update({ ...selection, photoItems: links, confirmed: false });
+              }}
+            >
+              <option value="">整次巡检</option>
+              {task.inspectionItems?.map((item, i) => (
+                <option key={item.id} value={item.id}>
+                  {i + 1}. {item.standardName} · {item.target} · {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
       <div className="flex flex-wrap items-center gap-2">
         <input
           ref={chooser}

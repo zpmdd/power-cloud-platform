@@ -1,5 +1,5 @@
 import { ApiError, errorMessage, identityState, jsonRequest, stationPath } from "@/lib/api";
-import { type Answer, allowedActions, type Role, type Task, type TaskAction } from "@/lib/power";
+import { type Answer, allowedActions, type InspectionRecord, type Role, type Task, type TaskAction } from "@/lib/power";
 
 import { answerValues } from "./answers";
 import { latestPhotos, retainsPhotos, submissionPhotosMatch } from "./photo-checks";
@@ -13,6 +13,7 @@ type Operation = {
   note: string;
   answers: Answer[];
   photos: Photo[];
+  inspectionRecord?: InspectionRecord;
 };
 
 export class PendingReceipt extends ApiError {
@@ -39,6 +40,7 @@ export function matchesTaskAction(
   action: TaskAction,
   note: string,
   answers?: Answer[],
+  inspectionRecord?: InspectionRecord,
 ) {
   const last = next.history[task.version];
   return (
@@ -53,6 +55,7 @@ export function matchesTaskAction(
     last?.action === action &&
     last.role === role &&
     last.note === note &&
+    sameInspectionRecord(last.inspectionRecord, inspectionRecord) &&
     next.result === (action === "submit" ? note : task.result) &&
     sameAnswers(action === "submit" ? answers : task.answers, next.answers) &&
     task.history.every((entry, index) => {
@@ -62,10 +65,15 @@ export function matchesTaskAction(
         entry.at === step.at &&
         entry.role === step.role &&
         entry.note === step.note &&
+        sameInspectionRecord(entry.inspectionRecord, step.inspectionRecord) &&
         sameAnswers(entry.answers, step.answers)
       );
     })
   );
+}
+
+function sameInspectionRecord(a?: InspectionRecord, b?: InspectionRecord) {
+  return a?.start === b?.start && a?.end === b?.end && JSON.stringify(a?.photoItems) === JSON.stringify(b?.photoItems);
 }
 
 // 只读核对使用本站列表，绝不重放写请求，也不以整站结果替换其他任务的草稿。
@@ -102,6 +110,7 @@ export async function taskAction(
       taskRevision: task.taskRevision,
       ...(action === "submit" && answers.length && { answers }),
       ...(action === "submit" && photos.length && { photos: photos.map(photoPayload) }),
+      ...(action === "submit" && operation.inspectionRecord && { inspectionRecord: operation.inspectionRecord }),
     };
     if (action === "submit" && new TextEncoder().encode(JSON.stringify(body)).byteLength > 4 * 1024 * 1024)
       throw new ApiError("本次填报超过 4 MiB，请减少照片、精简内容或拆分巡检方案后重新派单。", 413);
@@ -131,7 +140,7 @@ export async function taskAction(
       throw new PendingReceipt("未找到与本次操作相符的任务版本。");
     const issue = taskIssue(next);
     if (issue) throw new PendingReceipt(`返回的${issue.reason}。`);
-    if (!matchesTaskAction(task, next, role, action, note, answers))
+    if (!matchesTaskAction(task, next, role, action, note, answers, operation.inspectionRecord))
       throw new PendingReceipt("处理记录或填报结果与本次操作不符。");
     if (action === "submit") {
       if (!submissionPhotosMatch(photos, task, next)) throw new PendingReceipt("返回的照片与选图或原记录不符。");
