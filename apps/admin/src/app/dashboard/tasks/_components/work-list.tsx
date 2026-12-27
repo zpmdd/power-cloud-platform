@@ -1,6 +1,6 @@
 import { type ReactNode, useRef, useState } from "react";
 
-import { Check, Eye, PencilLine } from "lucide-react";
+import { Check, Eye, History, PencilLine } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
@@ -14,9 +14,9 @@ import { ListTools, useTableRows } from "../../organization/list-tools";
 import { ImportTasks } from "../../plans/import-tasks";
 import type { PlannedTask } from "../../plans/plan-dates";
 import { BatchReview, reviewLimit } from "./batch-review";
-import { OriginalItemsNotice } from "./task-detail";
-import { type TaskIssue, taskIssue } from "./task-history";
-import { StationField, WorkDialog } from "./work-fields";
+import { OriginalItemsNotice, Timeline } from "./task-detail";
+import { hasTaskHistory, type TaskIssue, taskIssue } from "./task-history";
+import { type InspectionPosition, InspectionPositions, StationField, TaskFacts, WorkDialog } from "./work-fields";
 import { useWorkSelection } from "./work-selection";
 import { WorkTabs } from "./work-tabs";
 import { workStatus, workTitle } from "./work-task";
@@ -84,7 +84,9 @@ export function WorkList({
   const create = entry === "inspection-create";
   const canBatch = review && role === "reviewer";
   const canSelect = !review || canBatch;
-  const [editing, edit] = useState<{ id: string; trigger: HTMLElement }>();
+  const [editing, edit] = useState<{ id: string; trigger: HTMLElement; history?: boolean }>();
+  // 仅保留当前页签的选择。重读或变更版本时工单对象会替换。
+  const [positions] = useState(() => new WeakMap<Task, InspectionPosition>());
   const selected = editing && all.find((task) => task.id === editing.id);
   const [openIds, setOpenIds] = useState<string[]>([]);
   const [activeId, setActiveId] = useState("");
@@ -122,6 +124,8 @@ export function WorkList({
   }
   function close(id: string) {
     if (locked) return;
+    const closing = byId.get(id);
+    if (closing) positions.delete(closing);
     setOpenIds(openIds.filter((value) => value !== id));
     if (id !== activeId && (activeId || tabs.length > 1)) return;
     select("");
@@ -286,6 +290,19 @@ export function WorkList({
                           <Icon />
                           {label}
                         </Button>
+                        {entry === "inspection-maintain" && hasTaskHistory(task) && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-(--series-primary)"
+                            aria-label={`处理记录 · ${task.id}`}
+                            title="处理记录"
+                            disabled={locked}
+                            onClick={(event) => edit({ id: task.id, trigger: event.currentTarget, history: true })}
+                          >
+                            <History /> 记录
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -303,12 +320,23 @@ export function WorkList({
           locked={locked}
           close={() => edit(undefined)}
           title={
-            { 填报: "填报巡检任务", 补充: "补充巡检任务", 查看: "查看详情", 审核: "巡检任务审核处理" }[action(selected)]
+            editing.history
+              ? "巡检处理记录"
+              : { 填报: "填报巡检任务", 补充: "补充巡检任务", 查看: "查看详情", 审核: "巡检任务审核处理" }[
+                  action(selected)
+                ]
           }
           description={`${workTitle(selected)} · #${selected.id} · V${selected.version}`}
         >
           {noticeText}
-          {detail(selected, false)}
+          {editing.history ? (
+            <>
+              <TaskFacts task={selected} stationName={station.name} />
+              <Timeline task={selected} />
+            </>
+          ) : (
+            detail(selected, false)
+          )}
         </WorkDialog>
       )}
     </section>
@@ -326,7 +354,7 @@ export function WorkList({
         current && (
           <>
             {noticeText}
-            {detail(current, !review)}
+            <InspectionPositions.Provider value={positions}>{detail(current, !review)}</InspectionPositions.Provider>
           </>
         )
       }

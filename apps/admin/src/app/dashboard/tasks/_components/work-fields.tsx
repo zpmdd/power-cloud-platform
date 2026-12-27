@@ -1,4 +1,6 @@
-import { type ReactNode, useState } from "react";
+import { createContext, type ReactNode, useContext, useState } from "react";
+
+import { ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -10,14 +12,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { statusNames } from "@/lib/power";
+import { type InspectionItem, type InspectionObject, statusNames, type Task, timestamp } from "@/lib/power";
 import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../../_components/scope";
 import type { PlannedTask } from "../../plans/plan-dates";
-import type { CheckItem } from "../../standards/shared";
+import { type CheckItem, objectKey, objectLabel } from "../../standards/shared";
 import { ProjectGrid } from "../../standards/standard-tables";
-import { answerText, type checkItems } from "./answers";
+import { answerText, answerValues, type checkItems } from "./answers";
 import { latestRecord, recordedPhotos } from "./inspection-record";
 import { PhotoGallery } from "./photo-gallery";
 import { startYear } from "./plan-period";
@@ -140,6 +142,100 @@ type Section = {
 };
 type Inspection = ReturnType<typeof checkItems>;
 
+type Group = Inspection["groups"][number];
+export type InspectionPosition = { index: number; child?: string };
+
+export const InspectionPositions = createContext<WeakMap<Task, InspectionPosition> | null>(null);
+
+function scopeLabel(section: Section) {
+  return (section.inspectionType === "区域" ? section.inspectionAreas?.join("、") : section.deviceType) ?? "—";
+}
+
+// 未分配的旧项仍可按巡视对象查阅，不用标准的区域列表推断归属。
+function childKey(item: InspectionItem) {
+  return objectKey(item.inspectionObject) || `target:${item.target}`;
+}
+
+export function reviewChildren(group: Group) {
+  const children = new Map<string, { label: string; item: InspectionItem; filled: number; total: number }>();
+  for (const { item, error } of group.rows) {
+    const key = childKey(item);
+    const label = item.inspectionObject ? objectLabel(item.inspectionObject) : `未归属 · ${item.target}`;
+    const child = children.get(key) ?? { label, item, filled: 0, total: 0 };
+    child.total++;
+    if (!error) child.filled++;
+    children.set(key, child);
+  }
+  return children;
+}
+
+function ReviewBranch({
+  section,
+  group,
+  childrenByKey,
+  selected,
+  select,
+}: {
+  section: Section;
+  group: Group;
+  childrenByKey: ReturnType<typeof reviewChildren>;
+  selected?: string;
+  select: (key: string) => void;
+}) {
+  const [open, setOpen] = useState(!!selected);
+  return (
+    <tbody>
+      <tr className={selected ? "bg-muted/60" : undefined}>
+        <td className="min-w-36 wrap-anywhere whitespace-normal">
+          <button
+            type="button"
+            aria-expanded={open}
+            className="w-full text-left font-medium"
+            onClick={() => setOpen(!open)}
+          >
+            <ChevronRight aria-hidden="true" className={open ? "mr-1 inline size-4 rotate-90" : "mr-1 inline size-4"} />
+            {section.name} · V{section.version}
+          </button>
+          {section.inspectionAreas?.length ? (
+            <details className="text-muted-foreground mt-1 text-xs">
+              <summary className="cursor-pointer">标准范围 · {section.inspectionAreas.length} 个区域</summary>
+              {scopeLabel(section)}
+            </details>
+          ) : (
+            <div className="text-muted-foreground mt-1 text-xs">
+              {section.inspectionType ?? "—"} · {scopeLabel(section)}
+            </div>
+          )}
+        </td>
+        <td>
+          {group.complete} / {group.rows.length}
+        </td>
+      </tr>
+      {open &&
+        Array.from(childrenByKey, ([key, child]) => (
+          <tr key={key} className={selected === key ? "bg-primary/10 text-primary" : undefined}>
+            <td className="wrap-anywhere whitespace-normal">
+              <button
+                type="button"
+                aria-pressed={selected === key}
+                className="hover:text-primary w-full py-1 pl-3 text-left"
+                onClick={() => select(key)}
+              >
+                {child.label}
+              </button>
+            </td>
+            <td className="text-xs tabular-nums">
+              {child.filled === child.total ? "已填齐" : "未填齐"}
+              <span className="block">
+                {child.filled} / {child.total}
+              </span>
+            </td>
+          </tr>
+        ))}
+    </tbody>
+  );
+}
+
 export function StandardTable({
   standards,
   inspection,
@@ -151,87 +247,98 @@ export function StandardTable({
   review?: boolean;
   task?: PlannedTask;
 }) {
-  const [index, select] = useState(0);
-  const [target, setTarget] = useState("");
+  const positions = useContext(InspectionPositions);
+  const [position, setPosition] = useState<InspectionPosition>(() => (task && positions?.get(task)) ?? { index: 0 });
+  const { index, child } = position;
   const selected = standards[index];
   if (!selected) return null;
+  const branches = review && inspection ? inspection.groups.map(reviewChildren) : undefined;
+  const active = child && branches ? branches[index].get(child) : undefined;
+  function select(next: InspectionPosition) {
+    if (task) positions?.set(task, next);
+    setPosition(next);
+  }
   return (
     <section className="min-w-0 space-y-3">
       <h3 className="panel-title">{review ? "任务执行记录" : "巡检标准项目"}</h3>
       <div className="grid items-start gap-3 lg:grid-cols-[minmax(15rem,32%)_minmax(0,1fr)]">
         <div className="max-h-[44dvh] overflow-auto rounded-md border">
           <table className="data-table" aria-label="巡检标准">
-            <thead>
-              <tr>
-                <th>巡检标准</th>
-                <th>巡检类型</th>
-                <th>设备/区域</th>
-                {inspection && <th>已填 / 总项</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {standards.map((s, i) => (
-                <tr key={s.id} className={i === index ? "bg-muted/60" : undefined}>
-                  <td className="min-w-32 whitespace-normal">
-                    {review ? (
-                      <details>
-                        <summary className="cursor-pointer wrap-anywhere">
-                          {s.name} · V{s.version}
-                        </summary>
-                        <div className="grid gap-1 pt-1">
-                          {[...new Set(s.items.map((item) => item.target))].map((value) => (
-                            <button
-                              key={value}
-                              type="button"
-                              className="hover:bg-muted aria-pressed:bg-primary/10 aria-pressed:text-primary rounded px-2 py-1.5 text-left text-xs wrap-anywhere"
-                              aria-pressed={i === index && value === target}
-                              onClick={() => {
-                                select(i);
-                                setTarget(value);
-                              }}
-                            >
-                              {value}
-                            </button>
-                          ))}
-                        </div>
-                      </details>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-pressed={i === index}
-                        className="text-left wrap-anywhere text-(--series-primary) hover:underline"
-                        onClick={() => {
-                          select(i);
-                          setTarget("");
-                        }}
-                      >
-                        {i + 1}. {s.name} · V{s.version}
-                      </button>
-                    )}
-                  </td>
-                  <td>{s.inspectionType ?? "—"}</td>
-                  <td className="min-w-24 wrap-anywhere whitespace-normal">
-                    {(s.inspectionType === "区域" ? s.inspectionAreas?.join("、") : s.deviceType) ?? "—"}
-                  </td>
-                  {inspection && (
-                    <td>
-                      {inspection.groups[i].complete} / {s.items.length}
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
+            {branches && inspection ? (
+              <>
+                <thead>
+                  <tr>
+                    <th>巡检标准 / 子对象</th>
+                    <th>填报情况</th>
+                  </tr>
+                </thead>
+                {standards.map((s, i) => (
+                  <ReviewBranch
+                    key={s.id}
+                    section={s}
+                    group={inspection.groups[i]}
+                    childrenByKey={branches[i]}
+                    selected={index === i ? child : undefined}
+                    select={(value) => select({ index: i, child: value })}
+                  />
+                ))}
+              </>
+            ) : (
+              <>
+                <thead>
+                  <tr>
+                    <th>巡检标准</th>
+                    <th>巡检类型</th>
+                    <th>设备/区域</th>
+                    {inspection && <th>已填 / 总项</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {standards.map((s, i) => (
+                    <tr key={s.id} className={i === index ? "bg-muted/60" : undefined}>
+                      <td className="min-w-32 whitespace-normal">
+                        <button
+                          type="button"
+                          aria-pressed={i === index}
+                          className="text-left wrap-anywhere text-(--series-primary) hover:underline"
+                          onClick={() => select({ index: i })}
+                        >
+                          {i + 1}. {s.name} · V{s.version}
+                        </button>
+                      </td>
+                      <td>{s.inspectionType ?? "—"}</td>
+                      <td className="min-w-24 wrap-anywhere whitespace-normal">{scopeLabel(s)}</td>
+                      {inspection && (
+                        <td>
+                          {inspection.groups[i].complete} / {s.items.length}
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </>
+            )}
           </table>
         </div>
         <div className="min-w-0 space-y-2">
           {review && (
-            <p role="status" className="text-muted-foreground text-xs wrap-anywhere">
-              {target ? `${selected.name} · ${target}` : "展开巡检标准并选择巡视对象，查看填报结果。"}
-            </p>
+            <div className="text-muted-foreground space-y-1 text-xs wrap-anywhere">
+              <p role="status">
+                {active
+                  ? `${selected.name} · V${selected.version} · ${active.label}`
+                  : "展开巡检标准并选择子对象，查看填报结果。"}
+              </p>
+              <p>填报情况仅统计各项答案，不代表现场完成或审核通过。</p>
+            </div>
           )}
-          <div key={JSON.stringify([index, target])} className="max-h-[54dvh] overflow-auto rounded-md border">
+          <div key={JSON.stringify([index, child])} className="max-h-[54dvh] overflow-auto rounded-md border">
             {review && inspection ? (
-              <InspectionResults group={inspection.groups[index]} target={target} task={task} />
+              <InspectionResults
+                group={inspection.groups[index]}
+                target={active?.item.target}
+                owner={active?.item.inspectionObject}
+                task={task}
+              />
             ) : (
               <ProjectGrid label={`${selected.name}巡视项目`} rows={selected.items.map((item) => ({ item }))} />
             )}
@@ -245,25 +352,74 @@ export function StandardTable({
 export function InspectionResults({
   group,
   target,
+  owner,
   task,
 }: {
-  group: Inspection["groups"][number];
-  target: string;
+  group: Group;
+  target?: string;
+  owner?: InspectionObject;
   task?: PlannedTask;
 }) {
-  const submission = task?.history?.findLast((entry) => entry.action === "submit");
+  const key = objectKey(owner) || (target ? `target:${target}` : "");
+  const rows = group.rows.filter(({ item }) => childKey(item) === key);
+  const submissions =
+    task?.history.flatMap((entry, index) => (entry.action === "submit" ? [{ entry, version: index + 1 }] : [])) ?? [];
+  const last = submissions.at(-1);
+  return (
+    <>
+      <ResultGrid rows={rows} label={`${group.standard.standardName}巡视项目`} task={task} submission={last?.entry} />
+      {task &&
+        rows.length > 0 &&
+        submissions
+          .slice(0, -1)
+          .map(({ entry, version }) => (
+            <PastResults key={version} version={version} task={task} submission={entry} rows={rows} />
+          ))}
+    </>
+  );
+}
+
+type ResultProps = {
+  rows: Group["rows"];
+  task?: PlannedTask;
+  submission?: Task["history"][number];
+};
+
+function PastResults({ version, task, submission, rows }: Required<ResultProps> & { version: number }) {
+  const [open, setOpen] = useState(false);
+  const values = open && submission.answers && answerValues(submission.answers);
+  const label = `本对象历史填报 · V${version}`;
+  return (
+    <details className="border-t p-3 text-sm" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-(--series-primary)">
+        {label} · {timestamp(submission.at)}
+      </summary>
+      {open &&
+        (values ? (
+          <ResultGrid
+            label={label}
+            task={task}
+            submission={submission}
+            rows={rows.map((row) => ({ ...row, value: values.get(row.item.id) }))}
+          />
+        ) : (
+          <p>本次未记录逐项答案。</p>
+        ))}
+    </details>
+  );
+}
+
+function ResultGrid({ rows, task, submission, label }: ResultProps & { label: string }) {
   return (
     <ProjectGrid
-      label={`${group.standard.standardName}巡视项目`}
-      rows={group.rows.filter(({ item }) => item.target === target)}
+      label={label}
+      rows={rows}
       result={({ item, value }) => {
         const photos = recordedPhotos(submission, item.id);
         return (
           <>
             {answerText(value)}
-            {task && photos.length > 0 && (
-              <PhotoGallery taskId={task.id} task={task} photos={photos} origin="本项填报" />
-            )}
+            {task && photos.length > 0 && <PhotoGallery taskId={task.id} task={task} photos={photos} origin={label} />}
           </>
         );
       }}

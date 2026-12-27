@@ -98,10 +98,10 @@ def _text(value, label, limit=80, optional=False):
     return value.strip()
 
 
-def _item(raw, index):
+def _item(raw, index, objects):
     prefix = f"第 {index} 项"
     fields = {"target", "name", "standard", "method", "inputType", "options", "example",
-              "project", "displayType", "photoMark"}
+              "project", "displayType", "photoMark", "inspectionObject"}
     check(isinstance(raw, dict) and raw.keys() <= fields, 400, prefix + "字段无效")
     kind = raw.get("inputType")
     check(kind in ("choice", "multiChoice", "number", "text"), 400, prefix + "填报类型无效")
@@ -133,6 +133,9 @@ def _item(raw, index):
                 standard=_text(raw.get("standard"), prefix + "巡视标准", 300),
                 method=_text(raw.get("method"), prefix + "巡视方法", 300),
                 inputType=kind, options=options, example=example)
+    if "inspectionObject" in raw:
+        check(raw["inspectionObject"] in objects, 400, prefix + "请选择本站适用设备或本标准已登记的区域，或清空归属")
+        item["inspectionObject"] = raw["inspectionObject"]
     # 任务仍需非空名称。未分层的标准可显式省去巡视项目，不改变旧版填报协议。
     if "project" in raw:
         project = _text(raw["project"], prefix + "巡视项目", optional=True)
@@ -165,10 +168,7 @@ def _save_standard(db, sid, key, body, role):
     check(body.get("deviceType") in _types(sid), 400, "请选择本站设备类型")
     raw = body.get("items", [])
     check(isinstance(raw, list) and len(raw) <= 30, 400, "巡视项目须为列表且最多 30 项")
-    items = [_item(item, i) for i, item in enumerate(raw, 1)]
-    check(len({(item["target"], item["name"]) for item in items}) == len(items),
-          400, "同一巡视对象的填报项名称不能重复")
-    data = dict(name=name, deviceType=body["deviceType"], sortOrder=order, items=items,
+    data = dict(name=name, deviceType=body["deviceType"], sortOrder=order,
                 inspectionType=_text(body.get("inspectionType"), "巡检类型", 32))
     if data["inspectionType"] == "区域":
         areas = body.get("inspectionAreas", previous.get("inspectionAreas", []))
@@ -177,8 +177,18 @@ def _save_standard(db, sid, key, body, role):
             labels = [_text(area, "巡检区域") for area in areas]
             check(len(labels) == len(set(labels)), 400, "巡检区域不能重复")
             data["inspectionAreas"] = labels
+        objects = [dict(kind="area", name=area) for area in data.get("inspectionAreas", [])]
     else:
         check("inspectionAreas" not in body, 400, "只有区域巡检可填写巡检区域")
+        objects = [dict(kind="device", id=device["id"], name=device["name"])
+                   for device in devices(sid) if device["type"] == data["deviceType"]]
+    items = [_item(item, i, objects) for i, item in enumerate(raw, 1)]
+    keys = set()
+    for item in items:
+        owner = item.get("inspectionObject", {})
+        keys.add((owner.get("id", owner.get("name")), item["target"], item["name"]))
+    check(len(keys) == len(items), 400, "同一归属和巡视对象的填报项名称不能重复")
+    data["items"] = items
     group = _text(body.get("groupName", previous.get("groupName", "")), "标准分组", optional=True)
     if group:
         data["groupName"] = group

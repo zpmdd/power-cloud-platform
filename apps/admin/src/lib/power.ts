@@ -38,7 +38,9 @@ export type Plan = { id: string; name: string };
 export const statusNames = { assigned: "待填报", submitted: "待审核", returned: "已退回", archived: "已归档" };
 export type TaskStatus = keyof typeof statusNames;
 export type TaskAction = "submit" | "return" | "archive";
+export type InspectionObject = { kind: "area"; name: string } | { kind: "device"; id: string; name: string };
 export type InspectionItem = {
+  inspectionObject?: InspectionObject;
   id: string;
   standardId: string;
   standardVersion: number;

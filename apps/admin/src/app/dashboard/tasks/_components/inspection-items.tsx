@@ -7,14 +7,16 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { InspectionItem } from "@/lib/power";
 
-import { FillKind, projectName } from "../../standards/shared";
+import { FillKind, objectLabel, projectName } from "../../standards/shared";
 import { answerText, type checkItems, type Value } from "./answers";
 
 export function inspectionLabel(item: InspectionItem) {
   const project = projectName(item);
-  return project && project !== item.name
-    ? `${item.target} · ${project} · ${item.name}`
-    : `${item.target} · ${item.name}`;
+  const label =
+    project && project !== item.name ? `${item.target} · ${project} · ${item.name}` : `${item.target} · ${item.name}`;
+  return item.inspectionObject || item.inspectionAreas?.length
+    ? `${objectLabel(item.inspectionObject)} · ${label}`
+    : label;
 }
 
 type Change = (id: string, value: Value) => void;

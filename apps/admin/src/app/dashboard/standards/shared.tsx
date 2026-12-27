@@ -17,7 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
-import type { Plan } from "@/lib/power";
+import type { InspectionObject, Plan } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
@@ -26,6 +26,7 @@ export const inputTypes = { choice: "单选", multiChoice: "多选", number: "�
 export const displayTypes = { check: "勾选", dropdown: "下拉" };
 
 export type CheckItem = {
+  inspectionObject?: InspectionObject;
   target: string;
   name: string;
   project?: string;
@@ -187,6 +188,16 @@ export function OrderButtons<T>({
   );
 }
 
+export function objectKey(owner?: InspectionObject) {
+  if (!owner) return "";
+  return owner.kind === "device" ? `device:${owner.id}` : `area:${owner.name}`;
+}
+
+export function objectLabel(owner?: InspectionObject) {
+  if (!owner) return "未归属";
+  return owner.kind === "device" ? `设备 · ${owner.name}（${owner.id}）` : `区域 · ${owner.name}`;
+}
+
 export function projectName(item: CheckItem) {
   // 旧版缺字段沿用填报项名称，显式空字符串表示对象下直接列标准。
   return typeof item.project === "string" ? item.project.trim() : item.name;
@@ -238,9 +249,10 @@ export function Items({ standard }: { standard: Standard }) {
         </thead>
         <tbody className="[overflow-wrap:anywhere] whitespace-normal">
           {standard.items.map((item, index) => (
-            <tr key={JSON.stringify([item.target, item.name])} className="align-top">
+            <tr key={JSON.stringify([objectKey(item.inspectionObject), item.target, item.name])} className="align-top">
               <td>
                 <div className="text-muted-foreground text-xs">
+                  {item.inspectionObject && <div>{objectLabel(item.inspectionObject)}</div>}
                   {item.target}
                   {item.project && ` / ${item.project}`}
                 </div>

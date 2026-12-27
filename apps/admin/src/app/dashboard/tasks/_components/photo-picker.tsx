@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import type { Task } from "@/lib/power";
 
 import { useDiscardChanges } from "../../_components/discard-changes";
+import { inspectionLabel } from "./inspection-items";
 import { latestRecord } from "./inspection-record";
 import { latestPhotos } from "./photo-checks";
 import { maxPhotos, type Photo, preparePhoto } from "./photo-files";
@@ -134,7 +135,7 @@ export function PhotoPicker({
               <option value="">整次巡检</option>
               {task.inspectionItems?.map((item, i) => (
                 <option key={item.id} value={item.id}>
-                  {i + 1}. {item.standardName} · {item.target} · {item.name}
+                  {i + 1}. {item.standardName} · {inspectionLabel(item)}
                 </option>
               ))}
             </select>

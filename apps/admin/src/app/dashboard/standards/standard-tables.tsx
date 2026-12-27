@@ -4,7 +4,7 @@ import { ChevronRight, PencilLine, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
-import { type Catalog, type CheckItem, FillType, projectName, type Standard } from "./shared";
+import { type Catalog, type CheckItem, FillType, objectKey, objectLabel, projectName, type Standard } from "./shared";
 import type { ProjectFocus } from "./standard-editor";
 
 type Summary = Catalog["items"][number];
@@ -127,7 +127,8 @@ export function ProjectGrid<T extends { item: CheckItem & { id?: string } }>({
   empty?: string;
 }) {
   const showProject = !rows.length || rows.some(({ item }) => projectName(item));
-  const targets = grouped(rows, ({ item }) => item.target);
+  const hasObjects = !result && rows.some(({ item }) => item.inspectionObject);
+  const targets = grouped(rows, ({ item }) => JSON.stringify([objectKey(item.inspectionObject), item.target]));
   return (
     <table
       className={action ? "data-table min-w-[40rem] table-fixed [&_td]:px-2 [&_th]:px-2" : "data-table"}
@@ -158,15 +159,18 @@ export function ProjectGrid<T extends { item: CheckItem & { id?: string } }>({
             </td>
           </tr>
         )}
-        {targets.map(([target, members]) =>
+        {targets.map(([targetKey, members]) =>
           grouped(members, ({ item }) => projectName(item)).map(([project, entries], groupIndex) =>
             entries.map((row, position) => {
               const { item } = row;
               return (
-                <tr key={item.id ?? JSON.stringify([target, item.name])}>
+                <tr key={item.id ?? JSON.stringify([targetKey, item.name])}>
                   {groupIndex === 0 && position === 0 && (
                     <td rowSpan={members.length} className="min-w-24 font-medium">
-                      {target}
+                      {hasObjects && (
+                        <div className="text-muted-foreground mb-1 text-xs">{objectLabel(item.inspectionObject)}</div>
+                      )}
+                      {item.target}
                     </td>
                   )}
                   {showProject && position === 0 && (
@@ -216,7 +220,7 @@ export function ProjectTable({ standard, edit }: { standard?: Standard; edit?: (
                 variant="ghost"
                 size="icon-sm"
                 title="编辑项目"
-                aria-label={`编辑项目 ${item.target} ${item.name}`}
+                aria-label={`编辑项目 ${item.target} ${item.name}${item.inspectionObject ? ` · ${objectLabel(item.inspectionObject)}` : ""}`}
                 onClick={() => edit({ index })}
               >
                 <PencilLine />
@@ -225,7 +229,7 @@ export function ProjectTable({ standard, edit }: { standard?: Standard; edit?: (
                 variant="ghost"
                 size="icon-sm"
                 title="在维护窗中移除项目"
-                aria-label={`在维护窗中移除项目 ${item.target} ${item.name}`}
+                aria-label={`在维护窗中移除项目 ${item.target} ${item.name}${item.inspectionObject ? ` · ${objectLabel(item.inspectionObject)}` : ""}`}
                 onClick={() => edit({ index, remove: true })}
               >
                 <Trash2 />

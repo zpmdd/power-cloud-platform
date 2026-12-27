@@ -363,6 +363,15 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
     </div>
   );
   const recent = issue?.photosIncomplete ? [] : latestPhotos(task);
+  const linked =
+    work === "review" && complete && inspection.total > 0
+      ? task.history.findLast((entry) => entry.action === "submit")
+      : undefined;
+  const links = linked?.inspectionRecord?.photoItems;
+  const gallery =
+    linked?.photos && links?.length === recent.length
+      ? recent.filter((_, index) => !items?.some((item) => item.id === links[index]))
+      : recent;
   return (
     <>
       <div className="space-y-4 border-b p-4 text-sm @xl:p-5">
@@ -440,10 +449,10 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
           </div>
         )}
         {submitting && <PhotoPicker task={task} selection={selection} update={setSelection} disabled={blocked} />}
-        {!submitting && !!recent.length && (
+        {!submitting && !!gallery.length && (
           <div className="space-y-2">
-            <h3 className="font-medium">巡检照片 · 虚构样例</h3>
-            <PhotoGallery task={task} taskId={task.id} photos={recent} origin="最近一次填报" />
+            <h3 className="font-medium">{linked ? "整单照片" : "巡检照片"} · 虚构样例</h3>
+            <PhotoGallery task={task} taskId={task.id} photos={gallery} origin="最近一次填报" />
           </div>
         )}
         {complete && !submitting && task.status !== "assigned" && !recent.length && (

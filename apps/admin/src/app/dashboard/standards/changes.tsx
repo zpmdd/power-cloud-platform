@@ -1,4 +1,12 @@
-import { type CheckItem, type Configuration, fillLabel, type PlanImpact, type Standard } from "./shared";
+import {
+  type CheckItem,
+  type Configuration,
+  fillLabel,
+  objectKey,
+  objectLabel,
+  type PlanImpact,
+  type Standard,
+} from "./shared";
 
 type Change = [field: string, before: string, after: string];
 
@@ -28,12 +36,20 @@ function Differences({ rows, before, after }: { rows: Change[]; before: string; 
   );
 }
 
-function itemMap(items: CheckItem[]) {
-  return new Map(items.map((item, index) => [JSON.stringify([item.target, item.name]), { item, index }]));
+function itemMap(items: CheckItem[], other: CheckItem[]) {
+  return new Map(
+    items.map((item, index) => {
+      const matches = (row: CheckItem) => row.target === item.target && row.name === item.name;
+      const repeated = items.filter(matches).length > 1 || other.filter(matches).length > 1;
+      const owner = repeated ? objectKey(item.inspectionObject) : "";
+      return [JSON.stringify([owner, item.target, item.name]), { item, index, repeated }] as const;
+    }),
+  );
 }
 
 function fields(item: CheckItem) {
   return {
+    所属设备或区域: objectLabel(item.inspectionObject),
     巡视项目: item.project ?? item.name,
     巡视标准: item.standard,
     巡视方法: item.method,
@@ -58,14 +74,15 @@ export function StandardDiff({ before, after }: { before: Standard; after: Stand
   const oldAreas = before.inspectionAreas?.join("、") ?? "";
   const newAreas = after.inspectionAreas?.join("、") ?? "";
   if (oldAreas !== newAreas) rows.push(["巡检区域", oldAreas, newAreas]);
-  const oldItems = itemMap(before.items);
-  const newItems = itemMap(after.items);
+  const oldItems = itemMap(before.items, after.items);
+  const newItems = itemMap(after.items, before.items);
   for (const key of new Set([...oldItems.keys(), ...newItems.keys()])) {
     const prev = oldItems.get(key);
     const next = newItems.get(key);
     const item = prev?.item ?? next?.item;
     if (!item) continue;
-    const title = `${item.target} / ${item.name}`;
+    const prefix = prev?.repeated || next?.repeated ? `${objectLabel(item.inspectionObject)} / ` : "";
+    const title = `${prefix}${item.target} / ${item.name}`;
     if (!prev || !next) {
       const summary = Object.values(fields(item)).filter(Boolean).join(" · ");
       rows.push([

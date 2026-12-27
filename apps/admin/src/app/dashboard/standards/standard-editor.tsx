@@ -6,13 +6,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useResource } from "@/hooks/use-resource";
+import { stationPath } from "@/lib/api";
+import type { DeviceDetail, InspectionObject } from "@/lib/power";
 
+import { useStation } from "../_components/scope";
 import {
   type CheckItem,
   displayTypes,
   type EditorActions,
   inputTypes,
   OrderButtons,
+  objectKey,
+  objectLabel,
   Picker,
   SaveDialog,
   type Standard,
@@ -35,9 +41,20 @@ function invalidExample(item: CheckItem) {
   return value !== "" && !/^-?[0-9]{1,12}(?:\.[0-9]{1,6})?$/.test(value);
 }
 
-function Fields({ row, update }: { row: DraftItem; update: (patch: Partial<CheckItem>) => void }) {
+function Fields({
+  row,
+  objects,
+  update,
+}: {
+  row: DraftItem;
+  objects?: Map<string, InspectionObject>;
+  update: (patch: Partial<CheckItem>) => void;
+}) {
   const { item, key } = row;
   const prefix = `inspection-${key}-`;
+  const owner = item.inspectionObject;
+  const ownerKey = objectKey(owner);
+  const stale = owner && objects?.get(ownerKey)?.name !== owner.name;
   const multi = item.inputType === "multiChoice";
   const choice = item.inputType === "choice" || multi;
   const numeric = item.inputType === "number";
@@ -68,6 +85,30 @@ function Fields({ row, update }: { row: DraftItem; update: (patch: Partial<Check
           />
         </div>
       ))}
+      <div className="space-y-1.5 sm:col-span-2">
+        <span className="font-medium">所属设备或区域（可选）</span>
+        {objects ? (
+          <Picker
+            label={`所属设备或区域 · ${item.name || item.target || "当前项"}`}
+            value={stale ? "previous" : ownerKey || "none"}
+            options={{
+              none: "未归属",
+              ...(stale ? { previous: `原归属 · ${objectLabel(owner)}` } : {}),
+              ...Object.fromEntries([...objects].map(([id, object]) => [id, objectLabel(object)])),
+            }}
+            change={(id) => {
+              if (id !== "previous") update({ inspectionObject: objects.get(id) });
+            }}
+          />
+        ) : (
+          <p className="text-muted-foreground text-xs">正在加载本站设备…</p>
+        )}
+        {objects && stale && (
+          <p role="alert" className="text-destructive text-xs">
+            原归属暂不在可选范围，请核对后重新选择或改为未归属。
+          </p>
+        )}
+      </div>
       <div className="space-y-1.5">
         <Label htmlFor={`${prefix}project`}>巡视项目</Label>
         <Input
@@ -202,6 +243,20 @@ export function StandardEditor({
   const [areas, setAreas] = useState(source?.inspectionAreas?.join("\n") ?? "");
   const regional = inspectionType.trim() === "区域";
   const [deviceType, setDeviceType] = useState(source?.deviceType ?? deviceTypes[0]);
+  const { role, station } = useStation();
+  const devices = useResource<DeviceDetail[]>(role, regional ? null : stationPath(station.id, "devices"));
+  const areaNames = regional
+    ? areas
+        .split("\n")
+        .map((name) => name.trim())
+        .filter(Boolean)
+    : undefined;
+  const choices: InspectionObject[] = areaNames
+    ? areaNames.map((name) => ({ kind: "area", name }))
+    : (devices.data ?? [])
+        .filter((device) => device.stationId === station.id && device.type === deviceType)
+        .map(({ id, name }) => ({ kind: "device", id, name }));
+  const objects = new Map(choices.map((choice) => [objectKey(choice), choice]));
   const [order, setOrder] = useState(String(source?.sortOrder ?? 10));
   const focus = edit.mode === "edit" ? edit.focus : undefined;
   const [rows, setRows] = useState<DraftItem[]>(() => {
@@ -212,16 +267,14 @@ export function StandardEditor({
   const target = focus === "add" ? { index: source?.items.length ?? 0, remove: false } : focus;
   const nextKey = useRef(rows.length);
   const invalidIndex = rows.findIndex(({ item }) => invalidExample(item));
+  const unmatched = rows.some(
+    ({ item: { inspectionObject: owner } }) => owner && objects.get(objectKey(owner))?.name !== owner.name,
+  );
   const body = {
     name: name.trim(),
     groupName: groupName.trim() || (current?.groupName ? "" : undefined),
     inspectionType: inspectionType.trim(),
-    inspectionAreas: regional
-      ? areas
-          .split("\n")
-          .map((area) => area.trim())
-          .filter(Boolean)
-      : undefined,
+    inspectionAreas: areaNames,
     deviceType,
     sortOrder: Number(order),
     items: rows.map(({ item }) => item),
@@ -234,7 +287,7 @@ export function StandardEditor({
       title={title}
       initialFocusId={target && `inspection-${target.index}-${target.remove ? "remove" : "target"}`}
       body={body}
-      canSave={Boolean(deviceType) && invalidIndex === -1}
+      canSave={Boolean(deviceType) && invalidIndex === -1 && !unmatched}
       path={current ? `standards/${current.id}` : "standards"}
       detail={
         <>
@@ -327,6 +380,15 @@ export function StandardEditor({
       </div>
       <div className="space-y-2">
         <h3 className="font-medium">巡视项目 · {rows.length} / 30</h3>
+        <p className="text-muted-foreground text-xs">
+          {regional ? "可按项选择上方已登记的巡检区域。" : "可按项选择本站适用类型的设备。"}
+          归属仅用于区分记录，不改变派单范围。
+        </p>
+        {devices.error && (
+          <p role="alert" className="text-destructive text-xs">
+            可选设备未加载。{devices.error}
+          </p>
+        )}
         {rows.map((row, index) => (
           <fieldset key={row.key} className="space-y-3 rounded-lg border p-3">
             <div className="flex items-center justify-between">
@@ -341,6 +403,7 @@ export function StandardEditor({
             </div>
             <Fields
               row={row}
+              objects={regional || devices.data || devices.error ? objects : undefined}
               update={(patch) =>
                 setRows(
                   rows.map((entry) =>
