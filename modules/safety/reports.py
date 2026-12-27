@@ -62,7 +62,7 @@ def _matches(kind, entry, start, end):
             yield metric, day, version
 
 
-def report_rows(db, sid, dates, project, *, versions=None):
+def report_rows(db, sid, dates, project, *, versions=None, with_links=False):
     """汇总、下钻和导出按相同的逐条记录计数。"""
     rows = db.execute("SELECT kind, data FROM safety_records WHERE station=? ORDER BY pc_order DESC",
                       (sid,))
@@ -75,9 +75,14 @@ def report_rows(db, sid, dates, project, *, versions=None):
             if versions is not None:
                 # 整改等明细使用动作发生时的版本，另保留来源单据的当前版本。
                 versions.setdefault(kind, {})[entry["id"]] = entry.get("version")
-            yield metric, dict(kind=kind, id=entry["id"], date=day, version=version,
-                               title=entry["content" if kind == "inspections" else "description"],
-                               status=entry["status"], project=name)
+            row = dict(kind=kind, id=entry["id"], date=day, version=version,
+                       title=entry["content" if kind == "inspections" else "description"],
+                       status=entry["status"], project=name)
+            if with_links:
+                check(entry.get("stationId") == sid, 409, "检查或隐患的站点与报表不符")
+                row.update(inspector=entry.get("inspector"), inspectionId=entry.get("inspectionId"),
+                           sourceVersion=entry.get("version"))
+            yield metric, row
 
 
 def report_data(db, sid, filters, *, include_ticket_details, with_snapshot):

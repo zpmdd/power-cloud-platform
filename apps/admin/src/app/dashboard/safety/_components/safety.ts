@@ -136,6 +136,18 @@ export function weeksInMonth(month: string) {
   return weeks;
 }
 
+export function weeksInYear(year: string) {
+  if (!/^[1-9]\d{3}$/.test(year)) return [];
+  // 按周四所属年去重。跨月的同一周只出现一次。
+  const weeks = new Map<string, ReturnType<typeof weeksInMonth>[number]>();
+  for (let month = 1; month <= 12; month++) {
+    for (const week of weeksInMonth(`${year}-${String(month).padStart(2, "0")}`)) {
+      if (week.value.startsWith(year)) weeks.set(week.value, week);
+    }
+  }
+  return [...weeks.values()];
+}
+
 export function reportQuery(month: string, week: string, project: string) {
   const params = new URLSearchParams(week ? { week } : { month });
   if (project) params.set("project", project);

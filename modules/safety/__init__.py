@@ -345,6 +345,12 @@ def handle(db, method, sid, tail, query, role, body):
         check(start <= end, 400, "开始日期不能晚于结束日期")
         return overview(db, sid, start, end, include_ticket_details=ticket_details)
     allowed = {"month", "week", "project"}
+    if tail in (["project-report"], ["project-report", "export"]):
+        from .project_report import project_report
+        check(method == "GET", 403, "项目报表仅供查询")
+        export = len(tail) == 2
+        filters = _filters(query, allowed | ({"snapshot", "unassigned"} if export else set()))
+        return project_report(db, sid, role, filters, export=export)
     if method == "GET" and (not tail or tail == ["stats"]):
         filters = query.copy()
         option = filters.pop("includeSnapshot", ["0"]) if tail else ["0"]

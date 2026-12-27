@@ -6,18 +6,17 @@ import { ClipboardPlus, FileUp, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
-import { Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { useSafetyTabs } from "../_components/workspace/safety-tabs";
 import { CreateDialog } from "./_components/create-dialog";
 import { DetailDialog } from "./_components/detail-dialog";
 import { HazardImportDialog, HazardTemplate } from "./_components/hazard-import";
+import { ProjectReport } from "./_components/project-report";
 import { Records } from "./_components/records";
 import { SafetyReport } from "./_components/report";
 import {
@@ -29,6 +28,7 @@ import {
   safetyPath,
   weeksInMonth,
 } from "./_components/safety";
+import { ProjectSelect } from "./_components/scope-select";
 import { useSafetyReport } from "./_components/use-safety-report";
 
 const scopeHints = {
@@ -36,8 +36,6 @@ const scopeHints = {
   reviewer: "复查整改、退回补充和归档检查",
   manager: "授权站点只读",
 };
-
-const projectLabel = (name: string) => (name ? `「${name}」` : "全部项目部");
 
 export default function SafetyPage() {
   const { station, role, month, update } = useStation();
@@ -47,7 +45,17 @@ export default function SafetyPage() {
     entry === "hazards" || (!ledgerFirst && role === "reviewer") ? "hazards" : "inspections",
   );
   const tabs = useSafetyTabs("safety", tab, setTab);
-  const [project, setProject] = useState("");
+  const reportFirst = entry === "safety-week" || entry === "safety-month";
+  const [initialMonth] = useState(month);
+  const [revision, setRevision] = useState(0);
+  const [reportProject, setReportProject] = useState("");
+  const [ledgerProjects, setLedgerProjects] = useState({ inspections: "", hazards: "" });
+  const ledgerProject = tab === "hazards" ? ledgerProjects.hazards : ledgerProjects.inspections;
+  const project = ledgerFirst ? ledgerProject : reportProject;
+  function setProject(value: string, kind = tab) {
+    if (ledgerFirst) setLedgerProjects((current) => ({ ...current, [kind]: value }));
+    else setReportProject(value);
+  }
   const weeks = weeksInMonth(month);
   const [selectedWeek, setSelectedWeek] = useState(() =>
     entry === "safety-week" ? (weeks.find((item) => item.start.startsWith(month)) ?? weeks[0]).value : "",
@@ -74,13 +82,17 @@ export default function SafetyPage() {
   ];
 
   function refresh() {
+    setRevision((value) => value + 1);
     inspections.reload();
     hazards.reload();
     report.reload();
   }
 
   function saved(row: SafetyRecord, message: string) {
-    if (project && row.project !== project) setProject("");
+    if (ledgerFirst) {
+      const target = kindOf(row);
+      if (ledgerProjects[target] && row.project !== ledgerProjects[target]) setProject("", target);
+    } else if (project && row.project !== project) setProject("");
     setTab(kindOf(row));
     setDialog(undefined);
     refresh();
@@ -112,57 +124,58 @@ export default function SafetyPage() {
         }
         reload={refresh}
       >
-        <Select
-          value={project ? `#${project}` : "*"}
-          onValueChange={(value) => setProject(value === "*" ? "" : value.slice(1))}
-        >
-          <SelectTrigger
-            className="max-w-48 *:data-[slot=select-value]:min-w-0"
-            aria-label="按项目部筛选台账和统计"
-            title={projectLabel(project)}
-          >
-            <SelectValue>
-              <span className="truncate whitespace-pre">{projectLabel(project)}</span>
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
-            <SelectItem value="*" title="全部项目部">
-              全部项目部
-            </SelectItem>
-            {projects.map((name) => (
-              <SelectItem
-                key={name}
-                value={`#${name}`}
-                textValue={name}
-                title={projectLabel(name)}
-                className="wrap-anywhere whitespace-pre-wrap"
-              >
-                {projectLabel(name)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {role === "operator" ? (
-          <>
-            <Button variant="outline" onClick={() => setDialog({ type: "create", kind: "inspections" })}>
-              <ClipboardPlus />
-              新建检查
-            </Button>
-            <Button variant="outline" onClick={() => setDialog({ type: "import" })}>
-              <FileUp />
-              导入隐患 CSV
-            </Button>
-            <Button onClick={() => setDialog({ type: "create", kind: "hazards" })}>
-              <Plus />
-              登记隐患
-            </Button>
-          </>
-        ) : (
-          <HazardTemplate />
+        {!ledgerFirst && !reportFirst && (
+          <ProjectSelect value={project} change={setProject} projects={projects} label="按项目部筛选台账和统计" />
         )}
+        {!ledgerFirst &&
+          !reportFirst &&
+          (role === "operator" ? (
+            <>
+              <Button variant="outline" onClick={() => setDialog({ type: "create", kind: "inspections" })}>
+                <ClipboardPlus />
+                新建检查
+              </Button>
+              <Button variant="outline" onClick={() => setDialog({ type: "import" })}>
+                <FileUp />
+                导入隐患 CSV
+              </Button>
+              <Button onClick={() => setDialog({ type: "create", kind: "hazards" })}>
+                <Plus />
+                登记隐患
+              </Button>
+            </>
+          ) : (
+            <HazardTemplate />
+          ))}
       </PageHeading>
 
-      {!ledgerFirst && summary}
+      {reportFirst ? (
+        <>
+          <ProjectReport
+            key={JSON.stringify([month, week, project, revision])}
+            weekly={entry === "safety-week"}
+            week={week}
+            projects={projects}
+            project={project}
+            initialMonth={initialMonth}
+            apply={(target, nextWeek, name) => {
+              if (target !== month) update({ month: target });
+              setSelectedWeek(nextWeek);
+              setProject(name);
+              setRevision((value) => value + 1);
+              report.reload();
+            }}
+          />
+          <details className="min-w-0">
+            <summary className="cursor-pointer py-1 text-sm font-medium">
+              查看原有统计、明细与导出 · {week || month} · {project ? `「${project}」` : "全站"}
+            </summary>
+            {summary}
+          </details>
+        </>
+      ) : (
+        !ledgerFirst && summary
+      )}
       <Tabs value={tab} onValueChange={tabs.onValueChange} className="panel gap-0 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1 @xl:px-4">
           <TabsList variant="line" aria-label="安全管理台账">
@@ -175,18 +188,19 @@ export default function SafetyPage() {
           const resource = kind === "inspections" ? inspections : hazards;
           return (
             <TabsContent key={kind} value={kind} forceMount className="min-w-0 data-[state=inactive]:hidden">
-              {resource.data ? (
-                <Records
-                  kind={kind}
-                  items={resource.data}
-                  project={project}
-                  period={report.data}
-                  expectedPeriod={week || month}
-                  open={setDialog}
-                />
-              ) : (
-                <Pending {...resource} />
-              )}
+              <Records
+                kind={kind}
+                items={resource.data}
+                errorMessage={resource.error}
+                refresh={resource.reload}
+                project={ledgerFirst ? ledgerProjects[kind] : project}
+                changeProject={ledgerFirst ? (name) => setProject(name, kind) : undefined}
+                projects={projects}
+                toolbar={ledgerFirst || reportFirst}
+                period={report.data}
+                expectedPeriod={week || month}
+                open={setDialog}
+              />
             </TabsContent>
           );
         })}
@@ -198,7 +212,8 @@ export default function SafetyPage() {
           close={dialogProps.close}
           refresh={refresh}
           imported={(rows) => {
-            if (project && rows.some((row) => row.project !== project)) setProject("");
+            const selected = ledgerFirst ? ledgerProjects.hazards : project;
+            if (selected && rows.some((row) => row.project !== selected)) setProject("", "hazards");
             setTab("hazards");
             refresh();
           }}
