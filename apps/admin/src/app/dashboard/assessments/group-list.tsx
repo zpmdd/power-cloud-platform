@@ -1,4 +1,4 @@
-import { type MouseEventHandler, useCallback, useState } from "react";
+import { type MouseEventHandler, type PointerEvent, useCallback, useRef, useState } from "react";
 
 import { Eye, PencilLine, Plus, Trash2 } from "lucide-react";
 
@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { isSnapshot, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, Station } from "@/lib/power";
 
@@ -122,16 +122,49 @@ function Register({ reports, scope, close }: { reports: SiteReport[]; scope: Sco
   );
 }
 
-export function GroupViewButton({ label, onClick }: { label: string; onClick: MouseEventHandler<HTMLButtonElement> }) {
+type Bounds = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
+
+export function inViewHint(x: number, y: number, button: Bounds, hint: Bounds) {
+  const inside = (box: Bounds) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  if (inside(button) || inside(hint)) return true;
+  // 浮签可能翻到按钮下方，保留两者之间可移入文字的通道。
+  const [upper, lower] = button.top < hint.top ? [button, hint] : [hint, button];
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button size="icon-sm" variant="ghost" aria-label={`查看 ${label}`} onClick={onClick}>
-          <Eye />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>查看</TooltipContent>
-    </Tooltip>
+    y >= upper.bottom &&
+    y <= lower.top &&
+    x >= Math.min(button.left, hint.left) &&
+    x <= Math.max(button.right, hint.right)
+  );
+}
+
+export function GroupViewButton({ label, onClick }: { label: string; onClick: MouseEventHandler<HTMLButtonElement> }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+
+  function leave(event: PointerEvent<HTMLElement>) {
+    const button = trigger.current;
+    const hint = content.current;
+    if (!open || !button || !hint || button.matches(":focus-within") || hint.matches(":focus-within")) return;
+    if (!inViewHint(event.clientX, event.clientY, button.getBoundingClientRect(), hint.getBoundingClientRect())) {
+      setOpen(false);
+    }
+  }
+
+  // 让眼形独立响应首次移入，不受相邻铅笔移向其浮签时的悬停保护影响。
+  return (
+    <TooltipProvider>
+      <Tooltip open={open} onOpenChange={setOpen}>
+        <TooltipTrigger asChild ref={trigger} onPointerLeave={leave}>
+          <Button size="icon-sm" variant="ghost" aria-label={`查看 ${label}`} onClick={onClick}>
+            <Eye />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent ref={content} onPointerLeave={leave}>
+          查看
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
 }
 

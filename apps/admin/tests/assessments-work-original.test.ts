@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import type { Assessment, Original } from "../src/app/dashboard/assessments/assessments";
 import { groupView } from "../src/app/dashboard/assessments/group-detail";
-import { GroupProgressButton, GroupViewButton } from "../src/app/dashboard/assessments/group-list";
+import { GroupProgressButton, GroupViewButton, inViewHint } from "../src/app/dashboard/assessments/group-list";
 import { assessmentCells, assessmentGroups } from "../src/app/dashboard/assessments/group-rows";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
@@ -33,7 +33,7 @@ test("虚构考核行的查看浮签与整组进度浮签各由原按钮触发�
   const label = "虚构电站 2032-04 分钟 虚构原单";
   const view = createElement(GroupViewButton, { label, onClick: () => undefined });
   const progress = createElement(GroupProgressButton, { label, onClick: () => undefined });
-  const html = renderToStaticMarkup(createElement(TooltipProvider, null, view, progress));
+  const html = renderToStaticMarkup(view) + renderToStaticMarkup(createElement(TooltipProvider, null, progress));
   const buttons = html.match(/<button\b[^>]*>/g) ?? [];
   assert.equal(buttons.length, 2);
   assert.ok(buttons[0].includes(`aria-label="查看 ${label}"`));
@@ -42,6 +42,16 @@ test("虚构考核行的查看浮签与整组进度浮签各由原按钮触发�
     assert.match(button, /data-slot="tooltip-trigger"/);
     assert.doesNotMatch(button, /\stitle=/);
   }
+});
+
+test("虚构考核行的查看提示保留按钮、文字和中间通道，移至同行空白即可收起", () => {
+  const button = { left: 60, right: 90, top: 50, bottom: 80 };
+  const hint = { left: 45, right: 105, top: 10, bottom: 40 };
+  assert.ok(inViewHint(75, 65, button, hint));
+  assert.ok(inViewHint(72, 45, button, hint));
+  assert.ok(inViewHint(55, 25, button, hint));
+  assert.equal(inViewHint(25, 65, button, hint), false);
+  assert.ok(inViewHint(72, 45, hint, button));
 });
 
 test("同站逐月查看虚构考核详情，关闭回到各月原按钮且不滚动", () => {
