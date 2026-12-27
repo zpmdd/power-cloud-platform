@@ -394,6 +394,7 @@ function DispatchForm({
                   )}
                   {row.checked && (
                     <ScheduleFields
+                      work={!!individual}
                       value={row.dates}
                       disabled={frozen || !!individual}
                       months={row.plan.months}

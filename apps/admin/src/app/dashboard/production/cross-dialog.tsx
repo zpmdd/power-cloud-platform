@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { Network, RefreshCw } from "lucide-react";
 
@@ -30,7 +30,7 @@ import {
   previewDispatch,
   resolveDispatch,
 } from "./cross-dispatch";
-import { CrossReview, CrossSites } from "./cross-sites";
+import { CrossReview, CrossSites, ProjectFields } from "./cross-sites";
 import type { ProductionTask } from "./production";
 
 type Stage =
@@ -42,21 +42,24 @@ const titles = { edit: "按项目部下达", preview: "核对本批下达计划"
 
 function CrossDialog({
   projects,
+  inline,
   error,
   close,
   reload,
 }: {
   projects?: Project[];
+  inline?: { projectId: string; select: (id: string) => void };
   error?: string;
   close: (refresh: boolean) => void;
   reload: () => void;
 }) {
   const { station, month } = useStation();
   const [projectId, setProjectId] = useState("");
-  const project =
-    projects?.find((p) => p.id === projectId) ??
-    projects?.find((p) => p.sites.some((s) => s.stationId === station.id)) ??
-    projects?.[0];
+  const project = inline
+    ? projects?.find((p) => p.id === inline.projectId)
+    : (projects?.find((p) => p.id === projectId) ??
+      projects?.find((p) => p.sites.some((s) => s.stationId === station.id)) ??
+      projects?.[0]);
   const [choices, setChoices] = useState<Choices>(new Map());
   const [stage, setStage] = useState<Stage>({ step: "edit" });
   const { busy, execute, failure } = useOperation();
@@ -71,7 +74,7 @@ function CrossDialog({
       ? "本批下达结果未核实，关闭后无法继续按原请求号查询或重试。请先核对各站工单，避免重复下达。"
       : "继续将清空本次勾选、方案和日期，尚未下达。",
   );
-  useScopeChangeNotice(dirty ? "请先完成按项目部下达，或关闭窗口并确认放弃本次操作。" : undefined, {
+  useScopeChangeNotice(dirty ? "请先完成按项目部下达，或确认放弃本次选站。" : undefined, {
     month: true,
     navigation: true,
   });
@@ -111,6 +114,72 @@ function CrossDialog({
   }
 
   const problem = failure?.message ?? ((editing || pending) && stage.error);
+  const editor = editing && (
+    <>
+      {!projects && <Pending error={error} reload={reload} />}
+      {projects?.length === 0 && <Empty>当前没有可下达的启用站。</Empty>}
+      {inline && projects && projects.length > 0 && !project && (
+        <ProjectFields expanded projects={projects} select={inline.select} disabled={busy} toggle={dismiss} />
+      )}
+      {project && projects && (
+        <CrossSites
+          projects={projects}
+          project={project}
+          choices={choices}
+          month={month}
+          disabled={busy}
+          collapse={inline ? dismiss : undefined}
+          select={(id) => {
+            if (id !== project.id)
+              confirmDiscard(() => {
+                if (inline) inline.select(id);
+                else setProjectId(id);
+                edit(new Map());
+              });
+          }}
+          change={(next) => {
+            if (inline && !next.size) confirmDiscard(() => edit(next));
+            else edit(next);
+          }}
+        />
+      )}
+    </>
+  );
+  const warning = problem && (
+    <p role="alert" className="text-destructive text-sm [overflow-wrap:anywhere]">
+      {problem}
+    </p>
+  );
+  const editActions = editing && projects && (
+    <>
+      <Button variant="outline" disabled={busy} onClick={() => confirmDiscard(reload)}>
+        <RefreshCw />
+        刷新目录
+      </Button>
+      <Button disabled={!batch || busy} onClick={preview}>
+        {busy ? "正在预览…" : "预览下达"}
+      </Button>
+    </>
+  );
+
+  if (inline && editing) {
+    return (
+      <div className="min-w-0 space-y-3 p-4 text-sm [overflow-wrap:anywhere]">
+        {editor}
+        {warning}
+        <div className="flex flex-wrap items-center gap-2 border-t pt-4">
+          <p className="text-muted-foreground min-w-0 flex-[1_1_18rem] text-xs">
+            按项目部下达 · 每批 1 至 20 站，每站选择一个方案。预览并确认后直接下达，不经过执行前预审。
+          </p>
+          <Button variant="outline" disabled={busy} onClick={dismiss}>
+            返回本站
+          </Button>
+          {editActions}
+        </div>
+        {discardDialog}
+      </div>
+    );
+  }
   return (
     <Dialog open onOpenChange={(open) => !open && dismiss()}>
       <DialogContent
@@ -124,25 +193,7 @@ function CrossDialog({
           </DialogDescription>
         </DialogHeader>
         <div key={stage.step} className="min-w-0 space-y-3 overflow-y-auto p-1 text-sm [overflow-wrap:anywhere]">
-          {editing && !projects && <Pending error={error} reload={reload} />}
-          {editing && projects && !project && <Empty>当前没有可下达的启用站。</Empty>}
-          {editing && project && projects && (
-            <CrossSites
-              projects={projects}
-              project={project}
-              choices={choices}
-              month={month}
-              disabled={busy}
-              select={(id) => {
-                if (id !== project.id)
-                  confirmDiscard(() => {
-                    setProjectId(id);
-                    edit(new Map());
-                  });
-              }}
-              change={edit}
-            />
-          )}
+          {editor}
           {!editing && (
             <>
               {stage.step === "preview" && (
@@ -163,26 +214,12 @@ function CrossDialog({
           )}
         </div>
         <div className="min-w-0 space-y-2">
-          {problem && (
-            <p role="alert" className="text-destructive text-sm [overflow-wrap:anywhere]">
-              {problem}
-            </p>
-          )}
+          {warning}
           <DialogFooter className="sm:flex-wrap">
             <Button variant="outline" disabled={busy} onClick={dismiss}>
               {done ? "完成并刷新" : "关闭"}
             </Button>
-            {editing && projects && (
-              <>
-                <Button variant="outline" disabled={busy} onClick={() => confirmDiscard(reload)}>
-                  <RefreshCw />
-                  刷新目录
-                </Button>
-                <Button disabled={!batch || busy} onClick={preview}>
-                  {busy ? "正在预览…" : "预览下达"}
-                </Button>
-              </>
-            )}
+            {editActions}
             {stage.step === "preview" && (
               <>
                 <Button variant="outline" disabled={busy} onClick={() => edit(choices)}>
@@ -213,15 +250,13 @@ function CrossDialog({
 
 type Catalog = { revision: number; stations?: DispatchSite[]; error?: string; unsupported?: boolean };
 
-export function CrossDispatchButton({ refresh }: { refresh: () => void }) {
+function useDispatchCatalog(enabled: boolean) {
   const { role, stations, reload: reloadStations } = useStation();
-  const primary = useBusinessView() === "dispatch";
-  const [open, setOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [response, setCatalog] = useState<Catalog | undefined>(undefined);
   const catalog = response?.revision === revision ? response : undefined;
   useEffect(() => {
-    if (role !== "operator") return;
+    if (!enabled || role !== "operator") return;
     const controller = new AbortController();
     const { signal } = controller;
     void jsonRequest<{ stations: DispatchSite[] } | null>(role, crossPath, signal).then(
@@ -238,10 +273,81 @@ export function CrossDispatchButton({ refresh }: { refresh: () => void }) {
       },
     );
     return () => controller.abort();
-  }, [role, revision]);
+  }, [enabled, role, revision]);
 
-  if (role !== "operator" || catalog?.unsupported || (!open && !catalog)) return null;
   const projects = dispatchProjects(catalog?.stations, stations);
+  const error =
+    catalog && !projects ? (catalog.error ?? "可派发站点或方案资料不符，请刷新站点及目录后再试。") : undefined;
+  function reload() {
+    if (catalog && !projects && !catalog.error) reloadStations();
+    else setRevision((n) => n + 1);
+  }
+  return { revision, projects, error, reload, loading: !catalog, unsupported: catalog?.unsupported };
+}
+
+export function WorkDispatchScope({
+  editable,
+  dirty,
+  currentProject,
+  refresh,
+  children,
+}: {
+  editable: boolean;
+  dirty: boolean;
+  currentProject?: string;
+  refresh: () => void;
+  children: ReactNode;
+}) {
+  const { station } = useStation();
+  const { revision, projects, error, loading, unsupported, reload } = useDispatchCatalog(editable);
+  const [projectId, setProjectId] = useState<string | undefined>(undefined);
+  if (editable && projectId !== undefined) {
+    return (
+      <CrossDialog
+        key={revision}
+        projects={projects}
+        error={error}
+        reload={reload}
+        inline={{ projectId, select: setProjectId }}
+        close={(refreshNeeded) => {
+          setProjectId(undefined);
+          if (refreshNeeded) refresh();
+        }}
+      />
+    );
+  }
+  const available = editable && !unsupported;
+  const disabled = !available || dirty || !projects?.length;
+  const local = projects?.find((p) => p.sites.some((site) => site.stationId === station.id));
+  let help = "按项目部下达时，请选择项目部或勾选电站任务。展开后可全选该项目部的可下达站，方案需逐站选择。";
+  if (dirty) help = "请先提交或重置本站修改，再切换电站任务。";
+  else if (loading) help = "正在读取可下达电站…";
+  else if (!projects?.length) help = "当前没有可下达的启用站。";
+  return (
+    <>
+      <div className="min-w-0 space-y-2 px-4 pt-4 text-sm">
+        <ProjectFields
+          projects={projects ?? []}
+          stationLabel={`${currentProject ?? "本站未提供"} · ${station.name}（本站）`}
+          disabled={disabled}
+          select={setProjectId}
+          toggle={() => setProjectId(local?.id ?? "")}
+        />
+        {available && (!error || dirty) && <p className="text-muted-foreground text-xs">{help}</p>}
+        {editable && unsupported && <p className="text-muted-foreground text-xs">当前仅支持本站下达。</p>}
+        {available && error && !dirty && <Pending error={error} reload={reload} />}
+      </div>
+      {children}
+    </>
+  );
+}
+
+export function CrossDispatchButton({ refresh }: { refresh: () => void }) {
+  const { role } = useStation();
+  const primary = useBusinessView() === "dispatch";
+  const [open, setOpen] = useState(false);
+  const { revision, projects, error, loading, unsupported, reload } = useDispatchCatalog(true);
+  if (role !== "operator" || unsupported || (!open && loading)) return null;
   return (
     <>
       <Button variant={primary ? "default" : "outline"} onClick={() => setOpen(true)}>
@@ -252,13 +358,8 @@ export function CrossDispatchButton({ refresh }: { refresh: () => void }) {
         <CrossDialog
           key={revision}
           projects={projects}
-          error={
-            catalog && !projects ? (catalog.error ?? "可派发站点或方案资料不符，请刷新站点及目录后再试。") : undefined
-          }
-          reload={() => {
-            if (catalog && !projects && !catalog.error) reloadStations();
-            else setRevision((n) => n + 1);
-          }}
+          error={error}
+          reload={reload}
           close={(reload) => {
             setOpen(false);
             if (reload) refresh();

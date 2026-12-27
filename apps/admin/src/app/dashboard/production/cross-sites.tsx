@@ -5,41 +5,41 @@ import { type Choices, type Preview, type Project, stationLimit } from "./cross-
 import { datesFor, instruction, type ProductionTask } from "./production";
 import { ScheduleFields } from "./schedule-fields";
 
-export function CrossSites({
+export function ProjectFields({
   projects,
   project,
   select,
-  month,
-  choices,
-  change,
   disabled,
+  stationLabel,
+  expanded = false,
+  toggle,
+  checked = false,
+  onAll,
 }: {
   projects: Project[];
-  project: Project;
+  project?: Project;
   select: (id: string) => void;
-  month: string;
-  choices: Choices;
-  change: (next: Choices) => void;
   disabled: boolean;
+  stationLabel?: string;
+  expanded?: boolean;
+  toggle?: () => void;
+  checked?: boolean;
+  onAll?: (checked: boolean) => void;
 }) {
-  const ready = project.sites.filter((s) => s.plans.length);
-  const blank = { ...datesFor(month), planId: "" };
-  const all = ready.length > 0 && ready.length === choices.size;
-  const limit = choices.size >= stationLimit;
+  const label = project ? `${project.name} · ${project.id}` : (stationLabel ?? "请选择项目部");
   return (
-    <>
-      <div className="min-w-0 space-y-2">
-        <div className="font-medium">项目部</div>
-        <Select value={project.id} onValueChange={select} disabled={disabled}>
+    <div className="flex min-w-0 flex-wrap items-end gap-x-5 gap-y-2">
+      <div className="min-w-0 flex-[1_1_18rem] space-y-2">
+        <div className="font-medium">项目部（必填）</div>
+        <Select required value={project?.id ?? ""} onValueChange={select} disabled={disabled}>
           <SelectTrigger
+            id={toggle ? "dispatch-project" : undefined}
             aria-label="项目部"
-            title={`${project.name} · ${project.id}`}
+            title={label}
             className="w-full max-w-full min-w-0"
           >
-            <SelectValue>
-              <span className="min-w-0 truncate">
-                {project.name} · {project.id}
-              </span>
+            <SelectValue placeholder={label}>
+              <span className="min-w-0 truncate">{label}</span>
             </SelectValue>
           </SelectTrigger>
           <SelectContent position="popper" className="max-w-[min(30rem,calc(100vw-2rem))]">
@@ -50,28 +50,87 @@ export function CrossSites({
             ))}
           </SelectContent>
         </Select>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="flex min-h-8 items-center gap-2">
-            <input
-              type="checkbox"
-              className="accent-primary size-4 shrink-0"
-              checked={all}
-              disabled={disabled || !ready.length || ready.length > stationLimit}
-              onChange={(e) =>
-                change(
-                  e.target.checked
-                    ? new Map(ready.map((s) => [s.stationId, choices.get(s.stationId) ?? blank]))
-                    : new Map(),
-                )
-              }
-            />
-            全选可下达站
-          </label>
-          <span className="text-muted-foreground text-xs" role="status">
-            已选 {choices.size} / {ready.length} 站
-          </span>
-        </div>
-        {ready.length > stationLimit && (
+      </div>
+      <label className="flex min-h-9 items-center gap-2">
+        <input
+          type="checkbox"
+          className="accent-primary size-4 shrink-0"
+          checked={checked}
+          disabled={disabled || !onAll}
+          onChange={(e) => onAll?.(e.target.checked)}
+        />
+        {toggle ? "全选" : "全选可下达站"}
+      </label>
+      {toggle && (
+        <label className="flex min-h-9 items-center gap-2">
+          <input
+            type="checkbox"
+            className="accent-primary size-4 shrink-0"
+            checked={expanded}
+            disabled={disabled}
+            onChange={toggle}
+          />
+          电站任务
+        </label>
+      )}
+    </div>
+  );
+}
+
+export function stationSelection(project: Project, choices: Choices, month: string) {
+  const ready = project.sites.filter((site) => site.plans.length);
+  const blank = { ...datesFor(month), planId: "" };
+  const checked = ready.length > 0 && ready.every((site) => choices.has(site.stationId));
+  function toggleAll(select: boolean): Choices {
+    if (!select) return new Map();
+    return new Map(ready.map(({ stationId }) => [stationId, choices.get(stationId) ?? blank]));
+  }
+  return {
+    blank,
+    checked,
+    count: ready.length,
+    toggleAll: ready.length > 0 && ready.length <= stationLimit ? toggleAll : undefined,
+  };
+}
+
+export function CrossSites({
+  projects,
+  project,
+  select,
+  month,
+  choices,
+  change,
+  disabled,
+  collapse,
+}: {
+  projects: Project[];
+  project: Project;
+  select: (id: string) => void;
+  month: string;
+  choices: Choices;
+  change: (next: Choices) => void;
+  collapse?: () => void;
+  disabled: boolean;
+}) {
+  const { blank, checked, count, toggleAll } = stationSelection(project, choices, month);
+  const limit = choices.size >= stationLimit;
+  return (
+    <>
+      <div className="min-w-0 space-y-2">
+        <ProjectFields
+          expanded
+          project={project}
+          projects={projects}
+          select={select}
+          disabled={disabled}
+          toggle={collapse}
+          checked={checked}
+          onAll={toggleAll && ((selectAll) => change(toggleAll(selectAll)))}
+        />
+        <p className="text-muted-foreground text-xs" role="status">
+          已选 {choices.size} / {count} 个可下达站。全选仅勾选当前项目部下方有方案的电站。
+        </p>
+        {count > stationLimit && (
           <p className="text-muted-foreground text-xs">可下达站超过 {stationLimit} 个，请逐站勾选并分批下达。</p>
         )}
       </div>
@@ -129,6 +188,7 @@ export function CrossSites({
                   </p>
                 )}
                 <ScheduleFields
+                  work={!!collapse}
                   disabled={disabled}
                   months={plan?.months}
                   value={choice}

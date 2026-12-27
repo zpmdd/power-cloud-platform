@@ -8,6 +8,7 @@ import { trimFormText } from "@/lib/service-text";
 
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
+import { WorkDispatchScope } from "./cross-dialog";
 import { DispatchDialog } from "./dispatch-dialog";
 import { draft, ItemEditor, PlanEditor, readDraft } from "./plan-editor";
 import { datesFor, type Item, type Plan, type ProductionTask, scheduleError, versionedPlans } from "./production";
@@ -86,25 +87,12 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
     setYear(month.slice(0, 4));
     setDates(initialDates);
   }
-  let notice = editable ? "本次填写只保存在新工单。提交后再核对下达内容。" : "按所选方案生成任务。";
+  let notice = editable ? "本次填写只保存在新工单。" : "按所选方案生成任务。";
   if (!plans.length) notice = "本站暂无生产方案。";
   if (plan && !plan.items.length) notice = "请先维护方案执行项。";
-  return (
-    <section className="panel min-w-0">
+  const single = (
+    <>
       <div className="grid gap-4 border-b p-4 sm:grid-cols-2 @4xl:grid-cols-3">
-        <div className="space-y-1 text-sm">
-          <Label htmlFor="dispatch-project">项目部（必填）</Label>
-          <select
-            className="bg-background h-9 w-full rounded-md border px-2 text-sm"
-            id="dispatch-project"
-            disabled={!currentProject || !operator}
-            required
-          >
-            <option value={currentProject ?? ""}>
-              {currentProject ?? "本站未提供"} · {station.name}
-            </option>
-          </select>
-        </div>
         <div className="space-y-1 text-sm">
           <Label htmlFor="dispatch-year">年度（必填）</Label>
           <Input
@@ -157,11 +145,12 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
             </p>
           </div>
         )}
-        <fieldset disabled={!editable || !plan} className="col-span-full grid gap-4 sm:grid-cols-2">
+        <div className="col-span-full grid gap-4 sm:grid-cols-2 @4xl:grid-cols-4">
           <div className="col-span-full space-y-2">
             <Label htmlFor="dispatch-title">工作任务（必填）</Label>
             <Textarea
               id="dispatch-title"
+              disabled={!editable || !plan}
               placeholder="请输入工作任务"
               required
               maxLength={1000}
@@ -173,6 +162,7 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
             <Label htmlFor="dispatch-category">任务类别</Label>
             <Input
               id="dispatch-category"
+              disabled={!editable || !plan}
               list="dispatch-categories"
               placeholder="默认沿用方案类别"
               maxLength={224}
@@ -189,6 +179,7 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
             <Label htmlFor="dispatch-cycle">执行周期（必填）</Label>
             <Input
               id="dispatch-cycle"
+              disabled={!editable || !plan}
               list="dispatch-cycles"
               required
               maxLength={224}
@@ -201,7 +192,10 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
               ))}
             </datalist>
           </div>
-          <div className="col-span-full space-y-2">
+          <div className="col-span-full @4xl:col-span-2">
+            <ScheduleFields work value={dates} change={setDates} disabled={!operator} months={plan?.months} />
+          </div>
+          <fieldset disabled={!editable || !plan} className="col-span-full min-w-0 space-y-2">
             <Label htmlFor="dispatch-remark">备注</Label>
             <Textarea
               id="dispatch-remark"
@@ -214,12 +208,8 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
                 方案说明　{plan.description}
               </p>
             )}
-          </div>
-        </fieldset>
-        <fieldset className="col-span-full">
-          <legend className="mb-2 text-sm font-medium">计划起止日期（均必填）</legend>
-          <ScheduleFields value={dates} change={setDates} disabled={!operator} months={plan?.months} />
-        </fieldset>
+          </fieldset>
+        </div>
       </div>
       <ExecutionItems
         plan={plan}
@@ -255,13 +245,13 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
           ))}
         </div>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t p-4">
-        <p className="text-muted-foreground text-xs">
+      <div className="flex flex-wrap items-center justify-center gap-3 border-t p-4">
+        <p className="text-muted-foreground w-full text-center text-xs">
           {notice}
           {editable && !currentProject && " 请等待站点档案提供项目部。"}
           {editable && !!plan && invalid && currentProject && " 请核对年度、工作任务、执行周期和新增执行项。"}
 
-          {operator ? " 确认后直接下达。" : " 只读"}
+          {operator ? " 提交后先核对，确认后直接下达。" : " 只读"}
         </p>
         {dirty && (
           <Button variant="outline" onClick={() => confirmDiscard(resetWork)}>
@@ -275,7 +265,7 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
             }
             onClick={() => setDialog("assign")}
           >
-            提交并核对
+            提交
           </Button>
         )}
       </div>
@@ -308,6 +298,13 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
         />
       )}
       {discardDialog}
+    </>
+  );
+  return (
+    <section className="panel min-w-0">
+      <WorkDispatchScope editable={editable} dirty={dirty} currentProject={currentProject} refresh={refresh}>
+        {single}
+      </WorkDispatchScope>
     </section>
   );
 }

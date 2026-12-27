@@ -213,7 +213,7 @@ export default function Page() {
                 saved={requestSaved}
               />
             )}
-          {data && !record && versioned && role === "operator" && (
+          {data && !record && versioned && role === "operator" && view !== "dispatch" && (
             <CrossDispatchButton
               key={JSON.stringify(["dispatch", station.id, role, actorId, username])}
               refresh={refresh}
