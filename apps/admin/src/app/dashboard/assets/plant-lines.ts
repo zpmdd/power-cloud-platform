@@ -13,12 +13,14 @@ export const lineFields = [
   ["manufacturer", "型号厂家", 80],
 ] as const;
 export type LineFields = Pick<ManualRow, (typeof lineFields)[number][0] | "runState">;
-export type LineRecord = {
+export type LineTarget = {
   stationId: string;
   kind: "collector" | "outgoing";
   lineName: string;
+};
+export type LineRecord = LineTarget & {
   version: number;
-  profile: LineFields | null;
+  profile: (LineFields & { lineParameters?: { name: string; value: string }[] }) | null;
 };
 
 export function isLineNode(node?: PlantNode) {

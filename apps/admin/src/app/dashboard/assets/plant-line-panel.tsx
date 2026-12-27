@@ -20,8 +20,17 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { type ManualRow, runStates, validManual } from "../devices/register-manual";
-import { type LineRecord, lineFields, lineFieldsFrom, lineRows, sameFields, saveLine } from "./plant-lines";
+import {
+  type LineRecord,
+  type LineTarget,
+  lineFields,
+  lineFieldsFrom,
+  lineRows,
+  sameFields,
+  saveLine,
+} from "./plant-lines";
 import type { PlantNode } from "./plant-nodes";
+import { PlantAction } from "./plant-table";
 
 type Notice = (notice?: string) => void;
 
@@ -273,7 +282,15 @@ export function ReadOnlyLineTable({ lines }: { lines: NonNullable<ReturnType<typ
 type PanelProps = {
   node: PlantNode;
   refresh: () => void;
-} & ({ readOnly: true } | { readOnly?: false; choose: (key: string, members: boolean) => void; reportEdit: Notice });
+} & (
+  | { readOnly: true }
+  | {
+      readOnly?: false;
+      choose: (key: string, members: boolean) => void;
+      reportEdit: Notice;
+      viewOutgoing: (line: LineTarget) => void;
+    }
+);
 
 export function PlantLinePanel(props: PanelProps) {
   const { node, refresh } = props;
@@ -290,7 +307,7 @@ export function PlantLinePanel(props: PanelProps) {
   const displayed = lineRows(node, station.id, records.data);
   if (!displayed) return <Pending error="线路档案与本站目录不一致，请重读。" reload={refresh} />;
   if (props.readOnly) return <ReadOnlyLineTable lines={displayed} />;
-  const { choose, reportEdit } = props;
+  const { choose, reportEdit, viewOutgoing } = props;
   return (
     <>
       <p className="text-muted-foreground px-4 py-2 text-xs">
@@ -326,7 +343,21 @@ export function PlantLinePanel(props: PanelProps) {
                 )}
                 <td>
                   <div className="flex items-center gap-2">
-                    <LineDetails row={row} />
+                    {row.kind === "outgoing" && row.profile ? (
+                      <PlantAction
+                        action="查看"
+                        deviceName={`查看线路本体 ${row.lineName}`}
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          viewOutgoing({ stationId: row.stationId, kind: row.kind, lineName: row.lineName })
+                        }
+                      >
+                        查看
+                      </PlantAction>
+                    ) : (
+                      <LineDetails row={row} />
+                    )}
                     {role === "operator" && (
                       <Button
                         variant="outline"

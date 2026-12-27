@@ -40,9 +40,17 @@ import {
 import { assetsViewFor, isStationView, stationViews } from "./assets-view";
 import { validCatalog, versioned } from "./class-catalog";
 import { ClassControls } from "./class-controls";
-import { type DeviceTab, deviceReturnTargets, rememberDeviceTab } from "./device-tabs";
+import {
+  type DetailTarget,
+  type DeviceTab,
+  detailTabId,
+  deviceReturnTargets,
+  type LineSelection,
+  rememberDeviceTab,
+} from "./device-tabs";
 import { overviewOperationsHref, takeOverviewStation } from "./overview-station";
 import { PlantDirectory, plantDirectory } from "./plant-directory";
+import { PlantLineDetails } from "./plant-line-details";
 import { PlantLinePanel } from "./plant-line-panel";
 import { isLineNode } from "./plant-lines";
 import { findPlantNode, nodeDevices } from "./plant-nodes";
@@ -131,12 +139,13 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   const stationView = operations && isStationView(view);
   const recordSection = stationView && view !== "geography" && view !== "basics" ? view : null;
   const deviceView = business === "classifications" ? "classifications" : "devices";
-  const [deviceTabs, setDeviceTabs] = useState<DeviceTab[]>([]);
+  const [deviceTabs, setDeviceTabs] = useState<(DeviceTab & { target: DetailTarget })[]>([]);
   const [filters, setFilters] = useState(emptyFilters);
   const [selected, setSelected] = useState("");
   const [showNeighbors, setShowNeighbors] = useState(false);
-  const [dialog, setDialog] = useState<Selection | undefined>(undefined);
-  const standalone = operations && dialog?.kind === "device";
+  const [dialog, setDialog] = useState<Selection | LineSelection | undefined>(undefined);
+  const standalone = operations && (dialog?.kind === "device" || dialog?.kind === "line");
+  const activeTab = standalone && detailTabId(dialog);
   const opener = useRef<HTMLButtonElement | null>(null);
   const currentView = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<(HTMLButtonElement | null)[]>([]);
@@ -262,18 +271,22 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
     }
   }
 
-  function open(id: string, section?: DeviceSection) {
+  function openDetail(target: DetailTarget, section?: DeviceSection) {
     if (operations) {
       if (!canLeavePosition()) return;
       const button = dialog ? null : opener.current;
-      setDeviceTabs((tabs) => rememberDeviceTab(tabs, { id, button }));
+      setDeviceTabs((tabs) => rememberDeviceTab(tabs, { id: detailTabId(target), target, button }));
     }
-    setDialog({ kind: "device", id, section });
+    setDialog(target.kind === "device" ? { ...target, section } : target);
+  }
+
+  function open(id: string, section?: DeviceSection) {
+    openDetail({ kind: "device", id }, section);
   }
 
   function close() {
-    returnFocus.current = standalone
-      ? deviceReturnTargets(deviceTabs, dialog.id, currentView.current)
+    returnFocus.current = activeTab
+      ? deviceReturnTargets(deviceTabs, activeTab, currentView.current)
       : [opener.current];
     setDialog(undefined);
   }
@@ -376,31 +389,32 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
         )}
       </PageHeading>
       {operations && deviceTabs.length > 0 && (
-        <WorkspaceDetails active={standalone && dialog.id} list={close}>
+        <WorkspaceDetails active={activeTab} list={close}>
           <fieldset className="flex min-w-0 items-center gap-1">
             <legend className="sr-only">设备台账详情</legend>
-            {deviceTabs.map(({ id, button }) => {
-              const active = standalone && dialog.id === id;
+            {deviceTabs.map(({ id, button, target }) => {
+              const active = activeTab === id;
+              const label = target.kind === "device" ? target.id : `送出线路 · ${target.line.lineName}`;
               return (
                 <div key={id} className="bg-background flex h-8 items-center rounded-lg border pr-1">
                   <Button
                     size="sm"
                     variant={active ? "secondary" : "ghost"}
                     className="h-7 max-w-64"
-                    title={`设备台账详情 · ${id}`}
+                    title={`设备台账详情 · ${label}`}
                     aria-pressed={active}
                     onClick={() => {
                       if (active || !canLeavePosition()) return;
                       opener.current = button;
-                      setDialog({ kind: "device", id });
+                      setDialog(target);
                     }}
                   >
-                    <span className="truncate">设备台账详情 · {id}</span>
+                    <span className="truncate">设备台账详情 · {label}</span>
                   </Button>
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={`关闭设备台账详情 ${id}`}
+                    aria-label={`关闭设备台账详情 ${label}`}
                     onClick={() => {
                       if (active) close();
                       setDeviceTabs((tabs) => tabs.filter((tab) => tab.id !== id));
@@ -510,6 +524,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                     reportEdit={setPositionNotice}
                     refresh={inventory.reload}
                     choose={(key, members) => choose(station.id, key, members)}
+                    viewOutgoing={(line) => openDetail({ kind: "line", line })}
                   />
                 ) : (
                   <Pending
@@ -699,7 +714,10 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               )}
             </TabsContent>
           </Tabs>
-          {root && dialog && (
+          {root && dialog?.kind === "line" && (
+            <PlantLineDetails key={detailTabId(dialog)} line={dialog.line} nodes={ledger ? nodes : []} />
+          )}
+          {root && dialog && dialog.kind !== "line" && (
             <AssetDetails
               key={JSON.stringify([station.id, dialog.kind, dialog.id, dialog.kind === "device" && dialog.section])}
               selection={dialog}

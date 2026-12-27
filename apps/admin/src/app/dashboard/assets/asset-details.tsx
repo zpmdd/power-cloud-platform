@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { type ReactNode, useLayoutEffect, useState } from "react";
 
 import { Layers, MapPin } from "lucide-react";
 
@@ -279,6 +279,19 @@ function PurchaseInfo({ device }: { device: Detail }) {
   );
 }
 
+export function LedgerFields({ fields }: { fields: string[][] }) {
+  return (
+    <dl className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 @3xl/details:grid-cols-4">
+      {fields.map(([label, value]) => (
+        <div key={label} className="space-y-1">
+          <dt className="text-muted-foreground text-xs">{label}</dt>
+          <dd className="[overflow-wrap:anywhere]">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function DeviceDetails({
   device,
   root,
@@ -340,14 +353,7 @@ function DeviceDetails({
   ];
   return (
     <>
-      <dl className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 @3xl/details:grid-cols-4">
-        {fields.map(([label, value]) => (
-          <div key={label} className="space-y-1">
-            <dt className="text-muted-foreground text-xs">{label}</dt>
-            <dd className="[overflow-wrap:anywhere]">{value}</dd>
-          </div>
-        ))}
-      </dl>
+      <LedgerFields fields={fields} />
       {canRead && !valid && (
         <Pending error={row ? "登记资料与所选设备不符" : register.error} reload={register.reload} />
       )}
@@ -374,6 +380,47 @@ function DeviceDetails({
   );
 }
 
+export function LedgerDetail({
+  label,
+  matched,
+  deviceId,
+  children,
+}: {
+  label: string;
+  matched: boolean;
+  deviceId?: string;
+  children: ReactNode;
+}) {
+  const { hiddenPages } = useStation();
+  const menu = useMenuApplication();
+  const { setDetail } = useSidebarSections();
+  const registerUrl =
+    matched && !hiddenPages?.includes("devices") && !menu?.status?.checking
+      ? menu?.available.find((page) => page.url === businessHref("devices"))?.url
+      : undefined;
+  useLayoutEffect(() => {
+    if (!registerUrl) return;
+    setDetail(registerUrl);
+    return () => setDetail(undefined);
+  }, [registerUrl, setDetail]);
+  return (
+    <section aria-label="设备台账详情" className="panel col-span-full min-w-0 space-y-4 p-4 text-sm">
+      <div className="flex flex-wrap items-center gap-2 border-b pb-3">
+        <h2 className="panel-title">设备台账详情</h2>
+        <span className="text-muted-foreground text-xs [overflow-wrap:anywhere] select-all">{label}</span>
+        {registerUrl && deviceId && (
+          <Button asChild variant="outline" size="sm" className="ml-auto">
+            <WorkspaceLink href={`${registerUrl}?deviceId=${encodeURIComponent(deviceId)}`} prefetch={false}>
+              在设备台账中定位
+            </WorkspaceLink>
+          </Button>
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
+
 export function AssetDetails({
   selection,
   standalone,
@@ -397,7 +444,7 @@ export function AssetDetails({
   settings: SettingsResource;
   refresh: () => void;
 }) {
-  const { station: site, role, hiddenPages } = useStation();
+  const { station: site, role } = useStation();
   const menu = useMenuApplication();
   const showDefects = !standalone || (!menu?.status?.checking && menu?.available.some((item) => item.id === "defects"));
   const [blocked, setBlocked] = useState(false);
@@ -425,16 +472,6 @@ export function AssetDetails({
         data.stationId === station.id &&
         data.id === selection.id &&
         (station.deviceIds?.has(data.id) ?? true));
-  const { setDetail } = useSidebarSections();
-  const registerUrl =
-    standalone && matched && !hiddenPages?.includes("devices") && !menu?.status?.checking
-      ? menu?.available.find((page) => page.url === businessHref("devices"))?.url
-      : undefined;
-  useLayoutEffect(() => {
-    if (!registerUrl) return;
-    setDetail(registerUrl);
-    return () => setDetail(undefined);
-  }, [registerUrl, setDetail]);
   const content = (
     <>
       {!data && <Pending {...detail} />}
@@ -558,20 +595,9 @@ export function AssetDetails({
   }
   if (standalone) {
     return (
-      <section aria-label="设备台账详情" className="panel col-span-full min-w-0 space-y-4 p-4 text-sm">
-        <div className="flex flex-wrap items-center gap-2 border-b pb-3">
-          <h2 className="panel-title">设备台账详情</h2>
-          <span className="text-muted-foreground text-xs [overflow-wrap:anywhere] select-all">{selection.id}</span>
-          {registerUrl && !blocked && (
-            <Button asChild variant="outline" size="sm" className="ml-auto">
-              <WorkspaceLink href={`${registerUrl}?deviceId=${encodeURIComponent(selection.id)}`} prefetch={false}>
-                在设备台账中定位
-              </WorkspaceLink>
-            </Button>
-          )}
-        </div>
+      <LedgerDetail label={selection.id} matched={!!matched} deviceId={blocked ? undefined : selection.id}>
         {content}
-      </section>
+      </LedgerDetail>
     );
   }
   return (
