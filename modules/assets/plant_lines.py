@@ -23,19 +23,24 @@ def initialize(db):
     """)
 
 
+def _parameter_key(name):
+    # 两种名称只在去重、合并和排序时共用一项，档案保留登记原文。
+    return "线径大小" if name == "线径大小（mm²）" else name
+
+
 def _line_parameters(rows, previous):
     check(isinstance(rows, list) and 1 <= len(rows) <= len(_LINE_NAMES),
           400, "请提供线路本体参数，无资料时省略参数列表")
     by_name = {}
     for row in rows:
         check(isinstance(row, dict) and row.keys() == {"name", "value"}, 400, "请核对线路参数字段")
-        name, value = row["name"], row["value"]
+        name, value = _parameter_key(row["name"]), row["value"]
         check(name in _LINE_NAMES and name not in by_name, 400, "请使用规定的线路参数名称且不要重复")
         check(isinstance(value, str) and value.strip() and value.isprintable() and len(value) <= 200,
               400, "线路参数值须为不超过 200 字的非空单行文本")
         by_name[name] = row
     for row in previous:
-        by_name.setdefault(row["name"], row)
+        by_name.setdefault(_parameter_key(row["name"]), row)
     return [by_name[name] for name in _LINE_NAMES if name in by_name]
 
 
