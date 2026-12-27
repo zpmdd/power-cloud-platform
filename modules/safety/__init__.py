@@ -5,6 +5,7 @@ from datetime import date, datetime
 from uuid import uuid4
 
 from domain import Problem, station_allowed, check, now
+from . import inspection_plans
 from .export import export_report
 from .overview import _business_day, overview
 from .reports import details, period, statistics
@@ -150,11 +151,14 @@ def initialize(db):
         _insert(db, "hazards", hazard)
 
 
-def _get(db, sid, kind, ident):
+def _get(db, sid, kind, ident, *, active=False):
     row = db.execute("SELECT data FROM safety_records WHERE station=? AND kind=? AND id=?",
                      (sid, kind, ident)).fetchone()
     check(row, 404, "检查或隐患不存在")
-    return json.loads(row[0])
+    entry = json.loads(row[0])
+    if active and kind == "inspections":
+        check(not inspection_plans.cancelled(entry), 409, "检查计划已撤销，仅可查阅")
+    return entry
 
 
 def _linked(db, sid, inspection_id):
@@ -172,7 +176,7 @@ def _save(db, sid, kind, ident, entry):
 
 def _revise(db, sid, kind, ident, role, body):
     check(role == "operator", 403, "仅运行员可以修订计划或调整整改安排")
-    entry = _get(db, sid, kind, ident)
+    entry = _get(db, sid, kind, ident, active=True)
     check(type(body.get("version")) is int and body["version"] > 0, 400, "版本无效")
     check(body["version"] == entry["version"], 409, "记录已变更，请刷新")
     if kind == "inspections":
@@ -240,7 +244,7 @@ def _change(db, sid, kind, ident, role, body):
     check(action in TRANSITIONS[kind], 400, "动作无效")
     actor, allowed, status = TRANSITIONS[kind][action]
     check(role == actor, 403, "无操作权限")
-    entry = _get(db, sid, kind, ident)
+    entry = _get(db, sid, kind, ident, active=True)
     check(type(body.get("version")) is int, 400, "版本无效")
     check(body["version"] == entry["version"], 409, "记录已变更，请刷新")
     check(entry["status"] in allowed, 409, "当前状态不允许此操作")
@@ -259,7 +263,7 @@ def _create(db, sid, kind, role, body):
     else:
         inspection = None
         if "inspectionId" in body:
-            inspection = _get(db, sid, "inspections", _text(body, "inspectionId"))
+            inspection = _get(db, sid, "inspections", _text(body, "inspectionId"), active=True)
         entry = _register(sid, ident, body, now(), inspection)
     check(_insert(db, kind, entry), 409, "编号重复，请重试")
     return entry
@@ -307,9 +311,11 @@ def _contains(value, keyword):
     return isinstance(value, str) and keyword in value.casefold()
 
 
-def _list(db, sid, kind, query):
+def _list(db, sid, kind, query, role):
     allowed = {"status", "q", "project", "month", "week"}
-    if kind == "hazards":
+    if kind == "inspections":
+        allowed.update({"scope", "includeCancellation"})
+    else:
         allowed.update({"inspectionId", "location", "owner",
                         "foundFrom", "foundTo", "closedFrom", "closedTo"})
     filters = _filters(query, allowed)
@@ -326,7 +332,9 @@ def _list(db, sid, kind, query):
     closed = _date_bounds(filters, "closedFrom", "closedTo")
     owner = _text(filters, "owner", False)
     location = _text(filters, "location", False).casefold()
-    if "inspectionId" in filters:
+    if kind == "inspections":
+        entries = inspection_plans.read(db, sid, role, filters)
+    elif "inspectionId" in filters:
         _get(db, sid, "inspections", filters["inspectionId"])
         entries = _linked(db, sid, filters["inspectionId"])
     else:
@@ -396,8 +404,13 @@ def handle(db, method, sid, tail, query, role, body):
     kind = tail[0]
     if method == "GET":
         if len(tail) == 1:
-            return _list(db, sid, kind, query)
+            return _list(db, sid, kind, query, role)
         if len(tail) == 2:
+            if kind == "inspections":
+                filters = _filters(query, {"includeCancellation"})
+                entry = next(inspection_plans.read(db, sid, role, filters, tail[1]), None)
+                check(entry, 404, "检查或隐患不存在")
+                return entry
             check(not query)
             return _get(db, sid, kind, tail[1])
     if method == "PUT" and len(tail) == 2:

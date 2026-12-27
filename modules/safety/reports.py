@@ -5,6 +5,7 @@ import re
 from datetime import date, timedelta
 
 from domain import Problem, check, report_snapshot
+from .inspection_plans import cancelled
 from .overview import _business_day, overview
 
 METRICS = {
@@ -39,6 +40,8 @@ def period(filters):
 
 def _matches(kind, entry, start, end, *, with_links=False):
     if kind == "inspections":
+        if cancelled(entry):
+            return
         checked = entry["checkedDate"]
         if checked and start <= checked <= end:
             yield "inspectionCount", checked, entry["version"]
