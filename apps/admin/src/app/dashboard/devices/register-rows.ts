@@ -65,11 +65,23 @@ export function registrationFor(device: DeviceRow | ManualRow, records?: Map<str
   return device.source === "manual" ? device : records?.get(device.id);
 }
 
+// 只取一次设备编号。空值表示链接不适用，保留空结果，不能退回首行详情。
+export function consumeDeviceId(params: URLSearchParams) {
+  const ids = params.getAll("deviceId");
+  if (!ids.length) return;
+  params.delete("deviceId");
+  if (ids.length !== 1 || params.has("station") || params.has("stationId")) return "";
+  return ids[0];
+}
+
 export function filterDevices<T extends DeviceRow | ManualRow>(
   rows: T[],
   filters: Filters,
   records?: Map<string, RegisterRow>,
+  deviceId?: string,
 ) {
+  // 从本站清单取回原行再分页，链接值不能直接用于请求设备详情。
+  if (deviceId !== undefined) return rows.filter((row) => row.source === "connected" && row.id === deviceId);
   const keyword = filters.query.trim().toLowerCase();
   return rows.filter((device) => {
     const record = registrationFor(device, records);
@@ -96,6 +108,20 @@ export type DraftSource = Pick<DeviceRow, "id" | "name" | "model" | "manufacture
   organization?: string;
   quantity?: number | null;
 };
+
+export function copySource(row: DeviceRow | ManualRow, records?: Map<string, RegisterRow>): DraftSource {
+  const { id, name, type, model, manufacturer, rated, quantity } = row;
+  return {
+    id,
+    name,
+    type,
+    model,
+    manufacturer,
+    rated,
+    quantity,
+    organization: registrationFor(row, records)?.organization,
+  };
+}
 
 export function newDeviceFields(source: DraftSource | null) {
   return {

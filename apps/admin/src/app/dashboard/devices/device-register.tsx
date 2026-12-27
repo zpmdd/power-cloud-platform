@@ -1,6 +1,8 @@
 "use client";
 
-import { type ReactNode, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useState } from "react";
+
+import { useSearchParams } from "next/navigation";
 
 import { cn } from "cn";
 import { ChevronDown, Copy, Cpu, Eye, Factory, FileText, PencilLine, Plus } from "lucide-react";
@@ -19,6 +21,7 @@ import { FileButton, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { ScreenLink } from "../_components/screen-link";
 import { Empty, Pending } from "../_components/state";
+import { businessHref } from "../_components/workspace/business";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { WorkspaceLink } from "../_components/workspace/workspace";
 import { ComponentImport } from "../assets/component-import";
@@ -31,6 +34,8 @@ import { ManualDetails } from "./register-manual-details";
 import { capacityText, validOperating } from "./register-operating";
 import {
   type CatalogEntry,
+  consumeDeviceId,
+  copySource,
   type DeviceRow,
   defaults,
   filterDevices,
@@ -39,6 +44,20 @@ import {
   registrationFor,
   withCatalog,
 } from "./register-rows";
+
+function DeviceLink({ path, open }: { path: string; open: (id: string) => void }) {
+  const search = useSearchParams();
+  useEffect(() => {
+    if (!search.has("deviceId")) return;
+    const url = new URL(window.location.href);
+    if (url.pathname !== path || url.searchParams.toString() !== search.toString()) return;
+    const target = consumeDeviceId(url.searchParams);
+    if (target === undefined) return;
+    window.history.replaceState(null, "", url);
+    open(target);
+  }, [search, path, open]);
+  return null;
+}
 
 function DeviceStatus({ status }: Pick<Device, "status">) {
   const warning = status === "warning";
@@ -130,7 +149,7 @@ function DevicePanel({ selected, children }: { selected: DeviceRow; children: (d
 }
 
 export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
-  const { station, role } = useStation();
+  const { station, role, changeNotice } = useStation();
   const list = useResource<ListedDevice[]>(role, stationPath(station.id, "devices"));
   const catalog = useResource<CatalogEntry[]>(role, stationPath(station.id, "assets"));
   const register = useResource<RegisterRow[]>(role, stationPath(station.id, "assets/register"));
@@ -139,6 +158,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const work = useBusinessView() === "devices";
   const writable = role === "operator";
   const [id, setId] = useState("");
+  const [linkedId, setLinkedId] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState<Draft>();
   const [editing, setEditing] = useState<RegisterRow>();
   const [filters, setFilters] = useState(defaults);
@@ -165,15 +185,17 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const missingManufacturers = connected.filter((device) => !device.manufacturer).length;
   const loadingCatalog = catalog.data === undefined && !catalog.error;
   const warnings = connected.filter((device) => device.status === "warning").length;
-  const filtered = filterDevices(devices, applied, registrations);
+  const locating = linkedId !== undefined;
+  const filtered = filterDevices(devices, applied, registrations, linkedId);
   const table = useRegisterRows(filtered);
   if (invalid) return <Pending error="设备编号缺失、重复或与当前站点不匹配" reload={list.reload} />;
-  const selected = table.visible.find((device) => device.id === id);
+  const selected = table.visible.find((device) => device.id === (linkedId ?? id));
   const waiting =
+    !locating &&
     !register.data &&
     !register.error &&
     ((applied.runState !== "all" && applied.source !== "manual") || Boolean(!selected && id && applied.query.trim()));
-  const current = selected ?? (work || waiting ? undefined : table.visible[0]);
+  const current = selected ?? (work || waiting || locating ? undefined : table.visible[0]);
   const record = current && matched ? records.get(current.id) : undefined;
   const one = table.one;
   const checked = one && registrationFor(one, registrations);
@@ -183,13 +205,25 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
     filters.status !== applied.status ||
     filters.source !== applied.source ||
     filters.runState !== applied.runState;
+  function locate(target: string) {
+    if (draft || editing || changeNotice) {
+      toast.info("请先完成当前操作，再打开设备链接。");
+      return;
+    }
+    table.clear();
+    if (work) setId("");
+    setLinkedId(target);
+  }
   function selectDevice(next: string) {
     onChoose?.();
+    if (next === linkedId) return;
+    setLinkedId(undefined);
     setId(next);
   }
   function search(next: typeof defaults) {
     onChoose?.();
     table.reset();
+    setLinkedId(undefined);
     setApplied(next);
     if (work || next === defaults) setId("");
   }
@@ -209,6 +243,9 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
     selectDevice(work ? "" : row.id);
     if ("source" in row) setDraft({ edit: row });
     else setEditing(row);
+  }
+  function copy(row: DeviceRow | ManualRow) {
+    if (writable && !pending) setDraft({ copy: copySource(row, registrations) });
   }
   function saved(row: ManualRow) {
     manual.replace([row, ...manualRows.filter((item) => item.id !== row.id)]);
@@ -262,6 +299,9 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
 
   return (
     <div className="space-y-5">
+      <Suspense fallback={null}>
+        <DeviceLink path={work ? businessHref("devices") : "/dashboard/devices"} open={locate} />
+      </Suspense>
       <PageHeading
         title="设备台账"
         detail={
@@ -351,12 +391,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                       修改
                     </Button>
                     <UnavailableDelete count={table.selected.length} />
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!one || pending}
-                      onClick={() => one && setDraft({ copy: { ...one, organization: checked?.organization } })}
-                    >
+                    <Button size="sm" variant="outline" disabled={!one || pending} onClick={() => one && copy(one)}>
                       <Copy />
                       复制
                     </Button>
@@ -451,6 +486,18 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 </SelectContent>
               </Select>
             </RegisterTools>
+            {locating && (
+              <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-sm">
+                <span role="status" className="wrap-anywhere">
+                  {selected
+                    ? `按编号定位 · ${selected.id}，暂不应用其他筛选。`
+                    : "本站可见设备中没有与链接匹配的设备。"}
+                </span>
+                <Button size="sm" variant="outline" onClick={() => setLinkedId(undefined)}>
+                  解除定位
+                </Button>
+              </div>
+            )}
             <div aria-live="polite" className="text-muted-foreground px-4 pb-3 text-xs">
               当前匹配 {filtered.length} / {devices.length} 条{loadingManual && " · 正在加载手工台账…"}
               {loadingCatalog && connected.length > 0 && " · 正在加载厂家资料…"}
@@ -534,16 +581,16 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                                 >
                                   <PencilLine />
                                 </Button>
-                                <span title="此操作未开放，请使用工具栏复制">
-                                  <Button
-                                    size="icon-sm"
-                                    variant="ghost"
-                                    disabled
-                                    aria-label="此操作未开放，请使用工具栏复制"
-                                  >
-                                    <Copy />
-                                  </Button>
-                                </span>
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  disabled={pending}
+                                  title="复制为手工台账，仅预填草稿，需填写新编号"
+                                  aria-label={`复制为手工台账 ${row.name} · ${row.id}，仅预填草稿`}
+                                  onClick={() => copy(row)}
+                                >
+                                  <Copy />
+                                </Button>
                                 <UnavailableDelete target={`${row.name} · ${row.id}`} />
                               </>
                             )}
@@ -555,8 +602,11 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 </tbody>
               </table>
             </div>
-            {!devices.length && !loadingManual && <Empty>{manualReady ? "本站暂无设备" : "本站暂无已接入设备"}</Empty>}
+            {!locating && !devices.length && !loadingManual && (
+              <Empty>{manualReady ? "本站暂无设备" : "本站暂无已接入设备"}</Empty>
+            )}
             {!!devices.length &&
+              !locating &&
               !filtered.length &&
               !loadingManual &&
               !waiting &&
@@ -571,12 +621,15 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 <Dialog
                   open
                   onOpenChange={(open) => {
-                    if (!open) setId("");
+                    if (!open) {
+                      setId("");
+                      setLinkedId(undefined);
+                    }
                   }}
                 >
                   <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
                     <DialogHeader>
-                      <DialogTitle>{current.name}</DialogTitle>
+                      <DialogTitle>{locating ? "设备台账详情" : current.name}</DialogTitle>
                       <DialogDescription>
                         {station.name} · {current.id}
                       </DialogDescription>
