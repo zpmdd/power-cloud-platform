@@ -2,6 +2,7 @@
 import json
 import unittest
 
+import changes
 from domain import _snapshot_digest
 from modules import production
 
@@ -50,6 +51,17 @@ class WithdrawalReadTest(unittest.TestCase):
                                     task=dict(self.retained, withdrawn=True, readOnly=True,
                                               originalSchedule=self.initial)))
         self.assertEqual(production._task_view(dict(self.retained), original=original), data["task"])
+
+    def test_retained_receipt_matches_prior_version_and_activity_label(self):
+        original = self.original(self.scheduled)
+        receipt = production._task_view(dict(self.retained), original=original)
+        self.assertEqual(receipt["version"], self.scheduled["version"] + 1)
+        self.assertEqual(receipt["history"][:-1], self.scheduled["history"])
+        self.assertEqual(receipt["history"][-1]["before"], self.current)
+        self.assertEqual(receipt["originalSchedule"], self.initial)
+        self.assertEqual(receipt, dict(self.retained, readOnly=True, withdrawn=True, originalSchedule=self.initial))
+        self.assertEqual(list(changes._production(["tasks", original["id"], "withdraw"], receipt)),
+                         [("production", "撤回误派生产任务", original["id"], 3)])
 
     def test_plan_history_counts_each_issued_number_once(self):
         legacy = dict(self.issued, id="prod-legacy", history=[dict(action="assign", role="operator",

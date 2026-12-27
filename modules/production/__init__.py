@@ -402,7 +402,7 @@ def _has_withdrawal(task):
 
 
 def _unstarted(task):
-    # 仅用于新读法。旧单缺少派发快照时仍走原有四态校验。
+    # 仅用于撤派核对。旧单缺少派发快照时仍走原有四态校验。
     if task.get("status") != "assigned" or task.get("photosUnavailable") or not valid_task_items(task):
         return False
     first = task["history"][0]
@@ -540,8 +540,11 @@ def _direct_originals(db, sid, tasks):
                 or not valid_task_history(task)):
             continue
         # 末次撤派已在流转核对中检查过执行情况。
-        if task["history"][-1]["action"] != "withdraw" and not _unstarted(task):
-            continue
+        if task["history"][-1]["action"] != "withdraw":
+            if not _unstarted(task) or db.execute(
+                    "SELECT 1 FROM production_approval_requests WHERE stationId=? AND taskId=?",
+                    (sid, task["id"])).fetchone():
+                continue
         try:
             key = task["planId"], task["planVersion"]
             if key not in plans:
@@ -596,6 +599,30 @@ def _save_task(db, task, event):
     check(changed.rowcount == 1, 409, "记录已变更，请刷新")
     task["version"] += 1
     return _task_view(task)
+
+
+def _withdraw(db, sid, task_id, role, body):
+    check(role == "operator", 403, "仅运行员可撤派生产任务")
+    fields = {"version", "taskRevision", "reason", "confirmedNotStarted", "confirmedOfflineDrafts"}
+    check(body.keys() == fields, 400, "请提交当前工单版本、核对值、撤派原因和两项确认")
+    check(body["confirmedNotStarted"] is True and body["confirmedOfflineDrafts"] is True,
+          400, "请分别确认现场尚未开工和已协调离线端草稿")
+    reason = templates.text(body["reason"], "撤派原因")
+    task = _current_task(db, sid, task_id, body)
+    original = _direct_originals(db, sid, [task]).get(task_id)
+    check(original is not None, 409, "仅可撤派原方案、请求与首版回执均能核实的本站未执行普通直派单")
+
+    # 原计划和已保存的业务字段保持原值，仅在原号追加末次履历。
+    before = dict(startDate=task["startDate"], endDate=task["endDate"])
+    event = dict(action="withdraw", role=role, at=now(), note=reason, before=before)
+    retained = dict(task, history=[*task["history"], event], version=task["version"] + 1)
+    check(valid_task_history(retained), 409, "撤派时间或计划与原单履历不符，请核对")
+    changed = db.execute("""
+        UPDATE production_tasks SET history=?,version=version+1
+        WHERE stationId=? AND id=? AND version=? AND status='assigned'""",
+        (json.dumps(retained["history"]), sid, task_id, task["version"]))
+    check(changed.rowcount == 1, 409, "工单已变更，请刷新后重新核对")
+    return _task_view(retained, original=original)
 
 
 def _reschedule(db, sid, task_id, role, body):
@@ -762,6 +789,8 @@ def handle(db, method, sid, tail, query, role, body):
                 return result
             elif tail == ["review"]:
                 return _review(db, sid, role, body)
+            elif len(tail) == 3 and tail[0] == "tasks" and tail[2] == "withdraw":
+                return _withdraw(db, sid, tail[1], role, body)
             elif len(tail) == 3 and tail[0] == "tasks" and tail[2] in ("actions", "submissions"):
                 task, event = _prepare_action(db, sid, tail[1], role, body, with_photos=tail[2] == "submissions")
                 return _save_task(db, task, event)
