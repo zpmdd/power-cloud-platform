@@ -44,6 +44,16 @@ class DefectCase(unittest.TestCase):
         self.assertTrue(str(caught.exception))
 
 
+class ReportFieldsTest(DefectCase):
+    def test_report_fields_round_trip(self):
+        fields = dict(discoveredBy="虚构巡检员甲", affectedPowerKw=1.001, safetyMeasures="虚构措施记录")
+        record = self.call(body=dict(REPORT, **fields))
+        detail = self.call(record["id"])
+        listed = next(row for row in self.call() if row["id"] == record["id"])
+        for row in (record, detail, listed):
+            self.assertEqual({key: row[key] for key in fields}, fields)
+
+
 class CategoryTest(DefectCase):
     def test_choice_version_is_opt_in_and_only_for_enabled_categories(self):
         path = "categories?deviceId=S1-D1&deviceType=逆变器&keyword=通信"
