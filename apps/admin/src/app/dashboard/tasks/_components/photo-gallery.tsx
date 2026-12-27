@@ -32,30 +32,57 @@ type ReviewProps = {
   source?: { task: Task; photo: PhotoRef; station: Pick<Station, "id" | "name"> };
 };
 
-export function ReviewPhoto({ src, name, failed, source }: ReviewProps) {
+type PhotoSize = { width: number; height: number };
+
+export function reviewPhotoView(scale: number, angle: number, original?: PhotoSize) {
+  const side = angle % 180 !== 0;
+  const width = original ? (original.width * scale) / 100 : `${scale}%`;
+  const height = original ? (original.height * scale) / 100 : `${scale}%`;
+  const basis = original ? "原图" : "适配";
+  const mode = original ? "原始尺寸 1:1" : "适应整图";
+  return {
+    frame: { width: side ? height : width, height: side ? width : height },
+    image: {
+      width: side ? "100cqh" : "100cqw",
+      height: side ? "100cqw" : "100cqh",
+      transform: `rotate(${angle}deg)`,
+    },
+    status: scale === 100 ? mode : `${basis} × ${scale}%`,
+    nextOriginal: !original && scale === 100,
+  };
+}
+
+export function ReviewPhoto(props: ReviewProps) {
+  return <ReviewPhotoViewer key={props.src} {...props} />;
+}
+
+function ReviewPhotoViewer({ src, name, failed, source }: ReviewProps) {
   const record = useMemo(() => source && linkedPhotoRecord(source.task, source.photo, source.station), [source]);
   const recordId = useId();
   const [showRecord, setShowRecord] = useState(false);
   const [scale, zoom] = useState(100);
   const [angle, rotate] = useState(0);
-  const side = angle % 180 !== 0;
+  const [natural, setNatural] = useState<PhotoSize>();
+  const [original, setOriginal] = useState(false);
+  const view = reviewPhotoView(scale, angle, original ? natural : undefined);
+  const action = view.nextOriginal ? "查看原始尺寸" : "适应整图";
   return (
     <>
       <div className="relative min-w-0">
         <div className="bg-muted flex h-[min(60dvh,40rem)] min-w-0 overflow-auto rounded-lg">
-          <div
-            className="[container-type:size] relative m-auto shrink-0 overflow-hidden"
-            style={{ width: `${scale}%`, height: `${scale}%` }}
-          >
-            <div
-              className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
-              style={{
-                width: side ? "100cqh" : "100cqw",
-                height: side ? "100cqw" : "100cqh",
-                transform: `rotate(${angle}deg)`,
-              }}
-            >
-              <Image unoptimized fill src={src} alt={name} className="object-contain" onError={failed} />
+          <div className="[container-type:size] relative m-auto shrink-0 overflow-hidden" style={view.frame}>
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" style={view.image}>
+              <Image
+                unoptimized
+                fill
+                src={src}
+                alt={name}
+                className="object-contain"
+                onLoad={({ currentTarget: { naturalWidth: width, naturalHeight: height } }) => {
+                  if (width && height) setNatural({ width, height });
+                }}
+                onError={failed}
+              />
             </div>
           </div>
         </div>
@@ -73,7 +100,7 @@ export function ReviewPhoto({ src, name, failed, source }: ReviewProps) {
           <ZoomOut />
         </Button>
         <span className="text-xs tabular-nums" role="status">
-          {scale}%
+          {view.status}
         </span>
         <Button
           type="button"
@@ -89,10 +116,13 @@ export function ReviewPhoto({ src, name, failed, source }: ReviewProps) {
           type="button"
           variant="outline"
           size="icon-sm"
-          aria-label="适应整图"
-          title="适应整图（保留旋转方向）"
-          disabled={scale === 100}
-          onClick={() => zoom(100)}
+          aria-label={action}
+          title={`${action}（保留旋转方向）`}
+          disabled={view.nextOriginal && !natural}
+          onClick={() => {
+            setOriginal(view.nextOriginal);
+            zoom(100);
+          }}
         >
           <Maximize />
         </Button>

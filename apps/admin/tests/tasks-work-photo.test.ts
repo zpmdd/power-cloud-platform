@@ -4,23 +4,50 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { recordedPhotos, recordForSubmit } from "../src/app/dashboard/tasks/_components/inspection-record";
 import { latestPhotos } from "../src/app/dashboard/tasks/_components/photo-checks";
-import { ReviewPhoto } from "../src/app/dashboard/tasks/_components/photo-gallery";
+import { ReviewPhoto, reviewPhotoView } from "../src/app/dashboard/tasks/_components/photo-gallery";
 import { linkedPhotoRecord, WorkRecordWindow } from "../src/app/dashboard/tasks/_components/photo-record";
 import type { InspectionObject, PhotoRef, Task } from "../src/lib/power";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-test("巡检照片保留整图等比预览，适应整图位于缩放和旋转之间", () => {
+test("巡检照片默认适应整图，原始尺寸键位于放大和左转之间", () => {
   const html = renderToStaticMarkup(
     createElement(ReviewPhoto, { src: "/demo-inspection.png", name: "虚构巡检照片", failed: () => undefined }),
   );
   assert.match(html, /object-contain/);
-  assert.match(html, /100%/);
+  assert.match(html, /role="status">适应整图</);
+  assert.match(html, /aria-label="查看原始尺寸"[^>]*disabled/);
   assert.deepEqual(
     Array.from(html.matchAll(/aria-label="([^"]+)"/g), (match) => match[1]),
-    ["缩小", "放大", "适应整图", "逆时针旋转", "顺时针旋转"],
+    ["缩小", "放大", "查看原始尺寸", "逆时针旋转", "顺时针旋转"],
   );
   assert.equal(html.match(/type="button"/g)?.length, 5);
+});
+
+test("巡检照片横图按自然像素展示，放大后四角键返回整图", () => {
+  const landscape = { width: 720, height: 480 };
+  const original = reviewPhotoView(100, 0, landscape);
+  assert.deepEqual(original.frame, landscape);
+  assert.equal(original.status, "原始尺寸 1:1");
+  assert.equal(original.nextOriginal, false);
+  const enlarged = reviewPhotoView(125, 0, landscape);
+  assert.deepEqual(enlarged.frame, { width: 900, height: 600 });
+  assert.equal(enlarged.status, "原图 × 125%");
+  assert.equal(enlarged.nextOriginal, false);
+});
+
+test("巡检照片竖图横转后交换滚动范围，适配和原始尺寸保留同一方向", () => {
+  const portrait = { width: 480, height: 720 };
+  const rotated = reviewPhotoView(100, -90, portrait);
+  assert.deepEqual(rotated.frame, { width: 720, height: 480 });
+  assert.deepEqual(rotated.image, { width: "100cqh", height: "100cqw", transform: "rotate(-90deg)" });
+  const zoomed = reviewPhotoView(125, -90);
+  assert.equal(zoomed.status, "适配 × 125%");
+  assert.equal(zoomed.nextOriginal, false);
+  const fit = reviewPhotoView(100, -90);
+  assert.deepEqual(fit.frame, { width: "100%", height: "100%" });
+  assert.deepEqual(fit.image, rotated.image);
+  assert.equal(fit.nextOriginal, true);
 });
 
 const itemId = "demo-item";
