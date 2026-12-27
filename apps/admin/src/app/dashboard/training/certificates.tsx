@@ -14,6 +14,7 @@ import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { ListTools } from "../organization/list-tools";
+import { certificateScope, organizationChoices, statuses } from "./certificate-filters";
 import { CertificateHistory, type HistoryPanel, VoidDialog } from "./certificate-history";
 import { Editor, type Entry, Field, FilterChoice, Heading, useVisibleSelection } from "./shared";
 import {
@@ -27,7 +28,6 @@ import {
   type Summary,
 } from "./statistics";
 
-const statuses = { valid: "有效", due: "即将到期", expired: "已过期" };
 const facets = { department: "部门", project: "项目部", category: "证件类别" };
 type Facet = keyof typeof facets;
 type Certificate = Entry &
@@ -56,12 +56,15 @@ const defaults = {
   reviewFrom: "",
   reviewTo: "",
 };
+const emptyCatalog = { snapshot: "", choices: [] as ReturnType<typeof organizationChoices> };
 
 export function Certificates({ statistics }: { statistics: boolean }) {
   const { role, station } = useStation();
   const editable = role === "operator";
   const [group, setGroup] = useState<Group>("byCategory");
   const [filters, setFilters] = useState(defaults);
+  const [separate, setSeparate] = useState(false);
+  const [catalog, setCatalog] = useState(emptyCatalog);
   const [editor, setEditor] = useState<{ entry?: Certificate }>();
   const [drill, setDrill] = useState<Drill>();
   const [history, setHistory] = useState<HistoryPanel>();
@@ -73,6 +76,16 @@ export function Certificates({ statistics }: { statistics: boolean }) {
   const path = stationPath(station.id, "training/certificates");
   const request = useResource<Ledger>(role, path + (query.size ? `?${query}` : ""));
   const ledger = request.data;
+  // 只复用同一台账版本中的组织候选，切换项目部不必扩大查询范围。
+  let choices = request.error ? [] : catalog.choices;
+  if (ledger && ledger.snapshot !== catalog.snapshot) {
+    choices = organizationChoices(ledger.filters, ledger.certificates);
+    if (!query.size && ledger.snapshot) setCatalog({ snapshot: ledger.snapshot, choices });
+    else if (catalog !== emptyCatalog) setCatalog(emptyCatalog);
+  }
+  const selected = choices.find((row) => row.department === filters.department && row.project === filters.project);
+  const independent = !selected && Boolean(filters.department || filters.project);
+  const split = statistics || separate || independent;
   const categories = certificateColumns(ledger?.filters.category ?? []);
   const selection = useVisibleSelection(statistics ? [] : (ledger?.certificates ?? []));
   const label = statistics ? "持证情况统计" : "安全持证管理";
@@ -104,7 +117,7 @@ export function Certificates({ statistics }: { statistics: boolean }) {
               {label}
               {ledger && (
                 <span className="text-muted-foreground ml-2 text-xs font-normal tabular-nums">
-                  当前在册 {ledger.summary.people} 人 · {ledger.summary.total} 证 · 状态计算日 {ledger.asOf}
+                  当前在册 · 去重 {ledger.summary.people} 人 · {ledger.summary.total} 份证件 · 状态计算日 {ledger.asOf}
                 </span>
               )}
             </>
@@ -146,18 +159,28 @@ export function Certificates({ statistics }: { statistics: boolean }) {
           }
         >
           <div className="grid w-full min-w-0 grid-cols-2 items-end gap-3 @2xl:grid-cols-4">
-            {(Object.keys(facets) as Facet[]).map((field) => (
+            {!split && (
               <FilterChoice
-                key={field}
-                label={statistics && field === "category" ? "证件类型" : facets[field]}
-                value={filters[field]}
-                options={(statistics && field === "category" ? categories : (ledger?.filters[field] ?? [])).map(
-                  (name) => [name, name],
-                )}
-                userNamed
-                change={(value) => setFilters({ ...filters, [field]: value })}
+                label="部门/项目部"
+                value={selected?.key ?? ""}
+                options={choices.map(({ key, label }) => [key, label])}
+                change={(key) => {
+                  const row = choices.find((choice) => choice.key === key);
+                  setFilters({ ...filters, department: row?.department ?? "", project: row?.project ?? "" });
+                }}
               />
-            ))}
+            )}
+            {split &&
+              (["department", "project"] as const).map((field) => (
+                <FilterChoice
+                  key={field}
+                  label={facets[field]}
+                  value={filters[field]}
+                  options={(ledger?.filters[field] ?? []).map((name) => [name, name])}
+                  userNamed
+                  change={(value) => setFilters({ ...filters, [field]: value })}
+                />
+              ))}
             {(!statistics || filters.personId) && (
               <FilterChoice
                 label="姓名"
@@ -167,6 +190,13 @@ export function Certificates({ statistics }: { statistics: boolean }) {
                 change={(personId) => setFilters({ ...filters, personId })}
               />
             )}
+            <FilterChoice
+              label={statistics ? "证件类型" : facets.category}
+              value={filters.category}
+              options={(statistics ? categories : (ledger?.filters.category ?? [])).map((name) => [name, name])}
+              userNamed
+              change={(category) => setFilters({ ...filters, category })}
+            />
             <div className="grid gap-2">
               <Label htmlFor="training-filter-person">人员姓名或编号</Label>
               <Input
@@ -207,6 +237,23 @@ export function Certificates({ statistics }: { statistics: boolean }) {
               />
             </div>
           </div>
+          {!statistics && (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="px-0"
+              disabled={independent}
+              onClick={() => setSeparate(!separate)}
+            >
+              {split ? "合并选择部门/项目部" : "分开选择部门和项目部"}
+            </Button>
+          )}
+          {!statistics && independent && ledger && (
+            <span className="text-muted-foreground text-xs">
+              当前结果未列出该组合，保留独立筛选条件。清空一项后可合并选择。
+            </span>
+          )}
           {(!statistics || filters.personId) && (
             <p className="text-muted-foreground text-xs">姓名候选来自当前筛选结果。选择全部姓名可取消人员编号限定。</p>
           )}
@@ -214,13 +261,17 @@ export function Certificates({ statistics }: { statistics: boolean }) {
         {!ledger && <Pending {...request} />}
         {ledger && (
           <>
+            <p className="px-4 pb-2 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
+              筛选范围 · {certificateScope(query)}
+            </p>
             <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed">
-              复审日期只筛选当前在册证件。改期或作废会改变往月查询结果，无法据此还原当月台账或统计换证次数。
+              复审时间仅记录日期，复审状态按计算日提示。改期或作废会改变往月查询结果，无法据此还原当月台账或统计换证次数。
             </p>
             {statistics ? (
               <>
                 <CertificateMatrix
                   items={ledger.certificates}
+                  ledger={ledger}
                   categories={categories.filter((name) => !filters.category || filters.category === name)}
                   open={setDrill}
                 />
@@ -315,7 +366,9 @@ function Details({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle className="pr-5 leading-snug wrap-anywhere">{drill.label}</DialogTitle>
-          <DialogDescription>{station.name} · 当前在册证件明细 · 沿用统计筛选条件</DialogDescription>
+          <DialogDescription className="wrap-anywhere whitespace-pre-wrap">
+            {station.name} · 当前在册证件明细 · 筛选范围 · {certificateScope(query)}
+          </DialogDescription>
         </DialogHeader>
         {!data &&
           (request.error ? (
@@ -332,7 +385,7 @@ function Details({
           <div className="min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>
-                {data.summary.people} 人 · {data.summary.total} 证 · 状态计算日 {data.asOf}
+                去重 {data.summary.people} 人 · {data.summary.total} 份证件 · 状态计算日 {data.asOf}
               </span>
               <FileButton
                 path={`${path}/export?${query}`}

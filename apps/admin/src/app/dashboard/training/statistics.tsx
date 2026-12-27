@@ -86,8 +86,8 @@ export function Statistics({
             <tr>
               <th>{groups[group]}</th>
               <th>证件占比</th>
-              <th className="text-right">人数</th>
-              <th className="text-right">证件数</th>
+              <th className="text-right">去重人数</th>
+              <th className="text-right">证件份数</th>
               <th className="text-right">有效</th>
               <th className="text-right">即将到期</th>
               <th className="text-right">其中 7 天内</th>
@@ -166,7 +166,7 @@ function Count({ value, label, criteria, open }: Drill & { value: number; open: 
   );
 }
 
-type Classification = { department: string; project: string; category: string };
+type Classification = { department: string; project: string; category: string; personId: string };
 
 // 展示顺序与统计口径分开，只按台账原名计数，未列的证件保留独立列。
 const commonCertificates = ["高压证", "低压证", "登高证", "调度证", "电缆试验证", "电气试验证", "继电保护证"];
@@ -176,31 +176,68 @@ export function certificateColumns(categories: string[]) {
 }
 
 export function certificateMatrix(items: Classification[]) {
-  const groups = new Map<string, { department: string; project: string; counts: Map<string, number>; total: number }>();
-  for (const { department, project, category } of items) {
+  const groups = new Map<
+    string,
+    { department: string; project: string; counts: Map<string, number>; holders: Set<string>; total: number }
+  >();
+  for (const { department, project, category, personId } of items) {
     const key = JSON.stringify([department, project]);
-    const row = groups.get(key) ?? { department, project, counts: new Map<string, number>(), total: 0 };
+    const row = groups.get(key) ?? {
+      department,
+      project,
+      counts: new Map<string, number>(),
+      holders: new Set<string>(),
+      total: 0,
+    };
     row.counts.set(category, (row.counts.get(category) ?? 0) + 1);
+    row.holders.add(personId);
     row.total++;
     groups.set(key, row);
   }
-  return Array.from(groups.values());
+  return Array.from(groups.values(), ({ holders, ...row }) => ({ ...row, people: holders.size }));
 }
 
 export function CertificateMatrix({
   items,
+  ledger,
   categories,
   open,
 }: {
   items: Classification[];
+  ledger?: Pick<Summary, "summary" | "byCategory">;
   categories: string[];
   open: (value: Drill) => void;
 }) {
   const rows = certificateMatrix(items);
+  function cells(
+    label: string,
+    criteria: Drill["criteria"],
+    counts: Map<string, number>,
+    people: number,
+    total: number,
+  ) {
+    return (
+      <>
+        {categories.map((category) => (
+          <td key={category} className="text-right">
+            <Count
+              value={counts.get(category) ?? 0}
+              label={`${label} · ${choiceLabel(category)}`}
+              criteria={{ ...criteria, category }}
+              open={open}
+            />
+          </td>
+        ))}
+        <td className="text-right whitespace-nowrap">
+          {people} 人 · <Count value={total} label={`${label} · 合计`} criteria={criteria} open={open} /> 份
+        </td>
+      </>
+    );
+  }
   return (
     <>
       <p className="text-muted-foreground px-4 pb-3 text-xs">
-        按部门和项目部统计在册证件数，同一人多证分别计入。常用类别按原名匹配，其他类别单列。
+        类别按证件份数统计，合计人数按站内编号去重。同一人多证计 1 人、多份证件。点击份数查看明细。
       </p>
       <div className="mb-4 overflow-x-auto border-b">
         <table className="data-table" aria-label="部门和项目部持证情况">
@@ -217,7 +254,7 @@ export function CertificateMatrix({
               ) : (
                 <th>证件类型</th>
               )}
-              <th className="text-right">合计（证）</th>
+              <th className="text-right">合计（人数 / 证件份数）</th>
             </tr>
           </thead>
           <tbody>
@@ -228,29 +265,33 @@ export function CertificateMatrix({
                 </td>
               </tr>
             )}
-            {rows.map(({ department, project, counts, total }) => {
+            {rows.map(({ department, project, counts, people, total }) => {
               const label = `${choiceLabel(department)} / ${choiceLabel(project)}`;
               return (
                 <tr key={JSON.stringify([department, project])}>
                   <td className="whitespace-pre">{department}</td>
                   <td className="whitespace-pre">{project}</td>
-                  {categories.map((category) => (
-                    <td key={category} className="text-right">
-                      <Count
-                        value={counts.get(category) ?? 0}
-                        label={`${label} · ${choiceLabel(category)}`}
-                        criteria={{ department, project, category }}
-                        open={open}
-                      />
-                    </td>
-                  ))}
-                  <td className="text-right">
-                    <Count value={total} label={`${label} · 合计`} criteria={{ department, project }} open={open} />
-                  </td>
+                  {cells(label, { department, project }, counts, people, total)}
                 </tr>
               );
             })}
           </tbody>
+          {ledger && rows.length > 0 && (
+            <tfoot className="bg-muted/40 border-t font-medium">
+              <tr>
+                <th colSpan={2} scope="row">
+                  当前筛选合计
+                </th>
+                {cells(
+                  "当前筛选",
+                  {},
+                  new Map(ledger.byCategory.map((row) => [row.category, row.total])),
+                  ledger.summary.people,
+                  ledger.summary.total,
+                )}
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
     </>
