@@ -1,4 +1,4 @@
-import type { Area, Asset, Model, PlantAssignment, PlantTarget } from "./assets";
+import type { Area, Asset, PlantAssignment, PlantTarget } from "./assets";
 
 export type PlantNode = {
   key: string;
@@ -62,7 +62,7 @@ export function areaBranch(area: Area): PlantNode {
 }
 
 // 归属分组可以跨图面区域，始终在本站清单按设备编号取交集。旧分区仅保留未登记设备。
-export function plantNodes(root: Area, rows: Asset[], _legacyModels?: Model[]) {
+export function plantNodes(root: Area, rows: Asset[]) {
   const assigned = new Set<string>();
   const groups = new Map<string, PlantNode>();
   function group(preset: TargetDraft, name: string, parent?: PlantNode) {

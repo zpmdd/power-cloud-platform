@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { buildAreaFrames } from "../src/app/dashboard/assets/area-frames";
-import { type Area, type Asset, type Model, pointFromPercent, positionDraft } from "../src/app/dashboard/assets/assets";
+import { type Area, type Asset, pointFromPercent, positionDraft } from "../src/app/dashboard/assets/assets";
 import { findPlantNode, nodeDevices, plantNodes } from "../src/app/dashboard/assets/plant-nodes";
 import { initialDisplay, PositionEditor } from "../src/app/dashboard/assets/position-editor";
 import assert from "node:assert/strict";
@@ -47,16 +47,12 @@ const second: Asset = {
 };
 const devices = [first, second];
 
-test("虚构厂站按型号电压分组，展开集电线路可找到原方阵", () => {
-  const models: Model[] = devices.map((row, index) => ({
-    model: row.model,
-    type: row.type,
-    manufacturer: row.manufacturer,
-    deviceCount: 1,
-    deviceIds: [row.id],
-    parameters: [{ name: "高压侧电压", value: index ? 110 : 35, unit: "kV" }],
+test("虚构厂站按登记电压分组，展开厂区可找到原方阵", () => {
+  const registered: Asset[] = devices.map((row, index) => ({
+    ...row,
+    plantAssignment: { version: 1, target: { kind: "primary", voltageKv: index ? "110" : "35" } },
   }));
-  const nodes = plantNodes(root, devices, models);
+  const nodes = plantNodes(root, registered);
   assert.deepEqual(
     nodes.map((node) => node.name),
     ["升压站", "厂区", "送出线路"],
