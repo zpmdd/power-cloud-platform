@@ -20,14 +20,31 @@ function showEdges(strip: HTMLElement) {
   strip.toggleAttribute("data-end", strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1);
 }
 
-// Scroll just this strip. Native scrollIntoView can also move the entire dashboard.
-function reveal(strip: HTMLElement, item: HTMLElement) {
-  const outer = strip.getBoundingClientRect();
-  const inner = item.getBoundingClientRect();
+type TabBounds = Pick<DOMRect, "left" | "right" | "width">;
+
+export function tabScrollDelta(outer: TabBounds, tab: TabBounds, detail?: TabBounds) {
+  const inner = detail ?? tab;
   const gap = Math.max(0, Math.min(16, (outer.width - inner.width) / 2));
-  if (inner.left < outer.left + gap) strip.scrollLeft += inner.left - outer.left - gap;
-  else if (inner.right > outer.right - gap) strip.scrollLeft += inner.right - outer.right + gap;
+  if (inner.left < outer.left + gap) return inner.left - outer.left - gap;
+  if (inner.right > outer.right - gap) return inner.right - outer.right + gap;
+  return 0;
+}
+
+// Scroll just this strip. Native scrollIntoView can also move the entire dashboard.
+function reveal(strip: HTMLElement, item: HTMLElement, detail?: HTMLElement | null) {
+  const delta = tabScrollDelta(
+    strip.getBoundingClientRect(),
+    item.getBoundingClientRect(),
+    detail?.getBoundingClientRect(),
+  );
+  if (delta) strip.scrollLeft += delta;
   showEdges(strip);
+}
+
+// 新签会改变详情区宽度，尺寸回调也要定位到包含关闭按钮的同一张签。
+function revealCurrent(strip: HTMLElement, fallback: HTMLElement) {
+  const selected = strip.querySelector<HTMLElement>("[data-workspace-details] [aria-pressed=true]");
+  reveal(strip, fallback, selected?.parentElement);
 }
 
 function focusTab(strip: HTMLElement, page: string) {
@@ -94,7 +111,7 @@ export function WorkspaceDetails({
   }, [active, list, returnToList]);
   useLayoutEffect(() => {
     if (active && detailSlot?.parentElement) {
-      reveal(detailSlot.parentElement, detailSlot.querySelector<HTMLElement>("[aria-pressed=true]") ?? detailSlot);
+      revealCurrent(detailSlot.parentElement, detailSlot);
     }
   }, [active, detailSlot]);
 
@@ -112,7 +129,7 @@ export function WorkspaceTabs() {
     if (!strip || !tabs.some((tab) => pathOf(tab) === path)) return;
     const active = strip.querySelector<HTMLElement>('[data-active="true"]');
     if (!active) return;
-    const show = () => reveal(strip, active);
+    const show = () => revealCurrent(strip, active);
     show();
     if (pending.current === path) {
       // A slow route can finish after the user has already opened a different control.
@@ -230,7 +247,7 @@ export function WorkspaceTabs() {
                   </Button>
                 )}
               </div>
-              {active && <div className="shrink-0 empty:hidden" ref={setDetailSlot} />}
+              {active && <div data-workspace-details className="shrink-0 empty:hidden" ref={setDetailSlot} />}
             </Fragment>
           );
         })}
