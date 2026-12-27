@@ -24,6 +24,7 @@ import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
 import { type EditState, OriginalItemsNotice, TaskDetail, type TaskDraft } from "./task-detail";
 import { type TaskIssue, taskIssue, taskVersionKey } from "./task-history";
 import { WorkList } from "./work-list";
+import { matchesWorkTask, workYear } from "./work-task";
 
 // 两个页面独立登录，链接只指向对应模式的首页。
 const padEnabled = !localIdentity || process.env.NEXT_PUBLIC_ACCOUNT_PAD === "1";
@@ -68,6 +69,7 @@ function PlanFilter({
   change,
   disabled,
   quoteNames = false,
+  allLabel = "全部",
 }: {
   label: string;
   value: string;
@@ -75,9 +77,10 @@ function PlanFilter({
   change: (value: string) => void;
   disabled: boolean;
   quoteNames?: boolean;
+  allLabel?: string;
 }) {
   const choices: { value: string; title: string; textValue?: string }[] = [
-    { value: "all", title: "全部" },
+    { value: "all", title: allLabel },
     { value: "missing", title: "未记录" },
     ...options.map((name) => ({
       value: planValue(name),
@@ -114,7 +117,7 @@ function PlanFilter({
 }
 
 export function TaskBoard() {
-  const { station, role, taskId, update } = useStation();
+  const { station, role, taskId, month, update } = useStation();
   const tasks = useResource<Task[]>(role, stationPath(station.id, "tasks"));
   // Filtering reuses task objects. A reload, new version or new station gets fresh drafts.
   const [drafts, setDrafts] = useState(() => new WeakMap<Task, TaskDraft>());
@@ -131,7 +134,9 @@ export function TaskBoard() {
   }, []);
   const entry = useBusinessView();
   const [status, setStatus] = useState(entry === "inspection-review" ? "submitted" : "all");
-  const [year, setYear] = useState("all");
+  const initialYear = workYear(entry, month);
+  const defaultYear = initialYear ? planValue(initialYear) : "all";
+  const [year, setYear] = useState(defaultYear);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [workPlan, setWorkPlan] = useState("all");
@@ -152,7 +157,10 @@ export function TaskBoard() {
     dirty.length > 0,
     `刷新将放弃本页全部 ${dirty.length} 张任务未提交的内容和选图，包括筛选隐藏的任务。重新加载后无法恢复。`,
   );
-  const years = [...new Set(all.map(startYear).filter(Boolean))].sort().reverse();
+  const years = new Set(all.map(startYear).filter(Boolean));
+  if (initialYear) years.add(initialYear);
+  if (year.startsWith("value:")) years.add(year.slice("value:".length));
+  const yearChoices = [...years].sort().reverse();
   const plans = [...new Set(all.map((task) => task.workPlan?.trim() ?? "").filter(Boolean))].sort((a, b) =>
     a.localeCompare(b, "zh-CN"),
   );
@@ -164,7 +172,10 @@ export function TaskBoard() {
       (year === "all" || planValue(startYear(task)) === year) &&
       overlapsPeriod(task, from, to) &&
       (workPlan === "all" || planValue(task.workPlan) === workPlan) &&
-      [task.title, task.id, task.planId].some((value) => value.toLowerCase().includes(keyword)),
+      (!keyword ||
+        (entry
+          ? matchesWorkTask(task, keyword)
+          : [task.title, task.id, task.planId].some((value) => value.toLowerCase().includes(keyword)))),
   );
   const filtered = matching.filter((task) => status === "all" || task.status === status);
   const incomplete = new Map<Task, TaskIssue>();
@@ -182,7 +193,7 @@ export function TaskBoard() {
   const selected = filtered.find((task) => task.id === taskId) ?? filtered[0];
   function clear() {
     setStatus(entry === "inspection-review" ? "submitted" : "all");
-    setYear("all");
+    setYear(defaultYear);
     setFrom("");
     setTo("");
     setWorkPlan("all");
@@ -241,7 +252,8 @@ export function TaskBoard() {
                 <PlanFilter
                   label="年度"
                   value={year}
-                  options={years}
+                  options={yearChoices}
+                  allLabel={entry === "inspection-review" ? "请选择（全部年度）" : "全部年度"}
                   change={(value) => {
                     setYear(value);
                     first();
@@ -267,7 +279,7 @@ export function TaskBoard() {
                     id="work-task"
                     type="search"
                     className="text-foreground"
-                    placeholder="任务名称、任务或方案编号"
+                    placeholder="任务名称、计划日期或编号"
                     value={query}
                     onChange={(e) => {
                       setQuery(e.target.value);
@@ -278,6 +290,7 @@ export function TaskBoard() {
                 <label className="text-muted-foreground grid min-w-0 gap-1 text-xs">
                   状态
                   <select
+                    aria-label={entry === "inspection-review" ? "审核状态" : "任务状态"}
                     className="bg-background text-foreground h-9 rounded-md border px-2 text-sm"
                     value={status}
                     onChange={(e) => {
@@ -285,7 +298,9 @@ export function TaskBoard() {
                       first();
                     }}
                   >
-                    <option value="all">全部状态</option>
+                    <option value="all">
+                      {entry === "inspection-review" ? "请选择审核状态（全部）" : "请选择任务状态（全部）"}
+                    </option>
                     {Object.entries(statusNames).map(([value, label]) => (
                       <option key={value} value={value}>
                         {label}（{matching.filter((task) => task.status === value).length}）
@@ -455,7 +470,13 @@ export function TaskBoard() {
                 </p>
               )}
               <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
-                <PlanFilter label="计划开始年度" value={year} options={years} change={setYear} disabled={locked} />
+                <PlanFilter
+                  label="计划开始年度"
+                  value={year}
+                  options={yearChoices}
+                  change={setYear}
+                  disabled={locked}
+                />
                 <PlanFilter
                   label="工作计划"
                   value={workPlan}

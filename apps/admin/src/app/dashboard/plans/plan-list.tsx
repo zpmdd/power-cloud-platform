@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowRight, ChevronDown, ClipboardList, RotateCw } from "lucide-react";
+import { ArrowRight, ChevronDown, ClipboardList, Eye, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,9 +21,11 @@ import { PlanAction, planStates } from "../standards/plan-editor";
 import { Items, Picker } from "../standards/shared";
 import { TaskBoard } from "../tasks/_components/task-board";
 import { StandardTable, StationField, WorkDialog } from "../tasks/_components/work-fields";
+import { useWorkSelection } from "../tasks/_components/work-selection";
 import { Assign } from "./assign";
 import { ImportTasks } from "./import-tasks";
 import { canAssign, type Details, detailPath, detailProblem, loadPlans, type PlanRow } from "./plan-data";
+import { PlanSwitch } from "./plan-switch";
 
 type PlanProps = { plan: PlanRow; reload: () => void };
 
@@ -201,6 +203,7 @@ function filterRows(rows: PlanRow[], filters: Filters) {
 }
 
 function PlanFields({ rows, filters, change }: { rows: PlanRow[]; filters: Filters; change: (next: Filters) => void }) {
+  const workspace = useBusinessView() === "inspection-plans";
   const plans = new Set(rows.map((row) => row.workPlan?.trim() || ""));
   const options: Record<string, string> = { all: "全部工作计划" };
   if (plans.has("") || filters.workPlan === "missing") options.missing = "未记录";
@@ -221,7 +224,7 @@ function PlanFields({ rows, filters, change }: { rows: PlanRow[]; filters: Filte
         />
       </div>
       <div className="min-w-0 basis-32 space-y-1.5">
-        <span className="text-muted-foreground text-xs">派单状态</span>
+        <span className="text-muted-foreground text-xs">{workspace ? "状态" : "派单状态"}</span>
         <Picker
           label="筛选方案状态"
           value={filters.enabled}
@@ -237,7 +240,7 @@ function PlanFields({ rows, filters, change }: { rows: PlanRow[]; filters: Filte
       </div>
       <div className="min-w-0 flex-1 basis-52 space-y-1.5">
         <Label className="text-muted-foreground text-xs font-normal" htmlFor="plan-search">
-          方案名称
+          {workspace ? "名称" : "方案名称"}
         </Label>
         <Input
           id="plan-search"
@@ -322,7 +325,11 @@ function StationPlans() {
   const [opened, open] = useState<{ id: string; trigger: HTMLElement }>();
   const [request, setRequest] = useState({ focus: "" });
   const [{ rows, error }, setResult] = useState<{ rows?: PlanRow[]; error?: string }>({});
+  const visible = filterRows(rows ?? [], filters);
+  const table = useTableRows(visible, {});
+  const { selected: checked, marked, setChecked, header, checkbox } = useWorkSelection(visible, table.visible);
   function reload(focus = "") {
+    setChecked([]);
     setResult({});
     setRequest({ focus });
   }
@@ -339,6 +346,7 @@ function StationPlans() {
             return;
           }
           select(row.id);
+          if (entry === "inspection-plans") setChecked([row]);
           setFilters((current) => (filterRows([row], current).length ? current : initialFilters));
         }
         setResult({ rows: list });
@@ -348,14 +356,9 @@ function StationPlans() {
       },
     );
     return () => controller.abort();
-  }, [role, station.id, request]);
-
-  const visible = filterRows(rows ?? [], filters);
-  const table = useTableRows(visible, {});
+  }, [role, station.id, request, entry, setChecked]);
   const active = opened && visible.find((plan) => plan.id === opened.id);
-  const picked = visible.find((plan) => plan.id === selectedId);
-
-  const selected = picked ?? visible[0];
+  const selected = visible.find((plan) => plan.id === selectedId) ?? visible[0];
   function filter(next: Filters) {
     const matches = filterRows(rows ?? [], next);
     select(matches.find((row) => row.id === selected?.id)?.id ?? matches[0]?.id ?? "");
@@ -363,9 +366,10 @@ function StationPlans() {
   }
 
   if (entry === "inspection-plans") {
+    const picked = checked.length === 1 ? checked[0] : undefined;
     const change = (next: Filters) => {
       setFilters(next);
-      select("");
+      setChecked([]);
       table.first();
     };
     const refresh = () => {
@@ -392,6 +396,14 @@ function StationPlans() {
             actions={
               <>
                 <PlanAction reload={refresh} saved={saved} />
+                {role === "operator" && checked.length > 0 && (
+                  <Button size="sm" variant="ghost" onClick={() => setChecked([])}>
+                    清除已选（{checked.length}）
+                  </Button>
+                )}
+                {checked.length > 1 && (
+                  <span className="text-muted-foreground text-xs">请只选一个方案进行配置或下达</span>
+                )}
                 {picked && role === "operator" && (
                   <>
                     <span className="text-muted-foreground min-w-0 text-xs wrap-anywhere">
@@ -416,7 +428,7 @@ function StationPlans() {
               <table className="data-table" aria-label="巡检方案目录">
                 <thead>
                   <tr>
-                    {role === "operator" && <th>选择</th>}
+                    {role === "operator" && <th>{header("全选本页方案")}</th>}
                     <th>生产工作计划</th>
                     <th>电站名称</th>
                     <th>名称</th>
@@ -428,17 +440,8 @@ function StationPlans() {
                 </thead>
                 <tbody>
                   {table.visible.map((plan) => (
-                    <tr key={plan.id} className={picked === plan ? "bg-muted/50" : undefined}>
-                      {role === "operator" && (
-                        <td>
-                          <input
-                            type="checkbox"
-                            aria-label={`选择方案 ${plan.name} · ${plan.id}`}
-                            checked={picked === plan}
-                            onChange={(event) => select(event.target.checked ? plan.id : "")}
-                          />
-                        </td>
-                      )}
+                    <tr key={plan.id} className={marked.has(plan) ? "bg-muted/50" : undefined}>
+                      {role === "operator" && <td>{checkbox(plan, `选择方案 ${plan.name} · ${plan.id}`)}</td>}
                       <td className="min-w-36 wrap-anywhere whitespace-pre-wrap">{workPlanLabel(plan.workPlan)}</td>
                       <td className="min-w-32 wrap-anywhere whitespace-normal" title={station.name}>
                         {station.name}
@@ -450,7 +453,11 @@ function StationPlans() {
                       <td>{plan.executedCount}</td>
                       <td>{"legacy" in plan ? "未记录" : plan.cycle}</td>
                       <td>
-                        <Status plan={plan} />
+                        {role === "operator" && !("legacy" in plan) ? (
+                          <PlanSwitch plan={plan} saved={saved} reload={refresh} />
+                        ) : (
+                          <Status plan={plan} />
+                        )}
                       </td>
                       <td>
                         <div className="flex gap-1">
@@ -458,10 +465,11 @@ function StationPlans() {
                             variant="ghost"
                             size="sm"
                             className="text-(--series-primary)"
+                            title="查看"
                             aria-label={`查看 ${plan.name} · ${plan.id}`}
                             onClick={(event) => open({ id: plan.id, trigger: event.currentTarget })}
                           >
-                            查看
+                            <Eye /> 查看
                           </Button>
                           {!("legacy" in plan) && <PlanAction id={plan.id} saved={saved} reload={refresh} />}
                         </div>

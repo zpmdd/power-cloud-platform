@@ -1,11 +1,11 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { Check, Eye, PencilLine } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { type Plan, statusNames, type Task } from "@/lib/power";
+import type { Plan, Task } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
@@ -15,8 +15,11 @@ import { ImportTasks } from "../../plans/import-tasks";
 import type { PlannedTask } from "../../plans/plan-dates";
 import { BatchReview, reviewLimit } from "./batch-review";
 import { OriginalItemsNotice } from "./task-detail";
-import type { TaskIssue } from "./task-history";
+import { type TaskIssue, taskIssue } from "./task-history";
 import { StationField, WorkDialog } from "./work-fields";
+import { useWorkSelection } from "./work-selection";
+import { WorkTabs } from "./work-tabs";
+import { workStatus, workTitle } from "./work-task";
 
 function CreateActions({ reload }: { reload: () => void }) {
   const { role, station } = useStation();
@@ -80,15 +83,23 @@ export function WorkList({
   const review = entry === "inspection-review";
   const create = entry === "inspection-create";
   const canBatch = review && role === "reviewer";
-  const [opened, open] = useState<{ id: string; trigger: HTMLElement; readOnly: boolean }>();
-  const selected = opened && all.find((task) => task.id === opened.id);
-  const [checked, check] = useState(new Set<Task>());
+  const canSelect = !review || canBatch;
+  const [editing, edit] = useState<{ id: string; trigger: HTMLElement }>();
+  const selected = editing && all.find((task) => task.id === editing.id);
+  const [openIds, setOpenIds] = useState<string[]>([]);
+  const [activeId, setActiveId] = useState("");
+  const byId = new Map(all.map((task) => [task.id, task]));
+  const tabs = openIds.flatMap((id) => byId.get(id) ?? []);
+  const current = activeId ? byId.get(activeId) : undefined;
+  const list = useRef<HTMLElement>(null);
   const table = useTableRows(rows, {});
-  const eligible = new Set(reviewable);
-  const page = table.visible.filter((row) => eligible.has(row));
-  const chosen = reviewable.filter((task) => checked.has(task));
-  const pageChecked = page.length > 0 && page.every((task) => checked.has(task));
-  const pageCount = new Set([...chosen, ...page]).size;
+  const {
+    selected: chosen,
+    setChecked,
+    marked,
+    header,
+    checkbox,
+  } = useWorkSelection<Task>(review ? reviewable : rows, table.visible, review ? reviewLimit : undefined);
   const summaries = {
     "inspection-review": "审核列表",
     "inspection-create": "新建任务列表",
@@ -97,20 +108,37 @@ export function WorkList({
   const icons = { 查看: Eye, 审核: Check, 填报: PencilLine, 补充: PencilLine };
   function first() {
     table.first();
-    check(new Set());
+    setChecked([]);
   }
-  function toggle(tasks: Task[], on: boolean) {
-    const next = new Set(chosen);
-    for (const task of tasks) {
-      if (on) next.add(task);
-      else next.delete(task);
-    }
-    if (next.size <= reviewLimit) check(next);
-  }
-  function show(task: Task, trigger: HTMLElement, readOnly = false) {
+  function select(id: string) {
     if (locked) return;
-    update({ taskId: task.id });
-    open({ id: task.id, trigger, readOnly });
+    if (id) update({ taskId: id });
+    setActiveId(id);
+  }
+  function showTabs(tasks: Task[]) {
+    if (locked || !tasks.length) return;
+    setOpenIds([...new Set([...openIds, ...tasks.map((task) => task.id)])]);
+    select(tasks[0].id);
+  }
+  function close(id: string) {
+    if (locked) return;
+    setOpenIds(openIds.filter((value) => value !== id));
+    if (id !== activeId && (activeId || tabs.length > 1)) return;
+    select("");
+    requestAnimationFrame(() => {
+      const row = Array.from(list.current?.querySelectorAll<HTMLButtonElement>("[data-task]") ?? []).find(
+        (button) => button.dataset.task === id,
+      );
+      (row ?? list.current?.querySelector("h2"))?.focus();
+    });
+  }
+  function show(task: Task, trigger: HTMLElement) {
+    if (locked) return;
+    const label = action(task);
+    if (label === "填报" || label === "补充") {
+      update({ taskId: task.id });
+      edit({ id: task.id, trigger });
+    } else showTabs([task]);
   }
   function action(task: Task) {
     if (review && role === "reviewer" && task.status === "submitted" && !issue.has(task)) return "审核";
@@ -120,8 +148,13 @@ export function WorkList({
     }
     return "查看";
   }
-  return (
-    <section className="panel min-w-0 overflow-hidden">
+  const noticeText = notice && (
+    <p role="status" className="bg-amber-500/10 px-4 py-2 text-sm">
+      {notice}
+    </p>
+  );
+  const main = (
+    <section ref={list} className="panel min-w-0 overflow-hidden">
       <ListTools
         label="巡检任务"
         filtering={filtering}
@@ -135,25 +168,28 @@ export function WorkList({
           <>
             {create && role === "operator" && <CreateActions reload={reload} />}
             {canBatch && (
-              <>
-                <BatchReview
-                  tasks={chosen.length ? chosen : reviewable}
-                  preselected={chosen.length > 0}
-                  excluded={excluded}
-                  disabled={locked}
-                  dirtyCount={dirty.length}
-                  reload={reload}
-                  saved={(changed) => {
-                    check(new Set());
-                    saved(changed);
-                  }}
-                />
-                {chosen.length > 0 && (
-                  <Button size="sm" variant="ghost" onClick={() => check(new Set())}>
-                    清除已选（{chosen.length}）
-                  </Button>
-                )}
-              </>
+              <BatchReview
+                tasks={chosen.length ? chosen : reviewable}
+                preselected={chosen.length > 0}
+                excluded={excluded}
+                disabled={locked}
+                dirtyCount={dirty.length}
+                reload={reload}
+                saved={(changed) => {
+                  setChecked([]);
+                  saved(changed);
+                }}
+              />
+            )}
+            {!review && chosen.length > 0 && (
+              <Button size="sm" variant="outline" disabled={locked} onClick={() => showTabs(chosen)}>
+                <Eye /> 查看已选（{chosen.length}）
+              </Button>
+            )}
+            {chosen.length > 0 && (
+              <Button size="sm" variant="ghost" onClick={() => setChecked([])}>
+                清除已选（{chosen.length}）
+              </Button>
             )}
           </>
         }
@@ -182,17 +218,7 @@ export function WorkList({
             <table className="data-table" aria-label="巡检任务列表">
               <thead>
                 <tr>
-                  {canBatch && (
-                    <th>
-                      <input
-                        aria-label="选择本页可审任务"
-                        type="checkbox"
-                        checked={pageChecked}
-                        disabled={!page.length || pageCount > reviewLimit}
-                        onChange={(e) => toggle(page, e.target.checked)}
-                      />
-                    </th>
-                  )}
+                  {canSelect && <th>{header(review ? "选择本页可审任务" : "全选本页任务")}</th>}
                   <th>电站名称</th>
                   <th>工作计划</th>
                   <th>工作任务</th>
@@ -207,18 +233,8 @@ export function WorkList({
                   const label = action(task);
                   const Icon = icons[label];
                   return (
-                    <tr key={task.id} className={checked.has(task) && eligible.has(task) ? "bg-muted/50" : undefined}>
-                      {canBatch && (
-                        <td>
-                          <input
-                            type="checkbox"
-                            aria-label={`选择任务 ${task.id}`}
-                            disabled={!eligible.has(task) || (!checked.has(task) && chosen.length >= reviewLimit)}
-                            checked={checked.has(task) && eligible.has(task)}
-                            onChange={(e) => toggle([task], e.target.checked)}
-                          />
-                        </td>
-                      )}
+                    <tr key={task.id} className={marked.has(task) ? "bg-muted/50" : undefined}>
+                      {canSelect && <td>{checkbox(task, `选择任务 ${task.id}`)}</td>}
                       <td className="min-w-32 wrap-anywhere whitespace-normal" title={station.name}>
                         {station.name}
                       </td>
@@ -228,10 +244,11 @@ export function WorkList({
                       <td className="min-w-44 wrap-anywhere whitespace-normal">
                         <button
                           type="button"
+                          data-task={label === "查看" || label === "审核" ? task.id : undefined}
                           className="text-left text-(--series-primary) hover:underline"
                           onClick={(e) => show(task, e.currentTarget)}
                         >
-                          {task.title}
+                          {workTitle(task)}
                         </button>
                         <p className="text-muted-foreground text-xs">
                           #{task.id} · V{task.version}
@@ -242,7 +259,7 @@ export function WorkList({
                       </td>
                       <td>{task.plannedDate || "未记录"}</td>
                       <td>{task.plannedEndDate ?? task.plannedDate ?? "未记录"}</td>
-                      <td>{statusNames[task.status]}</td>
+                      <td>{workStatus(task)}</td>
                       <td>
                         {entry === "inspection-maintain" && label !== "查看" && (
                           <Button
@@ -250,7 +267,9 @@ export function WorkList({
                             variant="ghost"
                             className="text-(--series-primary)"
                             aria-label={`查看 · ${task.id}`}
-                            onClick={(event) => show(task, event.currentTarget, true)}
+                            title="查看"
+                            data-task={task.id}
+                            onClick={() => showTabs([task])}
                           >
                             <Eye />
                             查看
@@ -278,28 +297,40 @@ export function WorkList({
           <Empty>{all.length ? "没有符合条件的巡检任务" : "本站暂无巡检任务"}</Empty>
         ))}
       {table.pager}
-      {opened && selected && (
+      {editing && selected && (
         <WorkDialog
-          trigger={opened.trigger}
+          trigger={editing.trigger}
           locked={locked}
-          close={() => open(undefined)}
+          close={() => edit(undefined)}
           title={
-            opened.readOnly
-              ? "查看详情"
-              : { 审核: "巡检任务审核处理", 查看: "查看详情", 填报: "填报巡检任务", 补充: "补充巡检任务" }[
-                  action(selected)
-                ]
+            { 填报: "填报巡检任务", 补充: "补充巡检任务", 查看: "查看详情", 审核: "巡检任务审核处理" }[action(selected)]
           }
           description={`${selected.title} · #${selected.id} · V${selected.version}`}
         >
-          {notice && (
-            <p role="status" className="text-xs text-amber-800 dark:text-amber-300">
-              {notice}
-            </p>
-          )}
-          {detail(selected, opened.readOnly)}
+          {noticeText}
+          {detail(selected, false)}
         </WorkDialog>
       )}
     </section>
+  );
+  return (
+    <WorkTabs
+      listTitle={summaries[entry]}
+      tabs={tabs}
+      current={current}
+      locked={locked}
+      title={(task) => (canBatch && task.status === "submitted" && !taskIssue(task) ? "巡检任务审核处理" : "查看详情")}
+      select={select}
+      close={close}
+      detail={
+        current && (
+          <>
+            {noticeText}
+            {detail(current, !review)}
+          </>
+        )
+      }
+      list={main}
+    />
   );
 }

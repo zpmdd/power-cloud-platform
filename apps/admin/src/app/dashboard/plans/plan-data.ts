@@ -79,6 +79,11 @@ export function detailProblem(plan: SitePlan, details: Details) {
   return null;
 }
 
+export function statusRevision({ id, version, workPlan, cycle, bindings, enabled }: Configuration) {
+  const body = { version, workPlan, cycle, bindings, enabled: !enabled };
+  return { body, expectedPlan: { ...body, id, version: version + 1 } };
+}
+
 export function canAssign(role: Role, plan: PlanRow) {
   if (role !== "operator") return false;
   if ("legacy" in plan) return plan.enabled !== false;
