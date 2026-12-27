@@ -4,7 +4,7 @@ import json
 import re
 from datetime import datetime
 
-from domain import TRANSITIONS, Problem, check, devices, valid_task_history
+from domain import Problem, check, devices, task_history_view
 from modules.assets.catalog import model_classes
 from modules.defects import withdrawals
 
@@ -38,17 +38,9 @@ def _inspection(raw, sid, key, version):
     except (TypeError, ValueError, RecursionError):
         raise Problem(409, "本站巡检工单无法核对") from None
     _valid(isinstance(task, dict) and task.get("stationId") == sid and task.get("id") == key)
-    if version is not None:
-        # 工单只存当前状态和动作序列。只用原来那一段动作重建历史版。
-        _valid(isinstance(task.get("history"), list) and 1 <= version <= len(task["history"]))
-        history = task["history"][:version]
-        _valid(isinstance(history[-1], dict))
-        action = history[-1].get("action")
-        _valid(isinstance(action, str) and (action == "assign" or action in TRANSITIONS))
-        status = "assigned" if action == "assign" else TRANSITIONS[action][2]
-        task = dict(task, history=history, version=version, status=status)
-    _valid(valid_task_history(task))
-    return task["version"], task["status"]
+    view = task_history_view(task, version)
+    _valid(view is not None)
+    return view["version"], view["status"]
 
 
 def _rows(db, sid, kind, key, version):

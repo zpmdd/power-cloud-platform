@@ -2,7 +2,7 @@
 import calendar
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from uuid import uuid4
 
@@ -217,35 +217,95 @@ def _answers(items, submitted):
     return results
 
 
-def valid_task_history(task):
-    """从派单顺序核对实际状态。旧版没有方案快照和照片也可继续流转。"""
-    history, version = task.get("history"), task.get("version")
-    if type(version) is not int or not isinstance(history, list) or not history or len(history) != version:
+def _valid_task_period(period):
+    if not isinstance(period, dict) or period.keys() != {"plannedDate", "plannedEndDate"}:
         return False
+    try:
+        return (all(isinstance(day, str) and date.fromisoformat(day).isoformat() == day
+                    for day in period.values()) and period["plannedDate"] <= period["plannedEndDate"])
+    except ValueError:
+        return False
+
+
+def _valid_reschedule(event, previous, work_year):
+    if (event.keys() != {"action", "role", "at", "note", "before", "after"}
+            or event["role"] != "operator" or not event["note"].strip() or len(event["note"]) > 1000):
+        return False
+    before, after = event["before"], event["after"]
+    if not _valid_task_period(before) or not _valid_task_period(after):
+        return False
+    # 年度按开始日核对，跨年结束日照原计划保留。
+    year = work_year or before["plannedDate"][:4]
+    return (after["plannedDate"][:4] == year and before != after
+            and (previous is None or before == previous))
+
+
+def task_history_view(task, version=None):
+    """按指定版本核对巡检状态和计划日期。旧版引用只重放截至当版的动作。"""
+    history = task.get("history")
+    if not isinstance(history, list) or not history:
+        return None
+    if version is None:
+        version = len(history)
+    if type(version) is not int or not 1 <= version <= len(history):
+        return None
+    current = version == len(history)
+    if current and (type(task.get("version")) is not int or task["version"] != version):
+        return None
     state = None
-    for event in history:
+    schedule = None
+    for event in (history if current else history[:version]):
         if not isinstance(event, dict) or not isinstance(event.get("note"), str):
-            return False
+            return None
         at = event.get("at")
         if not isinstance(at, str) or len(at) < 16:
-            return False
+            return None
         try:
             datetime.fromisoformat(at.removesuffix("Z"))
         except ValueError:
-            return False
+            return None
         action = event.get("action")
         if state is None:
             if action != "assign" or event.get("role") != "operator":
-                return False
+                return None
             state = "assigned"
+        elif action == "reschedule":
+            # 调期只改变计划，不进入办理动作表，也不产生执行进度。
+            if state != "assigned" or not _valid_reschedule(event, schedule, task.get("workYear")):
+                return None
+            schedule = event["after"]
         else:
             if not isinstance(action, str) or action not in TRANSITIONS:
-                return False
+                return None
             role, allowed, target = TRANSITIONS[action]
             if event.get("role") != role or state not in allowed:
-                return False
+                return None
             state = target
-    return state == task.get("status")
+    if current and state != task.get("status"):
+        return None
+    start = task.get("plannedDate")
+    end = task.get("plannedEndDate", start)
+    # 首派事件没有日期。第一次调期前的计划只保存在该次 before 中。
+    if (version == 1 and not current and isinstance(history[1], dict)
+            and history[1].get("action") == "reschedule"):
+        schedule = history[1].get("before")
+        if not _valid_task_period(schedule):
+            return None
+    if schedule is not None:
+        if current and (start != schedule["plannedDate"] or end != schedule["plannedEndDate"]):
+            return None
+        start, end = schedule["plannedDate"], schedule["plannedEndDate"]
+    view = dict(version=version, status=state)
+    if start is not None:
+        view["plannedDate"] = start
+        if end != start:
+            view["plannedEndDate"] = end
+    return view
+
+
+def valid_task_history(task):
+    """从派单顺序核对实际状态。旧版没有方案快照和照片也可继续流转。"""
+    return task_history_view(task) is not None
 
 
 def _inspection_snapshot(task):
