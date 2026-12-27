@@ -8,6 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 
+import { PageNumbers } from "../_components/page-numbers";
 import { useStation } from "../_components/scope";
 
 // 原位重读各自的版本化目录，保留列表的筛选、页码和展开状态。
@@ -194,9 +195,7 @@ export function useTableRows<T>(rows: T[], fields: Record<string, (item: T) => s
       >
         <ChevronLeft />
       </Button>
-      <span aria-live="polite">
-        第 {current} / {pages} 页
-      </span>
+      <PageNumbers current={current} pages={pages} onChange={setPage} />
       <Button
         size="icon-sm"
         variant="ghost"
@@ -206,7 +205,7 @@ export function useTableRows<T>(rows: T[], fields: Record<string, (item: T) => s
       >
         <ChevronRight />
       </Button>
-      {pages > 1 && (
+      {rows.length > 0 && (
         <form
           key={current}
           className="flex items-center gap-1"
