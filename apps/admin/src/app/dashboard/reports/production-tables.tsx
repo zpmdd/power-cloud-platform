@@ -13,6 +13,7 @@ import { Choice } from "../metering/controls";
 import { type CheckedReport, ComparisonDownload, ComparisonReport } from "./comparison-report";
 import { GridYear, gridPeriod, initialFilters, useReportFilter } from "./grid-report";
 import { OwnerReport } from "./owner-report";
+import { ProductionBody } from "./production-body";
 import {
   analysisRows,
   calendarProgress,
@@ -73,6 +74,7 @@ function Results({
   const analysis = kind === "monthly-analysis";
   const progress = calendarProgress(month, asOf);
   const table = analysis ? analysisRows(stations, month) : productionRows(stations, month, annual, progress, lagOnly);
+  const total = table.lines.find((line) => line.summary && line.key === "total");
   const name = findBusiness(kind)?.title ?? "电量统计";
   const timeNote =
     kind === "generation-month"
@@ -85,7 +87,10 @@ function Results({
         <h2 className="panel-title">
           {period} · {name}
         </h2>
-        <span className="text-muted-foreground mr-auto text-xs tabular-nums">{table.coverage}</span>
+        <span className="text-muted-foreground mr-auto text-xs tabular-nums">
+          {total && <>覆盖 {total.cells[2]} · </>}
+          {table.coverage}
+        </span>
         {table.lines.length > 0 && (
           <ComparisonDownload
             source={source}
@@ -100,7 +105,7 @@ function Results({
         <Empty>{lagOnly ? "没有达到负偏差条件的可比电站。" : "当前条件下没有可显示的记录。"}</Empty>
       ) : (
         <div className="overflow-x-auto">
-          <table className="data-table tabular-nums [&_:is(th,td)]:text-right">
+          <table className="data-table tabular-nums [&_th]:text-right">
             <caption className="sr-only">
               {period} · {name} · 虚构演示
             </caption>
@@ -114,26 +119,7 @@ function Results({
                 ))}
               </tr>
             </thead>
-            <tbody>
-              {table.lines.map((line) => (
-                <tr key={line.key} className={line.summary ? "bg-muted/50 font-semibold" : undefined}>
-                  {table.headers.map((h, i) => {
-                    if (i < 4 && line.span === 0) return null;
-                    const alert = line.lag && h === "当年完成率（%）";
-                    return (
-                      <td
-                        key={h}
-                        rowSpan={i < 4 ? line.span : undefined}
-                        className={alert ? "text-destructive font-semibold" : undefined}
-                      >
-                        {line.cells[i] ?? "—"}
-                        {alert && <span className="ml-1 text-xs">落后</span>}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
+            <ProductionBody table={table} annual={annual} total={total} />
           </table>
         </div>
       )}
