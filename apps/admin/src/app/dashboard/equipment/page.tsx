@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { ClipboardList, Plus, RotateCcw, Search, Wrench } from "lucide-react";
 import { toast } from "sonner";
@@ -18,6 +18,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { useSafetyTabs } from "../_components/workspace/safety-tabs";
+import { FilterToggle } from "../organization/list-tools";
 import { EventExport } from "./event-export";
 import { RecordImports } from "./imports";
 import { RecordDialog } from "./record-dialog";
@@ -93,11 +94,14 @@ export default function EquipmentPage() {
   const [kind, setKind] = useState<Kind>(entry === "tools" ? "tools" : "events");
   const tabs = useSafetyTabs("equipment", kind, (value) => setKind(value === "events" ? "events" : "tools"));
   const [filters, setFilters] = useState({ events: blank, tools: blank });
+  const filterId = useId();
+  const [expanded, setExpanded] = useState({ events: true, tools: true });
   const [dialog, setDialog] = useState<{ id?: string; startEditing?: boolean; revision: number } | undefined>(
     undefined,
   );
   const events = kind === "events";
   const current = filters[kind];
+  const filtering = Object.values(current).some(Boolean);
   const params = new URLSearchParams();
   const byDiscovery = events && Boolean(current.foundFrom || current.foundTo);
   const allMonths = byDiscovery && current.allMonths;
@@ -139,6 +143,7 @@ export default function EquipmentPage() {
         return !day || day < current.foundFrom || (!!current.foundTo && day > current.foundTo);
       }));
   const data = mismatch ? undefined : list.data;
+  const filterStatus = data ? "已筛选" : "有筛选条件";
   const counts = data?.accidentCounts;
   const declarations =
     counts &&
@@ -226,183 +231,192 @@ export default function EquipmentPage() {
           </TabsTrigger>
         </TabsList>
         <TabsContent key={kind} value={kind} className="panel overflow-hidden">
-          <form
-            className="flex flex-wrap items-center gap-2 px-4 py-3.5 @xl:px-5"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!invalidRange) list.reload();
-            }}
-          >
-            <Filter
-              label="项目部"
-              userNamed
-              options={projects}
-              value={current.project}
-              change={(project) => filter({ project })}
-            />
-            {events && (
-              <Select
-                value={station.id}
-                disabled={Boolean(changeNotice)}
-                onValueChange={(id) => {
-                  if (!changeNotice && selectable(id)) update({ stationId: id });
-                }}
-              >
-                <SelectTrigger aria-label="电站名称" title={label(station)} className="max-w-48">
-                  <SelectValue>
-                    <span className="truncate">{label(station)}</span>
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent position="popper">
-                  {sites.map((site) => (
-                    <SelectItem key={site.id} value={site.id} disabled={!selectable(site.id)}>
-                      {label(site)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-            <Filter
-              label={events ? "类型" : "到期情况"}
-              value={current.category}
-              options={events ? eventTypes : dueLabels}
-              change={(category) => filter({ category })}
-            />
-            {events && (
-              <Filter
-                label="事故类别（自述）"
-                options={accidentOptions}
-                value={current.accidentType}
-                change={(accidentType) => filter({ accidentType })}
-              />
-            )}
-            <Filter
-              label="状态"
-              value={current.status}
-              options={events ? eventStatuses : toolStatuses}
-              change={(status) => filter({ status })}
-            />
-            {!events && (data?.supportsLoans === true || current.loanStatus !== "") && (
-              <Filter
-                label="领用状态"
-                options={loanStates}
-                value={current.loanStatus}
-                change={(loanStatus) => filter({ loanStatus })}
-              />
-            )}
-            <div className="relative min-w-36 flex-1 @3xl:max-w-72">
-              <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
-              <Input
-                type="search"
-                className="pl-8"
-                maxLength={100}
-                value={current.q}
-                aria-label="关键词"
-                placeholder={events ? "搜索事件描述或项目部" : "搜索名称、编号或存放位置"}
-                onChange={(event) => filter({ q: event.target.value })}
-              />
-            </div>
-            <Button type="submit" size="sm" disabled={invalidRange}>
-              <Search /> 搜索
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => filter(blank)}
-              disabled={!Object.values(current).some(Boolean)}
+          <div id={filterId} hidden={!expanded[kind]}>
+            <form
+              className="flex flex-wrap items-center gap-2 px-4 py-3.5 @xl:px-5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!invalidRange) list.reload();
+              }}
             >
-              <RotateCcw />
-              重置
-            </Button>
-          </form>
-          {events && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pb-3.5 text-sm @xl:px-5">
-              <label htmlFor="found-from" className="flex items-center gap-2">
-                发现日期从
-                <Input
-                  id="found-from"
-                  type="date"
-                  className="w-40"
-                  aria-label="发现起始日期"
-                  min="1000-01-01"
-                  max={current.foundTo || "9999-12-31"}
-                  value={current.foundFrom}
-                  onChange={(e) => filter({ foundFrom: e.target.value })}
-                />
-              </label>
-              <label htmlFor="found-to" className="flex items-center gap-2">
-                至
-                <Input
-                  id="found-to"
-                  type="date"
-                  className="w-40"
-                  aria-label="发现结束日期"
-                  min={current.foundFrom || "1000-01-01"}
-                  max="9999-12-31"
-                  value={current.foundTo}
-                  onChange={(e) => filter({ foundTo: e.target.value })}
-                />
-              </label>
-              <label className="has-disabled:text-muted-foreground flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  disabled={!byDiscovery}
-                  checked={allMonths}
-                  onChange={(e) => filter({ allMonths: e.target.checked })}
-                />
-                发现日期不限发生月
-              </label>
-              {byDiscovery && (
-                <Button size="sm" variant="ghost" onClick={() => filter(blankDiscovery)}>
-                  清除发现日期
-                </Button>
+              <Filter
+                label="项目部"
+                userNamed
+                options={projects}
+                value={current.project}
+                change={(project) => filter({ project })}
+              />
+              {events && (
+                <Select
+                  value={station.id}
+                  disabled={Boolean(changeNotice)}
+                  onValueChange={(id) => {
+                    if (!changeNotice && selectable(id)) update({ stationId: id });
+                  }}
+                >
+                  <SelectTrigger aria-label="电站名称" title={label(station)} className="max-w-48">
+                    <SelectValue>
+                      <span className="truncate">{label(station)}</span>
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    {sites.map((site) => (
+                      <SelectItem key={site.id} value={site.id} disabled={!selectable(site.id)}>
+                        {label(site)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               )}
-              {invalidRange ? (
-                <p role="alert" className="text-destructive text-xs">
-                  发现起始日期不能晚于结束日期。
-                </p>
-              ) : (
-                <p className="text-muted-foreground text-xs">
-                  {!byDiscovery && "填写任一日期后，可勾选跨月查询。"}
-                  {byDiscovery && (allMonths ? "切换月份不影响当前结果。" : "在所选发生月内查询。")}
-                  发现日期含首尾，筛选时排除发现时间未知的事件。
-                </p>
+              <Filter
+                label={events ? "类型" : "到期情况"}
+                value={current.category}
+                options={events ? eventTypes : dueLabels}
+                change={(category) => filter({ category })}
+              />
+              {events && (
+                <Filter
+                  label="事故类别（自述）"
+                  options={accidentOptions}
+                  value={current.accidentType}
+                  change={(accidentType) => filter({ accidentType })}
+                />
               )}
-            </div>
+              <Filter
+                label="状态"
+                value={current.status}
+                options={events ? eventStatuses : toolStatuses}
+                change={(status) => filter({ status })}
+              />
+              {!events && (data?.supportsLoans === true || current.loanStatus !== "") && (
+                <Filter
+                  label="领用状态"
+                  options={loanStates}
+                  value={current.loanStatus}
+                  change={(loanStatus) => filter({ loanStatus })}
+                />
+              )}
+              <div className="relative min-w-36 flex-1 @3xl:max-w-72">
+                <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
+                <Input
+                  type="search"
+                  className="pl-8"
+                  maxLength={100}
+                  value={current.q}
+                  aria-label="关键词"
+                  placeholder={events ? "搜索事件描述或项目部" : "搜索名称、编号或存放位置"}
+                  onChange={(event) => filter({ q: event.target.value })}
+                />
+              </div>
+              <Button type="submit" size="sm" disabled={invalidRange}>
+                <Search /> 搜索
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => filter(blank)} disabled={!filtering}>
+                <RotateCcw />
+                重置
+              </Button>
+            </form>
+            {events && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pb-3.5 text-sm @xl:px-5">
+                <label htmlFor="found-from" className="flex items-center gap-2">
+                  发现日期从
+                  <Input
+                    id="found-from"
+                    type="date"
+                    className="w-40"
+                    aria-label="发现起始日期"
+                    min="1000-01-01"
+                    max={current.foundTo || "9999-12-31"}
+                    value={current.foundFrom}
+                    onChange={(e) => filter({ foundFrom: e.target.value })}
+                  />
+                </label>
+                <label htmlFor="found-to" className="flex items-center gap-2">
+                  至
+                  <Input
+                    id="found-to"
+                    type="date"
+                    className="w-40"
+                    aria-label="发现结束日期"
+                    min={current.foundFrom || "1000-01-01"}
+                    max="9999-12-31"
+                    value={current.foundTo}
+                    onChange={(e) => filter({ foundTo: e.target.value })}
+                  />
+                </label>
+                <label className="has-disabled:text-muted-foreground flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    disabled={!byDiscovery}
+                    checked={allMonths}
+                    onChange={(e) => filter({ allMonths: e.target.checked })}
+                  />
+                  发现日期不限发生月
+                </label>
+                {byDiscovery && (
+                  <Button size="sm" variant="ghost" onClick={() => filter(blankDiscovery)}>
+                    清除发现日期
+                  </Button>
+                )}
+                {invalidRange ? (
+                  <p role="alert" className="text-destructive text-xs">
+                    发现起始日期不能晚于结束日期。
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground text-xs">
+                    {!byDiscovery && "填写任一日期后，可勾选跨月查询。"}
+                    {byDiscovery && (allMonths ? "切换月份不影响当前结果。" : "在所选发生月内查询。")}
+                    发现日期含首尾，筛选时排除发现时间未知的事件。
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+          {data && !events && (
+            <p className="text-muted-foreground px-4 py-3 text-xs leading-relaxed @xl:px-5">
+              {data.supportsLoans ? demoRule : "当前服务未提供领还演练，仍可查看原台账。"}
+            </p>
           )}
+          <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3 @xl:px-5">
+            <h2 className="panel-title">
+              {events ? "事件记录" : "工器具台账"}
+              {data && (
+                <span className="text-muted-foreground ml-2 text-xs font-normal" aria-live="polite">
+                  共 {data.items.length} 条
+                </span>
+              )}
+            </h2>
+            {data && (
+              <span className="text-muted-foreground text-xs">
+                {events
+                  ? "时间均为东八区，周月报按发生日统计"
+                  : `截至 ${data.asOf} · 演示中未来 ${data.warningDays} 天到期的记录标为临期`}
+              </span>
+            )}
+            {data && events && <EventExport rows={data.items} />}
+            {!events && data?.supportsLoans && <LoanRecords />}
+            <div className="ml-auto flex items-center gap-2">
+              {!expanded[kind] && filtering && (
+                <span role="status" className="text-xs text-(--series-primary)">
+                  {invalidRange ? "发现日期范围有误，请展开筛选调整" : filterStatus}
+                </span>
+              )}
+              <FilterToggle
+                label={events ? "不安全事件" : "安全工器具"}
+                controls={filterId}
+                open={expanded[kind]}
+                onOpenChange={(open) => setExpanded((prev) => ({ ...prev, [kind]: open }))}
+              />
+            </div>
+          </div>
           {!invalidRange && !data && (
             <Pending reload={list.reload} error={mismatch ? "记录与当前站点或日期不符，请重新读取。" : list.error} />
           )}
-          {data && (
-            <>
-              {!events && (
-                <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed @xl:px-5">
-                  {data.supportsLoans ? demoRule : "当前服务未提供领还演练，仍可查看原台账。"}
-                </p>
-              )}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 @xl:px-5">
-                <h2 className="panel-title">
-                  {events ? "事件记录" : "工器具台账"}{" "}
-                  <span className="text-muted-foreground ml-2 text-xs font-normal" aria-live="polite">
-                    共 {data.items.length} 条
-                  </span>
-                </h2>
-                <span className="text-muted-foreground text-xs">
-                  {events
-                    ? "时间均为东八区，周月报按发生日统计"
-                    : `截至 ${data.asOf} · 演示中未来 ${data.warningDays} 天到期的记录标为临期`}
-                </span>
-                {events && <EventExport rows={data.items} />}
-                {!events && data.supportsLoans && <LoanRecords />}
-              </div>
-              {events && current.project && !allMonths && declarations && (
-                <p className="text-muted-foreground px-4 pb-3 text-xs wrap-anywhere @xl:px-5">
-                  {current.project} · {month} 发生 · 当前筛选内的虚构自述 ·{" "}
-                  {declarations.join("，") || "暂无事故类别登记"}。未登记不代表无事故。
-                </p>
-              )}
-            </>
+          {events && current.project && !allMonths && declarations && (
+            <p className="text-muted-foreground px-4 pb-3 text-xs wrap-anywhere @xl:px-5">
+              {current.project} · {month} 发生 · 当前筛选内的虚构自述 · {declarations.join("，") || "暂无事故类别登记"}
+              。未登记不代表无事故。
+            </p>
           )}
           <Records
             key={params.toString()}
