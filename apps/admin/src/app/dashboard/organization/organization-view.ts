@@ -2,6 +2,7 @@ import {
   type BusinessEntry,
   type BusinessView,
   businessEntries,
+  businessHref,
   findBusiness,
 } from "../_components/workspace/business";
 import { ancestry, type Department } from "./organization";
@@ -22,6 +23,15 @@ export function catalogOrder(entry: BusinessEntry) {
   const first = ["系统管理", "统计报表", "安全管理"].includes(entry.group) ? 1 : 0;
   const peers = businessEntries.filter((item) => item.key !== "home" && item.group === entry.group);
   return first + peers.findIndex((item) => item.key === entry.key);
+}
+
+// 工作台按模块加载页面，模块内的不同业务仍使用各自的入口地址。
+export function workspaceMenuLocation(entry: Exclude<BusinessEntry, { key: "home" }>, componentId?: string | null) {
+  return {
+    componentPath: `dashboard/${entry.section}/page`,
+    componentId: componentId ?? entry.section,
+    pageHref: businessHref(entry.key),
+  };
 }
 
 export const sampleActions: Partial<Record<BusinessView, string[]>> = {

@@ -5,7 +5,7 @@ import { Folder, List, type LucideIcon, Network, Settings, UserRound, UsersRound
 import { Button } from "@/components/ui/button";
 
 import { Empty } from "../_components/state";
-import { type BusinessView, businessEntries, businessHref } from "../_components/workspace/business";
+import { type BusinessView, businessEntries } from "../_components/workspace/business";
 import { useMenuApplication } from "../_components/workspace/menu-application";
 import { menuCreationTime } from "./directory-display";
 import { useDirectoryColumns } from "./directory-tools";
@@ -13,7 +13,7 @@ import { Branch, Filter, SearchBox, State } from "./filters";
 import { ListTools } from "./list-tools";
 import type { LayoutNode } from "./menu-navigation";
 import { toggle } from "./organization";
-import { catalogOrder, groupOrder, sampleActions } from "./organization-view";
+import { catalogOrder, groupOrder, sampleActions, workspaceMenuLocation } from "./organization-view";
 
 type Item = {
   id: string;
@@ -21,8 +21,7 @@ type Item = {
   children: Item[];
   node?: LayoutNode;
   icon?: LucideIcon;
-  component?: string;
-  path?: string;
+  location?: ReturnType<typeof workspaceMenuLocation>;
   enabled?: boolean;
   action?: string;
   order?: number;
@@ -48,7 +47,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
     "图标",
     "排序",
     "权限标识",
-    "组件标识与页面地址",
+    "组件路径",
     "状态",
     "创建时间",
   ]);
@@ -84,8 +83,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
       node,
       order: catalogOrder(entry),
       icon: systemIcons[entry.key] ?? page.icon,
-      component: node?.component ?? entry.section,
-      path: businessHref(entry.key),
+      location: workspaceMenuLocation(entry, node?.component),
       enabled: node?.enabled,
       children: [
         ...samples,
@@ -157,7 +155,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
         <Filter label="全部菜单状态" value={status} change={setStatus} />
       </ListTools>
       <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
-        标有“示例”的配置只供查看，不授予权限，不产生操作入口。页面地址对应工作台入口，未提供的项目显示横线。
+        标有“示例”的配置只供查看，不授予权限，不产生操作入口。组件路径相对于应用目录，页面地址对应工作台入口。
         创建时间只取当前节点的建档记录，没有单项记录时显示横线。
         {filtering && "按节点自身状态筛选，保留上级路径。"}
       </p>
@@ -175,7 +173,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
                 </th>
               )}
               {shown("权限标识") && <th>权限标识</th>}
-              {shown("组件标识与页面地址") && <th>组件标识与页面地址</th>}
+              {shown("组件路径") && <th>组件路径</th>}
               {shown("状态") && <th>状态</th>}
               {shown("创建时间") && <th>创建时间</th>}
               <th>操作</th>
@@ -207,10 +205,20 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
                   )}
                   {shown("排序") && <td>{item.order ?? "—"}</td>}
                   {shown("权限标识") && <td>{item.action ?? "—"}</td>}
-                  {shown("组件标识与页面地址") && (
+                  {shown("组件路径") && (
                     <td>
-                      {item.component ?? "—"}
-                      {item.path && <p className="text-muted-foreground font-mono text-xs">{item.path}</p>}
+                      {item.location ? (
+                        <dl className="text-muted-foreground grid max-w-sm min-w-56 grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-xs leading-5 wrap-anywhere whitespace-normal">
+                          <dt className="sr-only">组件路径</dt>
+                          <dd className="text-foreground col-span-2 font-mono">{item.location.componentPath}</dd>
+                          <dt>组件标识</dt>
+                          <dd className="font-mono">{item.location.componentId}</dd>
+                          <dt>页面地址</dt>
+                          <dd className="font-mono">{item.location.pageHref}</dd>
+                        </dl>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                   )}
                   {shown("状态") && <td>{item.enabled === undefined ? "—" : <State enabled={item.enabled} />}</td>}
