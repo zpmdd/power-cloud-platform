@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { previewSize } from "../src/app/dashboard/training/image-preview";
-import { CertificateMatrix, certificateMatrix } from "../src/app/dashboard/training/statistics";
+import { CertificateMatrix, certificateColumns, certificateMatrix } from "../src/app/dashboard/training/statistics";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -21,6 +21,22 @@ test("虚构横竖图按视口等比适配，旋转后按新方向缩放", () =>
 });
 
 const sample = { department: "虚构部门甲", project: "虚构项目甲", category: "虚构甲证", personId: "DEMO-01" };
+
+test("持证统计按常用顺序显示空表，其他名称保留单独列", () => {
+  const categories = certificateColumns(["调度证", "虚构甲证"]);
+  assert.deepEqual(categories, [
+    "高压证",
+    "低压证",
+    "登高证",
+    "调度证",
+    "电缆试验证",
+    "电气试验证",
+    "继电保护证",
+    "虚构甲证",
+  ]);
+  const html = renderToStaticMarkup(createElement(CertificateMatrix, { items: [], categories, open: () => undefined }));
+  assert.ok(html.includes("暂无数据") && html.includes("调度证") && html.includes("虚构甲证"));
+});
 
 test("同一人两类证件分别计数，按部门和项目部区分同名项目", () => {
   const rows = certificateMatrix([

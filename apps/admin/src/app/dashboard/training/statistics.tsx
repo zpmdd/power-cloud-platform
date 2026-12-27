@@ -168,6 +168,13 @@ function Count({ value, label, criteria, open }: Drill & { value: number; open: 
 
 type Classification = { department: string; project: string; category: string };
 
+// 展示顺序与统计口径分开，只按台账原名计数，未列的证件保留独立列。
+const commonCertificates = ["高压证", "低压证", "登高证", "调度证", "电缆试验证", "电气试验证", "继电保护证"];
+
+export function certificateColumns(categories: string[]) {
+  return [...new Set([...commonCertificates, ...categories])];
+}
+
 export function certificateMatrix(items: Classification[]) {
   const groups = new Map<string, { department: string; project: string; counts: Map<string, number>; total: number }>();
   for (const { department, project, category } of items) {
@@ -193,7 +200,7 @@ export function CertificateMatrix({
   return (
     <>
       <p className="text-muted-foreground px-4 pb-3 text-xs">
-        按部门和项目部统计在册证件数，同一人多证分别计入。证件类型来自本站在册证件。
+        按部门和项目部统计在册证件数，同一人多证分别计入。常用类别按原名匹配，其他类别单列。
       </p>
       <div className="mb-4 overflow-x-auto border-b">
         <table className="data-table" aria-label="部门和项目部持证情况">
@@ -204,7 +211,7 @@ export function CertificateMatrix({
               {categories.length ? (
                 categories.map((category) => (
                   <th key={category} className="text-right whitespace-pre">
-                    {choiceLabel(category)}
+                    {commonCertificates.includes(category) ? category : choiceLabel(category)}
                   </th>
                 ))
               ) : (

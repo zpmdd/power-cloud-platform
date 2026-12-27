@@ -18,6 +18,7 @@ import { CertificateHistory, type HistoryPanel, VoidDialog } from "./certificate
 import { Editor, type Entry, Field, FilterChoice, Heading, useVisibleSelection } from "./shared";
 import {
   CertificateMatrix,
+  certificateColumns,
   type Drill,
   exportGroups,
   type Group,
@@ -72,6 +73,7 @@ export function Certificates({ statistics }: { statistics: boolean }) {
   const path = stationPath(station.id, "training/certificates");
   const request = useResource<Ledger>(role, path + (query.size ? `?${query}` : ""));
   const ledger = request.data;
+  const categories = certificateColumns(ledger?.filters.category ?? []);
   const selection = useVisibleSelection(statistics ? [] : (ledger?.certificates ?? []));
   const label = statistics ? "持证情况统计" : "安全持证管理";
   const pinned = new URLSearchParams(query);
@@ -149,7 +151,9 @@ export function Certificates({ statistics }: { statistics: boolean }) {
                 key={field}
                 label={statistics && field === "category" ? "证件类型" : facets[field]}
                 value={filters[field]}
-                options={(ledger?.filters[field] ?? []).map((name) => [name, name])}
+                options={(statistics && field === "category" ? categories : (ledger?.filters[field] ?? [])).map(
+                  (name) => [name, name],
+                )}
                 userNamed
                 change={(value) => setFilters({ ...filters, [field]: value })}
               />
@@ -217,7 +221,7 @@ export function Certificates({ statistics }: { statistics: boolean }) {
               <>
                 <CertificateMatrix
                   items={ledger.certificates}
-                  categories={ledger.filters.category.filter((name) => !filters.category || filters.category === name)}
+                  categories={categories.filter((name) => !filters.category || filters.category === name)}
                   open={setDrill}
                 />
                 {ledger.summary.total > 0 && (
