@@ -2,6 +2,7 @@ import { ApiError, checkExpiry, fetchFile, identityState, jsonRequest, localIden
 import type { Role } from "@/lib/power";
 
 import {
+  canAppendOriginals,
   type LessonDetail,
   matchesAppend,
   type PhotoDetail,
@@ -75,6 +76,7 @@ export function photoSession(role: Role, station: string) {
       guard(item, signal);
       if (sent) throw new ApiError("本次已发出，请只读核对。", 409);
       if (role !== "operator") throw new ApiError("仅本站运行员可追加培训原件。", 403);
+      if (!canAppendOriginals(item)) throw new ApiError("当前培训原件清单只读，请重新查看培训详情。", 409);
       if (selected.length < 1 || selected.length > photoLimit) throw new ApiError("每次请选择 1 至 3 张图片。", 400);
       if (pdf && (!item.pdfs || selected.length !== 1)) throw new ApiError("请单独选择一份 PDF 原件。", 400);
       const files = selected.map(({ name, dataUrl }) => ({ name, dataUrl }));

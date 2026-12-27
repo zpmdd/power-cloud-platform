@@ -6,11 +6,11 @@ import type { Entry } from "./shared";
 
 export type WorkStatus = "processing" | "completed";
 
-export function canMaintainLesson(role: Role, workspace: boolean, status?: WorkStatus | null) {
-  return role === "operator" && !(workspace && status === "completed");
+export function canMaintainLesson(role: Role, workspace: boolean, status?: WorkStatus | null, terminated = false) {
+  return !terminated && role === "operator" && !(workspace && status === "completed");
 }
 
-export type Lesson = Entry & {
+type LessonFields = Entry & {
   stationId: string;
   date: string;
   title: string;
@@ -22,6 +22,18 @@ export type Lesson = Entry & {
   status: "planned" | "held" | "evaluated";
   workStatus?: WorkStatus | null;
 };
+type WorkEvent = { version: number; workStatus: WorkStatus; at: string; role: Role };
+type Termination = {
+  stationId: string;
+  recordId: string;
+  beforeVersion: number;
+  version: number;
+  role: Role;
+  at: string;
+  reason: string;
+  snapshot?: (LessonFields & { workHistory: WorkEvent[]; photos: TrainingPhoto[]; pdfs: TrainingPhoto[] }) | null;
+};
+export type Lesson = LessonFields & { terminated?: boolean; termination?: Termination | null };
 
 type OriginalInfo = {
   name: string;
@@ -36,14 +48,19 @@ export type TrainingPhoto = OriginalInfo & {
   position: number;
   uploadedAt: string;
 };
-export type LessonDetail = Lesson & {
-  workHistory?: { version: number; workStatus: WorkStatus; at: string; role: Role }[];
-  attachments: [Attachment, Attachment];
+export type LessonEvidence = Lesson & {
+  workHistory?: WorkEvent[];
   photoUploads?: boolean;
   photos?: TrainingPhoto[];
   pdfs?: TrainingPhoto[];
 };
-export type PhotoDetail = LessonDetail & { photoUploads: true; photos: TrainingPhoto[] };
+export type LessonDetail = LessonEvidence & { attachments: [Attachment, Attachment] };
+type OriginalList = LessonEvidence & { photoUploads: boolean; photos: TrainingPhoto[] };
+export type PhotoDetail = LessonDetail & OriginalList;
+
+export function canAppendOriginals(item: LessonEvidence) {
+  return item.photoUploads === true && !item.terminated && !item.termination;
+}
 
 export const photoLimit = 3;
 export const byteLimit = 512 * 1024;
@@ -131,11 +148,35 @@ function materialIs(file: Attachment | undefined, mime: string) {
   return file?.mime === mime && typeof file.base64 === "string" && !!file.base64;
 }
 
+export function validTermination(item: Lesson) {
+  const event = item.termination;
+  if (item.terminated === undefined) return event === undefined;
+  if (item.terminated === false) return event === null;
+  return (
+    item.terminated === true &&
+    !!event &&
+    event.stationId === item.stationId &&
+    event.recordId === item.id &&
+    Number.isSafeInteger(event.beforeVersion) &&
+    event.beforeVersion > 0 &&
+    event.version === event.beforeVersion + 1 &&
+    event.version === item.version &&
+    event.at === item.updatedAt &&
+    Number.isFinite(Date.parse(event.at)) &&
+    event.role === "operator" &&
+    typeof event.reason === "string" &&
+    !!event.reason.trim()
+  );
+}
+
 export function matchesLesson(item: LessonDetail | null | undefined, record: Lesson) {
   const files = item?.attachments;
   return (
     !!item &&
     fields.every((field) => item[field] === record[field]) &&
+    validTermination(item) &&
+    item.terminated === record.terminated &&
+    item.termination?.reason === record.termination?.reason &&
     Number.isSafeInteger(item.version) &&
     item.version > 0 &&
     Array.isArray(files) &&
@@ -145,8 +186,9 @@ export function matchesLesson(item: LessonDetail | null | undefined, record: Les
   );
 }
 
-export function hasPhotoList(item: LessonDetail): item is PhotoDetail {
-  if (item.photoUploads !== true || !Array.isArray(item.photos)) return false;
+export function hasPhotoList(item: LessonEvidence): item is OriginalList {
+  // 禁止追加的记录仍可按原件号查阅。终止版本本身不产生新原件。
+  if (typeof item.photoUploads !== "boolean" || !Array.isArray(item.photos)) return false;
   if (item.pdfs !== undefined && !Array.isArray(item.pdfs)) return false;
   const ids = new Set<string>();
   const imageVersions = new Set<number>();
@@ -171,7 +213,7 @@ export function hasPhotoList(item: LessonDetail): item is PhotoDetail {
         !/^[a-f0-9]{64}$/.test(photo.sha256) ||
         !Number.isSafeInteger(photo.version) ||
         photo.version < 2 ||
-        photo.version > item.version ||
+        photo.version > (item.termination?.beforeVersion ?? item.version) ||
         typeof photo.uploadedAt !== "string" ||
         !Number.isFinite(Date.parse(photo.uploadedAt)) ||
         (photo.version === item.version && photo.uploadedAt !== item.updatedAt)
@@ -194,7 +236,7 @@ export function hasPhotoList(item: LessonDetail): item is PhotoDetail {
   return true;
 }
 
-export function uploadedOriginals(item: PhotoDetail) {
+export function uploadedOriginals(item: OriginalList) {
   return [...item.photos, ...(item.pdfs ?? [])].sort((a, b) => a.version - b.version || a.position - b.position);
 }
 
@@ -211,12 +253,56 @@ export function sameOriginal(a: TrainingPhoto, b: TrainingPhoto) {
   );
 }
 
+export function terminationSnapshot(item: LessonEvidence) {
+  const saved = item.termination?.snapshot;
+  if (
+    !saved ||
+    !validTermination(item) ||
+    saved.workStatus !== "processing" ||
+    saved.version !== item.termination?.beforeVersion ||
+    !Number.isFinite(Date.parse(saved.updatedAt)) ||
+    !fields.every((key) => saved[key] === item[key]) ||
+    !hasPhotoList(item) ||
+    !Array.isArray(saved.workHistory) ||
+    !saved.workHistory.length ||
+    saved.workHistory.length !== item.workHistory?.length
+  )
+    return;
+  for (const key of ["photos", "pdfs"] as const) {
+    const rows = item[key];
+    if (
+      !rows ||
+      !Array.isArray(saved[key]) ||
+      saved[key].length !== rows.length ||
+      !saved[key].every((row, index) => row && sameOriginal(row, rows[index]))
+    )
+      return;
+  }
+  if (
+    saved.workHistory.every((step, index) => {
+      const current = item.workHistory?.[index];
+      return (
+        current &&
+        step &&
+        step.version <= saved.version &&
+        step.version === current.version &&
+        step.workStatus === current.workStatus &&
+        step.at === current.at &&
+        step.role === current.role
+      );
+    })
+  )
+    return saved;
+}
+
 // 图片追加回执仍只含原图，带 PDF 的完整详情随后按原版本及顺序核对。
 export function matchesAppend(before: PhotoDetail, selected: SelectedPhoto[], next: LessonDetail): next is PhotoDetail {
   if (
     !selected.length ||
     selected.length > photoLimit ||
     !matchesLesson(next, before) ||
+    !canAppendOriginals(before) ||
+    !canAppendOriginals(next) ||
     next.version !== before.version + 1 ||
     !hasPhotoList(next) ||
     !!before.pdfs !== !!next.pdfs

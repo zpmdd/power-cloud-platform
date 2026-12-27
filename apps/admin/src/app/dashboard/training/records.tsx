@@ -36,7 +36,10 @@ import {
   hasPhotoList,
   type Lesson,
   type LessonDetail,
+  type LessonEvidence,
   matchesLesson,
+  terminationSnapshot,
+  validTermination,
   type WorkStatus,
 } from "./training-photo";
 
@@ -52,11 +55,40 @@ type TrainingReport = {
   stationId: string;
   records: Lesson[];
   attendees: number;
+  attendedCount?: number;
+  completedCount?: number;
+  terminatedCount?: number;
   projects?: string[];
   titles?: string[];
   workStatuses?: WorkStatuses;
   snapshot?: string;
 };
+
+export function lessonTotals(records: Lesson[]) {
+  const totals = { attendees: 0, attendedCount: 0, completedCount: 0, terminatedCount: 0 };
+  for (const row of records) {
+    totals.attendees += row.attendees;
+    if (row.attendees > 0) totals.attendedCount++;
+    if (row.terminated) totals.terminatedCount++;
+    else if (row.workStatus === "completed") totals.completedCount++;
+  }
+  return totals;
+}
+
+function matchesReport(report: TrainingReport) {
+  if (!report.records.every(validTermination)) return false;
+  const totals = lessonTotals(report.records);
+  if (report.attendees !== totals.attendees) return false;
+  if (report.terminatedCount === undefined && report.completedCount === undefined && report.attendedCount === undefined)
+    return report.records.every((row) => row.terminated === undefined);
+  return (
+    report.records.every((row) => row.terminated !== undefined) &&
+    report.terminatedCount === totals.terminatedCount &&
+    report.completedCount === totals.completedCount &&
+    report.attendedCount === totals.attendedCount
+  );
+}
+
 const projectModes = { projectExact: "项目部全称", project: "项目部关键词" };
 type ProjectMode = keyof typeof projectModes;
 const emptyFilters = { project: "", keyword: "", dateFrom: "", dateTo: "", titleExact: "", title: "", content: "" };
@@ -95,13 +127,14 @@ function useTrainingReport(path: string, query: URLSearchParams, invalidRange: b
   if (!legacy) return report;
   if (!fallback.data) return fallback;
   const records = fallback.data.records.filter((item) => item.project === project);
+  const totals = lessonTotals(records);
   return {
     ...fallback,
     data: {
       ...fallback.data,
       records,
       snapshot: undefined,
-      attendees: records.reduce((n, row) => n + row.attendees, 0),
+      ...(fallback.data.terminatedCount === undefined ? { attendees: totals.attendees } : totals),
     },
   };
 }
@@ -139,10 +172,11 @@ export function Records() {
   const mismatch =
     report.data &&
     (report.data.stationId !== station.id ||
+      !matchesReport(report.data) ||
       report.data.records.some((row) => row.stationId !== station.id || (titleExact && row.title !== titleExact)));
   const data = mismatch ? undefined : report.data;
   const table = useTableRows(data?.records ?? [], {});
-  const canEdit = (item: Lesson) => canMaintainLesson(role, !!work, item.workStatus);
+  const canEdit = (item: Lesson) => canMaintainLesson(role, !!work, item.workStatus, item.terminated);
   const selection = useVisibleSelection(table.visible.filter(canEdit), "选择本页全部可修改记录");
   const titles = data?.titles;
   const missingTitle = Boolean(data && titleExact && !titles?.includes(titleExact));
@@ -207,8 +241,15 @@ export function Records() {
               {period} 培训记录
               {data && (
                 <span className="text-muted-foreground ml-2 text-xs font-normal tabular-nums">
-                  {data.records.length} 条记录 · 已签到 {data.records.filter((row) => row.attendees > 0).length} 场 ·
-                  签到 {data.attendees} 人次
+                  {data.records.length} 条记录 · 已签到{" "}
+                  {data.attendedCount ?? data.records.filter((row) => row.attendees > 0).length} 场 · 签到{" "}
+                  {data.attendees} 人次
+                  {data.terminatedCount !== undefined && (
+                    <>
+                      {" "}
+                      · 已完成 {data.completedCount} 场 · 已终止 {data.terminatedCount} 场
+                    </>
+                  )}
                 </span>
               )}
             </>
@@ -422,7 +463,7 @@ export function Records() {
         )}
         {!invalidRange && !data && (
           <Pending
-            error={mismatch ? "培训数据与当前站点或项目不符，请重新读取。" : report.error}
+            error={mismatch ? "培训记录与本站、项目或统计信息不符，请重新读取。" : report.error}
             reload={report.reload}
           />
         )}
@@ -464,6 +505,8 @@ export function Records() {
                     <td className="text-right">{item.attendees}</td>
                     <td className="text-muted-foreground">{stages[item.status]}</td>
                     <td className={item.workStatus === "completed" ? "text-(--series-secondary)" : undefined}>
+                      {item.terminated && <div className="font-medium">已终止 · 只读</div>}
+                      {item.terminated && "原进度 · "}
                       {workLabel(item.workStatus, data.workStatuses)}
                     </td>
                     <td className="text-right">
@@ -500,7 +543,7 @@ export function Records() {
           }}
         />
       )}
-      {editable && editor && (
+      {editable && editor && (!editor.entry || canEdit(editor.entry)) && (
         <Editor
           kind="records"
           entry={editor.entry}
@@ -580,6 +623,26 @@ export function Records() {
         </Editor>
       )}
     </>
+  );
+}
+
+export function TerminationDetails({ item }: { item: LessonEvidence }) {
+  const event = item.termination;
+  if (!event) return null;
+  const saved = terminationSnapshot(item);
+  return (
+    <section className="bg-muted/50 space-y-1 rounded-lg border p-3 text-sm">
+      <h3 className="font-medium">已终止后续填报 · 只读</h3>
+      <p>
+        终止前 V{event.beforeVersion} → 终止版 V{event.version} · {roles[event.role].name} · {timestamp(event.at)}
+      </p>
+      <p className="whitespace-pre-wrap">终止原因 · {event.reason}</p>
+      <p className="text-muted-foreground text-xs">
+        {saved
+          ? `终止前资料更新于 ${timestamp(saved.updatedAt)}，原进度、签到与评估已保留。原件清单含图片 ${saved.photos.length} 张、PDF ${saved.pdfs.length} 份。`
+          : "终止前快照未能核对，下方仅列本版已存资料。"}
+      </p>
+    </section>
   );
 }
 
@@ -669,6 +732,7 @@ function RecordDetail({
             {current === undefined && <Pending {...report} />}
             {item && (
               <div className="min-w-0 space-y-4 wrap-anywhere">
+                <TerminationDetails item={item} />
                 <dl className="grid gap-3 sm:grid-cols-3">
                   <div>
                     <dt className="text-muted-foreground text-xs">项目部</dt>
@@ -679,7 +743,7 @@ function RecordDetail({
                     <dd>{item.owner}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground text-xs">状态</dt>
+                    <dt className="text-muted-foreground text-xs">{item.terminated ? "终止前工作进度" : "工作进度"}</dt>
                     <dd>{workLabel(item.workStatus, workStatuses)}</dd>
                   </div>
                   <div>
@@ -718,7 +782,7 @@ function RecordDetail({
                   </details>
                 )}
                 {photos.section ??
-                  (item.photoUploads === undefined ? (
+                  (item.photoUploads === undefined && !item.terminated ? (
                     <p className="text-muted-foreground text-sm">
                       当前服务仅显示自动生成材料，升级服务后可追加和查看本机虚构原件。
                     </p>
@@ -728,6 +792,7 @@ function RecordDetail({
                 <h3 className="border-t pt-4 font-medium">自动生成材料 · 培训进度图与 PDF</h3>
                 <p className="text-muted-foreground text-xs">
                   下方材料由本条培训记录即时生成，上传原件请在附件列表查看。
+                  {item.terminated && `当前为已终止的 V${item.version}，原件保留上传时的编号和版本。`}
                 </p>
                 {Array.isArray(item.attachments) && item.attachments.length === 2 ? (
                   <Materials

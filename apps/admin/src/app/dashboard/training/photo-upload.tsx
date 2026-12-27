@@ -11,7 +11,14 @@ import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { Originals, PhotoInfo } from "./photo-originals";
 import { type PhotoSession, photoSession } from "./photo-requests";
-import { canMaintainLesson, type PhotoDetail, photoLimit, prepareOriginal, type SelectedPhoto } from "./training-photo";
+import {
+  canAppendOriginals,
+  canMaintainLesson,
+  type PhotoDetail,
+  photoLimit,
+  prepareOriginal,
+  type SelectedPhoto,
+} from "./training-photo";
 
 type PendingPhoto = SelectedPhoto & { key: string };
 type Step = "edit" | "confirm" | "unknown" | "conflict";
@@ -24,7 +31,12 @@ const blockedReason: Partial<Record<number, string>> = {
 
 export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDetail) => void) {
   const { role, station } = useStation();
-  const canAppend = canMaintainLesson(role, !!useBusinessView(), item?.workStatus);
+  const workspace = !!useBusinessView();
+  const canAppend = item && canAppendOriginals(item) && canMaintainLesson(role, workspace, item.workStatus);
+  const maintenanceHint =
+    role === "operator"
+      ? "已完成的培训在工作台仅可查看和下载。需要补充资料时，请到独立的安全培训与持证页维护。"
+      : "当前角色可预览和下载原件，仅本站运行员可追加。";
   const [session] = useState(() => photoSession(role, station.id));
   const input = useRef<HTMLInputElement>(null);
   const pdfInput = useRef<HTMLInputElement>(null);
@@ -302,9 +314,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
         </div>
       ) : (
         <p className="text-muted-foreground text-xs">
-          {role === "operator"
-            ? "已完成的培训在工作台仅可查看和下载。需要补充资料时，请到独立的安全培训与持证页维护。"
-            : "当前角色可预览和下载原件，仅本站运行员可追加。"}
+          {canAppendOriginals(item) ? maintenanceHint : "原件清单只读，可预览或下载已存资料。"}
         </p>
       )}
     </section>
