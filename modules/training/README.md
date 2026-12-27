@@ -4,7 +4,7 @@
 
 ## 接入
 
-使用统一站点服务的原生连接和事务。注册站点资源 `training`，初始化时调用 `initialize(db)`，请求由 `handle(db, method, sid, tail, query, role, body)` 处理。模块维护 `training_records`、`training_photos`、`training_pdfs`、`training_certificates` 和 `training_certificate_history`。重复初始化保留已有修改、原图、PDF 原件及最初设定的复审日。
+使用统一站点服务的原生连接和事务。注册站点资源 `training`，初始化时调用 `initialize(db)`，请求由 `handle(db, method, sid, tail, query, role, body)` 处理。模块维护 `training_records`、`training_work_history`、`training_photos`、`training_pdfs`、`training_certificates` 和 `training_certificate_history`。重复初始化保留已有修改、进度历史、原图、PDF 原件及最初设定的复审日。
 
 以下路径相对于 `/api/stations/{sid}/training`。演示模式使用 `X-Demo-Role` 选择角色。本机登录模式由统一服务核对登录状态，并取允许站点与角色范围的交集。运行员 `operator` 可在 S1 读写，审核员 `reviewer` 只读 S1，管理者 `manager` 可读 S1 和 S2。演示角色不提供正式身份验证。所有可读角色均可预览材料及导出授权站点的培训记录和证件。
 
@@ -33,7 +33,7 @@
 
 ## 月度培训
 
-按月查询返回 `{stationId, month, projects, titles, attendees, records, snapshot}`。默认月份为 2026-11，样例月份为 2026-10 至 2026-12。`attendees` 是筛选范围内的签到人次之和。没有个人名单，无法推算去重人数。零人签到的培训保留在记录数中。页面按签到人数大于零计算已签到场次。
+按月查询返回 `{stationId, month, projects, titles, attendees, records, snapshot, workStatuses}`。默认月份为 2026-11，样例月份为 2026-10 至 2026-12。`attendees` 是筛选范围内的签到人次之和。没有个人名单，无法推算去重人数。零人签到的培训保留在记录数中。页面按签到人数大于零计算已签到场次。
 
 候选按完整名称去重、排序。`projects` 是本站所选期间内的项目部。`titles` 是同一期间内符合项目部条件的培训项目，包含未签到场次。选择一个培训项目或输入其他关键词后仍可改选同一范围内的其他项目。变更站点、月份、起止日或项目部范围时，页面清空已选培训项目全称。
 
@@ -59,12 +59,19 @@
   "title": "档案复盘（虚构）",
   "owner": "讲师乙（虚构）",
   "content": "核对两组虚构档案，整理交流记录。",
+  "workStatus": "processing",
   "attendees": 6,
   "assessment": "已完成交流。"
 }
 ```
 
-日期使用 YYYY-MM-DD。项目部、负责人各 1 至 60 字，标题最多 100 字，内容最多 2000 字，签到人数为 0 至 9999 的整数，评估选填且最多 500 字。返回以上字段及 `status`。演示状态按录入内容推算，零人签到为 `planned`，签到后为 `held`，签到并填写评估为 `evaluated`。零人签到时不可填评估。
+日期使用 YYYY-MM-DD。项目部、负责人各 1 至 60 字，标题最多 100 字，内容最多 2000 字，签到人数为 0 至 9999 的整数，评估选填且最多 500 字。`status` 仅表示签到与评估阶段。零人签到为 `planned`，签到后为 `held`，签到并填写评估为 `evaluated`。零人签到时不可填评估。
+
+`workStatuses` 提供工作进度选项。新增或修改时用 `workStatus` 手工登记 `processing`（处理中）或 `completed`（已完成），与签到和评估相互独立。省略表示保留已有进度，从未登记的记录返回 `null`。工作台的已完成行只可查看和下载，运行员仍可在独立的安全培训与持证页修改、补充原件。
+
+首次登记和每次进度变化与本次培训保存共用版本。详情及原件详情按版本倒序返回 `workHistory`，每项包含 `version`、`workStatus`、`at` 和 `role`。没有登记时省略历史。仅编辑其他资料或追加原件会递增培训版本，沿用最近的进度。
+
+后台在列表提供 `workStatuses` 时为 CSV 增加 `includeProgress=1`，分列显示“工作进度”和“签到与评估阶段”。省略该参数保留原有 12 列，原“状态”仍指签到与评估阶段。自动生成的 PDF 也分别列出工作进度及签到阶段。
 
 `GET /records/S1-T1106` 的 `attachments` 依次为 SVG 进度图与多页 PDF。每项仍提供 `{name, mime, base64}`，下载时解码完整文件。PDF 增加 `pageCount` 与 `pages`，每一页的 `{page, heading, fields, pdfBase64}` 提供从 1 开始的页码、标题、字段文字和该页单独的 PDF。由同一版本即时生成，复用 `modules.tickets.pdf.render_pdf`，不读取票据记录。长段落合并连续空白并分行续页，原文保留在详情。阅读器不支持中文字体替代时可切换至同页文字。
 

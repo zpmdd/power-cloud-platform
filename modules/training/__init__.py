@@ -11,10 +11,14 @@ from uuid import uuid4
 
 from domain import Problem, station_allowed, STATIONS, check, now, verify_version
 from . import pdfs, photos
-from .materials import materials
+from .materials import WORK_STATUS, materials
 
 
 RECORD = ("date", "project", "title", "owner", "content", "attendees", "assessment")
+# 原件追加也会递增版本，取该版本之前（含本版）最后一次手工登记的进度。
+RECORD_ROWS = """SELECT r.*, (SELECT h.workStatus FROM training_work_history h
+    WHERE h.stationId=r.stationId AND h.recordId=r.id AND h.version<=r.version
+    ORDER BY h.version DESC LIMIT 1) AS workStatus FROM training_records r """
 CERTIFICATE = ("personId", "person", "department", "project", "category", "number", "reviewDate")
 FIELDS = {"records": RECORD, "certificates": CERTIFICATE}
 STATUS = {"valid": "有效", "due": "即将到期", "expired": "已过期"}
@@ -33,6 +37,11 @@ def initialize(db):
         date TEXT NOT NULL, project TEXT NOT NULL, title TEXT NOT NULL, owner TEXT NOT NULL,
         content TEXT NOT NULL, attendees INTEGER NOT NULL, assessment TEXT NOT NULL,
         PRIMARY KEY(stationId, id))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS training_work_history (
+        stationId TEXT NOT NULL, recordId TEXT NOT NULL, version INTEGER NOT NULL,
+        workStatus TEXT NOT NULL, at TEXT NOT NULL, role TEXT NOT NULL,
+        PRIMARY KEY(stationId, recordId, version),
+        FOREIGN KEY(stationId, recordId) REFERENCES training_records(stationId, id))""")
     photos.initialize(db)
     pdfs.initialize(db)
     db.execute("""CREATE TABLE IF NOT EXISTS training_certificates (
@@ -143,7 +152,8 @@ def _describe(kind, row, as_of):
 
 
 def _get(db, sid, kind, ident, as_of):
-    row = db.execute(f"SELECT * FROM training_{kind} WHERE stationId=? AND id=?", (sid, ident)).fetchone()
+    source = RECORD_ROWS if kind == "records" else "SELECT * FROM training_certificates r "
+    row = db.execute(source + "WHERE r.stationId=? AND r.id=?", (sid, ident)).fetchone()
     check(row, 404, "本站无此记录")
     item = _describe(kind, row, as_of)
     if kind == "certificates":
@@ -155,8 +165,14 @@ def _get(db, sid, kind, ident, as_of):
 
 
 def _detail(db, item):
-    return dict(item, attachments=materials(item), photoUploads=True,
-                photos=photos.references(db, item["stationId"], item["id"]))
+    detail = dict(item, attachments=materials(item), photoUploads=True,
+                  photos=photos.references(db, item["stationId"], item["id"]))
+    if item["workStatus"]:
+        history = db.execute("SELECT version, workStatus, at, role FROM training_work_history "
+                             "WHERE stationId=? AND recordId=? AND version<=? ORDER BY version DESC",
+                             (item["stationId"], item["id"], item["version"]))
+        detail["workHistory"] = [dict(row) for row in history]
+    return detail
 
 
 def _event(item, action, role=None, reason=""):
@@ -214,7 +230,13 @@ def _void(db, sid, ident, body, role):
 def _save(db, sid, kind, ident, body, role):
     at = now()
     fields = FIELDS[kind]
-    check(body.keys() <= set(fields) | ({"version"} if ident else set()), 400, "存在不可写字段")
+    allowed = set(fields) | ({"version"} if ident else set())
+    if kind == "records":
+        allowed.add("workStatus")
+    check(body.keys() <= allowed, 400, "存在不可写字段")
+    progress = body.get("workStatus")
+    if "workStatus" in body:
+        check(isinstance(progress, str) and progress in WORK_STATUS, 400, "工作进度须选择处理中或已完成")
     current = _current(db, sid, kind, ident, at[:10], body) if ident else None
     data = _record_fields(body) if kind == "records" else _certificate_fields(db, sid, ident or "", body)
     values = [data[key] for key in fields]
@@ -230,6 +252,10 @@ def _save(db, sid, kind, ident, body, role):
         marks = ",".join("?" for _ in fields)
         db.execute(f"INSERT INTO training_{kind}(stationId,id,version,updatedAt,{','.join(fields)}) "
                    f"VALUES(?,?,1,?,{marks})", (sid, ident, at, *values))
+    if progress and (not current or current["workStatus"] != progress):
+        version = current["version"] + 1 if current else 1
+        db.execute("INSERT INTO training_work_history(stationId,recordId,version,workStatus,at,role) "
+                   "VALUES (?,?,?,?,?,?)", (sid, ident, version, progress, at, role))
     saved = _get(db, sid, kind, ident, at[:10])
     if kind == "certificates":
         if current:
@@ -252,7 +278,9 @@ def _record_period(params):
 
 
 def _records(db, sid, query, export=False):
-    params = _params(query, RECORD_QUERY | {"snapshot"} if export else RECORD_QUERY)
+    params = _params(query, RECORD_QUERY | {"snapshot", "includeProgress"} if export else RECORD_QUERY)
+    progress = params.pop("includeProgress", None)
+    check(progress in (None, "1"), 400, "导出工作进度请使用 includeProgress=1")
     requested = params.pop("snapshot", None)
     start, end, period = _record_period(params)
     exact = params.get("projectExact")
@@ -261,8 +289,8 @@ def _records(db, sid, query, export=False):
     keyword = params.get("keyword", "").casefold()
     project = params.get("project", "").casefold()
     fields = {k: params[k].casefold() for k in ("title", "content") if k in params}
-    rows = db.execute("SELECT * FROM training_records WHERE stationId=? AND date BETWEEN ? AND ? "
-                      "ORDER BY date DESC,id", (sid, start, end))
+    rows = db.execute(RECORD_ROWS + "WHERE r.stationId=? AND r.date BETWEEN ? AND ? "
+                      "ORDER BY r.date DESC,r.id", (sid, start, end))
     projects, titles, items = set(), set(), []
     for row in rows:
         projects.add(row["project"])
@@ -284,9 +312,9 @@ def _records(db, sid, query, export=False):
     check(requested is None or requested == snapshot, 409, "培训记录或筛选条件已变更，请刷新后重试")
     if export:
         label = period["month"] or f"{period['dateFrom'] or 'start'}_{period['dateTo'] or 'end'}"
-        return _records_csv(sid, label, items)
+        return _records_csv(sid, label, items, progress == "1")
     return dict(stationId=sid, **period, projects=sorted(projects), titles=sorted(titles), snapshot=snapshot,
-                records=items, attendees=sum(item["attendees"] for item in items))
+                workStatuses=WORK_STATUS, records=items, attendees=sum(item["attendees"] for item in items))
 
 
 def _totals(items):
@@ -349,15 +377,17 @@ def _safe(value):
     return value
 
 
-def _records_csv(sid, period, items):
+def _records_csv(sid, period, items, include_progress=False):
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     stages = {"planned": "待签到", "held": "待评估", "evaluated": "已评估"}
     writer.writerow(["电站（虚构样例）", "培训日期", "培训项目", "培训内容", "项目部", "负责人",
-                     "签到人数", "状态", "效果评估", "记录编号", "版本", "更新时间"])
+                     "签到人数", "签到与评估阶段" if include_progress else "状态", "效果评估",
+                     *(["工作进度"] if include_progress else []), "记录编号", "版本", "更新时间"])
     for item in items:
         writer.writerow([sid, item["date"], *(_safe(item[k]) for k in ("title", "content", "project", "owner")),
                          item["attendees"], stages[item["status"]], _safe(item["assessment"]),
+                         *([WORK_STATUS.get(item["workStatus"], "未登记")] if include_progress else []),
                          item["id"], item["version"], item["updatedAt"]])
     return f"{sid}-training-{period}.csv", "text/csv", "\ufeff" + output.getvalue()
 

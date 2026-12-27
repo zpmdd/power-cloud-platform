@@ -141,7 +141,10 @@ export function Editor({
   const path = stationPath(station.id, `training/${kind}${entry ? `/${entry.id}` : ""}`);
   function submit(form: HTMLFormElement) {
     const body: Record<string, unknown> = Object.fromEntries(new FormData(form));
-    if (kind === "records") body.attendees = Number(body.attendees);
+    if (kind === "records") {
+      body.attendees = Number(body.attendees);
+      if (body.workStatus === "unregistered") delete body.workStatus;
+    }
     if (entry) body.version = entry.version;
     void execute(
       (signal) => jsonRequest<Entry>(role, path, signal, { method: entry ? "PUT" : "POST", body }),
@@ -195,7 +198,7 @@ export function Editor({
 }
 
 // 只让当前页、当前回执中的行参与修改。换页或重查后不沿用旧对象。
-export function useVisibleSelection<T>(rows: T[]) {
+export function useVisibleSelection<T>(rows: T[], selectAllLabel = "选择本页全部记录") {
   const [selected, setSelected] = useState<T[]>([]);
   if (selected.some((row) => !rows.includes(row))) setSelected([]);
   const all = rows.length > 0 && selected.length === rows.length;
@@ -204,7 +207,7 @@ export function useVisibleSelection<T>(rows: T[]) {
     header: (
       <input
         type="checkbox"
-        aria-label="选择本页全部记录"
+        aria-label={selectAllLabel}
         disabled={!rows.length}
         checked={all}
         ref={(element) => {

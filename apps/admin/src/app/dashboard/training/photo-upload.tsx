@@ -8,9 +8,10 @@ import { ApiError, errorMessage } from "@/lib/api";
 
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { Originals, PhotoInfo } from "./photo-originals";
 import { type PhotoSession, photoSession } from "./photo-requests";
-import { type PhotoDetail, photoLimit, prepareOriginal, type SelectedPhoto } from "./training-photo";
+import { canMaintainLesson, type PhotoDetail, photoLimit, prepareOriginal, type SelectedPhoto } from "./training-photo";
 
 type PendingPhoto = SelectedPhoto & { key: string };
 type Step = "edit" | "confirm" | "unknown" | "conflict";
@@ -23,6 +24,7 @@ const blockedReason: Partial<Record<number, string>> = {
 
 export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDetail) => void) {
   const { role, station } = useStation();
+  const canAppend = canMaintainLesson(role, !!useBusinessView(), item?.workStatus);
   const [session] = useState(() => photoSession(role, station.id));
   const input = useRef<HTMLInputElement>(null);
   const pdfInput = useRef<HTMLInputElement>(null);
@@ -60,7 +62,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
   }
 
   async function run(message: string, work: (signal: AbortSignal) => Promise<void>) {
-    if (!mounted.current || active.current || !item || role !== "operator" || item.stationId !== station.id) return;
+    if (!mounted.current || active.current || !item || !canAppend || item.stationId !== station.id) return;
     const controller = new AbortController();
     const { signal } = controller;
     if (!session.current(signal)) return;
@@ -152,7 +154,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
       <p className="text-muted-foreground text-xs leading-relaxed">
         仅限本机虚构样例。原件可能包含附加信息，请勿使用现场照片或人员资料。附件不能证明逐人签到或审批完成。
       </p>
-      {role === "operator" ? (
+      {canAppend ? (
         <div className="bg-muted/30 space-y-2 rounded-lg border p-3">
           <div className="flex flex-wrap items-center gap-2">
             <p className="mr-auto text-sm font-medium">
@@ -299,7 +301,11 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
           )}
         </div>
       ) : (
-        <p className="text-muted-foreground text-xs">当前角色可预览和下载原件，仅本站运行员可追加。</p>
+        <p className="text-muted-foreground text-xs">
+          {role === "operator"
+            ? "已完成的培训在工作台仅可查看和下载。需要补充资料时，请到独立的安全培训与持证页维护。"
+            : "当前角色可预览和下载原件，仅本站运行员可追加。"}
+        </p>
       )}
     </section>
   );

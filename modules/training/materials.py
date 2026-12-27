@@ -4,6 +4,8 @@ from html import escape
 
 from modules.tickets.pdf import render_pdf
 
+WORK_STATUS = {"processing": "处理中", "completed": "已完成"}
+
 
 def _image(item):
     count = item["attendees"]
@@ -12,7 +14,7 @@ def _image(item):
     parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="840" height="220" viewBox="0 0 840 220">',
              '<rect width="840" height="220" rx="16" fill="#102d46"/>',
              '<g font-family="sans-serif" fill="#f1f9ff">',
-             '<text x="32" y="43" font-size="22" font-weight="600">培训进度</text>',
+             '<text x="32" y="43" font-size="22" font-weight="600">签到与评估阶段</text>',
              f'<text x="808" y="42" text-anchor="end" font-size="18" fill="#bed5ea">'
              f'虚构样例 · {escape(item["stationId"])} · V{item["version"]}</text>',
              '<path d="M150 93 H690" stroke="#40617c" stroke-width="3"/>']
@@ -36,7 +38,8 @@ def _sheets(item):
         ("课程登记", [("培训项目", item["title"]),
                     ("培训日期", f'{item["date"]} / {item["stationId"]} V{item["version"]}'),
                     ("项目部", item["project"]), ("负责人", item["owner"])]),
-        ("签到与评估", [("签到人数", f'{item["attendees"]} 人（{stages[item["status"]]}）'),
+        ("签到与评估", [("工作进度", WORK_STATUS.get(item.get("workStatus"), "未登记")),
+                     ("签到人数", f'{item["attendees"]} 人（{stages[item["status"]]}）'),
                      ("培训内容", item["content"]), ("效果评估", item["assessment"] or "待填写")]),
     ]
     pages = []

@@ -1,7 +1,14 @@
 import { ApiError } from "@/lib/api";
+import type { Role } from "@/lib/power";
 
 import type { Attachment } from "./materials";
 import type { Entry } from "./shared";
+
+export type WorkStatus = "processing" | "completed";
+
+export function canMaintainLesson(role: Role, workspace: boolean, status?: WorkStatus | null) {
+  return role === "operator" && !(workspace && status === "completed");
+}
 
 export type Lesson = Entry & {
   stationId: string;
@@ -13,6 +20,7 @@ export type Lesson = Entry & {
   content: string;
   assessment: string;
   status: "planned" | "held" | "evaluated";
+  workStatus?: WorkStatus | null;
 };
 
 type OriginalInfo = {
@@ -29,6 +37,7 @@ export type TrainingPhoto = OriginalInfo & {
   uploadedAt: string;
 };
 export type LessonDetail = Lesson & {
+  workHistory?: { version: number; workStatus: WorkStatus; at: string; role: Role }[];
   attachments: [Attachment, Attachment];
   photoUploads?: boolean;
   photos?: TrainingPhoto[];
@@ -115,6 +124,7 @@ const fields = [
   "attendees",
   "assessment",
   "status",
+  "workStatus",
 ] as const;
 
 function materialIs(file: Attachment | undefined, mime: string) {

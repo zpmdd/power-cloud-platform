@@ -18,7 +18,7 @@ import { TabsContent } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { monthLabel, timestamp } from "@/lib/power";
+import { monthLabel, roles, timestamp } from "@/lib/power";
 
 import { FileButton, MonthSelect } from "../_components/controls";
 import { useStation } from "../_components/scope";
@@ -29,15 +29,30 @@ import { Materials } from "./materials";
 import { detailPath } from "./photo-requests";
 import { usePhotos } from "./photo-upload";
 import { choiceLabel, Editor, Field, FilterChoice, Heading, useVisibleSelection } from "./shared";
-import { hasPhotoList, type Lesson, type LessonDetail, matchesLesson } from "./training-photo";
+import {
+  canMaintainLesson,
+  hasPhotoList,
+  type Lesson,
+  type LessonDetail,
+  matchesLesson,
+  type WorkStatus,
+} from "./training-photo";
 
 const stages = { planned: "待签到", held: "待评估", evaluated: "已评估" };
+type WorkStatuses = Record<WorkStatus, string>;
+
+function workLabel(value: Lesson["workStatus"], labels?: WorkStatuses) {
+  if (value === undefined) return "服务未提供";
+  return value === null ? "未登记" : (labels?.[value] ?? "待核对");
+}
+
 type TrainingReport = {
   stationId: string;
   records: Lesson[];
   attendees: number;
   projects?: string[];
   titles?: string[];
+  workStatuses?: WorkStatuses;
   snapshot?: string;
 };
 const projectModes = { projectExact: "项目部全称", project: "项目部关键词" };
@@ -96,7 +111,7 @@ export function Records() {
   const [mode, setMode] = useState<ProjectMode>("projectExact");
   const [filters, setFilters] = useState(emptyFilters);
   const [editor, setEditor] = useState<{ entry?: Lesson }>();
-  const [detail, setDetail] = useState<Lesson>();
+  const [detail, setDetail] = useState<{ record: Lesson; workStatuses?: WorkStatuses }>();
   const { project, keyword, dateFrom, dateTo, titleExact } = filters;
   const range = Boolean(dateFrom || dateTo);
   const invalidRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
@@ -109,7 +124,8 @@ export function Records() {
       report.data.records.some((row) => row.stationId !== station.id || (titleExact && row.title !== titleExact)));
   const data = mismatch ? undefined : report.data;
   const table = useTableRows(data?.records ?? [], {});
-  const selection = useVisibleSelection(table.visible);
+  const canEdit = (item: Lesson) => canMaintainLesson(role, !!work, item.workStatus);
+  const selection = useVisibleSelection(table.visible.filter(canEdit), "选择本页全部可修改记录");
   const titles = data?.titles;
   const missingTitle = Boolean(data && titleExact && !titles?.includes(titleExact));
   const selectedTitle = titleExact && choiceLabel(titleExact);
@@ -121,6 +137,7 @@ export function Records() {
   else if (!titles.length) titleLabel = "暂无可选项目";
   const exportQuery = new URLSearchParams(query);
   if (data?.snapshot) exportQuery.set("snapshot", data.snapshot);
+  if (data?.workStatuses) exportQuery.set("includeProgress", "1");
   const exact = mode === "projectExact";
   const projects = data?.projects ?? [...new Set(data?.records.map((row) => row.project))];
   const filtered = Object.values(filters).some((value) => value.trim());
@@ -404,14 +421,15 @@ export function Records() {
                   <th>培训项目</th>
                   <th>负责人</th>
                   <th className="text-right">签到人数</th>
-                  <th>状态</th>
+                  <th>签到与评估</th>
+                  <th>状态（工作进度）</th>
                   <th className="text-right">操作</th>
                 </tr>
               </thead>
               <tbody>
                 {table.visible.map((item) => (
                   <tr key={item.id}>
-                    {editable && <td>{selection.checkbox(item, `${item.date} ${item.title}`)}</td>}
+                    {editable && <td>{canEdit(item) && selection.checkbox(item, `${item.date} ${item.title}`)}</td>}
                     <td className="max-w-48 truncate" title={item.project}>
                       {item.project}
                     </td>
@@ -426,8 +444,9 @@ export function Records() {
                       {item.owner}
                     </td>
                     <td className="text-right">{item.attendees}</td>
-                    <td className={item.status === "evaluated" ? "text-(--series-secondary)" : "text-muted-foreground"}>
-                      {stages[item.status]}
+                    <td className="text-muted-foreground">{stages[item.status]}</td>
+                    <td className={item.workStatus === "completed" ? "text-(--series-secondary)" : undefined}>
+                      {workLabel(item.workStatus, data.workStatuses)}
                     </td>
                     <td className="text-right">
                       <Button
@@ -435,12 +454,12 @@ export function Records() {
                         size="sm"
                         className="text-(--series-primary)"
                         title="查看"
-                        onClick={() => setDetail(item)}
+                        onClick={() => setDetail({ record: item, workStatuses: data.workStatuses })}
                       >
                         <Eye />
                         查看
                       </Button>
-                      {editable && (
+                      {canEdit(item) && (
                         <Button size="sm" variant="ghost" title="修改" onClick={() => setEditor({ entry: item })}>
                           <Pencil />
                           修改
@@ -457,12 +476,12 @@ export function Records() {
       </TabsContent>
       {detail && (
         <RecordDetail
-          key={detail.id}
-          record={detail}
+          key={detail.record.id}
+          {...detail}
           close={() => setDetail(undefined)}
           refresh={refresh}
           saved={(next) => {
-            setDetail(next);
+            setDetail({ ...detail, record: next });
             report.reload();
           }}
         />
@@ -493,6 +512,24 @@ export function Records() {
             <Field label="培训项目" name="title" maxLength={100} defaultValue={editor.entry?.title} />
           </div>
           <Field label="负责人" name="owner" defaultValue={editor.entry?.owner} />
+          {data?.workStatuses && (
+            <div className="grid min-w-0 gap-2">
+              <Label htmlFor="training-progress">状态（工作进度）</Label>
+              <Select name="workStatus" defaultValue={editor.entry?.workStatus ?? "unregistered"}>
+                <SelectTrigger id="training-progress" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {!editor.entry?.workStatus && <SelectItem value="unregistered">未登记</SelectItem>}
+                  {Object.entries(data.workStatuses).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <Field
             label="签到人数"
             name="attendees"
@@ -521,7 +558,10 @@ export function Records() {
               maxLength={500}
               defaultValue={editor.entry?.assessment}
             />
-            <p className="text-muted-foreground text-xs">保存时按记录生成进度图和 PDF 摘要，均为虚构样例。</p>
+            <p className="text-muted-foreground text-xs">
+              {data?.workStatuses && "工作进度由填报人选择，与签到、评估阶段分开。已完成的记录在工作台仅供查看。"}
+              保存时按记录生成进度图和 PDF 摘要，均为虚构样例。
+            </p>
           </div>
         </Editor>
       )}
@@ -531,11 +571,13 @@ export function Records() {
 
 function RecordDetail({
   record,
+  workStatuses,
   close,
   refresh,
   saved,
 }: {
   record: Lesson;
+  workStatuses?: WorkStatuses;
   close: () => void;
   refresh: () => void;
   saved: (next: Lesson) => void;
@@ -595,7 +637,7 @@ function RecordDetail({
                 </div>
                 <div>
                   <dt className="text-muted-foreground text-xs">状态</dt>
-                  <dd>{stages[item.status]}</dd>
+                  <dd>{workLabel(item.workStatus, workStatuses)}</dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground text-xs">培训日期</dt>
@@ -611,9 +653,25 @@ function RecordDetail({
                 <p className="leading-relaxed whitespace-pre-wrap">{item.content}</p>
               </div>
               <div className="space-y-1">
-                <h3 className="font-medium">效果评估 · 签到 {item.attendees} 人次</h3>
+                <h3 className="font-medium">
+                  效果评估 · 签到 {item.attendees} 人次 · {stages[item.status]}
+                </h3>
                 <p className="leading-relaxed whitespace-pre-wrap">{item.assessment || "暂无评估记录"}</p>
               </div>
+              {item.workStatus === null && <p className="text-muted-foreground text-sm">暂无工作进度登记</p>}
+              {!!item.workHistory?.length && (
+                <details className="space-y-2">
+                  <summary className="cursor-pointer font-medium">工作进度记录 · {item.workHistory.length} 次</summary>
+                  <ol className="space-y-1 text-sm">
+                    {item.workHistory.map((event) => (
+                      <li key={event.version}>
+                        V{event.version} · {workLabel(event.workStatus, workStatuses)} · {timestamp(event.at)} ·{" "}
+                        {roles[event.role].name}
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              )}
               {photos.section ??
                 (item.photoUploads === undefined ? (
                   <p className="text-muted-foreground text-sm">
