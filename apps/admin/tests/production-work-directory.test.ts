@@ -1,8 +1,15 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { matchesRemoval, RemovalTrigger, removable } from "../src/app/dashboard/plans/plan-removal";
+import { removedMatches } from "../src/app/dashboard/plans/removed-plans";
 import {
   directoryCsv,
   directoryRows,
   inspectionPlans,
   inspectionSnapshot,
+  selectedInspectionRemoval,
 } from "../src/app/dashboard/production/plan-directory";
 import type { Plan } from "../src/app/dashboard/production/production";
 import type { Configuration } from "../src/app/dashboard/standards/shared";
@@ -46,6 +53,43 @@ test("目录仅按计划名称联查类型，同名同号方案按来源独立�
     directoryRows(plans, checks, { query, planType: "inspection" }).map((row) => row.plan),
     [inspection],
   );
+});
+
+test("虚构混合目录按本页单选和本行分别定位巡检方案，原号留版后保留同号生产方案", () => {
+  const picked = { ...inspection, id: "虚构乙" };
+  const paused = { ...inspection, enabled: false };
+  const filters = { query: "年度", planType: "" };
+  const page = directoryRows([production], [picked, paused], filters);
+  const selected = selectedInspectionRemoval([page[0].key], page);
+  const row = page[1];
+  assert.equal(selected, picked);
+  assert.ok(row.type === "inspection" && removable(row.plan, common.stationId));
+  const trigger = (plan: Configuration, row: boolean) =>
+    renderToStaticMarkup(createElement(RemovalTrigger, { plan, row, onClick: () => undefined }));
+  assert.match(trigger(selected, false), /移出目录 · 所选 · 虚构年度计划 · 虚构乙/);
+  assert.match(trigger(row.plan, true), /移出目录 · 本行 · 虚构年度计划 · 虚构甲/);
+
+  const retained = {
+    ...paused,
+    stationName: "虚构电站",
+    version: 3,
+    removed: true,
+    confirmed: true,
+    canAssign: false,
+    reason: "虚构年度安排结束",
+    role: "operator",
+    at: "2027-01-02T08:00:00+08:00",
+    taskCount: 2,
+    executedCount: 1,
+  } as const;
+  assert.ok(matchesRemoval(row.plan, retained, retained.reason));
+  const current = inspectionPlans({ stationId: common.stationId, items: [picked, retained] }, common.stationId);
+  assert.ok(current);
+  assert.deepEqual(
+    directoryRows([production], current, filters).map((item) => item.key),
+    ["inspection:虚构乙", "production:虚构甲"],
+  );
+  assert.deepEqual(removedMatches([retained], row.plan.id), [retained]);
 });
 
 test("巡检目录保留启停版本和标准引用，累计执行数更新后仍能核对同一版配置", () => {

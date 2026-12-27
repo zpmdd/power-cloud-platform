@@ -3,12 +3,16 @@ import { type ReactNode, useState } from "react";
 import { Info, PencilLine, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { stationOptions } from "@/lib/station-options";
 
+import { useStation } from "../_components/scope";
 import { ListTools, RowInfo, useTableRows } from "../organization/list-tools";
+import { RemovePlan } from "../plans/plan-removal";
+import { RemovedPlans } from "../plans/removed-plans";
 import { PlanAction } from "../standards/plan-editor";
 import type { Configuration } from "../standards/shared";
 import { Filter, SearchField } from "./filters";
-import { planTypes } from "./plan-directory";
+import { planTypes, selectedInspectionRemoval } from "./plan-directory";
 import { InspectionDetails } from "./plan-directory-actions";
 import { instruction, type Plan, type WorkTask } from "./production";
 import type { WorkRow } from "./work-tasks";
@@ -100,6 +104,7 @@ export function WorkPlans({
   refresh,
   actions,
 }: Props) {
+  const { station, stations } = useStation();
   const [preview, setPreview] = useState<Configuration>();
   const [checked, setChecked] = useState<string[]>([]);
   const { visible, first, pager } = useTableRows(rows, {});
@@ -112,6 +117,8 @@ export function WorkPlans({
   const planLabel = planId ? (chosen?.name ?? "原方案已不在当前清单") : "全部方案";
   if (planId && !chosen) planOptions.push([planId, planLabel]);
   const createInspection = canCreateInspection && planType !== "production";
+  const inspectionActions =
+    !items && allowInspection && planType !== "production" && stationOptions(stations).selectable(station.id);
   function view(row: WorkRow) {
     select(row.type === "production" ? row.plan.id : "", row.task);
     if (row.type === "inspection") setPreview(row.plan);
@@ -163,6 +170,13 @@ export function WorkPlans({
                   <PencilLine />
                   修改
                 </Button>
+              )}
+              {inspectionActions && (
+                <div className="flex flex-wrap items-center gap-1.5 border-l pl-2">
+                  <span className="text-muted-foreground text-xs">巡检方案</span>
+                  <RemovePlan plan={selectedInspectionRemoval(checked, shown)} reload={refresh} />
+                  <RemovedPlans sites={[station]} />
+                </div>
               )}
               {actions}
               {!!checked.length && (
@@ -332,6 +346,9 @@ export function WorkPlans({
                       </Button>
                     )}
                     {row.type === "inspection" && <PlanAction id={row.plan.id} saved={refresh} reload={refresh} />}
+                    {inspectionActions && row.type === "inspection" && (
+                      <RemovePlan row plan={row.plan} reload={refresh} />
+                    )}
                   </td>
                 </tr>
               ))}
@@ -351,6 +368,7 @@ export function WorkPlans({
             ? "选择生产计划方案后可按权限新增任务。执行月份为允许开始的月份，任务随方案一起保存版本。"
             : "导出包含全部匹配方案。生产与巡检分开配置、下达。"}
           {allowInspection && " 巡检仅列已保存版本，关联工作计划见详情。"}
+          {inspectionActions && " 已移出的巡检方案可按原编号查阅。仅暂停新派请使用巡检方案页的状态开关。"}
         </p>
       </section>
       {allowInspection && preview && <InspectionDetails plan={preview} close={() => setPreview(undefined)} />}

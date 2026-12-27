@@ -66,6 +66,13 @@ export function directoryRows(
   return rows;
 }
 
+// 目录勾选可跨页保留。移出只接受本页唯一勾选的巡检原件，不用同号生产方案或当前预览代替。
+export function selectedInspectionRemoval(checked: string[], page: DirectoryRow[]) {
+  if (checked.length !== 1) return;
+  const row = page.find((item) => item.key === checked[0]);
+  return row?.type === "inspection" ? row.plan : undefined;
+}
+
 // 只比对巡检方案配置与有序引用，工单累计数不属于目录版本。
 export function inspectionSnapshot(plans: Configuration[]) {
   return JSON.stringify(
