@@ -116,7 +116,11 @@ export function ReportDetails({ target, report, project, query, close, openRecor
             {"rows" in target && (
               <p className="text-muted-foreground text-xs">
                 本站全范围，含无项目归属记录。
-                {ticket ? "按归档日列示，含作废留档。完成时间可能在其他周期。" : "按业务日期列示，状态取当前记录。"}
+                {ticket && "按归档日列示，含作废留档。完成时间可能在其他周期。"}
+                {target.metric === "events" && "按业务日期列示，状态取当前记录。"}
+                {target.metric === "patrols" && "按首次派发日列示有效巡检单，含已归档。"}
+                {target.metric === "withdrawnPatrols" &&
+                  "按首次派发日列示已核撤派原号和留存版本。仅供回查，不计入有效巡检。"}
                 {ticket &&
                   target.rows.some((row) => row.kind === "tickets" && missingTicketFields(row)) &&
                   " 当前接口未完整提供项目部、状态或完成时间。"}
@@ -181,7 +185,11 @@ export function ReportDetails({ target, report, project, query, close, openRecor
                               variant="ghost"
                               className="text-(--series-primary)"
                               aria-label={`查看${title}详情 ${row.id}${version ? ` V${version}` : ""}`}
-                              onClick={() => ("version" in row ? openRecord(row.kind, row.id) : select(row))}
+                              onClick={() =>
+                                row.kind === "inspections" || row.kind === "hazards"
+                                  ? openRecord(row.kind, row.id)
+                                  : select(row)
+                              }
                             >
                               详情
                             </Button>

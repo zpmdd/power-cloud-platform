@@ -1,18 +1,34 @@
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { roles, statusNames, type Task, timestamp } from "@/lib/power";
+import { type InspectionReading, roles, statusNames, timestamp } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { Pending } from "../../_components/state";
 import { actionLabels, eventStatuses, eventTypes, type IncidentDetail } from "../../equipment/records";
+import { InspectionTimeline } from "../../inspections/history";
+import type { Inspection } from "../../inspections/inspection";
 import { taskEventNote } from "../../tasks/_components/task-history";
 import { types } from "../../tickets/archive-filters";
 import { AttachmentPreview, type TicketAttachment } from "../../tickets/attachment-preview";
-import { completionTime, type StationItem, type TicketArchive, ticketProject, ticketStatus } from "./report-metrics";
+import {
+  completionTime,
+  matchesPatrol,
+  type StationItem,
+  type TicketArchive,
+  ticketProject,
+  ticketStatus,
+} from "./report-metrics";
 
 type Archive = TicketArchive & { attachment: TicketAttachment };
 
-const taskActions = { assign: "派发", reschedule: "调整计划日期", submit: "提交", return: "退回", archive: "归档" };
+const taskActions = {
+  assign: "派发",
+  reschedule: "调整计划日期",
+  submit: "提交",
+  return: "退回",
+  archive: "归档",
+  withdraw: "已撤派",
+};
 
 export function SourceRecord({ row }: { row: StationItem }) {
   const { role, station } = useStation();
@@ -23,11 +39,26 @@ export function SourceRecord({ row }: { row: StationItem }) {
     patrols: `inspections/${id}/history`,
   };
   const path = stationPath(station.id, paths[row.kind]);
-  const resource = useResource<Archive | IncidentDetail | Task>(role, path);
+  const resource = useResource<Archive | IncidentDetail | (InspectionReading & Partial<Inspection>)>(role, path);
   const item = resource.data;
   if (!item) return <Pending {...resource} />;
   if (item.stationId !== station.id || item.id !== row.id) {
     return <Pending error="来源记录与当前站点或编号不符，请重试。" reload={resource.reload} />;
+  }
+  if (row.kind === "patrols") {
+    if (!("planId" in item) || !matchesPatrol(row, item)) {
+      return <Pending error="巡检原单与报表的首派、状态或版本未能核对，请返回并刷新报表。" reload={resource.reload} />;
+    }
+    if (row.withdrawn) {
+      return (
+        <section className="min-w-0 space-y-3 text-sm [overflow-wrap:anywhere]">
+          <p className="text-muted-foreground text-xs">
+            {row.date} 首次派发 · 报表留存 V{row.version}
+          </p>
+          <InspectionTimeline task={item} />
+        </section>
+      );
+    }
   }
   if (
     row.kind === "tickets" &&

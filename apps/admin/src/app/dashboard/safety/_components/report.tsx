@@ -9,6 +9,7 @@ import { number } from "@/lib/power";
 import { FileButton, MonthSelect } from "../../_components/controls";
 import { useStation } from "../../_components/scope";
 import { Pending } from "../../_components/state";
+import { inspectionScope } from "../../inspections/inspection";
 import { ReportDetails } from "./report-details";
 import { type Breakdown, type Metric, measures, type SafetyMetric, stationRows } from "./report-metrics";
 import { CompletionList } from "./report-tickets";
@@ -162,6 +163,20 @@ function StationOverview({ overview, view }: { overview: ReportOverview; view: (
           onClick={() => view({ metric, rows: groups[metric] })}
         />
       ))}
+      <div className="text-muted-foreground col-span-full flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-xs tabular-nums @xl:px-5">
+        <span>巡检按首次派发日统计 · {inspectionScope({ ...result.patrolCounts, total: groups.patrols.length })}</span>
+        {groups.withdrawnPatrols.length > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-haspopup="dialog"
+            onClick={() => view({ metric: "withdrawnPatrols", rows: groups.withdrawnPatrols })}
+          >
+            查看巡检撤派留存
+            <ChevronRight />
+          </Button>
+        )}
+      </div>
       {overview.unverified && (
         <div
           role="alert"
@@ -178,9 +193,9 @@ function StationOverview({ overview, view }: { overview: ReportOverview; view: (
           旧版概览未完整提供票据项目部、状态和完成时间，缺失字段按未提供列示。
         </p>
       )}
-      {!result.events.length && !result.tickets.length && !result.inspections.length && (
+      {!result.events.length && !result.tickets.length && !groups.patrols.length && !groups.withdrawnPatrols.length && (
         <p role="status" className="text-muted-foreground col-span-full border-t px-4 py-2 text-xs @xl:px-5">
-          本站本期没有可统计的事件、两票档案和巡检派发记录。
+          本站本期未列出事件、两票档案和有效巡检单。
         </p>
       )}
     </div>

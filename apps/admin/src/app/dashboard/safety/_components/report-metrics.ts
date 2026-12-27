@@ -1,6 +1,13 @@
-import { statusNames, type TaskStatus } from "@/lib/power";
+import { type InspectionReading, statusNames } from "@/lib/power";
 
 import { eventStatuses } from "../../equipment/records";
+import {
+  type DispatchTotals,
+  inspectionTime,
+  type Inspection as PatrolHistory,
+  validCounts,
+} from "../../inspections/inspection";
+import { hasTaskHistory, hasWithdrawal, verifiedWithdrawal } from "../../tasks/_components/task-history";
 import { statuses, types } from "../../tickets/archive-filters";
 import { type Hazard, hazardLabels, type Inspection, inspectionLabels, type Report } from "./safety";
 
@@ -15,7 +22,8 @@ export const measures = {
   events: { title: "不安全事件", date: "发生日", unit: "起" },
   work: { title: "工作票档案", date: "归档日", unit: "份" },
   operation: { title: "操作票档案", date: "归档日", unit: "份" },
-  patrols: { title: "巡检派发", date: "首次派发日", unit: "项" },
+  patrols: { title: "巡检派发（有效）", date: "首次派发日", unit: "单" },
+  withdrawnPatrols: { title: "巡检撤派留存", date: "首次派发日", unit: "单" },
 };
 
 type Item = { id: string; title: string; date: string };
@@ -28,13 +36,19 @@ type TicketFields = {
 };
 export type TicketRow = Item & TicketFields & { kind: "tickets" };
 export type TicketArchive = Omit<Item, "date"> & TicketFields & { stationId: string; archivedOn: string };
+type Patrol = Item &
+  Pick<InspectionReading, "status" | "withdrawn" | "readOnly" | "withdrawalUnverified"> & {
+    version?: number;
+  };
 export type Overview = {
   stationId: string;
   from: string;
   to: string;
   events: (Item & { status: keyof typeof eventStatuses })[];
   tickets: (Item & TicketFields)[];
-  inspections: (Item & { status: TaskStatus })[];
+  inspections: Patrol[];
+  withdrawnInspections?: (Patrol & { withdrawn: true; readOnly: true; status: "assigned"; version: number })[];
+  patrolCounts?: Required<Omit<DispatchTotals, "total">>;
 };
 
 export type SafetyItem = Item & { project: string; version: number } & (
@@ -42,7 +56,10 @@ export type SafetyItem = Item & { project: string; version: number } & (
     | { kind: "hazards"; status: Hazard["status"] }
   );
 
-export type StationItem = (Item & { kind: "events" | "patrols"; label: string }) | TicketRow;
+export type StationItem =
+  | (Item & { kind: "events"; label: string })
+  | (Patrol & { kind: "patrols"; label: string })
+  | TicketRow;
 export type Metric = keyof typeof measures;
 export type SafetyMetric = keyof Report & Metric;
 export type Breakdown =
@@ -94,7 +111,53 @@ export function searchFields(row: StationItem | SafetyItem) {
   return fields;
 }
 
-// The station overview uses "inspections" for patrol dispatches, separate from safety checks.
+// 概览的 inspections 是巡检派发。没有留存分列的响应只提供有效清单。
+export function validPatrols({ inspections, withdrawnInspections, patrolCounts }: Overview) {
+  if (
+    !Array.isArray(inspections) ||
+    !inspections.every(
+      (row) =>
+        row &&
+        !hasWithdrawal(row) &&
+        typeof row.status === "string" &&
+        Object.hasOwn(statusNames, row.status) &&
+        (row.version === undefined || (Number.isSafeInteger(row.version) && row.version > 0)),
+    )
+  )
+    return false;
+  if (withdrawnInspections === undefined && patrolCounts === undefined) return true;
+  return (
+    Array.isArray(withdrawnInspections) &&
+    patrolCounts?.withdrawnCount === withdrawnInspections.length &&
+    validCounts({ ...patrolCounts, total: inspections.length }) &&
+    withdrawnInspections.every(
+      (row) =>
+        row?.withdrawn === true &&
+        row.readOnly === true &&
+        !row.withdrawalUnverified &&
+        row.status === "assigned" &&
+        Number.isSafeInteger(row.version) &&
+        row.version > 1,
+    )
+  );
+}
+
+export function matchesPatrol(row: Patrol, task: InspectionReading & Partial<PatrolHistory>) {
+  if (
+    task.id !== row.id ||
+    task.title !== row.title ||
+    task.status !== row.status ||
+    ((row.withdrawn || row.version !== undefined) && task.version !== row.version)
+  )
+    return false;
+  if (row.withdrawn ? !verifiedWithdrawal(task) : !hasTaskHistory(task)) return false;
+  const assigned = task.history[0].at;
+  return (
+    inspectionTime(assigned).slice(0, 10) === row.date &&
+    (task.assignedAt === undefined || task.assignedAt === assigned)
+  );
+}
+
 export function stationRows(overview: Overview) {
   const rows: Record<Exclude<Metric, SafetyMetric>, StationItem[]> = {
     events: overview.events.map((row) => ({ ...row, kind: "events", label: eventStatuses[row.status] ?? row.status })),
@@ -104,6 +167,11 @@ export function stationRows(overview: Overview) {
       ...row,
       kind: "patrols",
       label: statusNames[row.status] ?? row.status,
+    })),
+    withdrawnPatrols: (overview.withdrawnInspections ?? []).map((row) => ({
+      ...row,
+      kind: "patrols",
+      label: "已撤派 · 只读",
     })),
   };
   for (const row of overview.tickets) {

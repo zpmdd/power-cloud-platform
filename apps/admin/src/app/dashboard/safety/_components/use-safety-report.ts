@@ -1,12 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { ApiError, errorMessage, isSnapshot, jsonRequest } from "@/lib/api";
-import { type Role, statusNames } from "@/lib/power";
+import type { Role } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { eventStatuses } from "../../equipment/records";
 import { validDay } from "./hazard-ledger";
-import { missingTicketFields, type Overview, type SafetyMetric, unverifiedTicket } from "./report-metrics";
+import {
+  missingTicketFields,
+  type Overview,
+  type SafetyMetric,
+  unverifiedTicket,
+  validPatrols,
+} from "./report-metrics";
 import { type Report, reportQuery, safetyPath, weeksInMonth } from "./safety";
 
 type Summary = Report & { snapshot?: string; overview?: Overview };
@@ -75,10 +81,13 @@ function validOverview(overview: Overview | undefined, report: Report, enhanced:
     !overview ||
     overview.stationId !== report.stationId ||
     overview.from !== report.startDate ||
-    overview.to !== report.endDate
+    overview.to !== report.endDate ||
+    !validPatrols(overview)
   )
     return false;
-  for (const rows of [overview.events, overview.inspections, overview.tickets]) {
+  // 同站原号在本期只能属于一个分组，按首次派发日核对两组的范围。
+  const patrols = overview.inspections.concat(overview.withdrawnInspections ?? []);
+  for (const rows of [overview.events, patrols, overview.tickets]) {
     if (!Array.isArray(rows)) return false;
     const ids = new Set<string>();
     for (const row of rows) {
@@ -100,7 +109,6 @@ function validOverview(overview: Overview | undefined, report: Report, enhanced:
   }
   return (
     overview.events.every((row) => typeof row.status === "string" && Object.hasOwn(eventStatuses, row.status)) &&
-    overview.inspections.every((row) => typeof row.status === "string" && Object.hasOwn(statusNames, row.status)) &&
     overview.tickets.every(
       (row) =>
         (row.type === "work" || row.type === "operation") &&
