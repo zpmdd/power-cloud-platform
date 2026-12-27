@@ -429,6 +429,11 @@ export default function Page() {
                   issued={issued}
                   imported={imported}
                   saved={saved}
+                  replaceTasks={(tasks) => resource.replace({ ...data, tasks })}
+                  recheckOriginal={(id) => {
+                    setRecord({ id });
+                    resource.reload();
+                  }}
                   refresh={() => {
                     show(mode);
                     resource.reload();

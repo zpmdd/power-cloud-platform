@@ -39,6 +39,8 @@ import { retainsTask } from "./task-items";
 import { RescheduleDialog, ReviewDialog } from "./task-operations";
 import { executionOrigins } from "./task-origin";
 import { allDates, overlapsPeriod, periodError, TaskPeriodFilter } from "./task-period-filter";
+import { type WithdrawalReceipt, withdrawalTarget } from "./withdrawal";
+import { WithdrawalDialog } from "./withdrawal-dialog";
 import { initialWorkTab, initialWorkYear, selectPage } from "./work-entry";
 
 const titles = { create: "生产任务新建", execute: "待执行任务", review: "待审核的执行结果", history: "生产任务维护" };
@@ -70,6 +72,8 @@ type Props = {
   rows: ProductionTask[];
   refresh: () => void;
   saved: (task: ProductionTask) => void;
+  replaceTasks: (tasks: ProductionTask[]) => void;
+  recheckOriginal: (id: string) => void;
   issued: (tasks: ProductionTask[]) => void;
   imported: (tasks: ProductionTask[]) => void;
 };
@@ -117,6 +121,8 @@ export function TaskList({
   locateRequest,
   refresh,
   saved,
+  replaceTasks,
+  recheckOriginal,
   issued,
   imported,
 }: Props) {
@@ -145,6 +151,8 @@ export function TaskList({
       : undefined,
   );
   const [adjusting, setAdjusting] = useState<ProductionTask>();
+  const [withdrawing, setWithdrawing] = useState<ProductionTask>();
+  const [withdrawn, setWithdrawn] = useState<Pick<WithdrawalReceipt, "task" | "counts">>();
   const [selection, setChecked] = useState<ProductionTask[]>([]);
   const [choosing, setChoosing] = useState(false);
   const [decision, setDecision] = useState<Review["action"]>();
@@ -213,6 +221,7 @@ export function TaskList({
   const checkedIds = new Set(checked.map((task) => task.id));
   const checkedOnPage = pageRows.filter((t) => checkedIds.has(t.id)).length;
   const selectionChanged = selection.length !== checked.length;
+  const target = adjustList && !selectionChanged ? withdrawalTarget(selection, pageRows, station.id) : undefined;
   const canReview = checked.length > 0 && !selectionChanged;
   // 维护页按条件另查清单，同版工单不能因切换数据来源丢失或替换已见依据。
   function listMismatch(task: ProductionTask) {
@@ -338,6 +347,7 @@ export function TaskList({
         {fromRecord ? "站内记录 · 原号回看" : `本站共 ${rows.length} 条`}
         {!fromRecord && shown && (filtering || locatedId) && ` · 当前显示 ${shown.length} 条`}
         {creating && " · 列表显示已下达工单，按方案新建和导入均需确认后下达"}
+        {adjustList && " · 撤派仅限本页单选一张未执行的普通直派工单，须核对首派凭据"}
         {mode === "execute" && canAct && " · 运行员可填报或补充"}
         {origins.size > 0 && " · “审核通过”仅指执行前预审"}
         {checkOrigins &&
@@ -387,6 +397,15 @@ export function TaskList({
             onClick={() => setAdjusting(checked[0])}
           >
             修改计划日期
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="text-destructive"
+            disabled={!target || !!changeNotice}
+            onClick={() => setWithdrawing(target)}
+          >
+            撤派
           </Button>
           {selection.length > 0 && (
             <Button size="sm" variant="ghost" onClick={() => setChecked([])}>
@@ -455,6 +474,31 @@ export function TaskList({
           refresh={refresh}
           imported={imported}
         />
+      )}
+      {adjustList && selection.length > 0 && !target && (
+        <p className="text-muted-foreground border-t px-4 py-2 text-xs" role="status">
+          请清空已选，在本页重新勾选一张可核对的工单。跨页选择、多选或工单已变化时不能撤派。
+        </p>
+      )}
+      {withdrawn && (
+        <div
+          role="status"
+          className="bg-muted/50 flex flex-wrap items-center gap-2 border-t px-4 py-3 text-sm wrap-anywhere"
+        >
+          <p>
+            原号 {withdrawn.task.id} · V{withdrawn.task.version} 已核实撤派，仅保留历史。
+          </p>
+          <p>
+            核对时方案累计已派 {withdrawn.counts.issued}，有效 {withdrawn.counts.effective}，已撤派{" "}
+            {withdrawn.counts.withdrawn}，已执行 {withdrawn.counts.executed}。
+          </p>
+          <Button variant="outline" size="sm" onClick={() => setSelected(withdrawn.task)}>
+            查看原号履历
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setWithdrawn(undefined)}>
+            关闭提示
+          </Button>
+        </div>
       )}
       {batch && shown && (business || shown.length > 0) && (
         <div className="flex flex-wrap items-center gap-2 border-t px-4 py-2">
@@ -709,6 +753,22 @@ export function TaskList({
           stale={selectionChanged}
           close={() => setDecision(undefined)}
           refresh={refresh}
+        />
+      )}
+      {adjustList && withdrawing && (
+        <WithdrawalDialog
+          task={withdrawing}
+          plan={data.plans.find((plan) => plan.id === withdrawing.planId && plan.stationId === station.id)}
+          stale={target !== withdrawing}
+          close={() => setWithdrawing(undefined)}
+          recheck={() => recheckOriginal(withdrawing.id)}
+          verified={({ task, counts, tasks }) => {
+            setWithdrawing(undefined);
+            setChecked([]);
+            setWithdrawn({ task, counts });
+            if (remoteQuery) remote.reload();
+            replaceTasks(tasks);
+          }}
         />
       )}
       {canAdjust && adjusting && (

@@ -100,7 +100,7 @@ export function taskItemIssue(task: Values) {
 }
 
 // 字段次序不影响 JSON 对象；执行项、单选选项、提交及照片数组必须同序。
-function sameValue(a: unknown, b: unknown): boolean {
+export function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a))
     return Array.isArray(b) && a.length === b.length && a.every((value, i) => sameValue(value, b[i]));
