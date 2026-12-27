@@ -17,7 +17,7 @@
 | POST /users/preview | 试算新建虚构档案。返回与档案修改试算相同的字段，另有 `created: true`。userId 是预计编号，version 为当前站内版本 |
 | POST /users | 确认新建，返回保存后的本站完整快照及 `createdUserId`。该编号仅随本次创建回执返回 |
 | GET /users/{id} | id、name、enabled、primaryDepartmentId、otherDepartmentIds、roleIds |
-| GET /roles 或 /roles/{id} | 角色数组或单项。id、code、name、scope、departmentIds、assignable、createdAt、permissions。列表可传 name、code、assignable、createdFrom、createdTo |
+| GET /roles 或 /roles/{id} | 角色数组或单项。id、code、name、scope、departmentIds、assignable、createdAt、displayOrder、permissions。displayOrder 是虚构档案独立设置的只读显示顺序，仅用于目录展示和排序。列表可传 name、code、assignable、createdFrom、createdTo |
 | GET /menus | 树形目录的有序节点数组。id、parentId、name、sort、component、actions。actions 为动作标识到中文名称的映射。可传 roleId，仅保留角色的动作和上级目录。页面同级排序不改变目录 |
 | GET /menu-layout | 本站虚构菜单方案，包含 stationId、fictional、applied、version、savedAt、nodes |
 | GET /menu-layout/navigation | 已存方案的导航预览。可传一个非空的本站岗位编号 roleId。返回 stationId、fictional、applied、version、roleId、nodes |

@@ -61,31 +61,31 @@ def departments(sid):
 
 
 def roles(sid):
-    def role(code, name, scope, day, permissions, assignable=True, custom=()):
+    def role(code, name, scope, day, display_order, permissions, assignable=True, custom=()):
         return dict(id=f"{sid}-R-{code}", code=code, name=name, scope=scope,
                     departmentIds=[f"{sid}-{dept}" for dept in custom],
-                    createdAt=f"2026-10-{day:02}T09:00:00+08:00",
+                    displayOrder=display_order, createdAt=f"2026-10-{day:02}T09:00:00+08:00",
                     assignable=assignable, permissions=permissions.split())
 
     return [
-        role("OPS", "日报填报员", "SELF", 1,
+        role("OPS", "日报填报员", "SELF", 1, 10,
              "station.read device.list device.read file.preview daily.read daily.edit monthly.read"),
-        role("LEAD", "巡检主管", "SUBTREE", 2,
+        role("LEAD", "巡检主管", "SUBTREE", 2, 20,
              "station.read device.list device.read inspection.assign inspection.read"),
-        role("VIEW", "运行观察员", "ALL", 3,
+        role("VIEW", "运行观察员", "ALL", 3, 30,
              f"station.read {_DEVICE_VIEW} daily.read monthly.read inspection.read {_PRODUCTION_VIEW}"),
-        role("DATA", "报表导出员", "CUSTOM", 4,
+        role("DATA", "报表导出员", "CUSTOM", 4, 40,
              "station.read daily.read daily.export monthly.read monthly.export", custom=("RUN",)),
-        role("REVIEW", "巡检审核员", "SELF", 5,
+        role("REVIEW", "巡检审核员", "SELF", 5, 50,
              "station.read device.list device.read inspection.read inspection.return inspection.archive"),
-        role("ASSET", "资产管理员", "ALL", 6,
+        role("ASSET", "资产管理员", "ALL", 6, 60,
              f"station.read {_DEVICE_VIEW} file.preview file.download {_DEVICE_EDIT}"),
-        role("SYS", "组织维护员", "ALL", 7,
+        role("SYS", "组织维护员", "ALL", 7, 70,
              "user.read user.write user.roles role.read menu.read dept.read grant.read grant.dept grant.role"),
-        role("LEGACY", "原值守岗", "ALL", 8, "station.read daily.read", assignable=False),
-        role("PROD", "生产任务执行员", "ALL", 9,
+        role("LEGACY", "原值守岗", "ALL", 8, 80, "station.read daily.read", assignable=False),
+        role("PROD", "生产任务执行员", "ALL", 9, 90,
              f"station.read {_PRODUCTION_VIEW} {_PRODUCTION_RUN}"),
-        role("PROD_REVIEW", "生产任务审核员", "ALL", 10,
+        role("PROD_REVIEW", "生产任务审核员", "ALL", 10, 100,
              f"station.read {_PRODUCTION_VIEW} {_PRODUCTION_REVIEW}"),
     ]
 
