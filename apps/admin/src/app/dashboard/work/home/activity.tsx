@@ -1,8 +1,10 @@
 import { useId, useState } from "react";
 
 import { Leaf } from "lucide-react";
+import { Popover as PopoverPrimitive } from "radix-ui";
 
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { number } from "@/lib/power";
@@ -18,6 +20,7 @@ export function Tasks() {
   const { station, role, month } = useStation();
   const [annual, setAnnual] = useState(false);
   const year = month.slice(0, 4);
+  const period = annual ? `${year} 年全年` : month;
   const query = `inspections/execution?year=${year}&startMonth=1&endMonth=12&taskType=all`;
   const { data, error } = useResource<Execution>(role, stationPath(station.id, query));
   const rows = data && taskGroups(data, station.id, month, annual);
@@ -36,9 +39,9 @@ export function Tasks() {
           </button>
         </div>
       </div>
-      <p>{annual ? `${year} 年全年` : month} · 本站任务现态</p>
+      <p>{period} · 本站任务现态</p>
       {!rows && <p role="status">{error ?? (data ? "本站任务统计不完整，请刷新。" : "正在读取任务…")}</p>}
-      {rows?.map(({ title, basis, total, parts }) => {
+      {rows?.map(({ title, basis, total, parts, details }) => {
         const first = total ? (parts[0].value / total) * 100 : 0;
         const second = total ? 100 - (parts[2].value / total) * 100 : 0;
         const background = total
@@ -50,12 +53,39 @@ export function Tasks() {
               {title}
               <small>按{basis}</small>
             </h4>
-            <div className={styles.ring} style={{ background }}>
-              <strong>
-                {number(total)}
-                <small>总数（项）</small>
-              </strong>
-            </div>
+            <Popover key={period}>
+              <PopoverTrigger
+                className={styles.ring}
+                style={{ background }}
+                aria-label={`${period} 本站${title}总数 ${number(total)} 项，查看状态明细`}
+                title={details.map(({ label, value }) => `${label} ${number(value)} 项`).join("\n")}
+              >
+                <strong>
+                  {number(total)}
+                  <small className="underline decoration-dotted underline-offset-2">总数（项）</small>
+                </strong>
+              </PopoverTrigger>
+              {/* 明细留在总览内，避免全屏时挂到外部文档而不可见。 */}
+              <PopoverPrimitive.Content
+                aria-label={`${title}状态明细`}
+                side="top"
+                sideOffset={6}
+                collisionPadding={8}
+                className="bg-popover text-popover-foreground ring-foreground/10 z-50 w-56 max-w-[calc(100vw-1rem)] rounded-lg p-3 text-xs shadow-md ring-1"
+              >
+                <div className="mb-2 font-medium">
+                  {period} · 本站{title}
+                </div>
+                <ul className="space-y-1.5 tabular-nums">
+                  {details.map(({ label, value }) => (
+                    <li key={label} className="flex justify-between gap-2">
+                      <span>{label}</span>
+                      <span>{number(value)} 项</span>
+                    </li>
+                  ))}
+                </ul>
+              </PopoverPrimitive.Content>
+            </Popover>
             <dl>
               {parts.map(({ label, value, color, percent }) => (
                 <div key={label}>
@@ -71,7 +101,7 @@ export function Tasks() {
           </div>
         );
       })}
-      <p>本版按审核归档统计已完成，待填报和已退回计入执行中。待审核单列，占比以任务总数为分母。</p>
+      <p>选择圆环查看明细。本版按归档计已完成，待填报和已退回计执行中。待审核单列，占比按任务总数计算。</p>
     </section>
   );
 }

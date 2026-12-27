@@ -1,4 +1,4 @@
-import type { Station } from "@/lib/power";
+import { type Station, statusNames } from "@/lib/power";
 
 import type { Stats } from "../../assets/assets";
 import type { Summary } from "../../inspections/inspection";
@@ -147,9 +147,15 @@ export function taskGroups(data: Execution, id: string, month: string, annual: b
     const parts = [
       { label: "已完成", value: archived, color: "var(--done)" },
       { label: "执行中", value: inProgressCount, color: "var(--active)" },
-      { label: "待审核", value: submitted, color: "var(--review)" },
+      { label: statusNames.submitted, value: submitted, color: "var(--review)" },
     ].map((item) => ({ ...item, percent: total ? Math.round((item.value * 10000) / total) / 100 : 0 }));
-    rows.push({ title, basis, total, parts });
+    const details = [
+      { label: `已完成 · ${statusNames.archived}`, value: archived },
+      { label: `执行中 · ${statusNames.assigned}`, value: assigned },
+      { label: `执行中 · ${statusNames.returned}`, value: returned },
+      { label: statusNames.submitted, value: submitted },
+    ];
+    rows.push({ title, basis, total, parts, details });
   }
   return rows;
 }
