@@ -3,68 +3,38 @@ import { useState } from "react";
 import { Eye, PencilLine, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, Station } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { ListTools, useTableRows } from "../organization/list-tools";
 import { useStationBatch } from "../reports/owner-report";
+import { AnnualPlanDetails } from "./annual-plan-details";
 import { Choice } from "./controls";
-import type { Annual } from "./metering";
 import { PlanEditor } from "./plan-editor";
-import { type PlanLine, planCells, planHeaders, planLines, planTypes } from "./plan-rows";
+import { type AnnualPlans, type PlanLine, planCells, planExport, planHeaders, planLines, planTypes } from "./plan-rows";
 import { useYearQuery, YearExport } from "./year-tools";
 
 async function readPlans(site: Station, role: Role, signal: AbortSignal, year: string) {
-  const report = await jsonRequest<Annual & { stationId: string }>(
-    role,
-    stationPath(site.id, `metering/annual?year=${year}`),
-    signal,
-  );
-  return planLines(site, year, report);
-}
-
-function PlanDetails({ line, label, close }: { line: PlanLine; label: string; close: () => void }) {
-  const headers = [...planHeaders.slice(0, 3), ...planHeaders.slice(4), planHeaders[3], "备注"];
-  const cells = planCells(line, label);
-  const values = [...cells.slice(0, 3), ...cells.slice(4), cells[3], "未提供"];
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>查看发电计划</DialogTitle>
-          <DialogDescription>合计只含已建计划，未建月份显示为 —。</DialogDescription>
-        </DialogHeader>
-        <dl className="grid gap-4 py-2 text-sm tabular-nums sm:grid-cols-2">
-          {headers.map((name, index) => (
-            <div key={name} className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2">
-              <dt className="text-muted-foreground text-right">{name}</dt>
-              <dd className="wrap-anywhere">{values[index] || "—"}</dd>
-            </div>
-          ))}
-        </dl>
-        <DialogFooter>
-          <Button variant="outline" onClick={close}>
-            关闭
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
+  try {
+    const report = await jsonRequest<AnnualPlans | null>(
+      role,
+      stationPath(site.id, `metering/annual-plans/${year}`),
+      signal,
+    );
+    if (!report?.planNotes) throw new Error("未取得年度备注，请刷新。");
+    return planLines(site, year, report);
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 404)) throw error;
+    // 旧服务只有年表，仍可查看和编辑月计划，不提供年度备注写入。
+    const report = await jsonRequest<AnnualPlans | null>(
+      role,
+      stationPath(site.id, `metering/annual?year=${year}`),
+      signal,
+    );
+    return planLines(site, year, report);
+  }
 }
 
 export function PlanList() {
@@ -87,7 +57,6 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
   const addable = all.filter((line) => canEdit(line) && line.months.some((m) => m.kwh === null));
   const single = selected.length === 1 && canEdit(selected[0]) ? selected[0] : undefined;
   const checked = visible.length > 0 && visible.every((row) => selected.includes(row));
-  const table = rows.map((row) => planCells(row, label(row.site)));
   const summary = selected.length ? `已选 ${selected.length} 条` : "年度计划";
   const remove = "删除规则待确认，未开放删除";
   return (
@@ -125,8 +94,7 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
               )}
               <YearExport
                 name={`${filters.year}-发电计划`}
-                rows={table}
-                headers={planHeaders}
+                {...planExport(rows, label)}
                 sites={sites}
                 query={filters.year}
                 reports={reports}
@@ -237,11 +205,21 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
           {!rows.length && <Empty>所选年度与类型暂无计划。</Empty>}
           <p className="text-muted-foreground px-4 py-2 text-xs">
             合计只含已建月份，— 表示未建立。{role === "operator" && "新增和修改按月保存，删除规则待确认。"}
+            {rows.some((row) => !row.annualNote) && "旧版服务未提供年度备注，对应导出列留空。"}
+            {rows.some((row) => row.annualNote && canEdit(row)) && "可在“查看”中单独填写或修改年度备注。"}
           </p>
           {pager}
         </>
       )}
-      {dialog?.view === "detail" && <PlanDetails line={dialog.line} label={label(dialog.line.site)} close={close} />}
+      {dialog?.view === "detail" && (
+        <AnnualPlanDetails
+          line={dialog.line}
+          label={label(dialog.line.site)}
+          editable={canEdit(dialog.line)}
+          close={close}
+          reload={reload}
+        />
+      )}
       {dialog && dialog.view !== "detail" && (
         <PlanEditor
           create={dialog.view === "add"}

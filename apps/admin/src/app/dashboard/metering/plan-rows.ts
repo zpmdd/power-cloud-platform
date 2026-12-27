@@ -6,7 +6,10 @@ export const planTypes = { generation: "计划发电量", export: "计划上网�
 export const monthNames = Array.from({ length: 12 }, (_, i) => `${i + 1}月（万kWh）`);
 export const planHeaders = ["电站名称", "年度", "类型", "合计（万kWh）", ...monthNames];
 export type PlanKind = keyof typeof planTypes;
+export type PlanNote = { version: number; note: string | null };
+export type AnnualPlans = Annual & { stationId: string; planNotes?: Record<PlanKind, PlanNote> };
 export type PlanLine = {
+  annualNote?: PlanNote;
   site: Station;
   kind: PlanKind;
   year: string;
@@ -18,7 +21,7 @@ function readKwh(row: { metrics?: Partial<Summary["metrics"]> } | null, kind: Pl
   return row?.metrics?.[kind]?.planKwh;
 }
 
-export function planLines(site: Station, year: string, report: (Annual & { stationId: string }) | null): PlanLine[] {
+export function planLines(site: Station, year: string, report: AnnualPlans | null): PlanLine[] {
   if (
     report?.stationId !== site.id ||
     report.year !== year ||
@@ -42,7 +45,16 @@ export function planLines(site: Station, year: string, report: (Annual & { stati
     });
     const total = months.reduce<number | null>((sum, { kwh }) => (kwh === null ? sum : (sum ?? 0) + kwh), null);
     if (total !== readKwh(report.total, kind)) throw new Error("年合计与月计划不一致，请刷新。");
-    return { site, kind, year, months, total };
+    const annualNote = report.planNotes?.[kind];
+    if (
+      report.planNotes !== undefined &&
+      (!annualNote ||
+        !Number.isSafeInteger(annualNote.version) ||
+        annualNote.version < 0 ||
+        (annualNote.note !== null && (annualNote.version === 0 || typeof annualNote.note !== "string")))
+    )
+      throw new Error("年度备注或版次不完整，请刷新。");
+    return { site, kind, year, months, total, annualNote };
   });
 }
 
@@ -54,4 +66,11 @@ export function planCells(line: PlanLine, label: string) {
     decimal(line.total, "万 kWh"),
     ...line.months.map((m) => decimal(m.kwh, "万 kWh")),
   ];
+}
+
+export function planExport(lines: PlanLine[], label: (site: Station) => string) {
+  return {
+    headers: [...planHeaders, "备注"],
+    rows: lines.map((line) => [...planCells(line, label(line.site)), line.annualNote?.note ?? ""]),
+  };
 }

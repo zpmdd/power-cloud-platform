@@ -12,6 +12,8 @@ from domain import station_allowed, Problem, check, check_snapshot, now, report_
 from modules.production.csv_io import _cell as _csv_cell
 from modules.sites import _text
 
+from . import plan_notes
+
 YEAR = r"[1-9][0-9]{3}"
 MONTH = YEAR + r"-(?:0[1-9]|1[0-2])"
 MAX_DAILY_DAYS = 366
@@ -64,6 +66,7 @@ def initialize(db):
             PRIMARY KEY(station, period, version),
             FOREIGN KEY(station, period, version) REFERENCES metering_daily(station, period, version))
     """)
+    plan_notes.initialize(db)
     # 独立虚构的月计划和表计读数，初始化不查询发电表，也不以读数推算别的电量。
     for sid, targets, lower, upper in (
         ("S1", (5510231, 5250000, 5300220), 117000, 214000),
@@ -414,6 +417,17 @@ def handle(db, method, sid, tail, query, role, body):
     if not tail:
         check(method == "GET", 405, "月报仅支持查询")
         return _monthly(db, sid, query)
+    if tail[0] == "annual-plans" and len(tail) in (2, 4):
+        year = tail[1]
+        check(not query and re.fullmatch(YEAR, year), 400, "请指定四位计划年度")
+        if len(tail) == 2:
+            check(method == "GET", 405, "年度计划仅支持查询")
+            report = _annual(db, sid, {"year": [year]})[0]
+            report["planNotes"] = plan_notes.read(db, sid, year)
+            return report
+        if tail[3] == "note":
+            check(method == "PUT", 405, "请提交年度计划备注")
+            return plan_notes.save(db, sid, year, tail[2], role, body)
     if tail == ["annual"]:
         check(method == "GET", 405, "年报仅支持查询")
         return _annual(db, sid, query)[0]
