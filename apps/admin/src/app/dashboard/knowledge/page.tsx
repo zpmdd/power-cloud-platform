@@ -15,12 +15,21 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { CaseSearch, type Category } from "./case-search";
+import { KnowledgeWork } from "./work-page";
 
 export default function Page() {
+  const entry = useBusinessView();
+  const { role, station, actorId } = useStation();
+  if (entry === "knowledge" || entry === "shared-cases") {
+    return <KnowledgeWork key={JSON.stringify([entry, station.id, role, actorId])} manage={entry === "shared-cases"} />;
+  }
+  return <KnowledgeTabs />;
+}
+
+function KnowledgeTabs() {
   const { role, station } = useStation();
   const categories = useResource<Category[]>(role, stationPath(station.id, "knowledge/categories/manage"));
-  const entry = useBusinessView();
-  const [view, setView] = useState(entry === "shared-cases" ? "shares" : "library");
+  const [view, setView] = useState("library");
   const [deviceType, setDeviceType] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const choices = categories.data?.filter((c) => !deviceType || c.deviceType === deviceType) ?? [];

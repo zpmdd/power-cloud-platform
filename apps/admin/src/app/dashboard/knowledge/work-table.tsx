@@ -1,0 +1,219 @@
+import { useState } from "react";
+
+import { Eye, Pencil, Trash2 } from "lucide-react";
+import { Switch } from "radix-ui";
+
+import { Button } from "@/components/ui/button";
+
+import { useStation } from "../_components/scope";
+import { Failure } from "../_components/state";
+import { StatusLabel } from "../defects/fields";
+import { type KnowledgeCase, recorded } from "./case-info";
+import { ShareDialog, useSharePreview } from "./case-table";
+import { faultHours, type Query, type WorkRow, workStatus } from "./work-data";
+
+type Props = {
+  rows: WorkRow[];
+  manage: boolean;
+  query: Query;
+  refresh: () => void;
+  view: (row: WorkRow) => void;
+};
+
+export function WorkTable({ rows, manage, query, refresh, view }: Props) {
+  const { role, station } = useStation();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [now] = useState(Date.now);
+  const { deviceType, keyword, shared, discoveredFrom, discoveredTo } = query;
+  const filters = Object.fromEntries(
+    Object.entries({ deviceType, keyword: keyword.trim(), shared, discoveredFrom, discoveredTo }).filter(
+      ([, value]) => value,
+    ),
+  );
+  const eligible = rows.filter((row): row is KnowledgeCase => "source" in row);
+  const legacy = eligible.some((row) => !Object.hasOwn(row, "discoveredAt"));
+  const { busy, failure, action, setAction, preview } = useSharePreview(
+    legacy || !Object.keys(filters).length ? undefined : filters,
+  );
+  const blocked = busy || failure?.conflict;
+  const canWrite = manage && role === "operator";
+  const checked = eligible.filter((row) => selected.includes(row.id));
+  const publish = checked.filter((row) => !row.shared);
+  const withdraw = checked.filter((row) => row.shared);
+  return (
+    <>
+      <Failure failure={failure} onRefresh={refresh} />
+      {canWrite && (
+        <div className="flex flex-wrap items-center gap-2 border-t px-4 py-2">
+          <Button size="sm" variant="outline" disabled>
+            <Pencil />
+            修改
+          </Button>
+          <Button size="sm" variant="outline" disabled>
+            <Trash2 />
+            删除
+          </Button>
+          <span className="text-muted-foreground text-xs">修改、删除未接入</span>
+          <Button size="sm" disabled={blocked || !publish.length} onClick={() => preview(true, publish)}>
+            批量共享（{publish.length}）
+          </Button>
+          {!!withdraw.length && (
+            <Button size="sm" variant="outline" disabled={blocked} onClick={() => preview(false, withdraw)}>
+              取消共享（{withdraw.length}）
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="overflow-x-auto">
+        <table
+          className="data-table [&_td]:px-3 [&_th]:px-3"
+          aria-label={manage ? "本站缺陷共享清单" : "本站已共享案例"}
+        >
+          <thead>
+            <tr>
+              {canWrite && (
+                <th>
+                  <input
+                    type="checkbox"
+                    aria-label="全选本页可共享案例"
+                    className="size-4 accent-(--series-primary)"
+                    disabled={blocked || !eligible.length}
+                    checked={eligible.length > 0 && checked.length === eligible.length}
+                    ref={(input) => {
+                      if (input) input.indeterminate = checked.length > 0 && checked.length < eligible.length;
+                    }}
+                    onChange={(e) => setSelected(e.target.checked ? eligible.map((item) => item.id) : [])}
+                  />
+                </th>
+              )}
+              <th>电站名称</th>
+              <th>设备/缺陷位置</th>
+              <th>{manage ? "缺陷故障描述" : "缺陷描述"}</th>
+              {manage && (
+                <>
+                  <th>故障类别</th>
+                  <th>发现时间</th>
+                  <th>恢复时间</th>
+                </>
+              )}
+              <th>故障时长（h）</th>
+              {manage && (
+                <>
+                  <th>状态</th>
+                  <th>是否共享</th>
+                </>
+              )}
+              <th className="text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={manage ? 10 + Number(canWrite) : 5} className="text-muted-foreground h-24 text-center">
+                  暂无数据
+                </td>
+              </tr>
+            )}
+            {rows.map((row) => {
+              const status = workStatus(row);
+              const name = `${row.deviceName} · ${row.id}`;
+              const selectedRow = selected.includes(row.id);
+              return (
+                <tr key={row.id} className={selectedRow ? "bg-(--series-primary)/5" : undefined}>
+                  {canWrite && (
+                    <td>
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-(--series-primary)"
+                        aria-label={`选择 ${name}`}
+                        disabled={blocked || !("source" in row)}
+                        checked={selectedRow}
+                        onChange={(event) =>
+                          setSelected(
+                            event.target.checked ? [...selected, row.id] : selected.filter((id) => id !== row.id),
+                          )
+                        }
+                      />
+                    </td>
+                  )}
+                  <td className="max-w-48 min-w-24 wrap-anywhere whitespace-normal">{station.name}</td>
+                  <td className="max-w-64 min-w-36 wrap-anywhere whitespace-normal">
+                    <span className="font-medium">{row.deviceName || "—"}</span>
+                    <p className="text-muted-foreground text-xs">{row.location || "—"}</p>
+                  </td>
+                  <td className="max-w-96 min-w-44 wrap-anywhere whitespace-pre-wrap">{row.description || "—"}</td>
+                  {manage && (
+                    <>
+                      <td className="max-w-48 min-w-28 wrap-anywhere whitespace-normal">{row.categoryName || "—"}</td>
+                      <td className="min-w-28 whitespace-normal tabular-nums">{recorded(row.discoveredAt, "—")}</td>
+                      <td className="min-w-28 whitespace-normal tabular-nums">{recorded(row.recoveredAt, "—")}</td>
+                    </>
+                  )}
+                  <td className="whitespace-nowrap tabular-nums">{faultHours(row, now)}</td>
+                  {manage && (
+                    <>
+                      <td className="whitespace-nowrap">
+                        {status === "example" ? "独立案例" : <StatusLabel status={status} />}
+                      </td>
+                      <td>
+                        <div className="flex items-center gap-2 whitespace-nowrap">
+                          {canWrite && (
+                            <Switch.Root
+                              checked={"source" in row && row.shared}
+                              disabled={blocked || !("source" in row)}
+                              aria-label={`是否共享 ${name}`}
+                              onCheckedChange={(value) => {
+                                if ("source" in row) preview(value, [row]);
+                              }}
+                              className="bg-muted-foreground/50 focus-visible:ring-ring h-5 w-9 shrink-0 rounded-full p-0.5 focus-visible:ring-2 disabled:opacity-50 data-[state=checked]:bg-(--series-primary)"
+                            >
+                              <Switch.Thumb className="block size-4 rounded-full bg-white transition-transform data-[state=checked]:translate-x-4" />
+                            </Switch.Root>
+                          )}
+                          <span className="text-xs">
+                            {"source" in row && (row.shared ? "已共享" : "未共享")}
+                            {!("source" in row) && "未归档"}
+                          </span>
+                        </div>
+                      </td>
+                    </>
+                  )}
+                  <td>
+                    <div className="flex justify-end">
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        title="查看"
+                        aria-label={`查看 ${name}`}
+                        disabled={busy}
+                        onClick={() => view(row)}
+                      >
+                        <Eye />
+                      </Button>
+                      {canWrite && (
+                        <>
+                          <Button size="icon-sm" variant="ghost" disabled aria-label="修改未接入">
+                            <Pencil />
+                          </Button>
+                          <Button size="icon-sm" variant="ghost" disabled aria-label="删除未接入">
+                            <Trash2 />
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {manage && (
+        <p className="text-muted-foreground border-t px-4 py-2 text-xs">
+          故障时长按发现至恢复计算。“约”为本页载入时的估算值，“—”为未提供。
+        </p>
+      )}
+      {canWrite && action && <ShareDialog action={action} close={() => setAction(undefined)} refresh={refresh} />}
+    </>
+  );
+}

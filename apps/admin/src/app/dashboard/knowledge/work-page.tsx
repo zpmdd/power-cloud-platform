@@ -1,0 +1,297 @@
+import { useId, useState } from "react";
+
+import { ChevronDown, ChevronRight, X } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useResource } from "@/hooks/use-resource";
+import { stationPath } from "@/lib/api";
+import { stationOptions } from "@/lib/station-options";
+
+import { PageHeading } from "../_components/controls";
+import { useStation } from "../_components/scope";
+import { Pending } from "../_components/state";
+import { businessHref } from "../_components/workspace/business";
+import { useMenuApplication } from "../_components/workspace/menu-application";
+import { type Defect, statuses } from "../defects/defects";
+import { Choice, optionsFor } from "../defects/fields";
+import { ListTools, useTableRows } from "../organization/list-tools";
+import { CaseDetail, type KnowledgeCase } from "./case-info";
+import type { Category } from "./case-search";
+import { childrenOf, deviceTypes, emptyQuery, matchesQuery, type Query, type WorkRow, workRows } from "./work-data";
+import { WorkDetail } from "./work-detail";
+import { WorkTable } from "./work-table";
+
+export function KnowledgeWork({ manage }: { manage: boolean }) {
+  const { role, station, hiddenPages } = useStation();
+  const menu = useMenuApplication();
+  const allowOriginal =
+    !hiddenPages?.includes("defects") &&
+    !hiddenPages?.includes("work-defects") &&
+    (!menu || menu.available.some((page) => page.url === businessHref("defects") || page.id === "defects"));
+  const categories = useResource<Category[]>(role, stationPath(station.id, "knowledge/categories/manage"));
+  const cases = useResource<KnowledgeCase[]>(role, stationPath(station.id, manage ? "knowledge/shares" : "knowledge"));
+  const orders = useResource<Defect[]>(role, manage && allowOriginal ? stationPath(station.id, "defects") : null);
+  const keywordId = useId();
+  const [query, setQuery] = useState(emptyQuery);
+  const [expanded, expand] = useState("");
+  const [detail, select] = useState<WorkRow>();
+  const [tab, setTab] = useState("list");
+  const rows = workRows(station.id, manage, cases.data ?? [], orders.data ?? []);
+  const types = deviceTypes(categories.data ?? [], rows);
+  const results = rows.filter((row) => matchesQuery(row, query));
+  const { visible, first, pager } = useTableRows(results, {});
+  const invalidDates = Boolean(query.discoveredTo && query.discoveredFrom > query.discoveredTo);
+  const loadingOrders = manage && allowOriginal && !orders.data && !orders.error;
+  const title = manage ? "缺陷共享管理" : "缺陷知识中心";
+  function change(next: Partial<Query>) {
+    setQuery({ ...query, ...next });
+    first();
+  }
+  function choose(deviceType: string, category = "") {
+    expand(deviceType);
+    change({ deviceType, category });
+  }
+  function close() {
+    select(undefined);
+    setTab("list");
+  }
+  function refresh() {
+    close();
+    categories.reload();
+    cases.reload();
+    orders.reload();
+  }
+  const list = (
+    <div className={manage ? "min-w-0" : "grid items-start gap-4 @4xl:grid-cols-[15rem_minmax(0,1fr)]"}>
+      {!manage && (
+        <section className="panel min-w-0 p-3">
+          <h2 className="panel-title px-2 pb-2">缺陷故障类别</h2>
+          <div className="max-h-56 overflow-y-auto @4xl:max-h-[70dvh]">
+            <Button
+              size="sm"
+              variant={!query.deviceType ? "secondary" : "ghost"}
+              className="w-full justify-start"
+              onClick={() => choose("")}
+            >
+              全部设备
+            </Button>
+            {types.map(({ id }) => {
+              const open = expanded === id;
+              const children = open ? childrenOf(id, categories.data ?? [], rows) : [];
+              return (
+                <div key={id}>
+                  <div className="flex items-center">
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-expanded={open}
+                      aria-label={(open ? "收起" : "展开") + id}
+                      onClick={() => expand(open ? "" : id)}
+                    >
+                      {open ? <ChevronDown /> : <ChevronRight />}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={query.deviceType === id ? "secondary" : "ghost"}
+                      aria-pressed={query.deviceType === id}
+                      className="h-auto min-w-0 flex-1 justify-start py-1.5 text-left wrap-anywhere whitespace-normal"
+                      onClick={() => choose(id)}
+                    >
+                      {id}
+                    </Button>
+                  </div>
+                  {open && (
+                    <div className="ml-4 border-l pl-2">
+                      {!children.length && <p className="text-muted-foreground px-2 py-1 text-xs">暂无子类</p>}
+                      {children.map((child) => {
+                        const active = query.deviceType === id && query.category === child.id;
+                        return (
+                          <Button
+                            key={child.id}
+                            size="sm"
+                            variant={active ? "secondary" : "ghost"}
+                            aria-pressed={active}
+                            className="h-auto w-full justify-start py-1.5 text-left wrap-anywhere whitespace-normal"
+                            onClick={() => choose(id, child.id)}
+                          >
+                            {child.name}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+      <section className="panel min-w-0 overflow-hidden">
+        <ListTools
+          label={title}
+          summary={title}
+          filtering={Object.values(query).some(Boolean)}
+          reset={() => {
+            expand("");
+            change(emptyQuery);
+          }}
+          onSearch={first}
+          refresh={refresh}
+        >
+          {manage && <StationChoice />}
+          <div className="w-40 max-w-full">
+            <Choice label="设备类型" value={query.deviceType} options={types} onChange={(type) => choose(type)} />
+          </div>
+          {manage && (
+            <>
+              <div className="w-36 max-w-full">
+                <Choice
+                  label="状态"
+                  value={query.status}
+                  onChange={(status) => change({ status })}
+                  options={optionsFor({ ...statuses, example: "独立案例" })}
+                />
+              </div>
+              <div className="w-36 max-w-full">
+                <Choice
+                  label="共享状态"
+                  value={query.shared}
+                  onChange={(shared) => change({ shared })}
+                  options={optionsFor({ true: "已共享", false: "未共享" })}
+                />
+              </div>
+            </>
+          )}
+          <label htmlFor={keywordId} className="flex min-w-0 grow basis-72 items-center gap-2 text-sm">
+            <span className="shrink-0">关键字</span>
+            <Input
+              id={keywordId}
+              type="search"
+              className="min-w-0"
+              aria-label="关键字"
+              placeholder={manage ? "描述 / 故障类别 / 缺陷位置" : "故障类别 / 设备 / 缺陷位置 / 缺陷描述"}
+              value={query.keyword}
+              onChange={(event) => change({ keyword: event.target.value })}
+            />
+          </label>
+          {manage && (
+            <div className="flex w-full flex-wrap items-center gap-2 text-sm">
+              发现时间
+              <Input
+                type="date"
+                className="w-40 max-w-full"
+                aria-label="开始日期"
+                max={query.discoveredTo || "9999-12-31"}
+                value={query.discoveredFrom}
+                onChange={(e) => change({ discoveredFrom: e.target.value })}
+              />
+              至
+              <Input
+                type="date"
+                className="w-40 max-w-full"
+                aria-label="结束日期"
+                min={query.discoveredFrom}
+                value={query.discoveredTo}
+                onChange={(e) => change({ discoveredTo: e.target.value })}
+              />
+            </div>
+          )}
+        </ListTools>
+        {!categories.data && <Pending {...categories} />}
+        {manage && allowOriginal && !orders.data && <Pending {...orders} />}
+        {manage && !allowOriginal && (
+          <p className="text-muted-foreground px-4 pb-3 text-xs">当前仅展示本站知识案例，未加载原单。</p>
+        )}
+        {orders.error && (
+          <p className="text-muted-foreground px-4 pb-3 text-xs">未归档工单未载入，当前仅列出本站知识案例。</p>
+        )}
+        {!cases.data && <Pending {...cases} />}
+        {invalidDates && (
+          <p role="alert" className="text-destructive p-4 text-sm">
+            开始日期不能晚于结束日期。
+          </p>
+        )}
+        {cases.data && !invalidDates && !loadingOrders && (
+          <>
+            <WorkTable
+              key={JSON.stringify([query, visible.map((row) => row.id)])}
+              rows={visible}
+              manage={manage}
+              query={query}
+              refresh={refresh}
+              view={(row) => {
+                select(row);
+                setTab("detail");
+              }}
+            />
+            {pager}
+          </>
+        )}
+      </section>
+    </div>
+  );
+  return (
+    <div className="min-w-0 space-y-4">
+      <PageHeading
+        title={title}
+        detail={
+          station.name +
+          (manage ? " · 本站归档缺陷和独立案例可共享，未归档工单仅供查阅" : " · 仅展示本站已共享案例") +
+          (manage && role !== "operator" ? " · 只读" : "")
+        }
+      />
+      {manage ? (
+        <Tabs value={tab} onValueChange={setTab}>
+          {detail && (
+            <div className="flex items-center gap-1">
+              <TabsList variant="line">
+                <TabsTrigger value="list">缺陷共享管理</TabsTrigger>
+                <TabsTrigger value="detail">查看缺陷详情</TabsTrigger>
+              </TabsList>
+              <Button variant="ghost" size="icon-sm" aria-label="关闭查看缺陷详情" onClick={close}>
+                <X />
+              </Button>
+            </div>
+          )}
+          <TabsContent value="list" forceMount className="min-w-0 data-[state=inactive]:hidden">
+            {list}
+          </TabsContent>
+          {detail && (
+            <TabsContent value="detail" className="min-w-0">
+              <WorkDetail key={detail.id} row={detail} allowOriginal={allowOriginal} close={close} refresh={refresh} />
+            </TabsContent>
+          )}
+        </Tabs>
+      ) : (
+        <>
+          {list}
+          {detail && <CaseDetail id={detail.id} manage={false} close={close} allowOriginal={allowOriginal} />}
+        </>
+      )}
+    </div>
+  );
+}
+
+function StationChoice() {
+  const { station, stations, changeNotice, update } = useStation();
+  const { sites, label, selectable } = stationOptions(stations);
+  return (
+    <div className="flex max-w-full items-center gap-2 text-sm">
+      <span className="shrink-0">电站名称</span>
+      <div className="w-44 min-w-0">
+        <Choice
+          label="电站名称"
+          value={station.id}
+          required
+          disabled={!!changeNotice}
+          options={sites.filter((site) => selectable(site.id)).map((site) => ({ id: site.id, name: label(site) }))}
+          onChange={(stationId) => {
+            if (selectable(stationId)) update({ stationId });
+          }}
+        />
+      </div>
+    </div>
+  );
+}

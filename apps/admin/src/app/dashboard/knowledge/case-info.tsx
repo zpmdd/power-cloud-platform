@@ -19,6 +19,7 @@ export type KnowledgeCase = {
   deviceId: string;
   deviceType: string;
   deviceName: string;
+  categoryId?: string | null;
   categoryName: string;
   currentCategoryName: string | null;
   categoryVersion: number | null;
@@ -84,7 +85,7 @@ export function Timing({ row, detail = false }: { row: KnowledgeCase; detail?: b
   );
 }
 
-function ShareHistory({ id }: { id: string }) {
+export function ShareHistory({ id }: { id: string }) {
   const { station, role } = useStation();
   const history = useResource<Change[]>(
     role,
@@ -116,7 +117,17 @@ function ShareHistory({ id }: { id: string }) {
   );
 }
 
-export function CaseDetail({ id, manage, close }: { id: string; manage: boolean; close: () => void }) {
+export function CaseDetail({
+  id,
+  manage,
+  close,
+  allowOriginal = true,
+}: {
+  id: string;
+  manage: boolean;
+  close: () => void;
+  allowOriginal?: boolean;
+}) {
   const { station, role } = useStation();
   const prefix = manage ? "knowledge/shares/" : "knowledge/";
   const path = stationPath(station.id, prefix + encodeURIComponent(id));
@@ -194,7 +205,7 @@ export function CaseDetail({ id, manage, close }: { id: string; manage: boolean;
                 </dd>
               </div>
             </dl>
-            {row.source === "defect" && (
+            {allowOriginal && row.source === "defect" && (
               <CasePhotos
                 key={JSON.stringify([role, path, row.version, row.sourceVersion])}
                 row={row}

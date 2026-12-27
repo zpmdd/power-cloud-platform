@@ -33,19 +33,10 @@ function references(rows: KnowledgeCase[]) {
   }));
 }
 
-export function CaseTable({ rows, manage, refresh, filters }: TableProps) {
+export function useSharePreview(filters?: Record<string, string>) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
-  const blocked = busy || failure?.conflict;
-  const canWrite = manage && role === "operator";
-  const [page, setPage] = useState(0);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [detail, setDetail] = useState<string>();
   const [action, setAction] = useState<Action>();
-  const visible = rows.slice(page * pageSize, (page + 1) * pageSize);
-  const checked = visible.filter((row) => selected.includes(row.id));
-  const publish = checked.filter((row) => !row.shared);
-  const cancel = checked.filter((row) => row.shared);
 
   function preview(shared: boolean, chosen: KnowledgeCase[]) {
     void execute(async (signal) => {
@@ -64,6 +55,21 @@ export function CaseTable({ rows, manage, refresh, filters }: TableProps) {
       return { ...result, filters };
     }, setAction);
   }
+  return { busy, failure, action, setAction, preview };
+}
+
+export function CaseTable({ rows, manage, refresh, filters }: TableProps) {
+  const { role, station } = useStation();
+  const { busy, failure, action, setAction, preview } = useSharePreview(filters);
+  const blocked = busy || failure?.conflict;
+  const canWrite = manage && role === "operator";
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [detail, setDetail] = useState<string>();
+  const visible = rows.slice(page * pageSize, (page + 1) * pageSize);
+  const checked = visible.filter((row) => selected.includes(row.id));
+  const publish = checked.filter((row) => !row.shared);
+  const cancel = checked.filter((row) => row.shared);
 
   function goTo(next: number) {
     setSelected([]);
@@ -259,7 +265,7 @@ function ShareStatus({ shared }: { shared: boolean }) {
   );
 }
 
-function ShareDialog({ action, close, refresh }: { action: Action; close: () => void; refresh: () => void }) {
+export function ShareDialog({ action, close, refresh }: { action: Action; close: () => void; refresh: () => void }) {
   const { station, role } = useStation();
   const { busy, failure, execute } = useOperation();
   const [note, setNote] = useState("");
