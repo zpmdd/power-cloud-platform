@@ -6,6 +6,7 @@ import { ArrowDownRight, ArrowUpRight, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { isSnapshot, stationPath } from "@/lib/api";
 import { monthLabel, number, timestamp } from "@/lib/power";
@@ -13,9 +14,11 @@ import { monthLabel, number, timestamp } from "@/lib/power";
 import { FileButton, MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { AnnualTable, YearPicker } from "./annual-table";
 import { AssessmentDialog, type Selection } from "./assessment-dialog";
 import { type AnnualReport, type Filters, kinds, matchesReport, type Report, statuses, yuan } from "./assessments";
+import { GroupList } from "./group-list";
 
 const views = { details: "奖惩明细", month: "年度分月", unit: "按考核单位" } as const;
 const periods = { year: "全年", range: "月份范围" };
@@ -49,6 +52,26 @@ function Choice({
 }
 
 export default function Page() {
+  const entry = useBusinessView();
+  if (entry !== "assessments") return <Records />;
+  return (
+    <Tabs defaultValue="grouped" className="min-w-0 gap-4">
+      <TabsList aria-label="考核视图">
+        <TabsTrigger value="grouped">两个细则管理</TabsTrigger>
+        <TabsTrigger value="records">本站明细与年度汇总</TabsTrigger>
+      </TabsList>
+      <TabsContent value="grouped" className="min-w-0 space-y-4">
+        <PageHeading title="两个细则管理" detail="授权电站 · 虚构考核台账，金额仅供核对，不参与结算" />
+        <GroupList />
+      </TabsContent>
+      <TabsContent value="records" className="min-w-0">
+        <Records />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+function Records() {
   const { station, role, month, update } = useStation();
   const [view, setView] = useState<keyof typeof views>("details");
   const [singleMonth, setSingleMonth] = useState(true);

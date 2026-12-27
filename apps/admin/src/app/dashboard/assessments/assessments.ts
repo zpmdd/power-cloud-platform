@@ -17,6 +17,7 @@ export type Assessment = {
   status: keyof typeof statuses;
   version: number;
   registeredAt: string;
+  hasSupplement?: boolean;
 };
 
 type YearPeriod =
@@ -27,6 +28,7 @@ export type Report = (YearPeriod | { periodType?: "month"; month: string }) & {
   notice: string;
   stationId: string;
   snapshot?: string;
+  supportsSupplement?: boolean;
   availableUnits?: string[];
   items: Item[];
   records: Assessment[];
@@ -54,7 +56,14 @@ export type AnnualReport = YearPeriod & {
   total: Summary;
 };
 
+export type Supplement = {
+  unitPrice?: string;
+  remark?: string;
+  attachment?: { name: string; dataUrl: string };
+};
+
 export type Detail = Assessment & {
+  supplement?: Supplement;
   notice: string;
   history: { action: "register" | "confirm"; role: Role; at: string; note: string; version: number }[];
 };

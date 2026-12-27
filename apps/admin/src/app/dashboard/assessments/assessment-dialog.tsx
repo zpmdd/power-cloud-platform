@@ -19,11 +19,12 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { jsonRequest, stationPath } from "@/lib/api";
 import { monthLabel, number, roles, timestamp } from "@/lib/power";
 
-import { useStation } from "../_components/scope";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
-import { type Detail, type Item, kinds, parseFen, statuses, yuan } from "./assessments";
+import { type Detail, type Item, kinds, parseFen, type Supplement, statuses, yuan } from "./assessments";
+import { Attachment, SupplementFields } from "./supplement";
 
-export type Selection = { items: Item[] } | { id: string; month: string };
+export type Selection = { items: Item[]; supportsSupplement?: boolean } | { id: string; month: string };
 
 function RecordDetails({ record }: { record: Detail }) {
   return (
@@ -41,6 +42,15 @@ function RecordDetails({ record }: { record: Detail }) {
           </div>
         ))}
       </dl>
+      {record.supplement && (
+        <div className="space-y-2 text-sm wrap-anywhere">
+          <p>单价（元）　{record.supplement.unitPrice ?? "未提供"}</p>
+          <p className="whitespace-pre-wrap">备注　{record.supplement.remark ?? "未提供"}</p>
+          <div className="flex items-center gap-2">
+            附件 <Attachment image={record.supplement.attachment} item={record.itemName} />
+          </div>
+        </div>
+      )}
       <div>
         <h3 className="font-medium">处理记录</h3>
         <ol className="divide-y">
@@ -65,12 +75,17 @@ export function AssessmentDialog({
   selection,
   close,
   refresh,
+  target,
 }: {
   selection: Selection;
+  target?: { id: string; name: string; month: string };
   close: () => void;
   refresh: () => void;
 }) {
-  const { role, station, month } = useStation();
+  const current = useStation();
+  const { role } = current;
+  const station = target ?? current.station;
+  const month = target?.month ?? current.month;
   const base = stationPath(station.id, "assessments");
   const path = "id" in selection ? `${base}/${encodeURIComponent(selection.id)}` : null;
   const detail = useResource<Detail>(role, path);
@@ -81,12 +96,25 @@ export function AssessmentDialog({
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
 
+  const [supplement, setSupplement] = useState<Supplement>({});
+  const [reading, setReading] = useState(false);
   const register = "items" in selection && role === "operator";
-  const confirm = detail.data?.status === "pending" && role === "reviewer";
+  const validRecord =
+    "id" in selection &&
+    detail.data?.stationId === station.id &&
+    detail.data.id === selection.id &&
+    detail.data.month === selection.month;
+  const confirm = validRecord && detail.data?.status === "pending" && role === "reviewer";
+  useScopeChangeNotice(
+    target && (busy || reading || note || itemId || kind || amount || value || Object.values(supplement).some(Boolean))
+      ? "请先保存或取消考核登记。"
+      : undefined,
+    { navigation: true, month: true },
+  );
   const amountFen = parseFen(amount);
   const validValue = /^[1-9]\d{0,8}$/.test(value);
   const validEntry = register && itemId && kind && validValue && amountFen !== null;
-  const ready = (validEntry || confirm) && Boolean(note.trim()) && !busy && !failure?.conflict;
+  const ready = !reading && (validEntry || confirm) && Boolean(note.trim()) && !busy && !failure?.conflict;
   const submitLabel = register ? "保存登记" : "确认处理";
   const item = register ? selection.items.find((option) => option.id === itemId) : undefined;
 
@@ -105,7 +133,12 @@ export function AssessmentDialog({
           </DialogDescription>
         </DialogHeader>
         {path && !detail.data && <Pending {...detail} />}
-        {detail.data && <RecordDetails record={detail.data} />}
+        {detail.data &&
+          (validRecord ? (
+            <RecordDetails record={detail.data} />
+          ) : (
+            <Pending error="记录与所选电站或月份不符。" reload={detail.reload} />
+          ))}
         {(register || confirm) && (
           <form
             id="assessment-write"
@@ -114,7 +147,15 @@ export function AssessmentDialog({
               event.preventDefault();
               if (!ready) return;
               const body = register
-                ? { month, itemId, kind, value: Number(value), amountFen, note: note.trim() }
+                ? {
+                    month,
+                    itemId,
+                    kind,
+                    value: Number(value),
+                    amountFen,
+                    note: note.trim(),
+                    ...(selection.supportsSupplement && Object.values(supplement).some(Boolean) ? { supplement } : {}),
+                  }
                 : { version: detail.data?.version, note: note.trim() };
               void execute(
                 (signal) =>
@@ -202,6 +243,14 @@ export function AssessmentDialog({
                       : `对应 ${number(amountFen)} 分，按登记金额保存。`}
                   </p>
                 </div>
+                {selection.supportsSupplement && (
+                  <SupplementFields
+                    value={supplement}
+                    change={setSupplement}
+                    disabled={busy || reading}
+                    lock={setReading}
+                  />
+                )}
               </>
             )}
             <div className="space-y-2">

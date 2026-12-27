@@ -16,6 +16,7 @@ import { Choice, Overview } from "./controls";
 import { Daily } from "./daily";
 import { type Annual, type Kind, type Monthly, type Target, types, type Unit } from "./metering";
 import { MonthReport } from "./monthly";
+import { PlanList } from "./plan-list";
 import { ReadingDialog } from "./reading-dialog";
 
 const months = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -24,17 +25,18 @@ const units = { "万 kWh": "万 kWh", kWh: "kWh" };
 export default function Page() {
   const { role, station, month, update } = useStation();
   const entry = useBusinessView();
-  const [view, setView] = useState(entry === "generation-plan" ? "annual" : "month");
+  const [view, setView] = useState(entry === "generation-plan" ? "plans" : "month");
   const [kind, setKind] = useState<Kind>("export");
   const [unit, setUnit] = useState<Unit>("万 kWh");
   const [start, setStart] = useState("1");
   const [end, setEnd] = useState("12");
   const [target, setTarget] = useState<Target>();
   const year = month.slice(0, 4);
+  const plans = view === "plans";
   const isAnnual = view === "annual";
   const monthly = useResource<Monthly | null>(
     role,
-    isAnnual ? null : stationPath(station.id, `metering?month=${month}`),
+    isAnnual || plans ? null : stationPath(station.id, `metering?month=${month}`),
   );
   const annual = useResource<(Annual & { stationId: string }) | null>(
     role,
@@ -76,22 +78,27 @@ export default function Page() {
         title="发电计划与电量分析"
         detail={
           <>
-            {station.name} · 虚构样例{role !== "operator" && " · 只读"}
+            {plans ? "授权电站 · 分类型查看全年计划" : station.name} · 虚构样例{role !== "operator" && " · 只读"}
           </>
         }
-        reload={refresh}
+        reload={plans ? undefined : refresh}
       >
-        {isAnnual ? <GridYear /> : <MonthSelect />}
-        <Choice label="电量单位" value={unit} options={units} change={(value) => setUnit(value as Unit)} />
+        {!plans && (
+          <>
+            {isAnnual ? <GridYear /> : <MonthSelect />}
+            <Choice label="电量单位" value={unit} options={units} change={(value) => setUnit(value as Unit)} />
+          </>
+        )}
       </PageHeading>
       <Tabs className="min-w-0 gap-4" value={view} onValueChange={setView}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <TabsList aria-label="电量报表">
+            {entry === "generation-plan" && <TabsTrigger value="plans">发电计划</TabsTrigger>}
             <TabsTrigger value="month">月度分析</TabsTrigger>
             <TabsTrigger value="daily">生产日报</TabsTrigger>
             <TabsTrigger value="annual">年度计划与实绩</TabsTrigger>
           </TabsList>
-          {view !== "daily" && (
+          {!plans && view !== "daily" && (
             <div className="flex flex-wrap items-center gap-2">
               {isAnnual && (
                 <>
@@ -115,7 +122,12 @@ export default function Page() {
             </div>
           )}
         </div>
-        {(!summary || error) && <Pending error={error} reload={refresh} />}
+        {plans && (
+          <TabsContent value="plans" className="min-w-0">
+            <PlanList />
+          </TabsContent>
+        )}
+        {!plans && (!summary || error) && <Pending error={error} reload={refresh} />}
         {!error && summary && view !== "daily" && <Overview summary={summary} kind={kind} unit={unit} />}
         {!error && data && (
           <>

@@ -1,10 +1,13 @@
 """电力云平台 · 两个细则考核。考核项和奖惩均为虚构样例，不用于结算。"""
 
+import json
 import re
 from uuid import uuid4
 
 from domain import (station_allowed, STATIONS, Problem, check, check_snapshot, note, now,
                     report_snapshot, verify_version)
+
+from modules.evidence.images import decode
 
 from .exports import annual_csv, records_csv
 
@@ -33,6 +36,12 @@ def initialize(db):
             stationId TEXT NOT NULL, recordId TEXT NOT NULL, version INTEGER NOT NULL,
             action TEXT NOT NULL, role TEXT NOT NULL, at TEXT NOT NULL, note TEXT NOT NULL,
             PRIMARY KEY(stationId, recordId, version),
+            FOREIGN KEY(stationId, recordId) REFERENCES assessments_records(stationId, id))""")
+    # 随首次登记保存，旧记录没有补充材料。原有奖惩及确认版本仍由主表管理。
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS assessments_supplements (
+            stationId TEXT NOT NULL, recordId TEXT NOT NULL, detail TEXT NOT NULL,
+            PRIMARY KEY(stationId, recordId),
             FOREIGN KEY(stationId, recordId) REFERENCES assessments_records(stationId, id))""")
     db.execute("""CREATE INDEX IF NOT EXISTS assessments_month
                   ON assessments_records(stationId, month, status)""")
@@ -104,7 +113,10 @@ def _list(db, sid, query):
     units = {item["unit"] for item in items}
     units.update(row[0] for row in db.execute(
         "SELECT DISTINCT unit FROM assessments_records WHERE stationId=?", (sid,)))
-    sql = "SELECT * FROM assessments_records WHERE stationId=? AND month BETWEEN ? AND ?"
+    # 仅标记有材料的行。附图在查看对应单笔时才读取。
+    sql = """SELECT r.*, s.recordId AS supplementId FROM assessments_records r
+             LEFT JOIN assessments_supplements s ON r.stationId=s.stationId AND r.id=s.recordId
+             WHERE r.stationId=? AND r.month BETWEEN ? AND ?"""
     params = [sid, start, end]
     selected = {}
     for field, allowed, message in (("status", ("pending", "confirmed"), "处理状态无效"),
@@ -116,9 +128,12 @@ def _list(db, sid, query):
             sql += f" AND {field}=?"
             params.append(filters[field])
     rows = [dict(r) for r in db.execute(sql + " ORDER BY registeredAt DESC, pc_order DESC", params)]
+    for row in rows:
+        if row.pop("supplementId") is not None:
+            row["hasSupplement"] = True
     # 即便当前结果相同，也要区分不同筛选。全站的单位候选不参与本次明细导出。
     snapshot = report_snapshot(dict(stationId=sid, **period, filters=selected, records=rows))
-    return dict(stationId=sid, **period, notice=NOTICE, items=items, availableUnits=sorted(units), records=rows,
+    return dict(stationId=sid, **period, notice=NOTICE, supportsSupplement=True, items=items, availableUnits=sorted(units), records=rows,
                 rewardFen=sum(r["amountFen"] for r in rows if r["kind"] == "reward"),
                 penaltyFen=sum(r["amountFen"] for r in rows if r["kind"] == "penalty"), snapshot=snapshot)
 
@@ -164,6 +179,10 @@ def _record(db, sid, rid):
 def _detail(db, sid, rid):
     record = _record(db, sid, rid)
     record["notice"] = NOTICE
+    extra = db.execute("SELECT detail FROM assessments_supplements WHERE stationId=? AND recordId=?",
+                       (sid, rid)).fetchone()
+    if extra:
+        record["supplement"] = json.loads(extra[0])
     record["history"] = [dict(r) for r in db.execute("""
         SELECT version, action, role, at, note FROM assessments_history
         WHERE stationId=? AND recordId=? ORDER BY version""", (sid, rid))]
@@ -183,8 +202,29 @@ def _register(db, sid, rid, month, item, value, kind, amount, role, at, remark):
     return result.rowcount
 
 
+def _supplement(fields):
+    check(isinstance(fields, dict) and fields.keys() <= {"unitPrice", "remark", "attachment"},
+          400, "请核对考核补充资料")
+    result = {}
+    if "unitPrice" in fields:
+        price = fields["unitPrice"]
+        check(isinstance(price, str) and re.fullmatch(r"(0|[1-9][0-9]{0,8})(\.[0-9]{1,4})?", price),
+              400, "单价应为非负数，整数部分最多九位，小数部分最多四位")
+        result["unitPrice"] = price
+    if "remark" in fields:
+        result["remark"] = note(fields, "remark")
+    if "attachment" in fields:
+        image = fields["attachment"]
+        check(isinstance(image, dict), 400, "请选择考核附图")
+        name, _, content = decode(image)
+        check(len(name) <= 128 and len(content) <= 32 * 1024, 400, "附图限 32 KiB，名称最多 128 字符")
+        result["attachment"] = dict(name=name, dataUrl=image["dataUrl"])
+    return result
+
+
 def _create(db, sid, role, body):
-    check(body.keys() <= {"month", "itemId", "value", "kind", "amountFen", "note"})
+    check(body.keys() <= {"month", "itemId", "value", "kind", "amountFen", "note", "supplement"})
+    supplement = _supplement(body.get("supplement", {}))
     month = _month(body.get("month"))
     item_id = body.get("itemId")
     check(isinstance(item_id, str) and item_id.strip(), 400, "请选择考核项")
@@ -198,6 +238,9 @@ def _create(db, sid, role, body):
     rid = uuid4().hex
     inserted = _register(db, sid, rid, month, item, value, kind, amount, role, now(), note(body))
     check(inserted, 409, "登记编号已存在，请刷新")
+    if supplement:
+        db.execute("""INSERT INTO assessments_supplements(stationId, recordId, detail)
+                      VALUES (?, ?, ?)""", (sid, rid, json.dumps(supplement, ensure_ascii=False)))
     return _detail(db, sid, rid)
 
 
