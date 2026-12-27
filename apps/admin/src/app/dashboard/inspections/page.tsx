@@ -124,9 +124,11 @@ export default function InspectionsPage() {
           </TabsContent>
         </>
       )}
-      <p className="text-muted-foreground text-xs leading-relaxed">
-        虚构演示数据。任务提交过一次即计为已执行，退回后重提不重复计数。状态和退回次数统计至本次查询时。
-      </p>
+      {(!monthly || entry !== "execution") && (
+        <p className="text-muted-foreground text-xs leading-relaxed">
+          虚构演示数据。任务提交过一次即计为已执行，退回后重提不重复计数。状态和退回次数统计至本次查询时。
+        </p>
+      )}
     </Tabs>
   );
 }

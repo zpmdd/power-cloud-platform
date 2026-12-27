@@ -116,7 +116,7 @@ function TicketDialog({ item, close }: { item: Ticket; close: () => void }) {
             <AttachmentTile attachment={ticket.attachment} ticketPath={path} />
             <p className="text-sm wrap-anywhere whitespace-pre-wrap">
               <span className="text-muted-foreground mr-4">备注</span>
-              {ticket.remark ?? "未提供"}
+              {ticket.remark ?? <span className="sr-only">未提供</span>}
             </p>
           </>
         ) : (
