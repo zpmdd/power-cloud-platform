@@ -1,3 +1,4 @@
+import type { StationMap } from "../work/station-map";
 import type { Asset, Point } from "./assets";
 
 export type Control = Point & { label: string };
@@ -35,6 +36,17 @@ const outlines = new Map([
 
 export function stationOutline(stationId: string) {
   return outlines.get(stationId);
+}
+
+// 以视口内容区等比容纳站内矩形，留白在网格外。背景百分比定位按网格与全图的尺寸差计算。
+export function siteFrame({ site, width, height }: StationMap, zoom: number) {
+  const ratio = site.width / site.height;
+  return {
+    width: `min(${zoom}cqw, ${zoom * ratio}cqh)`,
+    height: `min(${zoom / ratio}cqw, ${zoom}cqh)`,
+    imageSize: `${(100 * width) / site.width}% ${(100 * height) / site.height}%`,
+    imagePosition: `${(100 * site.x) / (width - site.width)}% ${(100 * site.y) / (height - site.height)}%`,
+  };
 }
 
 export function boundaryRelation(points: readonly Control[], { x, y }: Point) {

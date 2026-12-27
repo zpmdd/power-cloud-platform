@@ -57,7 +57,7 @@ import { isLineNode } from "./plant-lines";
 import { findPlantNode, nodeDevices } from "./plant-nodes";
 import { matchesDestination, originalNodeKey, type ReleaseExpected } from "./plant-release";
 import { PlantTable } from "./plant-table";
-import { initialDisplay, PositionEditor, StationGrid } from "./position-editor";
+import { initialDisplay, PositionEditor, StationGrid, useAssetMap } from "./position-editor";
 import { StationBasics } from "./station-basics";
 import { StationComparison } from "./station-comparison";
 import { StationRecords } from "./station-records";
@@ -195,6 +195,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   // Keep the saved area outline stable when a device filter hides some or all of its points.
   const areaQuery = assetQuery(areaId, emptyFilters);
   const showsMap = !comparing && (view === "positions" || view === "map" || view === "geography");
+  const siteLayer = useAssetMap(showsMap && (operations || business === "positions") ? station.id : undefined);
   const unfiltered = useResource<Asset[]>(role, showsMap && query !== areaQuery ? base + areaQuery : null);
   const positions = query === areaQuery ? list : unfiltered;
   const stats = useResource<Stats>(role, !comparing && view === "stats" ? `${base}/stats${query}` : null);
@@ -684,6 +685,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                 <StationGrid
                   key={station.id}
                   stationId={station.id}
+                  siteLayer={siteLayer}
                   mode={view === "geography" ? "map" : "positions"}
                   outlines={root && areaOutlines(root)}
                   display={display}
@@ -713,6 +715,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                 {devices && root && (
                   <PositionEditor
                     illustrated={Boolean(directoryTitle)}
+                    siteLayer={siteLayer}
                     key={JSON.stringify([station.id, areaId, current?.id, current?.version])}
                     mode={mode}
                     asset={current}

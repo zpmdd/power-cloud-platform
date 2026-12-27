@@ -26,9 +26,18 @@ import { ApiError } from "@/lib/api";
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { useLocalMap, useMapPan } from "../work/local-map";
+import { stationMap, useStationMap } from "../work/station-map";
 import { AreaFrames, AreaKey, type areaOutlines, buildAreaFrames, validPositions } from "./area-frames";
 import { devicePageSize } from "./asset-device-page";
-import { boundaryRelation, type Control, frameView, markerGroups, pickedPoint, stationOutline } from "./asset-map";
+import {
+  boundaryRelation,
+  type Control,
+  frameView,
+  markerGroups,
+  pickedPoint,
+  siteFrame,
+  stationOutline,
+} from "./asset-map";
 import { type Probe, ReferenceKey, ReferenceLayer } from "./asset-map-layer";
 import { RunState } from "./asset-tables";
 import {
@@ -51,7 +60,20 @@ import { PositionHistory } from "./position-history";
 
 export const initialDisplay = { zoom: 100, markers: true, areas: true, boundary: true, controls: true };
 type Display = typeof initialDisplay;
+
+// 解码和视口跟随选站，手选图与标注草稿仍随设备编辑器卸载。
+export function useAssetMap(stationId?: string) {
+  const map = stationMap(stationId);
+  const decoded = useStationMap(stationId);
+  const center = useRef<{ areaId: string; mode: string; zoom: number; point: Point } | null>(null);
+  useLayoutEffect(() => {
+    if (!map) center.current = null;
+  }, [map]);
+  return map && { map, image: decoded?.url, center };
+}
+
 type GridProps = {
+  siteLayer?: ReturnType<typeof useAssetMap>;
   illustrated?: boolean;
   mode: "map" | "positions";
   asset?: Asset;
@@ -86,7 +108,7 @@ type DeviceGrid = GridProps & {
   clear?: { checked: boolean; choose?: (checked: boolean) => void; preview?: () => void };
 };
 
-type StationPlan = Pick<GridProps, "mode" | "display" | "update"> & {
+type StationPlan = Pick<GridProps, "mode" | "display" | "update" | "siteLayer"> & {
   stationId: string;
   outlines?: ReturnType<typeof areaOutlines>;
 };
@@ -124,6 +146,11 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
   const grid = useRef<HTMLDivElement>(null);
   const focus = useRef<Point | null>(null);
   const { url, picker } = useLocalMap();
+  const layer = !url && props.siteLayer?.map.stationId === stationId ? props.siteLayer : undefined;
+  const frame = layer && siteFrame(layer.map, zoom);
+  const background = url || layer?.image;
+  const center = layer?.center;
+  const areaId = selectedArea?.id ?? stationId;
   const canPan = (illustrated === true || Boolean(url)) && zoom > 100;
   const { dragged, events } = useMapPan(viewport, canPan);
   const sketch = frames?.some((frame) => frame.polygon);
@@ -167,9 +194,26 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {
-    centerGrid(viewport.current, grid.current, zoom, focus.current ?? asset?.position);
+    const box = viewport.current;
+    const plane = grid.current;
+    if (!box || !plane) return;
+    const last = center?.current;
+    const resume = last?.zoom === zoom && last.areaId === areaId && last.mode === mode ? last.point : undefined;
+    centerGrid(box, plane, zoom, focus.current ?? resume ?? asset?.position);
     focus.current = null;
-  }, [zoom, asset?.position]);
+    return () => {
+      if (!center || !plane.clientWidth || !plane.clientHeight) return;
+      center.current = {
+        areaId,
+        mode,
+        zoom,
+        point: {
+          x: (box.scrollLeft + box.clientWidth / 2 - plane.offsetLeft) / plane.clientWidth,
+          y: (box.scrollTop + box.clientHeight / 2 - plane.offsetTop) / plane.clientHeight,
+        },
+      };
+    };
+  }, [zoom, asset?.position, center, areaId, mode]);
 
   const markers = (visible && devices ? devices : []).flatMap((item) => {
     const point = item.id === asset?.id ? preview : item.position;
@@ -197,10 +241,16 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
   const editHint = place && visible ? "点击网格预览位置，按回车预览中心点" : "站内位置示意图，放大后可拖动查看";
   function pick(event: MouseEvent<HTMLButtonElement>) {
     if (dragged.current && event.detail !== 0) return;
-    const point =
-      event.detail === 0
-        ? { x: 0.5, y: 0.5 }
-        : pickedPoint(event.currentTarget.getBoundingClientRect(), event.clientX, event.clientY);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const { clientX, clientY } = event;
+    // 拖动画布会捕获指针，松手时仍须位于站域内。
+    if (
+      frame &&
+      event.detail !== 0 &&
+      (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom)
+    )
+      return;
+    const point = event.detail === 0 ? { x: 0.5, y: 0.5 } : pickedPoint(rect, clientX, clientY);
     if (!point) return;
     if (reading) setProbe(point);
     else {
@@ -361,21 +411,33 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
           {url && <p className="mt-1 text-xs">底图按网格铺满，仅作相对位置参考。切换设备或范围后需重新选择。</p>}
         </div>
       )}
+      {layer && (
+        <p className="text-muted-foreground mt-2 text-xs">
+          {background ? "本机虚构三维演示" : "站内网格示意"} · 站内相对位置，无地理配准。
+        </p>
+      )}
       <div
         ref={viewport}
-        className="relative h-[clamp(16rem,54cqi,28rem)] overflow-auto overscroll-contain pt-7 pr-7 pb-12 pl-14"
+        className={cn(
+          "relative h-[clamp(16rem,54cqi,28rem)] overflow-auto overscroll-contain pt-7 pr-7 pb-12 pl-14",
+          frame && "[container-type:size] flex",
+        )}
       >
         <div
           ref={grid}
-          className="bg-card text-muted-foreground ring-border relative text-[0.6875rem] tabular-nums ring-1"
+          className={cn(
+            "bg-card text-muted-foreground ring-border relative text-[0.6875rem] tabular-nums ring-1",
+            frame && "m-auto flex-none",
+          )}
           style={{
-            width: `${zoom}%`,
-            height: `${zoom}%`,
-            backgroundImage: `linear-gradient(to right, var(--border) 1px, transparent 1px), linear-gradient(to bottom, var(--border) 1px, transparent 1px)${url ? `, url("${url}")` : ""}`,
-            backgroundSize: "10% 10%, 10% 10%, 100% 100%",
+            width: frame?.width ?? `${zoom}%`,
+            height: frame?.height ?? `${zoom}%`,
+            backgroundImage: `linear-gradient(to right, var(--border) 1px, transparent 1px), linear-gradient(to bottom, var(--border) 1px, transparent 1px)${background ? `, url("${background}")` : ""}`,
+            backgroundSize: `10% 10%, 10% 10%, ${frame?.imageSize ?? "100% 100%"}`,
+            backgroundPosition: frame && `0 0, 0 0, ${frame.imagePosition}`,
           }}
         >
-          {!url && sketch && <SketchBackground />}
+          {!background && sketch && <SketchBackground />}
           {["0%", "50%", "100%"].map((label) => (
             <span key={label} className="pointer-events-none" aria-hidden>
               <span className="absolute top-full mt-5 -translate-x-1/2" style={{ left: label }}>
