@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import type { Area, Asset, PlantTarget } from "../src/app/dashboard/assets/assets";
 import { PlantBranch, plantDirectory } from "../src/app/dashboard/assets/plant-directory";
+import { lineFieldsFrom, lineRows } from "../src/app/dashboard/assets/plant-lines";
 import {
   findPlantNode,
   modelYard,
@@ -12,6 +13,7 @@ import {
   plantTarget,
   targetKey,
 } from "../src/app/dashboard/assets/plant-nodes";
+import { assignmentLabel } from "../src/app/dashboard/assets/plant-table";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -121,6 +123,36 @@ test("虚构集电线路按名称区分同名方阵，送出线路独立，台�
       .flatMap((node) => nodeDevices(rows, node).map((row) => row.id))
       .sort(),
     rows.map((row) => row.id).sort(),
+  );
+});
+
+test("虚构已解除设备按原分区显示归属版本，未登记设备与现有线路成员各计一次", () => {
+  const lineName = "虚构同名线";
+  const rows: Asset[] = [
+    asset("甲", null),
+    asset("乙", { kind: "outgoing", lineName }),
+    { ...asset("丙", null), plantAssignment: { version: 4, target: null, released: true } },
+    asset("丁", { kind: "collector", lineName, arrayName: "虚构东阵" }),
+    asset("戊", null),
+  ];
+  const { ledger, nodes } = plantDirectory(root, rows);
+  assert.equal(ledger, rows);
+  const yard = modelYard(nodes, "demo-A11");
+  assert.ok(yard);
+  const original = nodeDevices(rows, findPlantNode(nodes, "demo-A11"));
+  assert.deepEqual(original, [rows[2], rows[4]]);
+  assert.equal(assignmentLabel(original[0]), "虚构原方阵（原分区，已解除） · V4");
+  assert.equal(assignmentLabel(original[1]), "虚构原方阵（原分区，未核定）");
+  assert.equal(assignmentLabel(rows[3]), "集电线路 / 虚构同名线 / 虚构东阵");
+  assert.deepEqual(yard.total.members, ["丁"]);
+  assert.deepEqual(nodes[2].members, ["乙"]);
+  const counted = [...original, ...[nodes[0], yard.total, nodes[2]].flatMap((node) => nodeDevices(rows, node))];
+  assert.deepEqual(counted.map((row) => row.id).sort(), rows.map((row) => row.id).sort());
+  const profile = { ...lineFieldsFrom(), name: "虚构集电本体" };
+  const line = { stationId: root.id, kind: "collector", lineName, version: 2, profile } as const;
+  assert.deepEqual(
+    lineRows(yard.total, root.id, [line])?.map(({ row }) => row),
+    [line],
   );
 });
 

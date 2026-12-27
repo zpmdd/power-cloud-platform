@@ -78,7 +78,9 @@ export type PlantTarget =
   | { kind: "auxiliary" | "secondary" }
   | { kind: "collector"; lineName: string; arrayName: string }
   | { kind: "outgoing"; lineName: string };
-export type PlantAssignment = { version: number; target: PlantTarget | null };
+export type PlantAssignment =
+  | { version: number; target: PlantTarget | null; released?: never }
+  | { version: number; target: null; released: true };
 export type Asset = DeviceDetail & {
   plantAssignment?: PlantAssignment;
   positionRecord?: PositionRecord;

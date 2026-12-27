@@ -59,9 +59,13 @@ type Props = {
   reportEdit: (notice?: string) => void;
 };
 
-function assignmentLabel(item: Asset) {
+export function assignmentLabel(item: Asset, withVersion = false) {
   const record = item.plantAssignment;
-  return record?.target && validAssignment(record) ? targetLabel(record.target) : `${item.areaName}（原分区，未核定）`;
+  const original = `${item.areaName}（原分区，未核定）`;
+  if (!record || !validAssignment(record)) return original;
+  if (record.released) return `${item.areaName}（原分区，已解除） · V${record.version}`;
+  const label = record.target ? targetLabel(record.target) : original;
+  return withVersion ? `${label} · V${record.version}` : label;
 }
 
 function AssignmentDialog({
@@ -176,11 +180,7 @@ function AssignmentDialog({
                 ))}
               </select>
             </label>
-            {item && (
-              <p className="text-muted-foreground wrap-anywhere">
-                原归属 · {assignmentLabel(item)} · V{item.plantAssignment?.version}
-              </p>
-            )}
+            {item && <p className="text-muted-foreground wrap-anywhere">原归属 · {assignmentLabel(item, true)}</p>}
             <label className="block space-y-1">
               目标分组
               <select

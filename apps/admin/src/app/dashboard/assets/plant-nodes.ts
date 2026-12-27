@@ -38,6 +38,9 @@ export function plantTarget({ kind, voltageKv, lineName, arrayName }: TargetDraf
 
 export function validAssignment(row?: PlantAssignment) {
   if (!row || !Number.isSafeInteger(row.version) || row.version < 0) return false;
+  if ("released" in row)
+    return row.released === true && row.version > 0 && row.target === null && Object.keys(row).length === 3;
+  if (Object.keys(row).length !== 2) return false;
   if (!row.version) return row.target === null;
   const value = row.target;
   if (!value || typeof value !== "object") return false;
@@ -61,7 +64,7 @@ export function areaBranch(area: Area): PlantNode {
   return { key: area.id, areaId: area.id, name: area.name, children: area.children.map(areaBranch) };
 }
 
-// 归属分组可以跨图面区域，始终在本站清单按设备编号取交集。旧分区仅保留未登记设备。
+// 归属分组可以跨图面区域，始终在本站清单按设备编号取交集。未登记和已解除的设备留在原分区。
 export function plantNodes(root: Area, rows: Asset[], operations = false) {
   const assigned = new Set<string>();
   const groups = new Map<string, PlantNode>();
