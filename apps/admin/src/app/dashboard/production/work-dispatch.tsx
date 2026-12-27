@@ -9,10 +9,11 @@ import { trimFormText } from "@/lib/service-text";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { WorkDispatchScope } from "./cross-dialog";
+import { sameDates } from "./dispatch-dates";
 import { DispatchDialog } from "./dispatch-dialog";
 import { draft, ItemEditor, PlanEditor, readDraft } from "./plan-editor";
-import { datesFor, type Item, type Plan, type ProductionTask, scheduleError, versionedPlans } from "./production";
-import { ScheduleFields } from "./schedule-fields";
+import { type Item, type Plan, type ProductionTask, scheduleError, versionedPlans } from "./production";
+import { ScheduleFields, workDispatchDates } from "./schedule-fields";
 import { ExecutionItems } from "./work-plans";
 
 type Props = {
@@ -25,7 +26,8 @@ type Props = {
 export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) {
   const { station, role, month } = useStation();
   const [planId, setPlanId] = useState("");
-  const [dates, setDates] = useState(() => datesFor(month));
+  const initialDates = workDispatchDates(month, planId);
+  const [dates, setDates] = useState(initialDates);
   const [dialog, setDialog] = useState<"edit" | "assign">();
   const [workTaskId, setWorkTaskId] = useState("");
   const source = plans.find((row) => row.id === planId && row.stationId === station.id);
@@ -60,24 +62,21 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
   const invalid =
     !currentProject || !/^[1-9][0-9]{3}$/.test(year) || !work.title || !work.cycle || rows.length !== extraItems.length;
   const taskChanged = !!(rows.length || Object.keys(changes).length || remark);
-  const initialDates = datesFor(month);
-  const dirty =
-    taskChanged ||
-    year !== month.slice(0, 4) ||
-    dates.startDate !== initialDates.startDate ||
-    dates.endDate !== initialDates.endDate;
+  const datesChanged = !sameDates(dates, initialDates);
+  const dirty = taskChanged || year !== month.slice(0, 4) || datesChanged;
   const { confirmDiscard, discardDialog } = useDiscardChanges(dirty, "继续操作会放弃本次任务修改及附加执行项。");
   useScopeChangeNotice(dirty ? "请提交或重置本次下达内容。" : undefined, { month: true, navigation: true });
   const close = () => setDialog(undefined);
   function switchWork(nextPlan: string, nextTask: string) {
     const apply = () => {
       setPlanId(nextPlan);
+      setDates(workDispatchDates(month, nextPlan, datesChanged ? dates : undefined));
       setWorkTaskId(nextTask);
       setChanges({});
       setRows([]);
       setRemark("");
     };
-    if (taskChanged) confirmDiscard(apply);
+    if (taskChanged || (!nextPlan && datesChanged)) confirmDiscard(apply);
     else apply();
   }
   function resetWork() {
@@ -101,7 +100,7 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
             required
             pattern="[1-9][0-9]{3}"
             maxLength={4}
-            value={editable ? year : dates.startDate.slice(0, 4)}
+            value={editable || (!planId && !dates.startDate) ? year : dates.startDate.slice(0, 4)}
             disabled={!editable}
             onChange={(event) => setYear(event.target.value)}
           />
@@ -193,7 +192,14 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
             </datalist>
           </div>
           <div className="col-span-full @4xl:col-span-2">
-            <ScheduleFields work value={dates} change={setDates} disabled={!operator} months={plan?.months} />
+            <ScheduleFields
+              work
+              awaitingPlan={!planId}
+              value={dates}
+              change={setDates}
+              disabled={!operator}
+              months={plan?.months}
+            />
           </div>
           <fieldset disabled={!editable || !plan} className="col-span-full min-w-0 space-y-2">
             <Label htmlFor="dispatch-remark">备注</Label>
@@ -214,19 +220,28 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
       <ExecutionItems
         plan={plan}
         actions={
-          editable &&
-          plan && (
-            <>
-              <Button
-                size="sm"
-                onClick={() => setRows([...rows, draft({ id: crypto.randomUUID(), label: "", type: "text" })])}
-              >
-                新增执行项
+          editable && !planId ? (
+            <div className="flex items-center gap-2">
+              <span className="text-muted-foreground text-xs">请先选择工作计划</span>
+              <Button type="button" size="sm" disabled>
+                新增
               </Button>
-              <Button size="sm" variant="outline" disabled={dirty} onClick={() => setDialog("edit")}>
-                维护方案执行项
-              </Button>
-            </>
+            </div>
+          ) : (
+            editable &&
+            plan && (
+              <>
+                <Button
+                  size="sm"
+                  onClick={() => setRows([...rows, draft({ id: crypto.randomUUID(), label: "", type: "text" })])}
+                >
+                  新增执行项
+                </Button>
+                <Button size="sm" variant="outline" disabled={dirty} onClick={() => setDialog("edit")}>
+                  维护方案执行项
+                </Button>
+              </>
+            )
           )
         }
       />
