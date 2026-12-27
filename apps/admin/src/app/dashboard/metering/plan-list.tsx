@@ -3,7 +3,7 @@ import { useState } from "react";
 import { PencilLine, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, Station } from "@/lib/power";
 
@@ -60,17 +60,20 @@ async function readPlans(site: Station, role: Role, signal: AbortSignal, year: s
 }
 
 export function PlanEditButton({ label, onClick }: { label: string; onClick: () => void }) {
+  // 移向“修改”浮签时的悬停保护只作用于本按钮，避免阻挡直移到另一行“查看”的首次移动。
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button size="icon-sm" variant="ghost" aria-label={`修改 ${label}`} onClick={onClick}>
-          <PencilLine />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={4}>
-        修改
-      </TooltipContent>
-    </Tooltip>
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button size="icon-sm" variant="ghost" aria-label={`修改 ${label}`} onClick={onClick}>
+            <PencilLine />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="top" sideOffset={4}>
+          修改
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
 }
 
