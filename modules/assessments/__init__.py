@@ -9,7 +9,7 @@ from domain import (station_allowed, STATIONS, Problem, check, check_snapshot, n
 
 from modules.evidence.images import decode
 
-from . import progress
+from . import progress, withdrawals
 from .exports import ORIGINAL_DECIMAL, annual_csv, records_csv
 
 NOTICE = "本机虚构台账，金额仅供核对，不参与结算"
@@ -57,6 +57,7 @@ def initialize(db):
             FOREIGN KEY(stationId, id) REFERENCES assessments_progress(stationId, id))""")
     db.execute("""CREATE INDEX IF NOT EXISTS assessments_month
                   ON assessments_records(stationId, month, status)""")
+    withdrawals.initialize(db)
     for site in STATIONS:
         sid = site["id"]
         items = _items(sid)
@@ -124,11 +125,11 @@ def _list(db, sid, query, *, include_basis=True):
     # 已登记的单位取自记录快照，考核项调整后仍可筛选历史单位。
     units = {item["unit"] for item in items}
     units.update(row[0] for row in db.execute(
-        "SELECT DISTINCT unit FROM assessments_records WHERE stationId=?", (sid,)))
+        f"SELECT DISTINCT unit FROM assessments_records r WHERE stationId=? AND {withdrawals.ACTIVE}", (sid,)))
     # 列表和明细快照含原单数值与独立进度。附图、备注仍只在单笔详情返回。
-    sql = """SELECT r.*, s.detail AS supplementDetail FROM assessments_records r
+    sql = f"""SELECT r.*, s.detail AS supplementDetail FROM assessments_records r
              LEFT JOIN assessments_supplements s ON r.stationId=s.stationId AND r.id=s.recordId
-             WHERE r.stationId=? AND r.month BETWEEN ? AND ?"""
+             WHERE r.stationId=? AND r.month BETWEEN ? AND ? AND {withdrawals.ACTIVE}"""
     params = [sid, start, end]
     selected = {}
     for field, allowed, message in (("status", ("pending", "confirmed"), "处理状态无效"),
@@ -167,7 +168,8 @@ def _list(db, sid, query, *, include_basis=True):
             groups = progress.read_bases(db, sid, start, end, keys, current)
         else:
             groups = progress.bases(rows, current)
-        report.update(supportsGroupBasis=True, groupBases=groups, supportsVerifiedGroupProgress=True)
+        report.update(supportsGroupBasis=True, groupBases=groups, supportsVerifiedGroupProgress=True,
+                      supportsRecordTrace=True, supportsWithdrawal=False)
     return report
 
 
@@ -184,9 +186,9 @@ def _annual(db, sid, filters):
     units = {}
     total = _empty_summary()
     # 两种分组和快照取自同一批原始记录，保留合计看不出的编号和版本变化。
-    rows = [dict(row) for row in db.execute("""
-        SELECT * FROM assessments_records WHERE stationId=? AND month BETWEEN ? AND ?
-        ORDER BY id""", (sid, start, end))]
+    rows = [dict(row) for row in db.execute(f"""
+        SELECT r.* FROM assessments_records r WHERE stationId=? AND month BETWEEN ? AND ?
+        AND {withdrawals.ACTIVE} ORDER BY id""", (sid, start, end))]
     for row in rows:
         unit = row["unit"]
         if unit not in units:
@@ -202,24 +204,27 @@ def _annual(db, sid, filters):
     return report
 
 
-def _record(db, sid, rid):
-    row = db.execute("SELECT * FROM assessments_records WHERE stationId=? AND id=?",
-                     (sid, rid)).fetchone()
+def _record(db, sid, rid, *, include_withdrawn=False):
+    sql = "SELECT r.* FROM assessments_records r WHERE r.stationId=? AND r.id=?"
+    if not include_withdrawn:
+        sql += f" AND {withdrawals.ACTIVE}"
+    row = db.execute(sql, (sid, rid)).fetchone()
     check(row, 404, "考核记录不存在")
     return dict(row)
 
 
-def _detail(db, sid, rid):
-    record = _record(db, sid, rid)
+def _detail(db, sid, rid, *, include_withdrawn=False):
+    record = _record(db, sid, rid, include_withdrawn=include_withdrawn)
     record["notice"] = NOTICE
+    record["history"] = [dict(r) for r in db.execute("""
+        SELECT version, action, role, at, note FROM assessments_history
+        WHERE stationId=? AND recordId=? ORDER BY version""", (sid, rid))]
     extra = db.execute("SELECT detail FROM assessments_supplements WHERE stationId=? AND recordId=?",
                        (sid, rid)).fetchone()
     if extra:
         record["supplement"] = json.loads(extra[0])
-        progress.include(db, sid, record["month"], record["month"], [record])
-    record["history"] = [dict(r) for r in db.execute("""
-        SELECT version, action, role, at, note FROM assessments_history
-        WHERE stationId=? AND recordId=? ORDER BY version""", (sid, rid))]
+        if not include_withdrawn or not withdrawals.exit_event(record["history"]):
+            progress.include(db, sid, record["month"], record["month"], [record])
     return record
 
 
@@ -358,9 +363,10 @@ def _attach_original(db, sid, role, body):
     check("original" not in fields, 409, "该笔已登记原单，请刷新核对")
     if "groupStatus" in body:
         _check_initial(db, sid, record["month"], rid, original, body["groupStatus"])
-    changed = db.execute("""
-        UPDATE assessments_records SET version=version+1
-        WHERE stationId=? AND id=? AND version=? AND status='pending'""", (sid, rid, version))
+    changed = db.execute(f"""
+        UPDATE assessments_records r SET version=version+1
+        WHERE stationId=? AND id=? AND version=? AND status='pending' AND {withdrawals.ACTIVE}""",
+        (sid, rid, version))
     check(changed.rowcount == 1, 409, "记录已变更或已确认，请刷新")
     detail = json.dumps(dict(fields, original=original), ensure_ascii=False)
     if "supplement" in record:
@@ -375,9 +381,10 @@ def _attach_original(db, sid, role, body):
 
 
 def _confirm(db, sid, rid, version, role, at, remark):
-    changed = db.execute("""
-        UPDATE assessments_records SET status='confirmed', version=version+1
-        WHERE stationId=? AND id=? AND status='pending' AND version=?""", (sid, rid, version))
+    changed = db.execute(f"""
+        UPDATE assessments_records r SET status='confirmed', version=version+1
+        WHERE stationId=? AND id=? AND status='pending' AND version=? AND {withdrawals.ACTIVE}""",
+        (sid, rid, version))
     check(changed.rowcount == 1, 409, "记录已变更或已确认，请刷新")
     db.execute("INSERT INTO assessments_history VALUES (?,?,?,'confirm',?,?,?)",
                (sid, rid, version + 1, role, at, remark))
@@ -410,6 +417,8 @@ def handle(db, method, sid, tail, query, role, body):
         check_snapshot(requested, report["snapshot"])
         return annual_csv(report, group) if group else records_csv(report)
     check(not query, 400, "该操作不接受筛选项")
+    if method == "GET" and len(tail) == 2 and tail[1] == "trace":
+        return withdrawals.read(db, _detail(db, sid, tail[0], include_withdrawn=True), role)
     if method == "GET" and len(tail) == 1:
         return _detail(db, sid, tail[0])
     if method == "POST":
@@ -425,14 +434,19 @@ def handle(db, method, sid, tail, query, role, body):
             check(role == "operator", 403, "仅运行员可登记")
             check("progressVersion" not in body, 409,
                   "仅凭单笔编号不能修改整组进度，请更新页面后核对全部成员并填写原因")
-            if "groupStatus" in body and not db.in_transaction:
+            if not db.in_transaction:
                 db.begin_write()
             if "recordId" in body:
                 return _attach_original(db, sid, role, body)
-            return _create(db, sid, role, body)
+            # 仅该入口成功初登后留证。初始化共用 _register，旧登记和补登均不得反推来源。
+            record = _create(db, sid, role, body)
+            withdrawals.remember(db, record)
+            return record
         if len(tail) == 2 and tail[1] == "confirm":
             check(role == "reviewer", 403, "仅审核员可确认处理")
             check(body.keys() <= {"version", "note"})
+            if not db.in_transaction:
+                db.begin_write()
             record = _record(db, sid, tail[0])
             verify_version(body, record["version"])
             _confirm(db, sid, tail[0], record["version"], role, now(), note(body))

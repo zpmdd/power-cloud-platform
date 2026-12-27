@@ -20,6 +20,56 @@ from domain import Problem
 from modules import activity, assessments
 
 
+class RecordTraceTests(unittest.TestCase):
+    """仅核对虚构的初登依据、原值和留存笔展示。"""
+
+    def entry(self):
+        at = "2033-01-02T09:00:00+08:00"
+        first = dict(action="register", version=1, role="operator", at=at, note="虚构登记说明")
+        return dict(stationId="example", id="sample", month="2033-01", registeredAt=at,
+                    version=1, status="pending", itemName="虚构考核项", history=[first])
+
+    def test_manual_and_legacy_registration(self):
+        record = self.entry()
+        initial = assessments.withdrawals.initial_values(record)
+        view = assessments.withdrawals.trace(record, initial, "operator")
+        self.assertEqual((view["source"], view["active"], view["withdrawalCandidate"]), ("manual", True, True))
+        self.assertFalse(view["supportsWithdrawal"])
+        old = assessments.withdrawals.trace(record, None, "operator")
+        self.assertEqual((old["source"], old["active"], old["withdrawalCandidate"]), ("unknown", True, False))
+        self.assertEqual(old["registration"], record["history"][0])
+        self.assertIsNone(old["initial"])
+
+    def test_material_and_confirmation_keep_registration(self):
+        record = dict(self.entry(), supplement={"original": {"unit": "分", "value": "1.00"}})
+        initial = assessments.withdrawals.initial_values(record)
+        self.assertTrue(initial["hasSupplement"])
+        self.assertNotIn("supplement", initial)
+        self.assertFalse(assessments.withdrawals.trace(record, initial, "operator")["withdrawalCandidate"])
+        record = self.entry()
+        initial = assessments.withdrawals.initial_values(record)
+        event = dict(action="confirm", version=2, role="reviewer", at="2033-01-03T09:00:00+08:00", note="虚构说明")
+        confirmed = dict(record, version=2, status="confirmed", history=[*record["history"], event])
+        view = assessments.withdrawals.trace(confirmed, initial, "operator")
+        self.assertEqual((view["initial"]["version"], view["record"]["version"]), (1, 2))
+        self.assertTrue(view["active"])
+        self.assertFalse(view["withdrawalCandidate"])
+
+    def test_retained_record_by_original_id(self):
+        record = self.entry()
+        initial = assessments.withdrawals.initial_values(record)
+        exit_event = dict(action="withdraw", version=2, role="operator", at="2033-01-03T09:00:00+08:00",
+                          note="虚构误录说明")
+        retained = dict(record, version=2, history=[*record["history"], exit_event])
+        view = assessments.withdrawals.trace(retained, initial, "operator")
+        self.assertEqual((view["recordId"], view["initial"]["id"]), (record["id"], record["id"]))
+        self.assertEqual(view["registration"], record["history"][0])
+        self.assertEqual(view["withdrawal"], dict(version=2, reason=exit_event["note"],
+                                                  role=exit_event["role"], at=exit_event["at"]))
+        self.assertFalse(view["active"])
+        self.assertFalse(view["withdrawalCandidate"])
+
+
 class ProgressBasisTests(unittest.TestCase):
     """仅核对虚构内存成员与已存进度的展示。"""
 
@@ -366,7 +416,7 @@ class AssessmentTests(unittest.TestCase):
         self.assertTrue(self.db.in_transaction)
         self.db.rollback()
         self.assertEqual(testkit.contents(self.db), {
-            "assessments_records": [], "assessments_history": [],
+            "assessments_records": [], "assessments_history": [], "assessments_manual_entries": [],
             "assessments_supplements": [], "assessments_progress": [], "assessments_progress_history": [],
         })
         assessments.initialize(self.db)

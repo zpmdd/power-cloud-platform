@@ -4,6 +4,8 @@ import json
 
 from domain import check, note, now, report_snapshot
 
+from . import withdrawals
+
 
 LABELS = {"pending": "待处理", "processing": "处理中", "confirmed": "已确认"}
 
@@ -69,11 +71,11 @@ def read_bases(db, sid, start, end, group_ids, current=None, *, source_check=Non
         return {}
     if current is None:
         current = _current(db, sid, start, end)
-    rows = db.execute("""
+    rows = db.execute(f"""
             SELECT r.stationId, r.month, r.id, r.version, r.status, s.detail
             FROM assessments_records r JOIN assessments_supplements s
               ON s.stationId=r.stationId AND s.recordId=r.id
-            WHERE r.stationId=? AND r.month BETWEEN ? AND ?""", (sid, start, end))
+            WHERE r.stationId=? AND r.month BETWEEN ? AND ? AND {withdrawals.ACTIVE}""", (sid, start, end))
     records = (dict(row, original=json.loads(row["detail"]).get("original")) for row in rows)
     return bases(records, current, group_ids, source_check=source_check)
 
