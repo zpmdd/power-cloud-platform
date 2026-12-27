@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Eye, Pencil } from "lucide-react";
+import { BookMinus, Eye, Pencil } from "lucide-react";
 import { Switch } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
@@ -54,6 +54,61 @@ export function WorkViewButton({
   );
 }
 
+type WithdrawScope = { checked: KnowledgeCase[] } | { row: WorkRow };
+
+export function withdrawTargets(scope: WithdrawScope) {
+  const rows = "row" in scope ? [scope.row] : scope.checked;
+  return rows.filter((row): row is KnowledgeCase => "source" in row && row.shared === true);
+}
+
+export function WithdrawButton(
+  props: WithdrawScope & { blocked?: boolean; preview: ReturnType<typeof useSharePreview>["preview"] },
+) {
+  const targets = withdrawTargets(props);
+  const disabled = targets.length === 0 || props.blocked;
+  const open = disabled ? undefined : () => props.preview(false, targets);
+  if ("checked" in props) {
+    return (
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={disabled}
+        aria-description="勾选已共享案例可取消共享，保留原案例"
+        onClick={open}
+      >
+        <BookMinus />
+        取消共享（{targets.length}）
+      </Button>
+    );
+  }
+
+  const { row } = props;
+  const unavailable = "source" in row ? "尚未共享，保留原案例" : "未归档，保留原工单";
+  const hint = targets.length ? "从本站知识中心移除，保留原案例" : unavailable;
+  const button = (
+    <Button
+      type="button"
+      size="icon-sm"
+      variant="ghost"
+      aria-label={`取消共享 ${row.deviceName} · ${row.id}`}
+      aria-description={hint}
+      disabled={disabled}
+      onClick={open}
+    >
+      <BookMinus />
+    </Button>
+  );
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{disabled ? <span className="inline-flex">{button}</span> : button}</TooltipTrigger>
+      <TooltipContent side="top" sideOffset={4}>
+        取消共享 · {hint}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function WorkTable({ rows, manage, query, refresh, view }: Props) {
   const { role, station } = useStation();
   const [selected, setSelected] = useState<string[]>([]);
@@ -74,7 +129,6 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
   const checked = eligible.filter((row) => selected.includes(row.id));
   const single = noteTarget(checked, station.id);
   const publish = checked.filter((row) => !row.shared);
-  const withdraw = checked.filter((row) => row.shared);
   return (
     <>
       <Failure failure={failure} onRefresh={refresh} />
@@ -90,16 +144,13 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
             <Pencil />
             修改
           </Button>
-          <UnavailableAction action="删除" />
-          <span className="text-muted-foreground text-xs">单选一条案例可修改本站共享说明，删除未开放</span>
+          <WithdrawButton checked={checked} blocked={blocked} preview={preview} />
           <Button size="sm" disabled={blocked || !publish.length} onClick={() => preview(true, publish)}>
             批量共享（{publish.length}）
           </Button>
-          {!!withdraw.length && (
-            <Button size="sm" variant="outline" disabled={blocked} onClick={() => preview(false, withdraw)}>
-              取消共享（{withdraw.length}）
-            </Button>
-          )}
+          <span className="text-muted-foreground text-xs">
+            单选一条案例可修改本站共享说明。勾选已共享案例可取消共享，原案例、工单、说明和历史均保留。
+          </span>
         </div>
       )}
       <div className="overflow-x-auto">
@@ -260,7 +311,7 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                               label="修改共享说明需已归档案例或独立案例及有效版本"
                             />
                           )}
-                          <UnavailableAction action="删除" iconOnly label="删除未接入" />
+                          <WithdrawButton row={row} blocked={blocked} preview={preview} />
                         </>
                       )}
                     </div>

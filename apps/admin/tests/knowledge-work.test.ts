@@ -20,6 +20,8 @@ import {
   workRows,
   workStatus,
 } from "../src/app/dashboard/knowledge/work-data";
+import { WithdrawButton, withdrawTargets } from "../src/app/dashboard/knowledge/work-table";
+import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -64,6 +66,35 @@ const published: KnowledgeCase = {
   limitHours: null,
   limitStatus: null,
 };
+
+test("取消共享常显可撤回数，只取本页勾选的已共享案例", () => {
+  const example: KnowledgeCase = { ...published, id: "example-demo", source: "example", sourceVersion: null };
+  const draft = { ...published, id: "sample-unshared", shared: false, version: 0 };
+  const checked = [published, draft, example];
+  assert.deepEqual(withdrawTargets({ checked }), [published, example]);
+  const toolbar = (items: KnowledgeCase[]) =>
+    renderToStaticMarkup(createElement(WithdrawButton, { checked: items, preview: () => undefined }));
+  const initial = toolbar([]);
+  assert.match(initial, /disabled=""/);
+  assert.match(initial, /勾选已共享案例/);
+  assert.match(initial, /取消共享（0）/);
+  const selected = toolbar(checked);
+  assert.match(selected, /取消共享（2）/);
+  assert.doesNotMatch(selected, /disabled=/);
+});
+
+test("取消共享的行末入口只取本行完整案例，保留其他勾选", () => {
+  const checked = [published];
+  const row = { ...published, id: "sample-shared-other", version: 3 };
+  assert.deepEqual(withdrawTargets({ row }), [row]);
+  assert.deepEqual(withdrawTargets({ checked }), [published]);
+  const button = createElement(WithdrawButton, { row, preview: () => undefined });
+  const html = renderToStaticMarkup(createElement(TooltipProvider, null, button));
+  assert.ok(html.includes(`aria-label="取消共享 ${row.deviceName} · ${row.id}"`));
+  assert.match(html, /从本站知识中心移除，保留原案例/);
+  assert.match(html, /data-slot="tooltip-trigger"/);
+  assert.doesNotMatch(html, /disabled=|删除/);
+});
 
 test("共享说明分别取单选案例和本行案例，管理详情展示原文及修订", () => {
   const example: KnowledgeCase = { ...published, id: "example-demo", source: "example", sourceVersion: null };
