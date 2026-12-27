@@ -2,13 +2,15 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { OriginalPdf, turnPdfPage } from "../src/app/dashboard/training/photo-originals";
+import { OriginalPdf, Originals, turnPdfPage } from "../src/app/dashboard/training/photo-originals";
+import { photoSession } from "../src/app/dashboard/training/photo-requests";
 import { readingPosition } from "../src/app/dashboard/training/read-pdf";
 import { hasPhotoList, type PhotoDetail, uploadedOriginals } from "../src/app/dashboard/training/training-photo";
+import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-test("同一条虚构培训的图片和 PDF 原件按版本合排，生成摘要单列", () => {
+function originalSample(): PhotoDetail {
   const uploadedAt = "2026-11-03T09:00:00+08:00";
   const photo = {
     id: "a".repeat(32),
@@ -20,7 +22,7 @@ test("同一条虚构培训的图片和 PDF 原件按版本合排，生成摘要
     size: 210,
     sha256: "1".repeat(64),
   } as const;
-  const item: PhotoDetail = {
+  return {
     id: "virtual",
     stationId: "S1",
     date: "2026-11-02",
@@ -51,11 +53,28 @@ test("同一条虚构培训的图片和 PDF 原件按版本合排，生成摘要
       { name: "虚构摘要.pdf", mime: "application/pdf", base64: "" },
     ],
   };
+}
+
+test("同一条虚构培训的图片和 PDF 原件按版本合排，生成摘要单列", () => {
+  const item = originalSample();
   assert.ok(hasPhotoList(item));
   assert.deepEqual(
     uploadedOriginals(item).map((row) => row.name),
     ["虚构图片.jpg", "虚构培训记录.pdf", "虚构图片乙.jpg"],
   );
+});
+
+test("虚构培训附件行的预览浮签保留文件名读屏标签，下载按钮沿用原标题", () => {
+  const item = originalSample();
+  const session = photoSession("operator", item.stationId);
+  const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(Originals, { session, item })));
+  const triggers = html.match(/<button\b[^>]*data-slot="tooltip-trigger"[^>]*>/g) ?? [];
+  assert.deepEqual(
+    triggers.map((button) => /aria-label="([^"]+)"/.exec(button)?.[1]),
+    ["预览原图 虚构图片.jpg", "预览PDF 原件 虚构培训记录.pdf", "预览原图 虚构图片乙.jpg"],
+  );
+  assert.doesNotMatch(html, /title="预览"/);
+  assert.equal(html.match(/title="下载"/g)?.length, 3);
 });
 
 test("上传原件独立使用可聚焦的连续阅读区，加载时不以生成摘要或浏览器插件占位", () => {

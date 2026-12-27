@@ -5,6 +5,7 @@ import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
 import { flushSync } from "react-dom";
 
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOperation } from "@/hooks/use-resource";
 import { timestamp } from "@/lib/power";
 
@@ -255,19 +256,23 @@ function Original({
       </td>
       <td>{timestamp(photo.uploadedAt)}</td>
       <td className="text-right">
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          disabled={busy}
-          title="预览"
-          aria-label={`预览${pdf ? "PDF 原件" : "原图"} ${photo.name}`}
-          onClick={(event) => {
-            previewOpener.current = event.currentTarget;
-            open(false);
-          }}
-        >
-          <Eye />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              disabled={busy}
+              aria-label={`预览${pdf ? "PDF 原件" : "原图"} ${photo.name}`}
+              onClick={(event) => {
+                previewOpener.current = event.currentTarget;
+                open(false);
+              }}
+            >
+              <Eye />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>预览</TooltipContent>
+        </Tooltip>
         <Button
           size="icon-sm"
           variant="ghost"
