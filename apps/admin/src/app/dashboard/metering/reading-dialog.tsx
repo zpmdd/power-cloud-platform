@@ -41,7 +41,9 @@ import {
   type Unit,
   type Values,
 } from "./metering";
+import { EmptyPlanDialog } from "./plan-change";
 import { PlanHistory } from "./plan-detail";
+import type { PlanCheck } from "./plan-trace";
 
 type ChangedValues = Values & { generationKwh?: number | null };
 export type Change = {
@@ -134,6 +136,7 @@ type DialogProps = {
   target: Target;
   availableDates?: string[];
   list?: DailyListCheck;
+  checkPlan?: PlanCheck;
   unit: Unit;
   close: () => void;
   refresh: () => void;
@@ -141,7 +144,14 @@ type DialogProps = {
 
 export function ReadingDialog(props: DialogProps) {
   const [period, setPeriod] = useState(props.target.period);
-  return <ReadingForm key={period} {...props} period={period} setPeriod={setPeriod} />;
+  const form = <ReadingForm key={period} {...props} period={period} setPeriod={setPeriod} />;
+  const { target, unit, close, refresh, checkPlan } = props;
+  if (target.kind !== "plans" || target.history || target.version !== null) return form;
+  return (
+    <EmptyPlanDialog source="export" period={period} unit={unit} close={close} refresh={refresh} check={checkPlan}>
+      {form}
+    </EmptyPlanDialog>
+  );
 }
 
 function ReadingForm({
@@ -200,12 +210,13 @@ function ReadingForm({
   const changed =
     changedDetails ||
     (Object.keys(values) as (keyof Values)[]).some((field) => values[field] !== (original[field] ?? null));
-  const dirty = !isPlan && Boolean(invalid || changed || reason || confirmed);
+  const dirty = Boolean(invalid || changed || reason || confirmed);
   const { confirmDiscard, discardDialog } = useDiscardChanges(dirty);
   const cancel = () => {
     if (!busy) confirmDiscard(reentry && failure ? refresh : close);
   };
-  useScopeChangeNotice(!isPlan && (busy || dirty) ? "请先保存或取消当前日报。" : undefined, {
+  const notice = isPlan ? "请先保存或取消当前月计划。" : "请先保存或取消当前日报。";
+  useScopeChangeNotice(busy || dirty ? notice : undefined, {
     month: true,
     navigation: true,
   });

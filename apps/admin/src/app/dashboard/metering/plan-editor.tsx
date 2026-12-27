@@ -14,41 +14,56 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { useOperation, useResource } from "@/hooks/use-resource";
+import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Station } from "@/lib/power";
 
-import { useScopeChangeNotice, useStation } from "../_components/scope";
+import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import type { GenerationMonth } from "../daily/generation-dialog";
 import { Choice } from "./controls";
 import { decimal, parseReading } from "./metering";
+import { PlanChangeForm, usePlanDialog } from "./plan-change";
+import { PlanVersions } from "./plan-detail";
 import { type PlanLine, planTypes } from "./plan-rows";
+import { type PlanCheck, planMode, usePlanMonth, usePlanTrace } from "./plan-trace";
 
 type EditorProps = {
   lines: PlanLine[];
   label: (site: Station) => string;
-  create: boolean;
+  mode: "add" | "edit" | "withdraw" | "history";
+  check: PlanCheck;
   close: () => void;
   reload: () => void;
 };
 
-export function PlanEditor({ lines, label, create, close, reload }: EditorProps) {
+export function PlanEditor({ lines, label, mode, close, reload, check }: EditorProps) {
+  const create = mode === "add";
+  const history = mode === "history";
+  const withdraw = mode === "withdraw";
+  const fixed = withdraw || mode === "edit";
   const { station, month } = useStation();
   const [id, choose] = useState(lines.find((line) => line.site.id === station.id)?.site.id ?? lines[0].site.id);
   const candidates = lines.filter((line) => line.site.id === id);
   const [kind, setKind] = useState<string>(candidates[0].kind);
   const line = candidates.find((item) => item.kind === kind) ?? candidates[0];
-  const periods = line.months.filter((item) => (item.kwh === null) === create);
-  const [period, setPeriod] = useState(month);
-  const selected = periods.find((item) => item.month === period) ?? periods[0];
-  const [locked, setLocked] = useState(false);
-  const [edited, setEdited] = useState(false);
+  const periods = line.months.filter((item) => history || (item.kwh === null) === create);
+  const [period, setPeriod] = useState(withdraw || history ? "*" : month);
+  const selected = periods.find((item) => item.month === period) ?? (withdraw || history ? undefined : periods[0]);
+  const guard = usePlanDialog(close, reload);
+  const { locked, edited, cancel } = guard;
+  const titles = { add: "新增发电计划", edit: "修改发电计划", withdraw: "撤回误录的月计划", history: "原月计划历史" };
+  const descriptions = {
+    history: "只读，含已撤回的月份。",
+    withdraw: "请明确选择一个已填月份，不能整年撤回。",
+    add: "仅列空缺月份，每次保存一个月。",
+    edit: "仅列已有计划的月份。",
+  };
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !locked) close();
+        if (!open) cancel();
       }}
     >
       <DialogContent
@@ -59,46 +74,69 @@ export function PlanEditor({ lines, label, create, close, reload }: EditorProps)
         className="max-h-[90dvh] overflow-y-auto"
       >
         <DialogHeader>
-          <DialogTitle>{create ? "新增" : "修改"}发电计划</DialogTitle>
+          <DialogTitle>{titles[mode]}</DialogTitle>
           <DialogDescription>
-            {line.year} 年 · 每次保存一个月份。{create ? "仅列可新增的类型与空缺月份。" : "仅列已有计划的月份。"}
+            {line.year} 年 · {label(line.site)}（{id}） · {planTypes[line.kind]}。{descriptions[mode]}
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
           电站名称
           <Choice
-            disabled={locked || edited || !create}
+            disabled={locked || edited || fixed}
             label="计划电站"
             value={id}
             options={Object.fromEntries(lines.map(({ site }) => [site.id, label(site)]))}
-            change={choose}
+            change={(id) => {
+              choose(id);
+              if (history) setPeriod("*");
+            }}
           />
           类型
           <Choice
-            disabled={locked || edited || !create}
+            disabled={locked || edited || fixed}
             label="计划类型"
             value={line.kind}
             options={Object.fromEntries(candidates.map((l) => [l.kind, planTypes[l.kind]]))}
-            change={setKind}
+            change={(kind) => {
+              setKind(kind);
+              if (history) setPeriod("*");
+            }}
           />
           月份
           <Choice
             disabled={locked || edited}
             label="计划月份"
-            value={selected.month}
-            options={Object.fromEntries(periods.map((m) => [m.month, m.month]))}
+            value={selected?.month ?? "*"}
+            options={{
+              ...(withdraw || history ? { "*": "请选择月份" } : {}),
+              ...Object.fromEntries(periods.map((m) => [m.month, withdraw ? `${m.month} · ${m.kwh} kWh` : m.month])),
+            }}
             change={setPeriod}
           />
         </div>
-        <MonthForm
-          key={JSON.stringify([id, line.kind, selected.month])}
-          line={line}
-          selected={selected}
-          lock={setLocked}
-          onEdit={setEdited}
-          close={close}
-          reload={reload}
-        />
+        {(history || withdraw || create) && line.annualNote && (
+          <p className="text-sm wrap-anywhere whitespace-pre-wrap">
+            年度备注 · V{line.annualNote.version}　{line.annualNote.note ?? "未填写"}
+          </p>
+        )}
+        {selected && (
+          <MonthForm
+            key={JSON.stringify([id, line.kind, selected.month])}
+            line={line}
+            selected={selected}
+            guard={guard}
+            mode={mode}
+            check={check}
+          />
+        )}
+        {(history || !selected) && (
+          <DialogFooter>
+            <Button variant="outline" onClick={cancel}>
+              关闭
+            </Button>
+          </DialogFooter>
+        )}
+        {guard.discardDialog}
       </DialogContent>
     </Dialog>
   );
@@ -107,46 +145,82 @@ export function PlanEditor({ lines, label, create, close, reload }: EditorProps)
 function MonthForm({
   line,
   selected,
-  lock,
-  onEdit,
-  close,
-  reload,
+  guard,
+  mode,
+  check,
 }: {
   line: PlanLine;
   selected: PlanLine["months"][number];
-  lock: (busy: boolean) => void;
-  onEdit: (dirty: boolean) => void;
-  close: () => void;
-  reload: () => void;
+  guard: ReturnType<typeof usePlanDialog>;
+  mode: EditorProps["mode"];
+  check: PlanCheck;
 }) {
-  const { role } = useStation();
   const { site, kind } = line;
   const { month, kwh } = selected;
+  const lookup = usePlanTrace(site.id, kind, mode === "edit" ? undefined : month);
+  const { trace, legacy } = lookup;
+  const read = kind === "generation" || mode === "withdraw" || mode === "history" || !!trace?.latestVersion;
+  const source = usePlanMonth({ stationId: site.id, source: kind, period: month }, read);
+  if (read && !source.current) return <Pending {...source} />;
+  if (mode !== "edit" && !legacy && !trace) return <Pending {...lookup} />;
+  const version = read ? (source.current?.version ?? 0) : (selected.version ?? 0);
+  if (
+    !Number.isSafeInteger(version) ||
+    (kwh === null ? version !== 0 : version < 1) ||
+    (selected.version !== null && version !== selected.version) ||
+    (read && source.current?.kwh !== kwh) ||
+    (trace && (trace.activeKwh !== kwh || trace.activeVersion !== (version || null)))
+  )
+    return <Pending error="计划已变化，请重新加载年度列表。" reload={guard.refresh} />;
+  if (mode === "withdraw" || mode === "history" || (mode === "add" && trace && planMode(trace) !== "initial")) {
+    if (!trace) return <p>当前服务未提供原月留痕，请刷新列表。</p>;
+    if (mode === "history")
+      return planMode(trace) === "initial" ? <p>本月从未填报。</p> : <PlanVersions history={trace} unit="kWh" />;
+    if (planMode(trace) !== (mode === "withdraw" ? "withdraw" : "reentry"))
+      return (
+        <>
+          <p className="text-sm">无法核实完整人工计划依据，仅保留原有操作。</p>
+          <PlanVersions history={trace} unit="kWh" />
+          <DialogFooter>
+            <Button variant="outline" onClick={guard.cancel}>
+              关闭
+            </Button>
+          </DialogFooter>
+        </>
+      );
+    return <PlanChangeForm trace={trace} line={line} unit="万 kWh" guard={guard} check={check} />;
+  }
+  return <OrdinaryForm line={line} month={month} kwh={kwh} version={version} guard={guard} initialEntry={!!trace} />;
+}
+
+function OrdinaryForm({
+  line,
+  month,
+  kwh,
+  version,
+  guard,
+  initialEntry,
+}: {
+  line: PlanLine;
+  month: string;
+  kwh: number | null;
+  version: number;
+  guard: ReturnType<typeof usePlanDialog>;
+  initialEntry: boolean;
+}) {
+  const { role } = useStation();
+  const { kind, site } = line;
+  const { lock, onEdit, cancel, refresh, reload } = guard;
   const generation = kind === "generation";
-  const source = useResource<GenerationMonth>(
-    role,
-    generation ? stationPath(site.id, `generation?month=${month}`) : null,
-  );
-  const current = source.data;
-  const version = generation ? current?.planVersion : (selected.version ?? 0);
   const initial = decimal(kwh, "万 kWh");
+  const unfilled = initialEntry ? "从未填报，本次为初填" : "未建立";
   const [value, change] = useState(initial);
   const [reason, explain] = useState("");
   const { busy, failure, execute } = useOperation();
   const next = parseReading(value, "万 kWh");
-  const dirty = value !== initial || !!reason;
-  useScopeChangeNotice(dirty || busy ? "请先保存或取消当前月计划。" : undefined, { navigation: true, month: true });
-  if (generation && current === undefined) return <Pending {...source} />;
-  if (
-    version === undefined ||
-    !Number.isSafeInteger(version) ||
-    (kwh === null ? version !== 0 : version < 1) ||
-    (generation && (current?.stationId !== site.id || current.month !== month || current.planKwh !== kwh))
-  )
-    return <Pending error="计划已变化，请重新加载年度列表。" reload={reload} />;
   const ready = role === "operator" && next != null && next !== kwh && !!reason.trim() && !busy && !failure?.conflict;
   function save() {
-    if (!ready || version === undefined) return;
+    if (!ready) return;
     lock(true);
     const body = { kwh: next, version, reason: reason.trim() };
     const path = stationPath(site.id, `${generation ? "generation" : "metering"}/plans/${month}`);
@@ -207,7 +281,7 @@ function MonthForm({
           aria-invalid={next === undefined}
         />
         <p className="text-muted-foreground text-xs">
-          {kwh === null ? "未建立" : `原计划 ${initial} 万kWh · V${version}`} · 0 至 100000，最多四位小数
+          {kwh === null ? unfilled : `原计划 ${initial} 万kWh · V${version}`} · 0 至 100000，最多四位小数
         </p>
       </div>
       <Label htmlFor="plan-reason">新增依据或修改原因</Label>
@@ -222,9 +296,9 @@ function MonthForm({
           onEdit(value !== initial || !!e.target.value);
         }}
       />
-      <Failure failure={failure} onRefresh={reload} />
+      <Failure failure={failure} onRefresh={refresh} />
       <DialogFooter>
-        <Button type="button" disabled={busy} variant="outline" onClick={close}>
+        <Button type="button" disabled={busy} variant="outline" onClick={cancel}>
           取消
         </Button>
         <Button disabled={!ready} type="submit">

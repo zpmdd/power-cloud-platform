@@ -20,8 +20,11 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { jsonRequest, stationPath } from "@/lib/api";
 import { type Day, number, type Role, roles, timestamp, validReading } from "@/lib/power";
 
-import { useStation } from "../_components/scope";
+import { useDiscardChanges } from "../_components/discard-changes";
+import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
+import { PlanVersions } from "../metering/plan-detail";
+import { usePlanTrace } from "../metering/plan-trace";
 
 export type GenerationMonth = {
   stationId: string;
@@ -60,9 +63,14 @@ export function GenerationHistory({
   const period = day?.date ?? data.month;
   const version = day?.version ?? data.planVersion;
   const path = `generation/${day ? "days" : "plans"}/${period}/history`;
-  const history = useResource<RecordEntry[]>(role, stationPath(station.id, path));
-  const latest = history.data?.at(-1);
-  const changed = latest && latest.version !== version;
+  const lookup = usePlanTrace(station.id, "generation", day ? undefined : period);
+  const { trace } = lookup;
+  const log = useResource<RecordEntry[]>(role, day || lookup.legacy ? stationPath(station.id, path) : null);
+  const history = day || lookup.legacy ? log : lookup;
+  const latest = log.data?.at(-1);
+  const changed = trace
+    ? trace.activeVersion !== version || trace.activeKwh !== data.planKwh
+    : latest && latest.version !== version;
   const dismiss = changed ? refresh : close;
   return (
     <Dialog
@@ -78,12 +86,13 @@ export function GenerationHistory({
             {station.name} · {period} · V{version}
           </DialogDescription>
         </DialogHeader>
-        {!history.data && <Pending {...history} />}
+        {!trace && !log.data && <Pending {...history} />}
         {changed && <Pending error="记录版本已变化，请重新加载本月数据。" reload={refresh} />}
-        {history.data?.length === 0 && <Empty>暂无补录或修订记录</Empty>}
-        {history.data && history.data.length > 0 && (
+        {trace && <PlanVersions history={trace} unit="kWh" />}
+        {log.data?.length === 0 && <Empty>暂无补录或修订记录</Empty>}
+        {log.data && log.data.length > 0 && (
           <ol className="divide-y">
-            {history.data
+            {log.data
               .slice()
               .reverse()
               .map((item) => (
@@ -112,7 +121,7 @@ export function GenerationHistory({
           <Button type="button" variant="outline" onClick={dismiss}>
             关闭
           </Button>
-          {role === "operator" && history.data && !changed && (
+          {role === "operator" && (trace ?? log.data) && !changed && (
             <Button type="button" onClick={edit}>
               {day ? "修订日报" : "修订计划"}
             </Button>
@@ -135,7 +144,13 @@ export function GenerationEditor({
   const [value, setValue] = useState(fill ? "" : String(data.planKwh ?? ""));
   const [reason, setReason] = useState("");
   const { busy, failure, execute } = useOperation();
-  const dismiss = failure?.conflict ? refresh : close;
+  const dirty = !fill && (value !== String(data.planKwh ?? "") || !!reason);
+  const { confirmDiscard, discardDialog } = useDiscardChanges(dirty);
+  useScopeChangeNotice(!fill && (dirty || busy) ? "请先保存或取消当前月计划。" : undefined, {
+    month: true,
+    navigation: true,
+  });
+  const dismiss = () => confirmDiscard(failure?.conflict ? refresh : close);
   const planAction = data.planKwh === null ? "新建发电计划" : "修订发电计划";
   const title = fill ? "补录生产日报" : planAction;
   const valid = validReading(value);
@@ -238,8 +253,9 @@ export function GenerationEditor({
               onChange={(event) => setReason(event.target.value)}
             />
           </div>
-          <Failure failure={failure} onRefresh={refresh} />
+          <Failure failure={failure} onRefresh={() => confirmDiscard(refresh)} />
         </form>
+        {discardDialog}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={dismiss}>
             取消

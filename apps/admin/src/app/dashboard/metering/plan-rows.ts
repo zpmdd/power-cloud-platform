@@ -9,7 +9,7 @@ export const planHeaders = ["电站名称", "年度", "类型", "合计（万kWh
 export type PlanKind = keyof typeof planTypes;
 export type PlanNote = { version: number; note: string | null };
 type PlanAmounts = { metrics: Record<PlanKind, Pick<Metric, "planKwh">> };
-type PlanMonth = Pick<PlanRow, "month" | "exportPlanVersion"> & PlanAmounts;
+type PlanMonth = Pick<PlanRow, "month" | "exportPlanVersion" | "generationPlanVersion"> & PlanAmounts;
 export type AnnualPlans = {
   stationId: string;
   year: string;
@@ -43,10 +43,13 @@ export function planLines(site: Station, year: string, report: AnnualPlans | nul
   return (["generation", "export"] as const).map((kind) => {
     const months = report.months.map((row) => {
       const kwh = readKwh(row, kind);
-      const version = kind === "export" ? row.exportPlanVersion : null;
+      const version = kind === "export" ? row.exportPlanVersion : (row.generationPlanVersion ?? null);
       if (
         kwh === undefined ||
         (kwh !== null && (!Number.isSafeInteger(kwh) || kwh < 0)) ||
+        (kind === "generation" &&
+          version !== null &&
+          (!Number.isSafeInteger(version) || (kwh === null ? version !== 0 : version < 1))) ||
         (kind === "export" &&
           (kwh === null ? version !== null : !Number.isSafeInteger(version) || !version || version < 1))
       )

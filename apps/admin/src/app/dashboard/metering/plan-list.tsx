@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { PencilLine, Plus, Trash2 } from "lucide-react";
+import { History, PencilLine, Plus, Undo2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -18,6 +18,7 @@ import {
   type AnnualPlans,
   catalogLines,
   type PlanCatalog,
+  type PlanKind,
   type PlanLine,
   planCells,
   planExport,
@@ -26,6 +27,7 @@ import {
   planTable,
   planTypes,
 } from "./plan-rows";
+import { type PlanCheck, type PlanTrace, usePlanTrace } from "./plan-trace";
 import { MeteringViewButton } from "./view-button";
 import { useYearQuery, YearExport } from "./year-tools";
 
@@ -81,11 +83,58 @@ export function PlanList() {
   const scope = useYearQuery({ kind: "all" }, { optionalYear: true });
   return <List key={scope.key} scope={scope} />;
 }
-type Mode = { view: "detail" | "edit"; line: PlanLine } | { view: "add" };
+type Mode = { view: "detail" | "edit" | "withdraw"; line: PlanLine } | { view: "add" | "history" };
+
+export function selectedPlan(selected: PlanLine[], visible: PlanLine[]) {
+  return selected.length === 1 && visible.includes(selected[0]) ? selected[0] : undefined;
+}
+
+// 年表没有能力标志。每种来源只探明一次服务能力，办理依据须在用户选月后重新取。
+function usePlanSupport(lines: PlanLine[], kind: PlanKind) {
+  const line = lines.find((item) => item.kind === kind);
+  const { trace } = usePlanTrace(line?.site.id ?? "", kind, line?.months[0].month);
+  return trace?.supportsWithdrawalAndReentry === true;
+}
+
+export function matchesPlanYear(original: PlanLine[], current: PlanLine[], trace: PlanTrace) {
+  const year = trace.period.slice(0, 4);
+  const before = original.filter((row) => row.year === year && row.site.id === trace.stationId);
+  return (
+    before.length === 2 &&
+    before.every((line) => {
+      const after = current.find(
+        (row) => row.site.id === trace.stationId && row.year === year && row.kind === line.kind,
+      );
+      return (
+        after &&
+        after.annualNote?.version === line.annualNote?.version &&
+        after.annualNote?.note === line.annualNote?.note &&
+        line.months.every((cell, i) => {
+          const next = after.months[i];
+          if (next.month !== cell.month) return false;
+          if (cell.month !== trace.period || line.kind !== trace.source) {
+            // 跨年目录不返回发电版次，指定年度的未填月则为 0。
+            const noVersion = line.kind === "generation" && cell.version === null;
+            return cell.kwh === next.kwh && (noVersion || cell.version === next.version);
+          }
+          return (
+            next.kwh === trace.activeKwh &&
+            (line.kind === "export"
+              ? next.version === trace.activeVersion
+              : next.version === null || next.version === (trace.activeVersion ?? 0))
+          );
+        })
+      );
+    })
+  );
+}
+
 function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string }>> }) {
   const { sites, label, filters, draft, setDraft, dirty, reload } = scope;
   const { role, hiddenPages } = useStation();
-  const { rows: reports, error } = useStationBatch(sites, readPlans, filters.year);
+  const { rows: loaded, error } = useStationBatch(sites, readPlans, filters.year);
+  const [verified, replace] = useState<PlanLine[][] | null>(null);
+  const reports = verified ?? loaded;
   const { rows, incomplete } = planTable(reports ?? [], filters);
   const { visible, pager } = useTableRows(rows, {});
   const [dialog, open] = useState<Mode | null>(null);
@@ -98,7 +147,37 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
   const checked = visible.length > 0 && visible.every((row) => selected.includes(row));
   const yearTitle = filters.year ? `${filters.year} 年计划` : "全部年度";
   const summary = selected.length ? `已选 ${selected.length} 条` : yearTitle;
-  const remove = "删除规则待确认，未开放删除";
+  const matches = (reports ?? [])
+    .flat()
+    .filter(
+      (line) =>
+        (filters.kind === "all" || line.kind === filters.kind) &&
+        (line.kind === "export" || !hiddenPages?.includes("energy")),
+    );
+  const supports = { generation: usePlanSupport(matches, "generation"), export: usePlanSupport(matches, "export") };
+  const history = filters.year ? matches.filter((line) => supports[line.kind]) : [];
+  const choices = dialog?.view === "history" ? history : addable;
+  const target = selectedPlan(selected, visible);
+  const withdraw = target && canEdit(target) && supports[target.kind] ? target : undefined;
+  const check: PlanCheck = async (trace, signal) => {
+    const updated = await Promise.all(sites.map((site) => readPlans(site, role, signal, filters.year)));
+    const index = sites.findIndex((site) => site.id === trace.stationId);
+    const year = trace.period.slice(0, 4);
+    const original = reports?.[index];
+    const conflict = new ApiError("计划或备注与原条件不符，请刷新后核对原月历史，勿重复提交。", 409);
+    if (!original) throw conflict;
+    const current = updated[index];
+    if (!filters.year && !current.some((line) => line.year === year)) {
+      // 最后一项退出跨年目录后，仍按指定年查回原备注和两个种类。
+      const retained = await readPlans(sites[index], role, signal, year);
+      if (retained.some((line) => line.total !== null) || !matchesPlanYear(original, retained, trace)) throw conflict;
+    } else if (!matchesPlanYear(original, current, trace)) throw conflict;
+    return () => {
+      replace(updated);
+      select([]);
+      close();
+    };
+  };
   return (
     <section className="panel min-w-0 overflow-hidden">
       <ListTools
@@ -124,13 +203,24 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                     <PencilLine />
                     修改
                   </Button>
-                  <span title={remove}>
-                    <Button size="sm" variant="outline" disabled aria-label={remove}>
-                      <Trash2 />
-                      删除
+                  {(supports.generation || supports.export) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!withdraw}
+                      onClick={() => withdraw && open({ view: "withdraw", line: withdraw })}
+                    >
+                      <Undo2 />
+                      撤回误录
                     </Button>
-                  </span>
+                  )}
                 </>
+              )}
+              {history.length > 0 && (
+                <Button variant="outline" size="sm" onClick={() => open({ view: "history" })}>
+                  <History />
+                  原月历史
+                </Button>
               )}
               <YearExport
                 name={`${filters.year || "全部年度"}-发电计划`}
@@ -222,11 +312,17 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                         {canEdit(line) && (
                           <>
                             <PlanEditButton label={title} onClick={() => open({ view: "edit", line })} />
-                            <span title={remove}>
-                              <Button size="icon-sm" variant="ghost" disabled aria-label={`${title} · ${remove}`}>
-                                <Trash2 />
+                            {supports[line.kind] && (
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                title="撤回误录"
+                                aria-label={`${title} · 撤回误录`}
+                                onClick={() => open({ view: "withdraw", line })}
+                              >
+                                <Undo2 />
                               </Button>
-                            </span>
+                            )}
                           </>
                         )}
                       </td>
@@ -236,10 +332,11 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
               </tbody>
             </table>
           </div>
-          {!rows.length && <Empty>当前条件下暂无计划。</Empty>}
+          {!rows.length && <Empty>当前条件下暂无有效计划。{!filters.year && "可指定年度后搜索，核对原月记录。"}</Empty>}
           <p className="text-muted-foreground px-4 py-2 text-xs">
-            每行只合计该站该年度本类型的已建月份，— 表示未建立。
-            {role === "operator" && "新增和修改按月保存，删除规则待确认。"}
+            每行只合计该站该年度本类型的有效月份，— 表示未填。
+            {role === "operator" && "新增和修改按月保存。"}
+            {(supports.generation || supports.export) && "指定年度后可查看原月历史，含已撤回的月份。"}
             {rows.some((row) => !row.annualNote) && "旧版服务未提供年度备注，对应导出列留空。"}
             {rows.some((row) => row.annualNote && canEdit(row)) && "可在“查看”中单独填写或修改年度备注。"}
           </p>
@@ -257,8 +354,9 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
       )}
       {dialog && dialog.view !== "detail" && (
         <PlanEditor
-          create={dialog.view === "add"}
-          lines={dialog.view === "add" ? addable : [dialog.line]}
+          mode={dialog.view}
+          check={check}
+          lines={"line" in dialog ? [dialog.line] : choices}
           label={label}
           close={close}
           reload={reload}

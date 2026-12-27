@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
-import { stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 
 import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
@@ -17,6 +17,7 @@ import { Daily } from "./daily";
 import { type Annual, type Kind, type Monthly, type Target, types, type Unit } from "./metering";
 import { MonthReport } from "./monthly";
 import { PlanList } from "./plan-list";
+import type { PlanCheck } from "./plan-trace";
 import { ReadingDialog } from "./reading-dialog";
 
 const months = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -38,11 +39,32 @@ export default function Page() {
     role,
     isAnnual || plans ? null : stationPath(station.id, `metering?month=${month}`),
   );
-  const annual = useResource<(Annual & { stationId: string }) | null>(
-    role,
-    isAnnual ? stationPath(station.id, `metering/annual?year=${year}&startMonth=${start}&endMonth=${end}`) : null,
-    month,
-  );
+  const annualPath = stationPath(station.id, `metering/annual?year=${year}&startMonth=${start}&endMonth=${end}`);
+  const annual = useResource<(Annual & { stationId: string }) | null>(role, isAnnual ? annualPath : null, month);
+  function inRange(report: Annual & { stationId: string }) {
+    return (
+      report.stationId === station.id &&
+      report.year === year &&
+      Array.isArray(report.months) &&
+      report.months.length === Number(end) - Number(start) + 1 &&
+      report.months.every((row, i) => row.month === `${year}-${String(Number(start) + i).padStart(2, "0")}`)
+    );
+  }
+  const checkAnnual: PlanCheck = async (trace, signal) => {
+    const current = await jsonRequest<Annual & { stationId: string }>(role, annualPath, signal);
+    const row = current.months.find((item) => item.month === trace.period);
+    if (
+      !inRange(current) ||
+      !row ||
+      row.exportPlanVersion !== trace.activeVersion ||
+      row.metrics.export.planKwh !== trace.activeKwh
+    )
+      throw new ApiError("原区间年报与重录回执不符，请刷新后核对原月。", 409);
+    return () => {
+      annual.replace(current);
+      setTarget(undefined);
+    };
+  };
   const data = monthly.data;
   const report = annual.data;
   let error = isAnnual ? annual.error : monthly.error;
@@ -55,14 +77,7 @@ export default function Page() {
   ) {
     error = "月报的电站或日期与当前选择不符，请重新加载。";
   }
-  if (
-    report !== undefined &&
-    (report?.stationId !== station.id ||
-      report.year !== year ||
-      !Array.isArray(report.months) ||
-      report.months.length !== Number(end) - Number(start) + 1 ||
-      report.months.some((row, i) => row.month !== `${year}-${String(Number(start) + i).padStart(2, "0")}`))
-  ) {
+  if (report !== undefined && (!report || !inRange(report))) {
     error = "年报的电站或月份范围与当前选择不符，请重新加载。";
   }
   const summary = isAnnual ? report?.total : data;
@@ -163,7 +178,15 @@ export default function Page() {
           </TabsContent>
         )}
       </Tabs>
-      {target && <ReadingDialog target={target} unit={unit} close={() => setTarget(undefined)} refresh={refresh} />}
+      {target && (
+        <ReadingDialog
+          target={target}
+          unit={unit}
+          close={() => setTarget(undefined)}
+          refresh={refresh}
+          checkPlan={isAnnual ? checkAnnual : undefined}
+        />
+      )}
     </div>
   );
 }

@@ -13,40 +13,17 @@ import {
 } from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { monthLabel, type Role, roles, timestamp } from "@/lib/power";
+import { monthLabel, roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import type { GenerationMonth } from "../daily/generation-dialog";
 import { type Annual, amount, type PlanRow, type Unit } from "./metering";
+import { type PlanEntry as Entry, type PlanTrace, usePlanTrace } from "./plan-trace";
 
 type Props = { row: PlanRow; unit: Unit };
-type Entry = {
-  version: number;
-  reason: string | null;
-  role: Role | null;
-  at: string | null;
-};
 type Revision = Entry & { beforeKwh: number | null; kwh: number };
 type ExportRevision = Entry & { before: { kwh: number } | null; after: { kwh: number } };
-type Event = Entry &
-  (
-    | { action: "withdraw"; before: { kwh: number }; after: null }
-    | { action: "reentry"; before: null; after: { kwh: number }; reentryOf: number }
-  );
-type PlanTrace = {
-  stationId: string;
-  source: "generation" | "export";
-  period: string;
-  latestVersion: number;
-  activeVersion: number | null;
-  activeKwh: number | null;
-  firstVersion: number | null;
-  firstKwh: number | null;
-  versions: (Entry & { values: { kwh: number } })[];
-  events: Event[];
-};
-
 type HistoryProps = {
   source: PlanTrace["source"];
   period: string;
@@ -176,43 +153,14 @@ function LegacyHistory({ path, source, version, value, unit, reload }: HistoryPr
   return <PlanVersions unit={unit} history={{ versions, activeKwh: value, activeVersion: version }} />;
 }
 
-function validKwh(value: number) {
-  return Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000;
-}
-
 export function PlanHistory(props: HistoryProps) {
-  const { station, role } = useStation();
+  const { station } = useStation();
   const { source, period, value, version, changed, unit, reload } = props;
-  const generation = source === "generation";
-  const path = stationPath(station.id, `${generation ? "generation" : "metering"}/plans/${period}`);
-  const result = useResource<PlanTrace>(role, `${path}/trace`);
-  const legacy = result.errorStatus === 404 && result.error === (generation ? "发电记录路径不存在" : "资源不存在");
-  const trace = result.data;
+  const result = usePlanTrace(station.id, source, period);
+  const { path, trace, legacy } = result;
   if (!legacy) {
     if (!trace) return <Pending {...result} />;
-    if (
-      trace.stationId !== station.id ||
-      trace.period !== period ||
-      trace.source !== source ||
-      trace.activeVersion !== version ||
-      trace.activeKwh !== value ||
-      (value === null ? version !== null : !validKwh(value) || version === null || version !== trace.latestVersion) ||
-      !Array.isArray(trace.versions) ||
-      (trace.versions.at(-1)?.version ?? 0) !== trace.latestVersion ||
-      trace.versions.some(
-        (entry, i) =>
-          !Number.isSafeInteger(entry.version) ||
-          entry.version <= (trace.versions[i - 1]?.version ?? 0) ||
-          !entry.values ||
-          !validKwh(entry.values.kwh),
-      ) ||
-      !Array.isArray(trace.events) ||
-      trace.events.some((event) =>
-        event.action === "withdraw"
-          ? !event.before || !validKwh(event.before.kwh)
-          : event.action !== "reentry" || event.reentryOf !== event.version - 1,
-      )
-    )
+    if (trace.activeVersion !== version || trace.activeKwh !== value)
       return <Pending error="计划与原月留痕不符，请刷新后重新核对。" reload={reload ?? result.reload} />;
   }
   return (

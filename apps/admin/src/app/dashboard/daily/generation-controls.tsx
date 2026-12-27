@@ -4,9 +4,12 @@ import { ChevronDown, History, PencilLine, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { type Energy, number, reconcile } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
+import { EmptyPlanDialog } from "../metering/plan-change";
+import type { PlanCheck } from "../metering/plan-trace";
 import { GenerationEditor, GenerationHistory, type GenerationMonth } from "./generation-dialog";
 
 export function matchesMonth(data: GenerationMonth | null, energy: Energy) {
@@ -55,11 +58,31 @@ export function GenerationControls({
   refresh: () => void;
   onFilled: (date: string) => void;
 }) {
-  const { role } = useStation();
+  const { role, station } = useStation();
   const [action, setAction] = useState<"plan" | "fill" | "history">();
   const close = () => setAction(undefined);
   const canWrite = role === "operator";
   const exists = data.planKwh !== null;
+  const check: PlanCheck = async (trace, signal) => {
+    const report = await jsonRequest<Energy & { generation?: GenerationMonth }>(
+      role,
+      stationPath(station.id, `energy?month=${data.month}&includeGeneration=1`),
+      signal,
+    );
+    if (
+      report.stationId !== station.id ||
+      report.month !== data.month ||
+      report.planKwh !== trace.activeKwh ||
+      !report.generation ||
+      !matchesMonth(report.generation, report) ||
+      report.generation.planVersion !== trace.activeVersion
+    )
+      throw new ApiError("月度对账与重录回执不符，请刷新后核对原月。", 409);
+    return refresh;
+  };
+  const editor = (action === "plan" || action === "fill") && (
+    <GenerationEditor data={data} fill={action === "fill"} close={close} refresh={refresh} onFilled={onFilled} />
+  );
 
   return (
     <section
@@ -69,7 +92,7 @@ export function GenerationControls({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 className="panel-title">发电计划</h2>
         {data.planKwh === null ? (
-          <span className="text-muted-foreground text-sm">未建立</span>
+          <span className="text-muted-foreground text-sm">未填</span>
         ) : (
           <span className="flex flex-wrap items-baseline gap-2 tabular-nums">
             {showAmount && <strong className="text-sm font-semibold">{number(data.planKwh)} kWh</strong>}
@@ -101,8 +124,19 @@ export function GenerationControls({
       {action === "history" && (
         <GenerationHistory data={data} close={close} refresh={refresh} edit={() => setAction("plan")} />
       )}
-      {(action === "plan" || action === "fill") && (
-        <GenerationEditor data={data} fill={action === "fill"} close={close} refresh={refresh} onFilled={onFilled} />
+      {action === "plan" && !exists ? (
+        <EmptyPlanDialog
+          source="generation"
+          period={data.month}
+          unit="kWh"
+          close={close}
+          refresh={refresh}
+          check={check}
+        >
+          {editor}
+        </EmptyPlanDialog>
+      ) : (
+        editor
       )}
     </section>
   );
