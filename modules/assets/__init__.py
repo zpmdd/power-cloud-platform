@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from domain import Problem, station_allowed, station_by_id, STATIONS, check, devices, now, verify_version
 from modules.sites import station_attributes, station_capacities
 
-from . import catalog, model_groups, model_reference, model_settings, register
+from . import catalog, model_groups, model_reference, model_settings, register, specifications
 
 
 # 虚构区域按父节点在前排列。所有点都相对同一张站内示意图。
@@ -56,6 +56,7 @@ def initialize(db):
     catalog.initialize(db)
     model_groups.initialize(db)
     register.initialize(db)
+    specifications.initialize(db)
     model_settings.initialize(db)
     seed_stations(db, STATIONS)
 
@@ -243,8 +244,8 @@ def _update_position(db, dev, body):
     check(result.rowcount == 1, 409, "记录已变更，请刷新")
 
 
-def _detail(dev):
-    return dict(dev, **catalog.details(dev["model"], [dev["id"]]))
+def _detail(db, dev):
+    return dict(dev, **catalog.details(dev["model"], [dev["id"]]), **specifications.details(db, dev))
 
 
 def handle(db, method, sid, tail, query, role, body):
@@ -258,6 +259,10 @@ def handle(db, method, sid, tail, query, role, body):
     if tail[:1] == ["model-classes"]:
         return model_groups.handle(db, method, sid, tail[1:], query, role, body, catalog.model_classes(db, sid))
     areas, items = _station_assets(db, station)
+    if len(tail) == 3 and tail[1] == "specifications":
+        check(not query, 400, "此路径不支持筛选")
+        check(tail[0] in items, 404, "设备不存在")
+        return specifications.handle(db, method, items[tail[0]], tail[2], role, body)
     if method == "GET":
         if not tail or tail in (["stats"], ["types"], ["models"], ["components"]):
             rows = _filter(db, sid, items, areas, query, components=tail == ["components"])
@@ -273,7 +278,7 @@ def handle(db, method, sid, tail, query, role, body):
             return areas[sid]
         if len(tail) == 1:
             check(tail[0] in items, 404, "设备不存在")
-            return _detail(items[tail[0]])
+            return _detail(db, items[tail[0]])
         if len(tail) == 3 and tail[1:] == ["binding", "history"]:
             check(tail[0] in items, 404, "设备不存在")
             return catalog.binding_history(db, sid, tail[0])
@@ -300,5 +305,5 @@ def handle(db, method, sid, tail, query, role, body):
             _update_position(db, items[tail[0]], body)
         else:
             catalog.change_binding(db, items[tail[0]], body, role)
-        return _detail(_station_assets(db, station)[1][tail[0]])
+        return _detail(db, _station_assets(db, station)[1][tail[0]])
     raise Problem(404, "资源不存在")

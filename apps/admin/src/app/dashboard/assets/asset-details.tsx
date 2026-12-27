@@ -32,6 +32,7 @@ import {
 import { BindingPanel } from "./binding-panel";
 import { bindingClass } from "./class-binding";
 import { classLabels } from "./class-catalog";
+import { ComponentImport } from "./component-import";
 import { ComponentExample, ComponentRows } from "./component-specs";
 import { DeviceDefects } from "./device-defects";
 import { ModelFiles } from "./model-files";
@@ -215,6 +216,8 @@ function ownsRecords(deviceId: string, rows?: { id: string; deviceId: string }[]
 }
 
 function DeviceParts({ device, reload, standalone }: { device: Detail; reload: () => void; standalone: boolean }) {
+  const menu = useMenuApplication();
+  const registerVisible = !menu?.status?.checking && menu?.available.some((item) => item.id === "devices");
   const parts = device.components;
   if (parts == null) return <p className="text-muted-foreground">当前服务未提供部件明细</p>;
   if (
@@ -231,7 +234,13 @@ function DeviceParts({ device, reload, standalone }: { device: Detail; reload: (
         {parts.some((part) => part.manufacturer) && (
           <p className="text-muted-foreground mt-2 text-xs">部件数量、计量单位和生产厂家取自虚构部件目录。</p>
         )}
-        <ComponentExample />
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {device.specificationVersion !== undefined && (
+            <span className="text-muted-foreground text-xs">参数登记 v{device.specificationVersion}</span>
+          )}
+          {registerVisible && <ComponentImport deviceId={device.id} onSaved={reload} />}
+          <ComponentExample />
+        </div>
       </>
     );
   if (!parts.length) return <p className="text-muted-foreground">该设备暂无部件</p>;

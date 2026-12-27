@@ -5,6 +5,15 @@ import { Button } from "@/components/ui/button";
 import { PreviewDialog } from "../_components/preview-dialog";
 import type { Parameter, Part } from "./assets";
 
+function ParameterSource({ row }: { row: Parameter }) {
+  if (!row.version || !row.sourceLine) return null;
+  return (
+    <span className="text-muted-foreground ml-2 inline-block text-xs">
+      登记 v{row.version} · 样表第 {row.sourceLine} 行
+    </span>
+  );
+}
+
 export function ComponentRows({ parts, lines = [] }: { parts: Part[]; lines?: Parameter[] }) {
   return (
     <div className="overflow-x-auto rounded-lg border">
@@ -41,6 +50,7 @@ export function ComponentRows({ parts, lines = [] }: { parts: Part[]; lines?: Pa
                 {part.properties?.map((row) => (
                   <p key={row.name}>
                     {row.name}　{row.value} {row.unit}
+                    <ParameterSource row={row} />
                   </p>
                 ))}
               </td>
@@ -51,11 +61,17 @@ export function ComponentRows({ parts, lines = [] }: { parts: Part[]; lines?: Pa
             </tr>
           ))}
           {lines.map((row, index) => (
-            <tr key={row.name}>
+            <tr key={JSON.stringify([row.lineId, row.name])}>
               <td>{parts.length + index + 1}</td>
-              <td>{row.name}</td>
-              <td className="min-w-40 wrap-anywhere whitespace-pre-wrap">{row.value}</td>
-              <td>参数</td>
+              <td className="min-w-28 wrap-anywhere whitespace-normal">
+                {row.name}
+                {row.lineId && <p className="text-muted-foreground text-xs">关联线路 {row.lineId}</p>}
+              </td>
+              <td className="min-w-40 wrap-anywhere whitespace-pre-wrap">
+                {row.value}
+                <ParameterSource row={row} />
+              </td>
+              <td>{row.lineId ? "线路参数" : "参数"}</td>
               <td>—</td>
               <td>{row.unit || "—"}</td>
               <td>—</td>
@@ -111,7 +127,7 @@ export function ComponentExample() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button variant="outline" size="sm" className="mt-3" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <Button variant="outline" size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         部件铭牌与线路参数 · 虚构示例
       </Button>
       {open && (

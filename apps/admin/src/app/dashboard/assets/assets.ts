@@ -33,7 +33,14 @@ export type Specifications = {
   maintenanceRecords?: { id: string; deviceId: string; at: string; title: string; result: string }[];
 };
 export type ModelFile = { id: string; name: string; uploadedAt: string | null };
-export type Parameter = { name: string; value: number | string; unit: string };
+export type Parameter = {
+  name: string;
+  value: number | string;
+  unit: string;
+  lineId?: string;
+  version?: number;
+  sourceLine?: number;
+};
 export type Model = Specifications & {
   productName?: string;
   modelNote?: string;
@@ -75,6 +82,7 @@ export type Asset = DeviceDetail & {
 export type Detail = Asset &
   Specifications & {
     components?: Part[];
+    specificationVersion?: number;
     lineParameters?: Parameter[];
     sampleProfile?: {
       operation: string;
