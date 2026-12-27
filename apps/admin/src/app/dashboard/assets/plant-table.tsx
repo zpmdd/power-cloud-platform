@@ -442,11 +442,17 @@ export function PlantAction({
   action,
   deviceName,
   classification,
+  operations,
   title,
   ...props
-}: ComponentProps<typeof Button> & { action: "查看" | RecordAction; deviceName: string; classification?: boolean }) {
+}: ComponentProps<typeof Button> & {
+  action: "查看" | "地图定位" | RecordAction;
+  deviceName: string;
+  classification?: boolean;
+  operations?: boolean;
+}) {
   const label = action === "查看" ? `${deviceName} 台账详情` : `${action} ${deviceName}`;
-  if (classification || props.disabled || action === "登记投运状态") {
+  if (classification || props.disabled || action === "登记投运状态" || (action === "地图定位" && !operations)) {
     return <Button {...props} aria-label={label} title={title} />;
   }
   return (
@@ -751,16 +757,18 @@ function PageRows({
                       </PlantAction>
                     )}
                     {item.marked && (
-                      <Button
+                      <PlantAction
                         size="icon-sm"
                         variant="ghost"
                         className="text-(--series-secondary)"
                         title="地图定位"
-                        aria-label={`地图定位 ${item.name}`}
+                        action="地图定位"
+                        deviceName={item.name}
+                        operations={operations}
                         onClick={() => locate(item.id, "map")}
                       >
                         <LocateFixed />
-                      </Button>
+                      </PlantAction>
                     )}
                     {!operations && operator && (
                       <Button

@@ -513,7 +513,10 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
             )}
             {located && (
               <p className="text-muted-foreground px-4 py-2 text-xs">
-                正在定位设备并显示同区域点位。返回清单后保留原筛选。
+                {operations && fromInventory
+                  ? "正在定位设备，范围为全站已标注点位。"
+                  : "正在定位设备并显示同区域点位。"}
+                返回清单后保留原筛选。
               </p>
             )}
             {business === "classifications" && view === deviceView && ledger && node?.preset?.kind === "outgoing" && (
